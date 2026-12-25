@@ -65,7 +65,7 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 | [`/amazing-perf-check`](#amazing-perf-check) | `direct · read-only` | `none` | Benchmark anti-gaming checklist, mantras, and trace/live forensics | `mstar-perf` |
 | [`/codebase-comment-cleanup`](#codebase-comment-cleanup) | `direct · writable` | `fullstack-dev` | Triage every code comment into delete / ADR / issue / keep-with-shape, ratcheted per PR | `mstar-coding-behavior` |
 | [`/codebase-arch-governance`](#codebase-arch-governance) | `direct · writable` | `fullstack-dev` | Converge a codebase toward its ideal shape in closed, verified batches | `mstar-coding-behavior` |
-| [`/codebase-test-rebalance`](#codebase-test-rebalance) | `direct · writable` | `fullstack-dev` | Rebalance legacy mock-heavy unit tests toward black-box contract integration, hermetic E2E, zero-mock invariants, and static checks | `mstar-coding-behavior` |
+| [`/codebase-test-rebalance`](#codebase-test-rebalance) | `direct · writable` | `fullstack-dev` | Rebalance tests via vertical-domain deduplication, single-owner layers, anti-accretion checks, and static checks | `mstar-coding-behavior` |
 | [`/codebase-skills-improve`](#codebase-skills-improve) | `direct · writable` | `prompt-engineer` | Audit agent-facing text and lift each requirement to its strongest carrier | `mstar-skill-authoring` |
 
 ## Review Packet Workbench (`mstar view`)
@@ -164,7 +164,7 @@ The `verify` family (`mstar-harness verify`, MCP `mstar_verify`) manages Base-fi
 
 The `lint` command (`mstar-harness lint`, MCP `mstar_lint`) supports three repo-level generic checks that default their target to the git checkout root when omitted. Run `mstar-harness lint --help` for full details, or run all three against `origin/main` (falling back to `HEAD~1`) via `bun run lint:test-hygiene`:
 
-- `mstar-harness lint --type test-hygiene --diff-base <ref>` — runs the changed-line test-hygiene ratchet for internal relative collaborator mocks, test-only exports, and new non-invariant `src/*.test.*` mirrors. Controlled by `.mstarc [testing]`: `ratchet=warn|error|off` and comma-separated `invariant_paths=<glob,...>`.
+- `mstar-harness lint --type test-hygiene --diff-base <ref>` — runs the diff-scoped (changed files and lines) test-hygiene ratchet for internal relative collaborator mocks, test-only exports, new non-invariant `src/*.test.*` mirrors, and V2 anti-accretion checks (`lint.test-hygiene.twin-file`, `lint.test-hygiene.bloated-file-growth`, `lint.test-hygiene.accretion-ratio`). Controlled by `.mstarc [testing]`: `ratchet` (`warn | error | off`, default `warn`; `ratchet = off` disables all `test-hygiene` checks), `invariant_paths` (comma-separated globs), `twin_file` (`error | warn | off`, inherits `ratchet`), `bloated_file_growth` (`warn | error | off`, default `warn`), `max_test_file_lines` (positive integer, default `1500`), `accretion_ratio` (`warn | error | off`, default `warn`), and `max_test_to_prod_ratio` (positive finite decimal matching `/^(?:\d+(?:\.\d+)?|\.\d+)$/`, rejecting `2e0` / `+1.5`, default `1.5`). The `accretion_ratio` check enforces the anti-noise floor `MIN_ACCRETION_NET_TEST_LINES = 80` (evaluates only when `diffTotals.prodAdded > 0` — added non-test production lines only, excluding deletions — `netTestLines = diffTotals.testAdded - diffTotals.testDeleted >= 80`, and `netTestLines / diffTotals.prodAdded > max_test_to_prod_ratio`).
 - `mstar-harness lint --type locked-paths --diff-base <ref>` — runs the symmetric CI tamper-lock diff gate against `.mstar/locked-paths.json` (`{ paths, reason, unlocked_records? }`). Locked paths pass only with matching `unlocked_records[]` entries recorded via `mstar verify unlock-tests --paths <path> --reason "<why>"`.
 - `mstar-harness lint --type arch-boundary [--diff-base <ref>]` — checks extracted imports against repeatable `.mstarc [architecture] deny_import=<fromGlob>-><toGlob>` rules (no-op when unconfigured; omits `--diff-base` for a full-repo scan).
 
@@ -237,12 +237,12 @@ The `lint` command (`mstar-harness lint`, MCP `mstar_lint`) supports three repo-
 ## /codebase-test-rebalance
 
 ```text
-/codebase-test-rebalance [path|subsystem] [dry-run] [rounds N] [--from-audit <report>]
+/codebase-test-rebalance [path|subsystem|--domain <name>] [dry-run] [rounds N] [--from-audit <report>]
 ```
 
-**Purpose** — rebalance mock-heavy legacy unit tests in closed batches across five dispositions (`Delete`, `Promote -> Contract Integration`, `Promote -> Hermetic E2E`, `Consolidate -> Invariant Unit`, `Promote -> Static Check`) while freezing baseline-failing tests as suspected product bugs and reporting a Contract Keeper map plus split Test/Production LOC net delta.
+**Purpose** — rebalance tests in closed batches across seven dispositions (`Delete`, `Promote -> Contract Integration`, `Promote -> Hermetic E2E`, `Consolidate -> Invariant Unit`, `Promote -> Static Check`, `Deduplicate -> Single Owner` requiring Cross-Layer Ability-to-Fail proof, and `Compress -> Table-Driven / Journey`) under the Single-Owner Layer Contract: `engine` (domain transitions, storage/SQLite invariants, pure parsers/lints, concurrency/idempotency), `commands` (verb schema admission, routing/family wiring, refusal envelope shaping), `cli` (argv parsing, stdout/stderr formatting, exit codes, built-CLI `hermetic-e2e` journeys), and `hosts` (thin host adapter / hook integration). Baseline-failing tests stay frozen as suspected product bugs. Every writable round reports a Contract Keeper map, split Test/Production LOC net delta, and the Hard Guardrail 6 (**Anti-Relocation-Only Gate**) verdict: `< 15%` net Test LOC reduction where `>= 80%` of file changes are pure `git mv`, or creating any same-package twin file (`*-family.test.*`, etc.), fails as `Layout-Only (Rebalance Incomplete)`.
 
-**Args** — `path|subsystem` narrows scope; `dry-run` performs read-only recon and prints the disposition plan with no writes; `rounds N` bounds consecutive closed batches (positive integer, default `1`); `--from-audit <report>` consumes a prior `/amazing-test-audit` report.
+**Args** — `path|subsystem` narrows scope; `--domain <name>` scans both `test/` and `src/` vertically across `engine`, `commands`, `cli`, and `hosts`; `dry-run` performs read-only recon and prints the disposition plan with no writes; `rounds N` bounds consecutive closed batches (positive integer, default `1`); `--from-audit <report>` consumes a prior `/amazing-test-audit` report.
 
 **Defined in** — [`commands/codebase-test-rebalance.md`](../commands/codebase-test-rebalance.md); direct card → `mstar-coding-behavior/references/command-entries/codebase-test-rebalance.md`; triggered direct page → `references/direct/test-rebalance.md` (`rebalance`).
 

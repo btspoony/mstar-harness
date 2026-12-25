@@ -9,6 +9,7 @@ import { bindExecutionSession, createExecutionWorkflow, executionContextFor, rea
 import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
 import { getCommandDefinitions } from "../src/index.js";
 import type { CommandEffects, CommandEnvelope, InvocationContext } from "../src/types.js";
+import { assertFamilyInventory, assertWrapperOutcome } from "./navigation-family.test-support.js";
 
 const roots: string[] = [];
 const REPO_SKILLS = path.resolve(import.meta.dir, "../../..", "skills");
@@ -23,9 +24,9 @@ function definition(id: string) {
   if (!found) throw new Error(`Missing command definition: ${id}`);
   return found;
 }
-function context(cwd: string, spawn?: CommandEffects["spawn"]): InvocationContext {
+function context(cwd: string, spawn?: CommandEffects["spawn"], controlRoot: string | null = null): InvocationContext {
   return {
-    cwd, controlRoot: null, versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+    cwd, controlRoot, versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
     signal: new AbortController().signal,
     effects: {
       async readInput() { return ""; },
@@ -40,26 +41,6 @@ function violationsOf(result: CommandEnvelope): { code: string; message: string 
   if (!("details" in result) || !Array.isArray(result.details?.violations)) throw new Error(`Expected semantic violations: type=${typeof result.details?.violations} ctor=${result.details?.violations?.constructor?.name} keys=${JSON.stringify(Object.keys(result.details?.violations ?? {}))}`);
   return result.details.violations as { code: string; message: string }[];
 }
-function lintMarkers(result: CommandEnvelope): string[] {
-  if (result.status !== "ok") return [];
-  const data: unknown = result.data;
-  if (typeof data !== "object" || data === null || !("results" in data) || !Array.isArray(data.results)) return [];
-  const first: unknown = data.results[0];
-  if (typeof first !== "object" || first === null || !("markers" in first) || !Array.isArray(first.markers)) return [];
-  return first.markers.filter((marker): marker is string => typeof marker === "string");
-}
-/** see skills/mstar-coding-behavior/references/comments.md § Ratchet — the
- * lint gate reads git through the effect seam, so a diff-base case runs the
- * real command. */
-const realSpawn: CommandEffects["spawn"] = async ({ argv, cwd }) => {
-  try {
-    const stdout = execFileSync(argv[0]!, argv.slice(1), { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-    return { exitCode: 0, signal: null, stdout, stderr: "" };
-  } catch (error) {
-    const failure = error as { status?: number | null; stdout?: string; stderr?: string };
-    return { exitCode: failure.status ?? 1, signal: null, stdout: failure.stdout ?? "", stderr: failure.stderr ?? "" };
-  }
-};
 
 describe("validation command family", () => {
   test("registers the inventory identities with their effect classes", () => {
@@ -378,271 +359,6 @@ describe("validation command family", () => {
     const violations = violationsOf(result);
     expect(violations.length > 0).toBe(true);
     expect(result.code).toBe(violations[0]!.code);
-  });
-  test("document validation derives a document type for the selected artifact", async () => {
-    const cwd = tempRoot();
-    const file = path.join(cwd, "SKILL.md");
-    writeFileSync(file, "---\nname: valid-skill\ndescription: A fixture skill for validating documents.\n---\nA valid skill.\n");
-    const result = await definition("lint").execute({ target: file }, context(cwd));
-    expect(result.status).toBe("ok");
-  });
-
-  test("a forced type narrows a directory walk to that type's extensions", async () => {
-    const cwd = tempRoot();
-    const dir = path.join(cwd, "pkg");
-    mkdirSync(dir, { recursive: true });
-    // why: an unbounded marker is a violation only under the code rules, so
-    // this file fails when the walk hands it to `--type code` and passes when
-    // the walk keeps it out.
-    writeFileSync(path.join(dir, "SKILL.md"), "---\nname: valid-skill\ndescription: A fixture skill for validating documents.\n---\n// shortcut: one queue\n");
-    writeFileSync(path.join(dir, "scan.ts"), "// why: the fixture carries no code\n");
-    expect((await definition("lint").execute({ target: dir, type: "code" }, context(cwd))).status).toBe("ok");
-    expect((await definition("lint").execute({ target: dir, type: "provenance", profile: "mstar" }, context(cwd))).status).toBe("ok");
-  });
-
-  test("a changed line with a forged path pointer is refused", async () => {
-    const cwd = tempRoot();
-    execFileSync("git", ["init", "-q", "-b", "main"], { cwd });
-    const file = path.join(cwd, "scan.ts");
-    writeFileSync(file, "const a = 1;\n");
-    execFileSync("git", ["add", "scan.ts"], { cwd });
-    execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "base"], { cwd });
-    writeFileSync(file, "const a = 1;\n// see docs/absent-pointer.md\n");
-    const advisory = await definition("lint").execute({ target: file }, context(cwd));
-    expect(advisory).toMatchObject({ status: "ok", exitCode: 0 });
-    const result = await definition("lint").execute({ target: file, diffBase: "HEAD" }, context(cwd, realSpawn));
-    expect(result).toMatchObject({
-      status: "refused",
-      code: "lint.comment.pointer-unresolved",
-      details: { results: [{ violations: [expect.objectContaining({ code: "lint.comment.pointer-unresolved", message: expect.stringContaining("does not resolve") })] }] },
-    });
-  });
-
-  test("a pointer keeps its own line while the ratchet reads the block span", async () => {
-    const cwd = tempRoot();
-    execFileSync("git", ["init", "-q", "-b", "main"], { cwd });
-    const file = path.join(cwd, "scan.ts");
-    writeFileSync(file, "const a = 1;\n/*\n * prose\n * see docs/absent-pointer.md\n */\nconst b = 2;\n");
-    execFileSync("git", ["add", "scan.ts"], { cwd });
-    execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "base"], { cwd });
-    writeFileSync(file, "const a = 1;\n/*\n * prose\n * see docs/absent-pointer.md\n * more prose\n */\nconst b = 2;\n");
-    const result = await definition("lint").execute({ target: file, diffBase: "HEAD" }, context(cwd, realSpawn));
-    expect(result).toMatchObject({
-      status: "refused",
-      code: "lint.comment.pointer-unresolved",
-      details: { results: [{ violations: [expect.objectContaining({ message: expect.stringContaining("at line 4") })] }] },
-    });
-  });
-
-  test("the ratchet reads the unit span when a line above the pointer changes", async () => {
-    const cwd = tempRoot();
-    execFileSync("git", ["init", "-q", "-b", "main"], { cwd });
-    const file = path.join(cwd, "scan.ts");
-    writeFileSync(file, "/*\n * prose one\n * prose two\n * see docs/absent-pointer.md\n * prose three\n */\nconst b = 2;\n");
-    execFileSync("git", ["add", "scan.ts"], { cwd });
-    execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "base"], { cwd });
-    writeFileSync(file, "/*\n * changed prose\n * prose two\n * see docs/absent-pointer.md\n * prose three\n */\nconst b = 2;\n");
-    const result = await definition("lint").execute({ target: file, diffBase: "HEAD" }, context(cwd, realSpawn));
-    expect(result).toMatchObject({
-      status: "refused",
-      code: "lint.comment.pointer-unresolved",
-      details: { results: [{ violations: [expect.objectContaining({ message: expect.stringContaining("at line 4") })] }] },
-    });
-  });
-
-  test("an ignored build output is not a pointer anchor", async () => {
-    const cwd = tempRoot();
-    execFileSync("git", ["init", "-q", "-b", "main"], { cwd });
-    writeFileSync(path.join(cwd, ".gitignore"), "packages/gen/\n");
-    mkdirSync(path.join(cwd, "packages", "gen"), { recursive: true });
-    writeFileSync(path.join(cwd, "packages", "gen", "out.ts"), "export const x = 1;\n");
-    const file = path.join(cwd, "scan.ts");
-    writeFileSync(file, "const a = 1;\n");
-    execFileSync("git", ["add", ".gitignore", "scan.ts"], { cwd });
-    execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "base"], { cwd });
-    writeFileSync(file, "const a = 1;\n// see packages/gen/out.ts\n");
-    const result = await definition("lint").execute({ target: file, diffBase: "HEAD" }, context(cwd, realSpawn));
-    expect(result.code).toBe("lint.comment.pointer-unresolved");
-  });
-
-  test("a pointer that resolves at HEAD passes", async () => {
-    const cwd = tempRoot();
-    mkdirSync(path.join(cwd, "skills", "mstar-coding-behavior", "references"), { recursive: true });
-    writeFileSync(path.join(cwd, "skills", "mstar-coding-behavior", "references", "comments.md"), "# Comments\n");
-    mkdirSync(path.join(cwd, "docs", "adr", "implemented", "testing"), { recursive: true });
-    writeFileSync(path.join(cwd, "docs", "adr", "implemented", "testing", "0007-lock.md"), "Status: implemented\n");
-    execFileSync("git", ["init", "-q", "-b", "main"], { cwd });
-    const file = path.join(cwd, "scan.ts");
-    writeFileSync(file, "const a = 1;\n");
-    execFileSync("git", ["add", "scan.ts"], { cwd });
-    execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "base"], { cwd });
-    writeFileSync(file, [
-      "const a = 1;",
-      "// see skills/mstar-coding-behavior/references/comments.md",
-      "// see docs/adr/implemented/testing/0007-lock.md",
-      "// see https://example.com/wire-format",
-      "",
-    ].join("\n"));
-    const result = await definition("lint").execute({ target: file, diffBase: "HEAD" }, context(cwd, realSpawn));
-    expect(result.status).toBe("ok");
-  });
-
-  test("pointers resolve from the checkout root when lint runs in a subdirectory", async () => {
-    const cwd = tempRoot();
-    mkdirSync(path.join(cwd, "skills", "mstar-coding-behavior", "references"), { recursive: true });
-    writeFileSync(path.join(cwd, "skills", "mstar-coding-behavior", "references", "comments.md"), "# Comments\n");
-    mkdirSync(path.join(cwd, "pkg"), { recursive: true });
-    execFileSync("git", ["init", "-q", "-b", "main"], { cwd });
-    const file = path.join(cwd, "pkg", "scan.ts");
-    writeFileSync(file, "const a = 1;\n");
-    execFileSync("git", ["add", "-A"], { cwd });
-    execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "base"], { cwd });
-    writeFileSync(file, "const a = 1;\n// see skills/mstar-coding-behavior/references/comments.md\n");
-    const result = await definition("lint").execute({ target: file, diffBase: "HEAD" }, context(path.join(cwd, "pkg"), realSpawn));
-    expect(result.status).toBe("ok");
-  });
-
-  test("the unresolved-pointer count is a second stderr line only when non-zero", async () => {
-    const cwd = tempRoot();
-    const file = path.join(cwd, "scan.ts");
-    writeFileSync(file, "// see docs/absent-pointer.md\nconst a = 1;\n");
-    const base = context(cwd);
-    const lines: string[] = [];
-    const result = await definition("lint").execute(
-      { target: file },
-      { ...base, effects: { ...base.effects, writeStderr: (line) => lines.push(line) } },
-    );
-    expect(result).toMatchObject({ status: "ok", exitCode: 0 });
-    expect(lines).toEqual(["unclassified comments: 0", "unresolved comment pointers: 1"]);
-    const resolved: string[] = [];
-    writeFileSync(file, "// see https://example.com/wire-format\nconst a = 1;\n");
-    await definition("lint").execute(
-      { target: file },
-      { ...base, effects: { ...base.effects, writeStderr: (line) => resolved.push(line) } },
-    );
-    expect(resolved).toEqual(["unclassified comments: 0"]);
-  });
-
-  test("a non-code lint never probes Git", async () => {
-    const cwd = tempRoot();
-    const file = path.join(cwd, "SKILL.md");
-    writeFileSync(file, "---\nname: valid-skill\ndescription: A fixture skill for validating documents.\n---\nA valid skill.\n");
-    let calls = 0;
-    const unavailable: CommandEffects["spawn"] = async () => {
-      calls += 1;
-      throw Object.assign(new Error("executable not found in $PATH: git"), { code: "process.not-found", exitCode: 127 });
-    };
-    const result = await definition("lint").execute({ target: file }, context(cwd, unavailable));
-    expect(result.status).toBe("ok");
-    expect(calls).toBe(0);
-  });
-
-  // see packages/commands/src/families/validation.ts `findBaselineRoot` — the
-  // version-pin baseline is located by a filesystem walk, never by asking Git, so
-  // a repository carrying one still lints a non-code document with ZERO probes and
-  // a named specs file still matches its repo-relative row.
-  test("a baseline-carrying repo lints a non-code document with zero Git probes", async () => {
-    const cwd = tempRoot();
-    const spec = path.join(cwd, "docs", "specs", "architecture");
-    mkdirSync(spec, { recursive: true });
-    mkdirSync(path.join(cwd, "scripts"), { recursive: true });
-    const file = path.join(spec, "store.md");
-    writeFileSync(
-      file,
-      [
-        "# Store authority", "", "## Scope", "x", "", "## Current state", "x", "",
-        "## Invariants", "x", "", "## Where it lives", "x", "", "## Change obligations", "x", "",
-        'Held at `nsh-core = "0.8"`.', "",
-      ].join("\n"),
-    );
-    writeFileSync(
-      path.join(cwd, "scripts", "version-pin-baseline.json"),
-      `${JSON.stringify([{ file: "docs/specs/architecture/store.md", line: 23, claim: 'nsh-core = "0.8"', category: "exact-pin" }], null, 2)}\n`,
-    );
-    let calls = 0;
-    const unavailable: CommandEffects["spawn"] = async () => {
-      calls += 1;
-      throw Object.assign(new Error("executable not found in $PATH: git"), { code: "process.not-found", exitCode: 127 });
-    };
-    const result = await definition("lint").execute(
-      { target: file, type: "specs", profile: "mstar" },
-      context(cwd, unavailable),
-    );
-    expect(result).toMatchObject({ status: "ok", exitCode: 0 });
-    expect(JSON.stringify(result)).toContain("version-pin-migration");
-    expect(calls).toBe(0);
-  });
-
-  test("a code lint falls back to the invocation directory when Git cannot start", async () => {
-    const cwd = tempRoot();
-    mkdirSync(path.join(cwd, "docs", "adr"), { recursive: true });
-    writeFileSync(path.join(cwd, "docs", "adr", "README.md"), "# ADR index\n");
-    mkdirSync(path.join(cwd, "pkg"), { recursive: true });
-    const file = path.join(cwd, "pkg", "scan.ts");
-    writeFileSync(file, "const a = 1;\n// see docs/adr/README.md\n// see docs/absent-pointer.md\n");
-    let calls = 0;
-    const unavailable: CommandEffects["spawn"] = async () => {
-      calls += 1;
-      throw Object.assign(new Error("executable not found in $PATH: git"), { code: "process.not-found", exitCode: 127 });
-    };
-    const base = context(cwd, unavailable);
-    const lines: string[] = [];
-    const result = await definition("lint").execute(
-      { target: file },
-      { ...base, effects: { ...base.effects, writeStderr: (line) => lines.push(line) } },
-    );
-    expect(result).toMatchObject({ status: "ok", exitCode: 0 });
-    expect(calls).toBe(1);
-    expect(lines).toEqual(["unclassified comments: 0", "unresolved comment pointers: 1"]);
-    expect(lintMarkers(result)).toEqual(["unresolved comment pointer @3: docs/absent-pointer.md"]);
-  });
-
-  test("unknown optional validator type is classified as usage", async () => {
-    const cwd = tempRoot();
-    const file = path.join(cwd, "SKILL.md");
-    writeFileSync(file, "---\nname: valid-skill\n---\nA valid skill.\n");
-    const result = await definition("lint").execute({ target: file, type: "unknown" }, context(cwd));
-    expect(result).toMatchObject({ status: "usage", exitCode: 2, code: "usage" });
-  });
-
-  test("aggregate diagnostics retain each selected document path", async () => {
-    const cwd = tempRoot();
-    const first = path.join(cwd, "one", "SKILL.md");
-    const second = path.join(cwd, "two", "SKILL.md");
-    mkdirSync(path.dirname(first), { recursive: true });
-    mkdirSync(path.dirname(second), { recursive: true });
-    writeFileSync(first, "---\nname: Bad Name\n---\nBody\n");
-    writeFileSync(second, "---\nname: Also Bad\n---\nBody\n");
-    const result = await definition("lint").execute({ target: cwd, profile: "mstar" }, context(cwd));
-    expect(result).toMatchObject({ status: "refused", details: { results: expect.arrayContaining([
-      expect.objectContaining({ file: first, violations: expect.any(Array) }),
-      expect.objectContaining({ file: second, violations: expect.any(Array) }),
-    ]) } });
-  });
-
-  test("artifact validators run against small local fixtures", async () => {
-    const cwd = tempRoot();
-    const lintFile = path.join(cwd, "SKILL.md");
-    writeFileSync(lintFile, "---\nname: Bad Name\n---\nBody\n");
-    expect((await definition("lint").execute({ target: lintFile, profile: "mstar" }, context(cwd))).status).toBe("refused");
-
-    const skillDir = path.join(cwd, "fixture-skill");
-    mkdirSync(skillDir);
-    writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: Bad Name\n---\nBody\n");
-    expect((await definition("lint").execute({ target: skillDir, type: "skill" }, context(cwd))).status).toBe("refused");
-
-    const designDir = path.join(cwd, "design");
-    mkdirSync(designDir);
-    writeFileSync(path.join(designDir, "DESIGN.md"), "# Design\n\nNo tokens.\n");
-    expect((await definition("lint").execute({ target: designDir, type: "design-md" }, context(cwd))).status).toBe("refused");
-
-    const compound = path.join(cwd, "knowledge.md");
-    writeFileSync(compound, "No frontmatter.\n");
-    expect((await definition("lint").execute({ target: compound, type: "compound" }, context(cwd))).status).toBe("refused");
-
-    const rolesDir = path.join(cwd, "roles");
-    mkdirSync(rolesDir);
-    expect((await definition("roles.validate").execute({ rolesDir, skillsDir: cwd }, context(cwd))).status).toBe("refused");
   });
   test("roles validation reports a missing mapped reference dir without crashing", async () => {
     const skillsRoot = path.join(tempRoot(), "skills");
@@ -1124,5 +840,320 @@ describe("roles dispatch — delegation decision and review selection (D12/D13)"
     expect(result.status).toBe("ok");
     if (result.status !== "ok") return;
     expect(result.data).toMatchObject({ ok: true, violations: [] });
+  });
+});
+
+async function runVerb(id: string, cwd: string, input: Record<string, unknown>, controlRoot: string | null = null) {
+  const def = definition(id);
+  return def.execute(def.input.parse(input), context(cwd, undefined, controlRoot));
+}
+
+const EXECUTION_MODE_DOC = `---
+execute_as: qc-specialist
+delegation: forbidden
+task_category: logic
+execution_mode: sdd
+---
+
+## Task
+
+Review the diff.
+`;
+
+const alignmentDoc = (planId: string): string => `---
+plan_id: ${planId}
+review_range: ac6bda660..HEAD
+diff_basis: git
+---
+
+## Task
+
+Review.
+`;
+
+describe("assignment files resolve through the ONE source resolver", () => {
+  test("review seats reads the POINTED document's execution_mode (a pointer is not an empty mode)", async () => {
+    const root = tempRoot();
+    const harness = path.join(root, ".mstar");
+    mkdirSync(path.join(harness, "assignments"), { recursive: true });
+    const doc = path.join(harness, "assignments", "exec.md");
+    writeFileSync(doc, EXECUTION_MODE_DOC);
+    const input = path.join(root, "input.md");
+    writeFileSync(input, `Assignment file: ${doc}\n`);
+
+    const envelope = await runVerb("review.seats", root, { assignmentFile: input, risks: [] }, harness);
+    expect(envelope.status).toBe("ok");
+    if (envelope.status !== "ok") return;
+    expect((envelope.data as { mode: string }).mode).toBe("sdd");
+    expect((envelope.data as { n: number }).n).toBe(1);
+
+    const bare = await runVerb("review.seats", root, { assignmentFile: input }, null);
+    expect(bare.status).toBe("refused");
+    expect(bare.code).toBe("dispatch.assignment.path");
+  });
+
+  test("worktree qc-alignment aligns the POINTED documents", async () => {
+    const root = tempRoot();
+    const harness = path.join(root, ".mstar");
+    mkdirSync(path.join(harness, "assignments"), { recursive: true });
+    const writePointer = (name: string, text: string): string => {
+      const doc = path.join(harness, "assignments", `${name}.md`);
+      writeFileSync(doc, text);
+      const input = path.join(root, `${name}-input.md`);
+      writeFileSync(input, `Assignment file: ${doc}\n`);
+      return input;
+    };
+    const first = writePointer("qc1", alignmentDoc("20261125-demo"));
+    const second = writePointer("qc2", alignmentDoc("20261125-demo"));
+    expect((await runVerb("worktree.qc-alignment", root, { files: [first, second] }, harness)).status).toBe("ok");
+
+    const divergent = writePointer("qc-div", alignmentDoc("20261125-other"));
+    const mismatch = await runVerb("worktree.qc-alignment", root, { files: [first, divergent] }, harness);
+    expect(mismatch.status).toBe("refused");
+    expect(JSON.stringify(mismatch.details)).toContain("qc.alignment.mismatch");
+  });
+
+  test("worktree qc-alignment names a duplicate key instead of three missing fields", async () => {
+    const root = tempRoot();
+    const harness = path.join(root, ".mstar");
+    mkdirSync(path.join(harness, "assignments"), { recursive: true });
+    const doc = path.join(harness, "assignments", "dup.md");
+    writeFileSync(doc, "---\nplan_id: 20261125-demo\nplan_id: 20261125-other\nreview_range: ac6bda660..HEAD\ndiff_basis: git\n---\n\n## Task\n\nReview.\n");
+    const duplicate = await runVerb("worktree.qc-alignment", root, { files: [doc] }, harness);
+    expect(duplicate).toMatchObject({ status: "refused", code: "qc.alignment.field.duplicate" });
+    if (duplicate.status === "refused") {
+      expect(duplicate.message).toContain("duplicate");
+      expect(duplicate.message).toContain(`${doc}:3:`);
+    }
+
+    const absent = path.join(harness, "assignments", "absent.md");
+    writeFileSync(absent, "---\nplan_id: 20261125-demo\n---\n\n## Task\n\nReview.\n");
+    const missing = await runVerb("worktree.qc-alignment", root, { files: [absent] }, harness);
+    expect(missing).toMatchObject({ code: "qc.alignment.field.missing" });
+    if (missing.status === "refused") expect(missing.message).toContain(`${absent}: missing`);
+  });
+
+  test("worktree qc-alignment reports a malformed front matter as itself, naming the source and line", async () => {
+    const root = tempRoot();
+    const harness = path.join(root, ".mstar");
+    mkdirSync(path.join(harness, "assignments"), { recursive: true });
+    const doc = path.join(harness, "assignments", "bad.md");
+    writeFileSync(doc, "---\nplan_id: 20261125-demo\nreview_range: ac6bda660..HEAD\ndiff_basis: git\nbad line here\n---\n\n## Task\n\nReview.\n");
+    const malformed = await runVerb("worktree.qc-alignment", root, { files: [doc] }, harness);
+    expect(malformed).toMatchObject({ code: "qc.alignment.field.malformed" });
+    if (malformed.status === "refused") {
+      expect(malformed.message).toContain(`${doc}:5:`);
+      expect(malformed.message).toContain("not a key: line");
+    }
+
+    const blocked = path.join(harness, "assignments", "blocked.md");
+    writeFileSync(blocked, "---\nplan_id: |\n  the-plan\nreview_range: ac6bda660..HEAD\ndiff_basis: git\n---\n");
+    const shape = await runVerb("worktree.qc-alignment", root, { files: [blocked] }, harness);
+    expect(shape).toMatchObject({ code: "qc.alignment.field.malformed" });
+    if (shape.status === "refused") expect(shape.message).toContain(`${blocked}:2: invalid plan_id`);
+
+    const bare = path.join(harness, "assignments", "bare.md");
+    writeFileSync(bare, "---\nplan_id:\nreview_range: ac6bda660..HEAD\ndiff_basis: git\n---\n");
+    expect(await runVerb("worktree.qc-alignment", root, { files: [bare] }, harness)).toMatchObject({ code: "qc.alignment.field.missing" });
+
+    const unterminated = path.join(harness, "assignments", "open.md");
+    writeFileSync(unterminated, "---\nplan_id: 20261125-demo\nreview_range: ac6bda660..HEAD\ndiff_basis: git\n\n## Task\n\nReview.\n");
+    const open = await runVerb("worktree.qc-alignment", root, { files: [unterminated] }, harness);
+    expect(open).toMatchObject({ code: "qc.alignment.field.malformed" });
+    if (open.status === "refused") expect(open.message).toContain(`${unterminated}:1:`);
+  });
+
+  test("worktree qc-alignment reads plan_id from the RAW lexeme, never the typed scalar", async () => {
+    const root = tempRoot();
+    const harness = path.join(root, ".mstar");
+    mkdirSync(path.join(harness, "assignments"), { recursive: true });
+    const doc = path.join(harness, "assignments", "num.md");
+    writeFileSync(doc, "---\nplan_id: 5.0\nreview_range: ac6bda660..HEAD\ndiff_basis: git\n---\n\n## Task\n\nReview.\n");
+    const result = await runVerb("worktree.qc-alignment", root, { files: [doc] }, harness);
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect((result.data as { assignments: { planId: string }[] }).assignments[0]!.planId).toBe("5.0");
+  });
+
+  test("worktree qc-alignment names every unreadable file, not just the first", async () => {
+    const root = tempRoot();
+    const harness = path.join(root, ".mstar");
+    mkdirSync(path.join(harness, "assignments"), { recursive: true });
+    const first = path.join(harness, "assignments", "dup-a.md");
+    const second = path.join(harness, "assignments", "dup-b.md");
+    writeFileSync(first, "---\nplan_id: a\nplan_id: b\nreview_range: r\ndiff_basis: d\n---\n");
+    writeFileSync(second, "---\nplan_id: a\nplan_id: b\nreview_range: r\ndiff_basis: d\n---\n");
+    const result = await runVerb("worktree.qc-alignment", root, { files: [first, second] }, harness);
+    expect(result.status).toBe("refused");
+    if (result.status !== "refused") return;
+    const failures = result.details?.failures;
+    expect(Array.isArray(failures)).toBe(true);
+    if (!Array.isArray(failures)) return;
+    expect(failures).toHaveLength(2);
+    expect(JSON.stringify(failures[0])).toContain(first);
+    expect(JSON.stringify(failures[1])).toContain(second);
+  });
+});
+
+describe("roles dispatch run limits", () => {
+  async function validateAssignment(lines: string[]) {
+    const dir = tempRoot();
+    const file = path.join(dir, "assignment.md");
+    writeFileSync(file, lines.join("\n"));
+    return definition("roles.dispatch").execute({ assignmentFile: file }, context(dir));
+  }
+  const REVIEW_ASSIGNMENT = [
+    "---",
+    "execute_as: qc-specialist",
+    "delegation: forbidden",
+    "task_category: audit",
+    "working_branch: feature/foo",
+    "budget: 12 file opens / 10 minutes",
+    "return_shape: verdict and findings, empty findings when clean",
+    "---",
+    "",
+    "## Assignment",
+    "",
+  ];
+  const IMPLEMENT_ASSIGNMENT = [
+    "---",
+    "execute_as: fullstack-dev",
+    "delegation: forbidden",
+    "task_category: logic",
+    "working_branch: feature/foo",
+    "---",
+    "",
+    "## Assignment",
+    "",
+  ];
+  const limitsOf = (value: unknown) =>
+    ((value as { runLimits: { id: string; declared: boolean; owner: string; purpose: string; measurementSource: string; recovery: string; declaration: { field: string } }[] }).runLimits);
+
+  test("a review Assignment projects the enforced review-seat limit with its recovery", async () => {
+    const result = await validateAssignment(REVIEW_ASSIGNMENT);
+    expect(result.status).toBe("ok");
+    const limits = limitsOf(result.status === "ok" ? result.data : undefined);
+    expect(limits.map(({ id, declared, declaration }) => ({ id, declared, field: declaration.field })))
+      .toEqual([{ id: "review-seat-expansion", declared: true, field: "budget" }]);
+    expect([limits[0]!.owner, limits[0]!.purpose, limits[0]!.measurementSource, limits[0]!.recovery].every((fact) => fact.trim() !== "")).toBe(true);
+  });
+
+  test("a refusal names the exact limit its missing declaration left undeclared", async () => {
+    const result = await validateAssignment(IMPLEMENT_ASSIGNMENT);
+    expect(result).toMatchObject({ status: "refused", code: "assignment.field.task-budget-missing" });
+    const limits = limitsOf(result.details);
+    expect(limits.map(({ id, declared, declaration }) => ({ id, declared, field: declaration.field })))
+      .toEqual([{ id: "implement-round-capacity", declared: false, field: "task_budget" }]);
+    expect(limits[0]!.recovery).not.toBe("");
+  });
+
+  test("a refused widened budget projects its declaration as unusable", async () => {
+    const widened = REVIEW_ASSIGNMENT.map((line) => line === "budget: 12 file opens / 10 minutes" ? "budget: 20 file opens or 20 minutes" : line);
+    const result = await validateAssignment(widened);
+    expect(result).toMatchObject({ status: "refused", code: "assignment.field.budget-widens" });
+    const limits = limitsOf(result.details);
+    expect(limits.map(({ id, declared, declaration }) => ({ id, declared, field: declaration.field })))
+      .toEqual([{ id: "review-seat-expansion", declared: false, field: "budget" }]);
+  });
+});
+
+describe("roles dispatch delegation authorization", () => {
+  async function runDispatch(lines: string[], sessionIdentity: string | undefined) {
+    const dir = tempRoot();
+    const file = path.join(dir, "assignment.md");
+    writeFileSync(file, lines.join("\n"));
+    const previous = process.env.MSTAR_SESSION_IDENTITY;
+    if (sessionIdentity === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+    else process.env.MSTAR_SESSION_IDENTITY = sessionIdentity;
+    try {
+      return await definition("roles.dispatch").execute({ assignmentFile: file }, context(dir));
+    } finally {
+      if (previous === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+      else process.env.MSTAR_SESSION_IDENTITY = previous;
+    }
+  }
+
+  const MGR_ALLOWED = [
+    "---",
+    "execute_as: mgr",
+    "delegation: allowed",
+    "task_category: coordination",
+    "task_budget: S - single coordination round",
+    "working_branch: feature/foo",
+    "---",
+    "",
+    "## Assignment",
+    "",
+  ];
+  const MGR_DEFAULT = MGR_ALLOWED.filter((line) => line !== "delegation: allowed");
+  const PM_DEFAULT = MGR_DEFAULT.map((line) => line === "execute_as: mgr" ? "execute_as: pm" : line);
+  const LEAF_DEFAULT = [
+    "---",
+    "execute_as: fullstack-dev",
+    "task_category: logic",
+    "task_budget: S - one implementer round",
+    "working_branch: feature/foo",
+    "---",
+    "",
+    "## Assignment",
+    "",
+  ];
+  const violationCodes = (result: CommandEnvelope): string[] => {
+    const violations = result.status === "refused" ? result.details?.violations : undefined;
+    if (!Array.isArray(violations)) return [];
+    return violations.flatMap((violation) =>
+      typeof violation === "object" && violation !== null && "code" in violation && typeof violation.code === "string"
+        ? [violation.code]
+        : []);
+  };
+
+  test("mgr with delegation: allowed requires an orche or pm+orche session identity", async () => {
+    for (const caller of ["orche", "pm+orche", "@ pm + orche"]) {
+      expect((await runDispatch(MGR_ALLOWED, caller)).status, caller).toBe("ok");
+    }
+    const refused = await runDispatch(MGR_ALLOWED, undefined);
+    expect(refused).toMatchObject({ status: "refused", code: "assignment.field.delegation" });
+    if (refused.status !== "refused") throw new Error("expected refused envelope");
+    const violations = (refused.details as { violations: { code: string; fix?: string }[] }).violations;
+    const delegationViolation = violations.find((v) => v.code === "assignment.field.delegation");
+    expect(delegationViolation?.fix).toContain("MSTAR_SESSION_IDENTITY=orche");
+    expect(delegationViolation?.fix).toContain("MSTAR_SESSION_IDENTITY=pm+orche");
+    expect(delegationViolation?.fix).not.toContain("leaf roles");
+  });
+
+  test("derivedDefaults.delegation matches validateAssignmentFields authorization", async () => {
+    const orcheMgr = await runDispatch(MGR_DEFAULT, "orche");
+    expect(orcheMgr.status).toBe("ok");
+    expect(orcheMgr.status === "ok" ? orcheMgr.data : undefined).toMatchObject({ derivedDefaults: { delegation: "allowed" } });
+
+    const pmOrcheMgr = await runDispatch(MGR_DEFAULT, "pm+orche");
+    expect(pmOrcheMgr.status).toBe("ok");
+    expect(pmOrcheMgr.status === "ok" ? pmOrcheMgr.data : undefined).toMatchObject({ derivedDefaults: { delegation: "allowed" } });
+
+    const unsetMgr = await runDispatch(MGR_DEFAULT, undefined);
+    expect(unsetMgr).toMatchObject({ status: "refused", code: "dispatch.target.mgr-unauthorized" });
+    expect(violationCodes(unsetMgr)).toContain("dispatch.target.mgr-unauthorized");
+
+    const orchePm = await runDispatch(PM_DEFAULT, "orche");
+    expect(orchePm).toMatchObject({ status: "refused", code: "dispatch.target.invalid" });
+    expect(violationCodes(orchePm)).toContain("dispatch.target.invalid");
+
+    const orcheLeaf = await runDispatch(LEAF_DEFAULT, "orche");
+    expect(orcheLeaf.status).toBe("ok");
+    expect(orcheLeaf.status === "ok" ? orcheLeaf.data : undefined).toMatchObject({ derivedDefaults: { delegation: "forbidden" } });
+
+    const unsetLeaf = await runDispatch(LEAF_DEFAULT, undefined);
+    expect(unsetLeaf.status).toBe("ok");
+    expect(unsetLeaf.status === "ok" ? unsetLeaf.data : undefined).toMatchObject({ derivedDefaults: { delegation: "forbidden" } });
+  });
+});
+
+describe("validation family navigation", () => {
+  test("every validation outcome has an explicit wrapped classification", () => {
+    const ids = getCommandDefinitions()
+      .filter((definition) => ["roles.dispatch", "worktree.verify", "worktree.qc-alignment", "review.seats", "lint", "roles.validate", "roles.direct", "review.validate-qc-report"].includes(definition.id))
+      .map((definition) => definition.id);
+    assertFamilyInventory(ids);
+    for (const id of ids) assertWrapperOutcome(id);
   });
 });

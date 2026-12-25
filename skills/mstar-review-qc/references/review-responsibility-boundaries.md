@@ -31,7 +31,7 @@ Acceptance procedure, report and narrow execution exception → `skills/pm/refer
 Per-task spec/quality closes in L2 when selected. QC seats review changed cross-task interfaces for gaps L2 could not see; full dual denotes two seats, not full scope, so do not repeat unchanged L2 work or survey the repository.
 
 - **Test-evidence check:** L2 judges whether affected executable behavior has pre-written, tamper-locked black-box `contract-integration`/`hermetic-e2e` evidence (or justified zero-mock `invariant-unit`) plus Ability-to-Fail proof for `irreversible-contract` plans. L3 checks the plan diff for uncovered cross-task boundaries and test-quality gaps while consuming L1/L2 evidence instead of running tests or repeating task review.
-- **What counts as coverage:** mock-heavy white-box mirror tests, or tests that only pin wording/source shape, echo values, duplicate a producer check, or depend on platform bytes do not count (`mstar-coding-behavior` § Evidence); docs/policy use scoped evidence instead.
+- **What counts as coverage:** mock-heavy white-box mirror tests, or tests that only pin wording/source shape, echo values, duplicate a producer check or another layer, add twin files, or depend on platform bytes do not count (`mstar-coding-behavior` § Evidence); docs/policy use scoped evidence instead.
 - **Planning-doc attribution:** for touched planning documents (delivery compass, plans, specs, knowledge), both seats verify local edit attribution (seat, model, ISO-8601 timestamp, iteration), recording `unknown` when a model ID is unavailable rather than guessing. Report concrete gaps in reviewed scope, not automatic missing-test findings.
 
 ## Default finding bar (L2 + L3)

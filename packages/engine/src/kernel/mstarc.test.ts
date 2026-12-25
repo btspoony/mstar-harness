@@ -16,8 +16,13 @@ import {
   MSTARC_ARCHITECTURE_DENY_IMPORT_KEY,
   MSTARC_NOTES_DIR_KEY,
   MSTARC_PROCESS_LANG_KEY,
+  MSTARC_TESTING_ACCRETION_RATIO_KEY,
+  MSTARC_TESTING_BLOATED_FILE_GROWTH_KEY,
   MSTARC_TESTING_INVARIANT_PATHS_KEY,
+  MSTARC_TESTING_MAX_TEST_FILE_LINES_KEY,
+  MSTARC_TESTING_MAX_TEST_TO_PROD_RATIO_KEY,
   MSTARC_TESTING_RATCHET_KEY,
+  MSTARC_TESTING_TWIN_FILE_KEY,
   MSTARC_TRACKED_LANG_KEY,
   PROCESS_LANGUAGES,
   TESTING_RATCHET_MODES,
@@ -277,6 +282,95 @@ describe("parseMstarc [testing] section", () => {
     const dir = mkdtempSync(join(tmpdir(), "mstar-mstarc-testing-err-"));
     writeFileSync(join(dir, ".mstarc"), "[testing]\nratchet=strict\n", "utf8");
     expect(() => loadMstarc(dir, dir)).toThrow(TestingConfigError);
+  });
+
+  test("exports and parses all five test-hygiene v2 keys with inline comments", () => {
+    expect(MSTARC_TESTING_TWIN_FILE_KEY).toBe("twin_file");
+    expect(MSTARC_TESTING_BLOATED_FILE_GROWTH_KEY).toBe("bloated_file_growth");
+    expect(MSTARC_TESTING_MAX_TEST_FILE_LINES_KEY).toBe("max_test_file_lines");
+    expect(MSTARC_TESTING_ACCRETION_RATIO_KEY).toBe("accretion_ratio");
+    expect(MSTARC_TESTING_MAX_TEST_TO_PROD_RATIO_KEY).toBe("max_test_to_prod_ratio");
+
+    const parsed = parseMstarc(
+      [
+        "[testing]",
+        "ratchet = warn ; master mode",
+        "twin_file = error ; duplicate stems",
+        "bloated_file_growth = off ; oversized files",
+        "max_test_file_lines = 1200 ; positive int",
+        "accretion_ratio = error ; net test/prod ratio",
+        "max_test_to_prod_ratio = 2.25 ; positive decimal",
+      ].join("\n"),
+    );
+    expect(parsed.testing).toEqual({
+      ratchet: "warn",
+      twinFile: "error",
+      bloatedFileGrowth: "off",
+      maxTestFileLines: 1200,
+      accretionRatio: "error",
+      maxTestToProdRatio: 2.25,
+    });
+
+    expect(parseMstarc("[testing]\nmax_test_to_prod_ratio=.5 ; leading dot\n").testing).toEqual({
+      maxTestToProdRatio: 0.5,
+    });
+    expect(parseMstarc("[testing]\nmax_test_to_prod_ratio=3 ; whole number\n").testing).toEqual({
+      maxTestToProdRatio: 3,
+    });
+    expect(parseMstarc("[testing]\ntwin_file= ; empty\nmax_test_file_lines= ; empty\n").testing).toBeUndefined();
+  });
+
+  test("rejects invalid mode, line ceiling, and ratio values with actionable TestingConfigError", () => {
+    const modeKeys = [
+      MSTARC_TESTING_TWIN_FILE_KEY,
+      MSTARC_TESTING_BLOATED_FILE_GROWTH_KEY,
+      MSTARC_TESTING_ACCRETION_RATIO_KEY,
+    ];
+    for (const key of modeKeys) {
+      let caught: unknown;
+      try {
+        parseMstarc(`[testing]\n${key}=strict\n`);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(TestingConfigError);
+      const err = caught as TestingConfigError;
+      expect(err.code).toBe("testing.invalid-value");
+      expect(err.message).toContain(key);
+      expect(err.message).toContain("strict");
+      expect(err.recovery).toContain(key);
+      expect(err.recovery).toContain(`${key}=warn`);
+    }
+
+    const badInts = ["0", "-5", "1.5", "01500", "1500px", "9007199254740993", "NaN", "Infinity"];
+    for (const bad of badInts) {
+      let caught: unknown;
+      try {
+        parseMstarc(`[testing]\nmax_test_file_lines=${bad}\n`);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(TestingConfigError);
+      const err = caught as TestingConfigError;
+      expect(err.code).toBe("testing.invalid-value");
+      expect(err.message).toContain("max_test_file_lines");
+      expect(err.recovery).toContain("max_test_file_lines=1500");
+    }
+
+    const badRatios = ["0", "0.0", ".0", "-1.5", "NaN", "Infinity", "-Infinity", "0x10", "1e2", "1.5x", "1."];
+    for (const bad of badRatios) {
+      let caught: unknown;
+      try {
+        parseMstarc(`[testing]\nmax_test_to_prod_ratio=${bad}\n`);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(TestingConfigError);
+      const err = caught as TestingConfigError;
+      expect(err.code).toBe("testing.invalid-value");
+      expect(err.message).toContain("max_test_to_prod_ratio");
+      expect(err.recovery).toContain("max_test_to_prod_ratio=1.5");
+    }
   });
 });
 
