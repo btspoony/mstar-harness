@@ -584,7 +584,13 @@ const ROLLOUT_PROBE_DISMISSAL_TAIL = "(?:out of scope|not applicable|n\\/a|none|
  * outside `Non-goals`. Rejects empty headings, bare labels, and disclaimer phrasings (including parenthetical N/A,
  * auxiliary/modifier disclaimers, and "no/without a <keyword>"), while preserving concrete probes mentioning "none"/"without". */
 function hasRolloutProbeDeclaration(visible: readonly string[], keyword: RegExp): boolean {
-  const leadNegation = new RegExp(`\\b(?:no|without)\\s+(?:(?:an?|the)\\s+)?(?:${keyword.source})\\b`, "i");
+  // see docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md - Only treat "no/without <keyword>"
+  // as a disclaimer when it ends the clause or introduces a copula/absence verb, so result nouns like "no rollback errors"
+  // or "no rollback residue" stay accepted.
+  const leadNegation = new RegExp(
+    `\\b(?:no|without)\\s+(?:(?:an?|the)\\s+)?(?:${keyword.source})(?:\\s+(?:probe|proof|plan|test))?(?=\\s*(?:$|[.,;:!?\\)\\]]|(?:is|are|was|were|exists?|needed|required|planned|included|provided|here)\\b))`,
+    "i",
+  );
   const leadLabel = new RegExp(`^[-*+]?\\s*(?:${keyword.source})(?:\\s+(?:probe|proof|plan|test))?\\s*[:=\\-\u2014\u2013]*\\s*`, "i");
   const standaloneDisclaimer = new RegExp(`^\\(?\\s*${ROLLOUT_PROBE_DISMISSAL_TAIL}\\s*\\)?\\s*[.!]*\\s*$`, "i");
   const clauseDisclaimer = new RegExp(

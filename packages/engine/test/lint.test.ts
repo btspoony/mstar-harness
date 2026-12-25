@@ -3007,6 +3007,15 @@ The frontmatter reader stays the admission seam.
 
     const concreteNoneWithoutRev = `${TWO_GOALS}\n\n## Architecture\n\n- Rollback migration without data loss; none of the existing rows are dropped.\n\n${table(revRows)}\n`;
     expect(planQualityBar(tracePlan(concreteNoneWithoutRev, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual")).violations).toEqual([]);
+
+    const noRollbackErrors = `${TWO_GOALS}\n\n## Architecture\n\n- Rollback probe: restore the snapshot, restart v1, and verify no rollback errors are logged.\n\n${table(revRows)}\n`;
+    expect(planQualityBar(tracePlan(noRollbackErrors, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual")).violations).toEqual([]);
+
+    const noRollbackResidue = `${TWO_GOALS}\n\n## Rollback probe\n\nMigrate back with no rollback residue: restore the v1 snapshot and verify row counts.\n\n${table(revRows)}\n`;
+    expect(planQualityBar(tracePlan(noRollbackResidue, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual")).violations).toEqual([]);
+
+    const noAtfBypass = `${TWO_GOALS}\n\n## Ability-to-Fail\n\nBreak the guard with no Ability-to-Fail bypass and confirm the contract fails.\n\n${table(irrRows)}\n`;
+    expect(planQualityBar(tracePlan(noAtfBypass, `${VISUAL_DECLARATIONS}\nrollout_safety: irreversible-contract`, "visual")).violations).toEqual([]);
   });
 
   test("rollout_safety accepts filled Rollback probe and Ability-to-Fail sections without repeating the keyword", () => {
