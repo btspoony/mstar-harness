@@ -1173,6 +1173,29 @@ describe("write gate - opt-in tamper-lock", () => {
     expect(allowed.stdout).toBe("");
     expect(allowed.stderr).toBe("");
   });
+
+  test("manifest-less git repo still anchors relative MSTAR_LOCKED_PATHS to git toplevel from a subdirectory", () => {
+    const root = lockRepo("wgate-env-no-manifest-");
+    expect(spawnSync("git", ["init", "-q"], { cwd: root }).status).toBe(0);
+    const subCwd = join(root, "src");
+
+    const blocked = runGate(
+      writeEvent({ file_path: "../scripts/check.sh", content: "tamper" }, subCwd),
+      { env: { MSTAR_LOCKED_PATHS: "scripts/check.sh" } },
+    );
+    expect(blocked.exitCode).toBe(2);
+    expect(blocked.stdout).toBe("");
+    expect(blocked.stderr).toContain("[Morning Star write gate] blocked Write to scripts/check.sh");
+    expect(blocked.stderr).toContain("[high] write.tamper-lock:");
+
+    const allowed = runGate(
+      writeEvent({ file_path: "app.ts", content: "export const ok = true;\n" }, subCwd),
+      { env: { MSTAR_LOCKED_PATHS: "scripts/check.sh" } },
+    );
+    expect(allowed.exitCode).toBe(0);
+    expect(allowed.stdout).toBe("");
+    expect(allowed.stderr).toBe("");
+  });
 });
 
 describe("write gate - Rex status permission blocks", () => {

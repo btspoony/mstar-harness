@@ -737,7 +737,9 @@ try {
   const cwdManifestRoot = cwdResolved.sources.length > 0 ? cwdResolved.activeRoot : null;
   const cwdCheckoutRoot =
     envPaths.length > 0
-      ? (cwdResolved.activeRoot ?? resolve(cwd))
+      ? (cwdResolved.activeRoot ??
+        resolveGitToplevelCached(nearestExistingCanonicalDir(cwd) ?? resolve(cwd), caches.toplevel) ??
+        resolve(cwd))
       : cwdManifestRoot;
   const canonicalCwdRoot = cwdCheckoutRoot !== null ? canonicalizeExistingPath(cwdCheckoutRoot) : null;
 

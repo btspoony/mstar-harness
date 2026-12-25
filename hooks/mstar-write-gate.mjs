@@ -14107,7 +14107,7 @@ try {
   const envPaths = parseEnvLockedPaths(process.env.MSTAR_LOCKED_PATHS);
   const cwdResolved = resolveManifestSourcesForDir(cwd, caches);
   const cwdManifestRoot = cwdResolved.sources.length > 0 ? cwdResolved.activeRoot : null;
-  const cwdCheckoutRoot = envPaths.length > 0 ? cwdResolved.activeRoot ?? resolve10(cwd) : cwdManifestRoot;
+  const cwdCheckoutRoot = envPaths.length > 0 ? cwdResolved.activeRoot ?? resolveGitToplevelCached(nearestExistingCanonicalDir(cwd) ?? resolve10(cwd), caches.toplevel) ?? resolve10(cwd) : cwdManifestRoot;
   const canonicalCwdRoot = cwdCheckoutRoot !== null ? canonicalizePath(cwdCheckoutRoot) : null;
   const cwdSourceKeys = new Set;
   let cwdManifestEntries = [];
