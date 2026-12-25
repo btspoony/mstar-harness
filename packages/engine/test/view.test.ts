@@ -5,8 +5,11 @@ import { dirname, join } from "node:path";
 import {
   appendOwnerDecision,
   buildPacketIndex,
+  buildViewDeeplinkPath,
+  encodeViewRelPath,
   extractDecisions,
   extractPendingDecisions,
+  pickPrimaryViewFile,
   readOwnerDecisions,
   renderViewMarkdown,
   resolveViewResource,
@@ -1812,5 +1815,180 @@ describe("resolveViewResource", () => {
         "view.sensitive-path",
       );
     }
+  });
+});
+
+describe("shared view helpers", () => {
+  test("encodeViewRelPath and buildViewDeeplinkPath encode segments while preserving slashes", () => {
+    expect(encodeViewRelPath("2026-12-23/demo plan/v1#draft")).toBe("2026-12-23/demo%20plan/v1%23draft");
+    expect(buildViewDeeplinkPath("notes", "2026-12-23/demo plan/概览")).toBe(
+      `/p/notes/2026-12-23/demo%20plan/${encodeURIComponent("概览")}`,
+    );
+    expect(buildViewDeeplinkPath("evidence", "20261222-checkout-verify")).toBe(
+      "/p/evidence/20261222-checkout-verify",
+    );
+  });
+
+  test("pickPrimaryViewFile prefers highest pN prototype, then goal-contract.md, then first markdown, then first visible", () => {
+    const packetRel = "2026-12-23/bundle";
+    const ownerDecisions = { relPath: `${packetRel}/owner-decisions.md`, kind: "markdown" as const };
+    const guideHtml = { relPath: `${packetRel}/guides/demo.html`, kind: "prototype" as const, revision: "p99" };
+    const unrankedProto = { relPath: `${packetRel}/prototypes/overview.html`, kind: "prototype" as const };
+    const p2 = { relPath: `${packetRel}/prototypes/p2.html`, kind: "prototype" as const, revision: "p2" };
+    const p10 = { relPath: `${packetRel}/prototypes/p10.html`, kind: "prototype" as const, revision: "p10" };
+    const contract = { relPath: `${packetRel}/Goal-Contract.md`, kind: "markdown" as const };
+    const digest = { relPath: `${packetRel}/digest.md`, kind: "markdown" as const };
+    const shot = { relPath: `${packetRel}/captures/cp1.png`, kind: "image" as const };
+
+    expect(
+      pickPrimaryViewFile({
+        relPath: packetRel,
+        files: [ownerDecisions, guideHtml, unrankedProto, p2, p10, contract, digest, shot],
+      }),
+    ).toBe(p10);
+    expect(
+      pickPrimaryViewFile({
+        relPath: packetRel,
+        files: [ownerDecisions, guideHtml, unrankedProto, contract, digest],
+      }),
+    ).toBe(unrankedProto);
+    expect(
+      pickPrimaryViewFile({
+        relPath: packetRel,
+        files: [ownerDecisions, guideHtml, digest, contract, shot],
+      }),
+    ).toBe(contract);
+    expect(
+      pickPrimaryViewFile({
+        relPath: packetRel,
+        files: [ownerDecisions, guideHtml, shot, digest],
+      }),
+    ).toBe(digest);
+    expect(
+      pickPrimaryViewFile({
+        relPath: packetRel,
+        files: [ownerDecisions, shot],
+      }),
+    ).toBe(shot);
+    expect(
+      pickPrimaryViewFile({
+        relPath: packetRel,
+        files: [ownerDecisions],
+      }),
+    ).toBeUndefined();
+  });
+});
+
+describe("packet summary metadata", () => {
+  test("extracts latestCheckpoint and deduplicated openMemoCount across manifest memos and steering files", () => {
+    const harnessDir = makeHarness();
+    const manifest = {
+      ...EVIDENCE_MANIFEST,
+      attempts: [
+        { attempt_id: "a1", cp: "CP1", verdict: "on-track" },
+        { attempt_id: "a2", cp: "CP2", verdict: "on-track" },
+      ],
+      memos: [
+        { memo_id: "memo-001", status: "open" },
+        { memo_id: "memo-003", status: "open" },
+        { memo_id: "   ", status: "open" },
+        { memo_id: "memo-closed", status: "resolved" },
+      ],
+    };
+    writeFixture(harnessDir, "evidence/20261224-dedup/manifest.json", JSON.stringify(manifest));
+    writeFixture(harnessDir, "evidence/20261224-dedup/digest.md", "# Dedup\n");
+    writeFixture(harnessDir, "evidence/20261224-dedup/steering/memo-001.md", OPEN_MEMO);
+    writeFixture(harnessDir, "evidence/20261224-dedup/steering/memo-002.md", RESOLVED_MEMO);
+    writeFixture(
+      harnessDir,
+      "evidence/20261224-dedup/steering/legacy-open.md",
+      "# Legacy Memo\n\nmemo_id: memo-legacy\nstatus: open\n\n## Finding\n\nDetails.\n",
+    );
+    writeFixture(
+      harnessDir,
+      "evidence/20261224-dedup/steering/no-id.md",
+      "---\nstatus: open\n---\n# Unnamed\n",
+    );
+    writeFixture(
+      harnessDir,
+      "evidence/20261224-steering-only/steering/only-open.md",
+      OPEN_MEMO.replace("memo-001", "memo-only"),
+    );
+    writeFixture(
+      harnessDir,
+      "evidence/20261224-steering-only/steering/only-resolved.md",
+      RESOLVED_MEMO,
+    );
+    writeFixture(harnessDir, "notes/2026-12-24/bundle/lead-design.md", "# Notes Bundle\n");
+    writeFixture(harnessDir, "notes/2026-12-24/standalone.md", "# Standalone\n");
+    writeFixture(harnessDir, "iterations/iter-20261224-demo/delivery-compass.md", "# Iter\n");
+
+    const packets = buildPacketIndex(resolveViewRoots(harnessDir));
+    const dedup = packets.find((p) => p.bundleId === "evidence:20261224-dedup");
+    expect(dedup?.evidence?.latestCheckpoint).toBe("CP2");
+    expect(dedup?.evidence?.openMemoCount).toBe(5);
+    expect(dedup?.openMemoCount).toBe(5);
+
+    const steeringOnly = packets.find((p) => p.bundleId === "evidence:20261224-steering-only");
+    expect(steeringOnly?.evidence).toBeUndefined();
+    expect(steeringOnly?.openMemoCount).toBe(1);
+
+    expect(packets.find((p) => p.bundleId === "notes:2026-12-24/bundle")?.openMemoCount).toBe(0);
+    expect(packets.find((p) => p.bundleId === "notes:2026-12-24/standalone.md")?.openMemoCount).toBe(0);
+    expect(packets.find((p) => p.bundleId === "iterations:iter-20261224-demo")?.openMemoCount).toBe(0);
+  });
+
+  test("computes updatedAt from manifest.updated_at, owner-decisions.md mtime, and standalone file mtime while ignoring symlinks", () => {
+    const harnessDir = makeHarness();
+    const tOld = new Date("2026-12-01T00:00:00.000Z");
+    const tDecisions = new Date("2026-12-05T12:00:00.000Z");
+    const manifestIso = "2026-12-10T08:30:00.000Z";
+    const tStandalone = new Date("2026-12-03T06:15:00.000Z");
+
+    const notesDir = join(harnessDir, "notes/2026-12-24/decisions-mtime");
+    writeFixture(harnessDir, "notes/2026-12-24/decisions-mtime/goal-contract.md", GOAL_CONTRACT);
+    writeFixture(harnessDir, "notes/2026-12-24/decisions-mtime/owner-decisions.md", "# Decisions\n");
+    utimesSync(join(notesDir, "goal-contract.md"), tOld, tOld);
+    utimesSync(join(notesDir, "owner-decisions.md"), tDecisions, tDecisions);
+    utimesSync(notesDir, tOld, tOld);
+
+    const evidenceDir = join(harnessDir, "evidence/20261224-manifest-ts");
+    writeFixture(
+      harnessDir,
+      "evidence/20261224-manifest-ts/manifest.json",
+      JSON.stringify({ ...EVIDENCE_MANIFEST, updated_at: manifestIso }),
+    );
+    writeFixture(harnessDir, "evidence/20261224-manifest-ts/digest.md", "# Digest\n");
+    utimesSync(join(evidenceDir, "manifest.json"), tOld, tOld);
+    utimesSync(join(evidenceDir, "digest.md"), tOld, tOld);
+    utimesSync(evidenceDir, tOld, tOld);
+
+    const symlinkDir = join(harnessDir, "notes/2026-12-24/symlink-decisions");
+    writeFixture(harnessDir, "notes/2026-12-24/symlink-decisions/lead-design.md", "# Lead\n");
+    const outsideDecisions = join(dirname(harnessDir), "outside-decisions.md");
+    writeFileSync(outsideDecisions, "# External\n", "utf8");
+    const tFuture = new Date("2026-12-29T00:00:00.000Z");
+    utimesSync(outsideDecisions, tFuture, tFuture);
+    symlinkSync(outsideDecisions, join(symlinkDir, "owner-decisions.md"));
+    utimesSync(join(symlinkDir, "lead-design.md"), tOld, tOld);
+    utimesSync(symlinkDir, tOld, tOld);
+
+    const standalonePath = join(harnessDir, "notes/2026-12-24/solo.md");
+    writeFixture(harnessDir, "notes/2026-12-24/solo.md", "# Solo\n");
+    utimesSync(standalonePath, tStandalone, tStandalone);
+
+    const packets = buildPacketIndex(resolveViewRoots(harnessDir));
+    expect(packets.find((p) => p.bundleId === "notes:2026-12-24/decisions-mtime")?.updatedAt).toBe(
+      tDecisions.toISOString(),
+    );
+    expect(packets.find((p) => p.bundleId === "evidence:20261224-manifest-ts")?.updatedAt).toBe(
+      manifestIso,
+    );
+    expect(packets.find((p) => p.bundleId === "notes:2026-12-24/symlink-decisions")?.updatedAt).toBe(
+      tOld.toISOString(),
+    );
+    expect(packets.find((p) => p.bundleId === "notes:2026-12-24/solo.md")?.updatedAt).toBe(
+      tStandalone.toISOString(),
+    );
   });
 });
