@@ -12510,7 +12510,7 @@ function displaySafe(text) {
 init_index_m2zpds8f();
 init_index_x714xgqx();
 
-// packages/engine/dist/chunks/index-4ytt2037.js
+// packages/engine/dist/chunks/index-htserf8r.js
 init_index_m2zpds8f();
 init_index_x714xgqx();
 init_index_tantmj5k();
@@ -12540,7 +12540,7 @@ var TRACE_SEPARATOR_REFUSAL = {
 // packages/engine/dist/chunks/index-gh8yhex9.js
 init_index_m2zpds8f();
 
-// packages/engine/dist/chunks/index-4ytt2037.js
+// packages/engine/dist/chunks/index-htserf8r.js
 import { existsSync as existsSync4, readFileSync as readFileSync6, readdirSync as readdirSync2, realpathSync as realpathSync4 } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, relative as relative4, resolve as resolve24, sep as sep32 } from "node:path";
@@ -13358,7 +13358,6 @@ function validateLockedPathsManifestObject2(parsed) {
     ...unlockedRecords === undefined ? {} : { unlocked_records: unlockedRecords }
   };
 }
-var JOURNEY_MAX_BUFFER_BYTES2 = 10 * 1024 * 1024;
 
 // packages/engine/dist/domains/workflow/index.js
 init_index_tantmj5k();

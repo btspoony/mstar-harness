@@ -2987,4 +2987,3 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
 export * from "./verification-lock.js";
 export * from "./verification-probe.js";
 export * from "./verification-cockpit.js";
-export * from "./verification-journey.js";

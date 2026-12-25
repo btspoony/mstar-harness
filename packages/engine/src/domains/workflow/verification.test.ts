@@ -10,7 +10,6 @@ import {
   VerificationError,
   type VerificationErrorCode,
   bootstrapVerification,
-  buildHermeticJourneyEnv,
   buildVerificationPacket,
   detectUnitOnlyBehavioralProbe,
   doctorVerification,
@@ -18,14 +17,17 @@ import {
   initVerification,
   inspectVerification,
   lockVerificationTests,
-  prepareJourneyExecution,
   recordVerification,
-  recordVerificationJourney,
   redactVerificationSecrets,
   resolveSteeringMemo,
   unlockVerificationTests,
   validateLockedPathsManifestObject,
 } from "./verification.js";
+import {
+  buildHermeticJourneyEnv,
+  prepareJourneyExecution,
+  recordVerificationJourney,
+} from "./verification-journey.js";
 import { MAX_STATUS_CONTENT_LENGTH } from "./gates.js";
 
 const TEMP_DIRS: string[] = [];

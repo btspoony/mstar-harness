@@ -38,3 +38,4 @@ export * from "./sdd.js";
 export * from "./review-selection.js";
 export * from "./guard-facts.js";
 export * from "./verification.js";
+export * from "./verification-journey.js";
