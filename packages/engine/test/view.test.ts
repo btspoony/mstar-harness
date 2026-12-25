@@ -16,9 +16,9 @@ import {
   type ViewResourceResult,
   type ViewRoot,
   type ViewRoots,
-} from "./index.js";
-import { resolveIterationDir, resolveNotesDir } from "../../kernel/path.js";
-import { initVerification, recordVerification } from "../workflow/verification.js";
+} from "../src/domains/view/index.js";
+import { resolveIterationDir, resolveNotesDir } from "../src/kernel/path.js";
+import { initVerification, recordVerification } from "../src/domains/workflow/verification.js";
 
 const tempRoots: string[] = [];
 

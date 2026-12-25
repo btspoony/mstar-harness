@@ -53,7 +53,7 @@ import {
   normalizeWorkflowNotesCoverage,
   workflowNotesLedgerPath,
   type WorkflowNote,
-} from "./execution-ledgers.js";
+} from "../src/domains/workflow/execution-ledgers.js";
 import {
   bindExecutionSession,
   createExecutionWorkflow,
@@ -61,13 +61,13 @@ import {
   type ExecutionCaller,
   type ExecutionContext,
   type ExecutionSessionRef,
-} from "./execution-store.js";
-import { initializeStore, storeDbPath, type StoreContext } from "../../kernel/store-db.js";
-import type { WorkflowEntry } from "./status.js";
-import type { WorkflowSnapshot } from "./workflow.js";
+} from "../src/domains/workflow/execution-store.js";
+import { initializeStore, storeDbPath, type StoreContext } from "../src/kernel/store-db.js";
+import type { WorkflowEntry } from "../src/domains/workflow/status.js";
+import type { WorkflowSnapshot } from "../src/domains/workflow/workflow.js";
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "mstar-execution-ledgers-")));
-const SRC_DIR = dirname(fileURLToPath(import.meta.url));
+const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), "../src/domains/workflow");
 afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });

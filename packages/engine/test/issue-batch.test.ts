@@ -5,17 +5,16 @@ import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { resolveCollaborationLocation } from "../../kernel/collaboration-identity.js";
-import { derivedOperationUuid } from "../../kernel/composite-identity.js";
-import { recordIssueMove } from "../../application/cross-authority-move.js";
-import { initializeStore, MIGRATIONS, StoreError, type StoreContext, type StoreDb } from "../../kernel/store-db.js";
-import { ensureCollaborationAuthority } from "../../application/store-activation.js";
-import { batchIssues } from "../../application/issue-batch.js";
-import type { IssueBatchReceipt } from "./issue-batch.js";
-import { ISSUE_BATCH_LIMIT, ISSUE_BATCH_OPS, ISSUE_BATCH_SCHEMA, issuePayloadSchema, parseIssuePayload } from "./issue-payload-schema.js";
-import { IssueError, appendOccurrence, captureIssue, closeIssue, getIssue, linkIssue, triageIssue, type CaptureInput, type OccurrenceInput } from "../../application/issue-use-cases.js";
-import * as issueBodies from "../../application/issue-use-cases.js";
-import { addMilestone } from "../../application/issue-use-cases.js";
+import { resolveCollaborationLocation } from "../src/kernel/collaboration-identity.js";
+import { derivedOperationUuid } from "../src/kernel/composite-identity.js";
+import { recordIssueMove } from "../src/application/cross-authority-move.js";
+import { initializeStore, MIGRATIONS, StoreError, type StoreContext, type StoreDb } from "../src/kernel/store-db.js";
+import { ensureCollaborationAuthority } from "../src/application/store-activation.js";
+import { batchIssues } from "../src/application/issue-batch.js";
+import type { IssueBatchReceipt } from "../src/domains/issue/issue-batch.js";
+import { ISSUE_BATCH_LIMIT, ISSUE_BATCH_OPS, ISSUE_BATCH_SCHEMA, issuePayloadSchema, parseIssuePayload } from "../src/domains/issue/issue-payload-schema.js";
+import { IssueError, appendOccurrence, captureIssue, closeIssue, getIssue, linkIssue, triageIssue, type CaptureInput, type OccurrenceInput } from "../src/application/issue-use-cases.js";
+import { addMilestone } from "../src/application/issue-use-cases.js";
 
 const root = mkdtempSync(join(tmpdir(), "issue-batch-"));
 const context: StoreContext = { harnessDir: join(root, ".mstar") };
@@ -213,103 +212,69 @@ describe("local issue batch", () => {
     expect(storedOperation(derivedOperationUuid("issue-batch:batch-rollback:0"))).toBeUndefined();
   });
 
-  test("a StoreError from an item body keeps its code and details and gains the failing index", async () => {
-    const issue = await seedIssue("occ-store-error", identity("store-error"));
-    const before = revision();
-    const issuesBefore = issueCount();
-    const bodySpy = spyOn(issueBodies, "triageIssueOn").mockImplementation(() => {
-      throw new StoreError(
-        "collaboration.operation-partial",
-        "the record is frozen by an in-flight move; nothing was changed.",
-        { phase: "switched" },
-      );
-    });
-    try {
-      const failure = await batchIssues(
-        context,
-        {
-          version: 1,
-          operations: [
-            { op: "add", capture: capture("occ-store-error-member", identity("store-error-member")) },
-            { op: "triage", id: issue.issueId, triage: { reason: "frozen record" }, expect: 1 },
-          ],
-        },
-        { operationId: "batch-store-error", actor: "pm" },
-      ).catch((error: unknown) => error as StoreError);
-      expect(failure).toBeInstanceOf(StoreError);
-      expect(failure).toMatchObject({
-        code: "collaboration.operation-partial",
-        details: { phase: "switched", index: 1, op: "triage", issueId: issue.issueId },
+  test("a move-frozen record refuses as the coded move refusal, preserving phase and failing item details", async () => {
+    for (const [phaseIndex, phase] of (["staged", "switched"] as const).entries()) {
+      const issue = await seedIssue(`occ-move-frozen-${phase}`, identity(`move-frozen-${phase}`));
+      const before = revision();
+      const issuesBefore = issueCount();
+      const move = recordIssueMove(db, {
+        operationId: `batch-move-freeze-${phase}`,
+        role: "source",
+        route: "local-remote",
+        requestHash: `request-hash-${phase}`,
+        issueRef: `mstar:issue:33333333-3333-4333-8333-33333333333${phaseIndex}`,
+        sourceIssueId: issue.issueId,
+        destinationIssueId: null,
+        sourceAuthority: "github.com/acme/source",
+        destinationAuthority: "github.com/acme/destination",
+        actor: "pm",
+        reason: "fixture",
+        phase,
+        payloadJson: "{}",
+        payloadDigest: "digest",
+        stagedCounts: "{}",
+        sourceStoreId: "store-one",
+        sourceEpoch: 1,
+        removedSyncRows: 0,
       });
-    } finally {
-      bodySpy.mockRestore();
+      try {
+        const failure = (await batchIssues(
+          context,
+          {
+            version: 1,
+            operations: [
+              { op: "add", capture: capture(`occ-move-frozen-member-${phase}`, identity(`move-frozen-member-${phase}`)) },
+              { op: "triage", id: issue.issueId, triage: { reason: "frozen record" }, expect: 1 },
+            ],
+          },
+          { operationId: `batch-move-frozen-${phase}`, actor: "pm" },
+        ).catch((error: unknown) => error)) as StoreError;
+        expect(failure).toBeInstanceOf(StoreError);
+        expect(failure).toMatchObject({
+          code: "collaboration.operation-partial",
+          details: {
+            cause: "issue.move-in-progress",
+            index: 1,
+            op: "triage",
+            issueId: issue.issueId,
+            blocking_moves: [
+              expect.objectContaining({
+                operation_id: move.operationId,
+                source_issue_id: issue.issueId,
+                phase,
+              }),
+            ],
+          },
+        });
+        expect(String(failure.details?.recovery)).toContain("Reissue the move to finish it");
+      } finally {
+        db.prepare("delete from issue_moves where operation_id = ?").run(move.operationId);
+      }
+      expect(revision()).toBe(before);
+      expect(issueCount()).toBe(issuesBefore);
+      expect(storedOperation(`batch-move-frozen-${phase}`)).toBeUndefined();
+      expect(storedOperation(derivedOperationUuid(`issue-batch:batch-move-frozen-${phase}:0`))).toBeUndefined();
     }
-    expect(revision()).toBe(before);
-    expect(issueCount()).toBe(issuesBefore);
-    expect(storedOperation("batch-store-error")).toBeUndefined();
-  });
-
-  test("a move-frozen record refuses as the coded move refusal, named by the failing item", async () => {
-    const issue = await seedIssue("occ-move-frozen", identity("move-frozen"));
-    const before = revision();
-    const issuesBefore = issueCount();
-    const move = recordIssueMove(db, {
-      operationId: "batch-move-freeze",
-      role: "source",
-      route: "local-remote",
-      requestHash: "request-hash",
-      issueRef: "mstar:issue:33333333-3333-4333-8333-333333333333",
-      sourceIssueId: issue.issueId,
-      destinationIssueId: null,
-      sourceAuthority: "github.com/acme/source",
-      destinationAuthority: "github.com/acme/destination",
-      actor: "pm",
-      reason: "fixture",
-      phase: "staged",
-      payloadJson: "{}",
-      payloadDigest: "digest",
-      stagedCounts: "{}",
-      sourceStoreId: "store-one",
-      sourceEpoch: 1,
-      removedSyncRows: 0,
-    });
-    try {
-      const failure = (await batchIssues(
-        context,
-        {
-          version: 1,
-          operations: [
-            { op: "add", capture: capture("occ-move-frozen-member", identity("move-frozen-member")) },
-            { op: "triage", id: issue.issueId, triage: { reason: "frozen record" }, expect: 1 },
-          ],
-        },
-        { operationId: "batch-move-frozen", actor: "pm" },
-      ).catch((error: unknown) => error)) as StoreError;
-      expect(failure).toBeInstanceOf(StoreError);
-      expect(failure).toMatchObject({
-        code: "collaboration.operation-partial",
-        details: {
-          cause: "issue.move-in-progress",
-          index: 1,
-          op: "triage",
-          issueId: issue.issueId,
-          blocking_moves: [
-            expect.objectContaining({
-              operation_id: move.operationId,
-              source_issue_id: issue.issueId,
-              phase: "staged",
-            }),
-          ],
-        },
-      });
-      expect(String(failure.details?.recovery)).toContain("Reissue the move to finish it");
-    } finally {
-      db.prepare("delete from issue_moves where operation_id = ?").run(move.operationId);
-    }
-    expect(revision()).toBe(before);
-    expect(issueCount()).toBe(issuesBefore);
-    expect(storedOperation("batch-move-frozen")).toBeUndefined();
-    expect(storedOperation(derivedOperationUuid("issue-batch:batch-move-frozen:0"))).toBeUndefined();
   });
 
   test("a replay answers the recorded receipt and a changed manifest conflicts", async () => {
