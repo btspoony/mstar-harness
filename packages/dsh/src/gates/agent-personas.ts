@@ -53,16 +53,13 @@ export interface PersonaResult {
 
 /** The lookup surface {@link personaFor} consumes. */
 export interface PersonaLookup {
-  /** Config-sourced persona map (`rolePersonas`) — wins over the mirror default. */
   rolePersonas?: Record<string, string> | null
-  /** The mirror root (`harness-agents/`); absent → mirror defaults are skipped. */
   agentsDir?: string
 }
 
 /** Warn sink for extraction-time hazards (bound by the persona channel to its warn sink). */
 export type PersonaWarnSink = (message: string) => void
 
-/** One shell default-cache entry: the file mtime the extraction is valid for. */
 interface DefaultCacheEntry {
   mtimeMs: number
   text: string | undefined
@@ -90,6 +87,7 @@ export function personaFor(roleId: string, lookup: PersonaLookup, warn?: Persona
   const configured = lookup.rolePersonas?.[roleId]
   // An empty configured persona is treated as absent (falls through to the
   // default — parity with the pre-channel decoration's config check).
+  // see packages/dsh/tests/agent-personas.spec.ts
   if (configured !== undefined && configured !== '') return { text: configured, source: 'config' }
   if (lookup.agentsDir === undefined) return undefined
   const text = defaultFromMirror(lookup.agentsDir, roleId, warn)
@@ -124,7 +122,6 @@ export function subagentRoleIds(agentsDir: string): string[] {
       continue
     }
     const mode = parseShellFrontmatter(content).mode
-    // S-001 mode-gate strictness: absent-or-`subagent` only.
     if (mode === undefined || mode === 'subagent') ids.push(roleId)
   }
   return ids.sort()
@@ -137,6 +134,7 @@ export function subagentRoleIds(agentsDir: string): string[] {
  * the interpolation hazard. Cached per (path, mtime) — the cache holds the
  * final eligibility decision, so a skipped hazard is not re-warned until the
  * shell changes.
+ * see packages/dsh/tests/agent-personas.spec.ts
  */
 function defaultFromMirror(agentsDir: string, roleId: string, warn: PersonaWarnSink | undefined): string | undefined {
   // The role id is attacker-influenced (the child's Assignment header)
@@ -144,18 +142,20 @@ function defaultFromMirror(agentsDir: string, roleId: string, warn: PersonaWarnS
   // ROLE_ID_PATTERN shape before the join. A hostile id is a SILENT skip
   // (mirror-present misses stay silent like an absent shell) — never a
   // throw, never a warn, never fs access outside the mirror root.
+  // see packages/dsh/tests/agent-personas.spec.ts
   if (!ROLE_ID_PATTERN.test(roleId)) return undefined
   const root = resolve(agentsDir)
   const file = resolve(agentsDir, `${roleId}.md`)
   // Defense-in-depth containment: the resolved path must stay under the
   // mirror root. The format check already forbids traversal; this pins the
   // boundary even if the join inputs ever change shape.
+  // see packages/dsh/tests/agent-personas.spec.ts
   if (!file.startsWith(root + sep)) return undefined
   let stat
   try {
     stat = statSync(file)
   } catch {
-    return undefined // no shell for this role
+    return undefined
   }
   if (!stat.isFile()) return undefined
   const hit = defaultCache.get(file)
@@ -163,6 +163,7 @@ function defaultFromMirror(agentsDir: string, roleId: string, warn: PersonaWarnS
   // S-004: the read is individually guarded (stat is only the cache key) — a
   // delete/perm race between stat and read degrades THIS file to undefined
   // instead of aborting the whole lookup for the start.
+  // see packages/dsh/tests/agent-personas.spec.ts
   let content: string
   try {
     content = readFileSync(file, 'utf8')
@@ -174,11 +175,6 @@ function defaultFromMirror(agentsDir: string, roleId: string, warn: PersonaWarnS
   return text
 }
 
-/**
- * Extract the eligible persona from one shell file: frontmatter `description`
- * (block scalar or plain scalar), `mode` eligibility, interpolation-hazard
- * rejection. Returns undefined when the shell carries no usable default.
- */
 function extractShellPersona(content: string, roleId: string, warn: PersonaWarnSink | undefined): string | undefined {
   const parsed = parseShellFrontmatter(content)
   const description = parsed.description
@@ -187,6 +183,7 @@ function extractShellPersona(content: string, roleId: string, warn: PersonaWarnS
   // `mode` is absent or exactly `subagent` — a `primary` shell or any
   // other/typo'd value is never offered as a subagent persona default.
   // Excluded silently (no hazard warn).
+  // see packages/dsh/tests/agent-personas.spec.ts
   if (parsed.mode !== undefined && parsed.mode !== 'subagent') return undefined
   if (PERSONA_INTERPOLATION_HAZARD.test(description)) {
     warn?.(`harness-agents default skipped for role '${roleId}' — description contains a "{{" paired with a later "}}" (dsh system-prompt strict interpolation renders persona text and throws on unknown or malformed references — use single braces or reword)`)
@@ -195,7 +192,6 @@ function extractShellPersona(content: string, roleId: string, warn: PersonaWarnS
   return description
 }
 
-/** The extracted constrained frontmatter fields the persona default consumes. */
 interface ShellFrontmatter {
   description?: string
   mode?: string
@@ -209,6 +205,7 @@ interface ShellFrontmatter {
  * scalar; `mode` is a plain scalar (possibly quoted). Non-target keys are
  * skipped; indented lines (block content, nested keys) never match a
  * top-level key line.
+ * see packages/dsh/tests/agent-personas.spec.ts
  */
 function parseShellFrontmatter(content: string): ShellFrontmatter {
   const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/)
@@ -226,7 +223,7 @@ function parseShellFrontmatter(content: string): ShellFrontmatter {
   for (let i = 0; i < frontmatter.length; i++) {
     const line = frontmatter[i]!
     const key = /^([A-Za-z][A-Za-z0-9_-]*)[ \t]*:[ \t]*(.*)$/.exec(line)
-    if (key === null) continue // block-scalar continuation or blank line
+    if (key === null) continue
     const label = key[1]!
     const rest = key[2]!
     if (label === 'description') {
@@ -248,6 +245,7 @@ function parseShellFrontmatter(content: string): ShellFrontmatter {
  * indicator (`|2-`) when present, else the first non-empty line's leading
  * whitespace (the repo-owned shape uses 2 spaces); trailing newlines are
  * trimmed (the mirror's `|-` chomping).
+ * see packages/dsh/tests/agent-personas.spec.ts
  */
 function extractBlockScalar(frontmatter: string[], start: number, explicitIndent: string | undefined): string {
   const blockLines: string[] = []
@@ -274,10 +272,6 @@ function extractBlockScalar(frontmatter: string[], start: number, explicitIndent
     .replace(/\n+$/, '')
 }
 
-/**
- * Strip one pair of surrounding double quotes (frontmatter authors quote
- * values so YAML treats them as scalars — command-frontmatter precedent).
- */
 function unquote(value: string): string {
   return value.length >= 2 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value
 }

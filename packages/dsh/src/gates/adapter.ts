@@ -51,8 +51,8 @@ import { teamServicePresent } from './team-identity.ts'
 // gate and tests share ONE instance per plugin apply. workflow-policy
 // imports `WorkflowGateInput` from dispatch-workflow.ts type-only — no
 // runtime cycle.
+// see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md
 import { WorkflowAskCache } from './workflow-policy.ts'
-/** Logger label for the host adapter (dsh logger naming: `<scope>/<subject>`). */
 const HOST_LOGGER = 'mstar/host-adapter'
 
 /**
@@ -60,6 +60,7 @@ const HOST_LOGGER = 'mstar/host-adapter'
  * the snapshot-stored lease must agree on every identity field (holder,
  * claimed_at, plan_id, source_branch, target_branch). `session_label` is
  * descriptive only and never part of the identity.
+ * see packages/dsh/tests/host-adapter.spec.ts
  */
 function mergeLeasesMatch(left: unknown, right: unknown): boolean {
   const a = (left as Record<string, unknown> | null | undefined) ?? {}
@@ -72,9 +73,9 @@ export interface DshHostAdapterOptions {
    * The per-workspace `{HARNESS_DIR}` resolver (explicit config wins; the
    * probe never starts from the process cwd). The exec-bound gate paths
    * resolve per the calling session's workspace.
+   * see packages/dsh/tests/workspace-resolution.spec.ts
    */
   readonly resolver: HarnessResolver
-  /** The plugin Config the gates resolve enforcement + anti-recursion binding from. */
   readonly config: Config
   /**
    * The apply-scoped agent-flow pairing store (created by the entry `apply`,
@@ -95,10 +96,6 @@ export interface DshHostAdapterOptions {
    * see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md
    */
   readonly workflowAskCache?: WorkflowAskCache
-  /**
-   * Log sink for `HostAdapter.log`. Defaults to the dsh ctx logger scoped
-   * `mstar/host-adapter` (dsh logger naming: `<scope>/<subject>`).
-   */
   readonly log?: (level: 'info' | 'warn' | 'error', msg: string) => void
 }
 
@@ -138,24 +135,15 @@ export interface DshHostAdapterOptions {
  *   ACTIVE snapshot's recorded lease.
  */
 export class DshHostAdapter extends Service implements HostAdapter {
-  /** Engine host identity (`HostId` union). */
   readonly host = 'dsh' as const
 
   private readonly resolver: HarnessResolver
   private readonly config: Config
   private readonly pairing: AgentFlowPairing | undefined
-  /**
-   * The P-c first-seen ask cache (apply-scoped with the adapter: the dispatch gate reads it
-   * through `gateDispatch`, and tests/answerer integrations reach the same
-   * instance via `ctx.dshHostAdapter.workflowAskCache`. Dies with the
-   * fiber (no module-level reference — an HMR reload starts a fresh cache).
-   */
   readonly workflowAskCache: WorkflowAskCache
   private readonly logSink: (level: 'info' | 'warn' | 'error', msg: string) => void
 
   constructor(ctx: Context, options: DshHostAdapterOptions) {
-    // Provided as a dsh service (`ctx.dshHostAdapter`, same convention as
-    // `ctx.dshMstar`): construction self-registers on the fiber.
     super(ctx, 'dshHostAdapter')
     this.resolver = options.resolver
     this.config = options.config
@@ -169,12 +157,6 @@ export class DshHostAdapter extends Service implements HostAdapter {
     })
   }
 
-  /**
-   * `HostAdapter.log` — the adapter's own reporting channel (the gates keep
-   * their scoped loggers; this is the host-facing sink).
-   * @param level - log level.
-   * @param msg - message.
-   */
   log(level: 'info' | 'warn' | 'error', msg: string): void {
     this.logSink(level, msg)
   }
@@ -224,6 +206,7 @@ export class DshHostAdapter extends Service implements HostAdapter {
    *   (reported once through the adapter's log), so the callers keep the
    *   structural evidence for GATE validation but write no ledger row.
    * @param agent - the event's agent (`exec.agent`), structural read.
+   * see packages/dsh/tests/host-adapter.spec.ts
    */
   sessionHintFor(agent: unknown): SessionHintRead {
     const identity: SessionHint | undefined = sessionHintOf(agent)
@@ -383,6 +366,7 @@ export class DshHostAdapter extends Service implements HostAdapter {
             // names are pairing-eligible, an unknown/custom exec-bound name
             // records its row but registers no pairing entry (item: a name the
             // settle seam declines leaves no in-memory state behind).
+            // see docs/knowledge/architecture-patterns/dsh-delegation-channel-contract.md
             teamPresent: teamServicePresent(this.ctx),
             pairingTools: [...(this.config.dispatchTools ?? [...DEFAULT_DISPATCH_TOOLS]), ...Object.keys(TEAM_DISPATCH_TOOLS)],
           })
@@ -447,7 +431,6 @@ export class DshHostAdapter extends Service implements HostAdapter {
       return { ok: false, severity: first.severity, code: first.code, message: first.message, fix: first.fix }
     }
     if (kind === null) {
-      // Not a canonical harness coordination document — nothing to gate.
       return { ok: true, severity: 'low', code: 'host.beforeStatusWrite.ok', message: `status write to ${path} validated` }
     }
     const gate = doc !== undefined ? await validateStatusValue(doc, kind, harnessDir) : await this.statusGate(path, kind, harnessDir)
@@ -458,17 +441,6 @@ export class DshHostAdapter extends Service implements HostAdapter {
     return { ok: true, severity: 'low', code: 'host.beforeStatusWrite.ok', message: `status write to ${path} validated` }
   }
 
-  /**
-   * `HostAdapter.beforeDispatch` — the dispatch gate validation path (see
-   * the class doc). Accepts the raw Assignment text (full fidelity: the
-   * `Enforcement` header field participates in enforcement resolution) or the
-   * parsed `AssignmentFields` (engine-typed hook input; normalized to the
-   * engine's header grammar before gating). Returns the enforced GateResult
-   * — `hardBlocked` mirrors the `tools/pre-execute` deny decision under the
-   * same enforcement resolution.
-   *
-   * @param assignment - raw Assignment text or parsed header fields.
-   */
   async beforeDispatch(assignment: AssignmentFields | string): Promise<GateResult> {
     const prompt = typeof assignment === 'string' ? assignment : assignmentTextFromFields(assignment)
     const harnessDir = this.resolver.forWorkspace(undefined)
@@ -495,6 +467,7 @@ export class DshHostAdapter extends Service implements HostAdapter {
   /**
    * Validate the supplied merge lease against ACTIVE workflow state when a
    * workflow is selected. File snapshots are never read as an execution source.
+   * see docs/specs/architecture/store-authority.md
    */
   async beforeMerge(lease: IntegrationMergeLease): Promise<GateResult> {
     const violations = [...validateIntegrationMergeLease(lease).violations]
@@ -539,4 +512,3 @@ export class DshHostAdapter extends Service implements HostAdapter {
     return { ok: violations.length === 0, violations }
   }
 }
-
