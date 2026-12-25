@@ -55,6 +55,7 @@
  * only a key never observed is read from the durable table. Durable-first would
  * resurrect a just-cleared root: the domain mutates its memory only after the
  * backend write lands, so the delete is still queued when the read happens.
+ * see docs/knowledge/architecture-patterns/durable-overlay-persistence-seam.md
  */
 import {
   deleteDurableExecutionBindingRoot,
@@ -70,6 +71,7 @@ import {
  * One observed record: the selected root for one exact `(sessionId, cwd)` pair,
  * or `null` for a cleared tombstone (observed-and-cleared, so the durable table
  * is never consulted for that key again in this process).
+ * see docs/knowledge/architecture-patterns/durable-overlay-persistence-seam.md
  */
 const observedRoots = new Map<string, string | null>()
 
@@ -90,6 +92,7 @@ const DURABLE_RECEIPT_BOUND_MS = 250
  * The bound in force. Production never changes it; a suite raises it through
  * {@link setDurableReceiptBoundForTests} when its assertion must not race the
  * timer (a starved runner can lose a whole macrotask hop to 250 ms).
+ * see packages/dsh/tests/native-commands.spec.ts
  */
 let durableReceiptBoundMs = DURABLE_RECEIPT_BOUND_MS
 
@@ -98,11 +101,10 @@ export function setDurableReceiptBoundForTests(milliseconds: number | undefined)
   durableReceiptBoundMs = milliseconds ?? DURABLE_RECEIPT_BOUND_MS
 }
 
-/** One-time diagnostic: this process has no seam AND no `open` in flight (a deployment fact, not a per-call failure). */
+/** One-time diagnostic: this process has no seam AND no `open` in flight (a deployment fact, not a per-call failure). see packages/dsh/tests/native-commands.spec.ts */
 const NO_DURABLE_SEAM_WARNING =
   'durable adopted control root unavailable: the host provides no storage-domain seam, so the selected control root stays a per-process receipt that a restart drops — once the host provides the domain, restart so the next apply can install it, then a resume re-bind carrying the original session reference records it durably'
 
-/** Whether the missing-facility warning already fired in this process. */
 let warnedNoDurableSeam = false
 
 /**
@@ -117,7 +119,6 @@ export function warnExecutionBindingRootStoreUnavailable(message: string): void 
   warnExecutionBindingRoots(message)
 }
 
-/** The map key — the session/cwd identity pair, delimiter-joined. */
 function keyOf(sessionId: string, cwd: string): string {
   return `${sessionId}\u0000${cwd}`
 }
@@ -144,6 +145,7 @@ export async function recordExecutionBindingRoot(sessionId: string, cwd: string,
   // say it ONCE, at the first adoption that finds neither a seam nor an `open`
   // in flight (a pending open back-fills this receipt at install, so warning
   // then would name a cause that is not true).
+  // see packages/dsh/tests/native-commands.spec.ts
   if (!executionBindingRootStoreInstalled() && !executionBindingRootStoreOpening() && !warnedNoDurableSeam) {
     warnedNoDurableSeam = true
     warnExecutionBindingRoots(NO_DURABLE_SEAM_WARNING)
@@ -191,10 +193,6 @@ export function executionBindingRootOf(sessionId: string, cwd: string): string |
 export function clearExecutionBindingRoot(sessionId: string, cwd: string): Promise<void> {
   if (sessionId === '' || cwd === '') return Promise.resolve()
   const key = keyOf(sessionId, cwd)
-  // A tombstone changes an answer only for a key that could otherwise answer:
-  // an overlay entry this process recorded, or a durable record the queued
-  // delete has not landed over. An unobserved, durably absent key stays
-  // unobserved, so the overlay never grows for keys nothing has ever stored.
   if (observedRoots.has(key) || durableExecutionBindingRootOf(key) !== undefined) observedRoots.set(key, null)
   return deleteDurableExecutionBindingRoot(key)
 }
@@ -214,9 +212,11 @@ export function resetExecutionBindingRootsForTests(): void {
 // adoption can precede it: installing replays every observed entry into the
 // table — the recorded roots, and the cleared tombstones as deletes rather than
 // roots — so no receipt is readable in-process yet absent after a restart.
+// see docs/knowledge/architecture-patterns/durable-overlay-persistence-seam.md
 registerExecutionBindingRootReplay(() => {
   // An installed seam is the facility working: a later absence is a NEW
   // degradation and must be able to warn again.
+  // see packages/dsh/tests/native-commands.spec.ts
   warnedNoDurableSeam = false
   for (const [key, root] of observedRoots) {
     if (root === null) void deleteDurableExecutionBindingRoot(key)
