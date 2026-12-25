@@ -106,7 +106,7 @@ Satisfies: [criterion ids from ## Acceptance Criteria, e.g. AC-1]
 - Consumes: [signatures from earlier tasks]
 - Produces: [what later tasks rely on]
 
-Use the executable path below only for executable behavior; for non-executable docs/policy replace Steps 1–4 with the scoped-check alternative; do not invent tests.
+Use the executable path below only for executable behavior; for non-executable docs/policy replace Steps 1–5 with the scoped-check alternative; do not invent tests.
 
 Verification surface map — each code-surface Files entry names its check: `packages/engine/src`, `packages/cli/src`, `hooks/src` literals → `bun run lint:ascii-literals`; `skills/**` → `bun run validation:drift`; `scripts/**` → that script's own test or run; prose → scoped-check. No repo-wide suite for insurance; package-code plans run affected packages' `typecheck`/`typecheck:src` on the integrated branch before plan QC; else generated prereqs + `bunx tsc --noEmit` in each package; build only if it runs tsc after them; record exact command/result (`mstar-artifacts/references/plan-quality-bar.md` items 2 and 6).
 
