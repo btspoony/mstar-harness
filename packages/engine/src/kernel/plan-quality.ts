@@ -577,39 +577,58 @@ export function planTaskTrace(planText: string): PlanTaskTrace {
   return { body, visible, tasks };
 }
 
-const ROLLOUT_PROBE_DISMISSAL_TAIL = "(?:out of scope|not applicable|n\\/a|none|not required|skipped|deferred|omitted)";
+const ROLLOUT_PROBE_DISMISSAL_TAIL = "(?:out of scope|not applicable|n\\/a|none|not required|skipped|deferred|omitted|tbd|todo)";
 
 /** see docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md - Match concrete non-heading rollout
- * probe content outside Non-goals sections so empty headings, bare labels, or keyword-anchored disclaimers cannot satisfy
- * reversible-migration or irreversible-contract obligations, while concrete probes mentioning "none"/"without" still pass. */
+ * probe content either inside a dedicated heading section (e.g. `## Rollback probe`) or on a keyword-bearing line
+ * outside `Non-goals`. Rejects empty headings, bare labels, and disclaimer phrasings (including parenthetical N/A,
+ * auxiliary/modifier disclaimers, and "no/without a <keyword>"), while preserving concrete probes mentioning "none"/"without". */
 function hasRolloutProbeDeclaration(visible: readonly string[], keyword: RegExp): boolean {
-  const anchoredDismissal = new RegExp(
-    `(?:\\b(?:no|without)\\s+(?:${keyword.source})|(?:${keyword.source})(?:\\s+(?:probe|proof|plan|test))?\\s*(?:is|are|:|=|-|\\u2014|\\u2013)?\\s*${ROLLOUT_PROBE_DISMISSAL_TAIL})\\b`,
+  const leadNegation = new RegExp(`^[-*+]?\\s*(?:no|without)\\s+(?:(?:an?|the)\\s+)?(?:${keyword.source})\\b`, "i");
+  const leadLabel = new RegExp(`^[-*+]?\\s*(?:${keyword.source})(?:\\s+(?:probe|proof|plan|test))?\\s*[:=\\-\u2014\u2013]*\\s*`, "i");
+  const standaloneDisclaimer = new RegExp(`^\\(?\\s*${ROLLOUT_PROBE_DISMISSAL_TAIL}\\s*\\)?\\s*[.!]*\\s*$`, "i");
+  const clauseDisclaimer = new RegExp(
+    `(?:${keyword.source})(?:\\s+(?:probe|proof|plan|test))?\\s+(?:is|are|was|were|will\\s+be|remains?|stays?)\\s+(?:[\\w-]+\\s+){0,2}${ROLLOUT_PROBE_DISMISSAL_TAIL}\\b`,
     "i",
   );
+  const isSubstantive = (text: string): boolean => {
+    const trimmed = text.trim();
+    if (trimmed === "" || leadNegation.test(trimmed) || clauseDisclaimer.test(trimmed)) return false;
+    const withoutBullet = trimmed.replace(/^[-*+]\s+/, "");
+    const withoutLead = withoutBullet.replace(leadLabel, "");
+    if (withoutLead === "" || standaloneDisclaimer.test(withoutLead) || standaloneDisclaimer.test(withoutBullet)) return false;
+    const remainder = withoutLead
+      .replace(keyword, "")
+      .replace(/\b(?:probe|proof|plan|test)\b/gi, "")
+      .replace(/[|:\u2014\u2013\-`_*()[\]{}.,;'"<> ]/g, "");
+    return remainder.length >= 3;
+  };
   let nonGoalsLevel: number | null = null;
+  let probeSectionLevel: number | null = null;
   for (const raw of visible) {
     const heading = atxHeading(raw);
     if (heading !== null) {
       if (nonGoalsLevel !== null && heading.level <= nonGoalsLevel) nonGoalsLevel = null;
-      if (/^non[- ]goals$/i.test(heading.name)) nonGoalsLevel = heading.level;
+      if (probeSectionLevel !== null && heading.level <= probeSectionLevel) probeSectionLevel = null;
+      if (/^non[- ]goals$/i.test(heading.name)) {
+        nonGoalsLevel = heading.level;
+      } else if (nonGoalsLevel === null && keyword.test(heading.name)) {
+        probeSectionLevel = heading.level;
+      }
       continue;
     }
-    if (nonGoalsLevel !== null || raw === "" || !keyword.test(raw)) continue;
+    if (nonGoalsLevel !== null || raw === "") continue;
+    if (probeSectionLevel !== null) {
+      if (isSubstantive(raw)) return true;
+      continue;
+    }
+    if (!keyword.test(raw)) continue;
     // see packages/engine/src/kernel/markdown-table.ts - Accept table rows with or without a trailing pipe and scope
-    // the dismissal guard to the cell(s) carrying the keyword so an unrelated Prototype revision "N/A" never trips it.
+    // the check to the cell(s) carrying the keyword so an unrelated Prototype revision "N/A" never trips it.
     const segments = raw.startsWith("|")
       ? raw.slice(1, raw.endsWith("|") ? -1 : undefined).split("|").map((cell) => cell.trim()).filter((cell) => keyword.test(cell))
       : [raw];
-    for (const segment of segments) {
-      if (anchoredDismissal.test(segment)) continue;
-      const stripped = segment
-        .replace(/^[-*+]\s+/, "")
-        .replace(keyword, "")
-        .replace(/\b(?:probe|proof|plan|test)\b/gi, "")
-        .replace(/[|:\u2014\u2013\-`_*()[\]{}.,;'"<> ]/g, "");
-      if (stripped.length >= 3) return true;
-    }
+    if (segments.some(isSubstantive)) return true;
   }
   return false;
 }

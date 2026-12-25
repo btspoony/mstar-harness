@@ -2981,6 +2981,32 @@ The frontmatter reader stays the admission seam.
     const deferredAtf = `${TWO_GOALS}\n\n## Architecture\n\n- Ability-to-Fail proof is deferred.\n\n${table(irrRows)}\n`;
     const r6 = planQualityBar(tracePlan(deferredAtf, `${VISUAL_DECLARATIONS}\nrollout_safety: irreversible-contract`, "visual"));
     expect(r6.violations.map((v) => v.code)).toEqual(["lint.plan.rollout-safety.evidence"]);
+
+    for (const line of ["- Rollback probe (N/A)", "- Rollback probe will be deferred.", "- Without a rollback plan"]) {
+      const res = planQualityBar(tracePlan(`${TWO_GOALS}\n\n## Architecture\n\n${line}\n\n${table(revRows)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual"));
+      expect(res.violations.map((v) => v.code), line).toEqual(["lint.plan.rollout-safety.evidence"]);
+    }
+
+    const omittedAtf = `${TWO_GOALS}\n\n## Architecture\n\n- Ability-to-Fail proof is intentionally omitted.\n\n${table(irrRows)}\n`;
+    expect(planQualityBar(tracePlan(omittedAtf, `${VISUAL_DECLARATIONS}\nrollout_safety: irreversible-contract`, "visual")).violations.map((v) => v.code)).toEqual(["lint.plan.rollout-safety.evidence"]);
+  });
+
+  test("rollout_safety accepts filled Rollback probe and Ability-to-Fail sections without repeating the keyword", () => {
+    const revRows = VALID_ROWS.map((row) =>
+      row === VALID_ROWS[0] ? "| AC-1 | r1 | G1 | contract-integration | N/A | Migrates schema cleanly. |" : row,
+    );
+    const filledRollback = `${TWO_GOALS}\n\n## Rollback probe\n\nRestore the snapshot, restart v1, and check that old clients can read their rows.\n\n${table(revRows)}\n`;
+    expect(planQualityBar(tracePlan(filledRollback, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual")).violations).toEqual([]);
+
+    const irrRows = [
+      "| AC-1 | r1 | G1 | contract-integration | N/A | Cross-module contract. |",
+      "| AC-2 | r1 | G2 | hermetic-e2e | N/A | Isolated end-to-end journey. |",
+    ];
+    const filledAtf = `${TWO_GOALS}\n\n## Ability-to-Fail\n\nBreak the guard condition, confirm the contract turns red, then restore it.\n\n${table(irrRows)}\n`;
+    expect(planQualityBar(tracePlan(filledAtf, `${VISUAL_DECLARATIONS}\nrollout_safety: irreversible-contract`, "visual")).violations).toEqual([]);
+
+    const naInsideSection = `${TWO_GOALS}\n\n## Rollback probe\n\n- N/A\n\n${table(revRows)}\n`;
+    expect(planQualityBar(tracePlan(naInsideSection, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual")).violations.map((v) => v.code)).toEqual(["lint.plan.rollout-safety.evidence"]);
   });
 
   test("rollout_safety accepts concrete probes containing none/without and table rows without trailing pipes", () => {
