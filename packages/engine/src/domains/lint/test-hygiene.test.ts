@@ -442,5 +442,88 @@ describe("analyzeTestHygiene", () => {
     expect(multilineComparison.findings).toHaveLength(1);
     expect(multilineComparison.findings[0]).toMatchObject({ kind: "test-only-export", line: 2 });
     expect(multilineComparison.findings[0]?.message).toContain("__testOnlyReset");
+
+    const privateAfterStringExport = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: 'export const publicApi = "ok"\nconst normal = 1, helperForTesting = 2;\n',
+          added: false,
+          touchedRanges: [[2, 2]],
+        },
+      ],
+    });
+    expect(privateAfterStringExport.ok).toBe(true);
+    expect(privateAfterStringExport.findings).toEqual([]);
+
+    const computedKeyClean = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const { [helperForTesting]: value, [testOnlyKey]: other } = obj;\n",
+          added: false,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(computedKeyClean.ok).toBe(true);
+    expect(computedKeyClean.findings).toEqual([]);
+
+    const computedKeyFlaggedValue = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const { [normalKey]: __testOnlyValue } = obj;\n",
+          added: false,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(computedKeyFlaggedValue.ok).toBe(false);
+    expect(computedKeyFlaggedValue.findings).toHaveLength(1);
+    expect(computedKeyFlaggedValue.findings[0]?.message).toContain("__testOnlyValue");
+
+    const templateDefault = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const { a = `${host}/x`, __testOnlyReset, __testOnlyKey: publicApi } = cfg;\n",
+          added: false,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(templateDefault.ok).toBe(false);
+    expect(templateDefault.findings).toHaveLength(1);
+    expect(templateDefault.findings[0]?.message).toContain("__testOnlyReset");
+    expect(templateDefault.findings[0]?.message).not.toContain("__testOnlyKey");
+
+    const genericDefault = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const { a = new Map<string, __testOnlyOut>(), ok } = cfg;\n",
+          added: false,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(genericDefault.ok).toBe(true);
+    expect(genericDefault.findings).toEqual([]);
   });
 });

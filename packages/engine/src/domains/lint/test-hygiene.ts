@@ -131,8 +131,8 @@ function nextNonWsCodeOffset(text: string, scan: Uint8Array, from: number): numb
 
 function isContinuationBeforeNewline(text: string, scan: Uint8Array, nlIndex: number): boolean {
   let i = nlIndex - 1;
-  while (i >= 0 && (scan[i] !== SOURCE_CODE || /[ \t\r]/.test(text[i]!))) i -= 1;
-  if (i < 0) return false;
+  while (i >= 0 && (scan[i] === SOURCE_COMMENT || (scan[i] === SOURCE_CODE && /[ \t\r]/.test(text[i]!)))) i -= 1;
+  if (i < 0 || scan[i] !== SOURCE_CODE) return false;
   const ch = text[i]!;
   if (",=:?|&+-*/%.<".includes(ch)) return true;
   if (ch === ">" && i > 0 && text[i - 1] === "=") return true;
@@ -201,6 +201,53 @@ function hasBalancedAngleClose(text: string, scan: Uint8Array, openIndex: number
   return false;
 }
 
+function skipTemplateLiteral(text: string, scan: Uint8Array, startIndex: number): number {
+  let i = startIndex + 1;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === "`") return i + 1;
+    if (ch === "$" && text[i + 1] === "{") {
+      i += 2;
+      let braces = 1;
+      while (i < text.length && braces > 0) {
+        if (scan[i] === SOURCE_CODE && text[i] === "`") {
+          i = skipTemplateLiteral(text, scan, i);
+          continue;
+        }
+        if (scan[i] === SOURCE_CODE) {
+          if (text[i] === "{") braces += 1;
+          else if (text[i] === "}") braces -= 1;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    i += 1;
+  }
+  return text.length;
+}
+
+function skipComputedKey(text: string, scan: Uint8Array, openIndex: number): number {
+  let brackets = 1;
+  let i = openIndex + 1;
+  while (i < text.length && brackets > 0) {
+    if (scan[i] === SOURCE_CODE && text[i] === "`") {
+      i = skipTemplateLiteral(text, scan, i);
+      continue;
+    }
+    if (scan[i] === SOURCE_CODE) {
+      if (text[i] === "[") brackets += 1;
+      else if (text[i] === "]") brackets -= 1;
+    }
+    i += 1;
+  }
+  return i;
+}
+
 function extractDestructuredBindings(
   text: string,
   scan: Uint8Array,
@@ -213,11 +260,17 @@ function extractDestructuredBindings(
   let parenDepth = 0;
   let bracketDepth = 0;
   let braceDepth = 0;
+  let angleDepth = 0;
   let i = openIndex + 1;
 
-  const isTopEntry = (): boolean => parenDepth === 0 && bracketDepth === 0 && braceDepth === 0;
+  const isTopEntry = (): boolean =>
+    parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && angleDepth === 0;
 
   while (i < text.length && stack.length > 0) {
+    if (scan[i] === SOURCE_CODE && text[i] === "`") {
+      i = skipTemplateLiteral(text, scan, i);
+      continue;
+    }
     if (scan[i] !== SOURCE_CODE) {
       i += 1;
       continue;
@@ -234,7 +287,18 @@ function extractDestructuredBindings(
       else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
       else if (ch === "{") braceDepth += 1;
       else if (ch === "}" && braceDepth > 0) braceDepth -= 1;
-      else if (isTopEntry()) {
+      else if (
+        ch === "<" &&
+        i > 0 &&
+        /[A-Za-z0-9_$>]/.test(text[i - 1]!) &&
+        i + 1 < text.length &&
+        /[^\s=<]/.test(text[i + 1]!) &&
+        hasBalancedAngleClose(text, scan, i)
+      ) {
+        angleDepth += 1;
+      } else if (ch === ">" && angleDepth > 0 && (i === 0 || text[i - 1] !== "=")) {
+        angleDepth -= 1;
+      } else if (isTopEntry()) {
         if (ch === ",") {
           inDefault = false;
           expectKey = true;
@@ -262,6 +326,11 @@ function extractDestructuredBindings(
       inDefault = true;
       expectKey = false;
       i += 1;
+      continue;
+    }
+    if (ch === "[" && expectKey && stack[stack.length - 1] === "object") {
+      i = skipComputedKey(text, scan, i);
+      expectKey = false;
       continue;
     }
     if (ch === "{" || ch === "[") {
