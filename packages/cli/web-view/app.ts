@@ -91,6 +91,19 @@ const localStore = safeStorage(() => window.localStorage);
 const sessionStore = safeStorage(() => window.sessionStorage);
 const selfWriteWindow = createSelfWriteWindow(SELF_WRITE_WINDOW_MS);
 
+const initialPins = loadPins(sessionStore);
+const initialPinAnchors = new Map<string, { id: string; xPct: number; yPct: number; slot: "p1" | "p2" }>();
+for (const pin of initialPins) {
+  if (pin.anchor) {
+    initialPinAnchors.set(pin.id, {
+      id: pin.id,
+      xPct: pin.anchor.xPct,
+      yPct: pin.anchor.yPct,
+      slot: pin.anchor.slot,
+    });
+  }
+}
+
 const state: AppState = {
   locale: "en",
   theme: "light",
@@ -130,8 +143,8 @@ const state: AppState = {
   selectedIntent: new Map(),
   draftNote: new Map(),
   receipts: [],
-  pins: loadPins(sessionStore),
-  pinAnchors: new Map(),
+  pins: initialPins,
+  pinAnchors: initialPinAnchors,
   pinDraft: null,
   apiMode: false,
   readOnly: false,
@@ -462,6 +475,7 @@ function renderChrome(): void {
   sidebarToggle.setAttribute("aria-label", dict.sidebarToggle);
   sidebarToggle.setAttribute("title", dict.sidebarToggle);
   sidebarToggle.setAttribute("aria-expanded", String(state.sidebarOpen && !state.zenMode));
+  $("sidebar-backdrop").hidden = !(state.dockMode === "bottom" && state.sidebarOpen && !state.zenMode);
 
   $("crumbs").setAttribute("aria-label", dict.breadcrumbAria);
   if (state.adhocDoc) {
@@ -683,8 +697,15 @@ async function ensureSplitMarkdown(packet: PacketItem | undefined): Promise<void
 }
 
 function applySidebarExpand(bundleId: string | null | undefined): void {
-  const res = resolveExpandSidebarForBundle(
+  const sorted = buildPendingInboxItems(
     state.packets,
+    state.decisions,
+    state.receipts,
+    state.apiMode,
+    state.serverPending,
+  ).map((item) => ({ ...item.packet, pendingCount: item.stats.pending }));
+  const res = resolveExpandSidebarForBundle(
+    sorted,
     { root: state.root, pendingOnly: state.pendingOnly, search: state.search },
     state.sidebarVisibleCount,
     bundleId,
@@ -957,13 +978,17 @@ async function refreshFromServer(): Promise<void> {
       activeFileRel: state.activeFileRel || null,
       scrollTop: savedScrollTop,
       activeRevision: null,
-      pins: filterPinsForPacket(state.pins, pkt),
+      pins: state.pins,
     },
     state.packets,
   );
   state.activePacketId = next.activePacketId ?? state.packets[0]?.bundleId ?? "";
   state.activeFileRel = next.activeFileRel ?? "";
   state.pins = next.pins;
+  const survivingPinIds = new Set(state.pins.map((pin) => pin.id));
+  for (const id of Array.from(state.pinAnchors.keys())) {
+    if (!survivingPinIds.has(id)) state.pinAnchors.delete(id);
+  }
   sessionStore.setItem(PINS_STORAGE_KEY, JSON.stringify(state.pins));
   state.docs.clear();
   state.sseDirty = false;
@@ -1043,18 +1068,25 @@ function savePinDraft(): void {
   const text = (input?.value ?? state.pinDraft.text).trim();
   if (text) {
     const id = `pin-${Date.now().toString(36)}-${state.pins.length + 1}`;
-    state.pins = addPin(sessionStore, { id, target: state.pinDraft.target, text });
-    if (
+    const hasAnchor =
       state.pinDraft.xPct !== undefined &&
       state.pinDraft.yPct !== undefined &&
-      state.pinDraft.slot !== undefined
-    ) {
-      state.pinAnchors.set(id, {
-        id,
-        xPct: state.pinDraft.xPct,
-        yPct: state.pinDraft.yPct,
-        slot: state.pinDraft.slot,
-      });
+      state.pinDraft.slot !== undefined;
+    const anchor = hasAnchor
+      ? {
+          xPct: state.pinDraft.xPct!,
+          yPct: state.pinDraft.yPct!,
+          slot: state.pinDraft.slot!,
+        }
+      : undefined;
+    state.pins = addPin(sessionStore, {
+      id,
+      target: state.pinDraft.target,
+      text,
+      ...(anchor ? { anchor } : {}),
+    });
+    if (anchor) {
+      state.pinAnchors.set(id, { id, ...anchor });
     }
   }
   state.pinDraft = null;

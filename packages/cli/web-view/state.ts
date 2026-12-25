@@ -185,11 +185,30 @@ export function evidenceVerdictClass(verdict: string | undefined): string {
   return "pill-warning";
 }
 
+export type ReviewPinAnchor = {
+  xPct: number;
+  yPct: number;
+  slot: "p1" | "p2";
+};
+
 export type ReviewPin = {
   id: string;
   target: string;
   text: string;
+  anchor?: ReviewPinAnchor;
 };
+
+function isValidPinAnchor(value: unknown): value is ReviewPinAnchor {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.xPct === "number" &&
+    Number.isFinite(candidate.xPct) &&
+    typeof candidate.yPct === "number" &&
+    Number.isFinite(candidate.yPct) &&
+    (candidate.slot === "p1" || candidate.slot === "p2")
+  );
+}
 
 export function loadPins(storage: KeyValueStorage): ReviewPin[] {
   try {
@@ -203,7 +222,8 @@ export function loadPins(storage: KeyValueStorage): ReviewPin[] {
         pin !== null &&
         typeof (pin as ReviewPin).id === "string" &&
         typeof (pin as ReviewPin).target === "string" &&
-        typeof (pin as ReviewPin).text === "string",
+        typeof (pin as ReviewPin).text === "string" &&
+        ((pin as ReviewPin).anchor === undefined || isValidPinAnchor((pin as ReviewPin).anchor)),
     );
   } catch {
     return [];
@@ -639,7 +659,10 @@ export function pickArtifactFirstFile<
   const protos = sortPrototypesByRank(
     visible.filter((file) => isBundlePrototypeFile(packet.relPath, file)),
   );
-  if (protos.length > 0) return protos[protos.length - 1];
+  if (protos.length > 0) {
+    const ranked = protos.filter((file) => rankPrototypeFile(file) !== Number.MAX_SAFE_INTEGER);
+    return ranked.length > 0 ? ranked[ranked.length - 1] : protos[0];
+  }
   const goalContract = visible.find(
     (file) => relBasename(file.relPath).toLowerCase() === "goal-contract.md",
   );

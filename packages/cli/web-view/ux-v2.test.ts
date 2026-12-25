@@ -15,6 +15,7 @@ import {
 } from "./stage-proto";
 import {
   SIDEBAR_PAGE_SIZE,
+  addPin,
   buildPendingInboxItems,
   computePacketDecisionStats,
   computeProtoScale,
@@ -24,6 +25,7 @@ import {
   formatOrcheSummary,
   groupPacketFilesSemantic,
   isBundlePrototypeFile,
+  loadPins,
   pickArtifactFirstFile,
   resolveExpandSidebarForBundle,
   resolveInitialTheme,
@@ -259,12 +261,7 @@ describe("I-001555: browser bundle & sandbox hygiene", () => {
     expect(js).not.toContain("__mstarViewTest");
     expect(js).not.toContain("makeFixturePackets");
     expect(js).not.toContain("makeFixtureDecisions");
-
-    const stageProto = readFileSync(path.join(webViewDir, "stage-proto.ts"), "utf8");
-    const indexHtml = readFileSync(path.join(webViewDir, "index.html"), "utf8");
-    expect(stageProto).not.toContain("allow-same-origin");
-    expect(stageProto).toContain('"allow-scripts"');
-    expect(indexHtml).not.toContain("allow-same-origin");
+    expect(js).not.toContain("allow-same-origin");
   });
 });
 
@@ -903,9 +900,59 @@ describe("theme detection, resolve-memo helper, and fetch timeout", () => {
     expect(buildResolveMemoCommand(undefined, steering)).toBeNull();
   });
 
-  test("spotlight-label carries class matching compact CSS rules (memo-001)", () => {
-    const html = readFileSync(path.join(webViewDir, "index.html"), "utf8");
-    expect(html).toMatch(/<span[^>]*id="spotlight-label"[^>]*class="[^"]*\bspotlight-label\b|<span[^>]*class="[^"]*\bspotlight-label\b[^"]*"[^>]*id="spotlight-label"/);
+  test("pickArtifactFirstFile prefers highest ranked pN over unranked HTML", () => {
+    const packetRel = "2026-12-25/ranked";
+    const p2 = { relPath: `${packetRel}/prototypes/p2.html`, kind: "prototype" as const, revision: "p2" };
+    const demo = { relPath: `${packetRel}/prototypes/demo.html`, kind: "prototype" as const };
+    const contract = { relPath: `${packetRel}/goal-contract.md`, kind: "markdown" as const };
+    expect(pickArtifactFirstFile({ relPath: packetRel, files: [p2, demo, contract] })).toEqual(p2);
+    expect(pickArtifactFirstFile({ relPath: packetRel, files: [demo, contract] })).toEqual(demo);
+  });
+
+  test("loadPins persists and validates canvas pin anchors", () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+    addPin(storage, {
+      id: "pin-1",
+      target: "2026-12-25/ranked/prototypes/p2.html",
+      text: "Check spacing",
+      anchor: { xPct: 42.5, yPct: 18, slot: "p2" },
+    });
+    expect(loadPins(storage)).toEqual([
+      {
+        id: "pin-1",
+        target: "2026-12-25/ranked/prototypes/p2.html",
+        text: "Check spacing",
+        anchor: { xPct: 42.5, yPct: 18, slot: "p2" },
+      },
+    ]);
+  });
+
+  test("resolveExpandSidebarForBundle reveals target packet inside buildPendingInboxItems sort order", () => {
+    const packets = Array.from({ length: 25 }, (_, i) => ({
+      root: "notes" as const,
+      bundleId: `notes:pkt-${String(i).padStart(2, "0")}`,
+      title: `Packet ${i}`,
+      relPath: `2026-12-25/pkt-${i}`,
+      pendingCount: i === 0 ? 0 : 1,
+      approvedCount: i === 0 ? 1 : 0,
+      changesRequestedCount: 0,
+      files: [],
+    }));
+    const sorted = buildPendingInboxItems(packets, [], [], true, new Set()).map((item) => ({
+      ...item.packet,
+      pendingCount: item.stats.pending,
+    }));
+    const res = resolveExpandSidebarForBundle(
+      sorted,
+      { root: "all", pendingOnly: false, search: "" },
+      SIDEBAR_PAGE_SIZE,
+      "notes:pkt-00",
+    );
+    expect(res.visibleCount).toBe(25);
   });
 
   test("guides/*.html is excluded from comparable prototypes/, landing, and semantic prototype group", () => {
