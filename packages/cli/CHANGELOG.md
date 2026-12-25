@@ -6,6 +6,39 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.5.0] - 2026-12-25
+
+### Added
+
+- Added **tamper-lock management** (`mstar verify lock-tests` / `mstar verify unlock-tests`) backed by `<harness>/locked-paths.json` with repo-containment checks, symlink-escape refusal, and unlock audit records (`unlocked_records[]`).
+- Added **project-local hermetic verification scaffolding and health checks** (`mstar verify bootstrap` / `mstar verify doctor`) for `.agents/skills/verify-<app>/`, verifying directory structure, `sync_commit` drift, and isolation cues.
+- Added **hermetic journey execution and behavioral anti-downgrade** (`mstar verify journey` and `detectUnitOnlyBehavioralProbe`), refusing pure unit-test runners on behavioral probes while allowing real built artifacts, integration/contract tests, and hermetic E2E commands; failed journeys emit Steering Memos.
+- Added **`--ability-to-fail` / `ability_to_fail`** support on `mstar verify record` and `mstar verify journey`, rendered as a dedicated `Ability-to-Fail` column in `digest.md`.
+
+### Changed
+
+- Rebalanced **`packages/cli/src/`** test suites into **`packages/cli/test/`**: promoted non-duplicated contracts from `command-adapter`, `command-adapter-scope-load`, `leaf-seat-refusal`, `installer-safety`, and `mcp/seat`, relocated `global-cli.test.ts`, removed duplicate cases, and updated `// see` comment pointers (`packages/cli/src/` now has 0 mocked test files).
+- Replaced `spyOn(process.stdout, "write")` / `spyOn(console, "log")` in **`packages/cli/src/rex-status.test.ts`** and **`hooks/src/rex-status.test.ts`** with zero-mock subprocess probes verifying stdout purity directly.
+- Completed the V1 vertical test deduplication across `sdd`, `audit`, `status`, `dashboard`, `execution-ledgers`, `local`, `store`, and `validation`: removed duplicate cross-layer assertions, folded twin `*-family.test.ts` files (`audit-family`, `sdd-family`, `dashboard-family`, `execution-ledgers-family`, `local-family`, `store-family`, `validation-family`) into single-owner suites, and split bloated `local` and `validation` suites into focused twin-free files (`local-host-health.test.ts`, `validation-lint-corpus.test.ts`, `validation-lint-git.test.ts`, and `validation-lint.test-support.ts`).
+- Updated the matching `gate-registry.ts` `testSelector` entries and `sdd.ts`/`validation.impl.ts` comment pointers to their surviving single-owner test files without changing production behavior.
+- Completed the V2 vertical test rebalance across the workflow, iteration, plan, execution-ledgers, and persist domains (28 → 22 files, 33,373 → 22,109 lines, -11,264 lines / -33.8% net, with no new twin suites and no production behavior changes).
+- Consolidated overlapping cross-layer assertions onto single-owner suites: folded `execution-registration`, `workflow-adopt-terminal`, `workflow-register-refusal`, `workflow-reopen`, `workflow-register`, and `iteration-plan-path` into their owning suites; moved filesystem checks out of `packages/engine/src/domains/workflow/plan-path.test.ts` into `packages/engine/test/plan-path.test.ts`; shrank `packages/commands/test/iteration-commands.test.ts` (1,559 → 1,463 lines) and `packages/commands/test/plan.test.ts` (1,869 → 1,375 lines) below 1,500 lines; and compressed protected CI shards `packages/cli/test/execution-session.test.ts`, `packages/cli/test/workflow-close.test.ts`, and `packages/cli/test/persist.test.ts` in place while keeping every `gate-registry.ts` selector title verbatim.
+- Completed the collaboration test rebalance across the store/collaboration cluster (`collaboration-store`, `collaboration-migration`, `store-read`, `store`, `collaboration-identity`, `collaboration-repository-scope`, `store-execution`, `store-remote-outbox`, `cli/store-read`) and the issue/sync/move cluster (`cross-authority-move`, `issue`, `issue-execution-atomicity`, `issue-batch`, `issue-remote`, `issue-contracts`, `issue-sync`, `issue-cutover`, `remote-issue-batch`): extracted in-file fixtures, collapsed duplicate snapshot/setup/refusal helpers, table-drove repeated scenarios, and kept protected CI shard paths and pinned titles verbatim without changing production behavior.
+- Consolidated `packages/commands/test/issue-sync-family.test.ts` into `packages/commands/test/issue-sync.test.ts`, deleted the `*-family` twin, and updated the two matching `testSelector` entries in `packages/commands/src/gate-registry.ts`.
+- **`mstar-harness view list`:** added read-only `view.list` (`--root <notes|iterations|evidence>`, `--pending`, `--harness <path>`) and exposed it on `mstar_view` (`action: "list"`) with honest per-bundle decision counts (`pendingCount`, `approvedCount`, `changesRequestedCount`, `fileCount`). Target refusals (`view.target-not-found`, `view.target-ambiguous`, `view.file-not-found`) now direct operators to `mstar view list`.
+- **`mstar-harness view decisions --wait`:** added filesystem-watched waiting (`--wait`, `--timeout <seconds>`, `--since <receiptId>`) with zero `store.db` access, returning `{ decisions, records, newRecords, waited }` on receipt arrival or refusing with `view.wait-timeout` and recovery instructions.
+- **Packet filtering and security hardening:** excluded `owner-decisions.md` from bundle file listings and `fileCount`, and refused nested `.mstar` path segments with `view.sensitive-path` (HTTP `403`) on `GET /api/document` and `GET /view/*`.
+- **Prototype revision inference (`I-001579`, `I-001578`):** restricted `pN` revision inference to files under `prototypes/`, omitted dangling `+` separators on single-sided evidence revisions, and preserved canonical lowercase `pN` normalization (`I-001578`). Historical assembled changelog prose noted by `I-001575` remains frozen.
+- **Physical LAN preference:** `--bind lan` now prefers non-virtual IPv4 interfaces over virtual/bridge/tunnel interface names while still excluding loopback, link-local, and Tailscale `100.64.0.0/10` addresses.
+- **Markdown rendering and build-time view assets:** reused shared frontmatter extraction, wrapped blocked links (`<span class="blocked-link">`) and tables (`<div class="table-wrap">`), gitignored `packages/commands/src/view/assets.generated.ts`, and regenerated it during `packages/cli` `typecheck:src`.
+- Redesigned `mstar view` web workbench (UX v2): modularized frontend into focused modules (`dom`, `api`, `sidebar`, `stage-proto`, `stage-doc`, `stage-evidence`, `stage-history`, `decision-dock`), replaced stacked legacy chrome with a single 44px topbar, collapsible right Decision Dock (and narrow-viewport bottom Sheet), and persistent zero-reload prototype iframe slots supporting `p1 ↔ p2` split compare and true `transform: scale()` viewport zoom.
+- Enforced honest 3-state decision semantics (`pending` / `changes_requested` / `approved` / `none`) across cards, sidebar, and Pending Inbox ordering, added artifact-first landing (latest `pN` prototype → `goal-contract.md`), defensive `owner-decisions.md` filtering, **Copy for orche** summary export, and a copyable `mstar verify resolve-memo` companion command for decided Steering Memos.
+- Injected canonical `packages/ui/src/styles/tokens.css` directly at build time with OS theme detection and WCAG AA (`>= 4.5:1`) dark-mode button contrast fixes, removed the test runtime global and offline demo fixtures (`I-001555`), and fixed sidebar filter reset ordering before pagination reveal (`I-001557`).
+
+- Version alignment with harness **6.5.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.5.0**.
+
 ## [6.4.0] - 2026-12-24
 
 ### Breaking

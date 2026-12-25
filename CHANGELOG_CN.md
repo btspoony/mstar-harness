@@ -6,6 +6,57 @@
 
 ## [Unreleased]
 
+## [6.5.0] - 2026-12-25
+
+### Added
+
+- 为 `mstar lint --type test-hygiene --diff-base <ref>` 新增**三项反膨胀结构检查**：`twin-file`（同目录或跨 `src/`+`test/` 层的重复测试文件）、`bloated-file-growth`（超过行数阈值且新增或净增长的测试文件）以及 `accretion-ratio`（净增测试行数至少 80 行且超过测试/生产代码行比例阈值的 diff）。
+- 扩展 `.mstarc` 的 `[testing]` 配置段，新增 `twin_file`、`bloated_file_growth`、`max_test_file_lines`、`accretion_ratio` 与 `max_test_to_prod_ratio` 配置项（省略时，`twin_file` 继承 `[testing] ratchet`，而 `bloated_file_growth` 与 `accretion_ratio` 默认为 `warn`），并在本仓库 `.mstarc` 中启用默认值（`twin_file=error`、`bloated_file_growth=warn`、`max_test_file_lines=1500`、`accretion_ratio=warn`、`max_test_to_prod_ratio=1.5`）。
+- 新增**增量 test-hygiene 棘轮**（`mstar lint --type test-hygiene --diff-base <ref>`）、**对称 locked-paths CI diff 门禁**（`mstar lint --type locked-paths --diff-base <ref>`）与**确定性架构导入边界检查**（`mstar lint --type arch-boundary`）。
+- 扩展 `.mstarc` 支持可选 `[testing]`（`ratchet = warn | error | off`、`invariant_paths`）与 `[architecture]`（可重复 `deny_import = <fromGlob>-><toGlob>`）配置段，并挂载 `scripts/lint-test-hygiene.ts`（`bun run lint:test-hygiene`）。
+- 在 `packages/engine`（`document-schema.ts`、`plan-quality.ts`）新增可选计划 frontmatter 字段 **`rollout_safety`**（`feature-flagged`、`reversible-migration`、`irreversible-contract`），将回滚成本与最低验证义务关联。
+- 将计划质量门禁与运行时规范中的通用 **`Evidence type`** 标签 `test` 干净替换为显式三层枚举（`hermetic-e2e | contract-integration | invariant-unit | trace | screenshot/video | manual checklist`），不保留别名。
+- 倒置默认测试金字塔为黑盒 `contract-integration` 与本地 `hermetic-e2e`（零 mock 纯核心 `invariant-unit` 作为显式例外），并记录于 `docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md`、`AGENTS.md` 与相关运行时 skills（现行使用 opt-in `.mstar/locked-paths.json` / `MSTAR_LOCKED_PATHS` 防篡改锁；自动化 `lock-tests`/`unlock-tests` CLI 与 CI diff-gate 为后续规划项）。
+- 新增 **`/codebase-test-rebalance`** 受限可写直达任务包（`commands/codebase-test-rebalance.md`、`skills/mstar-coding-behavior/references/command-entries/codebase-test-rebalance.md`、`skills/mstar-coding-behavior/references/direct/test-rebalance.md`），含五条处置路径与五条硬护栏，并同步注册到 `entry-inventory.md`、`mstar-man`、`PROJECT_COMMAND_NAMES`、task-pack 规范、skill 预算清单及 4 条路由回归用例。
+- 新增**验收测试防篡改锁定管理**（`mstar verify lock-tests` / `mstar verify unlock-tests`），以 `<harness>/locked-paths.json` 为真相源，校验仓库边界并拒绝路径穿越与符号链接逃逸，解锁时记录 `unlocked_records[]` 审计条目。
+- 新增**项目本地隔离验证脚手架与健康检查**（`mstar verify bootstrap` / `mstar verify doctor`），面向 `.agents/skills/verify-<app>/` 检查目录结构、`sync_commit` 漂移与隔离线索。
+- 新增**隔离端到端旅程执行与行为验证防降级**（`mstar verify journey` 与 `detectUnitOnlyBehavioralProbe`），拒绝将纯单元测试冒充行为探针，放行真实构建产物、集成/契约测试及隔离 E2E 命令；失败旅程自动生成 Steering Memo。
+- 在 `mstar verify record` 与 `mstar verify journey` 中新增 **`--ability-to-fail` / `ability_to_fail`** 字段，并在 `digest.md` 中新增对应可证伪证据列。
+- 初始化仓库级本地行为验证驾驶舱 **`.agents/skills/verify-mstar/`**（`SKILL.md` 与 `features/README.md`），并在 `packages/cli/test/verify-mstar-hermetic.test.ts` 中新增 3 条本地隔离 Hermetic E2E 旅程，覆盖构建后的 CLI/SQLite store/防篡改 write-gate、`mstar lint` 棘轮套件以及 `mstar view serve` 本地回环工作台。
+- 将 `packages/cli/src/mcp/view-fold.test.ts` 中基于 `mock.module` 的子进程测试迁移重构为黑盒契约集成测试 `packages/cli/test/mcp-view-effects.test.ts`。
+- 在仓库 **`.mstarc`** 中启用 `[testing]`（`ratchet=error`、`invariant_paths=packages/engine/src/kernel/**`）与 `[architecture]`（在全仓源代码与测试文件上验证通过的 `deny_import` 规则），并同步收敛 `docs/commands.md`、`docs/runtime-reference.md`、`README.md` 与 `README_CN.md` 中的 `mstar verify`、`mstar lint`、三层证据类型与可选 `rollout_safety` 说明。
+
+### Changed
+
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent 19.8.14（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.8.14。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.8.14。无需适配层改动。
+- 将 **`packages/cli/src/`** 下的存量测试再平衡至 **`packages/cli/test/`**：提升 `command-adapter`、`command-adapter-scope-load`、`leaf-seat-refusal`、`installer-safety`、`mcp/seat` 中的非重复契约，迁移 `global-cli.test.ts`，移除重复用例并同步更新 `// see` 注释指向（`packages/cli/src/` 现已清零含 mock 测试文件）。
+- 将 **`packages/cli/src/rex-status.test.ts`** 与 **`hooks/src/rex-status.test.ts`** 中的 `spyOn(process.stdout, "write")` / `spyOn(console, "log")` 替换为零 mock 子进程探针，直接校验 stdout 纯净性。
+- 再平衡 `packages/commands` 测试布局：将含 mock 与真实 I/O 边界测试从 `src/` 迁至 `test/`（`packages/commands/src/**/*.test.ts` 从 54 个文件 / 22,500 LOC 降至 15 个文件 / 2,779 LOC，清零 `src/` 下的 `mock.module` 与 `spyOn(` 调用，并将 `dist/` 中的 `.test.d.ts` 输出从 54 降至 15，39 个已删除/迁移套件不再发出声明文件）。
+- 将 `workflow.resume` 未编码异常探针收敛至 `packages/commands/test/uncoded-family-failures.test.ts`，将 `lookupRegistrationRetry` 编码异常探针独立隔离至 `packages/commands/test/execution-entries-coded-lookup.test.ts`，删除空文件 `envelope.test.ts`，并将 10 个极小导航/冒烟文件合并进 `packages/commands/test/navigation-families.test.ts` 及现有 `packages/commands/test/` keeper，同时同步更新 `gate-registry.ts` 中对应的 `testSelector`。
+- 将 13 个 `@mstar-harness/engine` 测试套件从 `packages/engine/src/` 重平衡至 `packages/engine/test/`（`packages/engine/dist/` 下产出的 `*.test.d.ts` 构建产物从 76 降至 63）：迁移 10 个真实 I/O 套件（`execution-workflow`、`verification`、`view`、`store`、`execution-consumers`、`run-resume`、`execution-ledgers`、`issue-execution-atomicity`、`store-read`、`collaboration-migration`），合并 2 组同名重复套件（`lifecycle-branches`、`session-identity`）至 `packages/engine/test/` 对应文件，并在迁移 `issue-batch.test.ts` 时移除内部协作者 spy、改为基于真实 SQLite `issue_moves`（覆盖 `staged` 与 `switched` 阶段）的冻结断言。无运行时行为改动；同步更新 `packages/commands/src/gate-registry.ts` 中一处 `gate-registry` `testSelector` 路径（及 `packages/cli/test/collaboration-acceptance.test.ts` criterion-5 `OWNERS` 路径），并为 engine `test` 脚本串联限定范围的 `tsconfig.test.json` `typecheck:test` 检查。
+- 将 **`/codebase-test-rebalance`** 升级为 V2：新增纵向域模式（`--domain <name>`）、单归属层级契约（`engine` / `commands` / `cli` / `hosts`）、七条处置路径（新增需跨层 Ability-to-Fail 证明的 `Deduplicate -> Single Owner` 与 `Compress -> Table-Driven / Journey`）及硬护栏 6（**Anti-Relocation-Only Gate**：净 Test LOC 降幅 `< 15%` 且 `>= 80%` 文件变更为纯 `git mv`，或新增同包双胞胎文件，判定为 `Layout-Only (Rebalance Incomplete)`）。
+- 记录 `.mstarc [testing]` 的 V2 `test-hygiene` 防膨胀配置项（`twin_file`、`bloated_file_growth`、`max_test_file_lines`、`accretion_ratio`、`max_test_to_prod_ratio`、`ratchet = off` 总开关、`MIN_ACCRETION_NET_TEST_LINES = 80` 降噪底线）与诊断码（`lint.test-hygiene.twin-file`、`lint.test-hygiene.bloated-file-growth`、`lint.test-hygiene.accretion-ratio`）。
+- 同步更新 `docs/commands.md`、`docs/runtime-reference.md`、`README.md`、`README_CN.md`、`AGENTS.md` 与路由回归语料（更新 3 条用例并新增 `entry-test-rebalance-relocation-only-gate`，总数增至 50 条）。
+- 完成 `sdd`、`audit`、`status`、`dashboard`、`execution-ledgers`、`local`、`store` 与 `validation` 的 V1 垂直测试去重：移除跨层重复断言，将 `*-family.test.ts` 双生测试文件（`audit-family`、`sdd-family`、`dashboard-family`、`execution-ledgers-family`、`local-family`、`store-family`、`validation-family`）合并进单一归属套件，并将过大的 `local` 与 `validation` 套件拆分为无双生后缀的独立文件（`local-host-health.test.ts`、`validation-lint-corpus.test.ts`、`validation-lint-git.test.ts` 与 `validation-lint.test-support.ts`）。
+- 同步更新 `gate-registry.ts` 中对应的 `testSelector` 与 `sdd.ts`/`validation.impl.ts` 中的注释引用至新的单一归属测试文件，未修改任何生产行为。
+- 完成 workflow、iteration、plan、execution-ledgers 与 persist 领域的 V2 垂直测试重构（28 → 22 个文件，33,373 → 22,109 行，净减 11,264 行 / -33.8%，无新增双生套件，未修改任何生产行为）。
+- 将跨层重复断言收敛至单一归属套件：将 `execution-registration`、`workflow-adopt-terminal`、`workflow-register-refusal`、`workflow-reopen`、`workflow-register` 与 `iteration-plan-path` 并入各自归属套件；将文件系统断言从 `packages/engine/src/domains/workflow/plan-path.test.ts` 迁入 `packages/engine/test/plan-path.test.ts`；将 `packages/commands/test/iteration-commands.test.ts`（1,559 → 1,463 行）与 `packages/commands/test/plan.test.ts`（1,869 → 1,375 行）压至 1,500 行以内；原地精简受保护 CI 分片 `packages/cli/test/execution-session.test.ts`、`packages/cli/test/workflow-close.test.ts` 与 `packages/cli/test/persist.test.ts`，并完整保留所有 `gate-registry.ts` 选择器标题。
+- 完成协作测试再平衡，覆盖 store/collaboration 集群（`collaboration-store`、`collaboration-migration`、`store-read`、`store`、`collaboration-identity`、`collaboration-repository-scope`、`store-execution`、`store-remote-outbox`、`cli/store-read`）与 issue/sync/move 集群（`cross-authority-move`、`issue`、`issue-execution-atomicity`、`issue-batch`、`issue-remote`、`issue-contracts`、`issue-sync`、`issue-cutover`、`remote-issue-batch`）：提取文件内夹具、收敛重复快照/夹具/拒绝断言辅助函数、将重复场景表格化，并原样保留受保护的 CI 分片路径与固定测试标题，未修改任何生产行为。
+- 将 `packages/commands/test/issue-sync-family.test.ts` 合并重命名为 `packages/commands/test/issue-sync.test.ts`，删除 `*-family` 双生文件，并同步更新 `packages/commands/src/gate-registry.ts` 中对应的两条 `testSelector` 引用。
+- **`mstar-harness view list`：** 新增只读命令 `view.list`（`--root <notes|iterations|evidence>`、`--pending`、`--harness <path>`），并接入 `mstar_view`（`action: "list"`），返回如实的每个 bundle 决策计数（`pendingCount`、`approvedCount`、`changesRequestedCount`、`fileCount`）。目标拒绝提示（`view.target-not-found`、`view.target-ambiguous`、`view.file-not-found`）现统一指向 `mstar view list`。
+- **`mstar-harness view decisions --wait`：** 新增基于文件监听的等待模式（`--wait`、`--timeout <seconds>`、`--since <receiptId>`），零 `store.db` 依赖；收到新回执时返回 `{ decisions, records, newRecords, waited }`，超时时以 `view.wait-timeout` 拒绝并给出恢复说明。
+- **审查包过滤与安全加固：** 在 bundle 文件列表与 `fileCount` 中排除 `owner-decisions.md`，并在 `GET /api/document` 与 `GET /view/*` 上对嵌套 `.mstar` 路径段返回 `view.sensitive-path`（HTTP `403`）。
+- **原型版本推断（`I-001579`、`I-001578`）：** 将 `pN` 版本推断限定在 `prototypes/` 目录内，单侧证据版本不再产生多余的 `+` 分隔符，并保持规范小写 `pN` 归一化（`I-001578`）。`I-001575` 指向的历史已组装 changelog 文案保持冻结不改。
+- **物理局域网网卡优先：** `--bind lan` 在继续排除回环、链路本地与 Tailscale `100.64.0.0/10` 地址的基础上，优先选择非虚拟 IPv4 网卡。
+- **Markdown 渲染与构建期生成视图资源：** 复用共享 frontmatter 提取，为被阻止链接（`<span class="blocked-link">`）和表格（`<div class="table-wrap">`）添加包裹容器，将 `packages/commands/src/view/assets.generated.ts` 加入 `.gitignore`，并在 `packages/cli` 的 `typecheck:src` 中重新生成。
+- 重构 `mstar view` 前端工作台（UX v2）：将单体脚本拆分为专注模块（`dom`、`api`、`sidebar`、`stage-proto`、`stage-doc`、`stage-evidence`、`stage-history`、`decision-dock`），以单条 44px 顶栏、右侧可折叠决策栏（窄屏底部 Sheet）和零重载常驻原型 iframe 槽位取代旧版多层工具栏，并支持 `p1 ↔ p2` 并排对比与基于 `transform: scale()` 的视口缩放。
+- 在卡片、侧栏和待办收件箱排序中统一真实三态语义（`pending` / `changes_requested` / `approved` / `none`），新增制品优先默认打开（最新 `pN` 原型 → `goal-contract.md`）、`owner-decisions.md` 防御性过滤、**复制 orche 摘要**导出，以及已裁决 Steering Memo 的 `mstar verify resolve-memo` 一键复制命令。
+- 构建期直接注入 `packages/ui/src/styles/tokens.css`，支持系统主题检测并修复深色模式按钮 WCAG AA（`>= 4.5:1`）对比度；移除测试全局挂载与离线演示夹具（`I-001555`），并修复侧栏切包时先重置过滤再扩窗的顺序问题（`I-001557`）。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/ui、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 6.5.0**。
+
 ## [6.4.0] - 2026-12-24
 
 ### Breaking
