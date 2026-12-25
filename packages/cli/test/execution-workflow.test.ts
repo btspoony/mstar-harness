@@ -823,6 +823,13 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(hostile.exitCode).not.toBe(0);
     expect(String(jsonOf(hostile).message)).toContain("does not match the plan markdown front matter plan_id");
     expect(existsSync(join(fixture.harnessDir, "escape"))).toBe(false);
+    const emptyPolicy = runCli(["plan", "run", "--plan-file", join(fixture.harnessDir, "plans", `${PLAN_ID}.md`), "--delivery-kind", "verification/report-only", "--completion-policy", "", "--session-id", identity.sessionId, "--harness", fixture.harnessDir], fixture, identity);
+    expect(emptyPolicy.exitCode).not.toBe(0);
+    expect(["usage", "refused"]).toContain(String(jsonOf(emptyPolicy).status));
+    const derived = await activeFixture("mstar-workflow-derived-branch");
+    const derivedReg = runCli(["plan", "run", "--plan-file", join(derived.harnessDir, "plans", `${PLAN_ID}.md`), "--delivery-kind", "development", "--session-id", identity.sessionId, "--harness", derived.harnessDir], derived, identity);
+    expect(derivedReg.exitCode).toBe(0);
+    expect((await storedHeader(derived)).branch).toMatchObject({ base: "main", target: "main" });
     const help = spawnCli(["workflow", "--help"], { cwd: CLI_ROOT });
     expect(help.exitCode).toBe(0);
     for (const verb of ["show-prepare", "amend-prepare", "recover-coordinator"]) expect(help.stdout).not.toContain(verb);

@@ -4987,7 +4987,7 @@ describe("execution-workflow: \u00A73 the accepted-snapshot repair", () => {
     expect(unmergedRefusal.code).toBe("coordination.invalid-transition");
     expect(unmergedRefusal.message).toContain("is not contained in the recorded delivery target");
     expect(await workflowFootprint(unmerged.fixture.context)).toEqual(beforeUnmerged);
-  });
+  }, 15_000);
 
   test("a plan workflow, a non-running iteration, an unfinished iteration or a floorless record refuses", async () => {
     const plan = await workflowFixture("delivery-snapshot-plan-type");

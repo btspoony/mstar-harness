@@ -380,6 +380,10 @@ describe("workflow envelopes carry next", () => {
     expect(bare).toMatchObject({ status: "refused", code: "workflow.resume-completed" });
     expect(bare.next?.[0]?.slice(0, 5)).toEqual(["mstar", "plan", "run", "--plan-file", "<absolute-plan.md>"]);
     expect(bare.next?.[0]?.filter((arg) => arg === "--harness")).toHaveLength(1);
+    expect(String(bare.message)).toContain("mstar plan run --plan-file <absolute-plan.md>");
+    const bareState = await readExecutionState({ harnessDir });
+    expect(bareState.data.workflows).toEqual([]);
+    expect(bareState.data.terminalUnregistered?.map((entry) => [entry.id, entry.status])).toEqual([["wf-completed", "completed"]]);
 
     expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
     await bindIn(harnessDir, WORKFLOW, ctxWith());
