@@ -1065,7 +1065,7 @@ describe("taskBrief — brief front matter (plan_id / task / files)", () => {
       "",
       "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |",
       "|---|---|---|---|---|---|",
-      "| AC-1 | r1 | G1 | test | N/A | The brief carries the admitted id. |",
+      "| AC-1 | r1 | G1 | contract-integration | N/A | The brief carries the admitted id. |",
       "",
     ].join("\n");
     const body = `${contract}\n### Task 1: annotated\n\nSatisfies: AC-1 <!-- the criterion this task serves -->\n\n- [ ] step\n`;

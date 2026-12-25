@@ -25,30 +25,16 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { asRecord, STORE_DB_FILE } from './_shared.ts'
 import type { HarnessResolver } from './_shared.ts'
-// The shared display-field bounds (`truncateLedgerField`) and control-char
-// strip (`normalizeWorkflowName`) — the same sanitization the workflow-ledger
-// consumer applies to its warn/ledger display fields (the goal objective and
-// block-reason message are model-controlled text; a newline/tab/CR must never
-// reach the advisory line). Pure imports — neither module imports goal-bridge
-// (no cycle).
 import { truncateLedgerField } from './agent-flow.ts'
 import { normalizeWorkflowName } from './workflow-policy.ts'
 
 /** Logger label for the goal bridge (dsh logger naming: `<scope>/<subject>`). */
 export const GOAL_BRIDGE_LOGGER = 'mstar/goal-bridge'
 
-/** The session-event type of one durable goal mutation (upstream `GoalChangeMeta`; `domain.ts:61-68`). */
 const GOAL_CHANGE_EVENT_TYPE = 'goal/change'
-/** The one supported durable goal-change wire version (upstream `GOAL_CHANGE_VERSION = 1` — `runtime.ts:8`). */
 const GOAL_CHANGE_VERSION = 1
-/** Cap for the goal-objective summary inside the blocked advisory (bounded display field). */
 const GOAL_ADVISORY_OBJECTIVE_CAP = 512
-/** Cap for the block-reason message inside the blocked advisory (bounded display field). */
 const GOAL_ADVISORY_MESSAGE_CAP = 512
-/**
- * Cap for the `blockedReason.code` inside the blocked advisory: upstream validates lower-kebab only, NEVER length — a
- * model-driven or hostile code must not produce an unbounded log line.
- */
 const GOAL_ADVISORY_CODE_CAP = 128
 
 /** Consumer log levels the module sink understands. */
@@ -88,43 +74,22 @@ function issueStorePointer(harnessDir: string): string {
   return join(harnessDir, STORE_DB_FILE)
 }
 
-/* ---------------------------------- structural views ---------------------------------- */
-
-/** Structural view of the session the `session/event` firehose carries (`header.cwd` — the workspace attribution read). */
 interface SessionView {
   header?: { cwd?: unknown }
 }
 
-/* ---------------------------------- blocked sync advisory ---------------------------------- */
-
-/** The blocked-advisory facts extracted from ONE goal-change envelope. */
 interface BlockedGoalAdvisory {
-  /** The stable lower-kebab block code (upstream-validated non-empty — safe to surface verbatim). */
   code: string
-  /** The block-reason message (upstream-validated non-empty). */
   message: string
-  /** The goal objective the advisory summarizes. */
   objective: string
 }
 
-/**
- * Extract the blocked-advisory facts from ONE `session/event` envelope when
- * it is a `goal/change` (upstream `GoalChangeMeta` — structural read, never
- * trusts the runtime shape): `operation === 'block'` OR `goal.phase ===
- * 'blocked'` (defensive dual check — a block commits phase 'blocked' with
- * `operation: 'block'`, and a LATER mutation while blocked (e.g. an `edit`)
- * re-surfaces the same blocked state; each matching event warns once).
- * Unknown `version` → silently skipped (forward-compat defensive: a v2 wire
- * must not be half-read as v1). Returns undefined for non-goal events,
- * malformed envelopes, unknown versions, and non-blocked goals. Pure —
- * NEVER throws.
- */
 function blockedAdvisoryOf(envelope: unknown): BlockedGoalAdvisory | undefined {
   const record = asRecord(envelope)
   if (record === undefined || record.type !== GOAL_CHANGE_EVENT_TYPE) return undefined
   const data = asRecord(record.data)
   if (data === undefined) return undefined
-  if (data.version !== GOAL_CHANGE_VERSION) return undefined // unknown version — silent skip
+  if (data.version !== GOAL_CHANGE_VERSION) return undefined
   const goal = asRecord(data.goal)
   if (goal === undefined) return undefined
   if (data.operation !== 'block' && goal.phase !== 'blocked') return undefined
@@ -156,8 +121,6 @@ function warnBlockedGoal(harnessDir: string, advisory: BlockedGoalAdvisory): voi
   const objective = truncateLedgerField(normalizeWorkflowName(advisory.objective), GOAL_ADVISORY_OBJECTIVE_CAP)
   log('warn', `goal blocked [${code}] — ${reason}; objective: ${objective}; open issues: see ${issueStorePointer(harnessDir)} (\`mstar issue list\`) — advisory only, zero harness writes`)
 }
-
-/* ---------------------------------- apply wiring ---------------------------------- */
 
 /**
  * Register the goal bridge: ONE `session/event` firehose listener

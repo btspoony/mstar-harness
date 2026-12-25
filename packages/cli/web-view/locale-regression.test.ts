@@ -172,4 +172,24 @@ describe("R3: session locale override", () => {
     expect(formatEvidenceEnum("verificationSurface", "visual", "en")).toBe("visual");
     expect(formatEvidenceEnum("verificationCadence", "async-sidecar", "en")).toBe("async-sidecar");
   });
+
+  test("maintains zh/en parity and non-empty UX v2 chrome labels", () => {
+    const requiredV2Keys = [
+      "dockTitle",
+      "copyOrche",
+      "resolveMemoTitle",
+      "copyCommand",
+      "scaleFit",
+      "scaleOneToOne",
+      "stateApproved",
+      "stateChangesRequested",
+      "changesRequestedCount",
+      "zenMode",
+    ];
+    expect(Object.keys(dictionaries.zh).sort()).toEqual(Object.keys(dictionaries.en).sort());
+    for (const key of requiredV2Keys) {
+      expect(dictionaries.zh[key]?.trim().length).toBeGreaterThan(0);
+      expect(dictionaries.en[key]?.trim().length).toBeGreaterThan(0);
+    }
+  });
 });

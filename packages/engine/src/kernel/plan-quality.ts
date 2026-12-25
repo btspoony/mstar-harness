@@ -482,12 +482,15 @@ const TRACE_SEPARATOR_REFUSAL: Readonly<Record<Exclude<TableSeparator, "valid">,
   },
 };
 const TRACE_EVIDENCE_TYPES: Readonly<Record<string, true>> = {
-  test: true,
+  "hermetic-e2e": true,
+  "contract-integration": true,
+  "invariant-unit": true,
   trace: true,
   "screenshot/video": true,
   "manual checklist": true,
 };
-const TRACE_EVIDENCE_LIST = "test, trace, screenshot/video, manual checklist";
+const TRACE_EVIDENCE_LIST = "hermetic-e2e, contract-integration, invariant-unit, trace, screenshot/video, manual checklist";
+const TRACE_NONVISUAL_EVIDENCE_LIST = "hermetic-e2e, contract-integration, invariant-unit, trace or manual checklist";
 const TRACE_GOAL_PARTS: Readonly<Record<string, true>> = { "expected behavior change": true, "success signals": true };
 /** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A goal item is DECLARED by its own list item,
  * never by a prose mention, so "- **G2:** supersedes G1" declares G2 alone and a criterion can only map a declared id. */
@@ -574,6 +577,82 @@ export function planTaskTrace(planText: string): PlanTaskTrace {
   return { body, visible, tasks };
 }
 
+const ROLLOUT_PLACEHOLDER_VALUE_RE =
+  /^\(?\s*(?:n\/a|tbd|todo|none|not\s+applicable|not\s+required|out\s+of\s+scope|deferred|skipped|omitted)\s*\)?\s*[.!]*\s*$/i;
+const ROLLBACK_HEADING_RE = /^rollback(?:\s+probe)?$/i;
+const ROLLBACK_FIELD_RE = /^rollback(?:\s+probe)?\s*:\s*(.*)$/i;
+const ATF_HEADING_RE = /^ability[- ]to[- ]fail(?:\s+(?:proof|probe|plan))?$/i;
+const ATF_FIELD_RE = /^ability[- ]to[- ]fail(?:\s+(?:proof|probe|plan))?\s*:\s*(.*)$/i;
+const STRUCTURED_PROBE_FIELD_RE = /^(?:probe|command|run|expected|verify)\s*:\s*(.*)$/i;
+const INLINE_CODE_SPAN_RE = /`([^`]+)`/g;
+
+/** see docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md - Strip whole-field or label-local
+ * inline emphasis before matching `:`, so `**Rollback probe: ...**`, `- **Rollback probe:** N/A`,
+ * `- **Rollback probe**: N/A`, and plain labels normalize to one shape without touching the field value. */
+function normalizeLabeledLine(raw: string): string {
+  const withoutBullet = raw.replace(/^[-*+]\s+/, "").trim();
+  const unwrapped = withoutBullet.replace(/^(\*{1,2})([^*]+)\1$/, "$2").trim();
+  return unwrapped.replace(/^([*`]{1,2})([^:`*]+?)(:?\1)(\s*:?)/, (_match, _mark, label, tail, after) => {
+    if (tail.startsWith(":")) return `${label.trim()}:`;
+    if (after.includes(":")) return `${label.trim()}:`;
+    return _match;
+  });
+}
+
+/** see docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md - Pure structural check for
+ * rollout_safety probes outside Non-goals (zero prose regexes): accepts either (a) a dedicated Rollback Probe /
+ * Ability-to-Fail section containing at least one non-placeholder structured field (`Probe:`/`Command:`/`Run:`/
+ * `Expected:`/`Verify:` or the tier label) or inline code span, or (b) an explicit labeled field (`Rollback probe:`
+ * or `Ability-to-Fail:`) outside Non-goals. Rejects free-form prose and exact placeholder values. */
+function hasRolloutProbeDeclaration(
+  visible: readonly string[],
+  headingRe: RegExp,
+  fieldRe: RegExp,
+): boolean {
+  let nonGoalsLevel: number | null = null;
+  let probeSectionLevel: number | null = null;
+  const isConcreteValue = (value: string): boolean => {
+    const trimmed = value.trim();
+    if (trimmed === "" || ROLLOUT_PLACEHOLDER_VALUE_RE.test(trimmed)) return false;
+    return trimmed.replace(/[`_*()[\]{}.,;:'"<> -]/g, "").length >= 3;
+  };
+  for (const raw of visible) {
+    const heading = atxHeading(raw);
+    if (heading !== null) {
+      if (nonGoalsLevel !== null && heading.level <= nonGoalsLevel) nonGoalsLevel = null;
+      if (probeSectionLevel !== null && heading.level <= probeSectionLevel) probeSectionLevel = null;
+      if (/^non[- ]goals$/i.test(heading.name)) {
+        nonGoalsLevel = heading.level;
+      } else if (nonGoalsLevel === null && headingRe.test(heading.name)) {
+        probeSectionLevel = heading.level;
+      }
+      continue;
+    }
+    if (nonGoalsLevel !== null || raw === "") continue;
+    if (probeSectionLevel !== null) {
+      const normalized = normalizeLabeledLine(raw);
+      const sectionField = fieldRe.exec(normalized) ?? STRUCTURED_PROBE_FIELD_RE.exec(normalized);
+      if (sectionField !== null) {
+        if (isConcreteValue(sectionField[1]!)) return true;
+        continue;
+      }
+      for (const code of raw.matchAll(INLINE_CODE_SPAN_RE)) {
+        if (isConcreteValue(code[1]!)) return true;
+      }
+      continue;
+    }
+    // see packages/engine/src/kernel/markdown-table.ts - Accept table rows with or without a trailing pipe.
+    const cells = raw.startsWith("|")
+      ? raw.slice(1, raw.endsWith("|") ? -1 : undefined).split("|").map((cell) => normalizeLabeledLine(cell))
+      : [normalizeLabeledLine(raw)];
+    for (const cell of cells) {
+      const match = fieldRe.exec(cell);
+      if (match !== null && isConcreteValue(match[1]!)) return true;
+    }
+  }
+  return false;
+}
+
 /** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Criterion and task trace: every criterion row names
  * the confirmed contract revision, at least one enumerated goal item and exactly one evidence type; every goal item is
  * served by a criterion; every task names only declared criteria. A visible contract always owes an enumerated goal
@@ -592,6 +671,7 @@ function goalTraceViolations(
   let declaredPrototype = "";
   let prototypeConfirmed = false;
   let declaredSurface = "";
+  let declaredRolloutSafety = "";
   try {
     const doc = parseDocumentFrontmatter(frontmatter, "plan");
     if (typeof doc.goal_contract_revision === "string" && doc.goal_contract_revision.trim() !== "") {
@@ -602,6 +682,7 @@ function goalTraceViolations(
     declaredPrototype = typeof doc.prototype_revision === "string" ? doc.prototype_revision.trim() : "";
     prototypeConfirmed = doc.prototype_confirmation === "owner-confirmed";
     declaredSurface = typeof doc.verification_surface === "string" ? doc.verification_surface : "";
+    declaredRolloutSafety = typeof doc.rollout_safety === "string" ? doc.rollout_safety : "";
   } catch {
     // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - The schema refusal owns an unreadable fence.
   }
@@ -619,6 +700,7 @@ function goalTraceViolations(
   }
   const declaredIds = new Set<string>();
   const covered = new Set<string>();
+  const evidenceTypes = new Set<string>();
   let headerValid = false;
   let visualRows = 0;
   if (table === null) {
@@ -733,15 +815,21 @@ function goalTraceViolations(
           ),
         );
       } else if (TRACE_EVIDENCE_TYPES[evidence] !== true) {
+        const isLegacyTest = evidence === "test";
         violations.push(
           violation(
             "high",
             "lint.plan.trace.evidence",
-            `${label} declares invalid evidence type "${evidence}" \u2014 the enum is exactly ${TRACE_EVIDENCE_LIST}`,
-            `replace "${evidence}" with one of ${TRACE_EVIDENCE_LIST}`,
+            isLegacyTest
+              ? `${label} declares retired evidence type "test" \u2014 replace it with hermetic-e2e, contract-integration or invariant-unit (full enum: ${TRACE_EVIDENCE_LIST})`
+              : `${label} declares invalid evidence type "${evidence}" \u2014 the enum is exactly ${TRACE_EVIDENCE_LIST}`,
+            isLegacyTest
+              ? `replace "test" with hermetic-e2e, contract-integration or invariant-unit (or another value from ${TRACE_EVIDENCE_LIST})`
+              : `replace "${evidence}" with one of ${TRACE_EVIDENCE_LIST}`,
           ),
         );
       } else {
+        evidenceTypes.add(evidence);
         // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A visual criterion names the confirmed
         // prototype revision it is judged against, so a capture is never judged against plan prose; every other
         // criterion records N/A in the same column.
@@ -757,7 +845,7 @@ function goalTraceViolations(
                 "high",
                 "lint.plan.prototype.mode",
                 `${label} declares evidence type "screenshot/video" but verification_surface is ${found} \u2014 a screenshot or video criterion is judged only under the owner-confirmed visual surface`,
-                `set verification_surface: visual with verification_confirmation: owner-confirmed and follow its declared cadence's evidence contract (final runs the local capture task; sync-checkpoint/async-sidecar record the observation in their packet or paired evidence), or change the ${label} evidence type to test, trace or manual checklist`,
+                `set verification_surface: visual with verification_confirmation: owner-confirmed and follow its declared cadence's evidence contract (final runs the local capture task; sync-checkpoint/async-sidecar record the observation in their packet or paired evidence), or change the ${label} evidence type to ${TRACE_NONVISUAL_EVIDENCE_LIST}`,
               ),
             );
           }
@@ -831,6 +919,66 @@ function goalTraceViolations(
           `add a criterion row serving ${goal}, or remove ${goal} from the Goal Contract during Prepare`,
         ),
       );
+    }
+    // see docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md - Enforce declared rollout_safety
+    // against parsed AC evidence types and concrete rollback / Ability-to-Fail probe declarations outside Non-goals.
+    if (declaredRolloutSafety === "feature-flagged") {
+      if (!evidenceTypes.has("hermetic-e2e")) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.rollout-safety.evidence",
+            `rollout_safety "feature-flagged" requires at least one hermetic-e2e criterion covering the flagged path and default-off isolation`,
+            `add a hermetic-e2e row to ## Acceptance Criteria, or change rollout_safety to match the declared verification`,
+          ),
+        );
+      }
+    } else if (declaredRolloutSafety === "reversible-migration") {
+      if (!evidenceTypes.has("contract-integration")) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.rollout-safety.evidence",
+            `rollout_safety "reversible-migration" requires at least one contract-integration criterion across the old/new boundary`,
+            `add a contract-integration row to ## Acceptance Criteria, or update rollout_safety`,
+          ),
+        );
+      }
+      if (!hasRolloutProbeDeclaration(trace.visible, ROLLBACK_HEADING_RE, ROLLBACK_FIELD_RE)) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.rollout-safety.evidence",
+            `rollout_safety "reversible-migration" requires a documented rollback probe outside Non-goals`,
+            `add a "## Rollback Probe" section with a structured line ("Probe:", "Command:", "Run:", "Expected:", "Verify:", or inline command backticks), or a "Rollback probe: <concrete>" field outside Non-goals (placeholders N/A, TBD, TODO, none, out of scope, deferred, skipped, omitted are rejected)`,
+          ),
+        );
+      }
+    } else if (declaredRolloutSafety === "irreversible-contract") {
+      if (!evidenceTypes.has("contract-integration") || !evidenceTypes.has("hermetic-e2e")) {
+        const missing = [
+          ...(!evidenceTypes.has("contract-integration") ? ["contract-integration"] : []),
+          ...(!evidenceTypes.has("hermetic-e2e") ? ["hermetic-e2e"] : []),
+        ].join(" and ");
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.rollout-safety.evidence",
+            `rollout_safety "irreversible-contract" requires both contract-integration and hermetic-e2e criteria (missing: ${missing})`,
+            `add ${missing} rows to ## Acceptance Criteria, or lower rollout_safety only if rollback is genuinely reversible`,
+          ),
+        );
+      }
+      if (!hasRolloutProbeDeclaration(trace.visible, ATF_HEADING_RE, ATF_FIELD_RE)) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.rollout-safety.evidence",
+            `rollout_safety "irreversible-contract" requires an explicit Ability-to-Fail proof declaration outside Non-goals`,
+            `add a "## Ability-to-Fail" section with a structured line ("Probe:", "Command:", "Run:", "Expected:", "Verify:", or inline command backticks), or an "Ability-to-Fail: <concrete>" field outside Non-goals (placeholders N/A, TBD, TODO, none, out of scope, deferred, skipped, omitted are rejected)`,
+          ),
+        );
+      }
     }
   }
   // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A task number addresses exactly one block: a

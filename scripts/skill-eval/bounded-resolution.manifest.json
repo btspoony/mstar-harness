@@ -1653,6 +1653,9 @@
       "view.serve": {
         "excluded": "long-lived local review service; deterministic lifecycle/security coverage lives in packages/commands/src/view and packages/cli/test/view-service-signal.test.ts"
       },
+      "view.list": {
+        "excluded": "read-only bundle summary listing helper; deterministic coverage lives in packages/commands/src/families/view.test.ts and packages/commands/src/view"
+      },
       "view.decisions": {
         "excluded": "read-only append-only receipt helper; deterministic coverage lives in packages/engine/src/domains/view and packages/commands/src/view"
       }
@@ -1687,6 +1690,9 @@
       },
       "codebase-arch-governance": {
         "excluded": "requires a codebase, a completed recon and one closed migration batch; no input/output pair authored in this set"
+      },
+      "codebase-test-rebalance": {
+        "excluded": "requires a test suite, baseline pass/fail observation, and one closed rebalance batch; no input/output pair authored in this set"
       },
       "codebase-skills-improve": {
         "excluded": "requires the repository's agent-facing corpus plus a writable edit round with mutation probes; no input/output pair authored in this set"

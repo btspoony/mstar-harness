@@ -36,6 +36,12 @@ function asString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 function prototypeRevisionToken(value: string): { token: string; rank: number } | null {
   const match = /(?:^|[-_.\s])p(\d+)$/i.exec(value);
   if (!match) return null;
@@ -51,7 +57,7 @@ function prototypeRevisionRank(revision: string | undefined): number | null {
 function highestPrototypeRevision(packet: ViewPacket): { token: string; rank: number } | null {
   let highest: { token: string; rank: number } | null = null;
   for (const file of packet.files) {
-    if (file.kind !== "prototype" || file.revision === undefined) continue;
+    if (file.kind !== "prototype" || file.revision === undefined || !file.relPath.startsWith("prototypes/")) continue;
     const parsed = prototypeRevisionToken(file.revision);
     if (parsed !== null && (highest === null || parsed.rank > highest.rank)) highest = parsed;
   }
@@ -104,9 +110,9 @@ function optionsOf(raw: unknown): ViewDecisionOption[] {
 function revisionOf(packet: ViewPacket): { contract: string; prototype: string } {
   const contractFile = packet.files.find((file) => file.relPath === "goal-contract.md" || file.relPath === "delivery-compass.md");
   const contractFm = contractFile ? readFrontmatterFile(join(packet.bundleDir, contractFile.relPath)) : {};
-  const contract = asString(contractFm.revision) ?? "r1";
+  const contract = nonEmptyString(contractFm.revision) ?? "r1";
   const inferred = highestPrototypeRevision(packet);
-  const declared = asString(contractFm.prototype_revision);
+  const declared = nonEmptyString(contractFm.prototype_revision);
   let prototype: string;
   if (declared === undefined) {
     prototype = inferred?.token ?? "";
@@ -120,9 +126,11 @@ function revisionOf(packet: ViewPacket): { contract: string; prototype: string }
 function targetRevisionFor(packet: ViewPacket): string {
   const { contract, prototype } = revisionOf(packet);
   if (packet.root === "evidence") {
-    const goal = packet.evidence?.goalContractRevision ?? "";
-    const proto = packet.evidence?.prototypeRevision ?? "";
-    return `${goal}+${proto}`;
+    const goal = nonEmptyString(packet.evidence?.goalContractRevision) ?? "";
+    const proto = nonEmptyString(packet.evidence?.prototypeRevision) ?? "";
+    if (goal && proto) return `${goal}+${proto}`;
+    if (goal) return goal;
+    if (proto) return proto;
   }
   return prototype ? `${contract}+${prototype}` : contract;
 }

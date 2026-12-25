@@ -82,7 +82,7 @@ Phase 2 执行期：各角色可继续向 **`<iteration-id>/`** 追加 guides/sp
 |------|--------|------|
 | 仓库级锁定规格 | `primary_spec` / `spec_refs` | `{SPECS_DIR}/` |
 | 迭代上下文 | `iteration_compass` / `iteration_refs` | `{ITERATION_DIR}/<iteration-id>/delivery-compass.md` + 同目录下 docs |
-| Retained prototype baseline | Existing `iteration_refs` (normal producer path) + compass/plan links | `{ITERATION_DIR}/<iteration-id>/prototypes/`; path/revision and genuine confirmation or autonomous disposition; the confirmed revision is the acceptance baseline each visual criterion (evidence type `screenshot/video`) names in its `Prototype revision` cell (plan `prototype_revision` / `prototype_confirmation`) and each capture record is compared against; a nonvisual criterion (`test`, `trace`, `manual checklist`) keeps `N/A` in that cell and owes no capture, and the prototype is never runnable evidence |
+| Retained prototype baseline | Existing `iteration_refs` + compass/plan links | `{ITERATION_DIR}/<iteration-id>/prototypes/`; confirmed revision is the acceptance baseline for visual criteria (`screenshot/video`) in `Prototype revision` (plan `prototype_revision`/`prototype_confirmation`); nonvisual criteria (`hermetic-e2e`, `contract-integration`, `invariant-unit`, `trace`, `manual checklist`) keep `N/A` and owe no capture; never runnable evidence |
 | 知识库（已有） | 仅历史链接 | `{KNOWLEDGE_DIR}/` — **start 不新增** |
 
 ## 反模式

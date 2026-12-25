@@ -1,6 +1,5 @@
 /**
- * Status gate — `{HARNESS_DIR}` coordination-document fs-intent gating
- *. *
+ * Status gate — `{HARNESS_DIR}` coordination-document fs-intent gating.
  * The gate runs on `fs/write-intent` / `fs/edit-intent` (registered by the
  * entry `apply` with `prepend`), sharing ONE validation code path with the
  * host adapter's `beforeStatusWrite` hook (`validateStatusValue` /
@@ -15,6 +14,7 @@
  * Module boundary: no barrel — the entry and the adapter import by explicit
  * relative path; public exports (`StatusGateAdvisory`) are re-exported
  * verbatim by the entry.
+ * see packages/dsh/README.md (Status gate)
  */
 import { basename, join, relative, resolve } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
@@ -31,11 +31,7 @@ import type { FsTarget, FsVersion, FsWriteIntent } from '@deepseek-ai/dsh-fs'
 import { STATUS_FILE, asRecord, formatViolation, runContentBlindIntentGate, HarnessResolver, actorAgentOf, resolveSeamHard } from './_shared.ts'
 import type { Config } from './_shared.ts'
 import { storeAuthorityRefusals } from './store-authority.ts'
-// Type-only (erased at runtime — no cycle): the adapter owns the shared
-// status-gate core and is constructed by the entry `apply`; the listener
-// signatures type their adapter parameter through the adapter module.
 import type { DshHostAdapter } from './adapter.ts'
-/** Logger label for the status gate (dsh logger naming: `<scope>/<subject>`). */
 const LOGGER_NAME = 'mstar/status-gate'
 /**
  * Advisory emitted on status-gate decisions. Named `mstar/status-gate`
@@ -54,11 +50,8 @@ const LOGGER_NAME = 'mstar/status-gate'
  * Unexpected internal errors degrade to an allow with `degraded: true`.
  */
 export interface StatusGateAdvisory {
-  /** Which intent slot passed the gate. */
   operation: 'write' | 'edit'
-  /** `displayPath` of the guarded file. */
   target: string
-  /** The gate verdict (warn-mode: `hardBlocked` false; hard repair escape: `hardBlocked` true). */
   result: GateResult
   /**
    * Resolved enforcement flag: true whenever the gate ran under hard
@@ -66,11 +59,10 @@ export interface StatusGateAdvisory {
    * advisories (f9: the catch emits `hard` reflecting ACTUAL enforcement,
    * so a hard deployment can distinguish a dead control from a warn-only
    * pass). False only for warn-mode advisories.
+   * see docs/knowledge/architecture-patterns/host-gate-post-state-validation.md
    */
   hard: boolean
-  /** True when hard mode allowed a write/edit to an ALREADY-invalid document (repair escape). */
   repair?: boolean
-  /** True when the gate errored internally and degraded to allow (error-containment envelope). */
   degraded?: boolean
 }
 /**
@@ -158,9 +150,7 @@ const CLEANUP_AUTHORITY_UNAVAILABLE_CODE = 'findings.cleanup-authority-unavailab
  * content can change.
  */
 export class StatusVetoError extends Error {
-  /** Stable code for tool-result serialization (the `{ name, code }` convention). */
   readonly code = 'status.veto' as const
-  /** The violations that caused the veto (the store-authority refusal included). */
   readonly violations: readonly ValidationResult[]
 
   constructor(target: string, violations: readonly ValidationResult[], header: string) {
@@ -218,6 +208,7 @@ export async function validateStatusValue(doc: unknown, kind: HarnessDocKind, ha
  * reported as a HIGH violation carrying the engine's own refusal message —
  * NEVER as "no findings". The store is never replaced by a JSON fallback:
  * the retired registers are migration history, not a second authority.
+ * see docs/specs/architecture/collaboration-authority.md
  */
 async function snapshotFindingsCleanupViolations(doc: unknown, harnessDir: string): Promise<ValidationResult[]> {
   const record = asRecord(doc)
@@ -363,6 +354,7 @@ async function gateStatusIntent(
       // The advisory is contained: a throwing consumer must not hand the
       // catch below an error it would contain as a degrade-to-allow (the
       // throw at the end of this branch IS the decision).
+      // see packages/dsh/tests/misc-seams.spec.ts
       try {
         ctx.emit('mstar/status-gate', { operation, target: target.displayPath, result: { ok: false, violations: authorityRefusals }, hard })
       } catch (emitError) {
@@ -379,6 +371,7 @@ async function gateStatusIntent(
     // create = pass); this listener adds enforcement + observability. The
     // store-authority veto above runs BEFORE it, and the hard-mode cleanup
     // veto below is the one refusal this seam can still make.
+    // see packages/dsh/tests/host-adapter.spec.ts
     await runContentBlindIntentGate({
       logger: ctx.logger(LOGGER_NAME),
       subject: `status.json ${operation}`,
@@ -394,12 +387,14 @@ async function gateStatusIntent(
         // refusal class decided above. Thrown past the error-containment envelope
         // below, which contains UNEXPECTED errors only — the veto is a decision,
         // and the fs-policy channel turns it into an isError write.
+        // see packages/dsh/tests/store-cutover.spec.ts
         ctx.logger(LOGGER_NAME).error(
           `status.json ${operation} VETOED (Enforcement: hard; the issue authority is unavailable, so the findings cleanup gate has no verdict — no filesystem write can repair that):\n${verdict.violations.map(formatViolation).join('\n')}`,
         )
         // The advisory is contained: a throwing consumer must not hand the
         // catch below an error it would contain as a degrade-to-allow (the
         // throw at the end of this branch IS the decision).
+        // see packages/dsh/tests/misc-seams.spec.ts
         try {
           ctx.emit('mstar/status-gate', { operation, target: target.displayPath, result: verdict, hard })
         } catch (emitError) {
@@ -417,6 +412,7 @@ async function gateStatusIntent(
     })
   } catch (error) {
     // The typed veto is rethrown untouched (the only throw this gate makes).
+    // see packages/dsh/tests/store-cutover.spec.ts
     if (error instanceof StatusVetoError) throw error
     ctx.logger(LOGGER_NAME).error(`status gate degraded to allow: ${(error as Error).message}`)
     try {
@@ -426,6 +422,7 @@ async function gateStatusIntent(
       // control apart from a warn-only pass. `repair` stays unset (this was
       // NOT a repair-escape allow — the gate errored, the write was never
       // vetoed).
+      // see docs/knowledge/architecture-patterns/host-gate-post-state-validation.md
       let hard = false
       try {
         hard = resolveSeamHard(harnessDir, config)
@@ -433,11 +430,13 @@ async function gateStatusIntent(
         // `resolveSeamHard` reads `.mstarc`/compass frontmatter from disk — a
         // throwing resolve must not re-enter the envelope (second-catch
         // death loop); fall back to a fail-safe warn-mode advisory.
+        // see docs/knowledge/architecture-patterns/host-gate-post-state-validation.md
       }
       ctx.emit('mstar/status-gate', { operation, target: target.displayPath, result: { ok: true, violations: [] }, hard, degraded: true })
     } catch (emitError) {
       // Best-effort observability: a throwing advisory consumer must not take
       // the gate down with it (the error log above is the durable signal).
+      // see packages/dsh/tests/misc-seams.spec.ts
       ctx.logger(LOGGER_NAME).error(`status gate degraded advisory emit failed: ${(emitError as Error).message}`)
     }
   }

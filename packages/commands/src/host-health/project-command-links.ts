@@ -13,6 +13,7 @@ export const PROJECT_COMMAND_NAMES = [
   "amazing-audit",
   "codebase-comment-cleanup",
   "codebase-arch-governance",
+  "codebase-test-rebalance",
   "codebase-skills-improve",
   "amazing-test-audit",
   "amazing-pr-review",

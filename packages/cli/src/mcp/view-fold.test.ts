@@ -35,10 +35,10 @@ describe("view family lazy routing", () => {
     expect(commandFamiliesFor("decisions")).toEqual([]);
   });
 
-  test("commandFamilyLoaders.view resolves view serve and view decisions", async () => {
+  test("commandFamilyLoaders.view resolves view serve, view decisions, and view list", async () => {
     const definitions = await viewDefinitions();
-    expect(definitions.map((entry) => entry.id)).toEqual(["view.serve", "view.decisions"]);
-    expect(definitions.map((entry) => entry.cli.path)).toEqual([["view", "serve"], ["view", "decisions"]]);
+    expect(definitions.map((entry) => entry.id)).toEqual(["view.serve", "view.decisions", "view.list"]);
+    expect(definitions.map((entry) => entry.cli.path)).toEqual([["view", "serve"], ["view", "decisions"], ["view", "list"]]);
   });
 
   test("loading the view family does not eagerly load the view server, generated assets, or qrcode", () => {
@@ -65,7 +65,7 @@ describe("view family lazy routing", () => {
       writeFileSync(script, [
         `const family = await import(${JSON.stringify(familyPath)});`,
         "const definitions = family.getViewCommandDefinitions();",
-        'if (!Array.isArray(definitions) || definitions.length !== 2) throw new Error("view family did not publish both definitions");',
+        'if (!Array.isArray(definitions) || definitions.length !== 3) throw new Error("view family did not publish all three definitions");',
         'const qrcodeLoaded = () => Object.keys(require.cache).some((key) => key.includes("/qrcode/"));',
         "const before = qrcodeLoaded();",
         'const qr = await family.renderTerminalQr("http://127.0.0.1:4123/?token=synthetic");',
@@ -90,35 +90,42 @@ describe("view family lazy routing", () => {
 });
 
 describe("view family publication and reachability", () => {
-  test("both view ids join the runtime tool profile", async () => {
+  test("all view ids join the runtime tool profile", async () => {
     expect(RUNTIME_TOOL_PROFILE).toContain("view.serve");
     expect(RUNTIME_TOOL_PROFILE).toContain("view.decisions");
+    expect(RUNTIME_TOOL_PROFILE).toContain("view.list");
     expect(toolProfileOf("view.serve")).toBe("runtime");
     expect(toolProfileOf("view.decisions")).toBe("runtime");
+    expect(toolProfileOf("view.list")).toBe("runtime");
     const definitions = await viewDefinitions();
     const selection = selectToolProfile(definitions, "runtime");
-    expect(selection.published.map((entry) => entry.id)).toEqual(["view.serve", "view.decisions"]);
+    expect(selection.published.map((entry) => entry.id)).toEqual(["view.serve", "view.decisions", "view.list"]);
     expect(selection.hidden).toEqual([]);
   });
 
-  test("view decisions stays leaf-reachable and read-only while view serve keeps the service effect", async () => {
+  test("view decisions and list stay leaf-reachable and read-only while view serve keeps the service effect", async () => {
     const definitions = await viewDefinitions();
     const decisions = definitions.find((entry) => entry.id === "view.decisions");
+    const list = definitions.find((entry) => entry.id === "view.list");
     const serve = definitions.find((entry) => entry.id === "view.serve");
     expect(decisions).toBeDefined();
+    expect(list).toBeDefined();
     expect(serve).toBeDefined();
     expect(decisions!.effects).toEqual(["read"]);
+    expect(list!.effects).toEqual(["read"]);
     expect(serve!.effects).toEqual(["service"]);
     expect(isSeatDefinition(decisions!)).toBe(false);
+    expect(isSeatDefinition(list!)).toBe(false);
     expect(commands.isCoordinatorSeatCommand("view.decisions")).toBe(false);
+    expect(commands.isCoordinatorSeatCommand("view.list")).toBe(false);
     const leaf = seatDefinitions(definitions, "leaf");
-    for (const id of ["view.serve", "view.decisions"]) {
+    for (const id of ["view.serve", "view.decisions", "view.list"]) {
       const original = definitions.find((entry) => entry.id === id)!;
       expect(leaf.find((entry) => entry.id === id)?.execute).toBe(original.execute as never);
     }
   });
 
-  test("FAMILY_PURPOSE.view folds the family to mstar_view with serve and decisions actions", async () => {
+  test("FAMILY_PURPOSE.view folds the family to mstar_view with serve, decisions, and list actions", async () => {
     expect(typeof FAMILY_PURPOSE.view).toBe("string");
     expect(FAMILY_PURPOSE.view!.length).toBeGreaterThan(0);
     const definitions = await viewDefinitions();
@@ -131,27 +138,29 @@ describe("view family publication and reachability", () => {
     expect(family.family).toBe("view");
     expect(family.toolName).toBe("mstar_view");
     expect(family.toolName).toBe(familyToolName("view"));
-    expect(family.actions).toEqual(["serve", "decisions"]);
+    expect(family.actions).toEqual(["serve", "decisions", "list"]);
     expect(definitionForCall(family, "serve")?.id).toBe("view.serve");
     expect(definitionForCall(family, "decisions")?.id).toBe("view.decisions");
+    expect(definitionForCall(family, "list")?.id).toBe("view.list");
     expect(publishedTriple(family).toolName).toBe("mstar_view");
     expect(family.description.startsWith(FAMILY_PURPOSE.view!)).toBe(true);
     const properties: unknown = Reflect.get(family.descriptorView, "properties");
     const action = properties !== null && typeof properties === "object" ? Reflect.get(properties, "action") : undefined;
     const actionEnum = action !== null && typeof action === "object" ? Reflect.get(action, "enum") : undefined;
-    expect(actionEnum).toEqual(["serve", "decisions"]);
+    expect(actionEnum).toEqual(["serve", "decisions", "list"]);
   });
 });
 
 describe("CLI adapter view routing", () => {
-  test("loads only the view family for view serve and view decisions", async () => {
+  test("loads only the view family for view serve, view decisions, and view list", async () => {
     const cases: ReadonlyArray<readonly [readonly string[], string]> = [
       [["node", "mstar", "view", "serve", "--bind", "127.0.0.1"], "view.serve"],
       [["node", "mstar", "view", "decisions", "--pending"], "view.decisions"],
+      [["node", "mstar", "view", "list", "--pending"], "view.list"],
     ];
     for (const [argv, id] of cases) {
       const loaded = await cliDefinitionsFor(argv);
-      expect(loaded.map((definition) => definition.id)).toEqual(["view.serve", "view.decisions"]);
+      expect(loaded.map((definition) => definition.id)).toEqual(["view.serve", "view.decisions", "view.list"]);
       const envelope = mapParserError(
         new CommanderError(2, "commander.unknownOption", "error: unknown option '--bogus'"),
         argv,

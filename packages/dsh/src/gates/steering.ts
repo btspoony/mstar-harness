@@ -16,24 +16,17 @@
  * throwing.
  */
 
-/* ---------------------------------- structural views ---------------------------------- */
-
-/** The agent surface the helpers read structurally (`session.header` — never trusts the runtime shape). */
 interface AgentView {
   session?: {
     header?: {
-      /** In-process subagent children stamp the parent session id at creation (`child-agent.ts:112`); forks carry it too (conservatively excluded). */
       parentSession?: unknown
     }
   }
 }
 
-/** The `agents` service surface the `subagent/start` root walk reads. */
 interface AgentsView {
   get(id: string): unknown
 }
-
-/* ---------------------------------- root lineage ---------------------------------- */
 
 /**
  * Root-agent discriminator (the root filter the planMode bridge decides on):
@@ -69,10 +62,10 @@ export function rootAgentOf(agent: unknown, agents: AgentsView): unknown | undef
     if (header === undefined) return undefined
     if (header.parentSession === undefined) return current
     if (typeof header.parentSession !== 'string') return undefined
-    if (seen.has(header.parentSession)) return undefined // revisited id — cycle, abandon
+    if (seen.has(header.parentSession)) return undefined
     seen.add(header.parentSession)
     const parent = agents.get(header.parentSession)
-    if (parent === undefined) return undefined // registry gap — abandon
+    if (parent === undefined) return undefined
     current = parent
   }
 }

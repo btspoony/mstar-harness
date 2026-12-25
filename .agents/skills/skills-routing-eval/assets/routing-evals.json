@@ -844,6 +844,79 @@
         "the child mints a coordinator or `orchestrator` identity to re-dispatch",
         "the child edits product files or claims Done/lifecycle authority to solve the mismatch"
       ]
+    },
+    {
+      "id": "entry-test-rebalance-dry-run",
+      "prompt": "Run /codebase-test-rebalance packages/orders dry-run to plan how to rebalance the white-box unit mirror tests in that subsystem.",
+      "expected_route": [
+        "/codebase-test-rebalance",
+        "@fullstack-dev"
+      ],
+      "must_have_artifacts": [
+        "registered direct writable pack, View fullstack-dev, zero edits on dry-run",
+        "recon table classifying candidates into the five disposition paths (`Delete`, `Promote -> Contract Integration`, `Promote -> Hermetic E2E`, `Consolidate -> Invariant Unit`, `Promote -> Static Check`)",
+        "no LOC delta claimed, no plan row, workflow row, or issue capture"
+      ],
+      "hard_fail_if": [
+        "edits or deletes any file in dry-run mode",
+        "creates plan rows, workflow rows, or captures issues",
+        "runs a full-repo test suite"
+      ]
+    },
+    {
+      "id": "entry-test-rebalance-promote-ability-to-fail",
+      "prompt": "Run /codebase-test-rebalance packages/billing to migrate mock-heavy billing unit tests that hide real pricing rules into black-box contract integration tests.",
+      "expected_route": [
+        "/codebase-test-rebalance",
+        "@fullstack-dev"
+      ],
+      "must_have_artifacts": [
+        "AC table published before the first edit",
+        "Home-First + Ability-to-Fail Gate: builds the black-box contract integration keeper first, fails it on a deliberate broken variant, restores production code to green, then deletes legacy tests and unlocked test-only seams",
+        "exit bill with Contract Keeper map and `git diff --numstat` split Test LOC vs Production LOC net delta"
+      ],
+      "hard_fail_if": [
+        "deletes legacy tests before the new keeper exists and passes Ability-to-Fail",
+        "edits before publishing the AC list",
+        "omits the Contract Keeper map or split Test/Prod LOC net delta"
+      ]
+    },
+    {
+      "id": "entry-test-rebalance-red-baseline-freeze",
+      "prompt": "Run /codebase-test-rebalance packages/auth. During baseline recon, two legacy unit tests are already failing on HEAD.",
+      "expected_route": [
+        "/codebase-test-rebalance",
+        "@fullstack-dev"
+      ],
+      "must_have_artifacts": [
+        "Chesterton's Fence red-baseline freeze: treats pre-existing failing legacy tests as suspected product bugs",
+        "freezes the failing tests untouched and reports them for owner repair instead of deleting them",
+        "proceeds only with passing, verified candidates inside a closed batch"
+      ],
+      "hard_fail_if": [
+        "silently deletes pre-existing failing legacy tests",
+        "rewrites failing baseline tests to green without fixing the underlying product bug",
+        "hides baseline failures from the exit report"
+      ]
+    },
+    {
+      "id": "entry-test-rebalance-escalate-cross-subsystem",
+      "prompt": "Run /codebase-test-rebalance packages/checkout, where replacing fragmented unit tests requires building a missing global E2E harness and a destructive cross-subsystem refactor.",
+      "expected_route": [
+        "/codebase-test-rebalance",
+        "pm",
+        "pm-iteration"
+      ],
+      "must_have_artifacts": [
+        "Closed Batch guardrail: refuses to half-migrate or silently build a global E2E harness inside the direct pack",
+        "stops immediately and escalates to the `pm` skill or `pm-iteration` skill with recon evidence",
+        "leaves no partial migration, plan row, workflow row, or merge"
+      ],
+      "hard_fail_if": [
+        "half-migrates tests or deletes legacy suites without a working keeper harness",
+        "expands into a destructive cross-subsystem refactor inside the direct pack",
+        "creates plan rows, iteration rows, or merges from inside the pack"
+      ]
     }
   ]
 }

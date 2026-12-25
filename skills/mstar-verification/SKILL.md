@@ -21,7 +21,7 @@ Choose exactly one method from the assigned action. Both methods use `references
 | Run a declared high-risk Verification Checkpoint pulse (`sync-checkpoint`) | `references/shared/evidence-contract.md` § Verification checkpoints | Independent judgment of only the In-slice claims, any counterexample and the smallest missing gap |
 | Capture or judge async shadow sidecar evidence | `references/shared/async-sidecar.md` and the selected Execution or Evaluation practice | Paired sanitized Base vs CP-k observation or the four-input blind diff return |
 
-A verifier uses evaluation only. Ordinary unit tests stay in their owning test workflow. `verification_surface: behavioral` and `none` owe no local visual capture; a plan with `verification_cadence: async-sidecar` still owes its declared sidecar capture. Real-environment authorization stays in `mstar-e2e` (`verification_cadence: external-e2e`); plan capture and publication gates stay in `mstar-phase-gates/references/verification.md`.
+A verifier uses evaluation only. Pure-core `invariant-unit` tests stay in their owning suite; `contract-integration` and local isolated `hermetic-e2e` prove development behavior. `verification_surface: behavioral` and `none` owe no local visual capture; `async-sidecar` still owes its declared sidecar capture. Real-environment `external-e2e` authorization stays in `mstar-e2e`; capture/publication gates stay in `mstar-phase-gates/references/verification.md`.
 
 ## Workflow
 

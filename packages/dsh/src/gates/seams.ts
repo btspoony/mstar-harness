@@ -39,11 +39,7 @@ import {
 import type { FsTarget, FsWriteIntent } from '@deepseek-ai/dsh-fs'
 import { formatViolation, runContentBlindIntentGate, HarnessResolver, actorAgentOf } from './_shared.ts'
 import type { Config } from './_shared.ts'
-// ---------------------------------------------------------------------------
-// Artifact seam gates — design-md / audit / compound / roles
-// ---------------------------------------------------------------------------
 
-/** Per-seam dsh logger names (dsh logger naming: `<scope>/<subject>`). */
 const SEAM_LOGGERS: Record<SeamId, string> = {
   'design-md': 'mstar/design-md-lint',
   audit: 'mstar/audit-lint',
@@ -68,31 +64,24 @@ export type SeamId = 'design-md' | 'audit' | 'compound' | 'roles'
  * the known-document branch (`lintSeamWrite` + friends, `SeamVetoError`).
  */
 export interface SeamLintAdvisory {
-  /** The artifact seam that decided this intent. */
   seam: SeamId
-  /** Which intent slot passed the gate (write-intent only — no linted edit slot). */
   operation: 'write'
-  /** `displayPath` of the guarded file. */
   target: string
-  /** The gate verdict (warn-mode: `hardBlocked` false; hard repair escape: `hardBlocked` true). */
   result: GateResult
-  /** Resolved enforcement flag: false for warn-mode advisories, true for hard-mode repair escapes. */
   hard: boolean
-  /** True when hard mode allowed a write to an ALREADY-invalid document (repair escape). */
   repair?: boolean
-  /** True when the gate errored internally and degraded to allow (error-containment envelope). */
   degraded?: boolean
 }
 /** `index.md` / `README.md` are knowledge index files, not lintable documents
  * — excluded from the compound scope so an index write never false-positives
  * its frontmatter lint. The audit seam does NOT exclude them: a review run's
- * `README.md` IS the audit report and stays in scope. */
+ * `README.md` IS the audit report and stays in scope.
+ * see packages/dsh/tests/misc-seams.spec.ts */
 function isIndexFile(path: string): boolean {
   const base = basename(path)
   return base === 'README.md' || base === 'index.md'
 }
 
-/** A `.md` document that is not an index file. */
 function isMarkdownDoc(path: string): boolean {
   return path.endsWith('.md') && !isIndexFile(path)
 }
@@ -103,7 +92,8 @@ function isMarkdownDoc(path: string): boolean {
  * from the plugin's harness dir (`.mstarc` `review_dir` aware — the same
  * explicit-harnessDir call shape the status seam uses); without a harness
  * dir there is nothing to anchor that resolution on, so the `reviews` path
- * segment is the fallback signal. */
+ * segment is the fallback signal.
+ * see packages/dsh/tests/misc-seams.spec.ts */
 function isAuditReviewTarget(path: string, harnessDir: string | null): boolean {
   if (!path.endsWith('.md')) return false
   if (harnessDir !== null) {
@@ -114,7 +104,8 @@ function isAuditReviewTarget(path: string, harnessDir: string | null): boolean {
 
 /** Roles seam scope: `mstar-roles/SKILL.md` or any `.md` under
  * `mstar-roles/references/` (any depth — the skill dir may live at any
- * install location). */
+ * install location).
+ * see packages/dsh/tests/misc-seams.spec.ts */
 function isRolesTarget(path: string): boolean {
   const segments = resolve(path).split(sep)
   const idx = segments.indexOf('mstar-roles')
@@ -127,7 +118,8 @@ function isRolesTarget(path: string): boolean {
 /** The mstar-roles skill dir of a target the roles matcher accepted
  * (unreachable `-1` falls back to the parent dir defensively). The split
  * of an absolute path starts with an empty segment, so the rebuild must
- * re-anchor at the root (path.join would drop the leading separator). */
+ * re-anchor at the root (path.join would drop the leading separator).
+ * see packages/dsh/tests/misc-seams.spec.ts */
 function rolesDirOf(path: string): string {
   const segments = resolve(path).split(sep)
   const idx = segments.indexOf('mstar-roles')
@@ -135,12 +127,6 @@ function rolesDirOf(path: string): string {
   return idx === 0 ? sep : join(sep, ...segments.slice(1, idx + 1))
 }
 
-/** Whether a target is in the seam's artifact scope. Design-md matches by
- * basename (the artifact is the file itself, wherever the design lives);
- * audit matches the `{REVIEW_DIR}` review-run tree; compound matches the
- * `{KNOWLEDGE_DIR}` the resolver returns for this harness (`.mstarc`, else
- * the `.agents/knowledge/` default, else legacy) — inert without a harness;
- * roles matches the mstar-roles skill layout. */
 function isSeamTarget(seam: SeamId, harnessDir: string | null, target: FsTarget): boolean {
   const path = resolve(target.displayPath)
   switch (seam) {
@@ -153,6 +139,7 @@ function isSeamTarget(seam: SeamId, harnessDir: string | null, target: FsTarget)
     case 'compound': {
       // Cheap predicate first: `fs/write-intent` fires on every write, and the
       // checkout anchor below costs a Git probe.
+      // see packages/dsh/tests/misc-seams.spec.ts
       if (harnessDir === null || !isMarkdownDoc(path)) return false
       // Resolve, never compose: the corpus default is `.agents/knowledge/`,
       // so a literal `join(harnessDir, 'knowledge')` would miss the directory
@@ -161,11 +148,13 @@ function isSeamTarget(seam: SeamId, harnessDir: string | null, target: FsTarget)
       // dir's parent: a nested or outside harness would otherwise scope a
       // directory no corpus occupies. The parent stands in only when Git
       // cannot name a checkout (a non-repository fixture).
+      // see packages/dsh/tests/misc-seams.spec.ts
       const repoRoot = probeCheckoutRoot(harnessDir) ?? dirname(harnessDir)
       const knowledgeDir = resolveKnowledgeDir(harnessDir, { create: false, repoRoot })
       // The probe answers a realpath, and the target arrives in whatever
       // spelling the session used: `/var` vs `/private/var` must not decide
       // membership (the engine's own resolver canonicalizes the same pair).
+      // see packages/dsh/tests/misc-seams.spec.ts
       return canonicalizeNearestExisting(path).startsWith(canonicalizeNearestExisting(knowledgeDir) + sep)
     }
     case 'roles':
@@ -234,6 +223,7 @@ export function validateRolesState(rolesDir: string, skillsRoot: string = dirnam
       skillTexts[entry.name] = readFileSync(skillFile, 'utf8')
     } catch {
       // skip unreadable sibling — the mapping checks still stand
+      // see packages/dsh/tests/misc-seams.spec.ts
     }
   }
   violations.push(...lintLoadOrder(skillTexts, registeredPacks).violations)
@@ -241,7 +231,6 @@ export function validateRolesState(rolesDir: string, skillsRoot: string = dirnam
   return violations.length === 0 ? { ok: true, violations } : { ok: false, violations }
 }
 
-/** Run one seam's validator over a KNOWN document (or dir state for roles). */
 function validateSeamDoc(seam: SeamId, doc: string, path: string, harnessDir: string | null): GateResult {
   switch (seam) {
     case 'design-md':
@@ -256,7 +245,8 @@ function validateSeamDoc(seam: SeamId, doc: string, path: string, harnessDir: st
 }
 
 /** Best-effort advisory emit: a throwing consumer must not take the gate
- * down with it (the error log is the durable signal). */
+ * down with it (the error log is the durable signal).
+ * see packages/dsh/tests/misc-seams.spec.ts */
 function emitSeamAdvisory(
   ctx: Context,
   seam: SeamId,
@@ -272,29 +262,7 @@ function emitSeamAdvisory(
   }
 }
 
-/**
- * Gate one fs write-intent on a gated artifact. The slot is content-blind
- * (the intent waterfall carries only `(target, actor)` — never the incoming
- * content), so the lint signal is the pre-write on-disk document
- * (single-read). Enforcement policy (skill-lint gate mirror; documented in
- * task-3-report.md):
- *
- * - missing file → pass (first create has no document to lint);
- * - clean on-disk doc → silent pass (blocking valid writes would deadlock
- *   normal authoring — the slot cannot see the incoming content);
- * - violations + warn mode (default) → warn log + advisory + delegate;
- * - violations + hard mode → REPAIR ESCAPE: the on-disk doc is ALREADY
- *   invalid, so this write may BE the repair — allow with an error-level
- *   log + repair advisory (`hard: true, repair: true`). A hard veto there
- *   would deadlock the repairing write; the typed hard veto lives on the
- *   known-document branch (`lintSeamWrite`, `SeamVetoError`) where the
- *   document is known.
- *
- * The gate never throws; unexpected internal errors degrade to allow in
- * BOTH modes with a loud log + `degraded: true` advisory (error-containment
- * envelope — an untyped throw from the gate would spuriously block
- * legitimate writes).
- */
+// see packages/dsh/README.md (Enforcement semantics)
 async function gateSeamIntent(ctx: Context, harnessDir: string | null, config: Config, seam: SeamId, target: FsTarget): Promise<void> {
   const logger = ctx.logger(SEAM_LOGGERS[seam])
   try {
@@ -356,11 +324,8 @@ export async function seamWriteIntentListener(
  * (see {@link gateSeamIntent}).
  */
 export class SeamVetoError extends Error {
-  /** Stable code for tool-result serialization (the `{ name, code }` convention). */
   readonly code = 'seam.veto' as const
-  /** The seam whose gate vetoed the write. */
   readonly seam: SeamId
-  /** The violations that caused the veto. */
   readonly violations: readonly ValidationResult[]
 
   constructor(seam: SeamId, target: string, violations: readonly ValidationResult[]) {

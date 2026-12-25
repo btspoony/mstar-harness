@@ -43,6 +43,7 @@
     "lint:guard-shapes": "bun scripts/lint-guard-shapes.ts",
     "lint:help-reachability": "bun scripts/lint-help-reachability.ts",
     "lint:engine-deps": "bun scripts/lint-engine-deps.ts",
+    "lint:test-hygiene": "bun scripts/lint-test-hygiene.ts",
     "ui:build": "bun run --cwd packages/ui build"
   },
   "packageManager": "bun@1.4.4",
@@ -50,7 +51,7 @@
     "@mstar-harness/engine": "^6.4.0"
   },
   "devDependencies": {
-    "@oh-my-pi/pi-coding-agent": "^19.8.10",
+    "@oh-my-pi/pi-coding-agent": "^19.8.14",
     "@types/hast": "^3.0.0",
     "@types/mdast": "^4.0.0",
     "@types/node": "^26.6.12",

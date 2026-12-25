@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import os from "node:os";
 import { z } from "zod";
 import { LanguageConfigError, resolveLanguagePreferences } from "@mstar-harness/engine/kernel";
-import { resolveViewRoots } from "@mstar-harness/engine/view";
+import { resolveViewRoots, type OwnerDecisionRecord, type ViewRoots } from "@mstar-harness/engine/view";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import type {
@@ -19,6 +19,7 @@ import { callHarness } from "./root-selector.js";
 
 const SERVE_ID = "view.serve";
 const DECISIONS_ID = "view.decisions";
+const LIST_ID = "view.list";
 
 const BIND_PATTERN = /^(?:127\.0\.0\.1|tailscale|lan|(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F:]*:[0-9a-fA-F:]*)$/;
 
@@ -39,9 +40,19 @@ type ServeInput = z.infer<typeof serveInputSchema>;
 const decisionsInputSchema = z.object({
   pending: z.boolean().default(false),
   bundle: z.string().optional(),
+  wait: z.boolean().default(false),
+  timeout: z.coerce.number().positive().max(86400).default(300),
+  since: z.string().min(1).optional(),
   harness: z.string().optional(),
 }).strict();
 type DecisionsInput = z.infer<typeof decisionsInputSchema>;
+
+const listInputSchema = z.object({
+  root: z.enum(["notes", "iterations", "evidence"]).optional(),
+  pending: z.boolean().default(false),
+  harness: z.string().optional(),
+}).strict();
+type ListInput = z.infer<typeof listInputSchema>;
 
 // see docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md — one connection-scoped serve slot per full listener configuration; a delivered handle is never torn down by a later cancellation.
 type ViewSlot = {
@@ -117,7 +128,9 @@ function failure(command: string, code: string, error: unknown): CommandEnvelope
   const message = error instanceof Error ? error.message : String(error);
   const recovery = command === SERVE_ID
     ? "Resolve the reported view issue, then rerun mstar view serve with corrected input."
-    : "Resolve the reported view issue, then rerun mstar view decisions with corrected input.";
+    : command === LIST_ID
+      ? "Resolve the reported view issue, then rerun mstar view list with corrected input."
+      : "Resolve the reported view issue, then rerun mstar view decisions with corrected input.";
   const envelope = refusalEnvelope({
     command,
     status: "refused",
@@ -138,10 +151,10 @@ function targetFailure(command: string, code: string, error: unknown): CommandEn
       ? error.recovery.trim()
       : undefined;
   const recovery = code === "view.target-not-found"
-    ? "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath."
+    ? "Run mstar view list to list bundle ids, then pass an exact bundle id or relPath."
     : code === "view.file-not-found"
-      ? "Run mstar view decisions to list bundle ids, then pass --target <selector> with a viewable --file <subPath>."
-      : "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath that matches only one bundle.";
+      ? "Run mstar view list to list bundle ids, then pass --target <selector> with a viewable --file <subPath>."
+      : "Run mstar view list to list bundle ids, then pass an exact bundle id or relPath that matches only one bundle.";
   return refusalEnvelope({
     command,
     status: "refused",
@@ -287,10 +300,140 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
   };
 }
 
+function recordsForAllowed(roots: ViewRoots, allowed?: ReadonlySet<string>): OwnerDecisionRecord[] {
+  const records = readDecisionRecords(roots);
+  return allowed === undefined ? records : records.filter((record) => allowed.has(record.bundleId));
+}
+
+type WaitOutcome =
+  | { kind: "records"; records: OwnerDecisionRecord[]; newRecords: OwnerDecisionRecord[]; waited: boolean }
+  | { kind: "timeout" }
+  | { kind: "cancelled" }
+  | { kind: "error"; error: unknown };
+
+async function waitForDecisionReceipts(
+  roots: ViewRoots,
+  allowed: ReadonlySet<string> | undefined,
+  options: { timeoutSeconds: number; since?: string; signal: AbortSignal },
+): Promise<WaitOutcome> {
+  if (options.signal.aborted) return { kind: "cancelled" };
+  let initialRecords: OwnerDecisionRecord[];
+  try {
+    initialRecords = recordsForAllowed(roots, allowed);
+  } catch (error) {
+    return { kind: "error", error };
+  }
+  if (options.since !== undefined) {
+    const sinceIndex = initialRecords.findIndex((record) => record.receiptId === options.since);
+    if (sinceIndex >= 0) {
+      const after = initialRecords.slice(sinceIndex + 1);
+      if (after.length > 0) {
+        return { kind: "records", records: initialRecords, newRecords: after, waited: false };
+      }
+    }
+  }
+  const baseline = new Set(initialRecords.map((record) => record.decisionId));
+  // see packages/cli/src/mcp/view-fold.test.ts — load fs watcher lazily so listing the view family skips watch setup.
+  const { createViewEventHub } = await import("../view/events.js");
+  if (options.signal.aborted) return { kind: "cancelled" };
+  const hub = createViewEventHub(roots);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribe: (() => void) | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await new Promise<WaitOutcome>((resolveWait) => {
+      let settled = false;
+      const finish = (outcome: WaitOutcome): void => {
+        if (settled) return;
+        settled = true;
+        resolveWait(outcome);
+      };
+      const checkForNew = (waited: boolean): void => {
+        if (settled) return;
+        let current: OwnerDecisionRecord[];
+        try {
+          current = recordsForAllowed(roots, allowed);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return;
+          finish({ kind: "error", error });
+          return;
+        }
+        const newRecords = current.filter((record) => !baseline.has(record.decisionId));
+        if (newRecords.length > 0) {
+          finish({ kind: "records", records: current, newRecords, waited });
+        }
+      };
+      onAbort = () => finish({ kind: "cancelled" });
+      if (options.signal.aborted) {
+        finish({ kind: "cancelled" });
+        return;
+      }
+      options.signal.addEventListener("abort", onAbort, { once: true });
+      unsubscribe = hub.subscribe((payload) => {
+        if (payload.startsWith("event: owner-decision") || payload.startsWith("event: update")) {
+          checkForNew(true);
+        }
+      });
+      checkForNew(false);
+      if (settled) return;
+      timer = setTimeout(() => finish({ kind: "timeout" }), Math.ceil(options.timeoutSeconds * 1000));
+    });
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    if (onAbort !== undefined) options.signal.removeEventListener("abort", onAbort);
+    unsubscribe?.();
+    hub.close();
+  }
+}
+
+async function executeList(input: ListInput, context: InvocationContext): Promise<CommandEnvelope> {
+  if (context.signal.aborted) return cancelled(LIST_ID);
+  const parsed = listInputSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(LIST_ID, parsed.error, input);
+  const root = resolveHarnessFor(LIST_ID, parsed.data.harness, context);
+  if (!root.ok) return root.envelope;
+
+  const roots = resolveViewRoots(root.harnessDir);
+  const catalog = buildPacketCatalog(roots, randomBytes(32).toString("hex"));
+  const bundles = catalog.packets
+    .filter((packet) => parsed.data.root === undefined || packet.root === parsed.data.root)
+    .filter((packet) => !parsed.data.pending || packet.pendingCount > 0)
+    .map((packet) => ({
+      bundleId: packet.bundleId,
+      root: packet.root,
+      relPath: packet.relPath,
+      title: packet.title,
+      standalone: packet.standalone === true,
+      pendingCount: packet.pendingCount,
+      approvedCount: packet.approvedCount,
+      changesRequestedCount: packet.changesRequestedCount,
+      fileCount: packet.files.length,
+      ...(packet.evidence !== undefined ? { evidence: packet.evidence } : {}),
+    }));
+  return {
+    version: 1,
+    command: LIST_ID,
+    status: "ok",
+    code: LIST_ID,
+    exitCode: 0,
+    data: { bundles },
+  };
+}
+
 async function executeDecisions(input: DecisionsInput, context: InvocationContext): Promise<CommandEnvelope> {
   if (context.signal.aborted) return cancelled(DECISIONS_ID);
   const parsed = decisionsInputSchema.safeParse(input);
   if (!parsed.success) return invalidInput(DECISIONS_ID, parsed.error, input);
+  if (parsed.data.wait && parsed.data.since !== undefined && !parsed.data.bundle?.trim()) {
+    return refusalEnvelope({
+      command: DECISIONS_ID,
+      status: "refused",
+      code: "view.since-requires-bundle",
+      exitCode: 1,
+      message: "--since <receiptId> requires --bundle because receiptId (OD-NNN) is numbered per bundle.",
+      recovery: "Rerun mstar view decisions --wait --bundle <id> --since <receiptId>, or rerun mstar view decisions --wait to watch all bundles.",
+    });
+  }
   const root = resolveHarnessFor(DECISIONS_ID, parsed.data.harness, context);
   if (!root.ok) return root.envelope;
 
@@ -304,17 +447,67 @@ async function executeDecisions(input: DecisionsInput, context: InvocationContex
       Object.assign(new Error(selection.refusal.reason), { recovery: selection.refusal.recovery }),
     );
   }
-  const allowed = new Set(selection.packets.map((packet) => packet.bundleId));
-  const records = parsed.data.pending
-    ? []
-    : readDecisionRecords(roots).filter((record) => allowed.has(record.bundleId));
+  const allowed = parsed.data.bundle?.trim()
+    ? new Set(selection.packets.map((packet) => packet.bundleId))
+    : undefined;
+  if (!parsed.data.wait) {
+    const records = parsed.data.pending ? [] : recordsForAllowed(roots, allowed);
+    return {
+      version: 1,
+      command: DECISIONS_ID,
+      status: "ok",
+      code: DECISIONS_ID,
+      exitCode: 0,
+      data: { decisions: selection.decisions, records },
+    };
+  }
+  const waitOutcome = await waitForDecisionReceipts(roots, allowed, {
+    timeoutSeconds: parsed.data.timeout,
+    ...(parsed.data.since !== undefined ? { since: parsed.data.since } : {}),
+    signal: context.signal,
+  });
+  if (waitOutcome.kind === "cancelled") return cancelled(DECISIONS_ID);
+  if (waitOutcome.kind === "error") {
+    const message = waitOutcome.error instanceof Error ? waitOutcome.error.message : String(waitOutcome.error);
+    return refusalEnvelope({
+      command: DECISIONS_ID,
+      status: "refused",
+      code: "view.decision-read-error",
+      exitCode: 1,
+      message,
+      recovery: "Remove or replace any unreadable or symlinked owner-decisions.md file, then rerun mstar view decisions.",
+    });
+  }
+  if (waitOutcome.kind === "timeout") {
+    return refusalEnvelope({
+      command: DECISIONS_ID,
+      status: "refused",
+      code: "view.wait-timeout",
+      exitCode: 1,
+      message: `no new owner decision receipt arrived within ${parsed.data.timeout}s`,
+      recovery: "Rerun mstar view decisions --wait --timeout <seconds> with a larger timeout, or run mstar view decisions to inspect current receipts.",
+    });
+  }
+  const refreshedCatalog = waitOutcome.waited
+    ? buildPacketCatalog(roots, randomBytes(32).toString("hex"))
+    : catalog;
+  const refreshedSelection = waitOutcome.waited
+    ? selectViewTarget(refreshedCatalog, parsed.data.bundle, { roots })
+    : selection;
+  const decisions = refreshedSelection.ok ? refreshedSelection.decisions : selection.decisions;
+  const records = parsed.data.pending ? [] : waitOutcome.records;
   return {
     version: 1,
     command: DECISIONS_ID,
     status: "ok",
     code: DECISIONS_ID,
     exitCode: 0,
-    data: { decisions: selection.decisions, records },
+    data: {
+      decisions,
+      records,
+      newRecords: waitOutcome.newRecords,
+      waited: waitOutcome.waited,
+    },
   };
 }
 
@@ -353,6 +546,9 @@ export function getViewCommandDefinitions(): readonly CommandDefinition[] {
         options: [
           { key: "pending", flags: "--pending", required: false, defaultValue: false, help: "Return only the pending decision set without receipt history; defaults to false." },
           { key: "bundle", flags: "--bundle <id>", required: false, help: "Filter to one bundle id, exact relPath, or unique title substring." },
+          { key: "wait", flags: "--wait", required: false, defaultValue: false, help: "Block until a new owner decision receipt is appended using filesystem watching; defaults to false." },
+          { key: "timeout", flags: "--timeout <seconds>", required: false, defaultValue: 300, help: "Maximum seconds to wait with --wait before refusing with view.wait-timeout; defaults to 300 (max 86400)." },
+          { key: "since", flags: "--since <receiptId>", required: false, help: "With --wait and --bundle, return immediately if receipts strictly after this receiptId already exist; an unknown receiptId waits from the current baseline." },
           { key: "harness", flags: "--harness <path>", required: false, help: "Read from this harness root instead of the root discovered from the working directory." },
         ],
       },
@@ -362,6 +558,24 @@ export function getViewCommandDefinitions(): readonly CommandDefinition[] {
       rootInputs: ["harness"],
       description: "Read pending owner decisions and append-only decision receipts for bundle packets under the notes and evidence view roots without starting a server.",
       execute: executeDecisions,
+    },
+    {
+      id: LIST_ID,
+      cli: {
+        path: ["view", "list"],
+        arguments: [],
+        options: [
+          { key: "root", flags: "--root <root>", required: false, help: "Filter to one view root: notes, iterations, or evidence." },
+          { key: "pending", flags: "--pending", required: false, defaultValue: false, help: "Return only bundles with pending owner decisions; defaults to false." },
+          { key: "harness", flags: "--harness <path>", required: false, help: "Read from this harness root instead of the root discovered from the working directory." },
+        ],
+      },
+      input: listInputSchema,
+      output: commandEnvelopeSchema,
+      effects: ["read"],
+      rootInputs: ["harness"],
+      description: "List review packet bundles and their honest decision counts under notes, iterations, and evidence without starting a server.",
+      execute: executeList,
     },
   ];
 }

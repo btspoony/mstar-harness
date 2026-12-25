@@ -1064,7 +1064,7 @@ describe("assertPlanAdmission", () => {
     "",
     "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |",
     "|---|---|---|---|---|---|",
-    "| AC-1 | r1 | G1 | test | N/A | Admission judges the contract and trace. |",
+    "| AC-1 | r1 | G1 | contract-integration | N/A | Admission judges the contract and trace. |",
   ].join("\n");
 
   const DECLARATIONS = [

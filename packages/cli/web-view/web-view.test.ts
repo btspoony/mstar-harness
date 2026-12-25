@@ -1,12 +1,10 @@
-import "./app";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
 import type {
   ViewDecisionOption,
   ViewPacket,
   ViewPendingDecision,
-  ViewRenderedDocument,
   ViewRoot,
 } from "../../engine/src/domains/view/types";
 import {
@@ -17,6 +15,8 @@ import {
   resolveLocale,
   saveLocale,
 } from "./locale";
+import { renderSidebar } from "./sidebar";
+import { renderSplitDocHtml } from "./stage-doc";
 import {
   DEFAULT_PROTO_WIDTH,
   PROTO_VIEWPORT_PRESETS,
@@ -42,44 +42,154 @@ import {
   parsePacketsResponse,
   protoFrameWidth,
   removePin,
+  shortProtoBadge,
   shouldShowBackToAll,
   sidebarVisibleWindow,
   stripTokenFromSearch,
   visibleCountIncludingTarget,
 } from "./state";
-import type { ClientPacket, ClientViewFile } from "./state";
+import type { ClientPacket } from "./state";
+import type { AppState } from "./types";
 
-type ViewAppRuntime = {
-  state: {
-    locale: "zh" | "en";
-    splitView: boolean;
-    protoWidth: "fit" | 1440 | 768 | 390;
-    docs: Map<string, ViewRenderedDocument>;
-    packets: ClientPacket[];
-    activePacketId: string;
-    activeFileRel: string;
+function makeSidebarDomStub() {
+  const elements = new Map<
+    string,
+    {
+      id: string;
+      innerHTML: string;
+      textContent: string;
+      value: string;
+      placeholder: string;
+      hidden: boolean;
+      className: string;
+      attrs: Record<string, string>;
+      classes: Set<string>;
+      classList: {
+        add: (name: string) => void;
+        remove: (name: string) => void;
+        toggle: (name: string, force?: boolean) => void;
+        contains: (name: string) => boolean;
+      };
+      setAttribute: (name: string, value: string) => void;
+      getAttribute: (name: string) => string | null;
+    }
+  >();
+  const get = (id: string) => {
+    let el = elements.get(id);
+    if (!el) {
+      const classes = new Set<string>();
+      const attrs: Record<string, string> = {};
+      el = {
+        id,
+        innerHTML: "",
+        textContent: "",
+        value: "",
+        placeholder: "",
+        hidden: false,
+        className: "",
+        attrs,
+        classes,
+        classList: {
+          add: (name) => {
+            classes.add(name);
+          },
+          remove: (name) => {
+            classes.delete(name);
+          },
+          toggle: (name, force) => {
+            const on = force ?? !classes.has(name);
+            if (on) classes.add(name);
+            else classes.delete(name);
+          },
+          contains: (name) => classes.has(name),
+        },
+        setAttribute: (name, value) => {
+          attrs[name] = value;
+        },
+        getAttribute: (name) => attrs[name] ?? null,
+      };
+      elements.set(id, el);
+    }
+    return el;
   };
-  renderPrototypeViewer: (packet: ClientPacket, file: ClientViewFile) => string;
-  renderCurrentPacketRailHtml: () => string;
-  makeFixturePackets: () => ClientPacket[];
-  makeFixtureDecisions: () => Array<{ id: string; bundleId: string }>;
-  isProcessGroupOpen: (
-    open: ReadonlySet<string>,
-    bundleId: string,
-    processFiles: readonly { relPath: string }[],
-    activeFileRel: string,
-  ) => boolean;
-  withProcessGroupOpen: (open: ReadonlySet<string>, bundleId: string, expanded: boolean) => Set<string>;
-  processGroupToggle: (
-    open: Set<string>,
-    bundleId: string,
-    nextOpen: boolean,
-    renderedOpen: boolean,
-  ) => Set<string>;
-};
+  return {
+    elements,
+    get,
+    documentStub: {
+      activeElement: null,
+      getElementById: get,
+    },
+  };
+}
 
-declare global {
-  var __mstarViewTest: ViewAppRuntime | undefined;
+function makeBaseAppState(overrides: Partial<AppState> = {}): AppState {
+  return {
+    locale: "en",
+    theme: "light",
+    packets: [],
+    decisions: [],
+    docs: new Map(),
+    loadingDoc: false,
+    loadError: null,
+    refusal: null,
+    activePacketId: "",
+    activeFileRel: "",
+    stageView: "markdown",
+    splitMode: "single",
+    splitDocRel: null,
+    activeProtoSlot: "p2",
+    slotP1Rel: null,
+    slotP2Rel: null,
+    protoWidth: "fit",
+    oneToOne: false,
+    pinModeArmed: false,
+    root: "all",
+    pendingOnly: false,
+    search: "",
+    sidebarVisibleCount: SIDEBAR_PAGE_SIZE,
+    sidebarOpen: true,
+    zenMode: false,
+    processGroupsOpen: new Set(),
+    dockMode: "wide",
+    compactTop: false,
+    dockOpen: true,
+    sheetOpen: false,
+    openPopover: null,
+    focusedDecisionId: null,
+    lastSpotlightId: null,
+    editing: new Set(),
+    selectedOption: new Map(),
+    selectedIntent: new Map(),
+    draftNote: new Map(),
+    receipts: [],
+    pins: [],
+    pinAnchors: new Map(),
+    pinDraft: null,
+    apiMode: false,
+    readOnly: false,
+    evidMode: "sbs",
+    evidLeftSlot: null,
+    activeCheckpoint: null,
+    evidAttempts: new Map(),
+    curtainPct: 50,
+    evidScenario: null,
+    sseDirty: false,
+    sseConnected: true,
+    sseDisconnectedOnce: false,
+    sseLastEventAt: null,
+    autoRefresh: false,
+    records: [],
+    serverPending: new Set(),
+    submitting: new Set(),
+    adhocDoc: null,
+    scope: { mode: "all" },
+    route: null,
+    scopeLocked: false,
+    copyLinkActive: false,
+    copyOrcheActive: false,
+    toastMessage: null,
+    ...overrides,
+  };
 }
 
 function createMemoryStorage() {
@@ -506,107 +616,102 @@ describe("state.ts two-tier packet file grouping and labels", () => {
   });
 });
 
-describe("app.ts split-view document pane", () => {
+describe("stage-doc.ts split-view document pane", () => {
   test("renders one frontmatter card before the split-view Markdown body", () => {
-    const runtime = globalThis.__mstarViewTest;
-    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
-    runtime.state.locale = "en";
-    runtime.state.splitView = true;
-    runtime.state.protoWidth = "fit";
-    const packet: ClientPacket = {
-      root: "notes",
-      bundleId: "notes:2026-12-23/demo",
-      title: "Demo",
-      relPath: "2026-12-23/demo",
-      pendingCount: 0,
-      files: [
-        { relPath: "2026-12-23/demo/goal-contract.md", kind: "markdown" },
-        {
-          relPath: "2026-12-23/demo/prototypes/p1.html",
-          kind: "prototype",
-          revision: "p1",
-          sandboxCapability: "cap-demo",
-        },
-      ],
-    };
-    const docKey = "notes:2026-12-23/demo/goal-contract.md";
-    runtime.state.docs.set(docKey, {
-      frontmatter: { revision: "r2", status: "ready-for-review" },
-      html: "<p>Contract body</p>",
-      toc: [],
-      links: [],
-    });
-    try {
-      const html = runtime.renderPrototypeViewer(packet, packet.files[1]!);
-      const splitPane = html.slice(html.indexOf("split-doc-pane"));
-      expect(splitPane.match(/class="frontmatter"/g)?.length).toBe(1);
-      expect(splitPane).toContain("ready-for-review");
-      expect(splitPane.indexOf('class="frontmatter"')).toBeLessThan(splitPane.indexOf('class="doc-body"'));
-      expect(splitPane).toContain("Contract body");
-    } finally {
-      runtime.state.docs.delete(docKey);
-      runtime.state.splitView = false;
+    const html = renderSplitDocHtml(
+      {
+        frontmatter: { revision: "r2", status: "ready-for-review" },
+        html: "<p>Contract body</p>",
+        toc: [],
+        links: [],
+      },
+      { locale: "en" },
+    );
+    expect(html.match(/class="frontmatter"/g)?.length).toBe(1);
+    expect(html).toContain("ready-for-review");
+    expect(html.indexOf('class="frontmatter"')).toBeLessThan(html.indexOf('class="doc-body"'));
+    expect(html).toContain("Contract body");
+  });
+});
+
+describe("web-view production runtime hygiene", () => {
+  test("contains zero test globals and zero offline fixture generators", () => {
+    const files = readdirSync(import.meta.dir).filter(
+      (name) => name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    );
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const source = readFileSync(path.join(import.meta.dir, file), "utf8");
+      expect(source).not.toContain("__mstarViewTest");
+      expect(source).not.toContain("makeFixturePackets");
+      expect(source).not.toContain("makeFixtureDecisions");
     }
   });
 });
 
-describe("app.ts offline demo fixtures", () => {
-  test("keep iteration packets free of fixture decisions", () => {
-    const runtime = globalThis.__mstarViewTest;
-    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
-    const packets = runtime.makeFixturePackets();
-    const decisions = runtime.makeFixtureDecisions();
-    const iterations = packets.filter((packet) => packet.root === "iterations");
-    expect(iterations.length).toBeGreaterThan(0);
-    expect(decisions.some((decision) => iterations.some((packet) => packet.bundleId === decision.bundleId))).toBe(false);
+describe("sidebar.ts process-file group state", () => {
+  test("preserves manually expanded groups across rerenders while auto-opening active process files", () => {
+    const packet: ClientPacket = {
+      root: "evidence",
+      bundleId: "evidence:verify-ui",
+      title: "Verify UI",
+      relPath: "verify-ui",
+      pendingCount: 0,
+      files: [
+        { relPath: "verify-ui/digest.md", kind: "markdown" },
+        { relPath: "verify-ui/cp-1/observation.md", kind: "markdown" },
+      ],
+    };
+    const originalDocument = (globalThis as { document?: unknown }).document;
+    const dom = makeSidebarDomStub();
+    (globalThis as { document?: unknown }).document = dom.documentStub;
+    try {
+      renderSidebar(
+        makeBaseAppState({
+          packets: [packet],
+          activePacketId: packet.bundleId,
+          activeFileRel: "verify-ui/digest.md",
+          processGroupsOpen: new Set(),
+        }),
+        packet,
+      );
+      const closedTree = dom.get("file-tree-container").innerHTML;
+      expect(closedTree).toContain('data-process-files="evidence:verify-ui"');
+      expect(closedTree).toContain('data-rendered-open="false"');
+      expect(closedTree).not.toContain('data-rendered-open="false" open');
+
+      renderSidebar(
+        makeBaseAppState({
+          packets: [packet],
+          activePacketId: packet.bundleId,
+          activeFileRel: "verify-ui/cp-1/observation.md",
+          processGroupsOpen: new Set(),
+        }),
+        packet,
+      );
+      const autoOpenedTree = dom.get("file-tree-container").innerHTML;
+      expect(autoOpenedTree).toContain('data-rendered-open="true" open');
+
+      renderSidebar(
+        makeBaseAppState({
+          packets: [packet],
+          activePacketId: packet.bundleId,
+          activeFileRel: "verify-ui/digest.md",
+          processGroupsOpen: new Set([packet.bundleId]),
+        }),
+        packet,
+      );
+      const manuallyOpenedTree = dom.get("file-tree-container").innerHTML;
+      expect(manuallyOpenedTree).toContain('data-rendered-open="true" open');
+    } finally {
+      if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = originalDocument;
+    }
   });
 });
 
-describe("app.ts sidebar process-file group state", () => {
-  test("preserves a manually expanded group across rerenders while still auto-opening active process files", () => {
-    const runtime = globalThis.__mstarViewTest;
-    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
-    const processFiles = [{ relPath: "verify-ui/cp-1/observation.md" }];
-    expect(runtime.isProcessGroupOpen(new Set(), "verify-ui", processFiles, "verify-ui/digest.md")).toBe(false);
-    expect(runtime.isProcessGroupOpen(new Set(), "verify-ui", processFiles, "verify-ui/cp-1/observation.md")).toBe(true);
-
-    const opened = runtime.withProcessGroupOpen(new Set(), "verify-ui", true);
-    expect(runtime.isProcessGroupOpen(opened, "verify-ui", processFiles, "verify-ui/digest.md")).toBe(true);
-    expect(runtime.isProcessGroupOpen(opened, "other", processFiles, "other/digest.md")).toBe(false);
-
-    const closed = runtime.withProcessGroupOpen(opened, "verify-ui", false);
-    expect(runtime.isProcessGroupOpen(closed, "verify-ui", processFiles, "verify-ui/digest.md")).toBe(false);
-  });
-
-  test("ignores rendered auto-open toggles while recording manual open and manual close", () => {
-    const runtime = globalThis.__mstarViewTest;
-    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
-    const base = new Set(["existing"]);
-
-    const autoOpened = runtime.processGroupToggle(base, "verify-ui", true, true);
-    expect(autoOpened).toBe(base);
-    expect(autoOpened.has("verify-ui")).toBe(false);
-    expect(runtime.processGroupToggle(base, "verify-ui", false, false)).toBe(base);
-
-    const manualOpen = runtime.processGroupToggle(base, "verify-ui", true, false);
-    expect(manualOpen).not.toBe(base);
-    expect(manualOpen.has("verify-ui")).toBe(true);
-    expect(base.has("verify-ui")).toBe(false);
-
-    const manualClose = runtime.processGroupToggle(manualOpen, "verify-ui", false, true);
-    expect(manualClose).not.toBe(manualOpen);
-    expect(manualClose.has("verify-ui")).toBe(false);
-    expect(manualClose.has("existing")).toBe(true);
-  });
-});
-
-describe("app.ts sidebar revision badges", () => {
-  test("renders short pN badge for prefixed prototype stems and omits duplicate stem badge in rail sidebar", () => {
-    const runtime = globalThis.__mstarViewTest;
-    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
-    const prevPackets = runtime.state.packets;
-    const prevActivePacketId = runtime.state.activePacketId;
-    const prevActiveFileRel = runtime.state.activeFileRel;
+describe("sidebar.ts revision badges", () => {
+  test("renders short pN badge for prefixed prototype stems and omits duplicate stem badge", () => {
     const packet: ClientPacket = {
       root: "notes",
       bundleId: "notes:2026-12-23/badges",
@@ -622,11 +727,21 @@ describe("app.ts sidebar revision badges", () => {
         { relPath: "2026-12-23/badges/digest.md", kind: "markdown", revision: "digest" },
       ],
     };
-    runtime.state.packets = [packet];
-    runtime.state.activePacketId = packet.bundleId;
-    runtime.state.activeFileRel = packet.files[0]!.relPath;
+    expect(shortProtoBadge(packet.files[0]!)).toBe("p2");
+
+    const originalDocument = (globalThis as { document?: unknown }).document;
+    const dom = makeSidebarDomStub();
+    (globalThis as { document?: unknown }).document = dom.documentStub;
     try {
-      const html = runtime.renderCurrentPacketRailHtml();
+      renderSidebar(
+        makeBaseAppState({
+          packets: [packet],
+          activePacketId: packet.bundleId,
+          activeFileRel: packet.files[0]!.relPath,
+        }),
+        packet,
+      );
+      const html = dom.get("file-tree-container").innerHTML;
       const buttonFor = (relPath: string): string => {
         const marker = `data-select-file="${packet.bundleId}|${relPath}"`;
         const idx = html.indexOf(marker);
@@ -635,17 +750,16 @@ describe("app.ts sidebar revision badges", () => {
         return html.slice(start, html.indexOf("</button>", idx) + "</button>".length);
       };
       const protoButton = buttonFor(packet.files[0]!.relPath);
-      expect(protoButton).toContain('<span class="packet-file-label">provider-model-picker-p2.html</span>');
-      expect(protoButton).toContain('<span class="mono">p2</span>');
-      expect(protoButton).not.toContain('<span class="mono">provider-model-picker-p2</span>');
+      expect(protoButton).toContain('<span class="tree-row-label">provider-model-picker-p2.html</span>');
+      expect(protoButton).toContain('<span class="tree-badge">p2</span>');
+      expect(protoButton).not.toContain('<span class="tree-badge">provider-model-picker-p2</span>');
 
       const digestButton = buttonFor("2026-12-23/badges/digest.md");
-      expect(digestButton).toContain('<span class="packet-file-label">digest.md</span>');
-      expect(digestButton).not.toContain('class="mono"');
+      expect(digestButton).toContain('<span class="tree-row-label">digest.md</span>');
+      expect(digestButton).not.toContain("tree-badge");
     } finally {
-      runtime.state.packets = prevPackets;
-      runtime.state.activePacketId = prevActivePacketId;
-      runtime.state.activeFileRel = prevActiveFileRel;
+      if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = originalDocument;
     }
   });
 });
