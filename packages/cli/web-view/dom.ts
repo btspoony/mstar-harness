@@ -41,7 +41,6 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
       return true;
     }
   } catch {
-    // Fallback to execCommand below.
   }
   if (typeof document === "undefined") return false;
   try {
@@ -97,7 +96,6 @@ export function restoreFocus(el: HTMLElement | null): void {
   try {
     if (el.isConnected) el.focus();
   } catch {
-    // Ignore detached focus failures.
   }
 }
 
