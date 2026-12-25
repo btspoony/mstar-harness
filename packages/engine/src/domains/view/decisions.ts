@@ -51,7 +51,7 @@ function prototypeRevisionRank(revision: string | undefined): number | null {
 function highestPrototypeRevision(packet: ViewPacket): { token: string; rank: number } | null {
   let highest: { token: string; rank: number } | null = null;
   for (const file of packet.files) {
-    if (file.kind !== "prototype" || file.revision === undefined) continue;
+    if (file.kind !== "prototype" || file.revision === undefined || !file.relPath.startsWith("prototypes/")) continue;
     const parsed = prototypeRevisionToken(file.revision);
     if (parsed !== null && (highest === null || parsed.rank > highest.rank)) highest = parsed;
   }
@@ -122,7 +122,9 @@ function targetRevisionFor(packet: ViewPacket): string {
   if (packet.root === "evidence") {
     const goal = packet.evidence?.goalContractRevision ?? "";
     const proto = packet.evidence?.prototypeRevision ?? "";
-    return `${goal}+${proto}`;
+    if (goal && proto) return `${goal}+${proto}`;
+    if (goal) return goal;
+    if (proto) return proto;
   }
   return prototype ? `${contract}+${prototype}` : contract;
 }

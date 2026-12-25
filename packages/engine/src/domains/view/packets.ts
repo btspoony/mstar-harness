@@ -78,6 +78,7 @@ function collectFiles(bundleDir: string, baseDir: string): ViewFile[] {
         continue;
       }
       if (entry.isSymbolicLink() || !entry.isFile()) continue;
+      if (entry.name === "owner-decisions.md") continue;
       const relPath = relative(baseDir, full).replace(/\\/g, "/");
       const kind = kindFor(relPath);
       if (kind === null) continue;

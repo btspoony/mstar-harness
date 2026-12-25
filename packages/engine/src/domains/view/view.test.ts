@@ -403,6 +403,23 @@ describe("buildPacketIndex", () => {
     expect(notes.some((packet) => packet.relPath === "2026-12-23/note.md" && packet.standalone === true)).toBe(true);
   });
 
+  test("excludes owner-decisions.md from bundle file lists under notes and evidence", () => {
+    const harnessDir = makeHarness();
+    writeFixture(harnessDir, "notes/2026-12-23/bundle/goal-contract.md", GOAL_CONTRACT);
+    writeFixture(harnessDir, "notes/2026-12-23/bundle/owner-decisions.md", "# Owner Decisions\n");
+    writeFixture(harnessDir, "notes/2026-12-23/bundle/nested/owner-decisions.md", "# Nested\n");
+    writeFixture(harnessDir, "evidence/20261223-bundle/digest.md", "# Digest\n");
+    writeFixture(harnessDir, "evidence/20261223-bundle/owner-decisions.md", "# Owner Decisions\n");
+
+    const packets = buildPacketIndex(resolveViewRoots(harnessDir));
+    const notesBundle = packets.find((packet) => packet.root === "notes" && packet.relPath === "2026-12-23/bundle");
+    const evidenceBundle = packets.find((packet) => packet.root === "evidence" && packet.relPath === "20261223-bundle");
+    expect(notesBundle?.files.some((file) => file.relPath === "goal-contract.md")).toBe(true);
+    expect(notesBundle?.files.some((file) => file.relPath.endsWith("owner-decisions.md"))).toBe(false);
+    expect(evidenceBundle?.files.some((file) => file.relPath === "digest.md")).toBe(true);
+    expect(evidenceBundle?.files.some((file) => file.relPath.endsWith("owner-decisions.md"))).toBe(false);
+  });
+
   test("does not index standalone notes that symlink outside the notes root", () => {
     const harnessDir = makeHarness();
     const outsideRoot = mkdtempSync(join(tmpdir(), "mstar-view-outside-"));
@@ -619,12 +636,45 @@ const gap = 12;
     expect(guard?.depth).toBe(3);
     expect(document.html).toContain('id="layout-architecture"');
 
-    expect(document.html).toContain("<table");
+    expect(document.html).toContain('<div class="table-wrap"><table');
+    expect(document.html).toContain("</table></div>");
     expect(document.html).toContain("<th");
     expect(document.html).toContain("<td");
     expect(document.html).toContain("Merged");
     expect(document.html).toContain("<pre");
     expect(document.html).toMatch(/<code[^>]*(language-ts|data-lang="ts")/);
+  });
+
+  test("renders blocked external links with data-blocked-url while keeping blocked images as blocked-resource", () => {
+    const harnessDir = makeHarness();
+    const roots = resolveViewRoots(harnessDir);
+    const document = renderViewMarkdown({
+      roots,
+      root: "notes",
+      relPath: "2026-12-23/demo-checkout/lead-design.md",
+      source: [
+        "[Secure](https://example.com/a?x=1&y=2)",
+        "",
+        "[Plain](http://example.org/b)",
+        "",
+        "[SchemeRel](//cdn.example.net/c)",
+        "",
+        "[RefLink][ext]",
+        "",
+        "![RemoteImg](https://example.com/pic.png)",
+        "",
+        "[ext]: https://example.net/ref",
+      ].join("\n"),
+    });
+
+    expect(document.html).toContain('<span class="blocked-link" data-blocked-url="https://example.com/a?x=1&amp;y=2">Secure</span>');
+    expect(document.html).toContain('<span class="blocked-link" data-blocked-url="http://example.org/b">Plain</span>');
+    expect(document.html).toContain('<span class="blocked-link" data-blocked-url="//cdn.example.net/c">SchemeRel</span>');
+    expect(document.html).toContain('<span class="blocked-link" data-blocked-url="https://example.net/ref">RefLink</span>');
+    expect(document.html).toContain('<span class="blocked-resource">RemoteImg</span>');
+    expect(document.html).not.toContain("<a ");
+    expect(document.html).not.toContain("<img ");
+    expect(document.links.filter((link) => link.kind === "blocked")).toHaveLength(5);
   });
 
   test("rewrites intra-root and cross-root links and blocks out-of-root and remote image sources", () => {
@@ -1267,6 +1317,160 @@ decisions:
     const decisions = extractDecisions(packet);
     expect(decisions.some((decision) => decision.kind === "approval")).toBe(false);
     expect(decisions[0]?.targetRevision).toBe("r1+proto-2");
+
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/unranked-declared/goal-contract.md",
+      contract.replace("confirmation_status: owner-confirmed", "confirmation_status: pending-owner-confirmation"),
+    );
+    const pendingPacket = packetFor(roots, "notes");
+    const pendingApproval = extractPendingDecisions(pendingPacket).find((decision) => decision.kind === "approval");
+    expect(pendingApproval?.targetRevision).toBe("r1+proto-2");
+  });
+
+  test("ignores prefixed pN HTML files outside prototypes/ when inferring revision or reopening approval", () => {
+    const harnessDir = makeHarness();
+    const contract = `---
+revision: r1
+confirmation_status: owner-confirmed
+prototype_revision: p1
+---
+# Scoped Prototype Inference
+`;
+    writeFixture(harnessDir, "notes/2026-12-23/scoped-proto/goal-contract.md", contract);
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/scoped-proto/prototypes/step-p1.html",
+      "<!doctype html><html><body>p1</body></html>\n",
+    );
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/scoped-proto/guides/step-p3.html",
+      "<!doctype html><html><body>guide</body></html>\n",
+    );
+    const roots = resolveViewRoots(harnessDir);
+    let packet = packetFor(roots, "notes");
+    expect(extractDecisions(packet).some((decision) => decision.kind === "approval")).toBe(false);
+
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/scoped-proto/prototypes/step-p3.html",
+      "<!doctype html><html><body>p3</body></html>\n",
+    );
+    packet = packetFor(roots, "notes");
+    const reopened = extractPendingDecisions(packet).find((decision) => decision.kind === "approval");
+    expect(reopened?.targetRevision).toBe("r1+p3");
+  });
+
+  test("guards evidence targetRevision against lone, leading, or trailing plus signs", () => {
+    const harnessDir = makeHarness();
+    writeFixture(harnessDir, "evidence/20261223-no-manifest/digest.md", "# No Manifest\n");
+    writeFixture(harnessDir, "evidence/20261223-no-manifest/steering/memo-001.md", OPEN_MEMO);
+
+    writeFixture(
+      harnessDir,
+      "evidence/20261223-goal-only/manifest.json",
+      JSON.stringify({ version: 1, goal_contract_revision: "r2" }),
+    );
+    writeFixture(harnessDir, "evidence/20261223-goal-only/digest.md", "# Goal Only\n");
+    writeFixture(harnessDir, "evidence/20261223-goal-only/steering/memo-001.md", OPEN_MEMO);
+
+    writeFixture(
+      harnessDir,
+      "evidence/20261223-proto-only/manifest.json",
+      JSON.stringify({ version: 1, prototype_revision: "p2" }),
+    );
+    writeFixture(harnessDir, "evidence/20261223-proto-only/digest.md", "# Proto Only\n");
+    writeFixture(harnessDir, "evidence/20261223-proto-only/steering/memo-001.md", OPEN_MEMO);
+
+    writeFixture(
+      harnessDir,
+      "evidence/20261223-both/manifest.json",
+      JSON.stringify({ version: 1, goal_contract_revision: "r2", prototype_revision: "p2" }),
+    );
+    writeFixture(harnessDir, "evidence/20261223-both/digest.md", "# Both\n");
+    writeFixture(harnessDir, "evidence/20261223-both/steering/memo-001.md", OPEN_MEMO);
+
+    const packets = buildPacketIndex(resolveViewRoots(harnessDir));
+    const revisionOfPacket = (relPath: string): string | undefined =>
+      extractDecisions(packets.find((packet) => packet.root === "evidence" && packet.relPath === relPath)!).find(
+        (decision) => decision.kind === "steering",
+      )?.targetRevision;
+
+    const noManifestRev = revisionOfPacket("20261223-no-manifest");
+    expect(noManifestRev).toBe("r1");
+    expect(noManifestRev).not.toBe("+");
+    expect(noManifestRev?.startsWith("+")).toBe(false);
+    expect(noManifestRev?.endsWith("+")).toBe(false);
+
+    expect(revisionOfPacket("20261223-goal-only")).toBe("r2");
+    expect(revisionOfPacket("20261223-proto-only")).toBe("p2");
+    expect(revisionOfPacket("20261223-both")).toBe("r2+p2");
+  });
+
+  test("omits approval for locked contracts with newer pN files and owner-confirmed contracts with no declared or inferred pN", () => {
+    const harnessDir = makeHarness();
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/locked-newer/goal-contract.md",
+      `---
+revision: r1
+status: locked
+prototype_revision: p1
+---
+# Locked Contract
+`,
+    );
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/locked-newer/prototypes/step-p4.html",
+      "<!doctype html><html><body>p4</body></html>\n",
+    );
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/confirmed-no-proto/goal-contract.md",
+      `---
+revision: r1
+confirmation_status: owner-confirmed
+---
+# Confirmed Without Prototype
+`,
+    );
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/confirmed-no-proto/prototypes/overview.html",
+      "<!doctype html><html><body>overview</body></html>\n",
+    );
+
+    const packets = buildPacketIndex(resolveViewRoots(harnessDir));
+    const locked = packets.find((packet) => packet.relPath === "2026-12-23/locked-newer")!;
+    const confirmed = packets.find((packet) => packet.relPath === "2026-12-23/confirmed-no-proto")!;
+    expect(extractDecisions(locked).some((decision) => decision.kind === "approval")).toBe(false);
+    expect(extractDecisions(confirmed).some((decision) => decision.kind === "approval")).toBe(false);
+  });
+
+  test("normalizes uppercase and zero-padded prototype filenames canonically to pN", () => {
+    for (const filename of ["P2.html", "p02.html"]) {
+      const harnessDir = makeHarness();
+      writeFixture(
+        harnessDir,
+        "notes/2026-12-23/canonical/goal-contract.md",
+        `---
+revision: r1
+confirmation_status: pending-owner-confirmation
+---
+# Canonical Revision
+`,
+      );
+      writeFixture(
+        harnessDir,
+        `notes/2026-12-23/canonical/prototypes/${filename}`,
+        "<!doctype html><html><body>proto</body></html>\n",
+      );
+      const packet = packetFor(resolveViewRoots(harnessDir), "notes");
+      const approval = extractPendingDecisions(packet).find((decision) => decision.kind === "approval");
+      expect(approval?.targetRevision).toBe("r1+p2");
+    }
   });
 
   test("does not infer prototype revisions from non-boundary filenames", () => {

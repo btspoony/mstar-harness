@@ -7,6 +7,7 @@ import { toString as mdastToString } from "mdast-util-to-string";
 import { gfm } from "micromark-extension-gfm";
 import { isMap, parseDocument } from "yaml";
 import type { Definition, Heading, Image, ImageReference, Link, LinkReference, ListItem, Root, RootContent } from "mdast";
+import { extractFrontmatterAndBody } from "../../kernel/document-frontmatter.js";
 import { isSensitivePath } from "./paths.js";
 import type {
   RenderViewMarkdownInput,
@@ -28,22 +29,13 @@ function realOrSelf(path: string): string {
 }
 
 function extractFrontmatter(source: string): { frontmatter: Record<string, unknown>; body: string } {
-  if (!source.startsWith("---\n") && !source.startsWith("---\r\n")) return { frontmatter: {}, body: source };
-  const lines = source.split("\n");
-  let close = -1;
-  for (let i = 1; i < lines.length; i++) {
-    if (/^(?:---|\.\.\.)\s*\r?$/.test(lines[i]!)) {
-      close = i;
-      break;
-    }
-  }
-  if (close < 0) return { frontmatter: {}, body: source };
-  const raw = lines.slice(1, close).join("\n");
-  const doc = parseDocument(raw, { strict: true });
+  const { frontmatter, body, fenced } = extractFrontmatterAndBody(source);
+  if (!fenced) return { frontmatter: {}, body };
+  const doc = parseDocument(frontmatter, { strict: true });
   const data = doc.errors.length === 0 && isMap(doc.contents) ? doc.toJS() : undefined;
   return {
     frontmatter: typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {},
-    body: lines.slice(close + 1).join("\n"),
+    body,
   };
 }
 
@@ -117,7 +109,9 @@ export function renderViewMarkdown(input: RenderViewMarkdownInput): ViewRendered
     const resolution = resolveTarget(roots, root, relPath, raw);
     if (resolution.kind === "blocked") {
       links.push({ raw, kind: "blocked" });
-      return alt === null ? children : `<span class="blocked-resource">${escapeHtml(alt)}</span>`;
+      return alt === null
+        ? `<span class="blocked-link" data-blocked-url="${escapeHtml(raw)}">${children}</span>`
+        : `<span class="blocked-resource">${escapeHtml(alt)}</span>`;
     }
     if (resolution.kind === "fragment") {
       return alt === null
@@ -176,7 +170,7 @@ export function renderViewMarkdown(input: RenderViewMarkdownInput): ViewRendered
           const cells = "children" in row ? row.children.map((cell) => `<${cellTag}>${renderChildren(cell.children)}</${cellTag}>`).join("") : "";
           return `<tr>${cells}</tr>`;
         });
-        return `<table><thead>${rows[0] ?? ""}</thead><tbody>${rows.slice(1).join("")}</tbody></table>\n`;
+        return `<div class="table-wrap"><table><thead>${rows[0] ?? ""}</thead><tbody>${rows.slice(1).join("")}</tbody></table></div>\n`;
       }
       case "tableRow":
         return `<tr>${renderChildren(node.children)}</tr>`;
