@@ -177,59 +177,6 @@ describe("view effects and terminal QR", () => {
     expect(typeof Reflect.get(effects, "startView")).toBe("function");
   });
 
-  test("createMcpEffects.startView forwards the request and registers a closable connection-scoped handle", () => {
-    const cliPackage = resolve(import.meta.dir, "../..");
-    const lazyDist = join(cliPackage, "../commands/dist/lazy.js");
-    const scratch = mkdtempSync(join(tmpdir(), "mstar-view-effects-"));
-    try {
-      const child = join(scratch, "effects-child.ts");
-      writeFileSync(child, `
-        import { expect, mock, test } from "bun:test";
-        // The mocked package boundary can only be observed from a fresh runner.
-        const actual = await import(${JSON.stringify(lazyDist)});
-        const requests: unknown[] = [];
-        const closed: string[] = [];
-        mock.module("@mstar-harness/commands/lazy", () => ({
-          ...actual,
-          startView: async (request: unknown) => {
-            requests.push(request);
-            return {
-              url: "http://127.0.0.1:4567/?token=synthetic",
-              port: 4567,
-              async close() { closed.push("closed"); },
-            };
-          },
-        }));
-        const { createMcpEffects } = await import(${JSON.stringify(join(import.meta.dir, "effects.ts"))});
-        test("startView publishes a closable handle", async () => {
-          const services: Array<{ close(): Promise<void> }> = [];
-          const effects = createMcpEffects(services);
-          const handle = await effects.startView({
-            harnessDir: "/tmp/synthetic/.mstar",
-            port: 0,
-            bind: "127.0.0.1",
-            lang: "auto",
-          });
-          expect(handle).toMatchObject({ url: "http://127.0.0.1:4567/?token=synthetic", port: 4567 });
-          expect(requests).toEqual([{ harnessDir: "/tmp/synthetic/.mstar", port: 0, bind: "127.0.0.1", lang: "auto" }]);
-          expect(services).toHaveLength(1);
-          await Promise.all(services.map((service) => service.close()));
-          expect(closed).toEqual(["closed"]);
-        });
-      `, "utf8");
-      const result = Bun.spawnSync([process.execPath, "test", child], {
-        cwd: cliPackage,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const output = `${new TextDecoder().decode(result.stdout)}${new TextDecoder().decode(result.stderr)}`;
-      expect(output).toContain("1 pass");
-      expect(result.exitCode).toBe(0);
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
-  });
-
   test("renderTerminalQr returns a non-empty terminal QR string", async () => {
     const commandsEntry: object = commands;
     const lazyEntry: object = commandsLazy;

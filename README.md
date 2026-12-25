@@ -205,6 +205,8 @@ Inspect command flags and machine-readable schemas directly via `--help`, draft 
 mstar-harness --help                        # command families
 mstar-harness issue close --help            # options and payload fields for one verb
 mstar-harness schema --command issue.close  # the same contract as machine-readable JSON
+mstar-harness verify --help                 # verify, lock-tests, unlock-tests, bootstrap, doctor, journey
+mstar-harness lint --help                   # test-hygiene, locked-paths, arch-boundary (.mstarc rules)
 mstar-harness harness report                # redacted issue report draft
 ```
 
