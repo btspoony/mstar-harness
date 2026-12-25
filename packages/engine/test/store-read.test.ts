@@ -89,7 +89,8 @@ function initLocalRepo(name: string): { dir: string; harness: string; context: S
   const dir = mkdtempSync(join(ROOT, name));
   const origin = `https://github.com/acme/${name.replace(/[^a-z0-9._-]/gi, "-")}.git`;
   execFileSync("git", ["init", "-q"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
-  appendFileSync(join(dir, ".git", "config"), `[remote "origin"]\n\turl = ${origin}\n[url "${dir}"]\n\tinsteadOf = ${origin}\n`);
+  const escapedDir = dir.replaceAll("\\", "\\\\").replaceAll("\"", "\\\"");
+  appendFileSync(join(dir, ".git", "config"), `[remote "origin"]\n\turl = ${origin}\n[url "${escapedDir}"]\n\tinsteadOf = ${origin}\n`);
   writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n");
   const harness = join(dir, ".mstar");
   mkdirSync(harness, { recursive: true });

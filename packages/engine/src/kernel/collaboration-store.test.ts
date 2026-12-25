@@ -289,11 +289,12 @@ function publishSelector(
 function cloneGitTemplate(dir: string, name: string, email: string, origin: string, insteadOfTarget: string, mode: CollaborationMode): void {
   mkdirSync(dir, { recursive: true });
   nodeFs.cpSync(join(EMPTY_GIT_DIR, ".git"), join(dir, ".git"), { recursive: true });
+  const quoted = (value: string) => value.replaceAll("\\", "\\\\").replaceAll("\"", "\\\"");
   appendFileSync(
     join(dir, ".git", "config"),
     `[user]\n\tname = ${name}\n\temail = ${email}\n` +
       `[remote "origin"]\n\turl = ${origin}\n` +
-      `[url "${insteadOfTarget}"]\n\tinsteadOf = ${origin}\n`,
+      `[url "${quoted(insteadOfTarget)}"]\n\tinsteadOf = ${origin}\n`,
   );
   writeFileSync(join(dir, ".mstarc"), `[collaboration]\nmode=${mode}\n`);
 }
@@ -7411,10 +7412,15 @@ describe("remote move conflict settlement", () => {
       await bindRemoteAuthority(cache.context, { version: 1, selectorCommit: second, generation: 4, checks: [check] });
       await ingestRemoteObservation(cache.context, observation(check, { selectorCommit: second, generation: 4 }));
     });
-    const refused = await moveAcrossByDocument(cache.context, request, null).then(
-      () => null,
-      (error: unknown) => error as { code?: string },
-    );
+    let refused: { code?: string } | null;
+    try {
+      refused = await moveAcrossByDocument(cache.context, request, null).then(
+        () => null,
+        (error: unknown) => error as { code?: string },
+      );
+    } finally {
+      setMoveGapForTest(undefined);
+    }
     expect(refused?.code).toBe("collaboration.observation-stale");
     const db = new DatabaseSync(cache.dbPath);
     try {

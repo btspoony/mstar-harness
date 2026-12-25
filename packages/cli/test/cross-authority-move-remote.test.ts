@@ -172,6 +172,7 @@ function settleOutbox(fixture: RemoteCollaborationFixture, sandbox: RemoteSandbo
 
 function reobserve(source: RemoteSandbox, fixture: RemoteCollaborationFixture): SandboxCommand {
   let last = source.observe(fixture.observe(REMOTE_PROJECT, 0));
+  if (last.exitCode === 0) return last;
   for (const revision of [1, 2, 3, 4, 5, 6]) {
     last = source.observe(fixture.observe(REMOTE_PROJECT, revision));
     if (last.exitCode === 0) return last;

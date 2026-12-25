@@ -51,6 +51,7 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 const EMPTY_ORIGIN = join(ROOT, `empty-origin-${sequence++}.git`);
+const escapeGitIniSubsection = (value: string) => value.replaceAll("\\", "\\\\").replaceAll("\"", "\\\"");
 git(ROOT, "init", "-q", "--bare", EMPTY_ORIGIN);
 
 function makeRepo(origin?: string | readonly string[], mstarc?: string, routed = true): string {
@@ -63,7 +64,7 @@ function makeRepo(origin?: string | readonly string[], mstarc?: string, routed =
     for (const url of typeof origin === "string" ? [origin] : origin) {
       if (/^[A-Za-z0-9:/@._~+%-]+$/.test(url)) {
         config += `[remote "origin"]\n\turl = ${url}\n`;
-        if (routed) config += `[url "${EMPTY_ORIGIN}"]\n\tinsteadOf = ${url}\n`;
+        if (routed) config += `[url "${escapeGitIniSubsection(EMPTY_ORIGIN)}"]\n\tinsteadOf = ${url}\n`;
       } else {
         deferred.push(url);
       }
@@ -457,7 +458,7 @@ function selectorPayload(overrides: Record<string, unknown> = {}): Record<string
 
 function remoteRepo(bare: string, mode: "local" | "mirror" | "remote" = "remote"): string {
   const repo = makeRepo(CANONICAL_ORIGIN, `[collaboration]\nmode=${mode}\n`, false);
-  appendFileSync(join(repo, ".git", "config"), `[url "${bare}"]\n\tinsteadOf = ${CANONICAL_ORIGIN}\n`);
+  appendFileSync(join(repo, ".git", "config"), `[url "${escapeGitIniSubsection(bare)}"]\n\tinsteadOf = ${CANONICAL_ORIGIN}\n`);
   return repo;
 }
 
