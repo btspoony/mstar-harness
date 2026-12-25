@@ -17,7 +17,9 @@ function run(script: string): string {
   const entry = join(dir, "entry.ts");
   writeFileSync(entry, script, "utf8");
   try {
-    const proc = Bun.spawnSync([process.execPath, entry], { stdout: "pipe", stderr: "pipe" });
+    const env = { ...process.env, NO_COLOR: "1" };
+    delete env.FORCE_COLOR;
+    const proc = Bun.spawnSync([process.execPath, entry], { stdout: "pipe", stderr: "pipe", env });
     expect(proc.exitCode, proc.stderr.toString()).toBe(0);
     return proc.stdout.toString().trim();
   } finally {

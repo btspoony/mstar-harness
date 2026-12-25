@@ -119,7 +119,7 @@ export function failed(id: string, error: unknown, context?: InvocationContext):
   // uncoded throw with the invocation context is classified.
   // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
   if (code === undefined && context !== undefined && !(error instanceof SddScriptError)) return unexpectedThrowFailure(id, error, context);
-  // reachability: manual — this branch is shared by sdd resume and sdd checkpoint, whose required option sets differ, so the recovery names each verb's own invocation; packages/commands/src/families/sdd.test.ts pins both.
+  // reachability: manual — this branch is shared by sdd resume and sdd checkpoint, whose required option sets differ, so the recovery names each verb's own invocation; packages/commands/test/sdd-family.test.ts pins both.
   return refusalEnvelope({
     command: id,
     status: "refused",

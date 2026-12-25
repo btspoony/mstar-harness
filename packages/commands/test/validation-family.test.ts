@@ -1034,7 +1034,7 @@ const realSpawn: CommandEffects["spawn"] = async ({ argv, cwd }) => {
   }
 };
 
-/** see packages/commands/src/families/validation.test.ts "lint --annotations" — the ratchet run with a stderr capture. */
+/** see packages/commands/test/validation-family.test.ts "lint --annotations" — the ratchet run with a stderr capture. */
 function captureAnnotations(dir: string, input: Record<string, unknown>) {
   const stderr: string[] = [];
   const definition = lintDefinition();
