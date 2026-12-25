@@ -4,8 +4,11 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import {
   appendOwnerDecision,
   buildPacketIndex,
+  buildViewDeeplinkPath,
   extractDecisions,
   extractPendingDecisions,
+  packetRelativeFilePath,
+  pickPrimaryViewFile,
   readOwnerDecisions,
   type OwnerDecisionRecord,
   type ViewDecisionOption,
@@ -33,6 +36,25 @@ export type ClientPacket = Omit<ViewPacket, "files" | "bundleDir"> & {
 };
 
 export type ClientDecision = ViewPendingDecision & { id: string };
+
+export type ViewBundleSummary = {
+  bundleId: string;
+  root: ViewRoot;
+  relPath: string;
+  title: string;
+  standalone: boolean;
+  pendingCount: number;
+  approvedCount: number;
+  changesRequestedCount: number;
+  fileCount: number;
+  deeplinkPath: string;
+  primaryFile: string | null;
+  latestCheckpoint: string | null;
+  latestVerdict: string | null;
+  openMemoCount: number;
+  updatedAt: string;
+  evidence?: ViewPacket["evidence"];
+};
 
 export type PacketCatalog = {
   packets: ClientPacket[];
@@ -390,6 +412,64 @@ export function selectViewTarget(
   };
 }
 
+/** Project a catalog packet into the enriched store-free bundle summary shape. */
+export function projectViewBundleSummary(packet: ClientPacket): ViewBundleSummary {
+  const picked = pickPrimaryViewFile(packet);
+  return {
+    bundleId: packet.bundleId,
+    root: packet.root,
+    relPath: packet.relPath,
+    title: packet.title,
+    standalone: packet.standalone === true,
+    pendingCount: packet.pendingCount,
+    approvedCount: packet.approvedCount,
+    changesRequestedCount: packet.changesRequestedCount,
+    fileCount: packet.files.length,
+    deeplinkPath: buildViewDeeplinkPath(packet.root, packet.relPath),
+    primaryFile: picked ? packetRelativeFilePath(packet.relPath, picked.relPath) : null,
+    latestCheckpoint: packet.evidence?.latestCheckpoint ?? null,
+    latestVerdict: packet.evidence?.verdict ?? null,
+    openMemoCount: packet.openMemoCount ?? packet.evidence?.openMemoCount ?? 0,
+    updatedAt: packet.updatedAt ?? new Date(0).toISOString(),
+    ...(packet.evidence !== undefined ? { evidence: packet.evidence } : {}),
+  };
+}
+
+/** Narrow a packet catalog strictly to one exact bundle id or unique exact relPath. */
+export function selectExactViewBundle(
+  catalog: PacketCatalog,
+  bundle: string,
+): { ok: true; packet: ClientPacket } | { ok: false; refusal: DecisionRefusal } {
+  const raw = bundle.trim();
+  const byId = catalog.packets.filter((candidate) => candidate.bundleId === raw);
+  const matches = byId.length > 0 ? byId : catalog.packets.filter((candidate) => candidate.relPath === raw);
+  if (matches.length === 0) {
+    return {
+      ok: false,
+      refusal: {
+        status: 404,
+        code: "view.target-not-found",
+        path: raw,
+        reason: `no view packet matches exact bundle ${JSON.stringify(raw)}`,
+        recovery: "Run mstar view list to list bundle ids, then pass an exact bundle id or unique exact relPath.",
+      },
+    };
+  }
+  if (matches.length > 1) {
+    return {
+      ok: false,
+      refusal: {
+        status: 409,
+        code: "view.target-ambiguous",
+        path: raw,
+        reason: `bundle ${JSON.stringify(raw)} matches ${matches.length} view packets`,
+        recovery: "Run mstar view list to list bundle ids, then pass an exact bundle id (<root>:<relPath>) that matches only one bundle.",
+      },
+    };
+  }
+  return { ok: true, packet: matches[0]! };
+}
+
 /** Build the client-facing packet index, sandbox capabilities, and pending decisions. */
 export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCatalog {
   const raw = buildPacketIndex(roots);
@@ -439,6 +519,8 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
       relPath: packet.relPath,
       ...(packet.standalone === true ? { standalone: true as const } : {}),
       ...(packet.evidence !== undefined ? { evidence: packet.evidence } : {}),
+      ...(packet.openMemoCount !== undefined ? { openMemoCount: packet.openMemoCount } : {}),
+      ...(packet.updatedAt !== undefined ? { updatedAt: packet.updatedAt } : {}),
       pendingCount: pending.length,
       approvedCount,
       changesRequestedCount,

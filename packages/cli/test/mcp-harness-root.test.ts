@@ -913,6 +913,7 @@ async function relativeRootWorkspace(): Promise<{ base: string; harness: string;
  */
 const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "status.validate": "root",
+  "status.snapshot": "root",
   "plan.findings-cleanup": "root",
   "issue.tech-debt": "root",
   "persist.write": "root",
@@ -1041,6 +1042,7 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "view.serve": "root",
   "view.list": "root",
   "view.decisions": "root",
+  "view.decide": "root",
   "schema": "none",
 };
 

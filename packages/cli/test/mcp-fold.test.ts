@@ -167,9 +167,10 @@ describe("folded MCP command families", () => {
   });
 
   test("the folded property set is the union of the members' published fields", () => {
-    const members = definitions.map((definition) => ({ definition, input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>> }));
+    const published = definitions.filter((definition) => !isCliOnlyCommand(definition.id));
+    const members = published.map((definition) => ({ definition, input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>> }));
     const folded = foldFamilyTools(members);
-    expect(folded.length).toBe(new Set(definitions.map((definition) => familyOf(definition))).size);
+    expect(folded.length).toBe(new Set(published.map((definition) => familyOf(definition))).size);
     for (const family of folded) {
       const properties = family.descriptorView.properties as Record<string, unknown>;
       const memberInputs = family.definitions.map((definition) => getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>>);
@@ -435,10 +436,12 @@ describe("folded MCP command families", () => {
 
   test("each family's field-detail pointer names the id shape and a real example", () => {
     const ids = new Set(definitions.map((definition) => definition.id));
-    const folded = foldFamilyTools(definitions.map((definition) => ({
-      definition,
-      input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>>,
-    })));
+    const folded = foldFamilyTools(definitions
+      .filter((definition) => !isCliOnlyCommand(definition.id))
+      .map((definition) => ({
+        definition,
+        input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>>,
+      })));
     for (const family of folded) {
       // The pointer carries the real command example: `mstar_schema` refuses
       // a call without a selector, so an action-less example is a next step
@@ -460,10 +463,12 @@ describe("folded MCP command families", () => {
   });
 
   test("a payload-carrying action points its payload shape at mstar_schema", () => {
-    const folded = foldFamilyTools(definitions.map((definition) => ({
-      definition,
-      input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>>,
-    })));
+    const folded = foldFamilyTools(definitions
+      .filter((definition) => !isCliOnlyCommand(definition.id))
+      .map((definition) => ({
+        definition,
+        input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>>,
+      })));
     const issue = folded.find((family) => family.family === "issue");
     expect(issue?.description).toMatch(/- add: actor; payload via mstar_schema/);
     // A family with no payload contract carries no payload pointer.
@@ -486,10 +491,12 @@ describe("folded MCP command families", () => {
    * published-shape test below.
    */
   test("a field whose declarations conflict is withheld and named per action", async () => {
-    const folded = foldFamilyTools(definitions.map((definition) => ({
-      definition,
-      input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>>,
-    })));
+    const folded = foldFamilyTools(definitions
+      .filter((definition) => !isCliOnlyCommand(definition.id))
+      .map((definition) => ({
+        definition,
+        input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>>,
+      })));
     const properties = folded.find((family) => family.family === "issue")!.descriptorView.properties as Record<string, unknown>;
     await withClient(async (_client, tools) => {
       const issue = tools.find((tool) => tool.name === "mstar_issue")!;

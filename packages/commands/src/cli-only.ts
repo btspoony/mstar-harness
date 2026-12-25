@@ -25,10 +25,10 @@ import type { CommandEnvelope } from "./types.js";
  * refusal. Recovery is the caller's verbatim CLI command: the lint gate proves
  * each call site's literal, so no recovery text is assembled at runtime.
  */
-function cliOnlyRefusal(id: string, cli: string, recovery: string): CommandEnvelope<never> {
+function cliOnlyRefusal(id: string, cli: string, recovery: string, reason?: string): CommandEnvelope<never> {
   return refusalEnvelope({
     command: id, status: "refused", code: `${id}.cli-only`, exitCode: 1,
-    message: `${id} (${cli}) is CLI-only: it is an operator-only maintenance command and stays off shared MCP connections. Nothing was executed and the store is unchanged.`,
+    message: `${id} (${cli}) is CLI-only: ${reason ?? "it is an operator-only maintenance command and stays off shared MCP connections. Nothing was executed and the store is unchanged."}`,
     details: { transport: "cli", cli },
     recovery,
   });
@@ -60,9 +60,18 @@ export const CLI_ONLY_COMMANDS: Readonly<Record<string, Readonly<{ cli: string; 
   "store.collaboration.remote.outbox-reconcile": { cli: "mstar store collaboration remote outbox-reconcile", refusal: () => cliOnlyRefusal("store.collaboration.remote.outbox-reconcile", "mstar store collaboration remote outbox-reconcile", "Run mstar store collaboration remote outbox-reconcile --harness <path> --input <file|-> from a shell; store-level commands stay off an MCP connection.") },
   "store.collaboration.remote.outbox-resolve": { cli: "mstar store collaboration remote outbox-resolve", refusal: () => cliOnlyRefusal("store.collaboration.remote.outbox-resolve", "mstar store collaboration remote outbox-resolve", "Run mstar store collaboration remote outbox-resolve --harness <path> --operation <uuid> --input <file|-> from a shell; store-level commands stay off an MCP connection.") },
   "store.collaboration.remote.outbox-abandon": { cli: "mstar store collaboration remote outbox-abandon", refusal: () => cliOnlyRefusal("store.collaboration.remote.outbox-abandon", "mstar store collaboration remote outbox-abandon", "Run mstar store collaboration remote outbox-abandon --harness <path> --operation <uuid> --reason <text> from a shell; store-level commands stay off an MCP connection.") },
+  "view.decide": {
+    cli: "mstar view decide",
+    refusal: () => cliOnlyRefusal(
+      "view.decide",
+      "mstar view decide",
+      "Run mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action> from a shell; Owner decision writes stay off MCP connections.",
+      "it records human Owner decisions and stays off shared MCP connections. Nothing was executed and owner-decisions.md is unchanged.",
+    ),
+  },
 };
 
-/** True when a command is store-level and therefore CLI-only. */
+/** True when a command is CLI-only (`store.*` and `view.decide`). */
 export function isCliOnlyCommand(id: string): boolean {
   return Object.hasOwn(CLI_ONLY_COMMANDS, id);
 }

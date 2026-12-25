@@ -7,6 +7,8 @@ import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import type { Socket } from "node:net";
 import { resolveHarnessDir, resolveLanguagePreferences } from "@mstar-harness/engine/kernel";
 import {
+  buildViewDeeplinkPath,
+  encodeViewRelPath,
   isContainedPath,
   renderViewMarkdown,
   resolveViewRoots,
@@ -63,10 +65,7 @@ const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const TARGET_OUT_OF_SCOPE_RECOVERY =
   "restart mstar view serve with --target for that bundle, or omit --target to browse all packets";
 
-/** Percent-encode each segment of a root-relative path while keeping `/` separators. */
-export function encodeViewRelPath(relPath: string): string {
-  return relPath.split("/").map((segment) => encodeURIComponent(segment)).join("/");
-}
+export { encodeViewRelPath };
 
 /** Convert a root-relative client file path to the packet-relative `?file=` query value. */
 export function toQueryFileParam(
@@ -83,7 +82,7 @@ export function toQueryFileParam(
 }
 
 function canonicalTargetPath(target: Pick<TargetLock, "root" | "relPath">): string {
-  return `/p/${target.root}/${encodeViewRelPath(target.relPath)}`;
+  return buildViewDeeplinkPath(target.root, target.relPath);
 }
 
 function isValidViewRoot(value: string): value is ViewRoot {

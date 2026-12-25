@@ -20,7 +20,7 @@ export {
   isCoordinatorSeatCommand,
 } from "./coordinator-seat-index.js";
 export { actionOf, foldedFamilyToolName, isSeatDefinition } from "./coordinator-seat.js";
-export { isCliOnlyCommand } from "./cli-only.js";
+export { cliOnlyRefusalFor, isCliOnlyCommand } from "./cli-only.js";
 export { getPlanCommandDefinitions } from "./families/plan.js";
 export { PROGRESS_RECOVERY } from "./families/plan.js";
 export { getSessionCommandDefinitions } from "./families/session.js";

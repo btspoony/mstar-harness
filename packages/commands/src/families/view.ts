@@ -13,13 +13,21 @@ import type {
   RunningViewHandle,
   StartViewRequest,
 } from "../types.js";
-import { buildPacketCatalog, readDecisionRecords, selectViewTarget } from "../view/decisions.js";
+import {
+  appendDecision,
+  buildPacketCatalog,
+  projectViewBundleSummary,
+  readDecisionRecords,
+  selectExactViewBundle,
+  selectViewTarget,
+} from "../view/decisions.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { callHarness } from "./root-selector.js";
 
 const SERVE_ID = "view.serve";
 const DECISIONS_ID = "view.decisions";
 const LIST_ID = "view.list";
+const DECIDE_ID = "view.decide";
 
 const BIND_PATTERN = /^(?:127\.0\.0\.1|tailscale|lan|(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F:]*:[0-9a-fA-F:]*)$/;
 
@@ -53,6 +61,18 @@ const listInputSchema = z.object({
   harness: z.string().optional(),
 }).strict();
 type ListInput = z.infer<typeof listInputSchema>;
+
+const decideInputSchema = z.object({
+  bundle: z.string().min(1),
+  key: z.string().min(1),
+  revision: z.string().min(1),
+  action: z.string().min(1),
+  option: z.string().min(1).optional(),
+  note: z.string().optional(),
+  supersedes: z.string().min(1).optional(),
+  harness: z.string().optional(),
+}).strict();
+type DecideInput = z.infer<typeof decideInputSchema>;
 
 // see docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md — one connection-scoped serve slot per full listener configuration; a delivered handle is never torn down by a later cancellation.
 type ViewSlot = {
@@ -130,7 +150,9 @@ function failure(command: string, code: string, error: unknown): CommandEnvelope
     ? "Resolve the reported view issue, then rerun mstar view serve with corrected input."
     : command === LIST_ID
       ? "Resolve the reported view issue, then rerun mstar view list with corrected input."
-      : "Resolve the reported view issue, then rerun mstar view decisions with corrected input.";
+      : command === DECIDE_ID
+        ? "Resolve the reported view issue, then rerun mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action> with corrected input."
+        : "Resolve the reported view issue, then rerun mstar view decisions with corrected input.";
   const envelope = refusalEnvelope({
     command,
     status: "refused",
@@ -141,6 +163,27 @@ function failure(command: string, code: string, error: unknown): CommandEnvelope
     recovery,
   });
   return { ...envelope, recovery } as CommandEnvelope<never>;
+}
+
+function decideRefusalRecovery(code: string): string {
+  switch (code) {
+    case "view.iterations-read-only":
+      return "Run mstar view list to pick a bundle under notes or evidence instead of iterations.";
+    case "view.standalone-browse-only":
+      return "Run mstar view list to pick a bundle directory under notes or evidence; standalone dated notes are browse-only.";
+    case "view.stale-decision":
+      return "Run mstar view decisions --pending to read the current pending decision key and targetRevision.";
+    case "view.invalid-action":
+      return "Run mstar view decisions --pending to inspect the offered options for this decision.";
+    case "view.unknown-supersedes":
+      return "Run mstar view decisions to read the latest active decisionId before superseding it.";
+    case "view.unknown-bundle":
+      return "Run mstar view list to list available bundles, then pass an exact bundle id or unique exact relPath.";
+    case "view.decision-write-refused":
+      return "Inspect the bundle owner-decisions.md target, then rerun mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action>.";
+    default:
+      return "Run mstar view decisions --pending to verify the bundle and decision revision, then rerun mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action>.";
+  }
 }
 
 function targetFailure(command: string, code: string, error: unknown): CommandEnvelope<never> {
@@ -398,18 +441,7 @@ async function executeList(input: ListInput, context: InvocationContext): Promis
   const bundles = catalog.packets
     .filter((packet) => parsed.data.root === undefined || packet.root === parsed.data.root)
     .filter((packet) => !parsed.data.pending || packet.pendingCount > 0)
-    .map((packet) => ({
-      bundleId: packet.bundleId,
-      root: packet.root,
-      relPath: packet.relPath,
-      title: packet.title,
-      standalone: packet.standalone === true,
-      pendingCount: packet.pendingCount,
-      approvedCount: packet.approvedCount,
-      changesRequestedCount: packet.changesRequestedCount,
-      fileCount: packet.files.length,
-      ...(packet.evidence !== undefined ? { evidence: packet.evidence } : {}),
-    }));
+    .map(projectViewBundleSummary);
   return {
     version: 1,
     command: LIST_ID,
@@ -417,6 +449,59 @@ async function executeList(input: ListInput, context: InvocationContext): Promis
     code: LIST_ID,
     exitCode: 0,
     data: { bundles },
+  };
+}
+
+async function executeDecide(input: DecideInput, context: InvocationContext): Promise<CommandEnvelope> {
+  if (context.signal.aborted) return cancelled(DECIDE_ID);
+  const parsed = decideInputSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(DECIDE_ID, parsed.error, input);
+  const root = resolveHarnessFor(DECIDE_ID, parsed.data.harness, context);
+  if (!root.ok) return root.envelope;
+
+  const roots = resolveViewRoots(root.harnessDir);
+  const catalog = buildPacketCatalog(roots, randomBytes(32).toString("hex"));
+  const selection = selectExactViewBundle(catalog, parsed.data.bundle);
+  if (!selection.ok) {
+    return targetFailure(
+      DECIDE_ID,
+      selection.refusal.code,
+      Object.assign(new Error(selection.refusal.reason), { recovery: selection.refusal.recovery }),
+    );
+  }
+  const result = appendDecision(
+    roots,
+    {
+      bundleId: selection.packet.bundleId,
+      decisionKey: parsed.data.key,
+      targetRevision: parsed.data.revision,
+      action: parsed.data.action,
+      ...(parsed.data.option !== undefined ? { selectedOption: parsed.data.option } : {}),
+      ...(parsed.data.note !== undefined ? { note: parsed.data.note } : {}),
+      ...(parsed.data.supersedes !== undefined ? { supersedesDecisionId: parsed.data.supersedes } : {}),
+    },
+    { readOnly: false },
+  );
+  if (!result.ok) {
+    const recovery = decideRefusalRecovery(result.refusal.code);
+    return refusalEnvelope({
+      command: DECIDE_ID,
+      status: "refused",
+      code: result.refusal.code,
+      exitCode: 1,
+      message: result.refusal.reason,
+      details: { operation: DECIDE_ID, path: result.refusal.path },
+      recovery,
+    });
+  }
+  const recordsCount = result.records.filter((record) => record.bundleId === selection.packet.bundleId).length;
+  return {
+    version: 1,
+    command: DECIDE_ID,
+    status: "ok",
+    code: "view.decided",
+    exitCode: 0,
+    data: { receipt: result.receipt, recordsCount },
   };
 }
 
@@ -576,6 +661,29 @@ export function getViewCommandDefinitions(): readonly CommandDefinition[] {
       rootInputs: ["harness"],
       description: "List review packet bundles and their honest decision counts under notes, iterations, and evidence without starting a server.",
       execute: executeList,
+    },
+    {
+      id: DECIDE_ID,
+      cli: {
+        path: ["view", "decide"],
+        arguments: [],
+        options: [
+          { key: "bundle", flags: "--bundle <id>", required: true, help: "Exact bundle id (<root>:<relPath>) or unique exact relPath; fuzzy title substrings and file paths are refused." },
+          { key: "key", flags: "--key <decisionKey>", required: true, help: "Decision key from mstar view decisions --pending." },
+          { key: "revision", flags: "--revision <targetRevision>", required: true, help: "Current targetRevision matching the pending decision." },
+          { key: "action", flags: "--action <action>", required: true, help: "Decision action (for example lock-direction, request-revision, select, or an offered option id)." },
+          { key: "option", flags: "--option <selectedOption>", required: false, help: "Selected option id when --action is select." },
+          { key: "note", flags: "--note <text>", required: false, help: "Optional Owner note recorded with the decision receipt." },
+          { key: "supersedes", flags: "--supersedes <decisionId>", required: false, help: "Latest active decisionId to supersede when revising an existing decision." },
+          { key: "harness", flags: "--harness <path>", required: false, help: "Write to this harness root instead of the root discovered from the working directory." },
+        ],
+      },
+      input: decideInputSchema,
+      output: commandEnvelopeSchema,
+      effects: ["write"],
+      rootInputs: ["harness"],
+      description: "CLI-only: append one Owner decision receipt to a notes or evidence bundle's owner-decisions.md without starting a server.",
+      execute: executeDecide,
     },
   ];
 }

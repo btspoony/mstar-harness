@@ -1,5 +1,7 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { parse as parseYaml } from "yaml";
+import { extractFrontmatterAndBody } from "../../kernel/document-frontmatter.js";
 import { isContainedPath, isSensitivePath } from "./paths.js";
 import type { ViewEvidenceSummary, ViewFile, ViewFileKind, ViewPacket, ViewRoot, ViewRoots } from "./types.js";
 
@@ -143,9 +145,85 @@ function stringField(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function parseEvidence(bundleDir: string): ViewEvidenceSummary | undefined {
+function isRegularContainedFile(bundleDir: string, path: string): boolean {
+  try {
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink() || !stat.isFile()) return false;
+  } catch {
+    return false;
+  }
+  return isContainedPath(bundleDir, path);
+}
+
+function extraFileMtime(bundleDir: string, name: string): number {
+  const path = join(bundleDir, name);
+  if (!isRegularContainedFile(bundleDir, path)) return 0;
+  return mtimeOf(path);
+}
+
+function parseSteeringOpenStatus(content: string): { open: boolean; memoId: string | null } {
+  const { frontmatter, body, fenced } = extractFrontmatterAndBody(content);
+  if (fenced) {
+    try {
+      const parsed: unknown = parseYaml(frontmatter);
+      if (typeof parsed === "object" && parsed !== null) {
+        const data = parsed as Record<string, unknown>;
+        const status = stringField(data.status);
+        if (status?.toLowerCase() !== "open") return { open: false, memoId: null };
+        return { open: true, memoId: stringField(data.memo_id) ?? null };
+      }
+    } catch {
+      // see packages/engine/src/domains/workflow/verification.ts: fall back to header pattern scan when YAML fails to parse.
+    }
+  }
+  const header = fenced ? frontmatter : body.split(/\r?\n##\s+/)[0] ?? "";
+  const open = /^(?:[-*+]\s+)?(?:\*\*)?status(?:\*\*)?\s*:\s*["']?open["']?\s*$/im.test(header);
+  if (!open) return { open: false, memoId: null };
+  const idMatch = /^(?:[-*+]\s+)?(?:\*\*)?memo_id(?:\*\*)?\s*:\s*["']?([^"'\r\n]+?)["']?\s*$/im.exec(header);
+  return { open: true, memoId: idMatch?.[1]?.trim() || null };
+}
+
+function countOpenMemos(bundleDir: string, files: readonly ViewFile[], manifestMemos: unknown): number {
+  const openIds = new Set<string>();
+  if (Array.isArray(manifestMemos)) {
+    for (let i = 0; i < manifestMemos.length; i += 1) {
+      const entry = manifestMemos[i];
+      if (typeof entry !== "object" || entry === null) continue;
+      const rec = entry as Record<string, unknown>;
+      if (stringField(rec.status)?.toLowerCase() !== "open") continue;
+      openIds.add(stringField(rec.memo_id) ?? `manifest-memo-${i}`);
+    }
+  }
+  for (const file of files) {
+    if (!file.relPath.startsWith("steering/") || file.kind !== "markdown") continue;
+    const fullPath = join(bundleDir, file.relPath);
+    if (!isContainedPath(bundleDir, fullPath)) continue;
+    let content: string;
+    let fd: number | undefined;
+    try {
+      fd = openSync(fullPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      if (!fstatSync(fd).isFile()) continue;
+      content = readFileSync(fd, "utf8");
+    } catch {
+      continue;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+    const check = parseSteeringOpenStatus(content);
+    if (check.open) {
+      const stem = file.relPath.replace(/^steering\//, "").replace(/\.(?:md|markdown)$/i, "");
+      openIds.add(check.memoId ?? stem);
+    }
+  }
+  return openIds.size;
+}
+
+function parseEvidence(
+  bundleDir: string,
+  files: readonly ViewFile[],
+): { summary: ViewEvidenceSummary; updatedAt?: string } | undefined {
   const manifestPath = join(bundleDir, "manifest.json");
-  if (!existsSync(manifestPath) || !isContainedPath(bundleDir, manifestPath)) return undefined;
+  if (!isRegularContainedFile(bundleDir, manifestPath)) return undefined;
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -158,23 +236,32 @@ function parseEvidence(bundleDir: string): ViewEvidenceSummary | undefined {
     ? data.declared_checkpoints.filter((entry): entry is string => typeof entry === "string")
     : [];
   let verdict = stringField(data.verdict);
-  if (verdict === undefined && Array.isArray(data.attempts)) {
+  let latestCheckpoint: string | undefined;
+  if (Array.isArray(data.attempts) && data.attempts.length > 0) {
     const latest = data.attempts[data.attempts.length - 1];
     if (typeof latest === "object" && latest !== null) {
-      verdict = stringField((latest as Record<string, unknown>).verdict);
+      const latestRec = latest as Record<string, unknown>;
+      if (verdict === undefined) verdict = stringField(latestRec.verdict);
+      latestCheckpoint = stringField(latestRec.cp);
     }
   }
+  const openMemoCount = countOpenMemos(bundleDir, files, data.memos);
   return {
-    verdict,
-    verificationSurface: stringField(data.verification_surface),
-    verificationCadence: stringField(data.verification_cadence),
-    baseSha: stringField(data.base_sha),
-    baseStatus: stringField(data.base_status),
-    baseReason: stringField(data.base_reason),
-    checkpoints,
-    goalContractRevision: stringField(data.goal_contract_revision),
-    prototypeRevision: stringField(data.prototype_revision),
-    planPath: stringField(data.plan_path),
+    summary: {
+      verdict,
+      verificationSurface: stringField(data.verification_surface),
+      verificationCadence: stringField(data.verification_cadence),
+      baseSha: stringField(data.base_sha),
+      baseStatus: stringField(data.base_status),
+      baseReason: stringField(data.base_reason),
+      checkpoints,
+      latestCheckpoint,
+      openMemoCount,
+      goalContractRevision: stringField(data.goal_contract_revision),
+      prototypeRevision: stringField(data.prototype_revision),
+      planPath: stringField(data.plan_path),
+    },
+    updatedAt: stringField(data.updated_at),
   };
 }
 
@@ -187,9 +274,25 @@ function packetsForRoot(roots: ViewRoots, root: ViewRoot): IndexedPacket[] {
     if (!isDirectory(bundleDir)) return;
     const files = orderFiles(collectFiles(bundleDir, bundleDir));
     if (!files.some((file) => file.kind === "markdown" || file.kind === "prototype")) return;
-    const evidence = root === "evidence" ? parseEvidence(bundleDir) : undefined;
+    const parsedEvidence = root === "evidence" ? parseEvidence(bundleDir, files) : undefined;
+    const openMemoCount =
+      root === "evidence"
+        ? parsedEvidence
+          ? (parsedEvidence.summary.openMemoCount ?? 0)
+          : countOpenMemos(bundleDir, files, undefined)
+        : 0;
     let mtimeMs = mtimeOf(bundleDir);
     for (const file of files) mtimeMs = Math.max(mtimeMs, mtimeOf(join(bundleDir, file.relPath)));
+    mtimeMs = Math.max(mtimeMs, extraFileMtime(bundleDir, "manifest.json"));
+    mtimeMs = Math.max(mtimeMs, extraFileMtime(bundleDir, "owner-decisions.md"));
+    const manifestUpdatedAt = parsedEvidence?.updatedAt;
+    const parsedManifestMs = manifestUpdatedAt !== undefined ? Date.parse(manifestUpdatedAt) : Number.NaN;
+    const hasValidManifestMs = Number.isFinite(parsedManifestMs);
+    const effectiveMtimeMs = hasValidManifestMs ? Math.max(mtimeMs, parsedManifestMs) : mtimeMs;
+    const updatedAt =
+      Number.isFinite(effectiveMtimeMs) && effectiveMtimeMs > 0
+        ? new Date(effectiveMtimeMs).toISOString()
+        : (hasValidManifestMs ? new Date(parsedManifestMs).toISOString() : new Date(0).toISOString());
     packets.push({
       packet: {
         root,
@@ -198,7 +301,9 @@ function packetsForRoot(roots: ViewRoots, root: ViewRoot): IndexedPacket[] {
         relPath,
         bundleDir,
         files,
-        ...(evidence ? { evidence } : {}),
+        ...(parsedEvidence ? { evidence: parsedEvidence.summary } : {}),
+        openMemoCount,
+        updatedAt,
       },
       dateKey: dateKeyFor(relPath),
       mtimeMs,
@@ -209,6 +314,7 @@ function packetsForRoot(roots: ViewRoots, root: ViewRoot): IndexedPacket[] {
     const dateDir = realOrSelf(join(rootDir, date));
     const filePath = realOrSelf(join(rootDir, relPath));
     if (isSensitivePath(relPath) || !isContainedPath(dateDir, filePath) || !isFile(filePath)) return;
+    const mtimeMs = mtimeOf(filePath);
     packets.push({
       packet: {
         root: "notes",
@@ -218,9 +324,11 @@ function packetsForRoot(roots: ViewRoots, root: ViewRoot): IndexedPacket[] {
         bundleDir: dateDir,
         files: [{ relPath: name, kind: "markdown" }],
         standalone: true,
+        openMemoCount: 0,
+        updatedAt: Number.isFinite(mtimeMs) && mtimeMs > 0 ? new Date(mtimeMs).toISOString() : new Date(0).toISOString(),
       },
       dateKey: dateKeyFor(relPath),
-      mtimeMs: mtimeOf(filePath),
+      mtimeMs,
     });
   };
   if (root === "notes") {

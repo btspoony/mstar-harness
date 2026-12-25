@@ -22,6 +22,8 @@ export type ViewEvidenceSummary = {
   baseStatus?: string;
   baseReason?: string;
   checkpoints: string[];
+  latestCheckpoint?: string;
+  openMemoCount?: number;
   goalContractRevision?: string;
   prototypeRevision?: string;
   planPath?: string;
@@ -36,6 +38,8 @@ export type ViewPacket = {
   files: ViewFile[];
   standalone?: true;
   evidence?: ViewEvidenceSummary;
+  openMemoCount?: number;
+  updatedAt?: string;
 };
 
 export type ViewRefusalCode =

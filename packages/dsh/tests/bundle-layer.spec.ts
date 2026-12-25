@@ -305,7 +305,7 @@ describe('the shipped mstar-mcp row, launched', () => {
       // the cause, and the recovery names the supported root routes without naming
       // the selector field.
       // see packages/cli/src/mcp/stdio.ts (unresolvedControlRootMessage)
-      const refused = await server.request('tools/call', { name: 'mstar_status', arguments: {} })
+      const refused = await server.request('tools/call', { name: 'mstar_status', arguments: { action: 'validate' } })
       expect(refused.result?.isError).toBe(true)
       const text = (refused.result?.content ?? []).map((block) => block.text ?? '').join('\n')
       expect(text).toContain('mcp.control-root-unresolved')

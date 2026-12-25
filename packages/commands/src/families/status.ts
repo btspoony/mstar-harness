@@ -1,9 +1,13 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { redactSessionIds } from "../session-redaction.js";
 import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
 import { resolveCurrentAuthority, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { ExecutionToken, ExecutionIdentity } from "@mstar-harness/engine/kernel";
-import { decodeExecutionSessionRef, executionContextFor, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { resolveViewRoots } from "@mstar-harness/engine/view";
+import { decodeExecutionSessionRef, executionContextFor, inspectVerification, readActiveExecutionState, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { buildPacketCatalog, projectViewBundleSummary } from "../view/decisions.js";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { refusalEnvelope } from "../envelope.js";
@@ -38,14 +42,14 @@ function engineCode(error: unknown, fallback: string): string {
   }
   return fallback;
 }
-function authorityRecoveryHint(code: string): string {
-  if (code === "store.busy") return "Wait for the competing store writer to finish, then retry `status validate`.";
+function authorityRecoveryHint(code: string, retryCommand = "status validate"): string {
+  if (code === "store.busy") return `Wait for the competing store writer to finish, then retry \`${retryCommand}\`.`;
   if (code === "store.corrupt") return "The store cannot be read or cannot be verified, and that is the by-design no-hidden-data-loss boundary, not a retryable failure. The boundary is a store that cannot be inventoried: a file no reader can open, or a store that opens but fails its own verification. Preserve the store.db exactly where it is; its bytes are the evidence, and this text is the record. When work must continue, clone the same repository into a fresh directory and continue there: the harness root is fixed at <main worktree>/.mstar, so one checkout holds one process root and a second harness cannot sit beside .mstarc in the same checkout. In the new clone create <new-clone-root>/.mstar, adopt the published collaboration authority with mstar store collaboration adopt --harness <new-clone-root>/.mstar --expect-store <store-id> (adoption precedes init, which never adopts an active authority), then run mstar harness init <new-clone-root> (the scaffold takes the repository root) and mstar store init --harness <new-clone-root>/.mstar; documents are read from Git directly, so no further import runs. Leave the original checkout and its store.db untouched. The rebuilt execution store recovers no original execution history; the preserved bytes stay evidence and later salvage is unverified.";
   if (code === "store.runtime-unsupported") return "Run this command with a runtime that provides native node:sqlite: the published CLI entrypoint needs Node.js >=24.18.0 on PATH, and a retry that does not change the executing runtime reproduces this refusal.";
   if (code === "store.schema-unsupported") return "The store's schema belongs to an execution generation this build cannot upgrade: preserve the file, and when the refusal says the store still holds collaboration rows, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration. Use a newer harness build only when the refusal names this build as older than the store.";
-  if (code === "store.schema-drift") return "Use the harness build that owns the applied schema and retry `status validate`.";
-  if (code === "execution.not-active") return "Create the ACTIVE execution authority with `mstar harness init` then `mstar store init` (use the 5.x bridge in docs/migration-6.0.md to retire file-era inputs first), then retry `status validate`. Execution state is never imported.";
-  return "Restore the store file, schema, or runtime capability indicated by the cause, then retry `status validate`.";
+  if (code === "store.schema-drift") return `Use the harness build that owns the applied schema and retry \`${retryCommand}\`.`;
+  if (code === "execution.not-active") return `Create the ACTIVE execution authority with \`mstar harness init\` then \`mstar store init\` (use the 5.x bridge in docs/migration-6.0.md to retire file-era inputs first), then retry \`${retryCommand}\`. Execution state is never imported.`;
+  return `Restore the store file, schema, or runtime capability indicated by the cause, then retry \`${retryCommand}\`.`;
 }
 
 /**
@@ -133,6 +137,65 @@ const ACTIVE_CLOSE_RECOVERY =
 
 function command<I, O>(definition: CommandDefinition<I, O>): CommandDefinition<I, O> {
   return definition;
+}
+
+const snapshotInputSchema = z.object({
+  harness: z.string().optional(),
+  root: z.enum(["notes", "iterations", "evidence"]).optional(),
+  pending: z.boolean().default(false),
+}).strict();
+
+function isSafePathComponent(value: string): boolean {
+  return value.length > 0
+    && value !== "."
+    && value !== ".."
+    && !value.includes("/")
+    && !value.includes("\\")
+    && !value.includes("\0");
+}
+
+function deriveWorkflowVerificationStats(harnessDir: string, workflowId: string): { openMemos: number; attempts: number } {
+  if (!isSafePathComponent(workflowId)) return { openMemos: 0, attempts: 0 };
+  const wfEvidenceDir = join(harnessDir, "evidence", workflowId);
+  if (!existsSync(wfEvidenceDir)) return { openMemos: 0, attempts: 0 };
+  const memoIds = new Set<string>();
+  let attempts = 0;
+  try {
+    if (existsSync(join(wfEvidenceDir, "manifest.json")) || existsSync(join(wfEvidenceDir, "steering"))) {
+      const rootResult = inspectVerification({ harnessRoot: harnessDir, workflowId });
+      for (const memo of rootResult.open_memos) memoIds.add(`root\0${memo}`);
+      attempts += rootResult.attempts_count;
+    }
+  } catch {
+    // see packages/commands/test/status.test.ts: isolate workflow-root reads so corrupt root state never drops sibling plan stats.
+  }
+  let entries;
+  try {
+    entries = readdirSync(wfEvidenceDir, { withFileTypes: true });
+  } catch {
+    return { openMemos: memoIds.size, attempts };
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const planId = entry.name;
+    if (!isSafePathComponent(planId) || planId === workflowId || planId === "steering" || planId === "packets") continue;
+    const planDir = join(wfEvidenceDir, planId);
+    if (!existsSync(join(planDir, "manifest.json")) && !existsSync(join(planDir, "steering"))) continue;
+    try {
+      const planResult = inspectVerification({ harnessRoot: harnessDir, workflowId, planId });
+      for (const memo of planResult.open_memos) memoIds.add(`${planId}\0${memo}`);
+      attempts += planResult.attempts_count;
+    } catch {
+      // see packages/commands/test/status.test.ts: isolate each plan subdirectory so one corrupt manifest never drops healthy siblings.
+    }
+  }
+  return { openMemos: memoIds.size, attempts };
+}
+
+function stringMeta(meta: unknown, key: string): string | null {
+  if (meta === null || typeof meta !== "object" || Array.isArray(meta)) return null;
+  const value = (meta as Record<string, unknown>)[key];
+  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
@@ -235,6 +298,117 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
             recovery: fallbackRecovery,
           });
         }
+      },
+    }),
+    command({
+      id: "status.snapshot",
+      cli: {
+        path: ["status", "snapshot"],
+        arguments: [],
+        options: [
+          { key: "harness", flags: "--harness <path>", required: false, help: "Read this control root instead of the root discovered from the working directory." },
+          { key: "root", flags: "--root <root>", required: false, help: "Filter review bundles and pending decisions to one view root: notes, iterations, or evidence." },
+          { key: "pending", flags: "--pending", required: false, defaultValue: false, help: "Filter review.bundles to bundles with pending owner decisions; defaults to false." },
+        ],
+      },
+      input: snapshotInputSchema,
+      rootInputs: ["harness"],
+      optionalRoot: true,
+      output,
+      effects: ["read"],
+      description: "Read-only control-plane snapshot combining bounded active execution workflows (gracefully degrading when store.db is unavailable) with store-free review bundles and pending owner decisions.",
+      async execute(input, context) {
+        const parsed = snapshotInputSchema.safeParse(input);
+        if (!parsed.success) return invalid("status.snapshot", parsed.error);
+        let harnessDir: string | null;
+        try {
+          harnessDir = executionHarness(context, parsed.data.harness);
+        } catch (error) {
+          const { code, details } = engineErrorFacts(error);
+          return refusalEnvelope({
+            command: "status.snapshot",
+            status: "refused",
+            code: code ?? "status.snapshot-failed",
+            exitCode: 1,
+            message: messageOf(error),
+            details: details ?? {},
+            recovery: "Correct the reported harness path or control-root condition, then run mstar status snapshot.",
+          });
+        }
+        if (harnessDir === null || !existsSync(harnessDir) || !statSync(harnessDir).isDirectory()) {
+          return refused(
+            "status.snapshot",
+            "status.harness-not-found",
+            "Harness directory not found",
+            undefined,
+            "Run mstar harness init to create a control root, then rerun mstar status snapshot.",
+          );
+        }
+        let execution: Record<string, unknown>;
+        try {
+          const authority = await resolveCurrentAuthority({ harnessDir });
+          const read = await readActiveExecutionState({ harnessDir });
+          const rawWorkflows = read.data.workflows;
+          const workflows = rawWorkflows.map((entry) => {
+            const plans = entry.plans.map((planView) => {
+              const id = typeof planView.plan.id === "string" ? planView.plan.id : null;
+              const title = typeof planView.plan.title === "string" ? planView.plan.title : null;
+              const status = typeof planView.plan.status === "string" ? planView.plan.status : null;
+              const worktreePath = stringMeta(planView.plan.metadata, "worktree_path");
+              const workingBranch = stringMeta(planView.plan.metadata, "working_branch");
+              const rawProgress = planView.coordination?.progress;
+              const progress = rawProgress
+                ? { status: rawProgress.status, summary: rawProgress.summary }
+                : null;
+              return { id, title, status, worktreePath, workingBranch, progress };
+            });
+            const branch = entry.state.branch
+              ? {
+                  ...(entry.state.branch.base ? { base: entry.state.branch.base } : {}),
+                  ...(entry.state.branch.work ? { work: entry.state.branch.work } : {}),
+                  ...(entry.state.branch.target ? { target: entry.state.branch.target } : {}),
+                }
+              : null;
+            return {
+              id: entry.state.id,
+              type: entry.state.type,
+              status: entry.state.status,
+              phase: entry.state.phase ?? null,
+              deliveryKind: entry.state.delivery_kind ?? null,
+              branch,
+              plans,
+              derived: deriveWorkflowVerificationStats(harnessDir, entry.state.id),
+            };
+          });
+          execution = {
+            available: true,
+            state: authority.route,
+            updatedAt: read.data.root.updated_at,
+            workflows,
+          };
+        } catch (error) {
+          const code = engineCode(error, "status.authority-unreadable");
+          const cause = messageOf(error);
+          const originalDetails =
+            error !== null && typeof error === "object" && "details" in error && isDetailsRecord(error.details)
+              ? error.details
+              : {};
+          const engineRecovery = originalDetails.recovery;
+          const recovery =
+            typeof engineRecovery === "string" && engineRecovery !== "" ? engineRecovery : authorityRecoveryHint(code, "status snapshot");
+          execution = { available: false, code, reason: cause, recovery };
+        }
+        const roots = resolveViewRoots(harnessDir);
+        const catalog = buildPacketCatalog(roots, randomBytes(32).toString("hex"));
+        const rootPackets = catalog.packets.filter(
+          (packet) => parsed.data.root === undefined || packet.root === parsed.data.root,
+        );
+        const allowedBundleIds = new Set(rootPackets.map((packet) => packet.bundleId));
+        const bundles = rootPackets
+          .filter((packet) => !parsed.data.pending || packet.pendingCount > 0)
+          .map(projectViewBundleSummary);
+        const pendingDecisions = catalog.decisions.filter((decision) => allowedBundleIds.has(decision.bundleId));
+        return ok("status.snapshot", redactSessionIds({ execution, review: { bundles, pendingDecisions } }));
       },
     }),
     /**
