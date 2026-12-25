@@ -122,7 +122,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "withdraws this checkout's collaboration selector observation",
     protectedRisk: "a withdrawal that drops a binding other lanes still address",
     recovery: { registrationId: "collaboration.cutover-required" },
-    testSelector: "packages/commands/test/store-family.test.ts::store.upgrade refuses a combined source that holds an open mirror run and preserves the run row",
+    testSelector: "packages/commands/test/store-execution.test.ts::store.upgrade refuses a combined source that holds an open mirror run and preserves the run row",
   },
   {
     id: "store.collaboration.migrate-export",
@@ -140,7 +140,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "binds the remote authority provider for this repository",
     protectedRisk: "a remote authority bound to a provider identity the caller does not control",
     recovery: { registrationId: "collaboration.stale-binding" },
-    testSelector: "packages/commands/test/store-family.test.ts::store init on a local lane prints the engine's stale-binding recovery, not adopt advice",
+    testSelector: "packages/commands/test/store-execution.test.ts::store init on a local lane prints the engine's stale-binding recovery, not adopt advice",
   },
   {
     id: "store.collaboration.remote.observe",
@@ -350,7 +350,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     // is the missing harness root; the milestone write route's CAS refusal is proved by the
     // shipped host loop, which is what this gate protects.
     recovery: { registrationId: "dashboard.harness-unavailable" },
-    testSelector: "packages/commands/test/dashboard-family.test.ts::refuses dashboard.harness-unavailable when no harness root resolves",
+    testSelector: "packages/commands/test/dashboard-lifetime.test.ts::refuses dashboard.harness-unavailable when no harness root resolves",
   },
   {
     id: "view.serve",
@@ -576,7 +576,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "writes [language].process to project or global config.ini",
     protectedRisk: "a language preference written through a symlink or into an undeclared launch directory instead of the caller's config.ini",
     recovery: { registrationId: "command.invalid-input" },
-    testSelector: "packages/commands/test/local-family.test.ts::harness.config refuses an undeclared launch directory for project writes",
+    testSelector: "packages/commands/test/local.test.ts::harness.config refuses an undeclared launch directory for project writes",
   },
 ];
 
