@@ -806,12 +806,12 @@ export function registerMcpCommands(
         validate(input) {
           const record = input !== null && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : undefined;
           const action = record?.action;
+          const cliOnly = typeof action === "string" ? cliOnlyActions.get(`${family.toolName}\u0000${action}`) : undefined;
+          if (cliOnly !== undefined) {
+            return { issues: [{ message: JSON.stringify(cliOnlyRefusalFor(cliOnly.id)!) }] };
+          }
           const definition = definitionForCall(family, action);
           if (definition === undefined) {
-            const cliOnly = typeof action === "string" ? cliOnlyActions.get(`${family.toolName}\u0000${action}`) : undefined;
-            if (cliOnly !== undefined) {
-              return { issues: [{ message: JSON.stringify(cliOnlyRefusalFor(cliOnly.id)!) }] };
-            }
             const withheld = typeof action === "string" ? hiddenActions.get(`${family.toolName}\u0000${action}`) : undefined;
             return { issues: [{ message: JSON.stringify(withheld === undefined
               ? unknownActionRefusal(family, action, familyWideInvalidFields(family, input, callerIdentity))

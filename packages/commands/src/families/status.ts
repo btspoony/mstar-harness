@@ -42,14 +42,14 @@ function engineCode(error: unknown, fallback: string): string {
   }
   return fallback;
 }
-function authorityRecoveryHint(code: string): string {
-  if (code === "store.busy") return "Wait for the competing store writer to finish, then retry `status validate`.";
+function authorityRecoveryHint(code: string, retryCommand = "status validate"): string {
+  if (code === "store.busy") return `Wait for the competing store writer to finish, then retry \`${retryCommand}\`.`;
   if (code === "store.corrupt") return "The store cannot be read or cannot be verified, and that is the by-design no-hidden-data-loss boundary, not a retryable failure. The boundary is a store that cannot be inventoried: a file no reader can open, or a store that opens but fails its own verification. Preserve the store.db exactly where it is; its bytes are the evidence, and this text is the record. When work must continue, clone the same repository into a fresh directory and continue there: the harness root is fixed at <main worktree>/.mstar, so one checkout holds one process root and a second harness cannot sit beside .mstarc in the same checkout. In the new clone create <new-clone-root>/.mstar, adopt the published collaboration authority with mstar store collaboration adopt --harness <new-clone-root>/.mstar --expect-store <store-id> (adoption precedes init, which never adopts an active authority), then run mstar harness init <new-clone-root> (the scaffold takes the repository root) and mstar store init --harness <new-clone-root>/.mstar; documents are read from Git directly, so no further import runs. Leave the original checkout and its store.db untouched. The rebuilt execution store recovers no original execution history; the preserved bytes stay evidence and later salvage is unverified.";
   if (code === "store.runtime-unsupported") return "Run this command with a runtime that provides native node:sqlite: the published CLI entrypoint needs Node.js >=24.18.0 on PATH, and a retry that does not change the executing runtime reproduces this refusal.";
   if (code === "store.schema-unsupported") return "The store's schema belongs to an execution generation this build cannot upgrade: preserve the file, and when the refusal says the store still holds collaboration rows, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration. Use a newer harness build only when the refusal names this build as older than the store.";
-  if (code === "store.schema-drift") return "Use the harness build that owns the applied schema and retry `status validate`.";
-  if (code === "execution.not-active") return "Create the ACTIVE execution authority with `mstar harness init` then `mstar store init` (use the 5.x bridge in docs/migration-6.0.md to retire file-era inputs first), then retry `status validate`. Execution state is never imported.";
-  return "Restore the store file, schema, or runtime capability indicated by the cause, then retry `status validate`.";
+  if (code === "store.schema-drift") return `Use the harness build that owns the applied schema and retry \`${retryCommand}\`.`;
+  if (code === "execution.not-active") return `Create the ACTIVE execution authority with \`mstar harness init\` then \`mstar store init\` (use the 5.x bridge in docs/migration-6.0.md to retire file-era inputs first), then retry \`${retryCommand}\`. Execution state is never imported.`;
+  return `Restore the store file, schema, or runtime capability indicated by the cause, then retry \`${retryCommand}\`.`;
 }
 
 /**
@@ -145,7 +145,17 @@ const snapshotInputSchema = z.object({
   pending: z.boolean().default(false),
 }).strict();
 
+function isSafePathComponent(value: string): boolean {
+  return value.length > 0
+    && value !== "."
+    && value !== ".."
+    && !value.includes("/")
+    && !value.includes("\\")
+    && !value.includes("\0");
+}
+
 function deriveWorkflowVerificationStats(harnessDir: string, workflowId: string): { openMemos: number; attempts: number } {
+  if (!isSafePathComponent(workflowId)) return { openMemos: 0, attempts: 0 };
   const wfEvidenceDir = join(harnessDir, "evidence", workflowId);
   if (!existsSync(wfEvidenceDir)) return { openMemos: 0, attempts: 0 };
   const memoIds = new Set<string>();
@@ -153,21 +163,31 @@ function deriveWorkflowVerificationStats(harnessDir: string, workflowId: string)
   try {
     if (existsSync(join(wfEvidenceDir, "manifest.json")) || existsSync(join(wfEvidenceDir, "steering"))) {
       const rootResult = inspectVerification({ harnessRoot: harnessDir, workflowId });
-      for (const memo of rootResult.open_memos) memoIds.add(memo);
+      for (const memo of rootResult.open_memos) memoIds.add(`root\0${memo}`);
       attempts += rootResult.attempts_count;
     }
-    for (const entry of readdirSync(wfEvidenceDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const planId = entry.name;
-      if (planId === workflowId || planId === "steering") continue;
-      const planDir = join(wfEvidenceDir, planId);
-      if (!existsSync(join(planDir, "manifest.json")) && !existsSync(join(planDir, "steering"))) continue;
-      const planResult = inspectVerification({ harnessRoot: harnessDir, workflowId, planId });
-      for (const memo of planResult.open_memos) memoIds.add(memo);
-      attempts += planResult.attempts_count;
-    }
+  } catch {
+    // see packages/commands/test/status.test.ts: isolate workflow-root reads so corrupt root state never drops sibling plan stats.
+  }
+  let entries;
+  try {
+    entries = readdirSync(wfEvidenceDir, { withFileTypes: true });
   } catch {
     return { openMemos: memoIds.size, attempts };
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const planId = entry.name;
+    if (!isSafePathComponent(planId) || planId === workflowId || planId === "steering" || planId === "packets") continue;
+    const planDir = join(wfEvidenceDir, planId);
+    if (!existsSync(join(planDir, "manifest.json")) && !existsSync(join(planDir, "steering"))) continue;
+    try {
+      const planResult = inspectVerification({ harnessRoot: harnessDir, workflowId, planId });
+      for (const memo of planResult.open_memos) memoIds.add(`${planId}\0${memo}`);
+      attempts += planResult.attempts_count;
+    } catch {
+      // see packages/commands/test/status.test.ts: isolate each plan subdirectory so one corrupt manifest never drops healthy siblings.
+    }
   }
   return { openMemos: memoIds.size, attempts };
 }
@@ -300,7 +320,21 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
       async execute(input, context) {
         const parsed = snapshotInputSchema.safeParse(input);
         if (!parsed.success) return invalid("status.snapshot", parsed.error);
-        const harnessDir = executionHarness(context, parsed.data.harness);
+        let harnessDir: string | null;
+        try {
+          harnessDir = executionHarness(context, parsed.data.harness);
+        } catch (error) {
+          const { code, details } = engineErrorFacts(error);
+          return refusalEnvelope({
+            command: "status.snapshot",
+            status: "refused",
+            code: code ?? "status.snapshot-failed",
+            exitCode: 1,
+            message: messageOf(error),
+            details: details ?? {},
+            recovery: "Correct the reported harness path or control-root condition, then run mstar status snapshot.",
+          });
+        }
         if (harnessDir === null || !existsSync(harnessDir) || !statSync(harnessDir).isDirectory()) {
           return refused(
             "status.snapshot",
@@ -361,7 +395,7 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
               : {};
           const engineRecovery = originalDetails.recovery;
           const recovery =
-            typeof engineRecovery === "string" && engineRecovery !== "" ? engineRecovery : authorityRecoveryHint(code);
+            typeof engineRecovery === "string" && engineRecovery !== "" ? engineRecovery : authorityRecoveryHint(code, "status snapshot");
           execution = { available: false, code, reason: cause, recovery };
         }
         const roots = resolveViewRoots(harnessDir);

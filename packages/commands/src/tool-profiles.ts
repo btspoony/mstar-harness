@@ -47,7 +47,7 @@ export const MAINTENANCE_TOOL_PROFILE: readonly string[] = [
 
 /**
  * Every MCP-published id an executing leaf or coordinator unit may call: the
- * default profile. CLI-only ids (`store.*`) belong to neither list.
+ * default profile. CLI-only ids (`store.*` and `view.decide`) belong to neither list.
  */
 export const RUNTIME_TOOL_PROFILE: readonly string[] = [
   "plan.prepare",

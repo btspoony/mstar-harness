@@ -516,4 +516,118 @@ describe("status command family", () => {
       assertClassifiedEnvelope(missing);
     });
   });
+
+  test("status.snapshot isolates corrupt sibling manifests, scopes memo ids per directory, skips packets/, and catches harness resolution throws", async () => {
+    await withTempDir("status-snapshot-qc-fixes-", async (root) => {
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
+      const harness = path.join(root, ".mstar");
+      const wfId = "wf-iso";
+      const wfDir = path.join(harness, "evidence", wfId);
+
+      // see packages/commands/src/families/status.ts: workflow root and plan-a both produce independent memo-001 entries; count as 2 distinct open memos.
+      initVerification({ harnessRoot: harness, workflowId: wfId, goal: "Root goal" });
+      recordVerification({
+        harnessRoot: harness,
+        workflowId: wfId,
+        cp: "cp-1",
+        verdict: "impl-drift",
+        summary: "Root probe drifted",
+        attemptId: "att-root",
+      });
+      initVerification({ harnessRoot: harness, workflowId: wfId, planId: "plan-a", goal: "Plan A goal" });
+      recordVerification({
+        harnessRoot: harness,
+        workflowId: wfId,
+        planId: "plan-a",
+        cp: "cp-a",
+        verdict: "impl-drift",
+        summary: "Plan A probe drifted",
+        attemptId: "att-a",
+      });
+
+      // see packages/commands/src/families/status.ts: reserved packets/ directory must be skipped even when it contains steering/ or manifest.json.
+      mkdirSync(path.join(wfDir, "packets", "steering"), { recursive: true });
+      writeFileSync(
+        path.join(wfDir, "packets", "steering", "memo-pk.md"),
+        "---\nmemo_id: memo-pk\nstatus: open\n---\n# Decoy Packets Memo\n",
+        "utf8",
+      );
+
+      // see packages/commands/src/families/status.ts: corrupt sibling manifest must not suppress healthy plan-a or plan-b stats.
+      mkdirSync(path.join(wfDir, "plan-bad"), { recursive: true });
+      writeFileSync(path.join(wfDir, "plan-bad", "manifest.json"), "{corrupt-json", "utf8");
+
+      initVerification({ harnessRoot: harness, workflowId: wfId, planId: "plan-b", goal: "Plan B goal" });
+      recordVerification({
+        harnessRoot: harness,
+        workflowId: wfId,
+        planId: "plan-b",
+        cp: "cp-b",
+        verdict: "on-track",
+        summary: "Plan B healthy",
+        attemptId: "att-b",
+      });
+
+      const rootInspect = inspectVerification({ harnessRoot: harness, workflowId: wfId });
+      const planAInspect = inspectVerification({ harnessRoot: harness, workflowId: wfId, planId: "plan-a" });
+      expect(rootInspect.open_memos).toEqual(["memo-001"]);
+      expect(planAInspect.open_memos).toEqual(["memo-001"]);
+
+      (await initializeStore({ harnessDir: harness })).close();
+      const identity: ExecutionIdentity = { source: "local", sessionId: "iso-coord", workflowId: wfId, role: "coordinator" };
+      const ctx = executionContextFor({ harnessDir: harness }, identity);
+      const initialized = await readExecutionState({ harnessDir: harness });
+      await createExecutionWorkflow(ctx, {
+        entry: { id: wfId, type: "plan", started_at: "2026-12-25T00:00:00.000Z", dir: `workflows/${wfId}` },
+        operationId: "op-iso-1",
+        expected: initialized.token,
+        snapshot: {
+          schema_version: 1,
+          id: wfId,
+          type: "plan",
+          status: "running",
+          started_at: "2026-12-25T00:00:00.000Z",
+          updated_at: "2026-12-25T00:00:00.000Z",
+          plans: [],
+        } as never,
+      });
+
+      const result = await executeCommand("status.snapshot", { harness }, context(root));
+      expect(result.status).toBe("ok");
+      const data = result.data as {
+        execution: { workflows: Array<{ id: string; derived: { openMemos: number; attempts: number } }> };
+      };
+      expect(data.execution.workflows[0]?.derived).toEqual({ openMemos: 2, attempts: 3 });
+
+      // see packages/commands/src/families/status.ts: broken linked worktree .git marker makes resolveProcessHarnessDir throw; snapshot must convert it to a refusal.
+      const broken = path.join(root, "broken-worktree");
+      mkdirSync(broken, { recursive: true });
+      writeFileSync(path.join(broken, ".git"), "gitdir: /nonexistent-mstar-gitdir\n", "utf8");
+      const refused = await executeCommand("status.snapshot", {}, context(broken));
+      expect(refused).toMatchObject({ status: "refused", code: "coordination.not-in-git", exitCode: 1 });
+      if (refused.status === "refused") {
+        expect(String(refused.details?.recovery ?? "")).toContain("status snapshot");
+      }
+      assertClassifiedEnvelope(refused);
+    });
+  });
+
+  test("status.snapshot fallback recovery names status snapshot when store cannot be read", async () => {
+    await withTempDir("status-snapshot-recovery-", async (root) => {
+      const harness = path.join(root, ".mstar");
+      mkdirSync(harness, { recursive: true });
+      (await initializeStore({ harnessDir: harness })).close();
+      const writer = new DatabaseSync(path.join(harness, "store.db"));
+      try {
+        writer.prepare("insert into schema_version(version, name, checksum, applied_at) values(?, ?, ?, ?)").run(999, "drift-test", "f".repeat(64), "2026-12-25T00:00:00.000Z");
+      } finally {
+        writer.close();
+      }
+      const result = await executeCommand("status.snapshot", { harness }, context(root));
+      expect(result.status).toBe("ok");
+      const execution = (result.data as { execution: { available: boolean; recovery?: string } }).execution;
+      expect(execution.available).toBe(false);
+      expect(String(execution.recovery ?? "")).not.toContain("status validate");
+    });
+  });
 });

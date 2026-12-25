@@ -664,4 +664,11 @@ generated_at: 2026-01-02
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test("single published member plus CLI-only sibling returns cli-only refusal instead of invalid-input", async () => {
+    await withClient([definition("view.serve"), definition("view.decide")], async (client) => {
+      const refused = envelope(await client.callTool({ name: "mstar_view", arguments: { action: "decide" } }));
+      expect(refused).toMatchObject({ command: "view.decide", status: "refused", code: "view.decide.cli-only", exitCode: 1 });
+    });
+  });
 });

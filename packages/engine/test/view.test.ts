@@ -1991,4 +1991,32 @@ describe("packet summary metadata", () => {
       tStandalone.toISOString(),
     );
   });
+
+  test("ignores invalid manifest.updated_at strings and symlinked steering memos", () => {
+    const harnessDir = makeHarness();
+    const tEpoch = new Date(0);
+    const badDateDir = join(harnessDir, "evidence/20261224-bad-date");
+    writeFixture(
+      harnessDir,
+      "evidence/20261224-bad-date/manifest.json",
+      JSON.stringify({ ...EVIDENCE_MANIFEST, updated_at: "not-a-date", memos: [] }),
+    );
+    writeFixture(harnessDir, "evidence/20261224-bad-date/digest.md", "# Bad Date\n");
+    writeFixture(harnessDir, "evidence/20261224-bad-date/steering/memo-ok.md", OPEN_MEMO);
+    const outsideMemo = join(dirname(harnessDir), "outside-steering.md");
+    writeFileSync(outsideMemo, OPEN_MEMO.replace("memo-001", "memo-symlink"), "utf8");
+    symlinkSync(outsideMemo, join(badDateDir, "steering/memo-symlink.md"));
+    utimesSync(join(badDateDir, "steering/memo-ok.md"), tEpoch, tEpoch);
+    utimesSync(join(badDateDir, "steering"), tEpoch, tEpoch);
+    utimesSync(join(badDateDir, "manifest.json"), tEpoch, tEpoch);
+    utimesSync(join(badDateDir, "digest.md"), tEpoch, tEpoch);
+    utimesSync(badDateDir, tEpoch, tEpoch);
+
+    const packet = buildPacketIndex(resolveViewRoots(harnessDir)).find(
+      (p) => p.bundleId === "evidence:20261224-bad-date",
+    );
+    expect(packet?.updatedAt).toBe(tEpoch.toISOString());
+    expect(packet?.openMemoCount).toBe(1);
+    expect(packet?.evidence?.openMemoCount).toBe(1);
+  });
 });

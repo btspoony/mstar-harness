@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { extractFrontmatterAndBody } from "../../kernel/document-frontmatter.js";
@@ -146,13 +146,13 @@ function stringField(value: unknown): string | undefined {
 }
 
 function isRegularContainedFile(bundleDir: string, path: string): boolean {
-  if (!existsSync(path) || !isContainedPath(bundleDir, path)) return false;
   try {
     const stat = lstatSync(path);
-    return !stat.isSymbolicLink() && stat.isFile();
+    if (stat.isSymbolicLink() || !stat.isFile()) return false;
   } catch {
     return false;
   }
+  return isContainedPath(bundleDir, path);
 }
 
 function extraFileMtime(bundleDir: string, name: string): number {
@@ -199,10 +199,15 @@ function countOpenMemos(bundleDir: string, files: readonly ViewFile[], manifestM
     const fullPath = join(bundleDir, file.relPath);
     if (!isContainedPath(bundleDir, fullPath)) continue;
     let content: string;
+    let fd: number | undefined;
     try {
-      content = readFileSync(fullPath, "utf8");
+      fd = openSync(fullPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      if (!fstatSync(fd).isFile()) continue;
+      content = readFileSync(fd, "utf8");
     } catch {
       continue;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
     }
     const check = parseSteeringOpenStatus(content);
     if (check.open) {
@@ -282,11 +287,12 @@ function packetsForRoot(roots: ViewRoots, root: ViewRoot): IndexedPacket[] {
     mtimeMs = Math.max(mtimeMs, extraFileMtime(bundleDir, "owner-decisions.md"));
     const manifestUpdatedAt = parsedEvidence?.updatedAt;
     const parsedManifestMs = manifestUpdatedAt !== undefined ? Date.parse(manifestUpdatedAt) : Number.NaN;
-    const effectiveMtimeMs = Number.isFinite(parsedManifestMs) ? Math.max(mtimeMs, parsedManifestMs) : mtimeMs;
+    const hasValidManifestMs = Number.isFinite(parsedManifestMs);
+    const effectiveMtimeMs = hasValidManifestMs ? Math.max(mtimeMs, parsedManifestMs) : mtimeMs;
     const updatedAt =
-      effectiveMtimeMs > 0
+      Number.isFinite(effectiveMtimeMs) && effectiveMtimeMs > 0
         ? new Date(effectiveMtimeMs).toISOString()
-        : (manifestUpdatedAt ?? new Date(0).toISOString());
+        : (hasValidManifestMs ? new Date(parsedManifestMs).toISOString() : new Date(0).toISOString());
     packets.push({
       packet: {
         root,
@@ -319,7 +325,7 @@ function packetsForRoot(roots: ViewRoots, root: ViewRoot): IndexedPacket[] {
         files: [{ relPath: name, kind: "markdown" }],
         standalone: true,
         openMemoCount: 0,
-        updatedAt: new Date(mtimeMs).toISOString(),
+        updatedAt: Number.isFinite(mtimeMs) && mtimeMs > 0 ? new Date(mtimeMs).toISOString() : new Date(0).toISOString(),
       },
       dateKey: dateKeyFor(relPath),
       mtimeMs,

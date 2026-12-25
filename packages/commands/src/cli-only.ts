@@ -71,7 +71,7 @@ export const CLI_ONLY_COMMANDS: Readonly<Record<string, Readonly<{ cli: string; 
   },
 };
 
-/** True when a command is store-level and therefore CLI-only. */
+/** True when a command is CLI-only (`store.*` and `view.decide`). */
 export function isCliOnlyCommand(id: string): boolean {
   return Object.hasOwn(CLI_ONLY_COMMANDS, id);
 }
