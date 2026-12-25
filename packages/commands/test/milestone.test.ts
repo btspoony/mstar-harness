@@ -8,6 +8,7 @@ import { ensureCollaborationAuthority } from "@mstar-harness/engine/application"
 import { initializeStore, openCollaborationStore, withCollaborationWrite } from "@mstar-harness/engine/kernel";
 import { executeCommand } from "../src/index.js";
 import { failure, getMilestoneCommandDefinitions, MILESTONE_ISSUE_ROLLUP_LIMIT } from "../src/families/milestone.js";
+import { assertClassifiedEnvelope } from "./navigation-family.test-support.js";
 import type { InvocationContext } from "../src/types.js";
 
 const HOME_ROOT = mkdtempSync(join(tmpdir(), "commands-milestone-home-"));
@@ -304,4 +305,34 @@ test("milestone write verbs auto-generate operation UUID and derive expectStore 
   id: addedData.milestoneId, name: "Stale", expectStore: 0, harness,
  }, invocation(cwd));
  expect(stale).toMatchObject({ status: "refused", code: "milestone.revision-conflict" });
+});
+
+test("milestone.list refusal on an uninitialized store carries navigation", async () => {
+ const navRoot = mkdtempSync(join(tmpdir(), "nav-milestone-"));
+ try {
+  const result = await executeCommand("milestone.list", { harness: navRoot }, invocation(navRoot));
+  expect(["ok", "refused"]).toContain(result.status);
+  assertClassifiedEnvelope(result);
+ } finally {
+  rmSync(navRoot, { recursive: true, force: true });
+ }
+});
+
+test("milestone failure handles collaboration.upgrade-required and collaboration.not-initialized explicitly", () => {
+ const upgradeError = Object.assign(new Error("schema behind"), { code: "collaboration.upgrade-required" });
+ const upgrade = failure("milestone.list", upgradeError);
+ expect(upgrade.status).toBe("refused");
+ if (upgrade.status === "refused") {
+  expect(upgrade.details?.recovery).toContain("mstar store upgrade --operator <name>");
+  expect(upgrade.details?.recovery).not.toContain("List the repository milestones");
+ }
+
+ const notInitError = Object.assign(new Error("no authority"), { code: "collaboration.not-initialized" });
+ const notInit = failure("milestone.list", notInitError);
+ expect(notInit.status).toBe("refused");
+ if (notInit.status === "refused") {
+  expect(notInit.details?.recovery).toContain("mstar store init");
+  expect(notInit.details?.recovery).toContain("remote bind");
+  expect(notInit.details?.recovery).not.toContain("List the repository milestones");
+ }
 });

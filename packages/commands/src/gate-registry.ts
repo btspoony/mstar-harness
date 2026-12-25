@@ -41,7 +41,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "records what the host's provider tools reported for planned items",
     protectedRisk: "a delivery marked confirmed when the remote write never landed, or a second create for one local issue",
     recovery: { registrationId: "sync.run-held" },
-    testSelector: "packages/commands/src/families/issue-sync.test.ts::a second run is refused by name while the first still holds the lease",
+    testSelector: "packages/commands/test/issue-sync-family.test.ts::a second run is refused by name while the first still holds the lease",
   },
   {
     id: "issue-sync.ingest",
@@ -50,7 +50,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "associates a provider listing with local issues",
     protectedRisk: "a marker-keyed association that pairs a remote issue with the wrong local record",
     recovery: { registrationId: "sync.illegal-transition" },
-    testSelector: "packages/commands/src/families/issue-sync.test.ts::--release clears an unconfirmed create, and an associated item is not releasable",
+    testSelector: "packages/commands/test/issue-sync-family.test.ts::--release clears an unconfirmed create, and an associated item is not releasable",
   },
   {
     id: "persist.write",
@@ -122,7 +122,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "withdraws this checkout's collaboration selector observation",
     protectedRisk: "a withdrawal that drops a binding other lanes still address",
     recovery: { registrationId: "collaboration.cutover-required" },
-    testSelector: "packages/commands/src/families/store.test.ts::store.upgrade refuses a combined source that holds an open mirror run and preserves the run row",
+    testSelector: "packages/commands/test/store-family.test.ts::store.upgrade refuses a combined source that holds an open mirror run and preserves the run row",
   },
   {
     id: "store.collaboration.migrate-export",
@@ -140,7 +140,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "binds the remote authority provider for this repository",
     protectedRisk: "a remote authority bound to a provider identity the caller does not control",
     recovery: { registrationId: "collaboration.stale-binding" },
-    testSelector: "packages/commands/src/families/store.test.ts::store init on a local lane prints the engine's stale-binding recovery, not adopt advice",
+    testSelector: "packages/commands/test/store-family.test.ts::store init on a local lane prints the engine's stale-binding recovery, not adopt advice",
   },
   {
     id: "store.collaboration.remote.observe",
@@ -239,7 +239,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "registers a plan row and its execution authority",
     protectedRisk: "a plan row registered on a workflow the caller does not own, or with an unreadable or invalid plan document",
     recovery: { registrationId: "plan.run-quality" },
-    testSelector: "packages/commands/src/families/execution-entries.test.ts::plan.run refuses a malformed plan frontmatter document with plan.run-quality",
+    testSelector: "packages/commands/test/execution-entries.test.ts::plan.run refuses a malformed plan frontmatter document with plan.run-quality",
   },
   {
     id: "plan.done",
@@ -350,7 +350,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     // is the missing harness root; the milestone write route's CAS refusal is proved by the
     // shipped host loop, which is what this gate protects.
     recovery: { registrationId: "dashboard.harness-unavailable" },
-    testSelector: "packages/commands/src/families/dashboard.test.ts::refuses dashboard.harness-unavailable when no harness root resolves",
+    testSelector: "packages/commands/test/dashboard-family.test.ts::refuses dashboard.harness-unavailable when no harness root resolves",
   },
   {
     id: "view.serve",
@@ -359,7 +359,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "opens a review workbench listener and exposes its owner-decision append route",
     protectedRisk: "a long-lived local service that appends owner decisions to bundle files after the operator believed the workbench was read-only or narrowed to another target",
     recovery: { registrationId: "view.harness-unavailable" },
-    testSelector: "packages/commands/src/families/view.test.ts::serve and decisions refuse without a harness root before touching effects",
+    testSelector: "packages/commands/test/view-family.test.ts::serve and decisions refuse without a harness root before touching effects",
   },
 ];
 
@@ -468,7 +468,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "records a task boundary in the run ledger",
     protectedRisk: "a boundary recorded over an unsettled operation, or for a task the run does not address",
     recovery: { registrationId: "resume.ambiguous-operation" },
-    testSelector: "packages/commands/src/families/sdd.test.ts::refuses a started boundary while an operation is unsettled, with a settle route",
+    testSelector: "packages/commands/test/sdd-family.test.ts::refuses a started boundary while an operation is unsettled, with a settle route",
   },
   {
     id: "sdd.resume",
@@ -477,7 +477,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "rewrites the resume checkpoint for a run",
     protectedRisk: "a checkpoint rewritten from an unreadable or foreign ledger, losing the run's recorded progress",
     recovery: { registrationId: "resume.ledger-unreadable" },
-    testSelector: "packages/commands/src/families/sdd.test.ts::refuses to resume on an unreadable progress ledger and preserves the checkpoint",
+    testSelector: "packages/commands/test/sdd-family.test.ts::refuses to resume on an unreadable progress ledger and preserves the checkpoint",
   },
   {
     id: "verify.init",
@@ -486,7 +486,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "initializes or refreshes verification evidence state for a workflow",
     protectedRisk: "a verification manifest overwritten for a different plan id or cadence, breaking checkpoint tracking",
     recovery: { registrationId: "verify.manifest-conflict" },
-    testSelector: "packages/commands/src/families/verify.test.ts::verify.init supports minimal flags, soft-lands final cadence, and refuses plan conflict",
+    testSelector: "packages/commands/test/verify.test.ts::verify.init supports minimal flags, soft-lands final cadence, and refuses plan conflict",
   },
   {
     id: "verify.packet",
@@ -495,7 +495,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "writes a blind verification packet into workflow evidence storage",
     protectedRisk: "a contaminated review, diff, or source artifact admitted into an independent verification packet",
     recovery: { registrationId: "verify.packet-contaminated" },
-    testSelector: "packages/commands/src/families/verify.test.ts::verify.packet builds a clean blind packet, supports inline text and soft-lint warnings, and refuses hard leaks",
+    testSelector: "packages/commands/test/verify.test.ts::verify.packet builds a clean blind packet, supports inline text and soft-lint warnings, and refuses hard leaks",
   },
   {
     id: "verify.record",
@@ -504,7 +504,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "appends an immutable verification attempt and optional Steering Memo",
     protectedRisk: "a duplicate attempt id colliding with prior evidence or missing report pointers recorded as verified",
     recovery: { registrationId: "verify.attempt-duplicate" },
-    testSelector: "packages/commands/src/families/verify.test.ts::verify.record accepts minimal flags with optional report and summary",
+    testSelector: "packages/commands/test/verify.test.ts::verify.record accepts minimal flags with optional report and summary",
   },
   {
     id: "verify.resolve-memo",
@@ -513,7 +513,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "resolves an open Steering Memo inside workflow evidence storage",
     protectedRisk: "an open Steering Memo closed without valid recovery proof or owner rationale",
     recovery: { registrationId: "verify.recovery-invalid" },
-    testSelector: "packages/commands/src/families/verify.test.ts::verify.resolve-memo refuses invalid recovery and auto-binds same-CP on-track recovery",
+    testSelector: "packages/commands/test/verify.test.ts::verify.resolve-memo refuses invalid recovery and auto-binds same-CP on-track recovery",
   },
   {
     id: "verify.lock-tests",
@@ -522,7 +522,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "adds protected paths to .mstar/locked-paths.json",
     protectedRisk: "a path traversal or symlink escape written into the tamper-lock manifest",
     recovery: { registrationId: "command.invalid-input" },
-    testSelector: "packages/commands/src/families/verify.test.ts::verify.lock-tests locks repo-contained paths, supports repeatable --path, and refuses traversal",
+    testSelector: "packages/commands/test/verify.test.ts::verify.lock-tests locks repo-contained paths, supports repeatable --path, and refuses traversal",
   },
   {
     id: "verify.unlock-tests",
@@ -531,7 +531,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "removes protected paths from .mstar/locked-paths.json and appends audit entries",
     protectedRisk: "a tamper-lock cleared without a recorded rationale and actor audit entry",
     recovery: { registrationId: "command.invalid-input" },
-    testSelector: "packages/commands/src/families/verify.test.ts::verify.unlock-tests requires --reason, unlocks matching paths or --all, and records audit entries",
+    testSelector: "packages/commands/test/verify.test.ts::verify.unlock-tests requires --reason, unlocks matching paths or --all, and records audit entries",
   },
   {
     id: "verify.bootstrap",
@@ -540,7 +540,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "scaffolds a project-local .agents/skills/verify-<app>/ verification checklist directory",
     protectedRisk: "an unsafe app slug escaping the project directory or overwriting an existing verification checklist without --force",
     recovery: { registrationId: "command.invalid-input" },
-    testSelector: "packages/commands/src/families/verify.test.ts::verify.bootstrap scaffolds verify-<app>, skips existing files without --force, and overwrites with --force",
+    testSelector: "packages/commands/test/verify.test.ts::verify.bootstrap scaffolds verify-<app>, skips existing files without --force, and overwrites with --force",
   },
   {
     id: "verify.journey",
@@ -549,7 +549,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "executes or records a hermetic behavioral journey into the verification manifest",
     protectedRisk: "a unit-only test runner accepted as behavioral evidence or a failing journey missing a Steering Memo",
     recovery: { registrationId: "command.invalid-input" },
-    testSelector: "packages/commands/src/families/verify.test.ts::verify.journey runs hermetic commands, refuses unit-only probes, records ability-to-fail, and emits memos on failure",
+    testSelector: "packages/commands/test/verify.test.ts::verify.journey runs hermetic commands, refuses unit-only probes, records ability-to-fail, and emits memos on failure",
   },
   {
     id: "audit.report",
@@ -558,7 +558,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "writes the audit run report into its run directory",
     protectedRisk: "an audit report written into a directory the caller did not declare, over evidence it did not produce",
     recovery: { registrationId: "audit.scaffold.refused" },
-    testSelector: "packages/commands/src/families/scaffolds-audit.test.ts::audit report keeps the scaffold domain code for a missing findings file",
+    testSelector: "packages/commands/test/scaffolds-audit.test.ts::audit report keeps the scaffold domain code for a missing findings file",
   },
   {
     id: "harness.init",
@@ -576,7 +576,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "writes [language].process to project or global config.ini",
     protectedRisk: "a language preference written through a symlink or into an undeclared launch directory instead of the caller's config.ini",
     recovery: { registrationId: "command.invalid-input" },
-    testSelector: "packages/commands/src/families/local.test.ts::harness.config refuses an undeclared launch directory for project writes",
+    testSelector: "packages/commands/test/local-family.test.ts::harness.config refuses an undeclared launch directory for project writes",
   },
 ];
 

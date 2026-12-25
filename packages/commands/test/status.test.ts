@@ -9,8 +9,10 @@ import { ensureCollaborationAuthority } from "@mstar-harness/engine/application"
 import { COLLABORATION_MIGRATIONS, MIGRATIONS, initializeStore, openStore, resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
 import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
 import { bindExecutionSession, createExecutionWorkflow, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
+import { executeCommand } from "../src/definitions.js";
 import { getCommandDefinitions } from "../src/index.js";
 import { workflowCloseRecovery } from "../src/families/status.js";
+import { assertClassifiedEnvelope } from "./navigation-family.test-support.js";
 import type { InvocationContext } from "../src/types.js";
 
 const HOME_ROOT = mkdtempSync(path.join(tmpdir(), "status-command-home-"));
@@ -452,6 +454,24 @@ describe("status command family", () => {
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("status.validate ok and refused outcomes carry navigation", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "nav-status-"));
+    try {
+      const harness = path.join(root, ".mstar");
+      mkdirSync(harness, { recursive: true });
+      (await initializeStore({ harnessDir: harness })).close();
+      const navContext: InvocationContext = { ...context(root), controlRoot: null };
+      const ok = await executeCommand("status.validate", { harness }, navContext);
+      expect(ok.status).toBe("ok");
+      assertClassifiedEnvelope(ok);
+      const refused = await executeCommand("status.validate", { harness: path.join(root, "missing") }, navContext);
+      expect(refused.status).toBe("refused");
+      assertClassifiedEnvelope(refused);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

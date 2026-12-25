@@ -15,6 +15,7 @@ import {
 import { admitCommandInput, executeCommand, getCommandDefinitions, getCommandSchemas, getPayloadSchema } from "../src/index.js";
 import { failure as milestoneFailure } from "../src/families/milestone.js";
 import { issueRecoveryFor } from "../src/families/issue.js";
+import { assertClassifiedEnvelope } from "./navigation-family.test-support.js";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
 
 const HOME_ROOT = mkdtempSync(path.join(nodeOs.tmpdir(), "commands-issue-home-"));
@@ -1322,4 +1323,41 @@ describe("issue command family", () => {
       expect(refused.details?.recovery).toEqual(expect.stringContaining("recorded actor stays unchanged"));
     }
   }, 120_000);
+
+  test("issue.list refusal on an uninitialized store carries navigation", async () => {
+    const root = mkdtempSync(path.join(nodeOs.tmpdir(), "nav-issue-"));
+    roots.push(root);
+    const navContext: InvocationContext = {
+      cwd: root,
+      controlRoot: null,
+      versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+      signal: new AbortController().signal,
+      effects: {
+        readInput: async () => "",
+        spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
+        startDashboard: async () => { throw new Error("unused"); },
+        startView: async () => { throw new Error("unused"); },
+        openBrowser: async () => { throw new Error("unused"); },
+      },
+    };
+    const result = await executeCommand("issue.list", { harness: root }, navContext);
+    expect(["ok", "refused"]).toContain(result.status);
+    assertClassifiedEnvelope(result);
+  });
+
+  test("issueRecoveryFor handles collaboration.upgrade-required, collaboration.not-initialized, and batch store.revision-conflict explicitly", () => {
+    const upgrade = issueRecoveryFor("issue.list", "collaboration.upgrade-required", "schema behind", "<id>", "<id>");
+    expect(upgrade).toContain("mstar store upgrade --operator <name>");
+    expect(upgrade).not.toContain("Correct the issue input");
+
+    const notInit = issueRecoveryFor("issue.list", "collaboration.not-initialized", "no store", "<id>", "<id>");
+    expect(notInit).toContain("mstar store init");
+    expect(notInit).toContain("remote bind");
+    expect(notInit).not.toContain("Correct the issue input");
+
+    const batchConflict = issueRecoveryFor("issue.batch", "store.revision-conflict", "stale store", "<id>", "<id>");
+    expect(batchConflict).toContain("expectStore");
+    expect(batchConflict).toContain("mstar issue list");
+    expect(batchConflict).not.toContain("Correct the issue input");
+  });
 });
