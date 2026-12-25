@@ -403,7 +403,7 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string }, co
   const skipped: string[] = [];
   // see packages/engine/src/application/scaffold.ts
   // why: the engine targets the main worktree, so the ignore rule and
-  // generated guidance must land there too \u2014 a linked checkout's own
+  // generated guidance must land there too — a linked checkout's own
   // files would leave the main harness unignored and unguided.
   const workspaceRoot = path.dirname(harnessDir);
   const defaultHarness = path.join(workspaceRoot, ".mstar");
@@ -465,7 +465,7 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
   const { harnessDir, controlRoot, controlHarnessDir, linkedWorktree, control, unavailable } = controlFacts(startDir);
   // see packages/engine/src/kernel/path.ts
   // A linked checkout whose main worktree cannot be read must not fall
-  // back to local artifacts \u2014 misreporting the worktree's own directory
+  // back to local artifacts — misreporting the worktree's own directory
   // as the process root is the confusion this command exists to remove.
   if (unavailable !== undefined) {
     return refusalEnvelope({ command: commandId, status: "refused", code: unavailable.code, exitCode: 1, message: `the checkout cannot read its control root`, details: {
@@ -487,7 +487,7 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
     // tracked results follow the checkout that carries the branch. The
     // `.mstarc` declaration is read from the main harness (single config
     // source) and applied to the caller checkout only where the path is
-    // committable there \u2014 the rule `path check` enforces.
+    // committable there — the rule `path check` enforces.
     const trackedBase = probeCheckoutRoot(startDir) ?? controlRoot;
     return ok(commandId, {
       startDir,
@@ -549,7 +549,7 @@ async function checkHarnessPaths(commandId: string, input: { path?: string }, co
   // see packages/engine/src/domains/workflow/path-check.ts
     // The verdict comes from Git state; the resolved result dirs only
     // decide whether an ignored-but-legal path also earns the warning.
-    // The anchor is the nearest existing directory \u2014 Git and the harness
+    // The anchor is the nearest existing directory — Git and the harness
     // probe both need a real path, and the target may not exist.
     const anchor = nearestExistingDir(startDir);
     const facts = controlFacts(anchor);
@@ -607,7 +607,7 @@ async function checkHarnessPaths(commandId: string, input: { path?: string }, co
   const callerCheckoutRoot = probeCheckoutRoot(startDir);
   // see packages/engine/src/kernel/path.ts
   // Without a probed harness the caller checkout still names a result
-  // base; it is only a probe base \u2014 nothing is created there.
+  // base; it is only a probe base — nothing is created there.
   const trackedHarness = trackedHarnessOf(callerCheckoutRoot);
   const specsDir = callerCheckoutRoot === null ? null : resolveTrackedResultDir(callerCheckoutRoot, processHarness, "specsDir");
   const knowledgeDir = callerCheckoutRoot === null ? null : resolveTrackedResultDir(callerCheckoutRoot, processHarness, "knowledgeDir");
@@ -741,7 +741,7 @@ async function handleHarnessConfig(
     });
   }
 
-  // see packages/engine/src/kernel/language.ts \u2014 validate non-target layers
+  // see packages/engine/src/kernel/language.ts — validate non-target layers
   // before writing so a refusal leaves disk untouched while repairing a
   // corrupted target config.ini remains possible.
   validateLanguageConfigForWrite({
@@ -830,12 +830,12 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
         ): Promise<CommandEnvelope> => {
           const projectRoot = projectRootAt(context.cwd);
           const result = await diagnose(target, scope, projectRoot, context.versions.cli ?? null);
-          // see packages/commands/src/host-health/mcp.ts \u2014 MCP configs are global by default;
+          // see packages/commands/src/host-health/mcp.ts — MCP configs are global by default;
           // project-scoped OpenCode uses the project's opencode.json, while dsh uses its profile.
           const projectOpencodeMcpPath = target === "opencode" && scope === "project"
             ? path.join(projectRoot, "opencode.json")
             : undefined;
-          // see packages/commands/src/host-health/mcp.ts \u2014 other-scope recovery commands.
+          // see packages/commands/src/host-health/mcp.ts — other-scope recovery commands.
           const otherScope = scope === "project" ? "global" : "project";
           const otherScopeDoctorCommand = `mstar doctor --target opencode --scope ${otherScope}`;
           const otherScopeInitCommand = `mstar init --target opencode --scope ${otherScope}`;
@@ -861,7 +861,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
             }
             return direct;
           })();
-          // see packages/commands/src/host-health/opencode-v2.ts \u2014 OpenCode V2 needs native node:sqlite
+          // see packages/commands/src/host-health/opencode-v2.ts — OpenCode V2 needs native node:sqlite
           // (Node >= the declared floor); probe PATH independently of this process runtime.
           const pluginRuntimeErrors: string[] = [];
           const v2Floor = OPENCODE_V2_NODE_FLOOR;
@@ -910,7 +910,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
             mcpHealth,
             target,
             scope,
-            // see packages/commands/src/host-health/plugin-version-alignment.ts \u2014 transport owns
+            // see packages/commands/src/host-health/plugin-version-alignment.ts — transport owns
             // per-host discovery; absent hook degrades to the not-installed note.
             pluginVersionNote: formatPluginVersionDoctorNote(
               target,
