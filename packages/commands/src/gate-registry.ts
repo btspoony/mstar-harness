@@ -468,7 +468,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "records a task boundary in the run ledger",
     protectedRisk: "a boundary recorded over an unsettled operation, or for a task the run does not address",
     recovery: { registrationId: "resume.ambiguous-operation" },
-    testSelector: "packages/commands/test/sdd-family.test.ts::refuses a started boundary while an operation is unsettled, with a settle route",
+    testSelector: "packages/commands/test/sdd.test.ts::refuses a started boundary while an operation is unsettled, with a settle route",
   },
   {
     id: "sdd.resume",
@@ -477,7 +477,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "rewrites the resume checkpoint for a run",
     protectedRisk: "a checkpoint rewritten from an unreadable or foreign ledger, losing the run's recorded progress",
     recovery: { registrationId: "resume.ledger-unreadable" },
-    testSelector: "packages/commands/test/sdd-family.test.ts::refuses to resume on an unreadable progress ledger and preserves the checkpoint",
+    testSelector: "packages/commands/test/sdd.test.ts::refuses to resume on an unreadable progress ledger and preserves the checkpoint",
   },
   {
     id: "verify.init",

@@ -23,38 +23,8 @@ afterAll(() => {
   rmSync(HOME_ROOT, { recursive: true, force: true });
 });
 
-// ---------------------------------------------------------------------------
-// mstar status validate — v2 root + workflow snapshot (audit-004 cutover)
-// ---------------------------------------------------------------------------
+const STATUS_V2_ROOT_OK = JSON.stringify({ version: 2, updated_at: "2026-08-08", workflows: [] });
 
-/** Valid v2 root status.json (structure-only: no active workflows listed). */
-const STATUS_V2_ROOT_OK = `{
-  "version": 2,
-  "updated_at": "2026-08-08",
-  "workflows": []
-}`;
-
-describe("mstar status validate — the retired file route refuses; the ACTIVE authority answers", () => {
-  test("a positional status.json/snapshot path is a usage refusal: the file route is retired", () => {
-    // ACTIVE disposition: the six hard-cutover file-route cases (valid v2
-    // root, snapshot-missing, v1 migrate hint, snapshot path validation, bad
-    // lifecycle type, missing file) describe a retired subject. `status
-    // validate` takes no path; it answers from the ACTIVE execution authority
-    // only, and the ACTIVE root/authority cases below stay asserted.
-    withTempDir("mstar-slice4-cli-", (dir) => {
-      writeFileSync(join(dir, "status.json"), STATUS_V2_ROOT_OK);
-      const result = runCli(["status", "validate", join(dir, "status.json")]);
-      expect(result.exitCode).toBe(2);
-      expect(cliEnvelope(result, "usage", "command.invalid-input").message).toContain("too many arguments");
-    });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// mstar status tech-debt / findings-cleanup — issue-store authority (G2b)
-// ---------------------------------------------------------------------------
-
-/** A CaptureInput payload for the unscoped `mstar issue add` entry. */
 function captureInputOf(occurrenceKey: string, severity: string): Record<string, unknown> {
   return {
     title: `Finding ${occurrenceKey}`,
@@ -79,27 +49,28 @@ function seedCheckout(dir: string): void {
   writeFileSync(join(dir, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-${dir.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
 }
 
-/**
- * An ACTIVE issue store under `dir` holding one unscoped OPEN issue; returns
- * the DB-assigned issue id. `store init` is create-only for a genuinely empty
- * workspace, so it runs before any register-shaped file exists.
- */
 function seedIssueStore(dir: string, severity = "high"): string {
   seedCheckout(dir);
-  const init = runCli(["store", "init", "--harness", dir]);
-  expect(init.exitCode).toBe(0);
+  expect(runCli(["store", "init", "--harness", dir]).exitCode).toBe(0);
   const payloadPath = join(dir, "capture.json");
   writeFileSync(payloadPath, JSON.stringify(captureInputOf("occ-1", severity)), "utf8");
-  const added = runCli([
-    "issue", "add", "--harness", dir, "--operation-id", "slice4-capture-1", "--actor", "pm",
-    "--file", payloadPath,
-  ]);
+  const added = runCli(["issue", "add", "--harness", dir, "--operation-id", "slice4-capture-1", "--actor", "pm", "--file", payloadPath]);
   expect(added.exitCode).toBe(0);
-  const envelope = JSON.parse(added.stdout) as { data?: { issueId?: unknown } };
-  const issueId = envelope.data?.issueId;
+  const issueId = (JSON.parse(added.stdout) as { data?: { issueId?: unknown } }).data?.issueId;
   if (typeof issueId !== "string") throw new Error(`issue add returned no id: ${added.stdout}`);
   return issueId;
 }
+
+describe("mstar status validate — the retired file route refuses; the ACTIVE authority answers", () => {
+  test("a positional status.json/snapshot path is a usage refusal: the file route is retired", () => {
+    withTempDir("mstar-slice4-cli-", (dir) => {
+      writeFileSync(join(dir, "status.json"), STATUS_V2_ROOT_OK);
+      const result = runCli(["status", "validate", join(dir, "status.json")]);
+      expect(result.exitCode).toBe(2);
+      expect(cliEnvelope(result, "usage", "command.invalid-input").message).toContain("too many arguments");
+    });
+  });
+});
 
 describe("mstar status tech-debt — open-issue rollup over the issue store", () => {
   test("rolls up the store's OPEN issues by severity, exit 0", () => {
@@ -130,13 +101,10 @@ describe("mstar status tech-debt — open-issue rollup over the issue store", ()
     const dir = mkdtempSync(join(tmpdir(), "mstar-slice4-staged-"));
     try {
       seedCheckout(dir);
-      const handle = await initializeStore({ harnessDir: dir });
-      handle.close();
+      (await initializeStore({ harnessDir: dir })).close();
       await initializeCollaborationStore(resolveCollaborationLocation({ harnessDir: dir }));
-      // A read in THIS process first: a child's first read of a store the
-      // runner just wrote intermittently fails to open (task-3 report §obs).
-      const seal = await openStore({ harnessDir: dir }, "read");
-      seal.close();
+      // see packages/engine/src/kernel/store-db.ts — read once in-process before spawning a child reader on a freshly written store.
+      (await openStore({ harnessDir: dir }, "read")).close();
 
       const result = runCli(["issue", "tech-debt", "--harness", dir]);
       expect(result.exitCode).toBe(1);
@@ -160,6 +128,7 @@ describe("mstar status findings-cleanup — issue-linkage gate over the issue st
       });
     });
   });
+
   test("a missing store fails closed instead of passing as no findings (exit 1)", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       seedCheckout(dir);
@@ -168,6 +137,7 @@ describe("mstar status findings-cleanup — issue-linkage gate over the issue st
       expect(cliEnvelope(result, "refused", "collaboration.not-initialized").data).toBeUndefined();
     });
   });
+
   test("invalid --mode is a usage error before store access (exit 2)", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const result = runCli(["plan", "findings-cleanup", "p1", "--harness", dir, "--mode", "bogus"]);
@@ -177,19 +147,16 @@ describe("mstar status findings-cleanup — issue-linkage gate over the issue st
   });
 });
 
-
 describe("mstar status — retired verbs resolve to their successor family", () => {
-  for (const [verb, family, successor] of [
+  test.each([
     ["backlog-register", "plan", "issue-add"],
     ["backlog-close", "plan", "issue-close"],
     ["archive-residuals", "plan", "issue-close"],
     ["workflow-close", "workflow", "close"],
-  ] as const) {
-    test(`${verb} is no longer a status command; ${family} ${successor} resolves`, () => {
-      const retired = runCli(["status", verb]);
-      expect(retired.exitCode).toBe(2);
-      expect(cliEnvelope(retired, "usage", "command.invalid-input").message).toContain(`unknown command '${verb}'`);
-      expect(runCli([family, "--help"]).stdout).toContain(successor);
-    });
-  }
+  ] as const)("%s is no longer a status command; %s %s resolves", (verb, family, successor) => {
+    const retired = runCli(["status", verb]);
+    expect(retired.exitCode).toBe(2);
+    expect(cliEnvelope(retired, "usage", "command.invalid-input").message).toContain(`unknown command '${verb}'`);
+    expect(runCli([family, "--help"]).stdout).toContain(successor);
+  });
 });

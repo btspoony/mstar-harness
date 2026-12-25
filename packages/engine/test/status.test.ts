@@ -2,26 +2,10 @@
  * Engine status module — status.json schema validation and residual severity
  * normalization.
  *
- * Spec sources (each test cites the skill/reference section it enforces):
- * - status.json schema + required fields + root-only `residual_findings`
- * (reject dual-write under `metadata.residual_findings`):
- * `skills/mstar-artifacts/references/status-and-residuals.md`
- * § Basic structure + § General constraints ("Init with `residual_findings`:
- * {}; no dual-write with legacy side") + § Common queries (legacy read path).
- * - Severity enum + legacy `"warning"` → `low` normalization:
- * § "Residual findings: `severity` (SSOT, machine field)" — allowed values
- * `critical|high|medium|low|nit`; `warning`/`Major`/`info` forbidden in JSON;
- * legacy `"severity": "warning"` is read and rolled up as `low`.
- * `null`/`""` → `medium` (rollup `norm_sev` semantics).
- * - Findings cleanup modes (zero-residual vs allow-residual): § Findings
- * cleanup modes. Issue-governance cutover G2a moved `findingsCleanupGate` off
- * the register onto the issue store (open issues linked to the plan), so its
- * cases live in `src/application/issue-cutover.test.ts`; this file keeps the register
- * VALIDATOR. The legacy register-walking rollup (`techDebtRollup`) is deleted
- * (plan QC fix wave FW-5) — the register authority is retired and the findings
- * rollup computes from the issue store (`readIssueRollup`, CLI-side).
- * - `ValidationResult`/`GateResult` shapes + severity machine SSOT:
- * `packages/engine/src/kernel/core.ts` (roadmap §8.5 C2/C4).
+ * Spec sources:
+ * - `skills/mstar-artifacts/references/status-and-residuals.md`
+ *   (v2 schema, severity enum, lifecycle closure rules)
+ * - `packages/engine/src/kernel/core.ts` (ValidationResult/GateResult shapes)
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -45,136 +29,111 @@ function tmpRoot(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
-/** Temp harness root with the active ArtifactStore pointed at it (Task 2:
- * the routed writers persist via `getArtifactStore().put`; tests inject an
- * FsStore over the root they read back from). */
-function harnessRoot(prefix: string): string {
-  const root = tmpRoot(prefix);
-  setArtifactStore(createFsStore(root));
-  return root;
+function withHarness<T>(prefix: string, fn: (dir: string) => T | Promise<T>): T | Promise<T> {
+  const dir = tmpRoot(prefix);
+  setArtifactStore(createFsStore(dir));
+  const cleanup = () => rmSync(dir, { recursive: true, force: true });
+  try {
+    const out = fn(dir);
+    if (out instanceof Promise) return out.finally(cleanup);
+    cleanup();
+    return out;
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
 }
 
 afterEach(() => {
   setArtifactStore(undefined);
 });
 
-function violationsOf(result: GateResult): string[] {
-  return result.violations.map((v) => v.code);
+const violationsOf = (result: GateResult): string[] => result.violations.map((v) => v.code);
+
+function expectViolations(result: GateResult, ...expected: string[]): void {
+  expect(result.ok).toBe(false);
+  for (const code of expected) expect(violationsOf(result)).toContain(code);
 }
 
-function violationCodes(...expected: string[]): (result: GateResult) => void {
-  return (result: GateResult) => {
-    expect(result.ok).toBe(false);
-    for (const code of expected) expect(violationsOf(result)).toContain(code);
-  };
-}
+const entry = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  id: "R1",
+  title: "Finding title",
+  severity: "low",
+  source: "QC-#1 qc1.md F-101 @ <review-range>",
+  scope: "src/example.ts",
+  decision: "defer",
+  owner: "@fullstack-dev",
+  target: "Before plan 02",
+  tracking: null,
+  ...overrides,
+});
 
-function entry(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    id: "R1",
-    title: "Finding title",
-    severity: "low",
-    source: "QC-#1 qc1.md F-101 @ <review-range>",
-    scope: "src/example.ts",
-    decision: "defer",
-    owner: "@fullstack-dev",
-    target: "Before plan 02",
-    tracking: null,
-    ...overrides,
-  };
-}
+const row = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  id: "plan-a",
+  title: "Plan title",
+  file: ".mstar/plans/plan-a.md",
+  status: "Todo",
+  ...overrides,
+});
 
-function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    id: "plan-a",
-    title: "Plan title",
-    file: ".mstar/plans/plan-a.md",
-    status: "Todo",
-    ...overrides,
-  };
-}
+const doc = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  version: 1,
+  updated_at: "2026-08-08",
+  plans: [],
+  residual_findings: {},
+  metadata: {},
+  ...overrides,
+});
 
-function doc(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    version: 1,
-    updated_at: "2026-08-08",
-    plans: [],
-    residual_findings: {},
-    metadata: {},
-    ...overrides,
-  };
-}
+const v2doc = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  version: 2,
+  updated_at: "2026-08-19",
+  workflows: [],
+  ...overrides,
+});
 
-/** Valid v2 status document ( — `{ version: 2, updated_at, workflows[] }`). */
-function v2doc(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    version: 2,
-    updated_at: "2026-08-19",
-    workflows: [],
-    ...overrides,
-  };
-}
+const wfEntry = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  id: "wf-1",
+  type: "plan",
+  started_at: "2026-08-19T08:00:00Z",
+  dir: "workflows/wf-1",
+  ...overrides,
+});
 
-/** Valid active workflow entry (`{ id, type, started_at, dir }`, dir harness-relative). */
-function wfEntry(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    id: "wf-1",
-    type: "plan",
-    started_at: "2026-08-19T08:00:00Z",
-    dir: "workflows/wf-1",
-    ...overrides,
-  };
-}
-
-/** Write minimal legacy snapshot fixtures directly to disk. */
-async function writeRunningSnapshot(harnessDir: string, id: string): Promise<void> {
+function writeSnapshot(harnessDir: string, id: string, status: "running" | "completed"): void {
   const dir = join(harnessDir, "workflows", id);
   mkdirSync(dir, { recursive: true });
   writeJson(join(dir, "snapshot.json"), {
     schema_version: 1,
     id,
     type: "plan",
-    status: "running",
+    status,
     started_at: "2026-08-19T08:00:00Z",
+    ...(status === "completed" ? { ended_at: "2026-08-19T09:00:00Z" } : {}),
     updated_at: "2026-08-19",
     plans: [],
   });
 }
 
-/** Write a minimal terminal legacy snapshot fixture directly to disk. */
-async function writeTerminalSnapshot(harnessDir: string, id: string): Promise<void> {
-  const dir = join(harnessDir, "workflows", id);
-  mkdirSync(dir, { recursive: true });
-  writeJson(join(dir, "snapshot.json"), {
-    schema_version: 1,
-    id,
-    type: "plan",
-    status: "completed",
-    started_at: "2026-08-19T08:00:00Z",
-    ended_at: "2026-08-19T09:00:00Z",
-    updated_at: "2026-08-19",
-    plans: [],
-  });
+function omit<T extends Record<string, unknown>>(obj: T, key: string): Record<string, unknown> {
+  const { [key]: _drop, ...rest } = obj;
+  void _drop;
+  return rest;
 }
 
 describe("normalizeSeverity", () => {
-  test("retired 'warning' is not normalized to a live severity", () => {
-    expect(normalizeSeverity("warning")).toBe("warning");
-  });
-
-  test("null and empty-string normalize to 'medium' (rollup norm_sev)", () => {
-    expect(normalizeSeverity(null)).toBe("medium");
-    expect(normalizeSeverity("")).toBe("medium");
-  });
-
-  test("enum values pass through unchanged", () => {
-    for (const severity of ["critical", "high", "medium", "low", "nit"]) {
-      expect(normalizeSeverity(severity)).toBe(severity);
-    }
-  });
-
-  test("unknown values pass through unchanged (jq parity — nothing to map them to)", () => {
-    expect(normalizeSeverity("Major")).toBe("Major");
+  test.each([
+    ["warning", "warning"],
+    [null, "medium"],
+    ["", "medium"],
+    ["critical", "critical"],
+    ["high", "high"],
+    ["medium", "medium"],
+    ["low", "low"],
+    ["nit", "nit"],
+    ["Major", "Major"],
+  ] as const)("normalizeSeverity(%j) -> %j", (input, expected) => {
+    expect(normalizeSeverity(input)).toBe(expected);
   });
 });
 
@@ -183,602 +142,249 @@ describe("validatePlanRow", () => {
     expect(validatePlanRow(row()).violations).toEqual([]);
   });
 
-  test("plan_id-only row is refused (canonical id required)", () => {
-    const { id: _drop, plan_id: planId, ...rest } = { ...row(), plan_id: "plan-a" };
-    void _drop;
-    violationCodes("status.plan-row.missing-id")(validatePlanRow({ plan_id: planId, ...rest }));
+  test.each([
+    ["plan_id-only row", { ...omit(row(), "id"), plan_id: "plan-a" }, "status.plan-row.missing-id"],
+    ["missing id", omit(row(), "id"), "status.plan-row.missing-id"],
+    ["missing title", omit(row(), "title"), "status.plan-row.missing-title"],
+    ["missing file", omit(row(), "file"), "status.plan-row.missing-file"],
+    ["invalid status", row({ status: "Finished" }), "status.plan-row.invalid-status"],
+    ["non-object metadata", row({ metadata: [] }), "status.plan-row.invalid-metadata"],
+    ["empty-string id", row({ id: "  " }), "status.plan-row.invalid-id"],
+  ] as const)("rejects %s", (_label, input, code) => {
+    expectViolations(validatePlanRow(input), code);
   });
-
-  test("row without id is a violation", () => {
-    const { id: _drop, ...rest } = row();
-    void _drop;
-    violationCodes("status.plan-row.missing-id")(validatePlanRow(rest));
-  });
-
-  test("missing title / file are violations", () => {
-    const { title: _t, ...noTitle } = row();
-    const { file: _f, ...noFile } = row();
-    void _t;
-    void _f;
-    violationCodes("status.plan-row.missing-title")(validatePlanRow(noTitle));
-    violationCodes("status.plan-row.missing-file")(validatePlanRow(noFile));
-  });
-
-  test("status outside Todo|InProgress|InReview|Blocked|Done is a violation", () => {
-    violationCodes("status.plan-row.invalid-status")(validatePlanRow(row({ status: "Finished" })));
-  });
-
-  test("non-object metadata is a violation", () => {
-    violationCodes("status.plan-row.invalid-metadata")(validatePlanRow(row({ metadata: [] })));
-  });
-
-  test("empty-string id is a violation (non-empty required)", () => {
-    violationCodes("status.plan-row.invalid-id")(validatePlanRow(row({ id: "  " })));
-  });
-
 });
 
 describe("validateResidual", () => {
-  test("valid open entry passes", () => {
+  test("valid open and closed entries pass", () => {
     expect(validateResidual(entry()).violations).toEqual([]);
-  });
-
-  test("non-object residual entry is rejected (string / number / null / array)", () => {
- // Locks existing fail-loud behavior (status.ts:266-268) — no silent
- // pass-through for entries that cannot even be inspected.
-    for (const value of ["R1", 42, null, ["R1"]]) {
-      const result = validateResidual(value);
-      expect(result.ok).toBe(false);
-      expect(violationsOf(result)).toContain("status.residual.invalid");
-    }
-  });
-
-  test("required field with a non-string type is rejected (id: 42 → invalid-id)", () => {
-    violationCodes("status.residual.invalid-id")(validateResidual(entry({ id: 42 })));
-  });
-
-  test("each required field is enforced (id/title/severity/source/scope/decision/owner/target/tracking)", () => {
-    for (const field of ["id", "title", "severity", "source", "scope", "decision", "owner", "target", "tracking"]) {
-      const { [field]: _drop, ...rest } = entry();
-      void _drop;
-      const result = validateResidual(rest);
-      expect(result.ok).toBe(false);
-      expect(violationsOf(result)).toContain(`status.residual.missing-${field}`);
-    }
-  });
-
-  test("retired and unknown severity values are invalid", () => {
-    violationCodes("status.residual.invalid-severity")(validateResidual(entry({ severity: "warning" })));
-    violationCodes("status.residual.invalid-severity")(validateResidual(entry({ severity: "Major" })));
-    violationCodes("status.residual.invalid-severity")(validateResidual(entry({ severity: "info" })));
-    violationCodes("status.residual.invalid-severity")(validateResidual(entry({ severity: null })));
-  });
-
-  test("decision outside defer|accept|risk-accepted is a violation", () => {
-    violationCodes("status.residual.invalid-decision")(validateResidual(entry({ decision: "maybe" })));
-  });
-
-  test("lifecycle outside open|resolved|waived|superseded|duplicate is a violation", () => {
-    violationCodes("status.residual.invalid-lifecycle")(validateResidual(entry({ lifecycle: "closed" })));
-  });
-
-  test("closed entry (lifecycle + closed_at + closure_note) passes", () => {
+    expect(validateResidual(entry({ lifecycle: "open" })).ok).toBe(true);
     expect(
-      validateResidual(
-        entry({ lifecycle: "resolved", closed_at: "2026-08-07", closure_note: "fixed and verified" }),
-      ).violations,
+      validateResidual(entry({ lifecycle: "resolved", closed_at: "2026-08-07", closure_note: "fixed and verified" })).violations,
     ).toEqual([]);
   });
 
-  test("closed_at format is enforced even when lifecycle is present ", () => {
-    violationCodes("status.residual.invalid-closed-at")(
-      validateResidual(entry({ lifecycle: "resolved", closed_at: "not-a-date", closure_note: "x" })),
-    );
-    violationCodes("status.residual.invalid-closed-at")(
-      validateResidual(entry({ lifecycle: "open", closed_at: "2026/08/07" })),
-    );
+  test.each(["R1", 42, null, ["R1"]] as const)("non-object entry %j is rejected", (value) => {
+    expectViolations(validateResidual(value), "status.residual.invalid");
   });
 
-  test("closed lifecycles require closed_at + closure_note (status-and-residuals.md § lifecycle)", () => {
- // Spec: "On close: set closed_at (YYYY-MM-DD) and closure_note" — every
- // closed lifecycle (resolved/waived/superseded/duplicate) must be complete.
+  test.each(["id", "title", "severity", "source", "scope", "decision", "owner", "target", "tracking"] as const)(
+    "missing required field %s is rejected",
+    (field) => {
+      expectViolations(validateResidual(omit(entry(), field)), `status.residual.missing-${field}`);
+    },
+  );
+
+  test.each([
+    ["non-string id", entry({ id: 42 }), "status.residual.invalid-id"],
+    ["retired severity warning", entry({ severity: "warning" }), "status.residual.invalid-severity"],
+    ["unknown severity Major", entry({ severity: "Major" }), "status.residual.invalid-severity"],
+    ["unknown severity info", entry({ severity: "info" }), "status.residual.invalid-severity"],
+    ["null severity", entry({ severity: null }), "status.residual.invalid-severity"],
+    ["invalid decision", entry({ decision: "maybe" }), "status.residual.invalid-decision"],
+    ["invalid lifecycle", entry({ lifecycle: "closed" }), "status.residual.invalid-lifecycle"],
+    ["invalid closed_at on resolved", entry({ lifecycle: "resolved", closed_at: "not-a-date", closure_note: "x" }), "status.residual.invalid-closed-at"],
+    ["invalid closed_at on open", entry({ lifecycle: "open", closed_at: "2026/08/07" }), "status.residual.invalid-closed-at"],
+  ] as const)("rejects %s", (_label, input, code) => {
+    expectViolations(validateResidual(input), code);
+  });
+
+  test("closed lifecycles require closed_at + closure_note", () => {
     for (const lifecycle of ["resolved", "waived", "superseded", "duplicate"]) {
-      const incomplete = validateResidual(entry({ lifecycle }));
-      expect(incomplete.ok).toBe(false);
-      expect(violationsOf(incomplete)).toContain("status.residual.closed-missing-closed-at");
-      expect(violationsOf(incomplete)).toContain("status.residual.closed-missing-closure-note");
+      expectViolations(validateResidual(entry({ lifecycle })), "status.residual.closed-missing-closed-at", "status.residual.closed-missing-closure-note");
     }
     const closedWithAtOnly = validateResidual(entry({ lifecycle: "resolved", closed_at: "2026-08-07" }));
     expect(violationsOf(closedWithAtOnly)).toContain("status.residual.closed-missing-closure-note");
     expect(violationsOf(closedWithAtOnly)).not.toContain("status.residual.closed-missing-closed-at");
- // An open entry never needs close fields.
-    expect(validateResidual(entry({ lifecycle: "open" })).ok).toBe(true);
   });
 });
 
 describe("validateStatusV2", () => {
-  test("accepts a parsed object or a valid file path", () => {
+  test("accepts parsed object, file path, and active workflow entries (incl. nested relative dir)", () => {
     expect(validateStatusV2(v2doc()).ok).toBe(true);
-    const root = tmpRoot("status-v2-file-");
-    const path = join(root, "status.json");
-    try {
-      writeFileSync(path, JSON.stringify(v2doc()), "utf8");
-      expect(validateStatusV2(path).ok).toBe(true);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    expect(validateStatusV2(v2doc({ workflows: [wfEntry(), wfEntry({ id: "iter-1", type: "iteration", dir: "custom/workflows/iter-1" })] })).violations).toEqual([]);
+    withHarness("status-v2-file-", (dir) => {
+      const statusPath = join(dir, "status.json");
+      writeFileSync(statusPath, JSON.stringify(v2doc()), "utf8");
+      expect(validateStatusV2(statusPath).ok).toBe(true);
+    });
   });
 
-  test("v2 fixture with active workflow entries validates clean (incl. nested relative dir)", () => {
-    const result = validateStatusV2(
-      v2doc({
-        workflows: [wfEntry(), wfEntry({ id: "iter-1", type: "iteration", dir: "custom/workflows/iter-1" })],
-      }),
-    );
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
-  });
-
-  test("v1 input (version: 1) errors MIGRATION_REQUIRED", () => {
-    const result = validateStatusV2(doc());
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toContain("status.migration-required");
-  });
-
-  test("v1-shaped input (root plans[]) errors MIGRATION_REQUIRED even with version: 2", () => {
-    const result = validateStatusV2(v2doc({ plans: [] }));
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toContain("status.migration-required");
-  });
-
-  test("v1-shaped input (root residual_findings) errors MIGRATION_REQUIRED even with version: 2", () => {
- // The v1-disguise hole: a v2 doc carrying the other v1 root surface —
- // residual_findings (keyed by plan id, arrays of entries) — must fail
- // closed like root plans[], not pass as "migrated".
-    const withEntries = validateStatusV2(v2doc({ residual_findings: { "plan-a": [{ id: "R1" }] } }));
-    expect(withEntries.ok).toBe(false);
-    expect(violationsOf(withEntries)).toContain("status.migration-required");
- // Presence of the key at all is v1-shaped (v1 init template carries
- // `residual_findings: {}`), even when empty.
-    const empty = validateStatusV2(v2doc({ residual_findings: {} }));
-    expect(empty.ok).toBe(false);
-    expect(violationsOf(empty)).toContain("status.migration-required");
-  });
-
-
-  test("missing or non-integer version fails closed as migration-required", () => {
-    violationCodes("status.migration-required")(validateStatusV2(v2doc({ version: undefined })));
-    violationCodes("status.migration-required")(validateStatusV2(v2doc({ version: "2" })));
-    violationCodes("status.migration-required")(validateStatusV2(v2doc({ version: 3 })));
-  });
-
-  test("non-object document is a violation, not a throw", () => {
-    violationCodes("status.invalid-doc")(validateStatusV2(null));
-    violationCodes("status.invalid-doc")(validateStatusV2([]));
-  });
-
-  test("required top-level fields: updated_at / workflows", () => {
-    violationCodes("status.missing-updated-at")(validateStatusV2(v2doc({ updated_at: undefined })));
-    violationCodes("status.missing-workflows")(validateStatusV2(v2doc({ workflows: undefined })));
-    violationCodes("status.invalid-workflows")(validateStatusV2(v2doc({ workflows: {} })));
-  });
-
-  test("updated_at must be YYYY-MM-DD", () => {
-    violationCodes("status.invalid-updated-at")(validateStatusV2(v2doc({ updated_at: "2026-08-08T00:00:00Z" })));
-  });
-
-  test("running entry shape violations are red", () => {
-    violationCodes("status.workflow.missing-id")(validateStatusV2(v2doc({ workflows: [wfEntry({ id: undefined })] })));
-    violationCodes("status.workflow.missing-type")(validateStatusV2(v2doc({ workflows: [wfEntry({ type: undefined })] })));
-    violationCodes("status.workflow.invalid-type")(validateStatusV2(v2doc({ workflows: [wfEntry({ type: "sprint" })] })));
-    violationCodes("status.workflow.missing-started-at")(validateStatusV2(v2doc({ workflows: [wfEntry({ started_at: undefined })] })));
-    violationCodes("status.workflow.missing-dir")(validateStatusV2(v2doc({ workflows: [wfEntry({ dir: undefined })] })));
-    violationCodes("status.workflow.invalid-dir")(validateStatusV2(v2doc({ workflows: [wfEntry({ dir: "/abs/path" })] })));
-    violationCodes("status.workflow.invalid-dir")(validateStatusV2(v2doc({ workflows: [wfEntry({ dir: "workflows/../escape" })] })));
-    violationCodes("status.workflow.invalid-dir")(validateStatusV2(v2doc({ workflows: [wfEntry({ dir: "C:\\abs\\path" })] })));
-    violationCodes("status.workflow.duplicate-id")(validateStatusV2(v2doc({ workflows: [wfEntry(), wfEntry()] })));
+  test.each([
+    ["v1 input", doc(), "status.migration-required"],
+    ["v2 with root plans[]", v2doc({ plans: [] }), "status.migration-required"],
+    ["v2 with root residual_findings entries", v2doc({ residual_findings: { "plan-a": [{ id: "R1" }] } }), "status.migration-required"],
+    ["v2 with empty root residual_findings", v2doc({ residual_findings: {} }), "status.migration-required"],
+    ["missing version", v2doc({ version: undefined }), "status.migration-required"],
+    ["string version", v2doc({ version: "2" }), "status.migration-required"],
+    ["version 3", v2doc({ version: 3 }), "status.migration-required"],
+    ["null doc", null, "status.invalid-doc"],
+    ["array doc", [], "status.invalid-doc"],
+    ["missing updated_at", v2doc({ updated_at: undefined }), "status.missing-updated-at"],
+    ["missing workflows", v2doc({ workflows: undefined }), "status.missing-workflows"],
+    ["non-array workflows", v2doc({ workflows: {} }), "status.invalid-workflows"],
+    ["timestamp updated_at", v2doc({ updated_at: "2026-08-08T00:00:00Z" }), "status.invalid-updated-at"],
+    ["workflow missing id", v2doc({ workflows: [wfEntry({ id: undefined })] }), "status.workflow.missing-id"],
+    ["workflow missing type", v2doc({ workflows: [wfEntry({ type: undefined })] }), "status.workflow.missing-type"],
+    ["workflow invalid type", v2doc({ workflows: [wfEntry({ type: "sprint" })] }), "status.workflow.invalid-type"],
+    ["workflow missing started_at", v2doc({ workflows: [wfEntry({ started_at: undefined })] }), "status.workflow.missing-started-at"],
+    ["workflow missing dir", v2doc({ workflows: [wfEntry({ dir: undefined })] }), "status.workflow.missing-dir"],
+    ["workflow abs dir", v2doc({ workflows: [wfEntry({ dir: "/abs/path" })] }), "status.workflow.invalid-dir"],
+    ["workflow traversal dir", v2doc({ workflows: [wfEntry({ dir: "workflows/../escape" })] }), "status.workflow.invalid-dir"],
+    ["workflow windows abs dir", v2doc({ workflows: [wfEntry({ dir: "C:\\abs\\path" })] }), "status.workflow.invalid-dir"],
+    ["workflow duplicate id", v2doc({ workflows: [wfEntry(), wfEntry()] }), "status.workflow.duplicate-id"],
+  ] as const)("rejects %s", (_label, input, code) => {
+    expectViolations(validateStatusV2(input), code);
   });
 
   test("malformed JSON file yields a violation, not a throw", () => {
-    const dir = harnessRoot("status-v2-invalid-json-");
-    const file = join(dir, "status.json");
-    writeFileSync(file, "{ not json", "utf8");
-    const result = validateStatusV2(file);
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toContain("status.invalid-json");
-    rmSync(dir, { recursive: true, force: true });
+    withHarness("status-v2-invalid-json-", (dir) => {
+      const file = join(dir, "status.json");
+      writeFileSync(file, "{ not json", "utf8");
+      expectViolations(validateStatusV2(file), "status.invalid-json");
+    });
   });
 
-  describe("removal-at-terminal invariant (no listed id resolves to a terminal/missing snapshot)", () => {
-    test("path input: listed entry whose snapshot is missing is a violation", () => {
-      const dir = harnessRoot("status-v2-snapshot-missing-");
-      try {
+  describe("removal-at-terminal invariant", () => {
+    test("missing, terminal, active, and mismatched snapshot checks", () => {
+      withHarness("status-v2-snap-", (dir) => {
         const statusPath = join(dir, "status.json");
         writeJson(statusPath, v2doc({ workflows: [wfEntry()] }));
-        const result = validateStatusV2(statusPath);
-        expect(violationsOf(result)).toContain("status.workflow.snapshot-missing");
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    });
+        expectViolations(validateStatusV2(statusPath), "status.workflow.snapshot-missing");
 
-    test("path input: listed entry resolving to a terminal snapshot is a violation", async () => {
-      const dir = harnessRoot("status-v2-terminal-");
-      try {
-        await writeTerminalSnapshot(dir, "wf-1");
-        const statusPath = join(dir, "status.json");
-        writeJson(statusPath, v2doc({ workflows: [wfEntry()] }));
-        const result = validateStatusV2(statusPath);
-        expect(violationsOf(result)).toContain("status.workflow.terminal-listed");
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    });
+        writeSnapshot(dir, "wf-1", "completed");
+        expectViolations(validateStatusV2(statusPath), "status.workflow.terminal-listed");
 
-    test("path input: listed entry resolving to an active (running) snapshot validates clean", async () => {
-      const dir = harnessRoot("status-v2-active-");
-      try {
-        await writeRunningSnapshot(dir, "wf-1");
-        const statusPath = join(dir, "status.json");
-        writeJson(statusPath, v2doc({ workflows: [wfEntry()] }));
-        const result = validateStatusV2(statusPath);
-        expect(result.ok).toBe(true);
-        expect(result.violations).toEqual([]);
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    });
+        writeSnapshot(dir, "wf-1", "running");
+        expect(validateStatusV2(statusPath).violations).toEqual([]);
 
-    test("root entry type/started_at are cross-checked against the snapshot ", async () => {
-      const dir = harnessRoot("status-v2-mismatch-");
-      try {
-        await writeRunningSnapshot(dir, "wf-1"); // snapshot type plan, started_at 2026-08-19T08:00:00Z
-        const statusPath = join(dir, "status.json");
         writeJson(statusPath, v2doc({ workflows: [wfEntry({ type: "iteration" })] }));
-        const typeMismatch = validateStatusV2(statusPath);
-        expect(violationsOf(typeMismatch)).toContain("status.workflow.mismatched-type");
+        expectViolations(validateStatusV2(statusPath), "status.workflow.mismatched-type");
 
         writeJson(statusPath, v2doc({ workflows: [wfEntry({ started_at: "2026-08-19T00:00:00Z" })] }));
-        const startedMismatch = validateStatusV2(statusPath);
-        expect(violationsOf(startedMismatch)).toContain("status.workflow.mismatched-started-at");
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
+        expectViolations(validateStatusV2(statusPath), "status.workflow.mismatched-started-at");
+      });
     });
 
-    test("doc input without harnessDir skips the on-disk invariant check (structure only)", () => {
-      const result = validateStatusV2(v2doc({ workflows: [wfEntry()] }));
-      expect(result.ok).toBe(true);
+    test("doc input checks on-disk invariant only when harnessDir is supplied", () => {
+      expect(validateStatusV2(v2doc({ workflows: [wfEntry()] })).ok).toBe(true);
+      withHarness("status-v2-doc-harness-", (dir) => {
+        expectViolations(validateStatusV2(v2doc({ workflows: [wfEntry()] }), { harnessDir: dir }), "status.workflow.snapshot-missing");
+      });
     });
 
-    test("explicit harnessDir opts enable the invariant check for doc input", () => {
-      const dir = harnessRoot("status-v2-doc-harness-");
-      try {
-        const result = validateStatusV2(v2doc({ workflows: [wfEntry()] }), { harnessDir: dir });
-        expect(violationsOf(result)).toContain("status.workflow.snapshot-missing");
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    });
+    test("symlink resolution is location-based (outside fails, inside passes)", () => {
+      withHarness("status-v2-symlink-escape-", (dir) => {
+        withHarness("status-v2-symlink-outside-", (outside) => {
+          writeSnapshot(outside, "wf-1", "running");
+          mkdirSync(join(dir, "workflows"));
+          symlinkSync(join(outside, "workflows", "wf-1"), join(dir, "workflows", "wf-1"), "dir");
+          const statusPath = join(dir, "status.json");
+          writeJson(statusPath, v2doc({ workflows: [wfEntry()] }));
+          expectViolations(validateStatusV2(statusPath), "status.workflow.snapshot-outside-harness");
+        });
+      });
 
-    test("path input: listed entry whose snapshot is a symlink escaping the harness is a violation ", async () => {
-      const dir = harnessRoot("status-v2-symlink-escape-");
-      const outside = harnessRoot("status-v2-symlink-outside-");
-      try {
- // Real snapshot physically OUTSIDE the harness; `workflows/wf-1` is
- // a symlink to it. The lexical path is harness-relative and exists,
- // but the resolved path escapes the harness — fail closed.
-        await writeRunningSnapshot(outside, "wf-1");
-        mkdirSync(join(dir, "workflows"));
-        symlinkSync(join(outside, "workflows", "wf-1"), join(dir, "workflows", "wf-1"), "dir");
-        const statusPath = join(dir, "status.json");
-        writeJson(statusPath, v2doc({ workflows: [wfEntry()] }));
-        const result = validateStatusV2(statusPath);
-        expect(violationsOf(result)).toContain("status.workflow.snapshot-outside-harness");
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-        rmSync(outside, { recursive: true, force: true });
-      }
-    });
-
-    test("path input: a symlink resolving INSIDE the harness still validates clean (location, not symlink presence, is the invariant)", async () => {
-      const dir = harnessRoot("status-v2-symlink-inside-");
-      try {
- // `workflows/wf-1` is a symlink to `workflows/real-wf-1` — the
- // resolved snapshot still physically lives under the harness, so
- // the invariant holds (the check is location-based, not
- // symlink-presence-based).
-        await writeRunningSnapshot(dir, "real-wf-1");
+      withHarness("status-v2-symlink-inside-", (dir) => {
+        writeSnapshot(dir, "real-wf-1", "running");
         symlinkSync(join(dir, "workflows", "real-wf-1"), join(dir, "workflows", "wf-1"), "dir");
         const statusPath = join(dir, "status.json");
         writeJson(statusPath, v2doc({ workflows: [wfEntry()] }));
-        const result = validateStatusV2(statusPath);
-        expect(result.ok).toBe(true);
-        expect(result.violations).toEqual([]);
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
+        expect(validateStatusV2(statusPath).violations).toEqual([]);
+      });
     });
   });
 });
 
-describe("validateStatus (relocated v2 validator — v1 handling deleted in Task 3, hard cutover)", () => {
-  test("the public name is the v2 validator (relocation, not a dual path)", () => {
+describe("validateStatus", () => {
+  test("is the relocated v2 validator (hard cutover, not a dual path)", () => {
     expect(validateStatus).toBe(validateStatusV2);
-  });
-
-  test("v2 documents validate clean through the relocated name", () => {
-    expect(validateStatus(v2doc()).ok).toBe(true);
-  });
-
-  test("v1 input fails closed through the relocated name with the migrate hint", () => {
-    const result = validateStatus(doc());
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toContain("status.migration-required");
   });
 });
 
-
-
-describe("resolveCompassEnforcement — repo compass enforcement: hard (Slice 5, roadmap §8.5 D2)", () => {
- // Spec: roadmap §8.5 C4/D2 — hard gates are enabled per Assignment/compass;
- // compass frontmatter `enforcement: hard` hardens the status-write gate in
- // that repo, but ONLY for compasses still steering it (`status: active` or
- // `status: locked`) — a COMPLETED iteration's hard compass must not keep
- // the repo hardened ; no counting compass / non-hard
- // value → warn-only (flag inert).
-  const makeCompass = (harnessDir: string, iterationId: string, frontmatter: string): string => {
+describe("resolveCompassEnforcement — repo compass enforcement: hard", () => {
+  const writeCompass = (harnessDir: string, iterationId: string, content: string): void => {
     const dir = join(harnessDir, "iterations", iterationId);
     mkdirSync(dir, { recursive: true });
-    const compassPath = join(dir, "delivery-compass.md");
-    writeFileSync(compassPath, `---\n${frontmatter}---\n\n# Delivery Compass\n`, "utf8");
-    return compassPath;
+    writeFileSync(join(dir, "delivery-compass.md"), content, "utf8");
   };
+  const fm = (body: string) => `---\n${body}---\n\n# Delivery Compass\n`;
 
-  test("no harness/iterations dir → { hard: false, source: none }", () => {
-    const root = harnessRoot("mstar-compass-enf-");
-    try {
+  test("missing harness or iterations dir returns none", () => {
+    withHarness("mstar-compass-enf-", (root) => {
       expect(resolveCompassEnforcement(join(root, "no-harness"))).toEqual({ hard: false, source: "none" });
       const harness = join(root, "h");
       mkdirSync(harness, { recursive: true });
       expect(resolveCompassEnforcement(harness)).toEqual({ hard: false, source: "none" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("a quoted compass declaration hardens exactly like the unquoted spelling", () => {
-    const root = harnessRoot("mstar-compass-enf-");
-    try {
-      const harness = join(root, "h");
-      mkdirSync(harness, { recursive: true });
-      makeCompass(harness, "20260808-demo", 'iteration_id: 20260808-demo\nstatus: "active"\nenforcement: "hard"\n');
-      expect(resolveCompassEnforcement(harness)).toEqual({ hard: true, source: "compass" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("compass frontmatter enforcement: hard → { hard: true, source: compass }", () => {
-    const root = harnessRoot("mstar-compass-enf-");
-    try {
-      const harness = join(root, "h");
-      mkdirSync(harness, { recursive: true });
-      makeCompass(harness, "20260808-demo", "iteration_id: 20260808-demo\nstatus: active\nenforcement: hard\n");
-      expect(resolveCompassEnforcement(harness)).toEqual({ hard: true, source: "compass" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("F2: a YAML comment inside a valid compass does not hide enforcement: hard (shared reader)", () => {
-    const root = harnessRoot("mstar-compass-enf-");
-    try {
-      const harness = join(root, "h");
-      mkdirSync(harness, { recursive: true });
-      makeCompass(harness, "20260808-demo", "iteration_id: 20260808-demo\nstatus: active\n# policy: opt-in hard gate\nenforcement: hard\n");
-      expect(resolveCompassEnforcement(harness)).toEqual({ hard: true, source: "compass" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-  test("F2: a flat-only compass shape (trailing separator in a flow list) does not hide enforcement: hard (flat profile)", () => {
-    const root = harnessRoot("mstar-compass-enf-");
-    try {
-      const harness = join(root, "h");
-      mkdirSync(harness, { recursive: true });
-      makeCompass(harness, "20260808-demo", "iteration_id: 20260808-demo\nstatus: active\nreview_targets: [a,]\nenforcement: hard\n");
-      expect(resolveCompassEnforcement(harness)).toEqual({ hard: true, source: "compass" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("compass without enforcement → none (warn-only)", () => {
-    const root = harnessRoot("mstar-compass-enf-");
-    try {
-      const harness = join(root, "h");
-      mkdirSync(harness, { recursive: true });
-      makeCompass(harness, "20260808-demo", "iteration_id: 20260808-demo\nstatus: active\n");
-      expect(resolveCompassEnforcement(harness)).toEqual({ hard: false, source: "none" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("compass enforcement: soft → none (flag inert unless hard)", () => {
-    const root = harnessRoot("mstar-compass-enf-");
-    try {
-      const harness = join(root, "h");
-      mkdirSync(harness, { recursive: true });
-      makeCompass(harness, "20260808-demo", "iteration_id: 20260808-demo\nstatus: active\nenforcement: soft\n");
-      expect(resolveCompassEnforcement(harness)).toEqual({ hard: false, source: "none" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("iterations dir without any delivery-compass.md → none", () => {
-    const root = harnessRoot("mstar-compass-enf-");
-    try {
-      const harness = join(root, "h");
       mkdirSync(join(harness, "iterations", "20260808-demo"), { recursive: true });
       expect(resolveCompassEnforcement(harness)).toEqual({ hard: false, source: "none" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
-  test("multiple iterations — only ACTIVE/LOCKED compasses count: completed hard is ignored, active hard wins", () => {
-    const root = harnessRoot("mstar-compass-enf-");
-    try {
+  test.each([
+    ["quoted active hard", [["20260808-demo", fm('iteration_id: 20260808-demo\nstatus: "active"\nenforcement: "hard"\n')]], { hard: true, source: "compass" }],
+    ["unquoted active hard", [["20260808-demo", fm("iteration_id: 20260808-demo\nstatus: active\nenforcement: hard\n")]], { hard: true, source: "compass" }],
+    ["comment inside frontmatter", [["20260808-demo", fm("iteration_id: 20260808-demo\nstatus: active\n# policy: opt-in hard gate\nenforcement: hard\n")]], { hard: true, source: "compass" }],
+    ["flat-only flow list trailing separator", [["20260808-demo", fm("iteration_id: 20260808-demo\nstatus: active\nreview_targets: [a,]\nenforcement: hard\n")]], { hard: true, source: "compass" }],
+    ["active without enforcement", [["20260808-demo", fm("iteration_id: 20260808-demo\nstatus: active\n")]], { hard: false, source: "none" }],
+    ["active enforcement: soft", [["20260808-demo", fm("iteration_id: 20260808-demo\nstatus: active\nenforcement: soft\n")]], { hard: false, source: "none" }],
+    ["completed hard + active hard", [
+      ["20260701-a", fm("iteration_id: 20260701-a\nstatus: completed\nenforcement: hard\n")],
+      ["20260808-b", fm("iteration_id: 20260808-b\nstatus: active\nenforcement: hard\n")],
+    ], { hard: true, source: "compass" }],
+    ["only completed hard compasses", [
+      ["20260601-old", fm("iteration_id: 20260601-old\nstatus: completed\nenforcement: hard\n")],
+      ["20260701-older", fm("iteration_id: 20260701-older\nstatus: completed\nenforcement: hard\n")],
+    ], { hard: false, source: "none" }],
+    ["completed hard + active soft", [
+      ["20260601-old", fm("iteration_id: 20260601-old\nstatus: completed\nenforcement: hard\n")],
+      ["20260808-now", fm("iteration_id: 20260808-now\nstatus: active\nenforcement: soft\n")],
+    ], { hard: false, source: "none" }],
+    ["locked hard", [["20260808-locked", fm("iteration_id: 20260808-locked\nstatus: locked\nenforcement: hard\n")]], { hard: true, source: "compass" }],
+    ["status-less hard", [["20260808-demo", fm("iteration_id: 20260808-demo\nenforcement: hard\n")]], { hard: false, source: "none" }],
+    ["body prose only", [["20260808-demo", "---\niteration_id: 20260808-demo\nstatus: active\n---\n\nenforcement: hard\n"]], { hard: false, source: "none" }],
+  ] as const)("%s", (_label, compasses, expected) => {
+    withHarness("mstar-compass-enf-", (root) => {
       const harness = join(root, "h");
-      mkdirSync(harness, { recursive: true });
- // A COMPLETED iteration declaring hard must NOT harden by itself —
- // the active iteration's flag is the only one that counts.
-      makeCompass(harness, "20260701-a", "iteration_id: 20260701-a\nstatus: completed\nenforcement: hard\n");
-      makeCompass(harness, "20260808-b", "iteration_id: 20260808-b\nstatus: active\nenforcement: hard\n");
-      expect(resolveCompassEnforcement(harness)).toEqual({ hard: true, source: "compass" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("completed compass with enforcement: hard → none (D2 rollback works across iterations)", () => {
-    const root = harnessRoot("mstar-compass-enf-");
-    try {
-      const harness = join(root, "h");
-      mkdirSync(harness, { recursive: true });
-      makeCompass(harness, "20260601-old", "iteration_id: 20260601-old\nstatus: completed\nenforcement: hard\n");
-      makeCompass(harness, "20260701-older", "iteration_id: 20260701-older\nstatus: completed\nenforcement: hard\n");
-      expect(resolveCompassEnforcement(harness)).toEqual({ hard: false, source: "none" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("active + completed — the ACTIVE compass wins: completed hard + active soft → none", () => {
-    const root = harnessRoot("mstar-compass-enf-");
-    try {
-      const harness = join(root, "h");
-      mkdirSync(harness, { recursive: true });
-      makeCompass(harness, "20260601-old", "iteration_id: 20260601-old\nstatus: completed\nenforcement: hard\n");
-      makeCompass(harness, "20260808-now", "iteration_id: 20260808-now\nstatus: active\nenforcement: soft\n");
-      expect(resolveCompassEnforcement(harness)).toEqual({ hard: false, source: "none" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("locked compass with enforcement: hard → hard (locked still steers the repo)", () => {
-    const root = harnessRoot("mstar-compass-enf-");
-    try {
-      const harness = join(root, "h");
-      mkdirSync(harness, { recursive: true });
-      makeCompass(harness, "20260808-locked", "iteration_id: 20260808-locked\nstatus: locked\nenforcement: hard\n");
-      expect(resolveCompassEnforcement(harness)).toEqual({ hard: true, source: "compass" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("status-less compass with enforcement: hard → none (fail-soft — no status, no hardening)", () => {
-    const root = harnessRoot("mstar-compass-enf-");
-    try {
-      const harness = join(root, "h");
-      mkdirSync(harness, { recursive: true });
-      makeCompass(harness, "20260808-demo", "iteration_id: 20260808-demo\nenforcement: hard\n");
-      expect(resolveCompassEnforcement(harness)).toEqual({ hard: false, source: "none" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("hard declaration in compass body prose is not honored — frontmatter only", () => {
-    const root = harnessRoot("mstar-compass-enf-");
-    try {
-      const harness = join(root, "h");
-      mkdirSync(harness, { recursive: true });
-      const dir = join(harness, "iterations", "20260808-demo");
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(
-        join(dir, "delivery-compass.md"),
-        "---\niteration_id: 20260808-demo\nstatus: active\n---\n\nenforcement: hard\n",
-        "utf8",
-      );
-      expect(resolveCompassEnforcement(harness)).toEqual({ hard: false, source: "none" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      for (const [id, content] of compasses) writeCompass(harness, id, content);
+      expect(resolveCompassEnforcement(harness)).toEqual(expected);
+    });
   });
 });
 
-describe("resolveMstarcEnforcement / resolveRepoEnforcement — `.mstarc` [config] enforcement (plan-conventions § `.mstarc` 格式)", () => {
-  test("enforcement=hard → { hard: true, source: mstarc } from a repo-root .mstarc", () => {
-    const root = harnessRoot("mstar-rc-enf-");
-    try {
-      writeFileSync(join(root, ".mstarc"), "[config]\nenforcement=hard\n");
-      expect(resolveMstarcEnforcement(join(root, ".mstar"))).toEqual({ hard: true, source: "mstarc" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("enforcement=soft → { hard: false, source: mstarc } (local rollback)", () => {
-    const root = harnessRoot("mstar-rc-enf-");
-    try {
-      writeFileSync(join(root, ".mstarc"), "[config]\nenforcement=soft\n");
-      expect(resolveMstarcEnforcement(join(root, ".mstar"))).toEqual({ hard: false, source: "mstarc" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("no .mstarc / no enforcement key → none", () => {
-    const root = harnessRoot("mstar-rc-enf-");
-    try {
-      expect(resolveMstarcEnforcement(join(root, ".mstar"))).toEqual({ hard: false, source: "none" });
-      writeFileSync(join(root, ".mstarc"), "[config]\nplan_dir=plans\n");
-      expect(resolveMstarcEnforcement(join(root, ".mstar"))).toEqual({ hard: false, source: "none" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+describe("resolveMstarcEnforcement / resolveRepoEnforcement", () => {
+  test.each([
+    ["enforcement=hard", "[config]\nenforcement=hard\n", { hard: true, source: "mstarc" }],
+    ["enforcement=soft", "[config]\nenforcement=soft\n", { hard: false, source: "mstarc" }],
+    ["missing .mstarc", undefined, { hard: false, source: "none" }],
+    ["no enforcement key", "[config]\nplan_dir=plans\n", { hard: false, source: "none" }],
+  ] as const)("resolveMstarcEnforcement: %s", (_label, content, expected) => {
+    withHarness("mstar-rc-enf-", (root) => {
+      if (content !== undefined) writeFileSync(join(root, ".mstarc"), content);
+      expect(resolveMstarcEnforcement(join(root, ".mstar"))).toEqual(expected);
+    });
   });
 
   test("a .mstarc above the repo root is never adopted", () => {
-    const root = harnessRoot("mstar-rc-enf-");
-    try {
+    withHarness("mstar-rc-enf-", (root) => {
       mkdirSync(join(root, "proj"), { recursive: true });
       writeFileSync(join(root, ".mstarc"), "[config]\nenforcement=hard\n");
       expect(resolveMstarcEnforcement(join(root, "proj", ".mstar"))).toEqual({ hard: false, source: "none" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("resolveRepoEnforcement: .mstarc beats a hard compass; compass applies when no .mstarc", () => {
-    const root = harnessRoot("mstar-rc-enf-");
-    try {
+    withHarness("mstar-rc-enf-", (root) => {
       const harness = join(root, "h");
-      mkdirSync(harness, { recursive: true });
       const compassDir = join(harness, "iterations", "20260808-demo");
       mkdirSync(compassDir, { recursive: true });
-      writeFileSync(
-        join(compassDir, "delivery-compass.md"),
-        "---\niteration_id: 20260808-demo\nstatus: active\nenforcement: hard\n---\n",
-        "utf8",
-      );
- // No .mstarc → the hard compass hardens.
+      writeFileSync(join(compassDir, "delivery-compass.md"), "---\niteration_id: 20260808-demo\nstatus: active\nenforcement: hard\n---\n");
+
       expect(resolveRepoEnforcement(harness)).toEqual({ hard: true, source: "compass" });
- // .mstarc soft rolls the hard compass back.
       writeFileSync(join(root, ".mstarc"), "[config]\nenforcement=soft\n");
       expect(resolveRepoEnforcement(harness)).toEqual({ hard: false, source: "mstarc" });
- // .mstarc hard hardens without any compass.
       writeFileSync(join(root, ".mstarc"), "[config]\nenforcement=hard\n");
       expect(resolveRepoEnforcement(harness)).toEqual({ hard: true, source: "mstarc" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
-
