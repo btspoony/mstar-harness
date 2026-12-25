@@ -1,6 +1,6 @@
 # Command reference
 
-The slash commands this repository ships live in [`commands/`](../commands). This page indexes all eleven direct commands: the work mode and view each one runs, what it does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics. Iteration work is reached through the `pm-iteration` skill entry and single-plan/hotfix work through `pm`; the former `/iteration-*` commands are retired with no alias.
+The slash commands this repository ships live in [`commands/`](../commands). This page indexes all twelve direct commands: the work mode and view each one runs, what it does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics. Iteration work is reached through the `pm-iteration` skill entry and single-plan/hotfix work through `pm`; the former `/iteration-*` commands are retired with no alias.
 
 Two boundaries hold across the page. Every command is a **user entry point** — none of them is a subagent target, and a leaf executor that receives one refuses it on role grounds. And this page is a **router, not a second protocol home**: the mode contract is **`mstar-harness-core`** → `references/entry-contract.md`, every behavioural rule stays with its owning skill, while the `mstar-harness` binary reference — the `plan` verbs, flags and exit codes — stays with the **`mstar-use-cli`** skill, and install / `init` / `doctor` with [`INSTALL.md`](../INSTALL.md).
 
@@ -15,7 +15,7 @@ Every entry declares one of four modes under the four Layer 0 execution identiti
 
 A direct command never becomes a coordinator and dispatches no second role seat; read-only `scout` / `explore` fan-out is not a direct-entry exception. When a request needs multi-plan or iteration work, the delivery chain, merge authorization or independent multi-seat review, the direct entry stops and names the lead entry to use instead (an `mgr` review session for non-delivery multi-seat audit, or `pm` / `pm-iteration` for delivery).
 
-The routed direct **skill** entry is `drt`: skill-form only, with no slash command of its own — a skill-invoking host loads it as a skill (e.g. `/skill:drt`), and it selects its own closure from the role capability declarations at run time. A registered standalone task pack (`/amazing-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`) never passes through that loader: it boots only the bounded closure its own card declares (`mstar-harness-core` → `references/entry-contract.md` § Standalone task-pack boot). `drt` routes by explicit binding first, then request shape, and runs under the same direct contract. Naming: `amazing-*` is a direct command without repository writes (read-only or verification), `codebase-*` is a direct command with repository writes, and `iteration-*` is retired without alias (iteration work → the `pm-iteration` skill). `orche`, `mgr`, `pm`, `pm-iteration` and `drt` are Layer 0 skill entries; `orche` is a non-pack thin entry (not a registered task pack) that owns the folded `wish`/`handoff` workflow, and none of them is a command.
+The routed direct **skill** entry is `drt`: skill-form only, with no slash command of its own — a skill-invoking host loads it as a skill (e.g. `/skill:drt`), and it selects its own closure from the role capability declarations at run time. A registered standalone task pack (`/amazing-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-test-rebalance`, `/codebase-skills-improve`) never passes through that loader: it boots only the bounded closure its own card declares (`mstar-harness-core` → `references/entry-contract.md` § Standalone task-pack boot). `drt` routes by explicit binding first, then request shape, and runs under the same direct contract. Naming: `amazing-*` is a direct command without repository writes (read-only or verification), `codebase-*` is a direct command with repository writes, and `iteration-*` is retired without alias (iteration work → the `pm-iteration` skill). `orche`, `mgr`, `pm`, `pm-iteration` and `drt` are Layer 0 skill entries; `orche` is a non-pack thin entry (not a registered task pack) that owns the folded `wish`/`handoff` workflow, and none of them is a command.
 
 ## Store CLI: bootstrap, collaboration upgrade, backup and recovery
 
@@ -65,6 +65,7 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 | [`/amazing-perf-check`](#amazing-perf-check) | `direct · read-only` | `none` | Benchmark anti-gaming checklist, mantras, and trace/live forensics | `mstar-perf` |
 | [`/codebase-comment-cleanup`](#codebase-comment-cleanup) | `direct · writable` | `fullstack-dev` | Triage every code comment into delete / ADR / issue / keep-with-shape, ratcheted per PR | `mstar-coding-behavior` |
 | [`/codebase-arch-governance`](#codebase-arch-governance) | `direct · writable` | `fullstack-dev` | Converge a codebase toward its ideal shape in closed, verified batches | `mstar-coding-behavior` |
+| [`/codebase-test-rebalance`](#codebase-test-rebalance) | `direct · writable` | `fullstack-dev` | Rebalance legacy mock-heavy unit tests toward black-box contract integration, hermetic E2E, zero-mock invariants, and static checks | `mstar-coding-behavior` |
 | [`/codebase-skills-improve`](#codebase-skills-improve) | `direct · writable` | `prompt-engineer` | Audit agent-facing text and lift each requirement to its strongest carrier | `mstar-skill-authoring` |
 
 ## Review Packet Workbench (`mstar view`)
@@ -217,6 +218,18 @@ The `verify` family (`mstar-harness verify`, MCP `mstar_verify`) manages Base-fi
 **Stop conditions** — a recon that cannot be completed selects no batch, names the missing evidence and the read that would close it, and reports that in the response with nothing written when `dry-run` was given; the budget (`rounds N`, one batch by default) is spent; no candidate survives the rejected-move list with a proven net reduction; or the next move needs a product or architecture decision or a destructive migration (captured as an issue, then the round ends, and a later run needs that decision plus the captured issue). A candidate with no behaviour baseline is skipped with its missing evidence named and stays in the pool; the round then ends under one of those conditions.
 
 **Defined in** — [`commands/codebase-arch-governance.md`](../commands/codebase-arch-governance.md); direct card → `mstar-coding-behavior/references/command-entries/codebase-arch-governance.md`; triggered direct page → `references/direct/architecture-governance.md` (`batch`); lead-only detail, never the startup path → `mstar-coding-behavior`; structural decisions → `mstar-doc-corpus` → `references/adr.md`.
+
+## /codebase-test-rebalance
+
+```text
+/codebase-test-rebalance [path|subsystem] [dry-run] [rounds N] [--from-audit <report>]
+```
+
+**Purpose** — rebalance mock-heavy legacy unit tests in closed batches across five dispositions (`Delete`, `Promote -> Contract Integration`, `Promote -> Hermetic E2E`, `Consolidate -> Invariant Unit`, `Promote -> Static Check`) while freezing baseline-failing tests as suspected product bugs and reporting a Contract Keeper map plus split Test/Production LOC net delta.
+
+**Args** — `path|subsystem` narrows scope; `dry-run` performs read-only recon and prints the disposition plan with no writes; `rounds N` bounds consecutive closed batches (positive integer, default `1`); `--from-audit <report>` consumes a prior `/amazing-test-audit` report.
+
+**Defined in** — [`commands/codebase-test-rebalance.md`](../commands/codebase-test-rebalance.md); direct card → `mstar-coding-behavior/references/command-entries/codebase-test-rebalance.md`; triggered direct page → `references/direct/test-rebalance.md` (`rebalance`).
 
 ## /codebase-skills-improve
 

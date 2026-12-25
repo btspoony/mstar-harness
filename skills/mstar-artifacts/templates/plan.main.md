@@ -14,6 +14,7 @@ goal_contract_revision: <revision id of this plan's Goal Contract — advances o
 goal_contract_confirmed_revision: <revision id the owner confirmed — must equal goal_contract_revision to lock>
 goal_contract_confirmation: <owner-confirmed — the owner confirmed goal_contract_confirmed_revision>
 goal_contract_confirmed_at: <YYYY-MM-DD the owner confirmed that revision>
+rollout_safety: <optional: feature-flagged | reversible-migration | irreversible-contract — structured Probe:/Command:/Run:/Expected:/Verify:/code in `## Rollback Probe`/`## Ability-to-Fail`, or labeled field outside Non-goals>
 status: Todo
 ---
 # [Feature Name] Implementation Plan
@@ -56,19 +57,19 @@ status: Todo
 
 ## Global Constraints
 
-[Project requirements — version floors, naming, exact values — copied verbatim from spec. Every task includes them. Verification scope follows `mstar-harness-core` § 定向执行与验证边界: only changed behavior and direct contracts; no local full suites without user permission. A development plan never assigns device, deployed-environment, live-provider, authenticated-account or installed-artifact E2E as a task/gate; each layer proves itself with unit/integration tests, and real-environment verification lives only in a separately requested `mstar-e2e` workflow (`verification_cadence: external-e2e`), whose named scenarios are its plan rows. A frontend deliverable's owner-confirmed `verification_surface: visual` + `verification_cadence: final` adds its declared local capture (`mstar-phase-gates/references/verification.md`).]
+[Project requirements — version floors, naming, exact values — copied verbatim from spec. Every task includes them. Verification scope follows `mstar-harness-core` § 定向执行与验证边界: only changed behavior and direct contracts; no local full suites without user permission. Development plans never assign device, deployed-environment, live-provider, authenticated-account or installed-artifact `external-e2e` as a task/gate; each layer proves itself via `contract-integration` or local `hermetic-e2e` (ephemeral port, temp state dir, seed fixtures), and real-environment checks live only in a separately requested `mstar-e2e` workflow (`verification_cadence: external-e2e`). Frontend `visual` + `final` adds its declared local capture (`mstar-phase-gates/references/verification.md`).]
 
-Development AC boundary: [For every task, replace any requirement for live API/provider receipts, a named/authenticated host/account, installed plugin/artifact, a device, or deployed-environment proof with isolated fixtures, unit/component/integration checks, locally built CLI/MCP evidence, or the plan's declared local capture. Record real-environment behavior as unverified; only a separately authorized operational/E2E workflow owns real scenarios.]
+Development AC boundary: [For every task, replace any requirement for live API/provider receipts, a named/authenticated host/account, installed plugin/artifact, a device, or deployed-environment proof with isolated fixtures, `contract-integration`, local `hermetic-e2e`, `invariant-unit` (zero-mock pure-core exception only), locally built CLI/MCP evidence, or the plan's declared local capture. Record real-environment behavior as unverified; only a separately authorized operational/E2E workflow owns real scenarios.]
 
 Edit attribution example (synthetic only): [local ignored record: `2026-01-01T00:00:00Z | editor-seat | unknown | example-iteration | docs/example.md`; use actual local edit time and observable model-or-`unknown` for real work. Plan QC checks the local record and never copies real entries into this tracked template.]
 
 ## Acceptance Criteria
 
-One row per criterion: `ID` (stable, e.g. `AC-1`), `Contract revision` (the `goal_contract_revision` above), `Goal items` (`G<N>` ids, comma-separated), exactly one `Evidence type` — `test`, `trace`, `screenshot/video` or `manual checklist` — `Prototype revision` (the confirmed revision for a visual criterion, else `N/A`), and the Definition. An untraced row, uncovered goal item, missing/ambiguous evidence type, or task with no `Satisfies:` line refuses lock.
+One row per criterion: `ID` (stable, e.g. `AC-1`), `Contract revision` (the `goal_contract_revision` above), `Goal items` (`G<N>` ids, comma-separated), exactly one `Evidence type` — `hermetic-e2e`, `contract-integration`, `invariant-unit`, `trace`, `screenshot/video` or `manual checklist` — `Prototype revision` (the confirmed revision for a visual criterion, else `N/A`), and the Definition. An untraced row, uncovered goal item, missing/ambiguous evidence type, or task with no `Satisfies:` line refuses lock.
 
 | ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |
 |---|---|---|---|---|---|
-| AC-1 | r1 | G1 | test | N/A | After replaying a timed-out export with the same request key, exactly one file remains and both attempts resolve to its identity. |
+| AC-1 | r1 | G1 | contract-integration | N/A | After replaying a timed-out export with the same request key, exactly one file remains and both attempts resolve to its identity. |
 
 ## Engine lifecycle
 
@@ -105,27 +106,29 @@ Satisfies: [criterion ids from ## Acceptance Criteria, e.g. AC-1]
 - Consumes: [signatures from earlier tasks]
 - Produces: [what later tasks rely on]
 
-Use the executable path below only for executable behavior; for non-executable docs/policy replace Steps 1–4 with the scoped-check alternative; do not invent tests.
+Use the executable path below only for executable behavior; for non-executable docs/policy replace Steps 1–5 with the scoped-check alternative; do not invent tests.
 
 Verification surface map — each code-surface Files entry names its check: `packages/engine/src`, `packages/cli/src`, `hooks/src` literals → `bun run lint:ascii-literals`; `skills/**` → `bun run validation:drift`; `scripts/**` → that script's own test or run; prose → scoped-check. No repo-wide suite for insurance; package-code plans run affected packages' `typecheck`/`typecheck:src` on the integrated branch before plan QC; else generated prereqs + `bunx tsc --noEmit` in each package; build only if it runs tsc after them; record exact command/result (`mstar-artifacts/references/plan-quality-bar.md` items 2 and 6).
 
-- [ ] **Step 1: Write the failing unit test**
+- [ ] **Step 1: Write the failing black-box contract test** (`contract-integration` or `hermetic-e2e`; `invariant-unit` only with zero mocks and noted justification)
 
 ```python
-# complete test code
+# complete black-box contract test code
 ```
 
-- [ ] **Step 2: Run test — expect FAIL**
+- [ ] **Step 2: Run contract test — expect FAIL**
 
 Run: `pytest tests/path/test.py -k exact_case -v` (replace with the actual affected selector)
 
-- [ ] **Step 3: Minimal implementation**
+- [ ] **Step 3: Lock test** (`.mstar/locked-paths.json` or `MSTAR_LOCKED_PATHS` via `hooks/mstar-write-gate.mjs`; unlock outside the turn; automated `mstar verify lock-tests` / `unlock-tests --reason` is planned follow-up)
 
-- [ ] **Step 4: Run the same affected test — expect PASS**
+- [ ] **Step 4: Minimal production implementation**
+
+- [ ] **Step 5: Run the locked contract test — expect PASS**
 
 Reuse unaffected evidence with its original range and applicability; do not repeat checks just because HEAD changed.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
   This task's commit uses the already-configured identity; missing/failing identity is Blocked, never fabricate or use per-commit identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
 
 ### Scoped-check alternative (non-executable docs/policy)

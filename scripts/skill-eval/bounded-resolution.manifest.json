@@ -1676,6 +1676,9 @@
       "codebase-arch-governance": {
         "excluded": "requires a codebase, a completed recon and one closed migration batch; no input/output pair authored in this set"
       },
+      "codebase-test-rebalance": {
+        "excluded": "requires a test suite, baseline pass/fail observation, and one closed rebalance batch; no input/output pair authored in this set"
+      },
       "codebase-skills-improve": {
         "excluded": "requires the repository's agent-facing corpus plus a writable edit round with mutation probes; no input/output pair authored in this set"
       }

@@ -30,8 +30,8 @@ Acceptance procedure, report and narrow execution exception → `skills/pm/refer
 
 Per-task spec/quality closes in L2 when selected. QC seats review changed cross-task interfaces for gaps L2 could not see; full dual denotes two seats, not full scope, so do not repeat unchanged L2 work or survey the repository.
 
-- **Test-evidence check:** L2 judges whether affected executable behavior has meaningful behavior-level test evidence (reusing applicable existing tests rather than requiring fresh ones per task). L3 checks the plan diff for uncovered cross-task behavior and test-quality gaps while consuming L1/L2 evidence instead of running tests or repeating task review.
-- **What counts as coverage:** tests that only pin wording/source shape, echo values, duplicate a producer check, or depend on platform bytes do not count (`mstar-coding-behavior` § Evidence); docs/policy use scoped evidence instead.
+- **Test-evidence check:** L2 judges whether affected executable behavior has pre-written, tamper-locked black-box `contract-integration`/`hermetic-e2e` evidence (or justified zero-mock `invariant-unit`) plus Ability-to-Fail proof for `irreversible-contract` plans. L3 checks the plan diff for uncovered cross-task boundaries and test-quality gaps while consuming L1/L2 evidence instead of running tests or repeating task review.
+- **What counts as coverage:** mock-heavy white-box mirror tests, or tests that only pin wording/source shape, echo values, duplicate a producer check, or depend on platform bytes do not count (`mstar-coding-behavior` § Evidence); docs/policy use scoped evidence instead.
 - **Planning-doc attribution:** for touched planning documents (delivery compass, plans, specs, knowledge), both seats verify local edit attribution (seat, model, ISO-8601 timestamp, iteration), recording `unknown` when a model ID is unavailable rather than guessing. Report concrete gaps in reviewed scope, not automatic missing-test findings.
 
 ## Default finding bar (L2 + L3)
@@ -55,4 +55,4 @@ Every non-empty `Execution mode: sdd` round writes its selected seats' reports (
 
 Selected task reviewer Minor → `{SDD_DIR}/progress.md` § Minor. Plan QC Minor → `{SDD_DIR}/review/qcN.md` + optional residual via PM.
 
-QC review and PM Acceptance do not demand real-environment evidence for development plans (live API/provider receipts, authenticated hosts/accounts, installed plugins, deployed artifacts, or device output). Each layer proves itself with isolated unit/integration tests and built-command smoke; real-environment verification belongs in a separate **`mstar-e2e`** workflow. An owner-confirmed `verification_surface: visual` plan with `verification_cadence: final` adds its own final local capture task instead → `mstar-phase-gates/references/verification.md`.
+QC and PM Acceptance do not demand `external-e2e` evidence for development plans (live API/provider receipts, authenticated hosts/accounts, installed plugins, deployed artifacts, device output). Each layer proves itself with locked `contract-integration`, local `hermetic-e2e`, zero-mock `invariant-unit`, and built-command smoke; real-environment checks belong in **`mstar-e2e`**. Owner-confirmed `visual` + `final` adds its final local capture task → `mstar-phase-gates/references/verification.md`.

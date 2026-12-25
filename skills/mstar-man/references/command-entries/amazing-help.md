@@ -21,7 +21,7 @@
 | Multi-plan iteration with stacked layer PRs | `pm-iteration` |
 | Named read-only checks | `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/amazing-wish`, `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit` |
 | Explicitly authorized E2E check | `/amazing-e2e-check` |
-| Direct writable maintenance sweeps | `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` |
+| Direct writable maintenance sweeps | `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-test-rebalance`, `/codebase-skills-improve` |
 
 Close calls: `pm` (one plan/hotfix) vs `pm-iteration` (multi-plan); `orche` (cross-session lead relay) vs `mgr` (multi-seat non-delivery); `mstar-audit` (broad findings) vs `mstar-blast-radius` (executable safety proof); `mstar-perf` (benchmarks/forensics) vs `mstar-verification` (functional/visual evidence); `teach` (how it works) vs `why` (rationale). Full Layer 0/3 map lives in `SKILL.md`.
 

@@ -27,7 +27,7 @@ Every plan front matter declares two independent axes plus the owner confirmatio
 
 ### `final`
 
-Pure docs, small fixes, or unit-testable utilities: `visual` adds local capture (Phase 1) + PR publication (Phase 2); `behavioral` uses normal probes/tests. No CP or sidecar section owed.
+Pure docs, small fixes, or pure-core `invariant-unit` utilities: `visual` adds local capture (Phase 1) + PR publication (Phase 2); `behavioral` uses `contract-integration` or local isolated `hermetic-e2e` (ephemeral port, temp state dir, seed fixtures; zero prod/device/live-provider/auth-account). No CP or sidecar section owed. Optional `rollout_safety` tiers → `mstar-prepare` / ADR.
 
 ### `sync-checkpoint`
 
@@ -41,7 +41,7 @@ Reasoning default (adjust on risk) for `pm-iteration`, multi-track parallel, or 
 
 ### `external-e2e`
 
-Only a separately Owner-authorized `mstar-e2e` workflow declares this cadence, with its own workflow and named scenario rows; a development plan never sets `external-e2e` and never turns a device, deployed environment, live provider, authenticated account or installed artifact into a development task or gate. Method → `mstar-e2e`; authorization boundary → `mstar-harness-core` § 定向执行与验证边界.
+Only a separately Owner-authorized `mstar-e2e` workflow declares this cadence, with its own workflow and named scenario rows; a development plan never sets `external-e2e` (distinct from local isolated `hermetic-e2e`) and never turns a device, deployed environment, live provider, authenticated account or installed artifact into a development task or gate. Method → `mstar-e2e`; authorization boundary → `mstar-harness-core` § 定向执行与验证边界.
 
 ## Phase 1 — local capture (`visual` + `final`, last task, accepted source head)
 

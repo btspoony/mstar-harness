@@ -37,7 +37,7 @@ Each rung has a concrete settling test answerable from the artifact in hand:
 - **Separate confirmed risks from cleared items.** Record every search that found nothing as a cleared item with its scope; invent zero callers, APIs, or edge cases.
 - **Real likelihood and impact.** Every confirmed risk names mechanism, `file:line`, likelihood, impact, and cheapest check.
 - **Read-only boundary.** Seats authorized to run commands (such as `drt`, `fullstack-dev*`, `verifier`, or direct invocation) may execute temporary probes outside tracked files; read-only review/QC seats (`code-reviewer`, `qc-specialist*`) evaluate supplied rung 4–5 artifacts or stop at rung 3 and hand rung 4–5 execution to an authorized seat. Product edits and PR publication belong to the delivery seat.
-- **Feed PR descriptions cleanly.** Hand the resulting summary directly into the `Blast radius` line under `## Merge danger` (`mstar-delivery/references/pr-description.md`).
+- **Feed PR descriptions cleanly.** Hand the resulting summary (and suggested `rollout_safety`: `feature-flagged` | `reversible-migration` | `irreversible-contract` with its ADR gating tier) directly into `Blast radius` under `## Merge danger` (`mstar-delivery/references/pr-description.md`).
 
 ## Evidence
 

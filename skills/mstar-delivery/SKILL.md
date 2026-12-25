@@ -27,7 +27,7 @@ Read `mstar-harness-core` first for lifecycle and authorization authority. Read 
 
 ## Evidence
 
-Record the PR URL/number and current head SHA, required CI and settled review/bot evidence bound to that head, merge-ready checklist status, the exact merge authorization source, and the conversation-gate result before merge. Report unresolved blockers with their owner and recovery; merge is not lifecycle end.
+Record the PR URL/number and current head SHA, required CI and settled review/bot evidence bound to that head, `rollout_safety` tier evidence when declared (`feature-flagged` / `reversible-migration` / `irreversible-contract`), merge-ready checklist status, exact merge authorization source, and conversation-gate result before merge. Report unresolved blockers with owner and recovery; merge is not lifecycle end.
 
 ## References
 

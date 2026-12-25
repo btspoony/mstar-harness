@@ -83,7 +83,11 @@ function planSchema(): DocumentSchema {
       { name: "goal_contract_confirmation", enum: ["owner-confirmed"] },
       { name: "goal_contract_confirmed_at", type: "iso-date" },
     ],
-    optional: [{ name: "title" }, { name: "completion_policy" }],
+    optional: [
+      { name: "title" },
+      { name: "completion_policy" },
+      { name: "rollout_safety", enum: ["feature-flagged", "reversible-migration", "irreversible-contract"] },
+    ],
   };
 }
 

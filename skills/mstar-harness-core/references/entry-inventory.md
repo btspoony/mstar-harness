@@ -19,5 +19,6 @@ The entry's own `## Entry` block is authoritative for Mode and View; this invent
 | `/amazing-e2e-check` | `direct · verification` | `ops-engineer` | `pack` |
 | `/codebase-comment-cleanup` | `direct · writable` | `fullstack-dev` | `pack` |
 | `/codebase-arch-governance` | `direct · writable` | `fullstack-dev` | `pack` |
+| `/codebase-test-rebalance` | `direct · writable` | `fullstack-dev` | `pack` |
 | `/codebase-skills-improve` | `direct · writable` | `prompt-engineer` | `pack` |
 `grill-me`, `bro`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, and `why` are auxiliary skills, not runtime entries (no Mode/View/Closure; on-demand assets only). `orche-with-wish` is retired; `wish`/`handoff` live in `orche/references/wish-handoff.md`. Layer 0 entries `orche`, `mgr`, `pm`, `pm-iteration` are non-pack thin entries; `drt` is the one tracked exception.
