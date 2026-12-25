@@ -99,6 +99,30 @@ describe("mstar persist — thin CLI adapter smokes", () => {
     });
   });
 
+  test("review write → list → validated get → delete journey", () => {
+    withTempDir((dir) => {
+      const reviewFile = writePayload(dir, "review.json", REVIEW_PAYLOAD);
+      expect(runCli(["persist", "write", "review", "--key", "review-journey", "--file", reviewFile], harnessOpts(dir)).exitCode).toBe(0);
+
+      const list = runCli(["persist", "list", "review"], harnessOpts(dir));
+      expect(list.exitCode).toBe(0);
+      expect(envelope(list).data).toEqual(["review-journey"]);
+
+      const got = runCli(["persist", "get", "review", "--key", "review-journey", "--validate"], harnessOpts(dir));
+      expect(got.exitCode).toBe(0);
+      expect(persistedPayload(got)).toEqual(REVIEW_PAYLOAD);
+      expect((envelope(got).data as { validation: string }).validation).toBe("ok");
+
+      const del = runCli(["persist", "delete", "review", "--key", "review-journey"], harnessOpts(dir));
+      expect(del.exitCode).toBe(0);
+      expect(envelope(del)).toMatchObject({ command: "persist.delete", status: "ok", data: { deleted: true, kind: "review", key: "review-journey" } });
+
+      const missing = runCli(["persist", "get", "review", "--key", "review-journey"], harnessOpts(dir));
+      expect(missing.exitCode).toBe(1);
+      expect(message(missing)).toContain("no stored document");
+    });
+  });
+
   test("--store loads module, MSTAR_STORE_MODULE pin/re-pin applies, and URI scheme is rejected", () => {
     withTempDir((dir) => {
       const payloadFile = writePayload(dir, "review.json", REVIEW_PAYLOAD);

@@ -7938,6 +7938,20 @@ describe("execution-registration — folded active registration and plan admissi
     expect((await refusalOf(() => commitExecutionRegistration({ ...fs.context, caller: fs.caller }, { ...sparse, expected: fs.rootToken }))).code).toBe("store.stale-epoch");
     expect((await refusalOf(() => commitExecutionRegistration({ ...fs.context, caller: fs.caller }, { ...sparse, expected: curAfterEpoch.token }))).code).toBe("execution.not-empty");
 
+    const fint = await regFixture("interrupted-reg");
+    const fintReq = planReq({ context: fint.context, operationId: "op-interrupted" });
+    const fintBefore = regFootprint(fint.context);
+    rmSync(join(fint.context.harnessDir, "plans", `${REG_PLAN}.md`));
+    expect((await refusalOf(() => commitExecutionRegistration({ ...fint.context, caller: fint.caller }, { ...fintReq, expected: fint.rootToken }))).code).toBe("plan-path.not-a-file");
+    expect(regFootprint(fint.context)).toEqual(fintBefore);
+    writeRegPlan(fint.context.harnessDir, REG_PLAN, REG_TITLE);
+    const fintRetry = planReq({ context: fint.context, operationId: "op-interrupted-retry" });
+    const fintAccepted = await commitExecutionRegistration({ ...fint.context, caller: fint.caller }, { ...fintRetry, expected: fint.rootToken });
+    const fintRegistered = regFootprint(fint.context);
+    expect(fintRegistered).toEqual({ root_revision: 2, store_revision: 1, workflows: 1, registry: 1, plans: 1, inputs: 1, operations: 1 });
+    expect(await commitExecutionRegistration({ ...fint.context, caller: fint.caller }, { ...fintRetry, expected: (await readExecutionState(fint.context)).token })).toEqual(fintAccepted);
+    expect(regFootprint(fint.context)).toEqual(fintRegistered);
+
     const fsh = await regFixture("shipped");
     const s1 = planReq({ context: fsh.context, operationId: "u1" });
     const s1Ctx: ExecutionContext = { ...fsh.context, caller: fsh.caller };
