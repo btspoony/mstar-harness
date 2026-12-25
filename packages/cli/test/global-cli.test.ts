@@ -15,8 +15,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { detectDoctorTargets } from "@mstar-harness/commands/lazy";
-import { defaultDetectVersion, ensureGlobalCli, formatCliDoctorNote, formatVersionSkewWarning } from "./global-cli";
-import { readHarnessVersion } from "./utils";
+import { defaultDetectVersion, ensureGlobalCli, formatCliDoctorNote, formatVersionSkewWarning } from "../src/global-cli";
+import { readHarnessVersion } from "../src/utils";
 
 // Synthetic version tokens: the helper only needs a well-formed, distinct
 // string to compare — never a real version value.
@@ -227,7 +227,7 @@ describe("defaultDetectVersion", () => {
 // taken deterministically.
 // ---------------------------------------------------------------------------
 
-const CLI_ENTRY = path.join(import.meta.dir, "index.ts");
+const CLI_ENTRY = path.resolve(import.meta.dir, "../src/index.ts");
 const PACKAGE_VERSION = readHarnessVersion();
 
 type CliResult = { status: number; stdout: string; stderr: string };

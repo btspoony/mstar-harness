@@ -4,10 +4,10 @@
   // `bun run typecheck` and to CI, which only bundles the file with
   // `bun build` (no type checking).
   //
-  // `types: ["node"]` resolves @types/node from the repo root. The one in-src
-  // spec (`global-cli.test.ts`) needs bun test types, which no tsc project in
-  // this package provides yet — it is excluded rather than silently mis-typed;
-  // package tests live in `test/` and run under `bun test`.
+  // `types: ["node"]` resolves @types/node from the repo root. Remaining in-src
+  // specs need bun test types, which no tsc project in this package provides
+  // yet — they are excluded rather than silently mis-typed; package tests live
+  // in `test/` and run under `bun test`.
   //
   // The dashboard server and generated assets are owned by @mstar-harness/commands;
   // the web asset generator remains in CLI build/typecheck order so fresh builds
