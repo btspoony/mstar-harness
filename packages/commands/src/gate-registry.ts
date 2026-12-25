@@ -266,7 +266,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "moves a lifecycle to a terminal status",
     protectedRisk: "a completed lifecycle amended, or closed while an operation checkout is still held",
     recovery: { registrationId: "coordination.invalid-transition" },
-    testSelector: "packages/engine/src/application/execution-workflow.test.ts::a terminal status refuses while a live integration claim is held and never deletes one",
+    testSelector: "packages/engine/test/execution-workflow.test.ts::a terminal status refuses while a live integration claim is held and never deletes one",
   },
   {
     id: "workflow.cleanup",

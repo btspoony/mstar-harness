@@ -1,0 +1,25 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "emitDeclarationOnly": false,
+    "rootDir": "."
+  },
+  "include": [
+    "src/**/*.ts",
+    "test/collaboration-migration.test.ts",
+    "test/execution-consumers.test.ts",
+    "test/execution-ledgers.test.ts",
+    "test/execution-workflow.test.ts",
+    "test/issue-batch.test.ts",
+    "test/issue-execution-atomicity.test.ts",
+    "test/lifecycle-branches.test.ts",
+    "test/run-resume.test.ts",
+    "test/session-identity.test.ts",
+    "test/store-read.test.ts",
+    "test/store.test.ts",
+    "test/verification.test.ts",
+    "test/view.test.ts"
+  ]
+}

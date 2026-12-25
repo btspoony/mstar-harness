@@ -3,7 +3,7 @@
  * the explicit coordinator recovery bootstrap (primary spec §2.3/§3/§4.1/§4.2).
  *
  * Run with
- * `bun test packages/engine/src/application/execution-workflow.test.ts --test-name-pattern 'execution-workflow|execution-coordinator-recovery'`.
+ * `bun test packages/engine/test/execution-workflow.test.ts --test-name-pattern 'execution-workflow|execution-coordinator-recovery'`.
  *
  * Every fixture is a real Git control harness in its own temporary directory:
  * the compass a phase transition reads is a real `delivery-compass.md`, the
