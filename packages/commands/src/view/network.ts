@@ -69,12 +69,15 @@ function isWildcardIpv6(literal: string): boolean {
   );
 }
 
-function ipv4Addresses(interfaces: Record<string, NetworkInterfaceInfo[] | undefined>): string[] {
-  const out: string[] = [];
+const VIRTUAL_INTERFACE_NAME =
+  /^(?:bridge|docker|veth|vmnet|utun|vboxnet|virbr|br-|tun|tap|lo|awdl|llw|anpi|ap)/i;
+
+function ipv4Entries(interfaces: Record<string, NetworkInterfaceInfo[] | undefined>): Array<{ name: string; address: string }> {
+  const out: Array<{ name: string; address: string }> = [];
   for (const name of Object.keys(interfaces).sort()) {
     for (const info of interfaces[name] ?? []) {
       if (info.family !== "IPv4" || info.internal) continue;
-      if (ipv4Octets(info.address)) out.push(info.address);
+      if (ipv4Octets(info.address)) out.push({ name, address: info.address });
     }
   }
   return out;
@@ -87,7 +90,7 @@ export function resolveBindAddress(
 ): BindResolution {
   if (bind === undefined || bind === "") return { ok: true, host: "127.0.0.1" };
   if (bind === "tailscale") {
-    const tailscale = ipv4Addresses(interfaces).find(isTailscaleAddress);
+    const tailscale = ipv4Entries(interfaces).find((entry) => isTailscaleAddress(entry.address))?.address;
     if (!tailscale) {
       return {
         ok: false,
@@ -99,9 +102,13 @@ export function resolveBindAddress(
     return { ok: true, host: tailscale };
   }
   if (bind === "lan") {
-    const lan = ipv4Addresses(interfaces).find(
-      (address) => !address.startsWith("127.") && !address.startsWith("169.254.") && !isTailscaleAddress(address),
+    const candidates = ipv4Entries(interfaces).filter(
+      (entry) => !entry.address.startsWith("127.") && !entry.address.startsWith("169.254.") && !isTailscaleAddress(entry.address),
     );
+    const lan = (
+      candidates.find((entry) => !VIRTUAL_INTERFACE_NAME.test(entry.name)) ??
+      candidates[0]
+    )?.address;
     if (!lan) {
       return {
         ok: false,

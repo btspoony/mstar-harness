@@ -112,6 +112,26 @@ describe("loopback, LAN, and custom bind", () => {
     expect(resolved.ok).toBe(false);
   });
 
+  test("lan prefers physical interfaces over virtual adapters even when virtual names sort first", () => {
+    const withPhysical: Record<string, NetworkInterfaceInfo[]> = {
+      bridge100: [iface({ address: "192.168.64.1", family: "IPv4" })],
+      docker0: [iface({ address: "172.17.0.1", family: "IPv4" })],
+      utun4: [iface({ address: "10.8.0.2", family: "IPv4" })],
+      veth0: [iface({ address: "172.18.0.2", family: "IPv4" })],
+      vmnet1: [iface({ address: "192.168.100.1", family: "IPv4" })],
+      en0: [iface({ address: "192.168.1.50", family: "IPv4" })],
+      eth0: [iface({ address: "192.168.1.60", family: "IPv4" })],
+    };
+    expect(resolveBindAddress("lan", withPhysical)).toEqual({ ok: true, host: "192.168.1.50" });
+
+    const virtualOnly: Record<string, NetworkInterfaceInfo[]> = {
+      vmnet1: [iface({ address: "192.168.100.1", family: "IPv4" })],
+      docker0: [iface({ address: "172.17.0.1", family: "IPv4" })],
+      bridge100: [iface({ address: "192.168.64.1", family: "IPv4" })],
+    };
+    expect(resolveBindAddress("lan", virtualOnly)).toEqual({ ok: true, host: "192.168.64.1" });
+  });
+
   test("lan refuses clearly when only loopback and IPv6 interfaces exist", () => {
     const interfaces: Record<string, NetworkInterfaceInfo[]> = {
       lo0: [iface({ address: "127.0.0.1", family: "IPv4", internal: true })],

@@ -175,6 +175,23 @@ function notFoundRefusal(path: string): { ok: false; refusal: ViewRefusal } {
   };
 }
 
+function hasNestedMstarSegment(relPath: string): boolean {
+  return relPath.replace(/\\/g, "/").split("/").some((segment) => segment.toLowerCase() === ".mstar");
+}
+
+function nestedMstarRefusal(path: string): { ok: false; refusal: ViewRefusal } {
+  return {
+    ok: false,
+    refusal: {
+      status: 403,
+      code: "view.sensitive-path",
+      path,
+      reason: "nested .mstar paths are excluded from the packet index and not viewable",
+      recovery: "choose a non-sensitive document indexed in the packet catalog",
+    },
+  };
+}
+
 /** Resolve an `/api/document` request through the canonical three-root jail. */
 export function resolveViewDocumentRequest(
   roots: SecurityRoots,
@@ -186,7 +203,15 @@ export function resolveViewDocumentRequest(
   if (typeof request.relPath !== "string") {
     return outOfRoot(`${request.root}/`, "resource path must be a relative string");
   }
-  return resolveViewResource(roots, { root: request.root, relPath: request.relPath });
+  const normalizedInput = request.relPath.replace(/\\/g, "/");
+  if (hasNestedMstarSegment(normalizedInput)) return nestedMstarRefusal(normalizedInput);
+  const resolved = resolveViewResource(roots, { root: request.root, relPath: request.relPath });
+  if (resolved.ok) {
+    if (hasNestedMstarSegment(resolved.relPath)) return nestedMstarRefusal(resolved.relPath);
+    return resolved;
+  }
+  if (hasNestedMstarSegment(resolved.refusal.path)) return nestedMstarRefusal(resolved.refusal.path);
+  return resolved;
 }
 
 function refusalForCapability(path: string, reason: string): SandboxResolution {

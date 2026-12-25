@@ -27,6 +27,8 @@ export type ClientViewFile = {
 
 export type ClientPacket = Omit<ViewPacket, "files" | "bundleDir"> & {
   pendingCount: number;
+  approvedCount: number;
+  changesRequestedCount: number;
   files: ClientViewFile[];
 };
 
@@ -76,6 +78,7 @@ export type DecisionAppendResult =
   | { ok: true; receipt: OwnerDecisionRecord; records: OwnerDecisionRecord[] }
   | { ok: false; refusal: DecisionRefusal };
 
+const CHANGES_REQUESTED_OUTCOMES = new Set(["request-changes", "request-revision", "reopen-plan"]);
 const DECISION_ID_SEPARATOR = "::";
 const ACTION_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const ALLOWED_KEYS = new Set([
@@ -136,10 +139,10 @@ function availableFilesHint(packet: ClientPacket): string {
     .slice(0, 5)
     .map((file) => (prefix && file.relPath.startsWith(prefix) ? file.relPath.slice(prefix.length) : file.relPath));
   if (sample.length === 0) {
-    return "This packet has no viewable files. Run mstar view decisions to inspect other bundles.";
+    return "This packet has no viewable files. Run mstar view list to inspect other bundles.";
   }
   const suffix = packet.files.length > 5 ? ` (and ${packet.files.length - 5} more)` : "";
-  return `Available files in ${packet.bundleId}: ${sample.join(", ")}${suffix}. Pass one with --file <subPath>, or run mstar view decisions.`;
+  return `Available files in ${packet.bundleId}: ${sample.join(", ")}${suffix}. Pass one with --file <subPath>, or run mstar view list.`;
 }
 
 function fileNotFoundRefusal(path: string, reason: string, recovery: string): DecisionRefusal {
@@ -331,7 +334,7 @@ export function selectViewTarget(
         refusal: fileNotFoundRefusal(
           raw,
           `target file path ${JSON.stringify(raw)} is invalid or escapes the view root`,
-          "Pass a valid path inside notes, iterations, or evidence, or run mstar view decisions to list bundle ids.",
+          "Pass a valid path inside notes, iterations, or evidence, or run mstar view list to list bundle ids.",
         ),
       };
     }
@@ -350,7 +353,7 @@ export function selectViewTarget(
             code: "view.target-not-found",
             path: raw,
             reason: `no view packet matches target ${JSON.stringify(raw)}`,
-            recovery: "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath.",
+            recovery: "Run mstar view list to list bundle ids, then pass an exact bundle id or relPath.",
           },
         };
       }
@@ -362,7 +365,7 @@ export function selectViewTarget(
             code: "view.target-ambiguous",
             path: raw,
             reason: `target ${JSON.stringify(raw)} matches ${matches.length} view packets`,
-            recovery: "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath that matches only one bundle.",
+            recovery: "Run mstar view list to list bundle ids, then pass an exact bundle id or relPath that matches only one bundle.",
           },
         };
       }
@@ -396,8 +399,28 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
   const allDecisions: ClientDecision[] = [];
 
   for (const packet of raw) {
-    const pending = extractPendingDecisions(packet);
     const all = extractDecisions(packet);
+    const active = all.length > 0
+      ? readOwnerDecisions(packet.bundleDir).active.filter((record) => record.bundleId === packet.bundleId)
+      : [];
+    const pending: ViewPendingDecision[] = [];
+    let approvedCount = 0;
+    let changesRequestedCount = 0;
+    for (const decision of all) {
+      let matched: OwnerDecisionRecord | undefined;
+      for (const record of active) {
+        if (record.decisionKey === decision.decisionKey && record.targetRevision === decision.targetRevision) {
+          matched = record;
+        }
+      }
+      if (!matched) {
+        pending.push(decision);
+        continue;
+      }
+      const outcome = matched.action === "select" ? (matched.selectedOption ?? matched.action) : matched.action;
+      if (CHANGES_REQUESTED_OUTCOMES.has(outcome)) changesRequestedCount += 1;
+      else approvedCount += 1;
+    }
     for (const decision of pending) decisions.push({ ...decision, id: decisionIdFor(decision) });
     for (const decision of all) allDecisions.push({ ...decision, id: decisionIdFor(decision) });
     const directoryCapabilities = new Map<string, string>();
@@ -417,6 +440,8 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
       ...(packet.standalone === true ? { standalone: true as const } : {}),
       ...(packet.evidence !== undefined ? { evidence: packet.evidence } : {}),
       pendingCount: pending.length,
+      approvedCount,
+      changesRequestedCount,
       files: packet.files.map((file) => {
         const relPath = packet.standalone === true ? packet.relPath : `${packet.relPath}/${file.relPath}`.replace(/^\/+/, "");
         const sandboxCapability =

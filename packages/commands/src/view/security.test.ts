@@ -168,6 +168,29 @@ describe("canonical three-root jail", () => {
     expect(rawJson.code).toBe("view.raw-json");
   });
 
+  test("refuses nested .mstar Markdown paths, missing paths, traversal, and symlinks into nested .mstar", () => {
+    const { harnessDir, roots } = makeHarness();
+    const nestedSecret = writeFile(harnessDir, "notes/2026-12-23/.mstar/plans/secret.md", "# Nested Secret\n");
+    symlinkSync(nestedSecret, join(roots.notes, "nested-link.md"));
+
+    for (const relPath of [
+      "2026-12-23/.mstar/plans/secret.md",
+      "2026-12-23/.mstar/plans/does-not-exist.md",
+      "2026-12-23/demo/../.mstar/plans/secret.md",
+      "2026-12-23\\.mstar\\plans\\secret.md",
+      "nested-link.md",
+    ]) {
+      const refusal = refusalOf(resolveViewDocumentRequest(roots, { root: "notes", relPath }));
+      expect(refusal.code).toBe("view.sensitive-path");
+      expect(refusal.reason).toContain(".mstar");
+      expect(refusal.recovery).toContain("packet catalog");
+    }
+
+    writeFile(harnessDir, "notes/2026-12-23/demo/goal-contract.md", "# Normal Harness Path\n");
+    const ok = resolveViewDocumentRequest(roots, { root: "notes", relPath: "2026-12-23/demo/goal-contract.md" });
+    expect(ok.ok).toBe(true);
+  });
+
   test("sandbox capability resolves only within its own prototype directory", () => {
     const { harnessDir, roots } = makeHarness();
     writeFile(harnessDir, "notes/2026-12-23/demo/prototypes/p2.html", "<!doctype html><html><body>p2</body></html>\n");

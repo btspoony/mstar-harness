@@ -136,6 +136,7 @@ export const RUNTIME_TOOL_PROFILE: readonly string[] = [
   "dashboard",
   "view.serve",
   "view.decisions",
+  "view.list",
   "harness.report",
   "schema",
 ];

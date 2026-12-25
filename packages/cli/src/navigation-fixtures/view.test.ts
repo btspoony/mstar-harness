@@ -8,7 +8,7 @@ import {
   type Fixture, type Probe,
 } from "../../test/support/fixture-matrix.js";
 
-export const GROUP_IDS = ["view.serve", "view.decisions"] as const;
+export const GROUP_IDS = ["view.serve", "view.decisions", "view.list"] as const;
 
 afterAll(() => cleanupAll());
 
@@ -41,6 +41,15 @@ export const PROBES: Record<string, Probe> = {
     refused: async (f) => {
       ensureViewRoots(f);
       return run(f, "view.decisions", { harness: f.harness, bundle: "missing" });
+    },
+  },
+  "view.list": {
+    ok: async (f) => {
+      ensureViewRoots(f);
+      return run(f, "view.list", { harness: f.harness });
+    },
+    refused: async (f) => {
+      return run(f, "view.list", { harness: join(f.harness, "missing-harness") });
     },
   },
 };
