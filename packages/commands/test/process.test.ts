@@ -1777,20 +1777,7 @@ describe("process command family", () => {
     expect(existsSync(target)).toBe(true);
   });
 
-  test("review setup rollback retains moved head, attached detached modes, unregistered dir, cancelled rollback, and PR branch", async () => {
-    const movedFx = setupRepo();
-    const movedTarget = prepareReviewTarget(movedFx.repo, "moved-rollback");
-    movedFx.ctx.effects.spawn = async (request) => {
-      const reply = await spawnProcess(request);
-      if (request.argv[0] === "git" && request.argv[1] === "log") {
-        execFileSync("git", ["-c", "user.name=Moved Fixture", "-c", "user.email=moved@example.invalid", "commit", "-q", "--allow-empty", "-m", "moved"], { cwd: movedTarget });
-      }
-      return reply;
-    };
-    const movedRes = await definition("review.prepare").execute({ commit: movedFx.commit, targetPath: movedTarget }, movedFx.ctx);
-    expect(movedRes).toMatchObject({ status: "refused", code: "prreview.setup.rollback-incomplete" });
-    expect(movedRes.message).toContain(git(["rev-parse", "HEAD"], movedTarget));
-
+  test("review setup retains a detached checkout that became attached, in both detached modes", async () => {
     for (const mode of ["branch", "commit"] as const) {
       const fx = setupRepo();
       const name = `${mode}-attached`;
@@ -1806,8 +1793,25 @@ describe("process command family", () => {
         ? await definition("review.prepare").execute({ branch: "feature/topic", targetPath: target }, fx.ctx)
         : await definition("review.prepare").execute({ commit: fx.commit, targetPath: target }, fx.ctx);
       expect(res).toMatchObject({ status: "refused", code: "prreview.setup.rollback-incomplete" });
+      expect(res.message).toContain("no longer sits at the head and branch this setup created");
       expect(res.message).toContain(`on refs/heads/${name}`);
+      expect(existsSync(target)).toBe(true);
     }
+  }, 30_000);
+
+  test("review setup rollback retains moved head, unregistered dir, cancelled rollback, and PR branch", async () => {
+    const movedFx = setupRepo();
+    const movedTarget = prepareReviewTarget(movedFx.repo, "moved-rollback");
+    movedFx.ctx.effects.spawn = async (request) => {
+      const reply = await spawnProcess(request);
+      if (request.argv[0] === "git" && request.argv[1] === "log") {
+        execFileSync("git", ["-c", "user.name=Moved Fixture", "-c", "user.email=moved@example.invalid", "commit", "-q", "--allow-empty", "-m", "moved"], { cwd: movedTarget });
+      }
+      return reply;
+    };
+    const movedRes = await definition("review.prepare").execute({ commit: movedFx.commit, targetPath: movedTarget }, movedFx.ctx);
+    expect(movedRes).toMatchObject({ status: "refused", code: "prreview.setup.rollback-incomplete" });
+    expect(movedRes.message).toContain(git(["rev-parse", "HEAD"], movedTarget));
 
     const cancelFx = setupRepo();
     const cancelTarget = prepareReviewTarget(cancelFx.repo, "cancel-rollback");

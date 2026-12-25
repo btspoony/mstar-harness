@@ -430,6 +430,8 @@ describe("mstar review prepare & cleanup — hermetic git journeys", () => {
       rmSync(snap1, { force: true });
       mkdirSync(snap1);
       expect(runCli(["review", "cleanup", "--path", c1.wtPath, "--branch", "", "--report-saved"], { cwd: c1.repo }).exitCode).toBe(0);
+      expect(existsSync(c1.wtPath)).toBe(false);
+      expect(existsSync(join(dir, "dir-snap", ".rev-wt.prreview.json"))).toBe(false);
       expect(existsSync(snap1)).toBe(true);
 
       const c2 = commitModeFixture(join(dir, "escape"));
@@ -440,7 +442,10 @@ describe("mstar review prepare & cleanup — hermetic git journeys", () => {
       const s2 = JSON.parse(readFileSync(sidecar2, "utf8")) as Record<string, unknown>;
       writeFileSync(sidecar2, JSON.stringify({ ...s2, diffFile: outside }));
       expect(runCli(["review", "cleanup", "--path", c2.wtPath, "--branch", "", "--report-saved"], { cwd: c2.repo }).exitCode).toBe(0);
+      expect(existsSync(c2.wtPath)).toBe(false);
+      expect(existsSync(sidecar2)).toBe(false);
       expect(existsSync(outside)).toBe(true);
+      expect(readFileSync(outside, "utf8")).toBe("do not delete\n");
       expect(existsSync(join(dir, "escape", ".rev-wt.prreview.diff"))).toBe(false);
 
       const c3 = commitModeFixture(join(dir, "same-bytes"));
@@ -449,7 +454,10 @@ describe("mstar review prepare & cleanup — hermetic git journeys", () => {
       rmSync(snap3, { force: true });
       writeFileSync(snap3, orig3);
       expect(runCli(["review", "cleanup", "--path", c3.wtPath, "--branch", "", "--report-saved"], { cwd: c3.repo }).exitCode).toBe(0);
+      expect(existsSync(c3.wtPath)).toBe(false);
+      expect(existsSync(join(dir, "same-bytes", ".rev-wt.prreview.json"))).toBe(false);
       expect(existsSync(snap3)).toBe(true);
+      expect(readFileSync(snap3, "utf8")).toBe(orig3);
 
       const c4 = commitModeFixture(join(dir, "mtime"));
       const snap4 = join(dir, "mtime", ".rev-wt.prreview.diff");
@@ -460,10 +468,14 @@ describe("mstar review prepare & cleanup — hermetic git journeys", () => {
       const s4 = JSON.parse(readFileSync(sidecar4, "utf8")) as Record<string, unknown>;
       writeFileSync(sidecar4, JSON.stringify({ ...s4, diffFileIno: String(st.ino), diffFileDev: st.dev, diffFileMtimeMs: st.mtimeMs - 1000 }));
       expect(runCli(["review", "cleanup", "--path", c4.wtPath, "--branch", "", "--report-saved"], { cwd: c4.repo }).exitCode).toBe(0);
+      expect(existsSync(c4.wtPath)).toBe(false);
+      expect(existsSync(sidecar4)).toBe(false);
       expect(existsSync(snap4)).toBe(true);
+      expect(readFileSync(snap4, "utf8")).toBe("replacement\n");
 
       const c5 = commitModeFixture(join(dir, "no-id"));
       const snap5 = join(dir, "no-id", ".rev-wt.prreview.diff");
+      const orig5 = readFileSync(snap5, "utf8");
       const sidecar5 = join(dir, "no-id", ".rev-wt.prreview.json");
       const s5 = JSON.parse(readFileSync(sidecar5, "utf8")) as Record<string, unknown>;
       delete s5.diffFileIno;
@@ -471,7 +483,10 @@ describe("mstar review prepare & cleanup — hermetic git journeys", () => {
       delete s5.diffFileMtimeMs;
       writeFileSync(sidecar5, JSON.stringify(s5));
       expect(runCli(["review", "cleanup", "--path", c5.wtPath, "--branch", "", "--report-saved"], { cwd: c5.repo }).exitCode).toBe(0);
+      expect(existsSync(c5.wtPath)).toBe(false);
+      expect(existsSync(sidecar5)).toBe(false);
       expect(existsSync(snap5)).toBe(true);
+      expect(readFileSync(snap5, "utf8")).toBe(orig5);
 
       const foreignRepo = join(dir, "foreign", "repo");
       repoWithAddedLines(foreignRepo, 2);
