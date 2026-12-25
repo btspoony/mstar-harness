@@ -8,6 +8,7 @@
  * nothing-to-clear guard, and the slash clear's `selectedGeneration` read, kept
  * together here so the native clear validates exactly what the slash clear
  * validated.
+ * see packages/dsh/README.md
  */
 import { clearExecutionBinding, readExecutionWorkflowSource } from './workflow-selection.ts'
 import { readWorkflowSessionBinding } from '../engine-status-store.ts'

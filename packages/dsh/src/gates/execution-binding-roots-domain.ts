@@ -12,6 +12,7 @@
  * The seam degrades: before an install every read is absent and every write is
  * a resolved no-op, which leaves the sibling module answering exactly as it did
  * with no durable channel at all.
+ * see docs/knowledge/architecture-patterns/durable-overlay-persistence-seam.md
  */
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
@@ -29,7 +30,6 @@ import { z } from 'zod'
  */
 type DomainRecordSchema = Parameters<typeof domainTable<string, string>>[0]
 
-/** The record IS the adopted harness root; its key is the shared `keyOf` pair. */
 const rootSchema = z.string().min(1) as unknown as DomainRecordSchema
 
 /**
@@ -44,15 +44,13 @@ export const executionBindingRootsDomain = defineDomain({
 
 /** The durable surface the seam reads and writes — one open domain's table. */
 export interface ExecutionBindingRootStore {
-  /** Synchronous read of one `keyOf` key; the domain table serves it from memory. */
   get(key: string): string | undefined
-  /** Durable write, resolved after the backend acknowledged it. */
+  /** Durable write, resolved after the backend acknowledged it. see docs/knowledge/architecture-patterns/durable-overlay-persistence-seam.md */
   put(key: string, value: string): Promise<void>
-  /** Durable delete, resolved after the backend acknowledged it. */
+  /** Durable delete, resolved after the backend acknowledged it. see docs/knowledge/architecture-patterns/durable-overlay-persistence-seam.md */
   delete(key: string): Promise<boolean>
 }
 
-/** The installed seam; `undefined` while no store is open (today's behaviour). */
 let installedStore: ExecutionBindingRootStore | undefined
 
 /**
@@ -62,10 +60,10 @@ let installedStore: ExecutionBindingRootStore | undefined
  * warn), while one activation's refused `open` could clear another's pending
  * one and make an adoption warn "no seam" about a facility that IS provided.
  * "In flight" therefore means "at least one activation still owes an `open`".
+ * see packages/dsh/tests/native-commands.spec.ts
  */
 const openingActivations = new Set<number>()
 
-/** Last activation token handed out; monotonic, so a stale release never matches a newer activation. */
 let lastActivationToken = 0
 
 /**
@@ -106,6 +104,7 @@ export function executionBindingRootStoreOpening(): boolean {
  * The overlay replay the sibling module registers at load and every install
  * runs once: a receipt recorded while no store existed reaches the table then,
  * so an adoption made before the facility's `open` resolved is not lost.
+ * see docs/knowledge/architecture-patterns/durable-overlay-persistence-seam.md
  */
 let replayObservedRoots: (() => void) | undefined
 
@@ -120,7 +119,6 @@ export const EXECUTION_BINDING_ROOTS_LOGGER = 'mstar/execution-binding-roots'
 /** Module-level warning sink — bound by `apply` to `ctx.logger(EXECUTION_BINDING_ROOTS_LOGGER)` (module-sink pattern). */
 export type ExecutionBindingRootsLogSink = (message: string) => void
 
-/** The unbound default: the warning still reaches the host's own console, with the label no logger scope supplies. */
 const defaultLogSink: ExecutionBindingRootsLogSink = (message) => console.warn(`${EXECUTION_BINDING_ROOTS_LOGGER}: ${message}`)
 
 let logSink: ExecutionBindingRootsLogSink = defaultLogSink
@@ -146,15 +144,14 @@ export function setExecutionBindingRootsLogger(sink: ExecutionBindingRootsLogSin
 export function warnExecutionBindingRoots(message: string): void {
   try {
     logSink(message)
-  } catch {
-    // Never-throws invariant (module log-sink pattern).
-  }
+  } catch {}
 }
 
 /**
  * Log one contained durable failure: the cause is appended to the sink line —
  * a contained read failure stays a read failure and a contained write rejection
  * stays a resolved promise.
+ * see docs/knowledge/architecture-patterns/durable-overlay-persistence-seam.md
  */
 function warn(message: string, error: unknown): void {
   warnExecutionBindingRoots(`${message}: ${error instanceof Error ? error.message : String(error)}`)
