@@ -1308,4 +1308,265 @@ describe("verify command family", () => {
       }
     });
   });
+
+  test("verify.lock-tests locks repo-contained paths, supports repeatable --path, and refuses traversal", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    writeFileSync(path.join(f.root, "a.test.ts"), "export {};\n", "utf8");
+    writeFileSync(path.join(f.root, "b.test.ts"), "export {};\n", "utf8");
+    writeFileSync(path.join(f.root, "c.test.ts"), "export {};\n", "utf8");
+
+    const locked = await executeCommand("verify.lock-tests", {
+      paths: "a.test.ts, b.test.ts",
+      path: ["c.test.ts"],
+      reason: "locked acceptance contract for plan P-001",
+      harness: f.harness,
+    }, ctx);
+    expect(locked.status).toBe("ok");
+    const lockedData = dataOf(locked);
+    expect(lockedData.added).toEqual(["a.test.ts", "b.test.ts", "c.test.ts"]);
+    expect(lockedData.manifest).toEqual({
+      paths: ["a.test.ts", "b.test.ts", "c.test.ts"],
+      reason: "locked acceptance contract for plan P-001",
+    });
+
+    const traversal = await executeCommand("verify.lock-tests", {
+      paths: "../outside.test.ts",
+      harness: f.harness,
+    }, ctx);
+    expect(traversal.status).toBe("refused");
+    expect(traversal.code).toBe("verify.invalid-input");
+    expect(traversal.exitCode).toBe(1);
+    expect(recoveryOf(traversal)).toContain("mstar verify lock-tests");
+
+    const lockDef = getVerifyCommandDefinitions().find((entry) => entry.id === "verify.lock-tests");
+    expect(lockDef?.cli.options.some((opt) => opt.flags === "--paths <p1,p2,...>")).toBe(true);
+    expect(lockDef?.cli.options.some((opt) => opt.flags === "--path <path>" && opt.variadic === true)).toBe(true);
+
+    const badInput = await executeCommand("verify.lock-tests", {
+      path: [""],
+      harness: f.harness,
+    }, ctx);
+    expect(badInput.code).toBe("command.invalid-input");
+  });
+
+  test("verify.unlock-tests requires --reason, unlocks matching paths or --all, and records audit entries", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    await executeCommand("verify.lock-tests", {
+      paths: "a.test.ts,b.test.ts",
+      reason: "lock for plan P-001",
+      harness: f.harness,
+    }, ctx);
+
+    const missingReason = await executeCommand("verify.unlock-tests", {
+      paths: "a.test.ts",
+      harness: f.harness,
+    }, ctx);
+    expect(missingReason.status).toBe("refused");
+    expect(missingReason.code).toBe("verify.invalid-input");
+    expect(missingReason.exitCode).toBe(1);
+    expect(recoveryOf(missingReason)).toContain('mstar verify unlock-tests --paths <path> --reason "<why>"');
+
+    const partial = await executeCommand("verify.unlock-tests", {
+      paths: "a.test.ts",
+      reason: "contract expanded per revised G1",
+      actor: "pm",
+      harness: f.harness,
+    }, ctx);
+    expect(partial.status).toBe("ok");
+    const partialData = dataOf(partial) as {
+      unlocked: string[];
+      manifest: { paths: string[]; unlocked_records: Array<{ path: string; reason: string; actor: string; timestamp: string }> };
+    };
+    expect(partialData.unlocked).toEqual(["a.test.ts"]);
+    expect(partialData.manifest.paths).toEqual(["b.test.ts"]);
+    expect(partialData.manifest.unlocked_records).toHaveLength(1);
+    expect(partialData.manifest.unlocked_records[0]).toMatchObject({
+      path: "a.test.ts",
+      reason: "contract expanded per revised G1",
+      actor: "pm",
+    });
+
+    const all = await executeCommand("verify.unlock-tests", {
+      all: true,
+      reason: "plan P-001 completed",
+      actor: "pm",
+      harness: f.harness,
+    }, ctx);
+    expect(all.status).toBe("ok");
+    const allData = dataOf(all) as { unlocked: string[]; manifest: { paths: string[]; unlocked_records: unknown[] } };
+    expect(allData.unlocked).toEqual(["b.test.ts"]);
+    expect(allData.manifest.paths).toEqual([]);
+    expect(allData.manifest.unlocked_records).toHaveLength(2);
+
+    const badInput = await executeCommand("verify.unlock-tests", {
+      actor: "",
+      harness: f.harness,
+    }, ctx);
+    expect(badInput.code).toBe("command.invalid-input");
+  });
+
+  test("verify.record stores --ability-to-fail and renders it in digest.md", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+
+    const rec = await executeCommand("verify.record", {
+      workflow: "wf-atf",
+      cp: "CP1",
+      verdict: "on-track",
+      summary: "checked flow",
+      abilityToFail: "fails when HTTP status deviates from 200",
+      harness: f.harness,
+    }, ctx);
+    expect(rec.status).toBe("ok");
+    const recData = dataOf(rec) as { attempt: { ability_to_fail: string | null }; digest_path: string };
+    expect(recData.attempt.ability_to_fail).toBe("fails when HTTP status deviates from 200");
+    const digest = readFileSync(recData.digest_path, "utf8");
+    expect(digest).toContain("Ability-to-Fail");
+    expect(digest).toContain("fails when HTTP status deviates from 200");
+  });
+
+  test("verify.bootstrap scaffolds verify-<app>, skips existing files without --force, and overwrites with --force", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+
+    const badInput = await executeCommand("verify.bootstrap", {
+      projectDir: "relative/path",
+      harness: f.harness,
+    }, ctx);
+    expect(badInput.code).toBe("command.invalid-input");
+
+    const bad = await executeCommand("verify.bootstrap", {
+      projectDir: f.root,
+      app: "../escape",
+      harness: f.harness,
+    }, ctx);
+    expect(bad.status).toBe("refused");
+    expect(bad.code).toBe("verify.invalid-input");
+
+    const first = await executeCommand("verify.bootstrap", {
+      projectDir: f.root,
+      app: "SampleApp",
+      harness: f.harness,
+    }, ctx);
+    expect(first.status).toBe("ok");
+    const firstData = dataOf(first) as { app: string; skill_name: string; created: string[]; skipped: string[]; target_dir: string };
+    expect(firstData.app).toBe("sampleapp");
+    expect(firstData.skill_name).toBe("verify-sampleapp");
+    expect(firstData.created).toHaveLength(2);
+
+    const skillPath = path.join(firstData.target_dir, "SKILL.md");
+    writeFileSync(skillPath, "keep-me\n", "utf8");
+
+    const second = await executeCommand("verify.bootstrap", {
+      projectDir: f.root,
+      app: "sampleapp",
+      harness: f.harness,
+    }, ctx);
+    expect(second.status).toBe("ok");
+    const secondData = dataOf(second) as { created: string[]; skipped: string[]; conflicts: string[]; warnings: string[] };
+    expect(secondData.created).toEqual([]);
+    expect(secondData.conflicts).toContain(skillPath);
+    expect(secondData.warnings.some((w) => w.includes("--force"))).toBe(true);
+    expect(readFileSync(skillPath, "utf8")).toBe("keep-me\n");
+
+    const forced = await executeCommand("verify.bootstrap", {
+      projectDir: f.root,
+      app: "sampleapp",
+      force: true,
+      harness: f.harness,
+    }, ctx);
+    expect(forced.status).toBe("ok");
+    expect((dataOf(forced) as { created: string[] }).created).toHaveLength(2);
+    expect(readFileSync(skillPath, "utf8")).toContain("sync_commit:");
+  });
+
+  test("verify.doctor reports missing and scaffolded verify-<app> state", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+
+    const missing = await executeCommand("verify.doctor", {
+      projectDir: f.root,
+      app: "doctorapp",
+      harness: f.harness,
+    }, ctx);
+    expect(missing.status).toBe("ok");
+    const missingData = dataOf(missing) as { ok: boolean; next: string[][] };
+    expect(missingData.ok).toBe(false);
+    expect(missingData.next[0]).toContain("bootstrap");
+
+    const bad = await executeCommand("verify.doctor", {
+      projectDir: f.root,
+      app: "../escape",
+      harness: f.harness,
+    }, ctx);
+    expect(bad.status).toBe("refused");
+    expect(bad.code).toBe("verify.invalid-input");
+
+    await executeCommand("verify.bootstrap", {
+      projectDir: f.root,
+      app: "doctorapp",
+      harness: f.harness,
+    }, ctx);
+
+    const found = await executeCommand("verify.doctor", {
+      projectDir: f.root,
+      harness: f.harness,
+    }, ctx);
+    expect(found.status).toBe("ok");
+    const foundData = dataOf(found) as { app: string; checks: Array<{ id: string; ok: boolean }> };
+    expect(foundData.app).toBe("doctorapp");
+    expect(foundData.checks.find((c) => c.id === "skill-md")?.ok).toBe(true);
+    expect(foundData.checks.find((c) => c.id === "isolation-cues")?.ok).toBe(true);
+  });
+
+  test("verify.journey runs hermetic commands, refuses unit-only probes, records ability-to-fail, and emits memos on failure", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+
+    const badInput = await executeCommand("verify.journey", {
+      workflow: "wf-j-cmd",
+      scenario: "",
+      harness: f.harness,
+    }, ctx);
+    expect(badInput.code).toBe("command.invalid-input");
+
+    const refused = await executeCommand("verify.journey", {
+      workflow: "wf-j-cmd",
+      scenario: "S1",
+      command: "bun test packages/engine/src/unit.test.ts",
+      harness: f.harness,
+    }, ctx);
+    expect(refused.status).toBe("refused");
+    expect(refused.code).toBe("verify.invalid-input");
+
+    const passed = await executeCommand("verify.journey", {
+      workflow: "wf-j-cmd",
+      scenario: "S1",
+      command: 'test "$MSTAR_HERMETIC" = "1" && echo ok',
+      abilityToFail: "fails when MSTAR_HERMETIC is unset",
+      harness: f.harness,
+    }, ctx);
+    expect(passed.status).toBe("ok");
+    const passedData = dataOf(passed) as { outcome: string; exit_code: number; ability_to_fail: string | null; memo: unknown };
+    expect(passedData.outcome).toBe("passed");
+    expect(passedData.exit_code).toBe(0);
+    expect(passedData.ability_to_fail).toBe("fails when MSTAR_HERMETIC is unset");
+    expect(passedData.memo).toBeNull();
+
+    const failed = await executeCommand("verify.journey", {
+      workflow: "wf-j-cmd",
+      scenario: "S2",
+      command: "echo broken >&2 && exit 2",
+      abilityToFail: "exits 2 on regression",
+      harness: f.harness,
+    }, ctx);
+    expect(failed.status).toBe("ok");
+    const failedData = dataOf(failed) as { outcome: string; exit_code: number; memo: { memo_id: string } | null; digest_path: string };
+    expect(failedData.outcome).toBe("failed");
+    expect(failedData.exit_code).toBe(2);
+    expect(failedData.memo).not.toBeNull();
+    expect(readFileSync(failedData.digest_path, "utf8")).toContain("exits 2 on regression");
+  });
 });

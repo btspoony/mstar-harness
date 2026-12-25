@@ -3,6 +3,7 @@
  * filesystem-backed verification runtime under <harnessRoot>/evidence/<workflowId>/
  * (or <harnessRoot>/evidence/<workflowId>/<planId>/ when planId differs from workflowId).
  */
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -28,6 +29,7 @@ import { gitOutput } from "../../kernel/git-probe.js";
 import { resolveLanguagePreferences } from "../../kernel/language.js";
 import type { ProcessLanguage } from "../../kernel/mstarc.js";
 import { assertSafePathComponent } from "../../kernel/path.js";
+import { SymlinkResolutionError, landedPathOf } from "./host-gate-paths.js";
 
 export const VERIFICATION_VERDICTS = [
   "on-track",
@@ -104,6 +106,7 @@ export type VerificationAttempt = {
   counterexample: string | null;
   gap: string | null;
   reusable_l4_scope: string | null;
+  ability_to_fail?: string | null;
   recorded_at: string;
 };
 
@@ -225,6 +228,7 @@ export type RecordVerificationInput = {
   counterexample?: string;
   gap?: string;
   scope?: string;
+  abilityToFail?: string;
   goal?: string;
   goalFile?: string;
   prototypeRevision?: string;
@@ -1156,21 +1160,21 @@ function renderDigest(manifest: VerificationManifest, lang: ProcessLanguage = "e
     isZh ? "## \u9A8C\u8BC1\u5C1D\u8BD5" : "## Attempts",
     "",
     isZh
-      ? "| \u5C1D\u8BD5 ID | \u68C0\u67E5\u70B9 | CP SHA | \u5224\u5B9A | \u76F2\u5305 | \u62A5\u544A | \u6458\u8981 | \u53CD\u4F8B / \u7F3A\u53E3 | L4 \u8303\u56F4 | \u8BB0\u5F55\u65F6\u95F4 |"
-      : "| Attempt | CP | CP SHA | Verdict | Packet | Report | Summary | Counterexample / Gap | L4 Scope | Recorded At |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+      ? "| \u5C1D\u8BD5 ID | \u68C0\u67E5\u70B9 | CP SHA | \u5224\u5B9A | \u76F2\u5305 | \u62A5\u544A | \u6458\u8981 | \u53CD\u4F8B / \u7F3A\u53E3 | L4 \u8303\u56F4 | \u53EF\u8BC1\u4F2A\u8BC1\u636E | \u8BB0\u5F55\u65F6\u95F4 |"
+      : "| Attempt | CP | CP SHA | Verdict | Packet | Report | Summary | Counterexample / Gap | L4 Scope | Ability-to-Fail | Recorded At |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   if (manifest.attempts.length === 0) {
     lines.push(
       isZh
-        ? "| - | - | - | - | - | - | - | \u6682\u65E0\u8BB0\u5F55 | - | - |"
-        : "| - | - | - | - | - | - | - | No attempts recorded | - | - |",
+        ? "| - | - | - | - | - | - | - | \u6682\u65E0\u8BB0\u5F55 | - | - | - |"
+        : "| - | - | - | - | - | - | - | No attempts recorded | - | - | - |",
     );
   } else {
     for (const attempt of manifest.attempts) {
       const note = attempt.counterexample ?? attempt.gap ?? "-";
       lines.push(
-        `| ${cell(attempt.attempt_id)} | ${cell(attempt.cp)} | ${cell(attempt.cp_sha)} | ${cell(attempt.verdict)} | ${cell(attempt.packet_path)} | ${cell(attempt.report_path)} | ${cell(attempt.summary)} | ${cell(note)} | ${cell(attempt.reusable_l4_scope)} | ${cell(attempt.recorded_at)} |`,
+        `| ${cell(attempt.attempt_id)} | ${cell(attempt.cp)} | ${cell(attempt.cp_sha)} | ${cell(attempt.verdict)} | ${cell(attempt.packet_path)} | ${cell(attempt.report_path)} | ${cell(attempt.summary)} | ${cell(note)} | ${cell(attempt.reusable_l4_scope)} | ${cell(attempt.ability_to_fail ?? null)} | ${cell(attempt.recorded_at)} |`,
       );
     }
   }
@@ -1794,6 +1798,10 @@ function preparePlanManifestState(args: {
   } else {
     declaredCheckpoints = parseDeclaredCheckpoints(body, args.warnings);
     baseSha = baseSha ?? fallbackBaseSha;
+  }
+
+  if (surface === "behavioral") {
+    warnUnitOnlyBehavioralProbes(body, asyncConfig, cadence, args.workflowId, args.warnings);
   }
 
   return {
@@ -2522,6 +2530,7 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       counterexample: input.counterexample?.trim() || null,
       gap: input.gap?.trim() || null,
       reusable_l4_scope: input.scope?.trim() || (input.verdict === "on-track" ? cp : null),
+      ability_to_fail: input.abilityToFail?.trim() || null,
       recorded_at: now,
     };
     manifest.attempts.push(attempt);
@@ -3257,5 +3266,1116 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
     gate,
     warnings,
     next,
+  };
+}
+
+export const LOCKED_PATHS_MANIFEST_REL = ".mstar/locked-paths.json";
+
+export type LockedPathUnlockRecord = {
+  path: string;
+  reason: string;
+  actor: string;
+  timestamp: string;
+};
+
+export type LockedPathsManifest = {
+  paths: string[];
+  reason?: string;
+  unlocked_records?: LockedPathUnlockRecord[];
+};
+
+export type LockVerificationTestsInput = {
+  harnessRoot: string;
+  paths: string[];
+  reason?: string;
+  cwd?: string;
+};
+
+export type LockVerificationTestsResult = {
+  manifest_path: string;
+  manifest: LockedPathsManifest;
+  added: string[];
+  already_locked: string[];
+  repo_root: string;
+};
+
+export type UnlockVerificationTestsInput = {
+  harnessRoot: string;
+  paths?: string[];
+  all?: boolean;
+  reason: string;
+  actor?: string;
+  cwd?: string;
+};
+
+export type UnlockVerificationTestsResult = {
+  manifest_path: string;
+  manifest: LockedPathsManifest;
+  unlocked: string[];
+  not_locked: string[];
+  repo_root: string;
+};
+
+const UNLOCK_RECORD_FIELDS = ["path", "reason", "actor", "timestamp"] as const;
+const LOCK_DEFAULT_REASON = "locked acceptance contract";
+const UNLOCK_USAGE_HINT = 'mstar verify unlock-tests --paths <path> --reason "<why>"';
+const MANIFEST_REPAIR_HINT = `Repair or remove ${LOCKED_PATHS_MANIFEST_REL} (or run ${UNLOCK_USAGE_HINT} once valid).`;
+
+function resolveLockHarnessRoot(harnessRoot: string): string {
+  if (typeof harnessRoot !== "string" || harnessRoot.trim() === "") {
+    throw new VerificationError("verify.invalid-input", "harnessRoot must be a non-empty path.", { field: "harnessRoot" });
+  }
+  return resolve(harnessRoot);
+}
+
+function resolveLockRepoRoot(resolvedHarness: string, cwd?: string): { repoRoot: string; canonicalRepoRoot: string } {
+  const harnessParent = dirname(resolvedHarness);
+  let repoRoot = harnessParent;
+  if (basename(resolvedHarness) !== ".mstar") {
+    const probeDir = cwd !== undefined && cwd.trim() !== "" ? resolve(cwd) : harnessParent;
+    try {
+      const out = gitOutput(probeDir, ["rev-parse", "--show-toplevel"]);
+      const toplevel = out?.toString("utf8").trim() ?? "";
+      if (toplevel !== "") repoRoot = resolve(toplevel);
+    } catch {
+      repoRoot = harnessParent;
+    }
+  }
+  let canonicalRepoRoot: string;
+  try {
+    canonicalRepoRoot = landedPathOf(repoRoot);
+  } catch (error) {
+    if (error instanceof SymlinkResolutionError) {
+      throw new VerificationError("verify.invalid-input", `Repository root symlink resolution failed: ${error.message}`, {
+        repo_root: repoRoot,
+      });
+    }
+    throw error;
+  }
+  return { repoRoot, canonicalRepoRoot };
+}
+
+function hasParentTraversalSegment(rawPath: string): boolean {
+  return rawPath.replace(/\\/g, "/").split("/").includes("..");
+}
+
+function hasTrailingSeparator(rawPath: string): boolean {
+  return rawPath.endsWith("/") || (sep !== "/" && rawPath.endsWith(sep));
+}
+
+function normalizeLockedRepoPath(
+  rawInput: string,
+  repoRoot: string,
+  canonicalRepoRoot: string,
+  field: string,
+): string {
+  if (typeof rawInput !== "string" || rawInput.trim() === "") {
+    throw new VerificationError("verify.invalid-input", `${field} entries must be non-empty paths.`, {
+      field,
+      value: rawInput,
+    });
+  }
+  const trimmed = rawInput.trim();
+  const trailingSlash = hasTrailingSeparator(trimmed);
+  if (hasParentTraversalSegment(trimmed)) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `Path "${trimmed}" contains parent traversal (..) and cannot be locked or unlocked.`,
+      { field, path: trimmed, repo_root: repoRoot },
+    );
+  }
+
+  const absPath = resolve(isAbsolute(trimmed) ? trimmed : join(repoRoot, trimmed));
+  const insideRepoRoot = isSameOrInsideDir(absPath, repoRoot);
+  const insideCanonicalRoot = isSameOrInsideDir(absPath, canonicalRepoRoot);
+  if (!insideRepoRoot && !insideCanonicalRoot) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `Path "${trimmed}" resolves outside repository root ${repoRoot}.`,
+      { field, path: trimmed, resolved_path: absPath, repo_root: repoRoot },
+    );
+  }
+
+  let canonicalTarget: string;
+  try {
+    canonicalTarget = landedPathOf(absPath);
+  } catch (error) {
+    if (error instanceof SymlinkResolutionError) {
+      throw new VerificationError(
+        "verify.invalid-input",
+        `Path "${trimmed}" failed symlink resolution: ${error.message}`,
+        { field, path: trimmed, resolved_path: absPath },
+      );
+    }
+    throw error;
+  }
+
+  if (!isSameOrInsideDir(canonicalTarget, canonicalRepoRoot)) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `Path "${trimmed}" resolves via symlink outside repository root ${repoRoot} (${canonicalTarget}).`,
+      { field, path: trimmed, resolved_path: canonicalTarget, repo_root: repoRoot },
+    );
+  }
+
+  const lexicalBase = insideRepoRoot ? repoRoot : canonicalRepoRoot;
+  const rel = relative(lexicalBase, absPath).split(sep).join("/").replace(/\/+$/, "");
+  if (rel === "" || rel === ".") {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `Path "${trimmed}" refers to the repository root itself; specify file or subdirectory paths.`,
+      { field, path: trimmed, repo_root: repoRoot },
+    );
+  }
+  return trailingSlash ? `${rel}/` : rel;
+}
+
+function lockMatchKey(normalizedPath: string): string {
+  return normalizeForBoundaryCompare(normalizedPath.replace(/\/+$/, ""));
+}
+
+function validateLockedPathsManifest(parsed: unknown, manifestPath: string): LockedPathsManifest {
+  const invalid = (detail: string): VerificationError =>
+    new VerificationError(
+      "verify.invalid-input",
+      `${LOCKED_PATHS_MANIFEST_REL} is invalid (${detail}). ${MANIFEST_REPAIR_HINT}`,
+      { manifest_path: manifestPath, detail },
+    );
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw invalid("manifest root must be a JSON object");
+  }
+  const record = parsed as Record<string, unknown>;
+  if (!Array.isArray(record.paths)) {
+    throw invalid("manifest field paths must be an array of non-empty strings");
+  }
+  const paths: string[] = [];
+  for (const item of record.paths) {
+    if (typeof item !== "string" || item.trim() === "") {
+      throw invalid("every entry in paths must be a non-empty string");
+    }
+    paths.push(item.trim());
+  }
+  let reason: string | undefined;
+  if (record.reason !== undefined) {
+    if (typeof record.reason !== "string") {
+      throw invalid("manifest field reason must be a string when provided");
+    }
+    reason = record.reason;
+  }
+  let unlockedRecords: LockedPathUnlockRecord[] | undefined;
+  if (record.unlocked_records !== undefined) {
+    if (!Array.isArray(record.unlocked_records)) {
+      throw invalid("manifest field unlocked_records must be an array when provided");
+    }
+    unlockedRecords = [];
+    for (const entry of record.unlocked_records) {
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+        throw invalid("every entry in unlocked_records must be a JSON object");
+      }
+      const item = entry as Record<string, unknown>;
+      for (const field of UNLOCK_RECORD_FIELDS) {
+        if (typeof item[field] !== "string" || item[field].trim() === "") {
+          throw invalid(`every entry in unlocked_records must have a non-empty string field ${field}`);
+        }
+      }
+      unlockedRecords.push({
+        path: (item.path as string).trim(),
+        reason: (item.reason as string).trim(),
+        actor: (item.actor as string).trim(),
+        timestamp: (item.timestamp as string).trim(),
+      });
+    }
+  }
+  return {
+    paths,
+    ...(reason === undefined ? {} : { reason }),
+    ...(unlockedRecords === undefined ? {} : { unlocked_records: unlockedRecords }),
+  };
+}
+
+function readLockedPathsManifest(manifestPath: string): LockedPathsManifest | null {
+  try {
+    lstatSync(manifestPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw new VerificationError(
+      "verify.invalid-input",
+      `${LOCKED_PATHS_MANIFEST_REL} could not be accessed (${(error as Error).message}). ${MANIFEST_REPAIR_HINT}`,
+      { manifest_path: manifestPath },
+    );
+  }
+
+  let raw: string;
+  try {
+    const st = statSync(manifestPath);
+    if (!st.isFile()) {
+      throw new VerificationError(
+        "verify.invalid-input",
+        `${LOCKED_PATHS_MANIFEST_REL} is not a regular file. ${MANIFEST_REPAIR_HINT}`,
+        { manifest_path: manifestPath },
+      );
+    }
+    raw = readFileSync(manifestPath, "utf8");
+  } catch (error) {
+    if (error instanceof VerificationError) throw error;
+    throw new VerificationError(
+      "verify.invalid-input",
+      `${LOCKED_PATHS_MANIFEST_REL} could not be read (${(error as Error).message}). ${MANIFEST_REPAIR_HINT}`,
+      { manifest_path: manifestPath },
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `${LOCKED_PATHS_MANIFEST_REL} is not valid JSON (${(error as Error).message}). ${MANIFEST_REPAIR_HINT}`,
+      { manifest_path: manifestPath },
+    );
+  }
+  return validateLockedPathsManifest(parsed, manifestPath);
+}
+
+/** Add one or more repo-contained paths to <harnessRoot>/locked-paths.json atomically. */
+export function lockVerificationTests(input: LockVerificationTestsInput): LockVerificationTestsResult {
+  const resolvedHarness = resolveLockHarnessRoot(input.harnessRoot);
+  if (!Array.isArray(input.paths) || input.paths.length === 0) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      'Provide at least one path to lock. Run: mstar verify lock-tests --paths <p1,p2,...> --reason "<why>"',
+      { field: "paths" },
+    );
+  }
+  const { repoRoot, canonicalRepoRoot } = resolveLockRepoRoot(resolvedHarness, input.cwd);
+  const normalizedRequested = input.paths.map((entry) =>
+    normalizeLockedRepoPath(entry, repoRoot, canonicalRepoRoot, "paths"),
+  );
+
+  const manifestPath = resolve(resolvedHarness, "locked-paths.json");
+  const existing = readLockedPathsManifest(manifestPath);
+  const existingPaths = existing?.paths ?? [];
+  const merged = new Set<string>(existingPaths);
+  const seenRequested = new Set<string>();
+  const added: string[] = [];
+  const alreadyLocked: string[] = [];
+
+  for (const relPath of normalizedRequested) {
+    if (seenRequested.has(relPath)) continue;
+    seenRequested.add(relPath);
+    if (merged.has(relPath)) {
+      alreadyLocked.push(relPath);
+    } else {
+      merged.add(relPath);
+      added.push(relPath);
+    }
+  }
+
+  const trimmedReason = input.reason === undefined ? "" : input.reason.trim();
+  const existingReason = existing?.reason === undefined ? "" : existing.reason.trim();
+  const reason = trimmedReason !== "" ? trimmedReason : existingReason !== "" ? existingReason : LOCK_DEFAULT_REASON;
+
+  const manifest: LockedPathsManifest = {
+    paths: [...merged].sort(),
+    reason,
+    ...(existing?.unlocked_records === undefined ? {} : { unlocked_records: existing.unlocked_records }),
+  };
+
+  mkdirSync(dirname(manifestPath), { recursive: true });
+  writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+
+  return {
+    manifest_path: manifestPath,
+    manifest,
+    added,
+    already_locked: alreadyLocked,
+    repo_root: repoRoot,
+  };
+}
+
+/** Remove locked paths from <harnessRoot>/locked-paths.json and append unlock audit records. */
+export function unlockVerificationTests(input: UnlockVerificationTestsInput): UnlockVerificationTestsResult {
+  const resolvedHarness = resolveLockHarnessRoot(input.harnessRoot);
+  const trimmedReason = typeof input.reason === "string" ? input.reason.trim() : "";
+  if (trimmedReason === "") {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `Unlocking verification tests requires a non-empty reason. Run: ${UNLOCK_USAGE_HINT}`,
+      { field: "reason" },
+    );
+  }
+
+  const unlockAll = input.all === true;
+  const rawPaths = input.paths ?? [];
+  if (!Array.isArray(rawPaths)) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `paths must be an array of strings. Run: ${UNLOCK_USAGE_HINT}`,
+      { field: "paths" },
+    );
+  }
+  if (!unlockAll && rawPaths.length === 0) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `Specify --paths <p1,p2,...> or --all to unlock verification tests. Run: ${UNLOCK_USAGE_HINT}`,
+      { field: "paths" },
+    );
+  }
+
+  const { repoRoot, canonicalRepoRoot } = resolveLockRepoRoot(resolvedHarness, input.cwd);
+  const manifestPath = resolve(resolvedHarness, "locked-paths.json");
+  const existing = readLockedPathsManifest(manifestPath);
+  if (existing === null) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `No lock manifest exists at ${manifestPath}; nothing to unlock.`,
+      { manifest_path: manifestPath },
+    );
+  }
+
+  let remaining: string[];
+  const unlocked: string[] = [];
+  const notLocked: string[] = [];
+
+  if (unlockAll) {
+    unlocked.push(...existing.paths);
+    remaining = [];
+  } else {
+    const normalizedTargets = rawPaths.map((entry) =>
+      normalizeLockedRepoPath(entry, repoRoot, canonicalRepoRoot, "paths"),
+    );
+    const requestedKeys = new Set<string>();
+    const uniqueTargets: Array<{ rel: string; key: string }> = [];
+    for (const rel of normalizedTargets) {
+      const key = lockMatchKey(rel);
+      if (requestedKeys.has(key)) continue;
+      requestedKeys.add(key);
+      uniqueTargets.push({ rel, key });
+    }
+
+    const matchedKeys = new Set<string>();
+    remaining = [];
+    for (const existingEntry of existing.paths) {
+      const key = lockMatchKey(existingEntry);
+      if (requestedKeys.has(key)) {
+        matchedKeys.add(key);
+        unlocked.push(existingEntry);
+      } else {
+        remaining.push(existingEntry);
+      }
+    }
+    for (const target of uniqueTargets) {
+      if (!matchedKeys.has(target.key)) {
+        notLocked.push(target.rel);
+      }
+    }
+  }
+
+  const actor =
+    (typeof input.actor === "string" ? input.actor.trim() : "") ||
+    process.env.MSTAR_ACTOR?.trim() ||
+    process.env.MSTAR_HOST_SESSION_ID?.trim() ||
+    "operator";
+  const timestamp = new Date().toISOString();
+  const nextRecords: LockedPathUnlockRecord[] = [
+    ...(existing.unlocked_records ?? []),
+    ...unlocked.map((entry) => ({ path: entry, reason: trimmedReason, actor, timestamp })),
+  ];
+
+  const manifest: LockedPathsManifest = {
+    paths: remaining,
+    ...(existing.reason === undefined ? {} : { reason: existing.reason }),
+    ...(nextRecords.length > 0 || existing.unlocked_records !== undefined
+      ? { unlocked_records: nextRecords }
+      : {}),
+  };
+
+  mkdirSync(dirname(manifestPath), { recursive: true });
+  writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+
+  return {
+    manifest_path: manifestPath,
+    manifest,
+    unlocked,
+    not_locked: notLocked,
+    repo_root: repoRoot,
+  };
+}
+
+export type BehavioralProbeCheck = {
+  downgraded: boolean;
+  reason: string | null;
+  matched: string | null;
+};
+
+const BEHAVIORAL_PROBE_ALLOWLIST_RE =
+  /(?:^|[\s"'=/])(?:dist|build|bin)\/|(?<!\.(?:test|spec))\.(?:mjs|cjs)\b|(?:^|[\s"'=/])packages\/cli\/test\/|(?:^|[\s"'/])test\/|\b(?:contract|integration|hermetic|e2e|playwright|cypress|puppeteer)\b|\bcurl\s+|https?:\/\/|(?:^|[\s;|&])mstar\s+/i;
+
+const UNIT_RUNNER_RE =
+  /(?:^|[\s;|&])(?:bun\s+test|vitest|jest|mocha|pytest|go\s+test|cargo\s+test|npm\s+test|pnpm\s+test|yarn\s+test|node\s+--test)\b/i;
+
+const UNIT_TARGET_RE =
+  /(?:^|[\s"'=/])src\/|\.(?:test|spec)\.[a-z0-9]+\b|\btest_[a-z0-9_]+\.py\b|--unit\b|\bunit\b/i;
+
+/** Flag pure unit-test runners masquerading as behavioral probes without rejecting real built/integration/E2E commands. */
+export function detectUnitOnlyBehavioralProbe(command: string): BehavioralProbeCheck {
+  const trimmed = typeof command === "string" ? command.trim() : "";
+  if (trimmed === "" || isPlaceholder(trimmed) || trimmed.toLowerCase() === "unspecified") {
+    return {
+      downgraded: true,
+      reason: "probe is empty or placeholder",
+      matched: trimmed || "<empty>",
+    };
+  }
+  if (BEHAVIORAL_PROBE_ALLOWLIST_RE.test(trimmed)) {
+    return { downgraded: false, reason: null, matched: null };
+  }
+  const runnerMatch = UNIT_RUNNER_RE.exec(trimmed);
+  const targetMatch = UNIT_TARGET_RE.exec(trimmed);
+  if (runnerMatch !== null && targetMatch !== null) {
+    return {
+      downgraded: true,
+      reason: "unit-test runner targets src/ or unit test files without a built artifact, integration, or hermetic E2E surface",
+      matched: trimmed,
+    };
+  }
+  return { downgraded: false, reason: null, matched: null };
+}
+
+function warnUnitOnlyBehavioralProbes(
+  body: string,
+  asyncConfig: VerificationAsyncConfig | null,
+  cadence: VerificationCadence,
+  workflowId: string,
+  warnings: string[],
+): void {
+  const section = extractLevel2SectionVisible(body, "Verification Checkpoints");
+  if (section !== null) {
+    const pattern = /^\s*[-*+]\s+(CP\d+)\s*:\s*(\S.*)$/i;
+    for (const line of section) {
+      const match = pattern.exec(line);
+      if (match === null) continue;
+      const id = match[1]!.toUpperCase();
+      const rest = match[2]!.trim();
+      const probeMatch = /(?:^|;)\s*probe\s*=\s*([^;]*)/i.exec(rest);
+      if (probeMatch === null) continue;
+      const probeVal = probeMatch[1]!.trim();
+      const check = detectUnitOnlyBehavioralProbe(probeVal);
+      if (check.downgraded) {
+        warnings.push(
+          `Behavioral checkpoint ${id} probe appears downgraded (${check.reason}): "${check.matched}". ` +
+          `Recover with a real built artifact, contract/integration test, or hermetic E2E probe via: ` +
+          `mstar verify journey --workflow ${workflowId} --scenario ${id} --command "<hermetic-cmd>"`,
+        );
+      }
+    }
+  }
+  if (cadence === "async-sidecar" && asyncConfig !== null) {
+    const check = detectUnitOnlyBehavioralProbe(asyncConfig.probe);
+    if (check.downgraded) {
+      warnings.push(
+        `Behavioral async_config.probe appears downgraded (${check.reason}): "${check.matched}". ` +
+        `Recover with a real built artifact, contract/integration test, or hermetic E2E probe via: ` +
+        `mstar verify journey --workflow ${workflowId} --scenario <id> --command "<hermetic-cmd>"`,
+      );
+    }
+  }
+}
+
+export type BootstrapVerificationInput = {
+  harnessRoot: string;
+  projectDir?: string;
+  app?: string;
+  force?: boolean;
+  cwd?: string;
+};
+
+export type BootstrapVerificationResult = {
+  app: string;
+  skill_name: string;
+  root: string;
+  target_dir: string;
+  sync_commit: string;
+  created: string[];
+  skipped: string[];
+  conflicts: string[];
+  warnings: string[];
+  next: string[][];
+};
+
+function resolveProjectDir(harnessRoot: string, projectDir?: string, cwd?: string): string {
+  const resolvedHarness = resolveLockHarnessRoot(harnessRoot);
+  if (projectDir !== undefined) {
+    const trimmed = projectDir.trim();
+    if (trimmed === "") {
+      throw new VerificationError("verify.invalid-input", "projectDir must be a non-empty path.", {
+        field: "projectDir",
+      });
+    }
+    return resolve(trimmed);
+  }
+  if (cwd !== undefined && cwd.trim() !== "") {
+    return resolve(cwd);
+  }
+  return dirname(resolvedHarness);
+}
+
+function normalizeVerifyAppName(projectDir: string, rawApp?: string): string {
+  if (rawApp !== undefined) {
+    const trimmed = rawApp.trim();
+    if (trimmed === "") {
+      throw new VerificationError("verify.invalid-input", "app must be a non-empty slug.", { field: "app" });
+    }
+    safeComponent(trimmed, "app");
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(trimmed)) {
+      throw new VerificationError(
+        "verify.invalid-input",
+        `Invalid app name "${trimmed}". Use alphanumeric characters, hyphens, or underscores only.`,
+        { field: "app", value: trimmed },
+      );
+    }
+    return trimmed.toLowerCase();
+  }
+  const base = basename(projectDir).toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+  return base !== "" ? base : "app";
+}
+
+function assertContainedTargetPath(projectDir: string, candidatePath: string, field: string): string {
+  let canonicalRoot: string;
+  let canonicalTarget: string;
+  try {
+    canonicalRoot = landedPathOf(projectDir);
+    canonicalTarget = landedPathOf(candidatePath);
+  } catch (error) {
+    if (error instanceof SymlinkResolutionError) {
+      throw new VerificationError(
+        "verify.invalid-input",
+        `Path "${candidatePath}" failed symlink resolution: ${error.message}`,
+        { field, path: candidatePath },
+      );
+    }
+    throw error;
+  }
+  if (!isSameOrInsideDir(canonicalTarget, canonicalRoot)) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `Path "${candidatePath}" resolves outside project directory ${projectDir}.`,
+      { field, path: candidatePath, resolved_path: canonicalTarget, project_dir: projectDir },
+    );
+  }
+  return candidatePath;
+}
+
+function renderBootstrapSkillMd(app: string, skillName: string, syncCommit: string): string {
+  return [
+    "---",
+    `name: ${skillName}`,
+    `description: Hermetic local behavioral verification checklist and journey runner guide for ${app}.`,
+    `sync_commit: ${syncCommit}`,
+    "---",
+    "",
+    `# ${skillName}`,
+    "",
+    "Hermetic local verification checklist. Run against local isolated instances only; never send traffic to production or use real user accounts.",
+    "",
+    "## 5-Axis Hermetic Verification Checklist",
+    "",
+    "1. **Isolate port & temp dir**: bind loopback (`127.0.0.1`) on an ephemeral port and store all state inside a disposable temp directory.",
+    "2. **Seed deterministic fixtures**: create synthetic accounts and minimal deterministic data; avoid live production services or real credentials.",
+    "3. **Drive real built surface**: execute the built CLI, server, UI, or contract-integration entrypoint rather than unit tests in `src/`.",
+    "4. **Capture evidence + ability-to-fail proof**: record the journey result and how the probe would fail on regression using `mstar verify journey --ability-to-fail`.",
+    "5. **Teardown & redact**: stop spawned processes, remove the disposable temp directory, and redact tokens or secrets before persisting evidence.",
+    "",
+    "## Feature Map",
+    "",
+    "Maintain scenario-to-path mappings in [features/README.md](features/README.md) and keep `sync_commit` updated when covered surfaces change.",
+    "",
+  ].join("\n");
+}
+
+function renderBootstrapFeaturesReadme(app: string, syncCommit: string): string {
+  return [
+    "---",
+    `sync_commit: ${syncCommit}`,
+    "---",
+    "",
+    `# ${app} Verification Feature Map`,
+    "",
+    "| Feature | Covered paths | Journey scenario | Probe command |",
+    "| --- | --- | --- | --- |",
+    "| Example feature | `src/` | `example-smoke` | `<hermetic-command>` |",
+    "",
+  ].join("\n");
+}
+
+/** Scaffold a hermetic project-local verify-<app> skill directory without overwriting existing files unless force is true. */
+export function bootstrapVerification(input: BootstrapVerificationInput): BootstrapVerificationResult {
+  const projectDir = resolveProjectDir(input.harnessRoot, input.projectDir, input.cwd);
+  const app = normalizeVerifyAppName(projectDir, input.app);
+  const skillName = `verify-${app}`;
+  const targetDir = assertContainedTargetPath(
+    projectDir,
+    join(projectDir, ".agents", "skills", skillName),
+    "targetDir",
+  );
+  const syncCommit = resolveGitHeadSha(projectDir);
+  const force = input.force === true;
+
+  const files: Array<{ path: string; content: string }> = [
+    { path: join(targetDir, "SKILL.md"), content: renderBootstrapSkillMd(app, skillName, syncCommit) },
+    { path: join(targetDir, "features", "README.md"), content: renderBootstrapFeaturesReadme(app, syncCommit) },
+  ];
+
+  const created: string[] = [];
+  const skipped: string[] = [];
+  const conflicts: string[] = [];
+  const warnings: string[] = [];
+
+  for (const file of files) {
+    assertContainedTargetPath(projectDir, file.path, "targetFile");
+    if (existsSync(file.path) && !force) {
+      skipped.push(file.path);
+      conflicts.push(file.path);
+      warnings.push(`Skipped existing file without overwriting: ${file.path}. Pass --force to overwrite.`);
+      continue;
+    }
+    mkdirSync(dirname(file.path), { recursive: true });
+    writeFileAtomic(file.path, file.content);
+    created.push(file.path);
+  }
+
+  return {
+    app,
+    skill_name: skillName,
+    root: projectDir,
+    target_dir: targetDir,
+    sync_commit: syncCommit,
+    created,
+    skipped,
+    conflicts,
+    warnings,
+    next: [["mstar", "verify", "doctor", "--project-dir", projectDir, "--app", app]],
+  };
+}
+
+export type DoctorVerificationCheck = {
+  id: string;
+  ok: boolean;
+  detail: string;
+};
+
+export type DoctorVerificationInput = {
+  harnessRoot: string;
+  projectDir?: string;
+  app?: string;
+  coveredPaths?: string[];
+  cwd?: string;
+};
+
+export type DoctorVerificationResult = {
+  ok: boolean;
+  app: string | null;
+  root: string;
+  target_dir: string | null;
+  sync_commit: string | null;
+  head_sha: string | null;
+  drifted_files: string[];
+  checks: DoctorVerificationCheck[];
+  warnings: string[];
+  next: string[][];
+};
+
+function parseCoveredPathsFromFeaturesReadme(readmePath: string): string[] {
+  if (!existsSync(readmePath)) return [];
+  let content: string;
+  try {
+    content = readFileSync(readmePath, "utf8");
+  } catch {
+    return [];
+  }
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("|") || !trimmed.endsWith("|")) continue;
+    const cols = trimmed.slice(1, -1).split("|").map((c) => c.trim());
+    if (cols.length < 2) continue;
+    const col0 = cols[0]!.toLowerCase();
+    const col1 = cols[1]!;
+    if (col0 === "feature" || /^[-:\s]+$/.test(col1)) continue;
+    for (const part of col1.split(",")) {
+      const cleaned = part.trim().replace(/^`|`$/g, "").replace(/^\.\//, "").replace(/\/+$/, "");
+      if (cleaned === "" || isPlaceholder(cleaned)) continue;
+      if (!seen.has(cleaned)) {
+        seen.add(cleaned);
+        paths.push(cleaned);
+      }
+    }
+  }
+  return paths;
+}
+
+function normalizeCoveredPath(raw: string): string {
+  return raw.trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+}
+
+function matchesCoveredPath(filePath: string, coveredPaths: string[]): boolean {
+  const normalizedFile = filePath.replace(/\\/g, "/").replace(/^\.\//, "");
+  return coveredPaths.some((covered) => {
+    const prefix = normalizeCoveredPath(covered);
+    return prefix !== "" && (normalizedFile === prefix || normalizedFile.startsWith(`${prefix}/`));
+  });
+}
+
+function extractSyncCommit(skillMdContent: string, source = "SKILL.md"): string | null {
+  try {
+    const { frontmatter, body } = extractFrontmatterAndBody(skillMdContent);
+    if (frontmatter.trim() !== "") {
+      const parsed = parseDocumentFrontmatter(frontmatter, source);
+      const fmValue = parsed.sync_commit;
+      if (typeof fmValue === "string" && fmValue.trim() !== "") {
+        return fmValue.trim();
+      }
+    }
+    const bodyMatch = /^\s*(?:[-*+]\s+)?sync_commit\s*:\s*(\S+)/im.exec(body);
+    return bodyMatch?.[1]?.trim() || null;
+  } catch {
+    const fallbackMatch = /^\s*(?:[-*+]\s+)?sync_commit\s*:\s*(\S+)/im.exec(skillMdContent);
+    return fallbackMatch?.[1]?.trim() || null;
+  }
+}
+
+/** Read-only health check for a project-local verify-<app> skill directory, sync_commit drift, and isolation cues. */
+export function doctorVerification(input: DoctorVerificationInput): DoctorVerificationResult {
+  const projectDir = resolveProjectDir(input.harnessRoot, input.projectDir, input.cwd);
+  const skillsRoot = join(projectDir, ".agents", "skills");
+  const headSha = resolveGitHeadShaOrNull(projectDir);
+  const explicitApp = input.app !== undefined ? normalizeVerifyAppName(projectDir, input.app) : null;
+
+  let app: string | null = explicitApp;
+  let targetDir: string | null = null;
+  if (explicitApp !== null) {
+    targetDir = assertContainedTargetPath(
+      projectDir,
+      join(skillsRoot, `verify-${explicitApp}`),
+      "targetDir",
+    );
+  } else if (existsSync(skillsRoot)) {
+    const candidates = readdirSync(skillsRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name.startsWith("verify-") && entry.name.length > "verify-".length)
+      .map((entry) => entry.name)
+      .sort();
+    if (candidates.length > 0) {
+      const picked = candidates[0]!;
+      app = picked.slice("verify-".length);
+      targetDir = assertContainedTargetPath(projectDir, join(skillsRoot, picked), "targetDir");
+    }
+  }
+
+  const bootstrapCmd = ["mstar", "verify", "bootstrap", "--project-dir", projectDir, ...(app !== null ? ["--app", app] : [])];
+  if (targetDir === null || !existsSync(targetDir) || !statSync(targetDir).isDirectory()) {
+    const detail = targetDir !== null
+      ? `Verification skill directory not found: ${targetDir}`
+      : `No verify-* skill directory found under ${skillsRoot}`;
+    return {
+      ok: false,
+      app,
+      root: projectDir,
+      target_dir: targetDir,
+      sync_commit: null,
+      head_sha: headSha,
+      drifted_files: [],
+      checks: [{ id: "skill-dir", ok: false, detail }],
+      warnings: [`${detail}. Run ${bootstrapCmd.join(" ")} to scaffold it.`],
+      next: [bootstrapCmd],
+    };
+  }
+
+  const checks: DoctorVerificationCheck[] = [
+    { id: "skill-dir", ok: true, detail: `Found ${targetDir}` },
+  ];
+  const warnings: string[] = [];
+  const next: string[][] = [];
+  const driftedFiles: string[] = [];
+
+  const skillMdPath = join(targetDir, "SKILL.md");
+  const featuresDirPath = join(targetDir, "features");
+  const hasSkillMd = existsSync(skillMdPath) && statSync(skillMdPath).isFile();
+  const hasFeaturesDir = existsSync(featuresDirPath) && statSync(featuresDirPath).isDirectory();
+  checks.push({
+    id: "skill-md",
+    ok: hasSkillMd,
+    detail: hasSkillMd ? `Found ${skillMdPath}` : `Missing ${skillMdPath}`,
+  });
+  checks.push({
+    id: "features-dir",
+    ok: hasFeaturesDir,
+    detail: hasFeaturesDir ? `Found ${featuresDirPath}` : `Missing ${featuresDirPath}`,
+  });
+  if (!hasSkillMd || !hasFeaturesDir) {
+    warnings.push(`Verification skill is incomplete; run ${bootstrapCmd.join(" ")} to create missing files.`);
+    next.push(bootstrapCmd);
+  }
+
+  let syncCommit: string | null = null;
+  if (hasSkillMd) {
+    const skillMdContent = readFileSync(skillMdPath, "utf8");
+    syncCommit = extractSyncCommit(skillMdContent);
+    if (syncCommit === null || syncCommit === "unpinned") {
+      checks.push({
+        id: "sync-commit",
+        ok: false,
+        detail: syncCommit === null ? "Missing sync_commit in SKILL.md" : "sync_commit is unpinned",
+      });
+      warnings.push("SKILL.md has no pinned sync_commit SHA; update it to a valid git commit SHA.");
+    } else {
+      let resolvedSyncSha: string | null = null;
+      try {
+        const out = gitOutput(projectDir, ["rev-parse", "--verify", `${syncCommit}^{commit}`]);
+        const text = out?.toString("utf8").trim() ?? "";
+        resolvedSyncSha = text !== "" ? text : null;
+      } catch {
+        resolvedSyncSha = null;
+      }
+      if (resolvedSyncSha === null) {
+        checks.push({
+          id: "sync-commit",
+          ok: false,
+          detail: `sync_commit "${syncCommit}" does not resolve to a commit in ${projectDir}`,
+        });
+        warnings.push(`sync_commit "${syncCommit}" could not be resolved in git history.`);
+      } else {
+        checks.push({
+          id: "sync-commit",
+          ok: true,
+          detail: `sync_commit resolves to ${resolvedSyncSha}`,
+        });
+        if (headSha !== null && resolvedSyncSha !== headSha) {
+          const scope =
+            input.coveredPaths !== undefined
+              ? input.coveredPaths.map(normalizeCoveredPath).filter((p) => p !== "")
+              : parseCoveredPathsFromFeaturesReadme(join(featuresDirPath, "README.md"));
+          let changedFiles: string[] = [];
+          try {
+            const out = gitOutput(projectDir, ["diff", "--name-only", `${resolvedSyncSha}..${headSha}`]);
+            changedFiles = (out?.toString("utf8") ?? "")
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter((line) => line !== "");
+          } catch {
+            changedFiles = [];
+            warnings.push(`Failed to diff ${resolvedSyncSha}..${headSha}; verify git history availability.`);
+          }
+          const matched = scope.length > 0 ? changedFiles.filter((file) => matchesCoveredPath(file, scope)) : changedFiles;
+          driftedFiles.push(...matched);
+          if (driftedFiles.length > 0) {
+            checks.push({
+              id: "drift",
+              ok: false,
+              detail: `${driftedFiles.length} file(s) drifted between ${syncCommit} and ${headSha}`,
+            });
+            warnings.push(
+              `${driftedFiles.length} covered file(s) changed since sync_commit ${syncCommit}: review SKILL.md and features/README.md, then update sync_commit.`,
+            );
+          } else {
+            checks.push({
+              id: "drift",
+              ok: true,
+              detail: `No covered-path drift between ${syncCommit} and ${headSha}`,
+            });
+          }
+        } else {
+          checks.push({
+            id: "drift",
+            ok: true,
+            detail: headSha === null ? "No git HEAD available for drift comparison" : "sync_commit matches HEAD",
+          });
+        }
+      }
+    }
+
+    const missingCues: string[] = [];
+    if (!/\b(?:temp|tmp)\b|disposable/i.test(skillMdContent)) missingCues.push("temp dir");
+    if (!/\b(?:port|loopback|localhost|127\.0\.0\.1)\b/i.test(skillMdContent)) missingCues.push("port/loopback");
+    if (!/\bhermetic\b|no\s+prod(?:uction)?|no\s+live/i.test(skillMdContent)) missingCues.push("hermetic/no-prod");
+    checks.push({
+      id: "isolation-cues",
+      ok: missingCues.length === 0,
+      detail:
+        missingCues.length === 0
+          ? "Isolation cues present (temp dir, port/loopback, hermetic/no-prod)"
+          : `Missing isolation cues: ${missingCues.join(", ")}`,
+    });
+    if (missingCues.length > 0) {
+      warnings.push(`SKILL.md is missing hermetic isolation cues: ${missingCues.join(", ")}.`);
+    }
+  }
+
+  return {
+    ok: checks.every((check) => check.ok),
+    app,
+    root: projectDir,
+    target_dir: targetDir,
+    sync_commit: syncCommit,
+    head_sha: headSha,
+    drifted_files: driftedFiles,
+    checks,
+    warnings,
+    next,
+  };
+}
+
+export const JOURNEY_OUTCOMES = ["passed", "failed", "blocked"] as const;
+export type JourneyOutcome = (typeof JOURNEY_OUTCOMES)[number];
+
+export type RecordVerificationJourneyInput = {
+  harnessRoot: string;
+  workflowId: string;
+  planId?: string;
+  scenario: string;
+  command?: string;
+  outcome?: JourneyOutcome;
+  abilityToFail?: string;
+  evidenceDir?: string;
+  summary?: string;
+  counterexample?: string;
+  cpSha?: string;
+  lang?: ProcessLanguage;
+  cwd?: string;
+  userHome?: string;
+  env?: Record<string, string | undefined>;
+};
+
+export type RecordVerificationJourneyResult = RecordVerificationResult & {
+  scenario: string;
+  outcome: JourneyOutcome;
+  command: string | null;
+  exit_code: number | null;
+  ability_to_fail: string | null;
+};
+
+function tailOutput(stdout: string, stderr: string): string | null {
+  const combined = [stderr.trim(), stdout.trim()].filter((part) => part !== "").join("\n").trim();
+  if (combined === "") return null;
+  const lines = combined.split(/\r?\n/).slice(-8).join("\n");
+  return lines.length > 500 ? lines.slice(-500) : lines;
+}
+
+function journeyOutcomeToVerdict(outcome: JourneyOutcome): VerificationVerdict {
+  if (outcome === "passed") return "on-track";
+  if (outcome === "failed") return "impl-drift";
+  return "evidence-missing";
+}
+
+/** Execute or record a hermetic journey scenario into the canonical verification manifest, rejecting unit-only probes. */
+export function recordVerificationJourney(input: RecordVerificationJourneyInput): RecordVerificationJourneyResult {
+  const scenarioRaw = input.scenario?.trim() ?? "";
+  if (scenarioRaw === "") {
+    throw new VerificationError("verify.invalid-input", "scenario must be a non-empty string.", {
+      field: "scenario",
+    });
+  }
+  const scenario = safeComponent(scenarioRaw, "scenario");
+
+  if (input.outcome !== undefined && !(JOURNEY_OUTCOMES as readonly unknown[]).includes(input.outcome)) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `outcome must be one of: ${JOURNEY_OUTCOMES.join(", ")}.`,
+      { field: "outcome", value: input.outcome },
+    );
+  }
+
+  const hasCommand = input.command !== undefined && input.command.trim() !== "";
+  const trimmedCommand = hasCommand ? input.command!.trim() : null;
+  if (trimmedCommand === null && input.outcome === undefined) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `Provide --command "<hermetic-cmd>" or --outcome <${JOURNEY_OUTCOMES.join("|")}>. ` +
+      `Run: mstar verify journey --workflow ${input.workflowId} --scenario ${scenario} --command "<hermetic-cmd>"`,
+      { field: "command" },
+    );
+  }
+
+  const sddCtx: SddBoundaryContext = {
+    harnessRoot: input.harnessRoot,
+    workflowId: input.workflowId,
+    ...(input.planId === undefined ? {} : { planId: input.planId }),
+  };
+  let resolvedEvidenceDir: string | null = null;
+  if (input.evidenceDir !== undefined && input.evidenceDir.trim() !== "") {
+    resolvedEvidenceDir = resolve(input.evidenceDir.trim());
+    assertNotInsideSddDir(resolvedEvidenceDir, sddCtx, "evidenceDir");
+  }
+
+  let exitCode: number | null = null;
+  let derivedOutcome: JourneyOutcome;
+  let counterexample = input.counterexample?.trim() || undefined;
+
+  if (trimmedCommand !== null) {
+    const probeCheck = detectUnitOnlyBehavioralProbe(trimmedCommand);
+    if (probeCheck.downgraded) {
+      throw new VerificationError(
+        "verify.invalid-input",
+        `Refused unit-only or placeholder behavioral probe (${probeCheck.reason}): "${probeCheck.matched}". ` +
+        `Recover by passing a real built artifact, contract/integration test, or hermetic E2E command: ` +
+        `mstar verify journey --workflow ${input.workflowId} --scenario ${scenario} --command "<real-cmd>"`,
+        { field: "command", command: trimmedCommand, reason: probeCheck.reason, matched: probeCheck.matched },
+      );
+    }
+
+    const run = spawnSync("sh", ["-c", trimmedCommand], {
+      cwd: input.cwd ?? process.cwd(),
+      encoding: "utf8",
+      env: { ...process.env, MSTAR_HERMETIC: "1" },
+      timeout: 90_000,
+    });
+    exitCode = typeof run.status === "number" ? run.status : null;
+    const succeeded = run.error === undefined && run.status === 0;
+    derivedOutcome = input.outcome ?? (succeeded ? "passed" : "failed");
+    if (!succeeded && counterexample === undefined) {
+      const outputTail = tailOutput(run.stdout ?? "", run.stderr ?? "");
+      counterexample = run.error?.message ?? outputTail ?? `Command exited with status ${String(exitCode)}`;
+    }
+  } else {
+    derivedOutcome = input.outcome!;
+  }
+
+  const verdict = journeyOutcomeToVerdict(derivedOutcome);
+  const summaryParts: string[] = [
+    input.summary?.trim() || `Journey ${scenario}: ${derivedOutcome}`,
+  ];
+  if (trimmedCommand !== null) {
+    summaryParts.push(`cmd=${trimmedCommand}`);
+    if (exitCode !== null) summaryParts.push(`exit=${exitCode}`);
+  }
+  if (resolvedEvidenceDir !== null && existsSync(resolvedEvidenceDir)) {
+    summaryParts.push(`evidence_dir=${resolvedEvidenceDir}`);
+  }
+
+  const recordResult = recordVerification({
+    harnessRoot: input.harnessRoot,
+    workflowId: input.workflowId,
+    ...(input.planId === undefined ? {} : { planId: input.planId }),
+    cp: scenario,
+    verdict,
+    summary: summaryParts.join(" | "),
+    ...(counterexample === undefined ? {} : { counterexample }),
+    ...(input.abilityToFail === undefined ? {} : { abilityToFail: input.abilityToFail }),
+    ...(input.cpSha === undefined ? {} : { cpSha: input.cpSha }),
+    ...(input.lang === undefined ? {} : { lang: input.lang }),
+    ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
+    ...(input.userHome === undefined ? {} : { userHome: input.userHome }),
+    ...(input.env === undefined ? {} : { env: input.env }),
+  });
+
+  return {
+    ...recordResult,
+    scenario,
+    outcome: derivedOutcome,
+    command: trimmedCommand,
+    exit_code: exitCode,
+    ability_to_fail: recordResult.attempt.ability_to_fail ?? null,
   };
 }

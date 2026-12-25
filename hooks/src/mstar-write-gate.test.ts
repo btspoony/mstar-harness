@@ -997,6 +997,69 @@ describe("write gate - opt-in tamper-lock", () => {
       expect(nodeRun.stderr).toContain("[high] write.tamper-lock:");
     }
   });
+
+  test("valid unlocked_records is accepted and tamper-lock stderr guides mstar verify unlock-tests", () => {
+    const root = lockRepo();
+    mkdirSync(join(root, ".mstar"), { recursive: true });
+    writeFileSync(
+      join(root, ".mstar", "locked-paths.json"),
+      JSON.stringify({
+        paths: ["scripts/check.sh"],
+        reason: "locked acceptance contract for plan P-001",
+        unlocked_records: [
+          {
+            path: "hooks/git-guard.mjs",
+            reason: "contract expanded per revised G1",
+            actor: "pm",
+            timestamp: "2026-12-25T05:00:00Z",
+          },
+        ],
+      }),
+    );
+
+    const blocked = runGate(writeEvent({ file_path: join(root, "scripts", "check.sh"), content: "tamper" }, root));
+    expect(blocked.exitCode).toBe(2);
+    expect(blocked.stdout).toBe("");
+    const lines = blocked.stderr.trimEnd().split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toContain("[high] write.tamper-lock:");
+    expect(lines[2]).toContain('mstar verify unlock-tests --paths <path> --reason "<why>"');
+    expect(lines[2]).toContain("MSTAR_LOCKED_PATHS");
+    expect(lines[2]).toContain("MSTAR_WRITE_GATE=off");
+
+    const allowed = runGate(writeEvent({ file_path: join(root, "hooks", "git-guard.mjs"), content: "ok" }, root));
+    expect(allowed.exitCode).toBe(0);
+    expect(allowed.stdout).toBe("");
+    expect(allowed.stderr).toBe("");
+  });
+
+  test("malformed unlocked_records fails closed with write.tamper-lock.manifest-invalid", () => {
+    const badRecords = [
+      "not-an-array",
+      [null],
+      [[]],
+      [{ path: "a.ts", reason: "ok", actor: "pm" }],
+      [{ path: "a.ts", reason: "ok", actor: 42, timestamp: "2026-12-25T05:00:00Z" }],
+      [{ path: "   ", reason: "ok", actor: "pm", timestamp: "2026-12-25T05:00:00Z" }],
+      [{ path: "a.ts", reason: "", actor: "pm", timestamp: "2026-12-25T05:00:00Z" }],
+      [{ path: "a.ts", reason: "ok", actor: "pm", timestamp: " " }],
+    ];
+
+    for (const unlocked_records of badRecords) {
+      const root = lockRepo();
+      mkdirSync(join(root, ".mstar"), { recursive: true });
+      writeFileSync(
+        join(root, ".mstar", "locked-paths.json"),
+        JSON.stringify({ paths: ["scripts/check.sh"], reason: "lock", unlocked_records }),
+      );
+      const run = runGate(writeEvent({ file_path: join(root, "src", "app.ts"), content: "ok" }, root));
+      expect(run.exitCode).toBe(2);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toContain("[high] write.tamper-lock.manifest-invalid:");
+      expect(run.stderr).toContain("mstar verify unlock-tests");
+      expect(run.stderr).toContain("repair or remove .mstar/locked-paths.json outside the implementation turn, or set MSTAR_WRITE_GATE=off");
+    }
+  });
 });
 
 describe("write gate - Rex status permission blocks", () => {

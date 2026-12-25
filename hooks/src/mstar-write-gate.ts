@@ -95,9 +95,9 @@ const TAMPER_LOCK_MANIFEST_REL = ".mstar/locked-paths.json";
 const TAMPER_LOCK_MANIFEST_FIX =
   "repair or remove .mstar/locked-paths.json outside the implementation turn, or set MSTAR_WRITE_GATE=off";
 const TAMPER_LOCK_RECOVERY_LINE =
-  "Tamper-lock active: unlock by clearing MSTAR_LOCKED_PATHS or updating .mstar/locked-paths.json outside this turn, or disable for this session with MSTAR_WRITE_GATE=off.";
+  "Tamper-lock active: unlock with `mstar verify unlock-tests --paths <path> --reason \"<why>\"`, clear MSTAR_LOCKED_PATHS if env-locked, or disable for this session with MSTAR_WRITE_GATE=off.";
 const TAMPER_LOCK_MANIFEST_RECOVERY_LINE =
-  "Tamper-lock fail-closed: repair or remove .mstar/locked-paths.json outside the implementation turn, or disable for this session with MSTAR_WRITE_GATE=off.";
+  "Tamper-lock fail-closed: repair or remove .mstar/locked-paths.json outside the implementation turn (or unlock via `mstar verify unlock-tests --paths <path> --reason \"<why>\"` once valid), or disable for this session with MSTAR_WRITE_GATE=off.";
 const CASE_INSENSITIVE_FS = process.platform === "darwin" || process.platform === "win32";
 
 // ---------------------------------------------------------------------------
@@ -365,6 +365,25 @@ function readManifestLock(checkoutRoot: string): ManifestLockResult {
   }
   if (record.reason !== undefined && typeof record.reason !== "string") {
     return { kind: "invalid", detail: "manifest field reason must be a string when provided" };
+  }
+  if (record.unlocked_records !== undefined) {
+    if (!Array.isArray(record.unlocked_records)) {
+      return { kind: "invalid", detail: "manifest field unlocked_records must be an array when provided" };
+    }
+    for (const entry of record.unlocked_records) {
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+        return { kind: "invalid", detail: "every entry in unlocked_records must be a JSON object" };
+      }
+      const item = entry as Record<string, unknown>;
+      for (const field of ["path", "reason", "actor", "timestamp"] as const) {
+        if (typeof item[field] !== "string" || item[field].trim() === "") {
+          return {
+            kind: "invalid",
+            detail: `every entry in unlocked_records must have a non-empty string field ${field}`,
+          };
+        }
+      }
+    }
   }
   const trimmedReason = typeof record.reason === "string" ? record.reason.trim() : "";
   return {

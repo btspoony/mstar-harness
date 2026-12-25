@@ -33,6 +33,11 @@ export const GROUP_IDS = [
   "verify.record",
   "verify.resolve-memo",
   "verify.status",
+  "verify.lock-tests",
+  "verify.unlock-tests",
+  "verify.bootstrap",
+  "verify.doctor",
+  "verify.journey",
   "worktree.verify",
   "worktree.qc-alignment",
   "review.seats",
@@ -417,6 +422,120 @@ export const PROBES: Record<string, Probe> = {
       "usage",
       (f) => run(f, "verify.status", { workflow: "", harness: f.harness }),
     ),
+  },
+  "verify.lock-tests": {
+    ok: async (f) => {
+      const testFile = join(f.root, "README.md");
+      assert.equal(existsSync(testFile), true);
+      const envelope = await ok(run(f, "verify.lock-tests", {
+        paths: "README.md",
+        reason: "lock fixture contract",
+        harness: f.harness,
+      }));
+      assert.deepEqual(dataOf<{ added: string[] }>(envelope).added, ["README.md"]);
+      return envelope;
+    },
+    refused: async (f) => {
+      const envelope = await refused(run(f, "verify.lock-tests", {
+        paths: "../outside.test.ts",
+        harness: f.harness,
+      }));
+      assert.equal(envelope.code, "verify.invalid-input");
+      return envelope;
+    },
+  },
+  "verify.unlock-tests": {
+    ok: async (f) => {
+      await ok(run(f, "verify.lock-tests", {
+        paths: "README.md",
+        reason: "lock fixture contract",
+        harness: f.harness,
+      }));
+      const envelope = await ok(run(f, "verify.unlock-tests", {
+        paths: "README.md",
+        reason: "fixture unlocked",
+        actor: "pm",
+        harness: f.harness,
+      }));
+      assert.deepEqual(dataOf<{ unlocked: string[] }>(envelope).unlocked, ["README.md"]);
+      return envelope;
+    },
+    refused: async (f) => {
+      const envelope = await refused(run(f, "verify.unlock-tests", {
+        paths: "README.md",
+        harness: f.harness,
+      }));
+      assert.equal(envelope.code, "verify.invalid-input");
+      return envelope;
+    },
+  },
+  "verify.bootstrap": {
+    ok: async (f) => {
+      const envelope = await ok(run(f, "verify.bootstrap", {
+        projectDir: f.root,
+        app: "fixture-app",
+        harness: f.harness,
+      }));
+      assert.equal(dataOf<{ skill_name: string }>(envelope).skill_name, "verify-fixture-app");
+      return envelope;
+    },
+    refused: async (f) => {
+      const envelope = await refused(run(f, "verify.bootstrap", {
+        projectDir: f.root,
+        app: "../escape",
+        harness: f.harness,
+      }));
+      assert.equal(envelope.code, "verify.invalid-input");
+      return envelope;
+    },
+  },
+  "verify.doctor": {
+    ok: async (f) => {
+      await ok(run(f, "verify.bootstrap", {
+        projectDir: f.root,
+        app: "fixture-app",
+        harness: f.harness,
+      }));
+      const envelope = await ok(run(f, "verify.doctor", {
+        projectDir: f.root,
+        app: "fixture-app",
+        harness: f.harness,
+      }));
+      assert.equal(typeof dataOf<{ ok: boolean }>(envelope).ok, "boolean");
+      return envelope;
+    },
+    refused: async (f) => {
+      const envelope = await refused(run(f, "verify.doctor", {
+        projectDir: f.root,
+        app: "../escape",
+        harness: f.harness,
+      }));
+      assert.equal(envelope.code, "verify.invalid-input");
+      return envelope;
+    },
+  },
+  "verify.journey": {
+    ok: async (f) => {
+      const envelope = await ok(run(f, "verify.journey", {
+        workflow: "wf-journey-nav",
+        scenario: "smoke-check",
+        outcome: "passed",
+        abilityToFail: "fails when smoke endpoint returns non-zero",
+        harness: f.harness,
+      }));
+      assert.equal(dataOf<{ outcome: string }>(envelope).outcome, "passed");
+      return envelope;
+    },
+    refused: async (f) => {
+      const envelope = await refused(run(f, "verify.journey", {
+        workflow: "wf-journey-nav",
+        scenario: "smoke-check",
+        command: "bun test packages/engine/src/sample.test.ts",
+        harness: f.harness,
+      }));
+      assert.equal(envelope.code, "verify.invalid-input");
+      return envelope;
+    },
   },
   "worktree.verify": {
     ok: async (f) => {

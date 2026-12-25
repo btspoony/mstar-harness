@@ -11496,7 +11496,7 @@ var init_index_npcrdahp = __esm(() => {
   init_index_xssvqbrk();
 });
 
-// packages/engine/dist/chunks/index-c02em5a6.js
+// packages/engine/dist/chunks/index-r2cesen6.js
 import { basename as basename6, isAbsolute as isAbsolute2, relative as relative3, resolve as resolve24, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -12154,8 +12154,8 @@ async function readExecutionAuthority2(context, selection = {}) {
   }
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
-var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2, RESERVED_PLAN_ID_SEGMENTS;
-var init_index_c02em5a6 = __esm(() => {
+var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, MAX_STATUS_CONTENT_LENGTH2, STORE_AUTHORITY_FILES2, STORE_AUTHORITY_NAMES2, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2, RESERVED_PLAN_ID_SEGMENTS, LOCKED_PATHS_MANIFEST_REL2 = ".mstar/locked-paths.json", UNLOCK_USAGE_HINT = 'mstar verify unlock-tests --paths <path> --reason "<why>"', MANIFEST_REPAIR_HINT;
+var init_index_r2cesen6 = __esm(() => {
   init_index_xssvqbrk();
   init_index_5ahwz2nd();
   init_index_9dpxsc85();
@@ -12182,33 +12182,34 @@ var init_index_c02em5a6 = __esm(() => {
   };
   COMMIT_PATTERN = /^[0-9a-f]{40,64}$/;
   SHA256_PATTERN = /^[0-9a-f]{64}$/;
+  MAX_STATUS_CONTENT_LENGTH2 = 2 * 1024 * 1024;
+  STORE_AUTHORITY_FILES2 = [
+    "store.db",
+    "store.db-wal",
+    "store.db-shm",
+    "store.db-journal"
+  ];
+  STORE_AUTHORITY_NAMES2 = STORE_AUTHORITY_FILES2.map((name) => name.toLowerCase());
   SESSION_DECODER = new TextDecoder("utf-8", { fatal: true });
   GIT_CAPTURE_MAX_BYTES2 = 64 * 1024 * 1024;
   RESERVED_PLAN_ID_SEGMENTS = new Set(["packets", "steering"]);
+  MANIFEST_REPAIR_HINT = `Repair or remove ${LOCKED_PATHS_MANIFEST_REL2} (or run ${UNLOCK_USAGE_HINT} once valid).`;
 });
 
 // packages/engine/dist/domains/workflow/index.js
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
-var invocation, MAX_OUTPUT_BYTES, REFLOG_DISABLED, REFLOG_ENABLED, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
+var invocation, MAX_OUTPUT_BYTES, REFLOG_DISABLED, REFLOG_ENABLED, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
 var init_workflow = __esm(() => {
   init_index_xssvqbrk();
   init_index_5ahwz2nd();
+  init_index_r2cesen6();
   init_index_9dpxsc85();
-  init_index_c02em5a6();
   init_index_ve6f8acb();
   init_index_npcrdahp();
   invocation = new AsyncLocalStorage3;
   MAX_OUTPUT_BYTES = 1024 * 1024;
   REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);
   REFLOG_ENABLED = new Set(["true", "1", "yes", "on", "always"]);
-  MAX_STATUS_CONTENT_LENGTH = 2 * 1024 * 1024;
-  STORE_AUTHORITY_FILES = [
-    "store.db",
-    "store.db-wal",
-    "store.db-shm",
-    "store.db-journal"
-  ];
-  STORE_AUTHORITY_NAMES = STORE_AUTHORITY_FILES.map((name) => name.toLowerCase());
   fsStoreInstances = new WeakSet;
   NOTE_KEYS = ["version", "id", "workflowId", "sessionId", "kind", "ts", "text"];
   NOTE_KEY_ORDER = [...NOTE_KEYS].sort();
