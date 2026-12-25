@@ -1,16 +1,4 @@
-/**
- * The dispatch gate CORE: the calling session's identity (and the anti-recursion
- * caller derived from it) plus the ONE dispatch-gate composition shared by the
- * `tools/pre-execute` listener and the host adapter's `beforeDispatch` /
- * `dispatchGate`.
- *
- * Module boundary: one responsibility — compose the engine's single dispatch
- * gate (+ the dsh-side worktree checks) into one violation list and report
- * whether the dispatch is writable. It never logs, emits, or maps to a
- * `PreToolDecision`; the listener owns that vocabulary.
- *
- * No barrel: importers name this module by explicit relative path.
- */
+/** Dispatch-gate core — see docs/knowledge/architecture-patterns/dispatch-binding-fail-closed.md. */
 import { dirname } from 'node:path'
 import { isReadOnlyAssignmentRole, parseDispatchIdentity } from '@mstar-harness/engine/kernel'
 import {
@@ -63,13 +51,6 @@ export function sessionIdOf(exec: ToolExecution): string | undefined {
   return typeof id === 'string' && id.trim() !== '' ? id : undefined
 }
 
-/**
- * The CALLING session's lineage position, as the execution context exposes it
- * (`session.header` — the same structural surface `sessionCwdOf` /
- * `sessionHintOf` read). `unresolvable` = the context carries no session at
- * all (the exec-less host `beforeDispatch` hook, a bare agent stub) — never
- * silently treated as a root.
- */
 function callingSessionOf(agent: unknown): 'root' | 'child' | 'unresolvable' {
   const session = asRecord(asRecord(agent)?.session)
   if (asRecord(session?.header) === undefined) return 'unresolvable'

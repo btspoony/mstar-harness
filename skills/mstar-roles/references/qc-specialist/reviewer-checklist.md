@@ -37,6 +37,7 @@ Apply only affected items by **reading the assigned changed diff and directly re
 
 - [ ] Independently assess whether changed executable behavior has meaningful consumer-visible test coverage or invariant/boundary/regression evidence; accept applicable existing L1/L2 evidence, without running tests or requiring a new test for each edit.
 - [ ] Apply the `mstar-coding-behavior` § Evidence keep/delete rule: product-behaviour assertions and fails-first regression defences stay; an incidental / source-shape / wiring / environment-constant assertion is flagged for deletion, never renamed or re-pinned. Report the non-product-assertion class and conclude "delete, or replace with a product-behaviour assertion". Docs/policy changes use scoped static or before/after evidence, not prose tests.
+- [ ] Single-owner & anti-accretion: confirm new/changed tests sit in their single owning layer (`engine` / `commands` / `cli` / `hosts`) with no duplicate cross-layer copies, no same-package twin test files (`*-family.test.*`), no append-only pileup onto `>1500`-line test files without consolidation, and no disproportionate marginal test-to-prod accretion.
 - [ ] For touched delivery compass, plan, spec, or knowledge documents, verify local edit attribution includes seat, model, ISO-8601 timestamp, and iteration; `unknown` is valid for an unavailable model ID, not a reason to infer it from this reviewer session.
 
 ## High-risk ops (when Assignment marks high-risk, or a direct ops request is high-risk per `mstar-roles/references/ops-engineer.md` § Direct invocation)

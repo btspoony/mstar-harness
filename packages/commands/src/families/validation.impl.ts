@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, parseDocumentFrontmatterEntries, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
-import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, LOCKED_PATHS_FILE, normalizeRepoPath, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
+import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, LOCKED_PATHS_FILE, normalizeRepoPath, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines, TestHygieneFileInput } from "@mstar-harness/engine/lint";
 import { VERSION_PIN_BASELINE_PATH, VERSION_PIN_BASELINE_STALE_CODE, readVersionPinBaseline, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinBaseline } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, effectiveDirectTriggers, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
@@ -133,17 +133,17 @@ function resolveRecordedMainBranch(rows: readonly { planId: string; file: string
   return { ok: true, branch: distinct[0]! };
 }
 
-/** see packages/commands/test/validation-family.test.ts "lint --annotations" — one
+/** see packages/commands/test/validation-lint-git.test.ts "lint --annotations" — one
  * workflow-command line per violation; `line` is omitted when the row carries none and never invented. */
 function annotationLine(file: string, violation: { code: string; message: string; line?: number }): string {
   const escape = (text: string): string => text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
-  // see packages/commands/test/validation-family.test.ts escaping test — `,` and `:` are escaped only inside the `file=`/`line=` properties, per the workflow-command grammar.
+  // see packages/commands/test/validation-lint-git.test.ts "%, comma and colon escaping follows the workflow-command grammar" — `,` and `:` are escaped only inside the `file=`/`line=` properties, per the workflow-command grammar.
   const props = `file=${escape(file).replaceAll(",", "%2C").replaceAll(":", "%3A")}${violation.line === undefined ? "" : `,line=${violation.line}`}`;
   return `::error ${props}::${escape(violation.code)} - ${escape(violation.message)}`;
 }
 
 /**
- * see packages/commands/test/validation-family.test.ts "lint --annotations" —
+ * see packages/commands/test/validation-lint-git.test.ts "lint --annotations" —
  * `--annotations` emits one stderr workflow command per violation and returns
  * the envelope untouched, so stdout, the exit code and the stderr count lines
  * stay byte-identical to a run without the flag. Rows come from `data.results`
@@ -342,7 +342,7 @@ function canonicalPath(target: string): string {
   try { return realpathSync(target); } catch { return path.resolve(target); }
 }
 /**
- * see packages/commands/test/validation-family.test.ts "an in-checkout `..notes/`" —
+ * see packages/commands/test/validation-lint-git.test.ts "an in-checkout `..notes/` directory is accepted" —
  * containment on the RESOLVED paths: both sides are canonical first, then the
  * target is under the root when its path segments do not climb out. A relative
  * spelling cannot answer this: an in-checkout directory named `..notes` has a
@@ -1198,6 +1198,11 @@ function loadRepoMstarc(root: string): { ok: true; loaded: ReturnType<typeof loa
     return { ok: true, loaded: loadMstarc(root, root, { ignoreLanguage: true }) };
   } catch (error) {
     if (error instanceof TestingConfigError) {
+      const recovery = error.recovery.includes("positive integer")
+        ? "Set [testing] max_test_file_lines to a positive integer in .mstarc (for example: max_test_file_lines=1500). Valid [testing] keys: ratchet, invariant_paths, twin_file, bloated_file_growth, max_test_file_lines, accretion_ratio, max_test_to_prod_ratio. Check mstar lint --help and rerun mstar lint --type test-hygiene --diff-base <ref>."
+        : error.recovery.includes("positive finite decimal")
+          ? "Set [testing] max_test_to_prod_ratio to a positive finite decimal in .mstarc (for example: max_test_to_prod_ratio=1.5). Valid [testing] keys: ratchet, invariant_paths, twin_file, bloated_file_growth, max_test_file_lines, accretion_ratio, max_test_to_prod_ratio. Check mstar lint --help and rerun mstar lint --type test-hygiene --diff-base <ref>."
+          : "Set the invalid [testing] mode key (ratchet, twin_file, bloated_file_growth, accretion_ratio) to warn, error, or off in .mstarc (for example: twin_file=warn). Valid [testing] keys: ratchet, invariant_paths, twin_file, bloated_file_growth, max_test_file_lines, accretion_ratio, max_test_to_prod_ratio. Check mstar lint --help and rerun mstar lint --type test-hygiene --diff-base <ref>.";
       return {
         ok: false,
         envelope: refusal(
@@ -1205,7 +1210,7 @@ function loadRepoMstarc(root: string): { ok: true; loaded: ReturnType<typeof loa
           error.code,
           error.message,
           { root, section: "testing" },
-          "Set [testing] ratchet to warn, error, or off in .mstarc, then check mstar lint --help and rerun mstar lint --type test-hygiene --diff-base <ref>.",
+          recovery,
         ),
       };
     }
@@ -1653,7 +1658,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         });
       }
       case "lint": {
-        // see packages/commands/test/validation-family.test.ts "lint --annotations" — this only ADDS stderr workflow
+        // see packages/commands/test/validation-lint-git.test.ts "lint --annotations" — this only ADDS stderr workflow
         // commands; the envelope, exit code and count lines stay byte-identical.
         const annotations = input.annotations === true ? (line: string) => context.effects.writeStderr?.(line) : undefined;
         const forced = input.type?.trim().toLowerCase();
@@ -1811,10 +1816,48 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           const changed = await diffChangeMetadata(context, input.diffBase, targetGitRoot);
           const cfg = loadRepoMstarc(changed.root);
           if (!cfg.ok) return cfg.envelope;
-          const ratchet = cfg.loaded?.config.testing?.ratchet ?? "warn";
-          const invariantPaths = cfg.loaded?.config.testing?.invariantPaths ?? [];
+          const testingCfg = cfg.loaded?.config.testing;
+          const ratchet = testingCfg?.ratchet ?? "warn";
+          const invariantPaths = testingCfg?.invariantPaths ?? [];
+          const twinFileMode = testingCfg?.twinFile;
+          const bloatedFileGrowthMode = testingCfg?.bloatedFileGrowth;
+          const maxTestFileLines = testingCfg?.maxTestFileLines;
+          const accretionRatioMode = testingCfg?.accretionRatio;
+          const maxTestToProdRatio = testingCfg?.maxTestToProdRatio;
           if (ratchet === "off") {
             return annotate(ok(id, { results: [{ file: abs, violations: [] as Violation[], markers: [] as string[] }], ratchet: "off", findings: [] }), annotations, changed.root);
+          }
+          const effectiveTwinFileMode = twinFileMode ?? ratchet;
+          let existingTestPaths: string[] = [];
+          if (effectiveTwinFileMode !== "off") {
+            const lsFiles = await context.effects.spawn({
+              argv: ["git", "ls-files", "-z"],
+              cwd: changed.root,
+              env: {},
+              signal: context.signal,
+            });
+            if (lsFiles.exitCode !== 0) {
+              return refusal(
+                id,
+                "lint.test-hygiene.ls-files-failed",
+                `lint --type test-hygiene failed to list tracked files via git ls-files -z: ${lsFiles.stderr.trim() || `exit ${lsFiles.exitCode}`}`,
+                { root: changed.root, exitCode: lsFiles.exitCode },
+                "Verify the git checkout is healthy (git status / git ls-files) or set [testing] twin_file=off in .mstarc, then check mstar lint --help and rerun mstar lint --type test-hygiene --diff-base <ref>.",
+              );
+            }
+            existingTestPaths = lsFiles.stdout.split("\0").filter((entry) => entry !== "" && isTestFilePath(entry));
+          }
+          const diffTotals = { testAdded: 0, testDeleted: 0, prodAdded: 0 };
+          for (const [relPath, counts] of changed.lineCounts) {
+            const ext = path.extname(relPath).toLowerCase();
+            if (codeExtensions[ext] !== true) continue;
+            if (!containsPath(abs, path.join(changed.root, relPath))) continue;
+            if (isTestSourcePath(relPath)) {
+              diffTotals.testAdded += counts.added;
+              diffTotals.testDeleted += counts.deleted;
+            } else {
+              diffTotals.prodAdded += counts.added;
+            }
           }
           const files: TestHygieneFileInput[] = [];
           for (const [relPath, touchedRanges] of changed.ranges) {
@@ -1829,11 +1872,14 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             } catch {
               continue;
             }
+            const counts = changed.lineCounts.get(relPath);
             files.push({
               path: relPath,
               text: readFileSync(fullPath, "utf8"),
               added: changed.added.has(relPath),
               touchedRanges,
+              addedLines: counts?.added ?? 0,
+              deletedLines: counts?.deleted ?? 0,
             });
           }
           const result = analyzeTestHygiene({
@@ -1841,6 +1887,14 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             invariantPaths,
             files,
             allDiffPaths: changed.allPaths.filter((p) => !changed.deleted.has(p)),
+            twinFileMode,
+            bloatedFileGrowthMode,
+            maxTestFileLines,
+            accretionRatioMode,
+            maxTestToProdRatio,
+            existingTestPaths,
+            deletedPaths: [...changed.deleted],
+            diffTotals,
           });
           const byFile = new Map<string, { violations: Violation[]; markers: string[] }>();
           for (const finding of result.findings) {
@@ -1848,7 +1902,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             const bucket = byFile.get(rowFile) ?? { violations: [], markers: [] };
             const loc = finding.line !== undefined ? `:${finding.line}` : "";
             bucket.markers.push(`test-hygiene [${finding.kind}] ${finding.file}${loc}: ${finding.message}`);
-            if (ratchet === "error") {
+            if (finding.enforcement === "error") {
               bucket.violations.push({
                 ok: false,
                 severity: "medium",
@@ -1863,8 +1917,9 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           const results = byFile.size === 0
             ? [{ file: abs, violations: [] as Violation[], markers: [] as string[] }]
             : [...byFile].map(([file, entry]) => ({ file, violations: entry.violations, markers: entry.markers }));
-          if (ratchet === "warn" && result.markers.length > 0) {
-            context.effects.writeStderr?.(`test-hygiene warnings: ${result.markers.length}`);
+          const warnCount = result.findings.filter((f) => f.enforcement === "warn").length;
+          if (warnCount > 0) {
+            context.effects.writeStderr?.(`test-hygiene warnings: ${warnCount}`);
           }
           return result.ok
             ? annotate(ok(id, { results, ratchet, findings: result.findings }), annotations, changed.root)
@@ -1874,7 +1929,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
                   result.violations[0]?.code ?? "lint.test-hygiene.violation",
                   "test-hygiene ratchet violations found",
                   { results, ratchet, findings: result.findings },
-                  "Replace internal mocks or test-only exports with real contract-integration tests (via /codebase-test-rebalance), or declare pure-core paths under [testing] invariant_paths in .mstarc, then rerun mstar lint --type test-hygiene --diff-base <ref>.",
+                  "Replace internal mocks or test-only exports with real contract-integration tests (via /codebase-test-rebalance), or adjust [testing] keys (ratchet, invariant_paths, twin_file, bloated_file_growth, max_test_file_lines, accretion_ratio, max_test_to_prod_ratio) in .mstarc; check mstar lint --help and rerun mstar lint --type test-hygiene --diff-base <ref>.",
                 ),
                 annotations,
                 changed.root,
@@ -2632,6 +2687,7 @@ type DiffChangeMetadata = {
   added: Set<string>;
   deleted: Set<string>;
   allPaths: string[];
+  lineCounts: Map<string, { added: number; deleted: number }>;
 };
 
 async function diffChangeMetadata(context: InvocationContext, ref: string, cwd = context.cwd): Promise<DiffChangeMetadata> {
@@ -2672,6 +2728,7 @@ async function diffChangeMetadata(context: InvocationContext, ref: string, cwd =
   const added = new Set<string>();
   const deleted = new Set<string>();
   const allPathsSet = new Set<string>();
+  const lineCounts = new Map<string, { added: number; deleted: number }>();
   const rawTokens = rawDiff.stdout.split("\0");
   for (let i = 0; i < rawTokens.length; i += 1) {
     const header = rawTokens[i]!;
@@ -2721,7 +2778,21 @@ async function diffChangeMetadata(context: InvocationContext, ref: string, cwd =
   let inHunk = false;
   for (const line of diff.stdout.split("\n")) {
     if (inHunk) {
-      if (line !== "" && /^[+\- \\]/.test(line)) continue;
+      if (line !== "" && /^[+\- \\]/.test(line)) {
+        const countFile = file ?? pendingOldPath;
+        if (countFile !== undefined) {
+          if (line.startsWith("+")) {
+            const entry = lineCounts.get(countFile) ?? { added: 0, deleted: 0 };
+            entry.added += 1;
+            lineCounts.set(countFile, entry);
+          } else if (line.startsWith("-")) {
+            const entry = lineCounts.get(countFile) ?? { added: 0, deleted: 0 };
+            entry.deleted += 1;
+            lineCounts.set(countFile, entry);
+          }
+        }
+        continue;
+      }
       inHunk = false;
     }
     if (line.startsWith("diff --git ")) {
@@ -2765,6 +2836,7 @@ async function diffChangeMetadata(context: InvocationContext, ref: string, cwd =
         continue;
       }
       file = target.replace(/^b\//, "");
+      pendingOldPath = undefined;
       allPathsSet.add(file);
       if (pendingNewFile) added.add(file);
       // see skills/mstar-coding-behavior/references/comments.md § Ratchet — a
@@ -2785,7 +2857,7 @@ async function diffChangeMetadata(context: InvocationContext, ref: string, cwd =
   // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: a symlinked checkout (`/tmp` -> `/private/tmp`) answers with its
   // physical path, so the root the caller's targets are spelled from is
   // canonicalized to match.
-  return { root: canonicalPath(top.stdout), baseSha, ranges, added, deleted, allPaths: [...allPathsSet] };
+  return { root: canonicalPath(top.stdout), baseSha, ranges, added, deleted, allPaths: [...allPathsSet], lineCounts };
 }
 
 async function changedLineRanges(context: InvocationContext, ref: string): Promise<{ root: string; ranges: Map<string, [number, number][]> }> {

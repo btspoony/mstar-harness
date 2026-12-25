@@ -10,7 +10,6 @@
  */
 import { actionOf, getCommandDefinitions, isSeatDefinition, type CommandDefinition } from '@mstar-harness/commands'
 
-/** The family a definition publishes under — its authored CLI path segment. */
 function familyOf(definition: CommandDefinition): string {
   return definition.cli.path[0] ?? definition.id.split('.')[0]!
 }

@@ -33,6 +33,10 @@ Name the artifacts the change produces, and treat any committed artifact that in
 
 Batch local fixes and validate once the batch is coherent. Re-running the same check for each intermediate state yields partial results that are hard to attribute and adds no evidence.
 
+## Single-owner layer & anti-accretion
+
+Place each test in the one layer that owns the behavior (`engine`, `commands`, `cli`, or `hosts` — table in `references/direct/test-rebalance.md`). Duplicate cross-layer coverage, same-package twin files (`*-family.test.*`), and append-only pileups onto `>1500`-line test files without consolidating dilute signal and trip `.mstarc [testing]` hygiene checks (`twin_file`, `bloated_file_growth`, `accretion_ratio`).
+
 ## Where the rest is owned
 
 - Concurrency, process, port, clock, temporary-root, global-state or teardown risk → `references/test-reliability.md` in this skill.
