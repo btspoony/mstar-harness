@@ -3727,6 +3727,54 @@ describe("tamper-lock verification tests helpers", () => {
     });
     expect(validateLockedPathsManifestObject({ paths: [123] }).ok).toBe(false);
   });
+
+  test("lockVerificationTests and unlockVerificationTests refuse writes that would exceed MAX_STATUS_CONTENT_LENGTH and keep existing manifest intact", () => {
+    const root = makeTempDir("lock-size-cap");
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    writeText(join(root, "tests", "a.test.ts"), "export {};\n");
+    writeText(join(root, "tests", "b.test.ts"), "export {};\n");
+    const manifestPath = join(harness, "locked-paths.json");
+
+    const padding = "x".repeat(MAX_STATUS_CONTENT_LENGTH - 512);
+    const seed = {
+      paths: ["tests/a.test.ts"],
+      reason: padding,
+    };
+    const serializedSeed = `${JSON.stringify(seed, null, 2)}\n`;
+    expect(Buffer.byteLength(serializedSeed, "utf8")).toBeLessThan(MAX_STATUS_CONTENT_LENGTH);
+    writeFileSync(manifestPath, serializedSeed);
+
+    const lockOverflowErr = expectVerificationError(
+      () => lockVerificationTests({
+        harnessRoot: harness,
+        paths: ["tests/b.test.ts"],
+        reason: "y".repeat(1024) + padding,
+      }),
+      "verify.invalid-input",
+    );
+    expect(lockOverflowErr.message).toContain(String(MAX_STATUS_CONTENT_LENGTH));
+    expect(lockOverflowErr.message).toContain("unlocked_records");
+    expect(lockOverflowErr.message).toContain("unchanged");
+    const afterLockRefusal = JSON.parse(readFileSync(manifestPath, "utf8")) as { paths: string[]; reason: string };
+    expect(afterLockRefusal.paths).toEqual(["tests/a.test.ts"]);
+    expect(afterLockRefusal.reason).toBe(padding);
+
+    const unlockOverflowErr = expectVerificationError(
+      () => unlockVerificationTests({
+        harnessRoot: harness,
+        paths: ["tests/a.test.ts"],
+        reason: "z".repeat(1024),
+        actor: "operator",
+      }),
+      "verify.invalid-input",
+    );
+    expect(unlockOverflowErr.message).toContain(String(MAX_STATUS_CONTENT_LENGTH));
+    expect(unlockOverflowErr.message).toContain("unlocked_records");
+    const afterUnlockRefusal = JSON.parse(readFileSync(manifestPath, "utf8")) as { paths: string[]; reason: string; unlocked_records?: unknown[] };
+    expect(afterUnlockRefusal.paths).toEqual(["tests/a.test.ts"]);
+    expect(afterUnlockRefusal.unlocked_records).toBeUndefined();
+  });
 });
 
 function initGitRepoWithCommit(dir: string, fileRel: string, content: string, message: string): string {
@@ -3769,6 +3817,9 @@ describe("behavioral anti-downgrade, bootstrap, doctor, and journey", () => {
       "go test ./...",
       "node --test src/helper.test.mjs",
       "npm test -- --unit",
+      "npm run test:unit",
+      "npm run test -- src/x.test.ts",
+      "pnpm test:unit",
     ];
     for (const cmd of downgradedCases) {
       const check = detectUnitOnlyBehavioralProbe(cmd);
@@ -3794,6 +3845,11 @@ describe("behavioral anti-downgrade, bootstrap, doctor, and journey", () => {
       "curl http://localhost:3000/health",
       "mstar verify status --workflow wf-1",
       "MSTAR_HERMETIC=1 sh scripts/smoke.sh",
+      "npm run test:e2e",
+      "pnpm test:integration",
+      "yarn run test:contract",
+      "bun run test:e2e",
+      "pnpm test:smoke",
     ];
     for (const cmd of allowedCases) {
       const check = detectUnitOnlyBehavioralProbe(cmd);
@@ -4038,6 +4094,82 @@ describe("behavioral anti-downgrade, bootstrap, doctor, and journey", () => {
     expect(unscoped.drifted_files).toEqual([]);
   });
 
+  test("doctorVerification detects drift inside a nested projectDir and excludes sibling dirs", () => {
+    const repoRoot = makeTempDir("doctor-nested");
+    const webDir = join(repoRoot, "apps", "web");
+    const apiDir = join(repoRoot, "apps", "api");
+    const webHarness = join(webDir, ".mstar");
+    mkdirSync(webHarness, { recursive: true });
+    writeText(join(webDir, "src", "app.ts"), "export const v = 1;\n");
+    writeText(join(apiDir, "server.ts"), "export const s = 1;\n");
+    const firstSha = initGitRepoWithCommit(repoRoot, "README.md", "# mono\n", "initial");
+    bootstrapVerification({ harnessRoot: webHarness, projectDir: webDir, app: "web" });
+
+    writeText(join(apiDir, "server.ts"), "export const s = 2;\n");
+    execFileSync("git", ["add", "apps/api/server.ts"], { cwd: repoRoot, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "api only"], { cwd: repoRoot, stdio: "ignore" });
+
+    const apiOnly = doctorVerification({
+      harnessRoot: webHarness,
+      projectDir: webDir,
+      app: "web",
+      coveredPaths: ["src/"],
+    });
+    expect(apiOnly.ok).toBe(true);
+    expect(apiOnly.sync_commit).toBe(firstSha);
+    expect(apiOnly.drifted_files).toEqual([]);
+
+    writeText(join(webDir, "src", "app.ts"), "export const v = 2;\n");
+    execFileSync("git", ["add", "apps/web/src/app.ts"], { cwd: repoRoot, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "web change"], { cwd: repoRoot, stdio: "ignore" });
+
+    const webDrifted = doctorVerification({
+      harnessRoot: webHarness,
+      projectDir: webDir,
+      app: "web",
+      coveredPaths: ["src/"],
+    });
+    expect(webDrifted.ok).toBe(false);
+    expect(webDrifted.drifted_files).toEqual(["src/app.ts"]);
+    expect(webDrifted.checks.find((c) => c.id === "drift")?.ok).toBe(false);
+  });
+
+  test("doctorVerification reports drift check failure when git diff exits non-zero", () => {
+    const root = makeTempDir("doctor-diff-fail");
+    const harness = join(root, ".mstar");
+    const fakeBin = join(root, "fake-bin");
+    mkdirSync(harness, { recursive: true });
+    mkdirSync(fakeBin, { recursive: true });
+    initGitRepoWithCommit(root, "src/app.ts", "export const v = 1;\n", "initial");
+    bootstrapVerification({ harnessRoot: harness, projectDir: root, app: "sample" });
+
+    writeText(join(root, "src", "app.ts"), "export const v = 2;\n");
+    execFileSync("git", ["add", "src/app.ts"], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "second"], { cwd: root, stdio: "ignore" });
+
+    const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    const wrapperPath = join(fakeBin, "git");
+    writeFileSync(
+      wrapperPath,
+      `#!/bin/sh\nfor arg in "$@"; do\n  if [ "$arg" = "diff" ]; then\n    echo "simulated diff failure" >&2\n    exit 128\n  fi\ndone\nexec "${realGit}" "$@"\n`,
+    );
+    chmodSync(wrapperPath, 0o755);
+
+    const savedPath = process.env.PATH;
+    process.env.PATH = `${fakeBin}:${savedPath ?? ""}`;
+    try {
+      const result = doctorVerification({ harnessRoot: harness, projectDir: root, app: "sample", coveredPaths: ["src/"] });
+      expect(result.ok).toBe(false);
+      const driftCheck = result.checks.find((c) => c.id === "drift");
+      expect(driftCheck?.ok).toBe(false);
+      expect(driftCheck?.detail).not.toContain("No covered-path drift");
+      expect(result.warnings.some((w) => w.includes("Failed to diff"))).toBe(true);
+    } finally {
+      if (savedPath === undefined) delete process.env.PATH;
+      else process.env.PATH = savedPath;
+    }
+  });
+
   test("doctorVerification refuses symlinked SKILL.md/features escapes and invalid sync_commit values (W-3, S-5)", () => {
     const root = realpathSync(makeTempDir("doctor-escape"));
     const outside = realpathSync(makeTempDir("doctor-outside"));
@@ -4275,5 +4407,30 @@ describe("behavioral anti-downgrade, bootstrap, doctor, and journey", () => {
     expect(signalRec.outcome).toBe("failed");
     expect(signalRec.attempt.counterexample).toContain("SIGTERM");
     expect(signalRec.attempt.counterexample).toContain("terminated early");
+
+    const longToken = "tok_" + "A1b2C3d4".repeat(150);
+    expect(longToken.length).toBeGreaterThan(1200);
+    const tokenSuffix = longToken.slice(-80);
+    const longSecretRec = recordVerificationJourney({
+      harnessRoot: harness,
+      workflowId: "wf-jh-secret",
+      scenario: "S-long-secret",
+      command: "curl http://127.0.0.1:3000/health",
+      commandResult: {
+        exitCode: 1,
+        signal: null,
+        stdout: `Authorization: Bearer ${longToken}`,
+        stderr: `request failed Authorization: Bearer ${longToken}`,
+      },
+    });
+    expect(longSecretRec.attempt.counterexample).toContain("[REDACTED]");
+    expect(longSecretRec.attempt.counterexample).not.toContain(tokenSuffix);
+    const manifestText = readFileSync(longSecretRec.manifest_path, "utf8");
+    const digestText = readFileSync(longSecretRec.digest_path, "utf8");
+    expect(manifestText).not.toContain(tokenSuffix);
+    expect(digestText).not.toContain(tokenSuffix);
+    expect(longSecretRec.memo).not.toBeNull();
+    const memoText = readFileSync(longSecretRec.memo!.memo_path, "utf8");
+    expect(memoText).not.toContain(tokenSuffix);
   });
 });

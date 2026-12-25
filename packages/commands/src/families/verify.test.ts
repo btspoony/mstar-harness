@@ -5,6 +5,7 @@ import path from "node:path";
 import { executeCommand, getVerifyCommandDefinitions, isCoordinatorSeatCommand } from "../index.js";
 import { foldedFamilyToolName } from "../coordinator-seat.js";
 import { spawnProcess } from "../effects/process.js";
+import { runBoundedJourneyCommand } from "./verify.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
 const tempDirs: string[] = [];
@@ -1648,5 +1649,69 @@ describe("verify command family", () => {
     expect(contradicted.status).toBe("refused");
     expect(contradicted.code).toBe("verify.invalid-input");
     expect(String((contradicted as { message?: string }).message ?? "")).toContain("--outcome passed");
+  });
+
+  test("runBoundedJourneyCommand kills background grandchildren on timeout/abort and bounds noisy stream memory", async () => {
+    const f = fixture();
+    const pidFile = path.join(f.root, "grandchild.pid");
+    const isAlive = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const started = Date.now();
+    const timedOut = await runBoundedJourneyCommand({
+      command: `(sleep 60) & echo $! > "${pidFile}"; wait`,
+      cwd: f.root,
+      env: { ...process.env } as Record<string, string>,
+      signal: new AbortController().signal,
+      timeoutMs: 250,
+      killGraceMs: 150,
+    });
+    const elapsedMs = Date.now() - started;
+    expect(timedOut.timedOut).toBe(true);
+    expect(elapsedMs).toBeLessThan(5000);
+
+    const grandchildPid = Number(readFileSync(pidFile, "utf8").trim());
+    expect(Number.isInteger(grandchildPid) && grandchildPid > 0).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(isAlive(grandchildPid)).toBe(false);
+
+    const abortPidFile = path.join(f.root, "grandchild-abort.pid");
+    const controller = new AbortController();
+    const abortTimer = setTimeout(() => controller.abort(new Error("stop")), 150);
+    try {
+      const aborted = await runBoundedJourneyCommand({
+        command: `(sleep 60) & echo $! > "${abortPidFile}"; wait`,
+        cwd: f.root,
+        env: { ...process.env } as Record<string, string>,
+        signal: controller.signal,
+        timeoutMs: 10_000,
+        killGraceMs: 150,
+      });
+      expect(aborted.timedOut).toBe(false);
+    } finally {
+      clearTimeout(abortTimer);
+    }
+    const abortPid = Number(readFileSync(abortPidFile, "utf8").trim());
+    expect(Number.isInteger(abortPid) && abortPid > 0).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(isAlive(abortPid)).toBe(false);
+
+    const noisy = await runBoundedJourneyCommand({
+      command: `${JSON.stringify(process.execPath)} -e 'for (let i = 0; i < 4000; i++) console.log("line-" + i + "-" + "x".repeat(200)); console.log("TAIL_MARKER");'`,
+      cwd: f.root,
+      env: { ...process.env } as Record<string, string>,
+      signal: new AbortController().signal,
+      timeoutMs: 10_000,
+      streamTailBytes: 16 * 1024,
+    });
+    expect(noisy.exitCode).toBe(0);
+    expect(Buffer.byteLength(noisy.stdout, "utf8")).toBeLessThanOrEqual(16 * 1024);
+    expect(noisy.stdout).toContain("TAIL_MARKER");
   });
 });

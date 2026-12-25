@@ -3620,6 +3620,21 @@ function readLockedPathsManifest(manifestPath: string): LockedPathsManifest | nu
   return validateLockedPathsManifest(parsed, manifestPath);
 }
 
+function writeLockedPathsManifestAtomic(manifestPath: string, manifest: LockedPathsManifest): void {
+  const serialized = `${JSON.stringify(manifest, null, 2)}\n`;
+  const byteLength = Buffer.byteLength(serialized, "utf8");
+  if (byteLength > MAX_STATUS_CONTENT_LENGTH) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `${LOCKED_PATHS_MANIFEST_REL} would be ${byteLength} bytes, exceeding the ${MAX_STATUS_CONTENT_LENGTH}-byte size limit. ` +
+        "Prune old unlocked_records entries or reduce locked paths; the existing manifest was left unchanged.",
+      { manifest_path: manifestPath, size: byteLength, limit: MAX_STATUS_CONTENT_LENGTH },
+    );
+  }
+  mkdirSync(dirname(manifestPath), { recursive: true });
+  writeFileAtomic(manifestPath, serialized);
+}
+
 /** Add one or more repo-contained paths to <harnessRoot>/locked-paths.json atomically. */
 export function lockVerificationTests(input: LockVerificationTestsInput): LockVerificationTestsResult {
   const resolvedHarness = resolveLockHarnessRoot(input.harnessRoot);
@@ -3675,8 +3690,7 @@ export function lockVerificationTests(input: LockVerificationTestsInput): LockVe
         ...(existing?.unlocked_records === undefined ? {} : { unlocked_records: existing.unlocked_records }),
       };
 
-      mkdirSync(dirname(manifestPath), { recursive: true });
-      writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+      writeLockedPathsManifestAtomic(manifestPath, manifest);
 
       return {
         manifest_path: manifestPath,
@@ -3799,8 +3813,7 @@ export function unlockVerificationTests(input: UnlockVerificationTestsInput): Un
           : {}),
       };
 
-      mkdirSync(dirname(manifestPath), { recursive: true });
-      writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+      writeLockedPathsManifestAtomic(manifestPath, manifest);
 
       return {
         manifest_path: manifestPath,
@@ -3820,7 +3833,7 @@ export type BehavioralProbeCheck = {
 };
 
 const UNIT_RUNNER_START_RE =
-  /^(?:(?:npx|bunx|pnpm\s+exec|yarn\s+exec|uv\s+run)\s+)?(bun\s+test|vitest(?:\s+run)?|jest|mocha|pytest|go\s+test|cargo\s+test|npm\s+(?:run\s+)?test|pnpm\s+(?:run\s+)?test|yarn\s+(?:run\s+)?test|node\s+--test)\b/i;
+  /^(?:(?:npx|bunx|pnpm\s+exec|yarn\s+exec|uv\s+run)\s+)?(bun\s+test|vitest(?:\s+run)?|jest|mocha|pytest|go\s+test|cargo\s+test|npm\s+(?:run\s+)?test(?::unit)?|pnpm\s+(?:run\s+)?test(?::unit)?|yarn\s+(?:run\s+)?test(?::unit)?|node\s+--test)(?![\w:-])/i;
 
 const UNIT_EXPLICIT_REJECT_RE =
   /(?:^|[\s"'=/])src\/|(?:^|[\s"'=/])unit\/|(?:^|\s)--unit\b/i;
@@ -4057,7 +4070,7 @@ export function detectUnitOnlyBehavioralProbe(command: string): BehavioralProbeC
 }
 
 const EMBEDDED_UNIT_RUNNER_RE =
-  /(?:^|[\s"'`(:=;|&])((?:(?:npx|bunx|pnpm\s+exec|yarn\s+exec|uv\s+run)\s+)?(?:bun\s+test|vitest(?:\s+run)?|jest|mocha|pytest|go\s+test|cargo\s+test|npm\s+(?:run\s+)?test|pnpm\s+(?:run\s+)?test|yarn\s+(?:run\s+)?test|node\s+--test)\b[^;\n|`]*)/gi;
+  /(?:^|[\s"'`(:=;|&])((?:(?:npx|bunx|pnpm\s+exec|yarn\s+exec|uv\s+run)\s+)?(?:bun\s+test|vitest(?:\s+run)?|jest|mocha|pytest|go\s+test|cargo\s+test|npm\s+(?:run\s+)?test(?::unit)?|pnpm\s+(?:run\s+)?test(?::unit)?|yarn\s+(?:run\s+)?test(?::unit)?|node\s+--test)(?![\w:-])[^;\n|`]*)/gi;
 
 const EMBEDDED_UNIT_FILE_RE = /\.(?:test|spec)\.[a-z0-9]+\b|\btest_[a-z0-9_]+\.py\b/i;
 
@@ -4569,33 +4582,56 @@ export function doctorVerification(input: DoctorVerificationInput): DoctorVerifi
               ? input.coveredPaths.map(normalizeCoveredPath).filter((p) => p !== "")
               : parseCoveredPathsFromFeaturesReadme(featuresReadmePath);
           let changedFiles: string[] = [];
+          let diffError: string | null = null;
           try {
-            const out = gitOutput(projectDir, ["diff", "--name-only", `${resolvedSyncSha}..${headSha}`]);
-            changedFiles = (out?.toString("utf8") ?? "")
-              .split(/\r?\n/)
-              .map((line) => line.trim())
-              .filter((line) => line !== "");
-          } catch {
-            changedFiles = [];
-            warnings.push(`Failed to diff ${resolvedSyncSha}..${headSha}; verify git history availability.`);
+            const out = gitOutput(projectDir, [
+              "diff",
+              "--name-only",
+              "--relative",
+              `${resolvedSyncSha}..${headSha}`,
+              "--",
+              ".",
+            ]);
+            if (out === undefined) {
+              diffError = `git diff --name-only --relative ${resolvedSyncSha}..${headSha} -- . exited with a non-zero status`;
+            } else {
+              changedFiles = out
+                .toString("utf8")
+                .split(/\r?\n/)
+                .map((line) => line.trim())
+                .filter((line) => line !== "");
+            }
+          } catch (error) {
+            diffError = error instanceof Error ? error.message : String(error);
           }
-          const matched = scope.length > 0 ? changedFiles.filter((file) => matchesCoveredPath(file, scope)) : changedFiles;
-          driftedFiles.push(...matched);
-          if (driftedFiles.length > 0) {
+          if (diffError !== null) {
             checks.push({
               id: "drift",
               ok: false,
-              detail: `${driftedFiles.length} file(s) drifted between ${syncCommit} and ${headSha}`,
+              detail: `Failed to compare ${syncCommit}..${headSha} (${diffError})`,
             });
             warnings.push(
-              `${driftedFiles.length} covered file(s) changed since sync_commit ${syncCommit}: review SKILL.md and features/README.md, then update sync_commit.`,
+              `Failed to diff ${resolvedSyncSha}..${headSha} (${diffError}); verify git history availability (for example git fetch --unshallow) and rerun mstar verify doctor.`,
             );
           } else {
-            checks.push({
-              id: "drift",
-              ok: true,
-              detail: `No covered-path drift between ${syncCommit} and ${headSha}`,
-            });
+            const matched = scope.length > 0 ? changedFiles.filter((file) => matchesCoveredPath(file, scope)) : changedFiles;
+            driftedFiles.push(...matched);
+            if (driftedFiles.length > 0) {
+              checks.push({
+                id: "drift",
+                ok: false,
+                detail: `${driftedFiles.length} file(s) drifted between ${syncCommit} and ${headSha}`,
+              });
+              warnings.push(
+                `${driftedFiles.length} covered file(s) changed since sync_commit ${syncCommit}: review SKILL.md and features/README.md, then update sync_commit.`,
+              );
+            } else {
+              checks.push({
+                id: "drift",
+                ok: true,
+                detail: `No covered-path drift between ${syncCommit} and ${headSha}`,
+              });
+            }
           }
         } else {
           checks.push({
@@ -4729,8 +4765,8 @@ function lastNonEmptyLines(text: string, maxLines: number): string[] {
 }
 
 function tailOutput(stdout: string, stderr: string): string | null {
-  const stdoutLines = lastNonEmptyLines(stdout, 4);
-  const stderrLines = lastNonEmptyLines(stderr, 6);
+  const stdoutLines = lastNonEmptyLines(redactVerificationSecrets(stdout), 4);
+  const stderrLines = lastNonEmptyLines(redactVerificationSecrets(stderr), 6);
   const sections: string[] = [];
   if (stdoutLines.length > 0) sections.push(stdoutLines.join("\n"));
   if (stderrLines.length > 0) sections.push(stderrLines.join("\n"));

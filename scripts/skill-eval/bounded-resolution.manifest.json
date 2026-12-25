@@ -1632,6 +1632,21 @@
       "verify.status": {
         "excluded": "filesystem verification status reader; deterministic unit coverage lives in packages/commands/src/families/verify.test.ts"
       },
+      "verify.lock-tests": {
+        "excluded": "filesystem tamper-lock manifest writer; deterministic unit coverage lives in packages/commands/src/families/verify.test.ts"
+      },
+      "verify.unlock-tests": {
+        "excluded": "filesystem tamper-lock manifest unlocker and audit writer; deterministic unit coverage lives in packages/commands/src/families/verify.test.ts"
+      },
+      "verify.bootstrap": {
+        "excluded": "filesystem verify-<app> checklist scaffolder; deterministic unit coverage lives in packages/commands/src/families/verify.test.ts"
+      },
+      "verify.doctor": {
+        "excluded": "filesystem verify-<app> health and drift reader; deterministic unit coverage lives in packages/commands/src/families/verify.test.ts"
+      },
+      "verify.journey": {
+        "excluded": "hermetic behavioral journey runner and recorder; deterministic unit coverage lives in packages/commands/src/families/verify.test.ts"
+      },
       "review.run": {
         "excluded": "creates a review run record and prepares a worktree; no authored bounded-resolution outcome pair"
       },

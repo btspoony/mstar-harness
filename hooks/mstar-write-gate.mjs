@@ -12368,6 +12368,7 @@ var init_index_z0mt1d0r = __esm(() => {
 });
 
 // hooks/src/mstar-write-gate.ts
+import { execFileSync as execFileSync4 } from "node:child_process";
 import { lstatSync as lstatSync4, readFileSync as readFileSync7, realpathSync as realpathSync5, statSync as statSync4, writeSync as writeSync2 } from "node:fs";
 import { basename as basename7, delimiter, dirname as dirname8, isAbsolute as isAbsolute4, join as join8, relative as relative7, resolve as resolve10, sep as sep4 } from "node:path";
 
@@ -12428,7 +12429,7 @@ function displaySafe(text) {
 init_index_xssvqbrk();
 init_index_5ahwz2nd();
 
-// packages/engine/dist/chunks/index-s31mqbr4.js
+// packages/engine/dist/chunks/index-b4kqwehf.js
 init_index_xssvqbrk();
 init_index_5ahwz2nd();
 init_index_9dpxsc85();
@@ -12458,7 +12459,7 @@ var TRACE_SEPARATOR_REFUSAL = {
 // packages/engine/dist/chunks/index-npcrdahp.js
 init_index_xssvqbrk();
 
-// packages/engine/dist/chunks/index-s31mqbr4.js
+// packages/engine/dist/chunks/index-b4kqwehf.js
 import { existsSync as existsSync4, readFileSync as readFileSync6, readdirSync as readdirSync2, realpathSync as realpathSync4 } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, relative as relative4, resolve as resolve24, sep as sep32 } from "node:path";
@@ -13725,21 +13726,75 @@ function findAncestorManifestRoot(startDir) {
     current = parent;
   }
 }
-function resolveManifestRootForDir(dir, cache) {
-  const existingDir = nearestExistingCanonicalDir(dir);
-  if (existingDir === null)
-    return null;
-  const cacheKey = comparisonKey(existingDir);
-  if (cache.has(cacheKey))
-    return cache.get(cacheKey);
-  const ancestorManifest = findAncestorManifestRoot(existingDir);
-  if (ancestorManifest === null) {
-    cache.set(cacheKey, null);
+var GIT_COMMON_DIR_TIMEOUT_MS = 2000;
+function resolveMainWorktreeRoot(dir) {
+  try {
+    const raw = execFileSync4("git", ["-C", dir, "rev-parse", "--git-common-dir"], {
+      env: cleanGitEnv(),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: GIT_COMMON_DIR_TIMEOUT_MS
+    }).trim();
+    if (raw === "")
+      return null;
+    const commonDir = resolve10(dir, raw);
+    if (basename7(commonDir) !== ".git")
+      return null;
+    return canonicalizePath(dirname8(commonDir));
+  } catch {
     return null;
   }
-  const resolvedRoot = resolveGitToplevel(existingDir) ?? ancestorManifest;
-  cache.set(cacheKey, resolvedRoot);
+}
+function resolveGitToplevelCached(existingDir, cache) {
+  const key = comparisonKey(existingDir);
+  if (cache.has(key))
+    return cache.get(key);
+  const resolvedRoot = resolveGitToplevel(existingDir);
+  cache.set(key, resolvedRoot);
   return resolvedRoot;
+}
+function resolveMainWorktreeRootCached(existingDir, cache) {
+  const key = comparisonKey(existingDir);
+  if (cache.has(key))
+    return cache.get(key);
+  const resolvedRoot = resolveMainWorktreeRoot(existingDir);
+  cache.set(key, resolvedRoot);
+  return resolvedRoot;
+}
+function resolveManifestSourcesForDir(dir, caches) {
+  const existingDir = nearestExistingCanonicalDir(dir);
+  if (existingDir === null)
+    return { activeRoot: null, sources: [] };
+  const toplevel = resolveGitToplevelCached(existingDir, caches.toplevel);
+  const mainRoot = toplevel !== null ? resolveMainWorktreeRootCached(existingDir, caches.mainRoot) : null;
+  const sources = [];
+  if (toplevel !== null) {
+    const canonicalToplevel = canonicalizePath(toplevel);
+    const canonicalMainRoot = mainRoot !== null ? canonicalizePath(mainRoot) : null;
+    const isLinkedWorktree = canonicalMainRoot !== null && comparisonKey(canonicalMainRoot) !== comparisonKey(canonicalToplevel);
+    if (hasManifestEntry(toplevel)) {
+      sources.push({ manifestRoot: toplevel, checkoutRoots: [toplevel] });
+    } else if (!isLinkedWorktree) {
+      const ancestorManifest = findAncestorManifestRoot(existingDir);
+      if (ancestorManifest !== null) {
+        sources.push({ manifestRoot: ancestorManifest, checkoutRoots: [toplevel] });
+      }
+    }
+    if (isLinkedWorktree && mainRoot !== null && hasManifestEntry(mainRoot)) {
+      sources.push({ manifestRoot: mainRoot, checkoutRoots: [toplevel, mainRoot] });
+    }
+    return { activeRoot: toplevel, sources };
+  }
+  const ancestorManifest = findAncestorManifestRoot(existingDir);
+  if (ancestorManifest === null)
+    return { activeRoot: null, sources: [] };
+  sources.push({ manifestRoot: ancestorManifest, checkoutRoots: [ancestorManifest] });
+  return { activeRoot: ancestorManifest, sources };
+}
+function tamperLockSourceKey(source) {
+  const manifestKey = comparisonKey(canonicalizePath(source.manifestRoot));
+  const checkoutKeys = source.checkoutRoots.map((root) => comparisonKey(canonicalizePath(root))).join("|");
+  return `${manifestKey}::${checkoutKeys}`;
 }
 function isInsideRelative(rel) {
   return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep4}`) && !rel.startsWith("../") && !isAbsolute4(rel);
@@ -13826,35 +13881,50 @@ function readManifestLock(checkoutRoot) {
     manifestPath
   };
 }
-function loadManifestLockConfig(checkoutRoot) {
-  const manifest = readManifestLock(checkoutRoot);
-  if (manifest.kind === "invalid") {
-    return { kind: "invalid-manifest", detail: manifest.detail };
-  }
-  if (manifest.kind === "absent" || manifest.paths.length === 0) {
-    return { kind: "inactive" };
-  }
-  const entries = [];
-  try {
-    for (const rawEntry of manifest.paths) {
-      entries.push(buildLockEntry(rawEntry, checkoutRoot, manifest.reason));
-    }
-    entries.push(buildLockEntry(manifest.manifestPath, checkoutRoot, "tamper-lock manifest self-protection"));
-  } catch (error) {
-    if (error instanceof SymlinkResolutionError2) {
-      return { kind: "symlink-refused", code: error.code, message: error.message };
-    }
-    throw error;
-  }
-  return { kind: "active", entries };
-}
-function loadManifestLockCached(checkoutRoot, cache) {
-  const cacheKey = comparisonKey(canonicalizePath(checkoutRoot));
+function readManifestLockCached(manifestRoot, cache) {
+  const cacheKey = comparisonKey(canonicalizePath(manifestRoot));
   const cached = cache.get(cacheKey);
   if (cached !== undefined)
     return cached;
-  const loaded = loadManifestLockConfig(checkoutRoot);
+  const loaded = readManifestLock(manifestRoot);
   cache.set(cacheKey, loaded);
+  return loaded;
+}
+function loadManifestSourceConfig(source, caches) {
+  const cacheKey = tamperLockSourceKey(source);
+  const cached = caches.config.get(cacheKey);
+  if (cached !== undefined)
+    return cached;
+  const manifest = readManifestLockCached(source.manifestRoot, caches.manifest);
+  let loaded;
+  if (manifest.kind === "invalid") {
+    loaded = { kind: "invalid-manifest", detail: manifest.detail };
+  } else if (manifest.kind === "absent" || manifest.paths.length === 0) {
+    loaded = { kind: "inactive" };
+  } else {
+    const entries = [];
+    const seenRoots = new Set;
+    try {
+      for (const checkoutRoot of source.checkoutRoots) {
+        const rootKey = comparisonKey(canonicalizePath(checkoutRoot));
+        if (seenRoots.has(rootKey))
+          continue;
+        seenRoots.add(rootKey);
+        for (const rawEntry of manifest.paths) {
+          entries.push(buildLockEntry(rawEntry, checkoutRoot, manifest.reason));
+        }
+      }
+      entries.push(buildLockEntry(manifest.manifestPath, source.manifestRoot, "tamper-lock manifest self-protection"));
+      loaded = { kind: "active", entries };
+    } catch (error) {
+      if (error instanceof SymlinkResolutionError2) {
+        loaded = { kind: "symlink-refused", code: error.code, message: error.message };
+      } else {
+        throw error;
+      }
+    }
+  }
+  caches.config.set(cacheKey, loaded);
   return loaded;
 }
 function matchesTamperLock(targetCanonical, entries) {
@@ -13998,26 +14068,36 @@ try {
   if (targetPaths.length === 0)
     process.exit(0);
   const resolvedTargets = targetPaths.map((rawPath) => resolve10(isAbsolute4(rawPath) ? rawPath : join8(cwd, rawPath)));
-  const dirRootCache = new Map;
-  const manifestConfigCache = new Map;
+  const caches = {
+    toplevel: new Map,
+    mainRoot: new Map,
+    manifest: new Map,
+    config: new Map
+  };
   const envPaths = parseEnvLockedPaths(process.env.MSTAR_LOCKED_PATHS);
-  const cwdManifestRoot = resolveManifestRootForDir(cwd, dirRootCache);
-  const cwdCheckoutRoot = envPaths.length > 0 ? resolveGitToplevel(cwd) ?? cwdManifestRoot ?? resolve10(cwd) : cwdManifestRoot;
+  const cwdResolved = resolveManifestSourcesForDir(cwd, caches);
+  const cwdManifestRoot = cwdResolved.sources.length > 0 ? cwdResolved.activeRoot : null;
+  const cwdCheckoutRoot = envPaths.length > 0 ? cwdResolved.activeRoot ?? resolve10(cwd) : cwdManifestRoot;
   const canonicalCwdRoot = cwdCheckoutRoot !== null ? canonicalizePath(cwdCheckoutRoot) : null;
+  const cwdSourceKeys = new Set;
   let cwdManifestEntries = [];
   let envEntries = [];
   if (cwdCheckoutRoot !== null && canonicalCwdRoot !== null) {
-    const cwdManifestConfig = loadManifestLockCached(cwdCheckoutRoot, manifestConfigCache);
-    if (cwdManifestConfig.kind === "invalid-manifest") {
-      const firstDisplay = displayTargetInRoot(resolvedTargets[0], cwdCheckoutRoot, canonicalCwdRoot);
-      blockTamperLockManifestInvalid(toolName, firstDisplay, cwdManifestConfig.detail);
+    for (const source of cwdResolved.sources) {
+      cwdSourceKeys.add(tamperLockSourceKey(source));
+      const sourceConfig = loadManifestSourceConfig(source, caches);
+      if (sourceConfig.kind === "invalid-manifest") {
+        const firstDisplay = displayTargetInRoot(resolvedTargets[0], cwdCheckoutRoot, canonicalCwdRoot);
+        blockTamperLockManifestInvalid(toolName, firstDisplay, sourceConfig.detail);
+      }
+      if (sourceConfig.kind === "symlink-refused") {
+        const firstDisplay = displayTargetInRoot(resolvedTargets[0], cwdCheckoutRoot, canonicalCwdRoot);
+        blockTamperLockSymlinkRefused(toolName, firstDisplay, sourceConfig.code, sourceConfig.message);
+      }
+      if (sourceConfig.kind === "active") {
+        cwdManifestEntries.push(...sourceConfig.entries);
+      }
     }
-    if (cwdManifestConfig.kind === "symlink-refused") {
-      const firstDisplay = displayTargetInRoot(resolvedTargets[0], cwdCheckoutRoot, canonicalCwdRoot);
-      blockTamperLockSymlinkRefused(toolName, firstDisplay, cwdManifestConfig.code, cwdManifestConfig.message);
-    }
-    if (cwdManifestConfig.kind === "active")
-      cwdManifestEntries = cwdManifestConfig.entries;
     if (envPaths.length > 0) {
       try {
         envEntries = envPaths.map((rawEntry) => buildLockEntry(rawEntry, cwdCheckoutRoot, "listed in MSTAR_LOCKED_PATHS"));
@@ -14049,24 +14129,25 @@ try {
       }
     }
     const targetProbeDir = isExistingDirectory(landedTarget) ? landedTarget : dirname8(landedTarget);
-    const targetManifestRoot = resolveManifestRootForDir(targetProbeDir, dirRootCache);
-    if (targetManifestRoot !== null) {
-      const canonicalTargetRoot = canonicalizePath(targetManifestRoot);
-      const sameAsCwdRoot = canonicalCwdRoot !== null && comparisonKey(canonicalTargetRoot) === comparisonKey(canonicalCwdRoot);
-      if (!sameAsCwdRoot) {
-        const targetConfig = loadManifestLockCached(targetManifestRoot, manifestConfigCache);
+    const targetResolved = resolveManifestSourcesForDir(targetProbeDir, caches);
+    if (targetResolved.activeRoot !== null && targetResolved.sources.length > 0) {
+      const canonicalTargetRoot = canonicalizePath(targetResolved.activeRoot);
+      for (const source of targetResolved.sources) {
+        if (cwdSourceKeys.has(tamperLockSourceKey(source)))
+          continue;
+        const targetConfig = loadManifestSourceConfig(source, caches);
         if (targetConfig.kind === "invalid-manifest") {
-          const display = displayTargetInRoot(targetPath, targetManifestRoot, canonicalTargetRoot);
+          const display = displayTargetInRoot(targetPath, targetResolved.activeRoot, canonicalTargetRoot);
           blockTamperLockManifestInvalid(toolName, display, targetConfig.detail);
         }
         if (targetConfig.kind === "symlink-refused") {
-          const display = displayTargetInRoot(targetPath, targetManifestRoot, canonicalTargetRoot);
+          const display = displayTargetInRoot(targetPath, targetResolved.activeRoot, canonicalTargetRoot);
           blockTamperLockSymlinkRefused(toolName, display, targetConfig.code, targetConfig.message);
         }
         if (targetConfig.kind === "active") {
           const targetMatch = matchesTamperLock(landedTarget, targetConfig.entries);
           if (targetMatch !== null) {
-            const display = displayTargetInRoot(targetPath, targetManifestRoot, canonicalTargetRoot);
+            const display = displayTargetInRoot(targetPath, targetResolved.activeRoot, canonicalTargetRoot);
             blockTamperLock(toolName, display, targetMatch.reason);
           }
         }
