@@ -3,10 +3,10 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import path from "node:path";
 import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseSimpleFrontmatter, parseDocumentFrontmatter, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, parseDocumentFrontmatterEntries, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
-import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
-import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines } from "@mstar-harness/engine/lint";
+import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, LOCKED_PATHS_FILE, normalizeRepoPath, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
+import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines, TestHygieneFileInput } from "@mstar-harness/engine/lint";
 import { VERSION_PIN_BASELINE_PATH, VERSION_PIN_BASELINE_STALE_CODE, readVersionPinBaseline, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinBaseline } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, effectiveDirectTriggers, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
@@ -1170,6 +1170,61 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
   return { violations, markers };
 }
 
+const ARCH_SOURCE_FILE_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i;
+const DTS_FILE_RE = /\.d\.[cm]?ts$/i;
+
+function collectArchFiles(
+  target: string,
+  isDir: boolean,
+  root: string,
+  touchedSet?: ReadonlySet<string>,
+): { path: string; text: string }[] {
+  const candidates = !isDir
+    ? (ARCH_SOURCE_FILE_RE.test(target) && !DTS_FILE_RE.test(target) ? [target] : [])
+    : collectTargets(target, (file) => ARCH_SOURCE_FILE_RE.test(file) && !DTS_FILE_RE.test(file));
+  const files: { path: string; text: string }[] = [];
+  for (const file of candidates) {
+    if (!existsSync(file)) continue;
+    const rel = normalizeRepoPath(path.relative(root, canonicalPath(file)));
+    if (rel === "" || rel.startsWith("../")) continue;
+    if (touchedSet !== undefined && !touchedSet.has(rel)) continue;
+    files.push({ path: rel, text: readFileSync(file, "utf8") });
+  }
+  return files;
+}
+
+function loadRepoMstarc(root: string): { ok: true; loaded: ReturnType<typeof loadMstarc> } | { ok: false; envelope: CommandEnvelope<never> } {
+  try {
+    return { ok: true, loaded: loadMstarc(root, root, { ignoreLanguage: true }) };
+  } catch (error) {
+    if (error instanceof TestingConfigError) {
+      return {
+        ok: false,
+        envelope: refusal(
+          "lint",
+          error.code,
+          error.message,
+          { root, section: "testing" },
+          "Set [testing] ratchet to warn, error, or off in .mstarc, then check mstar lint --help and rerun mstar lint --type test-hygiene --diff-base <ref>.",
+        ),
+      };
+    }
+    if (error instanceof ArchitectureConfigError) {
+      return {
+        ok: false,
+        envelope: refusal(
+          "lint",
+          error.code,
+          error.message,
+          { root, section: "architecture" },
+          "Fix [architecture] deny_import in .mstarc so each rule has the shape <fromGlob>-><toGlob>, then check mstar lint --help and rerun mstar lint --type arch-boundary.",
+        ),
+      };
+    }
+    throw error;
+  }
+}
+
 export async function executeValidation(id: string, input: Input, context: InvocationContext): Promise<CommandEnvelope> {
   try {
     // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — One rule for the whole family, before any handler branch reads a path.
@@ -1602,7 +1657,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         // commands; the envelope, exit code and count lines stay byte-identical.
         const annotations = input.annotations === true ? (line: string) => context.effects.writeStderr?.(line) : undefined;
         const forced = input.type?.trim().toLowerCase();
-        const known = ["plan", "skill", "strategy", "report", "code", "finding", "provenance", "specs", "adr", "acceptance", "iteration", "knowledge", "markdown", "compound", "design-md"];
+        const known = ["plan", "skill", "strategy", "report", "code", "finding", "provenance", "specs", "adr", "acceptance", "iteration", "knowledge", "markdown", "compound", "design-md", "test-hygiene", "locked-paths", "arch-boundary"];
         if (forced !== undefined && !known.includes(forced)) throw new SddScriptError(`usage: lint --type must be one of ${known.join(" | ")}, got ${JSON.stringify(input.type)}`, 2);
         // why: an explicitly empty --plan would otherwise fall back to the
         // structural-only check, so the run would answer for no comparison the
@@ -1625,17 +1680,255 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           throw new SddScriptError(`usage: lint --type ${forced} runs mstar rules only - pass --profile mstar (generic has no rule for ${MSTAR_ONLY_TYPES_LIST})`, 2);
         }
         const named = input.target === undefined || input.target.trim() === "" ? undefined : input.target;
+        const isRepoLevelType = forced === "test-hygiene" || forced === "locked-paths" || forced === "arch-boundary";
         const corpus = named === undefined && forced !== undefined && forced in corpusDirs ? forced as CorpusType : undefined;
         const resolved = corpus === undefined ? undefined : resolveCorpusDir(context, corpus);
         if (resolved !== undefined && !resolved.ok) return resolved.envelope;
-        const abs = resolved !== undefined ? resolved.dir : named !== undefined ? absolute(context.cwd, named) : undefined;
+        let abs = resolved !== undefined ? resolved.dir : named !== undefined ? absolute(context.cwd, named) : undefined;
+        if (abs === undefined && isRepoLevelType) {
+          const checkout = probeCheckoutRoot(context.cwd);
+          if (checkout === null) {
+            throw new SddScriptError(`usage: lint --type ${forced} without a target needs a git checkout - ${context.cwd} is not inside one; pass a target path inside a git checkout`, 2);
+          }
+          abs = canonicalPath(checkout);
+        }
         if (abs === undefined) {
           throw new SddScriptError(forced === undefined
-            ? "usage: lint <target> (file or dir) - or omit the target only with --type adr | specs | knowledge to resolve the corpus directory"
-            : `usage: lint --type ${forced} needs a target - only adr | specs | knowledge resolve their directory without one`, 2);
+            ? "usage: lint <target> (file or dir) - or omit the target only with --type adr | specs | knowledge | test-hygiene | locked-paths | arch-boundary"
+            : `usage: lint --type ${forced} needs a target - only adr | specs | knowledge | test-hygiene | locked-paths | arch-boundary resolve their directory without one`, 2);
         }
         if (!existsSync(abs)) throw new ValidationInputError(`lint target not found: ${abs}`);
         const isDir = statSync(abs).isDirectory();
+        const probePath = isDir ? abs : path.dirname(abs);
+        if (forced === "locked-paths") {
+          if (input.diffBase === undefined || input.diffBase.trim() === "") {
+            throw new SddScriptError("usage: lint --type locked-paths requires --diff-base <ref> - pass a git ref to compare changed paths against .mstar/locked-paths.json", 2);
+          }
+          const targetGitRoot = named !== undefined ? probeCheckoutRoot(probePath) : (probeCheckoutRoot(probePath) ?? probeCheckoutRoot(context.cwd));
+          if (targetGitRoot === null) {
+            throw new SddScriptError(`usage: lint --type locked-paths needs a git checkout - ${abs} is not inside one`, 2);
+          }
+          const changed = await diffChangeMetadata(context, input.diffBase, targetGitRoot);
+          let result = checkLockedPathsDiff(changed.root, changed.allPaths);
+          const manifestDeleted = changed.deleted.has(LOCKED_PATHS_FILE);
+          const manifestModified = changed.allPaths.includes(LOCKED_PATHS_FILE);
+          if (manifestDeleted || !result.present || manifestModified) {
+            const baseManifest = await context.effects.spawn({
+              argv: ["git", "show", `${changed.baseSha}:${LOCKED_PATHS_FILE}`],
+              cwd: changed.root,
+              env: {},
+              signal: context.signal,
+            });
+            if (baseManifest.exitCode === 0) {
+              if (manifestDeleted || !result.present) {
+                const baseResult = checkLockedPathsDiffManifest(baseManifest.stdout, changed.allPaths, LOCKED_PATHS_FILE);
+                if (manifestDeleted) {
+                  const combinedViolations = [...baseResult.violations];
+                  if (
+                    !combinedViolations.some((v) => v.code === "lint.locked-paths.invalid-schema") &&
+                    !combinedViolations.some((v) => v.path === LOCKED_PATHS_FILE)
+                  ) {
+                    combinedViolations.unshift({
+                      ok: false,
+                      severity: "high",
+                      code: "lint.locked-paths.modified",
+                      file: LOCKED_PATHS_FILE,
+                      path: LOCKED_PATHS_FILE,
+                      message: `Locked-paths manifest "${LOCKED_PATHS_FILE}" was deleted relative to base ${changed.baseSha}.`,
+                      fix: `Restore ${LOCKED_PATHS_FILE} or record an explicit unlock with mstar verify unlock-tests --paths ${LOCKED_PATHS_FILE} --reason "<why>"`,
+                    });
+                  }
+                  result = {
+                    ok: false,
+                    present: true,
+                    violations: combinedViolations,
+                    markers: baseResult.markers,
+                    unlocked: baseResult.unlocked,
+                  };
+                } else {
+                  result = baseResult;
+                }
+              } else if (!result.violations.some((v) => v.code === "lint.locked-paths.invalid-schema")) {
+                result = checkLockedPathsDiffWithBase(changed.root, baseManifest.stdout, changed.allPaths, LOCKED_PATHS_FILE);
+              }
+            }
+          }
+          const manifestFile = path.join(changed.root, LOCKED_PATHS_FILE);
+          if (result.ok) {
+            const results = [{ file: manifestFile, violations: [] as Violation[], markers: result.markers }];
+            return annotate(ok(id, { results, unlocked: result.unlocked, present: result.present }), annotations, changed.root);
+          }
+          const firstCode = result.violations[0]?.code ?? "lint.locked-paths.modified";
+          if (firstCode === "lint.locked-paths.invalid-schema") {
+            const results = [{ file: manifestFile, violations: result.violations as Violation[], markers: [] as string[] }];
+            return annotate(
+              // reachability: manual — names mstar verify lock-tests, which is registered on the sibling verification runtime track rather than this branch
+              refusal(
+                id,
+                firstCode,
+                result.violations[0]?.message ?? "invalid .mstar/locked-paths.json manifest",
+                { results, unlocked: result.unlocked, present: result.present },
+                "Repair .mstar/locked-paths.json to match the required schema or regenerate it with mstar verify lock-tests, and check mstar lint --help for gate options.",
+              ),
+              annotations,
+              changed.root,
+            );
+          }
+          const byFile = new Map<string, { violations: Violation[]; markers: string[] }>();
+          for (const violation of result.violations) {
+            const rowFile = path.join(changed.root, violation.path ?? LOCKED_PATHS_FILE);
+            const bucket = byFile.get(rowFile) ?? { violations: [], markers: [] };
+            bucket.violations.push(violation);
+            byFile.set(rowFile, bucket);
+          }
+          if (result.markers.length > 0) {
+            const bucket = byFile.get(manifestFile) ?? { violations: [], markers: [] };
+            bucket.markers.push(...result.markers);
+            byFile.set(manifestFile, bucket);
+          }
+          const results = [...byFile].map(([file, entry]) => ({ file, violations: entry.violations, markers: entry.markers }));
+          return annotate(
+            // reachability: manual — names mstar verify unlock-tests, which is registered on the sibling verification runtime track rather than this branch
+            refusal(
+              id,
+              firstCode,
+              result.violations[0]?.message ?? "locked path modified without an unlock record",
+              { results, unlocked: result.unlocked, present: result.present },
+              'Restore the locked path, or record an explicit unlock with mstar verify unlock-tests --paths <path> --reason "<why>" before rerunning mstar lint --type locked-paths --diff-base <ref>.',
+            ),
+            annotations,
+            changed.root,
+          );
+        }
+        if (forced === "test-hygiene") {
+          if (input.diffBase === undefined || input.diffBase.trim() === "") {
+            throw new SddScriptError("usage: lint --type test-hygiene requires --diff-base <ref> - pass a git ref to scope the incremental test-hygiene ratchet", 2);
+          }
+          const targetGitRoot = named !== undefined ? probeCheckoutRoot(probePath) : (probeCheckoutRoot(probePath) ?? probeCheckoutRoot(context.cwd));
+          if (targetGitRoot === null) {
+            throw new SddScriptError(`usage: lint --type test-hygiene needs a git checkout - ${abs} is not inside one`, 2);
+          }
+          const changed = await diffChangeMetadata(context, input.diffBase, targetGitRoot);
+          const cfg = loadRepoMstarc(changed.root);
+          if (!cfg.ok) return cfg.envelope;
+          const ratchet = cfg.loaded?.config.testing?.ratchet ?? "warn";
+          const invariantPaths = cfg.loaded?.config.testing?.invariantPaths ?? [];
+          if (ratchet === "off") {
+            return annotate(ok(id, { results: [{ file: abs, violations: [] as Violation[], markers: [] as string[] }], ratchet: "off", findings: [] }), annotations, changed.root);
+          }
+          const files: TestHygieneFileInput[] = [];
+          for (const [relPath, touchedRanges] of changed.ranges) {
+            if (changed.deleted.has(relPath)) continue;
+            const ext = path.extname(relPath).toLowerCase();
+            if (codeExtensions[ext] !== true) continue;
+            const fullPath = path.join(changed.root, relPath);
+            if (!containsPath(abs, fullPath)) continue;
+            if (!existsSync(fullPath)) continue;
+            try {
+              if (!statSync(fullPath).isFile()) continue;
+            } catch {
+              continue;
+            }
+            files.push({
+              path: relPath,
+              text: readFileSync(fullPath, "utf8"),
+              added: changed.added.has(relPath),
+              touchedRanges,
+            });
+          }
+          const result = analyzeTestHygiene({
+            ratchet,
+            invariantPaths,
+            files,
+            allDiffPaths: changed.allPaths.filter((p) => !changed.deleted.has(p)),
+          });
+          const byFile = new Map<string, { violations: Violation[]; markers: string[] }>();
+          for (const finding of result.findings) {
+            const rowFile = path.join(changed.root, finding.file);
+            const bucket = byFile.get(rowFile) ?? { violations: [], markers: [] };
+            const loc = finding.line !== undefined ? `:${finding.line}` : "";
+            bucket.markers.push(`test-hygiene [${finding.kind}] ${finding.file}${loc}: ${finding.message}`);
+            if (ratchet === "error") {
+              bucket.violations.push({
+                ok: false,
+                severity: "medium",
+                code: finding.code,
+                ...(finding.line === undefined ? {} : { line: finding.line }),
+                message: finding.message,
+                fix: finding.fix,
+              });
+            }
+            byFile.set(rowFile, bucket);
+          }
+          const results = byFile.size === 0
+            ? [{ file: abs, violations: [] as Violation[], markers: [] as string[] }]
+            : [...byFile].map(([file, entry]) => ({ file, violations: entry.violations, markers: entry.markers }));
+          if (ratchet === "warn" && result.markers.length > 0) {
+            context.effects.writeStderr?.(`test-hygiene warnings: ${result.markers.length}`);
+          }
+          return result.ok
+            ? annotate(ok(id, { results, ratchet, findings: result.findings }), annotations, changed.root)
+            : annotate(
+                refusal(
+                  id,
+                  result.violations[0]?.code ?? "lint.test-hygiene.violation",
+                  "test-hygiene ratchet violations found",
+                  { results, ratchet, findings: result.findings },
+                  "Replace internal mocks or test-only exports with real contract-integration tests (via /codebase-test-rebalance), or declare pure-core paths under [testing] invariant_paths in .mstarc, then rerun mstar lint --type test-hygiene --diff-base <ref>.",
+                ),
+                annotations,
+                changed.root,
+              );
+        }
+        if (forced === "arch-boundary") {
+          const targetGitRoot = named !== undefined ? probeCheckoutRoot(probePath) : (probeCheckoutRoot(probePath) ?? probeCheckoutRoot(context.cwd));
+          if (input.diffBase !== undefined && targetGitRoot === null) {
+            throw new SddScriptError(`usage: lint --type arch-boundary --diff-base requires a git checkout - ${abs} is not inside one`, 2);
+          }
+          const changed = input.diffBase === undefined
+            ? undefined
+            : await diffChangeMetadata(context, input.diffBase, targetGitRoot!);
+          const root = changed?.root ?? targetGitRoot ?? (isDir ? canonicalPath(abs) : canonicalPath(path.dirname(abs)));
+          const cfg = loadRepoMstarc(root);
+          if (!cfg.ok) return cfg.envelope;
+          const rules = cfg.loaded?.config.architecture?.denyImport ?? [];
+          if (rules.length === 0) {
+            return annotate(ok(id, { results: [{ file: abs, violations: [] as Violation[], markers: [] as string[] }], checkedFiles: 0, rules: 0 }), annotations, root);
+          }
+          const touchedSet = changed === undefined ? undefined : new Set([...changed.ranges.keys()].map((p) => normalizeRepoPath(p)));
+          const selectedFiles = collectArchFiles(abs, isDir, root, touchedSet);
+          const result = checkArchBoundaries(selectedFiles, rules);
+          const byFile = new Map<string, Violation[]>();
+          for (const violation of result.violations) {
+            const rowFile = path.join(root, violation.file);
+            const bucket = byFile.get(rowFile) ?? [];
+            bucket.push({
+              ok: false,
+              severity: violation.severity,
+              code: violation.code,
+              line: violation.line,
+              message: violation.message,
+              fix: violation.fix,
+            });
+            byFile.set(rowFile, bucket);
+          }
+          const results = byFile.size === 0
+            ? [{ file: abs, violations: [] as Violation[], markers: [] as string[] }]
+            : [...byFile].map(([file, violations]) => ({ file, violations, markers: [] as string[] }));
+          return result.ok
+            ? annotate(ok(id, { results, checkedFiles: result.checkedFiles, rules: rules.length }), annotations, root)
+            : annotate(
+                refusal(
+                  id,
+                  result.violations[0]?.code ?? "lint.arch-boundary.forbidden-import",
+                  "architecture import-boundary violations found",
+                  { results, checkedFiles: result.checkedFiles, rules: rules.length },
+                  "Move the shared contract to an allowed layer or update [architecture] deny_import in .mstarc, then check mstar lint --help and rerun mstar lint --type arch-boundary.",
+                ),
+                annotations,
+                root,
+              );
+        }
         if (forced === "skill") {
           const skillFile = isDir ? path.join(abs, "SKILL.md") : abs;
           if (!existsSync(skillFile)) throw new ValidationInputError(`SKILL.md not found: ${skillFile}`);
@@ -2332,11 +2625,24 @@ function diffHeaderPath(field: string): string {
  * that was never added reports no changed lines. upgrade: stage-aware diffing,
  * when a local ratchet must see files `git add` has not staged.
  */
-async function changedLineRanges(context: InvocationContext, ref: string): Promise<{ root: string; ranges: Map<string, [number, number][]> }> {
-  const base = await awaitSpawn(context, ["git", "merge-base", ref, "HEAD"]);
+type DiffChangeMetadata = {
+  root: string;
+  baseSha: string;
+  ranges: Map<string, [number, number][]>;
+  added: Set<string>;
+  deleted: Set<string>;
+  allPaths: string[];
+};
+
+async function diffChangeMetadata(context: InvocationContext, ref: string, cwd = context.cwd): Promise<DiffChangeMetadata> {
+  if (ref.startsWith("-")) {
+    throw new SddScriptError(`usage: lint <target> --diff-base <ref> - ref must not start with "-": ${ref}`, 2);
+  }
+  const base = await awaitSpawn(context, ["git", "merge-base", ref, "HEAD"], cwd);
   if (!base.ok || base.stdout === "") throw new SddScriptError(`usage: lint <target> --diff-base <ref> - git merge-base ${ref} HEAD failed: ${base.stderr || "no merge base"}`, 2);
-  const top = await awaitSpawn(context, ["git", "rev-parse", "--show-toplevel"]);
-  if (!top.ok || top.stdout === "") throw new SddScriptError(`usage: lint <target> --diff-base <ref> - ${context.cwd} is not inside a git checkout: ${top.stderr}`, 2);
+  const baseSha = base.stdout;
+  const top = await awaitSpawn(context, ["git", "rev-parse", "--show-toplevel"], cwd);
+  if (!top.ok || top.stdout === "") throw new SddScriptError(`usage: lint <target> --diff-base <ref> - ${cwd} is not inside a git checkout: ${top.stderr}`, 2);
   // why: a checkout may set `diff.noprefix=true` and git still C-quotes a path
   // holding a quote, a backslash or a control character. Forcing both prefixes
   // and decoding the quoted form keeps the map key the caller's own repo
@@ -2348,10 +2654,60 @@ async function changedLineRanges(context: InvocationContext, ref: string): Promi
   // refreshing and locking `.git/index`, and `--no-textconv` keeps a
   // `diff.<driver>.cachetextconv` attributes entry from writing
   // `refs/notes/textconv/...` (`--no-ext-diff` covers external diff tools only).
-  const diff = await awaitSpawn(context, ["git", "-c", "core.quotePath=false", "-c", "diff.autoRefreshIndex=false", "diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", "--no-color", "--no-ext-diff", base.stdout, "--"]);
-  if (!diff.ok) throw new SddScriptError(`usage: lint <target> --diff-base <ref> - git diff ${base.stdout} failed: ${diff.stderr}`, 2);
+  const diff = await context.effects.spawn({
+    argv: ["git", "-c", "core.quotePath=false", "-c", "diff.autoRefreshIndex=false", "diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", "--no-color", "--no-ext-diff", baseSha, "--"],
+    cwd,
+    env: {},
+    signal: context.signal,
+  });
+  if (diff.exitCode !== 0) throw new SddScriptError(`usage: lint <target> --diff-base <ref> - git diff ${baseSha} failed: ${diff.stderr.trim()}`, 2);
+  const rawDiff = await context.effects.spawn({
+    argv: ["git", "-c", "core.quotePath=false", "-c", "diff.autoRefreshIndex=false", "diff", "--no-textconv", "--no-ext-diff", "--raw", "-z", baseSha, "--"],
+    cwd,
+    env: {},
+    signal: context.signal,
+  });
+  if (rawDiff.exitCode !== 0) throw new SddScriptError(`usage: lint <target> --diff-base <ref> - git diff --raw ${baseSha} failed: ${rawDiff.stderr.trim()}`, 2);
   const ranges = new Map<string, [number, number][]>();
+  const added = new Set<string>();
+  const deleted = new Set<string>();
+  const allPathsSet = new Set<string>();
+  const rawTokens = rawDiff.stdout.split("\0");
+  for (let i = 0; i < rawTokens.length; i += 1) {
+    const header = rawTokens[i]!;
+    if (header === "" || !header.startsWith(":")) continue;
+    const status = header.split(" ")[4] ?? "";
+    if (status.startsWith("R") || status.startsWith("C")) {
+      const oldPath = rawTokens[i + 1] ?? "";
+      const newPath = rawTokens[i + 2] ?? "";
+      i += 2;
+      if (oldPath !== "") {
+        allPathsSet.add(oldPath);
+        if (status.startsWith("R")) deleted.add(oldPath);
+      }
+      if (newPath !== "") {
+        allPathsSet.add(newPath);
+        if (status.startsWith("C")) added.add(newPath);
+        if (!ranges.has(newPath)) ranges.set(newPath, []);
+      }
+    } else {
+      const filePath = rawTokens[i + 1] ?? "";
+      i += 1;
+      if (filePath === "") continue;
+      allPathsSet.add(filePath);
+      if (status.startsWith("A")) {
+        added.add(filePath);
+        if (!ranges.has(filePath)) ranges.set(filePath, []);
+      } else if (status.startsWith("D")) {
+        deleted.add(filePath);
+      } else if (!ranges.has(filePath)) {
+        ranges.set(filePath, []);
+      }
+    }
+  }
   let file: string | undefined;
+  let pendingNewFile = false;
+  let pendingOldPath: string | undefined;
   // see packages/commands/src/families/validation.ts changedLineRanges — a pure
   // rename carries NO `+++` header, so its destination is read from `rename to`
   // and seeded with an empty list: the document ratchet sees a touched path,
@@ -2368,19 +2724,53 @@ async function changedLineRanges(context: InvocationContext, ref: string): Promi
       if (line !== "" && /^[+\- \\]/.test(line)) continue;
       inHunk = false;
     }
+    if (line.startsWith("diff --git ")) {
+      pendingNewFile = false;
+      pendingOldPath = undefined;
+      file = undefined;
+      continue;
+    }
+    if (line.startsWith("new file mode ")) {
+      pendingNewFile = true;
+      continue;
+    }
+    if (line.startsWith("rename from ")) {
+      const oldPath = diffHeaderPath(line.slice("rename from ".length));
+      deleted.add(oldPath);
+      allPathsSet.add(oldPath);
+      pendingOldPath = oldPath;
+      continue;
+    }
     if (line.startsWith("rename to ")) {
       const renamed = diffHeaderPath(line.slice("rename to ".length));
       if (!ranges.has(renamed)) ranges.set(renamed, []);
+      allPathsSet.add(renamed);
       file = renamed;
+      continue;
+    }
+    if (line.startsWith("--- ")) {
+      const source = diffHeaderPath(line.slice(4));
+      pendingOldPath = source === "/dev/null" ? undefined : source.replace(/^a\//, "");
+      if (source === "/dev/null") pendingNewFile = true;
       continue;
     }
     if (line.startsWith("+++ ")) {
       const target = diffHeaderPath(line.slice(4));
-      file = target === "/dev/null" ? undefined : target.replace(/^b\//, "");
+      if (target === "/dev/null") {
+        file = undefined;
+        if (pendingOldPath !== undefined) {
+          deleted.add(pendingOldPath);
+          allPathsSet.add(pendingOldPath);
+        }
+        continue;
+      }
+      file = target.replace(/^b\//, "");
+      allPathsSet.add(file);
+      if (pendingNewFile) added.add(file);
       // see skills/mstar-coding-behavior/references/comments.md § Ratchet — a
       // document ratchet reads the key alone, so a deletion-only change stays
       // touched while code reads the (empty) ranges.
-      if (file !== undefined && !ranges.has(file)) ranges.set(file, []);
+      if (!ranges.has(file)) ranges.set(file, []);
       continue;
     }
     const hunk = HUNK_RE.exec(line);
@@ -2395,5 +2785,10 @@ async function changedLineRanges(context: InvocationContext, ref: string): Promi
   // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: a symlinked checkout (`/tmp` -> `/private/tmp`) answers with its
   // physical path, so the root the caller's targets are spelled from is
   // canonicalized to match.
-  return { root: canonicalPath(top.stdout), ranges };
+  return { root: canonicalPath(top.stdout), baseSha, ranges, added, deleted, allPaths: [...allPathsSet] };
+}
+
+async function changedLineRanges(context: InvocationContext, ref: string): Promise<{ root: string; ranges: Map<string, [number, number][]> }> {
+  const { root, ranges } = await diffChangeMetadata(context, ref);
+  return { root, ranges };
 }

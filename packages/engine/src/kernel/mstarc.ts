@@ -40,6 +40,82 @@ export class LanguageConfigError extends Error {
     this.name = "LanguageConfigError";
   }
 }
+/** `[testing]` - test ratchet policy and invariant path globs. */
+export const TESTING_SECTION = "testing";
+/** `[testing]` key declaring the test ratchet mode (`warn` | `error` | `off`). */
+export const MSTARC_TESTING_RATCHET_KEY = "ratchet";
+/** `[testing]` key declaring comma-separated invariant path globs. */
+export const MSTARC_TESTING_INVARIANT_PATHS_KEY = "invariant_paths";
+/** Allowed values for `[testing] ratchet`. */
+export const TESTING_RATCHET_MODES = ["warn", "error", "off"] as const;
+/** Mode controlling how callers enforce the test ratchet. */
+export type TestingRatchetMode = (typeof TESTING_RATCHET_MODES)[number];
+/** Parsed `[testing]` section values. */
+export type TestingConfig = { ratchet?: TestingRatchetMode; invariantPaths?: string[] };
+
+/** Refusal for an invalid `[testing]` config value in `.mstarc`. */
+export class TestingConfigError extends Error {
+  constructor(
+    readonly code: "testing.invalid-value",
+    message: string,
+    readonly recovery: string,
+  ) {
+    super(message);
+    this.name = "TestingConfigError";
+  }
+}
+
+/** `[architecture]` - declarative import boundary rules. */
+export const ARCHITECTURE_SECTION = "architecture";
+/** `[architecture]` key declaring a `<from>-><to>` import ban rule (repeatable). */
+export const MSTARC_ARCHITECTURE_DENY_IMPORT_KEY = "deny_import";
+/** Parsed `[architecture] deny_import` rule with normalized POSIX separators. */
+export type DenyImportRule = { from: string; to: string; raw: string };
+/** Parsed `[architecture]` section values. */
+export type ArchitectureConfig = { denyImport?: DenyImportRule[] };
+
+/** Refusal for a malformed `[architecture] deny_import` rule in `.mstarc`. */
+export class ArchitectureConfigError extends Error {
+  constructor(
+    readonly code: "architecture.invalid-rule",
+    message: string,
+    readonly recovery: string,
+  ) {
+    super(message);
+    this.name = "ArchitectureConfigError";
+  }
+}
+
+/**
+ * Parse a single `[architecture] deny_import` rule of the form `<from>-><to>`.
+ * Normalizes Windows backslashes to POSIX forward slashes on both sides.
+ */
+export function parseDenyImportRule(raw: string): DenyImportRule {
+  const trimmed = raw.trim();
+  const parts = trimmed.split("->");
+  if (parts.length !== 2) {
+    const detail = parts.length === 1 ? 'missing "->"' : 'contains multiple ambiguous "->" separators';
+    throw new ArchitectureConfigError(
+      "architecture.invalid-rule",
+      `architecture.invalid-rule: [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY}="${trimmed}" is invalid (${detail}); expected <from>-><to> (example: deny_import=packages/engine/src/kernel/**->packages/cli/**)`,
+      `Write [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY} as <from>-><to> with a single "->" separator in .mstarc (for example: deny_import=packages/engine/src/kernel/**->packages/cli/**).`,
+    );
+  }
+  const from = parts[0].trim().replace(/\\/g, "/");
+  const to = parts[1].trim().replace(/\\/g, "/");
+  if (from === "" || to === "") {
+    throw new ArchitectureConfigError(
+      "architecture.invalid-rule",
+      `architecture.invalid-rule: [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY}="${trimmed}" is invalid (both sides of "->" must be non-empty); expected <from>-><to> (example: deny_import=packages/engine/src/kernel/**->packages/cli/**)`,
+      `Provide non-empty <from> and <to> globs around "->" for [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY} in .mstarc (for example: deny_import=packages/engine/src/kernel/**->packages/cli/**).`,
+    );
+  }
+  return { from, to, raw: trimmed };
+}
+
+function stripInlineComment(value: string): string {
+  return value.replace(/\s+;.*$/, "").trim();
+}
 /** `[config]` key declaring `{PLAN_DIR}`. */
 export const MSTARC_PLAN_DIR_KEY = "plan_dir";
 /** `[config]` key declaring the `{SDD_DIR}` per-plan base. */
@@ -105,6 +181,8 @@ export type MstarcConfig = {
   linearMapping?: Record<string, string>;
   collaboration?: { mode?: string; repoId?: string };
   language?: { tracked?: TrackedLanguage; process?: ProcessLanguage };
+  testing?: TestingConfig;
+  architecture?: ArchitectureConfig;
 };
 
 /** String-valued `[config]` keys — the resolvers' override surface; the
@@ -144,6 +222,9 @@ export function parseMstarc(text: string, options: ParseMstarcOptions = {}): Mst
   let collaborationConfigured = false;
   const language: { tracked?: TrackedLanguage; process?: ProcessLanguage } = {};
   let languageConfigured = false;
+  const testing: TestingConfig = {};
+  let testingConfigured = false;
+  const denyImport: DenyImportRule[] = [];
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
@@ -205,6 +286,45 @@ export function parseMstarc(text: string, options: ParseMstarcOptions = {}): Mst
       }
       continue;
     }
+    if (section === TESTING_SECTION) {
+      const eq = line.indexOf("=");
+      if (eq === -1) continue;
+      const key = line.slice(0, eq).trim();
+      const value = stripInlineComment(line.slice(eq + 1));
+      if (key === "" || value === "") continue;
+      if (key === MSTARC_TESTING_RATCHET_KEY) {
+        if (!(TESTING_RATCHET_MODES as readonly string[]).includes(value)) {
+          throw new TestingConfigError(
+            "testing.invalid-value",
+            `testing.invalid-value: [testing] ${MSTARC_TESTING_RATCHET_KEY}="${value}" is invalid; allowed values are ${TESTING_RATCHET_MODES.join(", ")} (example: ratchet=warn)`,
+            `Set [testing] ${MSTARC_TESTING_RATCHET_KEY} to one of: ${TESTING_RATCHET_MODES.join(", ")} in .mstarc (for example: ratchet=warn).`,
+          );
+        }
+        testing.ratchet = value as TestingRatchetMode;
+        testingConfigured = true;
+      } else if (key === MSTARC_TESTING_INVARIANT_PATHS_KEY) {
+        const paths = value
+          .split(",")
+          .map((entry) => entry.trim().replace(/\\/g, "/"))
+          .filter((entry) => entry !== "");
+        if (paths.length > 0) {
+          testing.invariantPaths = paths;
+          testingConfigured = true;
+        }
+      }
+      continue;
+    }
+    if (section === ARCHITECTURE_SECTION) {
+      const eq = line.indexOf("=");
+      if (eq === -1) continue;
+      const key = line.slice(0, eq).trim();
+      const value = stripInlineComment(line.slice(eq + 1));
+      if (key === "" || value === "") continue;
+      if (key === MSTARC_ARCHITECTURE_DENY_IMPORT_KEY) {
+        denyImport.push(parseDenyImportRule(value));
+      }
+      continue;
+    }
     if (section !== MSTARC_SECTION) continue;
     const eq = line.indexOf("=");
     if (eq === -1) continue;
@@ -221,6 +341,8 @@ export function parseMstarc(text: string, options: ParseMstarcOptions = {}): Mst
   if (Object.keys(linearMapping).length > 0) out.linearMapping = linearMapping;
   if (collaborationConfigured) out.collaboration = collaboration;
   if (languageConfigured) out.language = language;
+  if (testingConfigured) out.testing = testing;
+  if (denyImport.length > 0) out.architecture = { denyImport };
   return out;
 }
 

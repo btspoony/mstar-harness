@@ -7,16 +7,25 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  ARCHITECTURE_SECTION,
+  ArchitectureConfigError,
   HarnessLayoutKeyRetiredError,
   LANGUAGE_SECTION,
   LanguageConfigError,
   LINEAR_SECTION,
+  MSTARC_ARCHITECTURE_DENY_IMPORT_KEY,
   MSTARC_NOTES_DIR_KEY,
   MSTARC_PROCESS_LANG_KEY,
+  MSTARC_TESTING_INVARIANT_PATHS_KEY,
+  MSTARC_TESTING_RATCHET_KEY,
   MSTARC_TRACKED_LANG_KEY,
   PROCESS_LANGUAGES,
+  TESTING_RATCHET_MODES,
+  TESTING_SECTION,
+  TestingConfigError,
   TRACKED_LANGUAGES,
   loadMstarc,
+  parseDenyImportRule,
   parseLinearBinding,
   parseMstarc,
   readRepoLinearBinding,
@@ -212,5 +221,127 @@ describe("parseMstarc [language] section", () => {
     expect(() => loadMstarc(dir, dir)).toThrow(LanguageConfigError);
     expect(parseMstarc(invalidText, { ignoreLanguage: true })).toEqual({ notesDir: "local/notes" });
     expect(loadMstarc(dir, dir, { ignoreLanguage: true })?.config).toEqual({ notesDir: "local/notes" });
+  });
+});
+
+describe("parseMstarc [testing] section", () => {
+  test("exports canonical testing constants and parses valid [testing] entries", () => {
+    expect(TESTING_SECTION).toBe("testing");
+    expect(MSTARC_TESTING_RATCHET_KEY).toBe("ratchet");
+    expect(MSTARC_TESTING_INVARIANT_PATHS_KEY).toBe("invariant_paths");
+    expect(TESTING_RATCHET_MODES).toEqual(["warn", "error", "off"]);
+
+    for (const mode of TESTING_RATCHET_MODES) {
+      const parsed = parseMstarc(`[testing]\nratchet=${mode}\n`);
+      expect(parsed.testing).toEqual({ ratchet: mode });
+    }
+
+    const parsed = parseMstarc(
+      [
+        "[testing]",
+        "# full-line comment",
+        "ratchet = warn          ; warn | error | off",
+        "invariant_paths = packages/engine/src/kernel/** , , hooks\\src\\** ; glob list",
+        "unknown_key = ignored",
+      ].join("\n"),
+    );
+    expect(parsed.testing).toEqual({
+      ratchet: "warn",
+      invariantPaths: ["packages/engine/src/kernel/**", "hooks/src/**"],
+    });
+  });
+
+  test("absent or empty [testing] section leaves testing undefined", () => {
+    expect(parseMstarc("[config]\nnotes_dir=local/notes\n").testing).toBeUndefined();
+    expect(parseMstarc("[testing]\nunknown_key=ignored\n").testing).toBeUndefined();
+    expect(parseMstarc("[testing]\nratchet=\ninvariant_paths= , , \n").testing).toBeUndefined();
+    expect(parseMstarc("[testing]\nratchet= ; inline comment only\n").testing).toBeUndefined();
+  });
+
+  test("rejects invalid [testing] ratchet with structured TestingConfigError and propagates via loadMstarc", () => {
+    let caught: unknown;
+    try {
+      parseMstarc("[testing]\nratchet=strict\n");
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(TestingConfigError);
+    expect(caught).toMatchObject({ code: "testing.invalid-value" });
+    const te = caught as TestingConfigError;
+    expect(te.message).toContain("strict");
+    expect(te.message).toContain("warn, error, off");
+    expect(te.message).toContain("ratchet=warn");
+    expect(te.recovery).toContain("warn, error, off");
+    expect(te.recovery).toContain("ratchet=warn");
+
+    const dir = mkdtempSync(join(tmpdir(), "mstar-mstarc-testing-err-"));
+    writeFileSync(join(dir, ".mstarc"), "[testing]\nratchet=strict\n", "utf8");
+    expect(() => loadMstarc(dir, dir)).toThrow(TestingConfigError);
+  });
+});
+
+describe("parseMstarc [architecture] section", () => {
+  test("exports canonical architecture constants and parses single and multiple deny_import rules", () => {
+    expect(ARCHITECTURE_SECTION).toBe("architecture");
+    expect(MSTARC_ARCHITECTURE_DENY_IMPORT_KEY).toBe("deny_import");
+
+    const parsed = parseMstarc(
+      [
+        "[architecture]",
+        "deny_import=packages/engine/src/kernel/**->packages/cli/**",
+        "deny_import=",
+        "deny_import=packages\\engine\\src\\domains\\lint\\** -> packages\\commands\\** ; boundary rule",
+        "unknown_key=ignored",
+      ].join("\n"),
+    );
+    expect(parsed.architecture).toEqual({
+      denyImport: [
+        {
+          from: "packages/engine/src/kernel/**",
+          to: "packages/cli/**",
+          raw: "packages/engine/src/kernel/**->packages/cli/**",
+        },
+        {
+          from: "packages/engine/src/domains/lint/**",
+          to: "packages/commands/**",
+          raw: "packages\\engine\\src\\domains\\lint\\** -> packages\\commands\\**",
+        },
+      ],
+    });
+
+    const single = parseMstarc("[architecture]\ndeny_import=src/a/**->src/b/**\n");
+    expect(single.architecture?.denyImport).toEqual([{ from: "src/a/**", to: "src/b/**", raw: "src/a/**->src/b/**" }]);
+  });
+
+  test("absent or empty [architecture] section leaves architecture undefined", () => {
+    expect(parseMstarc("[config]\nnotes_dir=local/notes\n").architecture).toBeUndefined();
+    expect(parseMstarc("[architecture]\nunknown_key=ignored\n").architecture).toBeUndefined();
+    expect(parseMstarc("[architecture]\ndeny_import=\ndeny_import= ; comment only\n").architecture).toBeUndefined();
+  });
+
+  test("rejects malformed deny_import rules with structured ArchitectureConfigError and propagates via loadMstarc", () => {
+    const malformed = [
+      "packages/a/** packages/b/**",
+      "->packages/b/**",
+      "packages/a/**->",
+      "packages/a/**->packages/b/**->packages/c/**",
+    ];
+    for (const rule of malformed) {
+      let caught: unknown;
+      try {
+        parseDenyImportRule(rule);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(ArchitectureConfigError);
+      expect(caught).toMatchObject({ code: "architecture.invalid-rule" });
+      const ae = caught as ArchitectureConfigError;
+      expect(ae.message).toContain("deny_import=packages/engine/src/kernel/**->packages/cli/**");
+      expect(ae.recovery).toContain("deny_import=packages/engine/src/kernel/**->packages/cli/**");
+    }
+
+    const dir = mkdtempSync(join(tmpdir(), "mstar-mstarc-arch-err-"));
+    writeFileSync(join(dir, ".mstarc"), "[architecture]\ndeny_import=packages/a/**\n", "utf8");
+    expect(() => loadMstarc(dir, dir)).toThrow(ArchitectureConfigError);
   });
 });
