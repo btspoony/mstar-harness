@@ -300,21 +300,29 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
   };
 }
 
-function recordsForAllowed(roots: ViewRoots, allowed: ReadonlySet<string>): OwnerDecisionRecord[] {
-  return readDecisionRecords(roots).filter((record) => allowed.has(record.bundleId));
+function recordsForAllowed(roots: ViewRoots, allowed?: ReadonlySet<string>): OwnerDecisionRecord[] {
+  const records = readDecisionRecords(roots);
+  return allowed === undefined ? records : records.filter((record) => allowed.has(record.bundleId));
 }
 
 type WaitOutcome =
   | { kind: "records"; records: OwnerDecisionRecord[]; newRecords: OwnerDecisionRecord[]; waited: boolean }
   | { kind: "timeout" }
-  | { kind: "cancelled" };
+  | { kind: "cancelled" }
+  | { kind: "error"; error: unknown };
 
 async function waitForDecisionReceipts(
   roots: ViewRoots,
-  allowed: ReadonlySet<string>,
+  allowed: ReadonlySet<string> | undefined,
   options: { timeoutSeconds: number; since?: string; signal: AbortSignal },
 ): Promise<WaitOutcome> {
-  const initialRecords = recordsForAllowed(roots, allowed);
+  if (options.signal.aborted) return { kind: "cancelled" };
+  let initialRecords: OwnerDecisionRecord[];
+  try {
+    initialRecords = recordsForAllowed(roots, allowed);
+  } catch (error) {
+    return { kind: "error", error };
+  }
   if (options.since !== undefined) {
     const sinceIndex = initialRecords.findIndex((record) => record.receiptId === options.since);
     if (sinceIndex >= 0) {
@@ -327,6 +335,7 @@ async function waitForDecisionReceipts(
   const baseline = new Set(initialRecords.map((record) => record.decisionId));
   // see packages/cli/src/mcp/view-fold.test.ts — load fs watcher lazily so listing the view family skips watch setup.
   const { createViewEventHub } = await import("../view/events.js");
+  if (options.signal.aborted) return { kind: "cancelled" };
   const hub = createViewEventHub(roots);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let unsubscribe: (() => void) | undefined;
@@ -341,7 +350,14 @@ async function waitForDecisionReceipts(
       };
       const checkForNew = (waited: boolean): void => {
         if (settled) return;
-        const current = recordsForAllowed(roots, allowed);
+        let current: OwnerDecisionRecord[];
+        try {
+          current = recordsForAllowed(roots, allowed);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return;
+          finish({ kind: "error", error });
+          return;
+        }
         const newRecords = current.filter((record) => !baseline.has(record.decisionId));
         if (newRecords.length > 0) {
           finish({ kind: "records", records: current, newRecords, waited });
@@ -408,6 +424,16 @@ async function executeDecisions(input: DecisionsInput, context: InvocationContex
   if (context.signal.aborted) return cancelled(DECISIONS_ID);
   const parsed = decisionsInputSchema.safeParse(input);
   if (!parsed.success) return invalidInput(DECISIONS_ID, parsed.error, input);
+  if (parsed.data.wait && parsed.data.since !== undefined && !parsed.data.bundle?.trim()) {
+    return refusalEnvelope({
+      command: DECISIONS_ID,
+      status: "refused",
+      code: "view.since-requires-bundle",
+      exitCode: 1,
+      message: "--since <receiptId> requires --bundle because receiptId (OD-NNN) is numbered per bundle.",
+      recovery: "Rerun mstar view decisions --wait --bundle <id> --since <receiptId>, or rerun mstar view decisions --wait to watch all bundles.",
+    });
+  }
   const root = resolveHarnessFor(DECISIONS_ID, parsed.data.harness, context);
   if (!root.ok) return root.envelope;
 
@@ -421,7 +447,9 @@ async function executeDecisions(input: DecisionsInput, context: InvocationContex
       Object.assign(new Error(selection.refusal.reason), { recovery: selection.refusal.recovery }),
     );
   }
-  const allowed = new Set(selection.packets.map((packet) => packet.bundleId));
+  const allowed = parsed.data.bundle?.trim()
+    ? new Set(selection.packets.map((packet) => packet.bundleId))
+    : undefined;
   if (!parsed.data.wait) {
     const records = parsed.data.pending ? [] : recordsForAllowed(roots, allowed);
     return {
@@ -439,6 +467,17 @@ async function executeDecisions(input: DecisionsInput, context: InvocationContex
     signal: context.signal,
   });
   if (waitOutcome.kind === "cancelled") return cancelled(DECISIONS_ID);
+  if (waitOutcome.kind === "error") {
+    const message = waitOutcome.error instanceof Error ? waitOutcome.error.message : String(waitOutcome.error);
+    return refusalEnvelope({
+      command: DECISIONS_ID,
+      status: "refused",
+      code: "view.decision-read-error",
+      exitCode: 1,
+      message,
+      recovery: "Remove or replace any unreadable or symlinked owner-decisions.md file, then rerun mstar view decisions.",
+    });
+  }
   if (waitOutcome.kind === "timeout") {
     return refusalEnvelope({
       command: DECISIONS_ID,
@@ -456,6 +495,7 @@ async function executeDecisions(input: DecisionsInput, context: InvocationContex
     ? selectViewTarget(refreshedCatalog, parsed.data.bundle, { roots })
     : selection;
   const decisions = refreshedSelection.ok ? refreshedSelection.decisions : selection.decisions;
+  const records = parsed.data.pending ? [] : waitOutcome.records;
   return {
     version: 1,
     command: DECISIONS_ID,
@@ -464,7 +504,7 @@ async function executeDecisions(input: DecisionsInput, context: InvocationContex
     exitCode: 0,
     data: {
       decisions,
-      records: waitOutcome.records,
+      records,
       newRecords: waitOutcome.newRecords,
       waited: waitOutcome.waited,
     },
@@ -508,7 +548,7 @@ export function getViewCommandDefinitions(): readonly CommandDefinition[] {
           { key: "bundle", flags: "--bundle <id>", required: false, help: "Filter to one bundle id, exact relPath, or unique title substring." },
           { key: "wait", flags: "--wait", required: false, defaultValue: false, help: "Block until a new owner decision receipt is appended using filesystem watching; defaults to false." },
           { key: "timeout", flags: "--timeout <seconds>", required: false, defaultValue: 300, help: "Maximum seconds to wait with --wait before refusing with view.wait-timeout; defaults to 300 (max 86400)." },
-          { key: "since", flags: "--since <receiptId>", required: false, help: "With --wait, return immediately if receipts strictly after this receiptId already exist." },
+          { key: "since", flags: "--since <receiptId>", required: false, help: "With --wait and --bundle, return immediately if receipts strictly after this receiptId already exist; an unknown receiptId waits from the current baseline." },
           { key: "harness", flags: "--harness <path>", required: false, help: "Read from this harness root instead of the root discovered from the working directory." },
         ],
       },

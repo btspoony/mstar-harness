@@ -323,7 +323,7 @@ export function selectViewTarget(
         code: "view.target-ambiguous",
         path: raw,
         reason: `target ${JSON.stringify(raw)} matches ${exact.length} view packets`,
-        recovery: "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath that matches only one bundle.",
+        recovery: "Run mstar view list to list bundle ids, then pass an exact bundle id or relPath that matches only one bundle.",
       },
     };
   } else {

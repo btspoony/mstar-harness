@@ -58,11 +58,12 @@ type LinkResolution =
   | { kind: "fragment"; href: string };
 
 function resolveTarget(roots: ViewRoots, sourceRoot: ViewRoot, sourceRelPath: string, rawUrl: string): LinkResolution {
-  if (rawUrl.startsWith("#")) return { kind: "fragment", href: rawUrl };
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawUrl) || rawUrl.startsWith("//")) return { kind: "blocked" };
-  const suffixAt = rawUrl.search(/[?#]/);
-  const suffix = suffixAt === -1 ? "" : rawUrl.slice(suffixAt);
-  const pathPart = suffixAt === -1 ? rawUrl : rawUrl.slice(0, suffixAt);
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith("#")) return { kind: "fragment", href: trimmed };
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || trimmed.startsWith("//")) return { kind: "blocked" };
+  const suffixAt = trimmed.search(/[?#]/);
+  const suffix = suffixAt === -1 ? "" : trimmed.slice(suffixAt);
+  const pathPart = suffixAt === -1 ? trimmed : trimmed.slice(0, suffixAt);
   let decoded = pathPart;
   try {
     decoded = decodeURIComponent(pathPart);

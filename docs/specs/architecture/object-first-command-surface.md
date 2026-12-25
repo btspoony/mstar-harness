@@ -8,7 +8,7 @@ This page describes the model-visible command surface: object-first family namin
 
 ### One catalogue, object-first families
 
-`getCommandDefinitions()` in `packages/commands/src/definitions.ts` is the only registry. It publishes 123 definitions across 24 families; every transport, help page, schema and host adapter reads it. There is no alias layer and no second registry.
+`getCommandDefinitions()` in `packages/commands/src/definitions.ts` is the only registry. It publishes 125 definitions across 24 families; every transport, help page, schema and host adapter reads it. There is no alias layer and no second registry.
 
 A command id is `<object>.<action>`. The object prefix answers what the command operates on and the action answers what it does, so execution entries read `plan run`, `plan done`, `workflow resume` and `iteration run` rather than a flat `run`/`done`/`verify`. Cross-object reads keep their own top-level families (`status`, `lint`, `doctor`, `schema`, `dashboard`, `harness`).
 
@@ -32,7 +32,7 @@ A command id is `<object>.<action>`. The object prefix answers what the command 
 | `issue` | `add`, `list`, `show`, `occurrence`, `triage`, `close`, `reopen`, `move`, `waive`, `duplicate`, `supersede`, `link`, `export`, `batch`, `tech-debt` |
 | `milestone`, `issue-sync`, `store` | repository-scoped collaboration and data-lifecycle verbs; the `project` tier and family are removed |
 | `lint`, `doctor`, `schema`, `dashboard` | each is a single-action top-level family |
-| `view` | `serve` (Review Packet Workbench listener), `decisions` (pending decisions and receipts read from disk without a server) |
+| `view` | `serve` (Review Packet Workbench listener), `list` (review packet bundles and decision counts read from disk without a server), `decisions` (pending decisions and receipts read from disk without a server) |
 
 ### Plan and Workflow daily entries
 

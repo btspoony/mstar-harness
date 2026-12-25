@@ -204,13 +204,16 @@ export function resolveViewDocumentRequest(
     return outOfRoot(`${request.root}/`, "resource path must be a relative string");
   }
   const normalizedInput = request.relPath.replace(/\\/g, "/");
-  if (hasNestedMstarSegment(normalizedInput)) return nestedMstarRefusal(normalizedInput);
   const resolved = resolveViewResource(roots, { root: request.root, relPath: request.relPath });
-  if (resolved.ok) {
-    if (hasNestedMstarSegment(resolved.relPath)) return nestedMstarRefusal(resolved.relPath);
-    return resolved;
+  if (
+    !resolved.ok &&
+    resolved.refusal.code === "view.sensitive-path" &&
+    (hasNestedMstarSegment(normalizedInput) || hasNestedMstarSegment(resolved.refusal.path))
+  ) {
+    return nestedMstarRefusal(
+      hasNestedMstarSegment(resolved.refusal.path) ? resolved.refusal.path : normalizedInput,
+    );
   }
-  if (hasNestedMstarSegment(resolved.refusal.path)) return nestedMstarRefusal(resolved.refusal.path);
   return resolved;
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendOwnerDecision } from "@mstar-harness/engine/view";
@@ -526,6 +526,8 @@ describe("view target recovery", () => {
 
   test("view decisions --wait wakes on appended receipts, honors --since, times out, and cancels cleanly", async () => {
     const harness = decisionHarness();
+    const storePath = join(harness, "store.db");
+    writeFileSync(storePath, "sentinel-store", "utf8");
     const alphaDir = join(harness, "notes/2026-12-23/alpha");
     const context = invocation(process.cwd(), effects());
 
@@ -543,6 +545,18 @@ describe("view target recovery", () => {
       action: "approve",
     });
 
+    const missingBundle = await executeCommand(
+      "view.decisions",
+      { harness, wait: true, since: first.receiptId, timeout: 5 },
+      context,
+    );
+    expect(missingBundle).toMatchObject({
+      status: "refused",
+      code: "view.since-requires-bundle",
+      exitCode: 1,
+    });
+    expect(String(record(missingBundle.details).recovery)).toContain("--bundle");
+
     const immediate = await executeCommand(
       "view.decisions",
       { harness, bundle: "notes:2026-12-23/alpha", wait: true, since: first.receiptId, timeout: 5 },
@@ -552,6 +566,16 @@ describe("view target recovery", () => {
     const immediateData = record(Reflect.get(immediate, "data"));
     expect(immediateData.waited).toBe(false);
     expect((immediateData.newRecords as Array<Record<string, unknown>>).map((r) => r.receiptId)).toEqual([second.receiptId]);
+
+    const immediatePending = await executeCommand(
+      "view.decisions",
+      { harness, bundle: "notes:2026-12-23/alpha", wait: true, pending: true, since: first.receiptId, timeout: 5 },
+      context,
+    );
+    expect(immediatePending.status).toBe("ok");
+    const immediatePendingData = record(Reflect.get(immediatePending, "data"));
+    expect(immediatePendingData.records).toEqual([]);
+    expect((immediatePendingData.newRecords as Array<Record<string, unknown>>).map((r) => r.receiptId)).toEqual([second.receiptId]);
 
     const betaDir = join(harness, "notes/2026-12-23/beta");
     const waitPromise = executeCommand(
@@ -574,6 +598,27 @@ describe("view target recovery", () => {
     expect((wokenData.newRecords as Array<Record<string, unknown>>).map((r) => r.decisionId)).toEqual([appended.decisionId]);
     const remaining = wokenData.decisions as Array<Record<string, unknown>>;
     expect(remaining.some((decision) => decision.decisionKey === "beta-choice")).toBe(false);
+
+    const newBundleWait = executeCommand(
+      "view.decisions",
+      { harness, wait: true, timeout: 5 },
+      context,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    const gammaDir = join(harness, "notes/2026-12-23/gamma");
+    mkdirSync(gammaDir, { recursive: true });
+    writeFileSync(join(gammaDir, "goal-contract.md"), "---\nrevision: r1\n---\n# Gamma\n", "utf8");
+    const gammaReceipt = appendOwnerDecision(gammaDir, {
+      bundleId: "notes:2026-12-23/gamma",
+      decisionKey: "approve",
+      targetRevision: "r1",
+      action: "approve",
+    });
+    const gammaWoken = await newBundleWait;
+    expect(gammaWoken.status).toBe("ok");
+    const gammaData = record(Reflect.get(gammaWoken, "data"));
+    expect(gammaData.waited).toBe(true);
+    expect((gammaData.newRecords as Array<Record<string, unknown>>).map((r) => r.decisionId)).toEqual([gammaReceipt.decisionId]);
 
     const timedOut = await executeCommand(
       "view.decisions",
@@ -598,6 +643,28 @@ describe("view target recovery", () => {
     expect(cancelled).toMatchObject({
       status: "error",
       code: "command.cancelled",
+      exitCode: 1,
+    });
+    expect(readFileSync(storePath, "utf8")).toBe("sentinel-store");
+  });
+
+  test("view decisions --wait returns view.decision-read-error on symlinked owner-decisions.md", async () => {
+    const harness = decisionHarness();
+    const context = invocation(process.cwd(), effects());
+    const external = join(emptyDir(), "external-decisions.md");
+    writeFileSync(external, "# External\n", "utf8");
+    const betaDir = join(harness, "notes/2026-12-23/beta");
+    const waitPromise = executeCommand(
+      "view.decisions",
+      { harness, bundle: "notes:2026-12-23/beta", wait: true, timeout: 5 },
+      context,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    symlinkSync(external, join(betaDir, "owner-decisions.md"));
+    const result = await waitPromise;
+    expect(result).toMatchObject({
+      status: "refused",
+      code: "view.decision-read-error",
       exitCode: 1,
     });
   });

@@ -70,7 +70,7 @@ function isWildcardIpv6(literal: string): boolean {
 }
 
 const VIRTUAL_INTERFACE_NAME =
-  /^(?:bridge|docker|veth|vmnet|utun|vboxnet|virbr|br-|tun|tap|lo|awdl|llw|anpi|ap)/i;
+  /^(?:bridge|docker|veth|vmnet|utun|vboxnet|virbr|br-|tun|tap|cni|flannel|podman|wg|ppp|zt|lo(?:\d|$)|awdl|llw|anpi|ap(?:\d|$))/i;
 
 function ipv4Entries(interfaces: Record<string, NetworkInterfaceInfo[] | undefined>): Array<{ name: string; address: string }> {
   const out: Array<{ name: string; address: string }> = [];

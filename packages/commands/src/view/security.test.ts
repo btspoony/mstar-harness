@@ -244,5 +244,8 @@ describe("canonical three-root jail", () => {
     refusalOf(resolveSandboxPath(sandbox, "cap-root", "goal-contract.md"));
     refusalOf(resolveSandboxPath(sandbox, "cap-prototypes", "README.md"));
     refusalOf(resolveSandboxPath(sandbox, "cap-prototypes", "id_ed25519"));
+    writeFile(harnessDir, "notes/2026-12-23/demo/.mstar/secret.html", "<!doctype html><html><body>secret</body></html>\n");
+    refusalOf(resolveSandboxPath(sandbox, "cap-root", ".mstar/secret.html"));
+    refusalOf(resolveSandboxPath(sandbox, "cap-root", ".MSTAR/secret.html"));
   });
 });

@@ -456,6 +456,21 @@ describe("buildPacketIndex", () => {
     expect(evidence?.files.some((file) => file.relPath === "fixture/real.png")).toBe(true);
   });
 
+  test("excludes .MSTAR and Owner-Decisions.md case-insensitively during packet indexing", () => {
+    const harnessDir = makeHarness();
+    writeFixture(harnessDir, "notes/2026-12-23/Owner-Decisions.md", "# Generated Log\n");
+    writeFixture(harnessDir, "notes/2026-12-23/.MSTAR/hidden/leak.md", "# Hidden\n");
+    writeFixture(harnessDir, "notes/2026-12-23/bundle/goal-contract.md", GOAL_CONTRACT);
+    writeFixture(harnessDir, "notes/2026-12-23/bundle/Owner-Decisions.md", "# Owner Decisions\n");
+    writeFixture(harnessDir, "notes/2026-12-23/bundle/.MSTAR/secret.md", "# Secret\n");
+
+    const packets = buildPacketIndex(resolveViewRoots(harnessDir));
+    expect(packets.some((packet) => packet.relPath.toLowerCase().includes(".mstar"))).toBe(false);
+    expect(packets.some((packet) => packet.relPath.toLowerCase().endsWith("owner-decisions.md"))).toBe(false);
+    const bundle = packets.find((packet) => packet.relPath === "2026-12-23/bundle");
+    expect(bundle?.files.map((file) => file.relPath)).toEqual(["goal-contract.md"]);
+  });
+
   test("orders packet files so the smart entry document is first", () => {
     const harnessDir = makeHarness();
     const cases: Array<{ slug: string; files: string[]; expected: string }> = [
@@ -777,6 +792,29 @@ const gap = 12;
     expect(document.html).toContain('<input type="checkbox" disabled>');
     expect(document.links.some((link) => link.kind === "internal" && link.relPath === "2026-12-23/demo-checkout/goal-contract.md")).toBe(true);
     expect(document.links.some((link) => link.kind === "internal" && link.relPath === "2026-12-23/demo-checkout/captures/layout.png")).toBe(true);
+  });
+
+  test("blocks nested .mstar links and leading-whitespace javascript schemes", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    writeFixture(harnessDir, "notes/2026-12-23/demo-checkout/.mstar/secret.md", "# Secret\n");
+    const roots = resolveViewRoots(harnessDir);
+    const document = renderViewMarkdown({
+      roots,
+      root: "notes",
+      relPath: "2026-12-23/demo-checkout/lead-design.md",
+      source: [
+        "[secret](./.mstar/secret.md)",
+        "",
+        "[Click](<  javascript:alert(1)>)",
+      ].join("\n"),
+    });
+
+    const secretLink = document.links.find((link) => link.raw === "./.mstar/secret.md");
+    expect(secretLink?.kind).toBe("blocked");
+    const jsLink = document.links.find((link) => link.raw.includes("javascript:alert(1)"));
+    expect(jsLink?.kind).toBe("blocked");
+    expect(document.html).not.toContain("<a ");
   });
 });
 
@@ -1408,6 +1446,39 @@ prototype_revision: p1
     expect(revisionOfPacket("20261223-both")).toBe("r2+p2");
   });
 
+  test("normalizes empty and whitespace-only revision fields so targetRevision never starts with +", () => {
+    const harnessDir = makeHarness();
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/blank-rev/goal-contract.md",
+      `---
+revision: ""
+prototype_revision: "   "
+---
+# Blank Revision
+`,
+    );
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/blank-rev/prototypes/p2.html",
+      "<!doctype html><html><body>p2</body></html>\n",
+    );
+    writeFixture(
+      harnessDir,
+      "evidence/20261223-blank-ev/manifest.json",
+      JSON.stringify({ verdict: "on-track", goal_contract_revision: "   ", prototype_revision: "p2" }),
+    );
+    writeFixture(harnessDir, "evidence/20261223-blank-ev/digest.md", "# Blank Evidence\n");
+
+    const packets = buildPacketIndex(resolveViewRoots(harnessDir));
+    const notePacket = packets.find((packet) => packet.relPath === "2026-12-23/blank-rev")!;
+    const noteApproval = extractDecisions(notePacket).find((decision) => decision.kind === "approval");
+    expect(noteApproval?.targetRevision).toBe("r1+p2");
+    const evPacket = packets.find((packet) => packet.relPath === "20261223-blank-ev")!;
+    expect(evPacket.evidence?.goalContractRevision).toBeUndefined();
+    expect(evPacket.evidence?.prototypeRevision).toBe("p2");
+  });
+
   test("omits approval for locked contracts with newer pN files and owner-confirmed contracts with no declared or inferred pN", () => {
     const harnessDir = makeHarness();
     writeFixture(
@@ -1703,6 +1774,14 @@ describe("resolveViewResource", () => {
     expectRefusal(
       resolveViewResource(roots, { root: "evidence", relPath: "20261222-checkout-verify/manifest.json" }),
       "view.raw-json",
+    );
+    expectRefusal(
+      resolveViewResource(roots, { root: "notes", relPath: "2026-12-23/.mstar/missing.md" }),
+      "view.sensitive-path",
+    );
+    expectRefusal(
+      resolveViewResource(roots, { root: "notes", relPath: "2026-12-23/.MSTAR/missing.md" }),
+      "view.sensitive-path",
     );
   });
 

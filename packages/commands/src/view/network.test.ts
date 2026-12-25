@@ -115,6 +115,7 @@ describe("loopback, LAN, and custom bind", () => {
   test("lan prefers physical interfaces over virtual adapters even when virtual names sort first", () => {
     const withPhysical: Record<string, NetworkInterfaceInfo[]> = {
       bridge100: [iface({ address: "192.168.64.1", family: "IPv4" })],
+      cni0: [iface({ address: "10.244.0.1", family: "IPv4" })],
       docker0: [iface({ address: "172.17.0.1", family: "IPv4" })],
       utun4: [iface({ address: "10.8.0.2", family: "IPv4" })],
       veth0: [iface({ address: "172.18.0.2", family: "IPv4" })],
