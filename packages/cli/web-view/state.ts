@@ -223,6 +223,16 @@ export function removePin(storage: KeyValueStorage, id: string): ReviewPin[] {
   return storePins(storage, loadPins(storage).filter((pin) => pin.id !== id));
 }
 
+/** Return pins targeting the active packet or any file beneath it; keep all pins when no packet is active. */
+export function filterPinsForPacket(
+  pins: readonly ReviewPin[],
+  packet: { relPath: string } | undefined,
+): ReviewPin[] {
+  if (!packet) return [...pins];
+  const prefix = `${packet.relPath}/`;
+  return pins.filter((pin) => pin.target === packet.relPath || pin.target.startsWith(prefix));
+}
+
 export function clearPins(storage: KeyValueStorage): ReviewPin[] {
   return storePins(storage, []);
 }
@@ -664,6 +674,11 @@ export function computePacketDecisionStats(
   }
 
   if (!hasClientReceipts) {
+    const hasV1Counts =
+      packet.approvedCount !== undefined || packet.changesRequestedCount !== undefined;
+    if (hasV1Counts) {
+      pending = packet.pendingCount ?? pending;
+    }
     if (packet.approvedCount !== undefined) approved = packet.approvedCount;
     if (packet.changesRequestedCount !== undefined) changesRequested = packet.changesRequestedCount;
   }
@@ -678,6 +693,97 @@ export function computePacketDecisionStats(
           ? "approved"
           : "none";
   return { total, pending, changesRequested, approved, state };
+}
+
+export type SpotlightState = {
+  pending: number;
+  changesRequested: number;
+  approved: number;
+  tone: "tone-warning" | "tone-success" | "tone-neutral";
+  active: boolean;
+  labelKey: "decisionsWaiting" | "changesRequestedCount" | "allDecided" | "stateNone";
+  singularKey?: "decisionsWaitingSingular" | "changesRequestedCountSingular";
+  count: number;
+  titleKey: "nextPending" | "needsRevisionBadge" | "allApprovedHint" | "stateNone";
+  shortText: string;
+};
+
+/** Compute honest 3-state spotlight button state across scoped decisions and receipts. */
+export function computeSpotlightState(
+  decisions: readonly (ViewPendingDecision & { id: string })[],
+  receipts: readonly QuickNotesReceiptInput[],
+  apiMode: boolean,
+  serverPending: ReadonlySet<string>,
+): SpotlightState {
+  let pending = 0;
+  let changesRequested = 0;
+  let approved = 0;
+
+  for (const d of decisions) {
+    const receipt = selectActiveReceipt(receipts, d.id, d.targetRevision);
+    const decided = isDecisionDecided(d.id, receipt, d, { apiMode, serverPending });
+    if (!decided) {
+      pending += 1;
+      continue;
+    }
+    const tone = receipt ? classifyDecisionActionTone(receipt.action) : "pending";
+    if (tone === "changes_requested") changesRequested += 1;
+    else if (tone === "approved") approved += 1;
+    else pending += 1;
+  }
+
+  if (pending > 0) {
+    return {
+      pending,
+      changesRequested,
+      approved,
+      tone: "tone-warning",
+      active: true,
+      labelKey: "decisionsWaiting",
+      singularKey: "decisionsWaitingSingular",
+      count: pending,
+      titleKey: "nextPending",
+      shortText: String(pending),
+    };
+  }
+  if (changesRequested > 0) {
+    return {
+      pending,
+      changesRequested,
+      approved,
+      tone: "tone-warning",
+      active: true,
+      labelKey: "changesRequestedCount",
+      singularKey: "changesRequestedCountSingular",
+      count: changesRequested,
+      titleKey: "needsRevisionBadge",
+      shortText: String(changesRequested),
+    };
+  }
+  if (approved > 0) {
+    return {
+      pending,
+      changesRequested,
+      approved,
+      tone: "tone-success",
+      active: false,
+      labelKey: "allDecided",
+      count: approved,
+      titleKey: "allApprovedHint",
+      shortText: "",
+    };
+  }
+  return {
+    pending,
+    changesRequested,
+    approved,
+    tone: "tone-neutral",
+    active: false,
+    labelKey: "stateNone",
+    count: 0,
+    titleKey: "stateNone",
+    shortText: "",
+  };
 }
 
 /**

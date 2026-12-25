@@ -3,6 +3,7 @@ import { buildSandboxUrl, pinTargetBelongsToFile } from "./prototype";
 import {
   PROTO_VIEWPORT_PRESETS,
   computeProtoScale,
+  filterVisiblePacketFiles,
   shortProtoBadge,
   sortPrototypesByRank,
 } from "./state";
@@ -324,7 +325,7 @@ export function renderSplitDocPane(state: AppState, packet: PacketItem | undefin
     main.innerHTML = renderSplitDocHtml(undefined, { locale: state.locale });
     return;
   }
-  const mdFiles = packet.files.filter((f) => f.kind === "markdown");
+  const mdFiles = filterVisiblePacketFiles(packet.files).filter((f) => f.kind === "markdown");
   if (mdFiles.length === 0) {
     select.innerHTML = "";
     main.innerHTML = renderSplitDocHtml(undefined, { locale: state.locale });

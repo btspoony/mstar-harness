@@ -8,6 +8,7 @@ import { dictionaries } from "./locale";
 import {
   getProtoSlotMountCount,
   renderProtoStage,
+  renderSplitDocPane,
   resolveProtoLayout,
   shouldReuseIframeSlot,
   syncProtoSlotsForPacket,
@@ -17,6 +18,8 @@ import {
   buildPendingInboxItems,
   computePacketDecisionStats,
   computeProtoScale,
+  computeSpotlightState,
+  filterPinsForPacket,
   filterVisiblePacketFiles,
   formatOrcheSummary,
   groupPacketFilesSemantic,
@@ -484,6 +487,109 @@ describe("honest 3-state semantics, inbox ordering, and orche summary", () => {
     expect(
       computePacketDecisionStats({ bundleId: "notes:empty" }, [], [], false, new Set()).state,
     ).toBe("none");
+
+    const v1Decisions = [decision("notes:v1-dec", "a"), decision("notes:v1-dec", "b")];
+    expect(
+      computePacketDecisionStats(
+        { bundleId: "notes:v1-dec", pendingCount: 0, approvedCount: 1, changesRequestedCount: 1 },
+        v1Decisions,
+        [],
+        true,
+        new Set(v1Decisions.map((d) => d.id)),
+      ),
+    ).toMatchObject({ state: "changes_requested", pending: 0, approved: 1, changesRequested: 1, total: 2 });
+  });
+
+  test("computeSpotlightState covers all 4 branches without green leaks", () => {
+    const decision = (bundleId: string, key: string): DecisionItem => ({
+      id: `${bundleId}::${key}`,
+      bundleId,
+      decisionKey: key,
+      targetRevision: "r1",
+      kind: "approval",
+      title: `Decision ${key}`,
+      prompt: "Prompt",
+      options: [],
+    });
+    const receipt = (d: DecisionItem, action: string): Receipt => ({
+      id: "OD-001",
+      recordId: `rec-${d.decisionKey}`,
+      decisionId: d.id,
+      bundleId: d.bundleId,
+      targetRevision: d.targetRevision,
+      action,
+      note: "",
+      timestamp: "2026-12-25T00:00:00Z",
+      status: "active",
+    });
+
+    const d1 = decision("notes:s", "d1");
+    const d2 = decision("notes:s", "d2");
+
+    expect(computeSpotlightState([], [], false, new Set())).toMatchObject({
+      pending: 0,
+      changesRequested: 0,
+      approved: 0,
+      tone: "tone-neutral",
+      active: false,
+      labelKey: "stateNone",
+      titleKey: "stateNone",
+      shortText: "",
+    });
+
+    expect(
+      computeSpotlightState([d1, d2], [receipt(d1, "approve"), receipt(d2, "request-changes")], false, new Set()),
+    ).toMatchObject({
+      pending: 0,
+      changesRequested: 1,
+      approved: 1,
+      tone: "tone-warning",
+      active: true,
+      labelKey: "changesRequestedCount",
+      singularKey: "changesRequestedCountSingular",
+      count: 1,
+      titleKey: "needsRevisionBadge",
+      shortText: "1",
+    });
+
+    expect(
+      computeSpotlightState([d1, d2], [receipt(d1, "request-changes")], false, new Set()),
+    ).toMatchObject({
+      pending: 1,
+      changesRequested: 1,
+      approved: 0,
+      tone: "tone-warning",
+      active: true,
+      labelKey: "decisionsWaiting",
+      singularKey: "decisionsWaitingSingular",
+      count: 1,
+      titleKey: "nextPending",
+      shortText: "1",
+    });
+
+    expect(
+      computeSpotlightState([d1, d2], [receipt(d1, "approve"), receipt(d2, "approve")], false, new Set()),
+    ).toMatchObject({
+      pending: 0,
+      changesRequested: 0,
+      approved: 2,
+      tone: "tone-success",
+      active: false,
+      labelKey: "allDecided",
+      count: 2,
+      titleKey: "allApprovedHint",
+      shortText: "",
+    });
+  });
+
+  test("filterPinsForPacket scopes pins to the active packet path boundary", () => {
+    const pins = [
+      { id: "p1", target: "demo", text: "root pin" },
+      { id: "p2", target: "demo/prototypes/p2.html", text: "proto pin" },
+      { id: "p3", target: "demo-2/prototypes/p1.html", text: "sibling pin" },
+    ];
+    expect(filterPinsForPacket(pins, { relPath: "demo" }).map((p) => p.id)).toEqual(["p1", "p2"]);
+    expect(filterPinsForPacket(pins, undefined).map((p) => p.id)).toEqual(["p1", "p2", "p3"]);
   });
 
   test("buildPendingInboxItems orders pending -> changes_requested -> approved -> none", () => {
@@ -635,6 +741,47 @@ describe("OD-002: artifact-first landing & defensive owner-decisions filtering",
       "bundle/cp-1/shot.png",
     ]);
   });
+
+  test("renderSplitDocPane excludes owner-decisions.md from the split document selector", () => {
+    const packet: PacketItem = {
+      root: "notes",
+      bundleId: "notes:split-filter",
+      title: "Split Filter",
+      relPath: "split-filter",
+      pendingCount: 0,
+      files: [
+        { relPath: "split-filter/owner-decisions.md", kind: "markdown" },
+        { relPath: "split-filter/OWNER-DECISIONS.MD", kind: "markdown" },
+        { relPath: "split-filter/goal-contract.md", kind: "markdown" },
+        { relPath: "split-filter/notes.md", kind: "markdown" },
+      ],
+    };
+
+    const nodes = new Map<string, FakeNode>();
+    const get = (id: string) => {
+      let node = nodes.get(id);
+      if (!node) {
+        node = makeFakeNode("div", id);
+        nodes.set(id, node);
+      }
+      return node;
+    };
+    const originalDocument = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = { getElementById: get };
+    try {
+      const state = makeAppState({ packets: [packet], activePacketId: packet.bundleId });
+      renderSplitDocPane(state, packet);
+      const optionsHtml = get("split-doc-select").innerHTML;
+      expect(optionsHtml).not.toContain("owner-decisions.md");
+      expect(optionsHtml).not.toContain("OWNER-DECISIONS.MD");
+      expect(optionsHtml).toContain("split-filter/goal-contract.md");
+      expect(optionsHtml).toContain("split-filter/notes.md");
+      expect(state.splitDocRel).toBe("split-filter/goal-contract.md");
+    } finally {
+      if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = originalDocument;
+    }
+  });
 });
 
 describe("prototype transform scale math", () => {
@@ -698,6 +845,29 @@ describe("token SSOT, CSS constraints, and WCAG AA contrast", () => {
     expect(wcagContrastRatio(light.get("--ms-on-accent")!, light.get("--ms-accent")!)).toBeGreaterThanOrEqual(4.5);
     expect(wcagContrastRatio(dark.get("--ms-on-success")!, dark.get("--ms-success")!)).toBeGreaterThanOrEqual(4.5);
     expect(wcagContrastRatio(dark.get("--ms-on-accent")!, dark.get("--ms-accent")!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test("curtain-tag uses literal white ink with WCAG AA contrast on dark scrim in both themes", () => {
+    const cleaned = stripCssComments(stylesCss);
+    const match = /\.curtain-tag\s*\{([^}]*)\}/.exec(cleaned);
+    expect(match).not.toBeNull();
+    const block = match![1]!;
+    const colorMatch = /(?:^|;)\s*color\s*:\s*([^;]+)/i.exec(block);
+    expect(colorMatch?.[1]?.trim().toLowerCase()).toBe("#ffffff");
+    const bgMatch = /background\s*:\s*rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\)/i.exec(block);
+    expect(bgMatch).not.toBeNull();
+    const [, sr, sg, sb, sa] = bgMatch!;
+    const alpha = Number(sa);
+    const compositeHex = (backdropHex: string) => {
+      const [br, bg, bb] = hexToRgb(backdropHex);
+      const blend = (fg: number, bgCh: number) =>
+        Math.round(fg * alpha + bgCh * (1 - alpha)).toString(16).padStart(2, "0");
+      return `#${blend(Number(sr), br)}${blend(Number(sg), bg)}${blend(Number(sb), bb)}`;
+    };
+    const light = parseCustomPropsBySelector(assembled, ":root");
+    const dark = parseCustomPropsBySelector(assembled, '[data-ms-theme="dark"]');
+    expect(wcagContrastRatio("#ffffff", compositeHex(light.get("--ms-bg-surface")!))).toBeGreaterThanOrEqual(4.5);
+    expect(wcagContrastRatio("#ffffff", compositeHex(dark.get("--ms-bg-surface")!))).toBeGreaterThanOrEqual(4.5);
   });
 });
 

@@ -59,7 +59,10 @@ import {
   buildCanonicalPacketPath,
   buildPendingInboxItems,
   clearPins,
+  computeSpotlightState,
   filterPackets,
+  filterPinsForPacket,
+  filterVisiblePacketFiles,
   formatOrcheSummary,
   isFocusedTargetMode,
   loadPins,
@@ -427,11 +430,23 @@ function renderEventBanner(): void {
   banner.innerHTML = "";
 }
 
+function scrollBehavior(): ScrollBehavior {
+  return typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ? "auto"
+    : "smooth";
+}
+
 function renderChrome(): void {
   const dict = t();
   const wb = $("workbench");
   const pkt = activePacket();
-  const pendingTotal = currentScopedDecisions().filter((d) => !isDecided(d.id)).length;
+  const spotlight = computeSpotlightState(
+    currentScopedDecisions(),
+    state.receipts,
+    state.apiMode,
+    state.serverPending,
+  );
 
   document.title = dict.appTitle;
   document.documentElement.lang = state.locale === "zh" ? "zh-CN" : "en";
@@ -474,15 +489,14 @@ function renderChrome(): void {
   $("sse-btn").setAttribute("aria-label", dict.sseTitle);
 
   const spotlightBtn = $("spotlight-btn");
-  spotlightBtn.classList.toggle("is-active", pendingTotal > 0);
-  $("spotlight-dot").className = `sdot ${pendingTotal > 0 ? "tone-warning" : "tone-success"}`;
-  $("spotlight-label").textContent =
-    pendingTotal > 0
-      ? formatCount(dict.decisionsWaiting, pendingTotal, dict.decisionsWaitingSingular)
-      : dict.allDecided;
-  $("spotlight-short").textContent = String(pendingTotal);
-  spotlightBtn.setAttribute("title", pendingTotal > 0 ? dict.nextPending : dict.allDecidedHint);
-  spotlightBtn.setAttribute("aria-label", dict.nextPending);
+  spotlightBtn.classList.toggle("is-active", spotlight.active);
+  $("spotlight-dot").className = `sdot ${spotlight.tone}`;
+  $("spotlight-label").textContent = spotlight.singularKey
+    ? formatCount(dict[spotlight.labelKey]!, spotlight.count, dict[spotlight.singularKey]!)
+    : dict[spotlight.labelKey]!;
+  $("spotlight-short").textContent = spotlight.shortText;
+  spotlightBtn.setAttribute("title", dict[spotlight.titleKey]!);
+  spotlightBtn.setAttribute("aria-label", dict[spotlight.titleKey]!);
 
   const toolsBtn = $("tools-btn");
   const hasProto = pkt ? pkt.files.some((f) => f.kind === "prototype") : false;
@@ -657,7 +671,7 @@ async function ensureDocLoaded(packet: PacketItem, relPath: string): Promise<voi
 
 async function ensureSplitMarkdown(packet: PacketItem | undefined): Promise<void> {
   if (!packet) return;
-  const mdFiles = packet.files.filter((f) => f.kind === "markdown");
+  const mdFiles = filterVisiblePacketFiles(packet.files).filter((f) => f.kind === "markdown");
   if (mdFiles.length === 0) return;
   const chosen =
     (state.splitDocRel ? mdFiles.find((f) => f.relPath === state.splitDocRel) : undefined) ??
@@ -780,7 +794,7 @@ function jumpNextPending(): void {
   }
   renderAll();
   requestAnimationFrame(() => {
-    document.getElementById(`dcard-${target.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    document.getElementById(`dcard-${target.id}`)?.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
   });
 }
 
@@ -859,7 +873,7 @@ async function copyOrcheSummary(): Promise<void> {
     link,
     decisions: state.decisions,
     receipts: state.receipts,
-    pins: state.pins,
+    pins: filterPinsForPacket(state.pins, pkt),
     pinAnchors: state.pinAnchors,
     apiMode: state.apiMode,
     serverPending: state.serverPending,
@@ -943,7 +957,7 @@ async function refreshFromServer(): Promise<void> {
       activeFileRel: state.activeFileRel || null,
       scrollTop: savedScrollTop,
       activeRevision: null,
-      pins: state.pins,
+      pins: filterPinsForPacket(state.pins, pkt),
     },
     state.packets,
   );
@@ -978,7 +992,7 @@ async function openViewLink(rootRaw: string, rootRelPath: string, fragment: stri
       return;
     }
     await selectFile(current.bundleId, match.relPath);
-    if (fragment) document.getElementById(fragment)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (fragment) document.getElementById(fragment)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
     return;
   }
   for (const pkt of state.packets) {
@@ -986,7 +1000,7 @@ async function openViewLink(rootRaw: string, rootRelPath: string, fragment: stri
     const match = pkt.files.find((f) => f.relPath === rootRelPath);
     if (match) {
       await selectFile(pkt.bundleId, match.relPath);
-      if (fragment) document.getElementById(fragment)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (fragment) document.getElementById(fragment)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
       return;
     }
   }
@@ -999,7 +1013,7 @@ async function openViewLink(rootRaw: string, rootRelPath: string, fragment: stri
   }
   state.adhocDoc = { root, relPath: rootRelPath, doc: res.document as ViewRenderedDocument };
   renderAll();
-  if (fragment) document.getElementById(fragment)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (fragment) document.getElementById(fragment)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
 }
 
 function openPinDraft(target: string, coords?: { xPct: number; yPct: number; slot: "p1" | "p2" }): void {
@@ -1052,11 +1066,16 @@ function applyResponsiveMode(width: number): void {
     typeof window.matchMedia === "function"
       ? window.matchMedia("(min-width: 1200px)").matches
       : width >= 1200;
+  const prevDockMode = state.dockMode;
   const nextDockMode = wide ? "wide" : "bottom";
   const nextCompactTop = width > 0 && width < 720;
-  const changed = nextDockMode !== state.dockMode || nextCompactTop !== state.compactTop;
+  const changed = nextDockMode !== prevDockMode || nextCompactTop !== state.compactTop;
   state.dockMode = nextDockMode;
   state.compactTop = nextCompactTop;
+  if (prevDockMode === "bottom" && nextDockMode === "wide") {
+    state.sheetOpen = false;
+    lastFocusBeforeOverlay = null;
+  }
   if (nextDockMode === "bottom" && changed) {
     state.sidebarOpen = false;
   }
@@ -1315,6 +1334,13 @@ function bindEvents(): void {
       });
       return;
     }
+    const planPathBtn = closest("[data-plan-path]");
+    if (planPathBtn) {
+      void copyTextToClipboard(planPathBtn.dataset.planPath!).then((ok) => {
+        showToast(ok ? t().copied : t().copySelected);
+      });
+      return;
+    }
 
     const openPinBtn = closest("[data-pin-open]");
     if (openPinBtn) {
@@ -1339,15 +1365,23 @@ function bindEvents(): void {
       return;
     }
     if (closest("[data-clear-pins]")) {
-      state.pins = clearPins(sessionStore);
-      state.pinAnchors.clear();
+      const pkt = activePacket();
+      if (pkt) {
+        for (const pin of filterPinsForPacket(state.pins, pkt)) {
+          state.pins = removePin(sessionStore, pin.id);
+          state.pinAnchors.delete(pin.id);
+        }
+      } else {
+        state.pins = clearPins(sessionStore);
+        state.pinAnchors.clear();
+      }
       renderAll();
       return;
     }
 
     const scrollBtn = closest("[data-scroll-id]");
     if (scrollBtn) {
-      document.getElementById(scrollBtn.dataset.scrollId!)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      document.getElementById(scrollBtn.dataset.scrollId!)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
       return;
     }
     const viewLink = closest('.doc-body a[href^="/view/"]') as HTMLAnchorElement | null;
@@ -1577,17 +1611,17 @@ function bindEvents(): void {
         renderDecisionDock(state, activePacket());
         return;
       }
-      if (state.openPopover) {
-        state.openPopover = null;
-        renderPopovers();
-        return;
-      }
       if (!$("lightbox").hidden) {
         closeLightbox();
         return;
       }
       if (!$("modal-layer").hidden) {
         closeModal();
+        return;
+      }
+      if (state.openPopover) {
+        state.openPopover = null;
+        renderPopovers();
         return;
       }
       if (state.sheetOpen) {

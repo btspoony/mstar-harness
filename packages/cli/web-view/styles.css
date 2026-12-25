@@ -592,7 +592,7 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
   padding: 2px 7px;
   border-radius: var(--ms-radius-sm);
   background: rgba(15, 20, 28, 0.72);
-  color: var(--ms-on-accent);
+  color: #ffffff;
   font-size: var(--ms-fs-11);
   pointer-events: none;
 }
@@ -818,5 +818,8 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
   .sdot.tone-neutral, .status .sdot.tone-neutral, #workbench .sdot.tone-neutral { border-radius: 0 !important; background: transparent !important; border: 2px solid CanvasText !important; transform: none !important; }
   .sdot.tone-purple, .status .sdot.tone-purple, #workbench .sdot.tone-purple { border-radius: 0 !important; background: CanvasText !important; border: 2px solid CanvasText !important; transform: rotate(45deg) scale(0.85) !important; }
   .btn, .dcard, .seg, .opt-row { border: 1px solid CanvasText; }
+  .dcard[data-state="approved"] { border-left: 4px solid CanvasText; }
+  .dcard[data-state="changes_requested"], .dcard[data-state="pending"] { border-left: 4px dashed CanvasText; }
+  .seg-btn[aria-pressed="true"] { border: 2px solid Highlight; background: Highlight; color: HighlightText; }
   .spotlight-btn.is-active { border: 2px solid Highlight; }
 }

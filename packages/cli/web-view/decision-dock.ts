@@ -9,7 +9,7 @@ import {
 } from "./decisions";
 import { dictionaries, formatCount, localizeDecision, type Locale } from "./locale";
 import { actionDisplayLabel } from "./stage-history";
-import { computePacketDecisionStats } from "./state";
+import { computePacketDecisionStats, filterPinsForPacket } from "./state";
 import { $, autoGrowTextarea, esc, iconSvg } from "./dom";
 import type { AppState, DecisionItem, PacketItem } from "./types";
 
@@ -312,9 +312,6 @@ export function renderDecisionDock(state: AppState, packet: PacketItem | undefin
       cardsEl.innerHTML = bundleDecisions
         .map((d) => renderDecisionCardHtml(d, state, isReadOnlyPacket))
         .join("");
-      for (const area of cardsEl.querySelectorAll<HTMLTextAreaElement>("textarea")) {
-        autoGrowTextarea(area);
-      }
     }
 
     if (bundleReceipts.length > 0) {
@@ -354,7 +351,8 @@ export function renderDecisionDock(state: AppState, packet: PacketItem | undefin
         </div>`
       : "";
 
-    const pinRows = state.pins
+    const visiblePins = filterPinsForPacket(state.pins, packet);
+    const pinRows = visiblePins
       .map((pin, idx) => {
         const anchor = state.pinAnchors.get(pin.id);
         const coord = anchor ? ` · ${anchor.slot} (${Math.round(anchor.xPct)}%, ${Math.round(anchor.yPct)}%)` : "";
@@ -368,15 +366,13 @@ export function renderDecisionDock(state: AppState, packet: PacketItem | undefin
       })
       .join("");
 
-    pinsEl.innerHTML = `<div class="dock-sec-title"><span>${esc(dict.pins)}</span><span class="num">${state.pins.length}</span></div>
+    pinsEl.innerHTML = `<div class="dock-sec-title"><span>${esc(dict.pins)}</span><span class="num">${visiblePins.length}</span></div>
       ${pinRows || `<div class="hud-sub">${esc(dict.noPins)}</div>`}
       ${pinDraftHtml}`;
-    const pinInput = document.getElementById("pin-text-input") as HTMLTextAreaElement | null;
-    if (pinInput) autoGrowTextarea(pinInput);
 
     footEl.innerHTML = `<button type="button" class="btn btn-sm btn-primary" data-copy-orche="1">${esc(dict.copyOrche)}</button>
       <button type="button" class="btn btn-sm" data-pin-open="${esc(state.activeFileRel || packet.relPath)}">${esc(dict.pinInlineAdd)}</button>
-      ${state.pins.length > 0 ? `<button type="button" class="btn btn-sm" data-clear-pins="1">${esc(dict.clearPins)}</button>` : ""}`;
+      ${visiblePins.length > 0 ? `<button type="button" class="btn btn-sm" data-clear-pins="1">${esc(dict.clearPins)}</button>` : ""}`;
   }
 
   const bottomStatus = $("bottom-status");
@@ -412,4 +408,10 @@ export function renderDecisionDock(state: AppState, packet: PacketItem | undefin
   $("sheet-panel").setAttribute("aria-label", dict.dockTitle);
 
   placeDockShell(state);
+
+  for (const area of cardsEl.querySelectorAll<HTMLTextAreaElement>("textarea")) {
+    autoGrowTextarea(area);
+  }
+  const pinInput = document.getElementById("pin-text-input") as HTMLTextAreaElement | null;
+  if (pinInput) autoGrowTextarea(pinInput);
 }
