@@ -1,17 +1,6 @@
 /**
  * Shared plugin contract pieces for the dsh gates (`src/gates/*`).
- *
- * Cross-module shared state for the gate modules and the entry: the plugin
- * configuration contract (`Config` interface + schemastery schema), the
- * per-workspace `{HARNESS_DIR}` resolver (+ session helpers), the shared
- * violation/record helpers, the seam hard-enforcement resolution, the
- * packaged skills-dir resolution, the skill-filesystem registration payload,
- * the iteration-gate view mapping (shared by the catalog and the tools),
- * and the canonical status file name.
- *
- * Module boundary : gates import from this
- * module by explicit relative path (no barrel); the entry re-exports the
- * public names verbatim — consumers import through `src/index.ts`.
+ * see packages/dsh/README.md
  */
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -22,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 // schema's own `~standard`. With npm 3.18.0 the marker would be accepted but
 // `createVolatile` never runs, so the Loader would drop a live settings save
 // without a remount AND without applying it.
+// see packages/dsh/package.json
 import z from '@deepseek-ai/schemastery'
 import type { Context, Logger } from '@deepseek-ai/cordis'
 import { applyEnforcement, COORDINATOR_SEAT, resolveHarnessDir } from '@mstar-harness/engine/kernel'
@@ -29,10 +19,6 @@ import { resolveRepoEnforcement } from '@mstar-harness/engine/workflow'
 import type { GateResult, ValidationResult } from '@mstar-harness/engine/kernel'
 import type { Config as SkillLocalConfig } from '@deepseek-ai/dsh-skill-filesystem'
 import type { IterationGateListView, IterationGateViolationView } from '../types.ts'
-// Type-only (erased at runtime — no cycle): the resolver's structural hint
-// shape, constructed here from the session/agent accessors below.
-// `workflow-selection.ts` imports THIS module for values, so the value edge
-// stays one-way; only the hint's TYPE crosses back.
 import type { SessionHint } from './workflow-selection.ts'
 /** Canonical harness status file name (mstar-artifacts status.json). */
 export const STATUS_FILE = 'status.json'
@@ -44,153 +30,19 @@ export const STATUS_FILE = 'status.json'
  * are migration history.
  */
 export const STORE_DB_FILE = 'store.db'
-/** Plugin configuration. */
+/** Plugin configuration — see packages/dsh/README.md (Configuration). */
 export interface Config {
-  /**
-   * Explicit harness root. When set, wins over engine probing (plan-conventions
-   * `{HARNESS_DIR}` resolution order); when absent the plugin probes from
-   * the SESSION workspace root (`agent.session.header.cwd`) — never the
-   * process cwd — walking `.mstar/` → `.agents/` → `.plans/`/`plans/`.
-   * Required for repos whose harness root is not a probed name.
-   */
   harnessDir?: string
-  /**
-   * Per-deployment enforcement override. `hard` forces
-   * hard gates, `soft` forces warn-only even when an active iteration compass
-   * declares `enforcement: hard` (local rollback); absent → the compass
-   * frontmatter decides, warn-only when no compass hardens (never a global default).
-   */
   enforcement?: 'hard' | 'soft'
-  /**
-   * Model-facing delegation tool name(s) the dispatch gate matches. The dsh
-   * subagent tool registers as `subagent` by default (its fork sibling
-   * `subagent_fork` carries the same Assignment-shaped args and is gated
-   * too), but the `toolName` config may rename instances (tool-subagent
-   * README: each instance needs a distinct name), so the match list is
-   * deployment-settable. Defaults to `['subagent', 'subagent_fork']`.
-   */
   dispatchTools?: string[]
-  /**
-   * The dispatching agent's own harness role/type (e.g. `fullstack-dev`), used
-   * as the anti-recursion binding: an Assignment whose `Execute as` equals this
-   * role is a self-dispatch (critical violation — leaf executors must not
-   * re-invoke their own role). dsh exposes no agent role on the tool-execution
-   * context, so the deployment declares it. `volatile`: read through the
-   * Loader's live reference per dispatch, so the plugin settings form can edit
-   * it without a remount.
-   *
-   * Absent is NOT a default: the caller is derived from the CALLING session —
-   * a root session (`session.header.parentSession === undefined`) reads an
-   * explicit `MSTAR_SESSION_IDENTITY` dispatch identity (`orche` / `pm+orche` /
-   * `mgr` / `pm` / `drt`; `pm+orche` is dispatch-only, not a wire actor) when
-   * present, else the coordinator seat (`ROOT_SESSION_DISPATCH_BINDING` = `pm`),
-   * while a direct child session composed by the host from the authorized `mgr`
-   * preset reads as `MGR_CHILD_DISPATCH_BINDING`. Every other child session —
-   * or a session the gate cannot read — stays EMPTY and fails closed with
-   * `dispatch.anti-recursion.empty-binding`. An explicitly blank value
-   * (`''`) on a root session also fails closed. This field itself is read
-   * only for a root caller, so setting it changes nothing for a child session.
-   * see packages/dsh/src/gates/dispatch-core.ts
-   */
   dispatchBinding?: string
-  /**
-   * Additional skill roots registered with the dsh skill-filesystem provider
-   * (skill-filesystem `Config.customSkillDirs` semantics — scanned after project
-   * roots and before user roots — single canonical mount).
-   * Dev-time: the mirror `<repo-root>/skills` absolute path. Each root's
-   * children are skill dirs (`<name>/SKILL.md`) or flat skill files
-   * (`<name>.md`). Absent → no custom-root registration.
-   */
   skillRoots?: string[]
-  /**
-   * Bundled skill root registered with the dsh skill-filesystem provider
-   * (skill-filesystem `Config.bundledSkillDir` semantics — scanned last, trusted).
-   * Production: a `skills/` dir shipped inside the plugin package (the
-   * canonical published form — dsh defaults `$DSH_BUNDLED_SKILL_DIR` when
-   * default roots are included; this plugin mounts an isolated provider, so
-   * the bundled root is registered explicitly). Absent → no bundled-root
-   * registration.
-   */
   bundledSkillDir?: string
-  /**
-   * Catalog refresh interval in milliseconds — how often the per-workspace
-   * pre-step catalog cache (iteration-gate section, workspace-state digest)
-   * re-reads the execution authority / the compass / the knowledge
-   * index. Default 60000: a mid-session plan/compass/residual change lands
-   * within one TTL (the hot path stays a timestamp compare + cache hit
-   * between refreshes; a bounded sync re-read per workspace at most once
-   * per interval). Absent → 60000.
-   */
   catalogTtlMs?: number
-  /**
-   * Taxonomy bridge: mstar role id → fallbacks role id (the
-   * `dsh-llm-fallbacks` role taxonomy). Logging + future rule-driven
-   * interop only — NOT required for persona delivery (`rolePresets` is
-   * the channel's only payload source). Absent → no bridge mapping.
-   */
   roleMap?: Record<string, string>
-  /**
-   * mstar role id → agent preset id — the channel's only payload source. A
-   * role-matched subagent start selects that preset on the activation
-   * request (`SubagentStartRequest.agentPreset`), which is how dsh 0.2.1
-   * delivers a per-child identity: the preset owns the child's composition
-   * (persona via `@deepseek-ai/dsh-persona`, tools, skills), and the
-   * continuation manager mounts it in place of the parent's composition.
-   * The deployment declares one complete preset per role; mstar owns only
-   * the role → preset SELECTION. Lookup is DIRECT — never gated on
-   * `roleMap` or on the fallbacks mounted state.
-   *
-   * MERGE ORDER (doc-only statement of the decision chain in
-   * `role-persona.ts` — no behavior change): a request that already carries
-   * `agentPreset` (the delegation tool's configured default, or the model's
-   * own `agent_preset` choice) wins AS-IS — the channel fills the slot only
-   * when it is free, so caller intent is never overridden. Otherwise the
-   * role is read from the Assignment header (`Execute as: <role>`, the same
-   * engine grammar the dispatch gate uses) and a role with no configured
-   * preset stays silent. The selection is skipped — with one contained
-   * debug log and the start proceeds unchanged — when the provider does not
-   * support independent selection (`capabilities.agentPreset` false, or a
-   * provider that inherits its parent's conversation) or when the
-   * `agentPresets` registry is not mounted in the composition.
-   *
-   * Configured ids are validated once per apply, as soon as the registry
-   * resolves: an id the roster does not declare is reported with ONE
-   * warning (otherwise it would surface only as a failed start).
-   */
   rolePresets?: Record<string, string>
-  /**
-   * Dispatch-role normalization gate at the subagent start seam (the same
-   * `internal/get` wrapper that delivers `rolePresets`). Both role consumers
-   * read the Assignment header (`Execute as: <role>`); a delegation that
-   * names its role only in prose ("Role: `fullstack-dev`") binds nothing and
-   * silently starts a role-less child. The gate NORMALIZES an explicit
-   * declaration — an `Execute as:` / `Act as:` / `Role:` field line, or a
-   * backticked/bold already-declared role id — into the canonical header
-   * (the rewritten prompt is what the runtime receives), and REFUSES only
-   * when there is no reliable declaration: `hard` throws before delegating,
-   * `warn` logs ONE advisory per apply and starts unchanged, `off` disables
-   * the gate. Non-harness projects (the start `cwd` resolves no
-   * `{HARNESS_DIR}`), requests that already carry a declaration or an
-   * `agentPreset`, and unknown providers pass through silently. Default
-   * `hard` (normalize-first, refuse-last).
-   */
   roleGate?: 'off' | 'warn' | 'hard'
-  /**
-   * Workflow/ralph gate mode :
-   * `off` disables the gate entirely (workflow/ralph calls pass through
-   * untouched, NO verdict row); `warn` (default) logs an advisory for
-   * policy-unknown fan-out without ever blocking; `ask` routes first-seen
-   * workflow names through the dsh approval channel (`{kind:'ask'}` —
-   * fail-closed upstream, this gate invents no answerer); `hard` vetoes a
-   * policy-violating fan-out call before any child starts. Absent → 'warn'.
-   */
   workflowGate?: 'off' | 'warn' | 'ask' | 'hard'
-  /**
-   * Workflow name allowlist (P-a): `meta.name` values treated as KNOWN by
-   * the gate. Empty or absent ⇒ every name is unknown (documented — the
-   * gate is NOT "allow all" by omission). Ralph calls carry no `meta.name`,
-   * so P-a never applies to them.
-   */
   workflowNames?: string[]
 }
 
@@ -232,12 +84,12 @@ export function stripInterpolationHazard(text: string): string {
     const open = out.indexOf('{{')
     if (open < 0) return out
     const close = out.indexOf('}}', open + 2)
-    if (close < 0) return out // lone `{{` — literal upstream; keep verbatim
+    if (close < 0) return out
     out = `${out.slice(0, open)}{ {${out.slice(open + 2, close)}} }${out.slice(close + 2)}`
   }
 }
 
-/** The live-editable marker the Loader / `SettingsForms` read (declared here so a schemastery release that predates it still typechecks the `.extra()` write). */
+/** The live-editable marker the Loader / `SettingsForms` read (declared here so a schemastery release that predates it still typechecks the `.extra()` write). see docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md */
 declare module '@deepseek-ai/schemastery' {
   namespace Schemastery {
     interface Meta {
@@ -300,7 +152,7 @@ export const ROOT_SESSION_DISPATCH_BINDING = COORDINATOR_SEAT
  */
 export const MGR_CHILD_DISPATCH_BINDING = 'mgr'
 
-/** Schemastery configuration schema for the plugin consumer. Object keys are optional by default (`.optional()` is a vendored-fork addition not present in npm schemastery); omitted ARRAY keys would materialize as `[]` (schemastery empty-value default — the tool-subagent `toolFilter` pitfall) and omitted DICT keys would materialize as `{}`, so the dispatch keys and the persona keys all preserve omission via `.default(undefined)`. */
+/** Schemastery configuration schema for the plugin consumer. Object keys are optional by default (`.optional()` is a vendored-fork addition not present in npm schemastery); omitted ARRAY keys would materialize as `[]` (schemastery empty-value default — the tool-subagent `toolFilter` pitfall) and omitted DICT keys would materialize as `{}`, so the dispatch keys and the persona keys all preserve omission via `.default(undefined)`. see docs/knowledge/architecture-patterns/dsh-system-prompt-interpolation-hazard.md */
 // simplify: the cast only relaxes this one initializer check, upgrade: drop it when the fork's `.default` return instantiates concretely again.
 // The fork's 3.18.4 `.default()` typing defers the property Mode generic, so
 // the inferred meta.default output admits a `Volatile<...>` arm that
@@ -326,16 +178,11 @@ export const Config: z<Config> = z.object({
   bundledSkillDir: z.string().default(undefined as unknown as string),
   catalogTtlMs: z.number().default(undefined as unknown as number),
   roleMap: z.dict(z.string()).default(undefined as unknown as Record<string, string>),
-  // Load-time validation (upstream `SubagentPresetSelection` validates its
-  // configured ids the same way): an empty id would neither select a preset
-  // nor stay silent, so it fails plugin mount with a clear message instead of
-  // being discovered as a mis-selected child later. Whether an id is actually
-  // declared is answered by the registry at apply (one warning per unknown
-  // id), where the answer is available.
   rolePresets: z.transform(
     z.dict(z.string()),
     // Explicit parameter type: the fork's `transform` does not infer the dict
     // value type (npm schemastery did), and the runtime value is the same.
+    // see docs/knowledge/tooling-decisions/dsh-peer-corridor-lock-regen-and-phantom-deps.md
     (value: Record<string, string>) => {
       for (const [role, presetId] of Object.entries(value)) {
         if (presetId.trim().length === 0) {
@@ -348,23 +195,7 @@ export const Config: z<Config> = z.object({
       return value
     },
   ).default(undefined as unknown as Record<string, string>),
-  // Dispatch-role normalization gate : `roleGate` defaults to 'hard'
-  // (normalize-first, refuse-last: an explicit declaration is repaired
-  // before a start is ever refused, and only a prompt with NO reliable role
-  // declaration is blocked); `warn`/`off` are the per-deployment rollbacks.
-  // VOLATILE (with `dispatchBinding`, the plugin's TWO live fields):
-  // `roleGate` is read through the Loader's live reference on every start, so
-  // the dsh plugin settings form can edit it without a remount — and the form
-  // therefore carries exactly these fields (every other Config key is
-  // apply-time and needs a reload).
   roleGate: z.union(['off', 'warn', 'hard']).default('hard').extra('volatile', true),
-  // Workflow/ralph gate : `workflowGate`
-  // defaults to 'warn' (no surprise hard-block — the gate is advisory-only
-  // unless the deployment opts into ask/hard); `workflowNames` preserves
-  // omission via `.default(undefined)` (schemastery empty-value default
-  // would materialize an omitted array as `[]` — which IS the documented
-  // "every name unknown" semantics, but keep the same explicit pattern as
-  // the dispatch/persona array keys so absence stays observable).
   workflowGate: z.union(['off', 'warn', 'ask', 'hard']).default('warn'),
   workflowNames: z.array(z.string()).default(undefined as unknown as string[]),
 }) as z<Config>
@@ -435,32 +266,21 @@ export function resolveSeamHard(harnessDir: string | null, config: Config): bool
  */
 export type ContentBlindEmit = (result: GateResult, hard: boolean, repair: boolean) => void
 
-/** The pieces every content-blind intent gate shares. */
 interface ContentBlindIntentGateBase {
-  /** The gate's own named logger (`<scope>/<subject>`). */
   readonly logger: Logger
-  /** Log-line subject: `<file> <verb>` — the exact per-gate prefix of both decision lines. */
   readonly subject: string
-  /** Line appended after the violation list in both decision logs (skill-lint's asset fix hint). */
   readonly logDetailOf?: () => string
-  /** The gated on-disk target, or `null` when this intent is not this gate's (pure pass-through). */
   readonly target: { readonly path: string } | null
   readonly harnessDir: string | null
   readonly config: Config
   readonly emit: ContentBlindEmit
-  /**
-   * Gate-local refusal taken BEFORE the repair escape would admit the write
-   * (the status gate's store-authority classes); a throw here propagates.
-   */
   readonly veto?: (verdict: GateResult, hard: boolean) => void
 }
 
 /** A gate whose validator lints the pre-write document text. */
 export interface ContentBlindDocGate extends ContentBlindIntentGateBase {
-  /** The single read of the on-disk document; a throw takes the gate's read-degrade path. */
   readonly read: () => string
   readonly validate: (doc: string, path: string) => GateResult | Promise<GateResult>
-  /** Read-failure containment (degrade to allow); the gate's own shape and log line. */
   readonly onReadError: (error: Error) => void
 }
 
@@ -490,7 +310,7 @@ export async function runContentBlindIntentGate(gate: ContentBlindIntentGate): P
   const { target } = gate
   if (target === null) return
   const { path } = target
-  if (!existsSync(path)) return // first create — nothing to lint yet
+  if (!existsSync(path)) return
   let result: GateResult
   if ('read' in gate) {
     let doc: string
@@ -511,8 +331,6 @@ export async function runContentBlindIntentGate(gate: ContentBlindIntentGate): P
   const detail = gate.logDetailOf === undefined ? '' : `\n${gate.logDetailOf()}`
   if (verdict.hardBlocked) {
     gate.veto?.(verdict, hard)
-    // Repair escape: the current document is already invalid; this write may
-    // BE the repair — allow, but make the degraded control loud.
     gate.logger.error(
       `${gate.subject} ALLOWED as repair (Enforcement: hard; the current on-disk document is already invalid — the intent carries no incoming content, so the vetoable signal is only the pre-write state):\n${lines}${detail}`,
     )
@@ -557,9 +375,7 @@ export function resolvePackagedSkillsDir(fileUrl: string): string | undefined {
     try {
       const dir = fileURLToPath(new URL(rel, fileUrl))
       if (existsSync(dir)) return dir
-    } catch {
-      // no mirror at this depth — try the next
-    }
+    } catch {}
   }
   return undefined
 }
@@ -575,6 +391,7 @@ export function resolvePackagedSkillsDir(fileUrl: string): string | undefined {
  * module load) is still picked up — production always resolves before the
  * first call, so not caching undefined costs nothing at runtime (and avoids
  * freezing the inert state for the rest of the process).
+ * see packages/dsh/tests/skills-mount.spec.ts
  */
 let packagedSkillsDirMemo: string | undefined
 export function packagedSkillsDir(): string | undefined {
@@ -598,9 +415,7 @@ export function resolvePackagedAgentsDir(fileUrl: string): string | undefined {
     try {
       const dir = fileURLToPath(new URL(rel, fileUrl))
       if (existsSync(dir)) return dir
-    } catch {
-      // no mirror at this depth — try the next
-    }
+    } catch {}
   }
   return undefined
 }
@@ -610,6 +425,7 @@ export function resolvePackagedAgentsDir(fileUrl: string): string | undefined {
  * semantics as {@link packagedSkillsDir} (only a RESOLVED value is memoized;
  * an absent mirror is re-probed later so a mid-process `bundle-assets` run
  * is still picked up).
+ * see packages/dsh/tests/agent-personas.spec.ts
  */
 let packagedAgentsDirMemo: string | undefined
 export function packagedAgentsDir(): string | undefined {
@@ -659,8 +475,6 @@ export function installServiceOnce(
   try {
     input.construct()
   } catch (error) {
-    // The admission test lost a race (or the registry was unreadable): a name
-    // that is taken now belongs to the earlier registrant, which stays.
     if (!(error instanceof Error) || !error.message.includes('has been registered')) throw error
     input.onKept?.()
     logger.debug(`${input.label} registered concurrently — kept the first (multi-fiber dedupe)`)
@@ -670,23 +484,19 @@ export function installServiceOnce(
 /**
  * Per-workspace `{HARNESS_DIR}` resolution for the plugin.
  *
- * The probe NEVER starts from the process cwd — it starts from the WORKSPACE
- * root of the session whose agent drives the event (the session cwd,
- * `agent.session.header.cwd` — the dsh workspace the user opened) AND stops
- * there: `workspaceRoot = 探测起点` (roadmap §7c), so the walk-up never
- * leaves the session workspace (the `~/.mstar` global-collision defect is
- * the special case) and the dsh boundary deliberately diverges from the
- * CLI's git-top-level boundary. An
- * explicit `harnessDir` config still wins outright (resolved once at boot;
- * a relative value is launch-cwd anchored — config path anchoring, not
+ * An explicit `harnessDir` config wins outright (resolved once at boot; a
+ * relative value is launch-cwd anchored — config path anchoring, not
  * probing — matching the `bundledSkillDir` precedent and the engine's
- * `resolve(startDir, explicit)` semantics). Probing results are memoized
- * per workspace root, so the agent-loop hot path does one Map lookup after
- * the first event of each workspace.
+ * `resolve(startDir, explicit)` semantics). Otherwise the probe resolves the
+ * session workspace's Git main worktree and adopts its fixed `.mstar/` root —
+ * never a process-cwd probe, and a `~/.mstar` above the repo is never adopted.
+ * Probing results are memoized per absolute workspace root, so the agent-loop
+ * hot path does one Map lookup after the first event of each workspace.
  *
  * An event without a session workspace (no agent / no header cwd) resolves
  * to the explicit config or `null` — never a process-cwd probe: without a
  * workspace there is nothing to probe FROM.
+ * see packages/dsh/tests/workspace-resolution.spec.ts
  */
 export class HarnessResolver {
   private readonly explicit: string | null
@@ -698,42 +508,21 @@ export class HarnessResolver {
       : null
   }
 
-  /**
-   * Resolve for one workspace root (the session cwd).
-   * @param cwd - the workspace root; `undefined` when the event carries no session.
-   * @returns the resolved `{HARNESS_DIR}` (explicit override, else the probe
-   * from the workspace root), or `null` when none resolves.
-   *
-   * Boundary (roadmap §7c): the probe stops AT the workspace root —
-   * `workspaceRoot = 探测起点` (the session cwd itself), so it never walks up
-   * beyond the session workspace (the `~/.mstar` global-collision special
-   * case), and it does NOT inherit the engine's default git-top-level
-   * boundary (the CLI surface). An empty/missing `cwd` keeps the current
-   * contract: `null`, never a process-cwd probe.
-   */
   forWorkspace(cwd: string | undefined): string | null {
     if (this.explicit !== null) return this.explicit
     if (cwd === undefined || cwd.trim() === '') return null
     // Normalize a possibly-relative session cwd to an absolute path BEFORE
-    // probing: inside `resolveHarnessDir` the `workspaceRoot` option is
-    // resolved against the probe start, so a relative cwd (e.g. `packages/dsh`
-    // when the dsh process cwd sits above the workspace) would anchor the
-    // boundary BELOW the probe start and null out even a workspace-local
-    // harness. The absolute path is also the canonical memoize key — two
-    // spellings of one workspace share a cache row.
+    // probing and memoizing: the Git probe starts from an absolute path, and
+    // two spellings of one workspace share a cache row.
+    // see packages/dsh/tests/workspace-resolution.spec.ts
     const abs = resolve(cwd)
     const hit = this.cache.get(abs)
     if (hit !== undefined) return hit
-    // The probe start is the boundary: never walk up from the session cwd.
     const resolved = resolveHarnessDir(abs, { workspaceRoot: abs })
     this.cache.set(abs, resolved)
     return resolved
   }
 
-  /**
-   * Resolve for one agent: the workspace root is the agent's session cwd.
-   * @param agent - the agent handle an event carries (structural read).
-   */
   forAgent(agent: unknown): string | null {
     return this.forWorkspace(sessionCwdOf(agent))
   }
