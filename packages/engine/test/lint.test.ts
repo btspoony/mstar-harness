@@ -2964,6 +2964,11 @@ The frontmatter reader stays the admission seam.
       `${TWO_GOALS}\n\n## Architecture\n\nNo rollback strategy exists.\n\n${table(revRows)}\n`,
       `${TWO_GOALS}\n\n## Architecture\n\nNo rollback migration is planned.\n\n${table(revRows)}\n`,
       `${TWO_GOALS}\n\n## Rollback probe\n\n- N/A\n\n${table(revRows)}\n`,
+      `${TWO_GOALS}\n\n## Rollback probe\n\n- **Rollback probe:** N/A\n\n${table(revRows)}\n`,
+      `${TWO_GOALS}\n\n## Rollback probe\n\n- **Rollback probe**: N/A\n\n${table(revRows)}\n`,
+      `${TWO_GOALS}\n\n## Rollback probe\n\nRollback is out of scope.\n\n${table(revRows)}\n`,
+      `${TWO_GOALS}\n\n## Rollback probe\n\nRollback probe (N/A)\n\n${table(revRows)}\n`,
+      `${TWO_GOALS}\n\n## Rollback probe\n\nWe are shipping without a rollback plan.\n\n${table(revRows)}\n`,
     ];
     for (const body of revInvalidBodies) {
       const res = planQualityBar(tracePlan(body, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual"));
@@ -2976,7 +2981,10 @@ The frontmatter reader stays the admission seam.
     ];
     const irrInvalidBodies = [
       `${TWO_GOALS}\n\n## Ability-to-Fail\n\n${table(irrRows)}\n`,
+      `${TWO_GOALS}\n\n## Ability-to-Fail\n\nAbility-to-Fail proof is deferred.\n\n${table(irrRows)}\n`,
+      `${TWO_GOALS}\n\n## Ability-to-Fail\n\nNo Ability-to-Fail proof exists.\n\n${table(irrRows)}\n`,
       `${TWO_GOALS}\n\n## Architecture\n\n- Ability-to-Fail:\n\n${table(irrRows)}\n`,
+      `${TWO_GOALS}\n\n## Architecture\n\n- **Ability-to-Fail:** N/A\n\n${table(irrRows)}\n`,
       `${TWO_GOALS}\n\n## Architecture\n\n- Ability-to-Fail: skipped\n\n${table(irrRows)}\n`,
       `${TWO_GOALS}\n\n## Architecture\n\n- Ability-to-Fail: omitted\n\n${table(irrRows)}\n`,
       `${TWO_GOALS}\n\n## Architecture\n\nDeploying with no Ability-to-Fail proof.\n\n${table(irrRows)}\n`,
@@ -2987,14 +2995,14 @@ The frontmatter reader stays the admission seam.
     }
   });
 
-  test("rollout_safety structural check accepts dedicated sections and labeled fields regardless of prose wording", () => {
+  test("rollout_safety structural check accepts structured sections and labeled fields regardless of prose wording", () => {
     const revRows = VALID_ROWS.map((row) =>
       row === VALID_ROWS[0] ? "| AC-1 | r1 | G1 | contract-integration | N/A | Migrates schema cleanly. |" : row,
     );
     const revValidBodies = [
-      `${TWO_GOALS}\n\n## Rollback probe\n\nRestore the snapshot, restart v1, and check that old clients can read their rows.\n\n${table(revRows)}\n`,
-      `${TWO_GOALS}\n\n## Rollback probe\n\nMigrate back with no rollback residue: restore the v1 snapshot and verify row counts.\n\n${table(revRows)}\n`,
-      `${TWO_GOALS}\n\n## Architecture\n\n- Rollback probe: restore snapshot, restart v1, and verify no rollback errors are logged.\n\n${table(revRows)}\n`,
+      `${TWO_GOALS}\n\n## Rollback probe\n\n- Probe: Restore the snapshot, restart v1, and check old clients.\n\n${table(revRows)}\n`,
+      `${TWO_GOALS}\n\n## Rollback probe\n\nRun: \`bun test test/rollback.test.ts\`\n\n${table(revRows)}\n`,
+      `${TWO_GOALS}\n\n## Architecture\n\n- **Rollback probe:** restore snapshot, restart v1, and verify no rollback errors are logged.\n\n${table(revRows)}\n`,
       `${TWO_GOALS}\n\n${table(revRows.map((row) => row === revRows[0] ? "| AC-1 | r1 | G1 | contract-integration | N/A | Rollback probe: restores v1 leaving none of the new columns" : row))}\n`,
     ];
     for (const body of revValidBodies) {
@@ -3006,7 +3014,8 @@ The frontmatter reader stays the admission seam.
       "| AC-2 | r1 | G2 | hermetic-e2e | N/A | Isolated end-to-end journey. |",
     ];
     const irrValidBodies = [
-      `${TWO_GOALS}\n\n## Ability-to-Fail\n\nBreak the guard with no Ability-to-Fail bypass and confirm the contract fails.\n\n${table(irrRows)}\n`,
+      `${TWO_GOALS}\n\n## Ability-to-Fail\n\n- Expected: broken variant turns contract red before restoring.\n\n${table(irrRows)}\n`,
+      `${TWO_GOALS}\n\n## Ability-to-Fail\n\nVerify: \`bun test test/contract.test.ts\`\n\n${table(irrRows)}\n`,
       `${TWO_GOALS}\n\n## Architecture\n\n- Ability-to-Fail: turns red on broken variant without editing prod.\n\n${table(irrRows)}\n`,
     ];
     for (const body of irrValidBodies) {
