@@ -61,7 +61,7 @@ Also-Read tables, `→` pointers, "Optional by action" lists, `excluded=` segmen
 
 ### Registered packs
 
-The registered `pack` rows are `/amazing-wish`, `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, and `/codebase-skills-improve`. `/amazing-wish` is a command-form pack whose card is `skills/mstar-wish/SKILL.md`. `dsh` and `omp` are supported hosts without an `orche` carrier: they reach cross-session work only through external terminal/runtime carriers. `orche-with-wish` is retired with no alias.
+The registered `pack` rows are `/amazing-wish`, `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-test-rebalance`, and `/codebase-skills-improve`. `/amazing-wish` is a command-form pack whose card is `skills/mstar-wish/SKILL.md`. `dsh` and `omp` are supported hosts without an `orche` carrier: they reach cross-session work only through external terminal/runtime carriers. `orche-with-wish` is retired with no alias.
 
 `orche` is a Layer 0 thin entry (`orchestration`, View `none`, `Closure: layer0` in the inventory), not a registered pack. It declares no `Closure:` line: cold start loads only `skills/orche/SKILL.md`, and its `Load Order` opens `references/{channel,carriers,report,wish-handoff,dispatch,anchor-prepare}.md`, `mstar-dispatch-gates`, `mstar-collaboration`, `mstar-prepare`, and `mstar-delivery` (PR sign-off verification only) on demand. Those references still own the cross-session channel contract (`references/channel.md`, host tokens `host-herdr-core` / `host-herdr` / `host-rex` / `host-orca` / `host-tern` / `host-tmux`), carrier detail, communication report, wish/handoff workflow, dispatch guidance, and Anchor Bundle contract.
 
@@ -80,9 +80,10 @@ The migrated direct commands share one command-form shape: the owning skill (`ms
 | `/amazing-e2e-check` | `skills/mstar-e2e/references/command-entries/amazing-e2e-check.md` | `references/direct/verification.md` (`method`), `references/report-template.md` (`report`) |
 | `/codebase-comment-cleanup` | `skills/mstar-coding-behavior/references/command-entries/codebase-comment-cleanup.md` | `references/direct/comment-cleanup.md` (`classify`) |
 | `/codebase-arch-governance` | `skills/mstar-coding-behavior/references/command-entries/codebase-arch-governance.md` | `references/direct/architecture-governance.md` (`batch`) |
+| `/codebase-test-rebalance` | `skills/mstar-coding-behavior/references/command-entries/codebase-test-rebalance.md` | `references/direct/test-rebalance.md` (`rebalance`) |
 | `/codebase-skills-improve` | `skills/mstar-skill-authoring/references/command-entries/codebase-skills-improve.md` | `references/direct/agent-text-ablation.md` (`method`) |
 
-The scenario rows pin which token opens which page; a token never opens a page from another pack. `/amazing-pr-review`'s card keeps the never-posts-a-GitHub-Review boundary and stops `default`/`deep` requests at the lead route; `/amazing-e2e-check`'s card keeps explicit-scenario authorization before any run. The three writable cards keep `dry-run` as a no-write exit, publish the AC list before the first edit, and forbid issue capture, lifecycle rows, plan files and merges inside the pack — a capture need stops that item and hands off to the lead.
+The scenario rows pin which token opens which page; a token never opens a page from another pack. `/amazing-pr-review`'s card keeps the never-posts-a-GitHub-Review boundary and stops `default`/`deep` requests at the lead route; `/amazing-e2e-check`'s card keeps explicit-scenario authorization before any run. The four writable cards keep `dry-run` as a no-write exit, publish the AC list before the first edit, and forbid issue capture, lifecycle rows, plan files and merges inside the pack — a capture need stops that item and hands off to the lead.
 
 #### `/amazing-wish`
 
@@ -129,7 +130,7 @@ The task-pack direction and its rejected alternatives are recorded in [the zero-
 | Concern | Location |
 | --- | --- |
 | `/amazing-wish` router | `commands/amazing-wish.md` |
-| Migrated direct routers | `commands/amazing-help.md`, `commands/amazing-impact-check.md`, `commands/amazing-perf-check.md`, `commands/amazing-audit.md`, `commands/amazing-test-audit.md`, `commands/amazing-pr-review.md`, `commands/amazing-e2e-check.md`, `commands/codebase-comment-cleanup.md`, `commands/codebase-arch-governance.md`, `commands/codebase-skills-improve.md` |
+| Migrated direct routers | `commands/amazing-help.md`, `commands/amazing-impact-check.md`, `commands/amazing-perf-check.md`, `commands/amazing-audit.md`, `commands/amazing-test-audit.md`, `commands/amazing-pr-review.md`, `commands/amazing-e2e-check.md`, `commands/codebase-comment-cleanup.md`, `commands/codebase-arch-governance.md`, `commands/codebase-test-rebalance.md`, `commands/codebase-skills-improve.md` |
 | Migrated direct cards | `skills/mstar-man/references/command-entries/`, `skills/mstar-blast-radius/references/command-entries/`, `skills/mstar-perf/references/command-entries/`, `skills/mstar-audit/references/command-entries/`, `skills/mstar-e2e/references/command-entries/`, `skills/mstar-coding-behavior/references/command-entries/`, `skills/mstar-skill-authoring/references/command-entries/` |
 | Migrated direct detail | `skills/mstar-man/references/troubleshooting.md`, `skills/mstar-perf/references/benchmark-checklist.md`, `skills/mstar-perf/references/direct/`, `skills/mstar-audit/references/direct/`, `skills/mstar-e2e/references/direct/`, `skills/mstar-coding-behavior/references/direct/`, `skills/mstar-skill-authoring/references/direct/` |
 | Tracked exception | `skills/drt/SKILL.md`, registered in the entry inventory |

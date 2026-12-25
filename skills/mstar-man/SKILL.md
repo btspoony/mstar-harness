@@ -28,7 +28,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 | Layer 0 | `pm-iteration` | `pm` identity (via `pm-iteration` entry, not a separate identity): multi-plan iteration, layer PRs, Close Out |
 | Layer 0 | `drt` | Leaf runtime + direct single-seat unit entry, zero delegation; no plan row, Done, or delivery |
 | Direct | `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/amazing-wish`, `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check` | Scoped direct command entry for manual routing, blast-radius proof, perf vetting/forensics, wish analysis, codebase/PR/test audit, or explicitly authorized E2E |
-| Direct | `/codebase-arch-governance`, `/codebase-comment-cleanup`, `/codebase-skills-improve` | Direct governance, comment-cleanup, and skill-corpus improvement sweeps |
+| Direct | `/codebase-arch-governance`, `/codebase-comment-cleanup`, `/codebase-test-rebalance`, `/codebase-skills-improve` | Direct governance, comment-cleanup, test-rebalance, and skill-corpus improvement sweeps |
 | Layer 3 | `mstar-blast-radius` | Non-grep change impact analysis and executable safety proof for a diff |
 | Layer 3 | `mstar-perf` | Performance measurement vetting, trace/live forensics, and metric-driven hillclimb |
 | Layer 3 | `mstar-audit`, `mstar-wish`, `mstar-solution-options`, `mstar-prepare` | Read-only audits, 10x/100x framing, owner-choice options, and Layer 3 outcome framing |
