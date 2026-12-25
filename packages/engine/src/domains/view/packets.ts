@@ -73,11 +73,12 @@ function collectFiles(bundleDir: string, baseDir: string): ViewFile[] {
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (entry.name === ".mstar") continue;
+        if (entry.name.toLowerCase() === ".mstar") continue;
         walk(full);
         continue;
       }
       if (entry.isSymbolicLink() || !entry.isFile()) continue;
+      if (entry.name.toLowerCase() === "owner-decisions.md") continue;
       const relPath = relative(baseDir, full).replace(/\\/g, "/");
       const kind = kindFor(relPath);
       if (kind === null) continue;
@@ -96,7 +97,7 @@ function collectFiles(bundleDir: string, baseDir: string): ViewFile[] {
 function childDirs(dir: string): string[] {
   if (!isDirectory(dir)) return [];
   return readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name !== ".mstar" && !isSensitivePath(entry.name))
+    .filter((entry) => entry.isDirectory() && entry.name.toLowerCase() !== ".mstar" && !isSensitivePath(entry.name))
     .map((entry) => entry.name)
     .sort();
 }
@@ -137,7 +138,9 @@ function comparePackets(a: IndexedPacket, b: IndexedPacket): number {
 }
 
 function stringField(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 ? value : undefined;
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 function parseEvidence(bundleDir: string): ViewEvidenceSummary | undefined {
@@ -233,7 +236,7 @@ function packetsForRoot(roots: ViewRoots, root: ViewRoot): IndexedPacket[] {
       }
       for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
         // see packages/engine/src/domains/view/decisions.ts: date-directory receipt logs are generated history, not standalone notes.
-        if (entry.name === "owner-decisions.md") continue;
+        if (entry.name.toLowerCase() === "owner-decisions.md") continue;
         if (entry.isSymbolicLink() || !entry.isFile() || !MARKDOWN_EXT.test(entry.name)) continue;
         addStandalone(date, entry.name);
       }

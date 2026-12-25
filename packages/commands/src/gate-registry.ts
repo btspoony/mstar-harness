@@ -597,6 +597,7 @@ const READS: readonly string[] = [
   "host.skill-root",
   "harness.report",
   "view.decisions",
+  "view.list",
   "schema",
 ];
 

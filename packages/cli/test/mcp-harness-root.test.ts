@@ -1034,6 +1034,7 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "host.skill-root": "none",
   "dashboard": "root",
   "view.serve": "root",
+  "view.list": "root",
   "view.decisions": "root",
   "schema": "none",
 };

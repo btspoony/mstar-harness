@@ -4,7 +4,7 @@ import { resolveIterationDir, resolveNotesDir } from "../../kernel/path.js";
 import type { ViewRefusal, ViewResourceRequest, ViewResourceResult, ViewRoot, ViewRoots } from "./types.js";
 
 const SENSITIVE_NAME =
-  /^(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.netrc|\.npmrc|\.git-credentials|\.kube|\.docker|\.gnupg|.*\.db(?:-.*)?|.*\.sqlite\d?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx)$/i;
+  /^(?:\.env(?:\..*)?|\.git|\.mstar|\.ssh|\.aws|\.netrc|\.npmrc|\.git-credentials|\.kube|\.docker|\.gnupg|.*\.db(?:-.*)?|.*\.sqlite\d?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx)$/i;
 
 function canonical(path: string): string {
   try {
@@ -67,8 +67,9 @@ export function resolveViewResource(roots: ViewRoots, request: ViewResourceReque
     return refusal("view.out-of-root", shown, "resource escapes its view root", "request a path inside the view root");
   }
   const normalized = relative(root, candidate).replace(/\\/g, "/");
-  if (isSensitivePath(normalized)) {
-    return refusal("view.sensitive-path", normalized, "sensitive file or directory is not viewable", "choose a non-sensitive document");
+  if (isSensitivePath(relPath) || isSensitivePath(normalized)) {
+    const sensitivePath = isSensitivePath(normalized) ? normalized : relPath;
+    return refusal("view.sensitive-path", sensitivePath, "sensitive file or directory is not viewable", "choose a non-sensitive document");
   }
   if (normalized.toLowerCase().endsWith(".json")) {
     return refusal("view.raw-json", normalized, "raw JSON documents are not served directly", "open the packet view instead");

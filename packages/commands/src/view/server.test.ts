@@ -255,6 +255,8 @@ describe("read API", () => {
     expect(field(packet, "bundleId")).toBe("notes:2026-12-23/demo");
     expect(typeof field(packet, "pendingCount")).toBe("number");
     expect(field(packet, "pendingCount")).toBeGreaterThan(0);
+    expect(field(packet, "approvedCount")).toBe(0);
+    expect(field(packet, "changesRequestedCount")).toBe(0);
     expect(field(packet, "sandboxCapability")).toBeUndefined();
     expect(prototypeCapability(packet).length).toBeGreaterThan(0);
 
@@ -284,6 +286,102 @@ describe("read API", () => {
     if (!Array.isArray(files)) throw new Error("expected files array");
     expect(files.map((file) => field(file, "relPath"))).toEqual(["2026-12-23/standalone-note.md"]);
     expect(field(standalone, "pendingCount")).toBe(0);
+    expect(field(standalone, "approvedCount")).toBe(0);
+    expect(field(standalone, "changesRequestedCount")).toBe(0);
+  });
+
+  test("GET /api/packets reports approvedCount, changesRequestedCount, and pendingCount accurately", async () => {
+    const harnessDir = makeHarness();
+    const bundleDir = join(harnessDir, "notes/2026-12-23/demo");
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/demo/goal-contract.md",
+      `---
+revision: r2
+confirmation_status: pending-owner-confirmation
+prototype_path: prototypes/p2.html
+prototype_revision: p2
+decisions:
+  - key: lock-one
+    kind: lock
+    title: Lock One
+    prompt: Lock direction.
+  - key: choice-one
+    title: Choice One
+    prompt: Pick one.
+    options:
+      - id: A
+        label: Option A
+        recommended: true
+  - key: choice-two
+    title: Choice Two
+    prompt: Leave pending.
+    options:
+      - id: A
+        label: Option A
+        recommended: true
+---
+# Goal Contract
+`,
+    );
+    appendOwnerDecision(bundleDir, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "choice-one",
+      targetRevision: "r2+p2",
+      action: "select",
+      selectedOption: "A",
+    });
+    const firstApproval = appendOwnerDecision(bundleDir, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "approve",
+      targetRevision: "r2+p2",
+      action: "request-changes",
+    });
+    appendOwnerDecision(bundleDir, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "lock-one",
+      targetRevision: "r2+p2",
+      action: "request-revision",
+    });
+
+    const session = await openSession({ harnessDir });
+    const host = `127.0.0.1:${session.port}`;
+    const res1 = await request(session.port, {
+      path: "/api/packets",
+      headers: { host, cookie: session.cookie },
+    });
+    expect(res1.status).toBe(200);
+    const packets1 = field(parseJson(res1.body), "packets");
+    if (!Array.isArray(packets1) || packets1.length !== 1) throw new Error("expected one packet");
+    expect(field(packets1[0], "pendingCount")).toBe(1);
+    expect(field(packets1[0], "approvedCount")).toBe(1);
+    expect(field(packets1[0], "changesRequestedCount")).toBe(2);
+
+    appendOwnerDecision(bundleDir, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "approve",
+      targetRevision: "r2+p2",
+      action: "approve",
+      supersedes: firstApproval.decisionId,
+    });
+    let packets2: unknown;
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      const res2 = await request(session.port, {
+        path: "/api/packets",
+        headers: { host, cookie: session.cookie },
+      });
+      const candidate = field(parseJson(res2.body), "packets");
+      if (Array.isArray(candidate) && candidate.length === 1 && field(candidate[0], "approvedCount") === 2) {
+        packets2 = candidate;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    if (!Array.isArray(packets2) || packets2.length !== 1) throw new Error("expected catalog cache to refresh after supersede");
+    expect(field(packets2[0], "pendingCount")).toBe(1);
+    expect(field(packets2[0], "approvedCount")).toBe(2);
+    expect(field(packets2[0], "changesRequestedCount")).toBe(1);
   });
 
   test("GET /api/decisions excludes iteration and standalone receipt history", async () => {
@@ -379,6 +477,23 @@ describe("read API", () => {
       expect(field(refusal, "status")).toBe(403);
       expect(typeof field(refusal, "code")).toBe("string");
       expect(typeof field(refusal, "recovery")).toBe("string");
+    }
+
+    writeFile(session.harnessDir, "notes/2026-12-23/.mstar/plans/secret.md", "# Nested Secret\n");
+    for (const relPath of [
+      "2026-12-23%2F.mstar%2Fplans%2Fsecret.md",
+      "2026-12-23%2F.mstar%2Fplans%2Fmissing.md",
+      "2026-12-23%2Fdemo%2F..%2F.mstar%2Fplans%2Fsecret.md",
+      "2026-12-23%2F%2Emstar%2Fplans%2Fsecret.md",
+    ]) {
+      const refused = await request(session.port, {
+        path: `/api/document?root=notes&relPath=${relPath}`,
+        headers: { host, cookie: session.cookie },
+      });
+      expect(refused.status).toBe(403);
+      const refusal = field(parseJson(refused.body), "refusal");
+      expect(field(refusal, "code")).toBe("view.sensitive-path");
+      expect(String(field(refusal, "recovery"))).toContain("packet catalog");
     }
   });
 });
