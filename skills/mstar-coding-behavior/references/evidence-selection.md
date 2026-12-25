@@ -12,7 +12,7 @@ A check that cannot fail for this regression is not evidence. Green from a check
 
 | Change type | Smallest sufficient evidence | Trap |
 |---|---|---|
-| Executable behavior | the owning test file and the named case; a changed shared contract also takes the adjacent tests that assert the same contract | a file-wide filter whose selected case count nobody checked — confirm the run selected the intended case |
+| Executable behavior | pre-written black-box `contract-integration` or local `hermetic-e2e` (ephemeral port, temp state dir, seed fixtures) and static constraints; zero-mock pure-core `invariant-unit` only as an explicit exception | a white-box mock-heavy mirror test, or a file-wide filter whose selected case count nobody checked |
 | Bug | the reported reproduction, failing before the change and passing after | a nearby green test that never reproduced the report |
 | Package, script entry, manifest or build configuration | build the affected artifact and run the owning smoke against the built output | reading source-level checks as evidence for a surface whose generated declarations are missing, stale or partial |
 | Public export or build configuration change | rebuild, plus the freshness or hygiene check for any committed artifact that inlines that code | output from an earlier build accepted as this change's evidence |

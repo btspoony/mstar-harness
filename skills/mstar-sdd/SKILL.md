@@ -38,7 +38,7 @@ If you were dispatched as an SDD implementer or task reviewer, skip PM orchestra
 
 ## Workflow
 
-**Per-task loop (PM only)**: record `BASE_SHA` → dispatch implementer with the task slice/owned Files and optional brief file (`mstar sdd task-brief` if a materialized brief is useful) → on `DONE`, inspect the diff (`mstar sdd review-package BASE HEAD` when a packaged diff is useful) → if selected (`--handoffs` or protected risk), dispatch a **fresh** `code-reviewer` L2 with `review_package_path` + `review_report_path = {SDD_DIR}/task-N-review.md`; else no L2 and continue directly → fix loop → release dependents once prerequisites land. Detail → **`references/per-task-loop.md`**.
+**Per-task loop (PM only)**: record `BASE_SHA` → lock failing black-box contract tests (`mstar verify lock-tests`; recovery `unlock-tests --reason`) for non-trivial behavioral tasks → dispatch implementer with owned Files and optional brief (`mstar sdd task-brief`) → inspect diff (`review-package BASE HEAD`) → if selected (`--handoffs` or protected risk), dispatch fresh `code-reviewer` L2 → fix loop → release dependents. Detail → **`references/per-task-loop.md`**.
 
 **After all tasks**: build the branch diff package `mstar sdd review-package MERGE_BASE HEAD` → `{SDD_DIR}/review/` → dispatch **plan QC (L3)** with seats from `mstar review seats` and consolidated decision → fix Critical/Important findings, targeted re-review → PM Acceptance per declared route. Full procedure → **`references/after-all-tasks.md`**; layer ownership → **`mstar-review-qc/references/review-responsibility-boundaries.md`**; Done rules → `mstar-harness-core` and `skills/pm/references/acceptance.md`.
 
