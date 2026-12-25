@@ -28,7 +28,7 @@ function goalContract(revision) {
     "",
     "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |",
     "|---|---|---|---|---|---|",
-    `| AC-1 | ${revision} | G1 | test | N/A | The rendered plan registers. |`,
+    `| AC-1 | ${revision} | G1 | contract-integration | N/A | The rendered plan registers. |`,
   ].join("\n");
 }
 

@@ -267,7 +267,7 @@ The frontmatter reader stays the admission seam.
 
 | ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |
 |---|---|---|---|---|---|
-| AC-1 | r1 | G1 | test | N/A | Contract and trace refusals name the affected part or criterion. |
+| AC-1 | r1 | G1 | contract-integration | N/A | Contract and trace refusals name the affected part or criterion. |
 `;
 
 const GOAL_CONTRACT_DECLARATIONS = [
@@ -2331,7 +2331,7 @@ describe("planQualityBar Goal Contract", () => {
 
 | ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |
 |---|---|---|---|---|---|
-| AC-1 | r1 | G1 | test | N/A | The filled template admits. |
+| AC-1 | r1 | G1 | contract-integration | N/A | The filled template admits. |
 `;
     expect(planQualityBar(contractPlan(admitted)).violations.map((v) => v.code)).toEqual([]);
   });
@@ -2438,7 +2438,7 @@ The frontmatter reader stays the admission seam.
   }
 
   const VALID_ROWS = [
-    "| AC-1 | r1 | G1 | test | N/A | Parses the table. |",
+    "| AC-1 | r1 | G1 | contract-integration | N/A | Parses the table. |",
     "| AC-2 | r1 | G1 | trace | N/A | Refuses a gap. |",
     "| AC-3 | r1 | G2 | screenshot/video | p1 | Shows the handoff. |",
     "| AC-4 | r1 | G2 | manual checklist | N/A | Checks the trace. |",
@@ -2455,7 +2455,7 @@ The frontmatter reader stays the admission seam.
     return tracePlan(body, VISUAL_DECLARATIONS, "visual");
   }
 
-  test("a six-column table with all four evidence types and traced tasks admits", () => {
+  test("a six-column table with valid evidence types and traced tasks admits", () => {
     const body = `${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${task(1, "AC-1, AC-2")}\n${task(2, "AC-3, AC-4")}`;
     expect(planQualityBar(visualTracePlan(body)).violations).toEqual([]);
   });
@@ -2496,7 +2496,7 @@ The frontmatter reader stays the admission seam.
   });
 
   test("a reordered or incomplete header refuses naming the six columns", () => {
-    const body = `${TWO_GOALS}\n## Acceptance Criteria\n\n| ID | Goal items | Contract revision | Evidence type | Prototype revision | Definition |\n|---|---|---|---|---|---|\n| AC-1 | G1 | r1 | test | N/A | Fine. |\n`;
+    const body = `${TWO_GOALS}\n## Acceptance Criteria\n\n| ID | Goal items | Contract revision | Evidence type | Prototype revision | Definition |\n|---|---|---|---|---|---|\n| AC-1 | G1 | r1 | contract-integration | N/A | Fine. |\n`;
     const result = planQualityBar(tracePlan(body));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.table"]);
     expect(result.violations[0]!.message).toContain("Contract revision");
@@ -2506,9 +2506,9 @@ The frontmatter reader stays the admission seam.
   // see https://spec.commonmark.org/0.31.2/#tables - The delimiter row is what makes pipe-delimited rows a table; a
   // header alone is a paragraph.
   test.each([
-    ["no separator row", "| AC-1 | r1 | G1 | test | N/A | Fine. |", "no separator row"],
-    ["a two-dash separator row", "|--|--|--|--|--|--|\n| AC-1 | r1 | G1 | test | N/A | Fine. |", "malformed"],
-    ["a five-cell separator row", "|---|---|---|---|---|\n| AC-1 | r1 | G1 | test | N/A | Fine. |", "different cell count"],
+    ["no separator row", "| AC-1 | r1 | G1 | contract-integration | N/A | Fine. |", "no separator row"],
+    ["a two-dash separator row", "|--|--|--|--|--|--|\n| AC-1 | r1 | G1 | contract-integration | N/A | Fine. |", "malformed"],
+    ["a five-cell separator row", "|---|---|---|---|---|\n| AC-1 | r1 | G1 | contract-integration | N/A | Fine. |", "different cell count"],
   ])("a criterion table with %s refuses", (_label, block, detail) => {
     const body = `${TWO_GOALS}\n## Acceptance Criteria\n\n${TRACE_HEADER.split("\n")[0]}\n${block}\n`;
     const result = planQualityBar(tracePlan(body));
@@ -2519,7 +2519,7 @@ The frontmatter reader stays the admission seam.
   // see https://spec.commonmark.org/0.31.2/#tables - Trailing content after the closing pipe is another cell, so the raw
   // row has seven cells even though the visible comment-stripped text reads as six dash cells.
   test("an HTML comment after the separator row refuses, and the bare row admits", () => {
-    const row = "| AC-1 | r1 | G1 | test | N/A | Parses the table. |";
+    const row = "| AC-1 | r1 | G1 | contract-integration | N/A | Parses the table. |";
     const body = `${ONE_GOAL}\n## Acceptance Criteria\n\n${TRACE_HEADER.split("\n")[0]}\n|---|---|---|---|---|---| <!-- generated -->\n${row}\n`;
     const result = planQualityBar(tracePlan(body));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.table"]);
@@ -2531,7 +2531,7 @@ The frontmatter reader stays the admission seam.
   // column by spelling the pipe inside one cell.
   test("an escaped pipe inside a header cell cannot stand in for the sixth column", () => {
     const header = "| ID\\|Contract revision | Goal items | Evidence type | Prototype revision | Definition |";
-    const row = "| AC-1 | r1 | G1 | test | N/A | Parses the table. |";
+    const row = "| AC-1 | r1 | G1 | contract-integration | N/A | Parses the table. |";
     const body = `${ONE_GOAL}\n## Acceptance Criteria\n\n${header}\n|---|---|---|---|---|\n${row}\n`;
     const result = planQualityBar(tracePlan(body));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.table"]);
@@ -2640,14 +2640,14 @@ The frontmatter reader stays the admission seam.
   });
 
   test("a duplicate criterion id refuses naming it", () => {
-    const rows = VALID_ROWS.slice(0, 3).concat("| AC-1 | r1 | G2 | test | N/A | Repeated. |");
+    const rows = VALID_ROWS.slice(0, 3).concat("| AC-1 | r1 | G2 | contract-integration | N/A | Repeated. |");
     const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.criterion"]);
     expect(result.violations[0]!.message).toContain("AC-1");
   });
 
   test("a criterion repeating a different contract revision refuses naming it", () => {
-    const rows = VALID_ROWS.slice(1).concat("| AC-5 | r2 | G1 | test | N/A | Stale. |");
+    const rows = VALID_ROWS.slice(1).concat("| AC-5 | r2 | G1 | contract-integration | N/A | Stale. |");
     const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.revision"]);
     expect(result.violations[0]!.message).toContain("AC-5");
@@ -2655,14 +2655,14 @@ The frontmatter reader stays the admission seam.
   });
 
   test("a criterion with no goal item refuses naming it", () => {
-    const rows = ["| AC-1 | r1 | G1 | test | N/A | Traced. |", "| AC-2 | r1 |  | test | N/A | Untraced. |"];
+    const rows = ["| AC-1 | r1 | G1 | contract-integration | N/A | Traced. |", "| AC-2 | r1 |  | contract-integration | N/A | Untraced. |"];
     const result = planQualityBar(tracePlan(`${ONE_GOAL}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.goal"]);
     expect(result.violations[0]!.message).toContain("AC-2");
   });
 
   test("a criterion naming an unknown goal item refuses naming it and the goal", () => {
-    const rows = VALID_ROWS.concat("| AC-5 | r1 | G9 | test | N/A | Unknown. |");
+    const rows = VALID_ROWS.concat("| AC-5 | r1 | G9 | contract-integration | N/A | Unknown. |");
     const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.goal"]);
     expect(result.violations[0]!.message).toContain("AC-5");
@@ -2681,7 +2681,7 @@ The frontmatter reader stays the admission seam.
   });
 
   test("an enumerated goal item without a criterion refuses naming it", () => {
-    const rows = ["| AC-1 | r1 | G1 | test | N/A | Cover G1 only. |"];
+    const rows = ["| AC-1 | r1 | G1 | contract-integration | N/A | Cover G1 only. |"];
     const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.uncovered"]);
     expect(result.violations[0]!.message).toContain("G2");
@@ -2752,7 +2752,7 @@ The frontmatter reader stays the admission seam.
   // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A code span's contents are literal, so a
   // backtick-delimited space states no criterion prose.
   test("a whitespace-only code-span definition refuses naming the criterion", () => {
-    const rows = VALID_ROWS.slice(1).concat("| AC-5 | r1 | G1 | test | N/A | ` ` |");
+    const rows = VALID_ROWS.slice(1).concat("| AC-5 | r1 | G1 | contract-integration | N/A | ` ` |");
     const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.definition"]);
     expect(result.violations[0]!.message).toContain("AC-5");
@@ -2771,8 +2771,8 @@ The frontmatter reader stays the admission seam.
   // a mention inside another item's prose neither adds a goal nor makes a criterion that names it known.
   test("a prose goal mention declares nothing and cannot be claimed by a criterion", () => {
     const body = `${contract("- **G2:** supersedes the old G1 behavior.", "- **G2:** it hands off.")}\n${table([
-      "| AC-1 | r1 | G2 | test | N/A | Traces G2 only. |",
-      "| AC-2 | r1 | G1 | test | N/A | Claims the mentioned G1. |",
+      "| AC-1 | r1 | G2 | contract-integration | N/A | Traces G2 only. |",
+      "| AC-2 | r1 | G1 | contract-integration | N/A | Claims the mentioned G1. |",
     ])}`;
     const result = planQualityBar(tracePlan(body));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.goal"]);
@@ -2782,7 +2782,7 @@ The frontmatter reader stays the admission seam.
   });
 
   test("a criterion with a blank definition refuses naming the criterion", () => {
-    const rows = VALID_ROWS.slice(1).concat("| AC-5 | r1 | G1 | test | N/A |  |");
+    const rows = VALID_ROWS.slice(1).concat("| AC-5 | r1 | G1 | contract-integration | N/A |  |");
     const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.definition"]);
     expect(result.violations[0]!.message).toContain("AC-5");
@@ -2863,12 +2863,50 @@ The frontmatter reader stays the admission seam.
     expect(result.violations[0]!.fix).toContain('"p1"');
   });
 
-  test.each(["test", "trace", "manual checklist"])("a %s criterion naming a prototype revision refuses", (evidence) => {
+  test.each(["hermetic-e2e", "contract-integration", "invariant-unit"])("a criterion with evidence type %s admits", (evidence) => {
+    const rows = VALID_ROWS.map((row) => (row === VALID_ROWS[0] ? `| AC-1 | r1 | G1 | ${evidence} | N/A | Parses the table. |` : row));
+    expect(planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`)).violations).toEqual([]);
+  });
+
+  test("a criterion with retired evidence type test refuses naming the replacement values", () => {
+    const rows = VALID_ROWS.slice(1).concat("| AC-5 | r1 | G1 | test | N/A | Legacy row. |");
+    const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.evidence"]);
+    expect(result.violations[0]!.message).toContain("AC-5");
+    expect(result.violations[0]!.message).toContain("test");
+    for (const replacement of ["hermetic-e2e", "contract-integration", "invariant-unit"]) {
+      expect(result.violations[0]!.message).toContain(replacement);
+      expect(result.violations[0]!.fix).toContain(replacement);
+    }
+  });
+
+  test.each(["hermetic-e2e", "contract-integration", "invariant-unit", "trace", "manual checklist"])("a %s criterion naming a prototype revision refuses", (evidence) => {
     const rows = VALID_ROWS.map((row) => (row === VALID_ROWS[0] ? `| AC-1 | r1 | G1 | ${evidence} | p1 | Parses the table. |` : row));
     const result = planQualityBar(visualTracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.prototype.nonvisual"]);
     expect(result.violations[0]!.message).toContain("AC-1");
     expect(result.violations[0]!.fix).toContain("N/A");
+  });
+
+  test.each(["feature-flagged", "reversible-migration", "irreversible-contract"])("rollout_safety %s admits", (mode) => {
+    const plan = tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: ${mode}`, "visual");
+    expect(planQualityBar(plan).violations).toEqual([]);
+  });
+
+  test("an invalid rollout_safety value refuses with lint.plan.frontmatter.invalid naming valid enum values", () => {
+    const plan = tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: yolo`, "visual");
+    const result = planQualityBar(plan);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.invalid"]);
+    for (const mode of ["feature-flagged", "reversible-migration", "irreversible-contract"]) {
+      expect(result.violations[0]!.message).toContain(mode);
+      expect(result.violations[0]!.fix).toContain(mode);
+    }
+  });
+
+  test("omitting rollout_safety admits", () => {
+    const plan = visualTracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`);
+    expect(plan).not.toContain("rollout_safety:");
+    expect(planQualityBar(plan).violations).toEqual([]);
   });
 });
 

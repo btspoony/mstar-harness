@@ -96,7 +96,7 @@ function planDocument(id: string, declarations: readonly string[] = CONTRACT_DEC
   // default: whatever the shared renderer supplies is replaced.
   // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md
   const revision = /^goal_contract_revision:\s*(\S+)/m.exec(declarations.join("\n"))?.[1] ?? "r1";
-  const body = `# Plan ${id}\n\n${GOAL_CONTRACT}\n\n## Acceptance Criteria\n\n| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |\n|---|---|---|---|---|---|\n| AC-1 | ${revision} | G1 | test | N/A | The fixture plan registers. |\n`;
+  const body = `# Plan ${id}\n\n${GOAL_CONTRACT}\n\n## Acceptance Criteria\n\n| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |\n|---|---|---|---|---|---|\n| AC-1 | ${revision} | G1 | contract-integration | N/A | The fixture plan registers. |\n`;
   const declared = planFrontMatter(id, body, { goal_contract: "" }).replace(/^goal_contract_.*$\n?/gm, "");
   return declarations.length === 0 ? declared : declared.replace(/^status:/m, `${declarations.join("\n")}\nstatus:`);
 }

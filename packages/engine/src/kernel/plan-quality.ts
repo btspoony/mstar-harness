@@ -482,12 +482,15 @@ const TRACE_SEPARATOR_REFUSAL: Readonly<Record<Exclude<TableSeparator, "valid">,
   },
 };
 const TRACE_EVIDENCE_TYPES: Readonly<Record<string, true>> = {
-  test: true,
+  "hermetic-e2e": true,
+  "contract-integration": true,
+  "invariant-unit": true,
   trace: true,
   "screenshot/video": true,
   "manual checklist": true,
 };
-const TRACE_EVIDENCE_LIST = "test, trace, screenshot/video, manual checklist";
+const TRACE_EVIDENCE_LIST = "hermetic-e2e, contract-integration, invariant-unit, trace, screenshot/video, manual checklist";
+const TRACE_NONVISUAL_EVIDENCE_LIST = "hermetic-e2e, contract-integration, invariant-unit, trace or manual checklist";
 const TRACE_GOAL_PARTS: Readonly<Record<string, true>> = { "expected behavior change": true, "success signals": true };
 /** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A goal item is DECLARED by its own list item,
  * never by a prose mention, so "- **G2:** supersedes G1" declares G2 alone and a criterion can only map a declared id. */
@@ -733,12 +736,17 @@ function goalTraceViolations(
           ),
         );
       } else if (TRACE_EVIDENCE_TYPES[evidence] !== true) {
+        const isLegacyTest = evidence === "test";
         violations.push(
           violation(
             "high",
             "lint.plan.trace.evidence",
-            `${label} declares invalid evidence type "${evidence}" \u2014 the enum is exactly ${TRACE_EVIDENCE_LIST}`,
-            `replace "${evidence}" with one of ${TRACE_EVIDENCE_LIST}`,
+            isLegacyTest
+              ? `${label} declares retired evidence type "test" \u2014 replace it with hermetic-e2e, contract-integration or invariant-unit (full enum: ${TRACE_EVIDENCE_LIST})`
+              : `${label} declares invalid evidence type "${evidence}" \u2014 the enum is exactly ${TRACE_EVIDENCE_LIST}`,
+            isLegacyTest
+              ? `replace "test" with hermetic-e2e, contract-integration or invariant-unit (or another value from ${TRACE_EVIDENCE_LIST})`
+              : `replace "${evidence}" with one of ${TRACE_EVIDENCE_LIST}`,
           ),
         );
       } else {
@@ -757,7 +765,7 @@ function goalTraceViolations(
                 "high",
                 "lint.plan.prototype.mode",
                 `${label} declares evidence type "screenshot/video" but verification_surface is ${found} \u2014 a screenshot or video criterion is judged only under the owner-confirmed visual surface`,
-                `set verification_surface: visual with verification_confirmation: owner-confirmed and follow its declared cadence's evidence contract (final runs the local capture task; sync-checkpoint/async-sidecar record the observation in their packet or paired evidence), or change the ${label} evidence type to test, trace or manual checklist`,
+                `set verification_surface: visual with verification_confirmation: owner-confirmed and follow its declared cadence's evidence contract (final runs the local capture task; sync-checkpoint/async-sidecar record the observation in their packet or paired evidence), or change the ${label} evidence type to ${TRACE_NONVISUAL_EVIDENCE_LIST}`,
               ),
             );
           }

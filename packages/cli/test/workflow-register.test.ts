@@ -71,7 +71,7 @@ function admittedPlan(planId: string, title: string): string {
     "",
     "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |",
     "|---|---|---|---|---|---|",
-    "| AC-1 | r1 | G1 | test | N/A | The fixture plan registers. |",
+    "| AC-1 | r1 | G1 | contract-integration | N/A | The fixture plan registers. |",
   ].join("\n");
   const declarations = [
     "goal_contract_revision: r1",
