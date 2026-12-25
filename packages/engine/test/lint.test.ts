@@ -2982,13 +2982,31 @@ The frontmatter reader stays the admission seam.
     const r6 = planQualityBar(tracePlan(deferredAtf, `${VISUAL_DECLARATIONS}\nrollout_safety: irreversible-contract`, "visual"));
     expect(r6.violations.map((v) => v.code)).toEqual(["lint.plan.rollout-safety.evidence"]);
 
-    for (const line of ["- Rollback probe (N/A)", "- Rollback probe will be deferred.", "- Without a rollback plan"]) {
+    for (const line of [
+      "- Rollback probe (N/A)",
+      "- Rollback probe will be deferred.",
+      "- Without a rollback plan",
+      "We are shipping without a rollback plan.",
+      "shipping without a rollback plan",
+    ]) {
       const res = planQualityBar(tracePlan(`${TWO_GOALS}\n\n## Architecture\n\n${line}\n\n${table(revRows)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual"));
       expect(res.violations.map((v) => v.code), line).toEqual(["lint.plan.rollout-safety.evidence"]);
     }
 
+    const midSentenceNoAtf = `${TWO_GOALS}\n\n## Architecture\n\nDeploying with no Ability-to-Fail proof.\n\n${table(irrRows)}\n`;
+    expect(planQualityBar(tracePlan(midSentenceNoAtf, `${VISUAL_DECLARATIONS}\nrollout_safety: irreversible-contract`, "visual")).violations.map((v) => v.code)).toEqual(["lint.plan.rollout-safety.evidence"]);
+
     const omittedAtf = `${TWO_GOALS}\n\n## Architecture\n\n- Ability-to-Fail proof is intentionally omitted.\n\n${table(irrRows)}\n`;
     expect(planQualityBar(tracePlan(omittedAtf, `${VISUAL_DECLARATIONS}\nrollout_safety: irreversible-contract`, "visual")).violations.map((v) => v.code)).toEqual(["lint.plan.rollout-safety.evidence"]);
+
+    const negatedRev = `${TWO_GOALS}\n\n## Architecture\n\n- Rollback is never deferred.\n\n${table(revRows)}\n`;
+    expect(planQualityBar(tracePlan(negatedRev, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual")).violations).toEqual([]);
+
+    const negatedAtf = `${TWO_GOALS}\n\n## Architecture\n\n- Ability-to-Fail proof is not omitted.\n\n${table(irrRows)}\n`;
+    expect(planQualityBar(tracePlan(negatedAtf, `${VISUAL_DECLARATIONS}\nrollout_safety: irreversible-contract`, "visual")).violations).toEqual([]);
+
+    const concreteNoneWithoutRev = `${TWO_GOALS}\n\n## Architecture\n\n- Rollback migration without data loss; none of the existing rows are dropped.\n\n${table(revRows)}\n`;
+    expect(planQualityBar(tracePlan(concreteNoneWithoutRev, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual")).violations).toEqual([]);
   });
 
   test("rollout_safety accepts filled Rollback probe and Ability-to-Fail sections without repeating the keyword", () => {

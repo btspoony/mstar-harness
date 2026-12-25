@@ -584,11 +584,11 @@ const ROLLOUT_PROBE_DISMISSAL_TAIL = "(?:out of scope|not applicable|n\\/a|none|
  * outside `Non-goals`. Rejects empty headings, bare labels, and disclaimer phrasings (including parenthetical N/A,
  * auxiliary/modifier disclaimers, and "no/without a <keyword>"), while preserving concrete probes mentioning "none"/"without". */
 function hasRolloutProbeDeclaration(visible: readonly string[], keyword: RegExp): boolean {
-  const leadNegation = new RegExp(`^[-*+]?\\s*(?:no|without)\\s+(?:(?:an?|the)\\s+)?(?:${keyword.source})\\b`, "i");
+  const leadNegation = new RegExp(`\\b(?:no|without)\\s+(?:(?:an?|the)\\s+)?(?:${keyword.source})\\b`, "i");
   const leadLabel = new RegExp(`^[-*+]?\\s*(?:${keyword.source})(?:\\s+(?:probe|proof|plan|test))?\\s*[:=\\-\u2014\u2013]*\\s*`, "i");
   const standaloneDisclaimer = new RegExp(`^\\(?\\s*${ROLLOUT_PROBE_DISMISSAL_TAIL}\\s*\\)?\\s*[.!]*\\s*$`, "i");
   const clauseDisclaimer = new RegExp(
-    `(?:${keyword.source})(?:\\s+(?:probe|proof|plan|test))?\\s+(?:is|are|was|were|will\\s+be|remains?|stays?)\\s+(?:[\\w-]+\\s+){0,2}${ROLLOUT_PROBE_DISMISSAL_TAIL}\\b`,
+    `(?:${keyword.source})(?:\\s+(?:probe|proof|plan|test))?\\s+(?:is|are|was|were|will\\s+be|remains?|stays?)\\s+(?:(?!(?:not|never|no)\\b)[\\w-]+\\s+){0,2}${ROLLOUT_PROBE_DISMISSAL_TAIL}\\b`,
     "i",
   );
   const isSubstantive = (text: string): boolean => {
