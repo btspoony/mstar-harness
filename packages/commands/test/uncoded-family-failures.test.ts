@@ -29,8 +29,9 @@ const PROBED: Record<string, readonly string[]> = {
   "@mstar-harness/engine/application": ["ensureCollaborationAuthority"],
   "@mstar-harness/engine/application/issue": ["listIssues"],
   "@mstar-harness/engine/collaboration": ["findingsCleanupGate", "readPendingIntents"],
-  "@mstar-harness/engine/kernel": ["readRepoLinearBinding"],
+  "@mstar-harness/engine/kernel": ["readRepoLinearBinding", "resolveProcessHarnessDir"],
   "@mstar-harness/engine/review-qc": ["prReviewSeatPrompt", "validateQcReport"],
+  "@mstar-harness/engine/workflow": ["readExecutionAuthority", "readExecutionState"],
 };
 
 async function installUncodedProbe(): Promise<void> {
@@ -204,6 +205,15 @@ describe("uncoded throws reach the shared classifier from each family", () => {
     const aborted = await executeCommand("dashboard", { harness, port: 39117 }, { ...ctx, signal: AbortSignal.abort() });
     expect(aborted).toMatchObject({ status: "error", code: "command.cancelled", message: "cancelled" });
     expect(root).toBeTruthy();
+  });
+
+  test("workflow.resume publishes the failure facts and cancels with carried commit state", async () => {
+    const { uncoded, aborted } = await run("workflow.resume", { workflow: "wf-uncoded" });
+    // see packages/commands/src/families/execution-entries.ts (workflow.resume root)
+    expect(uncoded).toMatchObject({ status: "error", code: "command.internal", ...facts });
+    expect((uncoded as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
+    expect(aborted).toMatchObject({ status: "error", code: "command.cancelled", ...cancelled, message: "cancelled" });
+    expect((aborted as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
   });
 
 });

@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { initializeStore } from "@mstar-harness/engine/kernel";
 import { createFsStore, setArtifactStore } from "@mstar-harness/engine/workflow";
+import { executeCommand } from "../src/definitions.js";
 import { getPersistCommandDefinitions } from "../src/families/persist.js";
+import { assertClassifiedEnvelope } from "./navigation-family.test-support.js";
 import type { CommandDefinition, InvocationContext } from "../src/types.js";
 
 const roots: string[] = [];
@@ -267,5 +269,26 @@ describe("persist command family", () => {
     expect(stored.status).toBe("ok");
     const checked = await definition("persist.get").execute({ kind: "json", key: arbitraryPath, validate: true }, context);
     expect(checked).toMatchObject({ status: "ok", data: { validation: "parse-only", payload: { anything: [1, true] } } });
+  });
+
+  test("persist.list outcome carries navigation against an isolated root", async () => {
+    const root = mkdtempSync(join(tmpdir(), "nav-persist-"));
+    roots.push(root);
+    const navContext: InvocationContext = {
+      cwd: root,
+      controlRoot: null,
+      versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+      signal: new AbortController().signal,
+      effects: {
+        readInput: async () => "",
+        spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
+        startDashboard: async () => { throw new Error("unused"); },
+        startView: async () => { throw new Error("unused"); },
+        openBrowser: async () => { throw new Error("unused"); },
+      },
+    };
+    const result = await executeCommand("persist.list", { kind: "review", harness: root }, navContext);
+    expect(["ok", "refused"]).toContain(result.status);
+    assertClassifiedEnvelope(result);
   });
 });

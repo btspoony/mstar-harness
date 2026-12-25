@@ -109,7 +109,7 @@ export function workflowCloseRecovery(code: string, details: Record<string, unkn
  * closed and unregistered: the fact the idempotent close hop reports. An id
  * this authority never held (a foreign or malformed scope) has no such header
  * and keeps the not-found refusal it earned.
- * see packages/commands/src/families/status.test.ts
+ * see packages/cli/test/workflow-close.test.ts
  */
 async function retainedClosedLifecycle(harnessDir: string, workflowId: string): Promise<{ status: string; revision: number } | undefined> {
   const read = await readExecutionAuthority({ harnessDir });
@@ -126,7 +126,7 @@ function executionHarness(context: InvocationContext, override?: string): string
   return resolveProcessHarnessDir(context.cwd, override);
 }
 
-/** The one recovery sentence every retired-file-input refusal carries. see packages/commands/src/families/status.test.ts */
+/** The one recovery sentence every retired-file-input refusal carries. see packages/commands/test/status.test.ts */
 const ACTIVE_CLOSE_RECOVERY =
   "Close through the ACTIVE execution authority: bind the workflow's coordinator (mstar workflow resume --workflow <id>), " +
   "then run mstar workflow close --workflow <id> --reason <text>. A control root with no ACTIVE authority is created with mstar harness init then mstar store init (use the 5.x bridge in docs/migration-6.0.md to retire file-era inputs first).";
@@ -334,7 +334,7 @@ export async function executeStatusWorkflowClose(input: unknown, context: Invoca
           // authority never closed, or one whose recorded outcome is not the
           // requested `completed` (a closed lifecycle is never amended), keeps
           // the engine's own refusal.
-          // see packages/commands/src/families/status.test.ts
+          // see packages/cli/test/workflow-close.test.ts
           if (code === "coordination.workflow-not-found") {
             const retained = await retainedClosedLifecycle(harnessDir, workflow).catch(() => undefined);
             if (retained !== undefined && retained.status === "completed") {
