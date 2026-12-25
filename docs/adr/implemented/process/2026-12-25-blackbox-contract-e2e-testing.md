@@ -69,10 +69,10 @@ After initial rollout showed that relocation-heavy cleanup fails to reduce total
 | `bloated_file_growth` | `warn \| error \| off` | `warn` | `warn` |
 | `max_test_file_lines` | positive integer (`/^[1-9]\d*$/`) | `1500` | `1500` |
 | `accretion_ratio` | `warn \| error \| off` | `warn` | `warn` |
-| `max_test_to_prod_ratio` | positive finite number (`> 0`) | `1.5` | `1.5` |
+| `max_test_to_prod_ratio` | positive finite decimal (`/^(?:\d+(?:\.\d+)?|\.\d+)$/`, rejecting `2e0` / `+1.5`) | `1.5` | `1.5` |
 
 - **Master switch:** `ratchet = off` disables ALL `test-hygiene` checks.
-- **Anti-noise floor for `accretion_ratio`:** `MIN_ACCRETION_NET_TEST_LINES = 80`. The ratio check evaluates only when `prodActivityLines > 0` AND `netTestLines = totalTestAdded - totalTestDeleted >= 80` AND `netTestLines / prodActivityLines > max_test_to_prod_ratio`.
+- **Anti-noise floor for `accretion_ratio`:** `MIN_ACCRETION_NET_TEST_LINES = 80`. The ratio check evaluates only when `diffTotals.prodAdded > 0` (added non-test production lines only, excluding deletions) AND `netTestLines = diffTotals.testAdded - diffTotals.testDeleted >= 80` AND `netTestLines / diffTotals.prodAdded > max_test_to_prod_ratio`.
 
 #### Diagnostic kinds and codes
 
