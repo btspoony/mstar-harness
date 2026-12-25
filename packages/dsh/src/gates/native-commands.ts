@@ -1,65 +1,6 @@
 /**
- * The dsh-native tool surface — the mstar commands that cannot be MCP actions.
- *
- * A command is registered here ONLY when it satisfies one of two rules:
- *
- * 1. it is the PRODUCER of a dsh-local durable record the MCP route cannot
- *    write — `mstar_plan_bind` writes the `executionBinding` slot and the
- *    in-process adoption receipt that the ledger's attribution resolver and
- *    `mstar_execution_clear` read. The shared `workflow.resume` command
- *    (folded `mstar_workflow` MCP action `resume`) binds the engine coordinator
- *    row only; it cannot reach the dsh plugin's own store slot;
- * 2. it is a capability the MCP surface does not publish at all —
- *    `mstar_execution_clear` (there is no shared `execution.clear` command).
- *    Review-report validation is the shared `audit.validate` command on the
- *    `mstar_audit` MCP family, not a native tool.
- *
- * Everything else is the MCP surface (`mcp__mstar__<family>` with an `action`),
- * carried over the ONE shared `mstar-mcp` connection the bundle mounts for the
- * whole host. The fourteen 1:1 duplicates that used to shadow those MCP tools
- * here are gone: two identical model-facing surfaces cost ~10k characters of
- * fixed context per request and forced the model to choose between them.
- *
- * Identity: the shared MCP connection carries a per-call `sessionId` — the
- * bundle launches it with `mstar mcp --trust-caller-session-id`, which
- * publishes the selector and treats its value as a BEARER identity
- * (`executionContextFor` → `context.caller`, the caller's own coordinator
- * binding; ADR `dsh-native-identity-channels`). Without the flag the selector
- * stays unpublished and a call that sends one is refused. This native surface
- * remains the HOST-PROVEN route, and the only one that reaches plugin-local
- * state: `mstar_plan_bind` calls the shared `workflow.resume` command through
- * its programmatic entry (`executeCommand` — the same admission + execution
- * path the CLI uses) and injects `sessionId` from
- * `exec.agent.id` (ADR `dsh-native-identity-channels` constraints 1–2:
- * `Agent.id` IS the session id). A session id in the tool arguments is
- * STRIPPED before admission — identity is never model-choosable on this
- * surface. `mstar_execution_clear` takes no parameters at all.
- *
- * No shell anywhere in the path: `executeCommand` runs in-process, and the
- * injected `effects` carry no process/browser/dashboard implementation, so an
- * effect-taking command can only refuse.
- *
- * Engine refusal envelopes surface verbatim: the bind tool validates nothing
- * beyond the platform's own parameter schema (mechanically mirrored from the
- * command's published JSON Schema, with the session selector removed) and
- * returns the `CommandEnvelope` it received as the canonical value — no
- * second validation layer, no paraphrase.
- *
- * Module boundary: self-contained for the bind adoption and the clear — the
- * only imports are the cordis context type, the dsh-tools seam,
- * `@mstar-harness/commands`, the engine's execution-session primitives, the
- * execution-session clear internals, the shared leaf-seat predicate
- * (`leaf-seat.ts`), the adoption-root receipt (`execution-binding-roots.ts`),
- * and the shared cwd reader / workflow-selection resolvers.
- *
- * Leaf guard: the coordinator-seat-capable tools (`mstar_plan_bind`,
- * `mstar_execution_clear`) refuse a known leaf seat FAIL-CLOSED before any
- * admission or store read — the named guard the removed execution-session
- * command enforced. The same session-header predicate also ATTESTED the fact on
- * the §3.1 identity this file hands the engine (`leafSeat`), so the engine's
- * `validateExecutionIdentity` refuses `coordination.leaf-seat` behind it: the
- * see docs/adr/implemented/architecture/2026-10-19-dsh-native-identity-channels.md
- * engine holds no second leaf rule, only the adapter-attested fact.
+ * The dsh-native tool surface — see packages/dsh/README.md (Native command surface)
+ * and docs/adr/implemented/architecture/2026-10-19-dsh-native-identity-channels.md.
  */
 import { type Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -91,10 +32,7 @@ import { clearExecutionBindingRoot, executionBindingRootOf, recordExecutionBindi
 const NATIVE_COMMAND_ID = 'workflow.resume'
 let resolvedNativeCommandId = NATIVE_COMMAND_ID
 
-/**
- * The caller identity of one tool execution: `exec.agent.id` (ADR constraint
- * 1 — a dsh agent's identity and its session identity are the same value).
- */
+/** The caller identity is `exec.agent.id` — see docs/adr/implemented/architecture/2026-10-19-dsh-native-identity-channels.md. */
 function callerSessionIdOf(exec: ToolExecution): string {
   const id = (exec.agent as { id?: unknown } | null | undefined)?.id
   if (typeof id !== 'string' || id.trim() === '') {
@@ -103,23 +41,10 @@ function callerSessionIdOf(exec: ToolExecution): string {
   return id
 }
 
-/**
- * The session header the leaf-seat contract reads — the agent shape the host
- * exposes on every tool execution (`agent.session.header`), never a
- * model-supplied argument.
- */
 function sessionHeaderOf(exec: ToolExecution): unknown {
   return (exec.agent as { session?: { header?: unknown } } | null | undefined)?.session?.header
 }
 
-/**
- * The fail-closed leaf-seat refusal (the shared `leaf-seat.ts` contract): a
- * known leaf seat can never own a coordinator seat or an execution binding —
- * the named guard the removed execution-session command enforced, restored on
- * this surface before any admission or engine round-trip. The recovery names
- * the actual cause and the supported way out (run it as the coordinating
- * session; a leaf seat never needs a binding).
- */
 function leafSeatRefusal(command: string): CommandEnvelope<never> {
   return refusalEnvelope({
     command,
@@ -132,13 +57,7 @@ function leafSeatRefusal(command: string): CommandEnvelope<never> {
   })
 }
 
-/**
- * Effects for the native surface: none. The shared implementation owns every
- * process/dashboard/browser effect; this surface provides refusing stubs so
- * an effect-taking command refuses by construction instead of reaching a
- * shell (the no-shell guarantee is the absence of the capability, not a rule
- * about it).
- */
+/** Refusing effect stubs — the native surface runs no shell; see docs/adr/implemented/architecture/2026-10-19-dsh-native-identity-channels.md. */
 const NATIVE_EFFECTS: CommandEffects = {
   readInput: () => {
     throw new Error('the stdin effect is not available on the dsh native command surface (no shell, no child process)')
@@ -157,11 +76,6 @@ const NATIVE_EFFECTS: CommandEffects = {
   },
 }
 
-/**
- * The invocation context for one admitted command call: the session's
- * workspace cwd, the resolver's harness dir as the control root, and the
- * caller identity from `exec.agent.id` — never from the arguments.
- */
 function invocationContextOf(exec: ToolExecution, resolver: { forAgent(agent: unknown): string | null }): InvocationContext {
   const cwd = sessionCwdOf(exec.agent)
   if (cwd === undefined) {
@@ -178,17 +92,8 @@ function invocationContextOf(exec: ToolExecution, resolver: { forAgent(agent: un
   }
 }
 
-/**
- * The description length cap for one mechanically derived payload summary
- * (the model face stays bounded even for wide payloads like `issue.add`).
- */
 const PAYLOAD_SUMMARY_CAP = 1000
 
-/**
- * The scalar/structural type label of one published JSON Schema node,
- * mechanically read from the node itself (never hand-written per command).
- * A `$ref` is not resolved — the label stays at the node's own shape.
- */
 function payloadTypeOf(node: unknown, depth: number): string {
   if (node === null || typeof node !== 'object' || Array.isArray(node)) return 'json'
   const record = node as Record<string, unknown>
@@ -223,17 +128,11 @@ function compactPayloadSummary(node: unknown, depth = 0): string | undefined {
   return capPayloadSummary(`object { ${members.join(', ')} }`)
 }
 
-/** Truncate an overlong summary on the member boundary the cap leaves. */
 function capPayloadSummary(summary: string): string {
   if (summary.length <= PAYLOAD_SUMMARY_CAP) return summary
   return `${summary.slice(0, PAYLOAD_SUMMARY_CAP)}…`
 }
 
-/**
- * The object branches of a published root schema's `anyOf` union, or
- * `undefined` when the schema is not a union of objects. Read mechanically
- * from the published JSON Schema — the same source every transport serves.
- */
 function unionObjectBranches(jsonSchema: Record<string, unknown> | null | undefined): Array<Record<string, unknown>> | undefined {
   if (jsonSchema === null || typeof jsonSchema !== "object") return undefined;
   const branches = jsonSchema.anyOf;
@@ -245,13 +144,6 @@ function unionObjectBranches(jsonSchema: Record<string, unknown> | null | undefi
   return objects.length === branches.length ? objects : undefined;
 }
 
-/**
- * The fields every object branch of a root union declares, typed from the
- * first branch's own nodes (the mechanical projection of a union schema
- * into one callable parameter table — `issue.close`'s terminal dispositions
- * share one field set and differ only in which fields each branch
- * requires).
- */
 function unionPropertiesOf(branches: Array<Record<string, unknown>>): Record<string, Record<string, unknown>> {
   if (branches.length === 0) return {};
   const first = branches[0]!.properties as Record<string, Record<string, unknown>>;
@@ -263,7 +155,6 @@ function unionPropertiesOf(branches: Array<Record<string, unknown>>): Record<str
   return Object.fromEntries(common.map((key) => [key, first[key]!]));
 }
 
-/** The branch labels of a union: the const-valued property naming the branch (`disposition=resolved`), else `default`. */
 function unionBranchLabel(branch: Record<string, unknown>): string {
   for (const property of Object.values(branch.properties as Record<string, unknown>)) {
     if (property !== null && typeof property === "object" && !Array.isArray(property)) {
@@ -274,21 +165,12 @@ function unionBranchLabel(branch: Record<string, unknown>): string {
   return "default";
 }
 
-/** The branch-required names of one union object branch. */
 function unionBranchRequired(branch: Record<string, unknown>): string[] {
   return Array.isArray(branch.required)
     ? branch.required.filter((entry): entry is string => typeof entry === "string")
     : [];
 }
 
-/**
- * The branch-varying requirement text for one projected union field: the
- * branches that require it (labeled by their const value) versus the
- * branches that leave it optional. A field every branch requires — or none —
- * is already covered by the top-level required table and gains no text, so
- * the description stays help-first and the union text only fills the
- * per-branch gap a flat table cannot express.
- */
 function unionFieldRequirement(branches: Array<Record<string, unknown>>, field: string): string | undefined {
   const requiring = branches.filter((branch) => unionBranchRequired(branch).includes(field));
   if (requiring.length === 0 || requiring.length === branches.length) return undefined;
@@ -297,21 +179,6 @@ function unionFieldRequirement(branches: Array<Record<string, unknown>>, field: 
   return `required on ${labels(requiring)}; optional on ${labels(rest)}`;
 }
 
-/**
- * The dsh parameter spec for one command, mirrored MECHANICALLY from the
- * command's own published JSON Schema (the single source both transports
- * already serve) with the `sessionId` context selector removed. Scalars keep
- * their type so the model face is typed; every object/union payload stays the
- * annotation-only `json` node — the semantic validation is the shared
- * admission's, never duplicated here. A `json` node whose published schema is
- * an object with members (or a oneOf) gains a mechanically derived
- * `description` naming those members and their types, so a caller can
- * construct a valid payload without guessing at the flattened shape. A root
- * schema that is a UNION of objects (`issue.close`'s terminal dispositions —
- * no top-level `properties`) projects the fields every branch declares into
- * the same table, with each branch's own required set carried as description
- * text instead of a second validation layer.
- */
 function parameterSpecOf(descriptor: CommandSchemaDescriptor): Record<string, import('@deepseek-ai/dsh-tools').ParameterPropertySpec> {
   const jsonSchema = descriptor.input as Record<string, unknown> | null | undefined;
   const branches = unionObjectBranches(jsonSchema);
@@ -330,8 +197,7 @@ function parameterSpecOf(descriptor: CommandSchemaDescriptor): Record<string, im
   )
   const spec: Record<string, import('@deepseek-ai/dsh-tools').ParameterPropertySpec> = {}
   for (const [field, node] of Object.entries(rootProperties)) {
-    // The session selector is transport-resolved (exec.agent.id here), never
-    // a published tool parameter (ADR constraints 1–3).
+    // The session selector is transport-resolved (exec.agent.id here), never a published tool parameter — see docs/adr/implemented/architecture/2026-10-19-dsh-native-identity-channels.md.
     if (field === 'sessionId') continue
     const nodeType = typeof node.type === "string" ? node.type : undefined;
     const scalar = nodeType === 'string' ? { type: 'string' as const }
@@ -356,16 +222,11 @@ function parameterSpecOf(descriptor: CommandSchemaDescriptor): Record<string, im
   return spec
 }
 
-/** One-line summary of a command envelope for the model-facing render. */
 function envelopeSummary(commandId: string, envelope: CommandEnvelope): string {
   if (envelope.status === 'ok') return `${commandId}: ok (exit ${envelope.exitCode})`
   return `${commandId}: ${envelope.status} ${envelope.code} (exit ${envelope.exitCode}) — ${envelope.message}`
 }
 
-/**
- * The lossless-JSON value domain the dsh-tools seam accepts as a canonical
- * value (the `json` output node's value domain).
- */
 type JsonValue = import('@deepseek-ai/dsh-util-values').JsonValue
 
 /**
@@ -391,8 +252,6 @@ function bindReceiptRefOf(envelope: CommandEnvelope): ExecutionSessionRef | unde
     typeof nested === 'object' && nested !== null ? (nested as Record<string, unknown>).data : record?.data
   ) as ExecutionSessionRef | undefined
   if (typeof candidate !== 'object' || candidate === null) return undefined
-  // The engine's own canonical-value validation (the same acceptance the wire
-  // transport applies) — a drifted receipt is never adopted.
   try {
     encodeExecutionSessionRef(candidate)
   } catch {
@@ -411,14 +270,6 @@ function bindWorkflowIdOf(input: Record<string, unknown>): string | undefined {
   }
 }
 
-/**
- * The workspace the session's durable records are keyed to, when the store
- * answered `cwd-mismatch` — one extra engine read on the adoption's FAILURE
- * path only (the successful path never pays it). The recorded fact is what
- * makes "run the resume re-bind from the workspace the durable selection is
- * recorded under" a fact the caller can act on instead of a condition it
- * cannot see.
- */
 function recordedCwdOf(harnessDir: string, sessionId: string, cwd: string): string | undefined {
   const read = readDshSessionBinding({ harnessDir }, sessionId, cwd)
   return read.kind === 'unavailable' && read.reason === 'cwd-mismatch' ? read.recordedCwd : undefined
@@ -433,34 +284,13 @@ function recordedCwdOf(harnessDir: string, sessionId: string, cwd: string): stri
  */
 export type AdoptionFailureStage = 'resume' | 'durable-slot'
 
-/**
- * The facts a POST-COMMIT adoption refusal carries under `data`, so the
- * recovery it names is performable without the durable slot it could not
- * write. Every member is optional because each refusal knows a different
- * subset: the minted reference is absent when the bind envelope itself was
- * unreadable, and the control root is absent when the adoption could not
- * resolve one (a defensive branch no committed bind reaches).
- */
 type AdoptionRefusalFacts = Readonly<{
-  /** The engine-minted session reference, in the wire shape the bind accepts back as `resumeRef`. */
   ref?: ExecutionSessionRef
   workflowId?: string
   harness?: string
-  /** The workspace the session's durable records are keyed to, when the store answered `cwd-mismatch`. */
   recordedCwd?: string
 }>
 
-/**
- * The dsh-side adoption refusal: the engine coordinator seat the bind
- * committed stays bound, the durable slot is NOT written, and the text names
- * the actual cause plus the recovery for the stage that failed (see
- * {@link adoptionRecoveryText}). A refusal built AFTER the commit additionally
- * states that the seat is bound (`committed`) and carries
- * {@link AdoptionRefusalFacts} under `data`, so the recovery it names is
- * performable without the slot it could not write. The extra members sit
- * beside the shared refusal shape — the shared `CommandEnvelope` contract and
- * every other command's refusals are untouched.
- */
 function adoptionRefusal(
   code: string,
   message: string,
@@ -569,11 +399,6 @@ export function postCommitAdoptionRefusal(failure: PostCommitAdoptionFailure): C
       { ref: failure.ref, workflowId: failure.ref.workflowId },
     )
   }
-  // The reference names a session other than the caller: adopting it would
-  // bind another session's seat, and no re-bind can make it adoptable. It is
-  // still a POST-COMMIT refusal — the engine bind committed — so it states
-  // that fact with no `data`: nothing read here would make a recovery
-  // performable.
   return adoptionRefusal(
     'binding.foreign-reference',
     `the bound session reference names ${failure.ref.sessionId}, not the carrying session ${failure.sessionId} — the execution binding was NOT adopted`,
@@ -613,11 +438,6 @@ async function adoptNativeExecutionBinding(
   input: Record<string, unknown>,
   exec: ToolExecution,
 ): Promise<CommandEnvelope> {
-  // A refused (or usage) bind IS the engine's verdict — a stale epoch, a
-  // foreign store, a scope mismatch, a missing coordinator seat — and the
-  // "engine refusals surface verbatim" contract covers it: return the
-  // incoming envelope unchanged BEFORE the bind-arm narrowing, so a refused
-  // bind is never rewritten as a dsh-side adoption refusal.
   if (envelope.status !== 'ok') return envelope
   // Every `workflow resume` arm adopts: the short form mints the ref, the resume arm
   // echoes the caller's reference. The bind is identified by its own command
@@ -632,13 +452,9 @@ async function adoptNativeExecutionBinding(
   // see packages/commands/src/families/execution-entries.ts (replayedTransition) — a retry replays the committed transition.
   const replay = replayedTransitionOf(envelope)
   if (replay !== undefined) return adoptReplayedBinding(envelope, input, exec)
-  // `exec.agent.id` is guaranteed by `invocationContextOf` (it throws before
-  // any admission without one); every refusal below names the holder it is
-  // actually leaving bound.
   const sessionId = callerSessionIdOf(exec)
   const ref = bindReceiptRefOf(envelope)
   if (ref === undefined) {
-    // POST-COMMIT: the workflow is still derivable from the bind input.
     return postCommitAdoptionRefusal({
       kind: 'receipt-unrecognizable',
       sessionId,
@@ -660,21 +476,11 @@ async function adoptNativeExecutionBinding(
   if (harnessDir === null || cwd === undefined) {
     return postCommitAdoptionRefusal({ kind: 'no-harness', ref })
   }
-  // The reference names the carrying session — the same first check the slash
-  // adoption made, before any engine round-trip.
   if (ref.sessionId !== sessionId) {
     return postCommitAdoptionRefusal({ kind: 'foreign-reference', ref, sessionId })
   }
-  // Which post-commit step failed decides the recovery: the engine resume
-  // rejecting the reference cannot be recovered by presenting that same
-  // reference again.
   let stage: AdoptionFailureStage = 'resume'
   try {
-    // The engine resume succeeds BEFORE the slot write: a copied store id, a
-    // stale epoch or a scope mismatch refuses here and NOTHING is adopted.
-    // The identity is built by the shared leaf module, which ATTESTS the leaf
-    // fact from the same predicate the pre-admission check above reads — the
-    // engine's `coordination.leaf-seat` receiver stays defense-in-depth.
     const resumed = await resumeExecutionSession(
       executionContextFor({ harnessDir }, coordinatorIdentityFor(sessionHeaderOf(exec), sessionId, ref.workflowId)),
       ref,
@@ -700,16 +506,7 @@ async function adoptNativeExecutionBinding(
     // durable write stays non-fatal and cannot fail the committed bind.
     await recordExecutionBindingRoot(sessionId, cwd, harnessDir)
   } catch (error) {
-    // The engine's own refusal code/message surface verbatim. The seat the
-    // bind committed stays bound and the durable slot is exactly what this
-    // path failed to write, so the refusal must carry the minted reference —
-    // otherwise its own recovery is unperformable. The recovery itself depends
-    // on the stage (see `adoptionRecoveryText`).
     const { code, message } = refusalOf(error)
-    // One extra engine read, on this failure path only, to learn the workspace
-    // the durable records are keyed to when the store refused the pair: the
-    // refusal's recovery can then name it instead of describing a condition
-    // the caller cannot see.
     const recordedCwd = stage === 'durable-slot' ? recordedCwdOf(harnessDir, sessionId, cwd) : undefined
     return adoptionRefusal(code, message, adoptionRecoveryText(stage, code, recordedCwd), {
       ref,
@@ -811,7 +608,6 @@ function decodeStoredBinding(raw: string | null | undefined): { session: Executi
   }
 }
 
-/** Build the native tool for one shared command definition. */
 function nativeCommandTool(
   definition: CommandDefinition,
   resolver: { forAgent(agent: unknown): string | null },
@@ -839,17 +635,12 @@ function nativeCommandTool(
       kind: 'other',
       rawInput: JSON.stringify(args)?.slice(0, 160) ?? '',
     }),
-    // Every command here mutates the execution authority — exclusive (never
-    // parallel with siblings), matching the read-only tools' registry default.
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       if (isLeafSeatHeader(sessionHeaderOf(exec))) {
         return toCanonicalValue(leafSeatRefusal(commandId))
       }
       const input = args as Record<string, unknown>
-      // Identity is never model-supplied: strip the session selector before
-      // admission so the shared admission resolves it from the injected
-      // context (exec.agent.id) instead of an argument value.
       const { sessionId: _ignored, ...commandInput } = input
       const envelope = await executeCommand(commandId, commandInput, invocationContextOf(exec, resolver))
       // The durable adoption runs on every successful bind; a refused bind is
@@ -860,26 +651,12 @@ function nativeCommandTool(
   })
 }
 
-/**
- * The logical command id the native clear reports in its envelope. There is
- * no shared `execution.clear` command to map through a command tool — the
- * clear is a dsh-native tool wrapping the dsh-side binding internals, so its
- * envelope is assembled here with the same shape the shared commands answer.
- */
 const EXECUTION_CLEAR_COMMAND = 'execution.clear'
 
-/** The ok envelope of a completed clear (the shared commands' ok shape). */
 function executionClearOk(): CommandEnvelope {
   return { version: 1, command: EXECUTION_CLEAR_COMMAND, status: 'ok', code: 'execution.clear.ok', exitCode: 0, data: null }
 }
 
-/**
- * The named no-harness refusal of the clear: the remaining case is a session
- * with no workspace at all, or one whose workspace declares no harness and
- * whose plugin config names none. The recovery names both routes that exist in
- * this build — a workspace that declares the control harness, and the plugin's
- * own `harnessDir` config (which wins over workspace probing).
- */
 function executionClearNoHarness(): CommandEnvelope<never> {
   return refusalEnvelope({
     command: EXECUTION_CLEAR_COMMAND,
@@ -891,22 +668,6 @@ function executionClearNoHarness(): CommandEnvelope<never> {
   })
 }
 
-/**
- * The named no-binding refusal of the clear. It is TRUE for both reachable
- * cases, which is why it names neither "nothing exists" nor a nonexistent
- * action:
- *
- * - the resolved root genuinely holds no clearable binding for this session;
- * - the session's binding was adopted into ANOTHER control root, which the
- *   workspace probe cannot reach (the durable key is the session id AND the
- *   session workspace, and the root is whatever the bind selected).
- *
- * The recovery names the route that exists for the second case: the plugin's
- * `harnessDir` config resolves the control root directly and therefore reaches
- * a store the workspace probe answers `null` for — while the session keeps the
- * workspace the durable row is keyed to. A session that never adopted a
- * cross-root binding is the no-action case the recovery also states.
- */
 function executionClearNoBinding(): CommandEnvelope<never> {
   return refusalEnvelope({
     command: EXECUTION_CLEAR_COMMAND,
@@ -920,16 +681,6 @@ function executionClearNoBinding(): CommandEnvelope<never> {
   })
 }
 
-/**
- * The native `mstar_execution_clear` tool: the reachability for
- * `clearExecutionBinding` after the removal of the slash command whose `clear`
- * arm was its only caller. It wraps `clearExecutionSessionBinding` (the readable
- * record guard, the nothing-to-clear guard, and the observed-generation
- * `selectedGeneration` read) with the identity from `exec.agent.id` — the
- * parameter face is EMPTY, so identity is never model-choosable. The resolved
- * root is the session's SELECTED harness (the bind adoption's receipt) when one
- * exists, the workspace harness otherwise.
- */
 function executionClearTool(
   resolver: { forAgent(agent: unknown): string | null },
 ) {
@@ -954,13 +705,8 @@ function executionClearTool(
       kind: 'other',
       rawInput: JSON.stringify(args)?.slice(0, 160) ?? '',
     }),
-    // Mutates the execution authority's binding slot — exclusive.
     isConcurrencySafe: () => false,
     async execute(_args, exec) {
-      // The fail-closed leaf guard: a leaf seat holds no execution binding and
-      // can never hold one — refuse before reading the store. `_args` is never
-      // read: the only identity this tool acts on is `exec.agent.id`, so a
-      // model-supplied `sessionId` (or any other argument) has no effect.
       if (isLeafSeatHeader(sessionHeaderOf(exec))) {
         return toCanonicalValue(leafSeatRefusal(EXECUTION_CLEAR_COMMAND))
       }
@@ -982,19 +728,10 @@ function executionClearTool(
       }
       const outcome = await clearExecutionSessionBinding(harnessDir, sessionId, cwd)
       if (outcome.kind === 'cleared') {
-        // Drop the adoption receipt: the slot is gone, so a later clear resolves
-        // the workspace root instead of re-resolving a cleared slot — it answers
-        // `no-binding` when the workspace declares a harness there, and the
-        // named no-harness refusal otherwise.
         clearExecutionBindingRoot(sessionId, cwd)
         return toCanonicalValue(executionClearOk())
       }
       if (outcome.kind === 'no-binding') return toCanonicalValue(executionClearNoBinding())
-      // The store refused the durable record. When the cause is a workspace
-      // mismatch the read already knows the RECORDED workspace, so this
-      // failure path spends one extra engine read to carry it: "the record must
-      // be readable for this session and its exact cwd" was a key the caller
-      // could not see. Every other store refusal keeps its unchanged text.
       const recordedCwd = outcome.reason === 'cwd-mismatch' ? recordedCwdOf(harnessDir, sessionId, cwd) : undefined
       const refused = refusalEnvelope({
         command: EXECUTION_CLEAR_COMMAND,

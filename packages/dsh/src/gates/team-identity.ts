@@ -1,35 +1,11 @@
-/**
- * Agent Teams identity resolution for the agent-flow ledger.
- *
- * The Agent Teams packages stay OPTIONAL: this module reads the live dsh
- * services STRUCTURALLY — no value or type import from them — so the plugin
- * keeps loading (and the ledger keeps recording nothing for team tools) on a
- * composition that mounts no team bundle. Two surfaces are consumed:
- *
- * - the service name `agentTeams` (`ctx.get('agentTeams')`). Its presence is
- *   the Team-layer probe; on dsh 0.2.2-rc.3 it exposes the task board only —
- *   there is no member or roster read.
- * - the subagent surface (`ctx.get('subagents')`): `resolveName(caller, name,
- *   signal)` turns a model-facing member name into the child `SessionId`
- *   that `subagent/end` carries, and `listDescendants(rootSessionId,
- *   signal?)` walks the subagent tree. A teammate IS a continuable
- *   `subagent` / `subagent_fork` child, so the subagent catalog owns member
- *   identity. Nothing here reads a member's own name: the ledger resolves
- *   names, it never renders them.
- *
- * Nothing here fabricates an identity: an absent service, a read that throws,
- * or an unresolvable name all return `undefined`, and the caller records an
- * explicit unresolved continuation instead of a settle.
- */
+/** Agent Teams identity resolution for the agent-flow ledger — see docs/knowledge/architecture-patterns/dsh-delegation-channel-contract.md. */
 import { asRecord } from './_shared.ts'
 import { TEAM_DISPATCH_TOOLS } from './dispatch.ts'
 import type { SettleOutcome } from './agent-flow.ts'
 
 /** The structural subagent service surface the ledger needs from `ctx.subagents`. */
 export interface SubagentSurface {
-  /** Resolve one member name visible to `caller` to that child's `SessionId`. */
   resolveName(caller: unknown, name: string, signal?: AbortSignal): unknown
-  /** Every descendant of `rootSessionId` (the subagent tree read). */
   listDescendants(rootSessionId: string, signal?: AbortSignal): unknown
 }
 

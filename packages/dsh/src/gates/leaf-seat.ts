@@ -110,37 +110,16 @@ export const LEAF_SEAT_COORDINATOR_CAUSE = 'leaf-seat.coordinator-action'
  */
 export const LEAF_SEAT_UNATTRIBUTED_CAUSE = 'leaf-seat.unattributed-tool'
 
-/**
- * The collision suffix `@deepseek-ai/dsh-mcp-client` appends to a folded name it
- * could not publish verbatim (`publicToolName`, its lib/index.js): a character
- * outside `[A-Za-z0-9_-]` or a name over 64 characters makes the client rewrite
- * the joined name and return `<51-char prefix>_<12 hex of sha256(identity)>`.
- */
+/** The collision suffix `@deepseek-ai/dsh-mcp-client` appends — see packages/dsh/tests/leaf-seat.spec.ts. */
 const COLLISION_SUFFIX = /_[0-9a-f]{12}$/
 
-/**
- * The known family tools one model-facing MCP tool name can select, or an empty
- * list when the name selects none.
- *
- * The published name is `mcp__<serverName>__<rawName>` and the server name is
- * deployment-owned: it may itself contain `__`, and the client's replacement or
- * truncation turns the name into the collision form above. Counting separators
- * therefore cannot recover the raw name — and a name this guard cannot
- * attribute must not pass silently, because the shared `mstar-mcp` row carries
- * no `--seat` to refuse it on the server side. So the name is matched against
- * the KNOWN folded family names instead: exactly when the raw name survived
- * (including a `__`-bearing server name and a normalized-but-untruncated
- * collision form), and by prefix when the client truncated the family name
- * (`mstar_pl` keeps only the head of `mstar_plan`).
- */
+/** Known family tools one folded MCP tool name can select — see packages/dsh/tests/leaf-seat.spec.ts. */
 function foldedSeatTools(toolName: string): readonly string[] {
   if (!toolName.startsWith('mcp__')) return []
   const plain = toolName.replace(COLLISION_SUFFIX, '')
   const tools = coordinatorSeatToolNames()
   const exact = tools.filter((tool) => plain.endsWith(`__${tool}`))
   if (exact.length > 0) return exact
-  // No collision suffix: an unmatched name is another server's tool, not an
-  // mstar family.
   if (plain === toolName) return []
   const boundary = plain.lastIndexOf('__')
   if (boundary < 'mcp__'.length) return []
@@ -148,7 +127,6 @@ function foldedSeatTools(toolName: string): readonly string[] {
   return head === '' ? [] : tools.filter((tool) => tool.startsWith(head))
 }
 
-/** The session header the leaf-seat contract reads (`agent.session.header`). */
 function sessionHeaderOf(agent: unknown): unknown {
   return (agent as { session?: { header?: unknown } } | null | undefined)?.session?.header
 }
@@ -185,8 +163,6 @@ export function leafSeatCoordinatorRefusal(exec: Pick<ToolExecution, 'name' | 'a
       `and ${leafCause}`
     )
   }
-  // A truncated name keeps only the head of the family name, so more than one
-  // family could be the one this call selected: refuse rather than guess.
   return (
     `${LEAF_SEAT_UNATTRIBUTED_CAUSE}: ${exec.name} action "${String(action)}" is a workflow coordinator action of ${tools.join(' / ')}, ` +
     'and the published tool name was rewritten or truncated by the MCP client (a server name with a replaced character or over 64 ' +
