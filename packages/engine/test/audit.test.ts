@@ -544,16 +544,24 @@ describe("validateAuditFindingGates", () => {
 
   test.each([
     ["zero-width/soft-hyphen/BOM", "\u200B\u00AD\uFEFF"],
-    ["variation selectors", "\uFE0F"],
-    ["supplementary variation selectors", "\u{E0100}\u{E01EF}"],
-    ["Mongolian/bidi/tag ignorables", "\u180F"],
+    ["combining grapheme joiner", "\u034F"],
+    ["Arabic letter mark", "\u061C"],
+    ["Hangul Jamo filler", "\u115F"],
+    ["Khmer inherent vowel", "\u17B4"],
+    ["Mongolian FVS", "\u180F"],
+    ["bidi override", "\u202E"],
+    ["invisible operator", "\u2065"],
     ["bidi isolate", "\u2069"],
+    ["Hangul filler", "\u3164"],
+    ["variation selector start", "\uFE00"],
+    ["variation selector end", "\uFE0F"],
+    ["halfwidth Hangul filler", "\uFFA0"],
+    ["interlinear annotation", "\uFFF8"],
     ["shorthand format", "\u{1BCA0}"],
     ["musical format", "\u{1D173}"],
     ["tag range", "\u{E0080}"],
-    ["Hangul filler", "\u3164"],
-    ["halfwidth Hangul filler", "\uFFA0"],
-    ["interlinear annotation", "\uFFF8"],
+    ["supplementary variation selectors", "\u{E0100}\u{E01EF}"],
+    ["supplementary ignorable end", "\u{E0FFF}"],
   ] as const)("rejects invisible-only text (%s)", (_label, value) => {
     expect(codesOf([legacyFinding({ title: value })])).toContain("audit.finding.text.invisible");
   });

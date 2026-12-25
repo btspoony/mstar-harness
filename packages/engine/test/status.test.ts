@@ -164,7 +164,12 @@ describe("validateResidual", () => {
     ).toEqual([]);
   });
 
-  test.each(["R1", 42, null, ["R1"]] as const)("non-object entry %j is rejected", (value) => {
+  test.each<[string, unknown]>([
+    ["string", "R1"],
+    ["number", 42],
+    ["null", null],
+    ["array", ["R1"]],
+  ])("non-object entry (%s) is rejected", (_label, value) => {
     expectViolations(validateResidual(value), "status.residual.invalid");
   });
 

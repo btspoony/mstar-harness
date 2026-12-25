@@ -339,6 +339,24 @@ describe("sdd checkpoint / resume command contracts", () => {
     expect(mismatch.status).not.toBe("ok");
     expect(mismatch.message).toContain("another-plan");
   });
+
+  test.each([
+    ["omitted", undefined, [1, 2], 3, [3]],
+    ["selected", "selected", [1], 2, [2, 3]],
+    ["none", "none", [2], 1, [1, 3]],
+  ] as const)("forwards taskReview (%s) on both sdd.resume and sdd.checkpoint for a mixed ledger", async (_label, taskReview, skip, next, unfinished) => {
+    const f = await resumeFixture();
+    writeProgress(
+      f,
+      "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)",
+      "Task 2: complete (ccccccc..ddddddd, review mode: none)",
+    );
+    const policy = taskReview === undefined ? {} : { taskReview };
+    expect(okData(await runVerb("sdd.resume", f, { context: f.contextFile, ...policy })))
+      .toMatchObject({ skip, next, unfinished });
+    expect(okData(await runVerb("sdd.checkpoint", f, { context: f.contextFile, phase: "started", ...policy })))
+      .toMatchObject({ checkpoint: { version: 1, planId: PLAN_ID, position: next, unfinished, operation: { phase: "started" } } });
+  });
 });
 
 describe("sdd family navigation", () => {
