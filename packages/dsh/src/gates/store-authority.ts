@@ -55,8 +55,6 @@ export const STORE_AUTHORITY_UNAVAILABLE_CODE = 'store.authority-unavailable'
  * while that authority is ACTIVE. */
 export const EXECUTION_DIRECT_WRITE_CODE = 'execution.direct-write-refused'
 
-/** Stable code + message of a thrown refusal (engine `StoreError` /
- * `StoreReadError` carry `code`; anything else is reported as itself). */
 function refusalOf(error: unknown): { code: string; message: string } {
   const message = error instanceof Error ? error.message : String(error)
   const code =
@@ -83,7 +81,6 @@ async function readExecutionWriteRoute(harnessDir: string): Promise<ExecutionWri
 
 /** Inputs for {@link storeAuthorityRefusals}. */
 export interface StoreAuthorityInput {
-  /** The session's resolved `{HARNESS_DIR}` (null when the resolver found none). */
   readonly resolvedHarnessDir: string | null
   /**
    * The caller's OWN direct classification of the target against the session's
@@ -93,7 +90,6 @@ export interface StoreAuthorityInput {
    * see docs/specs/architecture/store-authority.md
    */
   readonly directKind: 'status' | 'snapshot' | null
-  /** The raw target path of the write/edit intent. */
   readonly rawPath: string
 }
 
