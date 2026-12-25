@@ -168,7 +168,7 @@ function stripEnclosingParens(segment: string): string {
 const LEADING_ENV_CMD_RE = /^env(?:\s+(?:-[iu]\s+\S+|-[a-zA-Z]+))*\s+/;
 const LEADING_TIMEOUT_CMD_RE =
   /^timeout(?:\s+(?:--[a-z-]+(?:=\S+)?|-[sk]\s+\S+|-[a-zA-Z]+))*\s+\d+(?:\.\d+)?[smhd]?\s+/;
-const LEADING_SIMPLE_WRAPPER_RE = /^(?:command(?:\s+-[pvV]+)*|exec(?:\s+(?:-a\s+\S+|-[cl]+))*|nohup)\s+/;
+const LEADING_SIMPLE_WRAPPER_RE = /^(?:command(?:\s+-p)*|exec(?:\s+(?:-a\s+\S+|-[cl]+))*|nohup)\s+/;
 
 function stripLeadingEnvAssignments(segment: string): string {
   let cursor = stripEnclosingParens(segment);

@@ -330,7 +330,7 @@ function writeLockedPathsManifestAtomic(manifestPath: string, manifest: LockedPa
 }
 
 function assertWriteGateDiscoverableHarness(resolvedHarness: string): void {
-  if (basename(resolvedHarness).toLowerCase() === ".mstar") return;
+  if (basename(resolvedHarness) === ".mstar") return;
   throw new VerificationError(
     "verify.invalid-input",
     `Tamper-lock manifests must live inside a .mstar directory (${LOCKED_PATHS_MANIFEST_REL}) so hooks/mstar-write-gate.mjs enforces them; got ${resolvedHarness}. ` +

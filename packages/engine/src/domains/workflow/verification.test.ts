@@ -3595,6 +3595,10 @@ describe("tamper-lock verification tests helpers", () => {
       "verify.invalid-input",
     );
     expectVerificationError(
+      () => lockVerificationTests({ harnessRoot: join(repo, ".MSTAR"), paths: ["a.ts"] }),
+      "verify.invalid-input",
+    );
+    expectVerificationError(
       () => unlockVerificationTests({ harnessRoot: join(repo, "custom-state"), all: true, reason: "bad dir" }),
       "verify.invalid-input",
     );
@@ -3847,6 +3851,8 @@ describe("behavioral anti-downgrade, bootstrap, doctor, and journey", () => {
     const allowedCases = [
       "node packages/cli/dist/mstar-harness.js verify status --workflow wf-1",
       "node packages/cli/dist/mstar-harness.js verify --help",
+      "command -v vitest >/dev/null && node packages/cli/dist/mstar-harness.js verify --help",
+      "command -V pytest >/dev/null",
       "node hooks/mstar-write-gate.mjs",
       "bun test packages/cli/test/mcp-harness-root.test.ts",
       "bun test test/e2e/checkout.test.ts",

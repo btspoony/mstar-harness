@@ -11577,7 +11577,7 @@ var init_index_gh8yhex9 = __esm(() => {
   init_index_m2zpds8f();
 });
 
-// packages/engine/dist/chunks/index-pnfndhrx.js
+// packages/engine/dist/chunks/index-ybzvf95j.js
 import { basename as basename6, isAbsolute as isAbsolute2, relative as relative3, resolve as resolve24, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -12236,7 +12236,7 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, MAX_STATUS_CONTENT_LENGTH2, STORE_AUTHORITY_FILES2, STORE_AUTHORITY_NAMES2, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2, RESERVED_PLAN_ID_SEGMENTS, LOCKED_PATHS_MANIFEST_REL2 = ".mstar/locked-paths.json", UNLOCK_USAGE_HINT = 'mstar verify unlock-tests --paths <path> --reason "<why>"', MANIFEST_REPAIR_HINT;
-var init_index_pnfndhrx = __esm(() => {
+var init_index_ybzvf95j = __esm(() => {
   init_index_m2zpds8f();
   init_index_x714xgqx();
   init_index_tantmj5k();
@@ -12283,7 +12283,7 @@ var invocation, MAX_OUTPUT_BYTES, REFLOG_DISABLED, REFLOG_ENABLED, fsStoreInstan
 var init_workflow = __esm(() => {
   init_index_m2zpds8f();
   init_index_x714xgqx();
-  init_index_pnfndhrx();
+  init_index_ybzvf95j();
   init_index_tantmj5k();
   init_index_0b7ct2qv();
   init_index_gh8yhex9();
