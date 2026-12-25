@@ -1,6 +1,6 @@
 import type { NetworkInterfaceInfo } from "node:os";
 
-export type BindResolution = { ok: true; host: string } | { ok: false; code: string; reason: string; recovery: string; host?: undefined };
+type BindResolution = { ok: true; host: string } | { ok: false; code: string; reason: string; recovery: string; host?: undefined };
 
 const IPV4 = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/;
 
