@@ -65,33 +65,19 @@ function writeLedger(db: DatabaseSync, migrations: readonly { version: number; n
   }
 }
 
-function createV11Lane(label: string, seed: Seed): string {
+function createLaneAtVersion(label: string, version: 7 | 11, seed: Seed): string {
   const root = tempRoot(label);
   const dbPath = join(root, "collaboration.db");
   const db = new DatabaseSync(dbPath);
   try {
-    writeLedger(db, COLLABORATION_MIGRATIONS, 11);
-    db.prepare(
-      "insert into collaboration_meta(id, repository_key, mode, store_id, authority_state, authority_epoch, revision, " +
-        "created_at, activated_at) values (1, 'github.com/acme/lane', 'local', 'v11-store', 'active', 1, 2, ?, ?)",
-    ).run(AT, AT);
-    seed(db);
-  } finally {
-    db.close();
-  }
-  return dbPath;
-}
-
-function createV7Lane(label: string, seed: Seed): string {
-  const root = tempRoot(label);
-  const dbPath = join(root, "collaboration.db");
-  const db = new DatabaseSync(dbPath);
-  try {
-    writeLedger(db, COLLABORATION_MIGRATIONS, 7);
-    db.prepare(
-      "insert into collaboration_meta(id, repository_key, mode, store_id, authority_state, authority_epoch, revision, " +
-        "catalog_revision, created_at, activated_at) values (1, 'github.com/acme/lane', 'local', 'v7-store', 'active', 1, 2, 0, ?, ?)",
-    ).run(AT, AT);
+    writeLedger(db, COLLABORATION_MIGRATIONS, version);
+    const cols = version === 7
+      ? "id, repository_key, mode, store_id, authority_state, authority_epoch, revision, catalog_revision, created_at, activated_at"
+      : "id, repository_key, mode, store_id, authority_state, authority_epoch, revision, created_at, activated_at";
+    const vals = version === 7
+      ? "1, 'github.com/acme/lane', 'local', 'v7-store', 'active', 1, 2, 0, ?, ?"
+      : "1, 'github.com/acme/lane', 'local', 'v11-store', 'active', 1, 2, ?, ?";
+    db.prepare(`insert into collaboration_meta(${cols}) values (${vals})`).run(AT, AT);
     seed(db);
   } finally {
     db.close();
@@ -108,13 +94,13 @@ function withDb<T>(dbPath: string, apply: (db: DatabaseSync) => T): T {
   }
 }
 
-function runTransform(dbPath: string) {
+function inImmediateTx<T>(dbPath: string, fn: (db: DatabaseSync) => T): T {
   return withDb(dbPath, (db) => {
     db.exec("begin immediate");
     try {
-      const receipt = applyCollaborationRepositoryScope(db, dbPath);
+      const value = fn(db);
       db.exec("commit");
-      return receipt;
+      return value;
     } catch (error) {
       try {
         db.exec("rollback");
@@ -125,22 +111,8 @@ function runTransform(dbPath: string) {
   });
 }
 
-function runLadder(dbPath: string) {
-  return withDb(dbPath, (db) => {
-    db.exec("begin immediate");
-    try {
-      const result = applyCollaborationLadder(db, dbPath);
-      db.exec("commit");
-      return result;
-    } catch (error) {
-      try {
-        db.exec("rollback");
-      } catch {
-      }
-      throw error;
-    }
-  });
-}
+const runTransform = (dbPath: string) => inImmediateTx(dbPath, (db) => applyCollaborationRepositoryScope(db, dbPath));
+const runLadder = (dbPath: string) => inImmediateTx(dbPath, (db) => applyCollaborationLadder(db, dbPath));
 
 function tableNames(db: DatabaseSync): string[] {
   return (db.prepare("select name from sqlite_master where type = 'table' order by name").all() as Array<{ name: string }>)
@@ -346,7 +318,7 @@ describe("fresh v12 collaboration store creation", () => {
 
 describe("v11 to v12 repository-scope transform", () => {
   test("flattens projects, resolves ordinal/name/identity collisions and preserves semantics", () => {
-    const dbPath = createV11Lane("collisions", (db) => {
+    const dbPath = createLaneAtVersion("collisions", 11, (db) => {
       insertProject(db, "p-a");
       insertProject(db, "p-b");
       db.prepare(
@@ -447,7 +419,7 @@ describe("v11 to v12 repository-scope transform", () => {
   });
 
   test("folds the sync ledger and archives terminal local-local moves", () => {
-    const dbPath = createV11Lane("moves-sync", (db) => {
+    const dbPath = createLaneAtVersion("moves-sync", 11, (db) => {
       insertIssue(db, { id: "I-000001", projectId: "p-a", issueRef: ref("1"), identityKey: computeIdentityKey("s1", "r", "a") });
       insertOccurrence(db, { id: 1, issueId: "I-000001", occurrenceKey: "occ-1", sourceIdentity: "s1" });
       db.prepare(
@@ -478,7 +450,7 @@ describe("v11 to v12 repository-scope transform", () => {
   });
 
   test("v7 lanes run v8 through v12 in one ladder", () => {
-    const dbPath = createV7Lane("v7-ladder", (db) => {
+    const dbPath = createLaneAtVersion("v7-ladder", 7, (db) => {
       db.prepare(
         "insert into catalog_entities(kind, id, title, description, root_kind, relative_path, lifecycle, revision, " +
           "registered_at, updated_at) values ('project', 'p-v7', 'V7 Project', null, 'projects', 'projects/p-v7', 'active', 1, ?, ?)",
@@ -507,7 +479,7 @@ describe("v11 to v12 repository-scope transform", () => {
 
 describe("repository-scope preflight refusals", () => {
   test("two effective project bindings refuse without mutation", () => {
-    const dbPath = createV11Lane("two-bindings", (db) => {
+    const dbPath = createLaneAtVersion("two-bindings", 11, (db) => {
       insertProject(db, "p-a");
       insertProject(db, "p-b");
       db.prepare(
@@ -523,7 +495,7 @@ describe("repository-scope preflight refusals", () => {
   });
 
   test("a non-terminal cross-authority move refuses without mutation", () => {
-    const dbPath = createV11Lane("non-terminal-move", (db) => {
+    const dbPath = createLaneAtVersion("non-terminal-move", 11, (db) => {
       insertMove(db, { operationId: "op-staged", phase: "staged", route: "local-remote", issueRef: ref("1") });
     });
     expect(() => runTransform(dbPath)).toThrow(/non-terminal cross-authority move/);
@@ -533,7 +505,7 @@ describe("repository-scope preflight refusals", () => {
   });
 
   test("an issue without an occurrence refuses", () => {
-    const dbPath = createV11Lane("missing-occurrence", (db) => {
+    const dbPath = createLaneAtVersion("missing-occurrence", 11, (db) => {
       insertIssue(db, { id: "I-000001", projectId: "p-a", issueRef: ref("1"), identityKey: "old-key" });
     });
     expect(() => runTransform(dbPath)).toThrow(/have no occurrence/);
@@ -543,7 +515,7 @@ describe("repository-scope preflight refusals", () => {
   });
 
   test("duplicate sync ledger rows refuse", () => {
-    const dbPath = createV11Lane("sync-duplicate", (db) => {
+    const dbPath = createLaneAtVersion("sync-duplicate", 11, (db) => {
       insertIssue(db, { id: "I-000001", projectId: "p-a", issueRef: ref("1"), identityKey: "old-key" });
       insertOccurrence(db, { id: 1, issueId: "I-000001", occurrenceKey: "occ-1", sourceIdentity: "s1" });
       db.prepare(
@@ -555,7 +527,7 @@ describe("repository-scope preflight refusals", () => {
   });
 
   test("a tampered v1-v11 checksum refuses the ladder", () => {
-    const dbPath = createV11Lane("checksum-tamper", (db) => {
+    const dbPath = createLaneAtVersion("checksum-tamper", 11, (db) => {
       db.prepare("update schema_version set checksum = ? where version = 4").run("e".repeat(64));
     });
     expect(() => runLadder(dbPath)).toThrow(/not this build's compiled/);
@@ -565,7 +537,7 @@ describe("repository-scope preflight refusals", () => {
   });
 
   test("the v11 upgrade leaves v1-v11 ledger names and checksums untouched", () => {
-    const dbPath = createV11Lane("ledger-history", (db) => {
+    const dbPath = createLaneAtVersion("ledger-history", 11, (db) => {
       insertProject(db, "p-a");
       insertIssue(db, { id: "I-000001", projectId: "p-a", issueRef: ref("1"), identityKey: computeIdentityKey("s1", "r", "a") });
       insertOccurrence(db, { id: 1, issueId: "I-000001", occurrenceKey: "occ-1", sourceIdentity: "s1" });
@@ -661,7 +633,7 @@ describe("remote cache v12 rewrite and refusal", () => {
       },
     ];
     for (const scenario of scenarios) {
-      const dbPath = createV11Lane(`remote-unsafe-${scenario.name}`, (db) => {
+      const dbPath = createLaneAtVersion(`remote-unsafe-${scenario.name}`, 11, (db) => {
         seedRemote(db, { batches: false, outbox: scenario.seed });
       });
       expect(() => runTransform(dbPath)).toThrow(REMOTE_CACHE_REBUILD_ROUTE.slice(0, 80));
@@ -673,7 +645,7 @@ describe("remote cache v12 rewrite and refusal", () => {
   });
 
   test("multiple remote bindings in one generation refuse", () => {
-    const dbPath = createV11Lane("remote-multi", (db) => {
+    const dbPath = createLaneAtVersion("remote-multi", 11, (db) => {
       seedRemote(db, {
         batches: false,
         outbox: (lane) => {
@@ -695,7 +667,7 @@ describe("remote cache v12 rewrite and refusal", () => {
     const migrationKey = `${migrationId}:${ref("1")}`;
     let oldOrdinaryHash = "";
     let oldMigrationHash = "";
-    const dbPath = createV11Lane("remote-safe", (db) => {
+    const dbPath = createLaneAtVersion("remote-safe", 11, (db) => {
       seedRemote(db, {
         outbox: (lane) => {
           const ordinaryRequest = {

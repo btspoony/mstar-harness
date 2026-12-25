@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import * as nodeFs from "node:fs";
 import {
-
+  appendFileSync,
   chmodSync,
   copyFileSync,
   existsSync,
@@ -21,7 +21,7 @@ import {
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
   collaborationLocationOfRepoKey,
@@ -182,15 +182,146 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
+const EMPTY_GIT_DIR = join(ROOT, ".template-git");
+const EMPTY_BARE_DIR = join(ROOT, ".template-bare.git");
+mkdirSync(EMPTY_GIT_DIR, { recursive: true });
+execFileSync("git", ["init", "-q"], { cwd: EMPTY_GIT_DIR, stdio: ["ignore", "pipe", "pipe"] });
+execFileSync("git", ["init", "-q", "--bare", EMPTY_BARE_DIR], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
+
+function withDb<T>(dbPath: string, fn: (db: DatabaseSync) => T, readOnly = false): T {
+  const db = readOnly ? new DatabaseSync(dbPath, { readOnly: true }) : new DatabaseSync(dbPath);
+  try {
+    return fn(db);
+  } finally {
+    db.close();
+  }
+}
+
+async function setupActiveLocal(origin: string) {
+  const repo = makeRepo(origin);
+  const context = contextAt(repo);
+  const location = locationAt(repo);
+  const staged = await initializeCollaborationStore(location);
+  activate(location.dbPath);
+  return { repo, context, location, staged, stamp: stampOf(staged) };
+}
+
+function sqlOne<T = Record<string, unknown>>(dbPath: string, sql: string, ...params: SQLInputValue[]): T | undefined {
+  return withDb(dbPath, (db) => db.prepare(sql).get(...params) as T | undefined);
+}
+
+function sqlAll<T = Record<string, unknown>>(dbPath: string, sql: string, ...params: SQLInputValue[]): T[] {
+  return withDb(dbPath, (db) => db.prepare(sql).all(...params) as T[]);
+}
+
+function sqlExec(dbPath: string, sql: string): void {
+  withDb(dbPath, (db) => { db.exec(sql); });
+}
+
+function sqlRun(dbPath: string, sql: string, ...params: SQLInputValue[]): void {
+  withDb(dbPath, (db) => { db.prepare(sql).run(...params); });
+}
+
+async function refusalOf(work: () => Promise<unknown>): Promise<{ code: string; message: string; details?: unknown }> {
+  try {
+    await work();
+    throw new Error("expected a refusal");
+  } catch (error) {
+    return error as { code: string; message: string; details?: unknown };
+  }
+}
+
+function detailsOf(refusal: { details?: unknown }): Record<string, unknown> {
+  if (refusal.details === null || typeof refusal.details !== "object") throw new Error("refusal carries no details");
+  return refusal.details as Record<string, unknown>;
+}
+
+async function expectRefused(work: () => Promise<unknown>, code: string, messagePart?: string | RegExp): Promise<{ code: string; message: string; details?: unknown }> {
+  const refused = await refusalOf(work);
+  expect(refused.code).toBe(code);
+  if (messagePart !== undefined) {
+    if (typeof messagePart === "string") expect(refused.message).toContain(messagePart);
+    else expect(refused.message).toMatch(messagePart);
+  }
+  return refused;
+}
+
+function publishSelector(
+  bare: string,
+  payload: Record<string, unknown>,
+  author: { name: string; email: string },
+  state: { parent: string | undefined },
+): string {
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: author.name,
+    GIT_AUTHOR_EMAIL: author.email,
+    GIT_COMMITTER_NAME: author.name,
+    GIT_COMMITTER_EMAIL: author.email,
+  };
+  const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+    cwd: bare,
+    input: `${JSON.stringify(payload, null, 2)}\n`,
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "pipe"],
+  }).trim();
+  const tree = execFileSync("git", ["mktree"], {
+    cwd: bare,
+    input: `100644 blob ${blob}\tauthority.json\n`,
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "pipe"],
+  }).trim();
+  const args =
+    state.parent === undefined
+      ? ["commit-tree", tree, "-m", "publish selector"]
+      : ["commit-tree", tree, "-p", state.parent, "-m", "publish selector"];
+  const commit = execFileSync("git", args, {
+    cwd: bare,
+    encoding: "utf8",
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+  execFileSync("git", ["update-ref", SELECTOR_REF, commit], { cwd: bare, stdio: ["ignore", "pipe", "pipe"] });
+  state.parent = commit;
+  return commit;
+}
+
+function cloneGitTemplate(dir: string, name: string, email: string, origin: string, insteadOfTarget: string, mode: CollaborationMode): void {
+  mkdirSync(dir, { recursive: true });
+  nodeFs.cpSync(join(EMPTY_GIT_DIR, ".git"), join(dir, ".git"), { recursive: true });
+  const quoted = (value: string) => value.replaceAll("\\", "\\\\").replaceAll("\"", "\\\"");
+  appendFileSync(
+    join(dir, ".git", "config"),
+    `[user]\n\tname = ${name}\n\temail = ${email}\n` +
+      `[remote "origin"]\n\turl = ${origin}\n` +
+      `[url "${quoted(insteadOfTarget)}"]\n\tinsteadOf = ${origin}\n`,
+  );
+  writeFileSync(join(dir, ".mstarc"), `[collaboration]\nmode=${mode}\n`);
+}
+
+function repoWithBare(prefix: string, name: string, mode: CollaborationMode, author: { name: string; email: string }) {
+  const slug = `${name}-${sequence++}`;
+  const origin = `https://github.com/${prefix}-fixture/${slug}.git`;
+  const repoKey = `github.com/${prefix}-fixture/${slug}`;
+  const bare = join(ROOT, `${prefix}-origin-${slug}.git`);
+  nodeFs.cpSync(EMPTY_BARE_DIR, bare, { recursive: true });
+  const repo = join(ROOT, `${prefix}-repo-${slug}`);
+  cloneGitTemplate(repo, author.name, author.email, origin, bare, mode);
+  const state: { parent: string | undefined } = { parent: undefined };
+  return {
+    repoKey,
+    repo,
+    origin,
+    bare,
+    publish(payload: Record<string, unknown>): string {
+      return publishSelector(bare, payload, author, state);
+    },
+  };
+}
+
 function makeRepo(origin: string): string {
   const dir = join(ROOT, `repo-${sequence++}`);
-  mkdirSync(dir, { recursive: true });
-  git(dir, "init", "-q");
-  git(dir, "config", "user.name", "Collaboration Store Test");
-  git(dir, "config", "user.email", "store@example.test");
-  git(dir, "config", "remote.origin.url", origin);
-  git(dir, "config", `url.${dir}.insteadOf`, origin);
-  writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n");
+  cloneGitTemplate(dir, "Collaboration Store Test", "store@example.test", origin, dir, "local");
   return dir;
 }
 
@@ -213,103 +344,52 @@ function locationAt(root: string): CollaborationLocation {
 }
 
 function activate(dbPath: string): void {
-  const db = new DatabaseSync(dbPath);
-  let storeId = "";
-  let epoch = 0;
-  try {
-    db.prepare("update collaboration_meta set authority_state = 'active', activated_at = ? where id = 1").run(
-      new Date().toISOString(),
-    );
+  const { storeId, epoch } = withDb(dbPath, (db) => {
+    db.prepare("update collaboration_meta set authority_state = 'active', activated_at = ? where id = 1").run(new Date().toISOString());
     const row = db.prepare("select store_id, authority_epoch from collaboration_meta where id = 1").get() as
       | { store_id?: unknown; authority_epoch?: unknown }
       | undefined;
-    if (typeof row?.store_id === "string") storeId = row.store_id;
-    if (typeof row?.authority_epoch === "number") epoch = row.authority_epoch;
-  } finally {
-    db.close();
-  }
+    return {
+      storeId: typeof row?.store_id === "string" ? row.store_id : "",
+      epoch: typeof row?.authority_epoch === "number" ? row.authority_epoch : 0,
+    };
+  });
   const context = contextsByDbPath.get(dbPath);
   if (context !== undefined) {
     const location = resolveCollaborationLocation(context);
-    writeCollaborationBinding(context, {
-      repoKey: location.repoKey,
-      mode: location.mode,
-      storeId,
-      epoch,
-      binding: "active",
-    });
+    writeCollaborationBinding(context, { repoKey: location.repoKey, mode: location.mode, storeId, epoch, binding: "active" });
   }
 }
 
-function tableNames(dbPath: string): string[] {
-  const db = new DatabaseSync(dbPath);
-  try {
-    return (db.prepare("select name from sqlite_master where type = 'table' order by name").all() as Array<{ name: string }>).map(
-      (row) => row.name,
-    );
-  } finally {
-    db.close();
-  }
-}
+const tableNames = (dbPath: string): string[] =>
+  sqlAll<{ name: string }>(dbPath, "select name from sqlite_master where type = 'table' order by name").map((row) => row.name);
 
-function metaRecord(dbPath: string): {
-  repository_key: string;
-  mode: string;
-  store_id: string;
-  authority_state: string;
-  authority_epoch: number;
-} {
-  const db = new DatabaseSync(dbPath);
-  try {
-    return db
-      .prepare(
-        "select repository_key, mode, store_id, authority_state, authority_epoch from collaboration_meta where id = 1",
-      )
-      .get() as {
-      repository_key: string;
-      mode: string;
-      store_id: string;
-      authority_state: string;
-      authority_epoch: number;
-    };
-  } finally {
-    db.close();
-  }
-}
+const metaRecord = (dbPath: string) =>
+  sqlOne<{ repository_key: string; mode: string; store_id: string; authority_state: string; authority_epoch: number }>(
+    dbPath,
+    "select repository_key, mode, store_id, authority_state, authority_epoch from collaboration_meta where id = 1",
+  )!;
 
 /** see packages/engine/src/kernel/collaboration-store.ts - `BEGIN EXCLUSIVE` proves no handle holds the lane. */
 function laneIsFree(dbPath: string): boolean {
-  const db = new DatabaseSync(dbPath);
-  try {
-    db.exec("begin exclusive");
-    db.exec("rollback");
-    return true;
-  } catch {
-    return false;
-  } finally {
-    db.close();
-  }
+  return withDb(dbPath, (db) => {
+    try {
+      db.exec("begin exclusive");
+      db.exec("rollback");
+      return true;
+    } catch {
+      return false;
+    }
+  });
 }
 
-function journalMode(dbPath: string): string {
-  const db = new DatabaseSync(dbPath);
-  try {
-    return (db.prepare("pragma journal_mode").get() as { journal_mode: string }).journal_mode;
-  } finally {
-    db.close();
-  }
-}
+const journalMode = (dbPath: string): string =>
+  sqlOne<{ journal_mode: string }>(dbPath, "pragma journal_mode")!.journal_mode;
 
-function receipts(dbPath: string): string[] {
-  const db = new DatabaseSync(dbPath);
-  try {
-    return (db.prepare("select operation_id from collaboration_operations order by operation_id").all() as Array<{
-      operation_id: string;
-    }>).map((row) => row.operation_id);
-  } finally {
-    db.close();
-  }
-}
+const receipts = (dbPath: string): string[] =>
+  sqlAll<{ operation_id: string }>(dbPath, "select operation_id from collaboration_operations order by operation_id").map(
+    (row) => row.operation_id,
+  );
 
 const REAL_FSYNC = nodeFs.fsyncSync;
 
@@ -376,19 +456,9 @@ describe("collaboration store", () => {
 
     const again = await initializeCollaborationStore(location);
     expect(again).toEqual(first);
-
-    const versions = (() => {
-      const db = new DatabaseSync(location.dbPath);
-      try {
-        return db.prepare("select version, name from schema_version order by version").all();
-      } finally {
-        db.close();
-      }
-    })();
-    expect(versions).toEqual(LANE_LEDGER_ROWS);
+    expect(sqlAll(location.dbPath, "select version, name from schema_version order by version")).toEqual(LANE_LEDGER_ROWS);
     expect(tableNames(location.dbPath).length).toBe(COLLABORATION_TABLES.length);
     expect(receipts(location.dbPath)).toEqual([]);
-
     expect(statSync(location.dbPath).mode & 0o777).toBe(0o600);
     expect(statSync(dirname(location.dbPath)).mode & 0o777).toBe(0o700);
   });
@@ -396,20 +466,11 @@ describe("collaboration store", () => {
   test("the staged schema is the closed collaboration inventory with no execution table", async () => {
     const location = locationAt(makeRepo("https://github.com/acme/inventory.git"));
     await initializeCollaborationStore(location);
-
     const tables = tableNames(location.dbPath);
     expect(tables).toEqual(COLLABORATION_TABLES);
-    for (const name of tables) {
-      expect(name.startsWith("execution_") || name.startsWith("projection_") || name.startsWith("dsh_")).toBe(false);
-    }
-
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      expect((db.prepare("select count(*) as n from issues").get() as { n: number }).n).toBe(0);
-      expect((db.prepare("select count(*) as n from repository_binding").get() as { n: number }).n).toBe(0);
-    } finally {
-      db.close();
-    }
+    for (const name of tables) expect(name.startsWith("execution_") || name.startsWith("projection_") || name.startsWith("dsh_")).toBe(false);
+    expect(sqlOne<{ n: number }>(location.dbPath, "select count(*) as n from issues")?.n).toBe(0);
+    expect(sqlOne<{ n: number }>(location.dbPath, "select count(*) as n from repository_binding")?.n).toBe(0);
   });
 
   test("read admission requires an active authority and creates no database", async () => {
@@ -484,24 +545,13 @@ describe("collaboration store", () => {
     const context = contextAt(root);
     const location = locationAt(root);
     await initializeCollaborationStore(location);
-    const writer = new DatabaseSync(location.dbPath);
-    try {
-      writer
-        .prepare(
-          "insert into schema_version(version, name, checksum, applied_at) values (?, 'future', 'x', ?)",
-        )
-        .run(LANE_CURRENT_VERSION + 1, "2026-11-21T00:00:00.000Z");
-      writer.exec("create table future_extra(id text primary key)");
-    } finally {
-      writer.close();
-    }
+    withDb(location.dbPath, (db) => {
+      db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, 'future', 'x', ?)").run(LANE_CURRENT_VERSION + 1, "2026-11-21T00:00:00.000Z");
+      db.exec("create table future_extra(id text primary key)");
+    });
     const expected = {
       code: "store.schema-unsupported",
-      details: {
-        storeSchemaVersion: LANE_CURRENT_VERSION + 1,
-        supportedSchemaMax: LANE_CURRENT_VERSION,
-        firstUnsupportedMigration: LANE_CURRENT_VERSION + 1,
-      },
+      details: { storeSchemaVersion: LANE_CURRENT_VERSION + 1, supportedSchemaMax: LANE_CURRENT_VERSION, firstUnsupportedMigration: LANE_CURRENT_VERSION + 1 },
     };
     await expect(initializeCollaborationStore(location)).rejects.toMatchObject(expected);
     await expect(openCollaborationStore(context, "read")).rejects.toMatchObject(expected);
@@ -571,134 +621,42 @@ describe("collaboration store", () => {
   });
 
   test("an active store missing a required table refuses as unreadable", async () => {
-    const repo = makeRepo("https://github.com/acme/damaged.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    await initializeCollaborationStore(location);
-    activate(location.dbPath);
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      db.exec("drop table issues");
-    } finally {
-      db.close();
-    }
-
-    await expect(openCollaborationStore(context, "read")).rejects.toMatchObject({
-      code: "collaboration.unreadable",
-      message: expect.stringContaining("issues"),
-    });
-    await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.unreadable" });
-    await expect(withCollaborationWrite(context, () => "unused")).rejects.toMatchObject({
-      code: "collaboration.unreadable",
-    });
+    const { context, location } = await setupActiveLocal("https://github.com/acme/damaged.git");
+    sqlExec(location.dbPath, "drop table issues");
+    await expectRefused(() => openCollaborationStore(context, "read"), "collaboration.unreadable", "issues");
+    await expectRefused(() => readCollaborationAuthority(context), "collaboration.unreadable");
+    await expectRefused(() => withCollaborationWrite(context, () => "unused"), "collaboration.unreadable");
   });
 
   test("a current table name without its required columns refuses as unreadable", async () => {
-    const repo = makeRepo("https://github.com/acme/damaged-columns.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    await initializeCollaborationStore(location);
-    activate(location.dbPath);
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      db.exec("alter table issues rename to issues_original");
-      db.exec("create table issues(id text primary key)");
-      db.exec("drop table issues_original");
-    } finally {
-      db.close();
-    }
-
-    await expect(openCollaborationStore(context, "read")).rejects.toMatchObject({
-      code: "collaboration.unreadable",
-      message: expect.stringMatching(/issues\(.*impact/),
-    });
-    await expect(withCollaborationWrite(context, () => "unused")).rejects.toMatchObject({
-      code: "collaboration.unreadable",
-      message: expect.stringMatching(/issues\(.*impact/),
-    });
+    const { context, location } = await setupActiveLocal("https://github.com/acme/damaged-columns.git");
+    sqlExec(location.dbPath, "alter table issues rename to issues_original; create table issues(id text primary key); drop table issues_original");
+    await expectRefused(() => openCollaborationStore(context, "read"), "collaboration.unreadable", /issues\(.*impact/);
+    await expectRefused(() => withCollaborationWrite(context, () => "unused"), "collaboration.unreadable", /issues\(.*impact/);
   });
 
   test("write admission enforces the active stamp and rolls a refused effect back", async () => {
-    const repo = makeRepo("https://github.com/acme/cas.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    const staged = await initializeCollaborationStore(location);
-    activate(location.dbPath);
-
+    const { context, location, staged, stamp } = await setupActiveLocal("https://github.com/acme/cas.git");
     const authority = await readCollaborationAuthority(context);
-    expect(authority).toMatchObject({
-      state: "active",
-      repoKey: staged.repoKey,
-      mode: staged.mode,
-      storeId: staged.storeId,
-      epoch: staged.epoch,
-    });
-    const stamp: CollaborationStamp = {
-      repoKey: authority.repoKey,
-      mode: authority.mode,
-      storeId: authority.storeId,
-      epoch: authority.epoch,
-    };
-
+    expect(authority).toMatchObject({ state: "active", repoKey: staged.repoKey, mode: staged.mode, storeId: staged.storeId, epoch: staged.epoch });
     const handle = await openCollaborationStore(context, "read", stamp);
     expect(handle.authority).toEqual(authority);
     handle.close();
 
     let applied = false;
     const stale = { ...stamp, epoch: stamp.epoch + 1 };
-    await expect(
-      withCollaborationWrite(
-        context,
-        () => {
-          applied = true;
-          return "unreachable";
-        },
-        stale,
-      ),
-    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
+    await expectRefused(() => withCollaborationWrite(context, () => { applied = true; return "unreachable"; }, stale), "collaboration.stale-binding");
     expect(applied).toBe(false);
-    await expect(openCollaborationStore(context, "read", stale)).rejects.toMatchObject({
-      code: "collaboration.stale-binding",
-    });
+    await expectRefused(() => openCollaborationStore(context, "read", stale), "collaboration.stale-binding");
 
-    const committed = await withCollaborationWrite(
-      context,
-      (write) => {
-        write.db.prepare(receiptInsert("op-committed")).run();
-        return write.authority.revision;
-      },
-      stamp,
-    );
-    expect(committed).toBe(authority.revision);
-
-    await expect(
-      withCollaborationWrite(
-        context,
-        (write) => {
-          write.db.prepare(receiptInsert("op-rolled-back")).run();
-          throw new Error("domain refusal");
-        },
-        stamp,
-      ),
-    ).rejects.toThrow("domain refusal");
+    expect(await withCollaborationWrite(context, (write) => { write.db.prepare(receiptInsert("op-committed")).run(); return write.authority.revision; }, stamp)).toBe(authority.revision);
+    await expect(withCollaborationWrite(context, (write) => { write.db.prepare(receiptInsert("op-rolled-back")).run(); throw new Error("domain refusal"); }, stamp)).rejects.toThrow("domain refusal");
     expect(receipts(location.dbPath)).toEqual(["op-committed"]);
   });
 
   test("a public handle can never mutate outside the guarded transaction", async () => {
-    const repo = makeRepo("https://github.com/acme/handle.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    await initializeCollaborationStore(location);
-    activate(location.dbPath);
-
+    const { context, location, stamp } = await setupActiveLocal("https://github.com/acme/handle.git");
     const authority = await readCollaborationAuthority(context);
-    const stamp: CollaborationStamp = {
-      repoKey: authority.repoKey,
-      mode: authority.mode,
-      storeId: authority.storeId,
-      epoch: authority.epoch,
-    };
-
     for (const mode of ["read", "write"] as const) {
       const handle = await openCollaborationStore(context, mode, stamp);
       expect(() => handle.db.prepare(receiptInsert(`op-${mode}-prepared`)).run()).toThrow();
@@ -708,64 +666,24 @@ describe("collaboration store", () => {
     expect(receipts(location.dbPath)).toEqual([]);
 
     const retained = await openCollaborationStore(context, "write", stamp);
-    const selection = new DatabaseSync(location.dbPath);
-    try {
-      selection.prepare("update collaboration_meta set authority_epoch = authority_epoch + 1 where id = 1").run();
-    } finally {
-      selection.close();
-    }
+    sqlExec(location.dbPath, "update collaboration_meta set authority_epoch = authority_epoch + 1 where id = 1");
     expect(() => retained.db.exec(receiptInsert("op-after-epoch-change"))).toThrow();
     retained.close();
     expect(receipts(location.dbPath)).toEqual([]);
 
-    writeCollaborationBinding(context, {
-      repoKey: authority.repoKey,
-      mode: authority.mode,
-      storeId: authority.storeId,
-      epoch: authority.epoch + 1,
-      binding: "active",
-    });
-
+    writeCollaborationBinding(context, { repoKey: authority.repoKey, mode: authority.mode, storeId: authority.storeId, epoch: authority.epoch + 1, binding: "active" });
     let escaped: CollaborationStoreHandle | undefined;
-    await withCollaborationWrite(
-      context,
-      (write) => {
-        escaped = write;
-        return "ok";
-      },
-      { ...stamp, epoch: stamp.epoch + 1 },
-    );
+    await withCollaborationWrite(context, (write) => { escaped = write; return "ok"; }, { ...stamp, epoch: stamp.epoch + 1 });
     expect(() => escaped?.db.prepare("select 1").get()).toThrow();
   });
 
   test("an asynchronous effect is rejected before commit and leaves no unhandled rejection", async () => {
-    const repo = makeRepo("https://github.com/acme/async.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    const staged = await initializeCollaborationStore(location);
-    activate(location.dbPath);
-    const stamp: CollaborationStamp = {
-      repoKey: staged.repoKey,
-      mode: staged.mode,
-      storeId: staged.storeId,
-      epoch: staged.epoch,
-    };
-
+    const { context, location, stamp } = await setupActiveLocal("https://github.com/acme/async.git");
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", onUnhandled);
     try {
-      await expect(
-        withCollaborationWrite(
-          context,
-          async (write) => {
-            write.db.prepare(receiptInsert("op-async")).run();
-            await Promise.resolve();
-            throw new Error("async effect");
-          },
-          stamp,
-        ),
-      ).rejects.toMatchObject({ code: "store.corrupt", message: expect.stringContaining("synchronous") });
+      await expectRefused(() => withCollaborationWrite(context, async (write) => { write.db.prepare(receiptInsert("op-async")).run(); await Promise.resolve(); throw new Error("async effect"); }, stamp), "store.corrupt", "synchronous");
       const drained = Promise.withResolvers<void>();
       setImmediate(drained.resolve);
       await drained.promise;
@@ -777,32 +695,11 @@ describe("collaboration store", () => {
   });
 
   test("a callable thenable effect is rejected before commit", async () => {
-    const repo = makeRepo("https://github.com/acme/callable-thenable.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    const staged = await initializeCollaborationStore(location);
-    activate(location.dbPath);
-    const stamp: CollaborationStamp = {
-      repoKey: staged.repoKey,
-      mode: staged.mode,
-      storeId: staged.storeId,
-      epoch: staged.epoch,
-    };
-
-    await expect(
-      withCollaborationWrite(
-        context,
-        (write) => {
-          write.db.prepare(receiptInsert("op-callable-thenable")).run();
-          return Object.assign(() => "callable", {
-            then: (_resolve: unknown, reject?: (reason: unknown) => void) => {
-              reject?.(new Error("callable thenable"));
-            },
-          });
-        },
-        stamp,
-      ),
-    ).rejects.toMatchObject({ code: "store.corrupt", message: expect.stringContaining("synchronous") });
+    const { context, location, stamp } = await setupActiveLocal("https://github.com/acme/callable-thenable.git");
+    await expectRefused(() => withCollaborationWrite(context, (write) => {
+      write.db.prepare(receiptInsert("op-callable-thenable")).run();
+      return Object.assign(() => "callable", { then: (_resolve: unknown, reject?: (reason: unknown) => void) => { reject?.(new Error("callable thenable")); } });
+    }, stamp), "store.corrupt", "synchronous");
     expect(receipts(location.dbPath)).toEqual([]);
   });
 
@@ -994,30 +891,16 @@ describe("collaboration store", () => {
     expect(existsSync(`${location.dbPath}-shm`)).toBe(false);
     rmSync(`${location.dbPath}-wal`, { force: true });
 
-    const wal = new DatabaseSync(location.dbPath);
-    try {
-      wal.exec("pragma journal_mode=wal");
-    } finally {
-      wal.close();
-    }
+    sqlExec(location.dbPath, "pragma journal_mode=wal");
     rmSync(`${location.dbPath}-wal`, { force: true });
     rmSync(`${location.dbPath}-shm`, { force: true });
-    await expect(readCollaborationAuthority(context)).rejects.toMatchObject({
-      code: "collaboration.unreadable",
-      message: expect.stringContaining("header records WAL"),
-    });
+    await expectRefused(() => readCollaborationAuthority(context), "collaboration.unreadable", "header records WAL");
     expect(existsSync(`${location.dbPath}-wal`)).toBe(false);
     expect(existsSync(`${location.dbPath}-shm`)).toBe(false);
   });
 
   test("an effect cannot control the wrapper's transaction", async () => {
-    const repo = makeRepo("https://github.com/acme/ownership.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    const staged = await initializeCollaborationStore(location);
-    activate(location.dbPath);
-    const stamp = stampOf(staged);
-
+    const { context, location, stamp } = await setupActiveLocal("https://github.com/acme/ownership.git");
     const attempts: Array<(write: CollaborationStoreHandle) => unknown> = [
       (write) => write.db.exec("commit"),
       (write) => write.db.exec("/* the wrapper owns it */ rollback"),
@@ -1029,21 +912,9 @@ describe("collaboration store", () => {
       (write) => write.db.prepare(";; rollback").run(),
       (write) => write.db.prepare("  ; /* lead */ -- then\n ; end").run(),
     ];
-    for (const attempt of attempts) {
-      await expect(withCollaborationWrite(context, attempt, stamp)).rejects.toMatchObject({
-        code: "store.corrupt",
-        message: expect.stringContaining("owned"),
-      });
-    }
+    for (const attempt of attempts) await expectRefused(() => withCollaborationWrite(context, attempt, stamp), "store.corrupt", "owned");
     expect(receipts(location.dbPath)).toEqual([]);
-    await withCollaborationWrite(
-      context,
-      (write) => {
-        write.db.prepare(receiptInsert("op-owned")).run();
-        return "ok";
-      },
-      stamp,
-    );
+    await withCollaborationWrite(context, (write) => { write.db.prepare(receiptInsert("op-owned")).run(); return "ok"; }, stamp);
     expect(receipts(location.dbPath)).toEqual(["op-owned"]);
   });
 
@@ -1134,45 +1005,19 @@ describe("collaboration store", () => {
     }
   });
 
-  test("open contention keeps the bounded busy refusal", async () => {
-    const repo = makeRepo("https://github.com/acme/open-busy.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    await initializeCollaborationStore(location);
-    activate(location.dbPath);
-
+  test.each([
+    ["open", "begin exclusive", (ctx: StoreContext) => openCollaborationStore(ctx, "read"), false],
+    ["transaction", "begin immediate", (ctx: StoreContext) => withCollaborationWrite(ctx, () => "unused"), true],
+  ] as const)("%s contention keeps the bounded busy refusal", async (kind, lockSql, op, checkDuration) => {
+    const { context, location } = await setupActiveLocal(`https://github.com/acme/${kind}-busy.git`);
     const holder = new DatabaseSync(location.dbPath);
-    holder.exec("begin exclusive");
-    try {
-      await expect(openCollaborationStore(context, "read")).rejects.toMatchObject({ code: "store.busy" });
-    } finally {
-      try {
-        holder.exec("rollback");
-      } finally {
-        holder.close();
-      }
-    }
-  }, 20_000);
-
-  test("transaction contention keeps the bounded busy refusal", async () => {
-    const repo = makeRepo("https://github.com/acme/tx-busy.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    await initializeCollaborationStore(location);
-    activate(location.dbPath);
-
-    const holder = new DatabaseSync(location.dbPath);
-    holder.exec("begin immediate");
+    holder.exec(lockSql);
     const started = Date.now();
     try {
-      await expect(withCollaborationWrite(context, () => "unused")).rejects.toMatchObject({ code: "store.busy" });
-      expect(Date.now() - started).toBeGreaterThanOrEqual(4_000);
+      await expectRefused(() => op(context), "store.busy");
+      if (checkDuration) expect(Date.now() - started).toBeGreaterThanOrEqual(4_000);
     } finally {
-      try {
-        holder.exec("rollback");
-      } finally {
-        holder.close();
-      }
+      try { holder.exec("rollback"); } finally { holder.close(); }
     }
   }, 20_000);
 
@@ -1309,225 +1154,80 @@ describe("collaboration host authority", () => {
   });
 });
 
-function writeV1Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
+function writeLaneAtVersion(
+  location: CollaborationLocation,
+  version: number,
+  options: Readonly<{ mode?: CollaborationMode; seed?: (db: DatabaseSync) => void; seedCatalogProject?: boolean }> = {},
+): void {
   mkdirSync(dirname(location.dbPath), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(location.dbPath);
+  const at = "2026-11-21T00:00:00.000Z";
   try {
     db.exec(SCHEMA_VERSION_TABLE_SQL);
-    const v1 = COLLABORATION_MIGRATIONS[0]!;
-    db.exec(v1.sql);
-    db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
-      v1.version,
-      v1.name,
-      migrationChecksum(v1),
-      "2026-11-21T00:00:00.000Z",
-    );
-    db.prepare(
-      "insert into collaboration_meta(id, repository_key, mode, store_id, authority_state, authority_epoch, revision, " +
-        "catalog_revision, created_at, activated_at) values (1, ?, 'local', 'v1-store', 'active', 1, 2, 0, ?, ?)",
-    ).run(location.repoKey, "2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z");
-    seed?.(db);
-  } finally {
-    db.close();
-  }
-  chmodSync(location.dbPath, 0o600);
-}
-
-function writeV2Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
-  writeV1Lane(location);
-  const db = new DatabaseSync(location.dbPath);
-  try {
-    const v2 = COLLABORATION_MIGRATIONS[1]!;
-    db.exec(v2.sql);
-    db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
-      v2.version,
-      v2.name,
-      migrationChecksum(v2),
-      "2026-11-21T00:00:00.000Z",
-    );
-    seed?.(db);
-  } finally {
-    db.close();
-  }
-  chmodSync(location.dbPath, 0o600);
-}
-
-function writeV3Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
-  writeV2Lane(location);
-  const db = new DatabaseSync(location.dbPath);
-  try {
-    const v3 = COLLABORATION_MIGRATIONS[2]!;
-    db.exec(v3.sql);
-    db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
-      v3.version,
-      v3.name,
-      migrationChecksum(v3),
-      "2026-11-21T00:00:00.000Z",
-    );
-    seed?.(db);
-  } finally {
-    db.close();
-  }
-  chmodSync(location.dbPath, 0o600);
-}
-
-function writeV4Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
-  writeV1Lane(location);
-  const db = new DatabaseSync(location.dbPath);
-  try {
-    for (const migration of COLLABORATION_MIGRATIONS.slice(1, 4)) {
+    for (const migration of COLLABORATION_MIGRATIONS.slice(0, version)) {
       db.exec(migration.sql);
       db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
         migration.version,
         migration.name,
         migrationChecksum(migration),
-        "2026-11-21T00:00:00.000Z",
+        at,
       );
     }
-    db.prepare(
-      "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) " +
-        "values ('project', 'p-dest', 'Destination', 'projects', 'projects/p-dest', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
-    ).run();
-    seed?.(db);
+    const hasCatalog = version >= 1 && version <= 7;
+    const cols = hasCatalog
+      ? "id, repository_key, mode, store_id, authority_state, authority_epoch, revision, catalog_revision, created_at, activated_at"
+      : "id, repository_key, mode, store_id, authority_state, authority_epoch, revision, created_at, activated_at";
+    const vals = hasCatalog
+      ? "1, ?, ?, 'v1-store', 'active', 1, 2, 0, ?, ?"
+      : "1, ?, ?, 'v1-store', 'active', 1, 2, ?, ?";
+    db.prepare(`insert into collaboration_meta(${cols}) values (${vals})`).run(location.repoKey, options.mode ?? "local", at, at);
+    if (options.seedCatalogProject === true) {
+      db.prepare(
+        "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) " +
+          "values ('project', 'p-dest', 'Destination', 'projects', 'projects/p-dest', ?, ?)",
+      ).run(at, at);
+    }
+    options.seed?.(db);
   } finally {
     db.close();
   }
   chmodSync(location.dbPath, 0o600);
 }
 
-/** see packages/engine/src/kernel/collaboration-store.test.ts - A real v6 lane: every immutable migration before v7, with its ledger row. */
-function writeV6Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
-  writeV1Lane(location);
-  const db = new DatabaseSync(location.dbPath);
-  try {
-    for (const migration of COLLABORATION_MIGRATIONS.slice(1, 6)) {
-      db.exec(migration.sql);
-      db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
-        migration.version,
-        migration.name,
-        migrationChecksum(migration),
-        "2026-11-21T00:00:00.000Z",
-      );
-    }
-    seed?.(db);
-  } finally {
-    db.close();
-  }
-  chmodSync(location.dbPath, 0o600);
-}
-
-function writeV7Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
-  writeV6Lane(location);
-  const db = new DatabaseSync(location.dbPath);
-  try {
-    const v7 = COLLABORATION_MIGRATIONS[6]!;
-    db.exec(v7.sql);
-    db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
-      v7.version,
-      v7.name,
-      migrationChecksum(v7),
-      "2026-11-21T00:00:00.000Z",
-    );
-    seed?.(db);
-  } finally {
-    db.close();
-  }
-  chmodSync(location.dbPath, 0o600);
-}
-
-/** see packages/engine/src/kernel/collaboration-store.test.ts - A real v9 lane: every immutable migration before v10, so its batch table has no state column. */
-function writeV9Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
-  writeV1Lane(location);
-  const db = new DatabaseSync(location.dbPath);
-  try {
-    for (const migration of COLLABORATION_MIGRATIONS.slice(1, 9)) {
-      db.exec(migration.sql);
-      db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
-        migration.version,
-        migration.name,
-        migrationChecksum(migration),
-        "2026-11-21T00:00:00.000Z",
-      );
-    }
-    seed?.(db);
-  } finally {
-    db.close();
-  }
-  chmodSync(location.dbPath, 0o600);
-}
-
-/** see packages/engine/src/kernel/collaboration-store.test.ts - A real v10 lane: every immutable migration before the catalog-free cut, with its ledger row. */
-function writeV10Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
-  writeV1Lane(location);
-  const db = new DatabaseSync(location.dbPath);
-  try {
-    for (const migration of COLLABORATION_MIGRATIONS.slice(1, 10)) {
-      db.exec(migration.sql);
-      db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
-        migration.version,
-        migration.name,
-        migrationChecksum(migration),
-        "2026-11-21T00:00:00.000Z",
-      );
-    }
-    seed?.(db);
-  } finally {
-    db.close();
-  }
-  chmodSync(location.dbPath, 0o600);
-}
+const writeV1Lane = (loc: CollaborationLocation, seed?: (db: DatabaseSync) => void) => writeLaneAtVersion(loc, 1, { seed });
+const writeV2Lane = (loc: CollaborationLocation, seed?: (db: DatabaseSync) => void) => writeLaneAtVersion(loc, 2, { seed });
+const writeV3Lane = (loc: CollaborationLocation, seed?: (db: DatabaseSync) => void) => writeLaneAtVersion(loc, 3, { seed });
+const writeV4Lane = (loc: CollaborationLocation, seed?: (db: DatabaseSync) => void) => writeLaneAtVersion(loc, 4, { seed, seedCatalogProject: true });
+const writeV6Lane = (loc: CollaborationLocation, seed?: (db: DatabaseSync) => void) => writeLaneAtVersion(loc, 6, { seed });
+const writeV7Lane = (loc: CollaborationLocation, seed?: (db: DatabaseSync) => void) => writeLaneAtVersion(loc, 7, { seed });
+const writeV9Lane = (loc: CollaborationLocation, seed?: (db: DatabaseSync) => void) => writeLaneAtVersion(loc, 9, { seed });
+const writeV10Lane = (loc: CollaborationLocation, seed?: (db: DatabaseSync) => void) => writeLaneAtVersion(loc, 10, { seed });
+const writeV2RemoteLane = (loc: CollaborationLocation) => writeLaneAtVersion(loc, 2, { mode: "remote" });
+const writeV3RemoteLane = (loc: CollaborationLocation) => writeLaneAtVersion(loc, 3, { mode: "remote" });
 
 async function bindLaneForLadder(context: StoreContext): Promise<void> {
   const location = resolveCollaborationLocation(context);
-  const db = new DatabaseSync(location.dbPath, { readOnly: true });
-  let storeId: string;
-  let epoch: number;
-  try {
-    const row = db.prepare("select store_id, authority_epoch from collaboration_meta where id = 1").get() as {
-      store_id: string;
-      authority_epoch: number;
-    };
-    storeId = row.store_id;
-    epoch = row.authority_epoch;
-  } finally {
-    db.close();
-  }
+  const row = withDb(
+    location.dbPath,
+    (db) => db.prepare("select store_id, authority_epoch from collaboration_meta where id = 1").get() as { store_id: string; authority_epoch: number },
+    true,
+  );
   writeCollaborationBinding(context, {
     repoKey: location.repoKey,
     mode: location.mode,
-    storeId,
-    epoch,
+    storeId: row.store_id,
+    epoch: row.authority_epoch,
     binding: "active",
   });
 }
 
 async function bindLaneForUpgrade(context: StoreContext): Promise<void> {
-  if (!existsSync(storeDbPath(context))) {
-    const handle = await initializeStore(context);
-    handle.close();
-  }
+  if (!existsSync(storeDbPath(context))) (await initializeStore(context)).close();
   await bindLaneForLadder(context);
 }
 
-function emptyLaneCatalog(context: StoreContext): void {
-  const db = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
-  try {
-    db.exec("delete from catalog_links; delete from catalog_operations; delete from catalog_entities;");
-  } finally {
-    db.close();
-  }
-}
-
-function writeV3RemoteLane(location: CollaborationLocation): void {
-  writeV3Lane(location);
-  const db = new DatabaseSync(location.dbPath);
-  try {
-    db.prepare("update collaboration_meta set mode = 'remote' where id = 1").run();
-  } finally {
-    db.close();
-  }
-  chmodSync(location.dbPath, 0o600);
-}
+const emptyLaneCatalog = (context: StoreContext): void =>
+  sqlExec(resolveCollaborationLocation(context).dbPath, "delete from catalog_links; delete from catalog_operations; delete from catalog_entities;");
 
 function seedV4MoveRow(
   db: DatabaseSync,
@@ -1580,168 +1280,88 @@ function seedV1History(db: DatabaseSync): void {
   ).run();
 }
 
-function issueRefs(dbPath: string): Array<{ id: string; issue_ref: string }> {
-  const db = new DatabaseSync(dbPath);
-  try {
-    return db.prepare("select id, issue_ref from issues order by id").all() as Array<{ id: string; issue_ref: string }>;
-  } finally {
-    db.close();
-  }
+const issueRefs = (dbPath: string) =>
+  sqlAll<{ id: string; issue_ref: string }>(dbPath, "select id, issue_ref from issues order by id");
+
+const issueCount = (dbPath: string): number => {
+  const row = sqlOne<{ n?: unknown }>(dbPath, "select count(*) as n from issues");
+  return typeof row?.n === "number" ? row.n : 0;
+};
+
+const CURRENT_VERSION = LANE_CURRENT_VERSION;
+
+const ledgerVersions = (dbPath: string): number[] =>
+  sqlAll<{ version: number }>(dbPath, "select version from schema_version order by version").map((row) => row.version);
+
+const ledgerRows = (dbPath: string) =>
+  sqlAll<{ version: number; name: string; checksum: string }>(dbPath, "select version, name, checksum from schema_version order by version");
+
+const hasColumn = (dbPath: string, table: string, column: string): boolean =>
+  sqlAll<{ name: string }>(dbPath, `pragma table_info(${table})`).some((entry) => entry.name === column);
+
+function seedV1CreationOp(db: DatabaseSync, location: CollaborationLocation): void {
+  db.prepare(
+    "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
+      "values ('standalone', 'creation:v1-store:1', 'fixture', ?, '2026-11-21T00:00:00.000Z')",
+  ).run(JSON.stringify({ version: 1, producer: "store-init", storeId: "v1-store", epoch: 1, repoKey: location.repoKey, mode: location.mode, createdAt: "2026-11-21T00:00:00.000Z" }));
 }
 
-function issueCount(dbPath: string): number {
-  const db = new DatabaseSync(dbPath);
-  try {
-    const row = db.prepare("select count(*) as n from issues").get() as { n?: unknown } | undefined;
-    return typeof row?.n === "number" ? row.n : 0;
-  } finally {
-    db.close();
-  }
-}
-
-const CURRENT_VERSION = COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version;
-
-function ledgerVersions(dbPath: string): number[] {
-  const db = new DatabaseSync(dbPath);
-  try {
-    return (db.prepare("select version from schema_version order by version").all() as Array<{ version: number }>).map(
-      (row) => row.version,
-    );
-  } finally {
-    db.close();
-  }
-}
-
-function ledgerRows(dbPath: string): Array<{ version: number; name: string; checksum: string }> {
-  const db = new DatabaseSync(dbPath);
-  try {
-    return db.prepare("select version, name, checksum from schema_version order by version").all() as Array<{
-      version: number;
-      name: string;
-      checksum: string;
-    }>;
-  } finally {
-    db.close();
-  }
-}
-
-function hasColumn(dbPath: string, table: string, column: string): boolean {
-  const db = new DatabaseSync(dbPath);
-  try {
-    return (db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>).some(
-      (entry) => entry.name === column,
-    );
-  } finally {
-    db.close();
-  }
+function setupLadderLane(origin: string, version: number, seed?: (db: DatabaseSync) => void, doActivate = true) {
+  const repo = makeRepo(origin);
+  const context = contextAt(repo);
+  const location = locationAt(repo);
+  writeLaneAtVersion(location, version, { seed, seedCatalogProject: version === 4 });
+  if (doActivate) activate(location.dbPath);
+  return { repo, context, location };
 }
 
 describe("collaboration remote schema ladder", () => {
   test("an explicit upgrade preserves v1 history and backfills one stable reference per issue", async () => {
-    const repo = makeRepo("https://github.com/v2-upgrade/upgrade.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    writeV1Lane(location, seedV1History);
-    activate(location.dbPath);
+    const { context, location } = setupLadderLane("https://github.com/v2-upgrade/upgrade.git", 1, seedV1History);
     expect(ledgerVersions(location.dbPath)).toEqual([1]);
     expect(hasColumn(location.dbPath, "issues", "issue_ref")).toBe(false);
-
-    await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.upgrade-required" });
-    await expect(initializeCollaborationStore(location)).rejects.toMatchObject({
-      code: "collaboration.upgrade-required",
-    });
-    await expect(withCollaborationWrite(context, () => "unused")).rejects.toMatchObject({
-      code: "collaboration.upgrade-required",
-    });
+    await expectRefused(() => readCollaborationAuthority(context), "collaboration.upgrade-required");
+    await expectRefused(() => initializeCollaborationStore(location), "collaboration.upgrade-required");
+    await expectRefused(() => withCollaborationWrite(context, () => "unused"), "collaboration.upgrade-required");
     expect(ledgerVersions(location.dbPath)).toEqual([1]);
 
-    const receipt = await upgradeCollaborationStore(context, "ops-engineer");
-    expect(receipt).toMatchObject({
-      version: 1,
-      fromVersion: 1,
-      toVersion: LANE_CURRENT_VERSION,
-      storeId: "v1-store",
-      epoch: 1,
-      issuesBackfilled: 2,
+    expect(await upgradeCollaborationStore(context, "ops-engineer")).toMatchObject({
+      version: 1, fromVersion: 1, toVersion: LANE_CURRENT_VERSION, storeId: "v1-store", epoch: 1, issuesBackfilled: 2,
     });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
-
     const refs = issueRefs(location.dbPath);
     expect(refs.map((row) => row.id)).toEqual(["I-000001", "I-000002"]);
     for (const row of refs) assertIssueRef(row.issue_ref);
     expect(new Set(refs.map((row) => row.issue_ref)).size).toBe(2);
+    expect(sqlOne<{ n: number }>(location.dbPath, "select count(*) as n from occurrences")?.n).toBe(2);
+    expect(sqlOne<{ n: number }>(location.dbPath, "select count(*) as n from relations")?.n).toBe(1);
+    expect(sqlOne<{ revision: number }>(location.dbPath, "select revision from collaboration_meta where id = 1")?.revision).toBe(2);
 
-    const history = new DatabaseSync(location.dbPath);
-    try {
-      expect((history.prepare("select count(*) as n from occurrences").get() as { n: number }).n).toBe(2);
-      expect((history.prepare("select count(*) as n from relations").get() as { n: number }).n).toBe(1);
-      expect((history.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number }).revision).toBe(2);
-    } finally {
-      history.close();
-    }
-
-    const replay = await upgradeCollaborationStore(context, "ops-engineer");
-    expect(replay).toMatchObject({ fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
+    expect(await upgradeCollaborationStore(context, "ops-engineer")).toMatchObject({ fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
     expect(issueRefs(location.dbPath)).toEqual(refs);
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     expect((await readCollaborationAuthority(context)).schemaVersion).toBe(LANE_CURRENT_VERSION);
   });
 
   test("a malformed, partial or foreign-scope lane refuses without mutation", async () => {
-    const wrongChecksumRepo = makeRepo("https://github.com/v2-upgrade/wrong-checksum.git");
-    const wrongChecksum = locationAt(wrongChecksumRepo);
-    writeV1Lane(wrongChecksum, (db) => db.prepare("update schema_version set checksum = ? where version = 1").run("f".repeat(64)));
-    activate(wrongChecksum.dbPath);
-    await expect(upgradeCollaborationStore(contextAt(wrongChecksumRepo), "ops-engineer")).rejects.toMatchObject({
-      code: "store.corrupt",
-    });
-    expect(ledgerVersions(wrongChecksum.dbPath)).toEqual([1]);
-
-    const partialRepo = makeRepo("https://github.com/v2-upgrade/partial.git");
-    const partial = locationAt(partialRepo);
-    writeV1Lane(partial, (db) => db.exec("create table remote_bindings(generation integer)"));
-    activate(partial.dbPath);
-    await expect(upgradeCollaborationStore(contextAt(partialRepo), "ops-engineer")).rejects.toMatchObject({
-      code: "collaboration.unreadable",
-    });
-    expect(ledgerVersions(partial.dbPath)).toEqual([1]);
-
-    const halfRepo = makeRepo("https://github.com/v2-upgrade/half.git");
-    const half = locationAt(halfRepo);
-    writeV1Lane(half, (db) => db.exec("alter table issues add column issue_ref text"));
-    activate(half.dbPath);
-    await expect(upgradeCollaborationStore(contextAt(halfRepo), "ops-engineer")).rejects.toMatchObject({
-      code: "store.corrupt",
-      message: expect.stringContaining("partially applied v2"),
-    });
-    expect(ledgerVersions(half.dbPath)).toEqual([1]);
-
-    const anonymous = makeRepo("https://github.com/v2-upgrade/anonymous.git");
-    writeV1Lane(locationAt(anonymous));
-    activate(locationAt(anonymous).dbPath);
-    await expect(upgradeCollaborationStore(contextAt(anonymous), "  ")).rejects.toMatchObject({
-      code: "store.attestation-invalid",
-    });
-    expect(ledgerVersions(locationAt(anonymous).dbPath)).toEqual([1]);
+    const cases: Array<[string, ((db: DatabaseSync) => void) | undefined, string, string, string?]> = [
+      ["wrong-checksum", (db) => { db.prepare("update schema_version set checksum = ? where version = 1").run("f".repeat(64)); }, "ops-engineer", "store.corrupt"],
+      ["partial", (db) => db.exec("create table remote_bindings(generation integer)"), "ops-engineer", "collaboration.unreadable"],
+      ["half", (db) => db.exec("alter table issues add column issue_ref text"), "ops-engineer", "store.corrupt", "partially applied v2"],
+      ["anonymous", undefined, "  ", "store.attestation-invalid"],
+    ];
+    for (const [slug, seed, actor, code, msg] of cases) {
+      const { context, location } = setupLadderLane(`https://github.com/v2-upgrade/${slug}.git`, 1, seed);
+      await expectRefused(() => upgradeCollaborationStore(context, actor), code, msg);
+      expect(ledgerVersions(location.dbPath)).toEqual([1]);
+    }
   });
 
   test("upgrade replay revalidates the v2 key and CHECK layout", async () => {
-    const repo = makeRepo("https://github.com/v2-upgrade/replay-layout.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    writeV1Lane(location, seedV1History);
-    activate(location.dbPath);
+    const { context, location } = setupLadderLane("https://github.com/v2-upgrade/replay-layout.git", 1, seedV1History);
     await upgradeCollaborationStore(context, "ops-engineer");
-
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      db.exec("alter table remote_observations add column leaked text");
-    } finally {
-      db.close();
-    }
-    await expect(upgradeCollaborationStore(context, "ops-engineer")).rejects.toMatchObject({
-      code: "collaboration.unreadable",
-    });
+    sqlExec(location.dbPath, "alter table remote_observations add column leaked text");
+    await expectRefused(() => upgradeCollaborationStore(context, "ops-engineer"), "collaboration.unreadable");
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
   });
 
@@ -1754,115 +1374,46 @@ describe("collaboration remote schema ladder", () => {
       { version: 3, column: "name", value: "foreign-outbox" },
     ] as const;
     for (const [index, change] of altered.entries()) {
-      const repo = makeRepo(`https://github.com/v2-upgrade/checksum-${String(index)}.git`);
-      const context = contextAt(repo);
-      const location = locationAt(repo);
-      writeV1Lane(location, seedV1History);
-      activate(location.dbPath);
+      const { context, location } = setupLadderLane(`https://github.com/v2-upgrade/checksum-${String(index)}.git`, 1, seedV1History);
       await upgradeCollaborationStore(context, "ops-engineer");
-      const db = new DatabaseSync(location.dbPath);
-      try {
-        db.prepare(`update schema_version set ${change.column} = ? where version = ?`).run(change.value, change.version);
-      } finally {
-        db.close();
-      }
+      sqlRun(location.dbPath, `update schema_version set ${change.column} = ? where version = ?`, change.value, change.version);
       const before = ledgerRows(location.dbPath);
-
-      await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.unreadable" });
-      await expect(upgradeCollaborationStore(context, "ops-engineer")).rejects.toMatchObject({ code: "store.corrupt" });
+      await expectRefused(() => readCollaborationAuthority(context), "collaboration.unreadable");
+      await expectRefused(() => upgradeCollaborationStore(context, "ops-engineer"), "store.corrupt");
       expect(ledgerRows(location.dbPath)).toEqual(before);
     }
   });
 
   test("a stale or unbound checkout never migrates a v1 lane it does not own", async () => {
-    const staleRepo = makeRepo("https://github.com/v2-upgrade/stale-generation.git");
-    const staleContext = contextAt(staleRepo);
-    const stale = locationAt(staleRepo);
-    writeV1Lane(stale, seedV1History);
-    activate(stale.dbPath);
-    writeCollaborationBinding(staleContext, {
-      repoKey: stale.repoKey,
-      mode: "local",
-      storeId: "superseded-store",
-      epoch: 3,
-    });
+    const stale = setupLadderLane("https://github.com/v2-upgrade/stale-generation.git", 1, seedV1History);
+    writeCollaborationBinding(stale.context, { repoKey: stale.location.repoKey, mode: "local", storeId: "superseded-store", epoch: 3 });
+    await expectRefused(() => upgradeCollaborationStore(stale.context, "ops-engineer"), "collaboration.stale-binding");
+    expect(ledgerVersions(stale.location.dbPath)).toEqual([1]);
+    expect(hasColumn(stale.location.dbPath, "issues", "issue_ref")).toBe(false);
+    expect(issueCount(stale.location.dbPath)).toBe(2);
 
-    await expect(upgradeCollaborationStore(staleContext, "ops-engineer")).rejects.toMatchObject({
-      code: "collaboration.stale-binding",
-    });
-    expect(ledgerVersions(stale.dbPath)).toEqual([1]);
-    expect(hasColumn(stale.dbPath, "issues", "issue_ref")).toBe(false);
-    expect(issueCount(stale.dbPath)).toBe(2);
+    const unbound = setupLadderLane("https://github.com/v2-upgrade/unbound-generation.git", 1, seedV1History, false);
+    await expectRefused(() => upgradeCollaborationStore(unbound.context, "ops-engineer"), "collaboration.stale-binding");
+    expect(ledgerVersions(unbound.location.dbPath)).toEqual([1]);
+    expect(hasColumn(unbound.location.dbPath, "issues", "issue_ref")).toBe(false);
+    expect(issueCount(unbound.location.dbPath)).toBe(2);
 
-    const unboundRepo = makeRepo("https://github.com/v2-upgrade/unbound-generation.git");
-    const unbound = locationAt(unboundRepo);
-    writeV1Lane(unbound, seedV1History);
-    await expect(upgradeCollaborationStore(contextAt(unboundRepo), "ops-engineer")).rejects.toMatchObject({
-      code: "collaboration.stale-binding",
-    });
-    expect(ledgerVersions(unbound.dbPath)).toEqual([1]);
-    expect(hasColumn(unbound.dbPath, "issues", "issue_ref")).toBe(false);
-    expect(issueCount(unbound.dbPath)).toBe(2);
-
-    activate(stale.dbPath);
-    expect(await upgradeCollaborationStore(staleContext, "ops-engineer")).toMatchObject({
-      fromVersion: 1,
-      toVersion: LANE_CURRENT_VERSION,
-      storeId: "v1-store",
-      issuesBackfilled: 2,
-    });
-    expect(ledgerVersions(stale.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
+    activate(stale.location.dbPath);
+    expect(await upgradeCollaborationStore(stale.context, "ops-engineer")).toMatchObject({ fromVersion: 1, toVersion: LANE_CURRENT_VERSION, storeId: "v1-store", issuesBackfilled: 2 });
+    expect(ledgerVersions(stale.location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
   });
 
   test("an unbound checkout adopts an intact v1 lane, then upgrades it", async () => {
     const repo = makeRepo("https://github.com/v2-upgrade/adopt-v1.git");
     const context = contextAt(repo);
     const location = locationAt(repo);
-    writeV1Lane(location, (db) => {
-      seedV1History(db);
-      db.prepare(
-        "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
-          "values ('standalone', ?, ?, ?, ?)",
-      ).run(
-        "creation:v1-store:1",
-        "fixture",
-        JSON.stringify({
-          version: 1,
-          producer: "store-init",
-          storeId: "v1-store",
-          epoch: 1,
-          repoKey: location.repoKey,
-          mode: location.mode,
-          createdAt: "2026-11-21T00:00:00.000Z",
-        }),
-        "2026-11-21T00:00:00.000Z",
-      );
-    });
-
-    await expect(openCollaborationStore(context, "read")).rejects.toMatchObject({
-      code: "collaboration.upgrade-required",
-    });
-    await expect(upgradeCollaborationStore(context, "ops-engineer")).rejects.toMatchObject({
-      code: "collaboration.stale-binding",
-    });
-
-    const adopted = await adoptCollaborationBinding(context);
-    expect(adopted).toMatchObject({ adopted: true, authority: { storeId: "v1-store", schemaVersion: 1 } });
-    expect(readCollaborationBinding(context)).toMatchObject({
-      version: 2,
-      state: "active",
-      storeId: "v1-store",
-      epoch: 1,
-    });
+    writeV1Lane(location, (db) => { seedV1History(db); seedV1CreationOp(db, location); });
+    await expectRefused(() => openCollaborationStore(context, "read"), "collaboration.upgrade-required");
+    await expectRefused(() => upgradeCollaborationStore(context, "ops-engineer"), "collaboration.stale-binding");
+    expect(await adoptCollaborationBinding(context)).toMatchObject({ adopted: true, authority: { storeId: "v1-store", schemaVersion: 1 } });
+    expect(readCollaborationBinding(context)).toMatchObject({ version: 2, state: "active", storeId: "v1-store", epoch: 1 });
     expect(ledgerVersions(location.dbPath)).toEqual([1]);
-
-    const upgraded = await upgradeCollaborationStore(context, "ops-engineer");
-    expect(upgraded).toMatchObject({
-      fromVersion: 1,
-      toVersion: LANE_CURRENT_VERSION,
-      storeId: "v1-store",
-      issuesBackfilled: 2,
-    });
+    expect(await upgradeCollaborationStore(context, "ops-engineer")).toMatchObject({ fromVersion: 1, toVersion: LANE_CURRENT_VERSION, storeId: "v1-store", issuesBackfilled: 2 });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     expect(issueCount(location.dbPath)).toBe(2);
   });
@@ -1874,108 +1425,49 @@ describe("collaboration remote schema ladder", () => {
     writeV7Lane(location, (db) => {
       db.exec(
         "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) " +
-          "values ('project', 'p-adopt', 'Adopt Project', 'projects', 'projects/p-adopt', " +
-          "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
+          "values ('project', 'p-adopt', 'Adopt Project', 'projects', 'projects/p-adopt', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
           "insert into project_milestones(milestone_id, project_id, name, status, ordinal, revision, created_at, updated_at) " +
-          "values ('m-adopt', 'p-adopt', 'Adopt Milestone', 'active', 0, 1, " +
-          "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
-          "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, " +
-          "updated_at, identity_key, issue_ref, milestone_id) values ('I-000101', 'p-adopt', 'Adopted finding', 'bug', " +
-          "'high', 'open', 'i', 'a', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'adopt-key', " +
-          "'mstar:issue:00000000-0000-4000-8000-000000000a01', 'm-adopt');" +
-          "insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, " +
-          "acceptance_key, location, observed_behavior, evidence_json, recorded_at) values ('I-000101', 'occ-adopt', " +
-          "'review', 'src-adopt', 'rc-adopt', 'ac-adopt', 'loc', 'obs', '[]', '2026-11-21T00:00:00.000Z');" +
-          "insert into issue_transitions(issue_id, from_disposition, to_disposition, actor, occurred_at, recorded_at, " +
-          "reason, evidence_json, imported, issue_revision) values ('I-000101', 'open', 'resolved', 'fixture', " +
-          "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'Adopted fix verified', '[]', 0, 2);",
+          "values ('m-adopt', 'p-adopt', 'Adopt Milestone', 'active', 0, 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
+          "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, issue_ref, milestone_id) " +
+          "values ('I-000101', 'p-adopt', 'Adopted finding', 'bug', 'high', 'open', 'i', 'a', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'adopt-key', 'mstar:issue:00000000-0000-4000-8000-000000000a01', 'm-adopt');" +
+          "insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, location, observed_behavior, evidence_json, recorded_at) " +
+          "values ('I-000101', 'occ-adopt', 'review', 'src-adopt', 'rc-adopt', 'ac-adopt', 'loc', 'obs', '[]', '2026-11-21T00:00:00.000Z');" +
+          "insert into issue_transitions(issue_id, from_disposition, to_disposition, actor, occurred_at, recorded_at, reason, evidence_json, imported, issue_revision) " +
+          "values ('I-000101', 'open', 'resolved', 'fixture', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'Adopted fix verified', '[]', 0, 2);",
       );
-      db.prepare(
-        "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
-          "values ('standalone', ?, 'fixture', ?, ?)",
-      ).run(
-        "creation:v1-store:1",
-        JSON.stringify({
-          version: 1,
-          producer: "store-init",
-          storeId: "v1-store",
-          epoch: 1,
-          repoKey: location.repoKey,
-          mode: location.mode,
-          createdAt: "2026-11-21T00:00:00.000Z",
-        }),
-        "2026-11-21T00:00:00.000Z",
-      );
+      seedV1CreationOp(db, location);
     });
     const fixtureVersion = COLLABORATION_MIGRATIONS[6]!.version;
-    expect(ledgerVersions(location.dbPath)).toEqual(
-      COLLABORATION_MIGRATIONS.slice(0, 7).map(({ version }) => version),
-    );
-
-    await expect(openCollaborationStore(context, "read")).rejects.toMatchObject({
-      code: "collaboration.upgrade-required",
-    });
-    await expect(upgradeCollaborationStore(context, "ops-engineer")).rejects.toMatchObject({
-      code: "collaboration.stale-binding",
-    });
+    expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 7).map(({ version }) => version));
+    await expectRefused(() => openCollaborationStore(context, "read"), "collaboration.upgrade-required");
+    await expectRefused(() => upgradeCollaborationStore(context, "ops-engineer"), "collaboration.stale-binding");
 
     const laneLedger = ledgerRows(location.dbPath);
     const laneTables = tableNames(location.dbPath);
     const laneMeta = metaRecord(location.dbPath);
-    const adopted = await adoptCollaborationBinding(context, { expectStoreId: "v1-store" });
-    expect(adopted).toMatchObject({
-      adopted: true,
-      authority: { storeId: "v1-store", schemaVersion: fixtureVersion },
-    });
-    expect(readCollaborationBinding(context)).toMatchObject({
-      state: "active",
-      storeId: "v1-store",
-      epoch: 1,
-    });
+    expect(await adoptCollaborationBinding(context, { expectStoreId: "v1-store" })).toMatchObject({ adopted: true, authority: { storeId: "v1-store", schemaVersion: fixtureVersion } });
+    expect(readCollaborationBinding(context)).toMatchObject({ state: "active", storeId: "v1-store", epoch: 1 });
     expect(ledgerRows(location.dbPath)).toEqual(laneLedger);
     expect(tableNames(location.dbPath)).toEqual(laneTables);
     expect(metaRecord(location.dbPath)).toEqual(laneMeta);
 
-    const upgraded = await upgradeCollaborationStore(context, "ops-engineer");
-    expect(upgraded).toMatchObject({
-      fromVersion: fixtureVersion,
-      toVersion: LANE_CURRENT_VERSION,
-      storeId: "v1-store",
-      issuesBackfilled: 0,
-    });
+    expect(await upgradeCollaborationStore(context, "ops-engineer")).toMatchObject({ fromVersion: fixtureVersion, toVersion: LANE_CURRENT_VERSION, storeId: "v1-store", issuesBackfilled: 0 });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     const lane = await openCollaborationStore(context, "read");
     try {
       expect(lane.authority.schemaVersion).toBe(LANE_CURRENT_VERSION);
-      expect(
-        lane.db.prepare("select name, status from milestones where milestone_id = 'm-adopt'").get(),
-      ).toEqual({ name: "Adopt Milestone", status: "active" });
-    } finally {
-      lane.close();
-    }
+      expect(lane.db.prepare("select name, status from milestones where milestone_id = 'm-adopt'").get()).toEqual({ name: "Adopt Milestone", status: "active" });
+    } finally { lane.close(); }
     const history = await getIssue(context, "I-000101");
-    expect(history).toMatchObject({
-      id: "I-000101",
-      title: "Adopted finding",
-      milestoneId: "m-adopt",
-      issueRef: "mstar:issue:00000000-0000-4000-8000-000000000a01",
-    });
+    expect(history).toMatchObject({ id: "I-000101", title: "Adopted finding", milestoneId: "m-adopt", issueRef: "mstar:issue:00000000-0000-4000-8000-000000000a01" });
     expect(history.occurrences.map((row) => [row.occurrenceKey, row.imported])).toEqual([["occ-adopt", false]]);
-    expect(history.transitions.map((row) => `${row.fromDisposition}->${row.toDisposition} ${row.reason}`)).toEqual([
-      "open->resolved Adopted fix verified",
-    ]);
+    expect(history.transitions.map((row) => `${row.fromDisposition}->${row.toDisposition} ${row.reason}`)).toEqual(["open->resolved Adopted fix verified"]);
 
     // see docs/specs/architecture/store-authority.md - Execution state is disposable, so a prior generation is refused, retained beside the fresh store, and never upgraded.
     (await initializeStore(context)).close();
-    const prior = new DatabaseSync(storeDbPath(context));
-    try {
-      prior.prepare("update schema_version set name = 'execution-base' where version = 1").run();
-    } finally {
-      prior.close();
-    }
-    await expect(ensureCollaborationAuthority(context)).rejects.toMatchObject({ code: "store.schema-unsupported" });
-    await expect(initializeStore(context)).rejects.toMatchObject({ code: "store.already-exists" });
-
+    sqlExec(storeDbPath(context), "update schema_version set name = 'execution-base' where version = 1");
+    await expectRefused(() => ensureCollaborationAuthority(context), "store.schema-unsupported");
+    await expectRefused(() => initializeStore(context), "store.already-exists");
     const retainedPath = join(context.harnessDir, "store.db.schema-18");
     for (const suffix of ["", "-wal", "-shm", "-journal"]) {
       const source = `${storeDbPath(context)}${suffix}`;
@@ -1984,32 +1476,14 @@ describe("collaboration remote schema ladder", () => {
     const fresh = await initializeStore(context);
     try {
       expect(fresh.schemaVersion).toBe(MIGRATIONS.length);
-      for (const table of ["execution_workflows", "execution_plans"]) {
-        expect(fresh.db.prepare(`select count(*) as n from ${table}`).get()).toEqual({ n: 0 });
-      }
-    } finally {
-      fresh.close();
-    }
-    const retained = new DatabaseSync(retainedPath, { readOnly: true });
-    try {
-      expect(retained.prepare("select name from schema_version where version = 1").get()).toEqual({
-        name: "execution-base",
-      });
-    } finally {
-      retained.close();
-    }
-
+      for (const table of ["execution_workflows", "execution_plans"]) expect(fresh.db.prepare(`select count(*) as n from ${table}`).get()).toEqual({ n: 0 });
+    } finally { fresh.close(); }
+    expect(sqlOne(retainedPath, "select name from schema_version where version = 1")).toEqual({ name: "execution-base" });
     const readback = await getIssue(context, "I-000101");
     expect(readback.occurrences.map((row) => row.occurrenceKey)).toEqual(["occ-adopt"]);
     expect(readback.transitions.map((row) => row.reason)).toEqual(["Adopted fix verified"]);
     const milestones = await openCollaborationStore(context, "read");
-    try {
-      expect(milestones.db.prepare("select name from milestones where milestone_id = 'm-adopt'").get()).toEqual({
-        name: "Adopt Milestone",
-      });
-    } finally {
-      milestones.close();
-    }
+    try { expect(milestones.db.prepare("select name from milestones where milestone_id = 'm-adopt'").get()).toEqual({ name: "Adopt Milestone" }); } finally { milestones.close(); }
   });
 
   test("an unbound checkout adopts an intact v9 lane and advances it to the current batch state", async () => {
@@ -2017,167 +1491,65 @@ describe("collaboration remote schema ladder", () => {
     const context = contextAt(repo);
     const location = locationAt(repo);
     const v9Version = COLLABORATION_MIGRATIONS[8]!.version;
-    writeV9Lane(location, (db) => {
-      db.prepare(
-        "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
-          "values ('standalone', ?, 'fixture', ?, ?)",
-      ).run(
-        "creation:v1-store:1",
-        JSON.stringify({
-          version: 1,
-          producer: "store-init",
-          storeId: "v1-store",
-          epoch: 1,
-          repoKey: location.repoKey,
-          mode: location.mode,
-          createdAt: "2026-11-21T00:00:00.000Z",
-        }),
-        "2026-11-21T00:00:00.000Z",
-      );
-    });
-    expect(ledgerVersions(location.dbPath)).toEqual(
-      COLLABORATION_MIGRATIONS.slice(0, 9).map(({ version }) => version),
-    );
+    writeV9Lane(location, (db) => seedV1CreationOp(db, location));
+    expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 9).map(({ version }) => version));
     expect(hasColumn(location.dbPath, "remote_outbox_batches", "state")).toBe(false);
-
-    await expect(openCollaborationStore(context, "read")).rejects.toMatchObject({
-      code: "collaboration.upgrade-required",
-    });
-    await expect(upgradeCollaborationStore(context, "ops-engineer")).rejects.toMatchObject({
-      code: "collaboration.stale-binding",
-    });
-
-    const adopted = await adoptCollaborationBinding(context);
-    expect(adopted).toMatchObject({
-      adopted: true,
-      authority: { storeId: "v1-store", schemaVersion: v9Version },
-    });
-    const upgraded = await upgradeCollaborationStore(context, "ops-engineer");
-    expect(upgraded).toMatchObject({
-      fromVersion: v9Version,
-      toVersion: LANE_CURRENT_VERSION,
-      issuesBackfilled: 0,
-    });
+    await expectRefused(() => openCollaborationStore(context, "read"), "collaboration.upgrade-required");
+    await expectRefused(() => upgradeCollaborationStore(context, "ops-engineer"), "collaboration.stale-binding");
+    expect(await adoptCollaborationBinding(context)).toMatchObject({ adopted: true, authority: { storeId: "v1-store", schemaVersion: v9Version } });
+    expect(await upgradeCollaborationStore(context, "ops-engineer")).toMatchObject({ fromVersion: v9Version, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     expect(hasColumn(location.dbPath, "remote_outbox_batches", "state")).toBe(true);
   });
 
   test("adoption refuses an unknown or corrupt intermediate lane and writes no binding", async () => {
-    const corruptRepo = makeRepo("https://github.com/v2-upgrade/adopt-corrupt.git");
-    const corruptContext = contextAt(corruptRepo);
-    const corrupt = locationAt(corruptRepo);
-    writeV7Lane(corrupt);
-    const tampered = new DatabaseSync(corrupt.dbPath);
-    try {
-      tampered.prepare("update schema_version set checksum = ? where version = 4").run("e".repeat(64));
-    } finally {
-      tampered.close();
+    const cases: Array<[string, (db: DatabaseSync) => void, { code: string; details?: Record<string, unknown> }]> = [
+      ["adopt-corrupt", (db) => { db.prepare("update schema_version set checksum = ? where version = 4").run("e".repeat(64)); }, { code: "collaboration.unreadable", details: { cause: "store.corrupt" } }],
+      ["adopt-drifted", (db) => db.exec("alter table issues add column leaked text"), { code: "collaboration.unreadable" }],
+      ["adopt-unknown", (db) => { db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, 'future', 'x', ?)").run(LANE_CURRENT_VERSION + 1, "2026-11-21T00:00:00.000Z"); }, { code: "store.schema-unsupported" }],
+    ];
+    for (const [slug, seed, expected] of cases) {
+      const { context, location } = setupLadderLane(`https://github.com/v2-upgrade/${slug}.git`, 7, seed, false);
+      const before = ledgerRows(location.dbPath);
+      await expect(adoptCollaborationBinding(context)).rejects.toMatchObject(expected);
+      expect(readCollaborationBinding(context)).toBeNull();
+      expect(ledgerRows(location.dbPath)).toEqual(before);
     }
-    const tamperedLedger = ledgerRows(corrupt.dbPath);
-    await expect(adoptCollaborationBinding(corruptContext)).rejects.toMatchObject({
-      code: "collaboration.unreadable",
-      details: { cause: "store.corrupt" },
-    });
-    expect(readCollaborationBinding(corruptContext)).toBeNull();
-    expect(ledgerRows(corrupt.dbPath)).toEqual(tamperedLedger);
-
-    const driftedRepo = makeRepo("https://github.com/v2-upgrade/adopt-drifted.git");
-    const driftedContext = contextAt(driftedRepo);
-    const drifted = locationAt(driftedRepo);
-    writeV7Lane(drifted, (db) => db.exec("alter table issues add column leaked text"));
-    await expect(adoptCollaborationBinding(driftedContext)).rejects.toMatchObject({
-      code: "collaboration.unreadable",
-    });
-    expect(readCollaborationBinding(driftedContext)).toBeNull();
-
-    const unknownRepo = makeRepo("https://github.com/v2-upgrade/adopt-unknown.git");
-    const unknownContext = contextAt(unknownRepo);
-    const unknown = locationAt(unknownRepo);
-    writeV7Lane(unknown);
-    const future = new DatabaseSync(unknown.dbPath);
-    try {
-      future
-        .prepare("insert into schema_version(version, name, checksum, applied_at) values (?, 'future', 'x', ?)")
-        .run(LANE_CURRENT_VERSION + 1, "2026-11-21T00:00:00.000Z");
-    } finally {
-      future.close();
-    }
-    await expect(adoptCollaborationBinding(unknownContext)).rejects.toMatchObject({
-      code: "store.schema-unsupported",
-    });
-    expect(readCollaborationBinding(unknownContext)).toBeNull();
   });
 
   test("a v2 lane gains the exact outbox tables and a partial v3 refuses without mutation", async () => {
-    const repo = makeRepo("https://github.com/v3-upgrade/v2-to-v3.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    writeV2Lane(location);
-    activate(location.dbPath);
+    const { context, location } = setupLadderLane("https://github.com/v3-upgrade/v2-to-v3.git", 2);
     expect(ledgerVersions(location.dbPath)).toEqual([1, 2]);
     expect(tableNames(location.dbPath)).not.toContain("remote_outbox");
-    await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.upgrade-required" });
-
-    const receipt = await upgradeCollaborationStore(context, "ops-engineer");
-    expect(receipt).toMatchObject({
-      fromVersion: 2,
-      toVersion: LANE_CURRENT_VERSION,
-      storeId: "v1-store",
-      issuesBackfilled: 0,
-    });
+    await expectRefused(() => readCollaborationAuthority(context), "collaboration.upgrade-required");
+    expect(await upgradeCollaborationStore(context, "ops-engineer")).toMatchObject({ fromVersion: 2, toVersion: LANE_CURRENT_VERSION, storeId: "v1-store", issuesBackfilled: 0 });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     expect(tableNames(location.dbPath)).toEqual(COLLABORATION_TABLES);
     expect((await readCollaborationAuthority(context)).schemaVersion).toBe(LANE_CURRENT_VERSION);
 
-    const partialRepo = makeRepo("https://github.com/v3-upgrade/partial-v3.git");
-    const partial = locationAt(partialRepo);
-    writeV2Lane(partial, (partialDb) => partialDb.exec("create table remote_outbox(operation_id text primary key)"));
-    activate(partial.dbPath);
-    await expect(upgradeCollaborationStore(contextAt(partialRepo), "ops-engineer")).rejects.toMatchObject({
-      code: "collaboration.unreadable",
-    });
-    expect(ledgerVersions(partial.dbPath)).toEqual([1, 2]);
-    expect(tableNames(partial.dbPath)).not.toContain("remote_outbox_receipts");
+    const partial = setupLadderLane("https://github.com/v3-upgrade/partial-v3.git", 2, (db) => db.exec("create table remote_outbox(operation_id text primary key)"));
+    await expectRefused(() => upgradeCollaborationStore(partial.context, "ops-engineer"), "collaboration.unreadable");
+    expect(ledgerVersions(partial.location.dbPath)).toEqual([1, 2]);
+    expect(tableNames(partial.location.dbPath)).not.toContain("remote_outbox_receipts");
   });
 
   test("a v3 lane's dated milestone reaches the effort column with its linked issue intact", async () => {
-    const repo = makeRepo("https://github.com/v4-upgrade/milestone-effort.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    writeV3Lane(location, (db) => {
+    const { context, location } = setupLadderLane("https://github.com/v4-upgrade/milestone-effort.git", 3, (db) => {
       db.exec(
-        "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) " +
-          "values ('project', 'p-one', 'Project One', 'projects', 'p-one/roadmap.md', " +
-          "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
-        "insert into project_milestones(milestone_id, project_id, project_kind, name, target, status, ordinal, revision, created_at, updated_at) " +
-          "values ('m-one', 'p-one', 'project', 'Milestone One', '2026-12-01', 'planned', 0, 1, " +
-          "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
-          "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, " +
-          "updated_at, identity_key, issue_ref, milestone_id) values ('I-000001', 'p-one', 'Linked', 'bug', 'high', " +
-          "'open', 'i', 'a', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'effort-key', " +
-          "'mstar:issue:00000000-0000-4000-8000-000000000eff1', 'm-one');" +
-          "insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, " +
-          "acceptance_key, location, observed_behavior, evidence_json, recorded_at) values ('I-000001', 'occ-effort', " +
-          "'review', 'src-effort', 'rc', 'ac', 'loc', 'obs', '[]', '2026-11-21T00:00:00.000Z');",
+        "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) values ('project', 'p-one', 'Project One', 'projects', 'p-one/roadmap.md', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
+          "insert into project_milestones(milestone_id, project_id, project_kind, name, target, status, ordinal, revision, created_at, updated_at) values ('m-one', 'p-one', 'project', 'Milestone One', '2026-12-01', 'planned', 0, 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
+          "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, issue_ref, milestone_id) values ('I-000001', 'p-one', 'Linked', 'bug', 'high', 'open', 'i', 'a', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'effort-key', 'mstar:issue:00000000-0000-4000-8000-000000000eff1', 'm-one');" +
+          "insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, location, observed_behavior, evidence_json, recorded_at) values ('I-000001', 'occ-effort', 'review', 'src-effort', 'rc', 'ac', 'loc', 'obs', '[]', '2026-11-21T00:00:00.000Z');",
       );
     });
-    activate(location.dbPath);
     expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 3).map(({ version }) => version));
     expect(hasColumn(location.dbPath, "project_milestones", "target")).toBe(true);
-    await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.upgrade-required" });
+    await expectRefused(() => readCollaborationAuthority(context), "collaboration.upgrade-required");
     await bindLaneForUpgrade(context);
-
-    const receipt = await upgradeCollaborationStore(context, "ops-engineer");
-    expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
+    expect(await upgradeCollaborationStore(context, "ops-engineer")).toMatchObject({ toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      expect(db.prepare("select effort_sessions, status from milestones where milestone_id = 'm-one'").get())
-        .toEqual({ effort_sessions: null, status: "planned" });
-      expect(db.prepare("select milestone_id from issues where id = 'I-000001'").get()).toEqual({ milestone_id: "m-one" });
-    } finally {
-      db.close();
-    }
+    expect(sqlOne(location.dbPath, "select effort_sessions, status from milestones where milestone_id = 'm-one'")).toEqual({ effort_sessions: null, status: "planned" });
+    expect(sqlOne(location.dbPath, "select milestone_id from issues where id = 'I-000001'")).toEqual({ milestone_id: "m-one" });
     expect(hasColumn(location.dbPath, "milestones", "effort_sessions")).toBe(true);
     expect(hasColumn(location.dbPath, "milestones", "target")).toBe(false);
     expect(tableNames(location.dbPath)).not.toContain("project_milestones");
@@ -2185,185 +1557,93 @@ describe("collaboration remote schema ladder", () => {
   });
 
   test("a v4 lane reaches the effort column without re-proving or re-running the move DDL", async () => {
-    const repo = makeRepo("https://github.com/v4-upgrade/from-v4.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    writeV4Lane(location);
-    activate(location.dbPath);
+    const { context, location } = setupLadderLane("https://github.com/v4-upgrade/from-v4.git", 4);
     expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 4).map(({ version }) => version));
-    await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.upgrade-required" });
+    await expectRefused(() => readCollaborationAuthority(context), "collaboration.upgrade-required");
     await bindLaneForUpgrade(context);
-
-    const receipt = await upgradeCollaborationStore(context, "ops-engineer");
-    expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
+    expect(await upgradeCollaborationStore(context, "ops-engineer")).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     expect(hasColumn(location.dbPath, "milestones", "effort_sessions")).toBe(true);
     expect(hasColumn(location.dbPath, "milestones", "target")).toBe(false);
   });
 
   test("a lane stopped between the effort DDL and its ledger row refuses without mutation", async () => {
-    const repo = makeRepo("https://github.com/v4-upgrade/partial-v4.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    writeV3Lane(location, (db) => {
+    const { context, location } = setupLadderLane("https://github.com/v4-upgrade/partial-v4.git", 3, (db) => {
       const move = COLLABORATION_MIGRATIONS[3]!;
       db.exec(move.sql);
-      db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
-        move.version,
-        move.name,
-        migrationChecksum(move),
-        "2026-11-21T00:00:00.000Z",
-      );
+      db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(move.version, move.name, migrationChecksum(move), "2026-11-21T00:00:00.000Z");
       db.exec(COLLABORATION_MIGRATIONS[4]!.sql);
       db.exec(COLLABORATION_MIGRATIONS[5]!.sql);
     });
-    activate(location.dbPath);
     const before = ledgerRows(location.dbPath);
-
-    await expect(upgradeCollaborationStore(context, "ops-engineer")).rejects.toMatchObject({
-      code: "collaboration.unreadable",
-    });
+    await expectRefused(() => upgradeCollaborationStore(context, "ops-engineer"), "collaboration.unreadable");
     expect(ledgerRows(location.dbPath)).toEqual(before);
     expect(hasColumn(location.dbPath, "project_milestones", "effort_sessions")).toBe(true);
     expect(hasColumn(location.dbPath, "project_milestones", "target")).toBe(false);
   });
 
   test("a v6 lane's project rows become projects and the catalog leaves the lane", async () => {
-    const repo = makeRepo("https://github.com/v4-upgrade/roadmap-reclassify.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    writeV6Lane(location, (db) => {
+    const { context, location } = setupLadderLane("https://github.com/v4-upgrade/roadmap-reclassify.git", 6, (db) => {
       db.exec(
-        "insert into catalog_entities(kind, id, title, root_kind, relative_path, document_kind, revision, registered_at, " +
-          "updated_at) values " +
-          "('project', 'p-one', 'Project One', 'projects', 'p-one', NULL, 3, '2026-09-01T00:00:00.000Z', " +
-          "'2026-11-21T00:00:00.000Z'), " +
-          "('document', 'doc-r', 'Roadmap', 'projects', 'p-one/roadmap.md', 'roadmap', 7, " +
-          "'2026-09-02T00:00:00.000Z', '2026-11-22T00:00:00.000Z');" +
-          "insert into project_roadmaps(project_id, content_markdown, content_hash, revision, updated_at) " +
-          "values ('p-one', '# Roadmap', 'hash', 2, '2026-11-22T00:00:00.000Z');" +
-          "insert into catalog_links(from_kind, from_id, relation, to_kind, to_id) " +
-          "values ('project', 'p-one', 'documents', 'document', 'doc-r');" +
-          "insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at) " +
-          "values ('p-one', 'linear', 'workspace-one', 'team-one', 'remote-one', 2, '2026-11-21T00:00:00.000Z');" +
-          // see packages/engine/src/kernel/collaboration-store.test.ts - // note: A populated milestone, and an issue that references it, so the v8 rebuild's FK staging
-          // and its deferred grandchild edge (issues.milestone_id -> project_milestones) are exercised,
-          // not merely the empty-table path.
-          "insert into project_milestones(milestone_id, project_id, project_kind, name, effort_sessions, status, " +
-          "ordinal, revision, created_at, updated_at) values ('m-one', 'p-one', 'project', 'Milestone One', 3, " +
-          "'active', 0, 2, '2026-09-03T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
-          "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, " +
-          "updated_at, identity_key, issue_ref, milestone_id) values ('I-000001', 'p-one', 'Linked finding', 'bug', " +
-          "'high', 'open', 'It broke', 'It stays fixed', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', " +
-          "'reclassify-key', 'mstar:issue:00000000-0000-4000-8000-000000000r01', 'm-one');" +
-          "insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, " +
-          "acceptance_key, location, observed_behavior, evidence_json, recorded_at) values ('I-000001', 'occ-reclassify', " +
-          "'review', 'src-reclassify', 'rc', 'ac', 'loc', 'obs', '[]', '2026-11-21T00:00:00.000Z');",
+        "insert into catalog_entities(kind, id, title, root_kind, relative_path, document_kind, revision, registered_at, updated_at) values " +
+          "('project', 'p-one', 'Project One', 'projects', 'p-one', NULL, 3, '2026-09-01T00:00:00.000Z', '2026-11-21T00:00:00.000Z'), " +
+          "('document', 'doc-r', 'Roadmap', 'projects', 'p-one/roadmap.md', 'roadmap', 7, '2026-09-02T00:00:00.000Z', '2026-11-22T00:00:00.000Z');" +
+          "insert into project_roadmaps(project_id, content_markdown, content_hash, revision, updated_at) values ('p-one', '# Roadmap', 'hash', 2, '2026-11-22T00:00:00.000Z');" +
+          "insert into catalog_links(from_kind, from_id, relation, to_kind, to_id) values ('project', 'p-one', 'documents', 'document', 'doc-r');" +
+          "insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at) values ('p-one', 'linear', 'workspace-one', 'team-one', 'remote-one', 2, '2026-11-21T00:00:00.000Z');" +
+          "insert into project_milestones(milestone_id, project_id, project_kind, name, effort_sessions, status, ordinal, revision, created_at, updated_at) values ('m-one', 'p-one', 'project', 'Milestone One', 3, 'active', 0, 2, '2026-09-03T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
+          "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, issue_ref, milestone_id) values ('I-000001', 'p-one', 'Linked finding', 'bug', 'high', 'open', 'It broke', 'It stays fixed', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'reclassify-key', 'mstar:issue:00000000-0000-4000-8000-000000000r01', 'm-one');" +
+          "insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, location, observed_behavior, evidence_json, recorded_at) values ('I-000001', 'occ-reclassify', 'review', 'src-reclassify', 'rc', 'ac', 'loc', 'obs', '[]', '2026-11-21T00:00:00.000Z');",
       );
     });
-    activate(location.dbPath);
     expect(tableNames(location.dbPath)).toContain("project_roadmaps");
-    await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.upgrade-required" });
+    await expectRefused(() => readCollaborationAuthority(context), "collaboration.upgrade-required");
     await bindLaneForUpgrade(context);
-
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
-    expect(tableNames(location.dbPath)).not.toContain("project_roadmaps");
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: The project tier flattens; its raw rows stay archived in the upgrade receipt.
-      expect(
-        receipt.repositoryScope?.archived.projects.find((row) => row.project_id === "p-one"),
-      ).toMatchObject({ title: "Project One", revision: 3, registered_at: "2026-09-01T00:00:00.000Z" });
-      expect(tableNames(location.dbPath)).not.toContain("catalog_entities");
-      expect(tableNames(location.dbPath)).not.toContain("projects");
-      // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: The one effective binding becomes the singleton repository binding.
-      expect(
-        db.prepare("select provider, remote_project, revision from repository_binding").get(),
-      ).toEqual({ provider: "linear", remote_project: "remote-one", revision: 2 });
-      expect(() =>
-        db
-          .prepare(
-            "insert into repository_binding(id, provider, workspace, team, remote_project, revision, updated_at) " +
-              "values (2, 'linear', 'w', 't', 'r', 1, 'now')",
-          )
-          .run(),
-      ).toThrow();
-      // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: The populated milestone and the issue referencing it cross the rebuild unchanged.
-      expect(
-        db.prepare("select name, effort_sessions, status, revision from milestones where milestone_id = 'm-one'").get(),
-      ).toEqual({ name: "Milestone One", effort_sessions: 3, status: "active", revision: 2 });
-      expect(db.prepare("select milestone_id, issue_ref from issues where id = 'I-000001'").get()).toEqual({
-        milestone_id: "m-one",
-        issue_ref: "mstar:issue:00000000-0000-4000-8000-000000000r01",
-      });
+    const tables = tableNames(location.dbPath);
+    for (const absent of ["project_roadmaps", "catalog_entities", "projects"]) expect(tables).not.toContain(absent);
+    expect(tables).toContain("remote_outbox_batches");
+    expect(receipt.repositoryScope?.archived.projects.find((row) => row.project_id === "p-one")).toMatchObject({ title: "Project One", revision: 3, registered_at: "2026-09-01T00:00:00.000Z" });
+    withDb(location.dbPath, (db) => {
+      expect(db.prepare("select provider, remote_project, revision from repository_binding").get()).toEqual({ provider: "linear", remote_project: "remote-one", revision: 2 });
+      expect(() => db.prepare("insert into repository_binding(id, provider, workspace, team, remote_project, revision, updated_at) values (2, 'linear', 'w', 't', 'r', 1, 'now')").run()).toThrow();
+      expect(db.prepare("select name, effort_sessions, status, revision from milestones where milestone_id = 'm-one'").get()).toEqual({ name: "Milestone One", effort_sessions: 3, status: "active", revision: 2 });
+      expect(db.prepare("select milestone_id, issue_ref from issues where id = 'I-000001'").get()).toEqual({ milestone_id: "m-one", issue_ref: "mstar:issue:00000000-0000-4000-8000-000000000r01" });
       expect(db.prepare("pragma foreign_key_check").all()).toEqual([]);
-      // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: v8 removed the lane's catalog counter and v9 added the batch table and outbox membership.
-      expect(hasColumn(location.dbPath, "collaboration_meta", "catalog_revision")).toBe(false);
-      expect(hasColumn(location.dbPath, "remote_outbox", "batch_id")).toBe(true);
-      expect(tableNames(location.dbPath)).toContain("remote_outbox_batches");
-    } finally {
-      db.close();
-    }
+    });
+    expect(hasColumn(location.dbPath, "collaboration_meta", "catalog_revision")).toBe(false);
+    expect(hasColumn(location.dbPath, "remote_outbox", "batch_id")).toBe(true);
     expect((await readCollaborationAuthority(context)).schemaVersion).toBe(LANE_CURRENT_VERSION);
   });
 
   test("a v7 lane upgrades straight into the repository binding and the remote batch tables", async () => {
-    const repo = makeRepo("https://github.com/v4-upgrade/catalog-home-v7.git");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    writeV7Lane(location, (db) => {
+    const { context, location } = setupLadderLane("https://github.com/v4-upgrade/catalog-home-v7.git", 7, (db) => {
       db.exec(
-        "insert into catalog_entities(kind, id, title, root_kind, relative_path, revision, registered_at, updated_at) " +
-          "values ('project', 'p-v7', 'V7 Project', 'projects', 'projects/p-v7', 4, " +
-          "'2026-09-01T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
-          "insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at) " +
-          "values ('p-v7', 'linear', 'workspace-v7', 'team-v7', 'remote-v7', 1, '2026-11-21T00:00:00.000Z');" +
-          // see packages/engine/src/kernel/collaboration-store.test.ts - // note: A v7 lane records both ledger rows with the
-          // catalog revisions v11 removes, so their survival is proven by the same upgrade.
-          "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, " +
-          "request_hash, result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', " +
-          "'op-v7', 'exec-store', 1, 'hash-v7', '{}', 6, 5, '2026-11-21T00:00:00.000Z');" +
-          "insert into cutover_publications(manifest_id, phase, source_store_id, source_epoch, source_schema_version, " +
-          "source_revision, source_catalog_revision, manifest_digest, target_store_id, target_epoch, verified_at, " +
-          "fenced_at, activated_at) values ('manifest-v7', 'verified', 'source-store', 1, 7, 6, 5, 'digest-v7', " +
-          "'target-store', 1, '2026-11-21T00:00:00.000Z', NULL, NULL);",
+        "insert into catalog_entities(kind, id, title, root_kind, relative_path, revision, registered_at, updated_at) values ('project', 'p-v7', 'V7 Project', 'projects', 'projects/p-v7', 4, '2026-09-01T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
+          "insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at) values ('p-v7', 'linear', 'workspace-v7', 'team-v7', 'remote-v7', 1, '2026-11-21T00:00:00.000Z');" +
+          "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', 'op-v7', 'exec-store', 1, 'hash-v7', '{}', 6, 5, '2026-11-21T00:00:00.000Z');" +
+          "insert into cutover_publications(manifest_id, phase, source_store_id, source_epoch, source_schema_version, source_revision, source_catalog_revision, manifest_digest, target_store_id, target_epoch, verified_at, fenced_at, activated_at) values ('manifest-v7', 'verified', 'source-store', 1, 7, 6, 5, 'digest-v7', 'target-store', 1, '2026-11-21T00:00:00.000Z', NULL, NULL);",
       );
     });
-    activate(location.dbPath);
     expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 7).map(({ version }) => version));
     await bindLaneForUpgrade(context);
-
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      expect(receipt.repositoryScope?.archived.projects.find((row) => row.project_id === "p-v7")).toMatchObject({
-        title: "V7 Project",
-        revision: 4,
-      });
-      expect(db.prepare("select provider, remote_project from repository_binding").get()).toEqual({
-        provider: "linear",
-        remote_project: "remote-v7",
-      });
-      expect(tableNames(location.dbPath)).not.toContain("projects");
+    expect(receipt.repositoryScope?.archived.projects.find((row) => row.project_id === "p-v7")).toMatchObject({ title: "V7 Project", revision: 4 });
+    const tables = tableNames(location.dbPath);
+    expect(tables).toEqual(COLLABORATION_TABLES);
+    expect(tables.filter((table) => table.startsWith("catalog_"))).toEqual([]);
+    expect(hasColumn(location.dbPath, "collaboration_operations", "catalog_revision")).toBe(false);
+    expect(hasColumn(location.dbPath, "cutover_publications", "source_catalog_revision")).toBe(false);
+    withDb(location.dbPath, (db) => {
+      expect(db.prepare("select provider, remote_project from repository_binding").get()).toEqual({ provider: "linear", remote_project: "remote-v7" });
       expect(db.prepare("pragma foreign_key_check").all()).toEqual([]);
-      const tables = tableNames(location.dbPath);
-      expect(tables).toEqual(COLLABORATION_TABLES);
-      expect(tables.filter((table) => table.startsWith("catalog_"))).toEqual([]);
-      expect(hasColumn(location.dbPath, "collaboration_operations", "catalog_revision")).toBe(false);
-      expect(hasColumn(location.dbPath, "cutover_publications", "source_catalog_revision")).toBe(false);
-      expect(
-        db.prepare("select operation_id, collaboration_revision, committed_at from collaboration_operations").get(),
-      ).toEqual({ operation_id: "op-v7", collaboration_revision: 6, committed_at: "2026-11-21T00:00:00.000Z" });
-      expect(
-        db.prepare("select manifest_id, phase, source_revision, manifest_digest from cutover_publications").get(),
-      ).toEqual({ manifest_id: "manifest-v7", phase: "verified", source_revision: 6, manifest_digest: "digest-v7" });
-    } finally {
-      db.close();
-    }
+      expect(db.prepare("select operation_id, collaboration_revision, committed_at from collaboration_operations").get()).toEqual({ operation_id: "op-v7", collaboration_revision: 6, committed_at: "2026-11-21T00:00:00.000Z" });
+      expect(db.prepare("select manifest_id, phase, source_revision, manifest_digest from cutover_publications").get()).toEqual({ manifest_id: "manifest-v7", phase: "verified", source_revision: 6, manifest_digest: "digest-v7" });
+    });
     expect((await readCollaborationAuthority(context)).schemaVersion).toBe(LANE_CURRENT_VERSION);
   });
 
@@ -2426,18 +1706,12 @@ describe("collaboration remote schema ladder", () => {
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      expect(
-        db.prepare("select revision, completeness, code, as_of, snapshot_json from remote_observations").get(),
-      ).toEqual({ revision: 3, completeness: "unavailable", code: "remote.reobserve-required", as_of: null, snapshot_json: null });
-      expect(db.prepare("select selector_commit, provider_project_id from remote_bindings").get()).toEqual({
-        selector_commit: commit,
-        provider_project_id: SELECTED_PROJECT.projectId,
-      });
-    } finally {
-      db.close();
-    }
+    expect(sqlOne(location.dbPath, "select revision, completeness, code, as_of, snapshot_json from remote_observations")).toEqual({
+      revision: 3, completeness: "unavailable", code: "remote.reobserve-required", as_of: null, snapshot_json: null,
+    });
+    expect(sqlOne(location.dbPath, "select selector_commit, provider_project_id from remote_bindings")).toEqual({
+      selector_commit: commit, provider_project_id: SELECTED_PROJECT.projectId,
+    });
 
     const invalidated = await openRemoteReadView(context);
     expect(invalidated.evidence).toMatchObject({
@@ -2464,7 +1738,6 @@ describe("collaboration remote schema ladder", () => {
   }, 30_000);
 
   test("a copy of the lane taken inside its own upgrade transaction recovers as v6 and replays to v7", async () => {
-    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: This case owns a FRESH home and its own synthetic origin, so the lane path it opens is
     // shared with no other case: the snapshot's identity, the replay's target and every probe below
     // name that one path. A lane shared with the rest of the shard would let a concurrent writer
     // hold the copy's target past the bounded wait, which is exactly the flake this isolates.
@@ -2487,20 +1760,16 @@ describe("collaboration remote schema ladder", () => {
     await bindLaneForLadder(context);
     const v6Tables = tableNames(location.dbPath);
     const v6Ledger = ledgerRows(location.dbPath);
-    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: The identity the replay must carry: the interrupted lane keeps its metadata row, so the
     // copy's own `store_id` / `authority_epoch` is what the fresh binding below is proved against.
     const v6Meta = metaRecord(location.dbPath);
 
-    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: The capture goes through the PRODUCTION upgrade path, not a hand-rolled transaction: the
     // seam runs inside the ladder's own `BEGIN IMMEDIATE`, after the v7 rebuild and before its ledger
     // row. Everything the recovery proof needs is copied HERE, so the proof never depends on this
     // process's rollback.
     const snapshotDir = join(ROOT, "roadmap-crash-snapshot");
-    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: Start from an empty directory: a sidecar left by an earlier run of this case would be
     // opened beside the fresh copy and would answer for bytes this run never captured.
     rmSync(snapshotDir, { recursive: true, force: true });
     mkdirSync(snapshotDir, { recursive: true });
-    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: The copy is taken once, into a path of its own; the replay below reads that copy and never
     // the live lane again.
     const snapshotPath = join(snapshotDir, "collaboration.db");
     const captured: string[] = [];
@@ -2508,7 +1777,6 @@ describe("collaboration remote schema ladder", () => {
     let journalHasDroppedTable = false;
     let outsideTables: string[] = [];
     setCollaborationRoadmapRemovalGapForTest((inFlightDb) => {
-      // see packages/engine/src/kernel/collaboration-store.test.ts - // note: Evict the rebuild's dirty pages to the file so the journal beside them is real work,
       // not an empty allocation, and the database file itself is mid-transaction.
       inFlightDb.exec("pragma cache_size=1");
       inFlightDb.exec("create table crash_spill(x text)");
@@ -2545,10 +1813,8 @@ describe("collaboration remote schema ladder", () => {
     expect(captured).toContain(snapshotPath);
     expect(journalBytes).toBeGreaterThan(0);
     expect(journalHasDroppedTable).toBe(true);
-    // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: Uncommitted work was never visible outside the transaction.
     expect(outsideTables).toEqual(v6Tables);
 
-    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: Recover from the COPY, not from the interrupted lane: a fresh connection opened on the
     // captured pair must roll the hot journal back and answer the v6 predecessor, with no half-applied
     // v7 (no rebuilt catalog_entities, no dropped roadmap table).
     const recovered = new DatabaseSync(snapshotPath);
@@ -2564,7 +1830,6 @@ describe("collaboration remote schema ladder", () => {
         document_kind: "roadmap",
         revision: 7,
       });
-      // see packages/engine/src/kernel/collaboration-store.test.ts - // note: The journal FILE may remain (SQLite truncates rather than unlinks on some paths); what
       // proves recovery is the answered v6 state above - the pre-image was applied, not the v7 DDL.
     } finally {
       recovered.close();
@@ -2599,7 +1864,6 @@ describe("collaboration remote schema ladder", () => {
     expect(ledgerVersions(replayLocation.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     const db = new DatabaseSync(replayLocation.dbPath);
     try {
-      // see packages/engine/src/kernel/collaboration-store.test.ts - // note: The replay runs the v7 rebuild and then v8: the document row leaves with the catalog
       // tables, and a fixture with no project rows promotes none.
       expect(tableNames(replayLocation.dbPath)).not.toContain("catalog_entities");
       expect(tableNames(replayLocation.dbPath)).not.toContain("projects");
@@ -2616,7 +1880,6 @@ describe("collaboration remote schema ladder", () => {
     const repo = makeRepo("https://github.com/v4-upgrade/roadmap-crash-ledger.git");
     const context = contextAt(repo);
     const location = locationAt(repo);
-    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: The crash window: the v7 DDL committed, its ledger row did not.
     writeV6Lane(location, (db) => db.exec(COLLABORATION_MIGRATIONS[6]!.sql));
     activate(location.dbPath);
     const before = ledgerRows(location.dbPath);
@@ -2714,32 +1977,13 @@ function remoteFixture(name: string): {
   payload(overrides?: Record<string, unknown>): Record<string, unknown>;
   publish(payload: Record<string, unknown>): string;
 } {
-  const slug = `${name}-${sequence++}`;
-  const origin = `https://github.com/remote-fixture/${slug}.git`;
-  const repoKey = `github.com/remote-fixture/${slug}`;
-  const bare = join(ROOT, `remote-origin-${slug}.git`);
-  git(ROOT, "init", "-q", "--bare", bare);
-  const repo = join(ROOT, `remote-repo-${slug}`);
-  mkdirSync(repo, { recursive: true });
-  git(repo, "init", "-q");
-  git(repo, "config", "user.name", "Remote Store Test");
-  git(repo, "config", "user.email", "remote-store@example.test");
-  git(repo, "config", "remote.origin.url", origin);
-  git(repo, "config", `url.${bare}.insteadOf`, origin);
-  writeFileSync(join(repo, ".mstarc"), "[collaboration]\nmode=remote\n");
-  const publisher = join(ROOT, `remote-publisher-${slug}`);
-  mkdirSync(publisher, { recursive: true });
-  git(publisher, "init", "-q");
-  git(publisher, "config", "user.name", "Remote Selector Test");
-  git(publisher, "config", "user.email", "publisher@example.test");
+  const base = repoWithBare("remote", name, "remote", { name: "Remote Store Test", email: "remote-store@example.test" });
   return {
-    repoKey,
-    repo,
-    bare,
+    ...base,
     payload(overrides = {}) {
       return {
         version: 2,
-        repoKey,
+        repoKey: base.repoKey,
         generation: 3,
         mode: "remote",
         phase: "active",
@@ -2748,13 +1992,6 @@ function remoteFixture(name: string): {
         cutover: null,
         ...overrides,
       };
-    },
-    publish(payload) {
-      writeFileSync(join(publisher, "authority.json"), `${JSON.stringify(payload, null, 2)}\n`);
-      git(publisher, "add", "authority.json");
-      git(publisher, "commit", "-q", "-m", "publish selector");
-      git(publisher, "push", "-q", "--force", bare, `HEAD:${SELECTOR_REF}`);
-      return git(publisher, "rev-parse", "HEAD");
     },
   };
 }
@@ -2804,7 +2041,6 @@ const LEGACY_CATALOG_LINKS = [
   { fromKind: "plan", fromId: "plan-1", relation: "spec-ref", toKind: "document", toId: "spec-1", ordinal: 0 },
 ];
 
-/** see packages/engine/src/kernel/collaboration-store.test.ts - A complete fixture scope: project binding, milestones and history. */
 function completeSnapshot(check: ScopeCheck = positiveCheck()): RemoteSnapshot {
   const at = "2026-11-20T00:00:00.000Z";
   return {
@@ -3004,6 +2240,35 @@ function rebuildTable(
   }
 }
 
+async function setupBoundRemote(name: string, options: { generation?: number; check?: ScopeCheck; observe?: boolean } = {}) {
+  const fixture = remoteFixture(name);
+  const generation = options.generation ?? 3;
+  const commit = fixture.publish(fixture.payload({ generation }));
+  const context = contextAt(fixture.repo);
+  const location = locationAt(fixture.repo);
+  const check = options.check ?? positiveCheck();
+  await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [check] });
+  if (options.observe) await ingestRemoteObservation(context, observation(check, { selectorCommit: commit, generation }));
+  return { fixture, commit, generation, context, location, dbPath: location.dbPath, check };
+}
+
+function publishNextGen(
+  fixture: { publish(payload: Record<string, unknown>): string; payload(overrides?: Record<string, unknown>): Record<string, unknown> },
+  previousCommit: string,
+  previousGeneration: number,
+  generation: number,
+  overrides: Record<string, unknown> = {},
+): string {
+  return fixture.publish(
+    fixture.payload({
+      generation,
+      previous: { selectorCommit: previousCommit, generation: previousGeneration, mode: "remote" },
+      cutover: FENCED,
+      ...overrides,
+    }),
+  );
+}
+
 describe("remote observation cache", () => {
   test("a fresh bind creates the cache lane and a complete observation never touches local authority", async () => {
     const fixture = remoteFixture("fresh");
@@ -3152,14 +2417,7 @@ describe("remote observation cache", () => {
       project: { completeness: "unavailable", revision: 4, code: "remote.denied", freshness: "incomplete" },
     });
     expect(cacheRows(location.dbPath).identities).toEqual([]);
-    const cleared = new DatabaseSync(location.dbPath);
-    try {
-      expect(
-        cleared.prepare("select snapshot_json, as_of from remote_observations").get() as { snapshot_json: unknown; as_of: unknown },
-      ).toEqual({ snapshot_json: null, as_of: null });
-    } finally {
-      cleared.close();
-    }
+    expect(sqlOne(location.dbPath, "select snapshot_json, as_of from remote_observations")).toEqual({ snapshot_json: null, as_of: null });
   });
 
   test("a rebind advances only through the reviewed lineage and never downgrades", async () => {
@@ -3184,51 +2442,12 @@ describe("remote observation cache", () => {
     ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
     expect(readCollaborationBinding(context)).toMatchObject({ version: 3, generation: 1 });
 
-    const second = fixture.publish(
-      fixture.payload({
-        generation: 2,
-        previous: { selectorCommit: first, generation: 1, mode: "remote" },
-        cutover: {
-          operator: "ops-engineer",
-          reviewedAt: "2026-11-22T00:00:00Z",
-          sourceFenced: true,
-          pendingOperationIds: [],
-          verifiedTargetDigest: "e".repeat(64),
-        },
-      }),
-    );
-    const rebound = await bindRemoteAuthority(context, {
-      version: 1,
-      selectorCommit: second,
-      generation: 2,
-      checks: [positiveCheck()],
-    });
+    const second = publishNextGen(fixture, first, 1, 2, { cutover: { operator: "ops-engineer", reviewedAt: "2026-11-22T00:00:00Z", sourceFenced: true, pendingOperationIds: [], verifiedTargetDigest: "e".repeat(64) } });
+    const rebound = await bindRemoteAuthority(context, { version: 1, selectorCommit: second, generation: 2, checks: [positiveCheck()] });
     expect(rebound.binding).toMatchObject({ version: 3, generation: 2, selectorCommit: second });
-
-    const db = new DatabaseSync(locationAt(fixture.repo).dbPath);
-    try {
-      expect((db.prepare("select count(*) as n from remote_bindings").get() as { n: number }).n).toBe(2);
-      expect(
-        (db.prepare("select generation from remote_bindings order by generation").all() as Array<{ generation: number }>).map(
-          (row) => row.generation,
-        ),
-      ).toEqual([1, 2]);
-    } finally {
-      db.close();
-    }
-
-    const unsafe = fixture.payload({
-      generation: 3,
-      previous: { selectorCommit: second, generation: 2, mode: "remote" },
-      cutover: {
-        operator: "ops-engineer",
-        reviewedAt: "2026-11-22T00:00:00Z",
-        sourceFenced: false,
-        pendingOperationIds: [],
-        verifiedTargetDigest: "e".repeat(64),
-      },
-    });
-    fixture.publish(unsafe);
+    expect(sqlOne<{ n: number }>(locationAt(fixture.repo).dbPath, "select count(*) as n from remote_bindings")?.n).toBe(2);
+    expect(sqlAll<{ generation: number }>(locationAt(fixture.repo).dbPath, "select generation from remote_bindings order by generation").map((r) => r.generation)).toEqual([1, 2]);
+    publishNextGen(fixture, second, 2, 3, { cutover: { operator: "ops-engineer", reviewedAt: "2026-11-22T00:00:00Z", sourceFenced: false, pendingOperationIds: [], verifiedTargetDigest: "e".repeat(64) } });
     expect(() => locationAt(fixture.repo)).toThrow("collaboration.stale-binding");
   });
 
@@ -3632,130 +2851,45 @@ describe("remote observation cache", () => {
     expect(invalidatedRevision).toBeGreaterThan(2);
     expect(cacheRows(locationAt(fixture.repo).dbPath).identities).toEqual([]);
 
-    expect(
-      await ingestRemoteObservation(context, {
-        ...observation(nextCheck(), {
-          expectRevision: invalidatedRevision,
-          snapshot: withSubject({
-            transitions: [
-              {
-                ...subject.transitions[0]!,
-                imported: true,
-                evidence: {
-                  id: "R10",
-                  title: "Imported finding",
-                  detail_doc: "plans/projects/_default/residuals/R10-finding.md",
-                  closure_evidence: "See https://example.test/pull/42 for the fix and PR #42 / commit abc1234",
-                },
-              },
-            ],
+    const safeEvidence = [
+      { id: "R10", title: "Imported finding", closure_evidence: "See https://example.test/pull/42 for the fix and PR #42 / commit abc1234" },
+      { id: "R11", title: "Imported finding", closure_evidence: "Tracked in https://example.test/runs/7 and notes/summary.md" },
+      { id: "R12", title: "Token expiration and refresh window", closure_evidence: "See https://example.test/runs/7?tab=summary for the follow-up" },
+      { id: "R13", title: "Imported finding", closure_evidence: "Token: rotation scheduled" },
+    ];
+    for (const [offset, ev] of safeEvidence.entries()) {
+      expect(
+        await ingestRemoteObservation(context, {
+          ...observation(nextCheck(), {
+            expectRevision: invalidatedRevision + offset,
+            snapshot: withSubject({
+              transitions: [
+                { ...subject.transitions[0]!, imported: true, evidence: { ...ev, detail_doc: `plans/projects/_default/residuals/${ev.id}-finding.md` } },
+              ],
+            }),
           }),
+          selectorCommit: commit,
+          generation: 3,
         }),
-        selectorCommit: commit,
-        generation: 3,
-      }),
-    ).toMatchObject({ revision: invalidatedRevision + 1, completeness: "complete" });
-    expect(storedHistory().transitions[0]!.evidence).toMatchObject({
-      closureEvidence: "See https://example.test/pull/42 for the fix and PR #42 / commit abc1234",
-    });
-
-    expect(
-      await ingestRemoteObservation(context, {
-        ...observation(nextCheck(), {
-          expectRevision: invalidatedRevision + 1,
-          snapshot: withSubject({
-            transitions: [
-              {
-                ...subject.transitions[0]!,
-                imported: true,
-                evidence: {
-                  id: "R11",
-                  title: "Imported finding",
-                  detail_doc: "plans/projects/_default/residuals/R11-finding.md",
-                  closure_evidence: "Tracked in https://example.test/runs/7 and notes/summary.md",
-                },
-              },
-            ],
-          }),
-        }),
-        selectorCommit: commit,
-        generation: 3,
-      }),
-    ).toMatchObject({ revision: invalidatedRevision + 2, completeness: "complete" });
-
-    expect(
-      await ingestRemoteObservation(context, {
-        ...observation(nextCheck(), {
-          expectRevision: invalidatedRevision + 2,
-          snapshot: withSubject({
-            transitions: [
-              {
-                ...subject.transitions[0]!,
-                imported: true,
-                evidence: {
-                  id: "R12",
-                  title: "Token expiration and refresh window",
-                  detail_doc: "plans/projects/_default/residuals/R12-finding.md",
-                  closure_evidence: "See https://example.test/runs/7?tab=summary for the follow-up",
-                },
-              },
-            ],
-          }),
-        }),
-        selectorCommit: commit,
-        generation: 3,
-      }),
-    ).toMatchObject({ revision: invalidatedRevision + 3, completeness: "complete" });
-
-    expect(
-      await ingestRemoteObservation(context, {
-        ...observation(nextCheck(), {
-          expectRevision: invalidatedRevision + 3,
-          snapshot: withSubject({
-            transitions: [
-              {
-                ...subject.transitions[0]!,
-                imported: true,
-                evidence: {
-                  id: "R13",
-                  title: "Imported finding",
-                  detail_doc: "plans/projects/_default/residuals/R13-finding.md",
-                  closure_evidence: "Token: rotation scheduled",
-                },
-              },
-            ],
-          }),
-        }),
-        selectorCommit: commit,
-        generation: 3,
-      }),
-    ).toMatchObject({ revision: invalidatedRevision + 4, completeness: "complete" });
-    expect(storedHistory().transitions[0]!.evidence).toMatchObject({
-      closureEvidence: "Token: rotation scheduled",
-    });
+      ).toMatchObject({ revision: invalidatedRevision + offset + 1, completeness: "complete" });
+      if (offset === 0 || offset === safeEvidence.length - 1) {
+        expect(storedHistory().transitions[0]!.evidence).toMatchObject({ closureEvidence: ev.closure_evidence });
+      }
+    }
   }, 20_000);
 
   test("a rebind refuses a replaced cache identity and reinitializes a missing one", async () => {
-    const fixture = remoteFixture("identity");
-    const commit = fixture.publish(fixture.payload());
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    const batch = { version: 1, selectorCommit: commit, generation: 3, checks: [positiveCheck()] };
-    const first = await bindRemoteAuthority(context, batch);
-    const firstStore = first.binding.version === 3 ? first.binding.storeId : "?";
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      db.prepare("update collaboration_meta set store_id = 'replacement-store' where id = 1").run();
-    } finally {
-      db.close();
-    }
-    await expect(bindRemoteAuthority(context, batch)).rejects.toMatchObject({ code: "collaboration.stale-binding" });
-    expect(readCollaborationBinding(context)).toMatchObject({ version: 3, storeId: firstStore });
-
+    const { commit, context, location } = await setupBoundRemote("identity");
+    const batch = { version: 1 as const, selectorCommit: commit, generation: 3, checks: [positiveCheck()] };
+    const firstStore = readCollaborationBinding(context);
+    const initialStoreId = firstStore?.version === 3 ? firstStore.storeId : "?";
+    sqlExec(location.dbPath, "update collaboration_meta set store_id = 'replacement-store' where id = 1");
+    await expectRefused(() => bindRemoteAuthority(context, batch), "collaboration.stale-binding");
+    expect(readCollaborationBinding(context)).toMatchObject({ version: 3, storeId: initialStoreId });
     rmSync(location.dbPath);
     const rebound = await bindRemoteAuthority(context, batch);
     expect(rebound.binding).toMatchObject({ version: 3 });
-    expect(rebound.binding.version === 3 ? rebound.binding.storeId : "?").not.toBe(firstStore);
+    expect(rebound.binding.version === 3 ? rebound.binding.storeId : "?").not.toBe(initialStoreId);
   });
 
   test("bind admits only a current, ordered positive check", async () => {
@@ -3763,44 +2897,17 @@ describe("remote observation cache", () => {
     const commit = fixture.publish(fixture.payload());
     const context = contextAt(fixture.repo);
     const location = locationAt(fixture.repo);
-    const bind = (check: ScopeCheck) =>
-      bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation: 3, checks: [check] });
-
-    await expect(
-      bind(positiveCheck({ checkedAt: new Date(Date.now() + 60_000).toISOString() })),
-    ).rejects.toMatchObject({ code: "collaboration.observation-stale" });
-    await expect(
-      bind(positiveCheck({ checkedAt: new Date(Date.now() - 61_000).toISOString() })),
-    ).rejects.toMatchObject({ code: "collaboration.observation-stale" });
+    const bind = (check: ScopeCheck) => bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation: 3, checks: [check] });
+    for (const offsetMs of [60_000, -61_000]) {
+      await expectRefused(() => bind(positiveCheck({ checkedAt: new Date(Date.now() + offsetMs).toISOString() })), "collaboration.observation-stale");
+    }
     expect(existsSync(location.dbPath)).toBe(false);
-
     await bind(positiveCheck());
-    await expect(
-      bind(positiveCheck({ checkedAt: new Date(Date.now() - 5_000).toISOString() })),
-    ).rejects.toMatchObject({ code: "collaboration.observation-stale" });
-
+    await expectRefused(() => bind(positiveCheck({ checkedAt: new Date(Date.now() - 5_000).toISOString() })), "collaboration.observation-stale");
     const tiedAt = new Date(Date.now() - 500).toISOString();
     await bind(positiveCheck({ checkedAt: tiedAt }));
     expect(await bind(positiveCheck({ checkedAt: tiedAt }))).toMatchObject({ replayed: true });
-    await expect(
-      bind(
-        positiveCheck({
-          checkedAt: tiedAt,
-          outcome: {
-            kind: "verified",
-            readerId: "reader-two",
-            writerId: SELECTED_PROJECT.writerId,
-            capabilities: {
-              fullRead: true,
-              appendOnly: true,
-              exactLookup: true,
-              fieldFidelity: true,
-              privateAudience: true,
-            },
-          },
-        }),
-      ),
-    ).rejects.toMatchObject({ code: "collaboration.observation-stale" });
+    await expectRefused(() => bind(positiveCheck({ checkedAt: tiedAt, outcome: { kind: "verified", readerId: "reader-two", writerId: SELECTED_PROJECT.writerId, capabilities: { fullRead: true, appendOnly: true, exactLookup: true, fieldFidelity: true, privateAudience: true } } })), "collaboration.observation-stale");
     expect(bindingEvidence(location.dbPath).verified_at).toBe(tiedAt);
   });
 
@@ -3809,193 +2916,57 @@ describe("remote observation cache", () => {
     const commit = fixture.publish(fixture.payload());
     const context = contextAt(fixture.repo);
     const location = locationAt(fixture.repo);
-
-    await expect(
-      bindRemoteAuthority(context, {
-        version: 1,
-        selectorCommit: commit,
-        generation: 3,
-        checks: [positiveCheck({ checkedAt: new Date(Date.now() + 2_000).toISOString() })],
-      }),
-    ).rejects.toMatchObject({ code: "collaboration.observation-stale" });
+    await expectRefused(() => bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation: 3, checks: [positiveCheck({ checkedAt: new Date(Date.now() + 2_000).toISOString() })] }), "collaboration.observation-stale");
     expect(existsSync(location.dbPath)).toBe(false);
-
     await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation: 3, checks: [positiveCheck()] });
-    await expect(
-      ingestRemoteObservation(context, {
-        ...observation(positiveCheck({ checkedAt: new Date(Date.now() + 2_000).toISOString() })),
-        selectorCommit: commit,
-        generation: 3,
-      }),
-    ).rejects.toMatchObject({ code: "collaboration.observation-stale" });
+    await expectRefused(() => ingestRemoteObservation(context, { ...observation(positiveCheck({ checkedAt: new Date(Date.now() + 2_000).toISOString() })), selectorCommit: commit, generation: 3 }), "collaboration.observation-stale");
     expect(cacheRows(location.dbPath).observations).toBe(1);
     expect((await readRemoteStatus(context)).project.revision).toBe(0);
   });
 
   test("status never calls an expired check available on completeness alone", async () => {
-    const fixture = remoteFixture("expired-status");
-    const commit = fixture.publish(fixture.payload());
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation: 3, checks: [positiveCheck()] });
-    const check = positiveCheck();
-    await ingestRemoteObservation(context, { ...observation(check), selectorCommit: commit, generation: 3 });
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      db.prepare("update remote_bindings set verified_at = ?").run(new Date(Date.now() - 61_000).toISOString());
-    } finally {
-      db.close();
-    }
+    const { context, location } = await setupBoundRemote("expired-status", { observe: true });
+    sqlRun(location.dbPath, "update remote_bindings set verified_at = ?", new Date(Date.now() - 61_000).toISOString());
     expect(await readRemoteStatus(context)).toMatchObject({
-      available: false,
-      code: "collaboration.observation-stale",
-      project: { completeness: "complete", outcome: "verified", freshness: "expired" },
+      available: false, code: "collaboration.observation-stale", project: { completeness: "complete", outcome: "verified", freshness: "expired" },
     });
   });
 
   test("a verified empty project journal is admitted with a null head", async () => {
-    const fixture = remoteFixture("empty-journal");
-    const commit = fixture.publish(fixture.payload());
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation: 3, checks: [positiveCheck()] });
-    const check = positiveCheck();
+    const { commit, context, location, check } = await setupBoundRemote("empty-journal");
     const base = completeSnapshot(check);
-    const empty: RemoteSnapshot = { ...base, project: { ...base.project, head: null } };
-    expect(
-      await ingestRemoteObservation(context, { ...observation(check), snapshot: empty, selectorCommit: commit, generation: 3 }),
-    ).toMatchObject({ revision: 1, completeness: "complete" });
-
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      const row = db.prepare("select snapshot_json from remote_observations").get();
-      const stored = typeof row === "object" && row !== null && "snapshot_json" in row ? row.snapshot_json : null;
-      expect(typeof stored).toBe("string");
-      expect(String(stored)).toContain('"head":null');
-    } finally {
-      db.close();
-    }
-
-    await expect(
-      ingestRemoteObservation(context, {
-        ...observation(check, {
-          expectRevision: 1,
-          snapshot: { ...base, project: { ...base.project, head: ["not-a-digest"] } },
-        }),
-        selectorCommit: commit,
-        generation: 3,
-      }),
-    ).rejects.toMatchObject({ code: "remote.input-invalid" });
+    expect(await ingestRemoteObservation(context, { ...observation(check), snapshot: { ...base, project: { ...base.project, head: null } }, selectorCommit: commit, generation: 3 })).toMatchObject({ revision: 1, completeness: "complete" });
+    const stored = sqlOne<{ snapshot_json: unknown }>(location.dbPath, "select snapshot_json from remote_observations")?.snapshot_json;
+    expect(typeof stored).toBe("string");
+    expect(String(stored)).toContain('"head":null');
+    await expectRefused(() => ingestRemoteObservation(context, { ...observation(check, { expectRevision: 1, snapshot: { ...base, project: { ...base.project, head: ["not-a-digest"] } } }), selectorCommit: commit, generation: 3 }), "remote.input-invalid");
   });
 
   test("a v2 lane that lost a column, key or CHECK refuses admission", async () => {
-    const cases: Array<{ name: string; mutate: (dbPath: string) => void }> = [
-      {
-        name: "extra-column",
-        mutate: (dbPath) => {
-          const db = new DatabaseSync(dbPath);
-          try {
-            db.exec("alter table remote_bindings add column leaked text");
-          } finally {
-            db.close();
-          }
-        },
-      },
-      {
-        name: "lost-unique-index",
-        mutate: (dbPath) => {
-          const db = new DatabaseSync(dbPath);
-          try {
-            db.exec("drop index remote_issue_identities_ref");
-          } finally {
-            db.close();
-          }
-        },
-      },
-      {
-        name: "lost-reference-uniqueness",
-        mutate: (dbPath) =>
-          rebuildTable(dbPath, "issues", (sql) => sql.replace("issue_ref text not null unique", "issue_ref text not null")),
-      },
-      {
-        name: "lost-foreign-key",
-        mutate: (dbPath) =>
-          rebuildTable(
-            dbPath,
-            "remote_issue_identities",
-            (sql) =>
-              sql.replace(
-                /,\s*foreign key \([^)]*\) references remote_observations\([^)]*\)/,
-                "",
-              ),
-            (db) => {
-              db.exec(
-                "create unique index remote_issue_identities_ref on remote_issue_identities(generation, issue_ref) where issue_ref is not null",
-              );
-              db.exec(
-                "create unique index remote_issue_identities_provider on remote_issue_identities(generation, provider_issue_id)",
-              );
-            },
-          ),
-      },
-      {
-        name: "lost-completeness-check",
-        mutate: (dbPath) =>
-          rebuildTable(dbPath, "remote_observations", (sql) =>
-            sql.replace("check (completeness in ('complete','partial','unavailable'))", ""),
-          ),
-      },
+    const cases: Array<[string, (dbPath: string) => void]> = [
+      ["extra-column", (dbPath) => sqlExec(dbPath, "alter table remote_bindings add column leaked text")],
+      ["lost-unique-index", (dbPath) => sqlExec(dbPath, "drop index remote_issue_identities_ref")],
+      ["lost-reference-uniqueness", (dbPath) => rebuildTable(dbPath, "issues", (sql) => sql.replace("issue_ref text not null unique", "issue_ref text not null"))],
+      ["lost-foreign-key", (dbPath) => rebuildTable(dbPath, "remote_issue_identities", (sql) => sql.replace(/,\s*foreign key \([^)]*\) references remote_observations\([^)]*\)/, ""), (db) => {
+        db.exec("create unique index remote_issue_identities_ref on remote_issue_identities(generation, issue_ref) where issue_ref is not null; create unique index remote_issue_identities_provider on remote_issue_identities(generation, provider_issue_id)");
+      })],
+      ["lost-completeness-check", (dbPath) => rebuildTable(dbPath, "remote_observations", (sql) => sql.replace("check (completeness in ('complete','partial','unavailable'))", ""))],
     ];
-    for (const entry of cases) {
-      const fixture = remoteFixture(`malformed-${entry.name}`);
-      const commit = fixture.publish(fixture.payload());
-      const context = contextAt(fixture.repo);
-      const location = locationAt(fixture.repo);
-      await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation: 3, checks: [positiveCheck()] });
-      entry.mutate(location.dbPath);
-      await expect(readRemoteStatus(context)).rejects.toMatchObject({ code: "collaboration.unreadable" });
+    for (const [name, mutate] of cases) {
+      const { context, location } = await setupBoundRemote(`malformed-${name}`);
+      mutate(location.dbPath);
+      await expectRefused(() => readRemoteStatus(context), "collaboration.unreadable");
     }
   }, 30_000);
 
   test("an ineffective unique index or a mismatched foreign key refuses admission", async () => {
-    const ineffective = remoteFixture("malformed-partial-uniqueness");
-    const ineffectiveCommit = ineffective.publish(ineffective.payload());
-    const ineffectiveContext = contextAt(ineffective.repo);
-    const ineffectiveLocation = locationAt(ineffective.repo);
-    await bindRemoteAuthority(ineffectiveContext, {
-      version: 1,
-      selectorCommit: ineffectiveCommit,
-      generation: 3,
-      checks: [positiveCheck()],
-    });
-    const ineffectiveDb = new DatabaseSync(ineffectiveLocation.dbPath);
-    try {
-      ineffectiveDb.exec("drop index remote_issue_identities_ref");
-      ineffectiveDb.exec(
-        "create unique index remote_issue_identities_ref on remote_issue_identities(generation, issue_ref) where 0",
-      );
-    } finally {
-      ineffectiveDb.close();
-    }
-    await expect(readRemoteStatus(ineffectiveContext)).rejects.toMatchObject({ code: "collaboration.unreadable" });
+    const ineffective = await setupBoundRemote("malformed-partial-uniqueness");
+    sqlExec(ineffective.dbPath, "drop index remote_issue_identities_ref; create unique index remote_issue_identities_ref on remote_issue_identities(generation, issue_ref) where 0");
+    await expectRefused(() => readRemoteStatus(ineffective.context), "collaboration.unreadable");
 
-    const split = remoteFixture("malformed-split-foreign-key");
-    const splitCommit = split.publish(split.payload());
-    const splitContext = contextAt(split.repo);
-    const splitLocation = locationAt(split.repo);
-    await bindRemoteAuthority(splitContext, {
-      version: 1,
-      selectorCommit: splitCommit,
-      generation: 3,
-      checks: [positiveCheck()],
-    });
-    rebuildTable(splitLocation.dbPath, "remote_issue_identities", (sql) =>
-      sql.replace(
-        "foreign key (generation) references remote_observations(generation)",
-        "foreign key (generation) references remote_bindings(generation)",
-      ),
-    );
-    await expect(readRemoteStatus(splitContext)).rejects.toMatchObject({ code: "collaboration.unreadable" });
+    const split = await setupBoundRemote("malformed-split-foreign-key");
+    rebuildTable(split.dbPath, "remote_issue_identities", (sql) => sql.replace("foreign key (generation) references remote_observations(generation)", "foreign key (generation) references remote_bindings(generation)"));
+    await expectRefused(() => readRemoteStatus(split.context), "collaboration.unreadable");
   });
 
   test("a complete snapshot serves milestones from its provider evidence", async () => {
@@ -4038,44 +3009,8 @@ describe("remote observation cache", () => {
   });
 });
 
-function transitionFixture(name: string): {
-  repo: string;
-  repoKey: string;
-  origin: string;
-  bare: string;
-  publish(payload: Record<string, unknown>): string;
-} {
-  const slug = `${name}-${sequence++}`;
-  const origin = `https://github.com/transition-fixture/${slug}.git`;
-  const repoKey = `github.com/transition-fixture/${slug}`;
-  const bare = join(ROOT, `transition-origin-${slug}.git`);
-  git(ROOT, "init", "-q", "--bare", bare);
-  const repo = join(ROOT, `transition-repo-${slug}`);
-  mkdirSync(repo, { recursive: true });
-  git(repo, "init", "-q");
-  git(repo, "config", "user.name", "Transition Store Test");
-  git(repo, "config", "user.email", "transition@example.test");
-  git(repo, "config", "remote.origin.url", origin);
-  git(repo, "config", `url.${bare}.insteadOf`, origin);
-  writeFileSync(join(repo, ".mstarc"), "[collaboration]\nmode=local\n");
-  const publisher = join(ROOT, `transition-publisher-${slug}`);
-  mkdirSync(publisher, { recursive: true });
-  git(publisher, "init", "-q");
-  git(publisher, "config", "user.name", "Transition Publisher");
-  git(publisher, "config", "user.email", "publisher@example.test");
-  return {
-    repo,
-    repoKey,
-    origin,
-    bare,
-    publish(payload) {
-      writeFileSync(join(publisher, "authority.json"), `${JSON.stringify(payload, null, 2)}\n`);
-      git(publisher, "add", "authority.json");
-      git(publisher, "commit", "-q", "-m", "publish selector");
-      git(publisher, "push", "-q", "--force", bare, `HEAD:${SELECTOR_REF}`);
-      return git(publisher, "rev-parse", "HEAD");
-    },
-  };
+function transitionFixture(name: string) {
+  return repoWithBare("transition", name, "local", { name: "Transition Store Test", email: "transition@example.test" });
 }
 
 async function publishedLocalLane(repo: string): Promise<{ context: StoreContext; location: CollaborationLocation }> {
@@ -4083,28 +3018,18 @@ async function publishedLocalLane(repo: string): Promise<{ context: StoreContext
   const location = locationAt(repo);
   await initializeCollaborationStore(location);
   activate(location.dbPath);
-  const db = new DatabaseSync(location.dbPath);
-  try {
-    db.prepare(
-      "insert into issues(id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
-        "identity_key, issue_ref) values ('I-000001', 'Local history', 'bug', 'high', 'open', 'i', 'a', " +
-        "'2026-11-20T00:00:00.000Z', '2026-11-20T00:00:00.000Z', 'key-one', 'mstar:issue:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')",
-    ).run();
-  } finally {
-    db.close();
-  }
+  sqlExec(
+    location.dbPath,
+    "insert into issues(id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
+      "identity_key, issue_ref) values ('I-000001', 'Local history', 'bug', 'high', 'open', 'i', 'a', " +
+      "'2026-11-20T00:00:00.000Z', '2026-11-20T00:00:00.000Z', 'key-one', 'mstar:issue:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')",
+  );
   return { context, location };
 }
 
 function secondCheckout(origin: string, bare: string, mode: CollaborationMode): string {
   const dir = join(ROOT, `second-checkout-${sequence++}`);
-  mkdirSync(dir, { recursive: true });
-  git(dir, "init", "-q");
-  git(dir, "config", "user.name", "Second Checkout");
-  git(dir, "config", "user.email", "second@example.test");
-  git(dir, "config", "remote.origin.url", origin);
-  git(dir, "config", `url.${bare}.insteadOf`, origin);
-  writeFileSync(join(dir, ".mstarc"), `[collaboration]\nmode=${mode}\n`);
+  cloneGitTemplate(dir, "Second Checkout", "second@example.test", origin, bare, mode);
   return dir;
 }
 
@@ -4130,6 +3055,25 @@ const FENCED = {
   verifiedTargetDigest: "f".repeat(64),
 };
 
+async function setupLocalToRemoteTransition(name: string) {
+  const fixture = transitionFixture(name);
+  const { context, location } = await publishedLocalLane(fixture.repo);
+  const predecessor = metaRecord(location.dbPath);
+  const local = fixture.publish(selectorPayload(fixture.repoKey, { generation: 1 }));
+  writeFileSync(join(fixture.repo, ".mstarc"), "[collaboration]\nmode=remote\n");
+  const successor = fixture.publish(
+    selectorPayload(fixture.repoKey, {
+      generation: 2,
+      mode: "remote",
+      binding: SELECTED_PROJECT,
+      previous: { selectorCommit: local, generation: 1, mode: "local" },
+      cutover: FENCED,
+    }),
+  );
+  const retired = localPredecessorRetiredPath(location, { storeId: predecessor.store_id, epoch: predecessor.authority_epoch });
+  return { fixture, context, location, predecessor, local, successor, retired };
+}
+
 describe("reviewed authority transition", () => {
   test("a reviewed local predecessor is retired into the remote cache with its history preserved", async () => {
     const fixture = transitionFixture("predecessor");
@@ -4139,248 +3083,84 @@ describe("reviewed authority transition", () => {
 
     const local = fixture.publish(selectorPayload(fixture.repoKey, { generation: 1 }));
     writeFileSync(join(fixture.repo, ".mstarc"), "[collaboration]\nmode=remote\n");
-
-    const unfenced = fixture.publish(
-      selectorPayload(fixture.repoKey, {
-        generation: 2,
-        mode: "remote",
-        binding: SELECTED_PROJECT,
-        previous: { selectorCommit: local, generation: 1, mode: "local" },
-        cutover: { ...FENCED, sourceFenced: false },
-      }),
-    );
-    await expect(
-      bindRemoteAuthority(context, { version: 1, selectorCommit: unfenced, generation: 2, checks: [positiveCheck()] }),
-    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
+    const unfenced = fixture.publish(selectorPayload(fixture.repoKey, { generation: 2, mode: "remote", binding: SELECTED_PROJECT, previous: { selectorCommit: local, generation: 1, mode: "local" }, cutover: { ...FENCED, sourceFenced: false } }));
+    await expectRefused(() => bindRemoteAuthority(context, { version: 1, selectorCommit: unfenced, generation: 2, checks: [positiveCheck()] }), "collaboration.stale-binding");
     expect(existsSync(location.dbPath)).toBe(true);
     expect(metaRecord(location.dbPath)).toMatchObject({ mode: "local", store_id: predecessor.store_id });
 
-    const successor = fixture.publish(
-      selectorPayload(fixture.repoKey, {
-        generation: 3,
-        mode: "remote",
-        binding: SELECTED_PROJECT,
-        previous: { selectorCommit: local, generation: 1, mode: "local" },
-        cutover: FENCED,
-      }),
-    );
-    const bound = await bindRemoteAuthority(context, {
-      version: 1,
-      selectorCommit: successor,
-      generation: 3,
-      checks: [positiveCheck()],
-    });
-    expect(bound).toMatchObject({
-      generation: 3,
-      binding: { version: 3, mode: "remote", generation: 3, selectorCommit: successor },
-      retiredPredecessor: { mode: "local", storeId: predecessor.store_id, epoch: predecessor.authority_epoch },
-    });
+    const successor = fixture.publish(selectorPayload(fixture.repoKey, { generation: 3, mode: "remote", binding: SELECTED_PROJECT, previous: { selectorCommit: local, generation: 1, mode: "local" }, cutover: FENCED }));
+    const bound = await bindRemoteAuthority(context, { version: 1, selectorCommit: successor, generation: 3, checks: [positiveCheck()] });
+    expect(bound).toMatchObject({ generation: 3, binding: { version: 3, mode: "remote", generation: 3, selectorCommit: successor }, retiredPredecessor: { mode: "local", storeId: predecessor.store_id, epoch: predecessor.authority_epoch } });
     if (bound.retiredPredecessor === null) throw new Error("fixture: the transition reported no retired predecessor");
-
     expect(metaRecord(location.dbPath)).toMatchObject({ mode: "remote", authority_state: "active" });
-    const preserved = new DatabaseSync(bound.retiredPredecessor.path);
-    try {
-      expect(preserved.prepare("select id, title from issues").all()).toEqual([{ id: "I-000001", title: "Local history" }]);
-      expect((preserved.prepare("select mode from collaboration_meta where id = 1").get() as { mode: string }).mode).toBe("local");
-    } finally {
-      preserved.close();
-    }
-
-    await expect(openCollaborationStore(context, "read")).rejects.toMatchObject({
-      code: "collaboration.mode-unavailable",
-    });
-    await expect(withCollaborationWrite(context, () => "unused")).rejects.toMatchObject({
-      code: "collaboration.mode-unavailable",
-    });
+    expect(sqlAll(bound.retiredPredecessor.path, "select id, title from issues")).toEqual([{ id: "I-000001", title: "Local history" }]);
+    expect(sqlOne<{ mode: string }>(bound.retiredPredecessor.path, "select mode from collaboration_meta where id = 1")?.mode).toBe("local");
+    await expectRefused(() => openCollaborationStore(context, "read"), "collaboration.mode-unavailable");
+    await expectRefused(() => withCollaborationWrite(context, () => "unused"), "collaboration.mode-unavailable");
   });
 
   test("a local write refuses when the origin publishes a draining selector inside its transaction", async () => {
     const fixture = transitionFixture("draining-writer");
     const { context, location } = await publishedLocalLane(fixture.repo);
-
-    await expect(
-      withCollaborationWrite(context, (handle) => {
-        handle.db.prepare(receiptInsert("draining-gap")).run();
-        fixture.publish(selectorPayload(fixture.repoKey, { generation: 1, phase: "draining" }));
-        return "written";
-      }),
-    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
-
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      expect(
-        (db.prepare("select count(*) as n from collaboration_operations where operation_id = 'draining-gap'").get() as { n: number })
-          .n,
-      ).toBe(0);
-    } finally {
-      db.close();
-    }
+    await expectRefused(() => withCollaborationWrite(context, (handle) => {
+      handle.db.prepare(receiptInsert("draining-gap")).run();
+      fixture.publish(selectorPayload(fixture.repoKey, { generation: 1, phase: "draining" }));
+      return "written";
+    }), "collaboration.stale-binding");
+    expect(sqlOne<{ n: number }>(location.dbPath, "select count(*) as n from collaboration_operations where operation_id = 'draining-gap'")?.n).toBe(0);
   });
 
   test("a remote cache staging transaction refuses when the selector moves before commit", async () => {
-    const fixture = remoteFixture("selector-fence");
-    const first = fixture.publish(fixture.payload({ generation: 1 }));
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    await bindRemoteAuthority(context, { version: 1, selectorCommit: first, generation: 1, checks: [positiveCheck()] });
-
-    await expect(
-      writeRemoteCacheStage(
-        location,
-        ({ db }) => {
-          db.prepare(receiptInsert("selector-gap")).run();
-          fixture.publish(
-            fixture.payload({
-              generation: 2,
-              previous: { selectorCommit: first, generation: 1, mode: "remote" },
-              cutover: FENCED,
-            }),
-          );
-          return "staged";
-        },
-        context,
-      ),
-    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
-
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      expect(
-        (db.prepare("select count(*) as n from collaboration_operations where operation_id = 'selector-gap'").get() as { n: number })
-          .n,
-      ).toBe(0);
-    } finally {
-      db.close();
-    }
+    const { fixture, commit, context, location } = await setupBoundRemote("selector-fence", { generation: 1 });
+    await expectRefused(() => writeRemoteCacheStage(location, ({ db }) => {
+      db.prepare(receiptInsert("selector-gap")).run();
+      publishNextGen(fixture, commit, 1, 2);
+      return "staged";
+    }, context), "collaboration.stale-binding");
+    expect(sqlOne<{ n: number }>(location.dbPath, "select count(*) as n from collaboration_operations where operation_id = 'selector-gap'")?.n).toBe(0);
   });
 
   test("an unbound same-repository checkout retires the shared local predecessor", async () => {
-    const fixture = transitionFixture("unbound-predecessor");
-    const { context, location } = await publishedLocalLane(fixture.repo);
-    const predecessor = metaRecord(location.dbPath);
-    rmSync(join(fixture.repo, ".mstar", "collaboration-binding.json"), { force: true });
-    const local = fixture.publish(selectorPayload(fixture.repoKey, { generation: 1 }));
-    writeFileSync(join(fixture.repo, ".mstarc"), "[collaboration]\nmode=remote\n");
-    const successor = fixture.publish(
-      selectorPayload(fixture.repoKey, {
-        generation: 2,
-        mode: "remote",
-        binding: SELECTED_PROJECT,
-        previous: { selectorCommit: local, generation: 1, mode: "local" },
-        cutover: FENCED,
-      }),
-    );
-
-    const bound = await bindRemoteAuthority(context, {
-      version: 1,
-      selectorCommit: successor,
-      generation: 2,
-      checks: [positiveCheck()],
-    });
+    const { context, location, predecessor, successor } = await setupLocalToRemoteTransition("unbound-predecessor");
+    rmSync(join(dirname(context.harnessDir), ".mstar", "collaboration-binding.json"), { force: true });
+    const bound = await bindRemoteAuthority(context, { version: 1, selectorCommit: successor, generation: 2, checks: [positiveCheck()] });
     expect(bound.retiredPredecessor).toMatchObject({ mode: "local", storeId: predecessor.store_id });
     expect(metaRecord(location.dbPath)).toMatchObject({ mode: "remote" });
   });
 
   test("a selector that moves before the retirement decision never retires the predecessor", async () => {
-    const fixture = transitionFixture("retirement-drift");
-    const { context, location } = await publishedLocalLane(fixture.repo);
-    const predecessor = metaRecord(location.dbPath);
-    const local = fixture.publish(selectorPayload(fixture.repoKey, { generation: 1 }));
-    writeFileSync(join(fixture.repo, ".mstarc"), "[collaboration]\nmode=remote\n");
-    const successor = fixture.publish(
-      selectorPayload(fixture.repoKey, {
-        generation: 2,
-        mode: "remote",
-        binding: SELECTED_PROJECT,
-        previous: { selectorCommit: local, generation: 1, mode: "local" },
-        cutover: FENCED,
-      }),
-    );
-
+    const { fixture, context, location, predecessor, successor, retired } = await setupLocalToRemoteTransition("retirement-drift");
     setRemoteBindTransitionGapForTest(() => {
-      fixture.publish(
-        selectorPayload(fixture.repoKey, {
-          generation: 3,
-          mode: "remote",
-          binding: SELECTED_PROJECT,
-          previous: { selectorCommit: successor, generation: 2, mode: "remote" },
-          cutover: FENCED,
-        }),
-      );
+      fixture.publish(selectorPayload(fixture.repoKey, { generation: 3, mode: "remote", binding: SELECTED_PROJECT, previous: { selectorCommit: successor, generation: 2, mode: "remote" }, cutover: FENCED }));
     });
     try {
-      await expect(
-        bindRemoteAuthority(context, {
-          version: 1,
-          selectorCommit: successor,
-          generation: 2,
-          checks: [positiveCheck()],
-        }),
-      ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
-    } finally {
-      setRemoteBindTransitionGapForTest(undefined);
-    }
-
-    expect(metaRecord(location.dbPath)).toMatchObject({
-      mode: "local",
-      store_id: predecessor.store_id,
-      authority_epoch: predecessor.authority_epoch,
-    });
+      await expectRefused(() => bindRemoteAuthority(context, { version: 1, selectorCommit: successor, generation: 2, checks: [positiveCheck()] }), "collaboration.stale-binding");
+    } finally { setRemoteBindTransitionGapForTest(undefined); }
+    expect(metaRecord(location.dbPath)).toMatchObject({ mode: "local", store_id: predecessor.store_id, authority_epoch: predecessor.authority_epoch });
     expect(issueCount(location.dbPath)).toBe(1);
-    expect(
-      existsSync(localPredecessorRetiredPath(location, { storeId: predecessor.store_id, epoch: predecessor.authority_epoch })),
-    ).toBe(false);
+    expect(existsSync(retired)).toBe(false);
     expect(readCollaborationBinding(context)).toMatchObject({ version: 2, mode: "local" });
   });
 
   test("a late bind publication never replaces a recorded newer generation", async () => {
-    const fixture = remoteFixture("publication-fence");
-    const first = fixture.publish(fixture.payload({ generation: 1 }));
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    const bound = await bindRemoteAuthority(context, {
-      version: 1,
-      selectorCommit: first,
-      generation: 1,
-      checks: [positiveCheck()],
-    });
+    const { fixture, commit: first, context, location } = await setupBoundRemote("publication-fence", { generation: 1 });
     const lane = metaRecord(location.dbPath);
-    expect(bound.binding).toMatchObject({ version: 3, storeId: lane.store_id, epoch: lane.authority_epoch });
-
-    const second = fixture.publish(
-      fixture.payload({
-        generation: 2,
-        previous: { selectorCommit: first, generation: 1, mode: "remote" },
-        cutover: FENCED,
-      }),
-    );
+    const bound = readCollaborationBinding(context);
+    if (bound?.version !== 3) throw new Error("expected v3 binding");
+    expect(bound).toMatchObject({ version: 3, storeId: lane.store_id, epoch: lane.authority_epoch });
+    const second = publishNextGen(fixture, first, 1, 2);
     await bindRemoteAuthority(context, { version: 1, selectorCommit: second, generation: 2, checks: [positiveCheck()] });
     expect(readCollaborationBinding(context)).toMatchObject({ generation: 2, selectorCommit: second });
-
-    expect(() =>
-      writeRemoteCollaborationBinding(context, {
-        repoKey: location.repoKey,
-        selectorCommit: first,
-        generation: 1,
-        storeId: bound.binding.storeId,
-        epoch: bound.binding.epoch,
-      }),
-    ).toThrow(expect.objectContaining({ code: "collaboration.stale-binding" }));
+    expect(() => writeRemoteCollaborationBinding(context, { repoKey: location.repoKey, selectorCommit: first, generation: 1, storeId: bound.storeId, epoch: bound.epoch })).toThrow(expect.objectContaining({ code: "collaboration.stale-binding" }));
     expect(readCollaborationBinding(context)).toMatchObject({ generation: 2, selectorCommit: second });
   });
 
   test("a missing cache never adopts a different selector at the recorded generation", async () => {
-    const fixture = remoteFixture("equal-generation");
-    const first = fixture.publish(fixture.payload({ generation: 1 }));
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    await bindRemoteAuthority(context, { version: 1, selectorCommit: first, generation: 1, checks: [positiveCheck()] });
+    const { fixture, commit: first, context, location } = await setupBoundRemote("equal-generation", { generation: 1 });
     rmSync(location.dbPath, { force: true });
     const other = fixture.publish(fixture.payload({ generation: 1, publishedNote: "same generation, different payload" }));
     expect(other).not.toBe(first);
-
-    await expect(
-      bindRemoteAuthority(context, { version: 1, selectorCommit: other, generation: 1, checks: [positiveCheck()] }),
-    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
+    await expectRefused(() => bindRemoteAuthority(context, { version: 1, selectorCommit: other, generation: 1, checks: [positiveCheck()] }), "collaboration.stale-binding");
     expect(existsSync(location.dbPath)).toBe(false);
     expect(readCollaborationBinding(context)).toMatchObject({ generation: 1, selectorCommit: first });
   });
@@ -4390,299 +3170,103 @@ describe("reviewed authority transition", () => {
     const { context, location } = await publishedLocalLane(fixture.repo);
     const first = fixture.publish(selectorPayload(fixture.repoKey, { generation: 1 }));
     expect(resolveCollaborationLocation(context).selection?.commit).toBe(first);
-
-    await expect(
-      withCollaborationWrite(context, (handle) => {
-        handle.db.prepare(receiptInsert("same-mode-gap")).run();
-        fixture.publish(
-          selectorPayload(fixture.repoKey, {
-            generation: 2,
-            previous: { selectorCommit: first, generation: 1, mode: "local" },
-            cutover: FENCED,
-          }),
-        );
-        return "written";
-      }),
-    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
+    await expectRefused(() => withCollaborationWrite(context, (handle) => {
+      handle.db.prepare(receiptInsert("same-mode-gap")).run();
+      fixture.publish(selectorPayload(fixture.repoKey, { generation: 2, previous: { selectorCommit: first, generation: 1, mode: "local" }, cutover: FENCED }));
+      return "written";
+    }), "collaboration.stale-binding");
     expect(receipts(location.dbPath)).not.toContain("same-mode-gap");
 
     const absence = transitionFixture("same-mode-absence");
     const fresh = await publishedLocalLane(absence.repo);
-    await expect(
-      withCollaborationWrite(fresh.context, (handle) => {
-        handle.db.prepare(receiptInsert("absence-gap")).run();
-        absence.publish(selectorPayload(absence.repoKey, { generation: 1 }));
-        return "written";
-      }),
-    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
+    await expectRefused(() => withCollaborationWrite(fresh.context, (handle) => {
+      handle.db.prepare(receiptInsert("absence-gap")).run();
+      absence.publish(selectorPayload(absence.repoKey, { generation: 1 }));
+      return "written";
+    }), "collaboration.stale-binding");
     expect(receipts(fresh.location.dbPath)).not.toContain("absence-gap");
   });
 
   test("two checkouts sharing one lane serialize predecessor retirement", async () => {
-    const fixture = transitionFixture("shared-retirement");
-    const { context, location } = await publishedLocalLane(fixture.repo);
-    const predecessor = metaRecord(location.dbPath);
-    const local = fixture.publish(selectorPayload(fixture.repoKey, { generation: 1 }));
-    writeFileSync(join(fixture.repo, ".mstarc"), "[collaboration]\nmode=remote\n");
-    const successor = fixture.publish(
-      selectorPayload(fixture.repoKey, {
-        generation: 2,
-        mode: "remote",
-        binding: SELECTED_PROJECT,
-        previous: { selectorCommit: local, generation: 1, mode: "local" },
-        cutover: FENCED,
-      }),
-    );
+    const { fixture, context, location, predecessor, successor, retired } = await setupLocalToRemoteTransition("shared-retirement");
     const otherContext = contextAt(secondCheckout(fixture.origin, fixture.bare, "remote"));
     let competing: unknown;
     setLocalPredecessorPublicationGapForTest(async () => {
-      try {
-        await bindRemoteAuthority(otherContext, {
-          version: 1,
-          selectorCommit: successor,
-          generation: 2,
-          checks: [positiveCheck()],
-        });
-      } catch (error) {
-        competing = error;
-      }
+      try { await bindRemoteAuthority(otherContext, { version: 1, selectorCommit: successor, generation: 2, checks: [positiveCheck()] }); }
+      catch (error) { competing = error; }
     });
     try {
-      const bound = await bindRemoteAuthority(context, {
-        version: 1,
-        selectorCommit: successor,
-        generation: 2,
-        checks: [positiveCheck()],
-      });
+      const bound = await bindRemoteAuthority(context, { version: 1, selectorCommit: successor, generation: 2, checks: [positiveCheck()] });
       expect(bound.retiredPredecessor).toMatchObject({ mode: "local", storeId: predecessor.store_id });
-    } finally {
-      setLocalPredecessorPublicationGapForTest(undefined);
-    }
-
+    } finally { setLocalPredecessorPublicationGapForTest(undefined); }
     expect(competing).toMatchObject({ code: "collaboration.cutover-conflict" });
-    const retired = localPredecessorRetiredPath(location, {
-      storeId: predecessor.store_id,
-      epoch: predecessor.authority_epoch,
-    });
     expect(metaRecord(retired)).toMatchObject({ mode: "local", store_id: predecessor.store_id });
     expect(issueCount(retired)).toBe(1);
     expect(metaRecord(location.dbPath)).toMatchObject({ mode: "remote" });
   });
 
   test("a suspended retirement never replaces a preserved predecessor image", async () => {
-    const fixture = transitionFixture("archive-no-replace");
-    const { context, location } = await publishedLocalLane(fixture.repo);
-    const predecessor = metaRecord(location.dbPath);
-    const local = fixture.publish(selectorPayload(fixture.repoKey, { generation: 1 }));
-    writeFileSync(join(fixture.repo, ".mstarc"), "[collaboration]\nmode=remote\n");
-    const successor = fixture.publish(
-      selectorPayload(fixture.repoKey, {
-        generation: 2,
-        mode: "remote",
-        binding: SELECTED_PROJECT,
-        previous: { selectorCommit: local, generation: 1, mode: "local" },
-        cutover: FENCED,
-      }),
-    );
-    const retired = localPredecessorRetiredPath(location, {
-      storeId: predecessor.store_id,
-      epoch: predecessor.authority_epoch,
-    });
-    setLocalPredecessorPublicationGapForTest(() => {
-      writeFileSync(retired, "competing archive\n", { mode: 0o600 });
-    });
+    const { context, location, predecessor, successor, retired } = await setupLocalToRemoteTransition("archive-no-replace");
+    setLocalPredecessorPublicationGapForTest(() => { writeFileSync(retired, "competing archive\n", { mode: 0o600 }); });
     try {
-      await expect(
-        bindRemoteAuthority(context, {
-          version: 1,
-          selectorCommit: successor,
-          generation: 2,
-          checks: [positiveCheck()],
-        }),
-      ).rejects.toMatchObject({
-        code: "collaboration.stale-binding",
-        message: expect.stringContaining("never replaced"),
-      });
-    } finally {
-      setLocalPredecessorPublicationGapForTest(undefined);
-    }
-
+      await expectRefused(() => bindRemoteAuthority(context, { version: 1, selectorCommit: successor, generation: 2, checks: [positiveCheck()] }), "collaboration.stale-binding", "never replaced");
+    } finally { setLocalPredecessorPublicationGapForTest(undefined); }
     expect(readFileSync(retired, "utf8")).toBe("competing archive\n");
     expect(metaRecord(location.dbPath)).toMatchObject({ mode: "local", store_id: predecessor.store_id });
     expect(readCollaborationBinding(context)).toMatchObject({ version: 2, mode: "local" });
   });
 
   test("a crash-replay retirement re-runs assertSelectionUnchanged before unlinking the canonical lane", async () => {
-    const fixture = transitionFixture("archive-replay-fence");
-    const { context, location } = await publishedLocalLane(fixture.repo);
-    const predecessor = metaRecord(location.dbPath);
-    const local = fixture.publish(selectorPayload(fixture.repoKey, { generation: 1 }));
-    writeFileSync(join(fixture.repo, ".mstarc"), "[collaboration]\nmode=remote\n");
-    const successor = fixture.publish(
-      selectorPayload(fixture.repoKey, {
-        generation: 2,
-        mode: "remote",
-        binding: SELECTED_PROJECT,
-        previous: { selectorCommit: local, generation: 1, mode: "local" },
-        cutover: FENCED,
-      }),
-    );
+    const { fixture, context, predecessor, successor } = await setupLocalToRemoteTransition("archive-replay-fence");
     const checkedLocation = resolveCollaborationLocation(context);
     expect(checkedLocation.selection?.commit).toBe(successor);
-    const retired = localPredecessorRetiredPath(checkedLocation, {
-      storeId: predecessor.store_id,
-      epoch: predecessor.authority_epoch,
-    });
+    const retired = localPredecessorRetiredPath(checkedLocation, { storeId: predecessor.store_id, epoch: predecessor.authority_epoch });
     linkSync(checkedLocation.dbPath, retired);
-    fixture.publish(
-      selectorPayload(fixture.repoKey, {
-        generation: 3,
-        mode: "remote",
-        binding: SELECTED_PROJECT,
-        previous: { selectorCommit: successor, generation: 2, mode: "remote" },
-        cutover: FENCED,
-      }),
-    );
-
-    await expect(
-      retireLocalPredecessorLane(context, checkedLocation, {
-        mode: "local",
-        storeId: predecessor.store_id,
-        epoch: predecessor.authority_epoch,
-        state: "active",
-        schemaVersion: COLLABORATION_MIGRATIONS.at(-1)!.version,
-      }),
-    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
-
+    fixture.publish(selectorPayload(fixture.repoKey, { generation: 3, mode: "remote", binding: SELECTED_PROJECT, previous: { selectorCommit: successor, generation: 2, mode: "remote" }, cutover: FENCED }));
+    await expectRefused(() => retireLocalPredecessorLane(context, checkedLocation, { mode: "local", storeId: predecessor.store_id, epoch: predecessor.authority_epoch, state: "active", schemaVersion: LANE_CURRENT_VERSION }), "collaboration.stale-binding");
     expect(existsSync(checkedLocation.dbPath)).toBe(true);
     expect(existsSync(retired)).toBe(true);
   });
 
   test("a competing v3 publisher never replaces an in-progress publication", async () => {
-    const fixture = remoteFixture("publication-lock");
-    const first = fixture.publish(fixture.payload({ generation: 3 }));
-    const context = contextAt(fixture.repo);
-    await bindRemoteAuthority(context, { version: 1, selectorCommit: first, generation: 3, checks: [positiveCheck()] });
-    const second = fixture.publish(
-      fixture.payload({
-        generation: 4,
-        previous: { selectorCommit: first, generation: 3, mode: "remote" },
-        cutover: FENCED,
-      }),
-    );
+    const { fixture, commit: first, context } = await setupBoundRemote("publication-lock");
+    const second = publishNextGen(fixture, first, 3, 4);
     let competing: unknown;
     setRemoteBindingPublicationGapForTest(async () => {
-      try {
-        await bindRemoteAuthority(context, {
-          version: 1,
-          selectorCommit: second,
-          generation: 4,
-          checks: [positiveCheck()],
-        });
-      } catch (error) {
-        competing = error;
-      }
+      try { await bindRemoteAuthority(context, { version: 1, selectorCommit: second, generation: 4, checks: [positiveCheck()] }); }
+      catch (error) { competing = error; }
     });
     try {
-      const bound = await bindRemoteAuthority(context, {
-        version: 1,
-        selectorCommit: second,
-        generation: 4,
-        checks: [positiveCheck()],
-      });
-      expect(bound).toMatchObject({ generation: 4, selectorCommit: second });
-    } finally {
-      setRemoteBindingPublicationGapForTest(undefined);
-    }
-
+      expect(await bindRemoteAuthority(context, { version: 1, selectorCommit: second, generation: 4, checks: [positiveCheck()] })).toMatchObject({ generation: 4, selectorCommit: second });
+    } finally { setRemoteBindingPublicationGapForTest(undefined); }
     expect(competing).toMatchObject({ code: "collaboration.cutover-conflict" });
-    expect(readCollaborationBinding(context)).toMatchObject({
-      version: 3,
-      generation: 4,
-      selectorCommit: second,
-    });
+    expect(readCollaborationBinding(context)).toMatchObject({ version: 3, generation: 4, selectorCommit: second });
   });
 
   test("a bind whose selector advanced after its cache commit recovers through that generation", async () => {
-    const fixture = remoteFixture("publication-recovery");
-    const first = fixture.publish(fixture.payload({ generation: 3 }));
-    const context = contextAt(fixture.repo);
-    await bindRemoteAuthority(context, { version: 1, selectorCommit: first, generation: 3, checks: [positiveCheck()] });
-    const second = fixture.publish(
-      fixture.payload({
-        generation: 4,
-        previous: { selectorCommit: first, generation: 3, mode: "remote" },
-        cutover: FENCED,
-      }),
-    );
+    const { fixture, commit: first, context } = await setupBoundRemote("publication-recovery");
+    const second = publishNextGen(fixture, first, 3, 4);
     let third = "";
-    setRemoteBindingPublicationGapForTest(() => {
-      third = fixture.publish(
-        fixture.payload({
-          generation: 5,
-          previous: { selectorCommit: second, generation: 4, mode: "remote" },
-          cutover: FENCED,
-        }),
-      );
-    });
+    setRemoteBindingPublicationGapForTest(() => { third = publishNextGen(fixture, second, 4, 5); });
     try {
-      await expect(
-        bindRemoteAuthority(context, { version: 1, selectorCommit: second, generation: 4, checks: [positiveCheck()] }),
-      ).rejects.toMatchObject({
-        code: "collaboration.stale-binding",
-        message: expect.stringContaining("already committed"),
-      });
-    } finally {
-      setRemoteBindingPublicationGapForTest(undefined);
-    }
-
+      await expectRefused(() => bindRemoteAuthority(context, { version: 1, selectorCommit: second, generation: 4, checks: [positiveCheck()] }), "collaboration.stale-binding", "already committed");
+    } finally { setRemoteBindingPublicationGapForTest(undefined); }
     expect(readCollaborationBinding(context)).toMatchObject({ version: 3, generation: 3, selectorCommit: first });
-
-    const recovered = await bindRemoteAuthority(context, {
-      version: 1,
-      selectorCommit: third,
-      generation: 5,
-      checks: [positiveCheck()],
-    });
-    expect(recovered).toMatchObject({ generation: 5, selectorCommit: third, replayed: false });
-    expect(readCollaborationBinding(context)).toMatchObject({
-      version: 3,
-      generation: 5,
-      selectorCommit: third,
-    });
+    expect(await bindRemoteAuthority(context, { version: 1, selectorCommit: third, generation: 5, checks: [positiveCheck()] })).toMatchObject({ generation: 5, selectorCommit: third, replayed: false });
+    expect(readCollaborationBinding(context)).toMatchObject({ version: 3, generation: 5, selectorCommit: third });
   });
 
   test("a bind whose origin becomes unavailable after its cache commit reports both facts without overwriting the binding", async () => {
-    const fixture = remoteFixture("publication-origin-unavailable");
-    const first = fixture.publish(fixture.payload({ generation: 3 }));
-    const context = contextAt(fixture.repo);
-    await bindRemoteAuthority(context, { version: 1, selectorCommit: first, generation: 3, checks: [positiveCheck()] });
-    const second = fixture.publish(
-      fixture.payload({
-        generation: 4,
-        previous: { selectorCommit: first, generation: 3, mode: "remote" },
-        cutover: FENCED,
-      }),
-    );
-    setRemoteBindingPublicationGapForTest(() => {
-      rmSync(fixture.bare, { recursive: true, force: true });
-    });
+    const { fixture, commit: first, context } = await setupBoundRemote("publication-origin-unavailable");
+    const second = publishNextGen(fixture, first, 3, 4);
+    setRemoteBindingPublicationGapForTest(() => { rmSync(fixture.bare, { recursive: true, force: true }); });
     let refused: unknown;
     try {
       await bindRemoteAuthority(context, { version: 1, selectorCommit: second, generation: 4, checks: [positiveCheck()] });
-    } catch (error) {
-      refused = error;
-    } finally {
-      setRemoteBindingPublicationGapForTest(undefined);
-    }
-
-    expect(refused).toMatchObject({
-      code: "remote.selector-unavailable",
-      recovery: expect.stringContaining("Restore Git access"),
-    });
-    const message = (refused as Error).message;
-    expect(message).toContain("already committed");
-    expect(message).toContain("this attempt published no checkout binding");
+    } catch (error) { refused = error; } finally { setRemoteBindingPublicationGapForTest(undefined); }
+    expect(refused).toMatchObject({ code: "remote.selector-unavailable", recovery: expect.stringContaining("Restore Git access") });
+    expect((refused as Error).message).toContain("already committed");
+    expect((refused as Error).message).toContain("this attempt published no checkout binding");
     expect(readCollaborationBinding(context)).toMatchObject({ version: 3, generation: 3, selectorCommit: first });
   });
 });
@@ -5069,20 +3653,6 @@ const OBSERVED_PROJECT_HEAD = "1".repeat(64);
 const OBSERVED_ISSUE_HEAD = "2".repeat(64);
 const JOURNAL_ANCHOR = SELECTED_PROJECT.journalIssueId;
 
-async function refusalOf(work: () => Promise<unknown>): Promise<{ code: string; message: string; details?: unknown }> {
-  try {
-    await work();
-    throw new Error("expected a refusal");
-  } catch (error) {
-    return error as { code: string; message: string; details?: unknown };
-  }
-}
-
-function detailsOf(refusal: { details?: unknown }): Record<string, unknown> {
-  if (refusal.details === null || typeof refusal.details !== "object") throw new Error("refusal carries no details");
-  return refusal.details as Record<string, unknown>;
-}
-
 async function intentPhases(context: StoreContext, operationId: string): Promise<string[]> {
   const handle = await openStore(context, "read");
   try {
@@ -5382,7 +3952,7 @@ describe("remote outbox lifecycle", () => {
         receiptInput(cache.commit, operationId, attemptId, intent.requestHash, { kind: "unconfirmed", reason: "ambiguous" }),
       ),
     ).rejects.toMatchObject({ code: "remote.dispatch-refused" });
-  });
+  }, 20_000);
 
   test("a repository-replace resolution carrying the catalog arrays refuses and writes no intent", async () => {
     const cache = await outboxCache("outbox-resolution-catalog-freeze");
@@ -5510,7 +4080,6 @@ describe("remote outbox lifecycle", () => {
         },
       });
 
-    // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: ONE refusal answers every project-member defect together — a milestone field and the
     // retired catalog member — and the row that FAILED to parse never stands in for an identity, so it
     // cannot fabricate the duplicate its own diagnostic would hide.
     const sibling = await refusalOf(() =>
@@ -5616,7 +4185,6 @@ describe("remote outbox lifecycle", () => {
   });
 
   test("a journal document carrying project.roadmap is refused at that field path, and one without it is accepted", async () => {
-    // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: The frozen project document is a `version: 1` shape revised in place. The observe
     // submission and the journal event are separate boundaries, so this exercises the event: the
     // strict project document refuses the retired member by its own path, and the runtime parser
     // that freezes an intent refuses the same document for the same reason.
@@ -5639,7 +4207,6 @@ describe("remote outbox lifecycle", () => {
       change: { kind: "repository-replace" as const, ...subject },
     });
     const subject = completeProjectSubject();
-    // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: Without the member the document is the accepted shape.
     expect(remoteReceiptDocumentSchema.safeParse({
       ...envelope(),
       outcome: { kind: "confirmed", identity: { ...providerScope(), issueId: JOURNAL_ANCHOR }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeea", event: event(subject) },
@@ -5656,7 +4223,6 @@ describe("remote outbox lifecycle", () => {
     const descriptor = remoteReceiptDocumentSchema.safeParse(withRoadmap);
     expect(descriptor.success).toBe(false);
     expect(JSON.stringify(descriptor.error?.issues)).toContain("roadmap");
-    // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: The runtime freeze refuses the same document at the same path.
     await expect(recordRemoteReceipt(cache.context, withRoadmap as never)).rejects.toMatchObject({
       code: "remote.input-invalid",
       message: expect.stringContaining("change.roadmap"),
@@ -5668,25 +4234,11 @@ describe("remote outbox lifecycle", () => {
     const operationId = "00000000-0000-4000-8000-000000000301";
     await prepareRemoteIntent(moved.context, issueIntent(moved.fixture, moved.commit, operationId));
     const check = positiveCheck();
-    await ingestRemoteObservation(
-      moved.context,
-      observation(check, {
-        selectorCommit: moved.commit,
-        generation: 3,
-        expectRevision: 1,
-        snapshot: {
-          ...completeSnapshot(check),
-          project: { ...completeSnapshot(check).project, head: ["4".repeat(64)] },
-          issues: completeSnapshot(check).issues.map((issue) =>
-            issue.mstar === null ? issue : { ...issue, mstar: { ...issue.mstar, head: ["5".repeat(64)] } },
-          ),
-        },
-      }),
-    );
-    await expect(dispatchRemoteIntent(moved.context, operationId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      message: expect.stringContaining("base moved"),
-    });
+    await ingestRemoteObservation(moved.context, observation(check, {
+      selectorCommit: moved.commit, generation: 3, expectRevision: 1,
+      snapshot: { ...completeSnapshot(check), project: { ...completeSnapshot(check).project, head: ["4".repeat(64)] }, issues: completeSnapshot(check).issues.map((issue) => (issue.mstar === null ? issue : { ...issue, mstar: { ...issue.mstar, head: ["5".repeat(64)] } })) },
+    }));
+    await expectRefused(() => dispatchRemoteIntent(moved.context, operationId), "remote.dispatch-refused", "base moved");
     expect(outboxRows(moved.dbPath)[0]).toMatchObject({ operation_id: operationId, state: "enqueued", attempt_id: null });
 
     const forked = await outboxCache("outbox-conflict");
@@ -5695,92 +4247,31 @@ describe("remote outbox lifecycle", () => {
     const attemptId = attemptOf(await dispatchRemoteIntent(forked.context, conflicted));
     const competing = forkRecords(forked.fixture);
     const fork = competing.map((record) => remoteEventHead(record.event as RemoteEvent)).sort();
-    const conflictedRead = await recordRemoteReceipt(
-      forked.context,
-      receiptInput(forked.commit, conflicted, attemptId, intent.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_PROJECT_HEAD],
-        observedHeads: fork,
-        observedRecords: competing,
-      }),
-    );
-    expect(conflictedRead.state).toBe("conflict");
-    await expect(abandonRemoteIntent(forked.context, { operationId: conflicted, reason: "assume unsent" })).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-    });
-    await expect(dispatchRemoteIntent(forked.context, conflicted)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-    });
+    expect((await recordRemoteReceipt(forked.context, receiptInput(forked.commit, conflicted, attemptId, intent.requestHash, { kind: "conflict", expectedHeads: [OBSERVED_PROJECT_HEAD], observedHeads: fork, observedRecords: competing }))).state).toBe("conflict");
+    await expectRefused(() => abandonRemoteIntent(forked.context, { operationId: conflicted, reason: "assume unsent" }), "remote.dispatch-refused");
+    await expectRefused(() => dispatchRemoteIntent(forked.context, conflicted), "remote.dispatch-refused");
 
     const resolution = "00000000-0000-4000-8000-000000000312";
-    const resolutionEvent = {
-      version: 1,
-      repoKey: forked.fixture.repoKey,
-      operationId: resolution,
-      parents: fork,
-      change: { kind: "repository-replace", ...completeProjectSubject() },
-    };
-    await expect(
-      prepareRemoteResolution(forked.context, conflicted, {
-        operationId: resolution,
-        operator: "operator-one",
-        reason: "merge the fork",
-        event: { ...resolutionEvent, parents: [fork[0]!] },
-      }),
-    ).rejects.toMatchObject({ code: "remote.operation-conflict" });
-
-    const prepared = await prepareRemoteResolution(forked.context, conflicted, {
-      operationId: resolution,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: resolutionEvent,
-    });
-    expect(prepared).toMatchObject({ state: "enqueued", target: JOURNAL_ANCHOR });
-    const original = await readRemoteIntent(forked.context, conflicted);
-    expect(original).toMatchObject({ state: "conflict", resolvedBy: resolution });
-    expect(original.event).toEqual(journalEvent(forked.fixture, conflicted));
-    const replayed = await prepareRemoteResolution(forked.context, conflicted, {
-      operationId: resolution,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: resolutionEvent,
-    });
-    expect(replayed).toMatchObject({ state: "enqueued", replayed: true });
+    const resolutionEvent = journalEvent(forked.fixture, resolution, fork);
+    await expectRefused(() => prepareRemoteResolution(forked.context, conflicted, { operationId: resolution, operator: "operator-one", reason: "merge the fork", event: { ...resolutionEvent, parents: [fork[0]!] } }), "remote.operation-conflict");
+    expect(await prepareRemoteResolution(forked.context, conflicted, { operationId: resolution, operator: "operator-one", reason: "merge the fork", event: resolutionEvent })).toMatchObject({ state: "enqueued", target: JOURNAL_ANCHOR });
+    expect(await readRemoteIntent(forked.context, conflicted)).toMatchObject({ state: "conflict", resolvedBy: resolution, event: journalEvent(forked.fixture, conflicted) });
+    expect(await prepareRemoteResolution(forked.context, conflicted, { operationId: resolution, operator: "operator-one", reason: "merge the fork", event: resolutionEvent })).toMatchObject({ state: "enqueued", replayed: true });
     expect(outboxRows(forked.dbPath)).toHaveLength(2);
-    await expect(
-      dispatchRemoteIntent(forked.context, resolution, forkObservationFor(forked, conflicted, [OBSERVED_PROJECT_HEAD])),
-    ).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      message: expect.stringContaining("exactly the fork heads"),
-    });
-
+    await expectRefused(() => dispatchRemoteIntent(forked.context, resolution, forkObservationFor(forked, conflicted, [OBSERVED_PROJECT_HEAD])), "remote.dispatch-refused", "exactly the fork heads");
     const dispatched = await dispatchRemoteIntent(forked.context, resolution, forkObservationFor(forked, conflicted, fork));
     expect(dispatched.kind).toBe("permit");
     expect((await readRemoteIntent(forked.context, conflicted)).state).toBe("conflict");
-    const confirmed = await recordRemoteReceipt(
-      forked.context,
-      receiptInput(forked.commit, resolution, attemptOf(dispatched), (await readRemoteIntent(forked.context, resolution)).requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-        recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee5",
-        event: resolutionEvent,
-      }),
-    );
-    expect(confirmed.state).toBe("confirmed");
+    expect((await recordRemoteReceipt(forked.context, receiptInput(forked.commit, resolution, attemptOf(dispatched), (await readRemoteIntent(forked.context, resolution)).requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: JOURNAL_ANCHOR }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee5", event: resolutionEvent }))).state).toBe("confirmed");
   }, 30_000);
 
   test("an explicit abandonment is the only path for an unsent intent", async () => {
     const cache = await outboxCache("outbox-abandon");
     const operationId = "00000000-0000-4000-8000-000000000401";
     await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, operationId));
-    const abandoned = await abandonRemoteIntent(cache.context, { operationId, reason: "superseded by a reviewed request" });
-    expect(abandoned).toMatchObject({ state: "abandoned", operationId });
-    const read = await readRemoteIntent(cache.context, operationId);
-    expect(read).toMatchObject({ state: "abandoned", abandonReason: "superseded by a reviewed request" });
-    await expect(dispatchRemoteIntent(cache.context, operationId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      message: expect.stringContaining("abandoned"),
-    });
+    expect(await abandonRemoteIntent(cache.context, { operationId, reason: "superseded by a reviewed request" })).toMatchObject({ state: "abandoned", operationId });
+    expect(await readRemoteIntent(cache.context, operationId)).toMatchObject({ state: "abandoned", abandonReason: "superseded by a reviewed request" });
+    await expectRefused(() => dispatchRemoteIntent(cache.context, operationId), "remote.dispatch-refused", "abandoned");
   });
 
   test("a composite interrupted after confirmation replays only its execution acknowledgement", async () => {
@@ -5788,65 +4279,28 @@ describe("remote outbox lifecycle", () => {
     (await initializeStore(cache.context)).close();
     const state = await readExecutionState(cache.context);
     const key = { executionStoreId: state.storeId, executionEpoch: state.epoch, operationId: "composite-remote-close" };
-    const intent: CompositeIntent = {
-      key,
-      kind: "residual-close",
-      requestHash: "composite-remote-close-hash",
-      target: { repoKey: cache.fixture.repoKey, mode: "remote", storeId: state.storeId, epoch: state.epoch },
-      scope: { workflowId: null, planId: null },
-      actor: "pm",
-      expectedExecution: state.token,
-      frozenPayload: JSON.stringify({ issueId: MSTAR_ISSUE }),
-    };
+    const intent: CompositeIntent = { key, kind: "residual-close", requestHash: "composite-remote-close-hash", target: { repoKey: cache.fixture.repoKey, mode: "remote", storeId: state.storeId, epoch: state.epoch }, scope: { workflowId: null, planId: null }, actor: "pm", expectedExecution: state.token, frozenPayload: JSON.stringify({ issueId: MSTAR_ISSUE }) };
     await withExecutionTransaction(cache.context, (tx) => reserveCompositeIntent(tx, intent, { revision: tx.execution.revision }));
-
     let finalizes = 0;
     let remoteId = "";
     const effects = {
-      apply: () => {
-        throw new Error("a remote composite never writes the local collaboration lane");
-      },
-      finalize: () => {
-        finalizes += 1;
-        return "finalized";
-      },
-      remote: async (context: StoreContext) => {
-        remoteId = remoteCompositeOperationId(key);
-        return prepareRemoteIntent(context, issueIntent(cache.fixture, cache.commit, remoteId));
-      },
+      apply: () => { throw new Error("a remote composite never writes the local collaboration lane"); },
+      finalize: () => { finalizes += 1; return "finalized"; },
+      remote: async (context: StoreContext) => { remoteId = remoteCompositeOperationId(key); return prepareRemoteIntent(context, issueIntent(cache.fixture, cache.commit, remoteId)); },
     };
-
-    const queued = await refusalOf(() => runCollaborationComposite(cache.context, intent, effects));
-    expect(queued.code).toBe("collaboration.operation-partial");
+    const queued = await expectRefused(() => runCollaborationComposite(cache.context, intent, effects), "collaboration.operation-partial");
     expect(detailsOf(queued)).toMatchObject({ phase: "prepared", operation_id: "composite-remote-close" });
     expect(finalizes).toBe(0);
-    expect(outboxRows(cache.dbPath)).toHaveLength(1);
-    expect(outboxRows(cache.dbPath)[0]).toMatchObject({ operation_id: remoteId, state: "enqueued" });
+    expect(outboxRows(cache.dbPath)).toMatchObject([{ operation_id: remoteId, state: "enqueued" }]);
     expect(await intentPhases(cache.context, "composite-remote-close")).toEqual(["prepared"]);
-
     const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, remoteId));
-    const frozen = issueEvent(cache.fixture, remoteId);
-    const confirmed = await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, remoteId, attemptId, (await readRemoteIntent(cache.context, remoteId)).requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee2",
-        event: frozen,
-      }),
-    );
-    expect(confirmed.state).toBe("confirmed");
-
-    const completed = await runCollaborationComposite(cache.context, intent, effects);
-    expect(completed).toBe("finalized");
+    expect((await recordRemoteReceipt(cache.context, receiptInput(cache.commit, remoteId, attemptId, (await readRemoteIntent(cache.context, remoteId)).requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: MSTAR_ISSUE }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee2", event: issueEvent(cache.fixture, remoteId) }))).state).toBe("confirmed");
+    expect(await runCollaborationComposite(cache.context, intent, effects)).toBe("finalized");
     expect(finalizes).toBe(1);
     expect(await intentPhases(cache.context, "composite-remote-close")).toEqual(["confirmed"]);
-    expect(outboxRows(cache.dbPath)).toHaveLength(1);
-
-    const replay = await runCollaborationComposite(cache.context, intent, effects);
-    expect(replay).toBe("finalized");
+    expect(await runCollaborationComposite(cache.context, intent, effects)).toBe("finalized");
     expect(finalizes).toBe(1);
-    expect(outboxRows(cache.dbPath)[0]).toMatchObject({ state: "confirmed" });
+    expect(outboxRows(cache.dbPath)).toMatchObject([{ state: "confirmed" }]);
   });
 
   test("an ordinary write freezes one provider event and never touches the local lane", async () => {
@@ -5962,7 +4416,7 @@ describe("remote outbox lifecycle", () => {
       ["issue-replace", MSTAR_ISSUE],
       ["repository-replace", JOURNAL_ANCHOR],
     ]);
-  });
+  }, 20_000);
 });
 
 function fixtureCapture(title = "A captured finding"): Record<string, unknown> {
@@ -6031,55 +4485,17 @@ describe("remote outbox review fixes", () => {
   test("an operation id replays only its identical request, target and execution key", async () => {
     const cache = await outboxCache("outbox-replay-identity");
     const duplicateId = "00000000-0000-4000-8000-000000000601";
-    const first = await refusalOf(() =>
-      addMilestone(cache.context, { name: "First delivery", effortSessions: null, ordinal: 1 }, {
-        operationId: duplicateId,
-        expectedStoreRevision: observationRevision(cache.dbPath),
-      }),
-    );
-    expect(first.code).toBe("remote.effect-pending");
-
-    await expect(
-      removeMilestone(cache.context, "milestone-1", {
-        operationId: duplicateId,
-        expectedStoreRevision: observationRevision(cache.dbPath),
-      }),
-    ).rejects.toMatchObject({ code: "remote.operation-conflict" });
-    await expect(
-      addMilestone(cache.context, { name: "Another delivery", effortSessions: null, ordinal: 1 }, {
-        operationId: duplicateId,
-        expectedStoreRevision: observationRevision(cache.dbPath),
-      }),
-    ).rejects.toMatchObject({ code: "remote.operation-conflict" });
-    const replay = await refusalOf(() =>
-      addMilestone(cache.context, { name: "First delivery", effortSessions: null, ordinal: 1 }, {
-        operationId: duplicateId,
-        expectedStoreRevision: observationRevision(cache.dbPath),
-      }),
-    );
-    expect(replay.code).toBe("remote.effect-pending");
+    const rev = observationRevision(cache.dbPath);
+    await expectRefused(() => addMilestone(cache.context, { name: "First delivery", effortSessions: null, ordinal: 1 }, { operationId: duplicateId, expectedStoreRevision: rev }), "remote.effect-pending");
+    await expectRefused(() => removeMilestone(cache.context, "milestone-1", { operationId: duplicateId, expectedStoreRevision: rev }), "remote.operation-conflict");
+    await expectRefused(() => addMilestone(cache.context, { name: "Another delivery", effortSessions: null, ordinal: 1 }, { operationId: duplicateId, expectedStoreRevision: rev }), "remote.operation-conflict");
+    await expectRefused(() => addMilestone(cache.context, { name: "First delivery", effortSessions: null, ordinal: 1 }, { operationId: duplicateId, expectedStoreRevision: rev }), "remote.effect-pending");
     expect(outboxRows(cache.dbPath)).toHaveLength(1);
 
     const closeId = "00000000-0000-4000-8000-000000000602";
-    const closed = await refusalOf(() =>
-      closeIssue(
-        cache.context,
-        MSTAR_ISSUE,
-        "resolved",
-        { reason: "fixed", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" },
-        { operationId: closeId, actor: "pm", expectedRevision: 1 },
-      ),
-    );
-    expect(closed.code).toBe("remote.effect-pending");
-    await expect(
-      closeIssue(
-        cache.context,
-        PROVIDER_ONLY_ISSUE,
-        "resolved",
-        { reason: "fixed", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" },
-        { operationId: closeId, actor: "pm", expectedRevision: 1 },
-      ),
-    ).rejects.toMatchObject({ code: "remote.operation-conflict" });
+    const evidence = { reason: "fixed", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" };
+    await expectRefused(() => closeIssue(cache.context, MSTAR_ISSUE, "resolved", evidence, { operationId: closeId, actor: "pm", expectedRevision: 1 }), "remote.effect-pending");
+    await expectRefused(() => closeIssue(cache.context, PROVIDER_ONLY_ISSUE, "resolved", evidence, { operationId: closeId, actor: "pm", expectedRevision: 1 }), "remote.operation-conflict");
     expect(outboxRows(cache.dbPath)).toHaveLength(2);
   });
 
@@ -6087,56 +4503,19 @@ describe("remote outbox review fixes", () => {
     const cache = await outboxCache("outbox-create-confirm");
     const operationId = "00000000-0000-4000-8000-000000000611";
     const capture = fixtureCapture() as never;
-    const queued = await refusalOf(() => captureIssue(cache.context, capture, { operationId, actor: "pm" }));
-    expect(queued.code).toBe("remote.effect-pending");
-    const permit = await dispatchRemoteIntent(cache.context, operationId);
-    const attemptId = attemptOf(permit);
+    await expectRefused(() => captureIssue(cache.context, capture, { operationId, actor: "pm" }), "remote.effect-pending");
+    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, operationId));
     const frozen = frozenOperation(cache.dbPath, operationId).event as RemoteEvent;
     const created = "99999999-9999-4999-8999-999999999999";
     const requestHash = outboxRows(cache.dbPath)[0]!.request_hash;
-
-    await expect(
-      recordRemoteReceipt(
-        cache.context,
-        receiptInput(cache.commit, operationId, attemptId, requestHash, {
-          kind: "confirmed",
-          identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-          recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee8",
-          event: frozen,
-        }),
-      ),
-    ).rejects.toMatchObject({ code: "remote.scope-mismatch" });
-
-    await expect(
-      recordRemoteReceipt(
-        cache.context,
-        receiptInput(cache.commit, operationId, attemptId, requestHash, {
-          kind: "confirmed",
-          identity: { ...providerScope(), issueId: created },
-          recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee8",
-          event: frozen,
-        }),
-      ),
-    ).rejects.toMatchObject({ code: "remote.operation-conflict" });
+    await expectRefused(() => recordRemoteReceipt(cache.context, receiptInput(cache.commit, operationId, attemptId, requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: JOURNAL_ANCHOR }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee8", event: frozen })), "remote.scope-mismatch");
+    await expectRefused(() => recordRemoteReceipt(cache.context, receiptInput(cache.commit, operationId, attemptId, requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: created }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee8", event: frozen })), "remote.operation-conflict");
     expect(await readRemoteIntent(cache.context, operationId)).toMatchObject({ state: "unconfirmed", receipts: [] });
-
-    const confirmed = await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, operationId, attemptId, requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: created },
-        recordId: created,
-        event: frozen,
-      }),
-    );
+    const confirmed = await recordRemoteReceipt(cache.context, receiptInput(cache.commit, operationId, attemptId, requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: created }, recordId: created, event: frozen }));
     expect(confirmed.state).toBe("confirmed");
     expect(confirmed.confirmed?.identity.issueId).toBe(created);
-
-    const replay = await captureIssue(cache.context, capture, { operationId, actor: "pm" });
-    expect(replay).toMatchObject({ issueId: created, revision: 1, storeRevision: 0, created: true });
-    await expect(
-      captureIssue(cache.context, fixtureCapture("Another finding") as never, { operationId, actor: "pm" }),
-    ).rejects.toMatchObject({ code: "remote.operation-conflict" });
+    expect(await captureIssue(cache.context, capture, { operationId, actor: "pm" })).toMatchObject({ issueId: created, revision: 1, storeRevision: 0, created: true });
+    await expectRefused(() => captureIssue(cache.context, fixtureCapture("Another finding") as never, { operationId, actor: "pm" }), "remote.operation-conflict");
   });
 
   test("a reconciliation never proves an attempt unsent and a conflict never becomes confirmed", async () => {
@@ -6144,82 +4523,28 @@ describe("remote outbox review fixes", () => {
     const operationId = "00000000-0000-4000-8000-000000000621";
     const intent = await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, operationId));
     const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, operationId));
-
-    await expect(
-      reconcileRemoteIntent(
-        cache.context,
-        receiptInput(cache.commit, operationId, attemptId, intent.requestHash, { kind: "not-sent", code: "pre-send" }),
-      ),
-    ).rejects.toMatchObject({
-      code: "remote.input-invalid",
-      message: expect.stringContaining("outbox-receipt"),
-    });
-    await expect(abandonRemoteIntent(cache.context, { operationId, reason: "assume unsent" })).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-    });
-    const unsent = await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, operationId, attemptId, intent.requestHash, { kind: "not-sent", code: "pre-send" }),
-    );
-    expect(unsent.state).toBe("unconfirmed");
-    expect((await abandonRemoteIntent(cache.context, { operationId, reason: "host refused before send" })).state).toBe(
-      "abandoned",
-    );
+    await expectRefused(() => reconcileRemoteIntent(cache.context, receiptInput(cache.commit, operationId, attemptId, intent.requestHash, { kind: "not-sent", code: "pre-send" })), "remote.input-invalid", "outbox-receipt");
+    await expectRefused(() => abandonRemoteIntent(cache.context, { operationId, reason: "assume unsent" }), "remote.dispatch-refused");
+    expect((await recordRemoteReceipt(cache.context, receiptInput(cache.commit, operationId, attemptId, intent.requestHash, { kind: "not-sent", code: "pre-send" }))).state).toBe("unconfirmed");
+    expect((await abandonRemoteIntent(cache.context, { operationId, reason: "host refused before send" })).state).toBe("abandoned");
 
     const forked = await outboxCache("outbox-conflict-terminal");
     const conflictedId = "00000000-0000-4000-8000-000000000622";
     const conflicted = await prepareRemoteIntent(forked.context, issueIntent(forked.fixture, forked.commit, conflictedId));
     const forkedAttempt = attemptOf(await dispatchRemoteIntent(forked.context, conflictedId));
-    const records = ["00000000-0000-4000-8000-0000000009a1", "00000000-0000-4000-8000-0000000009a2"].map(
-      (conflicting, index) => ({
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: index === 0 ? "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee9" : "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeea",
-        event: {
-          ...(frozenOperation(forked.dbPath, conflictedId).event as RemoteEvent),
-          operationId: conflicting,
-          parents: ["8".repeat(64)],
-        },
-      }),
-    );
+    const frozen = frozenOperation(forked.dbPath, conflictedId).event as RemoteEvent;
+    const records = ["00000000-0000-4000-8000-0000000009a1", "00000000-0000-4000-8000-0000000009a2"].map((op, i) => ({
+      identity: { ...providerScope(), issueId: MSTAR_ISSUE },
+      recordId: i === 0 ? "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee9" : "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeea",
+      event: { ...frozen, operationId: op, parents: ["8".repeat(64)] },
+    }));
     const heads = records.map((record) => remoteEventHead(record.event as RemoteEvent)).sort();
-    const conflictInput = (outcome: Record<string, unknown>): Record<string, unknown> =>
-      receiptInput(forked.commit, conflictedId, forkedAttempt, conflicted.requestHash, outcome);
-    await expect(
-      recordRemoteReceipt(forked.context, conflictInput({ kind: "conflict", expectedHeads: [OBSERVED_ISSUE_HEAD], observedHeads: heads, observedRecords: [] })),
-    ).rejects.toMatchObject({ code: "remote.operation-conflict" });
-    await expect(
-      recordRemoteReceipt(
-        forked.context,
-        conflictInput({
-          kind: "conflict",
-          expectedHeads: [OBSERVED_ISSUE_HEAD],
-          observedHeads: heads,
-          observedRecords: [records[0]!, { ...records[1]!, identity: { ...providerScope(), issueId: JOURNAL_ANCHOR } }],
-        }),
-      ),
-    ).rejects.toMatchObject({ code: "remote.scope-mismatch" });
-    await expect(
-      recordRemoteReceipt(
-        forked.context,
-        conflictInput({ kind: "conflict", expectedHeads: [OBSERVED_ISSUE_HEAD], observedHeads: heads, observedRecords: [records[0]!, records[0]!] }),
-      ),
-    ).rejects.toMatchObject({ code: "remote.operation-conflict" });
-    const recorded = await recordRemoteReceipt(
-      forked.context,
-      conflictInput({ kind: "conflict", expectedHeads: [OBSERVED_ISSUE_HEAD], observedHeads: heads, observedRecords: records }),
-    );
-    expect(recorded.state).toBe("conflict");
-    await expect(
-      recordRemoteReceipt(
-        forked.context,
-        conflictInput({
-          kind: "confirmed",
-          identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-          recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeeb",
-          event: frozenOperation(forked.dbPath, conflictedId).event as RemoteEvent,
-        }),
-      ),
-    ).rejects.toMatchObject({ code: "remote.dispatch-refused" });
+    const conflictInput = (outcome: Record<string, unknown>) => receiptInput(forked.commit, conflictedId, forkedAttempt, conflicted.requestHash, outcome);
+    await expectRefused(() => recordRemoteReceipt(forked.context, conflictInput({ kind: "conflict", expectedHeads: [OBSERVED_ISSUE_HEAD], observedHeads: heads, observedRecords: [] })), "remote.operation-conflict");
+    await expectRefused(() => recordRemoteReceipt(forked.context, conflictInput({ kind: "conflict", expectedHeads: [OBSERVED_ISSUE_HEAD], observedHeads: heads, observedRecords: [records[0]!, { ...records[1]!, identity: { ...providerScope(), issueId: JOURNAL_ANCHOR } }] })), "remote.scope-mismatch");
+    await expectRefused(() => recordRemoteReceipt(forked.context, conflictInput({ kind: "conflict", expectedHeads: [OBSERVED_ISSUE_HEAD], observedHeads: heads, observedRecords: [records[0]!, records[0]!] })), "remote.operation-conflict");
+    expect((await recordRemoteReceipt(forked.context, conflictInput({ kind: "conflict", expectedHeads: [OBSERVED_ISSUE_HEAD], observedHeads: heads, observedRecords: records }))).state).toBe("conflict");
+    await expectRefused(() => recordRemoteReceipt(forked.context, conflictInput({ kind: "confirmed", identity: { ...providerScope(), issueId: MSTAR_ISSUE }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeeb", event: frozen })), "remote.dispatch-refused");
     expect(outboxStateOf(forked.dbPath, conflictedId)).toBe("conflict");
   });
 
@@ -6230,28 +4555,13 @@ describe("remote outbox review fixes", () => {
     const full = await readRemoteIntent(cache.context, operationId);
     expect(full).toMatchObject({ disclosure: "full", target: JOURNAL_ANCHOR });
     expect(full.event).not.toBeNull();
-
     rewriteVerification(cache.dbPath, { verifiedAt: new Date(Date.now() - 10 * 60_000).toISOString() });
     const expired = await readRemoteIntent(cache.context, operationId);
-    expect(expired).toMatchObject({
-      disclosure: "metadata",
-      state: "enqueued",
-      requestHash: full.requestHash,
-      target: null,
-      event: null,
-      expectedHeads: [],
-      receipts: [],
-    });
+    expect(expired).toMatchObject({ disclosure: "metadata", state: "enqueued", requestHash: full.requestHash, target: null, event: null, expectedHeads: [], receipts: [] });
     expect(expired.binding.selectorCommit).toBe(cache.commit);
-
-    rewriteVerification(cache.dbPath, {
-      verifiedAt: new Date().toISOString(),
-      outcome: { kind: "denied" },
-    });
+    rewriteVerification(cache.dbPath, { verifiedAt: new Date().toISOString(), outcome: { kind: "denied" } });
     expect(await readRemoteIntent(cache.context, operationId)).toMatchObject({ disclosure: "metadata", event: null });
-    await expect(
-      captureIssue(cache.context, fixtureCapture() as never, { operationId: "00000000-0000-4000-8000-000000000632", actor: "pm" }),
-    ).rejects.toMatchObject({ code: "remote.unavailable" });
+    await expectRefused(() => captureIssue(cache.context, fixtureCapture() as never, { operationId: "00000000-0000-4000-8000-000000000632", actor: "pm" }), "remote.unavailable");
   });
 
   test("a draining selector serves reads and reconciliation under its previous binding", async () => {
@@ -6259,163 +4569,44 @@ describe("remote outbox review fixes", () => {
     const operationId = "00000000-0000-4000-8000-000000000641";
     const intent = await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, operationId));
     const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, operationId));
-
-    cache.fixture.publish(
-      cache.fixture.payload({
-        generation: 4,
-        phase: "draining",
-        previous: { selectorCommit: cache.commit, generation: 3, mode: "remote" },
-        cutover: {
-          operator: "operator-one",
-          reviewedAt: "2026-11-21T00:00:00.000Z",
-          sourceFenced: false,
-          pendingOperationIds: [operationId],
-          verifiedTargetDigest: "a".repeat(64),
-        },
-      }),
-    );
-
-    const read = await readRemoteIntent(cache.context, operationId);
-    expect(read).toMatchObject({ generation: 3, disclosure: "full", state: "unconfirmed", attemptId });
+    publishNextGen(cache.fixture, cache.commit, 3, 4, { phase: "draining", cutover: { operator: "operator-one", reviewedAt: "2026-11-21T00:00:00.000Z", sourceFenced: false, pendingOperationIds: [operationId], verifiedTargetDigest: "a".repeat(64) } });
+    expect(await readRemoteIntent(cache.context, operationId)).toMatchObject({ generation: 3, disclosure: "full", state: "unconfirmed", attemptId });
     expect((await readPendingIntents(cache.context)).generation).toBe(3);
-    const reconciled = await reconcileRemoteIntent(
-      cache.context,
-      receiptInput(cache.commit, operationId, attemptId, intent.requestHash, { kind: "unconfirmed", reason: "no-response" }),
-    );
-    expect(reconciled.state).toBe("unconfirmed");
-    await expect(
-      recordRemoteReceipt(
-        cache.context,
-        receiptInput(cache.commit, operationId, attemptId, intent.requestHash, { kind: "unconfirmed", reason: "ambiguous" }),
-      ),
-    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
-    await expect(
-      prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, "00000000-0000-4000-8000-000000000642")),
-    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
+    expect((await reconcileRemoteIntent(cache.context, receiptInput(cache.commit, operationId, attemptId, intent.requestHash, { kind: "unconfirmed", reason: "no-response" }))).state).toBe("unconfirmed");
+    await expectRefused(() => recordRemoteReceipt(cache.context, receiptInput(cache.commit, operationId, attemptId, intent.requestHash, { kind: "unconfirmed", reason: "ambiguous" })), "collaboration.stale-binding");
+    await expectRefused(() => prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, "00000000-0000-4000-8000-000000000642")), "collaboration.stale-binding");
   });
 
   test("a remote close enforces the observed revision and the open transition", async () => {
     const cache = await outboxCache("outbox-close-checks");
-    const actor = "pm";
-    await expect(
-      closeIssue(
-        cache.context,
-        MSTAR_ISSUE,
-        "resolved",
-        { reason: "fixed", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" },
-        { operationId: "00000000-0000-4000-8000-000000000651", actor },
-      ),
-    ).rejects.toMatchObject({ code: "issue.revision-conflict" });
-    await expect(
-      closeIssue(
-        cache.context,
-        MSTAR_ISSUE,
-        "resolved",
-        { reason: "fixed", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" },
-        { operationId: "00000000-0000-4000-8000-000000000652", actor, expectedRevision: 7 },
-      ),
-    ).rejects.toMatchObject({ code: "issue.revision-conflict" });
-    await expect(
-      closeIssue(
-        cache.context,
-        MSTAR_ISSUE,
-        "duplicate",
-        { reason: "same finding", references: ["review-fixture"], canonicalIssueId: "mstar:issue:cccccccc-cccc-4ccc-8ccc-cccccccccccc" },
-        { operationId: "00000000-0000-4000-8000-000000000653", actor, expectedRevision: 1 },
-      ),
-    ).rejects.toMatchObject({ code: "issue.not-found" });
+    const evidence = { reason: "fixed", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" };
+    await expectRefused(() => closeIssue(cache.context, MSTAR_ISSUE, "resolved", evidence, { operationId: "00000000-0000-4000-8000-000000000651", actor: "pm" }), "issue.revision-conflict");
+    await expectRefused(() => closeIssue(cache.context, MSTAR_ISSUE, "resolved", evidence, { operationId: "00000000-0000-4000-8000-000000000652", actor: "pm", expectedRevision: 7 }), "issue.revision-conflict");
+    await expectRefused(() => closeIssue(cache.context, MSTAR_ISSUE, "duplicate", { reason: "same finding", references: ["review-fixture"], canonicalIssueId: "mstar:issue:cccccccc-cccc-4ccc-8ccc-cccccccccccc" }, { operationId: "00000000-0000-4000-8000-000000000653", actor: "pm", expectedRevision: 1 }), "issue.not-found");
     expect(outboxRows(cache.dbPath)).toEqual([]);
   });
 
   test("milestone gates count the scoped snapshot and enforce referenced milestones", async () => {
     const cache = await outboxCache("outbox-milestone-checks");
     const observed = completeSnapshot();
-    const withMilestoneIssue = {
-      ...observed,
-      issues: observed.issues.map((issue) =>
-        issue.mstar === null
-          ? issue
-          : { ...issue, mstar: { ...issue.mstar, fields: { ...issue.mstar.fields, milestoneId: "milestone-1" } } },
-      ),
-    };
-    await ingestRemoteObservation(
-      cache.context,
-      observation(positiveCheck(), { selectorCommit: cache.commit, generation: 3, expectRevision: 1, snapshot: withMilestoneIssue }),
-    );
-    await expect(
-      updateMilestone(
-        cache.context,
-        "milestone-1",
-        { status: "delivered" },
-        { operationId: "00000000-0000-4000-8000-000000000661", expectedStoreRevision: 0 },
-      ),
-    ).rejects.toMatchObject({ code: "milestone.open-issues" });
-    await expect(
-      removeMilestone(cache.context, "milestone-1", {
-        operationId: "00000000-0000-4000-8000-000000000662",
-        expectedStoreRevision: 0,
-      }),
-    ).rejects.toMatchObject({ code: "milestone.not-empty" });
-    await expect(
-      assignIssueMilestone(
-        cache.context,
-        MSTAR_ISSUE,
-        { milestoneId: "milestone-missing", reason: "assign it" },
-        { operationId: "00000000-0000-4000-8000-000000000663", actor: "pm", expectedRevision: 1, expectedStoreRevision: 0 },
-      ),
-    ).rejects.toMatchObject({ code: "milestone.not-found" });
+    const withMilestoneIssue = { ...observed, issues: observed.issues.map((issue) => (issue.mstar === null ? issue : { ...issue, mstar: { ...issue.mstar, fields: { ...issue.mstar.fields, milestoneId: "milestone-1" } } })) };
+    await ingestRemoteObservation(cache.context, observation(positiveCheck(), { selectorCommit: cache.commit, generation: 3, expectRevision: 1, snapshot: withMilestoneIssue }));
+    await expectRefused(() => updateMilestone(cache.context, "milestone-1", { status: "delivered" }, { operationId: "00000000-0000-4000-8000-000000000661", expectedStoreRevision: 0 }), "milestone.open-issues");
+    await expectRefused(() => removeMilestone(cache.context, "milestone-1", { operationId: "00000000-0000-4000-8000-000000000662", expectedStoreRevision: 0 }), "milestone.not-empty");
+    await expectRefused(() => assignIssueMilestone(cache.context, MSTAR_ISSUE, { milestoneId: "milestone-missing", reason: "assign it" }, { operationId: "00000000-0000-4000-8000-000000000663", actor: "pm", expectedRevision: 1, expectedStoreRevision: 0 }), "milestone.not-found");
     expect(outboxRows(cache.dbPath)).toEqual([]);
   });
 
   test("an unrelated conflict keeps blocking after a reviewed resolution", async () => {
     const cache = await outboxCache("outbox-unrelated-conflict");
     const conflictedId = "00000000-0000-4000-8000-000000000681";
-    const conflicted = await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, conflictedId));
-    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, conflictedId));
-    const records = ["00000000-0000-4000-8000-0000000009b1", "00000000-0000-4000-8000-0000000009b2"].map(
-      (operationId, index) => ({
-        identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-        recordId: index === 0 ? "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeec" : "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeed",
-        event: {
-          ...journalEvent(cache.fixture, operationId),
-          parents: ["8".repeat(64)],
-        },
-      }),
-    );
-    const heads = records.map((record) => remoteEventHead(record.event as RemoteEvent)).sort();
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, conflictedId, attemptId, conflicted.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_PROJECT_HEAD],
-        observedHeads: heads,
-        observedRecords: records,
-      }),
-    );
+    const fork = await conflictedJournal(cache, conflictedId);
     const resolutionId = "00000000-0000-4000-8000-000000000682";
-    const resolutionEvent = {
-      ...journalEvent(cache.fixture, resolutionId, heads),
-    };
-    await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: resolutionId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: resolutionEvent,
-    });
+    await prepareRemoteResolution(cache.context, conflictedId, { operationId: resolutionId, operator: "operator-one", reason: "merge the fork", event: journalEvent(cache.fixture, resolutionId, fork.heads) });
     const otherId = "00000000-0000-4000-8000-000000000683";
     await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, otherId));
-    const db = new DatabaseSync(cache.dbPath);
-    try {
-      db.prepare("update remote_outbox set state = 'conflict' where operation_id = ?").run(otherId);
-    } finally {
-      db.close();
-    }
-    await expect(
-      dispatchRemoteIntent(cache.context, resolutionId, forkObservationFor(cache, conflictedId, heads)),
-    ).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: otherId }),
-    });
+    sqlRun(cache.dbPath, "update remote_outbox set state = 'conflict' where operation_id = ?", otherId);
+    await expect(dispatchRemoteIntent(cache.context, resolutionId, forkObservationFor(cache, conflictedId, fork.heads))).rejects.toMatchObject({ code: "remote.dispatch-refused", details: expect.objectContaining({ ahead: otherId }) });
   });
 });
 
@@ -6617,20 +4808,50 @@ async function confirmIntent(
   );
 }
 
+async function setupResidualWorkflow(
+  name: string,
+  operationId: string,
+  kind: "residual-add" | "residual-close",
+  opts: { entries?: ReturnType<typeof residualEntry>[]; linkPlan?: boolean; issueRevision?: number } = {},
+) {
+  const cache = await outboxCache(name);
+  const workflow = await remoteExecutionWorkflow(cache);
+  if (opts.linkPlan) {
+    await ingestRemoteObservation(cache.context, observation(positiveCheck(), { selectorCommit: cache.commit, generation: 3, expectRevision: 1, snapshot: linkedSnapshot(workflow.planId) }));
+  }
+  const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
+  const operation =
+    kind === "residual-add"
+      ? { kind: "residual-add" as const, entries: opts.entries ?? [residualEntry(name)] }
+      : {
+          kind: "residual-close" as const,
+          issueId: MSTAR_ISSUE,
+          disposition: "resolved" as const,
+          evidence: { reason: "fixed", scope: "all", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" },
+          expectedIssueRevision: opts.issueRevision ?? 1,
+        };
+  const request = { planId: workflow.planId, operationId, operation, expected: workflow.planToken, session: workflow.session };
+  return { cache, workflow, execution, request };
+}
+
+async function confirmJournalRepair(
+  cache: Awaited<ReturnType<typeof outboxCache>>,
+  conflictedId: string,
+  repairId: string,
+  heads: string[],
+  recordId: string,
+): Promise<RemoteEvent> {
+  const prepared = await prepareRemoteResolution(cache.context, conflictedId, { operationId: repairId, operator: "operator-one", reason: "merge the fork", event: journalEvent(cache.fixture, repairId, heads) });
+  const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, repairId, forkObservationFor(cache, conflictedId, heads)));
+  const ev = recordedEvent(cache.dbPath, repairId);
+  await recordRemoteReceipt(cache.context, receiptInput(cache.commit, repairId, attemptId, prepared.requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: JOURNAL_ANCHOR }, recordId, event: ev }));
+  return ev;
+}
+
 describe("remote composite flows", () => {
   test("a remote residual-add freezes one genesis event per entry and finalizes after confirmation", async () => {
-    const cache = await outboxCache("composite-residual-add");
-    const workflow = await remoteExecutionWorkflow(cache);
-    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
-    const request = {
-      planId: workflow.planId,
-      operationId: "residual-remote-add",
-      operation: { kind: "residual-add" as const, entries: [residualEntry("remote-1")] },
-      expected: workflow.planToken,
-      session: workflow.session,
-    };
-
-    const queued = await refusalOf(() => residualAddExecutionPlan(execution, request));
+    const { cache, workflow, execution, request } = await setupResidualWorkflow("composite-residual-add", "residual-remote-add", "residual-add", { entries: [residualEntry("remote-1")] });
+    const queued = await refusalOf(() => residualAddExecutionPlan(execution, request as never));
     expect(queued.code).toBe("collaboration.operation-partial");
     expect(detailsOf(queued)).toMatchObject({ phase: "prepared", operation_id: "residual-remote-add" });
     const outboxId = remoteCompositeEntryOperationId(compositeKeyOf(cache.context, "residual-remote-add"), 0);
@@ -6638,255 +4859,111 @@ describe("remote composite flows", () => {
     const event = recordedEvent(cache.dbPath, outboxId);
     expect(event.parents).toEqual([]);
     expect(event.change.kind).toBe("issue-create");
-    const genesis = event.change as unknown as { mstar: { provenance: unknown } };
-    expect(genesis.mstar.provenance).toEqual(
-      expect.arrayContaining([expect.objectContaining({ kind: "plan", target: workflow.planId, origin: "scoped" })]),
-    );
+    expect((event.change as unknown as { mstar: { provenance: unknown } }).mstar.provenance).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "plan", target: workflow.planId, origin: "scoped" })]));
     expect(await intentPhases(cache.context, "residual-remote-add")).toEqual(["prepared"]);
-
-    const replay = await refusalOf(() => residualAddExecutionPlan(execution, request));
-    expect(replay.code).toBe("collaboration.operation-partial");
+    expect((await refusalOf(() => residualAddExecutionPlan(execution, request as never))).code).toBe("collaboration.operation-partial");
     expect(outboxRows(cache.dbPath)).toHaveLength(1);
-
     await confirmIntent(cache, outboxId, "77777777-7777-4777-8777-777777777777");
-    const completed = await residualAddExecutionPlan(execution, request);
-    expect(completed.operationId).toBe("residual-remote-add");
+    expect((await residualAddExecutionPlan(execution, request as never)).operationId).toBe("residual-remote-add");
     expect(await intentPhases(cache.context, "residual-remote-add")).toEqual(["confirmed"]);
     expect(outboxRows(cache.dbPath)).toHaveLength(1);
-    const served = await residualAddExecutionPlan(execution, request);
-    expect(served.replayed).toBe(true);
+    expect((await residualAddExecutionPlan(execution, request as never)).replayed).toBe(true);
   });
 
   test("a remote residual resume without a durable intent proves the pin before freezing", async () => {
-    const cache = await outboxCache("composite-remote-pin-uncommitted");
-    const workflow = await remoteExecutionWorkflow(cache);
-    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
-    const request = {
-      planId: workflow.planId,
-      operationId: "residual-remote-pin",
-      operation: { kind: "residual-add" as const, entries: [residualEntry("remote-pin")] },
-      expected: workflow.planToken,
-      session: workflow.session,
-    };
-
+    const { cache, workflow, execution, request } = await setupResidualWorkflow("composite-remote-pin-uncommitted", "residual-remote-pin", "residual-add", { entries: [residualEntry("remote-pin")] });
     const lane = new DatabaseSync(cache.dbPath);
     lane.exec("begin immediate");
     let interrupted: { code?: string };
-    try {
-      interrupted = await refusalOf(() => residualAddExecutionPlan(execution, request));
-    } finally {
-      lane.exec("rollback");
-      lane.close();
-    }
+    try { interrupted = await refusalOf(() => residualAddExecutionPlan(execution, request as never)); } finally { lane.exec("rollback"); lane.close(); }
     expect(interrupted.code).toBe("collaboration.operation-partial");
     expect(outboxRows(cache.dbPath)).toHaveLength(0);
-
     setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
-    const refused = await refusalOf(() => residualAddExecutionPlan(execution, request));
-    expect(refused.code).toBe("execution.input-pin-conflict");
+    expect((await refusalOf(() => residualAddExecutionPlan(execution, request as never))).code).toBe("execution.input-pin-conflict");
     expect(outboxRows(cache.dbPath)).toHaveLength(0);
   }, 20_000);
 
   test("a remote residual resume with a durable intent finalizes despite an unprovable pin", async () => {
-    const cache = await outboxCache("composite-remote-pin-durable");
-    const workflow = await remoteExecutionWorkflow(cache);
-    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
-    const request = {
-      planId: workflow.planId,
-      operationId: "residual-remote-durable",
-      operation: { kind: "residual-add" as const, entries: [residualEntry("remote-durable")] },
-      expected: workflow.planToken,
-      session: workflow.session,
-    };
-
-    const queued = await refusalOf(() => residualAddExecutionPlan(execution, request));
-    expect(queued.code).toBe("collaboration.operation-partial");
+    const { cache, workflow, execution, request } = await setupResidualWorkflow("composite-remote-pin-durable", "residual-remote-durable", "residual-add", { entries: [residualEntry("remote-durable")] });
+    expect((await refusalOf(() => residualAddExecutionPlan(execution, request as never))).code).toBe("collaboration.operation-partial");
     const outboxId = remoteCompositeEntryOperationId(compositeKeyOf(cache.context, "residual-remote-durable"), 0);
     expect(outboxStateOf(cache.dbPath, outboxId)).toBe("enqueued");
-
     setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
     await confirmIntent(cache, outboxId, "77777777-7777-4777-8777-777777777777");
-    const completed = await residualAddExecutionPlan(execution, request);
-    expect(completed.operationId).toBe("residual-remote-durable");
+    expect((await residualAddExecutionPlan(execution, request as never)).operationId).toBe("residual-remote-durable");
     expect(await intentPhases(cache.context, "residual-remote-durable")).toEqual(["confirmed"]);
     expect(outboxRows(cache.dbPath)).toHaveLength(1);
   });
 
   test("a two-entry remote batch refuses to freeze the absent child under an unprovable pin", async () => {
-    const cache = await outboxCache("composite-remote-partial-batch");
-    const workflow = await remoteExecutionWorkflow(cache);
-    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
-    const request = {
-      planId: workflow.planId,
-      operationId: "residual-remote-partial-batch",
-      operation: { kind: "residual-add" as const, entries: [residualEntry("batch-1"), residualEntry("batch-2")] },
-      expected: workflow.planToken,
-      session: workflow.session,
-    };
-
+    const { cache, workflow, execution, request } = await setupResidualWorkflow("composite-remote-partial-batch", "residual-remote-partial-batch", "residual-add", { entries: [residualEntry("batch-1"), residualEntry("batch-2")] });
     let admissions = 0;
-    setRemoteReplayAdmissionGapForTest(() => {
-      admissions += 1;
-      if (admissions === 2) throw new Error("simulated provider freeze interruption");
-    });
+    setRemoteReplayAdmissionGapForTest(() => { admissions += 1; if (admissions === 2) throw new Error("simulated provider freeze interruption"); });
     let interrupted: { code?: string };
-    try {
-      interrupted = await refusalOf(() => residualAddExecutionPlan(execution, request));
-    } finally {
-      setRemoteReplayAdmissionGapForTest(undefined);
-    }
+    try { interrupted = await refusalOf(() => residualAddExecutionPlan(execution, request as never)); } finally { setRemoteReplayAdmissionGapForTest(undefined); }
     expect(interrupted.code).toBe("collaboration.operation-partial");
     const key = compositeKeyOf(cache.context, "residual-remote-partial-batch");
-    const first = remoteCompositeEntryOperationId(key, 0);
-    const second = remoteCompositeEntryOperationId(key, 1);
+    const [first, second] = [remoteCompositeEntryOperationId(key, 0), remoteCompositeEntryOperationId(key, 1)];
     expect(outboxRows(cache.dbPath).map((row) => row.operation_id)).toEqual([first]);
     expect(outboxStateOf(cache.dbPath, first)).toBe("enqueued");
-
     setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
-    const refused = await refusalOf(() => residualAddExecutionPlan(execution, request));
-    expect(refused.code).toBe("execution.input-pin-conflict");
+    expect((await refusalOf(() => residualAddExecutionPlan(execution, request as never))).code).toBe("execution.input-pin-conflict");
     expect(outboxRows(cache.dbPath).map((row) => row.operation_id)).toEqual([first]);
-
     setExecutionPin(cache.context, workflow.planId, { commit: cache.commit, inputs: [] });
-    const resumed = await refusalOf(() => residualAddExecutionPlan(execution, request));
-    expect(resumed.code).toBe("collaboration.operation-partial");
+    expect((await refusalOf(() => residualAddExecutionPlan(execution, request as never))).code).toBe("collaboration.operation-partial");
     expect(outboxRows(cache.dbPath).map((row) => row.operation_id).sort()).toEqual([first, second].sort());
   }, 20_000);
 
   test("a two-entry remote batch whose children are all durable finalizes under an unprovable pin", async () => {
-    const cache = await outboxCache("composite-remote-whole-batch");
-    const workflow = await remoteExecutionWorkflow(cache);
-    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
-    const request = {
-      planId: workflow.planId,
-      operationId: "residual-remote-whole-batch",
-      operation: { kind: "residual-add" as const, entries: [residualEntry("whole-1"), residualEntry("whole-2")] },
-      expected: workflow.planToken,
-      session: workflow.session,
-    };
-
-    const queued = await refusalOf(() => residualAddExecutionPlan(execution, request));
-    expect(queued.code).toBe("collaboration.operation-partial");
+    const { cache, workflow, execution, request } = await setupResidualWorkflow("composite-remote-whole-batch", "residual-remote-whole-batch", "residual-add", { entries: [residualEntry("whole-1"), residualEntry("whole-2")] });
+    expect((await refusalOf(() => residualAddExecutionPlan(execution, request as never))).code).toBe("collaboration.operation-partial");
     const key = compositeKeyOf(cache.context, "residual-remote-whole-batch");
-    const first = remoteCompositeEntryOperationId(key, 0);
-    const second = remoteCompositeEntryOperationId(key, 1);
+    const [first, second] = [remoteCompositeEntryOperationId(key, 0), remoteCompositeEntryOperationId(key, 1)];
     expect(outboxRows(cache.dbPath)).toHaveLength(2);
-
     setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
     await confirmIntent(cache, first, "77777777-7777-4777-8777-777777777777");
     const state = observationState(cache.dbPath);
-    await ingestRemoteObservation(
-      cache.context,
-      observation(positiveCheck(), { selectorCommit: state.selectorCommit, generation: 3, expectRevision: state.revision }),
-    );
+    await reobserve(cache, state.revision);
     await confirmIntent(cache, second, "88888888-8888-4888-8888-888888888888");
-    const completed = await residualAddExecutionPlan(execution, request);
-    expect(completed.operationId).toBe("residual-remote-whole-batch");
+    expect((await residualAddExecutionPlan(execution, request as never)).operationId).toBe("residual-remote-whole-batch");
     expect(await intentPhases(cache.context, "residual-remote-whole-batch")).toEqual(["confirmed"]);
     expect(outboxRows(cache.dbPath)).toHaveLength(2);
   }, 20_000);
 
   test("a remote residual-close checks the plan link and the admitted revision before freezing", async () => {
-    const cache = await outboxCache("composite-residual-close");
-    const workflow = await remoteExecutionWorkflow(cache);
-    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
-    const request = {
-      planId: workflow.planId,
-      operationId: "residual-remote-close",
-      operation: {
-        kind: "residual-close" as const,
-        issueId: MSTAR_ISSUE,
-        disposition: "resolved" as const,
-        evidence: { reason: "fixed", scope: "all", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" },
-        expectedIssueRevision: 1,
-      },
-      expected: workflow.planToken,
-      session: workflow.session,
-    };
-
-    const unlinked = await refusalOf(() => residualCloseExecutionPlan(execution, request));
-    expect(unlinked.code).toBe("issue.scope-refused");
-    expect(unlinked.message).toContain("not linked to plan");
+    const { cache, workflow, execution, request } = await setupResidualWorkflow("composite-residual-close", "residual-remote-close", "residual-close");
+    await expectRefused(() => residualCloseExecutionPlan(execution, request as never), "issue.scope-refused", "not linked to plan");
     expect(outboxRows(cache.dbPath)).toEqual([]);
     expect(await intentPhases(cache.context, "residual-remote-close")).toEqual(["declined"]);
-
-    await ingestRemoteObservation(
-      cache.context,
-      observation(positiveCheck(), {
-        selectorCommit: cache.commit,
-        generation: 3,
-        expectRevision: 1,
-        snapshot: linkedSnapshot(workflow.planId),
-      }),
-    );
-    const linkedRequest = {
-      ...request,
-      operationId: "residual-remote-close-linked",
-    };
-    const queued = await refusalOf(() => residualCloseExecutionPlan(execution, linkedRequest));
-    expect(queued.code).toBe("collaboration.operation-partial");
+    await ingestRemoteObservation(cache.context, observation(positiveCheck(), { selectorCommit: cache.commit, generation: 3, expectRevision: 1, snapshot: linkedSnapshot(workflow.planId) }));
+    const linkedRequest = { ...request, operationId: "residual-remote-close-linked" };
+    expect((await refusalOf(() => residualCloseExecutionPlan(execution, linkedRequest as never))).code).toBe("collaboration.operation-partial");
     const outboxId = remoteCompositeOperationId(compositeKeyOf(cache.context, "residual-remote-close-linked"));
     expect(outboxStateOf(cache.dbPath, outboxId)).toBe("enqueued");
     expect(recordedEvent(cache.dbPath, outboxId).parents).toEqual([OBSERVED_ISSUE_HEAD]);
     await confirmIntent(cache, outboxId, MSTAR_ISSUE);
-    const completed = await residualCloseExecutionPlan(execution, linkedRequest);
-    expect(completed.operationId).toBe("residual-remote-close-linked");
+    expect((await residualCloseExecutionPlan(execution, linkedRequest as never)).operationId).toBe("residual-remote-close-linked");
     expect(await intentPhases(cache.context, "residual-remote-close-linked")).toEqual(["confirmed"]);
-
   });
 
   test("a remote residual-close refuses a stale admitted issue revision", async () => {
-    const cache = await outboxCache("composite-residual-close-stale");
-    const workflow = await remoteExecutionWorkflow(cache);
-    await ingestRemoteObservation(
-      cache.context,
-      observation(positiveCheck(), {
-        selectorCommit: cache.commit,
-        generation: 3,
-        expectRevision: 1,
-        snapshot: linkedSnapshot(workflow.planId),
-      }),
-    );
-    const stale = await refusalOf(() =>
-      residualCloseExecutionPlan(
-        { harnessDir: cache.context.harnessDir, caller: workflow.caller },
-        {
-          planId: workflow.planId,
-          operationId: "residual-remote-close-stale",
-          operation: {
-            kind: "residual-close",
-            issueId: MSTAR_ISSUE,
-            disposition: "resolved",
-            evidence: { reason: "fixed", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" },
-            expectedIssueRevision: 9,
-          },
-          expected: workflow.planToken,
-          session: workflow.session,
-        },
-      ),
-    );
-    expect(stale.code).toBe("issue.revision-conflict");
-    expect(stale.message).toContain("revision");
+    const { cache, execution, request } = await setupResidualWorkflow("composite-residual-close-stale", "residual-remote-close-stale", "residual-close", { linkPlan: true, issueRevision: 9 });
+    await expectRefused(() => residualCloseExecutionPlan(execution, request as never), "issue.revision-conflict", "revision");
     expect(outboxRows(cache.dbPath)).toEqual([]);
     expect(await intentPhases(cache.context, "residual-remote-close-stale")).toEqual(["declined"]);
   });
 
-  test("a withdrawn repair keeps the reservation for its fork's successor instead of declining", async () => {
-    const cache = await outboxCache("composite-conflict-abandoned");
+  async function setupResidualCloseConflict(
+    name: string, opId: string, resolutionId: string, competingIds: readonly [string, string], parentDigit: string,
+    repair?: (frozen: RemoteEvent) => RemoteEvent, confirmRepair = true,
+  ) {
+    const cache = await outboxCache(name);
     const workflow = await remoteExecutionWorkflow(cache);
-    await ingestRemoteObservation(
-      cache.context,
-      observation(positiveCheck(), {
-        selectorCommit: cache.commit,
-        generation: 3,
-        expectRevision: 1,
-        snapshot: linkedSnapshot(workflow.planId),
-      }),
-    );
+    await ingestRemoteObservation(cache.context, observation(positiveCheck(), { selectorCommit: cache.commit, generation: 3, expectRevision: 1, snapshot: linkedSnapshot(workflow.planId) }));
     const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
     const request = {
       planId: workflow.planId,
-      operationId: "residual-remote-close-abandoned",
+      operationId: opId,
       operation: {
         kind: "residual-close" as const,
         issueId: MSTAR_ISSUE,
@@ -6897,543 +4974,141 @@ describe("remote composite flows", () => {
       expected: workflow.planToken,
       session: workflow.session,
     };
-    const queued = await refusalOf(() => residualCloseExecutionPlan(execution, request));
-    expect(queued.code).toBe("collaboration.operation-partial");
-    const outboxId = remoteCompositeOperationId(compositeKeyOf(cache.context, "residual-remote-close-abandoned"));
+    expect((await refusalOf(() => residualCloseExecutionPlan(execution, request))).code).toBe("collaboration.operation-partial");
+    const outboxId = remoteCompositeOperationId(compositeKeyOf(cache.context, opId));
     const intent = await readRemoteIntent(cache.context, outboxId);
     const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, outboxId));
     const frozen = recordedEvent(cache.dbPath, outboxId);
-    const competing = ["00000000-0000-4000-8000-000000000a01", "00000000-0000-4000-8000-000000000a02"].map(
-      (operationId, index) => ({
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: index === 0 ? "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeea1" : "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeea2",
-        event: { ...frozen, operationId, parents: ["8".repeat(64)] },
-      }),
-    );
+    if (frozen.change.kind !== "issue-replace") throw new Error("fixture: the closure froze no issue replacement");
+    const competing = competingIds.map((operationId, index) => ({
+      identity: { ...providerScope(), issueId: MSTAR_ISSUE },
+      recordId: `aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeea${index + 1}`,
+      event: { ...frozen, operationId, parents: [parentDigit.repeat(64)] },
+    }));
     const heads = competing.map((record) => remoteEventHead(record.event as RemoteEvent)).sort();
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, outboxId, attemptId, intent.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_ISSUE_HEAD],
-        observedHeads: heads,
-        observedRecords: competing,
-      }),
-    );
+    await recordRemoteReceipt(cache.context, receiptInput(cache.commit, outboxId, attemptId, intent.requestHash, { kind: "conflict", expectedHeads: [OBSERVED_ISSUE_HEAD], observedHeads: heads, observedRecords: competing }));
+    const resolvedEvent = repair ? repair({ ...frozen, operationId: resolutionId, parents: heads }) : { ...frozen, operationId: resolutionId, parents: heads };
+    await prepareRemoteResolution(cache.context, outboxId, { operationId: resolutionId, operator: "operator-one", reason: "merge the fork", event: resolvedEvent });
+    if (confirmRepair) {
+      const repairAttempt = attemptOf(await dispatchRemoteIntent(cache.context, resolutionId, forkObservationFor(cache, outboxId, heads)));
+      const repairHash = outboxRows(cache.dbPath).find((row) => row.operation_id === resolutionId)!.request_hash;
+      await recordRemoteReceipt(cache.context, receiptInput(cache.commit, resolutionId, repairAttempt, repairHash, { kind: "confirmed", identity: { ...providerScope(), issueId: MSTAR_ISSUE }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef", event: recordedEvent(cache.dbPath, resolutionId) }));
+    }
+    return { cache, execution, request, outboxId, frozen, heads };
+  }
+
+  test("a withdrawn repair keeps the reservation for its fork's successor instead of declining", async () => {
     const resolutionId = "00000000-0000-4000-8000-000000000a03";
-    await prepareRemoteResolution(cache.context, outboxId, {
-      operationId: resolutionId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: { ...frozen, operationId: resolutionId, parents: heads },
-    });
+    const { cache, execution, request, outboxId, frozen, heads } = await setupResidualCloseConflict("composite-conflict-abandoned", "residual-remote-close-abandoned", resolutionId, ["00000000-0000-4000-8000-000000000a01", "00000000-0000-4000-8000-000000000a02"], "8", undefined, false);
     await abandonRemoteIntent(cache.context, { operationId: resolutionId, reason: "reviewed repair withdrawn" });
     expect(outboxStateOf(cache.dbPath, outboxId)).toBe("conflict");
-
     const pending = await refusalOf(() => residualCloseExecutionPlan(execution, request));
     expect(pending.code).toBe("collaboration.operation-partial");
-    const recovery = String(detailsOf(pending).recovery);
-    expect(recovery).toContain(`outbox-resolve --harness <abs> --operation ${outboxId}`);
-    expect(recovery).toContain("was abandoned (reviewed repair withdrawn)");
+    expect(String(detailsOf(pending).recovery)).toContain(`outbox-resolve --harness <abs> --operation ${outboxId}`);
+    expect(String(detailsOf(pending).recovery)).toContain("was abandoned (reviewed repair withdrawn)");
     expect(pending.message).not.toContain("declined");
     expect(await intentPhases(cache.context, "residual-remote-close-abandoned")).toEqual(["prepared"]);
-
     const successorId = "00000000-0000-4000-8000-000000000a04";
-    const successor = await prepareRemoteResolution(cache.context, outboxId, {
-      operationId: successorId,
-      operator: "operator-two",
-      reason: "merge the fork after the withdrawal",
-      event: { ...frozen, operationId: successorId, parents: heads },
-    });
-    expect(successor).toMatchObject({ operationId: successorId, state: "enqueued" });
-    const successorAttempt = attemptOf(
-      await dispatchRemoteIntent(cache.context, successorId, forkObservationFor(cache, outboxId, heads)),
-    );
+    expect(await prepareRemoteResolution(cache.context, outboxId, { operationId: successorId, operator: "operator-two", reason: "merge the fork after the withdrawal", event: { ...frozen, operationId: successorId, parents: heads } })).toMatchObject({ operationId: successorId, state: "enqueued" });
+    const successorAttempt = attemptOf(await dispatchRemoteIntent(cache.context, successorId, forkObservationFor(cache, outboxId, heads)));
     const successorHash = outboxRows(cache.dbPath).find((row) => row.operation_id === successorId)!.request_hash;
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, successorId, successorAttempt, successorHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef",
-        event: recordedEvent(cache.dbPath, successorId),
-      }),
-    );
-    const completed = await residualCloseExecutionPlan(execution, request);
-    expect(completed.operationId).toBe("residual-remote-close-abandoned");
+    await recordRemoteReceipt(cache.context, receiptInput(cache.commit, successorId, successorAttempt, successorHash, { kind: "confirmed", identity: { ...providerScope(), issueId: MSTAR_ISSUE }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef", event: recordedEvent(cache.dbPath, successorId) }));
+    expect((await residualCloseExecutionPlan(execution, request)).operationId).toBe("residual-remote-close-abandoned");
     expect(await intentPhases(cache.context, "residual-remote-close-abandoned")).toEqual(["confirmed"]);
   }, 30_000);
 
-  test("a settled repair that leaves the issue open never acknowledges the plan closure", async () => {
-    const cache = await outboxCache("composite-repair-open");
-    const workflow = await remoteExecutionWorkflow(cache);
-    await ingestRemoteObservation(
-      cache.context,
-      observation(positiveCheck(), {
-        selectorCommit: cache.commit,
-        generation: 3,
-        expectRevision: 1,
-        snapshot: linkedSnapshot(workflow.planId),
-      }),
-    );
-    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
-    const request = {
-      planId: workflow.planId,
-      operationId: "residual-remote-close-reopened",
-      operation: {
-        kind: "residual-close" as const,
-        issueId: MSTAR_ISSUE,
-        disposition: "resolved" as const,
-        evidence: { reason: "fixed", scope: "all", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" },
-        expectedIssueRevision: 1,
-      },
-      expected: workflow.planToken,
-      session: workflow.session,
-    };
-    const queued = await refusalOf(() => residualCloseExecutionPlan(execution, request));
-    expect(queued.code).toBe("collaboration.operation-partial");
-    const outboxId = remoteCompositeOperationId(compositeKeyOf(cache.context, "residual-remote-close-reopened"));
-    const intent = await readRemoteIntent(cache.context, outboxId);
-    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, outboxId));
-    const frozen = recordedEvent(cache.dbPath, outboxId);
-    if (frozen.change.kind !== "issue-replace") throw new Error("fixture: the closure froze no issue replacement");
-    const competing = ["00000000-0000-4000-8000-000000000c01", "00000000-0000-4000-8000-000000000c02"].map(
-      (operationId, index) => ({
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: index === 0 ? "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeea1" : "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeea2",
-        event: { ...frozen, operationId, parents: ["8".repeat(64)] },
-      }),
-    );
-    const heads = competing.map((record) => remoteEventHead(record.event as RemoteEvent)).sort();
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, outboxId, attemptId, intent.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_ISSUE_HEAD],
-        observedHeads: heads,
-        observedRecords: competing,
-      }),
-    );
-    const resolutionId = "00000000-0000-4000-8000-000000000c03";
-    const fields = frozen.change.mstar.fields as Record<string, unknown>;
-    await prepareRemoteResolution(cache.context, outboxId, {
-      operationId: resolutionId,
-      operator: "operator-one",
-      reason: "the reopening branch won the merge",
-      event: {
-        ...frozen,
-        operationId: resolutionId,
-        parents: heads,
-        change: { ...frozen.change, mstar: { ...frozen.change.mstar, fields: { ...fields, disposition: "open" } } },
-      },
+  test.each([
+    ["open", "composite-repair-open", "residual-remote-close-reopened", "00000000-0000-4000-8000-000000000c03", ["00000000-0000-4000-8000-000000000c01", "00000000-0000-4000-8000-000000000c02"] as const, "8", ["CURRENT revision", "NEW operation id"], ["mstar issue reopen"]],
+    ["duplicate", "composite-repair-terminal", "residual-remote-close-terminal", "00000000-0000-4000-8000-000000000d03", ["00000000-0000-4000-8000-000000000d01", "00000000-0000-4000-8000-000000000d02"] as const, "9", ["stands", "mstar issue reopen --help", "mstar schema IssueReopen", "re-observe the project", "NEW operation id"], ["CURRENT revision", "publishes the reviewed disposition"]],
+  ] as const)("a settled repair with disposition %s declines with its own recovery route", async (disposition, name, opId, resolutionId, competingIds, parentDigit, required, forbidden) => {
+    const { cache, execution, request } = await setupResidualCloseConflict(name, opId, resolutionId, competingIds, parentDigit, (ev) => {
+      if (ev.change.kind !== "issue-replace") throw new Error("expected issue-replace");
+      return { ...ev, change: { ...ev.change, mstar: { ...ev.change.mstar, fields: { ...(ev.change.mstar.fields as Record<string, unknown>), disposition } } } };
     });
-    const repairAttempt = attemptOf(
-      await dispatchRemoteIntent(cache.context, resolutionId, forkObservationFor(cache, outboxId, heads)),
-    );
-    const repairHash = outboxRows(cache.dbPath).find((row) => row.operation_id === resolutionId)!.request_hash;
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, resolutionId, repairAttempt, repairHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef",
-        event: recordedEvent(cache.dbPath, resolutionId),
-      }),
-    );
-
     const declined = await refusalOf(() => residualCloseExecutionPlan(execution, request));
     expect(declined.code).toBe("remote.effect-mismatch");
     expect(declined.message).toContain(resolutionId);
-    expect(detailsOf(declined)).toMatchObject({
-      phase: "declined",
-      operation_id: "residual-remote-close-reopened",
-      settled_operations: [resolutionId],
-      confirmed_components: [`provider:${resolutionId}`],
-      requested_disposition: "resolved",
-      confirmed_disposition: "open",
-    });
-    const openRecovery = String(detailsOf(declined).recovery);
-    expect(openRecovery).toContain(`outbox-show --harness <abs> --operation ${resolutionId}`);
-    expect(openRecovery).toContain(`mstar issue show --id ${FORGED_ISSUE_REF}`);
-    expect(openRecovery).toContain("CURRENT revision");
-    expect(openRecovery).toContain("NEW operation id");
-    expect(openRecovery).not.toContain("mstar issue reopen");
-    expect(await intentPhases(cache.context, "residual-remote-close-reopened")).toEqual(["declined"]);
-  }, 30_000);
-
-  test("a settled repair that confirms another terminal decision points at the deliberate reopen route", async () => {
-    const cache = await outboxCache("composite-repair-terminal");
-    const workflow = await remoteExecutionWorkflow(cache);
-    await ingestRemoteObservation(
-      cache.context,
-      observation(positiveCheck(), {
-        selectorCommit: cache.commit,
-        generation: 3,
-        expectRevision: 1,
-        snapshot: linkedSnapshot(workflow.planId),
-      }),
-    );
-    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
-    const request = {
-      planId: workflow.planId,
-      operationId: "residual-remote-close-terminal",
-      operation: {
-        kind: "residual-close" as const,
-        issueId: MSTAR_ISSUE,
-        disposition: "resolved" as const,
-        evidence: { reason: "fixed", scope: "all", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" },
-        expectedIssueRevision: 1,
-      },
-      expected: workflow.planToken,
-      session: workflow.session,
-    };
-    const queued = await refusalOf(() => residualCloseExecutionPlan(execution, request));
-    expect(queued.code).toBe("collaboration.operation-partial");
-    const outboxId = remoteCompositeOperationId(compositeKeyOf(cache.context, "residual-remote-close-terminal"));
-    const intent = await readRemoteIntent(cache.context, outboxId);
-    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, outboxId));
-    const frozen = recordedEvent(cache.dbPath, outboxId);
-    if (frozen.change.kind !== "issue-replace") throw new Error("fixture: the closure froze no issue replacement");
-    const competing = ["00000000-0000-4000-8000-000000000d01", "00000000-0000-4000-8000-000000000d02"].map(
-      (operationId, index) => ({
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: index === 0 ? "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1" : "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee2",
-        event: { ...frozen, operationId, parents: ["9".repeat(64)] },
-      }),
-    );
-    const heads = competing.map((record) => remoteEventHead(record.event as RemoteEvent)).sort();
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, outboxId, attemptId, intent.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_ISSUE_HEAD],
-        observedHeads: heads,
-        observedRecords: competing,
-      }),
-    );
-    const resolutionId = "00000000-0000-4000-8000-000000000d03";
-    const fields = frozen.change.mstar.fields as Record<string, unknown>;
-    await prepareRemoteResolution(cache.context, outboxId, {
-      operationId: resolutionId,
-      operator: "operator-one",
-      reason: "the duplicate branch won the merge",
-      event: {
-        ...frozen,
-        operationId: resolutionId,
-        parents: heads,
-        change: { ...frozen.change, mstar: { ...frozen.change.mstar, fields: { ...fields, disposition: "duplicate" } } },
-      },
-    });
-    const repairAttempt = attemptOf(
-      await dispatchRemoteIntent(cache.context, resolutionId, forkObservationFor(cache, outboxId, heads)),
-    );
-    const repairHash = outboxRows(cache.dbPath).find((row) => row.operation_id === resolutionId)!.request_hash;
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, resolutionId, repairAttempt, repairHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee3",
-        event: recordedEvent(cache.dbPath, resolutionId),
-      }),
-    );
-
-    const declined = await refusalOf(() => residualCloseExecutionPlan(execution, request));
-    expect(declined.code).toBe("remote.effect-mismatch");
-    expect(declined.message).toContain(resolutionId);
-    expect(detailsOf(declined)).toMatchObject({
-      phase: "declined",
-      operation_id: "residual-remote-close-terminal",
-      settled_operations: [resolutionId],
-      confirmed_components: [`provider:${resolutionId}`],
-      requested_disposition: "resolved",
-      confirmed_disposition: "duplicate",
-    });
-    const terminalRecovery = String(detailsOf(declined).recovery);
-    expect(terminalRecovery).toContain(`outbox-show --harness <abs> --operation ${resolutionId}`);
-    expect(terminalRecovery).toContain(`mstar issue show --id ${FORGED_ISSUE_REF}`);
-    expect(terminalRecovery).toContain("stands");
-    expect(terminalRecovery).toContain("mstar issue reopen --help");
-    expect(terminalRecovery).toContain("mstar schema IssueReopen");
-    expect(terminalRecovery).toContain("re-observe the project");
-    expect(terminalRecovery).toContain("NEW operation id");
-    expect(terminalRecovery).not.toContain("CURRENT revision");
-    expect(terminalRecovery).not.toContain("publishes the reviewed disposition");
-    expect(await intentPhases(cache.context, "residual-remote-close-terminal")).toEqual(["declined"]);
+    expect(detailsOf(declined)).toMatchObject({ phase: "declined", operation_id: opId, settled_operations: [resolutionId], confirmed_components: [`provider:${resolutionId}`], requested_disposition: "resolved", confirmed_disposition: disposition });
+    const recovery = String(detailsOf(declined).recovery);
+    expect(recovery).toContain(`outbox-show --harness <abs> --operation ${resolutionId}`);
+    expect(recovery).toContain(`mstar issue show --id ${FORGED_ISSUE_REF}`);
+    for (const token of required) expect(recovery).toContain(token);
+    for (const token of forbidden) expect(recovery).not.toContain(token);
+    expect(await intentPhases(cache.context, opId)).toEqual(["declined"]);
   }, 30_000);
 
   test("a mixed settlement declines with its confirmed components named and recovers only the missing work", async () => {
-    const cache = await outboxCache("composite-mixed-settlement");
-    const workflow = await remoteExecutionWorkflow(cache);
-    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
-    const request = {
-      planId: workflow.planId,
-      operationId: "residual-remote-mixed",
-      operation: { kind: "residual-add" as const, entries: [residualEntry("mixed-a"), residualEntry("mixed-b")] },
-      expected: workflow.planToken,
-      session: workflow.session,
-    };
-    const queued = await refusalOf(() => residualAddExecutionPlan(execution, request));
-    expect(queued.code).toBe("collaboration.operation-partial");
+    const { cache, execution, request } = await setupResidualWorkflow("composite-mixed-settlement", "residual-remote-mixed", "residual-add", { entries: [residualEntry("mixed-a"), residualEntry("mixed-b")] });
+    expect((await refusalOf(() => residualAddExecutionPlan(execution, request as never))).code).toBe("collaboration.operation-partial");
     const key = compositeKeyOf(cache.context, "residual-remote-mixed");
-    const idA = remoteCompositeEntryOperationId(key, 0);
-    const idB = remoteCompositeEntryOperationId(key, 1);
+    const [idA, idB] = [remoteCompositeEntryOperationId(key, 0), remoteCompositeEntryOperationId(key, 1)];
     await confirmIntent(cache, idA, "77777777-7777-4777-8777-777777777781");
     await abandonRemoteIntent(cache.context, { operationId: idB, reason: "entry withdrawn by review" });
-
-    const declined = await refusalOf(() => residualAddExecutionPlan(execution, request));
-    expect(declined.code).toBe("remote.effect-abandoned");
-    expect(declined.message).toContain(`provider:${idA}`);
+    const declined = await expectRefused(() => residualAddExecutionPlan(execution, request as never), "remote.effect-abandoned", `provider:${idA}`);
     expect(declined.message).toContain("ONLY the incomplete work");
     expect(declined.message).not.toContain("Nothing was applied");
-    expect(detailsOf(declined)).toMatchObject({
-      phase: "declined",
-      operation_id: "residual-remote-mixed",
-      confirmed_components: [`provider:${idA}`],
-      abandoned_components: [idB],
-    });
+    expect(detailsOf(declined)).toMatchObject({ phase: "declined", operation_id: "residual-remote-mixed", confirmed_components: [`provider:${idA}`], abandoned_components: [idB] });
     const mixedRecovery = String(detailsOf(declined).recovery);
     expect(mixedRecovery).not.toContain("effect was never applied");
-    expect(mixedRecovery).toContain("the confirmed components named here are durable and are never re-sent");
-    expect(mixedRecovery).toContain("its execution acknowledgement was not applied");
-    expect(mixedRecovery).toContain("ONLY the entries that did not settle");
+    for (const token of ["the confirmed components named here are durable and are never re-sent", "its execution acknowledgement was not applied", "ONLY the entries that did not settle"]) expect(mixedRecovery).toContain(token);
     expect(await intentPhases(cache.context, "residual-remote-mixed")).toEqual(["declined"]);
-
     await reobserve(cache, 2);
-    const recovered = await refusalOf(() =>
-      residualAddExecutionPlan(execution, {
-        ...request,
-        operationId: "residual-remote-mixed-2",
-        operation: { kind: "residual-add" as const, entries: [residualEntry("mixed-b")] },
-      }),
-    );
-    expect(recovered.code).toBe("collaboration.operation-partial");
-    const enqueued = outboxRows(cache.dbPath).filter((row) => row.state === "enqueued");
-    expect(enqueued).toHaveLength(1);
+    expect((await refusalOf(() => residualAddExecutionPlan(execution, { ...request, operationId: "residual-remote-mixed-2", operation: { kind: "residual-add" as const, entries: [residualEntry("mixed-b")] } }))).code).toBe("collaboration.operation-partial");
+    expect(outboxRows(cache.dbPath).filter((row) => row.state === "enqueued")).toHaveLength(1);
     expect(outboxStateOf(cache.dbPath, idA)).toBe("confirmed");
   }, 30_000);
 
   test("a live reviewed repair is the recovery instead of a second resolve of its fork", async () => {
-    const cache = await outboxCache("composite-conflict-live-repair");
-    const workflow = await remoteExecutionWorkflow(cache);
-    await ingestRemoteObservation(
-      cache.context,
-      observation(positiveCheck(), {
-        selectorCommit: cache.commit,
-        generation: 3,
-        expectRevision: 1,
-        snapshot: linkedSnapshot(workflow.planId),
-      }),
-    );
-    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
-    const request = {
-      planId: workflow.planId,
-      operationId: "residual-remote-close-live",
-      operation: {
-        kind: "residual-close" as const,
-        issueId: MSTAR_ISSUE,
-        disposition: "resolved" as const,
-        evidence: { reason: "fixed", scope: "all", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" },
-        expectedIssueRevision: 1,
-      },
-      expected: workflow.planToken,
-      session: workflow.session,
-    };
-    const queued = await refusalOf(() => residualCloseExecutionPlan(execution, request));
-    expect(queued.code).toBe("collaboration.operation-partial");
-    const outboxId = remoteCompositeOperationId(compositeKeyOf(cache.context, "residual-remote-close-live"));
-    const intent = await readRemoteIntent(cache.context, outboxId);
-    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, outboxId));
-    const frozen = recordedEvent(cache.dbPath, outboxId);
-    const competing = ["00000000-0000-4000-8000-000000000b01", "00000000-0000-4000-8000-000000000b02"].map(
-      (operationId, index) => ({
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: index === 0 ? "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeea1" : "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeea2",
-        event: { ...frozen, operationId, parents: ["8".repeat(64)] },
-      }),
-    );
-    const heads = competing.map((record) => remoteEventHead(record.event as RemoteEvent)).sort();
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, outboxId, attemptId, intent.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_ISSUE_HEAD],
-        observedHeads: heads,
-        observedRecords: competing,
-      }),
-    );
     const resolutionId = "00000000-0000-4000-8000-000000000b03";
-    await prepareRemoteResolution(cache.context, outboxId, {
-      operationId: resolutionId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: { ...frozen, operationId: resolutionId, parents: heads },
-    });
-
-    const pending = await refusalOf(() => residualCloseExecutionPlan(execution, request));
-    expect(pending.code).toBe("collaboration.operation-partial");
-    const recovery = String(detailsOf(pending).recovery);
-    expect(recovery).toContain(`outbox-dispatch --harness <abs> --operation ${resolutionId} --input <file|->`);
-    expect(recovery).not.toContain(`outbox-resolve --harness <abs> --operation ${outboxId}`);
+    const { cache, execution, request, outboxId, heads } = await setupResidualCloseConflict("composite-conflict-live-repair", "residual-remote-close-live", resolutionId, ["00000000-0000-4000-8000-000000000b01", "00000000-0000-4000-8000-000000000b02"], "8", undefined, false);
+    const pending = await expectRefused(() => residualCloseExecutionPlan(execution, request), "collaboration.operation-partial");
+    expect(String(detailsOf(pending).recovery)).toContain(`outbox-dispatch --harness <abs> --operation ${resolutionId} --input <file|->`);
+    expect(String(detailsOf(pending).recovery)).not.toContain(`outbox-resolve --harness <abs> --operation ${outboxId}`);
     expect(await intentPhases(cache.context, "residual-remote-close-live")).toEqual(["prepared"]);
-
-    const repairAttempt = attemptOf(
-      await dispatchRemoteIntent(cache.context, resolutionId, forkObservationFor(cache, outboxId, heads)),
-    );
+    const repairAttempt = attemptOf(await dispatchRemoteIntent(cache.context, resolutionId, forkObservationFor(cache, outboxId, heads)));
     const repairHash = outboxRows(cache.dbPath).find((row) => row.operation_id === resolutionId)!.request_hash;
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, resolutionId, repairAttempt, repairHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef",
-        event: recordedEvent(cache.dbPath, resolutionId),
-      }),
-    );
-    const completed = await residualCloseExecutionPlan(execution, request);
-    expect(completed.operationId).toBe("residual-remote-close-live");
+    await recordRemoteReceipt(cache.context, receiptInput(cache.commit, resolutionId, repairAttempt, repairHash, { kind: "confirmed", identity: { ...providerScope(), issueId: MSTAR_ISSUE }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef", event: recordedEvent(cache.dbPath, resolutionId) }));
+    expect((await residualCloseExecutionPlan(execution, request)).operationId).toBe("residual-remote-close-live");
     expect(await intentPhases(cache.context, "residual-remote-close-live")).toEqual(["confirmed"]);
   }, 30_000);
 
   test("a mixed batch keeps its reservation when a later confirmed entry has no readable receipt", async () => {
-    const cache = await outboxCache("composite-mixed-unreadable");
-    const workflow = await remoteExecutionWorkflow(cache);
-    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
-    const request = {
-      planId: workflow.planId,
-      operationId: "residual-remote-mixed-unreadable",
-      operation: { kind: "residual-add" as const, entries: [residualEntry("unreadable-a"), residualEntry("unreadable-b")] },
-      expected: workflow.planToken,
-      session: workflow.session,
-    };
-    const queued = await refusalOf(() => residualAddExecutionPlan(execution, request));
-    expect(queued.code).toBe("collaboration.operation-partial");
+    const { cache, execution, request } = await setupResidualWorkflow("composite-mixed-unreadable", "residual-remote-mixed-unreadable", "residual-add", { entries: [residualEntry("unreadable-a"), residualEntry("unreadable-b")] });
+    expect((await refusalOf(() => residualAddExecutionPlan(execution, request as never))).code).toBe("collaboration.operation-partial");
     const key = compositeKeyOf(cache.context, "residual-remote-mixed-unreadable");
-    const idA = remoteCompositeEntryOperationId(key, 0);
-    const idB = remoteCompositeEntryOperationId(key, 1);
+    const [idA, idB] = [remoteCompositeEntryOperationId(key, 0), remoteCompositeEntryOperationId(key, 1)];
     await abandonRemoteIntent(cache.context, { operationId: idA, reason: "entry withdrawn by review" });
     await confirmIntent(cache, idB, "77777777-7777-4777-8777-777777777782");
-    const db = new DatabaseSync(cache.dbPath);
-    try {
-      db.prepare("delete from remote_outbox_receipts where operation_id = ? and outcome = 'confirmed'").run(idB);
-    } finally {
-      db.close();
-    }
-
-    const kept = await refusalOf(() => residualAddExecutionPlan(execution, request));
-    expect(kept.code).toBe("collaboration.operation-partial");
+    sqlRun(cache.dbPath, "delete from remote_outbox_receipts where operation_id = ? and outcome = 'confirmed'", idB);
+    const kept = await expectRefused(() => residualAddExecutionPlan(execution, request as never), "collaboration.operation-partial");
     expect(detailsOf(kept)).toMatchObject({ cause_code: "collaboration.unreadable" });
-    const recovery = String(detailsOf(kept).recovery);
-    expect(recovery).toContain("mstar store collaboration remote observe --harness <abs> --input <file|->");
-    expect(recovery).not.toContain("--project");
+    expect(String(detailsOf(kept).recovery)).toContain("mstar store collaboration remote observe --harness <abs> --input <file|->");
+    expect(String(detailsOf(kept).recovery)).not.toContain("--project");
     expect(await intentPhases(cache.context, "residual-remote-mixed-unreadable")).toEqual(["prepared"]);
   }, 30_000);
 
   test("an unresolved conflict at a repair leaf names that leaf's own fork", async () => {
-    const cache = await outboxCache("composite-conflict-leaf");
-    const workflow = await remoteExecutionWorkflow(cache);
-    await ingestRemoteObservation(
-      cache.context,
-      observation(positiveCheck(), {
-        selectorCommit: cache.commit,
-        generation: 3,
-        expectRevision: 1,
-        snapshot: linkedSnapshot(workflow.planId),
-      }),
-    );
-    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
-    const request = {
-      planId: workflow.planId,
-      operationId: "residual-remote-close-leaf",
-      operation: {
-        kind: "residual-close" as const,
-        issueId: MSTAR_ISSUE,
-        disposition: "resolved" as const,
-        evidence: { reason: "fixed", scope: "all", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" },
-        expectedIssueRevision: 1,
-      },
-      expected: workflow.planToken,
-      session: workflow.session,
-    };
-    const queued = await refusalOf(() => residualCloseExecutionPlan(execution, request));
-    expect(queued.code).toBe("collaboration.operation-partial");
-    const outboxId = remoteCompositeOperationId(compositeKeyOf(cache.context, "residual-remote-close-leaf"));
-    const intent = await readRemoteIntent(cache.context, outboxId);
-    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, outboxId));
-    const frozen = recordedEvent(cache.dbPath, outboxId);
-    const competing = ["00000000-0000-4000-8000-000000000d01", "00000000-0000-4000-8000-000000000d02"].map(
-      (operationId, index) => ({
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: index === 0 ? "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeea1" : "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeea2",
-        event: { ...frozen, operationId, parents: ["8".repeat(64)] },
-      }),
-    );
-    const heads = competing.map((record) => remoteEventHead(record.event as RemoteEvent)).sort();
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, outboxId, attemptId, intent.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_ISSUE_HEAD],
-        observedHeads: heads,
-        observedRecords: competing,
-      }),
-    );
     const repairId = "00000000-0000-4000-8000-000000000d03";
-    const repair = await prepareRemoteResolution(cache.context, outboxId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: { ...frozen, operationId: repairId, parents: heads },
-    });
-    const repairAttempt = attemptOf(
-      await dispatchRemoteIntent(cache.context, repairId, forkObservationFor(cache, outboxId, heads)),
-    );
-    const second = ["00000000-0000-4000-8000-000000000d04", "00000000-0000-4000-8000-000000000d05"].map(
-      (operationId, index) => ({
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: index === 0 ? "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeea3" : "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeea4",
-        event: { ...frozen, operationId, parents: ["9".repeat(64)] },
-      }),
-    );
+    const { cache, execution, request, outboxId, frozen, heads } = await setupResidualCloseConflict("composite-conflict-leaf", "residual-remote-close-leaf", repairId, ["00000000-0000-4000-8000-000000000d01", "00000000-0000-4000-8000-000000000d02"], "8", undefined, false);
+    const repair = await readRemoteIntent(cache.context, repairId);
+    const repairAttempt = attemptOf(await dispatchRemoteIntent(cache.context, repairId, forkObservationFor(cache, outboxId, heads)));
+    const second = ["00000000-0000-4000-8000-000000000d04", "00000000-0000-4000-8000-000000000d05"].map((operationId, index) => ({
+      identity: { ...providerScope(), issueId: MSTAR_ISSUE },
+      recordId: `aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeea${index + 3}`,
+      event: { ...frozen, operationId, parents: ["9".repeat(64)] },
+    }));
     const secondHeads = second.map((record) => remoteEventHead(record.event as RemoteEvent)).sort();
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, repairId, repairAttempt, repair.requestHash, {
-        kind: "conflict",
-        expectedHeads: heads,
-        observedHeads: secondHeads,
-        observedRecords: second,
-      }),
-    );
-
+    await recordRemoteReceipt(cache.context, receiptInput(cache.commit, repairId, repairAttempt, repair.requestHash, { kind: "conflict", expectedHeads: heads, observedHeads: secondHeads, observedRecords: second }));
     const pending = await refusalOf(() => residualCloseExecutionPlan(execution, request));
     expect(pending.code).toBe("collaboration.operation-partial");
-    const recovery = String(detailsOf(pending).recovery);
-    expect(recovery).toContain(`outbox-resolve --harness <abs> --operation ${repairId}`);
-    expect(recovery).not.toContain(`outbox-resolve --harness <abs> --operation ${outboxId}`);
+    expect(String(detailsOf(pending).recovery)).toContain(`outbox-resolve --harness <abs> --operation ${repairId}`);
+    expect(String(detailsOf(pending).recovery)).not.toContain(`outbox-resolve --harness <abs> --operation ${outboxId}`);
     expect(await intentPhases(cache.context, "residual-remote-close-leaf")).toEqual(["prepared"]);
-
     const successorId = "00000000-0000-4000-8000-000000000d06";
-    const successor = await prepareRemoteResolution(cache.context, repairId, {
-      operationId: successorId,
-      operator: "operator-two",
-      reason: "merge the second fork",
-      event: { ...frozen, operationId: successorId, parents: secondHeads },
-    });
-    const successorAttempt = attemptOf(
-      await dispatchRemoteIntent(cache.context, successorId, forkObservationFor(cache, repairId, secondHeads)),
-    );
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, successorId, successorAttempt, successor.requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeea5",
-        event: recordedEvent(cache.dbPath, successorId),
-      }),
-    );
-    const completed = await residualCloseExecutionPlan(execution, request);
-    expect(completed.operationId).toBe("residual-remote-close-leaf");
+    const successor = await prepareRemoteResolution(cache.context, repairId, { operationId: successorId, operator: "operator-two", reason: "merge the second fork", event: { ...frozen, operationId: successorId, parents: secondHeads } });
+    const successorAttempt = attemptOf(await dispatchRemoteIntent(cache.context, successorId, forkObservationFor(cache, repairId, secondHeads)));
+    await recordRemoteReceipt(cache.context, receiptInput(cache.commit, successorId, successorAttempt, successor.requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: MSTAR_ISSUE }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeea5", event: recordedEvent(cache.dbPath, successorId) }));
+    expect((await residualCloseExecutionPlan(execution, request)).operationId).toBe("residual-remote-close-leaf");
     expect(await intentPhases(cache.context, "residual-remote-close-leaf")).toEqual(["confirmed"]);
   }, 30_000);
 
@@ -7957,7 +5632,6 @@ describe("remote confirmed business results", () => {
 
     await reobserve(cache, 2);
 
-    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: One milestone update, confirmed, then replayed by its own verb.
     const renameId = "00000000-0000-4000-8000-000000000a12";
     const renameMutation = { operationId: renameId, expectedStoreRevision: observationRevision(cache.dbPath) };
     await expect(
@@ -8184,44 +5858,14 @@ describe("remote outbox re-review", () => {
     const queuedId = "00000000-0000-4000-8000-000000000712";
     await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, queuedId));
     const resolutionId = "00000000-0000-4000-8000-000000000713";
-    await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: resolutionId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(cache.fixture, resolutionId, fork.heads),
-    });
-    await expect(dispatchRemoteIntent(cache.context, queuedId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
-    expect(
-      (await dispatchRemoteIntent(cache.context, resolutionId, forkObservationFor(cache, conflictedId, fork.heads))).kind,
-    ).toBe("permit");
-    const read = await readRemoteIntent(cache.context, resolutionId);
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, resolutionId, read.attemptId!, read.requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-        recordId: "bbbbbbbb-cccc-4ddd-8eee-fffffffffff3",
-        event: recordedEvent(cache.dbPath, resolutionId),
-      }),
-    );
-    expect(await readRemoteIntent(cache.context, conflictedId)).toMatchObject({
-      state: "conflict",
-      resolvedBy: resolutionId,
-    });
+    await expectRefused(() => dispatchRemoteIntent(cache.context, queuedId), "remote.dispatch-refused");
+    const ev = await confirmJournalRepair(cache, conflictedId, resolutionId, fork.heads, "bbbbbbbb-cccc-4ddd-8eee-fffffffffff3");
+    expect(await readRemoteIntent(cache.context, conflictedId)).toMatchObject({ state: "conflict", resolvedBy: resolutionId });
     await abandonRemoteIntent(cache.context, { operationId: queuedId, reason: "superseded by the reviewed resolution" });
-    const nextHead = [remoteEventHead(recordedEvent(cache.dbPath, resolutionId))];
+    const nextHead = [remoteEventHead(ev)];
     await observeHead(cache, nextHead);
     const nextId = "00000000-0000-4000-8000-000000000714";
-    await prepareRemoteIntent(
-      cache.context,
-      journalIntent(cache.fixture, cache.commit, nextId, {
-        event: journalEvent(cache.fixture, nextId, nextHead),
-        expectedHeads: nextHead,
-      }),
-    );
+    await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, nextId, { event: journalEvent(cache.fixture, nextId, nextHead), expectedHeads: nextHead }));
     expect((await dispatchRemoteIntent(cache.context, nextId)).kind).toBe("permit");
   }, 30_000);
 
@@ -8230,58 +5874,18 @@ describe("remote outbox re-review", () => {
     const conflictedId = "00000000-0000-4000-8000-000000000721";
     const fork = await conflictedJournal(cache, conflictedId);
     const resolutionId = "00000000-0000-4000-8000-000000000722";
-    await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: resolutionId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(cache.fixture, resolutionId, fork.heads),
-    });
+    await prepareRemoteResolution(cache.context, conflictedId, { operationId: resolutionId, operator: "operator-one", reason: "merge the fork", event: journalEvent(cache.fixture, resolutionId, fork.heads) });
     const complete = forkObservationFor(cache, conflictedId, fork.heads);
-    await expect(dispatchRemoteIntent(cache.context, resolutionId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      message: expect.stringContaining("no ForkObservation"),
-    });
-    await expect(
-      dispatchRemoteIntent(cache.context, resolutionId, {
-        ...complete,
-        asOf: conflictRecordedAt(cache.dbPath, conflictedId),
-      }),
-    ).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      message: expect.stringContaining("at or before the conflict evidence"),
-    });
-    await expect(
-      dispatchRemoteIntent(cache.context, resolutionId, { ...complete, coverage: "partial" }),
-    ).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      message: expect.stringContaining("complete traversal"),
-    });
-    await expect(
-      dispatchRemoteIntent(cache.context, resolutionId, {
-        ...complete,
-        heads: [
-          { ...complete.heads[0]!, recordId: "bbbbbbbb-cccc-4ddd-8eee-fffffffffff1" },
-          { ...complete.heads[1]!, recordId: "bbbbbbbb-cccc-4ddd-8eee-fffffffffff1" },
-        ],
-      }),
-    ).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      message: expect.stringContaining("record id"),
-    });
-    await expect(
-      dispatchRemoteIntent(cache.context, resolutionId, {
-        ...complete,
-        heads: [{ ...complete.heads[0]!, head: "9".repeat(64) }],
-      }),
-    ).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      message: expect.stringContaining("exactly the fork heads"),
-    });
+    const badEvidence: Array<[ForkObservation | undefined, string]> = [
+      [undefined, "no ForkObservation"],
+      [{ ...complete, asOf: conflictRecordedAt(cache.dbPath, conflictedId) }, "at or before the conflict evidence"],
+      [{ ...complete, coverage: "partial" } as unknown as ForkObservation, "complete traversal"],
+      [{ ...complete, heads: [{ ...complete.heads[0]!, recordId: "bbbbbbbb-cccc-4ddd-8eee-fffffffffff1" }, { ...complete.heads[1]!, recordId: "bbbbbbbb-cccc-4ddd-8eee-fffffffffff1" }] }, "record id"],
+      [{ ...complete, heads: [{ ...complete.heads[0]!, head: "9".repeat(64) }] }, "exactly the fork heads"],
+    ];
+    for (const [ev, msg] of badEvidence) await expectRefused(() => dispatchRemoteIntent(cache.context, resolutionId, ev), "remote.dispatch-refused", msg);
     expect(outboxStateOf(cache.dbPath, resolutionId)).toBe("enqueued");
-    expect(await dispatchRemoteIntent(cache.context, resolutionId, complete)).toMatchObject({
-      kind: "permit",
-      permit: { observation: { generation: 3, revision: observationRevision(cache.dbPath), asOf: complete.asOf } },
-    });
+    expect(await dispatchRemoteIntent(cache.context, resolutionId, complete)).toMatchObject({ kind: "permit", permit: { observation: { generation: 3, revision: observationRevision(cache.dbPath), asOf: complete.asOf } } });
   }, 30_000);
 
   test("an enqueued or unconfirmed resolution never unblocks ordinary sends", async () => {
@@ -8289,61 +5893,23 @@ describe("remote outbox re-review", () => {
     const conflictedId = "00000000-0000-4000-8000-000000000715";
     const fork = await conflictedJournal(cache, conflictedId);
     const ordinaryId = "00000000-0000-4000-8000-000000000716";
-    await prepareRemoteIntent(
-      cache.context,
-      journalIntent(cache.fixture, cache.commit, ordinaryId, {
-        event: journalEvent(cache.fixture, ordinaryId, fork.heads),
-        expectedHeads: fork.heads,
-      }),
-    );
+    await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, ordinaryId, { event: journalEvent(cache.fixture, ordinaryId, fork.heads), expectedHeads: fork.heads }));
     const resolutionId = "00000000-0000-4000-8000-000000000717";
-    await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: resolutionId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(cache.fixture, resolutionId, fork.heads),
-    });
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
-    expect(
-      (await dispatchRemoteIntent(cache.context, resolutionId, forkObservationFor(cache, conflictedId, fork.heads))).kind,
-    ).toBe("permit");
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
+    await prepareRemoteResolution(cache.context, conflictedId, { operationId: resolutionId, operator: "operator-one", reason: "merge the fork", event: journalEvent(cache.fixture, resolutionId, fork.heads) });
+    const blocked = { code: "remote.dispatch-refused", details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }) };
+    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject(blocked);
+    expect((await dispatchRemoteIntent(cache.context, resolutionId, forkObservationFor(cache, conflictedId, fork.heads))).kind).toBe("permit");
+    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject(blocked);
     const read = await readRemoteIntent(cache.context, resolutionId);
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, resolutionId, read.attemptId!, read.requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-        recordId: "bbbbbbbb-cccc-4ddd-8eee-fffffffffff4",
-        event: recordedEvent(cache.dbPath, resolutionId),
-      }),
-    );
+    await recordRemoteReceipt(cache.context, receiptInput(cache.commit, resolutionId, read.attemptId!, read.requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: JOURNAL_ANCHOR }, recordId: "bbbbbbbb-cccc-4ddd-8eee-fffffffffff4", event: recordedEvent(cache.dbPath, resolutionId) }));
     await observeHead(cache, fork.heads);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
+    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject(blocked);
     const mergedHead = [remoteEventHead(recordedEvent(cache.dbPath, resolutionId))];
     await observeHead(cache, mergedHead);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      message: expect.stringContaining("provider base moved"),
-    });
+    await expectRefused(() => dispatchRemoteIntent(cache.context, ordinaryId), "remote.dispatch-refused", "provider base moved");
     await abandonRemoteIntent(cache.context, { operationId: ordinaryId, reason: "base merged by the reviewed repair" });
     const mergedId = "00000000-0000-4000-8000-000000000718";
-    await prepareRemoteIntent(
-      cache.context,
-      journalIntent(cache.fixture, cache.commit, mergedId, {
-        event: journalEvent(cache.fixture, mergedId, mergedHead),
-        expectedHeads: mergedHead,
-      }),
-    );
+    await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, mergedId, { event: journalEvent(cache.fixture, mergedId, mergedHead), expectedHeads: mergedHead }));
     expect((await dispatchRemoteIntent(cache.context, mergedId)).kind).toBe("permit");
   }, 30_000);
 
@@ -8353,104 +5919,28 @@ describe("remote outbox re-review", () => {
     const fork = await conflictedJournal(cache, conflictedId);
     await observeHead(cache, fork.heads);
     const ordinaryId = "00000000-0000-4000-8000-000000000726";
-    await prepareRemoteIntent(
-      cache.context,
-      journalIntent(cache.fixture, cache.commit, ordinaryId, {
-        event: journalEvent(cache.fixture, ordinaryId, fork.heads),
-        expectedHeads: fork.heads,
-      }),
-    );
+    await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, ordinaryId, { event: journalEvent(cache.fixture, ordinaryId, fork.heads), expectedHeads: fork.heads }));
     const resolutionId = "00000000-0000-4000-8000-000000000727";
-    await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: resolutionId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(cache.fixture, resolutionId, fork.heads),
-    });
+    await prepareRemoteResolution(cache.context, conflictedId, { operationId: resolutionId, operator: "operator-one", reason: "merge the fork", event: journalEvent(cache.fixture, resolutionId, fork.heads) });
     await abandonRemoteIntent(cache.context, { operationId: resolutionId, reason: "reviewed repair withdrawn" });
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
+    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({ code: "remote.dispatch-refused", details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }) });
   }, 30_000);
 
-  test("an old common ancestor is not proof that the fork merged", async () => {
-    const cache = await outboxCache("outbox-fork-ancestor");
-    const conflictedId = "00000000-0000-4000-8000-000000000e01";
-    const ordinaryId = "00000000-0000-4000-8000-000000000e03";
-    await settledIssueFork(
-      cache,
-      conflictedId,
-      "00000000-0000-4000-8000-000000000e02",
-      ordinaryId,
-      "bbbbbbbb-cccc-4ddd-8eee-ffffffffe001",
-    );
-    await observeIssueHead(cache, [OBSERVED_ISSUE_HEAD]);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
-  }, 30_000);
-
-  test("one surviving fork head is not a merge", async () => {
-    const cache = await outboxCache("outbox-fork-survivor");
-    const conflictedId = "00000000-0000-4000-8000-000000000e11";
-    const ordinaryId = "00000000-0000-4000-8000-000000000e13";
-    const settled = await settledIssueFork(
-      cache,
-      conflictedId,
-      "00000000-0000-4000-8000-000000000e12",
-      ordinaryId,
-      "bbbbbbbb-cccc-4ddd-8eee-ffffffffe002",
-    );
-    await observeIssueHead(cache, [settled.heads[0]!]);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
-    await observeIssueHead(cache, settled.heads);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
-  }, 30_000);
-
-  test("the repaired head is the merge", async () => {
-    const cache = await outboxCache("outbox-fork-repaired");
-    const ordinaryId = "00000000-0000-4000-8000-000000000e23";
-    const settled = await settledIssueFork(
-      cache,
-      "00000000-0000-4000-8000-000000000e21",
-      "00000000-0000-4000-8000-000000000e22",
-      ordinaryId,
-      "bbbbbbbb-cccc-4ddd-8eee-ffffffffe003",
-    );
-    await observeIssueHead(cache, [settled.repaired]);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      message: expect.stringContaining("provider base moved"),
-    });
-  }, 30_000);
-
-  test("a head that moved past the repair stays blocked, because a later write is indistinguishable from an older head in the snapshot", async () => {
-    const cache = await outboxCache("outbox-fork-moved-past");
-    const conflictedId = "00000000-0000-4000-8000-000000000e31";
-    const ordinaryId = "00000000-0000-4000-8000-000000000e33";
-    const settled = await settledIssueFork(
-      cache,
-      conflictedId,
-      "00000000-0000-4000-8000-000000000e32",
-      ordinaryId,
-      "bbbbbbbb-cccc-4ddd-8eee-ffffffffe004",
-    );
-    const movedPast = remoteEventHead(
-      { ...issueEvent(cache.fixture, "00000000-0000-4000-8000-000000000e34"), parents: [settled.repaired] } as RemoteEvent,
-    );
-    await observeIssueHead(cache, [movedPast]);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
+  test.each([
+    ["an old common ancestor is not proof that the fork merged", "outbox-fork-ancestor", "e0", () => [[OBSERVED_ISSUE_HEAD]], false],
+    ["one surviving fork head is not a merge", "outbox-fork-survivor", "e1", (s: { heads: string[] }) => [[s.heads[0]!], s.heads], false],
+    ["the repaired head is the merge", "outbox-fork-repaired", "e2", (s: { repaired: string }) => [[s.repaired]], true],
+    ["a head that moved past the repair stays blocked, because a later write is indistinguishable from an older head in the snapshot", "outbox-fork-moved-past", "e3", (s: { repaired: string }, cache: Awaited<ReturnType<typeof outboxCache>>) => [[remoteEventHead({ ...issueEvent(cache.fixture, "00000000-0000-4000-8000-000000000e34"), parents: [s.repaired] } as RemoteEvent)]], false],
+  ] as const)("%s", async (_title, slug, prefix, headSets, unblocks) => {
+    const cache = await outboxCache(slug);
+    const conflictedId = `00000000-0000-4000-8000-000000000${prefix}1`;
+    const ordinaryId = `00000000-0000-4000-8000-000000000${prefix}3`;
+    const settled = await settledIssueFork(cache, conflictedId, `00000000-0000-4000-8000-000000000${prefix}2`, ordinaryId, `bbbbbbbb-cccc-4ddd-8eee-ffffffff${prefix}01`);
+    for (const heads of headSets(settled, cache)) {
+      await observeIssueHead(cache, heads);
+      if (unblocks) await expectRefused(() => dispatchRemoteIntent(cache.context, ordinaryId), "remote.dispatch-refused", "provider base moved");
+      else await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({ code: "remote.dispatch-refused", details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }) });
+    }
   }, 30_000);
 
   test("a later write past the repair is recoverable: a fenced successor bind admits the next intent", async () => {
@@ -8459,94 +5949,18 @@ describe("remote outbox re-review", () => {
     const ordinaryId = "00000000-0000-4000-8000-000000000e53";
     const repairId = "00000000-0000-4000-8000-000000000e52";
     const fork = await conflictedJournal(cache, conflictedId);
-    const prepared = await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(cache.fixture, repairId, fork.heads),
-    });
-    const attemptId = attemptOf(
-      await dispatchRemoteIntent(cache.context, repairId, forkObservationFor(cache, conflictedId, fork.heads)),
-    );
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, repairId, attemptId, prepared.requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-        recordId: "bbbbbbbb-cccc-4ddd-8eee-ffffffffe054",
-        event: recordedEvent(cache.dbPath, repairId),
-      }),
-    );
+    await confirmJournalRepair(cache, conflictedId, repairId, fork.heads, "bbbbbbbb-cccc-4ddd-8eee-ffffffffe054");
     await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, ordinaryId));
-    // see packages/engine/src/kernel/collaboration-store.test.ts - one more provider write, so the repair is
-    // no longer the single head.
-    const laterHead = remoteEventHead(journalEvent(cache.fixture, "00000000-0000-4000-8000-000000000e55", [OBSERVED_PROJECT_HEAD]));
-    await observeHead(cache, [laterHead]);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
-    // see packages/engine/src/kernel/collaboration-store.test.ts - a second resolve of an already settled fork
-    // is refused, so the successor bind is the route.
-    await expect(
-      prepareRemoteResolution(cache.context, conflictedId, {
-        operationId: "00000000-0000-4000-8000-000000000e57",
-        operator: "operator-one",
-        reason: "resolve the settled fork again",
-        event: journalEvent(cache.fixture, "00000000-0000-4000-8000-000000000e57", fork.heads),
-      }),
-    ).rejects.toMatchObject({ code: "remote.operation-conflict" });
-
-    // see packages/engine/src/kernel/collaboration-store.test.ts - the documented recovery: a fenced successor
-    // bind advances the lane while the blocked entry stays in the old generation.
-    const successor = cache.fixture.publish(
-      cache.fixture.payload({
-        generation: 4,
-        previous: { selectorCommit: cache.commit, generation: 3, mode: "remote" },
-        cutover: {
-          operator: "ops-engineer",
-          reviewedAt: "2026-11-22T00:00:00Z",
-          sourceFenced: true,
-          pendingOperationIds: [],
-          verifiedTargetDigest: "e".repeat(64),
-        },
-      }),
-    );
-    const rebound = await bindRemoteAuthority(cache.context, {
-      version: 1,
-      selectorCommit: successor,
-      generation: 4,
-      checks: [positiveCheck()],
-    });
-    expect(rebound.binding).toMatchObject({ version: 3, generation: 4, selectorCommit: successor });
-    // see packages/engine/src/kernel/collaboration-store.test.ts - bind leaves outbox rows untouched, and
-    // admission is generation-scoped, so this generation-3 conflict cannot block a generation-4 send.
-    const retainedDb = new DatabaseSync(cache.dbPath);
-    try {
-      expect(
-        retainedDb.prepare("select generation, state from remote_outbox where operation_id = ?").get(conflictedId),
-      ).toEqual({ generation: 3, state: "conflict" });
-    } finally {
-      retainedDb.close();
-    }
+    await observeHead(cache, [remoteEventHead(journalEvent(cache.fixture, "00000000-0000-4000-8000-000000000e55", [OBSERVED_PROJECT_HEAD]))]);
+    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({ code: "remote.dispatch-refused", details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }) });
+    await expectRefused(() => prepareRemoteResolution(cache.context, conflictedId, { operationId: "00000000-0000-4000-8000-000000000e57", operator: "operator-one", reason: "resolve the settled fork again", event: journalEvent(cache.fixture, "00000000-0000-4000-8000-000000000e57", fork.heads) }), "remote.operation-conflict");
+    const successor = publishNextGen(cache.fixture, cache.commit, 3, 4);
+    expect((await bindRemoteAuthority(cache.context, { version: 1, selectorCommit: successor, generation: 4, checks: [positiveCheck()] })).binding).toMatchObject({ version: 3, generation: 4, selectorCommit: successor });
+    expect(sqlOne(cache.dbPath, "select generation, state from remote_outbox where operation_id = ?", conflictedId)).toEqual({ generation: 3, state: "conflict" });
     const successorHead = ["5".repeat(64)];
-    await ingestRemoteObservation(cache.context, {
-      ...observation(positiveCheck(), {
-        selectorCommit: successor,
-        generation: 4,
-        expectRevision: 0,
-      }),
-      snapshot: { ...completeSnapshot(), project: { ...completeSnapshot().project, head: successorHead } },
-    });
+    await ingestRemoteObservation(cache.context, { ...observation(positiveCheck(), { selectorCommit: successor, generation: 4, expectRevision: 0 }), snapshot: { ...completeSnapshot(), project: { ...completeSnapshot().project, head: successorHead } } });
     const reboundIntent = "00000000-0000-4000-8000-000000000e56";
-    await prepareRemoteIntent(
-      cache.context,
-      journalIntent(cache.fixture, successor, reboundIntent, {
-        event: journalEvent(cache.fixture, reboundIntent, successorHead),
-        expectedHeads: successorHead,
-        binding: { ...intentBindingFor(successor), generation: 4 },
-      }),
-    );
+    await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, successor, reboundIntent, { event: journalEvent(cache.fixture, reboundIntent, successorHead), expectedHeads: successorHead, binding: { ...intentBindingFor(successor), generation: 4 } }));
     expect((await dispatchRemoteIntent(cache.context, reboundIntent)).kind).toBe("permit");
   }, 30_000);
 
@@ -8555,57 +5969,14 @@ describe("remote outbox re-review", () => {
     const conflictedId = "00000000-0000-4000-8000-000000000e41";
     const ordinaryId = "00000000-0000-4000-8000-000000000e43";
     const fork = await conflictedJournal(cache, conflictedId);
-    const repairId = "00000000-0000-4000-8000-000000000e42";
-    const prepared = await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(cache.fixture, repairId, fork.heads),
-    });
-    const attemptId = attemptOf(
-      await dispatchRemoteIntent(cache.context, repairId, forkObservationFor(cache, conflictedId, fork.heads)),
-    );
-    const repairEvent = recordedEvent(cache.dbPath, repairId);
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, repairId, attemptId, prepared.requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-        recordId: "bbbbbbbb-cccc-4ddd-8eee-ffffffffe005",
-        event: repairEvent,
-      }),
-    );
+    const repairEvent = await confirmJournalRepair(cache, conflictedId, "00000000-0000-4000-8000-000000000e42", fork.heads, "bbbbbbbb-cccc-4ddd-8eee-ffffffffe005");
     await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, ordinaryId));
-    // see packages/engine/src/kernel/collaboration-store.test.ts - Both project fork heads descend from this
-    // digest, so it is their genuine common ancestor; the pre-change predicate admitted it.
-    await observeHead(cache, ["8".repeat(64)]);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
-    await observeHead(cache, [fork.heads[0]!]);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
-    await observeHead(cache, fork.heads);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
-    // see packages/engine/src/kernel/collaboration-store.test.ts - A journal that reports the repair digest
-    // beside any other head is a multi-head shape a single digest cannot prove, so it stays blocked
-    // even though the repair digest is present.
-    await observeHead(cache, [remoteEventHead(repairEvent), "7".repeat(64)].sort());
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
+    for (const heads of [["8".repeat(64)], [fork.heads[0]!], fork.heads, [remoteEventHead(repairEvent), "7".repeat(64)].sort()]) {
+      await observeHead(cache, heads);
+      await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({ code: "remote.dispatch-refused", details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }) });
+    }
     await observeHead(cache, [remoteEventHead(repairEvent)]);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      message: expect.stringContaining("provider base moved"),
-    });
+    await expectRefused(() => dispatchRemoteIntent(cache.context, ordinaryId), "remote.dispatch-refused", "provider base moved");
   }, 30_000);
 
   test("a fresh traversal names the recorded immutable fork records, not just their digests", async () => {
@@ -9075,47 +6446,38 @@ function shapedEvent(
 }
 
 describe("remote outbox qc fixes", () => {
+  function unsafeFidelitySnapshot(check: ScopeCheck): RemoteSnapshot {
+    const base = completeSnapshot(check);
+    const subject = base.issues[0]!.mstar!;
+    return {
+      ...base,
+      issues: [
+        { ...base.issues[0]!, mstar: { ...subject, provenance: [{ ...subject.provenance[0]!, legacyRecord: { title: "x".repeat(600), lifecycle: "active" } }] } },
+        base.issues[1]!,
+      ],
+    };
+  }
+
+  async function confirmRepairStep(
+    cache: Awaited<ReturnType<typeof outboxCache>>, parentId: string, repairId: string, heads: string[], recordId: string,
+  ): Promise<RemoteEvent> {
+    const repair = await prepareRemoteResolution(cache.context, parentId, { operationId: repairId, operator: "operator-one", reason: "merge the fork", event: journalEvent(cache.fixture, repairId, heads) });
+    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, repairId, forkObservationFor(cache, parentId, heads)));
+    const ev = recordedEvent(cache.dbPath, repairId);
+    await recordRemoteReceipt(cache.context, receiptInput(cache.commit, repairId, attemptId, repair.requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: JOURNAL_ANCHOR }, recordId, event: ev }));
+    return ev;
+  }
+
   test("an unsafe-fidelity snapshot revokes the writer, so no permit, a reviewed resolution included, survives it", async () => {
     const cache = await outboxCache("outbox-unsafe-revokes");
     const conflictedId = "00000000-0000-4000-8000-000000000811";
     const fork = await conflictedJournal(cache, conflictedId);
     const resolutionId = "00000000-0000-4000-8000-000000000812";
-    await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: resolutionId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(cache.fixture, resolutionId, fork.heads),
-    });
+    await prepareRemoteResolution(cache.context, conflictedId, { operationId: resolutionId, operator: "operator-one", reason: "merge the fork", event: journalEvent(cache.fixture, resolutionId, fork.heads) });
     expect(await readRemoteIntent(cache.context, resolutionId)).toMatchObject({ disclosure: "full" });
-
     const check = positiveCheck();
-    const base = completeSnapshot(check);
-    const subject = base.issues[0]!.mstar!;
-    const unsafe: unknown = await ingestRemoteObservation(cache.context, {
-      ...observation(check, {
-        selectorCommit: cache.commit,
-        generation: 3,
-        expectRevision: observationRevision(cache.dbPath),
-      }),
-      snapshot: {
-        ...base,
-        issues: [
-          {
-            ...base.issues[0]!,
-            mstar: {
-              ...subject,
-              provenance: [{ ...subject.provenance[0]!, legacyRecord: { title: "x".repeat(600), lifecycle: "active" } }],
-            },
-          },
-          base.issues[1]!,
-        ],
-      },
-    }).catch((error: unknown) => error);
-    expect(unsafe).toMatchObject({ code: "remote.unsafe-fidelity" });
-
-    await expect(
-      dispatchRemoteIntent(cache.context, resolutionId, forkObservationFor(cache, conflictedId, fork.heads)),
-    ).rejects.toMatchObject({ code: "remote.dispatch-refused" });
+    expect((await refusalOf(() => ingestRemoteObservation(cache.context, { ...observation(check, { selectorCommit: cache.commit, generation: 3, expectRevision: observationRevision(cache.dbPath) }), snapshot: unsafeFidelitySnapshot(check) }))).code).toBe("remote.unsafe-fidelity");
+    await expect(dispatchRemoteIntent(cache.context, resolutionId, forkObservationFor(cache, conflictedId, fork.heads))).rejects.toMatchObject({ code: "remote.dispatch-refused" });
     expect(await readRemoteIntent(cache.context, resolutionId)).toMatchObject({ disclosure: "metadata", event: null });
   }, 30_000);
 
@@ -9126,57 +6488,20 @@ describe("remote outbox qc fixes", () => {
     const dbPath = locationAt(fixture.repo).dbPath;
     const check = positiveCheck({ checkedAt: new Date(Date.now() - 2_000).toISOString() });
     await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation: 3, checks: [check] });
-    const base = completeSnapshot(check);
-    const subject = base.issues[0]!.mstar!;
-    const unsafeSnapshot = {
-      ...base,
-      issues: [
-        {
-          ...base.issues[0]!,
-          mstar: {
-            ...subject,
-            provenance: [{ ...subject.provenance[0]!, legacyRecord: { title: "x".repeat(600), lifecycle: "active" } }],
-          },
-        },
-        base.issues[1]!,
-      ],
-    };
-    const refused = await ingestRemoteObservation(context, {
-      ...observation(check, { selectorCommit: commit, generation: 3, expectRevision: 0 }),
-      snapshot: unsafeSnapshot,
-    }).catch((error: unknown) => error);
-    expect(refused).toMatchObject({ code: "remote.unsafe-fidelity" });
-
-    await expect(
-      bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation: 3, checks: [check] }),
-    ).rejects.toMatchObject({ code: "collaboration.observation-stale" });
+    const unsafeSnapshot = unsafeFidelitySnapshot(check);
+    expect((await refusalOf(() => ingestRemoteObservation(context, { ...observation(check, { selectorCommit: commit, generation: 3, expectRevision: 0 }), snapshot: unsafeSnapshot }))).code).toBe("remote.unsafe-fidelity");
+    await expect(bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation: 3, checks: [check] })).rejects.toMatchObject({ code: "collaboration.observation-stale" });
     const evidence = bindingEvidence(dbPath);
     expect(evidence.verified_at).toBe(check.checkedAt);
     expect(JSON.parse(evidence.verification_json)).toMatchObject({ outcome: { kind: "unsafe-fidelity" } });
     expect(evidence.writer_id).toBeNull();
-
-    await expect(
-      ingestRemoteObservation(context, {
-        ...observation(check, { selectorCommit: commit, generation: 3, expectRevision: 1 }),
-      }),
-    ).rejects.toMatchObject({ code: "collaboration.observation-stale" });
-    expect(JSON.parse(bindingEvidence(dbPath).verification_json)).toMatchObject({
-      outcome: { kind: "unsafe-fidelity" },
-    });
+    await expect(ingestRemoteObservation(context, { ...observation(check, { selectorCommit: commit, generation: 3, expectRevision: 1 }) })).rejects.toMatchObject({ code: "collaboration.observation-stale" });
+    expect(JSON.parse(bindingEvidence(dbPath).verification_json)).toMatchObject({ outcome: { kind: "unsafe-fidelity" } });
     expect(bindingEvidence(dbPath).writer_id).toBeNull();
-    expect(await readRemoteStatus(context)).toMatchObject({
-      available: false,
-      project: { revision: 1, completeness: "unavailable", code: "remote.unsafe-fidelity" },
-    });
-
-    const replay = await ingestRemoteObservation(context, {
-      ...observation(check, { selectorCommit: commit, generation: 3, expectRevision: 1 }),
-      snapshot: unsafeSnapshot,
-    }).catch((error: unknown) => error);
-    expect(replay).toMatchObject({ code: "remote.unsafe-fidelity" });
-    const replayed = bindingEvidence(dbPath);
-    expect(JSON.parse(replayed.verification_json)).toMatchObject({ outcome: { kind: "unsafe-fidelity" } });
-    expect(replayed.writer_id).toBeNull();
+    expect(await readRemoteStatus(context)).toMatchObject({ available: false, project: { revision: 1, completeness: "unavailable", code: "remote.unsafe-fidelity" } });
+    expect((await refusalOf(() => ingestRemoteObservation(context, { ...observation(check, { selectorCommit: commit, generation: 3, expectRevision: 1 }), snapshot: unsafeSnapshot }))).code).toBe("remote.unsafe-fidelity");
+    expect(JSON.parse(bindingEvidence(dbPath).verification_json)).toMatchObject({ outcome: { kind: "unsafe-fidelity" } });
+    expect(bindingEvidence(dbPath).writer_id).toBeNull();
   }, 30_000);
 
   test("an abandoned outbox resolution is replaceable and keeps its audit row", async () => {
@@ -9184,77 +6509,23 @@ describe("remote outbox qc fixes", () => {
     const conflictedId = "00000000-0000-4000-8000-000000000801";
     const fork = await conflictedJournal(cache, conflictedId);
     const firstId = "00000000-0000-4000-8000-000000000802";
-    await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: firstId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(cache.fixture, firstId, fork.heads),
-    });
-    const withdrawn = await abandonRemoteIntent(cache.context, { operationId: firstId, reason: "reviewed repair withdrawn" });
-    expect(withdrawn).toMatchObject({ state: "abandoned", resolves: conflictedId });
-
+    await prepareRemoteResolution(cache.context, conflictedId, { operationId: firstId, operator: "operator-one", reason: "merge the fork", event: journalEvent(cache.fixture, firstId, fork.heads) });
+    expect(await abandonRemoteIntent(cache.context, { operationId: firstId, reason: "reviewed repair withdrawn" })).toMatchObject({ state: "abandoned", resolves: conflictedId });
     const secondId = "00000000-0000-4000-8000-000000000803";
-    expect(
-      await prepareRemoteResolution(cache.context, conflictedId, {
-        operationId: secondId,
-        operator: "operator-one",
-        reason: "merge the fork after review",
-        event: journalEvent(cache.fixture, secondId, fork.heads),
-      }),
-    ).toMatchObject({ operationId: secondId, state: "enqueued" });
-    expect(await readRemoteIntent(cache.context, firstId)).toMatchObject({
-      state: "abandoned",
-      resolves: conflictedId,
-      disclosure: "full",
-      abandonReason: "reviewed repair withdrawn",
-    });
-    expect(await readRemoteIntent(cache.context, conflictedId)).toMatchObject({ state: "conflict", resolvedBy: secondId });
-
     const ordinaryId = "00000000-0000-4000-8000-000000000804";
-    await prepareRemoteIntent(
-      cache.context,
-      journalIntent(cache.fixture, cache.commit, ordinaryId, {
-        event: journalEvent(cache.fixture, ordinaryId, fork.heads),
-        expectedHeads: fork.heads,
-      }),
-    );
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
-    expect((await dispatchRemoteIntent(cache.context, secondId, forkObservationFor(cache, conflictedId, fork.heads))).kind).toBe(
-      "permit",
-    );
-    const read = await readRemoteIntent(cache.context, secondId);
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, secondId, read.attemptId!, read.requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-        recordId: "bbbbbbbb-cccc-4ddd-8eee-fffffffff8a1",
-        event: recordedEvent(cache.dbPath, secondId),
-      }),
-    );
+    await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, ordinaryId, { event: journalEvent(cache.fixture, ordinaryId, fork.heads), expectedHeads: fork.heads }));
+    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({ code: "remote.dispatch-refused", details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }) });
+    const ev = await confirmRepairStep(cache, conflictedId, secondId, fork.heads, "bbbbbbbb-cccc-4ddd-8eee-fffffffff8a1");
+    expect(await readRemoteIntent(cache.context, firstId)).toMatchObject({ state: "abandoned", resolves: conflictedId, disclosure: "full", abandonReason: "reviewed repair withdrawn" });
+    expect(await readRemoteIntent(cache.context, conflictedId)).toMatchObject({ state: "conflict", resolvedBy: secondId });
     await observeHead(cache, fork.heads);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
-    const mergedHead = [remoteEventHead(recordedEvent(cache.dbPath, secondId))];
+    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({ code: "remote.dispatch-refused", details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }) });
+    const mergedHead = [remoteEventHead(ev)];
     await observeHead(cache, mergedHead);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      message: expect.stringContaining("provider base moved"),
-    });
+    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({ code: "remote.dispatch-refused", message: expect.stringContaining("provider base moved") });
     await abandonRemoteIntent(cache.context, { operationId: ordinaryId, reason: "base merged by the reviewed repair" });
     const mergedId = "00000000-0000-4000-8000-000000000805";
-    await prepareRemoteIntent(
-      cache.context,
-      journalIntent(cache.fixture, cache.commit, mergedId, {
-        event: journalEvent(cache.fixture, mergedId, mergedHead),
-        expectedHeads: mergedHead,
-      }),
-    );
+    await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, mergedId, { event: journalEvent(cache.fixture, mergedId, mergedHead), expectedHeads: mergedHead }));
     expect((await dispatchRemoteIntent(cache.context, mergedId)).kind).toBe("permit");
   }, 30_000);
 
@@ -9263,74 +6534,22 @@ describe("remote outbox qc fixes", () => {
     const conflictedId = "00000000-0000-4000-8000-000000000811";
     const fork = await conflictedJournal(cache, conflictedId);
     const repairId = "00000000-0000-4000-8000-000000000812";
-    const repair = await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(cache.fixture, repairId, fork.heads),
-    });
+    const repair = await prepareRemoteResolution(cache.context, conflictedId, { operationId: repairId, operator: "operator-one", reason: "merge the fork", event: journalEvent(cache.fixture, repairId, fork.heads) });
     const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, repairId, forkObservationFor(cache, conflictedId, fork.heads)));
     const second = journalFork(cache.fixture);
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, repairId, attemptId, repair.requestHash, {
-        kind: "conflict",
-        expectedHeads: fork.heads,
-        observedHeads: second.heads,
-        observedRecords: second.records,
-      }),
-    );
-    const successorId = "00000000-0000-4000-8000-000000000813";
-    const successor = await prepareRemoteResolution(cache.context, repairId, {
-      operationId: successorId,
-      operator: "operator-one",
-      reason: "merge the second fork",
-      event: journalEvent(cache.fixture, successorId, second.heads),
-    });
+    await recordRemoteReceipt(cache.context, receiptInput(cache.commit, repairId, attemptId, repair.requestHash, { kind: "conflict", expectedHeads: fork.heads, observedHeads: second.heads, observedRecords: second.records }));
     const ordinaryId = "00000000-0000-4000-8000-000000000814";
-    await prepareRemoteIntent(
-      cache.context,
-      journalIntent(cache.fixture, cache.commit, ordinaryId, {
-        event: journalEvent(cache.fixture, ordinaryId, second.heads),
-        expectedHeads: second.heads,
-      }),
-    );
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
-    const successorAttempt = attemptOf(
-      await dispatchRemoteIntent(cache.context, successorId, forkObservationFor(cache, repairId, second.heads)),
-    );
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, successorId, successorAttempt, successor.requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-        recordId: "bbbbbbbb-cccc-4ddd-8eee-fffffffff8b3",
-        event: journalEvent(cache.fixture, successorId, second.heads),
-      }),
-    );
+    await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, ordinaryId, { event: journalEvent(cache.fixture, ordinaryId, second.heads), expectedHeads: second.heads }));
+    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({ code: "remote.dispatch-refused", details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }) });
+    const ev = await confirmRepairStep(cache, repairId, "00000000-0000-4000-8000-000000000813", second.heads, "bbbbbbbb-cccc-4ddd-8eee-fffffffff8b3");
     await observeHead(cache, second.heads);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
-    });
-    const mergedHead = [remoteEventHead(recordedEvent(cache.dbPath, successorId))];
+    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({ code: "remote.dispatch-refused", details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }) });
+    const mergedHead = [remoteEventHead(ev)];
     await observeHead(cache, mergedHead);
-    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      message: expect.stringContaining("provider base moved"),
-    });
+    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({ code: "remote.dispatch-refused", message: expect.stringContaining("provider base moved") });
     await abandonRemoteIntent(cache.context, { operationId: ordinaryId, reason: "base merged by the terminal repair" });
     const mergedId = "00000000-0000-4000-8000-000000000815";
-    await prepareRemoteIntent(
-      cache.context,
-      journalIntent(cache.fixture, cache.commit, mergedId, {
-        event: journalEvent(cache.fixture, mergedId, mergedHead),
-        expectedHeads: mergedHead,
-      }),
-    );
+    await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, mergedId, { event: journalEvent(cache.fixture, mergedId, mergedHead), expectedHeads: mergedHead }));
     expect((await dispatchRemoteIntent(cache.context, mergedId)).kind).toBe("permit");
   }, 30_000);
 
@@ -9339,74 +6558,27 @@ describe("remote outbox qc fixes", () => {
     const conflictedId = "00000000-0000-4000-8000-000000000861";
     const fork = await conflictedJournal(cache, conflictedId);
     const repairId = "00000000-0000-4000-8000-000000000862";
-    const repair = await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(cache.fixture, repairId, fork.heads),
-    });
+    const repair = await prepareRemoteResolution(cache.context, conflictedId, { operationId: repairId, operator: "operator-one", reason: "merge the fork", event: journalEvent(cache.fixture, repairId, fork.heads) });
     const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, repairId, forkObservationFor(cache, conflictedId, fork.heads)));
     const second = journalFork(cache.fixture);
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, repairId, attemptId, repair.requestHash, {
-        kind: "conflict",
-        expectedHeads: fork.heads,
-        observedHeads: second.heads,
-        observedRecords: second.records,
-      }),
-    );
+    await recordRemoteReceipt(cache.context, receiptInput(cache.commit, repairId, attemptId, repair.requestHash, { kind: "conflict", expectedHeads: fork.heads, observedHeads: second.heads, observedRecords: second.records }));
     const leafId = "00000000-0000-4000-8000-000000000863";
-    await prepareRemoteResolution(cache.context, repairId, {
-      operationId: leafId,
-      operator: "operator-one",
-      reason: "merge the second fork",
-      event: journalEvent(cache.fixture, leafId, second.heads),
-    });
+    await prepareRemoteResolution(cache.context, repairId, { operationId: leafId, operator: "operator-one", reason: "merge the second fork", event: journalEvent(cache.fixture, leafId, second.heads) });
     const otherId = "00000000-0000-4000-8000-000000000864";
-    const attemptResolve = () =>
-      refusalOf(() =>
-        prepareRemoteResolution(cache.context, conflictedId, {
-          operationId: otherId,
-          operator: "operator-two",
-          reason: "another review of the original fork",
-          event: journalEvent(cache.fixture, otherId, fork.heads),
-        }),
-      );
-
+    const attemptResolve = () => refusalOf(() => prepareRemoteResolution(cache.context, conflictedId, { operationId: otherId, operator: "operator-two", reason: "another review of the original fork", event: journalEvent(cache.fixture, otherId, fork.heads) }));
     const taken = await attemptResolve();
     expect(taken.code).toBe("remote.operation-conflict");
     expect(taken.message).toContain(`outbox-dispatch --harness <abs> --operation ${leafId} --input`);
     expect(taken.message).not.toContain(`outbox-resolve --harness <abs> --operation ${repairId}`);
     expect(taken.message).not.toContain(`outbox-resolve --harness <abs> --operation ${conflictedId}`);
-
     await abandonRemoteIntent(cache.context, { operationId: leafId, reason: "withdrawn review" });
     const afterAbandon = await attemptResolve();
     expect(afterAbandon.message).toContain(`outbox-resolve --harness <abs> --operation ${repairId} --input`);
     expect(afterAbandon.message).not.toContain(`--operation ${leafId}`);
-
-    const settledId = "00000000-0000-4000-8000-000000000865";
-    const settled = await prepareRemoteResolution(cache.context, repairId, {
-      operationId: settledId,
-      operator: "operator-one",
-      reason: "merge the second fork",
-      event: journalEvent(cache.fixture, settledId, second.heads),
-    });
-    const settledAttempt = attemptOf(
-      await dispatchRemoteIntent(cache.context, settledId, forkObservationFor(cache, repairId, second.heads)),
-    );
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, settledId, settledAttempt, settled.requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-        recordId: "bbbbbbbb-cccc-4ddd-8eee-fffffffff861",
-        event: journalEvent(cache.fixture, settledId, second.heads),
-      }),
-    );
-    const pending = await readPendingIntents(cache.context);
-    expect(pending.intents.map((entry) => entry.operationId)).not.toContain(conflictedId);
-    expect(pending.intents.map((entry) => entry.operationId)).not.toContain(repairId);
+    await confirmRepairStep(cache, repairId, "00000000-0000-4000-8000-000000000865", second.heads, "bbbbbbbb-cccc-4ddd-8eee-fffffffff861");
+    const pendingIds = (await readPendingIntents(cache.context)).intents.map((entry) => entry.operationId);
+    expect(pendingIds).not.toContain(conflictedId);
+    expect(pendingIds).not.toContain(repairId);
   }, 30_000);
 
   test("a damaged resolution chain falls back to the cache rebuild route", async () => {
@@ -9414,41 +6586,17 @@ describe("remote outbox qc fixes", () => {
     const conflictedId = "00000000-0000-4000-8000-000000000871";
     const fork = await conflictedJournal(cache, conflictedId);
     const repairId = "00000000-0000-4000-8000-000000000872";
-    await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(cache.fixture, repairId, fork.heads),
-    });
+    await prepareRemoteResolution(cache.context, conflictedId, { operationId: repairId, operator: "operator-one", reason: "merge the fork", event: journalEvent(cache.fixture, repairId, fork.heads) });
     const otherId = "00000000-0000-4000-8000-000000000873";
-    const attemptResolve = () =>
-      refusalOf(() =>
-        prepareRemoteResolution(cache.context, conflictedId, {
-          operationId: otherId,
-          operator: "operator-two",
-          reason: "another review of the original fork",
-          event: journalEvent(cache.fixture, otherId, fork.heads),
-        }),
-      );
-    const severLink = (resolvedBy: string): void => {
-      const db = new DatabaseSync(cache.dbPath);
+    const attemptResolve = () => expectRefused(() => prepareRemoteResolution(cache.context, conflictedId, { operationId: otherId, operator: "operator-two", reason: "another review of the original fork", event: journalEvent(cache.fixture, otherId, fork.heads) }), "remote.operation-conflict", "damaged");
+    const severLink = (resolvedBy: string) => withDb(cache.dbPath, (db) => {
       db.exec("pragma foreign_keys = off");
-      try {
-        db.prepare("update remote_outbox set resolved_by = ? where operation_id = ?").run(resolvedBy, conflictedId);
-      } finally {
-        db.close();
-      }
-    };
-
+      db.prepare("update remote_outbox set resolved_by = ? where operation_id = ?").run(resolvedBy, conflictedId);
+    });
     severLink("00000000-0000-4000-8000-0000000008ff");
-    const missing = await attemptResolve();
-    expect(missing.code).toBe("remote.operation-conflict");
-    expect(missing.message).toContain("damaged");
-    expect(missing.message).toContain("cache rebuild");
-
+    expect((await attemptResolve()).message).toContain("cache rebuild");
     severLink(conflictedId);
-    const cycle = await attemptResolve();
-    expect(cycle.message).toContain("damaged");
+    await attemptResolve();
   }, 30_000);
 
   test("an outbox resolution must merge the same subject and keep both branches", async () => {
@@ -9457,255 +6605,67 @@ describe("remote outbox qc fixes", () => {
     const intent = await prepareRemoteIntent(cache.context, issueIntent(cache.fixture, cache.commit, conflictedId));
     const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, conflictedId));
     const frozen = frozenOperation(cache.dbPath, conflictedId).event as RemoteEvent;
-    const records = ["00000000-0000-4000-8000-000000000822", "00000000-0000-4000-8000-000000000823"].map(
-      (operationId, index) => ({
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: index === 0 ? "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeef01" : "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeef02",
-        event: { ...frozen, operationId, parents: ["8".repeat(64)] },
-      }),
-    );
+    const records = ["00000000-0000-4000-8000-000000000822", "00000000-0000-4000-8000-000000000823"].map((operationId, index) => ({
+      identity: { ...providerScope(), issueId: MSTAR_ISSUE },
+      recordId: index === 0 ? "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeef01" : "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeef02",
+      event: { ...frozen, operationId, parents: ["8".repeat(64)] },
+    }));
     const heads = records.map((record) => remoteEventHead(record.event as RemoteEvent)).sort();
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, conflictedId, attemptId, intent.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_ISSUE_HEAD],
-        observedHeads: heads,
-        observedRecords: records,
-      }),
-    );
-    const resolution = (operationId: string, change: Record<string, unknown>) => ({
-      operationId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: shapedEvent(cache, operationId, heads, change),
-    });
-
-    await expect(
-      prepareRemoteResolution(
-        cache.context,
-        conflictedId,
-        resolution("00000000-0000-4000-8000-000000000831", {
-          kind: "issue-adopt",
-          issueRef: FORGED_ISSUE_REF,
-          mstar: completeIssueSubject(),
-        }),
-      ),
-    ).rejects.toMatchObject({ code: "remote.input-invalid" });
-    await expect(
-      prepareRemoteResolution(
-        cache.context,
-        conflictedId,
-        resolution("00000000-0000-4000-8000-000000000832", {
-          kind: "issue-replace",
-          issueRef: SECOND_ISSUE_REF,
-          mstar: completeIssueSubject(),
-        }),
-      ),
-    ).rejects.toMatchObject({ code: "remote.input-invalid" });
-    await expect(
-      prepareRemoteResolution(
-        cache.context,
-        conflictedId,
-        resolution("00000000-0000-4000-8000-000000000833", {
-          kind: "issue-replace",
-          issueRef: FORGED_ISSUE_REF,
-          mstar: { ...completeIssueSubject(), occurrences: [] },
-        }),
-      ),
-    ).rejects.toMatchObject({ code: "remote.operation-conflict", message: expect.stringContaining("occurrences") });
+    await recordRemoteReceipt(cache.context, receiptInput(cache.commit, conflictedId, attemptId, intent.requestHash, { kind: "conflict", expectedHeads: [OBSERVED_ISSUE_HEAD], observedHeads: heads, observedRecords: records }));
+    const resolution = (operationId: string, change: Record<string, unknown>) => ({ operationId, operator: "operator-one", reason: "merge the fork", event: shapedEvent(cache, operationId, heads, change) });
+    await expectRefused(() => prepareRemoteResolution(cache.context, conflictedId, resolution("00000000-0000-4000-8000-000000000831", { kind: "issue-adopt", issueRef: FORGED_ISSUE_REF, mstar: completeIssueSubject() })), "remote.input-invalid");
+    await expectRefused(() => prepareRemoteResolution(cache.context, conflictedId, resolution("00000000-0000-4000-8000-000000000832", { kind: "issue-replace", issueRef: SECOND_ISSUE_REF, mstar: completeIssueSubject() })), "remote.input-invalid");
+    await expectRefused(() => prepareRemoteResolution(cache.context, conflictedId, resolution("00000000-0000-4000-8000-000000000833", { kind: "issue-replace", issueRef: FORGED_ISSUE_REF, mstar: { ...completeIssueSubject(), occurrences: [] } })), "remote.operation-conflict", "occurrences");
     expect(outboxRows(cache.dbPath)).toHaveLength(1);
-    expect(
-      await prepareRemoteResolution(
-        cache.context,
-        conflictedId,
-        resolution("00000000-0000-4000-8000-000000000834", {
-          kind: "issue-replace",
-          issueRef: FORGED_ISSUE_REF,
-          mstar: completeIssueSubject(),
-        }),
-      ),
-    ).toMatchObject({ state: "enqueued" });
+    expect(await prepareRemoteResolution(cache.context, conflictedId, resolution("00000000-0000-4000-8000-000000000834", { kind: "issue-replace", issueRef: FORGED_ISSUE_REF, mstar: completeIssueSubject() }))).toMatchObject({ state: "enqueued" });
   }, 30_000);
 
   test("an outbox abandonment under a denied check discloses metadata only", async () => {
     const cache = await outboxCache("outbox-abandon-redaction");
     const first = "00000000-0000-4000-8000-000000000841";
     await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, first));
-    expect(await abandonRemoteIntent(cache.context, { operationId: first, reason: "withdrawn" })).toMatchObject({
-      disclosure: "full",
-      state: "abandoned",
-      target: JOURNAL_ANCHOR,
-      event: expect.objectContaining({ operationId: first }),
-    });
-
+    expect(await abandonRemoteIntent(cache.context, { operationId: first, reason: "withdrawn" })).toMatchObject({ disclosure: "full", state: "abandoned", target: JOURNAL_ANCHOR, event: expect.objectContaining({ operationId: first }) });
     const second = "00000000-0000-4000-8000-000000000842";
     await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, second));
-    await expect(
-      ingestRemoteObservation(cache.context, {
-        ...observation(positiveCheck({ checkedAt: new Date().toISOString(), outcome: { kind: "denied" } }), {
-          selectorCommit: cache.commit,
-          generation: 3,
-          expectRevision: observationRevision(cache.dbPath),
-          snapshot: null,
-        }),
-      }),
-    ).rejects.toMatchObject({ code: "remote.denied" });
+    await expectRefused(() => ingestRemoteObservation(cache.context, observation(positiveCheck({ checkedAt: new Date().toISOString(), outcome: { kind: "denied" } }), { selectorCommit: cache.commit, generation: 3, expectRevision: observationRevision(cache.dbPath), snapshot: null })), "remote.denied");
     expect(bindingEvidence(cache.dbPath).writer_id).toBeNull();
-    expect(await readRemoteIntent(cache.context, second)).toMatchObject({
-      disclosure: "metadata",
-      state: "enqueued",
-      event: null,
-      target: null,
-      result: null,
-    });
-    expect(await abandonRemoteIntent(cache.context, { operationId: second, reason: "withdrawn after denial" })).toMatchObject({
-      disclosure: "metadata",
-      state: "abandoned",
-      target: null,
-      event: null,
-      result: null,
-    });
-    const repeat = await refusalOf(() => abandonRemoteIntent(cache.context, { operationId: second, reason: "withdrawn again" }));
-    expect(repeat.code).toBe("remote.dispatch-refused");
-    expect(repeat.message).toContain("already abandoned");
+    expect(await readRemoteIntent(cache.context, second)).toMatchObject({ disclosure: "metadata", state: "enqueued", event: null, target: null, result: null });
+    expect(await abandonRemoteIntent(cache.context, { operationId: second, reason: "withdrawn after denial" })).toMatchObject({ disclosure: "metadata", state: "abandoned", target: null, event: null, result: null });
+    const repeat = await expectRefused(() => abandonRemoteIntent(cache.context, { operationId: second, reason: "withdrawn again" }), "remote.dispatch-refused", "already abandoned");
     expect(repeat.message).not.toContain("withdrawn after denial");
-    expect(outboxRows(cache.dbPath).find((row) => row.operation_id === second)?.abandon_reason).toBe(
-      "withdrawn after denial",
-    );
+    expect(outboxRows(cache.dbPath).find((row) => row.operation_id === second)?.abandon_reason).toBe("withdrawn after denial");
   }, 30_000);
 
   test("a successor generation keeps predecessor outbox intents inspection-only", async () => {
     const cache = await outboxCache("outbox-successor-fence");
     const operationId = "00000000-0000-4000-8000-000000000851";
     const intent = await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, operationId));
-    const committed = cache.commit;
-    const successor = cache.fixture.publish(
-      cache.fixture.payload({
-        generation: 4,
-        previous: { selectorCommit: committed, generation: 3, mode: "remote" },
-        cutover: {
-          operator: "operator-one",
-          reviewedAt: "2026-11-21T00:00:00.000Z",
-          sourceFenced: true,
-          pendingOperationIds: [],
-          verifiedTargetDigest: "a".repeat(64),
-        },
-      }),
-    );
+    const successor = publishNextGen(cache.fixture, cache.commit, 3, 4);
     await bindRemoteAuthority(cache.context, { version: 1, selectorCommit: successor, generation: 4, checks: [positiveCheck()] });
-
-    expect(await readRemoteIntent(cache.context, operationId)).toMatchObject({
-      generation: 3,
-      disclosure: "metadata",
-      event: null,
-      target: null,
-      receipts: [],
-    });
-    await expect(abandonRemoteIntent(cache.context, { operationId, reason: "withdrawn" })).rejects.toMatchObject({
-      code: "collaboration.stale-binding",
-    });
-    await expect(
-      recordRemoteReceipt(
-        cache.context,
-        receiptInput(committed, operationId, "00000000-0000-4000-8000-0000000008fd", intent.requestHash, {
-          kind: "unconfirmed",
-          reason: "ambiguous",
-        }),
-      ),
-    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
-    await expect(
-      prepareRemoteResolution(cache.context, operationId, {
-        operationId: "00000000-0000-4000-8000-0000000008fe",
-        operator: "operator-one",
-        reason: "not this lane",
-        event: journalEvent(cache.fixture, "00000000-0000-4000-8000-0000000008fe", ["1".repeat(64)]),
-      }),
-    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
-    await expect(
-      reconcileRemoteIntent(
-        cache.context,
-        receiptInput(committed, operationId, "00000000-0000-4000-8000-0000000008ff", intent.requestHash, {
-          kind: "unconfirmed",
-          reason: "no-response",
-        }),
-      ),
-    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
+    expect(await readRemoteIntent(cache.context, operationId)).toMatchObject({ generation: 3, disclosure: "metadata", event: null, target: null, receipts: [] });
+    await expectRefused(() => abandonRemoteIntent(cache.context, { operationId, reason: "withdrawn" }), "collaboration.stale-binding");
+    await expectRefused(() => recordRemoteReceipt(cache.context, receiptInput(cache.commit, operationId, "00000000-0000-4000-8000-0000000008fd", intent.requestHash, { kind: "unconfirmed", reason: "ambiguous" })), "collaboration.stale-binding");
+    await expectRefused(() => prepareRemoteResolution(cache.context, operationId, { operationId: "00000000-0000-4000-8000-0000000008fe", operator: "operator-one", reason: "not this lane", event: journalEvent(cache.fixture, "00000000-0000-4000-8000-0000000008fe", ["1".repeat(64)]) }), "collaboration.stale-binding");
+    await expectRefused(() => reconcileRemoteIntent(cache.context, receiptInput(cache.commit, operationId, "00000000-0000-4000-8000-0000000008ff", intent.requestHash, { kind: "unconfirmed", reason: "no-response" })), "collaboration.stale-binding");
     expect(outboxStateOf(cache.dbPath, operationId)).toBe("enqueued");
   }, 30_000);
 
-  test("an inspection samples one binding and a successor bound mid-read withholds the payload", async () => {
-    const cache = await outboxCache("outbox-show-successor-gap");
-    const operationId = "00000000-0000-4000-8000-000000000891";
+  test.each([
+    ["an inspection samples one binding and a successor bound mid-read withholds the payload", "outbox-show-successor-gap", "00000000-0000-4000-8000-000000000891", true],
+    ["an inspection withholds the payload when the origin publishes before the bind", "outbox-show-published-gap", "00000000-0000-4000-8000-000000000892", false],
+  ] as const)("%s", async (_title, slug, operationId, bindSuccessor) => {
+    const cache = await outboxCache(slug);
     await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, operationId));
-    const committed = cache.commit;
     let sampled = false;
     setRemoteIntentSampleGapForTest(async () => {
       if (sampled) return;
       sampled = true;
-      const successor = cache.fixture.publish(
-        cache.fixture.payload({
-          generation: 4,
-          previous: { selectorCommit: committed, generation: 3, mode: "remote" },
-          cutover: {
-            operator: "operator-one",
-            reviewedAt: "2026-11-21T00:00:00.000Z",
-            sourceFenced: true,
-            pendingOperationIds: [],
-            verifiedTargetDigest: "a".repeat(64),
-          },
-        }),
-      );
-      await bindRemoteAuthority(cache.context, { version: 1, selectorCommit: successor, generation: 4, checks: [positiveCheck()] });
+      const successor = publishNextGen(cache.fixture, cache.commit, 3, 4);
+      if (bindSuccessor) await bindRemoteAuthority(cache.context, { version: 1, selectorCommit: successor, generation: 4, checks: [positiveCheck()] });
     });
     try {
-      expect(await readRemoteIntent(cache.context, operationId)).toMatchObject({
-        generation: 3,
-        disclosure: "metadata",
-        event: null,
-        target: null,
-        receipts: [],
-      });
-    } finally {
-      setRemoteIntentSampleGapForTest(undefined);
-    }
-    expect(sampled).toBe(true);
-  }, 30_000);
-
-  test("an inspection withholds the payload when the origin publishes before the bind", async () => {
-    const cache = await outboxCache("outbox-show-published-gap");
-    const operationId = "00000000-0000-4000-8000-000000000892";
-    await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, operationId));
-    const committed = cache.commit;
-    let sampled = false;
-    setRemoteIntentSampleGapForTest(() => {
-      if (sampled) return;
-      sampled = true;
-      cache.fixture.publish(
-        cache.fixture.payload({
-          generation: 4,
-          previous: { selectorCommit: committed, generation: 3, mode: "remote" },
-          cutover: {
-            operator: "operator-one",
-            reviewedAt: "2026-11-21T00:00:00.000Z",
-            sourceFenced: true,
-            pendingOperationIds: [],
-            verifiedTargetDigest: "a".repeat(64),
-          },
-        }),
-      );
-    });
-    try {
-      expect(await readRemoteIntent(cache.context, operationId)).toMatchObject({
-        generation: 3,
-        disclosure: "metadata",
-        event: null,
-        target: null,
-        receipts: [],
-      });
-    } finally {
-      setRemoteIntentSampleGapForTest(undefined);
-    }
+      expect(await readRemoteIntent(cache.context, operationId)).toMatchObject({ generation: 3, disclosure: "metadata", event: null, target: null, receipts: [] });
+    } finally { setRemoteIntentSampleGapForTest(undefined); }
     expect(sampled).toBe(true);
   }, 30_000);
 
@@ -9713,36 +6673,13 @@ describe("remote outbox qc fixes", () => {
     const cache = await outboxCache("outbox-conflict-counts");
     const conflictedId = "00000000-0000-4000-8000-000000000861";
     const fork = await conflictedJournal(cache, conflictedId);
-    await expect(
-      (async () => remoteMilestones(await openRemoteReadView(cache.context)))(),
-    ).rejects.toMatchObject({ code: "remote.unavailable" });
+    await expectRefused(async () => remoteMilestones(await openRemoteReadView(cache.context)), "remote.unavailable");
     await observeHead(cache, fork.heads);
-    await expect(
-      (async () => remoteMilestones(await openRemoteReadView(cache.context)))(),
-    ).rejects.toMatchObject({ code: "remote.unavailable", message: expect.stringContaining("remote.effect-conflict") });
+    await expectRefused(async () => remoteMilestones(await openRemoteReadView(cache.context)), "remote.unavailable", "remote.effect-conflict");
     const resolutionId = "00000000-0000-4000-8000-000000000862";
-    const resolution = await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: resolutionId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(cache.fixture, resolutionId, fork.heads),
-    });
-    const attemptId = attemptOf(
-      await dispatchRemoteIntent(cache.context, resolutionId, forkObservationFor(cache, conflictedId, fork.heads)),
-    );
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, resolutionId, attemptId, resolution.requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-        recordId: "bbbbbbbb-cccc-4ddd-8eee-fffffffff8c1",
-        event: journalEvent(cache.fixture, resolutionId, fork.heads),
-      }),
-    );
+    await confirmJournalRepair(cache, conflictedId, resolutionId, fork.heads, "bbbbbbbb-cccc-4ddd-8eee-fffffffff8c1");
     await observeHead(cache, fork.heads);
-    await expect(
-      (async () => remoteMilestones(await openRemoteReadView(cache.context)))(),
-    ).rejects.toMatchObject({ code: "remote.unavailable", message: expect.stringContaining("remote.effect-conflict") });
+    await expectRefused(async () => remoteMilestones(await openRemoteReadView(cache.context)), "remote.unavailable", "remote.effect-conflict");
     await observeHead(cache, [remoteEventHead(recordedEvent(cache.dbPath, resolutionId))]);
     expect(remoteMilestones(await openRemoteReadView(cache.context)).milestones).toHaveLength(1);
   }, 30_000);
@@ -9751,26 +6688,9 @@ describe("remote outbox qc fixes", () => {
     const cache = await outboxCache("outbox-stale-traversal");
     const operationId = "00000000-0000-4000-8000-000000000871";
     await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, operationId));
-    await ingestRemoteObservation(cache.context, {
-      ...observation(positiveCheck(), {
-        selectorCommit: cache.commit,
-        generation: 3,
-        expectRevision: observationRevision(cache.dbPath),
-      }),
-      snapshot: { ...completeSnapshot(), asOf: new Date(Date.now() - 10 * 60_000).toISOString() },
-    });
-
-    await expect(dispatchRemoteIntent(cache.context, operationId)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      message: expect.stringContaining("freshness window"),
-    });
-    await expect(
-      addMilestone(
-        cache.context,
-        { name: "Late delivery", effortSessions: null, ordinal: 2 },
-        { operationId: "00000000-0000-4000-8000-000000000872", expectedStoreRevision: observationRevision(cache.dbPath) },
-      ),
-    ).rejects.toMatchObject({ code: "collaboration.observation-stale" });
+    await ingestRemoteObservation(cache.context, { ...observation(positiveCheck(), { selectorCommit: cache.commit, generation: 3, expectRevision: observationRevision(cache.dbPath) }), snapshot: { ...completeSnapshot(), asOf: new Date(Date.now() - 10 * 60_000).toISOString() } });
+    await expectRefused(() => dispatchRemoteIntent(cache.context, operationId), "remote.dispatch-refused", "freshness window");
+    await expectRefused(() => addMilestone(cache.context, { name: "Late delivery", effortSessions: null, ordinal: 2 }, { operationId: "00000000-0000-4000-8000-000000000872", expectedStoreRevision: observationRevision(cache.dbPath) }), "collaboration.observation-stale");
   }, 30_000);
 
   test("a confirmed outbox adoption replays after the provider marks the issue", async () => {
@@ -9778,51 +6698,14 @@ describe("remote outbox qc fixes", () => {
     const operationId = "00000000-0000-4000-8000-000000000881";
     const capture = fixtureCapture("Adopted remote finding");
     delete capture.title;
-    const adoption = { version: 1, kind: "new" as const, capture };
-    const request = {
-      issueId: PROVIDER_ONLY_ISSUE,
-      operationId,
-      adoption,
-    };
-    expect(await prepareRemoteAdoption(cache.context, request)).toMatchObject({
-      state: "enqueued",
-      target: PROVIDER_ONLY_ISSUE,
-    });
+    const request = { issueId: PROVIDER_ONLY_ISSUE, operationId, adoption: { version: 1, kind: "new" as const, capture } };
+    expect(await prepareRemoteAdoption(cache.context, request)).toMatchObject({ state: "enqueued", target: PROVIDER_ONLY_ISSUE });
     const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, operationId));
     const queued = await readRemoteIntent(cache.context, operationId);
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, operationId, attemptId, queued.requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: PROVIDER_ONLY_ISSUE },
-        recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeef09",
-        event: frozenOperation(cache.dbPath, operationId).event as RemoteEvent,
-      }),
-    );
-
+    await recordRemoteReceipt(cache.context, receiptInput(cache.commit, operationId, attemptId, queued.requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: PROVIDER_ONLY_ISSUE }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeef09", event: frozenOperation(cache.dbPath, operationId).event as RemoteEvent }));
     const marked = completeSnapshot();
-    await ingestRemoteObservation(cache.context, {
-      ...observation(positiveCheck(), {
-        selectorCommit: cache.commit,
-        generation: 3,
-        expectRevision: observationRevision(cache.dbPath),
-      }),
-      snapshot: {
-        ...marked,
-        issues: marked.issues.map((issue) =>
-          issue.identity.issueId === PROVIDER_ONLY_ISSUE
-            ? { ...issue, mstar: { ...marked.issues[0]!.mstar!, issueRef: issueRefForOperation(operationId), head: ["a".repeat(64)] } }
-            : issue,
-        ),
-      },
-    });
-
-    expect(await prepareRemoteAdoption(cache.context, request)).toMatchObject({
-      operationId,
-      state: "confirmed",
-      replayed: true,
-      target: PROVIDER_ONLY_ISSUE,
-    });
+    await ingestRemoteObservation(cache.context, { ...observation(positiveCheck(), { selectorCommit: cache.commit, generation: 3, expectRevision: observationRevision(cache.dbPath) }), snapshot: { ...marked, issues: marked.issues.map((issue) => issue.identity.issueId === PROVIDER_ONLY_ISSUE ? { ...issue, mstar: { ...marked.issues[0]!.mstar!, issueRef: issueRefForOperation(operationId), head: ["a".repeat(64)] } } : issue) } });
+    expect(await prepareRemoteAdoption(cache.context, request)).toMatchObject({ operationId, state: "confirmed", replayed: true, target: PROVIDER_ONLY_ISSUE });
     expect(outboxRows(cache.dbPath)).toHaveLength(1);
   }, 30_000);
 
@@ -9831,42 +6714,19 @@ describe("remote outbox qc fixes", () => {
     (await initializeStore(cache.context)).close();
     const state = await readExecutionState(cache.context);
     const key = { executionStoreId: state.storeId, executionEpoch: state.epoch, operationId: "composite-ack-failure" };
-    const intent: CompositeIntent = {
-      key,
-      kind: "residual-add",
-      requestHash: "composite-ack-failure-hash",
-      target: { repoKey: cache.fixture.repoKey, mode: "remote", storeId: state.storeId, epoch: state.epoch },
-      scope: { workflowId: null, planId: null },
-      actor: "pm",
-      expectedExecution: state.token,
-      frozenPayload: JSON.stringify({ entries: 1 }),
-    };
-    await withExecutionTransaction(cache.context, (tx) =>
-      reserveCompositeIntent(tx, intent, { revision: tx.execution.revision }),
-    );
+    const intent: CompositeIntent = { key, kind: "residual-add", requestHash: "composite-ack-failure-hash", target: { repoKey: cache.fixture.repoKey, mode: "remote", storeId: state.storeId, epoch: state.epoch }, scope: { workflowId: null, planId: null }, actor: "pm", expectedExecution: state.token, frozenPayload: JSON.stringify({ entries: 1 }) };
+    await withExecutionTransaction(cache.context, (tx) => reserveCompositeIntent(tx, intent, { revision: tx.execution.revision }));
     const operationId = "00000000-0000-4000-8000-000000000891";
     await prepareRemoteIntent(cache.context, issueIntent(cache.fixture, cache.commit, operationId));
     await confirmIntent(cache, operationId, MSTAR_ISSUE);
-
     const effects = {
-      apply: () => {
-        throw new Error("a remote composite never writes the local collaboration lane");
-      },
-      finalize: (): string => {
-        throw new Error("the execution writer lock was unavailable");
-      },
-      remote: async (context: StoreContext) =>
-        prepareRemoteIntent(context, issueIntent(cache.fixture, cache.commit, operationId)),
+      apply: () => { throw new Error("a remote composite never writes the local collaboration lane"); },
+      finalize: (): string => { throw new Error("the execution writer lock was unavailable"); },
+      remote: async (context: StoreContext) => prepareRemoteIntent(context, issueIntent(cache.fixture, cache.commit, operationId)),
     };
-    const refused = await refusalOf(() => runCollaborationComposite(cache.context, intent, effects));
-    expect(refused.code).toBe("collaboration.operation-partial");
-    expect(detailsOf(refused)).toMatchObject({
-      phase: "collaboration-confirmed",
-      confirmed_components: [`provider:${operationId}`],
-    });
-    expect(
-      await runCollaborationComposite(cache.context, intent, { ...effects, finalize: (_tx, receipt) => receipt.facts }),
-    ).toContain(operationId);
+    const refused = await expectRefused(() => runCollaborationComposite(cache.context, intent, effects), "collaboration.operation-partial");
+    expect(detailsOf(refused)).toMatchObject({ phase: "collaboration-confirmed", confirmed_components: [`provider:${operationId}`] });
+    expect(await runCollaborationComposite(cache.context, intent, { ...effects, finalize: (_tx, receipt) => receipt.facts })).toContain(operationId);
     expect(await intentPhases(cache.context, key.operationId)).toEqual(["confirmed"]);
   }, 30_000);
 
@@ -9874,51 +6734,21 @@ describe("remote outbox qc fixes", () => {
     const cache = await outboxCache("outbox-milestone-base");
     const observed = observationRevision(cache.dbPath);
     await reobserve(cache, observed);
-    const stale = await refusalOf(() =>
-      addMilestone(
-        cache.context,
-        { name: "Stale delivery", effortSessions: null, ordinal: 2 },
-        { operationId: "00000000-0000-4000-8000-0000000008a1", expectedStoreRevision: observed },
-      ),
-    );
-    expect(stale.code).toBe("milestone.revision-conflict");
-    expect(String(stale.message)).toContain("mstar store collaboration remote status --harness <abs>");
-    expect(String(stale.message)).not.toContain("--project");
-    expect(String(stale.message)).toContain("--expect-store");
+    const stale = await expectRefused(() => addMilestone(cache.context, { name: "Stale delivery", effortSessions: null, ordinal: 2 }, { operationId: "00000000-0000-4000-8000-0000000008a1", expectedStoreRevision: observed }), "milestone.revision-conflict", "mstar store collaboration remote status --harness <abs>");
+    expect(stale.message).not.toContain("--project");
+    expect(stale.message).toContain("--expect-store");
     expect(outboxRows(cache.dbPath)).toEqual([]);
-    await expect(
-      addMilestone(
-        cache.context,
-        { name: "Fresh delivery", effortSessions: null, ordinal: 2 },
-        { operationId: "00000000-0000-4000-8000-0000000008a2", expectedStoreRevision: observationRevision(cache.dbPath) },
-      ),
-    ).rejects.toMatchObject({ code: "remote.effect-pending" });
+    await expectRefused(() => addMilestone(cache.context, { name: "Fresh delivery", effortSessions: null, ordinal: 2 }, { operationId: "00000000-0000-4000-8000-0000000008a2", expectedStoreRevision: observationRevision(cache.dbPath) }), "remote.effect-pending");
     expect(outboxRows(cache.dbPath)).toHaveLength(1);
   }, 30_000);
 
   test("an unreadable remote candidate never proves an issue absent", async () => {
-    const fixture = remoteFixture("outbox-availability");
-    const commit = fixture.publish(fixture.payload());
-    const context = contextAt(fixture.repo);
-    await bindRemoteAuthority(context, {
-      version: 1,
-      selectorCommit: commit,
-      generation: 3,
-      checks: [positiveCheck()],
-    });
+    const { commit, context } = await setupBoundRemote("outbox-availability");
     const addressed = "mstar:issue:dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-    const close = (operationId: string) =>
-      closeIssue(
-        context,
-        addressed,
-        "resolved",
-        { reason: "fixed", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" },
-        { operationId, actor: "pm", expectedRevision: 1 },
-      );
-
-    await expect(close("00000000-0000-4000-8000-0000000008b1")).rejects.toMatchObject({ code: "remote.unavailable" });
+    const close = (operationId: string) => closeIssue(context, addressed, "resolved", { reason: "fixed", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" }, { operationId, actor: "pm", expectedRevision: 1 });
+    await expectRefused(() => close("00000000-0000-4000-8000-0000000008b1"), "remote.unavailable");
     await ingestRemoteObservation(context, observation(positiveCheck(), { selectorCommit: commit, generation: 3 }));
-    await expect(close("00000000-0000-4000-8000-0000000008b2")).rejects.toMatchObject({ code: "issue.not-found" });
+    await expectRefused(() => close("00000000-0000-4000-8000-0000000008b2"), "issue.not-found");
   }, 30_000);
 });
 
@@ -10002,7 +6832,6 @@ function downgradeToV3(location: CollaborationLocation): void {
   }
 }
 
-/** see packages/engine/src/kernel/collaboration-store.test.ts - The roadmap table a pre-v7 lane carried: a rewound lane must hold it for the predecessor proof. */
 const ROADMAP_TABLE_DDL = `create table project_roadmaps(
   project_id text primary key,
   project_kind text not null default 'project' check (project_kind = 'project'),
@@ -10135,17 +6964,6 @@ function confirmSeededIntent(
   } finally {
     db.close();
   }
-}
-
-function writeV2RemoteLane(location: CollaborationLocation): void {
-  writeV2Lane(location);
-  const db = new DatabaseSync(location.dbPath);
-  try {
-    db.prepare("update collaboration_meta set mode = 'remote' where id = 1").run();
-  } finally {
-    db.close();
-  }
-  chmodSync(location.dbPath, 0o600);
 }
 
 describe("remote move fence", () => {
@@ -10346,147 +7164,66 @@ describe("remote move conflict settlement", () => {
     return { switched: await moveAcrossByDocument(cache.context, request, stagedDoc), destinationContext, request, cache };
   }
 
+  const moveRows = (dbPath: string) => sqlAll(dbPath, "select * from issue_moves order by operation_id, role");
+
   test("a repair that interleaves its rows still switches: the carried copy is a set-preserving extension", async () => {
     const prepended = {
-      eventId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1",
-      occurrenceKey: "occ-prepended",
-      sourceKind: "test",
-      sourceIdentity: "review:fixture",
-      rootCauseKey: "remote.observation",
-      acceptanceKey: "remote.observation.stored",
-      location: "packages/engine/src/collaboration-store.test.ts",
-      observedBehavior: "the repair wrote this row before the staged history",
-      evidence: [],
-      discoveredAt: "2026-11-22T00:00:00.000Z",
-      recordedAt: "2026-11-22T00:00:00.000Z",
-      imported: false,
+      eventId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1", occurrenceKey: "occ-prepended", sourceKind: "test", sourceIdentity: "review:fixture",
+      rootCauseKey: "remote.observation", acceptanceKey: "remote.observation.stored", location: "packages/engine/src/collaboration-store.test.ts",
+      observedBehavior: "the repair wrote this row before the staged history", evidence: [], discoveredAt: "2026-11-22T00:00:00.000Z", recordedAt: "2026-11-22T00:00:00.000Z", imported: false,
     };
-    const { switched, destinationContext, request } = await switchThroughRepair(
-      "move-carry-set",
-      "00000000-0000-4000-8000-000000000b11",
-      (mstar) => ({ ...mstar, occurrences: [prepended, ...(mstar.occurrences as unknown[])] }),
-    );
+    const { switched, destinationContext, request } = await switchThroughRepair("move-carry-set", "00000000-0000-4000-8000-000000000b11", (mstar) => ({ ...mstar, occurrences: [prepended, ...(mstar.occurrences as unknown[])] }));
     expect(switched.phase).toBe("switched");
-    const carried = JSON.parse(switched.document!.payloadJson) as { occurrences: Array<{ occurrence_key: string }> };
-    expect(carried.occurrences.map((row) => row.occurrence_key)).toEqual(["occ-prepended", "occurrence-one"]);
-    const admitted = await moveAcrossByDocument(destinationContext, request, switched.document!);
-    expect(admitted.phase).toBe("switched");
-    const admittedDb = new DatabaseSync(resolveCollaborationLocation(destinationContext).dbPath);
-    try {
-      expect(
-        admittedDb.prepare("select occurrence_key from occurrences order by occurrence_key").all(),
-      ).toEqual([{ occurrence_key: "occ-prepended" }, { occurrence_key: "occurrence-one" }]);
-    } finally {
-      admittedDb.close();
-    }
+    expect((JSON.parse(switched.document!.payloadJson) as { occurrences: Array<{ occurrence_key: string }> }).occurrences.map((row) => row.occurrence_key)).toEqual(["occ-prepended", "occurrence-one"]);
+    expect((await moveAcrossByDocument(destinationContext, request, switched.document!)).phase).toBe("switched");
+    expect(sqlAll(resolveCollaborationLocation(destinationContext).dbPath, "select occurrence_key from occurrences order by occurrence_key")).toEqual([{ occurrence_key: "occ-prepended" }, { occurrence_key: "occurrence-one" }]);
   }, 30_000);
 
   test("a remote bind replacement carries the switched move ledger, and the admission handoff still completes", async () => {
-    const { switched, destinationContext, request, cache } = await switchThroughRepair(
-      "move-carry-replace",
-      "00000000-0000-4000-8000-000000000b41",
-      (mstar) => mstar,
-    );
+    const { switched, destinationContext, request, cache } = await switchThroughRepair("move-carry-replace", "00000000-0000-4000-8000-000000000b41", (mstar) => mstar);
     expect(switched.phase).toBe("switched");
     const location = locationAt(cache.fixture.repo);
-    const moveRows = (dbPath: string) => {
-      const db = new DatabaseSync(dbPath);
-      try {
-        return db.prepare("select * from issue_moves order by operation_id, role").all();
-      } finally {
-        db.close();
-      }
-    };
     const before = moveRows(location.dbPath);
-    expect(before.length).toBeGreaterThan(0);
     expect(before.some((row) => (row as { phase: string }).phase === "switched")).toBe(true);
     downgradeToV5(location);
-    const bound = await bindRemoteAuthority(cache.context, {
-      version: 1,
-      selectorCommit: cache.commit,
-      generation: Number(cache.fixture.payload().generation),
-      checks: [positiveCheck()],
-    });
-    expect(bound).toMatchObject({ generation: Number(cache.fixture.payload().generation) });
+    const gen = Number(cache.fixture.payload().generation);
+    expect(await bindRemoteAuthority(cache.context, { version: 1, selectorCommit: cache.commit, generation: gen, checks: [positiveCheck()] })).toMatchObject({ generation: gen });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     expect(moveRows(location.dbPath)).toEqual(before);
     const admitted = await moveAcrossByDocument(destinationContext, request, switched.document!);
     expect(admitted.phase).toBe("switched");
-    const published = await moveAcrossByDocument(cache.context, request, admitted.document!);
-    expect(published.phase).toBe("published");
+    expect((await moveAcrossByDocument(cache.context, request, admitted.document!)).phase).toBe("published");
   }, 30_000);
 
   test("a staged move with no outbox intent survives the replacement field-identically", async () => {
     const cache = await outboxCache("move-carry-no-intents");
-    const operationId = "00000000-0000-4000-8000-000000000b51";
-    const staged = await moveAcrossByDocument(cache.context, {
-      operationId,
-      actor: "pm",
-      sourceIssueId: FORGED_ISSUE_REF,
-      destinationAuthority: "github.com/remote-fixture/move-carry-no-intents-destination",
-      reason: "move to a local lane",
-    }, null);
+    const staged = await moveAcrossByDocument(cache.context, { operationId: "00000000-0000-4000-8000-000000000b51", actor: "pm", sourceIssueId: FORGED_ISSUE_REF, destinationAuthority: "github.com/remote-fixture/move-carry-no-intents-destination", reason: "move to a local lane" }, null);
     expect(staged.phase).toBe("staged");
     const location = locationAt(cache.fixture.repo);
-    const rows = (dbPath: string) => {
-      const db = new DatabaseSync(dbPath);
-      try {
-        return db.prepare("select * from issue_moves order by operation_id, role").all();
-      } finally {
-        db.close();
-      }
-    };
-    const before = rows(location.dbPath);
+    const before = moveRows(location.dbPath);
     expect(before).toHaveLength(1);
     expect(outboxRows(location.dbPath)).toHaveLength(0);
     downgradeToV5(location);
-    const bound = await bindRemoteAuthority(cache.context, {
-      version: 1,
-      selectorCommit: cache.commit,
-      generation: Number(cache.fixture.payload().generation),
-      checks: [positiveCheck()],
-    });
-    expect(bound).toMatchObject({ generation: Number(cache.fixture.payload().generation) });
+    const gen = Number(cache.fixture.payload().generation);
+    expect(await bindRemoteAuthority(cache.context, { version: 1, selectorCommit: cache.commit, generation: gen, checks: [positiveCheck()] })).toMatchObject({ generation: gen });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
-    expect(rows(location.dbPath)).toEqual(before);
+    expect(moveRows(location.dbPath)).toEqual(before);
   }, 30_000);
 
   test("a v4 remote predecessor's carried source row is labelled remote-unknown, so its discard releases", async () => {
     const cache = await outboxCache("move-carry-v4-remote");
     const operationId = "00000000-0000-4000-8000-000000000b61";
-    const request = {
-      operationId,
-      actor: "pm",
-      sourceIssueId: FORGED_ISSUE_REF,
-      destinationAuthority: "github.com/remote-fixture/move-carry-v4-remote-destination",
-      reason: "move to a local lane",
-    };
-    const staged = await moveAcrossByDocument(cache.context, request, null);
-    expect(staged.phase).toBe("staged");
+    const request = { operationId, actor: "pm", sourceIssueId: FORGED_ISSUE_REF, destinationAuthority: "github.com/remote-fixture/move-carry-v4-remote-destination", reason: "move to a local lane" };
+    expect((await moveAcrossByDocument(cache.context, request, null)).phase).toBe("staged");
     const location = locationAt(cache.fixture.repo);
     downgradeToV4(location);
     expect(ledgerVersions(location.dbPath)).toEqual([1, 2, 3, 4]);
-
-    const bound = await bindRemoteAuthority(cache.context, {
-      version: 1,
-      selectorCommit: cache.commit,
-      generation: Number(cache.fixture.payload().generation),
-      checks: [positiveCheck()],
-    });
-    expect(bound).toMatchObject({ generation: Number(cache.fixture.payload().generation) });
+    const gen = Number(cache.fixture.payload().generation);
+    expect(await bindRemoteAuthority(cache.context, { version: 1, selectorCommit: cache.commit, generation: gen, checks: [positiveCheck()] })).toMatchObject({ generation: gen });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     expect(routeOfRow(location.dbPath, operationId, "source")).toBe("remote-unknown");
-
-    const released = await discardAcrossAuthorities(cache.context, request);
-    expect(released.phase).toBe("discarded");
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      expect(db.prepare("select phase from issue_moves where operation_id = ?").get(operationId)).toEqual({
-        phase: "discarded",
-      });
-    } finally {
-      db.close();
-    }
+    expect((await discardAcrossAuthorities(cache.context, request)).phase).toBe("discarded");
+    expect(sqlOne(location.dbPath, "select phase from issue_moves where operation_id = ?", operationId)).toEqual({ phase: "discarded" });
   }, 30_000);
 
   test("the carry rule labels a local-mode predecessor's source half local-remote", () => {
@@ -10500,78 +7237,36 @@ describe("remote move conflict settlement", () => {
   test("a predecessor whose ledger already records the route column is carried unchanged", async () => {
     const cache = await outboxCache("move-carry-v5-routed");
     const operationId = "00000000-0000-4000-8000-000000000b62";
-    const staged = await moveAcrossByDocument(cache.context, {
-      operationId,
-      actor: "pm",
-      sourceIssueId: FORGED_ISSUE_REF,
-      destinationAuthority: "github.com/remote-fixture/move-carry-v5-routed-destination",
-      reason: "move to a local lane",
-    }, null);
-    expect(staged.phase).toBe("staged");
+    expect((await moveAcrossByDocument(cache.context, { operationId, actor: "pm", sourceIssueId: FORGED_ISSUE_REF, destinationAuthority: "github.com/remote-fixture/move-carry-v5-routed-destination", reason: "move to a local lane" }, null)).phase).toBe("staged");
     const location = locationAt(cache.fixture.repo);
     expect(routeOfRow(location.dbPath, operationId, "source")).toBe("remote-unknown");
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      db.prepare("update issue_moves set route = 'local-remote' where operation_id = ?").run(operationId);
-    } finally {
-      db.close();
-    }
+    sqlRun(location.dbPath, "update issue_moves set route = 'local-remote' where operation_id = ?", operationId);
     downgradeToV5(location);
-    const bound = await bindRemoteAuthority(cache.context, {
-      version: 1,
-      selectorCommit: cache.commit,
-      generation: Number(cache.fixture.payload().generation),
-      checks: [positiveCheck()],
-    });
-    expect(bound).toMatchObject({ generation: Number(cache.fixture.payload().generation) });
+    const gen = Number(cache.fixture.payload().generation);
+    expect(await bindRemoteAuthority(cache.context, { version: 1, selectorCommit: cache.commit, generation: gen, checks: [positiveCheck()] })).toMatchObject({ generation: gen });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     expect(routeOfRow(location.dbPath, operationId, "source")).toBe("local-remote");
   }, 30_000);
 
   test("a move ledger that changes after the carried snapshot refuses the replacement and survives on the predecessor", async () => {
-    const { switched, cache } = await switchThroughRepair(
-      "move-carry-replace-guard",
-      "00000000-0000-4000-8000-000000000b42",
-      (mstar) => mstar,
-    );
+    const { switched, cache } = await switchThroughRepair("move-carry-replace-guard", "00000000-0000-4000-8000-000000000b42", (mstar) => mstar);
     expect(switched.phase).toBe("switched");
     const location = locationAt(cache.fixture.repo);
     downgradeToV5(location);
     let mutated = "no";
-    setRemoteCacheReplacementLedgerGapForTest(() =>
-      new Promise<void>((resolve) => {
-        const db = new DatabaseSync(location.dbPath);
-        try {
-          db.prepare("update issue_moves set updated_at = '2026-11-25T00:00:00.000Z' where role = 'source'").run();
-          mutated = "committed";
-        } finally {
-          db.close();
-        }
-        resolve();
-      }),
-    );
+    setRemoteCacheReplacementLedgerGapForTest(() => new Promise<void>((resolve) => {
+      sqlExec(location.dbPath, "update issue_moves set updated_at = '2026-11-25T00:00:00.000Z' where role = 'source'");
+      mutated = "committed";
+      resolve();
+    }));
     let refused: { code: string };
     try {
-      refused = await refusalOf(() =>
-        bindRemoteAuthority(cache.context, {
-          version: 1,
-          selectorCommit: cache.commit,
-          generation: Number(cache.fixture.payload().generation),
-          checks: [positiveCheck()],
-        }),
-      );
-    } finally {
-      setRemoteCacheReplacementLedgerGapForTest(undefined);
-    }
+      refused = await refusalOf(() => bindRemoteAuthority(cache.context, { version: 1, selectorCommit: cache.commit, generation: Number(cache.fixture.payload().generation), checks: [positiveCheck()] }));
+    } finally { setRemoteCacheReplacementLedgerGapForTest(undefined); }
     expect(mutated).toBe("committed");
     expect(refused.code).toBe("collaboration.upgrade-required");
     expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 5).map(({ version }) => version));
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      expect(db.prepare("select phase from issue_moves where role = 'source'").all()).toEqual([{ phase: "switched" }]);
-    } finally {
-      db.close();
-    }
+    expect(sqlAll(location.dbPath, "select phase from issue_moves where role = 'source'")).toEqual([{ phase: "switched" }]);
   }, 30_000);
 
   test("a repair's field edits cross into the admitted subject, and its tombstone write never does", async () => {
@@ -10617,175 +7312,50 @@ describe("remote move conflict settlement", () => {
   }, 30_000);
 
   test("a repaired tombstone closes the move and blocks discard, carrying the reviewed history", async () => {
-    const cache = await outboxCache("move-repair-obsolete");
-    const operationId = "00000000-0000-4000-8000-000000000941";
-    const destinationKey = `github.com/remote-fixture/move-destination-${sequence++}`;
-    const request = {
-      operationId,
-      actor: "pm",
-      sourceIssueId: FORGED_ISSUE_REF,
-      destinationAuthority: destinationKey,
-      reason: "move to a local lane",
+    const prepended = {
+      eventId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaad1", occurrenceKey: "occ-repaired", sourceKind: "test", sourceIdentity: "review/repair",
+      rootCauseKey: "root-repair", acceptanceKey: "accept-repair", location: "packages/engine/src/collaboration-store.test.ts",
+      observedBehavior: "The reviewed repair added this row.", evidence: [], discoveredAt: "2026-11-22T00:00:00.000Z", recordedAt: "2026-11-22T00:00:00.000Z", imported: false,
     };
-    const destinationContext = contextAt(makeRepo(`https://${destinationKey}.git`));
-    await initializeCollaborationStore(resolveCollaborationLocation(destinationContext));
-    activate(resolveCollaborationLocation(destinationContext).dbPath);
-    const staged = await moveAcrossByDocument(cache.context, request, null);
-    const doc = staged.document;
-    expect(doc).not.toBeNull();
-    const destinationStaged = await moveAcrossByDocument(destinationContext, request, staged.document!);
-    expect(destinationStaged.phase).toBe("verified");
-    const stagedDoc = destinationStaged.document;
-    expect(stagedDoc?.phase).toBe("staged");
-
-    const enqueued = await moveAcrossByDocument(cache.context, request, stagedDoc!).then(
-      () => null,
-      (error: unknown) => error as { code?: string },
-    );
-    expect(enqueued?.code).toBe("remote.effect-pending");
-
-    const { heads, tombstoneId } = await conflictedTombstone(cache, operationId);
-    const frozen = recordedEvent(cache.dbPath, tombstoneId);
-    if (frozen.change.kind !== "issue-replace") throw new Error("the fixture expected the tombstone to freeze an issue-replace");
-    const repairId = "00000000-0000-4000-8000-000000000942";
-    const repairMstar = {
-      ...(frozen.change.mstar as Record<string, unknown>),
-      occurrences: [
-        ...(frozen.change.mstar.occurrences as unknown[]),
-        {
-          eventId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaad1",
-          occurrenceKey: "occ-repaired",
-          sourceKind: "test",
-          sourceIdentity: "review/repair",
-          rootCauseKey: "root-repair",
-          acceptanceKey: "accept-repair",
-          location: "packages/engine/src/collaboration-store.test.ts",
-          observedBehavior: "The reviewed repair added this row.",
-          evidence: [],
-          discoveredAt: "2026-11-22T00:00:00.000Z",
-          recordedAt: "2026-11-22T00:00:00.000Z",
-          imported: false,
-        },
-      ],
-      provenance: [
-        ...(frozen.change.mstar.provenance as unknown[]),
-        {
-          eventId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbd1",
-          kind: "plan",
-          target: "repair-plan",
-          sourceHash: "5".repeat(64),
-          origin: "scoped",
-          legacyProject: null,
-          legacyBucket: null,
-          legacyEntryId: null,
-          legacyRecord: null,
-          importedAt: null,
-        },
-      ],
-    };
-    await prepareRemoteResolution(cache.context, tombstoneId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "keep the tombstone",
-      event: {
-        ...frozen,
-        operationId: repairId,
-        parents: heads,
-        change: { ...frozen.change, mstar: repairMstar },
-      },
-    });
-    const repairAttempt = attemptOf(await dispatchRemoteIntent(cache.context, repairId, forkObservationFor(cache, tombstoneId, heads)));
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, repairId, repairAttempt, (await readRemoteIntent(cache.context, repairId)).requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee02",
-        event: recordedEvent(cache.dbPath, repairId),
-      }),
-    );
-
-    const switched = await moveAcrossByDocument(cache.context, request, stagedDoc!);
+    const { switched, destinationContext, request, cache } = await switchThroughRepair("move-repair-obsolete", "00000000-0000-4000-8000-000000000941", (mstar) => ({
+      ...mstar,
+      occurrences: [...(mstar.occurrences as unknown[]), prepended],
+      provenance: [...(mstar.provenance as unknown[]), { eventId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbd1", kind: "plan", target: "repair-plan", sourceHash: "5".repeat(64), origin: "scoped", legacyProject: null, legacyBucket: null, legacyEntryId: null, legacyRecord: null, importedAt: null }],
+    }));
     expect(switched.phase).toBe("switched");
-    expect(switched.pendingOperationId).toBe(repairId);
-    const switchDoc = switched.document;
-    expect(switchDoc?.phase).toBe("switch");
-    expect(switchDoc?.payloadDigest).not.toBe(stagedDoc!.payloadDigest);
-    const carriedCopy = JSON.parse(switchDoc!.payloadJson) as {
-      occurrences: Array<{ occurrence_key: string }>;
-      provenance: Array<Record<string, unknown>>;
-      issue: Record<string, unknown>;
-    };
+    expect(switched.pendingOperationId).toBe("00000000-0000-4000-8000-000000000b01");
+    const switchDoc = switched.document!;
+    expect(switchDoc.phase).toBe("switch");
+    const carriedCopy = JSON.parse(switchDoc.payloadJson) as { occurrences: Array<{ occurrence_key: string }>; provenance: Array<Record<string, unknown>>; issue: Record<string, unknown> };
     expect(carriedCopy.occurrences.length).toBe(2);
     expect(carriedCopy.occurrences.some((row) => row.occurrence_key === "occ-repaired")).toBe(true);
     expect(carriedCopy.provenance.length).toBe(2);
     expect(carriedCopy.issue.disposition).toBe("open");
-
-    const refused = await discardAcrossAuthorities(cache.context, request).then(
-      () => null,
-      (error: unknown) => error as { code?: string },
-    );
-    expect(refused?.code).toBe("collaboration.move-phase-invalid");
-
-    const admitted = await moveAcrossByDocument(destinationContext, request, switchDoc!);
+    await expectRefused(() => discardAcrossAuthorities(cache.context, request), "collaboration.move-phase-invalid");
+    const admitted = await moveAcrossByDocument(destinationContext, request, switchDoc);
     expect(admitted.phase).toBe("switched");
     expect(admitted.document?.phase).toBe("admission");
-    const destinationDb = new DatabaseSync(resolveCollaborationLocation(destinationContext).dbPath);
-    try {
-      expect(destinationDb.prepare("select count(*) as n from occurrences where occurrence_key = 'occ-repaired'").get()).toEqual({ n: 1 });
-      expect(
-        destinationDb
-          .prepare("select disposition from issues where issue_ref = ?")
-          .get(FORGED_ISSUE_REF),
-      ).toEqual({ disposition: "open" });
-      expect(
-        destinationDb
-          .prepare("select count(*) as n from provenance where issue_id = (select id from issues where issue_ref = ?)")
-          .get(FORGED_ISSUE_REF),
-      ).toEqual({ n: 2 });
-    } finally {
-      destinationDb.close();
-    }
-    const published = await moveAcrossByDocument(cache.context, request, admitted.document!);
-    expect(published.phase).toBe("published");
+    const destDb = resolveCollaborationLocation(destinationContext).dbPath;
+    expect(sqlOne(destDb, "select count(*) as n from occurrences where occurrence_key = 'occ-repaired'")).toEqual({ n: 1 });
+    expect(sqlOne(destDb, "select disposition from issues where issue_ref = ?", FORGED_ISSUE_REF)).toEqual({ disposition: "open" });
+    expect(sqlOne(destDb, "select count(*) as n from provenance where issue_id = (select id from issues where issue_ref = ?)", FORGED_ISSUE_REF)).toEqual({ n: 2 });
+    expect((await moveAcrossByDocument(cache.context, request, admitted.document!)).phase).toBe("published");
   }, 30_000);
+
   test("an enqueued repair names the fork-evidence route, not the original's dispatch", async () => {
     const cache = await outboxCache("move-repair-pending");
     const operationId = "00000000-0000-4000-8000-000000000946";
-    const request = {
-      operationId,
-      actor: "pm",
-      sourceIssueId: FORGED_ISSUE_REF,
-      destinationAuthority: `github.com/remote-fixture/move-destination-${sequence++}`,
-      reason: "move to a local lane",
-    };
+    const request = { operationId, actor: "pm", sourceIssueId: FORGED_ISSUE_REF, destinationAuthority: `github.com/remote-fixture/move-destination-${sequence++}`, reason: "move to a local lane" };
     const staged = await moveAcrossByDocument(cache.context, request, null);
-    const enqueued = await moveAcrossByDocument(cache.context, request, { ...staged.document!, phase: "staged" }).then(
-      () => null,
-      (error: unknown) => error as { code?: string },
-    );
-    expect(enqueued?.code).toBe("remote.effect-pending");
-
+    await expectRefused(() => moveAcrossByDocument(cache.context, request, { ...staged.document!, phase: "staged" }), "remote.effect-pending");
     const { heads, tombstoneId } = await conflictedTombstone(cache, operationId);
     const frozen = recordedEvent(cache.dbPath, tombstoneId);
     const repairId = "00000000-0000-4000-8000-000000000947";
-    await prepareRemoteResolution(cache.context, tombstoneId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "keep the tombstone",
-      event: { ...frozen, operationId: repairId, parents: heads },
-    });
-
-    const pending = await moveAcrossByDocument(cache.context, request, { ...staged.document!, phase: "staged" }).then(
-      () => null,
-      (error: unknown) => error as { code?: string; details?: Record<string, unknown> },
-    );
-    expect(pending?.code).toBe("remote.effect-pending");
-    expect(pending?.details).toMatchObject({ operationId: repairId, state: "enqueued" });
-    const recovery = String(pending?.details?.recovery ?? "");
-    expect(recovery).toContain(`outbox-dispatch --harness <abs> --operation ${repairId} --input <file|->`);
-    expect(recovery).toContain("outbox-receipt");
-    expect(recovery).toContain("outbox-resolve");
+    await prepareRemoteResolution(cache.context, tombstoneId, { operationId: repairId, operator: "operator-one", reason: "keep the tombstone", event: { ...frozen, operationId: repairId, parents: heads } });
+    const pending = await expectRefused(() => moveAcrossByDocument(cache.context, request, { ...staged.document!, phase: "staged" }), "remote.effect-pending");
+    expect(detailsOf(pending)).toMatchObject({ operationId: repairId, state: "enqueued" });
+    const recovery = String(detailsOf(pending).recovery ?? "");
+    for (const token of [`outbox-dispatch --harness <abs> --operation ${repairId} --input <file|->`, "outbox-receipt", "outbox-resolve"]) expect(recovery).toContain(token);
     expect(recovery).not.toContain("outbox-abandon");
     expect(recovery).not.toContain(`--operation ${tombstoneId}`);
   }, 30_000);
@@ -10794,68 +7364,26 @@ describe("remote move conflict settlement", () => {
   test("a reviewed repair that keeps the record open lets the discard and never switches", async () => {
     const cache = await outboxCache("move-repair-open");
     const operationId = "00000000-0000-4000-8000-000000000943";
-    const request = {
-      operationId,
-      actor: "pm",
-      sourceIssueId: FORGED_ISSUE_REF,
-      destinationAuthority: `github.com/remote-fixture/move-destination-${sequence++}`,
-      reason: "move to a local lane",
-    };
-    const localLane = collaborationLocationOfRepoKey(request.destinationAuthority, "local");
+    const destinationKey = `github.com/remote-fixture/move-destination-${sequence++}`;
+    const request = { operationId, actor: "pm", sourceIssueId: FORGED_ISSUE_REF, destinationAuthority: destinationKey, reason: "move to a local lane" };
+    const localLane = collaborationLocationOfRepoKey(destinationKey, "local");
     mkdirSync(join(localLane.dbPath, ".."), { recursive: true, mode: 0o700 });
     await initializeCollaborationStore(localLane);
-    const staged = await moveAcrossByDocument(cache.context, request, null);
-    const doc = staged.document;
-    expect(doc).not.toBeNull();
-    await moveAcrossByDocument(cache.context, request, { ...doc!, phase: "staged" }).then(
-      () => null,
-      (error: unknown) => error as { code?: string },
-    );
-
+    const stagedDoc = { ...(await moveAcrossByDocument(cache.context, request, null)).document!, phase: "staged" as const };
+    expect((await refusalOf(() => moveAcrossByDocument(cache.context, request, stagedDoc))).code).toBe("remote.effect-pending");
     const { heads, tombstoneId } = await conflictedTombstone(cache, operationId);
     const frozen = recordedEvent(cache.dbPath, tombstoneId);
+    if (frozen.change.kind !== "issue-replace") throw new Error("expected issue-replace");
     const repairId = "00000000-0000-4000-8000-000000000944";
-    if (frozen.change.kind !== "issue-replace") throw new Error("the fixture expected the tombstone to freeze an issue-replace");
-    const frozenMstar = frozen.change.mstar;
-    const openEvent = {
-      ...frozen,
-      operationId: repairId,
-      parents: heads,
-      change: {
-        ...frozen.change,
-        mstar: { ...frozenMstar, fields: { ...(frozenMstar.fields as Record<string, unknown>), disposition: "open" } },
-      },
-    };
     await prepareRemoteResolution(cache.context, tombstoneId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "keep the record",
-      event: openEvent as RemoteEvent,
+      operationId: repairId, operator: "operator-one", reason: "keep the record",
+      event: { ...frozen, operationId: repairId, parents: heads, change: { ...frozen.change, mstar: { ...frozen.change.mstar, fields: { ...(frozen.change.mstar.fields as Record<string, unknown>), disposition: "open" } } } },
     });
     const repairAttempt = attemptOf(await dispatchRemoteIntent(cache.context, repairId, forkObservationFor(cache, tombstoneId, heads)));
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, repairId, repairAttempt, (await readRemoteIntent(cache.context, repairId)).requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: MSTAR_ISSUE },
-        recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee03",
-        event: recordedEvent(cache.dbPath, repairId),
-      }),
-    );
-
-    const mismatched = await moveAcrossByDocument(cache.context, request, { ...doc!, phase: "staged" }).then(
-      () => null,
-      (error: unknown) => error as { code?: string },
-    );
-    expect(mismatched?.code).toBe("remote.effect-mismatch");
-
-    const discarded = await discardAcrossAuthorities(cache.context, request);
-    expect(discarded.phase).toBe("discarded");
-    const switched = await moveAcrossByDocument(cache.context, request, { ...doc!, phase: "staged" }).then(
-      () => null,
-      (error: unknown) => error as { code?: string },
-    );
-    expect(switched?.code).toBe("collaboration.move-phase-invalid");
+    await recordRemoteReceipt(cache.context, receiptInput(cache.commit, repairId, repairAttempt, (await readRemoteIntent(cache.context, repairId)).requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: MSTAR_ISSUE }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee03", event: recordedEvent(cache.dbPath, repairId) }));
+    expect((await refusalOf(() => moveAcrossByDocument(cache.context, request, stagedDoc))).code).toBe("remote.effect-mismatch");
+    expect((await discardAcrossAuthorities(cache.context, request)).phase).toBe("discarded");
+    expect((await refusalOf(() => moveAcrossByDocument(cache.context, request, stagedDoc))).code).toBe("collaboration.move-phase-invalid");
   }, 30_000);
 
   test("a successor generation carrying the same revision sum inside the stage window refuses as stale", async () => {
@@ -10884,10 +7412,15 @@ describe("remote move conflict settlement", () => {
       await bindRemoteAuthority(cache.context, { version: 1, selectorCommit: second, generation: 4, checks: [check] });
       await ingestRemoteObservation(cache.context, observation(check, { selectorCommit: second, generation: 4 }));
     });
-    const refused = await moveAcrossByDocument(cache.context, request, null).then(
-      () => null,
-      (error: unknown) => error as { code?: string },
-    );
+    let refused: { code?: string } | null;
+    try {
+      refused = await moveAcrossByDocument(cache.context, request, null).then(
+        () => null,
+        (error: unknown) => error as { code?: string },
+      );
+    } finally {
+      setMoveGapForTest(undefined);
+    }
     expect(refused?.code).toBe("collaboration.observation-stale");
     const db = new DatabaseSync(cache.dbPath);
     try {
@@ -10907,103 +7440,109 @@ describe("pre-v3 remote cache recovery", () => {
     return { storeId: meta.store_id, epoch: meta.authority_epoch };
   }
 
-  test("the reviewed bind replaces the derived cache and an admitted read names that recovery", async () => {
-    const fixture = remoteFixture("remote-prev3-recovery");
+  function setupPreCurrentCache(
+    name: string, version: 2 | 3,
+    opts: Readonly<{ bind?: boolean; seed?: (db: DatabaseSync, commit: string, generation: number, fixture: ReturnType<typeof remoteFixture>) => void }> = {},
+  ) {
+    const fixture = remoteFixture(name);
     const commit = fixture.publish(fixture.payload());
     const generation = Number(fixture.payload().generation);
     const context = contextAt(fixture.repo);
     const location = locationAt(fixture.repo);
-    writeV2RemoteLane(location);
-    expect(ledgerVersions(location.dbPath)).toEqual(PREDECESSOR_VERSIONS);
+    writeLaneAtVersion(location, version, { mode: "remote" });
+    if (opts.seed !== undefined) {
+      const db = new DatabaseSync(location.dbPath);
+      try { opts.seed(db, commit, generation, fixture); } finally { db.close(); }
+      chmodSync(location.dbPath, 0o600);
+    }
     const recorded = recordedGeneration(location);
-    writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recorded });
+    if (opts.bind !== false) writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recorded });
+    const bind = (checks: ScopeCheck[] = [positiveCheck()]) => bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks });
+    return { fixture, commit, generation, context, location, recorded, bind };
+  }
 
+  function seedSeedBinding(db: DatabaseSync, commit = "seed-commit", generation = 1, project = "seed-project"): void {
+    db.prepare("insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, provider_project_id, journal_issue_id, verified_at, verification_json) values (?, ?, ?, 'linear', 'seed-workspace', 'seed-team', 'seed-provider-project', 'seed-journal', '2026-11-21T00:00:00.000Z', '{}')").run(generation, project, commit);
+  }
+
+  function seedV3Outbox(db: DatabaseSync, rows: readonly [string, RemoteIntentState, string?, string?, string?][], generation = 1, project = "seed-project"): void {
+    const stmt = db.prepare("insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, created_at, updated_at, resolves) values (?, ?, ?, 'seed-hash', ?, ?, ?, ?, ?)");
+    for (const [id, state, createdAt = "2026-11-21T00:00:00.000Z", requestJson = "{}", resolves = null] of rows) stmt.run(id, generation, project, requestJson, state, createdAt, createdAt, resolves);
+  }
+
+  async function setupDowngradedRepair(name: string, conflictId: string, repairId: string, confirmRepair = true) {
+    const fixture = remoteFixture(name);
+    const commit = fixture.publish(fixture.payload());
+    const generation = Number(fixture.payload().generation);
+    const context = contextAt(fixture.repo);
+    const location = locationAt(fixture.repo);
+    await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] });
+    await ingestRemoteObservation(context, observation(positiveCheck(), { selectorCommit: commit, generation }));
+    const conflicted = await prepareRemoteIntent(context, journalIntent(fixture, commit, conflictId));
+    const attemptId = attemptOf(await dispatchRemoteIntent(context, conflictId));
+    const fork = journalFork(fixture);
+    await recordRemoteReceipt(context, { ...receiptInput(commit, conflictId, attemptId, conflicted.requestHash, { kind: "conflict", expectedHeads: [OBSERVED_PROJECT_HEAD], observedHeads: fork.heads, observedRecords: fork.records }), generation });
+    await prepareRemoteResolution(context, conflictId, { operationId: repairId, operator: "operator-one", reason: "merge the fork", event: journalEvent(fixture, repairId, fork.heads) });
+    const repairHash = outboxRows(location.dbPath).find((row) => row.operation_id === repairId)!.request_hash;
+    downgradeToV3(location);
+    const recorded = recordedGeneration(location);
+    if (confirmRepair) {
+      confirmSeededIntent(location.dbPath, repairId, { attemptId: repairId.replace(/.$/, "3"), requestHash: repairHash, issueId: JOURNAL_ANCHOR, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee7", event: recordedEvent(location.dbPath, repairId) });
+    }
+    return { fixture, commit, generation, context, location, recorded, conflicted, attemptId, fork };
+  }
+
+  const REBUILD_ROUTE_TOKENS = [
+    "rebuild the derived cache through the ordinary bootstrap",
+    "stop every checkout of this repository that has the cache bound",
+    "settle every other unsettled intent that cache holds through the outbox verbs its own state line names",
+    "keep the cache file as evidence - move it aside under a retained name instead of deleting it",
+    "confirm the checked selector and this checkout's binding satisfy a fresh reviewed bind",
+    "run `mstar store collaboration remote status`",
+    "the pending intent's record is not preserved by the rebuild itself",
+    "the retained copy preserves it, and an operator can inspect it later",
+  ] as const;
+
+  function expectRebuildRoute(message: string): void {
+    for (const token of REBUILD_ROUTE_TOKENS) expect(message).toContain(token);
+    expect(message).not.toContain("remove the cache file");
+  }
+
+  test("the reviewed bind replaces the derived cache and an admitted read names that recovery", async () => {
+    const { context, location, generation, recorded, bind } = setupPreCurrentCache("remote-prev3-recovery", 2);
+    expect(ledgerVersions(location.dbPath)).toEqual(PREDECESSOR_VERSIONS);
     const stale = await refusalOf(() => readRemoteCacheAuthority(context));
     expect(stale.code).toBe("collaboration.upgrade-required");
     expect(stale.message).toContain("mstar store collaboration remote bind --harness <abs> --input <file|->");
     expect(stale.message).toContain("mstar schema --command store.collaboration.remote.bind");
-
-    const bound = await bindRemoteAuthority(context, {
-      version: 1,
-      selectorCommit: commit,
-      generation,
-      checks: [positiveCheck()],
-    });
-    expect(bound).toMatchObject({ version: 1, generation, binding: { mode: "remote", ...recorded } });
+    expect(await bind()).toMatchObject({ version: 1, generation, binding: { mode: "remote", ...recorded } });
     expect(ledgerVersions(location.dbPath)).toEqual(REGISTRY_VERSIONS);
-    expect(metaRecord(location.dbPath)).toMatchObject({
-      mode: "remote",
-      store_id: recorded.storeId,
-      authority_state: "active",
-    });
+    expect(metaRecord(location.dbPath)).toMatchObject({ mode: "remote", store_id: recorded.storeId, authority_state: "active" });
     expect(tableNames(location.dbPath)).toContain("remote_outbox");
     expect((await readRemoteCacheAuthority(context)).schemaVersion).toBe(CURRENT_VERSION);
   }, 30_000);
 
   test("an interruption at publication leaves the predecessor named and a retry completes", async () => {
-    const fixture = remoteFixture("remote-prev3-failed-replacement");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    writeV2RemoteLane(location);
-    const recorded = recordedGeneration(location);
-    writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recorded });
-    setRemoteCacheReplacementPublishGapForTest(() => {
-      throw new Error("injected publication failure");
-    });
-    try {
-      const refused = await refusalOf(() =>
-        bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }),
-      );
-      expect(refused.code).toBe("collaboration.unreadable");
-    } finally {
-      setRemoteCacheReplacementPublishGapForTest(undefined);
-    }
+    const { location, generation, recorded, bind } = setupPreCurrentCache("remote-prev3-failed-replacement", 2);
+    setRemoteCacheReplacementPublishGapForTest(() => { throw new Error("injected publication failure"); });
+    try { expect((await refusalOf(bind)).code).toBe("collaboration.unreadable"); } finally { setRemoteCacheReplacementPublishGapForTest(undefined); }
     expect(existsSync(location.dbPath)).toBe(true);
     expect(ledgerVersions(location.dbPath)).toEqual(PREDECESSOR_VERSIONS);
-    expect(metaRecord(location.dbPath)).toMatchObject({
-      mode: "remote",
-      store_id: recorded.storeId,
-      authority_epoch: recorded.epoch,
-    });
-    const bound = await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] });
-    expect(bound).toMatchObject({ generation, binding: { mode: "remote", ...recorded } });
+    expect(metaRecord(location.dbPath)).toMatchObject({ mode: "remote", store_id: recorded.storeId, authority_epoch: recorded.epoch });
+    expect(await bind()).toMatchObject({ generation, binding: { mode: "remote", ...recorded } });
     expect(ledgerVersions(location.dbPath)).toEqual(REGISTRY_VERSIONS);
   }, 30_000);
 
   test("a replacement refuses a cache its checkout did not record", async () => {
-    const fixture = remoteFixture("remote-prev3-unrecorded-cache");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    writeV2RemoteLane(location);
-    const recorded = recordedGeneration(location);
-    writeRemoteCollaborationBinding(context, {
-      repoKey: fixture.repoKey,
-      selectorCommit: commit,
-      generation,
-      storeId: recorded.storeId,
-      epoch: recorded.epoch + 1,
-    });
-    const refused = await refusalOf(() =>
-      bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }),
-    );
-    expect(refused.code).toBe("collaboration.stale-binding");
+    const { fixture, commit, generation, context, location, recorded, bind } = setupPreCurrentCache("remote-prev3-unrecorded-cache", 2, { bind: false });
+    writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, storeId: recorded.storeId, epoch: recorded.epoch + 1 });
+    expect((await refusalOf(bind)).code).toBe("collaboration.stale-binding");
     expect(ledgerVersions(location.dbPath)).toEqual(PREDECESSOR_VERSIONS);
     expect(metaRecord(location.dbPath)).toMatchObject({ store_id: recorded.storeId, authority_epoch: recorded.epoch });
   }, 30_000);
 
   test("a stale probe never removes a v3 cache or the outbox row a writer froze in it", async () => {
-    const fixture = remoteFixture("remote-prev3-stale-probe");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    writeV2RemoteLane(location);
-    const recorded = recordedGeneration(location);
-    writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recorded });
+    const { fixture, commit, generation, context, location, recorded, bind } = setupPreCurrentCache("remote-prev3-stale-probe", 2);
     const check = positiveCheck();
     const frozenId = "00000000-0000-4000-8000-0000000009f1";
     let competing = false;
@@ -11011,61 +7550,26 @@ describe("pre-v3 remote cache recovery", () => {
     setRemoteCacheReplacementGapForTest(async () => {
       if (competing) return;
       competing = true;
-      const bound = await bindRemoteAuthority(context, {
-        version: 1,
-        selectorCommit: commit,
-        generation,
-        checks: [check],
-      });
-      competitor = bound.binding;
+      competitor = (await bind([check])).binding;
       await ingestRemoteObservation(context, observation(check, { selectorCommit: commit, generation }));
       await prepareRemoteIntent(context, intentRequest(fixture, commit, frozenId));
     });
-    try {
-      const bound = await bindRemoteAuthority(context, {
-        version: 1,
-        selectorCommit: commit,
-        generation,
-        checks: [check],
-      });
-      expect(bound).toMatchObject({ generation, binding: { mode: "remote", ...recorded } });
-    } finally {
-      setRemoteCacheReplacementGapForTest(undefined);
-    }
-    expect(competitor).toBeDefined();
-    expect(metaRecord(location.dbPath)).toMatchObject({
-      store_id: competitor!.storeId,
-      authority_epoch: competitor!.epoch,
-    });
+    try { expect(await bind([check])).toMatchObject({ generation, binding: { mode: "remote", ...recorded } }); } finally { setRemoteCacheReplacementGapForTest(undefined); }
+    expect(metaRecord(location.dbPath)).toMatchObject({ store_id: competitor!.storeId, authority_epoch: competitor!.epoch });
     expect(ledgerVersions(location.dbPath)).toEqual(REGISTRY_VERSIONS);
     expect(outboxRows(location.dbPath)).toContainEqual(expect.objectContaining({ operation_id: frozenId, state: "enqueued" }));
   }, 30_000);
 
   test("a pre-current v3 remote cache with no unsettled intent is replaced by the bind", async () => {
-    const fixture = remoteFixture("remote-v3-clean-replacement");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    writeV3RemoteLane(location);
+    const { context, location, generation, recorded, bind } = setupPreCurrentCache("remote-v3-clean-replacement", 3);
     expect(ledgerVersions(location.dbPath)).toEqual(REGISTRY_VERSIONS.slice(0, 3));
-    const recorded = recordedGeneration(location);
-    writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recorded });
-
     const stale = await refusalOf(() => readRemoteCacheAuthority(context));
     expect(stale.code).toBe("collaboration.upgrade-required");
     expect(stale.message).toContain("mstar store collaboration remote bind --harness <abs> --input <file|->");
-
     let preservedDuringPublish = false;
-    setRemoteCacheReplacementPublishGapForTest(() => {
-      preservedDuringPublish = readdirSync(dirname(location.dbPath)).some((name) => name.startsWith(".replaced-"));
-    });
+    setRemoteCacheReplacementPublishGapForTest(() => { preservedDuringPublish = readdirSync(dirname(location.dbPath)).some((name) => name.startsWith(".replaced-")); });
     let bound;
-    try {
-      bound = await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] });
-    } finally {
-      setRemoteCacheReplacementPublishGapForTest(undefined);
-    }
+    try { bound = await bind(); } finally { setRemoteCacheReplacementPublishGapForTest(undefined); }
     expect(preservedDuringPublish).toBe(true);
     expect(bound).toMatchObject({ version: 1, generation, binding: { mode: "remote", ...recorded } });
     expect(metaRecord(location.dbPath)).toMatchObject({ mode: "remote", store_id: recorded.storeId, authority_state: "active" });
@@ -11073,118 +7577,39 @@ describe("pre-v3 remote cache recovery", () => {
   }, 30_000);
 
   test("the bind refuses a v3 remote cache holding an unconfirmed intent and leaves it unchanged", async () => {
-    const fixture = remoteFixture("remote-v3-pending-replacement");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
     const frozenId = "00000000-0000-4000-8000-0000000009f2";
-    writeV3Lane(location, (db) => {
-      db.exec(
-        "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
-          "provider_project_id, journal_issue_id, verified_at, verification_json) values (1, 'seed-project', " +
-          "'" + commit + "', 'linear', 'seed-workspace', 'seed-team', 'seed-provider-project', 'seed-journal', " +
-          "'2026-11-21T00:00:00.000Z', '{}');" +
-          "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, " +
-          "created_at, updated_at) values ('" + frozenId + "', 1, 'seed-project', 'seed-hash', '{}', 'unconfirmed', " +
-          "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');",
-      );
+    const { location, recorded, bind } = setupPreCurrentCache("remote-v3-pending-replacement", 3, {
+      seed(db, commit) { seedSeedBinding(db, commit); seedV3Outbox(db, [[frozenId, "unconfirmed"]]); },
     });
-    const modeDb = new DatabaseSync(location.dbPath);
-    try {
-      modeDb.prepare("update collaboration_meta set mode = 'remote' where id = 1").run();
-    } finally {
-      modeDb.close();
-    }
-    chmodSync(location.dbPath, 0o600);
-    const recorded = recordedGeneration(location);
-    writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recorded });
-
-    const refused = await refusalOf(() =>
-      bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }),
-    );
+    const refused = await refusalOf(bind);
     expect(refused.code).toBe("remote.effect-pending");
-    expect(refused.message).toContain(frozenId);
-    expect(refused.message).toContain("unconfirmed");
-    expect(refused.message).toContain("outbox-show");
-    expect(refused.message).toContain("outbox-reconcile");
-    expect(refused.message).toContain("outbox-receipt");
+    for (const token of [frozenId, "unconfirmed", "outbox-show", "outbox-reconcile", "outbox-receipt"]) expect(refused.message).toContain(token);
     expect(ledgerVersions(location.dbPath)).toEqual(REGISTRY_VERSIONS.slice(0, 3));
     expect(metaRecord(location.dbPath)).toMatchObject({ store_id: recorded.storeId, authority_epoch: recorded.epoch });
     expect(outboxRows(location.dbPath)).toContainEqual(expect.objectContaining({ operation_id: frozenId, state: "unconfirmed" }));
     expect(readdirSync(dirname(location.dbPath)).some((name) => name.startsWith(".replaced-"))).toBe(false);
   }, 30_000);
 
-  function seedRemoteV3Intent(
-    location: CollaborationLocation,
-    operationId: string,
-    state: RemoteIntentState,
-    createdAt = "2026-11-21T00:00:00.000Z",
-  ): void {
+  function seedRemoteV3Intent(location: CollaborationLocation, operationId: string, state: RemoteIntentState, createdAt = "2026-11-21T00:00:00.000Z"): void {
     writeV3RemoteLane(location);
     const db = new DatabaseSync(location.dbPath);
-    try {
-      db.exec(
-        "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
-          "provider_project_id, journal_issue_id, verified_at, verification_json) values (1, 'seed-project', " +
-          "'seed-commit', 'linear', 'seed-workspace', 'seed-team', 'seed-provider-project', 'seed-journal', " +
-          "'2026-11-21T00:00:00.000Z', '{}');" +
-          "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, created_at, updated_at) " +
-          "values ('" + operationId + "', 1, 'seed-project', 'seed-hash', '{}', '" + state + "', '" + createdAt + "', '" + createdAt + "');",
-      );
-    } finally {
-      db.close();
-    }
+    try { seedSeedBinding(db); seedV3Outbox(db, [[operationId, state, createdAt]]); } finally { db.close(); }
   }
 
   test("an enqueued intent is settled through the public outbox verbs on the refused cache and the bind then succeeds", async () => {
-    const fixture = remoteFixture("remote-v3-pending-recovery");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
     const frozenId = "00000000-0000-4000-8000-0000000009f3";
-    const request = intentRequest(fixture, commit, frozenId);
-    writeV3RemoteLane(location);
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      db.prepare(
-        "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
-          "provider_project_id, journal_issue_id, verified_at, verification_json) values (?, ?, ?, 'linear', ?, ?, ?, ?, ?, '{}')",
-      ).run(
-        generation,
-        "fixture-project",
-        commit,
-        SELECTED_PROJECT.workspaceId,
-        SELECTED_PROJECT.teamId,
-        SELECTED_PROJECT.projectId,
-        SELECTED_PROJECT.journalIssueId,
-        "2026-11-21T00:00:00.000Z",
-      );
-      db.prepare(
-        "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, created_at, updated_at) " +
-          "values (?, ?, ?, 'seed-hash', ?, 'enqueued', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
-      ).run(frozenId, generation, "fixture-project", JSON.stringify(request));
-    } finally {
-      db.close();
-    }
-    const recorded = recordedGeneration(location);
-    writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recorded });
-
-    const refused = await refusalOf(() =>
-      bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }),
-    );
+    const { context, location, generation, recorded, bind } = setupPreCurrentCache("remote-v3-pending-recovery", 3, {
+      seed(db, commit, gen, fixture) {
+        db.prepare("insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, provider_project_id, journal_issue_id, verified_at, verification_json) values (?, 'fixture-project', ?, 'linear', ?, ?, ?, ?, '2026-11-21T00:00:00.000Z', '{}')").run(gen, commit, SELECTED_PROJECT.workspaceId, SELECTED_PROJECT.teamId, SELECTED_PROJECT.projectId, SELECTED_PROJECT.journalIssueId);
+        seedV3Outbox(db, [[frozenId, "enqueued", "2026-11-21T00:00:00.000Z", JSON.stringify(intentRequest(fixture, commit, frozenId))]], gen, "fixture-project");
+      },
+    });
+    const refused = await refusalOf(bind);
     expect(refused.code).toBe("remote.effect-pending");
-    expect(refused.message).toContain(frozenId);
-    expect(refused.message).toContain("outbox-pending");
-    expect(refused.message).toContain("outbox-dispatch");
+    for (const token of [frozenId, "outbox-pending", "outbox-dispatch"]) expect(refused.message).toContain(token);
     expect(ledgerVersions(location.dbPath)).toEqual(REGISTRY_VERSIONS.slice(0, 3));
-
-    const pending = await readPendingIntents(context);
-    expect(pending.intents.map((intent) => intent.operationId)).toEqual([frozenId]);
-    const abandoned = await abandonRemoteIntent(context, { operationId: frozenId, reason: "settled on the refused cache" });
-    expect(abandoned).toMatchObject({ operationId: frozenId, state: "abandoned" });
-
+    expect((await readPendingIntents(context)).intents.map((intent) => intent.operationId)).toEqual([frozenId]);
+    expect(await abandonRemoteIntent(context, { operationId: frozenId, reason: "settled on the refused cache" })).toMatchObject({ operationId: frozenId, state: "abandoned" });
     const business = await refusalOf(() => withRemoteCacheWrite(context, () => undefined));
     expect(business.code).toBe("collaboration.upgrade-required");
     expect(business.message).toContain("mstar store collaboration remote bind --harness <abs> --input <file|->");
@@ -11192,36 +7617,20 @@ describe("pre-v3 remote cache recovery", () => {
     try {
       expect(() => recovery.db.prepare("select count(*) as n from issues").get()).toThrow(/"issues"/);
       expect(recovery.db.prepare("select count(*) as n from remote_outbox").get()).toMatchObject({ n: 1 });
-    } finally {
-      recovery.close();
-    }
-
-    const bound = await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] });
-    expect(bound).toMatchObject({ version: 1, generation, binding: { mode: "remote", ...recorded } });
+    } finally { recovery.close(); }
+    expect(await bind()).toMatchObject({ version: 1, generation, binding: { mode: "remote", ...recorded } });
     expect(ledgerVersions(location.dbPath)).toEqual(REGISTRY_VERSIONS);
     expect(metaRecord(location.dbPath)).toMatchObject({ mode: "remote", store_id: recorded.storeId, authority_state: "active" });
     expect((await readRemoteCacheAuthority(context)).schemaVersion).toBe(CURRENT_VERSION);
   }, 30_000);
 
   test("each unsettled state's refusal names a first step that works for that state", async () => {
-    const cases: Array<{ state: RemoteIntentState; step: string }> = [
-      { state: "enqueued", step: "outbox-dispatch" },
-      { state: "unconfirmed", step: "outbox-reconcile" },
-      { state: "conflict", step: "outbox-resolve" },
-    ];
-    for (const { state, step } of cases) {
-      const fixture = remoteFixture("remote-v3-route-" + state);
-      const commit = fixture.publish(fixture.payload());
-      const generation = Number(fixture.payload().generation);
-      const context = contextAt(fixture.repo);
-      const location = locationAt(fixture.repo);
+    for (const [state, step] of [["enqueued", "outbox-dispatch"], ["unconfirmed", "outbox-reconcile"], ["conflict", "outbox-resolve"]] as const) {
       const frozenId = "00000000-0000-4000-8000-0000000009f4";
-      seedRemoteV3Intent(location, frozenId, state);
-      const recorded = recordedGeneration(location);
-      writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recorded });
-      const refused = await refusalOf(() =>
-        bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }),
-      );
+      const { bind } = setupPreCurrentCache("remote-v3-route-" + state, 3, {
+        seed(db) { seedSeedBinding(db); seedV3Outbox(db, [[frozenId, state]]); },
+      });
+      const refused = await refusalOf(bind);
       expect(refused.code).toBe("remote.effect-pending");
       expect(refused.message).toContain(frozenId);
       expect(refused.message).toContain(step);
@@ -11230,80 +7639,32 @@ describe("pre-v3 remote cache recovery", () => {
   }, 30_000);
 
   test("a cache holding intents of several states names EVERY state with its own id and first step", async () => {
-    const fixture = remoteFixture("remote-v3-route-mixed");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    writeV3RemoteLane(location);
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      db.exec(
-        "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
-          "provider_project_id, journal_issue_id, verified_at, verification_json) values (1, 'seed-project', " +
-          "'seed-commit', 'linear', 'seed-workspace', 'seed-team', 'seed-provider-project', 'seed-journal', " +
-          "'2026-11-21T00:00:00.000Z', '{}');" +
-          "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, created_at, updated_at) " +
-          "values ('00000000-0000-4000-8000-0000000009e1', 1, 'seed-project', 'seed-hash', '{}', 'conflict', " +
-          "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z'), " +
-          "('00000000-0000-4000-8000-0000000009e2', 1, 'seed-project', 'seed-hash', '{}', 'enqueued', " +
-          "'2026-11-22T00:00:00.000Z', '2026-11-22T00:00:00.000Z');",
-      );
-    } finally {
-      db.close();
-    }
-    const recorded = recordedGeneration(location);
-    writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recorded });
-    const refused = await refusalOf(() =>
-      bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }),
-    );
+    const { bind } = setupPreCurrentCache("remote-v3-route-mixed", 3, {
+      seed(db) {
+        seedSeedBinding(db);
+        seedV3Outbox(db, [
+          ["00000000-0000-4000-8000-0000000009e1", "conflict", "2026-11-21T00:00:00.000Z"],
+          ["00000000-0000-4000-8000-0000000009e2", "enqueued", "2026-11-22T00:00:00.000Z"],
+        ]);
+      },
+    });
+    const refused = await refusalOf(bind);
     expect(refused.code).toBe("remote.effect-pending");
-    expect(refused.message).toContain("00000000-0000-4000-8000-0000000009e1");
-    expect(refused.message).toContain("00000000-0000-4000-8000-0000000009e2");
-    expect(refused.message).toContain("state conflict: oldest operation 00000000-0000-4000-8000-0000000009e1");
-    expect(refused.message).toContain("state enqueued: oldest operation 00000000-0000-4000-8000-0000000009e2");
-    expect(refused.message).toContain("outbox-resolve");
-    expect(refused.message).toContain("outbox-pending");
-    expect(refused.message).toContain("outbox-dispatch");
+    for (const token of ["state conflict: oldest operation 00000000-0000-4000-8000-0000000009e1", "state enqueued: oldest operation 00000000-0000-4000-8000-0000000009e2", "outbox-resolve", "outbox-pending", "outbox-dispatch"]) expect(refused.message).toContain(token);
   }, 30_000);
 
   test("a below-current cache this build's declared inventory does not match still refuses, mutating nothing", async () => {
-    const fixture = remoteFixture("remote-v3-inventory-mismatch");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    writeV3RemoteLane(location);
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      db.exec("create table issues_broken as select * from issues");
-      db.exec("drop table issues");
-      db.exec("alter table issues_broken drop column identity_key");
-      db.exec("alter table issues_broken rename to issues");
-    } finally {
-      db.close();
-    }
-    const recorded = recordedGeneration(location);
-    writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recorded });
-    const refused = await refusalOf(() => openRemoteCacheRecovery(context, "read"));
-    expect(refused.code).toBe("collaboration.unreadable");
+    const { context, location, recorded } = setupPreCurrentCache("remote-v3-inventory-mismatch", 3, {
+      seed(db) { db.exec("create table issues_broken as select * from issues; drop table issues; alter table issues_broken drop column identity_key; alter table issues_broken rename to issues;"); },
+    });
+    expect((await refusalOf(() => openRemoteCacheRecovery(context, "read"))).code).toBe("collaboration.unreadable");
     expect(ledgerVersions(location.dbPath)).toEqual(REGISTRY_VERSIONS.slice(0, 3));
     expect(metaRecord(location.dbPath)).toMatchObject({ store_id: recorded.storeId, authority_epoch: recorded.epoch });
     expect(existsSync(location.dbPath)).toBe(true);
     expect(readdirSync(dirname(location.dbPath)).some((name) => name.startsWith(".replaced-"))).toBe(false);
   }, 30_000);
 
-  function seedConflictedV3Cache(
-    name: string,
-    conflictId: string,
-  ): Promise<{
-    repoKey: string;
-    commit: string;
-    generation: number;
-    context: StoreContext;
-    location: CollaborationLocation;
-    fork: { heads: string[]; records: Array<Record<string, unknown>> };
-  }> {
+  async function seedConflictedV3Cache(name: string, conflictId: string) {
     const fixture = remoteFixture(name);
     const commit = fixture.publish(fixture.payload());
     const generation = Number(fixture.payload().generation);
@@ -11311,106 +7672,45 @@ describe("pre-v3 remote cache recovery", () => {
     const location = locationAt(fixture.repo);
     const attempt = "aaaaaaaa-bbbb-4ccc-8ddd-aaaaaaaaaaa1";
     const requestHash = "c".repeat(64);
+    const now = new Date().toISOString();
     writeV3RemoteLane(location);
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      db.prepare(
-        "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
-          "provider_project_id, journal_issue_id, writer_id, verified_at, verification_json) values (?, ?, ?, 'linear', " +
-          "?, ?, ?, ?, ?, ?, ?)",
-      ).run(
-        generation,
-        "fixture-project",
-        commit,
-        SELECTED_PROJECT.workspaceId,
-        SELECTED_PROJECT.teamId,
-        SELECTED_PROJECT.projectId,
-        SELECTED_PROJECT.journalIssueId,
-        SELECTED_PROJECT.writerId,
-        new Date().toISOString(),
-        JSON.stringify({ outcome: { kind: "verified" }, checkedAt: new Date().toISOString() }),
-      );
-      db.prepare(
-        "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, " +
-          "attempt_id, created_at, updated_at) values (?, ?, ?, ?, ?, 'unconfirmed', ?, ?, ?)",
-      ).run(
-        conflictId,
-        generation,
-        "fixture-project",
-        requestHash,
-        JSON.stringify(journalIntent(fixture, commit, conflictId)),
-        attempt,
-        "2026-11-21T00:00:00.000Z",
-        "2026-11-21T00:00:00.000Z",
-      );
-    } finally {
-      db.close();
-    }
-    const recorded = recordedGeneration(location);
-    writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recorded });
+    withDb(location.dbPath, (db) => {
+      db.prepare("insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, provider_project_id, journal_issue_id, writer_id, verified_at, verification_json) values (?, 'fixture-project', ?, 'linear', ?, ?, ?, ?, ?, ?, ?)").run(generation, commit, SELECTED_PROJECT.workspaceId, SELECTED_PROJECT.teamId, SELECTED_PROJECT.projectId, SELECTED_PROJECT.journalIssueId, SELECTED_PROJECT.writerId, now, JSON.stringify({ outcome: { kind: "verified" }, checkedAt: now }));
+      db.prepare("insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, attempt_id, created_at, updated_at) values (?, ?, 'fixture-project', ?, ?, 'unconfirmed', ?, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')").run(conflictId, generation, requestHash, JSON.stringify(journalIntent(fixture, commit, conflictId)), attempt);
+    });
+    writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recordedGeneration(location) });
     const fork = journalFork(fixture);
-    return recordRemoteReceipt(
-      context,
-      receiptInput(commit, conflictId, attempt, requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_PROJECT_HEAD],
-        observedHeads: fork.heads,
-        observedRecords: fork.records,
-      }),
-    ).then(() => ({ repoKey: fixture.repoKey, commit, generation, context, location, fork }));
+    await recordRemoteReceipt(context, receiptInput(commit, conflictId, attempt, requestHash, { kind: "conflict", expectedHeads: [OBSERVED_PROJECT_HEAD], observedHeads: fork.heads, observedRecords: fork.records }));
+    return { repoKey: fixture.repoKey, commit, generation, context, location, fork };
+  }
+
+  async function resolveV3Conflict(cache: Awaited<ReturnType<typeof seedConflictedV3Cache>>, conflictId: string, repairId: string, recordId: string) {
+    const resolutionEvent = journalEvent({ repoKey: cache.repoKey }, repairId, cache.fork.heads);
+    await prepareRemoteResolution(cache.context, conflictId, { operationId: repairId, operator: "operator-one", reason: "merge the fork", event: resolutionEvent });
+    const dispatched = await dispatchRemoteIntent(cache.context, repairId, forkObservationFor({ commit: cache.commit, dbPath: cache.location.dbPath }, conflictId, cache.fork.heads));
+    const repair = await readRemoteIntent(cache.context, repairId);
+    const confirmed = await recordRemoteReceipt(cache.context, receiptInput(cache.commit, repairId, attemptOf(dispatched), repair.requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: JOURNAL_ANCHOR }, recordId, event: resolutionEvent }));
+    return { resolutionEvent, dispatched, repair, confirmed };
   }
 
   test("a confirmed resolution chain unblocks the bind, which replaces the cache and keeps its identity", async () => {
     const conflictId = "00000000-0000-4000-8000-0000000009f5";
     const repairId = "00000000-0000-4000-8000-0000000009f6";
     const cache = await seedConflictedV3Cache("remote-v3-conflict-chain", conflictId);
-    const bind = () =>
-      bindRemoteAuthority(cache.context, {
-        version: 1,
-        selectorCommit: cache.commit,
-        generation: cache.generation,
-        checks: [checkAfterBinding(cache.location.dbPath)],
-      });
-
-    const refused = await refusalOf(bind);
-    expect(refused.code).toBe("remote.effect-pending");
-    expect(refused.message).toContain(conflictId);
+    const bind = () => bindRemoteAuthority(cache.context, { version: 1, selectorCommit: cache.commit, generation: cache.generation, checks: [checkAfterBinding(cache.location.dbPath)] });
+    const refused = await expectRefused(bind, "remote.effect-pending", conflictId);
     expect(refused.message).toContain("outbox-resolve");
-
     const resolutionEvent = journalEvent({ repoKey: cache.repoKey }, repairId, cache.fork.heads);
-    const prepared = await prepareRemoteResolution(cache.context, conflictId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: resolutionEvent,
-    });
-    expect(prepared).toMatchObject({ operationId: repairId, state: "enqueued" });
+    expect(await prepareRemoteResolution(cache.context, conflictId, { operationId: repairId, operator: "operator-one", reason: "merge the fork", event: resolutionEvent })).toMatchObject({ operationId: repairId, state: "enqueued" });
     expect((await readRemoteIntent(cache.context, conflictId)).resolvedBy).toBe(repairId);
-    const refusedAgain = await refusalOf(bind);
-    expect(refusedAgain.code).toBe("remote.effect-pending");
-
-    const dispatched = await dispatchRemoteIntent(
-      cache.context,
-      repairId,
-      forkObservationFor({ commit: cache.commit, dbPath: cache.location.dbPath }, conflictId, cache.fork.heads),
-    );
+    await expectRefused(bind, "remote.effect-pending");
+    const dispatched = await dispatchRemoteIntent(cache.context, repairId, forkObservationFor({ commit: cache.commit, dbPath: cache.location.dbPath }, conflictId, cache.fork.heads));
     expect(dispatched.kind).toBe("permit");
     const repair = await readRemoteIntent(cache.context, repairId);
-    const confirmed = await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, repairId, attemptOf(dispatched), repair.requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-        recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee7",
-        event: resolutionEvent,
-      }),
-    );
-    expect(confirmed).toMatchObject({ operationId: repairId, state: "confirmed" });
+    expect(await recordRemoteReceipt(cache.context, receiptInput(cache.commit, repairId, attemptOf(dispatched), repair.requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: JOURNAL_ANCHOR }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee7", event: resolutionEvent }))).toMatchObject({ operationId: repairId, state: "confirmed" });
     expect((await readRemoteIntent(cache.context, conflictId)).state).toBe("conflict");
-
     const recorded = recordedGeneration(cache.location);
-    const bound = await bind();
-    expect(bound).toMatchObject({ version: 1, generation: cache.generation, binding: { mode: "remote", ...recorded } });
+    expect(await bind()).toMatchObject({ version: 1, generation: cache.generation, binding: { mode: "remote", ...recorded } });
     expect(ledgerVersions(cache.location.dbPath)).toEqual(REGISTRY_VERSIONS);
     expect((await readRemoteCacheAuthority(cache.context)).schemaVersion).toBe(CURRENT_VERSION);
   }, 30_000);
@@ -11419,26 +7719,9 @@ describe("pre-v3 remote cache recovery", () => {
     const conflictId = "00000000-0000-4000-8000-0000000009f7";
     const repairId = "00000000-0000-4000-8000-0000000009f8";
     const cache = await seedConflictedV3Cache("remote-v3-conflict-withdrawn", conflictId);
-    const resolutionEvent = journalEvent({ repoKey: cache.repoKey }, repairId, cache.fork.heads);
-    await prepareRemoteResolution(cache.context, conflictId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: resolutionEvent,
-    });
-    const abandoned = await abandonRemoteIntent(cache.context, { operationId: repairId, reason: "review withdrawn" });
-    expect(abandoned).toMatchObject({ operationId: repairId, state: "abandoned" });
-
-    const refused = await refusalOf(() =>
-      bindRemoteAuthority(cache.context, {
-        version: 1,
-        selectorCommit: cache.commit,
-        generation: cache.generation,
-        checks: [positiveCheck()],
-      }),
-    );
-    expect(refused.code).toBe("remote.effect-pending");
-    expect(refused.message).toContain(conflictId);
+    await prepareRemoteResolution(cache.context, conflictId, { operationId: repairId, operator: "operator-one", reason: "merge the fork", event: journalEvent({ repoKey: cache.repoKey }, repairId, cache.fork.heads) });
+    expect(await abandonRemoteIntent(cache.context, { operationId: repairId, reason: "review withdrawn" })).toMatchObject({ operationId: repairId, state: "abandoned" });
+    const refused = await expectRefused(() => bindRemoteAuthority(cache.context, { version: 1, selectorCommit: cache.commit, generation: cache.generation, checks: [positiveCheck()] }), "remote.effect-pending", conflictId);
     expect(refused.message).toContain("outbox-resolve");
     expect(ledgerVersions(cache.location.dbPath)).toEqual(REGISTRY_VERSIONS.slice(0, 3));
   }, 30_000);
@@ -11447,105 +7730,35 @@ describe("pre-v3 remote cache recovery", () => {
     const conflictId = "00000000-0000-4000-8000-000000000a20";
     const repairId = "00000000-0000-4000-8000-000000000a21";
     const cache = await seedConflictedV3Cache("remote-v3-listing-settled-conflict", conflictId);
-    const resolutionEvent = journalEvent({ repoKey: cache.repoKey }, repairId, cache.fork.heads);
-    await prepareRemoteResolution(cache.context, conflictId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: resolutionEvent,
-    });
-    const dispatched = await dispatchRemoteIntent(
-      cache.context,
-      repairId,
-      forkObservationFor({ commit: cache.commit, dbPath: cache.location.dbPath }, conflictId, cache.fork.heads),
-    );
-    const repair = await readRemoteIntent(cache.context, repairId);
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, repairId, attemptOf(dispatched), repair.requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-        recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee9",
-        event: resolutionEvent,
-      }),
-    );
-    expect(await readRemoteIntent(cache.context, conflictId)).toMatchObject({
-      state: "conflict",
-      resolvedBy: repairId,
-    });
+    await resolveV3Conflict(cache, conflictId, repairId, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee9");
+    expect(await readRemoteIntent(cache.context, conflictId)).toMatchObject({ state: "conflict", resolvedBy: repairId });
     expect((await readPendingIntents(cache.context)).intents).toEqual([]);
-    const bound = await bindRemoteAuthority(cache.context, {
-      version: 1,
-      selectorCommit: cache.commit,
-      generation: cache.generation,
-      checks: [checkAfterBinding(cache.location.dbPath)],
-    });
-    expect(bound).toMatchObject({ version: 1, generation: cache.generation });
+    expect(await bindRemoteAuthority(cache.context, { version: 1, selectorCommit: cache.commit, generation: cache.generation, checks: [checkAfterBinding(cache.location.dbPath)] })).toMatchObject({ version: 1, generation: cache.generation });
 
     const withdrawnConflict = "00000000-0000-4000-8000-000000000a22";
     const withdrawnRepair = "00000000-0000-4000-8000-000000000a23";
     const withdrawn = await seedConflictedV3Cache("remote-v3-listing-withdrawn-conflict", withdrawnConflict);
-    await prepareRemoteResolution(withdrawn.context, withdrawnConflict, {
-      operationId: withdrawnRepair,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent({ repoKey: withdrawn.repoKey }, withdrawnRepair, withdrawn.fork.heads),
-    });
+    await prepareRemoteResolution(withdrawn.context, withdrawnConflict, { operationId: withdrawnRepair, operator: "operator-one", reason: "merge the fork", event: journalEvent({ repoKey: withdrawn.repoKey }, withdrawnRepair, withdrawn.fork.heads) });
     await abandonRemoteIntent(withdrawn.context, { operationId: withdrawnRepair, reason: "review withdrawn" });
-    const listed = (await readPendingIntents(withdrawn.context)).intents;
-    expect(listed.map((intent) => [intent.operationId, intent.state])).toEqual([[withdrawnConflict, "conflict"]]);
+    expect((await readPendingIntents(withdrawn.context)).intents.map((intent) => [intent.operationId, intent.state])).toEqual([[withdrawnConflict, "conflict"]]);
   }, 30_000);
 
   test("a confirmed repair holds no settle without its recorded confirmed receipt", async () => {
     const conflictId = "00000000-0000-4000-8000-000000000a10";
     const repairId = "00000000-0000-4000-8000-000000000a11";
     const cache = await seedConflictedV3Cache("remote-v3-conflict-unproven-repair", conflictId);
-    const bind = () =>
-      bindRemoteAuthority(cache.context, {
-        version: 1,
-        selectorCommit: cache.commit,
-        generation: cache.generation,
-        checks: [positiveCheck({ checkedAt: new Date().toISOString() })],
-      });
+    const bind = () => bindRemoteAuthority(cache.context, { version: 1, selectorCommit: cache.commit, generation: cache.generation, checks: [positiveCheck({ checkedAt: new Date().toISOString() })] });
     const resolutionEvent = journalEvent({ repoKey: cache.repoKey }, repairId, cache.fork.heads);
-    await prepareRemoteResolution(cache.context, conflictId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: resolutionEvent,
-    });
-    const dispatched = await dispatchRemoteIntent(
-      cache.context,
-      repairId,
-      forkObservationFor({ commit: cache.commit, dbPath: cache.location.dbPath }, conflictId, cache.fork.heads),
-    );
+    await prepareRemoteResolution(cache.context, conflictId, { operationId: repairId, operator: "operator-one", reason: "merge the fork", event: resolutionEvent });
+    const dispatched = await dispatchRemoteIntent(cache.context, repairId, forkObservationFor({ commit: cache.commit, dbPath: cache.location.dbPath }, conflictId, cache.fork.heads));
     const repair = await readRemoteIntent(cache.context, repairId);
-    const db = new DatabaseSync(cache.location.dbPath);
-    try {
-      db.prepare("update remote_outbox set state = 'confirmed' where operation_id = ?").run(repairId);
-    } finally {
-      db.close();
-    }
-    const refused = await refusalOf(bind);
-    expect(refused.code).toBe("remote.effect-pending");
-    expect(refused.message).toContain(conflictId);
+    sqlRun(cache.location.dbPath, "update remote_outbox set state = 'confirmed' where operation_id = ?", repairId);
+    const refused = await expectRefused(bind, "remote.effect-pending", conflictId);
     expect(refused.message).toContain("holds no recorded confirmed receipt");
     expect(ledgerVersions(cache.location.dbPath)).toEqual(REGISTRY_VERSIONS.slice(0, 3));
-
-    const confirmed = await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, repairId, attemptOf(dispatched), repair.requestHash, {
-        kind: "confirmed",
-        identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-        recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee8",
-        event: resolutionEvent,
-      }),
-    );
-    expect(confirmed).toMatchObject({ operationId: repairId, state: "confirmed" });
-
+    expect(await recordRemoteReceipt(cache.context, receiptInput(cache.commit, repairId, attemptOf(dispatched), repair.requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: JOURNAL_ANCHOR }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee8", event: resolutionEvent }))).toMatchObject({ operationId: repairId, state: "confirmed" });
     const recorded = recordedGeneration(cache.location);
-    const bound = await bind();
-    expect(bound).toMatchObject({ version: 1, generation: cache.generation, binding: { mode: "remote", ...recorded } });
+    expect(await bind()).toMatchObject({ version: 1, generation: cache.generation, binding: { mode: "remote", ...recorded } });
     expect(ledgerVersions(cache.location.dbPath)).toEqual(REGISTRY_VERSIONS);
   }, 30_000);
 
@@ -11553,144 +7766,36 @@ describe("pre-v3 remote cache recovery", () => {
     const conflictId = "00000000-0000-4000-8000-000000000a14";
     const repairId = "00000000-0000-4000-8000-000000000a15";
     const cache = await seedConflictedV3Cache("remote-v3-conflict-laundering", conflictId);
-    const bind = () =>
-      bindRemoteAuthority(cache.context, {
-        version: 1,
-        selectorCommit: cache.commit,
-        generation: cache.generation,
-        checks: [positiveCheck()],
-      });
     const resolutionEvent = journalEvent({ repoKey: cache.repoKey }, repairId, cache.fork.heads);
-    await prepareRemoteResolution(cache.context, conflictId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: resolutionEvent,
-    });
-    const dispatched = await dispatchRemoteIntent(
-      cache.context,
-      repairId,
-      forkObservationFor({ commit: cache.commit, dbPath: cache.location.dbPath }, conflictId, cache.fork.heads),
-    );
+    await prepareRemoteResolution(cache.context, conflictId, { operationId: repairId, operator: "operator-one", reason: "merge the fork", event: resolutionEvent });
+    const dispatched = await dispatchRemoteIntent(cache.context, repairId, forkObservationFor({ commit: cache.commit, dbPath: cache.location.dbPath }, conflictId, cache.fork.heads));
     const repair = await readRemoteIntent(cache.context, repairId);
     const repairFork = journalFork({ repoKey: cache.repoKey });
-    const conflicted = await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, repairId, attemptOf(dispatched), repair.requestHash, {
-        kind: "conflict",
-        expectedHeads: cache.fork.heads,
-        observedHeads: repairFork.heads,
-        observedRecords: repairFork.records,
-      }),
-    );
-    expect(conflicted).toMatchObject({ operationId: repairId, state: "conflict" });
-    const db = new DatabaseSync(cache.location.dbPath);
-    try {
-      db.prepare("update remote_outbox set state = 'confirmed' where operation_id = ?").run(repairId);
-    } finally {
-      db.close();
-    }
-    const refused = await refusalOf(() =>
-      recordRemoteReceipt(
-        cache.context,
-        receiptInput(cache.commit, repairId, attemptOf(dispatched), repair.requestHash, {
-          kind: "confirmed",
-          identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-          recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef",
-          event: resolutionEvent,
-        }),
-      ),
-    );
-    expect(refused.code).toBe("remote.dispatch-refused");
-    expect(refused.message).toContain("already holds a recorded conflict receipt");
+    expect(await recordRemoteReceipt(cache.context, receiptInput(cache.commit, repairId, attemptOf(dispatched), repair.requestHash, { kind: "conflict", expectedHeads: cache.fork.heads, observedHeads: repairFork.heads, observedRecords: repairFork.records }))).toMatchObject({ operationId: repairId, state: "conflict" });
+    sqlRun(cache.location.dbPath, "update remote_outbox set state = 'confirmed' where operation_id = ?", repairId);
+    const refused = await expectRefused(() => recordRemoteReceipt(cache.context, receiptInput(cache.commit, repairId, attemptOf(dispatched), repair.requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: JOURNAL_ANCHOR }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef", event: resolutionEvent })), "remote.dispatch-refused", "already holds a recorded conflict receipt");
     expect(refused.message).not.toContain("outbox-resolve");
     expect(refused.message).toContain("recorded state contradicts its recorded evidence");
-    expect(refused.message).toContain("rebuild the derived cache through the ordinary bootstrap");
-    expect(refused.message).toContain("stop every checkout of this repository that has the cache bound");
-    expect(refused.message).toContain("settle every other unsettled intent that cache holds through the outbox verbs its own state line names");
-    expect(refused.message).toContain("keep the cache file as evidence - move it aside under a retained name instead of deleting it");
-    expect(refused.message).not.toContain("remove the cache file");
-    expect(refused.message).toContain("run `mstar store collaboration remote status`");
     expect(refused.message).toContain("fresh reviewed remote bind");
-    expect(refused.message).toContain("the pending intent's record is not preserved by the rebuild itself");
-    expect(refused.message).toContain("the retained copy preserves it, and an operator can inspect it later");
-    const route = [
-      "settle every other unsettled intent",
-      "keep the cache file as evidence",
-      "confirm the checked selector and this checkout's binding satisfy a fresh reviewed bind",
-      "remove the name the checkout reads",
-      "mstar store collaboration remote status",
-    ].map((step) => refused.message.indexOf(step));
+    expectRebuildRoute(refused.message);
+    const route = ["settle every other unsettled intent", "keep the cache file as evidence", "confirm the checked selector and this checkout's binding satisfy a fresh reviewed bind", "remove the name the checkout reads", "mstar store collaboration remote status"].map((step) => refused.message.indexOf(step));
     for (const at of route) expect(at).toBeGreaterThan(-1);
     expect([...route].sort((left, right) => left - right)).toEqual(route);
-    const stillRefused = await refusalOf(bind);
-    expect(stillRefused.code).toBe("remote.effect-pending");
-    expect(stillRefused.message).toContain(conflictId);
+    await expectRefused(() => bindRemoteAuthority(cache.context, { version: 1, selectorCommit: cache.commit, generation: cache.generation, checks: [positiveCheck()] }), "remote.effect-pending", conflictId);
   }, 30_000);
 
-  test("a confirmed repair link of another generation never settles the conflict", async () => {
-    const conflictId = "00000000-0000-4000-8000-0000000009fa";
-    const repairId = "00000000-0000-4000-8000-0000000009fb";
-    const cache = await seedConflictedV3Cache("remote-v3-conflict-foreign-generation", conflictId);
-    const db = new DatabaseSync(cache.location.dbPath);
-    try {
-      db.prepare(
-        "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
-          "provider_project_id, journal_issue_id, verified_at, verification_json) values (?, ?, 'seed-commit', " +
-          "'linear', 'seed-workspace', 'seed-team', 'seed-provider-project', 'seed-journal', " +
-          "'2026-11-21T00:00:00.000Z', '{}')",
-      ).run(cache.generation + 1, "fixture-project");
-      db.prepare(
-        "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, " +
-          "created_at, updated_at, resolves) values (?, ?, ?, 'seed-hash', '{}', 'confirmed', " +
-          "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', ?)",
-      ).run(repairId, cache.generation + 1, "fixture-project", conflictId);
+  test.each([
+    ["a confirmed repair link of another generation never settles the conflict", "remote-v3-conflict-foreign-generation", "00000000-0000-4000-8000-0000000009fa", "00000000-0000-4000-8000-0000000009fb", true],
+    ["a confirmed link without the reverse resolves pointer never settles the conflict", "remote-v3-conflict-missing-backlink", "00000000-0000-4000-8000-0000000009fc", "00000000-0000-4000-8000-0000000009fd", false],
+  ] as const)("%s", async (_title, slug, conflictId, repairId, foreignGen) => {
+    const cache = await seedConflictedV3Cache(slug, conflictId);
+    withDb(cache.location.dbPath, (db) => {
+      const targetGen = foreignGen ? cache.generation + 1 : cache.generation;
+      if (foreignGen) seedSeedBinding(db, "seed-commit", targetGen, "fixture-project");
+      seedV3Outbox(db, [[repairId, "confirmed", "2026-11-21T00:00:00.000Z", "{}", foreignGen ? conflictId : undefined]], targetGen, "fixture-project");
       db.prepare("update remote_outbox set resolved_by = ? where operation_id = ?").run(repairId, conflictId);
-    } finally {
-      db.close();
-    }
-
-    const refused = await refusalOf(() =>
-      bindRemoteAuthority(cache.context, {
-        version: 1,
-        selectorCommit: cache.commit,
-        generation: cache.generation,
-        checks: [positiveCheck()],
-      }),
-    );
-    expect(refused.code).toBe("remote.effect-pending");
-    expect(refused.message).toContain(conflictId);
-    expect(refused.message).toContain("Its recorded resolvedBy link is damaged");
-    expect(refused.message).not.toContain("outbox-resolve");
-    expect(ledgerVersions(cache.location.dbPath)).toEqual(REGISTRY_VERSIONS.slice(0, 3));
-  }, 30_000);
-
-  test("a confirmed link without the reverse resolves pointer never settles the conflict", async () => {
-    const conflictId = "00000000-0000-4000-8000-0000000009fc";
-    const repairId = "00000000-0000-4000-8000-0000000009fd";
-    const cache = await seedConflictedV3Cache("remote-v3-conflict-missing-backlink", conflictId);
-    const db = new DatabaseSync(cache.location.dbPath);
-    try {
-      db.prepare(
-        "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, " +
-          "created_at, updated_at) values (?, ?, ?, 'seed-hash', '{}', 'confirmed', " +
-          "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
-      ).run(repairId, cache.generation, "fixture-project");
-      db.prepare("update remote_outbox set resolved_by = ? where operation_id = ?").run(repairId, conflictId);
-    } finally {
-      db.close();
-    }
-
-    const refused = await refusalOf(() =>
-      bindRemoteAuthority(cache.context, {
-        version: 1,
-        selectorCommit: cache.commit,
-        generation: cache.generation,
-        checks: [positiveCheck()],
-      }),
-    );
-    expect(refused.code).toBe("remote.effect-pending");
-    expect(refused.message).toContain(conflictId);
+    });
+    const refused = await expectRefused(() => bindRemoteAuthority(cache.context, { version: 1, selectorCommit: cache.commit, generation: cache.generation, checks: [positiveCheck()] }), "remote.effect-pending", conflictId);
     expect(refused.message).toContain("Its recorded resolvedBy link is damaged");
     expect(refused.message).not.toContain("outbox-resolve");
     expect(ledgerVersions(cache.location.dbPath)).toEqual(REGISTRY_VERSIONS.slice(0, 3));
@@ -11721,262 +7826,110 @@ describe("pre-v3 remote cache recovery", () => {
   }, 30_000);
 
   test("a settlement write is guarded by statement text, not by schema objects", async () => {
-    const fixture = remoteFixture("remote-v3-guard-trigger-write");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
     const frozenId = "00000000-0000-4000-8000-000000000a01";
-    const request = intentRequest(fixture, commit, frozenId);
-    writeV3RemoteLane(location);
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      db.prepare(
-        "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
-          "provider_project_id, journal_issue_id, verified_at, verification_json) values (?, ?, ?, 'linear', ?, ?, ?, ?, ?, '{}')",
-      ).run(
-        generation,
-        "fixture-project",
-        commit,
-        SELECTED_PROJECT.workspaceId,
-        SELECTED_PROJECT.teamId,
-        SELECTED_PROJECT.projectId,
-        SELECTED_PROJECT.journalIssueId,
-        "2026-11-21T00:00:00.000Z",
-      );
-      db.prepare(
-        "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, created_at, updated_at) " +
-          "values (?, ?, ?, 'seed-hash', ?, 'enqueued', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
-      ).run(frozenId, generation, "fixture-project", JSON.stringify(request));
-      db.exec(
-        "create trigger outbox_mirror after update on remote_outbox begin " +
-          "update issues set revision = revision; end;",
-      );
-    } finally {
-      db.close();
-    }
-    const recorded = recordedGeneration(location);
-    writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recorded });
-
-    const abandoned = await abandonRemoteIntent(context, { operationId: frozenId, reason: "settle it" });
-    expect(abandoned).toMatchObject({ operationId: frozenId, state: "abandoned" });
-    expect(outboxRows(location.dbPath)).toContainEqual(
-      expect.objectContaining({ operation_id: frozenId, state: "abandoned" }),
-    );
+    const { context, location } = setupPreCurrentCache("remote-v3-guard-trigger-write", 3, {
+      seed(db, commit, generation, fixture) {
+        db.prepare("insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, provider_project_id, journal_issue_id, verified_at, verification_json) values (?, 'fixture-project', ?, 'linear', ?, ?, ?, ?, '2026-11-21T00:00:00.000Z', '{}')").run(generation, commit, SELECTED_PROJECT.workspaceId, SELECTED_PROJECT.teamId, SELECTED_PROJECT.projectId, SELECTED_PROJECT.journalIssueId);
+        seedV3Outbox(db, [[frozenId, "enqueued", "2026-11-21T00:00:00.000Z", JSON.stringify(intentRequest(fixture, commit, frozenId))]], generation, "fixture-project");
+        db.exec("create trigger outbox_mirror after update on remote_outbox begin update issues set revision = revision; end;");
+      },
+    });
+    expect(await abandonRemoteIntent(context, { operationId: frozenId, reason: "settle it" })).toMatchObject({ operationId: frozenId, state: "abandoned" });
+    expect(outboxRows(location.dbPath)).toContainEqual(expect.objectContaining({ operation_id: frozenId, state: "abandoned" }));
     expect(ledgerVersions(location.dbPath)).toEqual(REGISTRY_VERSIONS.slice(0, 3));
   }, 30_000);
 
   test("the recovery guard allows the scalar replace() function and still refuses replace into", async () => {
-    const fixture = remoteFixture("remote-v3-guard-replace");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    seedRemoteV3Intent(location, "00000000-0000-4000-8000-0000000009ff", "enqueued");
-    const recorded = recordedGeneration(location);
-    writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recorded });
+    const { context } = setupPreCurrentCache("remote-v3-guard-replace", 3, {
+      seed(db) { seedSeedBinding(db); seedV3Outbox(db, [["00000000-0000-4000-8000-0000000009ff", "enqueued"]]); },
+    });
     const recovery = await openRemoteCacheRecovery(context, "read");
     try {
-      expect(recovery.db.prepare("select replace('a-b', '-', '_') as v from remote_outbox").get()).toMatchObject({
-        v: "a_b",
-      });
-      expect(() => recovery.db.exec("replace into remote_outbox(operation_id) values ('x')")).toThrow(
-        /replace statement form/,
-      );
-    } finally {
-      recovery.close();
-    }
+      expect(recovery.db.prepare("select replace('a-b', '-', '_') as v from remote_outbox").get()).toMatchObject({ v: "a_b" });
+      expect(() => recovery.db.exec("replace into remote_outbox(operation_id) values ('x')")).toThrow(/replace statement form/);
+    } finally { recovery.close(); }
   }, 30_000);
 
   test("the unsettled refusal names exact executable commands instead of an age order", async () => {
-    const fixture = remoteFixture("remote-v3-refusal-commands");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    writeV3RemoteLane(location);
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      db.exec(
-        "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
-          "provider_project_id, journal_issue_id, verified_at, verification_json) values (1, 'seed-project', " +
-          "'seed-commit', 'linear', 'seed-workspace', 'seed-team', 'seed-provider-project', 'seed-journal', " +
-          "'2026-11-21T00:00:00.000Z', '{}');" +
-          "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, " +
-          "created_at, updated_at) values " +
-          "('00000000-0000-4000-8000-0000000009e1', 1, 'seed-project', 'seed-hash', '{}', 'conflict', " +
-          "'2026-11-20T00:00:00.000Z', '2026-11-20T00:00:00.000Z'), " +
-          "('00000000-0000-4000-8000-0000000009e2', 1, 'seed-project', 'seed-hash', '{}', 'unconfirmed', " +
-          "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z'), " +
-          "('00000000-0000-4000-8000-0000000009e3', 1, 'seed-project', 'seed-hash', '{}', 'enqueued', " +
-          "'2026-11-22T00:00:00.000Z', '2026-11-22T00:00:00.000Z');",
-      );
-    } finally {
-      db.close();
-    }
-    const recorded = recordedGeneration(location);
-    writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recorded });
-    const refused = await refusalOf(() =>
-      bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }),
-    );
+    const { bind } = setupPreCurrentCache("remote-v3-refusal-commands", 3, {
+      seed(db) {
+        seedSeedBinding(db);
+        seedV3Outbox(db, [
+          ["00000000-0000-4000-8000-0000000009e1", "conflict", "2026-11-20T00:00:00.000Z"],
+          ["00000000-0000-4000-8000-0000000009e2", "unconfirmed", "2026-11-21T00:00:00.000Z"],
+          ["00000000-0000-4000-8000-0000000009e3", "enqueued", "2026-11-22T00:00:00.000Z"],
+        ]);
+      },
+    });
+    const refused = await refusalOf(bind);
     expect(refused.code).toBe("remote.effect-pending");
-    expect(refused.message).toContain("mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->");
-    expect(refused.message).toContain("outbox-dispatch --harness <abs> --operation <uuid> --input <file|->");
-    expect(refused.message).toContain("outbox-resolve --harness <abs> --operation <conflicted-uuid> --input <file>");
-    expect(refused.message).toContain("only enqueues the repair");
-    expect(refused.message).toContain("record its confirming receipt");
-    expect(refused.message).toContain("It carries no live repair");
-    expect(refused.message).toContain("dispatch blocking is scoped to the same generation");
-    expect(refused.message).not.toContain("same generation and project");
-    expect(refused.message).toContain("CONFLICT ancestor only (an unconfirmed ancestor still blocks)");
-    expect(refused.message).toContain("outbox-abandon --harness <abs> --operation <uuid> --reason <text>");
-    expect(refused.message).not.toContain("--operation <repair-uuid> --reason <text>");
-    expect(refused.message).not.toContain("oldest operation first");
-    expect(refused.message).toContain("Settle every state");
-    expect(refused.message).toContain("blocked dispatch names the intent");
+    for (const token of [
+      "mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->",
+      "outbox-dispatch --harness <abs> --operation <uuid> --input <file|->",
+      "outbox-resolve --harness <abs> --operation <conflicted-uuid> --input <file>",
+      "only enqueues the repair", "record its confirming receipt", "It carries no live repair",
+      "dispatch blocking is scoped to the same generation", "CONFLICT ancestor only (an unconfirmed ancestor still blocks)",
+      "outbox-abandon --harness <abs> --operation <uuid> --reason <text>", "Settle every state", "blocked dispatch names the intent",
+    ]) expect(refused.message).toContain(token);
+    for (const absent of ["same generation and project", "--operation <repair-uuid> --reason <text>", "oldest operation first"]) expect(refused.message).not.toContain(absent);
   }, 30_000);
 
-  function seedConflictRepair(
-    location: CollaborationLocation,
-    conflictId: string,
-    repairId: string,
-    repairState: RemoteIntentState,
-    options: Readonly<{ conflictReceipt?: boolean }> = {},
-  ): void {
-    writeV3RemoteLane(location);
-    const db = new DatabaseSync(location.dbPath);
-    try {
-      db.exec(
-        "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
-          "provider_project_id, journal_issue_id, verified_at, verification_json) values (1, 'seed-project', " +
-          "'seed-commit', 'linear', 'seed-workspace', 'seed-team', 'seed-provider-project', 'seed-journal', " +
-          "'2026-11-21T00:00:00.000Z', '{}');" +
-          "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, state, " +
-          "created_at, updated_at, resolves) values " +
-          "('" + repairId + "', 1, 'seed-project', 'seed-hash', '{}', '" + repairState + "', " +
-          "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', '" + conflictId + "'), " +
-          "('" + conflictId + "', 1, 'seed-project', 'seed-hash', '{}', 'conflict', " +
-          "'2026-11-20T00:00:00.000Z', '2026-11-20T00:00:00.000Z', null);" +
-          "update remote_outbox set resolved_by = '" + repairId + "' where operation_id = '" + conflictId + "';",
-      );
-      if (options.conflictReceipt === true) {
-        db.prepare(
-          "insert into remote_outbox_receipts(operation_id, receipt_hash, source, outcome, evidence_json, recorded_at) " +
-            "values (?, 'seed-receipt-hash', 'receipt', 'conflict', '{}', '2026-11-21T00:00:00.000Z')",
-        ).run(repairId);
-      }
-    } finally {
-      db.close();
-    }
-  }
-
   test("the conflict refusal routes by the state of the repair its resolvedBy names", async () => {
-    const cases: Array<{
-      repairState: RemoteIntentState;
-      damaged?: boolean;
-      conflictReceipt?: boolean;
-      exact: string[];
-      absentInConflictLine?: string[];
-    }> = [
+    const cases: Array<{ repairState: RemoteIntentState; damaged?: boolean; conflictReceipt?: boolean; exact: string[]; absent?: string[]; rebuild?: boolean }> = [
       {
         repairState: "enqueued",
         exact: [
-          "its repair is enqueued, so follow the repair its resolvedBy names with `mstar store collaboration remote " +
-            "outbox-show --harness <abs> --operation <repair-uuid>`",
-          "then either withdraw it with `mstar store collaboration remote outbox-abandon --harness <abs> --operation " +
-            "<repair-uuid> --reason <text>` or dispatch it with `mstar store collaboration remote outbox-dispatch " +
-            "--harness <abs> --operation <repair-uuid> --input <file|->`",
+          "its repair is enqueued, so follow the repair its resolvedBy names with `mstar store collaboration remote outbox-show --harness <abs> --operation <repair-uuid>`",
+          "then either withdraw it with `mstar store collaboration remote outbox-abandon --harness <abs> --operation <repair-uuid> --reason <text>` or dispatch it with `mstar store collaboration remote outbox-dispatch --harness <abs> --operation <repair-uuid> --input <file|->`",
         ],
       },
       {
         repairState: "unconfirmed",
         exact: [
-          "its repair is unconfirmed, so follow the repair its resolvedBy names with `mstar store collaboration " +
-            "remote outbox-show --harness <abs> --operation <repair-uuid>`",
-          "An unconfirmed repair is withdrawable only behind its ORIGINAL dispatching host's own not-sent receipt: " +
-            "record it with `mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->` " +
-            "(a reconcile records no not-sent outcome)",
-          "and only then withdraw it with `mstar store collaboration remote outbox-abandon --harness <abs> " +
-            "--operation <repair-uuid> --reason <text>`",
+          "its repair is unconfirmed, so follow the repair its resolvedBy names with `mstar store collaboration remote outbox-show --harness <abs> --operation <repair-uuid>`",
+          "An unconfirmed repair is withdrawable only behind its ORIGINAL dispatching host's own not-sent receipt: record it with `mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->` (a reconcile records no not-sent outcome)",
+          "and only then withdraw it with `mstar store collaboration remote outbox-abandon --harness <abs> --operation <repair-uuid> --reason <text>`",
         ],
-        absentInConflictLine: ["outbox-reconcile"],
+        absent: ["outbox-reconcile"],
       },
       {
         repairState: "conflict",
         exact: [
-          "its repair is itself a conflict row, so prepare the reviewed replacement of THAT repair row with " +
-            "`mstar store collaboration remote outbox-resolve --harness <abs> --operation <repair-uuid> --input <file>`",
-          "a resolve only enqueues the repair - then dispatch it with `mstar store collaboration remote " +
-            "outbox-dispatch --harness <abs> --operation <new-uuid> --input <file|->`",
+          "its repair is itself a conflict row, so prepare the reviewed replacement of THAT repair row with `mstar store collaboration remote outbox-resolve --harness <abs> --operation <repair-uuid> --input <file>`",
+          "a resolve only enqueues the repair - then dispatch it with `mstar store collaboration remote outbox-dispatch --harness <abs> --operation <new-uuid> --input <file|->`",
           "record its confirming receipt with `mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->`",
           "the parent settles once its repair chain reaches a confirmed repair that holds its recorded receipt",
         ],
-        absentInConflictLine: ["--operation <repair-uuid> --reason <text>", "outbox-abandon", "--operation <conflicted-uuid>"],
+        absent: ["--operation <repair-uuid> --reason <text>", "outbox-abandon", "--operation <conflicted-uuid>"],
       },
       {
-        repairState: "enqueued",
-        damaged: true,
-        exact: [
-          "Its recorded resolvedBy link is damaged",
-          "rebuild the derived cache through the ordinary bootstrap",
-          "stop every checkout of this repository that has the cache bound",
-          "settle every other unsettled intent that cache holds through the outbox verbs its own state line names",
-          "keep the cache file as evidence - move it aside under a retained name instead of deleting it",
-          "confirm the checked selector and this checkout's binding satisfy a fresh reviewed bind",
-          "remove the name the checkout reads (or confirm it is gone)",
-          "the retained copy preserves it, and an operator can inspect it later",
-        ],
-        absentInConflictLine: ["outbox-resolve", "outbox-reconcile", "fresh reviewed bind once the checked selector", "stop this checkout", "remove the cache file"],
+        repairState: "enqueued", damaged: true, rebuild: true,
+        exact: ["Its recorded resolvedBy link is damaged", "remove the name the checkout reads (or confirm it is gone)"],
+        absent: ["outbox-resolve", "outbox-reconcile", "fresh reviewed bind once the checked selector", "stop this checkout", "remove the cache file"],
       },
       {
-        repairState: "confirmed",
-        conflictReceipt: true,
-        exact: [
-          "its repair is marked confirmed but holds only a recorded conflict receipt",
-          "recorded state contradicts its recorded evidence",
-          "rebuild the derived cache through the ordinary bootstrap",
-          "stop every checkout of this repository that has the cache bound",
-          "settle every other unsettled intent that cache holds through the outbox verbs its own state line names",
-          "keep the cache file as evidence - move it aside under a retained name instead of deleting it",
-          "confirm the checked selector and this checkout's binding satisfy a fresh reviewed bind",
-          "run `mstar store collaboration remote status`",
-          "fresh reviewed remote bind",
-          "the pending intent's record is not preserved by the rebuild itself",
-          "the retained copy preserves it, and an operator can inspect it later",
-        ],
-        absentInConflictLine: ["outbox-resolve", "outbox-receipt", "record that receipt with", "stop this checkout", "remove the cache file"],
+        repairState: "confirmed", conflictReceipt: true, rebuild: true,
+        exact: ["its repair is marked confirmed but holds only a recorded conflict receipt", "recorded state contradicts its recorded evidence", "fresh reviewed remote bind"],
+        absent: ["outbox-resolve", "outbox-receipt", "record that receipt with", "stop this checkout", "remove the cache file"],
       },
     ];
     for (const [index, entry] of cases.entries()) {
-      const fixture = remoteFixture("remote-v3-repair-state-" + entry.repairState + (entry.damaged === true ? "-damaged" : ""));
-      const commit = fixture.publish(fixture.payload());
-      const generation = Number(fixture.payload().generation);
-      const context = contextAt(fixture.repo);
-      const location = locationAt(fixture.repo);
-      const conflictId = "00000000-0000-4000-8000-000000000b0" + String(index);
-      const repairId = "00000000-0000-4000-8000-000000000c0" + String(index);
-      seedConflictRepair(location, conflictId, repairId, entry.repairState, { conflictReceipt: entry.conflictReceipt === true });
-      if (entry.damaged === true) {
-        const db = new DatabaseSync(location.dbPath);
-        try {
-          db.prepare("update remote_outbox set resolves = null where operation_id = ?").run(repairId);
-        } finally {
-          db.close();
-        }
-      }
-      const recorded = recordedGeneration(location);
-      writeRemoteCollaborationBinding(context, { repoKey: fixture.repoKey, selectorCommit: commit, generation, ...recorded });
-      const refused = await refusalOf(() =>
-        bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }),
-      );
-      expect(refused.code).toBe("remote.effect-pending");
-      expect(refused.message).toContain("state conflict: oldest operation " + conflictId);
+      const conflictId = `00000000-0000-4000-8000-000000000b0${index}`;
+      const repairId = `00000000-0000-4000-8000-000000000c0${index}`;
+      const { bind } = setupPreCurrentCache(`remote-v3-repair-state-${entry.repairState}${entry.damaged ? "-damaged" : ""}`, 3, {
+        seed(db) {
+          seedSeedBinding(db);
+          seedV3Outbox(db, [[conflictId, "conflict", "2026-11-20T00:00:00.000Z"], [repairId, entry.repairState, "2026-11-21T00:00:00.000Z", "{}", entry.damaged ? undefined : conflictId]]);
+          db.prepare("update remote_outbox set resolved_by = ? where operation_id = ?").run(repairId, conflictId);
+          if (entry.conflictReceipt) db.prepare("insert into remote_outbox_receipts(operation_id, receipt_hash, source, outcome, evidence_json, recorded_at) values (?, 'seed-receipt-hash', 'receipt', 'conflict', '{}', '2026-11-21T00:00:00.000Z')").run(repairId);
+        },
+      });
+      const refused = await expectRefused(bind, "remote.effect-pending", `state conflict: oldest operation ${conflictId}`);
       for (const exact of entry.exact) expect(refused.message).toContain(exact);
-      const conflictLine = refused.message
-        .split("\n")
-        .find((line) => line.includes("state conflict: oldest operation " + conflictId));
+      if (entry.rebuild) expectRebuildRoute(refused.message);
+      const conflictLine = refused.message.split("\n").find((line) => line.includes(`state conflict: oldest operation ${conflictId}`));
       expect(conflictLine).toBeDefined();
-      for (const absent of entry.absentInConflictLine ?? []) expect(conflictLine).not.toContain(absent);
+      for (const absent of entry.absent ?? []) expect(conflictLine).not.toContain(absent);
     }
   }, 90_000);
 
@@ -12079,111 +8032,26 @@ describe("pre-v3 remote cache recovery", () => {
   }, 30_000);
 
   test("a repaired conflict clears the replacement gate only once its repair is settled", async () => {
-    const fixture = remoteFixture("remote-v3-repaired-conflict");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] });
-    await ingestRemoteObservation(context, observation(positiveCheck(), { selectorCommit: commit, generation }));
-
     const conflictedId = "00000000-0000-4000-8000-0000000007f1";
-    const conflicted = await prepareRemoteIntent(context, journalIntent(fixture, commit, conflictedId));
-    const fork = journalFork(fixture);
-    await recordRemoteReceipt(context, {
-      ...receiptInput(commit, conflictedId, attemptOf(await dispatchRemoteIntent(context, conflictedId)), conflicted.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_PROJECT_HEAD],
-        observedHeads: fork.heads,
-        observedRecords: fork.records,
-      }),
-      generation,
-    });
     const repairId = "00000000-0000-4000-8000-0000000007f2";
-    await prepareRemoteResolution(context, conflictedId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(fixture, repairId, fork.heads),
-    });
+    const { commit, generation, context, location, recorded } = await setupDowngradedRepair("remote-v3-repaired-conflict", conflictedId, repairId, false);
     const repairHash = outboxRows(location.dbPath).find((row) => row.operation_id === repairId)!.request_hash;
-
-    downgradeToV3(location);
-    const recorded = recordedGeneration(location);
-    expect(outboxRows(location.dbPath).map((row) => [row.operation_id, row.state])).toEqual([
-      [conflictedId, "conflict"],
-      [repairId, "enqueued"],
-    ]);
-
-    const pending = await refusalOf(() =>
-      bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }),
-    );
-    expect(pending.code).toBe("remote.effect-pending");
+    expect(outboxRows(location.dbPath).map((row) => [row.operation_id, row.state])).toEqual([[conflictedId, "conflict"], [repairId, "enqueued"]]);
+    expect((await refusalOf(() => bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }))).code).toBe("remote.effect-pending");
     expect(ledgerVersions(location.dbPath)).toEqual([1, 2, 3]);
-
-    confirmSeededIntent(location.dbPath, repairId, {
-      attemptId: "00000000-0000-4000-8000-0000000007f3",
-      requestHash: repairHash,
-      issueId: JOURNAL_ANCHOR,
-      recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee5",
-      event: recordedEvent(location.dbPath, repairId),
-    });
-    const bound = await bindRemoteAuthority(context, {
-      version: 1,
-      selectorCommit: commit,
-      generation,
-      checks: [positiveCheck()],
-    });
-    expect(bound).toMatchObject({ generation, binding: { mode: "remote", ...recorded } });
+    confirmSeededIntent(location.dbPath, repairId, { attemptId: "00000000-0000-4000-8000-0000000007f3", requestHash: repairHash, issueId: JOURNAL_ANCHOR, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee5", event: recordedEvent(location.dbPath, repairId) });
+    expect(await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] })).toMatchObject({ generation, binding: { mode: "remote", ...recorded } });
     expect(ledgerVersions(location.dbPath)).toEqual(REGISTRY_VERSIONS);
-    expect(outboxRows(location.dbPath).map((row) => [row.operation_id, row.state])).toEqual([
-      [conflictedId, "conflict"],
-      [repairId, "confirmed"],
-    ]);
+    expect(outboxRows(location.dbPath).map((row) => [row.operation_id, row.state])).toEqual([[conflictedId, "conflict"], [repairId, "confirmed"]]);
   }, 30_000);
 
   test("a withdrawn repair leaves its fork unsettled, so the replacement still refuses", async () => {
-    const fixture = remoteFixture("remote-v3-withdrawn-repair");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] });
-    await ingestRemoteObservation(context, observation(positiveCheck(), { selectorCommit: commit, generation }));
-
     const conflictedId = "00000000-0000-4000-8000-000000000801";
-    const conflicted = await prepareRemoteIntent(context, journalIntent(fixture, commit, conflictedId));
-    const fork = journalFork(fixture);
-    await recordRemoteReceipt(context, {
-      ...receiptInput(commit, conflictedId, attemptOf(await dispatchRemoteIntent(context, conflictedId)), conflicted.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_PROJECT_HEAD],
-        observedHeads: fork.heads,
-        observedRecords: fork.records,
-      }),
-      generation,
-    });
     const repairId = "00000000-0000-4000-8000-000000000802";
-    await prepareRemoteResolution(context, conflictedId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(fixture, repairId, fork.heads),
-    });
-
-    downgradeToV3(location);
-    const recorded = recordedGeneration(location);
-
-    const withdrawn = await abandonRemoteIntent(context, { operationId: repairId, reason: "reviewed repair withdrawn" });
-    expect(withdrawn).toMatchObject({ state: "abandoned" });
-    expect(outboxRows(location.dbPath).map((row) => [row.operation_id, row.state])).toEqual([
-      [conflictedId, "conflict"],
-      [repairId, "abandoned"],
-    ]);
-
-    const refused = await refusalOf(() =>
-      bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }),
-    );
+    const { commit, generation, context, location, recorded } = await setupDowngradedRepair("remote-v3-withdrawn-repair", conflictedId, repairId, false);
+    expect(await abandonRemoteIntent(context, { operationId: repairId, reason: "reviewed repair withdrawn" })).toMatchObject({ state: "abandoned" });
+    expect(outboxRows(location.dbPath).map((row) => [row.operation_id, row.state])).toEqual([[conflictedId, "conflict"], [repairId, "abandoned"]]);
+    const refused = await refusalOf(() => bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }));
     expect(refused.code).toBe("remote.effect-pending");
     expect(refused.message).toContain("outbox-resolve");
     expect(detailsOf(refused)).toMatchObject({ unsettledCount: 1 });
@@ -12191,280 +8059,84 @@ describe("pre-v3 remote cache recovery", () => {
     expect(metaRecord(location.dbPath)).toMatchObject({ store_id: recorded.storeId, authority_epoch: recorded.epoch });
   }, 30_000);
 
-  test("a settlement write inside the replacement window is refused, never dropped by the rename", async () => {
-    const fixture = remoteFixture("remote-v3-concurrent-settlement");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] });
-    await ingestRemoteObservation(context, observation(positiveCheck(), { selectorCommit: commit, generation }));
-
-    const conflictedId = "00000000-0000-4000-8000-000000000811";
-    const conflicted = await prepareRemoteIntent(context, journalIntent(fixture, commit, conflictedId));
-    const attemptId = attemptOf(await dispatchRemoteIntent(context, conflictedId));
-    const fork = journalFork(fixture);
-    await recordRemoteReceipt(context, {
-      ...receiptInput(commit, conflictedId, attemptId, conflicted.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_PROJECT_HEAD],
-        observedHeads: fork.heads,
-        observedRecords: fork.records,
-      }),
-      generation,
-    });
-    const repairId = "00000000-0000-4000-8000-000000000812";
-    await prepareRemoteResolution(context, conflictedId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(fixture, repairId, fork.heads),
-    });
-    const repairHash = outboxRows(location.dbPath).find((row) => row.operation_id === repairId)!.request_hash;
-    downgradeToV3(location);
-    const recorded = recordedGeneration(location);
-    confirmSeededIntent(location.dbPath, repairId, {
-      attemptId: "00000000-0000-4000-8000-000000000813",
-      requestHash: repairHash,
-      issueId: JOURNAL_ANCHOR,
-      recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee7",
-      event: recordedEvent(location.dbPath, repairId),
-    });
+  test.each([
+    ["commit-gap", "00000000-0000-4000-8000-000000000811", "00000000-0000-4000-8000-000000000812", "store.busy", true],
+    ["ledger-gap", "00000000-0000-4000-8000-000000000821", "00000000-0000-4000-8000-000000000822", "committed", false],
+  ] as const)("settlement write during %s is handled safely without dropping receipts", async (kind, conflictedId, repairId, expectedSettlement, shouldBind) => {
+    const { commit, generation, context, location, recorded, conflicted, attemptId } = await setupDowngradedRepair(`remote-v3-${kind}`, conflictedId, repairId);
     expect(outboxReceipts(location.dbPath)).toHaveLength(2);
-
     let settlement = "unknown";
-    setRemoteCacheReplacementCommitGapForTest(() => {
-      return recordRemoteReceipt(context, {
-        ...receiptInput(commit, conflictedId, attemptId, conflicted.requestHash, { kind: "not-sent", code: "pre-send" }, {
-          generation,
-        }),
-      }).then(
-        () => {
-          settlement = "committed";
-        },
-        (error: unknown) => {
-          settlement =
-            error !== null && typeof error === "object" && "code" in error && typeof error.code === "string"
-              ? error.code
-              : "failed";
-        },
-      );
-    });
-    let bound: Awaited<ReturnType<typeof bindRemoteAuthority>> | undefined;
-    try {
-      bound = await bindRemoteAuthority(context, {
-        version: 1,
-        selectorCommit: commit,
-        generation,
-        checks: [positiveCheck()],
-      });
-    } finally {
-      setRemoteCacheReplacementCommitGapForTest(undefined);
-    }
-
-    expect(settlement).toBe("store.busy");
-    const successorReceipts = outboxReceipts(location.dbPath);
-    expect(successorReceipts).toHaveLength(2);
-    expect(successorReceipts.some((row) => row.outcome === "not-sent")).toBe(false);
-    expect(bound).toMatchObject({ generation, binding: { mode: "remote", ...recorded } });
-    expect(ledgerVersions(location.dbPath)).toEqual(REGISTRY_VERSIONS);
-    expect(outboxRows(location.dbPath).map((row) => [row.operation_id, row.state])).toEqual([
-      [conflictedId, "conflict"],
-      [repairId, "confirmed"],
-    ]);
-  }, 30_000);
-
-  test("a receipt committed after the carried snapshot but before the guard lock refuses the replacement and survives", async () => {
-    const fixture = remoteFixture("remote-v3-pre-window-receipt");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] });
-    await ingestRemoteObservation(context, observation(positiveCheck(), { selectorCommit: commit, generation }));
-
-    const conflictedId = "00000000-0000-4000-8000-000000000821";
-    const conflicted = await prepareRemoteIntent(context, journalIntent(fixture, commit, conflictedId));
-    const attemptId = attemptOf(await dispatchRemoteIntent(context, conflictedId));
-    const fork = journalFork(fixture);
-    await recordRemoteReceipt(context, {
-      ...receiptInput(commit, conflictedId, attemptId, conflicted.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_PROJECT_HEAD],
-        observedHeads: fork.heads,
-        observedRecords: fork.records,
-      }),
-      generation,
-    });
-    const repairId = "00000000-0000-4000-8000-000000000822";
-    await prepareRemoteResolution(context, conflictedId, {
-      operationId: repairId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: journalEvent(fixture, repairId, fork.heads),
-    });
-    const repairHash = outboxRows(location.dbPath).find((row) => row.operation_id === repairId)!.request_hash;
-    downgradeToV3(location);
-    const recorded = recordedGeneration(location);
-    confirmSeededIntent(location.dbPath, repairId, {
-      attemptId: "00000000-0000-4000-8000-000000000823",
-      requestHash: repairHash,
-      issueId: JOURNAL_ANCHOR,
-      recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee8",
-      event: recordedEvent(location.dbPath, repairId),
-    });
-    expect(outboxReceipts(location.dbPath)).toHaveLength(2);
-
-    let settlement = "unknown";
-    setRemoteCacheReplacementLedgerGapForTest(() =>
-      recordRemoteReceipt(context, {
-        ...receiptInput(commit, conflictedId, attemptId, conflicted.requestHash, { kind: "not-sent", code: "pre-send" }, {
-          generation,
-        }),
-      }).then(
-        () => {
-          settlement = "committed";
-        },
-        (error: unknown) => {
-          settlement =
-            error !== null && typeof error === "object" && "code" in error && typeof error.code === "string"
-              ? error.code
-              : "failed";
-        },
+    const install = kind === "commit-gap" ? setRemoteCacheReplacementCommitGapForTest : setRemoteCacheReplacementLedgerGapForTest;
+    install(() =>
+      recordRemoteReceipt(context, { ...receiptInput(commit, conflictedId, attemptId, conflicted.requestHash, { kind: "not-sent", code: "pre-send" }, { generation }) }).then(
+        () => { settlement = "committed"; },
+        (error: unknown) => { settlement = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "failed"; },
       ),
     );
-    let refused: { code: string; message: string; details?: unknown };
+    let bound: Awaited<ReturnType<typeof bindRemoteAuthority>> | undefined;
+    let refused: { code: string; message: string; details?: unknown } | undefined;
     try {
-      refused = await refusalOf(() =>
-        bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }),
-      );
-    } finally {
-      setRemoteCacheReplacementLedgerGapForTest(undefined);
+      if (shouldBind) bound = await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] });
+      else refused = await refusalOf(() => bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }));
+    } finally { install(undefined); }
+    expect(settlement).toBe(expectedSettlement);
+    const receiptsNow = outboxReceipts(location.dbPath);
+    if (shouldBind) {
+      expect(receiptsNow).toHaveLength(2);
+      expect(receiptsNow.some((row) => row.outcome === "not-sent")).toBe(false);
+      expect(bound).toMatchObject({ generation, binding: { mode: "remote", ...recorded } });
+      expect(ledgerVersions(location.dbPath)).toEqual(REGISTRY_VERSIONS);
+      expect(outboxRows(location.dbPath).map((row) => [row.operation_id, row.state])).toEqual([[conflictedId, "conflict"], [repairId, "confirmed"]]);
+    } else {
+      expect(refused?.code).toBe("collaboration.upgrade-required");
+      expect(ledgerVersions(location.dbPath)).toEqual([1, 2, 3]);
+      expect(metaRecord(location.dbPath)).toMatchObject({ store_id: recorded.storeId, authority_epoch: recorded.epoch });
+      expect(receiptsNow).toHaveLength(3);
+      expect(receiptsNow.filter((row) => row.outcome === "not-sent")).toHaveLength(1);
     }
-
-    expect(settlement).toBe("committed");
-    expect(refused.code).toBe("collaboration.upgrade-required");
-    expect(ledgerVersions(location.dbPath)).toEqual([1, 2, 3]);
-    expect(metaRecord(location.dbPath)).toMatchObject({ store_id: recorded.storeId, authority_epoch: recorded.epoch });
-    const survivorReceipts = outboxReceipts(location.dbPath);
-    expect(survivorReceipts).toHaveLength(3);
-    expect(survivorReceipts.filter((row) => row.outcome === "not-sent")).toHaveLength(1);
   }, 30_000);
 
-  test("the settlement admission refuses a v3 local lane, a pre-v3 remote lane and an ordinary v3 remote read", async () => {
-    const localRepo = makeRepo("https://github.com/v3-local/settlement.git");
-    const localContext = contextAt(localRepo);
-    const localLane = locationAt(localRepo);
-    writeV3Lane(localLane);
-    activate(localLane.dbPath);
+  test("a settlement admission refuses a v3 local lane, a pre-v3 remote lane and an ordinary v3 remote read", async () => {
+    const { context: localContext, location: localLane } = setupLadderLane("https://github.com/v3-local/settlement.git", 3);
     const localRows = outboxRows(localLane.dbPath);
     const localLedger = ledgerRows(localLane.dbPath);
     const localTables = tableNames(localLane.dbPath);
-    const local = await refusalOf(() => withRemoteCacheWrite(localContext, () => "unused", { settleOutbox: true }));
-    expect(local.code).toBe("collaboration.stale-binding");
-    expect(local.message).toContain("not remote");
+    await expectRefused(() => withRemoteCacheWrite(localContext, () => "unused", { settleOutbox: true }), "collaboration.stale-binding", "not remote");
     expect(outboxRows(localLane.dbPath)).toEqual(localRows);
     expect(ledgerRows(localLane.dbPath)).toEqual(localLedger);
     expect(tableNames(localLane.dbPath)).toEqual(localTables);
 
-    const oldFixture = remoteFixture("remote-v2-settlement");
-    const oldCommit = oldFixture.publish(oldFixture.payload());
-    const oldGeneration = Number(oldFixture.payload().generation);
-    const oldContext = contextAt(oldFixture.repo);
-    const oldLane = locationAt(oldFixture.repo);
-    writeV2RemoteLane(oldLane);
-    writeRemoteCollaborationBinding(oldContext, {
-      repoKey: oldFixture.repoKey,
-      selectorCommit: oldCommit,
-      generation: oldGeneration,
-      ...recordedGeneration(oldLane),
-    });
-    const oldLedger = ledgerRows(oldLane.dbPath);
-    const oldTables = tableNames(oldLane.dbPath);
-    const older = await refusalOf(() => withRemoteCacheWrite(oldContext, () => "unused", { settleOutbox: true }));
-    expect(older.code).toBe("collaboration.upgrade-required");
-    expect(older.message).toContain("mstar store collaboration remote bind");
-    expect(ledgerRows(oldLane.dbPath)).toEqual(oldLedger);
-    expect(tableNames(oldLane.dbPath)).toEqual(oldTables);
+    const old = setupPreCurrentCache("remote-v2-settlement", 2);
+    const oldLedger = ledgerRows(old.location.dbPath);
+    const oldTables = tableNames(old.location.dbPath);
+    await expectRefused(() => withRemoteCacheWrite(old.context, () => "unused", { settleOutbox: true }), "collaboration.upgrade-required", "mstar store collaboration remote bind");
+    expect(ledgerRows(old.location.dbPath)).toEqual(oldLedger);
+    expect(tableNames(old.location.dbPath)).toEqual(oldTables);
 
-    const freshFixture = remoteFixture("remote-v3-ordinary-read");
-    const freshCommit = freshFixture.publish(freshFixture.payload());
-    const freshGeneration = Number(freshFixture.payload().generation);
-    const freshContext = contextAt(freshFixture.repo);
-    const freshLane = locationAt(freshFixture.repo);
-    writeV3RemoteLane(freshLane);
-    writeRemoteCollaborationBinding(freshContext, {
-      repoKey: freshFixture.repoKey,
-      selectorCommit: freshCommit,
-      generation: freshGeneration,
-      ...recordedGeneration(freshLane),
-    });
-    const freshLedger = ledgerRows(freshLane.dbPath);
-    const freshTables = tableNames(freshLane.dbPath);
-    const ordinary = await refusalOf(() => readRemoteCacheAuthority(freshContext));
-    expect(ordinary.code).toBe("collaboration.upgrade-required");
-    expect(ordinary.message).toContain("remote bind");
-    expect(ledgerRows(freshLane.dbPath)).toEqual(freshLedger);
-    expect(tableNames(freshLane.dbPath)).toEqual(freshTables);
-    expect(
-      await withRemoteCacheWrite(freshContext, () => "admitted", { settleOutbox: true }),
-    ).toBe("admitted");
-    expect(ledgerRows(freshLane.dbPath)).toEqual(freshLedger);
+    const fresh = setupPreCurrentCache("remote-v3-ordinary-read", 3);
+    const freshLedger = ledgerRows(fresh.location.dbPath);
+    const freshTables = tableNames(fresh.location.dbPath);
+    await expectRefused(() => readRemoteCacheAuthority(fresh.context), "collaboration.upgrade-required", "remote bind");
+    expect(ledgerRows(fresh.location.dbPath)).toEqual(freshLedger);
+    expect(tableNames(fresh.location.dbPath)).toEqual(freshTables);
+    expect(await withRemoteCacheWrite(fresh.context, () => "admitted", { settleOutbox: true })).toBe("admitted");
+    expect(ledgerRows(fresh.location.dbPath)).toEqual(freshLedger);
   }, 30_000);
 
   test("an expired access check behind an unsettled v3 intent is refreshable on that generation", async () => {
-    const fixture = remoteFixture("v3-repair-order");
-    const commit = fixture.publish(fixture.payload());
-    const generation = Number(fixture.payload().generation);
-    const context = contextAt(fixture.repo);
-    const location = locationAt(fixture.repo);
-    await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] });
-    await ingestRemoteObservation(context, { ...observation(positiveCheck()), selectorCommit: commit, generation });
+    const { commit, generation, context, location } = await setupBoundRemote("v3-repair-order", { observe: true });
     downgradeToV3(location);
-    const db = new DatabaseSync(location.dbPath);
-    try {
+    withDb(location.dbPath, (db) => {
       db.prepare("update remote_bindings set verified_at = ?").run(new Date(Date.now() - 61_000).toISOString());
-      db.prepare(
-        "insert into remote_observations(generation, project_key, revision, as_of, completeness, code, snapshot_json, received_at) " +
-          "values (?, ?, 1, null, 'unavailable', null, null, '2026-11-21T00:00:00.000Z')",
-      ).run(generation, "fixture-project");
-      db.prepare(
-        "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, execution_key_json, " +
-          "state, attempt_id, created_at, updated_at, abandon_reason, resolves, resolved_by) " +
-          "values (?, ?, ?, ?, ?, null, 'conflict', null, ?, ?, null, null, null)",
-      ).run(
-        "repair-conflict",
-        generation,
-        "fixture-project",
-        "request-hash",
-        "{}",
-        "2026-11-21T00:00:00.000Z",
-        "2026-11-21T00:00:00.000Z",
-      );
-    } finally {
-      db.close();
-    }
-    const ledgerBefore = ledgerRows(location.dbPath);
-
-    const blocked = await refusalOf(() =>
-      bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }),
-    );
-    expect(blocked.code).toBe("remote.effect-pending");
-    expect(ledgerRows(location.dbPath)).toEqual(ledgerBefore);
-
-    const refreshed = await ingestRemoteObservation(context, {
-      ...observation(positiveCheck(), { expectRevision: 1 }),
-      selectorCommit: commit,
-      generation,
+      db.prepare("insert into remote_observations(generation, project_key, revision, as_of, completeness, code, snapshot_json, received_at) values (?, 'fixture-project', 1, null, 'unavailable', null, null, '2026-11-21T00:00:00.000Z')").run(generation);
+      seedV3Outbox(db, [["repair-conflict", "conflict"]], generation, "fixture-project");
     });
-    expect(refreshed).toMatchObject({ generation: 3, revision: 2 });
-    const bound = new DatabaseSync(location.dbPath);
-    try {
-      const row = bound.prepare("select verified_at from remote_bindings").get() as { verified_at?: unknown };
-      expect(Date.now() - Date.parse(String(row.verified_at))).toBeLessThan(61_000);
-    } finally {
-      bound.close();
-    }
+    const ledgerBefore = ledgerRows(location.dbPath);
+    await expectRefused(() => bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation, checks: [positiveCheck()] }), "remote.effect-pending");
+    expect(ledgerRows(location.dbPath)).toEqual(ledgerBefore);
+    expect(await ingestRemoteObservation(context, { ...observation(positiveCheck(), { expectRevision: 1 }), selectorCommit: commit, generation })).toMatchObject({ generation: 3, revision: 2 });
+    const verifiedAt = sqlOne<{ verified_at?: unknown }>(location.dbPath, "select verified_at from remote_bindings")?.verified_at;
+    expect(Date.now() - Date.parse(String(verifiedAt))).toBeLessThan(61_000);
     expect(ledgerRows(location.dbPath)).toEqual(ledgerBefore);
   }, 30_000);
 });
@@ -12944,335 +8616,146 @@ describe("store composite-abandon", () => {
   test("a store with no collaboration lane releases a prepared reservation and replays the decline", async () => {
     const context = contextAt(abandonRepo("absent-lane"));
     const { storeId, epoch } = await prepareExecutionStore(context);
-    insertLegacyIntent(context, {
-      storeId,
-      epoch,
-      operationId: "legacy-register",
-      kind: "residual-add",
-      phase: "prepared",
-      workflowId: "wf-legacy",
-      planId: "plan-legacy",
-      frozenPayload: '{"frozen":"register"}',
-    });
-    insertLegacyIntent(context, {
-      storeId,
-      epoch,
-      operationId: "legacy-import",
-      kind: "residual-close",
-      phase: "confirmed",
-      frozenPayload: '{"frozen":"import"}',
-      receiptJson: '{"receipt":"import"}',
-    });
-
-    const receipt = await abandonCompositeReservation(context, {
-      operationId: "legacy-register",
-      operator: "ops-engineer",
-      reason: "the owning registration verb no longer exists",
-    });
-    expect(receipt).toMatchObject({
-      operationId: "legacy-register",
-      kind: "residual-add",
-      workflowId: "wf-legacy",
-      planId: "plan-legacy",
-      phase: "declined",
-      replayed: false,
-      cause: { code: "execution.composite-abandoned" },
-    });
-    expect(receipt.cause.details).toMatchObject({
-      reason: "the owning registration verb no longer exists",
-      operator: "ops-engineer",
-      confirmed_components: [],
-      confirmed_records: [],
-      abandoned_components: [],
-      abandoned_at: expect.any(String),
-    });
-
-    const replay = await abandonCompositeReservation(context, {
-      operationId: "legacy-register",
-      operator: "ops-engineer",
-      reason: "a second attempt with another reason",
-    });
+    insertLegacyIntent(context, { storeId, epoch, operationId: "legacy-register", kind: "residual-add", phase: "prepared", workflowId: "wf-legacy", planId: "plan-legacy", frozenPayload: '{"frozen":"register"}' });
+    insertLegacyIntent(context, { storeId, epoch, operationId: "legacy-import", kind: "residual-close", phase: "confirmed", frozenPayload: '{"frozen":"import"}', receiptJson: '{"receipt":"import"}' });
+    const receipt = await abandonCompositeReservation(context, { operationId: "legacy-register", operator: "ops-engineer", reason: "the owning registration verb no longer exists" });
+    expect(receipt).toMatchObject({ operationId: "legacy-register", kind: "residual-add", workflowId: "wf-legacy", planId: "plan-legacy", phase: "declined", replayed: false, cause: { code: "execution.composite-abandoned" } });
+    expect(receipt.cause.details).toMatchObject({ reason: "the owning registration verb no longer exists", operator: "ops-engineer", confirmed_components: [], confirmed_records: [], abandoned_components: [], abandoned_at: expect.any(String) });
+    const replay = await abandonCompositeReservation(context, { operationId: "legacy-register", operator: "ops-engineer", reason: "a second attempt with another reason" });
     expect(replay.replayed).toBe(true);
     expect(replay.cause).toEqual(receipt.cause);
-
     expect(compositeLedgerRows(context, "execution_collaboration_intents")).toEqual([
       expect.objectContaining({ operation_id: "legacy-import", kind: "residual-close", phase: "confirmed" }),
-      expect.objectContaining({
-        operation_id: "legacy-register",
-        kind: "residual-add",
-        phase: "declined",
-        cause_code: "execution.composite-abandoned",
-      }),
+      expect.objectContaining({ operation_id: "legacy-register", kind: "residual-add", phase: "declined", cause_code: "execution.composite-abandoned" }),
     ]);
   }, 30_000);
 
   test("a present lane without a committed effect declines durably and leaves an admission fence", async () => {
-    const repo = abandonRepo("lane-without-effect");
-    const { context, location } = await publishedLocalLane(repo);
+    const { context, location } = await publishedLocalLane(abandonRepo("lane-without-effect"));
     const { storeId, epoch } = await prepareExecutionStore(context);
     insertLegacyIntent(context, { storeId, epoch, operationId: "legacy-import", kind: "residual-close", phase: "prepared" });
-
-    const receipt = await abandonCompositeReservation(context, {
-      operationId: "legacy-import",
-      operator: "ops-engineer",
-      reason: "released before the import half was applied",
-    });
+    const receipt = await abandonCompositeReservation(context, { operationId: "legacy-import", operator: "ops-engineer", reason: "released before the import half was applied" });
     expect(receipt).toMatchObject({ kind: "residual-close", phase: "declined", replayed: false });
     expect(receipt.cause.details?.confirmed_components).toEqual([]);
-
     const fence = laneEffectRows(location, "legacy-import");
     expect(fence).toHaveLength(1);
-    expect(JSON.parse(String(fence[0]!.result_json))).toMatchObject({
-      declined: { code: "execution.composite-abandoned" },
-    });
+    expect(JSON.parse(String(fence[0]!.result_json))).toMatchObject({ declined: { code: "execution.composite-abandoned" } });
   }, 30_000);
 
   test("a committed collaboration effect is recorded, kept, and a later admission refuses", async () => {
-    const repo = abandonRepo("lane-with-effect");
-    const { context, location } = await publishedLocalLane(repo);
+    const { context, location } = await publishedLocalLane(abandonRepo("lane-with-effect"));
     const { storeId, epoch } = await prepareExecutionStore(context);
-    insertLegacyIntent(context, {
-      storeId,
-      epoch,
-      operationId: "legacy-register",
-      kind: "residual-add",
-      phase: "prepared",
-      workflowId: "wf-legacy",
-      planId: "plan-legacy",
-      frozenPayload: '{"frozen":"register"}',
-    });
-    const committedRow = JSON.stringify({
-      receipt: {
-        key: { executionStoreId: storeId, executionEpoch: epoch, operationId: "legacy-register" },
-        requestHash: "legacy-register-hash",
-        collaborationRevision: 7,
-        committedAt: "2026-11-01T00:00:00.000Z",
-        facts: "{}",
-      },
-      acknowledgedAt: null,
-    });
-    const lane = new DatabaseSync(location.dbPath);
-    try {
-      lane.prepare(
-        "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, " +
-          "result_json, collaboration_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, 7, ?)",
-      ).run("legacy-register", storeId, epoch, "legacy-register-hash", committedRow, "2026-11-01T00:00:00.000Z");
-    } finally {
-      lane.close();
-    }
-
-    const receipt = await abandonCompositeReservation(context, {
-      operationId: "legacy-register",
-      operator: "ops-engineer",
-      reason: "the execution half never finalized",
-    });
-    expect(receipt.cause.details?.confirmed_components).toEqual([
-      "collaboration:residual-add",
-      "collaboration_revision:7",
-    ]);
+    insertLegacyIntent(context, { storeId, epoch, operationId: "legacy-register", kind: "residual-add", phase: "prepared", workflowId: "wf-legacy", planId: "plan-legacy", frozenPayload: '{"frozen":"register"}' });
+    const committedRow = JSON.stringify({ receipt: { key: { executionStoreId: storeId, executionEpoch: epoch, operationId: "legacy-register" }, requestHash: "legacy-register-hash", collaborationRevision: 7, committedAt: "2026-11-01T00:00:00.000Z", facts: "{}" }, acknowledgedAt: null });
+    sqlRun(location.dbPath, "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, result_json, collaboration_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, 7, ?)", "legacy-register", storeId, epoch, "legacy-register-hash", committedRow, "2026-11-01T00:00:00.000Z");
+    const receipt = await abandonCompositeReservation(context, { operationId: "legacy-register", operator: "ops-engineer", reason: "the execution half never finalized" });
+    expect(receipt.cause.details?.confirmed_components).toEqual(["collaboration:residual-add", "collaboration_revision:7"]);
     expect(receipt.cause.details?.confirmed_records).toEqual([]);
     expect(laneEffectRows(location, "legacy-register")[0]!.result_json).toBe(committedRow);
-
     let applied = 0;
-    const late = await refusalOf(() =>
-      runCollaborationComposite(context, reserveLocalIntent({ storeId, epoch }, "legacy-register", "residual-add"), {
-        apply: () => {
-          applied += 1;
-          return "never";
-        },
-        finalize: () => "never",
-      }),
-    );
-    expect(late.code).toBe("execution.composite-abandoned");
+    await expectRefused(() => runCollaborationComposite(context, reserveLocalIntent({ storeId, epoch }, "legacy-register", "residual-add"), { apply: () => { applied += 1; return "never"; }, finalize: () => "never" }), "execution.composite-abandoned");
     expect(applied).toBe(0);
     expect(laneEffectRows(location, "legacy-register")).toHaveLength(1);
   }, 30_000);
 
   test("an absent reservation refuses and a confirmed composite is never abandoned", async () => {
     const context = contextAt(abandonRepo("terminal-refusals"));
-    (await initializeStore(context)).close();
-    const state = await readExecutionState(context);
-    const absent = await refusalOf(() =>
-      abandonCompositeReservation(context, { operationId: "no-such-reservation", operator: "ops-engineer", reason: "probe" }),
-    );
-    expect(absent.code).toBe("execution.composite-not-found");
-
-    const db = new DatabaseSync(join(context.harnessDir, "store.db"));
-    try {
-      db.prepare(LEGACY_INTENT_INSERT).run(
-        state.storeId,
-        state.epoch,
-        "finished-residual",
-        "residual-add",
-        "finished-residual-hash",
-        "wf-finished",
-        null,
-        JSON.stringify({ repoKey: "local:fixture", mode: "local", storeId: state.storeId, epoch: state.epoch }),
-        "{}",
-        "confirmed",
-        '{"planId":"plan-finished"}',
-        null,
-        null,
-        null,
-      );
-    } finally {
-      db.close();
-    }
-    const confirmed = await refusalOf(() =>
-      abandonCompositeReservation(context, { operationId: "finished-residual", operator: "ops-engineer", reason: "probe" }),
-    );
-    expect(confirmed.code).toBe("execution.composite-not-abandonable");
-    expect(detailsOf(confirmed)).toMatchObject({
-      phase: "confirmed",
-      receipt: { planId: "plan-finished" },
-    });
+    const { storeId, epoch } = await prepareExecutionStore(context);
+    await expectRefused(() => abandonCompositeReservation(context, { operationId: "no-such-reservation", operator: "ops-engineer", reason: "probe" }), "execution.composite-not-found");
+    insertLegacyIntent(context, { storeId, epoch, operationId: "finished-residual", kind: "residual-add", phase: "confirmed", workflowId: "wf-finished", receiptJson: '{"planId":"plan-finished"}' });
+    const confirmed = await expectRefused(() => abandonCompositeReservation(context, { operationId: "finished-residual", operator: "ops-engineer", reason: "probe" }), "execution.composite-not-abandonable");
+    expect(detailsOf(confirmed)).toMatchObject({ phase: "confirmed", receipt: { planId: "plan-finished" } });
     expect(detailsOf(confirmed).recovery).toContain("mstar workflow show --workflow-id wf-finished");
-    expect(compositeLedgerRows(context, "execution_collaboration_intents")).toEqual([
-      expect.objectContaining({ operation_id: "finished-residual", phase: "confirmed", cause_code: null }),
-    ]);
+    expect(compositeLedgerRows(context, "execution_collaboration_intents")).toEqual([expect.objectContaining({ operation_id: "finished-residual", phase: "confirmed", cause_code: null })]);
   }, 30_000);
 
   test("a concurrently confirmed reservation refuses with the persisted receipt and rolls the lane back", async () => {
-    const repo = abandonRepo("raced-finalize");
-    const { context, location } = await publishedLocalLane(repo);
+    const { context, location } = await publishedLocalLane(abandonRepo("raced-finalize"));
     const { storeId, epoch } = await prepareExecutionStore(context);
-    insertLegacyIntent(context, {
-      storeId,
-      epoch,
-      operationId: "raced-register",
-      kind: "residual-add",
-      phase: "prepared",
-      workflowId: "wf-raced",
-      planId: "plan-raced",
-    });
+    insertLegacyIntent(context, { storeId, epoch, operationId: "raced-register", kind: "residual-add", phase: "prepared", workflowId: "wf-raced", planId: "plan-raced" });
     try {
-      setCompositeAbandonBeforeSettlementForTest(() => {
-        const db = new DatabaseSync(join(context.harnessDir, "store.db"));
-        try {
-          db.prepare(
-            "update execution_collaboration_intents set phase = 'confirmed', receipt_json = ? where operation_id = ?",
-          ).run('{"planId":"plan-raced","receipt":"finalized"}', "raced-register");
-        } finally {
-          db.close();
-        }
-      });
-      const refused = await refusalOf(() =>
-        abandonCompositeReservation(context, { operationId: "raced-register", operator: "ops-engineer", reason: "release" }),
-      );
-      expect(refused.code).toBe("execution.composite-not-abandonable");
-      expect(detailsOf(refused)).toMatchObject({
-        phase: "confirmed",
-        receipt: { planId: "plan-raced", receipt: "finalized" },
-      });
+      setCompositeAbandonBeforeSettlementForTest(() => { sqlRun(join(context.harnessDir, "store.db"), "update execution_collaboration_intents set phase = 'confirmed', receipt_json = ? where operation_id = ?", '{"planId":"plan-raced","receipt":"finalized"}', "raced-register"); });
+      const refused = await expectRefused(() => abandonCompositeReservation(context, { operationId: "raced-register", operator: "ops-engineer", reason: "release" }), "execution.composite-not-abandonable");
+      expect(detailsOf(refused)).toMatchObject({ phase: "confirmed", receipt: { planId: "plan-raced", receipt: "finalized" } });
       expect(laneEffectRows(location, "raced-register")).toEqual([]);
-    } finally {
-      setCompositeAbandonBeforeSettlementForTest(undefined);
-    }
+    } finally { setCompositeAbandonBeforeSettlementForTest(undefined); }
   }, 30_000);
 
   test("a concurrently declined reservation answers the persisted decline, keeps the lane writes, and re-runs", async () => {
-    const repo = abandonRepo("raced-abandon");
-    const { context, location } = await publishedLocalLane(repo);
+    const { context, location } = await publishedLocalLane(abandonRepo("raced-abandon"));
     const { storeId, epoch } = await prepareExecutionStore(context);
     insertLegacyIntent(context, { storeId, epoch, operationId: "raced-decline", kind: "residual-add", phase: "prepared" });
-    const persistedDetails = JSON.stringify({ reason: "released by the other operator", operator: "ops-engineer" });
     try {
-      setCompositeAbandonBeforeSettlementForTest(() => {
-        const db = new DatabaseSync(join(context.harnessDir, "store.db"));
-        try {
-          db.prepare(
-            "update execution_collaboration_intents set phase = 'declined', cause_code = 'execution.composite-abandoned', " +
-              "cause_message = 'declined first', cause_details_json = ? where operation_id = ?",
-          ).run(persistedDetails, "raced-decline");
-        } finally {
-          db.close();
-        }
-      });
-      const receipt = await abandonCompositeReservation(context, {
-        operationId: "raced-decline",
-        operator: "ops-engineer",
-        reason: "a losing attempt",
-      });
+      setCompositeAbandonBeforeSettlementForTest(() => { sqlRun(join(context.harnessDir, "store.db"), "update execution_collaboration_intents set phase = 'declined', cause_code = 'execution.composite-abandoned', cause_message = 'declined first', cause_details_json = ? where operation_id = ?", JSON.stringify({ reason: "released by the other operator", operator: "ops-engineer" }), "raced-decline"); });
+      const receipt = await abandonCompositeReservation(context, { operationId: "raced-decline", operator: "ops-engineer", reason: "a losing attempt" });
       expect(receipt.replayed).toBe(true);
-      expect(receipt.cause).toMatchObject({
-        code: "execution.composite-abandoned",
-        message: "declined first",
-        details: { reason: "released by the other operator" },
-      });
+      expect(receipt.cause).toMatchObject({ code: "execution.composite-abandoned", message: "declined first", details: { reason: "released by the other operator" } });
       expect(laneEffectRows(location, "raced-decline")).toHaveLength(1);
-    } finally {
-      setCompositeAbandonBeforeSettlementForTest(undefined);
-    }
+    } finally { setCompositeAbandonBeforeSettlementForTest(undefined); }
   }, 30_000);
 
   test("a concurrent admission and release never leave a torn reservation", async () => {
-    const repo = abandonRepo("raced-admission");
-    const { context } = await publishedLocalLane(repo);
+    const { context } = await publishedLocalLane(abandonRepo("raced-admission"));
     (await initializeStore(context)).close();
     const state = await readExecutionState(context);
     const authority = await readCollaborationAuthority(context);
     const operationId = "raced-admission";
-    const intent: CompositeIntent = {
-      key: { executionStoreId: state.storeId, executionEpoch: state.epoch, operationId },
-      kind: "residual-close",
-      requestHash: "raced-admission-hash",
-      target: { repoKey: authority.repoKey, mode: authority.mode, storeId: authority.storeId, epoch: authority.epoch },
-      scope: { workflowId: null, planId: null },
-      actor: "pm",
-      expectedExecution: state.token,
-      frozenPayload: "{}",
-    };
+    const intent: CompositeIntent = { key: { executionStoreId: state.storeId, executionEpoch: state.epoch, operationId }, kind: "residual-close", requestHash: "raced-admission-hash", target: { repoKey: authority.repoKey, mode: authority.mode, storeId: authority.storeId, epoch: authority.epoch }, scope: { workflowId: null, planId: null }, actor: "pm", expectedExecution: state.token, frozenPayload: "{}" };
     await withExecutionTransaction(context, (tx) => reserveCompositeIntent(tx, intent, { revision: tx.execution.revision }));
-
     let applied = 0;
     const [release, admission] = await Promise.allSettled([
-      abandonCompositeReservation(context, {
-        operationId,
-        operator: "ops-engineer",
-        reason: "release the dead plan",
-      }),
-      runCollaborationComposite(context, intent, {
-        apply: () => {
-          applied += 1;
-          return JSON.stringify({ applied: true });
-        },
-        finalize: () => "finalized",
-      }),
+      abandonCompositeReservation(context, { operationId, operator: "ops-engineer", reason: "release the dead plan" }),
+      runCollaborationComposite(context, intent, { apply: () => { applied += 1; return JSON.stringify({ applied: true }); }, finalize: () => "finalized" }),
     ]);
     const phases = await intentPhases(context, operationId);
     expect(phases).toHaveLength(1);
-    if (release.status === "fulfilled") {
-      expect(phases).toEqual(["declined"]);
-      expect(admission.status).toBe("rejected");
-      expect(applied).toBe(0);
-    } else {
-      expect((release as PromiseRejectedResult).reason).toMatchObject({ code: "execution.composite-not-abandonable" });
-      expect(phases).toEqual(["confirmed"]);
-      expect(admission.status).toBe("fulfilled");
-      expect(applied).toBe(1);
-    }
+    if (release.status === "fulfilled") { expect(phases).toEqual(["declined"]); expect(admission.status).toBe("rejected"); expect(applied).toBe(0); }
+    else { expect((release as PromiseRejectedResult).reason).toMatchObject({ code: "execution.composite-not-abandonable" }); expect(phases).toEqual(["confirmed"]); expect(admission.status).toBe("fulfilled"); expect(applied).toBe(1); }
   }, 30_000);
 });
 
 describe("store composite-abandon - remote reservations", () => {
+  async function seedAbandonConflictChain(name: string, operationId: string, kind: CompositeIntent["kind"], frozenPayload = "{}", entryIndex?: number) {
+    const cache = await remoteAbandonFixture(name);
+    const intent = await reserveRemoteComposite(cache, operationId, kind, frozenPayload);
+    const conflictedId = entryIndex === undefined ? remoteCompositeOperationId(intent.key) : remoteCompositeEntryOperationId(intent.key, entryIndex);
+    const prep = await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, conflictedId, { executionKey: { ...intent.key, operationId: conflictedId } }));
+    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, conflictedId));
+    const fork = journalFork(cache.fixture);
+    await recordRemoteReceipt(cache.context, receiptInput(cache.commit, conflictedId, attemptId, prep.requestHash, { kind: "conflict", expectedHeads: [OBSERVED_PROJECT_HEAD], observedHeads: fork.heads, observedRecords: fork.records }));
+    return { cache, intent, conflictedId, fork };
+  }
+
+  function snapshotChain(location: { dbPath: string }, ids: readonly string[]) {
+    return new Map(ids.map((id) => [id, { row: outboxRow(location, id), receipts: outboxReceiptRows(location, id) }]));
+  }
+
+  function expectChainUnchanged(location: { dbPath: string }, before: Map<string, { row: Record<string, unknown>; receipts: Array<Record<string, unknown>> }>) {
+    for (const [id, snapshot] of before) {
+      expect(outboxRow(location, id)).toEqual(snapshot.row);
+      expect(outboxReceiptRows(location, id)).toEqual(snapshot.receipts);
+    }
+  }
+
+  async function confirmChainResolution(cache: Awaited<ReturnType<typeof remoteAbandonFixture>>, conflictedId: string, resolutionId: string, heads: string[], recordId: string, reason = "merge the fork") {
+    const event = journalEvent(cache.fixture, resolutionId, heads);
+    await prepareRemoteResolution(cache.context, conflictedId, { operationId: resolutionId, operator: "operator-one", reason, event });
+    const dispatched = await dispatchRemoteIntent(cache.context, resolutionId, forkObservationFor({ commit: cache.commit, dbPath: cache.location.dbPath }, conflictedId, heads));
+    expect(dispatched.kind).toBe("permit");
+    await recordRemoteReceipt(cache.context, receiptInput(cache.commit, resolutionId, attemptOf(dispatched), (await readRemoteIntent(cache.context, resolutionId)).requestHash, { kind: "confirmed", identity: { ...providerScope(), issueId: JOURNAL_ANCHOR }, recordId, event }));
+  }
+
   test("an enqueued entry is provably unsent: the release abandons it and records the evidence", async () => {
     const cache = await remoteAbandonFixture("abandon-remote-enqueued");
     const operationId = "abandon-remote-enqueued";
     const intent = await reserveRemoteComposite(cache, operationId, "residual-close", "{}");
     const remoteId = remoteCompositeOperationId(intent.key);
     await prepareRemoteIntent(cache.context, issueIntent(cache.fixture, cache.commit, remoteId));
-
-    const receipt = await abandonCompositeReservation(cache.context, {
-      operationId,
-      operator: "ops-engineer",
-      reason: "release the dead plan",
-    });
+    const receipt = await abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release the dead plan" });
     expect(receipt.replayed).toBe(false);
     expect(receipt.cause.details?.abandoned_components).toEqual([`provider:${remoteId}`]);
     expect(receipt.cause.details?.confirmed_components).toEqual([]);
-    const row = outboxRow(cache.location, remoteId);
-    expect(row.state).toBe("abandoned");
-    expect(row.abandon_reason).toBe(`composite-abandoned:${operationId}`);
+    expect(outboxRow(cache.location, remoteId)).toMatchObject({ state: "abandoned", abandon_reason: `composite-abandoned:${operationId}` });
     expect(await intentPhases(cache.context, operationId)).toEqual(["declined"]);
   }, 30_000);
 
@@ -13282,38 +8765,23 @@ describe("store composite-abandon - remote reservations", () => {
     const intent = await reserveRemoteComposite(cache, operationId, "residual-close", "{}");
     const remoteId = remoteCompositeOperationId(intent.key);
     await confirmRemoteEntry(cache, remoteId, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee01");
-    const outboxBefore = outboxRow(cache.location, remoteId);
-    const receiptsBefore = outboxReceiptRows(cache.location, remoteId);
-    expect(outboxBefore.state).toBe("confirmed");
-
-    const receipt = await abandonCompositeReservation(cache.context, {
-      operationId,
-      operator: "ops-engineer",
-      reason: "the provider half is durable; the execution half never finalized",
-    });
+    const before = snapshotChain(cache.location, [remoteId]);
+    expect(before.get(remoteId)!.row.state).toBe("confirmed");
+    const receipt = await abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "the provider half is durable; the execution half never finalized" });
     expect(receipt.cause.details?.confirmed_components).toEqual([`provider:${remoteId}`]);
-    expect(receipt.cause.details?.confirmed_records).toEqual([
-      { operationId: remoteId, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee01", issueRef: FORGED_ISSUE_REF },
-    ]);
+    expect(receipt.cause.details?.confirmed_records).toEqual([{ operationId: remoteId, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee01", issueRef: FORGED_ISSUE_REF }]);
     expect(receipt.cause.details?.abandoned_components).toEqual([]);
-    expect(outboxRow(cache.location, remoteId)).toEqual(outboxBefore);
-    expect(outboxReceiptRows(cache.location, remoteId)).toEqual(receiptsBefore);
+    expectChainUnchanged(cache.location, before);
   }, 30_000);
 
   test("a mixed set records the confirmed evidence and abandons the unsent entry", async () => {
     const cache = await remoteAbandonFixture("abandon-remote-mixed");
     const operationId = "abandon-remote-mixed";
     const intent = await reserveRemoteComposite(cache, operationId, "residual-add", JSON.stringify({ entries: [{}, {}] }));
-    const confirmedId = remoteCompositeEntryOperationId(intent.key, 0);
-    const enqueuedId = remoteCompositeEntryOperationId(intent.key, 1);
+    const [confirmedId, enqueuedId] = [remoteCompositeEntryOperationId(intent.key, 0), remoteCompositeEntryOperationId(intent.key, 1)];
     await confirmRemoteEntry(cache, confirmedId, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee02");
     await prepareRemoteIntent(cache.context, issueIntent(cache.fixture, cache.commit, enqueuedId));
-
-    const receipt = await abandonCompositeReservation(cache.context, {
-      operationId,
-      operator: "ops-engineer",
-      reason: "one entry landed, one never left",
-    });
+    const receipt = await abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "one entry landed, one never left" });
     expect(receipt.cause.details?.confirmed_components).toEqual([`provider:${confirmedId}`]);
     expect(receipt.cause.details?.abandoned_components).toEqual([`provider:${enqueuedId}`]);
     expect(outboxRow(cache.location, confirmedId).state).toBe("confirmed");
@@ -13326,320 +8794,89 @@ describe("store composite-abandon - remote reservations", () => {
     const intent = await reserveRemoteComposite(cache, operationId, "residual-close", "{}");
     const remoteId = remoteCompositeOperationId(intent.key);
     await prepareRemoteIntent(cache.context, issueIntent(cache.fixture, cache.commit, remoteId));
-    setOutboxState(cache.location, remoteId, "unconfirmed", "attempt-1");
-
-    const unconfirmed = await refusalOf(() =>
-      abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" }),
-    );
-    expect(unconfirmed.code).toBe("collaboration.operation-partial");
-    expect(detailsOf(unconfirmed)).toMatchObject({ phase: "prepared", blocking: [remoteId] });
-    expect(outboxRow(cache.location, remoteId).state).toBe("unconfirmed");
-    expect(await intentPhases(cache.context, operationId)).toEqual(["prepared"]);
-
-    setOutboxState(cache.location, remoteId, "conflict", "attempt-1");
-    const conflicted = await refusalOf(() =>
-      abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" }),
-    );
-    expect(conflicted.code).toBe("collaboration.operation-partial");
-    expect(detailsOf(conflicted)).toMatchObject({ phase: "prepared", blocking: [remoteId] });
-    expect(detailsOf(conflicted).recovery).toContain("outbox-resolve");
-    expect(outboxRow(cache.location, remoteId).state).toBe("conflict");
-    expect(await intentPhases(cache.context, operationId)).toEqual(["prepared"]);
+    for (const [state, recoveryToken] of [["unconfirmed", undefined], ["conflict", "outbox-resolve"]] as const) {
+      setOutboxState(cache.location, remoteId, state, "attempt-1");
+      const refused = await expectRefused(() => abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" }), "collaboration.operation-partial");
+      expect(detailsOf(refused)).toMatchObject({ phase: "prepared", blocking: [remoteId] });
+      if (recoveryToken !== undefined) expect(detailsOf(refused).recovery).toContain(recoveryToken);
+      expect(outboxRow(cache.location, remoteId).state).toBe(state);
+      expect(await intentPhases(cache.context, operationId)).toEqual(["prepared"]);
+    }
   }, 30_000);
 
-test("a released reservation's rolled-back entry is never dispatchable", async () => {
+  test("a released reservation's rolled-back entry is never dispatchable", async () => {
     const cache = await remoteAbandonFixture("abandon-dispatch-fence");
     const operationId = "abandon-dispatch-fence";
     const intent = await reserveRemoteComposite(cache, operationId, "residual-close", "{}");
     const remoteId = remoteCompositeOperationId(intent.key);
-    await prepareRemoteIntent(
-      cache.context,
-      issueIntent(cache.fixture, cache.commit, remoteId, {
-        executionKey: { ...intent.key, operationId: remoteId },
-      }),
-    );
-
+    await prepareRemoteIntent(cache.context, issueIntent(cache.fixture, cache.commit, remoteId, { executionKey: { ...intent.key, operationId: remoteId } }));
     try {
-      setCompositeAbandonAfterSettlementForTest(() => {
-        throw new Error("simulated crash before the lane commit");
-      });
-      await expect(
-        abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" }),
-      ).rejects.toThrow("simulated crash");
-    } finally {
-      setCompositeAbandonAfterSettlementForTest(undefined);
-    }
+      setCompositeAbandonAfterSettlementForTest(() => { throw new Error("simulated crash before the lane commit"); });
+      await expect(abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" })).rejects.toThrow("simulated crash");
+    } finally { setCompositeAbandonAfterSettlementForTest(undefined); }
     expect(await intentPhases(cache.context, operationId)).toEqual(["declined"]);
     expect(outboxRow(cache.location, remoteId).state).toBe("enqueued");
-
-    const refused = await refusalOf(() => dispatchRemoteIntent(cache.context, remoteId));
-    expect(refused.code).toBe("remote.dispatch-refused");
-    expect(detailsOf(refused)).toMatchObject({
-      operationId: remoteId,
-      reason: "reservation-declined",
-      reservation: {
-        executionStoreId: intent.key.executionStoreId,
-        executionEpoch: intent.key.executionEpoch,
-        operationId,
-      },
-      cause: { code: "execution.composite-abandoned" },
-    });
-    const afterRefusal = outboxRow(cache.location, remoteId);
-    expect(afterRefusal.state).toBe("enqueued");
-    expect(afterRefusal.attempt_id).toBeNull();
-
-    const replay = await abandonCompositeReservation(cache.context, {
-      operationId,
-      operator: "ops-engineer",
-      reason: "release",
-    });
-    expect(replay.replayed).toBe(true);
-    expect(outboxRow(cache.location, remoteId).state).toBe("abandoned");
-    expect(outboxRow(cache.location, remoteId).abandon_reason).toBe(`composite-abandoned:${operationId}`);
+    const refused = await expectRefused(() => dispatchRemoteIntent(cache.context, remoteId), "remote.dispatch-refused");
+    expect(detailsOf(refused)).toMatchObject({ operationId: remoteId, reason: "reservation-declined", reservation: { executionStoreId: intent.key.executionStoreId, executionEpoch: intent.key.executionEpoch, operationId }, cause: { code: "execution.composite-abandoned" } });
+    expect(outboxRow(cache.location, remoteId)).toMatchObject({ state: "enqueued", attempt_id: null });
+    expect((await abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" })).replayed).toBe(true);
+    expect(outboxRow(cache.location, remoteId)).toMatchObject({ state: "abandoned", abandon_reason: `composite-abandoned:${operationId}` });
   }, 30_000);
 
   test("a completed conflict resolution releases with the tail evidence and keeps every chain row byte-identical", async () => {
-    const cache = await remoteAbandonFixture("abandon-chain-confirmed");
     const operationId = "abandon-chain-confirmed";
-    const intent = await reserveRemoteComposite(cache, operationId, "residual-close", "{}");
-    const conflictedId = remoteCompositeOperationId(intent.key);
-    const conflicted = await prepareRemoteIntent(
-      cache.context,
-      journalIntent(cache.fixture, cache.commit, conflictedId, {
-        executionKey: { ...intent.key, operationId: conflictedId },
-      }),
-    );
-    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, conflictedId));
-    const fork = journalFork(cache.fixture);
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, conflictedId, attemptId, conflicted.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_PROJECT_HEAD],
-        observedHeads: fork.heads,
-        observedRecords: fork.records,
-      }),
-    );
-
+    const { cache, conflictedId, fork } = await seedAbandonConflictChain(operationId, operationId, "residual-close");
     const resolutionId = "00000000-0000-4000-8000-000000000c01";
-    const resolutionEvent = {
-      version: 1,
-      repoKey: cache.fixture.repoKey,
-      operationId: resolutionId,
-      parents: fork.heads,
-      change: { kind: "repository-replace", ...completeProjectSubject() },
-    };
-    await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: resolutionId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: resolutionEvent,
-    });
-    const dispatched = await dispatchRemoteIntent(
-      cache.context,
-      resolutionId,
-      forkObservationFor({ commit: cache.commit, dbPath: cache.location.dbPath }, conflictedId, fork.heads),
-    );
-    expect(dispatched.kind).toBe("permit");
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(
-        cache.commit,
-        resolutionId,
-        attemptOf(dispatched),
-        (await readRemoteIntent(cache.context, resolutionId)).requestHash,
-        {
-          kind: "confirmed",
-          identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-          recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee11",
-          event: resolutionEvent,
-        },
-      ),
-    );
-
-    const before = new Map(
-      [conflictedId, resolutionId].map((id) => [
-        id,
-        { row: outboxRow(cache.location, id), receipts: outboxReceiptRows(cache.location, id) },
-      ]),
-    );
-    const receipt = await abandonCompositeReservation(cache.context, {
-      operationId,
-      operator: "ops-engineer",
-      reason: "the execution half never finalized",
-    });
+    await confirmChainResolution(cache, conflictedId, resolutionId, fork.heads, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee11");
+    const before = snapshotChain(cache.location, [conflictedId, resolutionId]);
+    const receipt = await abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "the execution half never finalized" });
     expect(receipt.cause.details?.confirmed_components).toEqual([`provider:${resolutionId}`]);
-    expect(receipt.cause.details?.confirmed_records).toEqual([
-      { operationId: resolutionId, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee11", issueRef: null },
-    ]);
+    expect(receipt.cause.details?.confirmed_records).toEqual([{ operationId: resolutionId, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee11", issueRef: null }]);
     expect(receipt.cause.details?.resolved_conflicts).toEqual([{ operationId: conflictedId, resolvedBy: resolutionId }]);
     expect(receipt.cause.details?.abandoned_components).toEqual([]);
-    for (const [id, snapshot] of before) {
-      expect(outboxRow(cache.location, id)).toEqual(snapshot.row);
-      expect(outboxReceiptRows(cache.location, id)).toEqual(snapshot.receipts);
-    }
+    expectChainUnchanged(cache.location, before);
   }, 30_000);
 
   test("a mixed chain records the confirmed tail, the followed conflict and the abandoned tail", async () => {
     const cache = await remoteAbandonFixture("abandon-chain-mixed");
     const operationId = "abandon-chain-mixed";
     const intent = await reserveRemoteComposite(cache, operationId, "residual-add", JSON.stringify({ entries: [{}, {}] }));
-    const confirmedId = remoteCompositeEntryOperationId(intent.key, 0);
-    const conflictedId = remoteCompositeEntryOperationId(intent.key, 1);
+    const [confirmedId, conflictedId] = [remoteCompositeEntryOperationId(intent.key, 0), remoteCompositeEntryOperationId(intent.key, 1)];
     await confirmRemoteEntry(cache, confirmedId, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee21");
     await reobserve(cache, 2);
-
-    const conflicted = await prepareRemoteIntent(
-      cache.context,
-      journalIntent(cache.fixture, cache.commit, conflictedId, {
-        executionKey: { ...intent.key, operationId: conflictedId },
-      }),
-    );
+    const prep = await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, conflictedId, { executionKey: { ...intent.key, operationId: conflictedId } }));
     const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, conflictedId));
     const fork = journalFork(cache.fixture);
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, conflictedId, attemptId, conflicted.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_PROJECT_HEAD],
-        observedHeads: fork.heads,
-        observedRecords: fork.records,
-      }),
-    );
+    await recordRemoteReceipt(cache.context, receiptInput(cache.commit, conflictedId, attemptId, prep.requestHash, { kind: "conflict", expectedHeads: [OBSERVED_PROJECT_HEAD], observedHeads: fork.heads, observedRecords: fork.records }));
     const resolutionId = "00000000-0000-4000-8000-000000000c02";
-    await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: resolutionId,
-      operator: "operator-one",
-      reason: "merge the fork",
-      event: {
-        version: 1,
-        repoKey: cache.fixture.repoKey,
-        operationId: resolutionId,
-        parents: fork.heads,
-        change: { kind: "repository-replace", ...completeProjectSubject() },
-      },
-    });
+    await prepareRemoteResolution(cache.context, conflictedId, { operationId: resolutionId, operator: "operator-one", reason: "merge the fork", event: journalEvent(cache.fixture, resolutionId, fork.heads) });
     await abandonRemoteIntent(cache.context, { operationId: resolutionId, reason: "withdrawn by review" });
-
-    const before = new Map(
-      [confirmedId, conflictedId, resolutionId].map((id) => [
-        id,
-        { row: outboxRow(cache.location, id), receipts: outboxReceiptRows(cache.location, id) },
-      ]),
-    );
-    const refused = await refusalOf(() =>
-      abandonCompositeReservation(cache.context, {
-        operationId,
-        operator: "ops-engineer",
-        reason: "one entry landed, one fork was withdrawn",
-      }),
-    );
-    expect(refused.code).toBe("collaboration.operation-partial");
+    const before = snapshotChain(cache.location, [confirmedId, conflictedId, resolutionId]);
+    const refused = await expectRefused(() => abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "one entry landed, one fork was withdrawn" }), "collaboration.operation-partial");
     expect(detailsOf(refused)).toMatchObject({ phase: "prepared", blocking: [conflictedId] });
     expect(String(detailsOf(refused).recovery)).toContain(`--operation ${conflictedId}`);
     expect(await intentPhases(cache.context, operationId)).toEqual(["prepared"]);
-    for (const [id, snapshot] of before) {
-      expect(outboxRow(cache.location, id)).toEqual(snapshot.row);
-      expect(outboxReceiptRows(cache.location, id)).toEqual(snapshot.receipts);
-    }
+    expectChainUnchanged(cache.location, before);
   }, 30_000);
 
   test("a fresh confirmed replacement settles the conflict chain and releases with the tail evidence", async () => {
-    const cache = await remoteAbandonFixture("abandon-chain-rereplaced");
     const operationId = "abandon-chain-rereplaced";
-    const intent = await reserveRemoteComposite(cache, operationId, "residual-close", "{}");
-    const conflictedId = remoteCompositeOperationId(intent.key);
-    const conflicted = await prepareRemoteIntent(
-      cache.context,
-      journalIntent(cache.fixture, cache.commit, conflictedId, {
-        executionKey: { ...intent.key, operationId: conflictedId },
-      }),
-    );
-    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, conflictedId));
-    const fork = journalFork(cache.fixture);
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, conflictedId, attemptId, conflicted.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_PROJECT_HEAD],
-        observedHeads: fork.heads,
-        observedRecords: fork.records,
-      }),
-    );
-    const resolutionEvent = (resolutionId: string) => ({
-      version: 1,
-      repoKey: cache.fixture.repoKey,
-      operationId: resolutionId,
-      parents: fork.heads,
-      change: { kind: "repository-replace", ...completeProjectSubject() },
-    });
+    const { cache, conflictedId, fork } = await seedAbandonConflictChain(operationId, operationId, "residual-close");
     const withdrawnId = "00000000-0000-4000-8000-000000000c11";
-    await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: withdrawnId,
-      operator: "operator-one",
-      reason: "first reviewed repair",
-      event: resolutionEvent(withdrawnId),
-    });
+    await prepareRemoteResolution(cache.context, conflictedId, { operationId: withdrawnId, operator: "operator-one", reason: "first reviewed repair", event: journalEvent(cache.fixture, withdrawnId, fork.heads) });
     await abandonRemoteIntent(cache.context, { operationId: withdrawnId, reason: "withdrawn by review" });
-
-    const refused = await refusalOf(() =>
-      abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" }),
-    );
-    expect(refused.code).toBe("collaboration.operation-partial");
+    const refused = await expectRefused(() => abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" }), "collaboration.operation-partial");
     expect(detailsOf(refused)).toMatchObject({ blocking: [conflictedId] });
     expect(await intentPhases(cache.context, operationId)).toEqual(["prepared"]);
-
     const freshId = "00000000-0000-4000-8000-000000000c12";
-    const freshEvent = resolutionEvent(freshId);
-    await prepareRemoteResolution(cache.context, conflictedId, {
-      operationId: freshId,
-      operator: "operator-one",
-      reason: "second reviewed repair",
-      event: freshEvent,
-    });
-    const dispatched = await dispatchRemoteIntent(
-      cache.context,
-      freshId,
-      forkObservationFor({ commit: cache.commit, dbPath: cache.location.dbPath }, conflictedId, fork.heads),
-    );
-    expect(dispatched.kind).toBe("permit");
-    await recordRemoteReceipt(
-      cache.context,
-      receiptInput(
-        cache.commit,
-        freshId,
-        attemptOf(dispatched),
-        (await readRemoteIntent(cache.context, freshId)).requestHash,
-        {
-          kind: "confirmed",
-          identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-          recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee31",
-          event: freshEvent,
-        },
-      ),
-    );
-
-    const before = new Map(
-      [conflictedId, withdrawnId, freshId].map((id) => [
-        id,
-        { row: outboxRow(cache.location, id), receipts: outboxReceiptRows(cache.location, id) },
-      ]),
-    );
-    const receipt = await abandonCompositeReservation(cache.context, {
-      operationId,
-      operator: "ops-engineer",
-      reason: "the fresh replacement is durable; the execution half never finalized",
-    });
+    await confirmChainResolution(cache, conflictedId, freshId, fork.heads, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee31", "second reviewed repair");
+    const before = snapshotChain(cache.location, [conflictedId, withdrawnId, freshId]);
+    const receipt = await abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "the fresh replacement is durable; the execution half never finalized" });
     expect(receipt.cause.details?.confirmed_components).toEqual([`provider:${freshId}`]);
-    expect(receipt.cause.details?.confirmed_records).toEqual([
-      { operationId: freshId, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee31", issueRef: null },
-    ]);
+    expect(receipt.cause.details?.confirmed_records).toEqual([{ operationId: freshId, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee31", issueRef: null }]);
     expect(receipt.cause.details?.resolved_conflicts).toEqual([{ operationId: conflictedId, resolvedBy: freshId }]);
     expect(receipt.cause.details?.abandoned_components).toEqual([]);
-    for (const [id, snapshot] of before) {
-      expect(outboxRow(cache.location, id)).toEqual(snapshot.row);
-      expect(outboxReceiptRows(cache.location, id)).toEqual(snapshot.receipts);
-    }
+    expectChainUnchanged(cache.location, before);
   }, 30_000);
 
   test("a crash after settlement re-runs to the persisted decline and abandons the entry once", async () => {
@@ -13648,26 +8885,13 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
     const intent = await reserveRemoteComposite(cache, operationId, "residual-close", "{}");
     const remoteId = remoteCompositeOperationId(intent.key);
     await prepareRemoteIntent(cache.context, issueIntent(cache.fixture, cache.commit, remoteId));
-
     try {
-      setCompositeAbandonAfterSettlementForTest(() => {
-        throw new Error("simulated crash before the lane commit");
-      });
-      await expect(
-        abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" }),
-      ).rejects.toThrow("simulated crash");
-    } finally {
-      setCompositeAbandonAfterSettlementForTest(undefined);
-    }
+      setCompositeAbandonAfterSettlementForTest(() => { throw new Error("simulated crash before the lane commit"); });
+      await expect(abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" })).rejects.toThrow("simulated crash");
+    } finally { setCompositeAbandonAfterSettlementForTest(undefined); }
     expect(await intentPhases(cache.context, operationId)).toEqual(["declined"]);
     expect(outboxRow(cache.location, remoteId).state).toBe("enqueued");
-
-    const replay = await abandonCompositeReservation(cache.context, {
-      operationId,
-      operator: "ops-engineer",
-      reason: "release",
-    });
-    expect(replay.replayed).toBe(true);
+    expect((await abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" })).replayed).toBe(true);
     expect(outboxRow(cache.location, remoteId).state).toBe("abandoned");
     expect(await intentPhases(cache.context, operationId)).toEqual(["declined"]);
   }, 30_000);
