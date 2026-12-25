@@ -143,9 +143,11 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
   flex-wrap: nowrap;
   overflow: hidden;
 }
-.crumbs { display: flex; align-items: center; gap: 5px; min-width: 24px; max-width: 240px; overflow: hidden; font-size: var(--ms-fs-12); white-space: nowrap; flex: 0 1 auto; }
-.crumbs .crumb-root { color: var(--ms-text-muted); font-size: var(--ms-fs-11); }
-.crumbs .crumb-sep { color: var(--ms-text-muted); }
+.topbar > .btn,
+.topbar > .btn-icon { flex: none; }
+.crumbs { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 240px; overflow: hidden; font-size: var(--ms-fs-12); white-space: nowrap; flex: 0 1 auto; }
+.crumbs .crumb-root { color: var(--ms-text-muted); font-size: var(--ms-fs-11); flex: none; }
+.crumbs .crumb-sep { color: var(--ms-text-muted); flex: none; }
 .crumbs .crumb-file { color: var(--ms-text-primary); font-weight: var(--ms-fw-medium); overflow: hidden; text-overflow: ellipsis; min-width: 0; font-family: var(--ms-font-mono); font-size: var(--ms-fs-11); }
 .topbar-tools-slot { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 0 1 auto; overflow: hidden; margin-left: 8px; }
 .topbar-spacer { flex: 1 1 auto; min-width: 2px; }
@@ -712,7 +714,9 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
 /* Narrow dock-mode overrides (<1200px / 768px / 390px) */
 .workbench[data-dock-mode="bottom"] .sidebar { position: absolute; left: 0; top: 0; bottom: 0; z-index: 70; width: min(286px, 86%); box-shadow: 8px 0 24px rgba(0, 0, 0, 0.16); }
 .workbench[data-dock-mode="bottom"] .topbar-tools-slot { display: none; }
-.workbench[data-dock-mode="bottom"] .crumbs { max-width: 160px; }
+.workbench[data-dock-mode="bottom"] #dock-toggle-btn,
+.workbench[data-dock-mode="bottom"] #copy-orche-btn { display: none; }
+.workbench[data-dock-mode="bottom"] .crumbs { max-width: 260px; }
 .workbench[data-dock-mode="bottom"] .doc-toc { display: none; }
 .workbench[data-dock-mode="bottom"] .doc-main { padding: 16px 14px 40px; }
 .workbench[data-dock-mode="bottom"] .doc-split-cell .doc-main { padding: 48px 14px 24px; }
@@ -732,9 +736,14 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
 .workbench[data-dock-mode="bottom"] .proto-grid-surface[data-layout="compare"] #host-p1 { grid-column: 1; grid-row: 1; }
 .workbench[data-dock-mode="bottom"] .proto-grid-surface[data-layout="compare"] #host-p2 { grid-column: 1; grid-row: 2; }
 
+.workbench[data-compact-top="true"] .topbar { gap: 2px; padding: 0 4px; }
+.workbench[data-compact-top="true"] .tb-right { gap: 2px; }
+.workbench[data-compact-top="true"] .tb-right .btn-icon { width: 26px; min-width: 26px; height: 26px; }
+.workbench[data-compact-top="true"] .seg-btn { padding: 2px 5px; font-size: var(--ms-fs-11); }
+.workbench[data-compact-top="true"] #back-all-btn { padding: 2px 5px; font-size: var(--ms-fs-11); }
 .workbench[data-compact-top="true"] .hide-compact { display: none !important; }
-.workbench[data-compact-top="true"] .crumbs { max-width: 96px; }
-.workbench[data-compact-top="true"] .spotlight-btn { padding: 0 5px; }
+.workbench[data-compact-top="true"] .crumbs { max-width: 96px; flex: 1 1 0; min-width: 0; }
+.workbench[data-compact-top="true"] .spotlight-btn { padding: 0 5px; gap: 3px; }
 .workbench[data-compact-top="true"] .spotlight-label { display: none; }
 .workbench[data-compact-top="true"] .spotlight-short { display: inline; }
 
@@ -796,9 +805,14 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
 }
 
 @container (max-width: 480px) {
+  .topbar { gap: 2px; padding: 0 4px; }
+  .tb-right { gap: 2px; }
+  .tb-right .btn-icon { width: 26px; min-width: 26px; height: 26px; }
+  .seg-btn { padding: 2px 5px; font-size: var(--ms-fs-11); }
+  #back-all-btn { padding: 2px 5px; font-size: var(--ms-fs-11); }
   .hide-compact { display: none !important; }
-  .crumbs { max-width: 92px; }
-  .spotlight-btn { padding: 0 5px; }
+  .crumbs { max-width: 92px; flex: 1 1 0; min-width: 0; }
+  .spotlight-btn { padding: 0 5px; gap: 3px; }
   .spotlight-label { display: none; }
   .spotlight-short { display: inline; }
   .bottom-bar { padding: 0 8px; gap: 6px; }

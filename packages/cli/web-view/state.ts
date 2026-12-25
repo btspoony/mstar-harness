@@ -230,7 +230,13 @@ export function filterPinsForPacket(
 ): ReviewPin[] {
   if (!packet) return [...pins];
   const prefix = `${packet.relPath}/`;
-  return pins.filter((pin) => pin.target === packet.relPath || pin.target.startsWith(prefix));
+  const hashPrefix = `${packet.relPath}#`;
+  return pins.filter(
+    (pin) =>
+      pin.target === packet.relPath ||
+      pin.target.startsWith(prefix) ||
+      pin.target.startsWith(hashPrefix),
+  );
 }
 
 export function clearPins(storage: KeyValueStorage): ReviewPin[] {

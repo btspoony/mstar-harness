@@ -2,7 +2,11 @@ import type { OwnerDecisionRecord, OwnerDecisionState } from "../../engine/src/d
 import type { Locale } from "./locale";
 import type { DecisionTone } from "./types";
 
-const STEERING_DISPOSITIONS = new Set(["fix-reverify", "owner-waive", "reopen-plan"]);
+const STEERING_DISPOSITION_CLI: Record<string, string> = {
+  "fix-reverify": "fixed-and-reverified",
+  "owner-waive": "owner-waived",
+  "reopen-plan": "plan-reopened",
+};
 const SAFE_CLI_ARG_RE = /^[A-Za-z0-9._:/-]+$/;
 
 function shellArg(value: string): string {
@@ -34,12 +38,15 @@ export function buildResolveMemoCommand(
   decision: { kind: string; bundleId: string; decisionKey: string } | undefined,
 ): string | null {
   if (!receipt || !decision || decision.kind !== "steering") return null;
-  if (!STEERING_DISPOSITIONS.has(receipt.action)) return null;
+  const cliDisposition = Object.hasOwn(STEERING_DISPOSITION_CLI, receipt.action)
+    ? STEERING_DISPOSITION_CLI[receipt.action]
+    : undefined;
+  if (!cliDisposition) return null;
   const colonIdx = decision.bundleId.indexOf(":");
   const workflowId = (colonIdx === -1 ? decision.bundleId : decision.bundleId.slice(colonIdx + 1)).trim();
   const memoId = decision.decisionKey.replace(/^steering:/i, "").trim();
   if (!workflowId || !memoId) return null;
-  return `mstar verify resolve-memo --workflow ${shellArg(workflowId)} --memo ${shellArg(memoId)} --disposition ${receipt.action}`;
+  return `mstar verify resolve-memo --workflow ${shellArg(workflowId)} --memo ${shellArg(memoId)} --disposition ${cliDisposition}`;
 }
 
 export function isDecisionDecided(

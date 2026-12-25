@@ -887,19 +887,24 @@ describe("theme detection, resolve-memo helper, and fetch timeout", () => {
       decisionKey: "steering:SM-001",
     };
     expect(buildResolveMemoCommand({ action: "fix-reverify" }, steering)).toBe(
-      "mstar verify resolve-memo --workflow ev-alpha --memo SM-001 --disposition fix-reverify",
+      "mstar verify resolve-memo --workflow ev-alpha --memo SM-001 --disposition fixed-and-reverified",
     );
     expect(buildResolveMemoCommand({ action: "owner-waive" }, steering)).toBe(
-      "mstar verify resolve-memo --workflow ev-alpha --memo SM-001 --disposition owner-waive",
+      "mstar verify resolve-memo --workflow ev-alpha --memo SM-001 --disposition owner-waived",
     );
     expect(buildResolveMemoCommand({ action: "reopen-plan" }, steering)).toBe(
-      "mstar verify resolve-memo --workflow ev-alpha --memo SM-001 --disposition reopen-plan",
+      "mstar verify resolve-memo --workflow ev-alpha --memo SM-001 --disposition plan-reopened",
     );
     expect(buildResolveMemoCommand({ action: "approve" }, steering)).toBeNull();
     expect(
       buildResolveMemoCommand({ action: "fix-reverify" }, { ...steering, kind: "approval" }),
     ).toBeNull();
     expect(buildResolveMemoCommand(undefined, steering)).toBeNull();
+  });
+
+  test("spotlight-label carries class matching compact CSS rules (memo-001)", () => {
+    const html = readFileSync(path.join(webViewDir, "index.html"), "utf8");
+    expect(html).toMatch(/<span[^>]*id="spotlight-label"[^>]*class="[^"]*\bspotlight-label\b|<span[^>]*class="[^"]*\bspotlight-label\b[^"]*"[^>]*id="spotlight-label"/);
   });
 
   test("DEFAULT_FETCH_TIMEOUT_MS is 10 seconds", () => {
