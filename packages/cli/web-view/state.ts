@@ -312,11 +312,12 @@ export function reconcileViewRefresh<
     survivingTargets.add(packet.relPath);
     for (const file of packet.files) survivingTargets.add(file.relPath);
   }
-  const keptPins = current.pins.filter((pin) => {
-    const hashAt = pin.target.indexOf("#");
-    const targetPath = hashAt === -1 ? pin.target : pin.target.slice(0, hashAt);
-    return survivingTargets.has(targetPath);
-  });
+  const survivingList = Array.from(survivingTargets);
+  const keptPins = current.pins.filter(
+    (pin) =>
+      survivingTargets.has(pin.target) ||
+      survivingList.some((target) => pin.target.startsWith(`${target}#`)),
+  );
   const pins = keptPins.length === current.pins.length ? current.pins : keptPins;
 
   const active = current.activePacketId

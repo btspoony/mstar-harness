@@ -1000,7 +1000,10 @@ describe("theme detection, resolve-memo helper, and fetch timeout", () => {
         pendingCount: 0,
         approvedCount: 0,
         changesRequestedCount: 0,
-        files: [{ relPath: "2026-12-25/demo/goal-contract.md", kind: "markdown" as const }],
+        files: [
+          { relPath: "2026-12-25/demo/goal-contract.md", kind: "markdown" as const },
+          { relPath: "2026-12-25/demo/spec#1.md", kind: "markdown" as const },
+        ],
       },
     ];
     const next = reconcileViewRefresh(
@@ -1012,12 +1015,14 @@ describe("theme detection, resolve-memo helper, and fetch timeout", () => {
         pins: [
           { id: "h1", target: "2026-12-25/demo/goal-contract.md#goals", text: "Keep heading pin" },
           { id: "p1", target: "2026-12-25/demo/goal-contract.md", text: "Keep file pin" },
+          { id: "s1", target: "2026-12-25/demo/spec#1.md", text: "Keep hash filename pin" },
+          { id: "s2", target: "2026-12-25/demo/spec#1.md#details", text: "Keep hash filename heading pin" },
           { id: "d1", target: "2026-12-25/demo/deleted.md#old", text: "Drop deleted file pin" },
         ],
       },
       refreshed,
     );
-    expect(next.pins.map((p) => p.id)).toEqual(["h1", "p1"]);
+    expect(next.pins.map((p) => p.id)).toEqual(["h1", "p1", "s1", "s2"]);
   });
 
   test("filterPinsForPacket matches standalone hash-anchored pins", () => {
