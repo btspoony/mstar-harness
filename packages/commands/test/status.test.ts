@@ -8,7 +8,15 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { COLLABORATION_MIGRATIONS, MIGRATIONS, initializeStore, openStore, resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
 import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
-import { bindExecutionSession, createExecutionWorkflow, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
+import {
+  bindExecutionSession,
+  createExecutionWorkflow,
+  executionContextFor,
+  initVerification,
+  inspectVerification,
+  readExecutionState,
+  recordVerification,
+} from "@mstar-harness/engine/workflow";
 import { executeCommand } from "../src/definitions.js";
 import { getCommandDefinitions } from "../src/index.js";
 import { workflowCloseRecovery } from "../src/families/status.js";
@@ -354,6 +362,158 @@ describe("status command family", () => {
       const refused = await executeCommand("status.validate", { harness: path.join(root, "missing") }, navContext);
       expect(refused.status).toBe("refused");
       assertClassifiedEnvelope(refused);
+    });
+  });
+
+  test("status.snapshot projects active workflows and derived verification stats without leaking internal authority fields", async () => {
+    await withTempDir("status-snapshot-active-", async (root) => {
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
+      const harness = path.join(root, ".mstar");
+      mkdirSync(path.join(harness, "notes/2026-12-25/pkt"), { recursive: true });
+      writeFileSync(
+        path.join(harness, "notes/2026-12-25/pkt/goal-contract.md"),
+        "---\nrevision: r1\ndecisions:\n  - key: lock-1\n    title: Lock\n    prompt: Lock direction.\n    options:\n      - id: approve\n        label: Approve\n        recommended: true\n---\n# Goal\n",
+        "utf8",
+      );
+      initVerification({ harnessRoot: harness, workflowId: "wf-snap", goal: "Root verification goal" });
+      recordVerification({
+        harnessRoot: harness,
+        workflowId: "wf-snap",
+        cp: "cp-1",
+        verdict: "impl-drift",
+        summary: "Root probe drifted",
+        attemptId: "att-1",
+      });
+      initVerification({ harnessRoot: harness, workflowId: "wf-snap", planId: "plan-a", goal: "Plan A goal" });
+      recordVerification({
+        harnessRoot: harness,
+        workflowId: "wf-snap",
+        planId: "plan-a",
+        cp: "cp-2",
+        verdict: "on-track",
+        summary: "Plan A on track",
+        attemptId: "att-2",
+      });
+      const rootInspect = inspectVerification({ harnessRoot: harness, workflowId: "wf-snap" });
+      const planInspect = inspectVerification({ harnessRoot: harness, workflowId: "wf-snap", planId: "plan-a" });
+      const expectedOpenMemos = new Set([...rootInspect.open_memos, ...planInspect.open_memos]).size;
+      const expectedAttempts = rootInspect.attempts_count + planInspect.attempts_count;
+      expect(expectedAttempts).toBe(2);
+      expect(expectedOpenMemos).toBeGreaterThanOrEqual(1);
+      (await initializeStore({ harnessDir: harness })).close();
+      const identity: ExecutionIdentity = { source: "local", sessionId: "secret-coord-session", workflowId: "wf-snap", role: "coordinator" };
+      const ctx = executionContextFor({ harnessDir: harness }, identity);
+      const initialized = await readExecutionState({ harnessDir: harness });
+      await createExecutionWorkflow(ctx, {
+        entry: { id: "wf-snap", type: "plan", started_at: "2026-12-25T00:00:00.000Z", dir: "workflows/wf-snap" },
+        operationId: "op-snap-1",
+        expected: initialized.token,
+        snapshot: {
+          schema_version: 1,
+          id: "wf-snap",
+          type: "plan",
+          status: "running",
+          phase: "execute",
+          delivery_kind: "development",
+          started_at: "2026-12-25T00:00:00.000Z",
+          updated_at: "2026-12-25T00:00:00.000Z",
+          branch: { base: "main", work: "feat/snap", target: "main" },
+          plans: [
+            {
+              id: "plan-a",
+              title: "Plan A",
+              file: "plans/plan-a.md",
+              status: "InProgress",
+              metadata: { worktree_path: "/tmp/wt-a", working_branch: "feat/snap" },
+            },
+          ],
+        } as never,
+      });
+      await bindExecutionSession(ctx, { workflowId: "wf-snap", operationId: "op-snap-bind" });
+
+      const result = await executeCommand("status.snapshot", { harness }, context(root));
+      expect(result.status).toBe("ok");
+      const serialized = JSON.stringify(result);
+      expect(serialized).not.toContain("secret-coord-session");
+      expect(serialized).not.toContain("workflowToken");
+      expect(serialized).not.toContain("planTokens");
+      expect(serialized).not.toContain("terminalUnregistered");
+      expect(serialized).not.toContain("terminalAdoptions");
+      const data = result.data as {
+        execution: {
+          available: boolean;
+          state: string;
+          workflows: Array<{
+            id: string;
+            phase: string | null;
+            deliveryKind: string | null;
+            branch: { base?: string; work?: string; target?: string } | null;
+            plans: Array<{ id: string | null; worktreePath: string | null; workingBranch: string | null; progress: unknown }>;
+            derived: { openMemos: number; attempts: number };
+          }>;
+        };
+        review: { bundles: Array<{ bundleId: string; root: string; deeplinkPath: string }>; pendingDecisions: Array<{ bundleId: string }> };
+      };
+      expect(data.execution.available).toBe(true);
+      expect(data.execution.workflows).toHaveLength(1);
+      expect(data.execution.workflows[0]).toMatchObject({
+        id: "wf-snap",
+        phase: "execute",
+        deliveryKind: "development",
+        branch: { base: "main", work: "feat/snap", target: "main" },
+        plans: [{ id: "plan-a", title: "Plan A", status: "InProgress", worktreePath: "/tmp/wt-a", workingBranch: "feat/snap", progress: null }],
+        derived: { openMemos: expectedOpenMemos, attempts: expectedAttempts },
+      });
+      expect(data.review.bundles.some((b) => b.bundleId === "notes:2026-12-25/pkt")).toBe(true);
+      expect(data.review.pendingDecisions.some((d) => d.bundleId === "notes:2026-12-25/pkt")).toBe(true);
+
+      const pendingOnly = await executeCommand("status.snapshot", { harness, root: "notes", pending: true }, context(root));
+      expect(pendingOnly.status).toBe("ok");
+      const filtered = (pendingOnly.data as { review: { bundles: Array<{ root: string }>; pendingDecisions: Array<{ bundleId: string }> } }).review;
+      expect(filtered.bundles.every((b) => b.root === "notes")).toBe(true);
+      expect(filtered.pendingDecisions.every((d) => d.bundleId.startsWith("notes:"))).toBe(true);
+    });
+  });
+
+  test("status.snapshot gracefully degrades execution when store.db is missing or corrupt while keeping review intact", async () => {
+    await withTempDir("status-snapshot-degrade-", async (root) => {
+      const harness = path.join(root, ".mstar");
+      mkdirSync(path.join(harness, "notes/2026-12-25/pkt"), { recursive: true });
+      writeFileSync(
+        path.join(harness, "notes/2026-12-25/pkt/goal-contract.md"),
+        "---\nrevision: r1\ndecisions:\n  - key: lock-1\n    title: Lock\n    prompt: Lock direction.\n    options:\n      - id: approve\n        label: Approve\n        recommended: true\n---\n# Goal\n",
+        "utf8",
+      );
+
+      const absent = await executeCommand("status.snapshot", { harness }, context(root));
+      expect(absent.status).toBe("ok");
+      const absentData = absent.data as {
+        execution: { available: boolean; code?: string; reason?: string; recovery?: string };
+        review: { bundles: Array<{ bundleId: string }>; pendingDecisions: Array<{ bundleId: string }> };
+      };
+      expect(absentData.execution.available).toBe(false);
+      expect(typeof absentData.execution.code).toBe("string");
+      expect(typeof absentData.execution.reason).toBe("string");
+      expect(typeof absentData.execution.recovery).toBe("string");
+      expect(absentData.review.bundles.map((b) => b.bundleId)).toEqual(["notes:2026-12-25/pkt"]);
+      expect(absentData.review.pendingDecisions.length).toBeGreaterThan(0);
+      expect(absentData.review.pendingDecisions.every((d) => d.bundleId === "notes:2026-12-25/pkt")).toBe(true);
+
+      writeFileSync(path.join(harness, "store.db"), "not-a-sqlite-database", "utf8");
+      const corrupt = await executeCommand("status.snapshot", { harness }, context(root));
+      expect(corrupt.status).toBe("ok");
+      const corruptData = corrupt.data as {
+        execution: { available: boolean; code?: string; recovery?: string };
+        review: { bundles: Array<{ bundleId: string }> };
+      };
+      expect(corruptData.execution.available).toBe(false);
+      expect(typeof corruptData.execution.code).toBe("string");
+      expect(typeof corruptData.execution.recovery).toBe("string");
+      expect(corruptData.review.bundles.map((b) => b.bundleId)).toEqual(["notes:2026-12-25/pkt"]);
+
+      const missing = await executeCommand("status.snapshot", { harness: path.join(root, "nope") }, context(root));
+      expect(missing).toMatchObject({ status: "refused", code: "status.harness-not-found", exitCode: 1 });
+      assertClassifiedEnvelope(missing);
     });
   });
 });

@@ -58,6 +58,7 @@ export const RUNTIME_TOOL_PROFILE: readonly string[] = [
   "plan.status",
   "plan.done",
   "status.validate",
+  "status.snapshot",
   "workflow.status",
   "workflow.resume",
   "workflow.close",

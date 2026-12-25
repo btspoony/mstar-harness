@@ -149,6 +149,10 @@ PROBES["status.validate"] = {
   ok: (f) => ok(run(f, "status.validate", { harness: f.harness })),
   refused: (f) => refused(run(f, "status.validate", { harness: join(f.root, "missing-harness") })),
 };
+PROBES["status.snapshot"] = {
+  ok: (f) => ok(run(f, "status.snapshot", { harness: f.harness })),
+  refused: (f) => refused(run(f, "status.snapshot", { harness: join(f.root, "missing-harness") })),
+};
 PROBES["plan.findings-cleanup"] = {
   ok: (f) => ok(run(f, "plan.findings-cleanup", { harness: f.harness, planId: f.planId })),
   refused: (f) => refused(run(f, "plan.findings-cleanup", { harness: f.scratch, planId: f.planId })),

@@ -8,7 +8,7 @@ import {
   type Fixture, type Probe,
 } from "../../test/support/fixture-matrix.js";
 
-export const GROUP_IDS = ["view.serve", "view.decisions", "view.list"] as const;
+export const GROUP_IDS = ["view.serve", "view.decisions", "view.list", "view.decide"] as const;
 
 afterAll(() => cleanupAll());
 
@@ -50,6 +50,31 @@ export const PROBES: Record<string, Probe> = {
     },
     refused: async (f) => {
       return run(f, "view.list", { harness: join(f.harness, "missing-harness") });
+    },
+  },
+  "view.decide": {
+    ok: async (f) => {
+      ensureViewRoots(f);
+      const { mkdirSync: mk, writeFileSync: wf } = await import("node:fs");
+      const dir = join(f.harness, "notes/2026-12-25/nav-decide");
+      mk(dir, { recursive: true });
+      wf(join(dir, "goal-contract.md"), "---\nrevision: r1\n---\n# Nav\n", "utf8");
+      return run(f, "view.decide", {
+        harness: f.harness,
+        bundle: "notes:2026-12-25/nav-decide",
+        key: "approve",
+        revision: "r1",
+        action: "approve",
+      });
+    },
+    refused: async (f) => {
+      return run(f, "view.decide", {
+        harness: join(f.harness, "missing-harness"),
+        bundle: "notes:missing",
+        key: "approve",
+        revision: "r1",
+        action: "approve",
+      });
     },
   },
 };

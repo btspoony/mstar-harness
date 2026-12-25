@@ -1,5 +1,5 @@
 import type { McpServer, StandardSchemaWithJSON } from "@modelcontextprotocol/server";
-import { admitCommandInput, getCommandSchemas, isCliOnlyCommand, isPayloadPlaceholder, refusalEnvelope, sanitizeInputScalar } from "@mstar-harness/commands/lazy";
+import { admitCommandInput, cliOnlyRefusalFor, getCommandSchemas, isCliOnlyCommand, isPayloadPlaceholder, refusalEnvelope, sanitizeInputScalar } from "@mstar-harness/commands/lazy";
 import { z } from "zod";
 import type { CommandAdmission, CommandDefinition, CommandEnvelope, CommandSchemaDescriptor, InvocationContext, RefusalDiagnostic } from "@mstar-harness/commands/lazy";
 import { createMcpEffects, type McpEffects } from "./effects.js";
@@ -746,6 +746,12 @@ export function registerMcpCommands(
   for (const definition of hidden) {
     hiddenActions.set(`${familyToolName(familyOf(definition))}\u0000${actionOf(definition.id)}`, definition);
   }
+  const cliOnlyActions = new Map<string, CommandDefinition>();
+  for (const definition of definitions) {
+    if (isCliOnlyCommand(definition.id)) {
+      cliOnlyActions.set(`${familyToolName(familyOf(definition))}\u0000${actionOf(definition.id)}`, definition);
+    }
+  }
   // A connection that declared no root cannot fill a root selector from a
   // launcher default, so every command that resolves its root from one must
   // receive it: publishing that selector as required is what stops a model from
@@ -802,6 +808,10 @@ export function registerMcpCommands(
           const action = record?.action;
           const definition = definitionForCall(family, action);
           if (definition === undefined) {
+            const cliOnly = typeof action === "string" ? cliOnlyActions.get(`${family.toolName}\u0000${action}`) : undefined;
+            if (cliOnly !== undefined) {
+              return { issues: [{ message: JSON.stringify(cliOnlyRefusalFor(cliOnly.id)!) }] };
+            }
             const withheld = typeof action === "string" ? hiddenActions.get(`${family.toolName}\u0000${action}`) : undefined;
             return { issues: [{ message: JSON.stringify(withheld === undefined
               ? unknownActionRefusal(family, action, familyWideInvalidFields(family, input, callerIdentity))

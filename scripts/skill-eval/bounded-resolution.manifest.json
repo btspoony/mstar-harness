@@ -1272,6 +1272,9 @@
       "status.validate": {
         "excluded": "status corpus/authority mutation; only the retired-route scenario is represented concretely"
       },
+      "status.snapshot": {
+        "excluded": "read-only control-plane snapshot combining bounded active execution workflows with store-free review bundles; deterministic coverage lives in packages/commands/test/status.test.ts"
+      },
       "audit.validate": {
         "excluded": "covered by the shared audit.validate parity tests; no bounded-resolution scenario"
       },
@@ -1658,6 +1661,9 @@
       },
       "view.decisions": {
         "excluded": "read-only append-only receipt helper; deterministic coverage lives in packages/engine/src/domains/view and packages/commands/src/view"
+      },
+      "view.decide": {
+        "excluded": "CLI-only owner decision append command; deterministic coverage lives in packages/commands/test/view.test.ts"
       }
     },
     "slashDispositions": {

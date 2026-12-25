@@ -359,7 +359,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "opens a review workbench listener and exposes its owner-decision append route",
     protectedRisk: "a long-lived local service that appends owner decisions to bundle files after the operator believed the workbench was read-only or narrowed to another target",
     recovery: { registrationId: "view.harness-unavailable" },
-    testSelector: "packages/commands/test/view-family.test.ts::serve and decisions refuse without a harness root before touching effects",
+    testSelector: "packages/commands/test/view.test.ts::serve and decisions refuse without a harness root before touching effects",
   },
 ];
 
@@ -578,6 +578,15 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     recovery: { registrationId: "command.invalid-input" },
     testSelector: "packages/commands/test/local.test.ts::harness.config refuses an undeclared launch directory for project writes",
   },
+  {
+    id: "view.decide",
+    risk: "destructive-or-privileged",
+    owner: "pm",
+    trigger: "appends an Owner decision receipt to a bundle owner-decisions.md file",
+    protectedRisk: "an unreceipted owner decision appended against the wrong bundle, a fuzzy title match, a read-only iteration packet, a standalone note, or a stale revision",
+    recovery: { registrationId: "view.harness-unavailable" },
+    testSelector: "packages/commands/test/view.test.ts::view.decide refuses without a harness root and enforces exact bundle boundaries",
+  },
 ];
 
 /**
@@ -587,6 +596,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
  */
 const READS: readonly string[] = [
   "status.validate",
+  "status.snapshot",
   "plan.findings-cleanup",
   "issue.tech-debt",
   "persist.get",

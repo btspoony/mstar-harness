@@ -463,6 +463,10 @@ generated_at: 2026-01-02
       for (const tool of ["mstar_status", "mstar_lint"]) {
         expect([tool, names.includes(tool)]).toEqual([tool, true]);
       }
+      expect(publishedActions(tools, "mstar_view")).toEqual(["serve", "decisions", "list"]);
+      expect(publishedActions(tools, "mstar_status")).toEqual(["validate", "snapshot"]);
+      const decideRefused = envelope(await client.callTool({ name: "mstar_view", arguments: { action: "decide" } }));
+      expect(decideRefused).toMatchObject({ command: "view.decide", status: "refused", code: "view.decide.cli-only", exitCode: 1 });
       // CLI-only families publish no tool or actions: discovery stays on the CLI.
       // see packages/commands/src/cli-only.ts (CLI_ONLY_COMMANDS)
       const store = getCommandDefinitions().filter((entry) => isCliOnlyCommand(entry.id));
@@ -493,6 +497,8 @@ generated_at: 2026-01-02
         const listed = publishedActions(tools, tool);
         for (const action of actions) expect([tool, action, listed.includes(action)]).toEqual([tool, action, true]);
       }
+      expect(publishedActions(tools, "mstar_view")).toEqual(["serve", "decisions", "list"]);
+      expect(publishedActions(tools, "mstar_status")).toEqual(["validate", "snapshot"]);
     });
   });
 

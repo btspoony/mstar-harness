@@ -56,7 +56,7 @@ export function familyToolName(family: string): string {
  * so a missing line never blocks publication.
  */
 export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
-  status: "Lifecycle status validation: read the store's execution and workflow state without mutating.",
+  status: "Lifecycle status: validate the store's execution authority, or take a read-only control-plane snapshot of active workflows (degrading gracefully when store.db is unavailable) plus store-free review bundles and pending owner decisions.",
   persist: "Read and replace persisted review or JSON documents.",
   iteration: "Iteration lifecycle: one-shot run (registers or updates from compass), status, phase-gate query, push-cadence check and planboard drift.",
   plan: "Plan execution: run (admit a linted plan), read status, prepare, record progress, capture or close plan issues, clean findings, and record done (advisory warnings when evidence is omitted; never merges or closes).",
@@ -78,7 +78,7 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
   doctor: "Validate the host setup for one supported target or auto-detected configured targets.",
   host: "Host detection, skill-root resolution and plugin package validation.",
   dashboard: "Start the Morning Star dashboard on 127.0.0.1: read views and a bounded milestone write route (revision CAS).",
-  view: "Review Packet Workbench: serve review packets and owner decisions over a local, Tailscale, or LAN listener, list bundles with honest decision counts, or read/wait on owner decision receipts without starting a server.",
+  view: "Review Packet Workbench: serve review packets and owner decisions over a local, Tailscale, or LAN listener, list enriched store-free bundle summaries, or read/wait on owner decision receipts without starting a server; recording decisions (view decide) is CLI-only.",
   schema: "Bounded command-contract discovery: one leaf command, a family list or a payload schema.",
 };
 

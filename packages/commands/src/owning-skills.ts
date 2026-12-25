@@ -41,6 +41,7 @@ const COMMAND_OWNING_SKILL: Readonly<Record<string, string>> = {
   "iteration.next": "mstar-iteration",
   "iteration.push-check": "mstar-iteration",
   "status.validate": "mstar-artifacts",
+  "status.snapshot": "mstar-artifacts",
   "plan.findings-cleanup": "mstar-artifacts",
   "issue.tech-debt": "mstar-collaboration",
   "iteration.planboard": "mstar-iteration",

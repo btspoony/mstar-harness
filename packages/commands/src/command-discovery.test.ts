@@ -329,6 +329,7 @@ test("profile availability metadata marks maintenance ids on family and leaf sel
   const sibling = (await okData(await executeCommand("schema", { family: "status" }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
   expect(Object.fromEntries(sibling.members.map(({ id, ...rest }) => [id, rest.profile]))).toEqual({
     "status.validate": undefined,
+    "status.snapshot": undefined,
   });
   const planFamily = (await okData(await executeCommand("schema", { family: "plan" }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
   expect(planFamily.members.find(({ id }) => id === "plan.findings-cleanup")).toMatchObject({ profile: "full" });
@@ -343,6 +344,9 @@ test("profile availability metadata marks maintenance ids on family and leaf sel
   const cliOnly = await executeCommand("schema", { command: "store.init" }, context());
   expect(await okData(cliOnly)).toMatchObject({ transport: "cli" });
   expect(await okData(cliOnly)).not.toHaveProperty("profile");
+  const viewDecideCliOnly = await executeCommand("schema", { command: "view.decide" }, context());
+  expect(await okData(viewDecideCliOnly)).toMatchObject({ transport: "cli" });
+  expect(await okData(viewDecideCliOnly)).not.toHaveProperty("profile");
 });
 
 test("retired workflow verbs are absent from the command registry", () => {

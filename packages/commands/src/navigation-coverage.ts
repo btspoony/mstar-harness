@@ -32,6 +32,7 @@ const TERMINAL_REASONS: Readonly<Record<TerminalReason, true>> = {
  */
 export const OUTCOME_CLASSIFICATION: OutcomeClassification = {
   "status.validate": { ok: "caller-decides", refused: "caller-decides" },
+  "status.snapshot": { ok: "caller-decides", refused: "caller-decides" },
   "plan.findings-cleanup": { ok: "caller-decides", refused: "caller-decides" },
   "issue.tech-debt": { ok: "caller-decides", refused: "caller-decides" },
   "persist.write": { ok: "caller-decides", refused: "caller-decides" },
@@ -159,6 +160,7 @@ export const OUTCOME_CLASSIFICATION: OutcomeClassification = {
   "view.serve": { ok: "caller-decides", refused: "caller-decides" },
   "view.decisions": { ok: "caller-decides", refused: "caller-decides" },
   "view.list": { ok: "caller-decides", refused: "caller-decides" },
+  "view.decide": { ok: "caller-decides", refused: "caller-decides" },
   "harness.report": { ok: "caller-decides", refused: "caller-decides" },
   "schema": { ok: "caller-decides", refused: "usage-correction" },
 };
