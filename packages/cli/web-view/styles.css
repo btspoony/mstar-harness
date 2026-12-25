@@ -811,7 +811,7 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
   .seg-btn { padding: 2px 5px; font-size: var(--ms-fs-11); }
   #back-all-btn { padding: 2px 5px; font-size: var(--ms-fs-11); }
   .hide-compact { display: none !important; }
-  .crumbs { max-width: 92px; flex: 1 1 0; min-width: 0; }
+  .crumbs { display: none; }
   .spotlight-btn { padding: 0 5px; gap: 3px; }
   .spotlight-label { display: none; }
   .spotlight-short { display: inline; }

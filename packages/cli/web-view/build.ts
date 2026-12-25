@@ -3,7 +3,8 @@
  *
  * Bundles `app.ts` into one self-contained browser script, pairs it with
  * `index.html`, `packages/ui/src/styles/tokens.css`, and `styles.css`, and writes
- * them as escaped string constants to `packages/commands/src/view/assets.generated.ts`.
+ * them as escaped string constants to the gitignored `assets.generated.ts` module
+ * beside `packages/commands/src/view/server.ts`.
  * No remote URLs, CDNs or fonts are allowed in any emitted asset.
  * see packages/ui/src/styles/tokens.css
  */

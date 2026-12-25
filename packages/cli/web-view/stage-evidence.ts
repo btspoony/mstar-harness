@@ -3,7 +3,7 @@ import type { ClientViewFile } from "../../commands/src/view/decisions";
 import { captureAttemptKey, pairEvidenceCaptures, parseEvidenceCapturePath } from "./evidence";
 import { dictionaries, formatEvidenceEnum, type Locale } from "./locale";
 import { clampCurtainPosition } from "./prototype";
-import { evidenceVerdictClass, sortPrototypesByRank } from "./state";
+import { evidenceVerdictClass, isBundlePrototypeFile, sortPrototypesByRank } from "./state";
 import { $, esc, fileBasename } from "./dom";
 import type { AppState, EvidenceCapture, PacketItem } from "./types";
 
@@ -43,7 +43,9 @@ function baseStatusPillClass(status: string): string {
 }
 
 function pickGreenfieldPrototype(packet: PacketItem): ClientViewFile | undefined {
-  const protos = sortPrototypesByRank(packet.files.filter((f) => f.kind === "prototype"));
+  const protos = sortPrototypesByRank(
+    packet.files.filter((f) => isBundlePrototypeFile(packet.relPath, f)),
+  );
   if (protos.length === 0) return undefined;
   const preferred = packet.evidence?.prototypeRevision;
   if (preferred) {

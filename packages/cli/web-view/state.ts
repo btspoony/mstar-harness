@@ -591,6 +591,16 @@ export function shortProtoBadge(file: { relPath: string; revision?: string }): s
   return relBasename(file.relPath);
 }
 
+/** Return true only for prototype HTML files under `prototypes/` (matching engine revision rules). */
+export function isBundlePrototypeFile(
+  packetRelPath: string,
+  file: { relPath: string; kind: ViewFileKind },
+): boolean {
+  if (file.kind !== "prototype") return false;
+  const rel = packetRelativeFilePath(packetRelPath, file.relPath).replace(/\\/g, "/");
+  return rel.startsWith("prototypes/");
+}
+
 /** Group visible packet files into semantic sections: contract/docs, prototypes, and evidence/process. */
 export function groupPacketFilesSemantic<T extends { relPath: string; kind: ViewFileKind }>(
   packetRelPath: string,
@@ -601,7 +611,7 @@ export function groupPacketFilesSemantic<T extends { relPath: string; kind: View
   const prototype: T[] = [];
   const evidence: T[] = [];
   for (const file of visible) {
-    if (file.kind === "prototype") {
+    if (isBundlePrototypeFile(packetRelPath, file)) {
       prototype.push(file);
       continue;
     }
@@ -626,7 +636,9 @@ export function pickArtifactFirstFile<
 >(packet: { relPath: string; files: readonly T[]; standalone?: true }): T | undefined {
   const visible = filterVisiblePacketFiles(packet.files);
   if (visible.length === 0) return undefined;
-  const protos = sortPrototypesByRank(visible.filter((file) => file.kind === "prototype"));
+  const protos = sortPrototypesByRank(
+    visible.filter((file) => isBundlePrototypeFile(packet.relPath, file)),
+  );
   if (protos.length > 0) return protos[protos.length - 1];
   const goalContract = visible.find(
     (file) => relBasename(file.relPath).toLowerCase() === "goal-contract.md",

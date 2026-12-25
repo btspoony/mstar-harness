@@ -23,6 +23,7 @@ import {
   filterVisiblePacketFiles,
   formatOrcheSummary,
   groupPacketFilesSemantic,
+  isBundlePrototypeFile,
   pickArtifactFirstFile,
   resolveExpandSidebarForBundle,
   resolveInitialTheme,
@@ -905,6 +906,57 @@ describe("theme detection, resolve-memo helper, and fetch timeout", () => {
   test("spotlight-label carries class matching compact CSS rules (memo-001)", () => {
     const html = readFileSync(path.join(webViewDir, "index.html"), "utf8");
     expect(html).toMatch(/<span[^>]*id="spotlight-label"[^>]*class="[^"]*\bspotlight-label\b|<span[^>]*class="[^"]*\bspotlight-label\b[^"]*"[^>]*id="spotlight-label"/);
+  });
+
+  test("guides/*.html is excluded from comparable prototypes/, landing, and semantic prototype group", () => {
+    const packetRel = "2026-12-25/v1-v2-bundle";
+    const guide = { relPath: `${packetRel}/guides/overview-p99.html`, kind: "prototype" as const };
+    const p1 = { relPath: `${packetRel}/prototypes/app-p1.html`, kind: "prototype" as const, revision: "p1" };
+    const contract = { relPath: `${packetRel}/goal-contract.md`, kind: "markdown" as const };
+
+    expect(isBundlePrototypeFile(packetRel, guide)).toBe(false);
+    expect(isBundlePrototypeFile(packetRel, p1)).toBe(true);
+
+    const groups = groupPacketFilesSemantic(packetRel, [guide, p1, contract]);
+    expect(groups.prototype).toEqual([p1]);
+    expect(groups.contract.map((f) => f.relPath)).toContain(guide.relPath);
+
+    const guideOnly = { relPath: packetRel, files: [guide, contract] };
+    expect(pickArtifactFirstFile(guideOnly)).toEqual(contract);
+
+    const state = makeAppState({
+      packets: [{
+        root: "notes",
+        bundleId: "notes:v1-v2-bundle",
+        title: "Bundle",
+        relPath: packetRel,
+        pendingCount: 0,
+        approvedCount: 0,
+        changesRequestedCount: 0,
+        files: [guide, p1, contract],
+      }],
+    });
+    syncProtoSlotsForPacket(state, state.packets[0], guide.relPath);
+    expect(state.slotP1Rel).toBeNull();
+    expect(state.slotP2Rel).toBe(guide.relPath);
+    expect(state.splitMode).toBe("single");
+  });
+
+  test("filterPinsForPacket matches standalone hash-anchored pins", () => {
+    const pins = [
+      { id: "p1", target: "2026-12-25/note.md#sec-a", text: "keep" },
+      { id: "p2", target: "2026-12-25/other.md#sec-b", text: "drop" },
+    ];
+    expect(filterPinsForPacket(pins, { relPath: "2026-12-25/note.md" }).map((p) => p.id)).toEqual(["p1"]);
+  });
+
+  test("compact 480px CSS hides .crumbs to prevent 390px sliver", () => {
+    const css = readFileSync(path.join(webViewDir, "styles.css"), "utf8");
+    const blockStart = css.indexOf("@container (max-width: 480px)");
+    expect(blockStart).toBeGreaterThanOrEqual(0);
+    const blockEnd = css.indexOf("\n}\n", blockStart);
+    const block = css.slice(blockStart, blockEnd === -1 ? undefined : blockEnd + 3);
+    expect(block).toMatch(/\.crumbs\s*\{\s*display:\s*none;/);
   });
 
   test("DEFAULT_FETCH_TIMEOUT_MS is 10 seconds", () => {

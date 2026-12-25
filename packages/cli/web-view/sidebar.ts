@@ -5,6 +5,7 @@ import {
   computePacketDecisionStats,
   filterPackets,
   groupPacketFilesSemantic,
+  isBundlePrototypeFile,
   isFocusedTargetMode,
   packetFileLabels,
   shortProtoBadge,
@@ -164,7 +165,7 @@ export function renderSidebar(state: AppState, activePacket: PacketItem | undefi
 
     const renderFileRow = (file: ClientViewFile, icon: "file" | "proto" | "compare") => {
       const selected = state.stageView !== "history" && state.stageView !== "evidence" && state.activeFileRel === file.relPath;
-      const badge = file.kind === "prototype" ? shortProtoBadge(file) : null;
+      const badge = isBundlePrototypeFile(activePacket.relPath, file) ? shortProtoBadge(file) : null;
       const label = labels.get(file.relPath) ?? fileBasename(file.relPath);
       return `<button type="button" class="tree-row${selected ? " is-selected" : ""}" title="${esc(file.relPath)}" data-select-file="${esc(activePacket.bundleId)}|${esc(file.relPath)}">
         ${iconSvg(icon)}

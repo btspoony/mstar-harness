@@ -4,6 +4,7 @@ import {
   PROTO_VIEWPORT_PRESETS,
   computeProtoScale,
   filterVisiblePacketFiles,
+  isBundlePrototypeFile,
   shortProtoBadge,
   sortPrototypesByRank,
 } from "./state";
@@ -107,7 +108,20 @@ export function syncProtoSlotsForPacket(
     state.slotP2Rel = null;
     return;
   }
-  const protos = sortPrototypesByRank(packet.files.filter((f) => f.kind === "prototype"));
+  const protos = sortPrototypesByRank(
+    packet.files.filter((f) => isBundlePrototypeFile(packet.relPath, f)),
+  );
+  if (
+    requestedProtoRel &&
+    packet.files.some((f) => f.relPath === requestedProtoRel && f.kind === "prototype") &&
+    !protos.some((p) => p.relPath === requestedProtoRel)
+  ) {
+    state.slotP1Rel = null;
+    state.slotP2Rel = requestedProtoRel;
+    state.activeProtoSlot = "p2";
+    state.splitMode = "single";
+    return;
+  }
   if (protos.length === 0) {
     state.slotP1Rel = null;
     state.slotP2Rel = null;
@@ -268,7 +282,9 @@ function syncOneSlot(
 export function renderStageTools(state: AppState, packet: PacketItem | undefined): void {
   const dict = dictionaries[state.locale];
   const container = $("stage-tools");
-  const protos = packet ? sortPrototypesByRank(packet.files.filter((f) => f.kind === "prototype")) : [];
+  const protos = packet
+    ? sortPrototypesByRank(packet.files.filter((f) => isBundlePrototypeFile(packet.relPath, f)))
+    : [];
   if (state.stageView !== "proto" || protos.length === 0) {
     container.innerHTML = "";
     return;
