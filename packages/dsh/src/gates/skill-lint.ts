@@ -1,6 +1,6 @@
 /**
  * Skill-authoring lint gate — `SKILL.md` write-intent gating under the
- * configured skill roots. *
+ * configured skill roots.
  * The content-blind `fs/write-intent` listener (`skillWriteIntentListener`,
  * registered by the entry `apply` with `prepend`) lints the pre-write
  * on-disk document and applies the status-gate repair-escape policy; the
@@ -9,6 +9,7 @@
  *
  * Module boundary: no barrel — the entry imports by explicit relative path;
  * public exports are re-exported verbatim by the entry.
+ * see packages/dsh/README.md (Skill lint gate)
  */
 import { readFileSync } from 'node:fs'
 import { basename, dirname, resolve, sep } from 'node:path'
@@ -27,7 +28,6 @@ import type { EphemeralCitation } from '@mstar-harness/engine/lint'
 import type { FsTarget, FsWriteIntent } from '@deepseek-ai/dsh-fs'
 import { formatViolation, packagedSkillsDir, runContentBlindIntentGate, HarnessResolver, actorAgentOf } from './_shared.ts'
 import type { Config } from './_shared.ts'
-/** Logger label for the skill lint gate (dsh logger naming: `<scope>/<subject>`). */
 const SKILL_LINT_LOGGER = 'mstar/skill-lint'
 /**
  * Advisory emitted on skill-lint gate decisions (the `mstar/status-gate`
@@ -44,19 +44,13 @@ const SKILL_LINT_LOGGER = 'mstar/skill-lint'
  * the incoming-document branch (`lintSkillWrite`, `SkillLintVetoError`).
  */
 export interface SkillLintAdvisory {
-  /** Which intent slot passed the gate (write-intent only — skills have no linted edit slot). */
   operation: 'write'
-  /** `displayPath` of the guarded SKILL.md. */
   target: string
-  /** Canonical skill-root form of the target (`resolveSkillRoot('dsh', …)` form). */
+  /** Canonical skill-root form of the target (`resolveSkillRoot('dsh', …)` form) — see packages/dsh/tests/skill-lint.spec.ts */
   canonical: string
-  /** The lint verdict (warn-mode: `hardBlocked` false; hard repair escape: `hardBlocked` true). */
   result: GateResult
-  /** Resolved enforcement flag: false for warn-mode advisories, true for hard-mode repair escapes. */
   hard: boolean
-  /** True when hard mode allowed a write to an ALREADY-invalid document (repair escape). */
   repair?: boolean
-  /** True when the gate errored internally and degraded to allow (error-containment envelope). */
   degraded?: boolean
 }
 /**
@@ -70,9 +64,7 @@ export interface SkillLintAdvisory {
  * status-gate repair escape there (see {@link gateSkillIntent}).
  */
 export class SkillLintVetoError extends Error {
-  /** Stable code for tool-result serialization (the `{ name, code }` convention). */
   readonly code = 'skill-lint.veto' as const
-  /** The lint violations that caused the veto. */
   readonly violations: readonly ValidationResult[]
 
   constructor(target: string, violations: readonly ValidationResult[]) {
@@ -95,7 +87,6 @@ const EPHEMERAL_CODES: Record<EphemeralCitation['kind'], string> = {
   'sdd-deeplink': 'skill.ephemeral.sdd-deeplink',
 }
 
-/** Wrap one engine {@link EphemeralCitation} as a ValidationResult violation. */
 function ephemeralViolation(citation: EphemeralCitation): ValidationResult {
   return {
     ok: false,
@@ -137,6 +128,7 @@ export function lintSkillDoc(doc: string, options: { skillId?: string } = {}): G
   // point: `lintSkillWrite` delegates to this entry (hard veto inherited) and
   // `gateSkillIntent` lints the on-disk doc through the same path (repair
   // escape inherited) — no double counting.
+  // see packages/dsh/tests/skill-lint.spec.ts
   violations.push(...findEphemeralCitations(doc).map(ephemeralViolation))
   return violations.length === 0 ? { ok: true, violations } : { ok: false, violations }
 }
@@ -172,6 +164,7 @@ export function lintSkillWrite(doc: string, options: { target: string; hard: boo
  * custom roots + `bundledSkillDir`, same trim/filter semantics as
  * {@link skillLocalConfig}). Empty when nothing is configured — the gate
  * is inert.
+ * see packages/dsh/tests/skill-lint.spec.ts
  */
 function skillRootsOf(config: Config): string[] {
   const bundled = config.bundledSkillDir?.trim() ?? packagedSkillsDir()
@@ -194,42 +187,18 @@ function isSkillTarget(roots: readonly string[], target: FsTarget): boolean {
   return roots.some((root) => resolvedPath.startsWith(resolve(root) + sep))
 }
 
-/** The skill directory name of a SKILL.md target (the canonical skill id). */
 function skillNameOf(target: FsTarget): string {
   return basename(dirname(target.displayPath))
 }
 
 /** The canonical skill-root form of a SKILL.md target (frozen
- * `resolveSkillRoot('dsh', …)` form — `$DSH_BUNDLED_SKILL_DIR/<name>/SKILL.md`). */
+ * `resolveSkillRoot('dsh', …)` form — `$DSH_BUNDLED_SKILL_DIR/<name>/SKILL.md`).
+ * see packages/dsh/tests/skill-lint.spec.ts */
 function skillCanonicalForm(target: FsTarget): string {
   return resolveSkillRoot('dsh', { skill: skillNameOf(target), rel: 'SKILL.md' })
 }
 
-/**
- * Gate one fs write-intent on a `SKILL.md` under a configured skill root.
- * The slot is content-blind (the intent waterfall carries only
- * `(target, actor)` — never the incoming content, dsh-private tool-fs
- * write.ts), so the lint signal is the pre-write on-disk document
- * (single-read). Enforcement policy (decided here, documented in
- * status-gate repair-escape mirror):
- *
- * - missing file → pass (first create has no document to lint);
- * - clean on-disk doc → silent pass (blocking valid-skill writes would
- *   deadlock normal authoring — the slot cannot see the incoming content);
- * - violations + warn mode (default) → warn log + advisory + delegate;
- * - violations + hard mode → REPAIR ESCAPE: the on-disk doc is ALREADY
- *   invalid, so this write may BE the repair — allow with an error-level
- *   log + repair advisory (`hard: true, repair: true`). A hard veto there
- *   would deadlock the repairing write; the typed hard veto lives on the
- *   incoming-doc branch ({@link lintSkillWrite}) where the document is
- *   known.
- *
- * The gate never throws (except the intentional {@link lintSkillWrite}
- * veto on the other branch); unexpected internal errors degrade to allow
- * in BOTH modes with a loud log + `degraded: true` advisory
- * (error-containment envelope — an untyped throw from the gate would
- * spuriously block legitimate writes).
- */
+// see packages/dsh/README.md (Skill lint gate)
 async function gateSkillIntent(ctx: Context, harnessDir: string | null, config: Config, target: FsTarget): Promise<void> {
   try {
     const roots = skillRootsOf(config)
@@ -248,9 +217,9 @@ async function gateSkillIntent(ctx: Context, harnessDir: string | null, config: 
     }
     await runContentBlindIntentGate({
       logger: ctx.logger(SKILL_LINT_LOGGER),
-      // resolveAssetPath renders the canonical skill-relative asset form
-      // (mstar-skill-authoring § Skill-relative script and asset paths) — the
-      // fix instruction for the violating file in the decision log lines.
+      // resolveAssetPath renders the canonical skill-relative asset form —
+      // the fix instruction for the violating file in the decision log lines.
+      // see skills/mstar-skill-authoring/SKILL.md § Skill-relative script and asset paths
       logDetailOf: () => resolveAssetPath(skillNameOf(target), 'SKILL.md', 'dsh'),
       subject: `SKILL.md write to ${target.displayPath}`,
       target: { path: skillPath },
@@ -259,10 +228,12 @@ async function gateSkillIntent(ctx: Context, harnessDir: string | null, config: 
       read: () => readFileSync(skillPath, 'utf8'),
       // Profile identity (spec A4): the trusted resolved skill-target
       // basename — the configured skill-root boundary, never the YAML name.
+      // see packages/dsh/tests/skill-lint.spec.ts
       validate: (doc: string) => lintSkillDoc(doc, { skillId: basename(dirname(skillPath)) }),
       onReadError: (error) => {
         // Single-read contract: an unreadable on-disk doc is an unexpected
         // error — degrade to allow with a degraded advisory (never a throw).
+        // see packages/dsh/tests/skill-lint.spec.ts
         ctx.logger(SKILL_LINT_LOGGER).error(`skill lint degraded to allow (cannot read ${skillPath}): ${error.message}`)
         ctx.emit('mstar/skill-lint', {
           operation: 'write',
@@ -283,6 +254,7 @@ async function gateSkillIntent(ctx: Context, harnessDir: string | null, config: 
       // Best-effort observability: a throwing advisory consumer must not
       // take the gate down with it (the error log above is the durable
       // signal).
+      // see packages/dsh/tests/skill-lint.spec.ts
       ctx.logger(SKILL_LINT_LOGGER).error(`skill lint degraded advisory emit failed: ${(emitError as Error).message}`)
     }
   }
