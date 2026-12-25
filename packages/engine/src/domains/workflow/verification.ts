@@ -3,7 +3,6 @@
  * filesystem-backed verification runtime under <harnessRoot>/evidence/<workflowId>/
  * (or <harnessRoot>/evidence/<workflowId>/<planId>/ when planId differs from workflowId).
  */
-import { randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -13,75 +12,63 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
-  renameSync,
   statSync,
-  unlinkSync,
-  writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   extractFrontmatterAndBody,
   fencedCodeTracker,
   parseDocumentFrontmatter,
 } from "../../kernel/document-frontmatter.js";
-import { gitOutput } from "../../kernel/git-probe.js";
 import { resolveLanguagePreferences } from "../../kernel/language.js";
 import type { ProcessLanguage } from "../../kernel/mstarc.js";
-import { assertSafePathComponent } from "../../kernel/path.js";
+import {
+  detectEmbeddedUnitOnlyRunner,
+  warnUnitOnlyBehavioralProbes,
+} from "./verification-probe.js";
+import {
+  BASE_STATUSES,
+  type BaseStatus,
+  type EvidencePaths,
+  MEMO_DISPOSITIONS,
+  type MemoDisposition,
+  type SddBoundaryContext,
+  VERIFICATION_CADENCES,
+  VERIFICATION_ERROR_CODES,
+  VERIFICATION_VERDICTS,
+  type VerificationAsyncConfig,
+  type VerificationCadence,
+  VerificationError,
+  type VerificationErrorCode,
+  type VerificationVerdict,
+  assertNotInsideSddDir,
+  evidencePaths,
+  extractLevel2SectionRaw,
+  extractLevel2SectionVisible,
+  isPlaceholder,
+  redactVerificationSecrets,
+  resolveGitHeadSha,
+  resolveGitHeadShaOrNull,
+  safeComponent,
+  stripHtmlComments,
+  withManifestLock,
+  writeFileAtomic,
+} from "./verification-shared.js";
 
-export const VERIFICATION_VERDICTS = [
-  "on-track",
-  "impl-drift",
-  "prototype-drift",
-  "goal-or-assumption-break",
-  "evidence-missing",
-] as const;
-export type VerificationVerdict = (typeof VERIFICATION_VERDICTS)[number];
-
-export const MEMO_DISPOSITIONS = [
-  "fixed-and-reverified",
-  "plan-reopened",
-  "owner-waived",
-] as const;
-export type MemoDisposition = (typeof MEMO_DISPOSITIONS)[number];
-
-export const VERIFICATION_CADENCES = ["sync-checkpoint", "async-sidecar", "ad-hoc"] as const;
-export type VerificationCadence = (typeof VERIFICATION_CADENCES)[number];
-
-export const BASE_STATUSES = ["captured", "feature-absent", "not-applicable"] as const;
-export type BaseStatus = (typeof BASE_STATUSES)[number];
-
-export const VERIFICATION_ERROR_CODES = [
-  "verify.invalid-input",
-  "verify.manifest-not-found",
-  "verify.manifest-conflict",
-  "verify.attempt-duplicate",
-  "verify.packet-contaminated",
-  "verify.base-missing",
-  "verify.memo-not-found",
-  "verify.memo-already-resolved",
-  "verify.recovery-invalid",
-] as const;
-export type VerificationErrorCode = (typeof VERIFICATION_ERROR_CODES)[number];
-
-export class VerificationError extends Error {
-  readonly code: VerificationErrorCode;
-  readonly details: Record<string, unknown>;
-
-  constructor(code: VerificationErrorCode, message: string, details: Record<string, unknown> = {}) {
-    super(message);
-    this.name = "VerificationError";
-    this.code = code;
-    this.details = details;
-  }
-}
-
-export type VerificationAsyncConfig = {
-  base_sha: string;
-  bootstrap: string;
-  probe: string;
-  scenarios: string;
-  redaction: string;
+export {
+  BASE_STATUSES,
+  MEMO_DISPOSITIONS,
+  VERIFICATION_CADENCES,
+  VERIFICATION_ERROR_CODES,
+  VERIFICATION_VERDICTS,
+  VerificationError,
+  redactVerificationSecrets,
+  type BaseStatus,
+  type MemoDisposition,
+  type VerificationAsyncConfig,
+  type VerificationCadence,
+  type VerificationErrorCode,
+  type VerificationVerdict,
 };
 
 export type VerificationWorktreeRecord = {
@@ -104,6 +91,7 @@ export type VerificationAttempt = {
   counterexample: string | null;
   gap: string | null;
   reusable_l4_scope: string | null;
+  ability_to_fail?: string | null;
   recorded_at: string;
 };
 
@@ -225,6 +213,7 @@ export type RecordVerificationInput = {
   counterexample?: string;
   gap?: string;
   scope?: string;
+  abilityToFail?: string;
   goal?: string;
   goalFile?: string;
   prototypeRevision?: string;
@@ -331,175 +320,6 @@ const SOFT_CONTAMINATED_TEXT_MARKERS: ReadonlyArray<{ label: string; test: (text
   { label: "PM Acceptance Report", test: (text) => text.includes("PM Acceptance Report") },
 ];
 
-type EvidencePaths = {
-  evidenceRoot: string;
-  packetsDir: string;
-  steeringDir: string;
-  manifestPath: string;
-  digestPath: string;
-  diffIndexPath: string;
-};
-
-function resolveGitHeadSha(cwd: string): string {
-  try {
-    const out = gitOutput(cwd, ["rev-parse", "HEAD"]);
-    const sha = out?.toString("utf8").trim() ?? "";
-    return sha !== "" ? sha : "unpinned";
-  } catch {
-    return "unpinned";
-  }
-}
-
-function resolveGitHeadShaOrNull(cwd: string): string | null {
-  try {
-    const out = gitOutput(cwd, ["rev-parse", "HEAD"]);
-    const sha = out?.toString("utf8").trim() ?? "";
-    return sha !== "" ? sha : null;
-  } catch {
-    return null;
-  }
-}
-
-function safeComponent(value: string, what: string): string {
-  try {
-    assertSafePathComponent(value, what);
-  } catch (error) {
-    throw new VerificationError("verify.invalid-input", (error as Error).message, { field: what, value });
-  }
-  return value;
-}
-
-const RESERVED_PLAN_ID_SEGMENTS = new Set(["packets", "steering"]);
-
-function evidencePaths(harnessRoot: string, workflowId: string, planId?: string): EvidencePaths {
-  if (typeof harnessRoot !== "string" || harnessRoot.trim() === "") {
-    throw new VerificationError("verify.invalid-input", "harnessRoot must be a non-empty path.", { field: "harnessRoot" });
-  }
-  const safeWorkflowId = safeComponent(workflowId, "workflowId");
-  const trimmedPlanId = typeof planId === "string" ? planId.trim() : "";
-  let evidenceRoot: string;
-  if (trimmedPlanId !== "" && trimmedPlanId !== safeWorkflowId) {
-    const safePlanId = safeComponent(trimmedPlanId, "planId");
-    if (RESERVED_PLAN_ID_SEGMENTS.has(safePlanId)) {
-      throw new VerificationError(
-        "verify.invalid-input",
-        `planId cannot use reserved evidence subdirectory name: ${safePlanId}.`,
-        { field: "planId", value: safePlanId },
-      );
-    }
-    evidenceRoot = join(resolve(harnessRoot), "evidence", safeWorkflowId, safePlanId);
-  } else {
-    evidenceRoot = join(resolve(harnessRoot), "evidence", safeWorkflowId);
-  }
-  return {
-    evidenceRoot,
-    packetsDir: join(evidenceRoot, "packets"),
-    steeringDir: join(evidenceRoot, "steering"),
-    manifestPath: join(evidenceRoot, "manifest.json"),
-    digestPath: join(evidenceRoot, "digest.md"),
-    diffIndexPath: join(evidenceRoot, "diff-index.md"),
-  };
-}
-
-function writeFileAtomic(targetPath: string, content: string): void {
-  const tmpPath = `${targetPath}.tmp-${process.pid}-${randomUUID()}`;
-  try {
-    writeFileSync(tmpPath, content, "utf8");
-    renameSync(tmpPath, targetPath);
-  } catch (error) {
-    try {
-      if (existsSync(tmpPath)) unlinkSync(tmpPath);
-    } catch {
-    }
-    throw error;
-  }
-}
-
-const STALE_LOCK_MS = 30_000;
-
-function isLockStale(lockPath: string): boolean {
-  try {
-    const raw = readFileSync(lockPath, "utf8").trim();
-    if (!/^\d+$/.test(raw)) {
-      const ageMs = Date.now() - statSync(lockPath).mtimeMs;
-      return ageMs > STALE_LOCK_MS;
-    }
-    const pid = Number(raw);
-    if (!Number.isSafeInteger(pid) || pid <= 0) {
-      const ageMs = Date.now() - statSync(lockPath).mtimeMs;
-      return ageMs > STALE_LOCK_MS;
-    }
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException)?.code === "ESRCH";
-  }
-}
-
-function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
-  mkdirSync(paths.evidenceRoot, { recursive: true });
-  const lockPath = join(paths.evidenceRoot, ".manifest.lock");
-  let fd: number | null = null;
-  const maxAttempts = 40;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    try {
-      fd = openSync(lockPath, "wx");
-      try {
-        writeFileSync(fd, `${process.pid}\n`, "utf8");
-      } catch (writeError) {
-        try {
-          closeSync(fd);
-        } catch {
-        }
-        fd = null;
-        try {
-          unlinkSync(lockPath);
-        } catch {
-        }
-        throw writeError;
-      }
-      break;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException)?.code;
-      if (code !== "EEXIST") throw error;
-      if (isLockStale(lockPath)) {
-        try {
-          unlinkSync(lockPath);
-        } catch {
-        }
-        if (attempt < maxAttempts - 1) continue;
-      }
-      if (attempt === maxAttempts - 1) {
-        throw new VerificationError(
-          "verify.manifest-conflict",
-          "Verification manifest is locked by another writer. Retry after the concurrent mstar verify command finishes.",
-          { lock_path: lockPath, manifest_path: paths.manifestPath },
-        );
-      }
-      const delayMs = 15 + Math.floor(Math.random() * 20);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
-    }
-  }
-  if (fd === null) {
-    throw new VerificationError(
-      "verify.manifest-conflict",
-      "Verification manifest is locked by another writer. Retry after the concurrent mstar verify command finishes.",
-      { lock_path: lockPath, manifest_path: paths.manifestPath },
-    );
-  }
-  try {
-    return fn();
-  } finally {
-    try {
-      closeSync(fd);
-    } catch {
-    }
-    try {
-      unlinkSync(lockPath);
-    } catch {
-    }
-  }
-}
 
 function validateBaseStatusInput(
   baseStatus: BaseStatus | undefined,
@@ -578,88 +398,6 @@ function baseMissingRecovery(
   );
 }
 
-type SddBoundaryContext = {
-  harnessRoot: string;
-  workflowId: string;
-  planId?: string;
-};
-
-function normalizeForBoundaryCompare(value: string): string {
-  return process.platform === "darwin" || process.platform === "win32" ? value.toLowerCase() : value;
-}
-
-function isSameOrInsideDir(candidate: string, dir: string): boolean {
-  const rel = relative(normalizeForBoundaryCompare(dir), normalizeForBoundaryCompare(candidate));
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-}
-
-function realpathNearestAncestor(targetPath: string): string {
-  const trailing: string[] = [];
-  let cursor = resolve(targetPath);
-  while (!existsSync(cursor)) {
-    const parent = dirname(cursor);
-    if (parent === cursor) return resolve(targetPath);
-    trailing.unshift(basename(cursor));
-    cursor = parent;
-  }
-  try {
-    return join(realpathSync(cursor), ...trailing);
-  } catch {
-    return resolve(targetPath);
-  }
-}
-
-function sddBoundaryRoots(harnessRoot: string): string[] {
-  const lexicalHarness = resolve(harnessRoot);
-  const roots = new Set<string>([join(lexicalHarness, "sdd")]);
-  if (existsSync(lexicalHarness)) {
-    try {
-      roots.add(join(realpathSync(lexicalHarness), "sdd"));
-    } catch {
-    }
-  }
-  const lexicalSdd = join(lexicalHarness, "sdd");
-  if (existsSync(lexicalSdd)) {
-    try {
-      roots.add(realpathSync(lexicalSdd));
-    } catch {
-    }
-  }
-  return [...roots];
-}
-
-function sddBoundaryRecovery(ctx: SddBoundaryContext): string {
-  const resolvedHarness = resolve(ctx.harnessRoot);
-  const wf = ctx.workflowId.trim() || "<workflow-id>";
-  const trimmedPlan = ctx.planId?.trim() ?? "";
-  if (trimmedPlan !== "" && trimmedPlan !== wf) {
-    return `Store verification observations, captures, and blind verifier reports under ${join(resolvedHarness, "evidence", wf, trimmedPlan)}/{base,cp-<k>}/<attempt>/, then retry.`;
-  }
-  return `Store verification observations, captures, and blind verifier reports under ${join(resolvedHarness, "evidence", wf)}/{base,cp-<k>}/<attempt>/ (or ${join(resolvedHarness, "evidence", wf, "<plan-id>")}/{base,cp-<k>}/<attempt>/ when planId differs from workflowId), then retry.`;
-}
-
-function assertNotInsideSddDir(targetPath: string, ctx: SddBoundaryContext, field: string): void {
-  const sddRoots = sddBoundaryRoots(ctx.harnessRoot);
-  const lexicalTarget = resolve(targetPath);
-  const candidates = new Set<string>([lexicalTarget, realpathNearestAncestor(lexicalTarget)]);
-  if (existsSync(lexicalTarget)) {
-    try {
-      candidates.add(realpathSync(lexicalTarget));
-    } catch {
-    }
-  }
-  for (const candidate of candidates) {
-    for (const sddRoot of sddRoots) {
-      if (isSameOrInsideDir(candidate, sddRoot)) {
-        throw new VerificationError(
-          "verify.invalid-input",
-          `${field} must not resolve inside the SDD directory (${sddRoot}). ${sddBoundaryRecovery(ctx)}`,
-          { field, path: lexicalTarget, resolved_path: candidate, sdd_dir: sddRoot },
-        );
-      }
-    }
-  }
-}
 
 function assertPathInsideDir(
   targetPath: string,
@@ -819,73 +557,42 @@ function assertPrototypeRevisionMatches(
   }
 }
 
-function stripHtmlComments(text: string): string {
-  return text.replace(/<!--[\s\S]*?-->/g, "");
-}
-
-function extractLevel2SectionRaw(body: string, headingName: string): string[] | null {
-  const lines = body.split(/\r?\n/);
-  const inFence = fencedCodeTracker();
-  let collecting = false;
-  const collected: string[] = [];
-  for (const line of lines) {
-    const fenced = inFence(line);
-    if (!fenced) {
-      const heading = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
-      if (heading !== null) {
-        const level = heading[1]!.length;
-        const name = heading[2]!.trim();
-        if (!collecting && level === 2 && name === headingName) {
-          collecting = true;
-          continue;
-        }
-        if (collecting && level <= 2) {
-          break;
-        }
-      }
-    }
-    if (collecting) collected.push(line);
-  }
-  return collecting ? collected : null;
-}
-
-function extractLevel2SectionVisible(body: string, headingName: string): string[] | null {
-  const raw = extractLevel2SectionRaw(body, headingName);
-  if (raw === null) return null;
-  const cleaned = stripHtmlComments(raw.join("\n"));
-  const inFence = fencedCodeTracker();
-  const visible: string[] = [];
-  for (const line of cleaned.split(/\r?\n/)) {
-    if (inFence(line)) continue;
-    const trimmed = line.trim();
-    if (trimmed !== "") visible.push(trimmed);
-  }
-  return visible;
-}
-
-function isPlaceholder(value: string): boolean {
-  const trimmed = value.trim();
-  return trimmed === "" || /^<.*>$|^\[.*\]$/.test(trimmed);
-}
 
 function parseDeclaredCheckpoints(body: string, warnings?: string[]): string[] {
   const section = extractLevel2SectionVisible(body, "Verification Checkpoints");
   if (section === null) return [];
-  const pattern = /^\s*[-*+]\s+(CP\d+)\s*:\s*(\S.*)$/i;
+  const bulletPattern = /^\s*[-*+]\s+(CP\d+)\s*:\s*(\S.*)$/i;
+  const headingPattern = /^\s*#{3,6}\s+(CP\d+)\b/i;
+  const tableRowPattern = /^\s*\|\s*`?(CP\d+)`?\s*\|/i;
   const seen = new Set<string>();
   const checkpoints: string[] = [];
-  for (const line of section) {
-    const match = pattern.exec(line);
-    if (match === null) continue;
-    const id = match[1]!.toUpperCase();
-    const rest = match[2]!.trim();
-    const probeMatch = /(?:^|;)\s*probe\s*=\s*([^;]*)/i.exec(rest);
-    if (probeMatch !== null && isPlaceholder(probeMatch[1]!)) {
-      warnings?.push(`Checkpoint ${id} has an empty or placeholder probe= value under ## Verification Checkpoints.`);
-    }
+  const addId = (rawId: string): string => {
+    const id = rawId.toUpperCase();
     if (!seen.has(id)) {
       seen.add(id);
       checkpoints.push(id);
+    }
+    return id;
+  };
+  for (const line of section) {
+    const bulletMatch = bulletPattern.exec(line);
+    if (bulletMatch !== null) {
+      const id = addId(bulletMatch[1]!);
+      const rest = bulletMatch[2]!.trim();
+      const probeMatch = /(?:^|;)\s*probe\s*=\s*([^;]*)/i.exec(rest);
+      if (probeMatch !== null && isPlaceholder(probeMatch[1]!)) {
+        warnings?.push(`Checkpoint ${id} has an empty or placeholder probe= value under ## Verification Checkpoints.`);
+      }
+      continue;
+    }
+    const headingMatch = headingPattern.exec(line);
+    if (headingMatch !== null) {
+      addId(headingMatch[1]!);
+      continue;
+    }
+    const tableMatch = tableRowPattern.exec(line);
+    if (tableMatch !== null) {
+      addId(tableMatch[1]!);
     }
   }
   return checkpoints;
@@ -1156,21 +863,21 @@ function renderDigest(manifest: VerificationManifest, lang: ProcessLanguage = "e
     isZh ? "## \u9A8C\u8BC1\u5C1D\u8BD5" : "## Attempts",
     "",
     isZh
-      ? "| \u5C1D\u8BD5 ID | \u68C0\u67E5\u70B9 | CP SHA | \u5224\u5B9A | \u76F2\u5305 | \u62A5\u544A | \u6458\u8981 | \u53CD\u4F8B / \u7F3A\u53E3 | L4 \u8303\u56F4 | \u8BB0\u5F55\u65F6\u95F4 |"
-      : "| Attempt | CP | CP SHA | Verdict | Packet | Report | Summary | Counterexample / Gap | L4 Scope | Recorded At |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+      ? "| \u5C1D\u8BD5 ID | \u68C0\u67E5\u70B9 | CP SHA | \u5224\u5B9A | \u76F2\u5305 | \u62A5\u544A | \u6458\u8981 | \u53CD\u4F8B / \u7F3A\u53E3 | L4 \u8303\u56F4 | \u53EF\u8BC1\u4F2A\u8BC1\u636E | \u8BB0\u5F55\u65F6\u95F4 |"
+      : "| Attempt | CP | CP SHA | Verdict | Packet | Report | Summary | Counterexample / Gap | L4 Scope | Ability-to-Fail | Recorded At |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   if (manifest.attempts.length === 0) {
     lines.push(
       isZh
-        ? "| - | - | - | - | - | - | - | \u6682\u65E0\u8BB0\u5F55 | - | - |"
-        : "| - | - | - | - | - | - | - | No attempts recorded | - | - |",
+        ? "| - | - | - | - | - | - | - | \u6682\u65E0\u8BB0\u5F55 | - | - | - |"
+        : "| - | - | - | - | - | - | - | No attempts recorded | - | - | - |",
     );
   } else {
     for (const attempt of manifest.attempts) {
       const note = attempt.counterexample ?? attempt.gap ?? "-";
       lines.push(
-        `| ${cell(attempt.attempt_id)} | ${cell(attempt.cp)} | ${cell(attempt.cp_sha)} | ${cell(attempt.verdict)} | ${cell(attempt.packet_path)} | ${cell(attempt.report_path)} | ${cell(attempt.summary)} | ${cell(note)} | ${cell(attempt.reusable_l4_scope)} | ${cell(attempt.recorded_at)} |`,
+        `| ${cell(attempt.attempt_id)} | ${cell(attempt.cp)} | ${cell(attempt.cp_sha)} | ${cell(attempt.verdict)} | ${cell(attempt.packet_path)} | ${cell(attempt.report_path)} | ${cell(attempt.summary)} | ${cell(note)} | ${cell(attempt.reusable_l4_scope)} | ${cell(attempt.ability_to_fail ?? null)} | ${cell(attempt.recorded_at)} |`,
       );
     }
   }
@@ -1794,6 +1501,10 @@ function preparePlanManifestState(args: {
   } else {
     declaredCheckpoints = parseDeclaredCheckpoints(body, args.warnings);
     baseSha = baseSha ?? fallbackBaseSha;
+  }
+
+  if (surface === "behavioral") {
+    warnUnitOnlyBehavioralProbes(body, asyncConfig, cadence, args.workflowId, args.warnings);
   }
 
   return {
@@ -2508,6 +2219,18 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       });
     }
 
+    const summaryText = input.summary?.trim() || null;
+    if (manifest.verification_surface === "behavioral" && summaryText !== null) {
+      const summaryProbe = detectEmbeddedUnitOnlyRunner(summaryText);
+      if (summaryProbe.downgraded) {
+        warnings.push(
+          `Behavioral checkpoint ${cp} summary references a downgraded probe (${summaryProbe.reason}): "${redactVerificationSecrets(summaryProbe.matched ?? "")}". ` +
+          `Recover with a real built artifact, contract/integration test, or hermetic E2E probe via: ` +
+          `mstar verify journey --workflow ${input.workflowId} --scenario ${cp} --command "<hermetic-cmd>"`,
+        );
+      }
+    }
+
     const now = new Date().toISOString();
     const attempt: VerificationAttempt = {
       attempt_id: attemptId,
@@ -2516,12 +2239,13 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       verdict: input.verdict,
       packet_path: packetPath,
       report_path: reportPath,
-      summary: input.summary?.trim() || null,
+      summary: summaryText,
       base_observation_path: baseObservationPath,
       cp_observation_path: cpObservationPath,
       counterexample: input.counterexample?.trim() || null,
       gap: input.gap?.trim() || null,
       reusable_l4_scope: input.scope?.trim() || (input.verdict === "on-track" ? cp : null),
+      ability_to_fail: input.abilityToFail?.trim() || null,
       recorded_at: now,
     };
     manifest.attempts.push(attempt);
@@ -3259,3 +2983,7 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
     next,
   };
 }
+
+export * from "./verification-lock.js";
+export * from "./verification-probe.js";
+export * from "./verification-cockpit.js";

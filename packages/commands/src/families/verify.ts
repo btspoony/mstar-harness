@@ -3,16 +3,25 @@ import { LanguageConfigError, PROCESS_LANGUAGES, resolveProcessHarnessDir } from
 import type { ProcessLanguage } from "@mstar-harness/engine/kernel";
 import {
   BASE_STATUSES,
+  JOURNEY_COMMAND_TIMEOUT_MS,
+  JOURNEY_OUTCOMES,
   MEMO_DISPOSITIONS,
   VERIFICATION_VERDICTS,
   VerificationError,
+  bootstrapVerification,
+  buildHermeticJourneyEnv,
   buildVerificationPacket,
+  doctorVerification,
   initVerification,
   inspectVerification,
+  lockVerificationTests,
+  prepareJourneyExecution,
   recordVerification,
+  recordVerificationJourney,
   resolveSteeringMemo,
+  unlockVerificationTests,
 } from "@mstar-harness/engine/workflow";
-import type { BaseStatus, MemoDisposition, VerificationVerdict } from "@mstar-harness/engine/workflow";
+import type { BaseStatus, JourneyCommandResult, JourneyOutcome, MemoDisposition, VerificationVerdict } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
@@ -26,7 +35,18 @@ const absolutePath = z.string().superRefine((value, ctx) => {
   else if (!path.isAbsolute(trimmed)) ctx.addIssue("must be an absolute path");
 });
 
-const verbs = ["init", "packet", "record", "resolve-memo", "status"] as const;
+const verbs = [
+  "init",
+  "packet",
+  "record",
+  "resolve-memo",
+  "status",
+  "lock-tests",
+  "unlock-tests",
+  "bootstrap",
+  "doctor",
+  "journey",
+] as const;
 type VerifyVerb = (typeof verbs)[number];
 
 type VerifyInput = {
@@ -60,6 +80,19 @@ type VerifyInput = {
   disposition?: MemoDisposition;
   recoveryAttempt?: string;
   reason?: string;
+  paths?: string;
+  path?: string[];
+  all?: boolean;
+  actor?: string;
+  abilityToFail?: string;
+  projectDir?: string;
+  app?: string;
+  force?: boolean;
+  coveredPaths?: string;
+  scenario?: string;
+  command?: string;
+  outcome?: JourneyOutcome;
+  evidenceDir?: string;
   lang?: ProcessLanguage;
   harness?: string;
 };
@@ -121,6 +154,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     counterexample: z.string().optional(),
     gap: z.string().optional(),
     scope: z.string().optional(),
+    abilityToFail: z.string().optional(),
     lang: z.enum(PROCESS_LANGUAGES).optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
@@ -140,7 +174,57 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     planFile: absolutePath.optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
+  "lock-tests": z.object({
+    paths: z.string().optional(),
+    path: z.array(nonBlank).optional(),
+    reason: z.string().optional(),
+    harness: z.string().optional(),
+  }).strict() as z.ZodType<VerifyInput>,
+  "unlock-tests": z.object({
+    paths: z.string().optional(),
+    path: z.array(nonBlank).optional(),
+    all: z.boolean().optional(),
+    reason: z.string().optional(),
+    actor: nonBlank.optional(),
+    harness: z.string().optional(),
+  }).strict() as z.ZodType<VerifyInput>,
+  bootstrap: z.object({
+    projectDir: absolutePath.optional(),
+    app: nonBlank.optional(),
+    force: z.boolean().optional(),
+    harness: z.string().optional(),
+  }).strict() as z.ZodType<VerifyInput>,
+  doctor: z.object({
+    projectDir: absolutePath.optional(),
+    app: nonBlank.optional(),
+    coveredPaths: z.string().optional(),
+    harness: z.string().optional(),
+  }).strict() as z.ZodType<VerifyInput>,
+  journey: z.object({
+    workflow: nonBlank,
+    plan: nonBlank.optional(),
+    scenario: nonBlank,
+    command: nonBlank.optional(),
+    outcome: z.enum(JOURNEY_OUTCOMES).optional(),
+    abilityToFail: z.string().optional(),
+    evidenceDir: absolutePath.optional(),
+    summary: z.string().optional(),
+    counterexample: z.string().optional(),
+    cpSha: nonBlank.optional(),
+    lang: z.enum(PROCESS_LANGUAGES).optional(),
+    harness: z.string().optional(),
+  }).strict() as z.ZodType<VerifyInput>,
 };
+
+export const JOURNEY_STREAM_TAIL_BYTES = 256 * 1024;
+
+function splitCsvPaths(raw: string | undefined): string[] {
+  if (raw === undefined) return [];
+  return raw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+}
 
 function ok(id: string, data: unknown): CommandEnvelope {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
@@ -260,7 +344,17 @@ function failed(
                         ? "Correct the inputs and rerun mstar verify record --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --verdict <on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing>."
                         : id === "verify.resolve-memo"
                           ? "Correct the inputs and rerun mstar verify resolve-memo --workflow <workflow-id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
-                          : "Correct the inputs and rerun mstar verify status --workflow <workflow-id> [--plan <plan-id>].",
+                          : id === "verify.lock-tests"
+                            ? 'Correct the inputs and rerun mstar verify lock-tests --paths <p1,p2,...> --reason "<why>" (or repeat --path <path>).'
+                            : id === "verify.unlock-tests"
+                              ? 'Correct the inputs and rerun mstar verify unlock-tests --paths <path> --reason "<why>" (or repeat --path <path>, or --all --reason "<why>").'
+                              : id === "verify.bootstrap"
+                                ? "Correct the inputs and rerun mstar verify bootstrap --project-dir <abs-path> [--app <name>] [--force]."
+                                : id === "verify.doctor"
+                                  ? "Correct the inputs and rerun mstar verify doctor --project-dir <abs-path> [--app <name>] [--covered-paths <p1,p2,...>]."
+                                  : id === "verify.journey"
+                                    ? 'Correct the inputs and rerun mstar verify journey --workflow <workflow-id> --scenario <id> --command "<hermetic-cmd>" (or --outcome <passed|failed|blocked>).'
+                                    : "Correct the inputs and rerun mstar verify status --workflow <workflow-id> [--plan <plan-id>].",
   });
 }
 
@@ -290,6 +384,8 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
     ...(parsed.data.cpObservation === undefined ? {} : { cpObservation: trimOpt(parsed.data.cpObservation) }),
     ...(parsed.data.report === undefined ? {} : { report: trimOpt(parsed.data.report) }),
     ...(parsed.data.packet === undefined ? {} : { packet: trimOpt(parsed.data.packet) }),
+    ...(parsed.data.projectDir === undefined ? {} : { projectDir: trimOpt(parsed.data.projectDir) }),
+    ...(parsed.data.evidenceDir === undefined ? {} : { evidenceDir: trimOpt(parsed.data.evidenceDir) }),
   };
   let resolvedHarness: string | undefined;
   try {
@@ -368,6 +464,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.counterexample === undefined ? {} : { counterexample: data.counterexample }),
         ...(data.gap === undefined ? {} : { gap: data.gap }),
         ...(data.scope === undefined ? {} : { scope: data.scope }),
+        ...(data.abilityToFail === undefined ? {} : { abilityToFail: data.abilityToFail }),
         ...(data.lang === undefined ? {} : { lang: data.lang }),
         cwd: context.cwd,
       }));
@@ -382,6 +479,149 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.recoveryAttempt === undefined ? {} : { recoveryAttemptId: data.recoveryAttempt }),
         ...(data.reason === undefined ? {} : { reason: data.reason }),
         ...(data.lang === undefined ? {} : { lang: data.lang }),
+      }));
+    }
+    if (verb === "lock-tests") {
+      const requestedPaths = [...splitCsvPaths(data.paths), ...(data.path ?? [])];
+      return ok(id, lockVerificationTests({
+        harnessRoot,
+        paths: requestedPaths,
+        ...(data.reason === undefined ? {} : { reason: data.reason }),
+        cwd: context.cwd,
+      }));
+    }
+    if (verb === "unlock-tests") {
+      const requestedPaths = [...splitCsvPaths(data.paths), ...(data.path ?? [])];
+      return ok(id, unlockVerificationTests({
+        harnessRoot,
+        ...(requestedPaths.length === 0 ? {} : { paths: requestedPaths }),
+        ...(data.all === undefined ? {} : { all: data.all }),
+        reason: data.reason ?? "",
+        ...(data.actor === undefined ? {} : { actor: data.actor }),
+        cwd: context.cwd,
+      }));
+    }
+    if (verb === "bootstrap") {
+      return ok(id, bootstrapVerification({
+        harnessRoot,
+        ...(data.projectDir === undefined ? {} : { projectDir: data.projectDir }),
+        ...(data.app === undefined ? {} : { app: data.app }),
+        ...(data.force === undefined ? {} : { force: data.force }),
+        cwd: context.cwd,
+      }));
+    }
+    if (verb === "doctor") {
+      return ok(id, doctorVerification({
+        harnessRoot,
+        ...(data.projectDir === undefined ? {} : { projectDir: data.projectDir }),
+        ...(data.app === undefined ? {} : { app: data.app }),
+        ...(data.coveredPaths === undefined ? {} : { coveredPaths: splitCsvPaths(data.coveredPaths) }),
+        cwd: context.cwd,
+      }));
+    }
+    if (verb === "journey") {
+      let commandResult: JourneyCommandResult | undefined;
+      if (data.command !== undefined && data.command.trim() !== "") {
+        const prepared = prepareJourneyExecution({
+          harnessRoot,
+          workflowId: data.workflow ?? "",
+          ...(data.plan === undefined ? {} : { planId: data.plan }),
+          scenario: data.scenario ?? "",
+          command: data.command,
+          ...(data.outcome === undefined ? {} : { outcome: data.outcome }),
+          ...(data.evidenceDir === undefined ? {} : { evidenceDir: data.evidenceDir }),
+        });
+        if (prepared.trimmedCommand !== null) {
+          const timeoutController = new AbortController();
+          let timedOut = false;
+          let callerAborted = false;
+          let timer: NodeJS.Timeout | undefined;
+          const onCallerAbort = () => {
+            callerAborted = true;
+            if (timer !== undefined) {
+              clearTimeout(timer);
+              timer = undefined;
+            }
+            timeoutController.abort(context.signal.reason);
+          };
+          if (context.signal.aborted) {
+            callerAborted = true;
+            timeoutController.abort(context.signal.reason);
+          } else {
+            context.signal.addEventListener("abort", onCallerAbort, { once: true });
+            timer = setTimeout(() => {
+              timedOut = true;
+              timeoutController.abort(new Error(`journey command timed out after ${JOURNEY_COMMAND_TIMEOUT_MS}ms`));
+            }, JOURNEY_COMMAND_TIMEOUT_MS);
+            timer.unref();
+          }
+          try {
+            const spawned = await context.effects.spawn({
+              argv: ["sh", "-c", prepared.trimmedCommand],
+              cwd: context.cwd,
+              env: buildHermeticJourneyEnv(process.env),
+              stdinMode: "ignore",
+              signal: timeoutController.signal,
+              processGroup: true,
+              maxTailBytes: JOURNEY_STREAM_TAIL_BYTES,
+            });
+            if (callerAborted && !timedOut) {
+              throw Object.assign(new Error("process admission cancelled"), { code: "command.cancelled" });
+            }
+            const isTimedOut = timedOut || spawned.timeout !== undefined;
+            commandResult = {
+              exitCode: isTimedOut ? null : spawned.exitCode,
+              signal: spawned.signal,
+              stdout: spawned.stdout,
+              stderr: spawned.stderr,
+              timedOut: isTimedOut,
+              ...(isTimedOut ? { errorMessage: `Command timed out after ${JOURNEY_COMMAND_TIMEOUT_MS}ms` } : {}),
+            };
+          } catch (error) {
+            if (timedOut) {
+              commandResult = {
+                exitCode: null,
+                signal: null,
+                stdout: "",
+                stderr: "",
+                timedOut: true,
+                errorMessage: `Command timed out after ${JOURNEY_COMMAND_TIMEOUT_MS}ms`,
+              };
+            } else {
+              const err = error as { code?: string };
+              if (err?.code === "command.cancelled") throw error;
+              if (callerAborted) {
+                throw Object.assign(new Error("process admission cancelled"), { code: "command.cancelled" });
+              }
+              commandResult = {
+                exitCode: null,
+                signal: null,
+                stdout: "",
+                stderr: "",
+                errorMessage: error instanceof Error ? error.message : String(error),
+              };
+            }
+          } finally {
+            if (timer !== undefined) clearTimeout(timer);
+            context.signal.removeEventListener("abort", onCallerAbort);
+          }
+        }
+      }
+      return ok(id, recordVerificationJourney({
+        harnessRoot,
+        workflowId: data.workflow ?? "",
+        ...(data.plan === undefined ? {} : { planId: data.plan }),
+        scenario: data.scenario ?? "",
+        ...(data.command === undefined ? {} : { command: data.command }),
+        ...(data.outcome === undefined ? {} : { outcome: data.outcome }),
+        ...(data.abilityToFail === undefined ? {} : { abilityToFail: data.abilityToFail }),
+        ...(data.evidenceDir === undefined ? {} : { evidenceDir: data.evidenceDir }),
+        ...(data.summary === undefined ? {} : { summary: data.summary }),
+        ...(data.counterexample === undefined ? {} : { counterexample: data.counterexample }),
+        ...(data.cpSha === undefined ? {} : { cpSha: data.cpSha }),
+        ...(data.lang === undefined ? {} : { lang: data.lang }),
+        ...(commandResult === undefined ? {} : { commandResult }),
+        cwd: context.cwd,
       }));
     }
     return ok(id, inspectVerification({
@@ -403,7 +643,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
 
 const contract: Record<VerifyVerb, {
   path: string[];
-  options: { key: string; flags: string; required: boolean; help?: string }[];
+  options: { key: string; flags: string; required: boolean; variadic?: boolean; help?: string }[];
   effects: CommandDefinition["effects"];
   description: string;
 }> = {
@@ -474,6 +714,7 @@ const contract: Record<VerifyVerb, {
       { key: "counterexample", flags: "--counterexample <text>", required: false, help: "Observed counterexample recorded on a Steering Memo when drifting." },
       { key: "gap", flags: "--gap <text>", required: false, help: "Observed gap between expected and actual behavior." },
       { key: "scope", flags: "--scope <text>", required: false, help: "Affected slice or scope description recorded with the attempt." },
+      { key: "abilityToFail", flags: "--ability-to-fail <text>", required: false, help: "Falsifiable proof explaining how this verification check would fail on regression." },
       { key: "lang", flags: `--lang <${PROCESS_LANGUAGES.join("|")}>`, required: false, help: "Process language for generated verification artifacts (auto | zh | en)." },
       { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
@@ -505,6 +746,71 @@ const contract: Record<VerifyVerb, {
     ],
     effects: ["read"],
     description: "Inspect verification manifest state, disk-scanned open Steering Memos, soft-lint warnings, and next command hints.",
+  },
+  "lock-tests": {
+    path: ["verify", "lock-tests"],
+    options: [
+      { key: "paths", flags: "--paths <p1,p2,...>", required: false, help: "Comma-separated repository-relative or absolute paths to lock in .mstar/locked-paths.json." },
+      { key: "path", flags: "--path <path>", required: false, variadic: true, help: "Repeatable single path to lock in .mstar/locked-paths.json (can be combined with --paths)." },
+      { key: "reason", flags: "--reason <text>", required: false, help: "Reason recorded in .mstar/locked-paths.json for the tamper-lock." },
+      { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing locked-paths.json." },
+    ],
+    effects: ["read", "write"],
+    description: "Add validated repo-contained paths to <harness>/locked-paths.json to protect acceptance tests and contracts under tamper-lock.",
+  },
+  "unlock-tests": {
+    path: ["verify", "unlock-tests"],
+    options: [
+      { key: "paths", flags: "--paths <p1,p2,...>", required: false, help: "Comma-separated locked paths to remove from .mstar/locked-paths.json." },
+      { key: "path", flags: "--path <path>", required: false, variadic: true, help: "Repeatable single path to unlock in .mstar/locked-paths.json (can be combined with --paths)." },
+      { key: "all", flags: "--all", required: false, help: "Unlock all currently locked paths in .mstar/locked-paths.json." },
+      { key: "reason", flags: "--reason <text>", required: false, help: "Required audit rationale appended to unlocked_records[] for each unlocked path." },
+      { key: "actor", flags: "--actor <name>", required: false, help: "Actor recorded in unlocked_records[]; defaults to MSTAR_ACTOR, MSTAR_HOST_SESSION_ID, or operator." },
+      { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing locked-paths.json." },
+    ],
+    effects: ["read", "write"],
+    description: "Remove specified or all locked paths from <harness>/locked-paths.json and append an audit entry to unlocked_records[].",
+  },
+  bootstrap: {
+    path: ["verify", "bootstrap"],
+    options: [
+      { key: "projectDir", flags: "--project-dir <abs-path>", required: false, help: "Absolute path to the target project root (defaults to cwd or harness parent)." },
+      { key: "app", flags: "--app <name>", required: false, help: "Optional lowercase app slug for .agents/skills/verify-<app>/ (defaults to project directory basename)." },
+      { key: "force", flags: "--force", required: false, help: "Overwrite existing SKILL.md or features/README.md files when present." },
+      { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory." },
+    ],
+    effects: ["read", "write"],
+    description: "Scaffold a project-local .agents/skills/verify-<app>/ hermetic behavioral verification checklist and feature map without overwriting existing files unless --force is passed.",
+  },
+  doctor: {
+    path: ["verify", "doctor"],
+    options: [
+      { key: "projectDir", flags: "--project-dir <abs-path>", required: false, help: "Absolute path to the target project root (defaults to cwd or harness parent)." },
+      { key: "app", flags: "--app <name>", required: false, help: "Optional app slug under .agents/skills/verify-<app>/ (auto-discovers first verify-* directory when omitted)." },
+      { key: "coveredPaths", flags: "--covered-paths <p1,p2,...>", required: false, help: "Comma-separated repository paths to check for drift since sync_commit." },
+      { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory." },
+    ],
+    effects: ["read"],
+    description: "Run a read-only health check on .agents/skills/verify-<app>/ validating structure, sync_commit drift, and hermetic isolation cues.",
+  },
+  journey: {
+    path: ["verify", "journey"],
+    options: [
+      { key: "workflow", flags: "--workflow <id>", required: true, help: "Workflow id owning the verification evidence directory." },
+      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<workflow-id>/<plan-id>/ when distinct from --workflow." },
+      { key: "scenario", flags: "--scenario <id>", required: true, help: "Journey scenario id recorded as the verification checkpoint." },
+      { key: "command", flags: "--command <cmd>", required: false, help: "Hermetic behavioral command to execute (refuses pure unit-test runners targeting src/)." },
+      { key: "outcome", flags: `--outcome <${JOURNEY_OUTCOMES.join("|")}>`, required: false, help: "Explicit journey outcome (passed | failed | blocked); derived from --command exit status when omitted." },
+      { key: "abilityToFail", flags: "--ability-to-fail <text>", required: false, help: "Falsifiable proof explaining how this journey probe would fail on regression." },
+      { key: "evidenceDir", flags: "--evidence-dir <abs-path>", required: false, help: "Optional evidence directory outside sdd/ referenced in the recorded summary." },
+      { key: "summary", flags: "--summary <text>", required: false, help: "Optional short journey summary rendered in digest.md." },
+      { key: "counterexample", flags: "--counterexample <text>", required: false, help: "Observed counterexample recorded on the Steering Memo when failing." },
+      { key: "cpSha", flags: "--cp-sha <sha>", required: false, help: "Commit SHA verified by the journey; defaults to git rev-parse HEAD or unpinned." },
+      { key: "lang", flags: `--lang <${PROCESS_LANGUAGES.join("|")}>`, required: false, help: "Process language for generated verification artifacts (auto | zh | en)." },
+      { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
+    ],
+    effects: ["read", "write", "process"],
+    description: "Execute or record a hermetic journey scenario into the canonical verification manifest, rejecting unit-only probes and emitting a Steering Memo on failure.",
   },
 };
 

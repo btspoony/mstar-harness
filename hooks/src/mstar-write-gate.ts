@@ -53,10 +53,12 @@
 // \uXXXX string escapes to raw UTF-8 in the bundle, and the hook executes
 // under node, which decodes them correctly (bundle smoke renders the case).
 
+import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync, statSync, writeSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   canonicalizePath as canonicalizeExistingPath,
+  cleanGitEnv,
   displaySafe,
   readStdinJson,
   resolveGitToplevel,
@@ -74,6 +76,7 @@ import {
   harnessDocKindOfTarget,
   landedPathOf,
   resolveRepoEnforcement,
+  validateLockedPathsManifestObject,
   validateStatusWriteDoc,
   violationLine,
   type ExecutionWriteRoute,
@@ -95,9 +98,9 @@ const TAMPER_LOCK_MANIFEST_REL = ".mstar/locked-paths.json";
 const TAMPER_LOCK_MANIFEST_FIX =
   "repair or remove .mstar/locked-paths.json outside the implementation turn, or set MSTAR_WRITE_GATE=off";
 const TAMPER_LOCK_RECOVERY_LINE =
-  "Tamper-lock active: unlock by clearing MSTAR_LOCKED_PATHS or updating .mstar/locked-paths.json outside this turn, or disable for this session with MSTAR_WRITE_GATE=off.";
+  "Tamper-lock active: unlock with `mstar verify unlock-tests --paths <path> --reason \"<why>\"`, clear MSTAR_LOCKED_PATHS if env-locked, or disable for this session with MSTAR_WRITE_GATE=off.";
 const TAMPER_LOCK_MANIFEST_RECOVERY_LINE =
-  "Tamper-lock fail-closed: repair or remove .mstar/locked-paths.json outside the implementation turn, or disable for this session with MSTAR_WRITE_GATE=off.";
+  "Tamper-lock fail-closed: repair or remove .mstar/locked-paths.json outside the implementation turn (or unlock via `mstar verify unlock-tests --paths <path> --reason \"<why>\"` once valid), or disable for this session with MSTAR_WRITE_GATE=off.";
 const CASE_INSENSITIVE_FS = process.platform === "darwin" || process.platform === "win32";
 
 // ---------------------------------------------------------------------------
@@ -247,31 +250,151 @@ function hasManifestEntry(dir: string): boolean {
   }
 }
 
-function findAncestorManifestRoot(startDir: string): string | null {
-  let current = resolve(startDir);
-  for (;;) {
-    if (hasManifestEntry(current)) return current;
-    const parent = dirname(current);
-    if (parent === current) return null;
-    current = parent;
+function hasLinkedGitFile(dir: string): boolean {
+  try {
+    return lstatSync(join(dir, ".git")).isFile();
+  } catch {
+    return false;
   }
 }
 
-function resolveManifestRootForDir(dir: string, cache: Map<string, string | null>): string | null {
-  const existingDir = nearestExistingCanonicalDir(dir);
-  if (existingDir === null) return null;
-  const cacheKey = comparisonKey(existingDir);
-  if (cache.has(cacheKey)) return cache.get(cacheKey)!;
+interface AncestorLockHint {
+  ancestorManifest: string | null;
+  hasLinkedGit: boolean;
+}
 
-  const ancestorManifest = findAncestorManifestRoot(existingDir);
-  if (ancestorManifest === null) {
-    cache.set(cacheKey, null);
+function scanAncestorLockHints(startDir: string): AncestorLockHint {
+  let current = resolve(startDir);
+  let ancestorManifest: string | null = null;
+  let hasLinkedGit = false;
+  for (;;) {
+    if (ancestorManifest === null && hasManifestEntry(current)) {
+      ancestorManifest = current;
+    }
+    if (!hasLinkedGit && hasLinkedGitFile(current)) {
+      hasLinkedGit = true;
+    }
+    if (ancestorManifest !== null && hasLinkedGit) break;
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return { ancestorManifest, hasLinkedGit };
+}
+
+const GIT_COMMON_DIR_TIMEOUT_MS = 2000;
+
+interface TamperLockSource {
+  manifestRoot: string;
+  checkoutRoots: string[];
+}
+
+interface ResolvedManifestSources {
+  activeRoot: string | null;
+  sources: TamperLockSource[];
+}
+
+interface TamperLockCaches {
+  resolved: Map<string, ResolvedManifestSources>;
+  toplevel: Map<string, string | null>;
+  mainRoot: Map<string, string | null>;
+  manifest: Map<string, ManifestLockResult>;
+  config: Map<string, TamperLockConfig>;
+}
+
+function resolveMainWorktreeRoot(dir: string): string | null {
+  try {
+    const raw = execFileSync("git", ["-C", dir, "rev-parse", "--git-common-dir"], {
+      env: cleanGitEnv(),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: GIT_COMMON_DIR_TIMEOUT_MS,
+    }).trim();
+    if (raw === "") return null;
+    const commonDir = resolve(dir, raw);
+    if (basename(commonDir) !== ".git") return null;
+    return canonicalizeExistingPath(dirname(commonDir));
+  } catch {
     return null;
   }
+}
 
-  const resolvedRoot = resolveGitToplevel(existingDir) ?? ancestorManifest;
-  cache.set(cacheKey, resolvedRoot);
+function resolveGitToplevelCached(existingDir: string, cache: Map<string, string | null>): string | null {
+  const key = comparisonKey(existingDir);
+  if (cache.has(key)) return cache.get(key)!;
+  const resolvedRoot = resolveGitToplevel(existingDir);
+  cache.set(key, resolvedRoot);
   return resolvedRoot;
+}
+
+function resolveMainWorktreeRootCached(existingDir: string, cache: Map<string, string | null>): string | null {
+  const key = comparisonKey(existingDir);
+  if (cache.has(key)) return cache.get(key)!;
+  const resolvedRoot = resolveMainWorktreeRoot(existingDir);
+  cache.set(key, resolvedRoot);
+  return resolvedRoot;
+}
+
+function resolveManifestSourcesForDir(
+  dir: string,
+  caches: TamperLockCaches,
+): ResolvedManifestSources {
+  const existingDir = nearestExistingCanonicalDir(dir);
+  if (existingDir === null) return { activeRoot: null, sources: [] };
+  const dirKey = comparisonKey(existingDir);
+  const cached = caches.resolved.get(dirKey);
+  if (cached !== undefined) return cached;
+
+  const { ancestorManifest, hasLinkedGit } = scanAncestorLockHints(existingDir);
+  if (ancestorManifest === null && !hasLinkedGit) {
+    const empty: ResolvedManifestSources = { activeRoot: null, sources: [] };
+    caches.resolved.set(dirKey, empty);
+    return empty;
+  }
+
+  const toplevel = resolveGitToplevelCached(existingDir, caches.toplevel);
+  const mainRoot = toplevel !== null && hasLinkedGit
+    ? resolveMainWorktreeRootCached(existingDir, caches.mainRoot)
+    : null;
+  const sources: TamperLockSource[] = [];
+
+  if (toplevel !== null) {
+    const canonicalToplevel = canonicalizeExistingPath(toplevel);
+    const canonicalMainRoot = mainRoot !== null ? canonicalizeExistingPath(mainRoot) : null;
+    const isLinkedWorktree =
+      canonicalMainRoot !== null && comparisonKey(canonicalMainRoot) !== comparisonKey(canonicalToplevel);
+
+    if (hasManifestEntry(toplevel)) {
+      sources.push({ manifestRoot: toplevel, checkoutRoots: [toplevel] });
+    } else if (!isLinkedWorktree && ancestorManifest !== null) {
+      sources.push({ manifestRoot: ancestorManifest, checkoutRoots: [ancestorManifest] });
+    }
+
+    if (isLinkedWorktree && mainRoot !== null && hasManifestEntry(mainRoot)) {
+      sources.push({ manifestRoot: mainRoot, checkoutRoots: [toplevel, mainRoot] });
+    }
+    const result: ResolvedManifestSources = { activeRoot: toplevel, sources };
+    caches.resolved.set(dirKey, result);
+    return result;
+  }
+
+  if (ancestorManifest === null) {
+    const empty: ResolvedManifestSources = { activeRoot: null, sources: [] };
+    caches.resolved.set(dirKey, empty);
+    return empty;
+  }
+  sources.push({ manifestRoot: ancestorManifest, checkoutRoots: [ancestorManifest] });
+  const result: ResolvedManifestSources = { activeRoot: ancestorManifest, sources };
+  caches.resolved.set(dirKey, result);
+  return result;
+}
+
+function tamperLockSourceKey(source: TamperLockSource): string {
+  const manifestKey = comparisonKey(canonicalizeExistingPath(source.manifestRoot));
+  const checkoutKeys = source.checkoutRoots
+    .map((root) => comparisonKey(canonicalizeExistingPath(root)))
+    .join("|");
+  return `${manifestKey}::${checkoutKeys}`;
 }
 
 function isInsideRelative(rel: string): boolean {
@@ -349,65 +472,65 @@ function readManifestLock(checkoutRoot: string): ManifestLockResult {
     return { kind: "invalid", detail: error instanceof Error ? error.message : String(error) };
   }
 
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { kind: "invalid", detail: "manifest root must be a JSON object" };
+  const validated = validateLockedPathsManifestObject(parsed);
+  if (!validated.ok) {
+    return { kind: "invalid", detail: validated.detail };
   }
-  const record = parsed as Record<string, unknown>;
-  if (!Array.isArray(record.paths)) {
-    return { kind: "invalid", detail: "manifest field paths must be an array of non-empty strings" };
-  }
-  const paths: string[] = [];
-  for (const item of record.paths) {
-    if (typeof item !== "string" || item.trim() === "") {
-      return { kind: "invalid", detail: "every entry in paths must be a non-empty string" };
-    }
-    paths.push(item.trim());
-  }
-  if (record.reason !== undefined && typeof record.reason !== "string") {
-    return { kind: "invalid", detail: "manifest field reason must be a string when provided" };
-  }
-  const trimmedReason = typeof record.reason === "string" ? record.reason.trim() : "";
+  const trimmedReason = validated.reason.trim();
   return {
     kind: "valid",
-    paths,
+    paths: validated.paths,
     reason: trimmedReason !== "" ? trimmedReason : "listed in .mstar/locked-paths.json",
     manifestPath,
   };
 }
 
-function loadManifestLockConfig(checkoutRoot: string): TamperLockConfig {
-  const manifest = readManifestLock(checkoutRoot);
-  if (manifest.kind === "invalid") {
-    return { kind: "invalid-manifest", detail: manifest.detail };
-  }
-  if (manifest.kind === "absent" || manifest.paths.length === 0) {
-    return { kind: "inactive" };
-  }
-
-  const entries: TamperLockEntry[] = [];
-  try {
-    for (const rawEntry of manifest.paths) {
-      entries.push(buildLockEntry(rawEntry, checkoutRoot, manifest.reason));
-    }
-    entries.push(
-      buildLockEntry(manifest.manifestPath, checkoutRoot, "tamper-lock manifest self-protection"),
-    );
-  } catch (error) {
-    if (error instanceof SymlinkResolutionError) {
-      return { kind: "symlink-refused", code: error.code, message: error.message };
-    }
-    throw error;
-  }
-
-  return { kind: "active", entries };
-}
-
-function loadManifestLockCached(checkoutRoot: string, cache: Map<string, TamperLockConfig>): TamperLockConfig {
-  const cacheKey = comparisonKey(canonicalizeExistingPath(checkoutRoot));
+function readManifestLockCached(manifestRoot: string, cache: Map<string, ManifestLockResult>): ManifestLockResult {
+  const cacheKey = comparisonKey(canonicalizeExistingPath(manifestRoot));
   const cached = cache.get(cacheKey);
   if (cached !== undefined) return cached;
-  const loaded = loadManifestLockConfig(checkoutRoot);
+  const loaded = readManifestLock(manifestRoot);
   cache.set(cacheKey, loaded);
+  return loaded;
+}
+
+function loadManifestSourceConfig(source: TamperLockSource, caches: TamperLockCaches): TamperLockConfig {
+  const cacheKey = tamperLockSourceKey(source);
+  const cached = caches.config.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  const manifest = readManifestLockCached(source.manifestRoot, caches.manifest);
+  let loaded: TamperLockConfig;
+  if (manifest.kind === "invalid") {
+    loaded = { kind: "invalid-manifest", detail: manifest.detail };
+  } else if (manifest.kind === "absent" || manifest.paths.length === 0) {
+    loaded = { kind: "inactive" };
+  } else {
+    const entries: TamperLockEntry[] = [];
+    const seenRoots = new Set<string>();
+    try {
+      for (const checkoutRoot of source.checkoutRoots) {
+        const rootKey = comparisonKey(canonicalizeExistingPath(checkoutRoot));
+        if (seenRoots.has(rootKey)) continue;
+        seenRoots.add(rootKey);
+        for (const rawEntry of manifest.paths) {
+          entries.push(buildLockEntry(rawEntry, checkoutRoot, manifest.reason));
+        }
+      }
+      entries.push(
+        buildLockEntry(manifest.manifestPath, source.manifestRoot, "tamper-lock manifest self-protection"),
+      );
+      loaded = { kind: "active", entries };
+    } catch (error) {
+      if (error instanceof SymlinkResolutionError) {
+        loaded = { kind: "symlink-refused", code: error.code, message: error.message };
+      } else {
+        throw error;
+      }
+    }
+  }
+
+  caches.config.set(cacheKey, loaded);
   return loaded;
 }
 
@@ -601,28 +724,44 @@ try {
     resolve(isAbsolute(rawPath) ? rawPath : join(cwd, rawPath)),
   );
 
-  const dirRootCache = new Map<string, string | null>();
-  const manifestConfigCache = new Map<string, TamperLockConfig>();
+  const caches: TamperLockCaches = {
+    resolved: new Map(),
+    toplevel: new Map(),
+    mainRoot: new Map(),
+    manifest: new Map(),
+    config: new Map(),
+  };
 
   const envPaths = parseEnvLockedPaths(process.env.MSTAR_LOCKED_PATHS);
-  const cwdManifestRoot = resolveManifestRootForDir(cwd, dirRootCache);
+  const cwdResolved = resolveManifestSourcesForDir(cwd, caches);
+  const cwdManifestRoot = cwdResolved.sources.length > 0 ? cwdResolved.activeRoot : null;
   const cwdCheckoutRoot =
-    envPaths.length > 0 ? (resolveGitToplevel(cwd) ?? cwdManifestRoot ?? resolve(cwd)) : cwdManifestRoot;
+    envPaths.length > 0
+      ? (cwdResolved.activeRoot ??
+        resolveGitToplevelCached(nearestExistingCanonicalDir(cwd) ?? resolve(cwd), caches.toplevel) ??
+        resolve(cwd))
+      : cwdManifestRoot;
   const canonicalCwdRoot = cwdCheckoutRoot !== null ? canonicalizeExistingPath(cwdCheckoutRoot) : null;
 
+  const cwdSourceKeys = new Set<string>();
   let cwdManifestEntries: TamperLockEntry[] = [];
   let envEntries: TamperLockEntry[] = [];
   if (cwdCheckoutRoot !== null && canonicalCwdRoot !== null) {
-    const cwdManifestConfig = loadManifestLockCached(cwdCheckoutRoot, manifestConfigCache);
-    if (cwdManifestConfig.kind === "invalid-manifest") {
-      const firstDisplay = displayTargetInRoot(resolvedTargets[0]!, cwdCheckoutRoot, canonicalCwdRoot);
-      blockTamperLockManifestInvalid(toolName, firstDisplay, cwdManifestConfig.detail);
+    for (const source of cwdResolved.sources) {
+      cwdSourceKeys.add(tamperLockSourceKey(source));
+      const sourceConfig = loadManifestSourceConfig(source, caches);
+      if (sourceConfig.kind === "invalid-manifest") {
+        const firstDisplay = displayTargetInRoot(resolvedTargets[0]!, cwdCheckoutRoot, canonicalCwdRoot);
+        blockTamperLockManifestInvalid(toolName, firstDisplay, sourceConfig.detail);
+      }
+      if (sourceConfig.kind === "symlink-refused") {
+        const firstDisplay = displayTargetInRoot(resolvedTargets[0]!, cwdCheckoutRoot, canonicalCwdRoot);
+        blockTamperLockSymlinkRefused(toolName, firstDisplay, sourceConfig.code, sourceConfig.message);
+      }
+      if (sourceConfig.kind === "active") {
+        cwdManifestEntries.push(...sourceConfig.entries);
+      }
     }
-    if (cwdManifestConfig.kind === "symlink-refused") {
-      const firstDisplay = displayTargetInRoot(resolvedTargets[0]!, cwdCheckoutRoot, canonicalCwdRoot);
-      blockTamperLockSymlinkRefused(toolName, firstDisplay, cwdManifestConfig.code, cwdManifestConfig.message);
-    }
-    if (cwdManifestConfig.kind === "active") cwdManifestEntries = cwdManifestConfig.entries;
 
     if (envPaths.length > 0) {
       try {
@@ -664,25 +803,24 @@ try {
     }
 
     const targetProbeDir = isExistingDirectory(landedTarget) ? landedTarget : dirname(landedTarget);
-    const targetManifestRoot = resolveManifestRootForDir(targetProbeDir, dirRootCache);
-    if (targetManifestRoot !== null) {
-      const canonicalTargetRoot = canonicalizeExistingPath(targetManifestRoot);
-      const sameAsCwdRoot =
-        canonicalCwdRoot !== null && comparisonKey(canonicalTargetRoot) === comparisonKey(canonicalCwdRoot);
-      if (!sameAsCwdRoot) {
-        const targetConfig = loadManifestLockCached(targetManifestRoot, manifestConfigCache);
+    const targetResolved = resolveManifestSourcesForDir(targetProbeDir, caches);
+    if (targetResolved.activeRoot !== null && targetResolved.sources.length > 0) {
+      const canonicalTargetRoot = canonicalizeExistingPath(targetResolved.activeRoot);
+      for (const source of targetResolved.sources) {
+        if (cwdSourceKeys.has(tamperLockSourceKey(source))) continue;
+        const targetConfig = loadManifestSourceConfig(source, caches);
         if (targetConfig.kind === "invalid-manifest") {
-          const display = displayTargetInRoot(targetPath, targetManifestRoot, canonicalTargetRoot);
+          const display = displayTargetInRoot(targetPath, targetResolved.activeRoot, canonicalTargetRoot);
           blockTamperLockManifestInvalid(toolName, display, targetConfig.detail);
         }
         if (targetConfig.kind === "symlink-refused") {
-          const display = displayTargetInRoot(targetPath, targetManifestRoot, canonicalTargetRoot);
+          const display = displayTargetInRoot(targetPath, targetResolved.activeRoot, canonicalTargetRoot);
           blockTamperLockSymlinkRefused(toolName, display, targetConfig.code, targetConfig.message);
         }
         if (targetConfig.kind === "active") {
           const targetMatch = matchesTamperLock(landedTarget, targetConfig.entries);
           if (targetMatch !== null) {
-            const display = displayTargetInRoot(targetPath, targetManifestRoot, canonicalTargetRoot);
+            const display = displayTargetInRoot(targetPath, targetResolved.activeRoot, canonicalTargetRoot);
             blockTamperLock(toolName, display, targetMatch.reason);
           }
         }

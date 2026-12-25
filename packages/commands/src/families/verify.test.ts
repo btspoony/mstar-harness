@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { executeCommand, getVerifyCommandDefinitions, isCoordinatorSeatCommand } from "../index.js";
 import { foldedFamilyToolName } from "../coordinator-seat.js";
+import { spawnProcess } from "../effects/process.js";
+import { JOURNEY_STREAM_TAIL_BYTES } from "./verify.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
 const tempDirs: string[] = [];
@@ -138,7 +140,11 @@ function fixture(): {
   };
 }
 
-function invocation(cwd: string, controlRoot: string | null = null): InvocationContext {
+function invocation(
+  cwd: string,
+  controlRoot: string | null = null,
+  spawnImpl?: InvocationContext["effects"]["spawn"],
+): InvocationContext {
   return {
     cwd,
     controlRoot,
@@ -146,7 +152,10 @@ function invocation(cwd: string, controlRoot: string | null = null): InvocationC
     signal: new AbortController().signal,
     effects: {
       async readInput() { return ""; },
-      async spawn() { throw new Error("verify verbs must not spawn a process"); },
+      async spawn(req) {
+        if (spawnImpl !== undefined) return spawnImpl(req);
+        throw new Error("verify verbs must not spawn a process");
+      },
       async startDashboard() { throw new Error("dashboard is unavailable in this test"); },
       async startView() { throw new Error("viewer is unavailable in this test"); },
       async openBrowser() { throw new Error("browser is unavailable in this test"); },
@@ -1307,5 +1316,489 @@ describe("verify command family", () => {
         expect(String(refused.details?.recovery ?? "")).not.toContain("mstar verify status");
       }
     });
+  });
+
+  test("verify.lock-tests locks repo-contained paths, supports repeatable --path, and refuses traversal", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    writeFileSync(path.join(f.root, "a.test.ts"), "export {};\n", "utf8");
+    writeFileSync(path.join(f.root, "b.test.ts"), "export {};\n", "utf8");
+    writeFileSync(path.join(f.root, "c.test.ts"), "export {};\n", "utf8");
+
+    const locked = await executeCommand("verify.lock-tests", {
+      paths: "a.test.ts, b.test.ts",
+      path: ["c.test.ts"],
+      reason: "locked acceptance contract for plan P-001",
+      harness: f.harness,
+    }, ctx);
+    expect(locked.status).toBe("ok");
+    const lockedData = dataOf(locked);
+    expect(lockedData.added).toEqual(["a.test.ts", "b.test.ts", "c.test.ts"]);
+    expect(lockedData.manifest).toEqual({
+      paths: ["a.test.ts", "b.test.ts", "c.test.ts"],
+      reason: "locked acceptance contract for plan P-001",
+    });
+
+    const traversal = await executeCommand("verify.lock-tests", {
+      paths: "../outside.test.ts",
+      harness: f.harness,
+    }, ctx);
+    expect(traversal.status).toBe("refused");
+    expect(traversal.code).toBe("verify.invalid-input");
+    expect(traversal.exitCode).toBe(1);
+    expect(recoveryOf(traversal)).toContain("mstar verify lock-tests");
+
+    const lockDef = getVerifyCommandDefinitions().find((entry) => entry.id === "verify.lock-tests");
+    expect(lockDef?.cli.options.some((opt) => opt.flags === "--paths <p1,p2,...>")).toBe(true);
+    expect(lockDef?.cli.options.some((opt) => opt.flags === "--path <path>" && opt.variadic === true)).toBe(true);
+
+    const badInput = await executeCommand("verify.lock-tests", {
+      path: [""],
+      harness: f.harness,
+    }, ctx);
+    expect(badInput.code).toBe("command.invalid-input");
+  });
+
+  test("verify.unlock-tests requires --reason, unlocks matching paths or --all, and records audit entries", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    await executeCommand("verify.lock-tests", {
+      paths: "a.test.ts,b.test.ts",
+      reason: "lock for plan P-001",
+      harness: f.harness,
+    }, ctx);
+
+    const missingReason = await executeCommand("verify.unlock-tests", {
+      paths: "a.test.ts",
+      harness: f.harness,
+    }, ctx);
+    expect(missingReason.status).toBe("refused");
+    expect(missingReason.code).toBe("verify.invalid-input");
+    expect(missingReason.exitCode).toBe(1);
+    expect(recoveryOf(missingReason)).toContain('mstar verify unlock-tests --paths <path> --reason "<why>"');
+
+    const partial = await executeCommand("verify.unlock-tests", {
+      paths: "a.test.ts",
+      reason: "contract expanded per revised G1",
+      actor: "pm",
+      harness: f.harness,
+    }, ctx);
+    expect(partial.status).toBe("ok");
+    const partialData = dataOf(partial) as {
+      unlocked: string[];
+      manifest: { paths: string[]; unlocked_records: Array<{ path: string; reason: string; actor: string; timestamp: string }> };
+    };
+    expect(partialData.unlocked).toEqual(["a.test.ts"]);
+    expect(partialData.manifest.paths).toEqual(["b.test.ts"]);
+    expect(partialData.manifest.unlocked_records).toHaveLength(1);
+    expect(partialData.manifest.unlocked_records[0]).toMatchObject({
+      path: "a.test.ts",
+      reason: "contract expanded per revised G1",
+      actor: "pm",
+    });
+
+    const all = await executeCommand("verify.unlock-tests", {
+      all: true,
+      reason: "plan P-001 completed",
+      actor: "pm",
+      harness: f.harness,
+    }, ctx);
+    expect(all.status).toBe("ok");
+    const allData = dataOf(all) as { unlocked: string[]; manifest: { paths: string[]; unlocked_records: unknown[] } };
+    expect(allData.unlocked).toEqual(["b.test.ts"]);
+    expect(allData.manifest.paths).toEqual([]);
+    expect(allData.manifest.unlocked_records).toHaveLength(2);
+
+    await executeCommand("verify.lock-tests", {
+      path: ["c.test.ts", "d.test.ts"],
+      reason: "lock repeatable",
+      harness: f.harness,
+    }, ctx);
+    const unlockDef = getVerifyCommandDefinitions().find((entry) => entry.id === "verify.unlock-tests");
+    expect(unlockDef?.cli.options.some((opt) => opt.flags === "--path <path>" && opt.variadic === true)).toBe(true);
+    const repeatable = await executeCommand("verify.unlock-tests", {
+      paths: "c.test.ts",
+      path: ["d.test.ts"],
+      reason: "unlock repeatable",
+      actor: "pm",
+      harness: f.harness,
+    }, ctx);
+    expect(repeatable.status).toBe("ok");
+    expect((dataOf(repeatable) as { unlocked: string[] }).unlocked).toEqual(["c.test.ts", "d.test.ts"]);
+
+    const badInput = await executeCommand("verify.unlock-tests", {
+      actor: "",
+      harness: f.harness,
+    }, ctx);
+    expect(badInput.code).toBe("command.invalid-input");
+  });
+
+  test("verify.record stores --ability-to-fail and renders it in digest.md", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+
+    const rec = await executeCommand("verify.record", {
+      workflow: "wf-atf",
+      cp: "CP1",
+      verdict: "on-track",
+      summary: "checked flow",
+      abilityToFail: "fails when HTTP status deviates from 200",
+      harness: f.harness,
+    }, ctx);
+    expect(rec.status).toBe("ok");
+    const recData = dataOf(rec) as { attempt: { ability_to_fail: string | null }; digest_path: string };
+    expect(recData.attempt.ability_to_fail).toBe("fails when HTTP status deviates from 200");
+    const digest = readFileSync(recData.digest_path, "utf8");
+    expect(digest).toContain("Ability-to-Fail");
+    expect(digest).toContain("fails when HTTP status deviates from 200");
+  });
+
+  test("verify.bootstrap scaffolds verify-<app>, skips existing files without --force, and overwrites with --force", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+
+    const badInput = await executeCommand("verify.bootstrap", {
+      projectDir: "relative/path",
+      harness: f.harness,
+    }, ctx);
+    expect(badInput.code).toBe("command.invalid-input");
+
+    const bad = await executeCommand("verify.bootstrap", {
+      projectDir: f.root,
+      app: "../escape",
+      harness: f.harness,
+    }, ctx);
+    expect(bad.status).toBe("refused");
+    expect(bad.code).toBe("verify.invalid-input");
+
+    const first = await executeCommand("verify.bootstrap", {
+      projectDir: f.root,
+      app: "SampleApp",
+      harness: f.harness,
+    }, ctx);
+    expect(first.status).toBe("ok");
+    const firstData = dataOf(first) as { app: string; skill_name: string; created: string[]; skipped: string[]; target_dir: string };
+    expect(firstData.app).toBe("sampleapp");
+    expect(firstData.skill_name).toBe("verify-sampleapp");
+    expect(firstData.created).toHaveLength(2);
+
+    const skillPath = path.join(firstData.target_dir, "SKILL.md");
+    writeFileSync(skillPath, "keep-me\n", "utf8");
+
+    const second = await executeCommand("verify.bootstrap", {
+      projectDir: f.root,
+      app: "sampleapp",
+      harness: f.harness,
+    }, ctx);
+    expect(second.status).toBe("ok");
+    const secondData = dataOf(second) as { created: string[]; skipped: string[]; conflicts: string[]; warnings: string[] };
+    expect(secondData.created).toEqual([]);
+    expect(secondData.conflicts).toContain(skillPath);
+    expect(secondData.warnings.some((w) => w.includes("--force"))).toBe(true);
+    expect(readFileSync(skillPath, "utf8")).toBe("keep-me\n");
+
+    const forced = await executeCommand("verify.bootstrap", {
+      projectDir: f.root,
+      app: "sampleapp",
+      force: true,
+      harness: f.harness,
+    }, ctx);
+    expect(forced.status).toBe("ok");
+    expect((dataOf(forced) as { created: string[] }).created).toHaveLength(2);
+    expect(readFileSync(skillPath, "utf8")).toContain("sync_commit:");
+  });
+
+  test("verify.doctor reports missing and scaffolded verify-<app> state", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+
+    const missing = await executeCommand("verify.doctor", {
+      projectDir: f.root,
+      app: "doctorapp",
+      harness: f.harness,
+    }, ctx);
+    expect(missing.status).toBe("ok");
+    const missingData = dataOf(missing) as { ok: boolean; next: string[][] };
+    expect(missingData.ok).toBe(false);
+    expect(missingData.next[0]).toContain("bootstrap");
+
+    const bad = await executeCommand("verify.doctor", {
+      projectDir: f.root,
+      app: "../escape",
+      harness: f.harness,
+    }, ctx);
+    expect(bad.status).toBe("refused");
+    expect(bad.code).toBe("verify.invalid-input");
+
+    await executeCommand("verify.bootstrap", {
+      projectDir: f.root,
+      app: "doctorapp",
+      harness: f.harness,
+    }, ctx);
+
+    const found = await executeCommand("verify.doctor", {
+      projectDir: f.root,
+      harness: f.harness,
+    }, ctx);
+    expect(found.status).toBe("ok");
+    const foundData = dataOf(found) as { app: string; checks: Array<{ id: string; ok: boolean }> };
+    expect(foundData.app).toBe("doctorapp");
+    expect(foundData.checks.find((c) => c.id === "skill-md")?.ok).toBe(true);
+    expect(foundData.checks.find((c) => c.id === "isolation-cues")?.ok).toBe(true);
+  });
+
+  test("verify.journey runs hermetic commands, refuses unit-only probes, records ability-to-fail, and emits memos on failure", async () => {
+    const f = fixture();
+    const spawnCalls: Array<{
+      argv: readonly string[];
+      cwd: string;
+      env: Readonly<Record<string, string>>;
+      processGroup?: boolean;
+      maxTailBytes?: number;
+    }> = [];
+    const ctx = invocation(f.root, null, async (req) => {
+      spawnCalls.push({
+        argv: req.argv,
+        cwd: req.cwd,
+        env: req.env,
+        processGroup: req.processGroup,
+        maxTailBytes: req.maxTailBytes,
+      });
+      return spawnProcess(req);
+    });
+
+    const journeyDef = getVerifyCommandDefinitions().find((entry) => entry.id === "verify.journey");
+    expect(journeyDef?.effects).toContain("process");
+
+    const badInput = await executeCommand("verify.journey", {
+      workflow: "wf-j-cmd",
+      scenario: "",
+      harness: f.harness,
+    }, ctx);
+    expect(badInput.code).toBe("command.invalid-input");
+    expect(spawnCalls).toHaveLength(0);
+
+    const badWorkflow = await executeCommand("verify.journey", {
+      workflow: "../escape",
+      scenario: "S1",
+      command: "echo ok",
+      harness: f.harness,
+    }, ctx);
+    expect(badWorkflow.status).toBe("refused");
+    expect(badWorkflow.code).toBe("verify.invalid-input");
+    expect(spawnCalls).toHaveLength(0);
+
+    const refused = await executeCommand("verify.journey", {
+      workflow: "wf-j-cmd",
+      scenario: "S1",
+      command: "bun test packages/engine/src/unit.test.ts",
+      harness: f.harness,
+    }, ctx);
+    expect(refused.status).toBe("refused");
+    expect(refused.code).toBe("verify.invalid-input");
+    expect(spawnCalls).toHaveLength(0);
+
+    const sddDir = path.join(f.harness, "sdd", "bad");
+    mkdirSync(sddDir, { recursive: true });
+    const badEvidence = await executeCommand("verify.journey", {
+      workflow: "wf-j-cmd",
+      scenario: "S1",
+      command: "echo ok",
+      evidenceDir: sddDir,
+      harness: f.harness,
+    }, ctx);
+    expect(badEvidence.status).toBe("refused");
+    expect(badEvidence.code).toBe("verify.invalid-input");
+    expect(spawnCalls).toHaveLength(0);
+
+    const savedGitDir = process.env.GIT_DIR;
+    process.env.GIT_DIR = "/tmp/should-be-stripped";
+    try {
+      const passed = await executeCommand("verify.journey", {
+        workflow: "wf-j-cmd",
+        scenario: "S1",
+        command: 'test "$MSTAR_HERMETIC" = "1" && test -z "${GIT_DIR:-}" && echo ok',
+        abilityToFail: "fails when MSTAR_HERMETIC is unset",
+        harness: f.harness,
+      }, ctx);
+      expect(passed.status).toBe("ok");
+      const passedData = dataOf(passed) as { outcome: string; exit_code: number; ability_to_fail: string | null; memo: unknown };
+      expect(passedData.outcome).toBe("passed");
+      expect(passedData.exit_code).toBe(0);
+      expect(passedData.ability_to_fail).toBe("fails when MSTAR_HERMETIC is unset");
+      expect(passedData.memo).toBeNull();
+      expect(spawnCalls).toHaveLength(1);
+      expect(spawnCalls[0]?.argv).toEqual(["sh", "-c", 'test "$MSTAR_HERMETIC" = "1" && test -z "${GIT_DIR:-}" && echo ok']);
+      expect(spawnCalls[0]?.cwd).toBe(f.root);
+      expect(spawnCalls[0]?.env.MSTAR_HERMETIC).toBe("1");
+      expect(spawnCalls[0]?.env.GIT_DIR).toBeUndefined();
+      expect(spawnCalls[0]?.processGroup).toBe(true);
+      expect(spawnCalls[0]?.maxTailBytes).toBe(JOURNEY_STREAM_TAIL_BYTES);
+    } finally {
+      if (savedGitDir === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = savedGitDir;
+    }
+
+    const failed = await executeCommand("verify.journey", {
+      workflow: "wf-j-cmd",
+      scenario: "S2",
+      command: "echo broken >&2 && exit 2",
+      abilityToFail: "exits 2 on regression",
+      harness: f.harness,
+    }, ctx);
+    expect(failed.status).toBe("ok");
+    const failedData = dataOf(failed) as { outcome: string; exit_code: number; memo: { memo_id: string } | null; digest_path: string };
+    expect(failedData.outcome).toBe("failed");
+    expect(failedData.exit_code).toBe(2);
+    expect(failedData.memo).not.toBeNull();
+    expect(readFileSync(failedData.digest_path, "utf8")).toContain("exits 2 on regression");
+
+    const contradicted = await executeCommand("verify.journey", {
+      workflow: "wf-j-cmd",
+      scenario: "S3",
+      command: "echo fail >&2 && exit 4",
+      outcome: "passed",
+      harness: f.harness,
+    }, ctx);
+    expect(contradicted.status).toBe("refused");
+    expect(contradicted.code).toBe("verify.invalid-input");
+    expect(String((contradicted as { message?: string }).message ?? "")).toContain("--outcome passed");
+  });
+
+  test("verify.journey routes through shared spawnProcess with process-group termination and bounded tail", async () => {
+    const f = fixture();
+    const isAlive = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const capturedOptions: Array<{ processGroup?: boolean; maxTailBytes?: number }> = [];
+    const fakeCtx = invocation(f.root, null, async (req) => {
+      capturedOptions.push({ processGroup: req.processGroup, maxTailBytes: req.maxTailBytes });
+      return { exitCode: 0, signal: null, stdout: "ok", stderr: "" };
+    });
+    const fakeRes = await executeCommand("verify.journey", {
+      workflow: "wf-j-opts",
+      scenario: "S1",
+      command: "echo ok",
+      harness: f.harness,
+    }, fakeCtx);
+    expect(fakeRes.status).toBe("ok");
+    expect(capturedOptions).toEqual([{ processGroup: true, maxTailBytes: JOURNEY_STREAM_TAIL_BYTES }]);
+
+    const abortPidFile = path.join(f.root, "journey-grandchild-abort.pid");
+    const controller = new AbortController();
+    const journeyCtx: InvocationContext = {
+      ...invocation(f.root, null, spawnProcess),
+      signal: controller.signal,
+    };
+    const started = Date.now();
+    const abortTimer = setTimeout(() => controller.abort(new Error("stop")), 150);
+    try {
+      const aborted = await executeCommand("verify.journey", {
+        workflow: "wf-j-abort",
+        scenario: "S1",
+        command: `(sleep 60) & echo $! > "${abortPidFile}"; wait`,
+        harness: f.harness,
+      }, journeyCtx);
+      expect(aborted.code).toBe("command.cancelled");
+    } finally {
+      clearTimeout(abortTimer);
+    }
+    expect(Date.now() - started).toBeLessThan(5000);
+    const abortPid = Number(readFileSync(abortPidFile, "utf8").trim());
+    expect(Number.isInteger(abortPid) && abortPid > 0).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(isAlive(abortPid)).toBe(false);
+
+    let capturedNoisyStdout = "";
+    const noisyRes = await executeCommand("verify.journey", {
+      workflow: "wf-j-noisy",
+      scenario: "S1",
+      command: `${JSON.stringify(process.execPath)} -e 'for (let i = 0; i < 4000; i++) console.log("line-" + i + "-" + "x".repeat(200)); console.log("TAIL_MARKER");'`,
+      harness: f.harness,
+    }, invocation(f.root, null, async (req) => {
+      const res = await spawnProcess(req);
+      capturedNoisyStdout = res.stdout;
+      return res;
+    }));
+    expect(noisyRes.status).toBe("ok");
+    expect((dataOf(noisyRes) as { exit_code: number }).exit_code).toBe(0);
+    expect(Buffer.byteLength(capturedNoisyStdout, "utf8")).toBeLessThanOrEqual(JOURNEY_STREAM_TAIL_BYTES);
+    expect(capturedNoisyStdout).toContain("TAIL_MARKER");
+
+    const directNoisy = await spawnProcess({
+      argv: ["sh", "-c", `${JSON.stringify(process.execPath)} -e 'for (let i = 0; i < 4000; i++) console.log("line-" + i + "-" + "x".repeat(200)); console.log("TAIL_MARKER");'`],
+      cwd: f.root,
+      env: { ...process.env } as Record<string, string>,
+      stdinMode: "ignore",
+      signal: new AbortController().signal,
+      processGroup: true,
+      maxTailBytes: 16 * 1024,
+    });
+    expect(directNoisy.exitCode).toBe(0);
+    expect(Buffer.byteLength(directNoisy.stdout, "utf8")).toBeLessThanOrEqual(16 * 1024);
+    expect(directNoisy.stdout).toContain("TAIL_MARKER");
+
+    const trapPidFile = path.join(f.root, "trap-grandchild.pid");
+    const trapController = new AbortController();
+    const trapTimer = setTimeout(() => trapController.abort(new Error("caller abort")), 100);
+    try {
+      const trapped = await spawnProcess({
+        argv: ["sh", "-c", `trap '' TERM; (sleep 60) & echo $! > "${trapPidFile}"; sleep 60`],
+        cwd: f.root,
+        env: { ...process.env } as Record<string, string>,
+        stdinMode: "ignore",
+        signal: trapController.signal,
+        processGroup: true,
+        maxTailBytes: 16 * 1024,
+      });
+      expect(trapped.timeout).toBeUndefined();
+    } finally {
+      clearTimeout(trapTimer);
+    }
+    const trapPid = Number(readFileSync(trapPidFile, "utf8").trim());
+    expect(Number.isInteger(trapPid) && trapPid > 0).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(isAlive(trapPid)).toBe(false);
+  });
+
+  test("caller abort surfaces command.cancelled before spawning", async () => {
+    const f = fixture();
+    const preAborted = new AbortController();
+    preAborted.abort(new Error("already stopped"));
+    await expect(spawnProcess({
+      argv: ["sh", "-c", "sleep 5"],
+      cwd: f.root,
+      env: { ...process.env } as Record<string, string>,
+      stdinMode: "ignore",
+      signal: preAborted.signal,
+      processGroup: true,
+      maxTailBytes: 16 * 1024,
+    })).rejects.toMatchObject({ code: "command.cancelled" });
+
+    const journeyController = new AbortController();
+    journeyController.abort(new Error("caller cancelled"));
+    const baseCtx = invocation(f.root, null, async (opts) => {
+      if (opts.signal?.aborted) {
+        throw Object.assign(new Error("spawn cancelled"), { code: "command.cancelled" });
+      }
+      return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+    });
+    const cancelledCtx: InvocationContext = {
+      ...baseCtx,
+      signal: journeyController.signal,
+    };
+    const cancelledResult = await executeCommand("verify.journey", {
+      workflow: "wf-abort-race",
+      scenario: "S1",
+      command: "echo hi",
+      harness: f.harness,
+    }, cancelledCtx);
+    expect(cancelledResult.code).toBe("command.cancelled");
   });
 });

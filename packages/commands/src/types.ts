@@ -84,6 +84,8 @@ export interface CommandEffects {
     stdin?: string;
     stdinMode?: "inherit" | "ignore";
     signal: AbortSignal;
+    processGroup?: boolean;
+    maxTailBytes?: number;
   }): Promise<{ exitCode: number | null; signal: string | null; stdout: string; stderr: string; timeout?: { observed: string } }>;
   startDashboard(request: { harnessDir: string; port: number }): Promise<{ url: string; close(): Promise<void> }>;
   startView(request: StartViewRequest): Promise<RunningViewHandle>;

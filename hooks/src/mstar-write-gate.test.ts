@@ -997,6 +997,205 @@ describe("write gate - opt-in tamper-lock", () => {
       expect(nodeRun.stderr).toContain("[high] write.tamper-lock:");
     }
   });
+
+  test("valid unlocked_records is accepted and tamper-lock stderr guides mstar verify unlock-tests", () => {
+    const root = lockRepo();
+    mkdirSync(join(root, ".mstar"), { recursive: true });
+    writeFileSync(
+      join(root, ".mstar", "locked-paths.json"),
+      JSON.stringify({
+        paths: ["scripts/check.sh"],
+        reason: "locked acceptance contract for plan P-001",
+        unlocked_records: [
+          {
+            path: "hooks/git-guard.mjs",
+            reason: "contract expanded per revised G1",
+            actor: "pm",
+            timestamp: "2026-12-25T05:00:00Z",
+          },
+        ],
+      }),
+    );
+
+    const blocked = runGate(writeEvent({ file_path: join(root, "scripts", "check.sh"), content: "tamper" }, root));
+    expect(blocked.exitCode).toBe(2);
+    expect(blocked.stdout).toBe("");
+    const lines = blocked.stderr.trimEnd().split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toContain("[high] write.tamper-lock:");
+    expect(lines[2]).toContain('mstar verify unlock-tests --paths <path> --reason "<why>"');
+    expect(lines[2]).toContain("MSTAR_LOCKED_PATHS");
+    expect(lines[2]).toContain("MSTAR_WRITE_GATE=off");
+
+    const allowed = runGate(writeEvent({ file_path: join(root, "hooks", "git-guard.mjs"), content: "ok" }, root));
+    expect(allowed.exitCode).toBe(0);
+    expect(allowed.stdout).toBe("");
+    expect(allowed.stderr).toBe("");
+  });
+
+  test("linked git worktree enforces main worktree locked-paths.json and allows unlocked siblings", () => {
+    const root = lockRepo("wgate-wt-main-");
+    const contractDir = join(root, "tests", "contract");
+    mkdirSync(contractDir, { recursive: true });
+    writeFileSync(join(contractDir, "orders.test.ts"), "export const locked = true;\n");
+    writeFileSync(join(contractDir, "sibling.test.ts"), "export const unlocked = true;\n");
+
+    const git = (cwd: string, args: string[]) => {
+      const res = spawnSync("git", args, {
+        cwd,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Test",
+          GIT_AUTHOR_EMAIL: "test@example.com",
+          GIT_COMMITTER_NAME: "Test",
+          GIT_COMMITTER_EMAIL: "test@example.com",
+        },
+      });
+      if (res.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr}`);
+      return res;
+    };
+
+    git(root, ["init", "-b", "main"]);
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "initial"]);
+
+    const worktreeRoot = realpathSync(mkdtempSync(join(tmpdir(), "wgate-wt-link-")));
+    rmSync(worktreeRoot, { recursive: true, force: true });
+    fixtures.push({ root: worktreeRoot, harness: join(worktreeRoot, ".mstar") });
+    git(root, ["worktree", "add", "-b", "wt-branch", worktreeRoot]);
+
+    mkdirSync(join(root, ".mstar"), { recursive: true });
+    writeFileSync(
+      join(root, ".mstar", "locked-paths.json"),
+      JSON.stringify({
+        paths: ["tests/contract/orders.test.ts"],
+        reason: "protect orders contract",
+      }),
+    );
+
+    const blocked = runGate(
+      writeEvent({ file_path: join(worktreeRoot, "tests", "contract", "orders.test.ts"), content: "tamper" }, worktreeRoot),
+    );
+    expect(blocked.exitCode).toBe(2);
+    expect(blocked.stdout).toBe("");
+    const lines = blocked.stderr.trimEnd().split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toContain("[high] write.tamper-lock:");
+    expect(lines[1]).toContain("protect orders contract");
+    expect(lines[2]).toContain('mstar verify unlock-tests --paths <path> --reason "<why>"');
+    expect(lines[2]).toContain("MSTAR_WRITE_GATE=off");
+
+    const allowed = runGate(
+      writeEvent({ file_path: join(worktreeRoot, "tests", "contract", "sibling.test.ts"), content: "ok" }, worktreeRoot),
+    );
+    expect(allowed.exitCode).toBe(0);
+    expect(allowed.stdout).toBe("");
+    expect(allowed.stderr).toBe("");
+
+    const selfBlocked = runGate(
+      writeEvent({ file_path: join(root, ".mstar", "locked-paths.json"), content: "{}" }, worktreeRoot),
+    );
+    expect(selfBlocked.exitCode).toBe(2);
+    expect(selfBlocked.stderr).toContain("[high] write.tamper-lock:");
+
+    git(root, ["worktree", "remove", "--force", worktreeRoot]);
+  });
+
+  test("malformed unlocked_records fails closed with write.tamper-lock.manifest-invalid", () => {
+    const badRecords = [
+      "not-an-array",
+      [null],
+      [[]],
+      [{ path: "a.ts", reason: "ok", actor: "pm" }],
+      [{ path: "a.ts", reason: "ok", actor: 42, timestamp: "2026-12-25T05:00:00Z" }],
+      [{ path: "   ", reason: "ok", actor: "pm", timestamp: "2026-12-25T05:00:00Z" }],
+      [{ path: "a.ts", reason: "", actor: "pm", timestamp: "2026-12-25T05:00:00Z" }],
+      [{ path: "a.ts", reason: "ok", actor: "pm", timestamp: " " }],
+    ];
+
+    for (const unlocked_records of badRecords) {
+      const root = lockRepo();
+      mkdirSync(join(root, ".mstar"), { recursive: true });
+      writeFileSync(
+        join(root, ".mstar", "locked-paths.json"),
+        JSON.stringify({ paths: ["scripts/check.sh"], reason: "lock", unlocked_records }),
+      );
+      const run = runGate(writeEvent({ file_path: join(root, "src", "app.ts"), content: "ok" }, root));
+      expect(run.exitCode).toBe(2);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toContain("[high] write.tamper-lock.manifest-invalid:");
+      expect(run.stderr).toContain("mstar verify unlock-tests");
+      expect(run.stderr).toContain("repair or remove .mstar/locked-paths.json outside the implementation turn, or set MSTAR_WRITE_GATE=off");
+    }
+  });
+
+  test("ancestor manifest above a nested git repo keeps manifest-relative checkout root", () => {
+    const parent = lockRepo("wgate-ancestor-nested-");
+    mkdirSync(join(parent, ".mstar"), { recursive: true });
+    writeFileSync(
+      join(parent, ".mstar", "locked-paths.json"),
+      JSON.stringify({
+        paths: ["nested-repo/locked.txt", "other.txt"],
+        reason: "protect nested locked file",
+      }),
+    );
+
+    const nestedRepo = join(parent, "nested-repo");
+    mkdirSync(nestedRepo, { recursive: true });
+    writeFileSync(join(nestedRepo, "locked.txt"), "original\n");
+    writeFileSync(join(nestedRepo, "other.txt"), "ok\n");
+    const init = spawnSync("git", ["init", "-b", "main"], {
+      cwd: nestedRepo,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Test",
+        GIT_AUTHOR_EMAIL: "test@example.com",
+        GIT_COMMITTER_NAME: "Test",
+        GIT_COMMITTER_EMAIL: "test@example.com",
+      },
+    });
+    if (init.status !== 0) throw new Error(`git init failed: ${init.stderr}`);
+
+    const blocked = runGate(
+      writeEvent({ file_path: join(nestedRepo, "locked.txt"), content: "tamper" }, nestedRepo),
+    );
+    expect(blocked.exitCode).toBe(2);
+    expect(blocked.stdout).toBe("");
+    expect(blocked.stderr).toContain("[high] write.tamper-lock:");
+    expect(blocked.stderr).toContain("protect nested locked file");
+
+    const allowed = runGate(
+      writeEvent({ file_path: join(nestedRepo, "other.txt"), content: "updated" }, nestedRepo),
+    );
+    expect(allowed.exitCode).toBe(0);
+    expect(allowed.stdout).toBe("");
+    expect(allowed.stderr).toBe("");
+  });
+
+  test("manifest-less git repo still anchors relative MSTAR_LOCKED_PATHS to git toplevel from a subdirectory", () => {
+    const root = lockRepo("wgate-env-no-manifest-");
+    expect(spawnSync("git", ["init", "-q"], { cwd: root }).status).toBe(0);
+    const subCwd = join(root, "src");
+
+    const blocked = runGate(
+      writeEvent({ file_path: "../scripts/check.sh", content: "tamper" }, subCwd),
+      { env: { MSTAR_LOCKED_PATHS: "scripts/check.sh" } },
+    );
+    expect(blocked.exitCode).toBe(2);
+    expect(blocked.stdout).toBe("");
+    expect(blocked.stderr).toContain("[Morning Star write gate] blocked Write to scripts/check.sh");
+    expect(blocked.stderr).toContain("[high] write.tamper-lock:");
+
+    const allowed = runGate(
+      writeEvent({ file_path: "app.ts", content: "export const ok = true;\n" }, subCwd),
+      { env: { MSTAR_LOCKED_PATHS: "scripts/check.sh" } },
+    );
+    expect(allowed.exitCode).toBe(0);
+    expect(allowed.stdout).toBe("");
+    expect(allowed.stderr).toBe("");
+  });
 });
 
 describe("write gate - Rex status permission blocks", () => {
