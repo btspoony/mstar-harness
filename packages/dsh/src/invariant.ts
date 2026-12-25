@@ -1,15 +1,16 @@
 /**
  * Package-owned invariant companion for `@mstar-harness/dsh`.
+ * see packages/dsh/README.md
  * @module @mstar-harness/dsh/invariant
  */
 
-/* jscpd:ignore-start */
 import type { Context } from '@deepseek-ai/cordis'
 
-/* dsh 0.2.1-alpha.1 removed `@deepseek-ai/dsh-invariants`, its `./invariant`
- * subpath convention and the `ctx.invariants` service, so there is no registry
- * left to reserve package ownership in. The entry stays as a loadable no-op so
- * a profile row naming `@mstar-harness/dsh/invariant` still activates. */
+// dsh 0.2.1-alpha.1 removed `@deepseek-ai/dsh-invariants`, its `./invariant`
+// subpath convention and the `ctx.invariants` service, so there is no registry
+// left to reserve package ownership in. The entry stays as a loadable no-op so
+// a profile row naming `@mstar-harness/dsh/invariant` still activates.
+// see packages/dsh/tests/invariant.spec.ts
 
 /** Cordis companion plugin name. */
 export const name = 'dsh-invariant'
@@ -42,4 +43,3 @@ export const name = 'dsh-invariant'
  * @returns the companion's disposer.
  */
 export const apply = (_ctx: Context): (() => void) => () => {}
-/* jscpd:ignore-end */

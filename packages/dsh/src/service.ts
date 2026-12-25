@@ -3,7 +3,7 @@
  * dsh gate plugins. Backed by `@mstar-harness/engine` (bundled into the
  * plugin dist at build time per the single-version convention; resolved
  * through the workspace devDependency at dev/test time).
- *
+ * see packages/dsh/README.md
  * @module @mstar-harness/dsh
  */
 
@@ -33,20 +33,13 @@ import type {
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** Morning Star engine service provided by `@mstar-harness/dsh`. */
     dshMstar: DshMstar
   }
 }
 
 /** Options for constructing the service (resolved plugin config). */
 export interface DshMstarOptions {
-  /**
-   * The boot-resolved `{HARNESS_DIR}`: the explicit `harnessDir` config root
-   * (null when unset). The plugin never probes from the process cwd —
-   * without the explicit config the harness dir resolves per session
-   * workspace at event time (the gates / pre-step catalog / tools), so the
-   * boot value is only the config-known part.
-   */
+  /** The boot-resolved `{HARNESS_DIR}`: only the config-known part — per-workspace resolution happens at event time. see packages/dsh/README.md */
   readonly harnessDir: string | null
 }
 
@@ -62,11 +55,6 @@ export interface DshMstarOptions {
  * plugin's `apply`.
  */
 export class DshMstar extends Service {
-  /**
-   * The boot-resolved `{HARNESS_DIR}` (the explicit config root, null when
-   * unset — per-workspace resolution happens at event time, never from the
-   * process cwd).
-   */
   readonly harnessDir: string | null
 
   constructor(ctx: Context, options: DshMstarOptions) {
@@ -86,10 +74,6 @@ export class DshMstar extends Service {
     return engineValidateStatus(docOrPath)
   }
 
-  /**
-   * Validate one residual entry (status-and-residuals.md § Basic structure).
-   * @param entry - the residual entry as parsed from a project register.
-   */
   validateResidual(entry: ResidualEntry | unknown): GateResult {
     return engineValidateResidual(entry)
   }
@@ -116,6 +100,7 @@ export class DshMstar extends Service {
    * Resolve the repo-level hard-enforcement flag from the iteration compass
    * (`{ITERATION_DIR}/<id>/delivery-compass.md` frontmatter `enforcement: hard`
    * on active/locked compasses). Hard gates are never the default.
+   * see packages/dsh/README.md
    * @param harnessDir - the resolved `{HARNESS_DIR}`.
    */
   resolveCompassEnforcement(harnessDir: string): EnforcementFlag {
@@ -126,6 +111,7 @@ export class DshMstar extends Service {
    * Resolve `{HARNESS_DIR}` per plan-conventions resolution order. This is
    * the generic engine mirror — callers pass the workspace root they probe
    * from explicitly; the plugin itself never probes from the process cwd.
+   * see packages/dsh/README.md
    * @param startDir - directory to probe from (defaults to the process cwd).
    * @param opts - explicit harness-dir override or environment fallback.
    */
@@ -133,19 +119,11 @@ export class DshMstar extends Service {
     return engineResolveHarnessDir(startDir, opts)
   }
 
-  /**
-   * Read the harness version (single-version invariant — 2.1.1).
-   * @returns the version string of the bundled/workspace engine manifest.
-   */
+  /** Read the harness version (single-version invariant). see packages/dsh/README.md */
   readHarnessVersion(): string {
     return engineReadHarnessVersion()
   }
 
-  /**
-   * Apply the `Enforcement: hard` flag to a gate result.
-   * @param gate - gate result to escalate.
-   * @param opts - whether hard enforcement is on.
-   */
   applyEnforcement(gate: GateResult, opts: { hard: boolean }): GateResult {
     return engineApplyEnforcement(gate, opts)
   }

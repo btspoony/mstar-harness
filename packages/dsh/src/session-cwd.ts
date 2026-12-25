@@ -1,20 +1,9 @@
 /**
  * The ONE session → workspace resolution the two `mstar` wire services share
- * (`engine-status-endpoint.ts` and `panel/panel-snapshot-endpoint.ts`).
- *
- * Both services answer a client that asserts `(sessionId, cwd)`, and neither
- * may trust the claim as an address: the workspace is resolved SERVER-side from
- * the host's own session surfaces, and the claim is only compared against it.
- * Keeping the resolution here means the two services cannot start disagreeing
- * about which surface wins, or about what an unusable session is called.
- *
- * `source` records WHICH surface answered: `live` (`Session.header.cwd`),
- * `persisted` (`SessionInspection.meta.cwd`) or `boot` (neither declared a
- * workspace, so the plugin reads the workspace the host was launched in — a
- * fact about the plugin's own launch, never the caller's claim).
- *
- * Module boundary: no barrel — the two endpoint modules import by explicit
- * relative path.
+ * (`engine-status-endpoint.ts` and `panel/panel-snapshot-endpoint.ts`): the
+ * workspace is resolved SERVER-side from the host's own session surfaces, and
+ * the client's `(sessionId, cwd)` claim is only compared against it.
+ * see packages/dsh/README.md
  */
 
 import { isAbsolute } from 'node:path'
@@ -61,13 +50,16 @@ export type SessionCwdResolution =
   | { readonly kind: 'ok'; readonly cwd: string; readonly source: 'live' | 'persisted' | 'boot' }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
-/** The live session and its persisted-inspection readers, as the host exposes them. */
+/**
+ * The live session and its persisted-inspection readers, as the host exposes
+ * them: `liveSession` is `ctx.sessions.get(id)` when mounted, `inspect` is
+ * `ctx.sessionController.inspect(id)` for the cold read (undefined when
+ * unmounted), and `bootCwd` is the workspace the host was launched in
+ * (`process.cwd()`).
+ */
 export interface SessionCwdReaders {
-  /** `ctx.sessions.get(id)` — the live session, when the service is mounted. */
   readonly liveSession: (sessionId: string) => unknown
-  /** `ctx.sessionController.inspect(id)` — the persisted (cold) read, or undefined when unmounted. */
   readonly inspect: ((sessionId: string) => Promise<unknown>) | undefined
-  /** The workspace the host was launched in (`process.cwd()`). */
   readonly bootCwd: () => string | undefined
 }
 
@@ -95,9 +87,6 @@ export async function resolveSessionCwdOf(readers: SessionCwdReaders, sessionId:
   }
   const persistedCwd = headerCwdOf(inspection)
   if (persistedCwd !== undefined) return { kind: 'ok', cwd: persistedCwd, source: 'persisted' }
-  // Both surfaces silent: read the workspace the host was launched in. It is
-  // not a guess about the session — it is the only workspace the plugin can
-  // observe without a new host API, and the claim is compared, never adopted.
   const boot = nonEmptyString(readers.bootCwd())
   if (boot !== undefined) return { kind: 'ok', cwd: boot, source: 'boot' }
   return { kind: 'unavailable', reason: 'session-cwd-absent' }
