@@ -20,10 +20,8 @@ import { loadPrototype } from "./prototype-baseline.ts";
 
 const PROTOTYPE = join(import.meta.dir, "..", "design-system", "prototype.html");
 
-/** Declarations that are deliberately not the prototype's, keyed as `selector|property`. */
 const KEPT_DIFFERENT: Readonly<Record<string, string>> = {};
 
-/** selector → declaration map, with the `.ms-container` scope stripped. */
 function rules(source: string, prefix: readonly string[] = []): Map<string, Map<string, string>> {
   const out = new Map<string, Map<string, string>>();
   const clean = source.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -33,6 +31,7 @@ function rules(source: string, prefix: readonly string[] = []): Map<string, Map<
   // first `{` is consumed by the inner rule and the prelude is dropped. Every breakpoint
   // block on both sides was therefore compared as if it were top-level CSS: the inner
   // `.screen-meta` overwrote the wide-layout one and nine at-rules per side were invisible.
+  // See packages/ui/design-system/README.md.
   const stacks: string[] = [...prefix];
   let cursor = 0;
   while (cursor < clean.length) {
@@ -54,7 +53,7 @@ function rules(source: string, prefix: readonly string[] = []): Map<string, Map<
       // Recurse into the block with the at-rule as context. Advancing `cursor` past it and
       // continuing — which is what this did first — silently skipped every declaration
       // inside every breakpoint, while the key prefix made the coverage line claim
-      // otherwise.
+      // otherwise. See packages/ui/design-system/README.md.
       const inner = rules(
         body,
         [...stacks, head.replace(/^@container\s+pane\s+/, "@container ")],
@@ -66,7 +65,7 @@ function rules(source: string, prefix: readonly string[] = []): Map<string, Map<
       }
       continue;
     }
-    if (body.includes("{")) continue; // an at-rule or a nested block, never a declaration
+    if (body.includes("{")) continue;
     if (head === "from" || head === "to" || head.includes("%")) continue;
 
     const declarations = new Map<string, string>();
@@ -126,6 +125,7 @@ if (rows.length > 0) {
 // Report the coverage, not only the verdict: a diff that compares three shared rules and a
 // diff that compares three hundred print the same sentence, and the breakpoint blocks were
 // silently absent from this comparison until they were keyed by their at-rule context.
+// See packages/ui/design-system/README.md.
 const compared = [...prototype.keys()].filter((key) => ours.has(key));
 if (compared.length === 0) {
   console.error("declaration-diff: 0 shared selectors compared — the prototype yielded nothing to compare.");
