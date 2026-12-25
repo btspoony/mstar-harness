@@ -196,7 +196,8 @@ describe("mstar review seat-prompt", () => {
     expect(message(badTier)).toContain("--tier must be quick | default | deep");
 
     const missing = runCli(["review", "seat-prompt"]);
-    expect(missing.exitCode === 1 || missing.exitCode === 2).toBe(true);
+    expect(missing.exitCode).toBe(2);
+    expect(envelope(missing)).toMatchObject({ status: "usage", code: "command.invalid-input" });
   }, { timeout: 30_000 });
 });
 

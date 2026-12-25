@@ -1047,7 +1047,7 @@ describe("process command family", () => {
     const verify = /git -C '[^']*' rev-parse --verify HEAD/.exec(expectNote(unreadable.data, (n) => n.includes("HEAD could not be read")))?.[0];
     expect(verify).toBe(`git -C ${q(deliveryPath)} rev-parse --verify HEAD`);
     expect(execFileSync("sh", ["-c", verify!], { cwd: base, encoding: "utf8" }).trim()).toBe(tip);
-  });
+  }, 30_000);
 
   test("cleanup proves a detached delivery tip only after the branch waves its attached deferred checkout unlocks", async () => {
     const { ctx, repo, origin, attached, delivery, harness } = await orderingFixture();
@@ -1164,7 +1164,7 @@ describe("process command family", () => {
     expect(result.message).toContain('at the "phase" checkpoint');
     expect(existsSync(attached)).toBe(true);
     expect(existsSync(delivery)).toBe(true);
-  });
+  }, 30_000);
 
   test("cleanup refuses a detached delivery checkout that advanced after its proof", async () => {
     const { ctx, delivery, layer } = await iterationCleanupFixture({ onlyDelivery: true });
@@ -1182,7 +1182,7 @@ describe("process command family", () => {
     expect(result.message).toContain("no longer reachable");
     expect(existsSync(delivery)).toBe(true);
     expect(git(["show-ref", "--verify", `refs/heads/${layer}`], ctx.cwd)).toBeTruthy();
-  });
+  }, 30_000);
 
   test("cleanup refuses a remote ref discovered after the candidate inventory instead of looping", async () => {
     const { ctx, repo, attached, harness } = await orderingFixture({ lateRemote: true });
@@ -1236,7 +1236,7 @@ describe("process command family", () => {
     expect(misreported).toBe(true);
     expect(existsSync(worktree)).toBe(false);
     expect(() => git(["show-ref", "--verify", `refs/heads/${branch}`], ctx.cwd)).toThrow();
-  });
+  }, 30_000);
 
   test.each([
     { name: "head changed after authorizing plan", mode: "moved" as const, contains: "no longer matches the facts the plan decided on" },
@@ -1261,7 +1261,7 @@ describe("process command family", () => {
     if (mode === "moved") expect(result.message).toContain(`${planTip}/${branch} -> ${movedTip}/${branch}`);
     expect(existsSync(worktree)).toBe(true);
     expect(git(["show-ref", "--verify", `refs/heads/${branch}`], ctx.cwd)).toBeTruthy();
-  });
+  }, 30_000);
 
   test.each([
     { name: "locked", reason: "cleanup.refuse.locked-worktree" as const, setup: (wt: string, cwd: string) => git(["worktree", "lock", wt], cwd), clear: (wt: string, cwd: string) => git(["worktree", "unlock", wt], cwd) },
@@ -1367,7 +1367,7 @@ describe("process command family", () => {
     const applied = await execCleanupOk({ workflow: "wf-op", harness, apply: true }, ctx);
     expect(cleanupRows(applied.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove", reason: "cleanup.remove.merged" }));
     expect(existsSync(checkout)).toBe(false);
-  });
+  }, 30_000);
 
   test("cleanup names a completed changed holder's non-reactivation recovery", async () => {
     const { ctx, checkout, harness, head, completionRefusal } = await operationCheckoutFixture({ moved: true, completed: true });
@@ -1392,7 +1392,7 @@ describe("process command family", () => {
     git(["checkout", "-q", "--detach", head], checkout);
     await execCleanupOk({ workflow: "wf-op", harness, apply: true }, ctx);
     expect(existsSync(checkout)).toBe(false);
-  });
+  }, 30_000);
 
   test.each([
     { name: "delivery claim removes checkout after discard", sibling: (checkout: string) => ({ delivery_kind: "development", branch: { base: "main", target: "main" }, delivery_worktree_path: checkout, plans: [] }), status: "stopped" as const, expected: "cleanup.remove.merged" },
@@ -1406,7 +1406,7 @@ describe("process command family", () => {
     const after = await execCleanupOk({ workflow: "wf-other", harness, apply: true }, ctx);
     expect(cleanupRows(after.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, reason: expected }));
     expect(existsSync(checkout)).toBe(expected !== "cleanup.remove.merged");
-  });
+  }, 30_000);
 
   test("cleanup leaves contested live owners ambiguous after completed-holder discard", async () => {
     const { ctx, checkout, harness, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
@@ -1418,7 +1418,7 @@ describe("process command family", () => {
     const after = await execCleanupOk({ workflow: "wf-live-a", harness, apply: true }, ctx);
     expect(cleanupRows(after.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: realpathSync(checkout), verdict: "refuse", reason: "cleanup.refuse.foreign-worktree" }));
     expect(existsSync(checkout)).toBe(true);
-  });
+  }, 30_000);
 
   test("cleanup names a completed sibling owner and reconsiders a superseded sibling record after discard", async () => {
     const a = await operationCheckoutFixture({ moved: true, completed: true });
@@ -1429,7 +1429,7 @@ describe("process command family", () => {
     const b = await operationCheckoutFixture({ moved: true, completed: true, prior: { status: "stopped" } });
     expect((await definition("workflow.cleanup").execute({ workflow: "wf-op", reason: "discard", harness: b.harness } as never, { ...b.ctx, sessionId: "coordinator-op" })).status).toBe("ok");
     expect(cleanupRows((await execCleanupOk({ workflow: "wf-prior", harness: b.harness }, b.ctx)).data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: realpathSync(b.checkout), verdict: "refuse", reason: "cleanup.refuse.operation-changed" }));
-  });
+  }, 30_000);
 
   test("cleanup keeps closed protective-only and mixed claims non-authorizing", async () => {
     const frozen = await operationCheckoutFixture({ moved: true, completed: true });
@@ -1459,7 +1459,7 @@ describe("process command family", () => {
     const compRes = await execCleanupOk({ workflow: "wf-frozen", harness: compOnly.harness, apply: true }, compOnly.ctx);
     expect(expectNote(compRes.data, (n) => n.includes("cleanup_protective_worktree_paths") && n.includes("plan-frozen"))).toContain("this terminal lifecycle's protection is not currently revisable and is not deletion authority");
     expect(existsSync(compOnly.checkout)).toBe(true);
-  });
+  }, 30_000);
 
   test("cleanup names completed changed holder's named-branch recovery and executes spaced shell restores", async () => {
     const branch = "validation/named";
@@ -1566,7 +1566,7 @@ describe("process command family", () => {
     } finally {
       setSystemTime();
     }
-  });
+  }, 30_000);
 
   test("cleanup keeps active earlier claim ahead of later release and names active holder in superseded note", async () => {
     const a = await operationCheckoutFixture({ prior: { status: "running", state: "active" } });
@@ -1578,7 +1578,7 @@ describe("process command family", () => {
     const note = expectNote((await execCleanupOk({ workflow: "wf-live", harness: b.harness }, b.ctx)).data, (n) => n.includes("superseded") && n.includes("wf-prior"));
     expect(note).toContain("the current active ownership of workflow wf-live");
     expect(note).toContain("wf-op");
-  });
+  }, 30_000);
 
   test.each([
     { tie: { head: "stale" as const, status: "running" as const }, verdict: "refuse", reason: "cleanup.refuse.operation-changed" },
@@ -1667,7 +1667,7 @@ describe("process command family", () => {
     };
     expect(await execCleanup({ workflow: "wf-smoke", harness: path.join(b.ctx.cwd, ".mstar"), apply: true }, b.ctx)).toMatchObject({ status: "refused", code: "command.cancelled" });
     expect(existsSync(b.worktree)).toBe(true);
-  });
+  }, 30_000);
 
   test("review setup rejects ambiguous, missing, non-repo, fetch-failed, add-failed, unexpected, signaled, and aborted modes", async () => {
     const { ctx, repo, commit } = setupRepo();
@@ -1691,7 +1691,7 @@ describe("process command family", () => {
     expect(await execute({ branch: "feature/topic", targetPath: path.join(repo, ".worktrees", "signaled") }, ctx)).toMatchObject({ status: "refused", code: "prreview.setup.probe-signaled", exitCode: 1 });
     expect(await execute({ commit, targetPath: path.join(repo, ".worktrees", "signal-commit") }, ctx)).toMatchObject({ status: "refused", code: "prreview.setup.probe-signaled", exitCode: 1 });
     expect(existsSync(path.join(repo, ".worktrees", "signal-commit"))).toBe(false);
-  });
+  }, 30_000);
 
   test("concurrent review prepare on one target path creates one worktree and refuses the collided add", async () => {
     const { ctx, repo } = setupRepo();
@@ -1834,6 +1834,7 @@ describe("process command family", () => {
       const target = prepareReviewTarget(prFx.repo, "pr-rollback");
       const before = git(["for-each-ref", "--format=%(refname:short)", "refs/heads"], prFx.repo).split(/\r?\n/).filter(Boolean);
       const res = await definition("review.prepare").execute({ pr: "42", targetPath: target }, prFx.ctx);
+      expect(res).toMatchObject({ status: "refused", code: "prreview.setup.rollback-incomplete" });
       const created = git(["for-each-ref", "--format=%(refname:short)", "refs/heads"], prFx.repo).split(/\r?\n/).filter((b) => b && !before.includes(b));
       expect(created).toHaveLength(1);
       expect(res.message).toContain(`git -C ${realpathSync(prFx.repo)} branch -D ${created[0]}`);
@@ -1844,12 +1845,18 @@ describe("process command family", () => {
     const created = { head: "a".repeat(40), branch: "feature/topic" };
     expect(rollbackIdentityBlocker(created, { head: created.head, branch: `refs/heads/${created.branch}` })).toBeUndefined();
     expect(rollbackIdentityBlocker({ head: created.head, branch: "" }, { head: created.head, branch: "" })).toBeUndefined();
-    expect(rollbackIdentityBlocker({ head: created.head, branch: "" }, { head: created.head, branch: "refs/heads/attached" })).toBeDefined();
-    expect(rollbackIdentityBlocker(created, { head: "b".repeat(40), branch: `refs/heads/${created.branch}` })).toEqual({
-      created: expect.stringContaining(created.head),
-      observed: expect.stringContaining("b".repeat(40)),
+    expect(rollbackIdentityBlocker({ head: created.head, branch: "" }, { head: created.head, branch: "refs/heads/attached" })).toEqual({
+      created: `${created.head} detached`,
+      observed: `${created.head} on refs/heads/attached`,
     });
-    expect(rollbackIdentityBlocker({ head: "", branch: created.branch }, { head: created.head, branch: `refs/heads/${created.branch}` })).toBeDefined();
+    expect(rollbackIdentityBlocker(created, { head: "b".repeat(40), branch: `refs/heads/${created.branch}` })).toEqual({
+      created: `${created.head} on ${created.branch}`,
+      observed: `${"b".repeat(40)} on refs/heads/${created.branch}`,
+    });
+    expect(rollbackIdentityBlocker({ head: "", branch: created.branch }, { head: created.head, branch: `refs/heads/${created.branch}` })).toEqual({
+      created: `unreadable head on ${created.branch}`,
+      observed: `${created.head} on refs/heads/${created.branch}`,
+    });
   });
 
   test("cannot resolve the main worktree — refused, not internal", async () => {

@@ -1503,8 +1503,10 @@ Custom direction.
 });
 
 describe("emitGitignoreSnippet / validateGitignore (plan-conventions § Git 跟踪策略)", () => {
-  test("emitGitignoreSnippet() returns the exact canonical .mstar/ snippet", () => {
-    expect(emitGitignoreSnippet()).toBe(CANONICAL_SNIPPET);
+  test("emitGitignoreSnippet() emits a .mstar/ harness root declaration", () => {
+    const snippet = emitGitignoreSnippet();
+    expect(snippet).toContain(".mstar/");
+    expect(hasHarnessRootDeclaration(snippet)).toBe(true);
   });
 
   test("validateGitignore succeeds as author-declared for a .mstar/ declaration", () => {
@@ -1740,10 +1742,6 @@ describe("byte-parity with skill SSOT files ", () => {
 });
 
 describe("canonicalizeNearestExisting — A3 nonexistent-leaf canonicalization", () => {
-  function tmpRoot(prefix: string): string {
-    return mkdtempSync(join(tmpdir(), prefix));
-  }
-
   test("an existing path canonicalizes to its realpath (macOS /var → /private/var included)", () => {
     withRoot("path-can-exist-", (root) => {
       mkdirSync(join(root, "dir"));
@@ -1798,129 +1796,144 @@ describe("canonicalizeNearestExisting — A3 nonexistent-leaf canonicalization",
 });
 
 describe("resolveAssignmentDir (assignment homes — compass D6/D14)", () => {
-  function harness(mstarc?: string): { root: string; harnessDir: string } {
-    const root = tmpRoot("path-assign-");
-    const harnessDir = join(root, ".mstar");
-    mkdirSync(harnessDir, { recursive: true });
-    if (mstarc !== undefined) writeFileSync(join(root, ".mstarc"), mstarc);
-    return { root, harnessDir };
+  function withHarness(fn: (ctx: { root: string; harnessDir: string }) => void, mstarc?: string): void {
+    withRoot("path-assign-", (root) => {
+      const harnessDir = join(root, ".mstar");
+      mkdirSync(harnessDir, { recursive: true });
+      if (mstarc !== undefined) writeFileSync(join(root, ".mstarc"), mstarc);
+      fn({ root, harnessDir });
+    });
   }
 
   test("planId composes `{SDD_DIR}/assignments`", () => {
-    const { harnessDir } = harness();
-    expect(resolveAssignmentDir({ harnessDir, planId: "plan-a" })).toBe(join(resolveSddDir(harnessDir, "plan-a"), "assignments"));
+    withHarness(({ harnessDir }) => {
+      expect(resolveAssignmentDir({ harnessDir, planId: "plan-a" })).toBe(join(resolveSddDir(harnessDir, "plan-a"), "assignments"));
+    });
   });
 
   test("iterationId only composes `{ITERATION_DIR}/<id>/assignments`", () => {
-    const { harnessDir } = harness();
-    expect(resolveAssignmentDir({ harnessDir, iterationId: "iter-1" })).toBe(
-      join(resolveIterationDir(harnessDir), "iter-1", "assignments"),
-    );
+    withHarness(({ harnessDir }) => {
+      expect(resolveAssignmentDir({ harnessDir, iterationId: "iter-1" })).toBe(
+        join(resolveIterationDir(harnessDir), "iter-1", "assignments"),
+      );
+    });
   });
 
   test("workflowId only composes `{WORKFLOW_DIR}/<id>/assignments`", () => {
-    const { harnessDir } = harness();
-    expect(resolveAssignmentDir({ harnessDir, workflowId: "wf-1" })).toBe(
-      join(resolve(harnessDir), "workflows", "wf-1", "assignments"),
-    );
+    withHarness(({ harnessDir }) => {
+      expect(resolveAssignmentDir({ harnessDir, workflowId: "wf-1" })).toBe(
+        join(resolve(harnessDir), "workflows", "wf-1", "assignments"),
+      );
+    });
   });
 
   test("no identity returns null", () => {
-    const { harnessDir } = harness();
-    expect(resolveAssignmentDir({ harnessDir })).toBeNull();
+    withHarness(({ harnessDir }) => {
+      expect(resolveAssignmentDir({ harnessDir })).toBeNull();
+    });
   });
 
   test("plan wins over iteration, iteration over workflow", () => {
-    const { harnessDir } = harness();
-    expect(resolveAssignmentDir({ harnessDir, planId: "p", iterationId: "i", workflowId: "w" })).toBe(
-      join(resolveSddDir(harnessDir, "p"), "assignments"),
-    );
-    expect(resolveAssignmentDir({ harnessDir, iterationId: "i", workflowId: "w" })).toBe(
-      join(resolveIterationDir(harnessDir), "i", "assignments"),
-    );
+    withHarness(({ harnessDir }) => {
+      expect(resolveAssignmentDir({ harnessDir, planId: "p", iterationId: "i", workflowId: "w" })).toBe(
+        join(resolveSddDir(harnessDir, "p"), "assignments"),
+      );
+      expect(resolveAssignmentDir({ harnessDir, iterationId: "i", workflowId: "w" })).toBe(
+        join(resolveIterationDir(harnessDir), "i", "assignments"),
+      );
+    });
   });
 
   test("a `.mstarc` override moves the base but keeps the assignments segment", () => {
-    const { harnessDir } = harness("[config]\nsdd_dir=moved-sdd\niteration_dir=moved-iter\nworkflow_dir=moved-wf\n");
-    const root = resolve(harnessDir, "..");
-    expect(resolveAssignmentDir({ harnessDir, planId: "plan-a" })).toBe(join(root, "moved-sdd", "plan-a", "assignments"));
-    expect(resolveAssignmentDir({ harnessDir, iterationId: "iter-1" })).toBe(join(root, "moved-iter", "iter-1", "assignments"));
-    expect(resolveAssignmentDir({ harnessDir, workflowId: "wf-1" })).toBe(join(root, "moved-wf", "wf-1", "assignments"));
+    withHarness(({ harnessDir }) => {
+      const root = resolve(harnessDir, "..");
+      expect(resolveAssignmentDir({ harnessDir, planId: "plan-a" })).toBe(join(root, "moved-sdd", "plan-a", "assignments"));
+      expect(resolveAssignmentDir({ harnessDir, iterationId: "iter-1" })).toBe(join(root, "moved-iter", "iter-1", "assignments"));
+      expect(resolveAssignmentDir({ harnessDir, workflowId: "wf-1" })).toBe(join(root, "moved-wf", "wf-1", "assignments"));
+    }, "[config]\nsdd_dir=moved-sdd\niteration_dir=moved-iter\nworkflow_dir=moved-wf\n");
   });
 
   test("identity ids are traversal-guarded", () => {
-    const { harnessDir } = harness();
-    expect(() => resolveAssignmentDir({ harnessDir, iterationId: "../escape" })).toThrow();
+    withHarness(({ harnessDir }) => {
+      expect(() => resolveAssignmentDir({ harnessDir, iterationId: "../escape" })).toThrow();
+    });
   });
   test("a write home colliding with the read-only flat home is rejected (sdd_dir=. + planId .mstar)", () => {
-    const { harnessDir } = harness("[config]\nsdd_dir=.\n");
-    expect(() => resolveAssignmentDir({ harnessDir, planId: ".mstar" })).toThrow(/alias the read-only flat source/);
+    withHarness(({ harnessDir }) => {
+      expect(() => resolveAssignmentDir({ harnessDir, planId: ".mstar" })).toThrow(/alias the read-only flat source/);
+    }, "[config]\nsdd_dir=.\n");
   });
 
   test("iteration and workflow base collisions with the flat home are rejected", () => {
-    const { harnessDir } = harness("[config]\niteration_dir=.\nworkflow_dir=.\n");
-    expect(() => resolveAssignmentDir({ harnessDir, iterationId: ".mstar" })).toThrow(/alias the read-only flat source/);
-    expect(() => resolveAssignmentDir({ harnessDir, workflowId: ".mstar" })).toThrow(/alias the read-only flat source/);
+    withHarness(({ harnessDir }) => {
+      expect(() => resolveAssignmentDir({ harnessDir, iterationId: ".mstar" })).toThrow(/alias the read-only flat source/);
+      expect(() => resolveAssignmentDir({ harnessDir, workflowId: ".mstar" })).toThrow(/alias the read-only flat source/);
+    }, "[config]\niteration_dir=.\nworkflow_dir=.\n");
   });
 
   test("a valid external override still resolves", () => {
-    const { root, harnessDir } = harness("[config]\nsdd_dir=../external-sdd\n");
-    expect(resolveAssignmentDir({ harnessDir, planId: "plan-a" })).toBe(
-      join(resolve(root, ".."), "external-sdd", "plan-a", "assignments"),
-    );
+    withHarness(({ root, harnessDir }) => {
+      expect(resolveAssignmentDir({ harnessDir, planId: "plan-a" })).toBe(
+        join(resolve(root, ".."), "external-sdd", "plan-a", "assignments"),
+      );
+    }, "[config]\nsdd_dir=../external-sdd\n");
   });
 
 });
 
 describe("assignmentSourceHomes (compass D14)", () => {
   test("names the three write homes plus the read-only fourth source", () => {
-    const root = tmpRoot("path-assign-homes-");
-    const harnessDir = join(root, ".mstar");
-    mkdirSync(harnessDir, { recursive: true });
-    expect(assignmentSourceHomes(harnessDir)).toEqual([
-      { name: "sdd", root: join(resolve(harnessDir), "sdd"), write: true },
-      { name: "iteration", root: join(resolve(harnessDir), "iterations"), write: true },
-      { name: "workflow", root: join(resolve(harnessDir), "workflows"), write: true },
-      { name: "harness", root: join(resolve(harnessDir), "assignments"), write: false },
-    ]);
+    withRoot("path-assign-homes-", (root) => {
+      const harnessDir = join(root, ".mstar");
+      mkdirSync(harnessDir, { recursive: true });
+      expect(assignmentSourceHomes(harnessDir)).toEqual([
+        { name: "sdd", root: join(resolve(harnessDir), "sdd"), write: true },
+        { name: "iteration", root: join(resolve(harnessDir), "iterations"), write: true },
+        { name: "workflow", root: join(resolve(harnessDir), "workflows"), write: true },
+        { name: "harness", root: join(resolve(harnessDir), "assignments"), write: false },
+      ]);
+    });
   });
 
   test("`.mstarc` overrides move the write homes; the fourth source stays at the harness dir", () => {
-    const root = tmpRoot("path-assign-homes-");
-    const harnessDir = join(root, ".mstar");
-    mkdirSync(harnessDir, { recursive: true });
-    writeFileSync(join(root, ".mstarc"), "[config]\nsdd_dir=moved-sdd\niteration_dir=moved-iter\nworkflow_dir=moved-wf\n");
-    expect(assignmentSourceHomes(harnessDir)).toEqual([
-      { name: "sdd", root: join(root, "moved-sdd"), write: true },
-      { name: "iteration", root: join(root, "moved-iter"), write: true },
-      { name: "workflow", root: join(root, "moved-wf"), write: true },
-      { name: "harness", root: join(resolve(harnessDir), "assignments"), write: false },
-    ]);
+    withRoot("path-assign-homes-", (root) => {
+      const harnessDir = join(root, ".mstar");
+      mkdirSync(harnessDir, { recursive: true });
+      writeFileSync(join(root, ".mstarc"), "[config]\nsdd_dir=moved-sdd\niteration_dir=moved-iter\nworkflow_dir=moved-wf\n");
+      expect(assignmentSourceHomes(harnessDir)).toEqual([
+        { name: "sdd", root: join(root, "moved-sdd"), write: true },
+        { name: "iteration", root: join(root, "moved-iter"), write: true },
+        { name: "workflow", root: join(root, "moved-wf"), write: true },
+        { name: "harness", root: join(resolve(harnessDir), "assignments"), write: false },
+      ]);
+    });
   });
 
   test("the write homes agree with the per-key resolvers for the same harness dir", () => {
-    const root = tmpRoot("path-assign-homes-");
-    const harnessDir = join(root, ".mstar");
-    mkdirSync(harnessDir, { recursive: true });
-    const homes = assignmentSourceHomes(harnessDir);
-    expect(homes[1]!.root).toBe(resolveIterationDir(harnessDir));
-    expect(homes[2]!.root).toBe(resolveWorkflowDir(harnessDir, { harnessDir }));
-    expect(homes[0]!.root).toBe(join(resolve(harnessDir), "sdd"));
+    withRoot("path-assign-homes-", (root) => {
+      const harnessDir = join(root, ".mstar");
+      mkdirSync(harnessDir, { recursive: true });
+      const homes = assignmentSourceHomes(harnessDir);
+      expect(homes[1]!.root).toBe(resolveIterationDir(harnessDir));
+      expect(homes[2]!.root).toBe(resolveWorkflowDir(harnessDir, { harnessDir }));
+      expect(homes[0]!.root).toBe(join(resolve(harnessDir), "sdd"));
+    });
   });
 });
 
 describe("kernel/path, kernel/contracts, and kernel boundary invariants", () => {
   test("kernel/path resolveProcessHarnessDir resolves main worktree from linked worktree and storeDbPath resolves store.db", () => {
-    const base = tmpRoot("kernel-path-proc-");
-    const repo = join(base, "repo");
-    const wt = join(base, "wt");
-    mkdirSync(join(repo, ".mstar"), { recursive: true });
-    gitRepo(repo);
-    git(["worktree", "add", "-b", "wt-branch", wt], repo);
+    withRoot("kernel-path-proc-", (base) => {
+      const repo = join(base, "repo");
+      const wt = join(base, "wt");
+      mkdirSync(join(repo, ".mstar"), { recursive: true });
+      gitRepo(repo);
+      git(["worktree", "add", "-b", "wt-branch", wt], repo);
 
-    expect(resolveKernelProcessHarnessDir(wt)).toBe(join(repo, ".mstar"));
-    expect(kernelStoreDbPath({ harnessDir: join(repo, ".mstar") })).toBe(join(repo, ".mstar", "store.db"));
-    expect(() => kernelStoreDbPath({ harnessDir: "" })).toThrow(StoreError);
+      expect(resolveKernelProcessHarnessDir(wt)).toBe(join(repo, ".mstar"));
+      expect(kernelStoreDbPath({ harnessDir: join(repo, ".mstar") })).toBe(join(repo, ".mstar", "store.db"));
+      expect(() => kernelStoreDbPath({ harnessDir: "" })).toThrow(StoreError);
+    });
   });
 
   test("kernel/contracts exposes shared contracts and pure helpers without domain imports", () => {

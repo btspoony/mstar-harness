@@ -252,7 +252,7 @@ describe("review command family", () => {
     const relative = await definition("review.prepare").execute({ branch: "feature/topic", targetPath: "review-relative" }, ctx);
     expect(String(dataOf(relative).worktreePath)).toBe(path.join(repo, "review-relative"));
     expect(existsSync(path.join(repo, ".review-runs"))).toBe(false);
-  });
+  }, { timeout: 30_000 });
 
   test("diff runs require diffFile, execute next[], pin commits/legacy records, and refuse missing/swapped/unproven/unresolved changesets", async () => {
     const { repo, ctx } = setupRepo();

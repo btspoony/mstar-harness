@@ -261,7 +261,7 @@ process.exit(forwarded.status ?? 1);
 `,
   );
   chmodSync(join(shimDir, "git"), 0o755);
-  const gh = mode.withGh === true ? installGhShim(home) : undefined;
+  const gh = mode.withGh === true ? installGhShim(home, mode.tag) : undefined;
   const env: Record<string, string> = {
     PATH: `${gh === undefined ? "" : `${gh.shimDir}:`}${shimDir}:${process.env.PATH ?? ""}`,
     MSTAR_GIT_LOG: logPath,
@@ -274,10 +274,11 @@ process.exit(forwarded.status ?? 1);
   return { shimDir, logPath, env };
 }
 
-function installGhShim(home: string): { shimDir: string; logPath: string; env: Record<string, string> } {
-  const shimDir = join(home, "gh-shim");
+function installGhShim(home: string, tag?: string): { shimDir: string; logPath: string; env: Record<string, string> } {
+  const suffix = tag ? `-${tag}` : "";
+  const shimDir = join(home, `gh-shim${suffix}`);
   mkdirSync(shimDir, { recursive: true });
-  const logPath = join(home, "gh-log.jsonl");
+  const logPath = join(home, `gh-log${suffix}.jsonl`);
   writeFileSync(
     join(shimDir, "gh"),
     `#!${process.execPath}
@@ -863,7 +864,7 @@ describe("mstar worktree cleanup — bounded evidence probes", () => {
     expect(rows).toContain("refuse | remote-branch | origin/unmerged-1 | cleanup.refuse.unmerged");
     expect(rows).toContain("refuse | remote-branch | origin/dangling-owner | cleanup.refuse.unmerged");
     expect(rows).not.toContain("remove | remote-branch | origin/dangling-owner");
-  });
+  }, { timeout: 30_000 });
 
   test("--verbose prints per-pair details with the same decisions and the same Git histogram", () => {
     const plain = installGitShim(sharedHome, { withGh: true, tag: "quiet" });
@@ -1055,7 +1056,7 @@ describe("mstar worktree cleanup — dry-run is a byte-for-byte no-op", () => {
       chmodSync(fx.root, 0o755);
       rmSync(fx.root, { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 
   test("terminal plan-row attribution remains eligible (completed and stopped dispositions)", async () => {
     const fx = await basicFixture("mstar-cleanup-terminal-only-");
@@ -1068,7 +1069,7 @@ describe("mstar worktree cleanup — dry-run is a byte-for-byte no-op", () => {
       chmodSync(fx.root, 0o755);
       rmSync(fx.root, { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 
   test("--remote adds remote candidates; dry-run still fetches/prunes/writes nothing", async () => {
     const fx = await remoteFixture("mstar-cleanup-dry-remote-");
@@ -1087,7 +1088,7 @@ describe("mstar worktree cleanup — dry-run is a byte-for-byte no-op", () => {
     } finally {
       rmSync(dirname(fx.root), { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 });
 
 describe("mstar worktree cleanup — apply executes exactly the current remove rows", () => {
@@ -1226,7 +1227,7 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
       chmodSync(adminDir, 0o755);
       rmSync(fx.root, { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 
   test("a recorded completion restores historical branch and worktree ownership", async () => {
     const fx = await basicFixture("mstar-cleanup-handoff-");
@@ -1305,7 +1306,7 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 
   test("conflicting recorded completions remain ambiguous and refuse removal", async () => {
     const fx = await basicFixture("mstar-cleanup-handoff-conflict-");
@@ -1326,7 +1327,7 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 
   test("a malformed stored completion cannot authorize branch or worktree removal", async () => {
     const fx = await basicFixture("mstar-cleanup-handoff-malformed-");
@@ -1340,7 +1341,7 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 
   test("a worktree whose only dirtiness is ignored content is removed safely", async () => {
     const fx = await basicFixture("mstar-cleanup-ignored-");
@@ -1385,7 +1386,7 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 
   test("apply re-probes current facts introduced after planning: new dirtiness refuses removal", async () => {
     const fx = await basicFixture("mstar-cleanup-owner-change-");
@@ -1416,7 +1417,7 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
       chmodSync(adminDir, 0o755);
       rmSync(fx.root, { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 });
 
 describe("mstar worktree cleanup — remote deletion is an expected-OID compare-and-delete", () => {
@@ -1431,7 +1432,7 @@ describe("mstar worktree cleanup — remote deletion is an expected-OID compare-
     } finally {
       rmSync(dirname(fx.root), { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 
   test("a remote tip moved since the observed OID refuses: facts-changed, exit 1, branch kept, no retry", async () => {
     const fx = await remoteFixture("mstar-cleanup-remote-moved-");
@@ -1452,29 +1453,37 @@ describe("mstar worktree cleanup — remote deletion is an expected-OID compare-
 
       const applied = runCli(["worktree", "cleanup", "--workflow", "wf-2", "--harness", fx.root, "--remote", "--apply"], fx.root, fx.env);
       expect(applied.exitCode).toBe(1);
-      expect(envelope(applied).code).toBe("worktree.cleanup.refused");
+      expect(envelope(applied)).toMatchObject({ status: "refused", code: "worktree.cleanup.refused" });
+      expect(message(applied)).toContain("(stale info)");
       expect(git(["rev-parse", "refs/heads/iteration-stack/wf-2/s01"], fx.bare)).toBe(movedTip);
     } finally {
       rmSync(dirname(fx.root), { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 });
 
 describe("mstar worktree cleanup — exit contract", () => {
   test("missing --workflow is usage, exit 2", () => {
-    const result = runCli(["worktree", "cleanup"], tmpRoot("mstar-cleanup-usage-"));
-    expect(envelope(result).status).toBe("usage");
+    const dir = tmpRoot("mstar-cleanup-usage-");
+    try {
+      const result = runCli(["worktree", "cleanup"], dir);
+      expect(result.exitCode).toBe(2);
+      expect(envelope(result).status).toBe("usage");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("unknown workflow is a probe failure, exit 1", async () => {
     const fx = await basicFixture("mstar-cleanup-nowf-");
     try {
       const result = runCli(["worktree", "cleanup", "--workflow", "no-such-wf", "--harness", fx.root], fx.root);
-      expect(envelope(result).status).toBe("refused");
+      expect(result.exitCode).toBe(1);
+      expect(envelope(result)).toMatchObject({ status: "refused", code: "coordination.workflow-not-found" });
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 
   test("retired snapshot bytes beside an ACTIVE store are ignored: the store answers, nothing is repaired", async () => {
     const fx = await basicFixture("mstar-cleanup-badsnap-");
@@ -1492,7 +1501,7 @@ describe("mstar worktree cleanup — exit contract", () => {
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 });
 
 describe("mstar worktree cleanup — candidate scope", () => {
@@ -1580,7 +1589,7 @@ describe("mstar worktree cleanup — candidate scope", () => {
       ]);
     });
 
-    test("a missing or out-of-universe asserted path emits one diagnostic and fabricates no target", () => {
+    test("a missing or out-of-universe asserted path fabricates no target", () => {
       const missing = runCli(["worktree", "cleanup", "--workflow", "wf-a", "--harness", fx.root, "--worktree", "/definitely/not/a/worktree"], fx.root);
       expect(missing.exitCode).toBe(0);
       expect(decisionRows(missing)).toEqual([]);
@@ -1714,7 +1723,7 @@ describe("mstar worktree cleanup — ACTIVE execution authority", () => {
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 
   test("a terminal workflow stays addressable after unregister while a retained sibling keeps its own targets", async () => {
     const fx = await activeFixture("mstar-cleanup-active-retained-");
@@ -1744,7 +1753,7 @@ describe("mstar worktree cleanup — ACTIVE execution authority", () => {
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 
   test("held retention claims refuse an otherwise eligible target while released claims do not block it", async () => {
     const fx = await activeFixture("mstar-cleanup-active-claims-");
@@ -1781,7 +1790,7 @@ describe("mstar worktree cleanup — ACTIVE execution authority", () => {
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 
   test("a malformed ACTIVE authority fails closed and removes nothing", async () => {
     const fx = await activeFixture("mstar-cleanup-active-corrupt-");
@@ -1807,7 +1816,7 @@ describe("mstar worktree cleanup — ACTIVE execution authority", () => {
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 
   test("a harness without an ACTIVE store refuses with the retirement recovery and removes nothing", async () => {
     const fx = await activeFixture("mstar-cleanup-legacy-route-", false);
@@ -1835,7 +1844,7 @@ describe("mstar worktree cleanup — ACTIVE execution authority", () => {
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
-  });
+  }, { timeout: 30_000 });
 
   test("an eight-workflow stack reclaims scoped eligible targets and preserves every protected one", async () => {
     const fx = await activeFixture("mstar-cleanup-active-stack-");
