@@ -35,6 +35,7 @@ export const GATED_SPECS = [
  * carries the recorded skip reason in its title, and Bun copies the title into
  * the JUnit `name` attribute verbatim. The reason itself is owned by
  * `tests/skip-reasons.ts`, so a wording change there needs no second edit here.
+ * see packages/dsh/tests/skip-reasons.ts
  */
 const GATED_CASE_MARKER = `(${LOCAL_SKILL_MOUNT_SKIP_REASON})`
 
@@ -62,6 +63,7 @@ function fileOf(attrs: string): string | undefined {
 }
 
 /** Report paths follow the invocation's cwd, so a spec matches by full relative path. */
+// see packages/dsh/scripts/check-composition-report.test.ts
 function names(reported: string, spec: string): boolean {
   return reported === spec || reported.endsWith(`/${spec}`)
 }
