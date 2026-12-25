@@ -818,66 +818,21 @@ async function expectSameRefusal(context: StoreContext, winning: string, outrank
 }
 
 describe("execution-read: the shared state_json guards keep their refusal order", () => {
-  test("refuses a foreign workflow id before the owned member in the same state_json", async () => {
-    const context = await storeWithDefect("guard-workflow-id", (db) =>
-      writeWorkflowState(db, { id: "wf-other", plans: [] }),
-    );
-    await expectSameRefusal(
-      context,
-      "carries id \"wf-other\" and does not describe its own key",
-      "plans/integration_merge_lease/coordinator_session",
-    );
-  });
-
-  test("refuses an owned workflow member before a snapshot that would also fail validation", async () => {
-    const context = await storeWithDefect("guard-workflow-owned", (db) =>
-      writeWorkflowState(db, { id: "wf-1", plans: [] }),
-    );
-    await expectSameRefusal(context, "plans/integration_merge_lease/coordinator_session", "does not validate");
-  });
-
-  test("refuses a plan owned member before a plan id mismatch", async () => {
-    const context = await storeWithDefect("guard-plan-owned", (db) =>
-      writePlanState(db, { id: "p-other", coordination: { revision: 6 } }),
-    );
-    await expectSameRefusal(
-      context,
-      "carries coordination/execution_lease, which are owned by coordination_json",
-      "does not describe its own key",
-    );
-  });
-
-  test("refuses a plan id mismatch before plan-row validation", async () => {
-    const context = await storeWithDefect("guard-plan-id", (db) => writePlanState(db, { id: "p-other" }));
-    await expectSameRefusal(context, "carries id \"p-other\" and does not describe its own key", "does not validate");
-  });
-
-  test("refuses a workflow state_json whose only defect is snapshot validation", async () => {
-    const context = await storeWithDefect("guard-workflow-validation", (db) =>
-      writeWorkflowState(db, { id: "wf-1", type: "plan", status: "running", started_at: TS, updated_at: TS }),
-    );
-    await expectSameRefusal(
-      context,
-      "execution_workflows(wf-1).state_json does not validate",
-      "carries id",
-    );
-  });
-
-  test("refuses a plan state_json whose only defect is row validation", async () => {
-    const context = await storeWithDefect("guard-plan-validation", (db) => writePlanState(db, { id: "p-1" }));
-    await expectSameRefusal(
-      context,
-      "execution_plans(wf-1,p-1).state_json does not validate",
-      "carries coordination",
-    );
+  test.each<readonly [string, (db: StoreDb) => void, string, string]>([
+    ["foreign workflow id before owned member", (db) => writeWorkflowState(db, { id: "wf-other", plans: [] }), 'carries id "wf-other" and does not describe its own key', "plans/integration_merge_lease/coordinator_session"],
+    ["owned workflow member before validation", (db) => writeWorkflowState(db, { id: "wf-1", plans: [] }), "plans/integration_merge_lease/coordinator_session", "does not validate"],
+    ["plan owned member before id mismatch", (db) => writePlanState(db, { id: "p-other", coordination: { revision: 6 } }), "carries coordination/execution_lease, which are owned by coordination_json", "does not describe its own key"],
+    ["plan id mismatch before row validation", (db) => writePlanState(db, { id: "p-other" }), 'carries id "p-other" and does not describe its own key', "does not validate"],
+    ["workflow snapshot validation only", (db) => writeWorkflowState(db, { id: "wf-1", type: "plan", status: "running", started_at: TS, updated_at: TS }), "execution_workflows(wf-1).state_json does not validate", "carries id"],
+    ["plan row validation only", (db) => writePlanState(db, { id: "p-1" }), "execution_plans(wf-1,p-1).state_json does not validate", "carries coordination"],
+  ])("guard order: %s", async (label, defect, required, forbidden) => {
+    await expectSameRefusal(await storeWithDefect(`guard-${label.replace(/\W+/g, "-")}`, defect), required, forbidden);
   });
 
   test("refuses a coordination_json that is not an object, which the projection never reads", async () => {
     const context = await storeWithDefect("guard-coordination-boundary", (db) =>
       db.prepare("update execution_plans set coordination_json = ? where workflow_id = 'wf-1' and plan_id = 'p-1'").run("[]"),
     );
-    // The full read parses the coordination column and refuses; the projection
-    // reads only the row state, so the same row is still served (the boundary).
     await expect(readExecutionState(context)).rejects.toMatchObject({
       code: "store.corrupt",
       message: expect.stringContaining("execution_plans(wf-1,p-1).coordination_json is not a JSON object"),
@@ -889,74 +844,30 @@ describe("execution-read: the shared state_json guards keep their refusal order"
 });
 
 describe("execution-read: the branch-doc projection refuses the rows it does read", () => {
-  const refuses = (message: string) => ({
-    code: "store.corrupt",
-    message: expect.stringContaining(message),
-  });
-
-  test("refuses a registry entry that does not validate", async () => {
-    const context = await storeWithDefect("branch-doc-entry-invalid", (db) =>
-      db.prepare("update execution_registry set entry_json = ? where workflow_id = 'wf-1'").run(JSON.stringify({ id: "wf-1" })),
-    );
-    await expect(readActiveLifecycleBranchDocs(context)).rejects.toMatchObject(
-      refuses("execution_registry(wf-1).entry_json does not validate"),
-    );
-  });
-
-  test("refuses a registry entry that does not describe its own key", async () => {
-    const context = await storeWithDefect("branch-doc-entry-id", (db) =>
-      db.prepare("update execution_registry set entry_json = ? where workflow_id = 'wf-1'").run(
-        JSON.stringify({ id: "wf-other", type: "plan", started_at: TS, dir: "workflows/wf-1" }),
-      ),
-    );
-    await expect(readActiveLifecycleBranchDocs(context)).rejects.toMatchObject(
-      refuses("execution_registry(wf-1).entry_json carries id \"wf-other\""),
-    );
+  test.each<readonly [string, (db: StoreDb) => void, string]>([
+    ["registry entry invalid", (db) => db.prepare("update execution_registry set entry_json = ? where workflow_id = 'wf-1'").run(JSON.stringify({ id: "wf-1" })), "execution_registry(wf-1).entry_json does not validate"],
+    ["registry entry id mismatch", (db) => db.prepare("update execution_registry set entry_json = ? where workflow_id = 'wf-1'").run(JSON.stringify({ id: "wf-other", type: "plan", started_at: TS, dir: "workflows/wf-1" })), 'execution_registry(wf-1).entry_json carries id "wf-other"'],
+    ["entry_json non-object", (db) => db.prepare("update execution_registry set entry_json = ? where workflow_id = 'wf-1'").run('"wf-1"'), "execution_registry(wf-1).entry_json is not a JSON object"],
+    ["workflow state_json non-object", (db) => db.prepare("update execution_workflows set state_json = ? where workflow_id = 'wf-1'").run("[]"), "execution_workflows(wf-1).state_json is not a JSON object"],
+    ["plan state_json non-object", (db) => db.prepare("update execution_plans set state_json = ? where workflow_id = 'wf-1' and plan_id = 'p-1'").run("[]"), "execution_plans(wf-1,p-1).state_json is not a JSON object"],
+  ])("branch-doc refuses %s", async (label, defect, message) => {
+    const context = await storeWithDefect(`branch-doc-${label.replace(/\W+/g, "-")}`, defect);
+    await expect(readActiveLifecycleBranchDocs(context)).rejects.toMatchObject({ code: "store.corrupt", message: expect.stringContaining(message) });
   });
 
   test("refuses a registry entry with no execution_workflows row", async () => {
     const context = await storeWithDefect("branch-doc-header-absent");
-    // The orphan row needs FK enforcement off, which is the damage an external
-    // writer that never set the pragma leaves behind.
     const raw = rawDb(storePath(context));
     try {
       raw.exec("pragma foreign_keys=OFF");
       raw.prepare("insert into execution_registry(workflow_id, entry_json) values ('wf-orphan', ?)").run(
         JSON.stringify({ id: "wf-orphan", type: "plan", started_at: TS, dir: "workflows/wf-orphan" }),
       );
-    } finally {
-      raw.close();
-    }
-    await expect(readActiveLifecycleBranchDocs(context)).rejects.toMatchObject(
-      refuses("execution_registry lists workflow wf-orphan without an execution_workflows row"),
-    );
-  });
-
-  test("refuses an entry_json that is not a JSON object", async () => {
-    const context = await storeWithDefect("branch-doc-entry-shape", (db) =>
-      db.prepare("update execution_registry set entry_json = ? where workflow_id = 'wf-1'").run("\"wf-1\""),
-    );
-    await expect(readActiveLifecycleBranchDocs(context)).rejects.toMatchObject(
-      refuses("execution_registry(wf-1).entry_json is not a JSON object"),
-    );
-  });
-
-  test("refuses a state_json that is not a JSON object", async () => {
-    const context = await storeWithDefect("branch-doc-state-shape", (db) =>
-      db.prepare("update execution_workflows set state_json = ? where workflow_id = 'wf-1'").run("[]"),
-    );
-    await expect(readActiveLifecycleBranchDocs(context)).rejects.toMatchObject(
-      refuses("execution_workflows(wf-1).state_json is not a JSON object"),
-    );
-  });
-
-  test("refuses a plan state_json that is not a JSON object", async () => {
-    const context = await storeWithDefect("branch-doc-plan-state-shape", (db) =>
-      db.prepare("update execution_plans set state_json = ? where workflow_id = 'wf-1' and plan_id = 'p-1'").run("[]"),
-    );
-    await expect(readActiveLifecycleBranchDocs(context)).rejects.toMatchObject(
-      refuses("execution_plans(wf-1,p-1).state_json is not a JSON object"),
-    );
+    } finally { raw.close(); }
+    await expect(readActiveLifecycleBranchDocs(context)).rejects.toMatchObject({
+      code: "store.corrupt",
+      message: expect.stringContaining("execution_registry lists workflow wf-orphan without an execution_workflows row"),
+    });
   });
 });
 
@@ -2139,51 +2050,32 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     const fixture = await createdWorkflow("session-message-first");
     const { context, epoch, workflowToken } = fixture;
     const bindRefusal = async (ctx: StoreContext, caller: ExecutionCaller, request: SessionBind) => {
-      try {
-        await bindExecutionSession(domainContext(ctx, caller), request);
-      } catch (error) {
-        return error as { code: string; message: string; details: Record<string, unknown> };
-      }
+      try { await bindExecutionSession(domainContext(ctx, caller), request); }
+      catch (error) { return error as { code: string; message: string; details: Record<string, unknown> }; }
       throw new Error("the bind unexpectedly succeeded");
     };
     const currentToken = async () => (await readExecutionState(context)).data.workflows[0]!.workflowToken;
+    const withDb = (ctx: StoreContext, fn: (db: StoreDb) => void) => {
+      const db = rawDb(storePath(ctx));
+      try { fn(db); } finally { db.close(); }
+    };
 
-    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: creator-mismatch case — the message names the creator, then the ownerless recovery; the bind-only-through-creator rule is details prose, not the message.
-    const foreignCreator = await bindRefusal(
-      context,
-      sessionCaller("wf-1", "creator-foreign"),
-      sessionBind("wf-1", workflowToken, "bind-creator-foreign"),
-    );
+    const foreignCreator = await bindRefusal(context, sessionCaller("wf-1", "creator-foreign"), sessionBind("wf-1", workflowToken, "bind-creator-foreign"));
     expect(foreignCreator.code).toBe("execution.session-unavailable");
-    expect(foreignCreator.message).toMatch(
-      /^\[execution\.session-unavailable\] workflow wf-1 was created by session "host-coord"; the caller "creator-foreign" is not its creator/,
-    );
-    expect(foreignCreator.message).toContain(
-      "mstar workflow resume --workflow wf-1 --unowned --reason <text> --operation <id> --session-id <new-session-id>",
-    );
+    expect(foreignCreator.message).toMatch(/^\[execution\.session-unavailable\] workflow wf-1 was created by session "host-coord"; the caller "creator-foreign" is not its creator/);
+    expect(foreignCreator.message).toContain("mstar workflow resume --workflow wf-1 --unowned --reason <text> --operation <id> --session-id <new-session-id>");
     expect(foreignCreator.message).toContain("no coordinator session row exists (the creator identity holds no binding)");
     expect(foreignCreator.message).toContain("no held session to stop or reload and the audited recovery is the only route");
-    expect(foreignCreator.message).toContain(
-      "with explicit operator authorization, from a distinct replacement session, run mstar workflow resume --workflow wf-1 --unowned",
-    );
+    expect(foreignCreator.message).toContain("with explicit operator authorization, from a distinct replacement session, run mstar workflow resume --workflow wf-1 --unowned");
     expect(foreignCreator.message).not.toContain("binds only through the creating identity");
-    expect(foreignCreator.details).toMatchObject({
-      creator_session_id: "host-coord",
-      caller_session_id: "creator-foreign",
-      recorded_coordinator_rows: 0,
-    });
+    expect(foreignCreator.details).toMatchObject({ creator_session_id: "host-coord", caller_session_id: "creator-foreign", recorded_coordinator_rows: 0 });
     expect((foreignCreator.details.current_facts as string[]).join(" ")).toContain("binds only through the creating identity");
 
-    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: live-holder case — the message states the holder, the recovery that replaces it, and that recovery's stop/operator-authorization precondition (the recovery auto-provisions its stop attestation, so a live holder must be stopped/reloaded and the operator authorized first); the ownership rule is details prose, not the message.
-    await bindExecutionSession(
-      domainContext(context, sessionCaller("wf-1", "host-coord")),
-      sessionBind("wf-1", workflowToken, "bind-creator"),
-    );
+    await bindExecutionSession(domainContext(context, sessionCaller("wf-1", "host-coord")), sessionBind("wf-1", workflowToken, "bind-creator"));
     const foreign = await bindRefusal(context, sessionCaller("wf-1", "caller-b"), sessionBind("wf-1", await currentToken(), "bind-foreign"));
     expect(foreign.code).toBe("execution.session-unavailable");
     expect(foreign.message).toMatch(/^\[execution\.session-unavailable\] workflow wf-1 already holds the ACTIVE coordinator session "host-coord" at epoch \d+;/);
     expect(foreign.message).toContain(`mstar workflow resume --workflow wf-1 --prior-session "host-coord"`);
-    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: regression — the suggested recovery auto-provisions its stop attestation, so the message must state the stop/reload and operator-authorization prerequisite before presenting it.
     expect(foreign.message).toContain("stop or reload the recorded holder");
     expect(foreign.message).toContain("explicit operator authorization before the audited recovery");
     expect(foreign.message).toContain(`from a distinct replacement session run mstar workflow resume --workflow wf-1 --prior-session "host-coord"`);
@@ -2191,42 +2083,16 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     expect(foreign.details).toMatchObject({ holder: "host-coord", holder_epoch: epoch, current_epoch: epoch });
     expect((foreign.details.current_facts as string[]).join(" ")).toContain("Ownership is not replaceable");
 
-    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: recorded-row case — the recovery names the recorded coordinator instead of claiming there is none.
-    const db2 = rawDb(storePath(context));
-    try {
-      db2.prepare("update execution_sessions set state = 'revoked' where session_id = 'host-coord'").run();
-    } finally {
-      db2.close();
-    }
-    const recordedCreator = await bindRefusal(
-      context,
-      sessionCaller("wf-1", "creator-foreign"),
-      sessionBind("wf-1", await currentToken(), "bind-creator-recorded"),
-    );
+    withDb(context, (db) => db.prepare("update execution_sessions set state = 'revoked' where session_id = 'host-coord'").run());
+    const recordedCreator = await bindRefusal(context, sessionCaller("wf-1", "creator-foreign"), sessionBind("wf-1", await currentToken(), "bind-creator-recorded"));
     expect(recordedCreator.code).toBe("execution.session-unavailable");
     expect(recordedCreator.message).toContain(`mstar workflow resume --workflow wf-1 --prior-session "host-coord"`);
-    expect(recordedCreator.details).toMatchObject({
-      creator_session_id: "host-coord",
-      recorded_coordinator_rows: 1,
-      holder: "host-coord",
-    });
+    expect(recordedCreator.details).toMatchObject({ creator_session_id: "host-coord", recorded_coordinator_rows: 1, holder: "host-coord" });
 
-    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: suspended-row case — the message states the row state and the distinct-identity recovery; the never-revived rule is details prose.
-    const db = rawDb(storePath(context));
-    try {
-      session(db, { sessionId: "suspended-self", state: "suspended", epoch });
-    } finally {
-      db.close();
-    }
-    const suspended = await bindRefusal(
-      context,
-      sessionCaller("wf-1", "suspended-self"),
-      sessionBind("wf-1", await currentToken(), "bind-suspended"),
-    );
+    withDb(context, (db) => session(db, { sessionId: "suspended-self", state: "suspended", epoch }));
+    const suspended = await bindRefusal(context, sessionCaller("wf-1", "suspended-self"), sessionBind("wf-1", await currentToken(), "bind-suspended"));
     expect(suspended.code).toBe("execution.session-unavailable");
-    expect(suspended.message).toMatch(
-      /^\[execution\.session-unavailable\] workflow wf-1 records session "suspended-self" in state suspended at epoch \d+; the current epoch is \d+/,
-    );
+    expect(suspended.message).toMatch(/^\[execution\.session-unavailable\] workflow wf-1 records session "suspended-self" in state suspended at epoch \d+; the current epoch is \d+/);
     expect(suspended.message).toContain(`mstar workflow resume --workflow wf-1 --prior-session "suspended-self"`);
     expect(suspended.message).toContain("stop or reload the recorded holder");
     expect(suspended.message).toContain("explicit operator authorization before the audited recovery");
@@ -2234,20 +2100,12 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     expect(suspended.details).toMatchObject({ row_state: "suspended", row_epoch: epoch, current_epoch: epoch });
     expect((suspended.details.current_facts as string[]).join(" ")).toContain("never revived by a normal bind");
 
-    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: unset-creator case — the recovery names the recorded coordinator; the no-first-bind-adoption rule is details prose.
     const unowned = await createdWorkflow("session-message-unowned");
-    const db3 = rawDb(storePath(unowned.context));
-    try {
-      session(db3, { sessionId: "prior-row", state: "suspended", epoch: unowned.epoch });
-      db3.prepare("update execution_workflows set creator_session_id = null where workflow_id = 'wf-1'").run();
-    } finally {
-      db3.close();
-    }
-    const unsetCreator = await bindRefusal(
-      unowned.context,
-      sessionCaller("wf-1", "fresh-caller"),
-      sessionBind("wf-1", unowned.workflowToken, "bind-unset-creator"),
-    );
+    withDb(unowned.context, (db) => {
+      session(db, { sessionId: "prior-row", state: "suspended", epoch: unowned.epoch });
+      db.prepare("update execution_workflows set creator_session_id = null where workflow_id = 'wf-1'").run();
+    });
+    const unsetCreator = await bindRefusal(unowned.context, sessionCaller("wf-1", "fresh-caller"), sessionBind("wf-1", unowned.workflowToken, "bind-unset-creator"));
     expect(unsetCreator.code).toBe("execution.session-unavailable");
     expect(unsetCreator.message).toMatch(/^\[execution\.session-unavailable\] workflow wf-1 records 1 coordinator session row\(s\) with no creator identity/);
     expect(unsetCreator.message).toContain(`mstar workflow resume --workflow wf-1 --prior-session "prior-row"`);
@@ -2443,45 +2301,23 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
   });
 
   test("refuses a wrong kind, a foreign store, another address and a stale epoch without binding", async () => {
-    const fixture = await createdWorkflow("session-cas");
-    const { context, storeId, epoch } = fixture;
+    const { context, storeId, epoch } = await createdWorkflow("session-cas");
     const footprint = executionFootprint(context);
     const caller = sessionCaller("wf-1", "host-coord");
     const attempt = (request: SessionBind) => bindExecutionSession(domainContext(context, caller), request);
-
-    // A root token is never a session parent, and the address kind is never
-    // inferred from a supplied token.
-    await expect(attempt(sessionBind("wf-1", executionToken("root", storeId, epoch, [], 3), "wrong-kind"))).rejects.toMatchObject({
-      code: "execution.token-kind",
-    });
-    await expect(
-      attempt(sessionBind("wf-1", executionToken("plan", storeId, epoch, ["wf-1", "p-1"], 1), "plan-token-for-coordinator")),
-    ).rejects.toMatchObject({ code: "execution.token-kind" });
-    // A token minted for another store, and a workflow token of another workflow.
-    await expect(
-      attempt(sessionBind("wf-1", executionToken("workflow", OTHER_STORE, epoch, ["wf-1"], 1), "foreign-store")),
-    ).rejects.toMatchObject({ code: "execution.scope-mismatch" });
-    await expect(
-      attempt(sessionBind("wf-1", executionToken("workflow", storeId, epoch, ["wf-9"], 1), "other-workflow")),
-    ).rejects.toMatchObject({ code: "execution.scope-mismatch" });
-    // A superseded revision of the same address, then a superseded epoch: the
-    // live authority generation advances past the presented token (a fresh
-    // ACTIVE store is at epoch 1, so the stale epoch must be produced by
-    // advancing the live store, not by minting epoch 0 — the token grammar
-    // refuses a non-positive epoch before any store read).
-    await expect(
-      attempt(sessionBind("wf-1", executionToken("workflow", storeId, epoch, ["wf-1"], 9), "stale-revision")),
-    ).rejects.toMatchObject({ code: "execution.stale-token" });
-    const bump = rawDb(storePath(context));
-    try {
-      bump.prepare("update store_meta set authority_epoch = authority_epoch + 1 where id = 1").run();
-    } finally {
-      bump.close();
+    const cases: ReadonlyArray<readonly [ExecutionToken, string, string]> = [
+      [executionToken("root", storeId, epoch, [], 3), "wrong-kind", "execution.token-kind"],
+      [executionToken("plan", storeId, epoch, ["wf-1", "p-1"], 1), "plan-token-for-coordinator", "execution.token-kind"],
+      [executionToken("workflow", OTHER_STORE, epoch, ["wf-1"], 1), "foreign-store", "execution.scope-mismatch"],
+      [executionToken("workflow", storeId, epoch, ["wf-9"], 1), "other-workflow", "execution.scope-mismatch"],
+      [executionToken("workflow", storeId, epoch, ["wf-1"], 9), "stale-revision", "execution.stale-token"],
+    ];
+    for (const [token, op, code] of cases) {
+      await expect(attempt(sessionBind("wf-1", token, op))).rejects.toMatchObject({ code });
     }
-    await expect(
-      attempt(sessionBind("wf-1", executionToken("workflow", storeId, epoch, ["wf-1"], 1), "stale-epoch")),
-    ).rejects.toMatchObject({ code: "store.stale-epoch" });
-
+    const bump = rawDb(storePath(context));
+    try { bump.prepare("update store_meta set authority_epoch = authority_epoch + 1 where id = 1").run(); } finally { bump.close(); }
+    await expect(attempt(sessionBind("wf-1", executionToken("workflow", storeId, epoch, ["wf-1"], 1), "stale-epoch"))).rejects.toMatchObject({ code: "store.stale-epoch" });
     expect(sessionRows(context)).toEqual([]);
     expect(executionFootprint(context)).toEqual(footprint);
   });
@@ -2787,57 +2623,34 @@ async function storedCompletion(context: StoreContext) {
 }
 
 describe("execution-domain: the optional review_base of a completed row", () => {
-  test("a stored completion with review_base null is served by the stored-row read", async () => {
-    const fixture = await completedLegacyPlan("legacy-review-base-null");
-    // The canonical row first: the write path stored the reviewed base it was given.
+  test("serves null and absent review_base, and refuses a non-SHA with row/field context", async () => {
+    const fixture = await completedLegacyPlan("legacy-review-base-modes");
     expect((await storedCompletion(fixture.context))?.review_base).toBe(fixture.baseSha);
 
-    // BASELINE: only completion.review_base differs from that canonical row.
     rewriteStoredReviewBase(fixture.context, LEGACY_PLAN, "null");
-    const served = await storedCompletion(fixture.context);
-    expect(served?.review_base).toBeNull();
-    expect(served).toMatchObject({ source_sha: fixture.sourceSha, review_head: fixture.sourceSha });
-  });
-
-  test("an omitted review_base in the submission is recorded as an explicit null", async () => {
-    // Absence at the submission boundary is valid on every route; the write path
-    // records it as null rather than leaving the key out.
-    const fixture = await completedLegacyPlan("legacy-review-base-omitted", { omitReviewBase: true });
-
-    const served = await storedCompletion(fixture.context);
-    expect(served).toHaveProperty("review_base", null);
-    expect(served).toMatchObject({ source_sha: fixture.sourceSha, review_head: fixture.sourceSha });
-  });
-
-  test("a stored completion whose review_base key is absent is served", async () => {
-    // The stored-omission shape, not the submission boundary: a historical
-    // `coordination.completion` block without the key must read as optional
-    // provenance exactly like an explicit null.
-    // see docs/specs/architecture/store-authority.md
-    const fixture = await completedLegacyPlan("legacy-review-base-stored-omission");
+    expect((await storedCompletion(fixture.context))?.review_base).toBeNull();
+    expect(await storedCompletion(fixture.context)).toMatchObject({ source_sha: fixture.sourceSha, review_head: fixture.sourceSha });
 
     rewriteStoredReviewBase(fixture.context, LEGACY_PLAN, "absent");
-    const served = await storedCompletion(fixture.context);
-    expect(served ?? {}).not.toHaveProperty("review_base");
-    expect(served).toMatchObject({ source_sha: fixture.sourceSha, review_head: fixture.sourceSha });
-  });
-
-  test("a stored review_base that is not a Git object id still refuses, naming its row and field", async () => {
-    const fixture = await completedLegacyPlan("legacy-review-base-invalid");
+    expect((await storedCompletion(fixture.context)) ?? {}).not.toHaveProperty("review_base");
+    expect(await storedCompletion(fixture.context)).toMatchObject({ source_sha: fixture.sourceSha, review_head: fixture.sourceSha });
 
     rewriteStoredReviewBase(fixture.context, LEGACY_PLAN, "invalid");
-    const refusal: unknown = await readExecutionState(fixture.context).then(
-      () => null,
-      (error: unknown) => error,
-    );
+    const refusal: unknown = await readExecutionState(fixture.context).then(() => null, (error: unknown) => error);
     expect(refusal).toMatchObject({ code: "store.corrupt" });
     const message = refusal instanceof Error ? refusal.message : "";
     expect(message).toContain(`execution_plans(${LEGACY_WORKFLOW},${LEGACY_PLAN}).coordination_json`);
     expect(message).toContain("review_base");
 
-    // The refusal edited nothing: correcting that one value serves the row again.
     rewriteStoredReviewBase(fixture.context, LEGACY_PLAN, "null");
     expect((await storedCompletion(fixture.context))?.review_base).toBeNull();
+  });
+
+  test("an omitted review_base in the submission is recorded as an explicit null", async () => {
+    const fixture = await completedLegacyPlan("legacy-review-base-omitted", { omitReviewBase: true });
+    const served = await storedCompletion(fixture.context);
+    expect(served).toHaveProperty("review_base", null);
+    expect(served).toMatchObject({ source_sha: fixture.sourceSha, review_head: fixture.sourceSha });
   });
 });
 

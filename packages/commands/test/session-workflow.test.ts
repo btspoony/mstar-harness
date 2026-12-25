@@ -195,12 +195,13 @@ describe("session and workflow command families", () => {
     expect(result.status).toBe("usage");
   });
 
-  test("session.recover refuses request-supplied identity when runtime identity is absent", async () => {
-    const context = testContext();
-    const result = await definition("workflow.resume").execute({ workflow: "wf-recovery", recover: true, sessionId: "child-agent-session", priorSession: "stopped", reason: "reload", attestation: "/tmp/wf-recovery-attestation.json", operation: "recover-1" }, context);
-    expect(result).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    if (result.status === "ok") throw new Error("expected a usage refusal");
-    expect(result.message).toContain("sessionId");
+  test("session.recover refuses request-supplied identity and coordinator binding refuses env-derived identity", async () => {
+    const recovered = await definition("workflow.resume").execute({ workflow: "wf-recovery", recover: true, sessionId: "child-agent-session", priorSession: "stopped", reason: "reload", attestation: "/tmp/wf-recovery-attestation.json", operation: "recover-1" }, testContext());
+    expect(recovered).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    if (recovered.status === "ok") throw new Error("expected a usage refusal");
+    expect(recovered.message).toContain("sessionId");
+    const envBound = await definition("workflow.resume").execute({ workflow: "wf-test" }, testContext({ sessionId: "environment-session", sessionIdSource: "env" }));
+    expect(envBound).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
   });
 
 
@@ -460,45 +461,19 @@ describe("session.run bound identity", () => {
   });
 
   test("refuses an unbound id with the recovery that matches the observed state", async () => {
-    const cases = [
-      {
-        label: "ownerless",
-        fixture: () => runFixture("ownerless"),
-        claimed: RUN_CLAIMED,
-        expected: `mstar workflow resume --workflow ${RUN_WORKFLOW}`,
-      },
-      {
-        label: "foreign live holder",
-        fixture: () => runFixture("foreign", { bind: RUN_HOLDER }),
-        claimed: RUN_CLAIMED,
-        expected: "mstar workflow resume",
-      },
-      {
-        label: "paused",
-        fixture: () => runFixture("paused", { bind: RUN_CLAIMED, status: "paused" }),
-        claimed: RUN_CLAIMED,
-        expected: `mstar workflow resume --workflow ${RUN_WORKFLOW}`,
-      },
-      {
-        label: "stopped",
-        fixture: () => runFixture("stopped", { bind: RUN_HOLDER, status: "stopped" }),
-        claimed: RUN_CLAIMED,
-        expected: "mstar workflow resume",
-      },
-      {
-        label: "failed",
-        fixture: () => runFixture("failed", { bind: RUN_HOLDER, status: "failed" }),
-        claimed: RUN_CLAIMED,
-        expected: "mstar workflow resume",
-      },
+    const cases: ReadonlyArray<readonly [string, () => Promise<{ harness: string }>, string, string]> = [
+      ["ownerless", () => runFixture("ownerless"), RUN_CLAIMED, `mstar workflow resume --workflow ${RUN_WORKFLOW}`],
+      ["foreign live holder", () => runFixture("foreign", { bind: RUN_HOLDER }), RUN_CLAIMED, "mstar workflow resume"],
+      ["paused", () => runFixture("paused", { bind: RUN_CLAIMED, status: "paused" }), RUN_CLAIMED, `mstar workflow resume --workflow ${RUN_WORKFLOW}`],
+      ["stopped", () => runFixture("stopped", { bind: RUN_HOLDER, status: "stopped" }), RUN_CLAIMED, "mstar workflow resume"],
+      ["failed", () => runFixture("failed", { bind: RUN_HOLDER, status: "failed" }), RUN_CLAIMED, "mstar workflow resume"],
     ];
-    for (const entry of cases) {
-      const { harness } = await entry.fixture();
-      const result = await launchBound(harness, entry.claimed);
-      expect(result, entry.label).toMatchObject({ command: "session.run", status: "refused", code: "session.run-unbound" });
-      console.error("RECOV", entry.label, JSON.stringify(recoveryOf(result)).slice(0,200));
-      expect(recoveryOf(result), entry.label).toContain(entry.expected);
-      expect(new Set(sessionIdsIn(result)), entry.label).toEqual(new Set([entry.claimed]));
+    for (const [label, fixture, claimed, expected] of cases) {
+      const { harness } = await fixture();
+      const result = await launchBound(harness, claimed);
+      expect(result, label).toMatchObject({ command: "session.run", status: "refused", code: "session.run-unbound" });
+      expect(recoveryOf(result), label).toContain(expected);
+      expect(new Set(sessionIdsIn(result)), label).toEqual(new Set([claimed]));
     }
   });
 

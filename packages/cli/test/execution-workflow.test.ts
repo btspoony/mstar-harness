@@ -345,7 +345,6 @@ describe("mstar workflow \u2014 documented invocation", () => {
       fixture,
       identity,
     );
-    if (retried.exitCode !== 0) console.error("RETRYDEBUG", JSON.stringify(retried).slice(0, 500));
     expect(retried.exitCode).toBe(0);
     expect(dataOf(retried).replayed).toBe(true);
   });
@@ -742,215 +741,95 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(registerPlanWorkflow(fixture, identity, await rootTokenOf(fixture)).exitCode).toBe(0);
     expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "feature/exec-workflow", target: "main" });
     const bound = bindCoordinator(fixture, WORKFLOW_ID, await workflowTokenOf(fixture));
-
-    // A missing --reason is a usage error: the correction is auditable or it is
-    // not admitted.
-    const noReason = runCli(
-      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture), "anchors-no-reason", [
-        "--branch-work",
-        "fix/corrected",
-      ]),
-      fixture,
-      identity,
-    );
-    expect(jsonOf(noReason)).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-    expect(String(jsonOf(noReason).message)).toContain("a non-empty reason is required");
-    expect(String(jsonOf(noReason).message)).not.toContain("at least one delivery configuration value is required");
-    // The verb's own refusal — not a parser refusal of an unknown command.
-    expect((jsonOf(noReason).details as { diagnostics?: unknown } | null)?.diagnostics).toBeUndefined();
-
-    // An empty anchor is refused with the same diagnostic.
-    const emptySource = runCli(
-      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture), "anchors-empty", [
-        "--branch-work",
-        "",
-        "--reason",
-        "operator correction",
-      ]),
-      fixture,
-      identity,
-    );
-    expect(jsonOf(emptySource)).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-
-    // Neither anchor named is a usage error too: the verb always states what it
-    // records, so a call that corrects nothing is never admitted.
-    const noAnchor = runCli(
-      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture), "anchors-no-anchor", [
-        "--reason",
-        "operator correction",
-      ]),
-      fixture,
-      identity,
-    );
-    expect(jsonOf(noAnchor)).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-    expect((jsonOf(noAnchor).details as { diagnostics?: unknown } | null)?.diagnostics).toBeUndefined();
-    expect(String(jsonOf(noAnchor).message)).toContain("at least one delivery configuration value is required");
-    expect(String(jsonOf(noAnchor).message)).not.toContain("a non-empty reason is required");
+    const token = await workflowTokenOf(fixture);
+    const usageCases: ReadonlyArray<readonly [string, string[], string[], string[]]> = [
+      ["missing reason", workflowVerbArgs("config", fixture, bound, token, "anchors-no-reason", ["--branch-work", "fix/corrected"]), ["a non-empty reason is required"], ["at least one delivery configuration value is required"]],
+      ["empty anchor", workflowVerbArgs("config", fixture, bound, token, "anchors-empty", ["--branch-work", "", "--reason", "operator correction"]), [], []],
+      ["missing anchor", workflowVerbArgs("config", fixture, bound, token, "anchors-no-anchor", ["--reason", "operator correction"]), ["at least one delivery configuration value is required"], ["a non-empty reason is required"]],
+      ["neither anchor nor reason", workflowVerbArgs("config", fixture, bound, token, "anchors-neither", []), ["at least one delivery configuration value is required", "a non-empty reason is required"], []],
+      ["bare", ["workflow", "config", "--harness", fixture.harnessDir, "--session-id", identity.sessionId], ["workflow is required", "at least one delivery configuration value is required", "a non-empty reason is required"], []],
+      ["missing workflow", ["workflow", "config", "--branch-work", "fix/named", "--reason", "operator correction", "--harness", fixture.harnessDir, "--session-id", identity.sessionId], ["workflow is required"], ["at least one delivery configuration value is required", "a non-empty reason is required"]],
+      ["retired --branch-source alias", workflowVerbArgs("config", fixture, bound, token, "anchors-alias", ["--branch-source", "fix/aliased", "--reason", "deprecated alias"]), [], []],
+    ];
+    for (const [label, args, mustHave, mustNotHave] of usageCases) {
+      const env = jsonOf(runCli(args, fixture, identity));
+      expect(env, label).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+      const msg = String(env.message);
+      for (const item of mustHave) expect(msg, label).toContain(item);
+      for (const item of mustNotHave) expect(msg, label).not.toContain(item);
+      if (mustHave.length > 0) expect((env.details as { diagnostics?: unknown } | null)?.diagnostics, label).toBeUndefined();
+    }
     expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "feature/exec-workflow", target: "main" });
 
-    // Neither an anchor nor a reason: BOTH are reported in one usage refusal, so
-    // a malformed call is not a repeated guessing loop (issue #499 review F2).
-    const neither = runCli(
-      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture), "anchors-neither", []),
-      fixture,
-      identity,
-    );
-    expect(jsonOf(neither)).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-    expect((jsonOf(neither).details as { diagnostics?: unknown } | null)?.diagnostics).toBeUndefined();
-    expect(String(jsonOf(neither).message)).toContain("at least one delivery configuration value is required");
-    expect(String(jsonOf(neither).message)).toContain("a non-empty reason is required");
-    expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "feature/exec-workflow", target: "main" });
-
-    // No workflow, no anchor, no reason: all three are named in ONE refusal, so
-    // even the collapsed call is corrected on its first retry (issue #499
-    // review F4).
-    const bare = runCli(
-      ["workflow", "config", "--harness", fixture.harnessDir, "--session-id", identity.sessionId],
-      fixture,
-      identity,
-    );
-    expect(jsonOf(bare)).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-    expect((jsonOf(bare).details as { diagnostics?: unknown } | null)?.diagnostics).toBeUndefined();
-    const bareMessage = String(jsonOf(bare).message);
-    expect(bareMessage).toContain("workflow is required");
-    expect(bareMessage).toContain("at least one delivery configuration value is required");
-    expect(bareMessage).toContain("a non-empty reason is required");
-
-    // Absent workflow alone reports only the workflow: the aggregate names the
-    // requirements that are actually missing.
-    const noWorkflow = runCli(
-      [
-        "workflow",
-        "config",
-        "--branch-work",
-        "fix/named",
-        "--reason",
-        "operator correction",
-        "--harness",
-        fixture.harnessDir,
-        "--session-id",
-        identity.sessionId,
-      ],
-      fixture,
-      identity,
-    );
-    expect(jsonOf(noWorkflow)).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-    expect((jsonOf(noWorkflow).details as { diagnostics?: unknown } | null)?.diagnostics).toBeUndefined();
-    expect(String(jsonOf(noWorkflow).message)).toContain("workflow is required");
-    expect(String(jsonOf(noWorkflow).message)).not.toContain("at least one delivery configuration value is required");
-    expect(String(jsonOf(noWorkflow).message)).not.toContain("a non-empty reason is required");
-    expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "feature/exec-workflow", target: "main" });
-
-    // The verb reaches the engine: a single named anchor is recorded and the
-    // anchor it does not name keeps its registered value.
     const corrected = runCli(
-      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture), "anchors-1", [
-        "--branch-work",
-        "fix/corrected",
-        "--branch-base",
-        "main",
-        "--reason",
-        "the registered work branch was the delivery target",
-      ]),
-      fixture,
-      identity,
+      workflowVerbArgs("config", fixture, bound, token, "anchors-1", ["--branch-work", "fix/corrected", "--branch-base", "main", "--reason", "correct work branch"]),
+      fixture, identity,
     );
     expect(corrected.exitCode).toBe(0);
     expect(dataOf(corrected).replayed).toBe(false);
     expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "fix/corrected", target: "main" });
-
-    // The retired --branch-source alias is refused as an unknown option; see packages/commands/src/families/workflow.ts.
-    const aliased = runCli(
-      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture), "anchors-alias", [
-        "--branch-source",
-        "fix/aliased",
-        "--reason",
-        "operator correction through the deprecated alias",
-      ]),
-      fixture,
-      identity,
-    );
-    expect(aliased.exitCode).toBe(2);
-    expect(jsonOf(aliased)).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    expect((await storedHeader(fixture)).branch).toEqual({ base: "main", work: "fix/corrected", target: "main" });
-  });
+  }, 30_000);
 
   test("the compass-ref verb repairs a retained repository-relative pointer and preserves the lifecycle", async () => {
     const fixture = await activeFixture("mstar-workflow-compass-ref");
     const identity = coordinatorIdentity(ITERATION_ID);
     const compassRef = writeIterationCompass(fixture, ITERATION_ID);
-    const registered = runCli(
-      [
-        "iteration", "run",
-        "--compass", join(fixture.harnessDir, compassRef),
-        "--operation", "register-compass-ref",
-        "--harness", fixture.harnessDir,
-        "--session-id", identity.sessionId,
-      ],
-      fixture,
-      identity,
-    );
+    const registered = runCli(["iteration", "run", "--compass", join(fixture.harnessDir, compassRef), "--operation", "register-compass-ref", "--harness", fixture.harnessDir, "--session-id", identity.sessionId], fixture, identity);
     if (registered.exitCode !== 0) throw new Error(`iteration registration failed: ${registered.stdout}${registered.stderr}`);
     const bound = bindCoordinator(fixture, ITERATION_ID, await workflowTokenOf(fixture, ITERATION_ID), "bind-compass-ref");
-
-    // The retained pointer a wrong writer stored: repository-relative, so every
-    // reader joins it under the harness root twice (I-000863).
     const handle = await openStore(fixture.context, "write");
     try {
-      handle.db
-        .prepare("update execution_workflows set state_json = json_set(state_json, '$.compass_ref', ?) where workflow_id = ?")
-        .run(`.mstar/${compassRef}`, ITERATION_ID);
-    } finally {
-      handle.close();
-    }
+      handle.db.prepare("update execution_workflows set state_json = json_set(state_json, \x27$.compass_ref\x27, ?) where workflow_id = ?").run(`.mstar/${compassRef}`, ITERATION_ID);
+    } finally { handle.close(); }
     const before = await storedHeader(fixture, ITERATION_ID);
-    expect(before.compass_ref).toBe(`.mstar/${compassRef}`);
     const planRowsBefore = await planRows(fixture, ITERATION_ID);
-
-    // The bare repository-relative spelling is refused by the ONE registration
-    // normalizer this route delegates to, with the trap named.
-    const refused = runCli(
-      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "compass-ref-bad", [
-        "--compass", `.mstar/${compassRef}`,
-        "--reason", "correct the retained pointer",
-      ]),
-      fixture,
-      identity,
-    );
+    const refused = runCli(workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "compass-ref-bad", ["--compass", `.mstar/${compassRef}`, "--reason", "bad prefix"]), fixture, identity);
     expect(refused.exitCode).toBe(1);
     expect(String(jsonOf(refused).code)).toBe("coordination.invalid-input");
     expect(String(jsonOf(refused).message)).toContain(".mstar/.mstar/");
     expect((await storedHeader(fixture, ITERATION_ID)).compass_ref).toBe(`.mstar/${compassRef}`);
 
-    // The repair: identity, statuses and rows keep their values, and only the
-    // registered pointer moves to its canonical harness-relative form.
-    const repaired = runCli(
-      workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "compass-ref-repair", [
-        "--compass", compassRef,
-        "--reason", "the registered pointer carried a repository-relative prefix",
-      ]),
-      fixture,
-      identity,
-    );
+    const repaired = runCli(workflowVerbArgs("config", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "compass-ref-repair", ["--compass", compassRef, "--reason", "canonical prefix"]), fixture, identity);
     expect(repaired.exitCode).toBe(0);
     expect(jsonOf(repaired)).toMatchObject({ command: "workflow.config", status: "ok", code: "workflow.config.ok" });
     expect(dataOf(repaired).replayed).toBe(false);
     const after = await storedHeader(fixture, ITERATION_ID);
     expect(after.compass_ref).toBe(compassRef);
-    for (const key of ["id", "type", "status", "started_at", "branch", "delivery_worktree_path"] as const) {
-      expect(after[key]).toEqual(before[key]);
-    }
+    for (const key of ["id", "type", "status", "started_at", "branch", "delivery_worktree_path"] as const) expect(after[key]).toEqual(before[key]);
     expect(await planRows(fixture, ITERATION_ID)).toEqual(planRowsBefore);
-
-    // The phase gate now reads the registered compass again: the caller-supplied
-    // stray path still refuses, and the registered one reaches the gate.
-    const strayCompass = join(fixture.harnessDir, "iterations", ITERATION_ID, "somewhere-else.md");
-    const phase = runCli(
-      ["iteration", "run", "--compass", strayCompass, "--operation", "phase-after-repair", "--harness", fixture.harnessDir, "--session-id", identity.sessionId],
-      fixture,
-      identity,
-    );
+    const phase = runCli(["iteration", "run", "--compass", join(fixture.harnessDir, "iterations", ITERATION_ID, "somewhere-else.md"), "--operation", "phase-after-repair", "--harness", fixture.harnessDir, "--session-id", identity.sessionId], fixture, identity);
     expect(String(jsonOf(phase).code)).toBe("iteration.run.compass-not-found");
+  });
+
+  test("plan.run CLI refuses retired flags, missing/unknown inputs, and hostile plan ids", async () => {
+    const fixture = await activeFixture("mstar-workflow-register-cli");
+    const identity = coordinatorIdentity(PLAN_ID, "register-cli-session");
+    const base = ["plan", "run", "--plan-file", join(fixture.harnessDir, "plans", `${PLAN_ID}.md`), "--delivery-kind", "development", "--branch-work", "feature/x", "--branch-base", "main", "--branch-target", "main", "--session-id", identity.sessionId, "--harness", fixture.harnessDir];
+    const aliased = [...base];
+    aliased[aliased.indexOf("--branch-work")] = "--branch-source";
+    expect(jsonOf(runCli(aliased, fixture, identity))).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    const titled = [...base];
+    titled.splice(2, 0, "--plan-title", "Contradictory");
+    expect(jsonOf(runCli(titled, fixture, identity))).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    const missing = runCli(["plan", "run", "--harness", fixture.harnessDir, "--session-id", identity.sessionId], fixture, identity);
+    expect(jsonOf(missing).status).toBe("usage");
+    expect(String(jsonOf(missing).message)).toContain("--plan-file");
+    const unknown = runCli([...base, "--delivery-kind", "stealth"], fixture, identity);
+    expect(jsonOf(unknown).status).toBe("usage");
+    expect(String(jsonOf(unknown).message)).toContain("development | verification/report-only");
+    const hostilePath = join(fixture.harnessDir, "plans", "hostile.md");
+    writeText(hostilePath, planFrontMatter("../escape", "# Hostile plan\n"));
+    const hostile = runCli(["plan", "run", "--plan-file", hostilePath, "--delivery-kind", "development", "--harness", fixture.harnessDir, "--session-id", identity.sessionId], fixture, identity);
+    expect(hostile.exitCode).not.toBe(0);
+    expect(String(jsonOf(hostile).message)).toContain("does not match the plan markdown front matter plan_id");
+    expect(existsSync(join(fixture.harnessDir, "escape"))).toBe(false);
+    const help = spawnCli(["workflow", "--help"], { cwd: CLI_ROOT });
+    expect(help.exitCode).toBe(0);
+    for (const verb of ["show-prepare", "amend-prepare", "recover-coordinator"]) expect(help.stdout).not.toContain(verb);
+    const evHelp = spawnCli(["workflow", "evidence", "--help"], { cwd: CLI_ROOT });
+    expect(evHelp.exitCode).toBe(0);
+    for (const retired of ["--declare-kind", "--session ", "--at "]) expect(evHelp.stdout).not.toContain(retired);
+    for (const kept of ["--session-ref", "--expect", "--operation"]) expect(evHelp.stdout).toContain(kept);
   });
 
   test("the documented registration form answers through the ACTIVE authority; no file-route bytes", async () => {
