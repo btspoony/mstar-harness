@@ -43,10 +43,10 @@ export type SourceDialect = "c" | "hash";
 export function scanSource(src: string, dialect: SourceDialect = "c"): Uint8Array {
   const scan = new Uint8Array(src.length);
   let state: "code" | "line" | "block" | "sq" | "dq" | "tpl" | "regex" = "code";
-  const exprStack: Array<"expr" | "brace"> = []; // template ${...} / object-literal braces
+  const exprStack: Array<"expr" | "brace"> = [];
   let regexInClass = false;
-  let prevSig = ""; // last significant char emitted in code state (regex heuristic)
-  let lastToken = ""; // last identifier emitted in code state (regex keyword heuristic)
+  let prevSig = "";
+  let lastToken = "";
   let i = 0;
   const regexAntecedent: Record<string, true> = {
     "(": true, "[": true, "{": true, ",": true, ";": true, ":": true, "=": true, "!": true,
@@ -90,8 +90,6 @@ export function scanSource(src: string, dialect: SourceDialect = "c"): Uint8Arra
       // cannot blank the rest of the file — comment content included.
       if (c === quote || c === "\n") {
         state = "code";
-        // The literal is a complete operand: a following `/` is division, not
-        // a regex (else `const n = "4" / 2 // note` swallows the line comment).
         prevSig = ")";
         lastToken = "";
       }
@@ -107,7 +105,6 @@ export function scanSource(src: string, dialect: SourceDialect = "c"): Uint8Arra
       }
       if (c === "`") {
         state = "code";
-        // A closed template is a complete operand — a following `/` divides.
         prevSig = ")";
         lastToken = "";
         i++;
@@ -136,8 +133,6 @@ export function scanSource(src: string, dialect: SourceDialect = "c"): Uint8Arra
       else if (c === "]" && regexInClass) regexInClass = false;
       else if (c === "/" && !regexInClass) {
         state = "code";
-        // ")": the regex is a complete operand — a following `/` is division,
-        // not a regex (else `x = /a/ / 2 // note` swallows the line comment).
         prevSig = ")";
         lastToken = "";
         i++;
@@ -184,9 +179,6 @@ export function scanSource(src: string, dialect: SourceDialect = "c"): Uint8Arra
       continue;
     }
     if (c === "/") {
-      // why: a hash-comment language has no regex literals, so a slash always
-      // divides and `//` stays two of them. Entering the regex state there
-      // would swallow the rest of the line.
       const startsRegex = dialect === "c" && (Object.hasOwn(regexAntecedent, prevSig) || Object.hasOwn(regexKeywords, lastToken) || prevSig === "");
       if (startsRegex) {
         state = "regex";
@@ -232,7 +224,7 @@ export function scanSource(src: string, dialect: SourceDialect = "c"): Uint8Arra
       }
       if (top === "expr") {
         exprStack.pop();
-        state = "tpl"; // back inside the template literal that opened this expression
+        state = "tpl";
         prevSig = c;
         lastToken = "";
         i++;
@@ -243,16 +235,11 @@ export function scanSource(src: string, dialect: SourceDialect = "c"): Uint8Arra
       i++;
       continue;
     }
-    // Track identifier tokens + significant chars for the regex heuristic.
     if (/[A-Za-z0-9_$]/.test(c)) {
       lastToken += c;
       prevSig = c;
     } else if (!/\s/.test(c)) {
       if ((c === "+" || c === "-") && prevSig === c && src[i - 1] === c) {
-        // Adjacent `++` / `--`: the operand is complete, so a following `/`
-        // is division, not a regex — else `i++ / 2 // note` would enter the
-        // regex state, consume the line comment's slashes, and leave the
-        // comment content unmasked. ")" = operand position.
         prevSig = ")";
       } else {
         prevSig = c;
@@ -294,5 +281,4 @@ export function maskLiterals(src: string, dialect: SourceDialect = "c"): string 
   return out;
 }
 
-/** why: the cache holds the file being linted, never the corpus - one entry, replaced on the next text. */
 let maskCache: { text: string; dialect: SourceDialect; masked: string } | null = null;
