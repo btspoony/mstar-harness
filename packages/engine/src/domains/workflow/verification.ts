@@ -30,6 +30,7 @@ import { resolveLanguagePreferences } from "../../kernel/language.js";
 import type { ProcessLanguage } from "../../kernel/mstarc.js";
 import { assertSafePathComponent } from "../../kernel/path.js";
 import { SymlinkResolutionError, landedPathOf } from "./host-gate-paths.js";
+import { MAX_STATUS_CONTENT_LENGTH } from "./gates.js";
 
 export const VERIFICATION_VERDICTS = [
   "on-track",
@@ -440,9 +441,12 @@ function isLockStale(lockPath: string): boolean {
   }
 }
 
-function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
-  mkdirSync(paths.evidenceRoot, { recursive: true });
-  const lockPath = join(paths.evidenceRoot, ".manifest.lock");
+function withExclusiveFileLock<T>(
+  lockPath: string,
+  conflictMessage: string,
+  conflictDetails: Record<string, unknown>,
+  fn: () => T,
+): T {
   let fd: number | null = null;
   const maxAttempts = 40;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -474,22 +478,20 @@ function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
         if (attempt < maxAttempts - 1) continue;
       }
       if (attempt === maxAttempts - 1) {
-        throw new VerificationError(
-          "verify.manifest-conflict",
-          "Verification manifest is locked by another writer. Retry after the concurrent mstar verify command finishes.",
-          { lock_path: lockPath, manifest_path: paths.manifestPath },
-        );
+        throw new VerificationError("verify.manifest-conflict", conflictMessage, {
+          lock_path: lockPath,
+          ...conflictDetails,
+        });
       }
       const delayMs = 15 + Math.floor(Math.random() * 20);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
     }
   }
   if (fd === null) {
-    throw new VerificationError(
-      "verify.manifest-conflict",
-      "Verification manifest is locked by another writer. Retry after the concurrent mstar verify command finishes.",
-      { lock_path: lockPath, manifest_path: paths.manifestPath },
-    );
+    throw new VerificationError("verify.manifest-conflict", conflictMessage, {
+      lock_path: lockPath,
+      ...conflictDetails,
+    });
   }
   try {
     return fn();
@@ -503,6 +505,17 @@ function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
     } catch {
     }
   }
+}
+
+function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
+  mkdirSync(paths.evidenceRoot, { recursive: true });
+  const lockPath = join(paths.evidenceRoot, ".manifest.lock");
+  return withExclusiveFileLock(
+    lockPath,
+    "Verification manifest is locked by another writer. Retry after the concurrent mstar verify command finishes.",
+    { manifest_path: paths.manifestPath },
+    fn,
+  );
 }
 
 function validateBaseStatusInput(
@@ -875,21 +888,38 @@ function isPlaceholder(value: string): boolean {
 function parseDeclaredCheckpoints(body: string, warnings?: string[]): string[] {
   const section = extractLevel2SectionVisible(body, "Verification Checkpoints");
   if (section === null) return [];
-  const pattern = /^\s*[-*+]\s+(CP\d+)\s*:\s*(\S.*)$/i;
+  const bulletPattern = /^\s*[-*+]\s+(CP\d+)\s*:\s*(\S.*)$/i;
+  const headingPattern = /^\s*#{3,6}\s+(CP\d+)\b/i;
+  const tableRowPattern = /^\s*\|\s*`?(CP\d+)`?\s*\|/i;
   const seen = new Set<string>();
   const checkpoints: string[] = [];
-  for (const line of section) {
-    const match = pattern.exec(line);
-    if (match === null) continue;
-    const id = match[1]!.toUpperCase();
-    const rest = match[2]!.trim();
-    const probeMatch = /(?:^|;)\s*probe\s*=\s*([^;]*)/i.exec(rest);
-    if (probeMatch !== null && isPlaceholder(probeMatch[1]!)) {
-      warnings?.push(`Checkpoint ${id} has an empty or placeholder probe= value under ## Verification Checkpoints.`);
-    }
+  const addId = (rawId: string): string => {
+    const id = rawId.toUpperCase();
     if (!seen.has(id)) {
       seen.add(id);
       checkpoints.push(id);
+    }
+    return id;
+  };
+  for (const line of section) {
+    const bulletMatch = bulletPattern.exec(line);
+    if (bulletMatch !== null) {
+      const id = addId(bulletMatch[1]!);
+      const rest = bulletMatch[2]!.trim();
+      const probeMatch = /(?:^|;)\s*probe\s*=\s*([^;]*)/i.exec(rest);
+      if (probeMatch !== null && isPlaceholder(probeMatch[1]!)) {
+        warnings?.push(`Checkpoint ${id} has an empty or placeholder probe= value under ## Verification Checkpoints.`);
+      }
+      continue;
+    }
+    const headingMatch = headingPattern.exec(line);
+    if (headingMatch !== null) {
+      addId(headingMatch[1]!);
+      continue;
+    }
+    const tableMatch = tableRowPattern.exec(line);
+    if (tableMatch !== null) {
+      addId(tableMatch[1]!);
     }
   }
   return checkpoints;
@@ -2516,6 +2546,18 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       });
     }
 
+    const summaryText = input.summary?.trim() || null;
+    if (manifest.verification_surface === "behavioral" && summaryText !== null) {
+      const summaryProbe = detectEmbeddedUnitOnlyRunner(summaryText);
+      if (summaryProbe.downgraded) {
+        warnings.push(
+          `Behavioral checkpoint ${cp} summary references a downgraded probe (${summaryProbe.reason}): "${redactVerificationSecrets(summaryProbe.matched ?? "")}". ` +
+          `Recover with a real built artifact, contract/integration test, or hermetic E2E probe via: ` +
+          `mstar verify journey --workflow ${input.workflowId} --scenario ${cp} --command "<hermetic-cmd>"`,
+        );
+      }
+    }
+
     const now = new Date().toISOString();
     const attempt: VerificationAttempt = {
       attempt_id: attemptId,
@@ -2524,7 +2566,7 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       verdict: input.verdict,
       packet_path: packetPath,
       report_path: reportPath,
-      summary: input.summary?.trim() || null,
+      summary: summaryText,
       base_observation_path: baseObservationPath,
       cp_observation_path: cpObservationPath,
       counterexample: input.counterexample?.trim() || null,
@@ -3434,48 +3476,50 @@ function lockMatchKey(normalizedPath: string): string {
   return normalizeForBoundaryCompare(normalizedPath.replace(/\/+$/, ""));
 }
 
-function validateLockedPathsManifest(parsed: unknown, manifestPath: string): LockedPathsManifest {
-  const invalid = (detail: string): VerificationError =>
-    new VerificationError(
-      "verify.invalid-input",
-      `${LOCKED_PATHS_MANIFEST_REL} is invalid (${detail}). ${MANIFEST_REPAIR_HINT}`,
-      { manifest_path: manifestPath, detail },
-    );
+export type ValidateLockedPathsManifestResult =
+  | { ok: true; paths: string[]; reason: string; unlocked_records?: LockedPathUnlockRecord[] }
+  | { ok: false; detail: string };
+
+/** Validate the parsed shape of .mstar/locked-paths.json for runtime helpers and host write gates. */
+export function validateLockedPathsManifestObject(parsed: unknown): ValidateLockedPathsManifestResult {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw invalid("manifest root must be a JSON object");
+    return { ok: false, detail: "manifest root must be a JSON object" };
   }
   const record = parsed as Record<string, unknown>;
   if (!Array.isArray(record.paths)) {
-    throw invalid("manifest field paths must be an array of non-empty strings");
+    return { ok: false, detail: "manifest field paths must be an array of non-empty strings" };
   }
   const paths: string[] = [];
   for (const item of record.paths) {
     if (typeof item !== "string" || item.trim() === "") {
-      throw invalid("every entry in paths must be a non-empty string");
+      return { ok: false, detail: "every entry in paths must be a non-empty string" };
     }
     paths.push(item.trim());
   }
-  let reason: string | undefined;
+  let reason = "";
   if (record.reason !== undefined) {
     if (typeof record.reason !== "string") {
-      throw invalid("manifest field reason must be a string when provided");
+      return { ok: false, detail: "manifest field reason must be a string when provided" };
     }
     reason = record.reason;
   }
   let unlockedRecords: LockedPathUnlockRecord[] | undefined;
   if (record.unlocked_records !== undefined) {
     if (!Array.isArray(record.unlocked_records)) {
-      throw invalid("manifest field unlocked_records must be an array when provided");
+      return { ok: false, detail: "manifest field unlocked_records must be an array when provided" };
     }
     unlockedRecords = [];
     for (const entry of record.unlocked_records) {
       if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
-        throw invalid("every entry in unlocked_records must be a JSON object");
+        return { ok: false, detail: "every entry in unlocked_records must be a JSON object" };
       }
       const item = entry as Record<string, unknown>;
       for (const field of UNLOCK_RECORD_FIELDS) {
         if (typeof item[field] !== "string" || item[field].trim() === "") {
-          throw invalid(`every entry in unlocked_records must have a non-empty string field ${field}`);
+          return {
+            ok: false,
+            detail: `every entry in unlocked_records must have a non-empty string field ${field}`,
+          };
         }
       }
       unlockedRecords.push({
@@ -3487,21 +3531,51 @@ function validateLockedPathsManifest(parsed: unknown, manifestPath: string): Loc
     }
   }
   return {
+    ok: true,
     paths,
-    ...(reason === undefined ? {} : { reason }),
+    reason,
     ...(unlockedRecords === undefined ? {} : { unlocked_records: unlockedRecords }),
   };
 }
 
+function validateLockedPathsManifest(parsed: unknown, manifestPath: string): LockedPathsManifest {
+  const result = validateLockedPathsManifestObject(parsed);
+  if (!result.ok) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `${LOCKED_PATHS_MANIFEST_REL} is invalid (${result.detail}). ${MANIFEST_REPAIR_HINT}`,
+      { manifest_path: manifestPath, detail: result.detail },
+    );
+  }
+  const hasReason =
+    typeof parsed === "object" &&
+    parsed !== null &&
+    !Array.isArray(parsed) &&
+    (parsed as Record<string, unknown>).reason !== undefined;
+  return {
+    paths: result.paths,
+    ...(hasReason ? { reason: result.reason } : {}),
+    ...(result.unlocked_records === undefined ? {} : { unlocked_records: result.unlocked_records }),
+  };
+}
+
 function readLockedPathsManifest(manifestPath: string): LockedPathsManifest | null {
+  let lst;
   try {
-    lstatSync(manifestPath);
+    lst = lstatSync(manifestPath);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException)?.code;
     if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw new VerificationError(
       "verify.invalid-input",
       `${LOCKED_PATHS_MANIFEST_REL} could not be accessed (${(error as Error).message}). ${MANIFEST_REPAIR_HINT}`,
+      { manifest_path: manifestPath },
+    );
+  }
+  if (lst.isSymbolicLink()) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `${LOCKED_PATHS_MANIFEST_REL} must not be a symlink. ${MANIFEST_REPAIR_HINT}`,
       { manifest_path: manifestPath },
     );
   }
@@ -3514,6 +3588,13 @@ function readLockedPathsManifest(manifestPath: string): LockedPathsManifest | nu
         "verify.invalid-input",
         `${LOCKED_PATHS_MANIFEST_REL} is not a regular file. ${MANIFEST_REPAIR_HINT}`,
         { manifest_path: manifestPath },
+      );
+    }
+    if (st.size > MAX_STATUS_CONTENT_LENGTH) {
+      throw new VerificationError(
+        "verify.invalid-input",
+        `${LOCKED_PATHS_MANIFEST_REL} exceeds ${MAX_STATUS_CONTENT_LENGTH}-byte size limit. ${MANIFEST_REPAIR_HINT}`,
+        { manifest_path: manifestPath, size: st.size, limit: MAX_STATUS_CONTENT_LENGTH },
       );
     }
     raw = readFileSync(manifestPath, "utf8");
@@ -3555,44 +3636,57 @@ export function lockVerificationTests(input: LockVerificationTestsInput): LockVe
   );
 
   const manifestPath = resolve(resolvedHarness, "locked-paths.json");
-  const existing = readLockedPathsManifest(manifestPath);
-  const existingPaths = existing?.paths ?? [];
-  const merged = new Set<string>(existingPaths);
-  const seenRequested = new Set<string>();
-  const added: string[] = [];
-  const alreadyLocked: string[] = [];
+  const lockPath = join(resolvedHarness, ".locked-paths.lock");
+  mkdirSync(resolvedHarness, { recursive: true });
+  return withExclusiveFileLock(
+    lockPath,
+    "Lock manifest is locked by another writer. Retry after the concurrent mstar verify lock/unlock command finishes.",
+    { manifest_path: manifestPath },
+    () => {
+      const existing = readLockedPathsManifest(manifestPath);
+      const existingPaths = existing?.paths ?? [];
+      const existingKeys = new Set<string>(existingPaths.map((entry) => lockMatchKey(entry)));
+      const merged: string[] = [...existingPaths];
+      const seenRequestedKeys = new Set<string>();
+      const added: string[] = [];
+      const alreadyLocked: string[] = [];
 
-  for (const relPath of normalizedRequested) {
-    if (seenRequested.has(relPath)) continue;
-    seenRequested.add(relPath);
-    if (merged.has(relPath)) {
-      alreadyLocked.push(relPath);
-    } else {
-      merged.add(relPath);
-      added.push(relPath);
-    }
-  }
+      for (const relPath of normalizedRequested) {
+        const key = lockMatchKey(relPath);
+        if (seenRequestedKeys.has(key)) continue;
+        seenRequestedKeys.add(key);
+        if (existingKeys.has(key)) {
+          alreadyLocked.push(relPath);
+        } else {
+          existingKeys.add(key);
+          merged.push(relPath);
+          added.push(relPath);
+        }
+      }
 
-  const trimmedReason = input.reason === undefined ? "" : input.reason.trim();
-  const existingReason = existing?.reason === undefined ? "" : existing.reason.trim();
-  const reason = trimmedReason !== "" ? trimmedReason : existingReason !== "" ? existingReason : LOCK_DEFAULT_REASON;
+      const trimmedReason = input.reason === undefined ? "" : input.reason.trim();
+      const existingReason = existing?.reason === undefined ? "" : existing.reason.trim();
+      const reason =
+        trimmedReason !== "" ? trimmedReason : existingReason !== "" ? existingReason : LOCK_DEFAULT_REASON;
 
-  const manifest: LockedPathsManifest = {
-    paths: [...merged].sort(),
-    reason,
-    ...(existing?.unlocked_records === undefined ? {} : { unlocked_records: existing.unlocked_records }),
-  };
+      const manifest: LockedPathsManifest = {
+        paths: merged.sort(),
+        reason,
+        ...(existing?.unlocked_records === undefined ? {} : { unlocked_records: existing.unlocked_records }),
+      };
 
-  mkdirSync(dirname(manifestPath), { recursive: true });
-  writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+      mkdirSync(dirname(manifestPath), { recursive: true });
+      writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
-  return {
-    manifest_path: manifestPath,
-    manifest,
-    added,
-    already_locked: alreadyLocked,
-    repo_root: repoRoot,
-  };
+      return {
+        manifest_path: manifestPath,
+        manifest,
+        added,
+        already_locked: alreadyLocked,
+        repo_root: repoRoot,
+      };
+    },
+  );
 }
 
 /** Remove locked paths from <harnessRoot>/locked-paths.json and append unlock audit records. */
@@ -3625,83 +3719,98 @@ export function unlockVerificationTests(input: UnlockVerificationTestsInput): Un
   }
 
   const { repoRoot, canonicalRepoRoot } = resolveLockRepoRoot(resolvedHarness, input.cwd);
+  const normalizedTargets = unlockAll
+    ? []
+    : rawPaths.map((entry) => normalizeLockedRepoPath(entry, repoRoot, canonicalRepoRoot, "paths"));
   const manifestPath = resolve(resolvedHarness, "locked-paths.json");
-  const existing = readLockedPathsManifest(manifestPath);
-  if (existing === null) {
+  if (!existsSync(resolvedHarness)) {
     throw new VerificationError(
       "verify.invalid-input",
       `No lock manifest exists at ${manifestPath}; nothing to unlock.`,
       { manifest_path: manifestPath },
     );
   }
+  const lockPath = join(resolvedHarness, ".locked-paths.lock");
+  return withExclusiveFileLock(
+    lockPath,
+    "Lock manifest is locked by another writer. Retry after the concurrent mstar verify lock/unlock command finishes.",
+    { manifest_path: manifestPath },
+    () => {
+      const existing = readLockedPathsManifest(manifestPath);
+      if (existing === null) {
+        throw new VerificationError(
+          "verify.invalid-input",
+          `No lock manifest exists at ${manifestPath}; nothing to unlock.`,
+          { manifest_path: manifestPath },
+        );
+      }
 
-  let remaining: string[];
-  const unlocked: string[] = [];
-  const notLocked: string[] = [];
+      let remaining: string[];
+      const unlocked: string[] = [];
+      const notLocked: string[] = [];
 
-  if (unlockAll) {
-    unlocked.push(...existing.paths);
-    remaining = [];
-  } else {
-    const normalizedTargets = rawPaths.map((entry) =>
-      normalizeLockedRepoPath(entry, repoRoot, canonicalRepoRoot, "paths"),
-    );
-    const requestedKeys = new Set<string>();
-    const uniqueTargets: Array<{ rel: string; key: string }> = [];
-    for (const rel of normalizedTargets) {
-      const key = lockMatchKey(rel);
-      if (requestedKeys.has(key)) continue;
-      requestedKeys.add(key);
-      uniqueTargets.push({ rel, key });
-    }
-
-    const matchedKeys = new Set<string>();
-    remaining = [];
-    for (const existingEntry of existing.paths) {
-      const key = lockMatchKey(existingEntry);
-      if (requestedKeys.has(key)) {
-        matchedKeys.add(key);
-        unlocked.push(existingEntry);
+      if (unlockAll) {
+        unlocked.push(...existing.paths);
+        remaining = [];
       } else {
-        remaining.push(existingEntry);
+        const requestedKeys = new Set<string>();
+        const uniqueTargets: Array<{ rel: string; key: string }> = [];
+        for (const rel of normalizedTargets) {
+          const key = lockMatchKey(rel);
+          if (requestedKeys.has(key)) continue;
+          requestedKeys.add(key);
+          uniqueTargets.push({ rel, key });
+        }
+
+        const matchedKeys = new Set<string>();
+        remaining = [];
+        for (const existingEntry of existing.paths) {
+          const key = lockMatchKey(existingEntry);
+          if (requestedKeys.has(key)) {
+            matchedKeys.add(key);
+            unlocked.push(existingEntry);
+          } else {
+            remaining.push(existingEntry);
+          }
+        }
+        for (const target of uniqueTargets) {
+          if (!matchedKeys.has(target.key)) {
+            notLocked.push(target.rel);
+          }
+        }
       }
-    }
-    for (const target of uniqueTargets) {
-      if (!matchedKeys.has(target.key)) {
-        notLocked.push(target.rel);
-      }
-    }
-  }
 
-  const actor =
-    (typeof input.actor === "string" ? input.actor.trim() : "") ||
-    process.env.MSTAR_ACTOR?.trim() ||
-    process.env.MSTAR_HOST_SESSION_ID?.trim() ||
-    "operator";
-  const timestamp = new Date().toISOString();
-  const nextRecords: LockedPathUnlockRecord[] = [
-    ...(existing.unlocked_records ?? []),
-    ...unlocked.map((entry) => ({ path: entry, reason: trimmedReason, actor, timestamp })),
-  ];
+      const actor =
+        (typeof input.actor === "string" ? input.actor.trim() : "") ||
+        process.env.MSTAR_ACTOR?.trim() ||
+        process.env.MSTAR_HOST_SESSION_ID?.trim() ||
+        "operator";
+      const timestamp = new Date().toISOString();
+      const nextRecords: LockedPathUnlockRecord[] = [
+        ...(existing.unlocked_records ?? []),
+        ...unlocked.map((entry) => ({ path: entry, reason: trimmedReason, actor, timestamp })),
+      ];
 
-  const manifest: LockedPathsManifest = {
-    paths: remaining,
-    ...(existing.reason === undefined ? {} : { reason: existing.reason }),
-    ...(nextRecords.length > 0 || existing.unlocked_records !== undefined
-      ? { unlocked_records: nextRecords }
-      : {}),
-  };
+      const manifest: LockedPathsManifest = {
+        paths: remaining,
+        ...(existing.reason === undefined ? {} : { reason: existing.reason }),
+        ...(nextRecords.length > 0 || existing.unlocked_records !== undefined
+          ? { unlocked_records: nextRecords }
+          : {}),
+      };
 
-  mkdirSync(dirname(manifestPath), { recursive: true });
-  writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+      mkdirSync(dirname(manifestPath), { recursive: true });
+      writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
-  return {
-    manifest_path: manifestPath,
-    manifest,
-    unlocked,
-    not_locked: notLocked,
-    repo_root: repoRoot,
-  };
+      return {
+        manifest_path: manifestPath,
+        manifest,
+        unlocked,
+        not_locked: notLocked,
+        repo_root: repoRoot,
+      };
+    },
+  );
 }
 
 export type BehavioralProbeCheck = {
@@ -3710,14 +3819,229 @@ export type BehavioralProbeCheck = {
   matched: string | null;
 };
 
-const BEHAVIORAL_PROBE_ALLOWLIST_RE =
-  /(?:^|[\s"'=/])(?:dist|build|bin)\/|(?<!\.(?:test|spec))\.(?:mjs|cjs)\b|(?:^|[\s"'=/])packages\/cli\/test\/|(?:^|[\s"'/])test\/|\b(?:contract|integration|hermetic|e2e|playwright|cypress|puppeteer)\b|\bcurl\s+|https?:\/\/|(?:^|[\s;|&])mstar\s+/i;
+const UNIT_RUNNER_START_RE =
+  /^(?:(?:npx|bunx|pnpm\s+exec|yarn\s+exec|uv\s+run)\s+)?(bun\s+test|vitest(?:\s+run)?|jest|mocha|pytest|go\s+test|cargo\s+test|npm\s+(?:run\s+)?test|pnpm\s+(?:run\s+)?test|yarn\s+(?:run\s+)?test|node\s+--test)\b/i;
 
-const UNIT_RUNNER_RE =
-  /(?:^|[\s;|&])(?:bun\s+test|vitest|jest|mocha|pytest|go\s+test|cargo\s+test|npm\s+test|pnpm\s+test|yarn\s+test|node\s+--test)\b/i;
+const UNIT_EXPLICIT_REJECT_RE =
+  /(?:^|[\s"'=/])src\/|(?:^|[\s"'=/])unit\/|(?:^|\s)--unit\b/i;
 
-const UNIT_TARGET_RE =
-  /(?:^|[\s"'=/])src\/|\.(?:test|spec)\.[a-z0-9]+\b|\btest_[a-z0-9_]+\.py\b|--unit\b|\bunit\b/i;
+const REAL_TEST_SURFACE_RE =
+  /(?:^|[\s"'=/])packages\/(?:cli|commands|engine)\/test\/|(?:^|[\s"'=])(?:\.\/)?tests?\/(?!unit\/)/i;
+
+const BUILT_ARTIFACT_TARGET_RE =
+  /(?:^|[\s"'=/])(?:dist|build|bin)\/|(?<!\.(?:test|spec))\.(?:mjs|cjs)\b/i;
+
+const LIVE_TOOL_TARGET_RE =
+  /\b(?:playwright|cypress|puppeteer)\b|\bcurl\s+|https?:\/\/|\bmstar\s+/i;
+
+const LEADING_ENV_ASSIGN_RE =
+  /^[A-Za-z_][A-Za-z0-9_]*=(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s]+)\s+/;
+
+const SHELL_WRAPPER_RE =
+  /^(?:\/usr\/bin\/|\/bin\/)?(?:sh|bash|zsh)\s+-[a-zA-Z]*c[a-zA-Z]*\s+([\s\S]+)$/i;
+
+const MAX_PROBE_UNWRAP_DEPTH = 3;
+
+function stripShellComments(command: string): string {
+  let out = "";
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  let skippingComment = false;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (skippingComment) {
+      if (ch === "\n") {
+        skippingComment = false;
+        out += ch;
+      }
+      continue;
+    }
+    if (escaped) {
+      out += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && !inSingle) {
+      out += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      out += ch;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      out += ch;
+      continue;
+    }
+    if (ch === "#" && !inSingle && !inDouble && (i === 0 || /\s/.test(command[i - 1]!))) {
+      skippingComment = true;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function splitShellSegments(command: string): string[] {
+  const segments: string[] = [];
+  let current = "";
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && !inSingle) {
+      current += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      current += ch;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      current += ch;
+      continue;
+    }
+    if (!inSingle && !inDouble) {
+      const next = command[i + 1];
+      if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {
+        const trimmed = current.trim();
+        if (trimmed !== "") segments.push(trimmed);
+        current = "";
+        i += 1;
+        continue;
+      }
+      if (ch === ";" || ch === "|" || ch === "\n") {
+        const trimmed = current.trim();
+        if (trimmed !== "") segments.push(trimmed);
+        current = "";
+        continue;
+      }
+    }
+    current += ch;
+  }
+  const trailing = current.trim();
+  if (trailing !== "") segments.push(trailing);
+  return segments;
+}
+
+function stripLeadingEnvAssignments(segment: string): string {
+  let cursor = segment.trim();
+  while (LEADING_ENV_ASSIGN_RE.test(cursor)) {
+    cursor = cursor.replace(LEADING_ENV_ASSIGN_RE, "").trim();
+  }
+  return cursor;
+}
+
+function unwrapQuotedShellPayload(rawArg: string): string {
+  const trimmed = rawArg.trim();
+  if (trimmed.length >= 2 && trimmed[0] === "'") {
+    const end = trimmed.indexOf("'", 1);
+    if (end !== -1) return trimmed.slice(1, end);
+  }
+  if (trimmed.length >= 2 && trimmed[0] === '"') {
+    let out = "";
+    for (let i = 1; i < trimmed.length; i += 1) {
+      const ch = trimmed[i]!;
+      if (ch === "\\" && i + 1 < trimmed.length) {
+        const next = trimmed[i + 1]!;
+        if (next === '"' || next === "\\" || next === "$" || next === "`") {
+          out += next;
+          i += 1;
+          continue;
+        }
+      }
+      if (ch === '"') return out;
+      out += ch;
+    }
+  }
+  return trimmed;
+}
+
+function checkBehavioralSegment(rawSegment: string, depth: number): BehavioralProbeCheck {
+  const seg = stripLeadingEnvAssignments(rawSegment);
+  if (seg === "") return { downgraded: false, reason: null, matched: null };
+
+  if (depth < MAX_PROBE_UNWRAP_DEPTH) {
+    const wrapperMatch = SHELL_WRAPPER_RE.exec(seg);
+    if (wrapperMatch !== null) {
+      const inner = unwrapQuotedShellPayload(wrapperMatch[1]!);
+      return checkBehavioralCommand(inner, depth + 1);
+    }
+  }
+
+  const runnerMatch = UNIT_RUNNER_START_RE.exec(seg);
+  if (runnerMatch === null) return { downgraded: false, reason: null, matched: null };
+
+  const runner = runnerMatch[1]!.toLowerCase().replace(/\s+/g, " ");
+  const args = seg.slice(runnerMatch[0].length).trim();
+
+  if (UNIT_EXPLICIT_REJECT_RE.test(args)) {
+    return {
+      downgraded: true,
+      reason: "unit-test runner targets src/ or unit test files without a built artifact, integration, or hermetic E2E surface",
+      matched: seg,
+    };
+  }
+
+  const hasAllowedTarget =
+    REAL_TEST_SURFACE_RE.test(args) ||
+    BUILT_ARTIFACT_TARGET_RE.test(args) ||
+    LIVE_TOOL_TARGET_RE.test(args) ||
+    (runner === "cargo test" && /(?:^|\s)--test\s+\S+/i.test(args)) ||
+    (runner === "go test" && /(?:^|\s)-tags(?:=|\s+)(?:integration|e2e|contract)\b/i.test(args));
+
+  if (hasAllowedTarget) {
+    return { downgraded: false, reason: null, matched: null };
+  }
+
+  const tokens = args === "" ? [] : args.split(/\s+/);
+  const hasConcreteTarget = tokens.some(
+    (token) => !token.startsWith("-") && token !== "--" && token !== "." && token !== "./...",
+  );
+  if (!hasConcreteTarget) {
+    return {
+      downgraded: true,
+      reason: "bare unit-test runner without a behavioral or built-artifact target",
+      matched: seg,
+    };
+  }
+
+  return {
+    downgraded: true,
+    reason: "unit-test runner targets src/ or unit test files without a built artifact, integration, or hermetic E2E surface",
+    matched: seg,
+  };
+}
+
+function checkBehavioralCommand(command: string, depth: number): BehavioralProbeCheck {
+  const withoutComments = stripShellComments(command).trim();
+  if (withoutComments === "" || isPlaceholder(withoutComments) || withoutComments.toLowerCase() === "unspecified") {
+    return {
+      downgraded: true,
+      reason: "probe is empty or placeholder",
+      matched: withoutComments || "<empty>",
+    };
+  }
+  const segments = splitShellSegments(withoutComments);
+  for (const segment of segments) {
+    const check = checkBehavioralSegment(segment, depth);
+    if (check.downgraded) return check;
+  }
+  return { downgraded: false, reason: null, matched: null };
+}
 
 /** Flag pure unit-test runners masquerading as behavioral probes without rejecting real built/integration/E2E commands. */
 export function detectUnitOnlyBehavioralProbe(command: string): BehavioralProbeCheck {
@@ -3729,18 +4053,56 @@ export function detectUnitOnlyBehavioralProbe(command: string): BehavioralProbeC
       matched: trimmed || "<empty>",
     };
   }
-  if (BEHAVIORAL_PROBE_ALLOWLIST_RE.test(trimmed)) {
+  return checkBehavioralCommand(trimmed, 0);
+}
+
+const EMBEDDED_UNIT_RUNNER_RE =
+  /(?:^|[\s"'`(:=;|&])((?:(?:npx|bunx|pnpm\s+exec|yarn\s+exec|uv\s+run)\s+)?(?:bun\s+test|vitest(?:\s+run)?|jest|mocha|pytest|go\s+test|cargo\s+test|npm\s+(?:run\s+)?test|pnpm\s+(?:run\s+)?test|yarn\s+(?:run\s+)?test|node\s+--test)\b[^;\n|`]*)/gi;
+
+const EMBEDDED_UNIT_FILE_RE = /\.(?:test|spec)\.[a-z0-9]+\b|\btest_[a-z0-9_]+\.py\b/i;
+
+function stripOuterBackticks(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith("`") && trimmed.endsWith("`")) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function detectEmbeddedUnitOnlyRunner(text: string): BehavioralProbeCheck {
+  const trimmed = stripOuterBackticks(text);
+  if (trimmed === "" || isPlaceholder(trimmed)) {
     return { downgraded: false, reason: null, matched: null };
   }
-  const runnerMatch = UNIT_RUNNER_RE.exec(trimmed);
-  const targetMatch = UNIT_TARGET_RE.exec(trimmed);
-  if (runnerMatch !== null && targetMatch !== null) {
-    return {
-      downgraded: true,
-      reason: "unit-test runner targets src/ or unit test files without a built artifact, integration, or hermetic E2E surface",
-      matched: trimmed,
-    };
+
+  for (const codeMatch of trimmed.matchAll(/`([^`]+)`/g)) {
+    const inner = codeMatch[1]!.trim();
+    if (UNIT_RUNNER_START_RE.test(stripLeadingEnvAssignments(inner)) || SHELL_WRAPPER_RE.test(inner)) {
+      const check = checkBehavioralCommand(inner, 0);
+      if (check.downgraded) return check;
+    }
   }
+
+  const directFirst = stripLeadingEnvAssignments(trimmed);
+  if (UNIT_RUNNER_START_RE.test(directFirst) || SHELL_WRAPPER_RE.test(directFirst)) {
+    const check = checkBehavioralCommand(trimmed, 0);
+    if (check.downgraded) return check;
+  }
+
+  for (const match of trimmed.matchAll(EMBEDDED_UNIT_RUNNER_RE)) {
+    const candidate = match[1]!.trim().replace(/[),.;]+$/, "").trim();
+    const check = checkBehavioralSegment(candidate, 0);
+    if (!check.downgraded) continue;
+    const isExactBare = trimmed.toLowerCase() === candidate.toLowerCase();
+    if (
+      UNIT_EXPLICIT_REJECT_RE.test(candidate) ||
+      EMBEDDED_UNIT_FILE_RE.test(candidate) ||
+      isExactBare
+    ) {
+      return check;
+    }
+  }
+
   return { downgraded: false, reason: null, matched: null };
 }
 
@@ -3753,22 +4115,59 @@ function warnUnitOnlyBehavioralProbes(
 ): void {
   const section = extractLevel2SectionVisible(body, "Verification Checkpoints");
   if (section !== null) {
-    const pattern = /^\s*[-*+]\s+(CP\d+)\s*:\s*(\S.*)$/i;
+    const bulletPattern = /^\s*[-*+]\s+(CP\d+)\s*:\s*(\S.*)$/i;
+    const headingPattern = /^\s*#{3,6}\s+(CP\d+)\b/i;
+    const tableRowPattern = /^\s*\|\s*`?(CP\d+)`?\s*\|(.*)\|\s*$/i;
+    const probeLinePattern = /^\s*(?:[-*+]\s+)?(?:\*\*)?probe(?:\*\*)?\s*[:=]\s*(.*)$/i;
+    const emitted = new Set<string>();
+    const emitWarning = (id: string, check: BehavioralProbeCheck): void => {
+      if (!check.downgraded) return;
+      const key = `${id}\0${check.matched ?? ""}`;
+      if (emitted.has(key)) return;
+      emitted.add(key);
+      warnings.push(
+        `Behavioral checkpoint ${id} probe appears downgraded (${check.reason}): "${redactVerificationSecrets(check.matched ?? "")}". ` +
+        `Recover with a real built artifact, contract/integration test, or hermetic E2E probe via: ` +
+        `mstar verify journey --workflow ${workflowId} --scenario ${id} --command "<hermetic-cmd>"`,
+      );
+    };
+
+    let currentCp: string | null = null;
     for (const line of section) {
-      const match = pattern.exec(line);
-      if (match === null) continue;
-      const id = match[1]!.toUpperCase();
-      const rest = match[2]!.trim();
-      const probeMatch = /(?:^|;)\s*probe\s*=\s*([^;]*)/i.exec(rest);
-      if (probeMatch === null) continue;
-      const probeVal = probeMatch[1]!.trim();
-      const check = detectUnitOnlyBehavioralProbe(probeVal);
-      if (check.downgraded) {
-        warnings.push(
-          `Behavioral checkpoint ${id} probe appears downgraded (${check.reason}): "${check.matched}". ` +
-          `Recover with a real built artifact, contract/integration test, or hermetic E2E probe via: ` +
-          `mstar verify journey --workflow ${workflowId} --scenario ${id} --command "<hermetic-cmd>"`,
-        );
+      const bulletMatch = bulletPattern.exec(line);
+      if (bulletMatch !== null) {
+        currentCp = bulletMatch[1]!.toUpperCase();
+        const rest = bulletMatch[2]!.trim();
+        const probeMatch = /(?:^|;)\s*probe\s*=\s*([^;]*)/i.exec(rest);
+        if (probeMatch !== null) {
+          emitWarning(currentCp, detectUnitOnlyBehavioralProbe(stripOuterBackticks(probeMatch[1]!)));
+        } else {
+          emitWarning(currentCp, detectEmbeddedUnitOnlyRunner(rest));
+        }
+        continue;
+      }
+
+      const headingMatch = headingPattern.exec(line);
+      if (headingMatch !== null) {
+        currentCp = headingMatch[1]!.toUpperCase();
+        continue;
+      }
+
+      const tableMatch = tableRowPattern.exec(line);
+      if (tableMatch !== null) {
+        const id = tableMatch[1]!.toUpperCase();
+        const cells = tableMatch[2]!.split("|").map((cell) => cell.trim()).filter((cell) => cell !== "");
+        for (const cell of cells) {
+          emitWarning(id, detectEmbeddedUnitOnlyRunner(cell));
+        }
+        continue;
+      }
+
+      if (currentCp !== null) {
+        const probeLineMatch = probeLinePattern.exec(line);
+        if (probeLineMatch !== null) {
+          emitWarning(currentCp, detectUnitOnlyBehavioralProbe(stripOuterBackticks(probeLineMatch[1]!)));
+        }
       }
     }
   }
@@ -3776,7 +4175,7 @@ function warnUnitOnlyBehavioralProbes(
     const check = detectUnitOnlyBehavioralProbe(asyncConfig.probe);
     if (check.downgraded) {
       warnings.push(
-        `Behavioral async_config.probe appears downgraded (${check.reason}): "${check.matched}". ` +
+        `Behavioral async_config.probe appears downgraded (${check.reason}): "${redactVerificationSecrets(check.matched ?? "")}". ` +
         `Recover with a real built artifact, contract/integration test, or hermetic E2E probe via: ` +
         `mstar verify journey --workflow ${workflowId} --scenario <id> --command "<hermetic-cmd>"`,
       );
@@ -4100,8 +4499,13 @@ export function doctorVerification(input: DoctorVerificationInput): DoctorVerifi
   const next: string[][] = [];
   const driftedFiles: string[] = [];
 
-  const skillMdPath = join(targetDir, "SKILL.md");
-  const featuresDirPath = join(targetDir, "features");
+  const skillMdPath = assertContainedTargetPath(projectDir, join(targetDir, "SKILL.md"), "skillMdPath");
+  const featuresDirPath = assertContainedTargetPath(projectDir, join(targetDir, "features"), "featuresDirPath");
+  const featuresReadmePath = assertContainedTargetPath(
+    projectDir,
+    join(featuresDirPath, "README.md"),
+    "featuresReadmePath",
+  );
   const hasSkillMd = existsSync(skillMdPath) && statSync(skillMdPath).isFile();
   const hasFeaturesDir = existsSync(featuresDirPath) && statSync(featuresDirPath).isDirectory();
   checks.push({
@@ -4130,6 +4534,13 @@ export function doctorVerification(input: DoctorVerificationInput): DoctorVerifi
         detail: syncCommit === null ? "Missing sync_commit in SKILL.md" : "sync_commit is unpinned",
       });
       warnings.push("SKILL.md has no pinned sync_commit SHA; update it to a valid git commit SHA.");
+    } else if (!/^[0-9a-f]{7,64}$/i.test(syncCommit)) {
+      checks.push({
+        id: "sync-commit",
+        ok: false,
+        detail: `sync_commit "${syncCommit}" is not a valid commit SHA (expected 7-64 hex characters)`,
+      });
+      warnings.push(`sync_commit "${syncCommit}" is not a valid hex commit SHA; skipped git resolution.`);
     } else {
       let resolvedSyncSha: string | null = null;
       try {
@@ -4156,7 +4567,7 @@ export function doctorVerification(input: DoctorVerificationInput): DoctorVerifi
           const scope =
             input.coveredPaths !== undefined
               ? input.coveredPaths.map(normalizeCoveredPath).filter((p) => p !== "")
-              : parseCoveredPathsFromFeaturesReadme(join(featuresDirPath, "README.md"));
+              : parseCoveredPathsFromFeaturesReadme(featuresReadmePath);
           let changedFiles: string[] = [];
           try {
             const out = gitOutput(projectDir, ["diff", "--name-only", `${resolvedSyncSha}..${headSha}`]);
@@ -4230,6 +4641,24 @@ export function doctorVerification(input: DoctorVerificationInput): DoctorVerifi
 export const JOURNEY_OUTCOMES = ["passed", "failed", "blocked"] as const;
 export type JourneyOutcome = (typeof JOURNEY_OUTCOMES)[number];
 
+export const JOURNEY_COMMAND_TIMEOUT_MS = 90_000;
+export const JOURNEY_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
+
+export type JourneyCommandResult = {
+  exitCode: number | null;
+  signal?: string | null;
+  stdout: string;
+  stderr: string;
+  timedOut?: boolean;
+  errorMessage?: string;
+};
+
+export type PreparedJourneyExecution = {
+  scenario: string;
+  trimmedCommand: string | null;
+  resolvedEvidenceDir: string | null;
+};
+
 export type RecordVerificationJourneyInput = {
   harnessRoot: string;
   workflowId: string;
@@ -4246,6 +4675,7 @@ export type RecordVerificationJourneyInput = {
   cwd?: string;
   userHome?: string;
   env?: Record<string, string | undefined>;
+  commandResult?: JourneyCommandResult;
 };
 
 export type RecordVerificationJourneyResult = RecordVerificationResult & {
@@ -4256,11 +4686,57 @@ export type RecordVerificationJourneyResult = RecordVerificationResult & {
   ability_to_fail: string | null;
 };
 
+const SECRET_REDACTION_PATTERNS: ReadonlyArray<[RegExp, string]> = [
+  [/(Authorization\s*:\s*Bearer\s+)\S+/gi, "$1[REDACTED]"],
+  [/(\bBearer\s+)\S+/gi, "$1[REDACTED]"],
+  [
+    /(\b(?:[A-Z0-9_]*(?:TOKEN|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD)|TOKEN|SECRET|PASSWORD)\s*=\s*)("[^"]*"|'[^']*'|[^\s]+)/gi,
+    "$1[REDACTED]",
+  ],
+  [/([a-z][a-z0-9+.-]*:\/\/)[^@\s/]+@/gi, "$1[REDACTED]@"],
+];
+
+const GIT_OVERRIDE_ENV_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"] as const;
+
+/** Redact bearer tokens, secret env assignments, and URL credentials from persisted verification text. */
+export function redactVerificationSecrets(text: string): string {
+  let redacted = text;
+  for (const [pattern, replacement] of SECRET_REDACTION_PATTERNS) {
+    redacted = redacted.replace(pattern, replacement);
+  }
+  return redacted;
+}
+
+/** Build a sanitized env map for hermetic journey execution without git override variables. */
+export function buildHermeticJourneyEnv(baseEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (value !== undefined) env[key] = value;
+  }
+  for (const key of GIT_OVERRIDE_ENV_VARS) {
+    delete env[key];
+  }
+  env.MSTAR_HERMETIC = "1";
+  return env;
+}
+
+function lastNonEmptyLines(text: string, maxLines: number): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim() !== "")
+    .slice(-maxLines);
+}
+
 function tailOutput(stdout: string, stderr: string): string | null {
-  const combined = [stderr.trim(), stdout.trim()].filter((part) => part !== "").join("\n").trim();
+  const stdoutLines = lastNonEmptyLines(stdout, 4);
+  const stderrLines = lastNonEmptyLines(stderr, 6);
+  const sections: string[] = [];
+  if (stdoutLines.length > 0) sections.push(stdoutLines.join("\n"));
+  if (stderrLines.length > 0) sections.push(stderrLines.join("\n"));
+  const combined = sections.join("\n").trim();
   if (combined === "") return null;
-  const lines = combined.split(/\r?\n/).slice(-8).join("\n");
-  return lines.length > 500 ? lines.slice(-500) : lines;
+  return combined.length > 800 ? combined.slice(-800) : combined;
 }
 
 function journeyOutcomeToVerdict(outcome: JourneyOutcome): VerificationVerdict {
@@ -4269,8 +4745,15 @@ function journeyOutcomeToVerdict(outcome: JourneyOutcome): VerificationVerdict {
   return "evidence-missing";
 }
 
-/** Execute or record a hermetic journey scenario into the canonical verification manifest, rejecting unit-only probes. */
-export function recordVerificationJourney(input: RecordVerificationJourneyInput): RecordVerificationJourneyResult {
+/** Validate journey identifiers, evidenceDir boundary, outcome, and behavioral probe before spawning. */
+export function prepareJourneyExecution(
+  input: Pick<
+    RecordVerificationJourneyInput,
+    "harnessRoot" | "workflowId" | "planId" | "scenario" | "command" | "outcome" | "evidenceDir"
+  >,
+): PreparedJourneyExecution {
+  evidencePaths(input.harnessRoot, input.workflowId, input.planId);
+
   const scenarioRaw = input.scenario?.trim() ?? "";
   if (scenarioRaw === "") {
     throw new VerificationError("verify.invalid-input", "scenario must be a non-empty string.", {
@@ -4309,46 +4792,106 @@ export function recordVerificationJourney(input: RecordVerificationJourneyInput)
     assertNotInsideSddDir(resolvedEvidenceDir, sddCtx, "evidenceDir");
   }
 
+  if (trimmedCommand !== null) {
+    const probeCheck = detectUnitOnlyBehavioralProbe(trimmedCommand);
+    if (probeCheck.downgraded) {
+      const redactedCommand = redactVerificationSecrets(trimmedCommand);
+      const redactedMatched = redactVerificationSecrets(probeCheck.matched ?? "");
+      throw new VerificationError(
+        "verify.invalid-input",
+        `Refused unit-only or placeholder behavioral probe (${probeCheck.reason}): "${redactedMatched}". ` +
+        `Recover by passing a real built artifact, contract/integration test, or hermetic E2E command: ` +
+        `mstar verify journey --workflow ${input.workflowId} --scenario ${scenario} --command "<real-cmd>"`,
+        { field: "command", command: redactedCommand, reason: probeCheck.reason, matched: redactedMatched },
+      );
+    }
+  }
+
+  return { scenario, trimmedCommand, resolvedEvidenceDir };
+}
+
+/** Execute or record a hermetic journey scenario into the canonical verification manifest, rejecting unit-only probes. */
+export function recordVerificationJourney(input: RecordVerificationJourneyInput): RecordVerificationJourneyResult {
+  const { scenario, trimmedCommand, resolvedEvidenceDir } = prepareJourneyExecution(input);
+
   let exitCode: number | null = null;
+  let signal: string | null = null;
+  let timedOut = false;
   let derivedOutcome: JourneyOutcome;
   let counterexample = input.counterexample?.trim() || undefined;
 
   if (trimmedCommand !== null) {
-    const probeCheck = detectUnitOnlyBehavioralProbe(trimmedCommand);
-    if (probeCheck.downgraded) {
+    let cmdResult: JourneyCommandResult;
+    if (input.commandResult !== undefined) {
+      cmdResult = input.commandResult;
+    } else {
+      const run = spawnSync("sh", ["-c", trimmedCommand], {
+        cwd: input.cwd ?? process.cwd(),
+        encoding: "utf8",
+        env: buildHermeticJourneyEnv(process.env),
+        timeout: JOURNEY_COMMAND_TIMEOUT_MS,
+        maxBuffer: JOURNEY_MAX_BUFFER_BYTES,
+      });
+      const err = run.error as (NodeJS.ErrnoException | undefined);
+      cmdResult = {
+        exitCode: typeof run.status === "number" ? run.status : null,
+        signal: run.signal ?? null,
+        stdout: run.stdout ?? "",
+        stderr: run.stderr ?? "",
+        timedOut: err?.code === "ETIMEDOUT",
+        ...(err === undefined ? {} : { errorMessage: err.message }),
+      };
+    }
+
+    exitCode = cmdResult.exitCode;
+    signal = cmdResult.signal ?? null;
+    timedOut = cmdResult.timedOut === true;
+    const succeeded = !timedOut && cmdResult.errorMessage === undefined && signal === null && exitCode === 0;
+
+    if (!succeeded && input.outcome === "passed") {
+      const failureDetail = timedOut
+        ? `timed out after ${JOURNEY_COMMAND_TIMEOUT_MS}ms`
+        : cmdResult.errorMessage !== undefined
+          ? `errored (${redactVerificationSecrets(cmdResult.errorMessage)})`
+          : signal !== null
+            ? `terminated by signal ${signal}`
+            : `exited with status ${String(exitCode)}`;
       throw new VerificationError(
         "verify.invalid-input",
-        `Refused unit-only or placeholder behavioral probe (${probeCheck.reason}): "${probeCheck.matched}". ` +
-        `Recover by passing a real built artifact, contract/integration test, or hermetic E2E command: ` +
-        `mstar verify journey --workflow ${input.workflowId} --scenario ${scenario} --command "<real-cmd>"`,
-        { field: "command", command: trimmedCommand, reason: probeCheck.reason, matched: probeCheck.matched },
+        `Cannot record --outcome passed because the journey command ${failureDetail}. ` +
+        `Omit --outcome to record the actual failure, or pass --outcome failed or --outcome blocked.`,
+        { field: "outcome", outcome: input.outcome, exit_code: exitCode, signal, timed_out: timedOut },
       );
     }
 
-    const run = spawnSync("sh", ["-c", trimmedCommand], {
-      cwd: input.cwd ?? process.cwd(),
-      encoding: "utf8",
-      env: { ...process.env, MSTAR_HERMETIC: "1" },
-      timeout: 90_000,
-    });
-    exitCode = typeof run.status === "number" ? run.status : null;
-    const succeeded = run.error === undefined && run.status === 0;
     derivedOutcome = input.outcome ?? (succeeded ? "passed" : "failed");
     if (!succeeded && counterexample === undefined) {
-      const outputTail = tailOutput(run.stdout ?? "", run.stderr ?? "");
-      counterexample = run.error?.message ?? outputTail ?? `Command exited with status ${String(exitCode)}`;
+      const outputTail = tailOutput(cmdResult.stdout, cmdResult.stderr);
+      if (timedOut) {
+        counterexample = `Command timed out after ${JOURNEY_COMMAND_TIMEOUT_MS}ms${outputTail ? `\n${outputTail}` : ""}`;
+      } else if (cmdResult.errorMessage !== undefined) {
+        counterexample = outputTail ? `${cmdResult.errorMessage}\n${outputTail}` : cmdResult.errorMessage;
+      } else if (signal !== null) {
+        counterexample = `Command terminated by signal ${signal}${outputTail ? `\n${outputTail}` : ""}`;
+      } else {
+        counterexample = outputTail ?? `Command exited with status ${String(exitCode)}`;
+      }
     }
   } else {
     derivedOutcome = input.outcome!;
   }
 
+  const redactedCommand = trimmedCommand !== null ? redactVerificationSecrets(trimmedCommand) : null;
+  const redactedCounterexample = counterexample !== undefined ? redactVerificationSecrets(counterexample) : undefined;
   const verdict = journeyOutcomeToVerdict(derivedOutcome);
   const summaryParts: string[] = [
     input.summary?.trim() || `Journey ${scenario}: ${derivedOutcome}`,
   ];
-  if (trimmedCommand !== null) {
-    summaryParts.push(`cmd=${trimmedCommand}`);
+  if (redactedCommand !== null) {
+    summaryParts.push(`cmd=${redactedCommand}`);
     if (exitCode !== null) summaryParts.push(`exit=${exitCode}`);
+    if (signal !== null) summaryParts.push(`signal=${signal}`);
+    if (timedOut) summaryParts.push("timed_out=true");
   }
   if (resolvedEvidenceDir !== null && existsSync(resolvedEvidenceDir)) {
     summaryParts.push(`evidence_dir=${resolvedEvidenceDir}`);
@@ -4361,7 +4904,7 @@ export function recordVerificationJourney(input: RecordVerificationJourneyInput)
     cp: scenario,
     verdict,
     summary: summaryParts.join(" | "),
-    ...(counterexample === undefined ? {} : { counterexample }),
+    ...(redactedCounterexample === undefined ? {} : { counterexample: redactedCounterexample }),
     ...(input.abilityToFail === undefined ? {} : { abilityToFail: input.abilityToFail }),
     ...(input.cpSha === undefined ? {} : { cpSha: input.cpSha }),
     ...(input.lang === undefined ? {} : { lang: input.lang }),
@@ -4374,7 +4917,7 @@ export function recordVerificationJourney(input: RecordVerificationJourneyInput)
     ...recordResult,
     scenario,
     outcome: derivedOutcome,
-    command: trimmedCommand,
+    command: redactedCommand,
     exit_code: exitCode,
     ability_to_fail: recordResult.attempt.ability_to_fail ?? null,
   };

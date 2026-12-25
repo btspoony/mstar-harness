@@ -3,22 +3,25 @@ import { LanguageConfigError, PROCESS_LANGUAGES, resolveProcessHarnessDir } from
 import type { ProcessLanguage } from "@mstar-harness/engine/kernel";
 import {
   BASE_STATUSES,
+  JOURNEY_COMMAND_TIMEOUT_MS,
   JOURNEY_OUTCOMES,
   MEMO_DISPOSITIONS,
   VERIFICATION_VERDICTS,
   VerificationError,
   bootstrapVerification,
+  buildHermeticJourneyEnv,
   buildVerificationPacket,
   doctorVerification,
   initVerification,
   inspectVerification,
   lockVerificationTests,
+  prepareJourneyExecution,
   recordVerification,
   recordVerificationJourney,
   resolveSteeringMemo,
   unlockVerificationTests,
 } from "@mstar-harness/engine/workflow";
-import type { BaseStatus, JourneyOutcome, MemoDisposition, VerificationVerdict } from "@mstar-harness/engine/workflow";
+import type { BaseStatus, JourneyCommandResult, JourneyOutcome, MemoDisposition, VerificationVerdict } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
@@ -179,6 +182,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
   }).strict() as z.ZodType<VerifyInput>,
   "unlock-tests": z.object({
     paths: z.string().optional(),
+    path: z.array(nonBlank).optional(),
     all: z.boolean().optional(),
     reason: z.string().optional(),
     actor: nonBlank.optional(),
@@ -341,7 +345,7 @@ function failed(
                           : id === "verify.lock-tests"
                             ? 'Correct the inputs and rerun mstar verify lock-tests --paths <p1,p2,...> --reason "<why>" (or repeat --path <path>).'
                             : id === "verify.unlock-tests"
-                              ? 'Correct the inputs and rerun mstar verify unlock-tests --paths <path> --reason "<why>" (or --all --reason "<why>").'
+                              ? 'Correct the inputs and rerun mstar verify unlock-tests --paths <path> --reason "<why>" (or repeat --path <path>, or --all --reason "<why>").'
                               : id === "verify.bootstrap"
                                 ? "Correct the inputs and rerun mstar verify bootstrap --project-dir <abs-path> [--app <name>] [--force]."
                                 : id === "verify.doctor"
@@ -485,9 +489,10 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
       }));
     }
     if (verb === "unlock-tests") {
+      const requestedPaths = [...splitCsvPaths(data.paths), ...(data.path ?? [])];
       return ok(id, unlockVerificationTests({
         harnessRoot,
-        ...(data.paths === undefined ? {} : { paths: splitCsvPaths(data.paths) }),
+        ...(requestedPaths.length === 0 ? {} : { paths: requestedPaths }),
         ...(data.all === undefined ? {} : { all: data.all }),
         reason: data.reason ?? "",
         ...(data.actor === undefined ? {} : { actor: data.actor }),
@@ -513,6 +518,73 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
       }));
     }
     if (verb === "journey") {
+      let commandResult: JourneyCommandResult | undefined;
+      if (data.command !== undefined && data.command.trim() !== "") {
+        const prepared = prepareJourneyExecution({
+          harnessRoot,
+          workflowId: data.workflow ?? "",
+          ...(data.plan === undefined ? {} : { planId: data.plan }),
+          scenario: data.scenario ?? "",
+          command: data.command,
+          ...(data.outcome === undefined ? {} : { outcome: data.outcome }),
+          ...(data.evidenceDir === undefined ? {} : { evidenceDir: data.evidenceDir }),
+        });
+        if (prepared.trimmedCommand !== null) {
+          const timeoutController = new AbortController();
+          let timedOut = false;
+          const onCallerAbort = () => timeoutController.abort(context.signal.reason);
+          if (context.signal.aborted) {
+            timeoutController.abort(context.signal.reason);
+          } else {
+            context.signal.addEventListener("abort", onCallerAbort, { once: true });
+          }
+          const timer = setTimeout(() => {
+            timedOut = true;
+            timeoutController.abort(new Error(`journey command timed out after ${JOURNEY_COMMAND_TIMEOUT_MS}ms`));
+          }, JOURNEY_COMMAND_TIMEOUT_MS);
+          timer.unref();
+          try {
+            const spawned = await context.effects.spawn({
+              argv: ["sh", "-c", prepared.trimmedCommand],
+              cwd: context.cwd,
+              env: buildHermeticJourneyEnv(process.env),
+              stdinMode: "ignore",
+              signal: timeoutController.signal,
+            });
+            commandResult = {
+              exitCode: spawned.exitCode,
+              signal: spawned.signal,
+              stdout: spawned.stdout,
+              stderr: spawned.stderr,
+              timedOut: timedOut || spawned.timeout !== undefined,
+            };
+          } catch (error) {
+            if (timedOut) {
+              commandResult = {
+                exitCode: null,
+                signal: null,
+                stdout: "",
+                stderr: "",
+                timedOut: true,
+                errorMessage: `Command timed out after ${JOURNEY_COMMAND_TIMEOUT_MS}ms`,
+              };
+            } else {
+              const err = error as { code?: string };
+              if (err?.code === "command.cancelled") throw error;
+              commandResult = {
+                exitCode: null,
+                signal: null,
+                stdout: "",
+                stderr: "",
+                errorMessage: error instanceof Error ? error.message : String(error),
+              };
+            }
+          } finally {
+            clearTimeout(timer);
+            context.signal.removeEventListener("abort", onCallerAbort);
+          }
+        }
+      }
       return ok(id, recordVerificationJourney({
         harnessRoot,
         workflowId: data.workflow ?? "",
@@ -526,6 +598,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.counterexample === undefined ? {} : { counterexample: data.counterexample }),
         ...(data.cpSha === undefined ? {} : { cpSha: data.cpSha }),
         ...(data.lang === undefined ? {} : { lang: data.lang }),
+        ...(commandResult === undefined ? {} : { commandResult }),
         cwd: context.cwd,
       }));
     }
@@ -667,6 +740,7 @@ const contract: Record<VerifyVerb, {
     path: ["verify", "unlock-tests"],
     options: [
       { key: "paths", flags: "--paths <p1,p2,...>", required: false, help: "Comma-separated locked paths to remove from .mstar/locked-paths.json." },
+      { key: "path", flags: "--path <path>", required: false, variadic: true, help: "Repeatable single path to unlock in .mstar/locked-paths.json (can be combined with --paths)." },
       { key: "all", flags: "--all", required: false, help: "Unlock all currently locked paths in .mstar/locked-paths.json." },
       { key: "reason", flags: "--reason <text>", required: false, help: "Required audit rationale appended to unlocked_records[] for each unlocked path." },
       { key: "actor", flags: "--actor <name>", required: false, help: "Actor recorded in unlocked_records[]; defaults to MSTAR_ACTOR, MSTAR_HOST_SESSION_ID, or operator." },
@@ -713,7 +787,7 @@ const contract: Record<VerifyVerb, {
       { key: "lang", flags: `--lang <${PROCESS_LANGUAGES.join("|")}>`, required: false, help: "Process language for generated verification artifacts (auto | zh | en)." },
       { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
-    effects: ["read", "write"],
+    effects: ["read", "write", "process"],
     description: "Execute or record a hermetic journey scenario into the canonical verification manifest, rejecting unit-only probes and emitting a Steering Memo on failure.",
   },
 };

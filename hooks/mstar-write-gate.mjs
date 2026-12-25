@@ -12428,7 +12428,7 @@ function displaySafe(text) {
 init_index_xssvqbrk();
 init_index_5ahwz2nd();
 
-// packages/engine/dist/chunks/index-r2cesen6.js
+// packages/engine/dist/chunks/index-s31mqbr4.js
 init_index_xssvqbrk();
 init_index_5ahwz2nd();
 init_index_9dpxsc85();
@@ -12458,7 +12458,7 @@ var TRACE_SEPARATOR_REFUSAL = {
 // packages/engine/dist/chunks/index-npcrdahp.js
 init_index_xssvqbrk();
 
-// packages/engine/dist/chunks/index-r2cesen6.js
+// packages/engine/dist/chunks/index-s31mqbr4.js
 import { existsSync as existsSync4, readFileSync as readFileSync6, readdirSync as readdirSync2, realpathSync as realpathSync4 } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, relative as relative4, resolve as resolve24, sep as sep32 } from "node:path";
@@ -13217,8 +13217,66 @@ var SESSION_DECODER = new TextDecoder("utf-8", { fatal: true });
 var GIT_CAPTURE_MAX_BYTES2 = 64 * 1024 * 1024;
 var RESERVED_PLAN_ID_SEGMENTS = new Set(["packets", "steering"]);
 var LOCKED_PATHS_MANIFEST_REL2 = ".mstar/locked-paths.json";
+var UNLOCK_RECORD_FIELDS = ["path", "reason", "actor", "timestamp"];
 var UNLOCK_USAGE_HINT = 'mstar verify unlock-tests --paths <path> --reason "<why>"';
 var MANIFEST_REPAIR_HINT = `Repair or remove ${LOCKED_PATHS_MANIFEST_REL2} (or run ${UNLOCK_USAGE_HINT} once valid).`;
+function validateLockedPathsManifestObject2(parsed) {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { ok: false, detail: "manifest root must be a JSON object" };
+  }
+  const record = parsed;
+  if (!Array.isArray(record.paths)) {
+    return { ok: false, detail: "manifest field paths must be an array of non-empty strings" };
+  }
+  const paths = [];
+  for (const item of record.paths) {
+    if (typeof item !== "string" || item.trim() === "") {
+      return { ok: false, detail: "every entry in paths must be a non-empty string" };
+    }
+    paths.push(item.trim());
+  }
+  let reason = "";
+  if (record.reason !== undefined) {
+    if (typeof record.reason !== "string") {
+      return { ok: false, detail: "manifest field reason must be a string when provided" };
+    }
+    reason = record.reason;
+  }
+  let unlockedRecords;
+  if (record.unlocked_records !== undefined) {
+    if (!Array.isArray(record.unlocked_records)) {
+      return { ok: false, detail: "manifest field unlocked_records must be an array when provided" };
+    }
+    unlockedRecords = [];
+    for (const entry of record.unlocked_records) {
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+        return { ok: false, detail: "every entry in unlocked_records must be a JSON object" };
+      }
+      const item = entry;
+      for (const field of UNLOCK_RECORD_FIELDS) {
+        if (typeof item[field] !== "string" || item[field].trim() === "") {
+          return {
+            ok: false,
+            detail: `every entry in unlocked_records must have a non-empty string field ${field}`
+          };
+        }
+      }
+      unlockedRecords.push({
+        path: item.path.trim(),
+        reason: item.reason.trim(),
+        actor: item.actor.trim(),
+        timestamp: item.timestamp.trim()
+      });
+    }
+  }
+  return {
+    ok: true,
+    paths,
+    reason,
+    ...unlockedRecords === undefined ? {} : { unlocked_records: unlockedRecords }
+  };
+}
+var JOURNEY_MAX_BUFFER_BYTES2 = 10 * 1024 * 1024;
 
 // packages/engine/dist/domains/workflow/index.js
 init_index_9dpxsc85();
@@ -13756,46 +13814,14 @@ function readManifestLock(checkoutRoot) {
   } catch (error) {
     return { kind: "invalid", detail: error instanceof Error ? error.message : String(error) };
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { kind: "invalid", detail: "manifest root must be a JSON object" };
+  const validated = validateLockedPathsManifestObject2(parsed);
+  if (!validated.ok) {
+    return { kind: "invalid", detail: validated.detail };
   }
-  const record = parsed;
-  if (!Array.isArray(record.paths)) {
-    return { kind: "invalid", detail: "manifest field paths must be an array of non-empty strings" };
-  }
-  const paths = [];
-  for (const item of record.paths) {
-    if (typeof item !== "string" || item.trim() === "") {
-      return { kind: "invalid", detail: "every entry in paths must be a non-empty string" };
-    }
-    paths.push(item.trim());
-  }
-  if (record.reason !== undefined && typeof record.reason !== "string") {
-    return { kind: "invalid", detail: "manifest field reason must be a string when provided" };
-  }
-  if (record.unlocked_records !== undefined) {
-    if (!Array.isArray(record.unlocked_records)) {
-      return { kind: "invalid", detail: "manifest field unlocked_records must be an array when provided" };
-    }
-    for (const entry of record.unlocked_records) {
-      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
-        return { kind: "invalid", detail: "every entry in unlocked_records must be a JSON object" };
-      }
-      const item = entry;
-      for (const field of ["path", "reason", "actor", "timestamp"]) {
-        if (typeof item[field] !== "string" || item[field].trim() === "") {
-          return {
-            kind: "invalid",
-            detail: `every entry in unlocked_records must have a non-empty string field ${field}`
-          };
-        }
-      }
-    }
-  }
-  const trimmedReason = typeof record.reason === "string" ? record.reason.trim() : "";
+  const trimmedReason = validated.reason.trim();
   return {
     kind: "valid",
-    paths,
+    paths: validated.paths,
     reason: trimmedReason !== "" ? trimmedReason : "listed in .mstar/locked-paths.json",
     manifestPath
   };

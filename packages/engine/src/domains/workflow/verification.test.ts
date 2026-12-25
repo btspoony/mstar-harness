@@ -10,6 +10,7 @@ import {
   VerificationError,
   type VerificationErrorCode,
   bootstrapVerification,
+  buildHermeticJourneyEnv,
   buildVerificationPacket,
   detectUnitOnlyBehavioralProbe,
   doctorVerification,
@@ -17,11 +18,15 @@ import {
   initVerification,
   inspectVerification,
   lockVerificationTests,
+  prepareJourneyExecution,
   recordVerification,
   recordVerificationJourney,
+  redactVerificationSecrets,
   resolveSteeringMemo,
   unlockVerificationTests,
+  validateLockedPathsManifestObject,
 } from "./verification.js";
+import { MAX_STATUS_CONTENT_LENGTH } from "./gates.js";
 
 const TEMP_DIRS: string[] = [];
 
@@ -3648,6 +3653,80 @@ describe("tamper-lock verification tests helpers", () => {
     expect(badManifest.message).toContain("unlocked_records");
     expect(badManifest.message).toContain("mstar verify unlock-tests");
   });
+
+  test("lockVerificationTests deduplicates via lockMatchKey and rejects symlinked/oversized/locked manifests (F-003, F-004, W-4, S-3, S-4)", () => {
+    const repo = realpathSync(makeTempDir("lock-hardening"));
+    const outside = realpathSync(makeTempDir("lock-hardening-outside"));
+    const harness = join(repo, ".mstar");
+    mkdirSync(join(repo, "tests", "dir"), { recursive: true });
+    mkdirSync(harness, { recursive: true });
+
+    const first = lockVerificationTests({
+      harnessRoot: harness,
+      paths: ["tests/dir", "tests/dir/"],
+      reason: "dedup trailing slash",
+    });
+    expect(first.added).toEqual(["tests/dir"]);
+    expect(first.already_locked).toEqual([]);
+    expect(first.manifest.paths).toEqual(["tests/dir"]);
+
+    const second = lockVerificationTests({
+      harnessRoot: harness,
+      paths: ["tests/dir/"],
+    });
+    expect(second.added).toEqual([]);
+    expect(second.already_locked).toEqual(["tests/dir/"]);
+    expect(second.manifest.paths).toEqual(["tests/dir"]);
+
+    if (process.platform === "darwin" || process.platform === "win32") {
+      const caseDup = lockVerificationTests({
+        harnessRoot: harness,
+        paths: ["tests/DIR"],
+      });
+      expect(caseDup.added).toEqual([]);
+      expect(caseDup.already_locked).toEqual(["tests/DIR"]);
+      expect(caseDup.manifest.paths).toEqual(["tests/dir"]);
+    }
+
+    const activeLock = join(harness, ".locked-paths.lock");
+    writeText(activeLock, `${process.pid}\n`);
+    const lockConflict = expectVerificationError(
+      () => lockVerificationTests({ harnessRoot: harness, paths: ["tests/dir"] }),
+      "verify.manifest-conflict",
+    );
+    expect(lockConflict.message).toContain("locked by another writer");
+    const unlockConflict = expectVerificationError(
+      () => unlockVerificationTests({ harnessRoot: harness, all: true, reason: "blocked by active lock" }),
+      "verify.manifest-conflict",
+    );
+    expect(unlockConflict.message).toContain("locked by another writer");
+    rmSync(activeLock, { force: true });
+
+    const manifestPath = join(harness, "locked-paths.json");
+    rmSync(manifestPath, { force: true });
+    const outsideManifest = writeText(join(outside, "locked-paths.json"), JSON.stringify({ paths: ["tests/dir"] }));
+    symlinkSync(outsideManifest, manifestPath);
+    const symlinkErr = expectVerificationError(
+      () => unlockVerificationTests({ harnessRoot: harness, all: true, reason: "symlink reject" }),
+      "verify.invalid-input",
+    );
+    expect(symlinkErr.message).toContain("symlink");
+    rmSync(manifestPath, { force: true });
+
+    writeText(manifestPath, " ".repeat(MAX_STATUS_CONTENT_LENGTH + 1));
+    const sizeErr = expectVerificationError(
+      () => lockVerificationTests({ harnessRoot: harness, paths: ["tests/dir"] }),
+      "verify.invalid-input",
+    );
+    expect(sizeErr.message).toContain(String(MAX_STATUS_CONTENT_LENGTH));
+
+    expect(validateLockedPathsManifestObject({ paths: ["tests/a.ts"], reason: "ok" })).toEqual({
+      ok: true,
+      paths: ["tests/a.ts"],
+      reason: "ok",
+    });
+    expect(validateLockedPathsManifestObject({ paths: [123] }).ok).toBe(false);
+  });
 });
 
 function initGitRepoWithCommit(dir: string, fileRel: string, content: string, message: string): string {
@@ -3672,6 +3751,22 @@ describe("behavioral anti-downgrade, bootstrap, doctor, and journey", () => {
       "vitest run src/components/Button.spec.tsx",
       "jest --unit",
       "pytest tests/unit/test_math.py",
+      "pytest test/unit/test_math.py",
+      "bun test packages/engine/src/test/unit.test.ts",
+      "bun test src/foo.test.ts # e2e",
+      "HERMETIC=1 bun test src/foo.test.ts",
+      "bun test src/contract/helper.test.ts",
+      "bun test src/integration.test.ts",
+      'sh -c "bun test src/foo.test.ts"',
+      "bun run cli:build && bun test src/foo.test.ts",
+      "bun test",
+      "npm test",
+      "pnpm test",
+      "yarn test",
+      "vitest run",
+      "pytest",
+      "cargo test",
+      "go test ./...",
       "node --test src/helper.test.mjs",
       "npm test -- --unit",
     ];
@@ -3684,14 +3779,19 @@ describe("behavioral anti-downgrade, bootstrap, doctor, and journey", () => {
 
     const allowedCases = [
       "node packages/cli/dist/mstar-harness.js verify status --workflow wf-1",
+      "node packages/cli/dist/mstar-harness.js verify --help",
       "node hooks/mstar-write-gate.mjs",
       "bun test packages/cli/test/mcp-harness-root.test.ts",
       "bun test test/e2e/checkout.test.ts",
+      "bun test test/integration/orders.test.ts",
       "vitest run tests/contract/api.test.ts",
+      "bun run engine:build && bun test packages/commands/test/verify.test.ts",
       "cargo test --test integration_flow",
       "go test -tags integration ./cmd/server",
+      "npx playwright test",
       "npx playwright test tests/login.spec.ts",
       "curl -sf http://127.0.0.1:4123/health",
+      "curl http://localhost:3000/health",
       "mstar verify status --workflow wf-1",
       "MSTAR_HERMETIC=1 sh scripts/smoke.sh",
     ];
@@ -3759,6 +3859,110 @@ describe("behavioral anti-downgrade, bootstrap, doctor, and journey", () => {
       planFilePath: asyncPlan,
     });
     expect(asyncRes.warnings.some((w) => w.includes("async_config.probe") && w.includes("mstar verify journey"))).toBe(true);
+  });
+
+  test("behavioral anti-downgrade detects all checkpoint layouts (v2-v6) and record summary without false positives (memo-001)", () => {
+    const root = makeTempDir("memo-001-layouts");
+    const harness = join(root, ".mstar");
+
+    const layouts: Array<{ id: string; section: string }> = [
+      {
+        id: "v2",
+        section: "### CP1\n\n- Probe: bun test src/foo.test.ts\n",
+      },
+      {
+        id: "v3",
+        section: "- CP1: bun test src/foo.test.ts (expected exit 0)\n",
+      },
+      {
+        id: "v4",
+        section: "| CP | Goal | Probe |\n| --- | --- | --- |\n| CP1 | Smoke | bun test src/foo.test.ts |\n",
+      },
+      {
+        id: "v5",
+        section: "- CP1: bun test src/foo.test.ts\n",
+      },
+      {
+        id: "v6",
+        section: "- CP1: Task 1\n  - Probe: bun test src/foo.test.ts\n",
+      },
+    ];
+
+    for (const layout of layouts) {
+      const planId = `plan-${layout.id}`;
+      const wfId = `wf-${layout.id}`;
+      const planPath = writeText(
+        join(harness, "plans", `${planId}.md`),
+        [
+          "---",
+          `id: ${planId}`,
+          "verification_surface: behavioral",
+          "verification_cadence: sync-checkpoint",
+          "---",
+          "",
+          "## Verification Checkpoints",
+          "",
+          layout.section,
+        ].join("\n"),
+      );
+      const res = initVerification({ harnessRoot: harness, workflowId: wfId, planId, planFilePath: planPath });
+      expect(res.manifest.declared_checkpoints).toContain("CP1");
+      expect(
+        res.warnings.some((w) => w.includes("CP1") && w.includes("mstar verify journey")),
+      ).toBe(true);
+    }
+
+    const recordWarn = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-v3",
+      planId: "plan-v3",
+      cp: "CP1",
+      verdict: "on-track",
+      summary: "ran bun test src/foo.test.ts",
+    });
+    expect(
+      recordWarn.warnings.some((w) => w.includes("CP1") && w.includes("mstar verify journey")),
+    ).toBe(true);
+
+    const proseClean = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-v3",
+      planId: "plan-v3",
+      cp: "CP1",
+      verdict: "on-track",
+      summary: "verified CLI help output",
+    });
+    expect(proseClean.warnings.some((w) => w.includes("downgraded probe"))).toBe(false);
+
+    const cliPlanPath = writeText(
+      join(harness, "plans", "plan-real-cli.md"),
+      [
+        "---",
+        "id: plan-real-cli",
+        "verification_surface: behavioral",
+        "verification_cadence: sync-checkpoint",
+        "---",
+        "",
+        "## Verification Checkpoints",
+        "",
+        "- CP1: node packages/cli/dist/mstar-harness.js verify --help",
+        "- CP2: Verify CLI status summary",
+        "  - Probe: node packages/cli/dist/mstar-harness.js verify status --workflow wf-real",
+        "",
+        "| CP | Goal | Probe |",
+        "| --- | --- | --- |",
+        "| CP3 | Contract | bun test packages/cli/test/mcp-harness-root.test.ts |",
+        "",
+      ].join("\n"),
+    );
+    const cliInit = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-real-cli",
+      planId: "plan-real-cli",
+      planFilePath: cliPlanPath,
+    });
+    expect(cliInit.manifest.declared_checkpoints).toEqual(["CP1", "CP2", "CP3"]);
+    expect(cliInit.warnings).toEqual([]);
   });
 
   test("bootstrapVerification scaffolds, skips existing files without force, overwrites with force, and rejects traversal", () => {
@@ -3832,6 +4036,61 @@ describe("behavioral anti-downgrade, bootstrap, doctor, and journey", () => {
     const unscoped = doctorVerification({ harnessRoot: harness, projectDir: root, app: "sample", coveredPaths: ["docs/"] });
     expect(unscoped.ok).toBe(true);
     expect(unscoped.drifted_files).toEqual([]);
+  });
+
+  test("doctorVerification refuses symlinked SKILL.md/features escapes and invalid sync_commit values (W-3, S-5)", () => {
+    const root = realpathSync(makeTempDir("doctor-escape"));
+    const outside = realpathSync(makeTempDir("doctor-outside"));
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    initGitRepoWithCommit(root, "src/app.ts", "export const v = 1;\n", "initial");
+
+    const boot = bootstrapVerification({ harnessRoot: harness, projectDir: root, app: "safe" });
+    const outsideSkill = writeText(join(outside, "SKILL.md"), "---\nsync_commit: deadbeef\n---\n");
+    const skillPath = join(boot.target_dir, "SKILL.md");
+    rmSync(skillPath, { force: true });
+    symlinkSync(outsideSkill, skillPath);
+    const skillErr = expectVerificationError(
+      () => doctorVerification({ harnessRoot: harness, projectDir: root, app: "safe" }),
+      "verify.invalid-input",
+    );
+    expect(skillErr.message).toContain("outside project directory");
+
+    rmSync(skillPath, { force: true });
+    writeText(
+      skillPath,
+      [
+        "---",
+        "name: verify-safe",
+        "sync_commit: --help",
+        "---",
+        "hermetic loopback temp dir",
+      ].join("\n"),
+    );
+    const badSync = doctorVerification({ harnessRoot: harness, projectDir: root, app: "safe" });
+    expect(badSync.ok).toBe(false);
+    const syncCheck = badSync.checks.find((c) => c.id === "sync-commit");
+    expect(syncCheck?.ok).toBe(false);
+    expect(syncCheck?.detail).toContain("not a valid commit SHA");
+
+    const featuresDir = join(boot.target_dir, "features");
+    rmSync(featuresDir, { recursive: true, force: true });
+    symlinkSync(outside, featuresDir);
+    const featuresErr = expectVerificationError(
+      () => doctorVerification({ harnessRoot: harness, projectDir: root, app: "safe" }),
+      "verify.invalid-input",
+    );
+    expect(featuresErr.message).toContain("outside project directory");
+
+    rmSync(featuresDir, { force: true });
+    mkdirSync(featuresDir, { recursive: true });
+    const outsideReadme = writeText(join(outside, "README.md"), "# escaped\n");
+    symlinkSync(outsideReadme, join(featuresDir, "README.md"));
+    const readmeErr = expectVerificationError(
+      () => doctorVerification({ harnessRoot: harness, projectDir: root, app: "safe" }),
+      "verify.invalid-input",
+    );
+    expect(readmeErr.message).toContain("outside project directory");
   });
 
   test("recordVerificationJourney handles direct outcome, executed command, unit-runner refusal, impl-drift memo, and ability_to_fail in digest", () => {
@@ -3912,5 +4171,109 @@ describe("behavioral anti-downgrade, bootstrap, doctor, and journey", () => {
       summary: "no ability-to-fail supplied",
     });
     expect(legacyRecord.attempt.ability_to_fail).toBeNull();
+  });
+
+  test("journey hardening refuses --outcome passed on failure, redacts secrets, keeps stderr tail, and strips git env vars (W-2, W-5, S-1, S-2)", () => {
+    const root = makeTempDir("journey-hardening");
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+
+    const sanitizedEnv = buildHermeticJourneyEnv({
+      PATH: "/usr/bin",
+      GIT_DIR: "/tmp/git",
+      GIT_WORK_TREE: "/tmp/wt",
+      GIT_COMMON_DIR: "/tmp/common",
+      GIT_INDEX_FILE: "/tmp/index",
+      KEEP_ME: "yes",
+    });
+    expect(sanitizedEnv.MSTAR_HERMETIC).toBe("1");
+    expect(sanitizedEnv.KEEP_ME).toBe("yes");
+    expect(sanitizedEnv.GIT_DIR).toBeUndefined();
+    expect(sanitizedEnv.GIT_WORK_TREE).toBeUndefined();
+    expect(sanitizedEnv.GIT_COMMON_DIR).toBeUndefined();
+    expect(sanitizedEnv.GIT_INDEX_FILE).toBeUndefined();
+
+    const redacted = redactVerificationSecrets(
+      'curl -H "Authorization: Bearer sk-live-123" API_KEY=topsecret MY_TOKEN="a b" https://alice:pw@example.com/hook',
+    );
+    expect(redacted).not.toContain("sk-live-123");
+    expect(redacted).not.toContain("topsecret");
+    expect(redacted).not.toContain("a b");
+    expect(redacted).not.toContain("alice:pw");
+    expect(redacted).toContain("[REDACTED]");
+
+    expectVerificationError(
+      () => prepareJourneyExecution({
+        harnessRoot: harness,
+        workflowId: "../escape",
+        scenario: "S1",
+        command: "curl http://127.0.0.1:3000/health",
+      }),
+      "verify.invalid-input",
+    );
+
+    const overrideErr = expectVerificationError(
+      () => recordVerificationJourney({
+        harnessRoot: harness,
+        workflowId: "wf-jh",
+        scenario: "S-override",
+        command: "curl http://127.0.0.1:3000/health",
+        outcome: "passed",
+        commandResult: { exitCode: 1, signal: null, stdout: "", stderr: "boom" },
+      }),
+      "verify.invalid-input",
+    );
+    expect(overrideErr.message).toContain("--outcome passed");
+
+    const timeoutOverrideErr = expectVerificationError(
+      () => recordVerificationJourney({
+        harnessRoot: harness,
+        workflowId: "wf-jh",
+        scenario: "S-timeout",
+        command: "curl http://127.0.0.1:3000/health",
+        outcome: "passed",
+        commandResult: { exitCode: null, signal: "SIGTERM", stdout: "", stderr: "", timedOut: true },
+      }),
+      "verify.invalid-input",
+    );
+    expect(timeoutOverrideErr.message).toContain("timed out");
+
+    const noisyStdout = Array.from({ length: 20 }, (_, i) => `stdout-line-${i}`).join("\n");
+    const recorded = recordVerificationJourney({
+      harnessRoot: harness,
+      workflowId: "wf-jh",
+      scenario: "S-tail-redact",
+      command: "TOKEN=secret-abc curl -H 'Authorization: Bearer tok-999' https://user:pass@example.com/x",
+      commandResult: {
+        exitCode: 2,
+        signal: null,
+        stdout: noisyStdout,
+        stderr: "stderr-critical-token Bearer errtok-777",
+      },
+    });
+    expect(recorded.outcome).toBe("failed");
+    expect(recorded.command).not.toContain("secret-abc");
+    expect(recorded.command).not.toContain("tok-999");
+    expect(recorded.command).not.toContain("user:pass");
+    expect(recorded.attempt.counterexample).toContain("stderr-critical-token");
+    expect(recorded.attempt.counterexample).not.toContain("errtok-777");
+    expect(recorded.attempt.summary).not.toContain("secret-abc");
+
+    const digest = readFileSync(recorded.digest_path, "utf8");
+    expect(digest).not.toContain("secret-abc");
+    expect(digest).not.toContain("tok-999");
+    expect(digest).not.toContain("errtok-777");
+    expect(digest).not.toContain("user:pass");
+
+    const signalRec = recordVerificationJourney({
+      harnessRoot: harness,
+      workflowId: "wf-jh",
+      scenario: "S-signal",
+      command: "curl http://127.0.0.1:3000/health",
+      commandResult: { exitCode: null, signal: "SIGTERM", stdout: "", stderr: "terminated early" },
+    });
+    expect(signalRec.outcome).toBe("failed");
+    expect(signalRec.attempt.counterexample).toContain("SIGTERM");
+    expect(signalRec.attempt.counterexample).toContain("terminated early");
   });
 });

@@ -74,6 +74,7 @@ import {
   harnessDocKindOfTarget,
   landedPathOf,
   resolveRepoEnforcement,
+  validateLockedPathsManifestObject,
   validateStatusWriteDoc,
   violationLine,
   type ExecutionWriteRoute,
@@ -349,46 +350,14 @@ function readManifestLock(checkoutRoot: string): ManifestLockResult {
     return { kind: "invalid", detail: error instanceof Error ? error.message : String(error) };
   }
 
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { kind: "invalid", detail: "manifest root must be a JSON object" };
+  const validated = validateLockedPathsManifestObject(parsed);
+  if (!validated.ok) {
+    return { kind: "invalid", detail: validated.detail };
   }
-  const record = parsed as Record<string, unknown>;
-  if (!Array.isArray(record.paths)) {
-    return { kind: "invalid", detail: "manifest field paths must be an array of non-empty strings" };
-  }
-  const paths: string[] = [];
-  for (const item of record.paths) {
-    if (typeof item !== "string" || item.trim() === "") {
-      return { kind: "invalid", detail: "every entry in paths must be a non-empty string" };
-    }
-    paths.push(item.trim());
-  }
-  if (record.reason !== undefined && typeof record.reason !== "string") {
-    return { kind: "invalid", detail: "manifest field reason must be a string when provided" };
-  }
-  if (record.unlocked_records !== undefined) {
-    if (!Array.isArray(record.unlocked_records)) {
-      return { kind: "invalid", detail: "manifest field unlocked_records must be an array when provided" };
-    }
-    for (const entry of record.unlocked_records) {
-      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
-        return { kind: "invalid", detail: "every entry in unlocked_records must be a JSON object" };
-      }
-      const item = entry as Record<string, unknown>;
-      for (const field of ["path", "reason", "actor", "timestamp"] as const) {
-        if (typeof item[field] !== "string" || item[field].trim() === "") {
-          return {
-            kind: "invalid",
-            detail: `every entry in unlocked_records must have a non-empty string field ${field}`,
-          };
-        }
-      }
-    }
-  }
-  const trimmedReason = typeof record.reason === "string" ? record.reason.trim() : "";
+  const trimmedReason = validated.reason.trim();
   return {
     kind: "valid",
-    paths,
+    paths: validated.paths,
     reason: trimmedReason !== "" ? trimmedReason : "listed in .mstar/locked-paths.json",
     manifestPath,
   };
