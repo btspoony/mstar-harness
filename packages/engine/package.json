@@ -53,7 +53,8 @@
   ],
   "scripts": {
     "build": "rm -rf dist && bun run scripts/build.ts && bunx tsc",
-    "test": "bun test",
+    "typecheck:test": "bunx tsc -p tsconfig.test.json --noEmit",
+    "test": "bun run typecheck:test && bun test",
     "prepublishOnly": "bun run build"
   },
   "engines": {

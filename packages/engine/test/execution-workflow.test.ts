@@ -3,7 +3,7 @@
  * the explicit coordinator recovery bootstrap (primary spec §2.3/§3/§4.1/§4.2).
  *
  * Run with
- * `bun test packages/engine/src/application/execution-workflow.test.ts --test-name-pattern 'execution-workflow|execution-coordinator-recovery'`.
+ * `bun test packages/engine/test/execution-workflow.test.ts --test-name-pattern 'execution-workflow|execution-coordinator-recovery'`.
  *
  * Every fixture is a real Git control harness in its own temporary directory:
  * the compass a phase transition reads is a real `delivery-compass.md`, the
@@ -30,7 +30,7 @@ import { existsSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { WorkflowExecutionOperation } from "../kernel/contracts.js";
+import type { WorkflowExecutionOperation } from "../src/kernel/contracts.js";
 import {
   bindExecutionSession,
   createExecutionWorkflow,
@@ -42,33 +42,33 @@ import {
   type ExecutionPlanWitness,
   type ExecutionSessionRef,
   type ExecutionToken,
-} from "../domains/workflow/execution-store.js";
+} from "../src/domains/workflow/execution-store.js";
 import {
   mutateExecutionPlan,
   withExecutionPlanAuthority,
-} from "./execution-coordination.js";
+} from "../src/application/execution-coordination.js";
 import {
   mutateExecutionWorkflow,
   recoverExecutionCoordinator,
   reopenExecutionWorkflow,
   setWorkflowWitnessGapForTest,
-} from "./execution-workflow.js";
-import { evaluatePostMergeCloseFromExecutionAuthority } from "../domains/workflow/iteration.js";
-import { initializeStore, storeDbPath, type StoreContext, type StoreDb } from "../kernel/store-db.js";
-import type { CompletionEvidence, PlanProgress } from "../kernel/coordination-primitives.js";
-import { assertDetachedDeliveryCheckout, snapshotRepairAdmissibility, verifyDeliveryEvidence } from "../domains/workflow/coordination.js";
-import { ACTIVATION_PROTOCOL_VERSION, ensureCollaborationAuthority, validateActivationAttestation, type ActivationAttestation } from "./store-activation.js";
-import type { WorkflowEntry } from "../domains/workflow/status.js";
-import type { WorkflowSnapshot } from "../domains/workflow/workflow.js";
-import { deliveryBranchOf } from "../domains/workflow/workflow.js";
-import { deliveryAnchors } from "../domains/workflow/coordination-transitions.js";
+} from "../src/application/execution-workflow.js";
+import { evaluatePostMergeCloseFromExecutionAuthority } from "../src/domains/workflow/iteration.js";
+import { initializeStore, storeDbPath, type StoreContext, type StoreDb } from "../src/kernel/store-db.js";
+import type { CompletionEvidence, PlanProgress } from "../src/kernel/coordination-primitives.js";
+import { assertDetachedDeliveryCheckout, snapshotRepairAdmissibility, verifyDeliveryEvidence } from "../src/domains/workflow/coordination.js";
+import { ACTIVATION_PROTOCOL_VERSION, ensureCollaborationAuthority, validateActivationAttestation, type ActivationAttestation } from "../src/application/store-activation.js";
+import type { WorkflowEntry } from "../src/domains/workflow/status.js";
+import type { WorkflowSnapshot } from "../src/domains/workflow/workflow.js";
+import { deliveryBranchOf } from "../src/domains/workflow/workflow.js";
+import { deliveryAnchors } from "../src/domains/workflow/coordination-transitions.js";
 import {
   buildVerificationPacket,
   initVerification,
   recordVerification,
   resolveSteeringMemo,
-} from "../domains/workflow/verification.js";
-import { planFrontMatter } from "../plan-frontmatter.test-support.js";
+} from "../src/domains/workflow/verification.js";
+import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-execution-workflow-"));
 afterAll(() => {
@@ -86,7 +86,7 @@ function declaredNodeFloorFromManifest(file: string): string {
   const node = "node" in engines ? engines.node : undefined;
   return typeof node === "string" ? node.replace(/^>=\s*/, "").trim() : "";
 }
-const declaredNodeFloor = declaredNodeFloorFromManifest(join(import.meta.dir, "../..", "package.json"));
+const declaredNodeFloor = declaredNodeFloorFromManifest(join(import.meta.dir, "..", "package.json"));
 /** Injected current runtime for `node` consumers: at/above the declared floor. */
 const atOrAboveRuntime = `${Number.parseInt(declaredNodeFloor.split(".")[0]!, 10) + 1}.0.0`;
 const WORKFLOW_ID = "wf-1";
@@ -7959,7 +7959,7 @@ describe("execution-workflow: iteration layer publication on complete", () => {
     // hanging this process. The fixture is a real Git harness, so the child
     // re-enters the same public transport rather than a stub.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    const engineModule = new URL("./execution-coordination.ts", import.meta.url).href;
+    const engineModule = new URL("../src/application/execution-coordination.ts", import.meta.url).href;
     const child = spawnSync(
       process.execPath,
       ["-e", [

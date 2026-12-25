@@ -5,7 +5,7 @@
  * carries for S6).
  *
  * Run with
- * `bun test packages/engine/src/application/execution-consumers.test.ts --test-name-pattern 'execution-authority-read'`
+ * `bun test packages/engine/test/execution-consumers.test.ts --test-name-pattern 'execution-authority-read'`
  * (the retained-evidence proof is selected by `-t "retained evidence"`).
  *
  * Every case runs the REAL modules against a REAL `node:sqlite` store in a
@@ -58,17 +58,17 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { assertEvidenceInsidePlanArea, planAreaRoots } from "../domains/workflow/coordination.js";
-import type { CompletionEvidence } from "../kernel/coordination-primitives.js";
-import { readCompletionEvidence } from "../domains/workflow/coordination-transitions.js";
+import { assertEvidenceInsidePlanArea, planAreaRoots } from "../src/domains/workflow/coordination.js";
+import type { CompletionEvidence } from "../src/kernel/coordination-primitives.js";
+import { readCompletionEvidence } from "../src/domains/workflow/coordination-transitions.js";
 import {
   completeExecutionPlan,
   prepareExecutionPlan,
   progressExecutionPlan,
   setCompleteWitnessGapForTest,
-} from "./execution-coordination.js";
-import { readExecutionAuthority } from "../domains/workflow/execution-read.js";
-import { commitExecutionRegistration } from "../domains/workflow/execution-registration.js";
+} from "../src/application/execution-coordination.js";
+import { readExecutionAuthority } from "../src/domains/workflow/execution-read.js";
+import { commitExecutionRegistration } from "../src/domains/workflow/execution-registration.js";
 import {
   createExecutionWorkflow,
   bindExecutionSession,
@@ -80,16 +80,16 @@ import {
   type ExecutionPlanView,
   type ExecutionSessionRef,
   type ExecutionState,
-} from "../domains/workflow/execution-store.js";
-import { resolveSddDir } from "../kernel/path.js";
-import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "../kernel/collaboration-store.js";
-import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
-import { backupStore } from "./store-activation.js";
-import { initializeStore, openStore, type StoreContext } from "../kernel/store-db.js";
-import { readExecutionSource, resolveExecutionReadRoute } from "./store-read.js";
-import { WORKFLOW_SNAPSHOT_FILE, type WorkflowSnapshot } from "../domains/workflow/workflow.js";
-import type { WorkflowEntry } from "../domains/workflow/status.js";
-import { planFrontMatter } from "../plan-frontmatter.test-support.js";
+} from "../src/domains/workflow/execution-store.js";
+import { resolveSddDir } from "../src/kernel/path.js";
+import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "../src/kernel/collaboration-store.js";
+import { resolveCollaborationLocation } from "../src/kernel/collaboration-identity.js";
+import { backupStore } from "../src/application/store-activation.js";
+import { initializeStore, openStore, type StoreContext } from "../src/kernel/store-db.js";
+import { readExecutionSource, resolveExecutionReadRoute } from "../src/application/store-read.js";
+import { WORKFLOW_SNAPSHOT_FILE, type WorkflowSnapshot } from "../src/domains/workflow/workflow.js";
+import type { WorkflowEntry } from "../src/domains/workflow/status.js";
+import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-execution-consumers-"));
 afterAll(() => {

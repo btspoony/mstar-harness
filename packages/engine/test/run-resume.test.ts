@@ -28,9 +28,9 @@ import {
   writeResumeCheckpoint,
   type ResumeCheckpoint,
   type ResumeCheckpointRead,
-} from "./run-resume.js";
-import { createRunResourceContext } from "./run-outcome.js";
-import { readProgressCompletions } from "./sdd.js";
+} from "../src/domains/workflow/run-resume.js";
+import { createRunResourceContext } from "../src/domains/workflow/run-outcome.js";
+import { readProgressCompletions } from "../src/domains/workflow/sdd.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -72,7 +72,7 @@ function settleStarted(f: { sddDir: string; planFile: string }, checkpoint: Resu
 }
 
 function competingStart(f: { sddDir: string; planFile: string }): Promise<string> {
-  const modulePath = join(dirname(fileURLToPath(import.meta.url)), "run-resume.ts");
+  const modulePath = join(dirname(fileURLToPath(import.meta.url)), "../src/domains/workflow/run-resume.ts");
   const script = [
     `import { recordResumeBoundary } from ${JSON.stringify(modulePath)};`,
     "try {",

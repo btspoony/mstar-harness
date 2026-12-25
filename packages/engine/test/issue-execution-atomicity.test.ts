@@ -3,7 +3,7 @@
  * reservation frame that composes them across the two authorities.
  *
  * Run with
- * `bun test packages/engine/src/application/issue-execution-atomicity.test.ts -t 'collaboration composite residual'`.
+ * `bun test packages/engine/test/issue-execution-atomicity.test.ts -t 'collaboration composite residual'`.
  *
  * The combined store is gone: issue rows live in the collaboration lane, plan
  * rows and operation receipts in the execution lane. The composer cases below
@@ -26,8 +26,8 @@ import { tmpdir } from "node:os";
 import * as nodeOs from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { CompletionEvidence } from "../kernel/coordination-primitives.js";
-import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
+import type { CompletionEvidence } from "../src/kernel/coordination-primitives.js";
+import { resolveCollaborationLocation } from "../src/kernel/collaboration-identity.js";
 import {
   initializeCollaborationStore,
   writeCollaborationBinding,
@@ -35,13 +35,13 @@ import {
   readCollaborationAuthority,
   withCollaborationWrite,
   type CollaborationStamp,
-} from "../kernel/collaboration-store.js";
+} from "../src/kernel/collaboration-store.js";
 import {
   repairCompositeAcknowledgement,
   reserveCompositeIntent,
   runCollaborationComposite,
   type CompositeIntent,
-} from "./collaboration-operations.js";
+} from "../src/application/collaboration-operations.js";
 import {
   assertIssueStoreActive,
   captureIssue,
@@ -56,7 +56,7 @@ import {
   listIssues,
   type CaptureInput,
   type ClosureEvidence,
-} from "./issue-use-cases.js";
+} from "../src/application/issue-use-cases.js";
 import {
   bindExecutionSession,
   createExecutionWorkflow,
@@ -70,7 +70,7 @@ import {
   type ExecutionReceipt,
   type ExecutionSessionRef,
   type ExecutionToken,
-} from "../domains/workflow/execution-store.js";
+} from "../src/domains/workflow/execution-store.js";
 import {
   completeExecutionPlan,
   deriveResidualEntries,
@@ -78,13 +78,13 @@ import {
   prepareExecutionPlan,
   progressExecutionPlan,
   setCompleteWitnessGapForTest,
-} from "./execution-coordination.js";
-import { resolveSddDir } from "../kernel/path.js";
-import { mutateExecutionWorkflow } from "./execution-workflow.js";
-import type { WorkflowSnapshot } from "../domains/workflow/workflow.js";
-import type { WorkflowEntry } from "../domains/workflow/status.js";
-import * as storeModule from "../kernel/store-db.js";
-import { initializeStore, openStore, type StoreContext, type StoreDb } from "../kernel/store-db.js";
+} from "../src/application/execution-coordination.js";
+import { resolveSddDir } from "../src/kernel/path.js";
+import { mutateExecutionWorkflow } from "../src/application/execution-workflow.js";
+import type { WorkflowSnapshot } from "../src/domains/workflow/workflow.js";
+import type { WorkflowEntry } from "../src/domains/workflow/status.js";
+import * as storeModule from "../src/kernel/store-db.js";
+import { initializeStore, openStore, type StoreContext, type StoreDb } from "../src/kernel/store-db.js";
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "mstar-issue-atomicity-")));
 const HOME = join(ROOT, "home");

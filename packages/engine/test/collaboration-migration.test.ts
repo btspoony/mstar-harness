@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { resolveCollaborationLocation } from "../../kernel/collaboration-identity.js";
+import { resolveCollaborationLocation } from "../src/kernel/collaboration-identity.js";
 import {
   abandonRemoteIntent,
   admitRemoteBatch,
@@ -29,18 +29,18 @@ import {
   type RemoteBatchAdmissionItem,
   type RemoteBatchDispatch,
   type RemoteSnapshot,
-} from "./collaboration-remote.js";
+} from "../src/domains/collaboration/collaboration-remote.js";
 import {
   exportRemoteMigration,
   REMOTE_MIGRATION_BATCH_LIMIT,
   type RemoteMigrationManifest,
-} from "./collaboration-migration.js";
-import { initializeCollaborationStore, mintIssueRef, writeCollaborationBinding } from "../../kernel/collaboration-store.js";
-import { computeIdentityKey } from "../../kernel/contracts.js";
-import { derivedOperationUuid } from "../../kernel/composite-identity.js";
-import { remoteBatchReceiptDocumentSchema, remoteMigrationManifestSchema } from "./remote-documents.js";
-import type { StoreContext } from "../../kernel/store-db.js";
-import { completeSnapshot, conflictFrozenIntent, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "../../remote-scope.fixture.js";
+} from "../src/domains/collaboration/collaboration-migration.js";
+import { initializeCollaborationStore, mintIssueRef, writeCollaborationBinding } from "../src/kernel/collaboration-store.js";
+import { computeIdentityKey } from "../src/kernel/contracts.js";
+import { derivedOperationUuid } from "../src/kernel/composite-identity.js";
+import { remoteBatchReceiptDocumentSchema, remoteMigrationManifestSchema } from "../src/domains/collaboration/remote-documents.js";
+import type { StoreContext } from "../src/kernel/store-db.js";
+import { completeSnapshot, conflictFrozenIntent, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "../src/remote-scope.fixture.js";
 
 setDefaultTimeout(240_000);
 
