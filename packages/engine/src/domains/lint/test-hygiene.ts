@@ -134,7 +134,7 @@ function isContinuationBeforeNewline(text: string, scan: Uint8Array, nlIndex: nu
   while (i >= 0 && (scan[i] !== SOURCE_CODE || /[ \t\r]/.test(text[i]!))) i -= 1;
   if (i < 0) return false;
   const ch = text[i]!;
-  if (",=:?|&+-*/%.".includes(ch)) return true;
+  if (",=:?|&+-*/%.<".includes(ch)) return true;
   if (ch === ">" && i > 0 && text[i - 1] === "=") return true;
   const wordEnd = i + 1;
   while (i >= 0 && scan[i] === SOURCE_CODE && /[A-Za-z0-9_$]/.test(text[i]!)) i -= 1;
@@ -162,14 +162,6 @@ function hasBalancedAngleClose(text: string, scan: Uint8Array, openIndex: number
   for (let i = openIndex + 1; i < text.length; i += 1) {
     if (scan[i] !== SOURCE_CODE) continue;
     const ch = text[i]!;
-    if (ch === ";" || ch === "\n") return false;
-    if (
-      (ch === "&" && text[i + 1] === "&") ||
-      (ch === "|" && text[i + 1] === "|") ||
-      ((ch === "=" || ch === "!") && text[i + 1] === "=")
-    ) {
-      return false;
-    }
     if (ch === "(") parens += 1;
     else if (ch === ")") {
       if (parens === 0) return false;
@@ -183,6 +175,20 @@ function hasBalancedAngleClose(text: string, scan: Uint8Array, openIndex: number
       if (braces === 0) return false;
       braces -= 1;
     } else if (parens === 0 && brackets === 0 && braces === 0) {
+      if (ch === ";") return false;
+      if (ch === "\n") {
+        if (!isContinuationBeforeNewline(text, scan, i) && !isContinuationAfterNewline(text, scan, i)) {
+          return false;
+        }
+        continue;
+      }
+      if (
+        (ch === "&" && text[i + 1] === "&") ||
+        (ch === "|" && text[i + 1] === "|") ||
+        ((ch === "=" || ch === "!") && text[i + 1] === "=")
+      ) {
+        return false;
+      }
       if (ch === "<") {
         depth += 1;
       } else if (ch === ">" && text[i - 1] !== "=") {
@@ -215,9 +221,10 @@ function extractExportVarDeclarators(
       if (identMatch !== null) {
         declarators.push({ name: identMatch[0], offset: i });
         i += identMatch[0].length - 1;
+        expectBinding = false;
+        continue;
       }
       expectBinding = false;
-      continue;
     }
 
     if (ch === "(") parenDepth += 1;

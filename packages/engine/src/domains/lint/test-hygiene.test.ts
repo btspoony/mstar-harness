@@ -336,5 +336,41 @@ describe("analyzeTestHygiene", () => {
     });
     expect(genericCallClean.ok).toBe(true);
     expect(genericCallClean.findings).toEqual([]);
+
+    const genericObjectLiteral = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const map: Record<string, { id: string; name: string }> = build(), __testOnlyReset = 1;\n",
+          added: false,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(genericObjectLiteral.ok).toBe(false);
+    expect(genericObjectLiteral.findings).toHaveLength(1);
+    expect(genericObjectLiteral.findings[0]).toMatchObject({ kind: "test-only-export", line: 1 });
+    expect(genericObjectLiteral.findings[0]?.message).toContain("__testOnlyReset");
+
+    const multilineGeneric = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const map: Record<\n  string,\n  { id: string; name: string }\n> = build(), __testOnlyReset = 1;\n",
+          added: false,
+          touchedRanges: [[4, 4]],
+        },
+      ],
+    });
+    expect(multilineGeneric.ok).toBe(false);
+    expect(multilineGeneric.findings).toHaveLength(1);
+    expect(multilineGeneric.findings[0]).toMatchObject({ kind: "test-only-export", line: 4 });
+    expect(multilineGeneric.findings[0]?.message).toContain("__testOnlyReset");
   });
 });
