@@ -3,11 +3,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-// see packages/cli/src/command-adapter.ts (loadWorkflowDecoder) — the decoder is
-// reached lazily, so its failure is proved in a child runner: the mock that
-// replaces the workflow subpath must not leak into this file's other suites.
-const ADAPTER = path.join(import.meta.dir, "command-adapter.ts");
+// see packages/cli/src/command-adapter.ts (loadWorkflowDecoder)
 const PACKAGE = path.join(import.meta.dir, "..");
+const ADAPTER = path.join(PACKAGE, "src", "command-adapter.ts");
 
 test("an unavailable decoder propagates instead of opening the identity scope gate", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "mstar-scope-load-"));

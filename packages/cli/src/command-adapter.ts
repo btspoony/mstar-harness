@@ -650,7 +650,7 @@ function collectInput(definition: CommandDefinition, args: readonly unknown[]): 
  * `serializeExecutionValue`, so a value that is not one valid §3.1 tuple is a
  * broken launch: it is refused before any command runs, never repaired, guessed
  * or silently downgraded to the ambient host identity.
- * see packages/cli/src/command-adapter.test.ts
+ * see packages/cli/test/command-adapter.test.ts
  */
 class CliIdentityError extends Error {
   constructor(readonly code: string, message: string) {
@@ -665,7 +665,7 @@ class CliIdentityError extends Error {
  * engine's own `validateExecutionIdentity` below still owns every semantic rule
  * (non-empty ids, the safe-session-id guard), so no second identity framework is
  * created.
- * see packages/cli/src/command-adapter.test.ts
+ * see packages/cli/test/command-adapter.test.ts
  */
 function isMintedTuple(value: unknown): value is ExecutionIdentity {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
@@ -682,7 +682,7 @@ function isMintedTuple(value: unknown): value is ExecutionIdentity {
  * second shape. The declared scope is validated as the tuple it is; the
  * identity is attribution, so this proves the tuple is well formed, not that
  * the caller owns anything.
- * see packages/cli/src/command-adapter.test.ts
+ * see packages/cli/test/command-adapter.test.ts
  */
 function parseMintedExecutionIdentity(serialized: string): ExecutionIdentity {
   let value: unknown;
@@ -795,7 +795,7 @@ export async function mintedIdentityScopeProblem(
 }
 
 /** The scope one invocation addresses, derived exactly as its family would.
- * see packages/cli/src/command-adapter.test.ts */
+ * see packages/cli/test/command-adapter.test.ts */
 async function addressedMintedScope(
   input: Record<string, unknown>,
   commandId: string,
@@ -803,7 +803,7 @@ async function addressedMintedScope(
 ): Promise<{ workflowId: string; role?: "coordinator" } | undefined> {
   // A canonical session reference is itself an ACTIVE transport and carries the
   // whole addressed scope.
-  // see packages/cli/src/command-adapter.test.ts
+  // see packages/cli/test/command-adapter.test.ts
   for (const key of ["sessionRef", "resumeRef"]) {
     const wire = input[key];
     if (typeof wire !== "string" || wire === "") continue;
@@ -813,7 +813,7 @@ async function addressedMintedScope(
     } catch {
       // A malformed reference is the family's own typed refusal; the scope gate
       // never pre-empts it or guesses a scope from a broken one.
-      // see packages/cli/src/command-adapter.test.ts
+      // see packages/cli/test/command-adapter.test.ts
       return undefined;
     }
   }
@@ -834,7 +834,7 @@ async function addressedMintedScope(
   if (workflowId === undefined) return undefined;
   // Every plan/workflow ACTIVE route addresses the workflow's coordinator seat:
   // the removed scoped-PM seat had no other seat to state.
-  // see packages/cli/src/command-adapter.test.ts
+  // see packages/cli/test/command-adapter.test.ts
   return { workflowId, role: "coordinator" };
 }
 
@@ -887,12 +887,12 @@ function configureLeaf(command: Command, definition: CommandDefinition): void {
  * The idle bound on one non-interactive stdin read: a piped stream that
  * delivers nothing has nothing to read, and waiting forever would leave the
  * listeners attached with no observable end.
- * see packages/cli/src/command-adapter.test.ts
+ * see packages/cli/test/command-adapter.test.ts
  */
 const STDIN_IDLE_TIMEOUT_MS = 30_000;
 
 /** The readable surface a stdin payload read needs; `isTTY` selects the mode.
- * see packages/cli/src/command-adapter.test.ts */
+ * see packages/cli/test/command-adapter.test.ts */
 type StdinSource = NodeJS.ReadableStream & { isTTY?: boolean };
 
 /**
@@ -919,7 +919,7 @@ export function readStdinPayload(stream: StdinSource = process.stdin, idleTimeou
     // reject, but an unhandled `error` event would still tear the process down:
     // one no-op handler owns every late error (the same idiom the child-stdin
     // write uses for its expected EPIPE race).
-    // see packages/cli/src/command-adapter.test.ts
+    // see packages/cli/test/command-adapter.test.ts
     stream.on("error", ignoreLateStreamError);
     clearTimeout(timer);
     stream.pause();
@@ -939,7 +939,7 @@ export function readStdinPayload(stream: StdinSource = process.stdin, idleTimeou
     chunks.push(Buffer.from(chunk));
     // A chunk proves a live producer: the bound covers silence, never a stream
     // that is still delivering.
-    // see packages/cli/src/command-adapter.test.ts
+    // see packages/cli/test/command-adapter.test.ts
     arm();
   };
   const onEnd = () => {
@@ -1031,7 +1031,7 @@ export function registerCliCommands(
   definitions: readonly CommandDefinition[],
   // `signal` and `effects` are per-invocation (see the action below): a caller
   // that supplied them would only be overwritten.
-  // see packages/cli/src/command-adapter.test.ts
+  // see packages/cli/test/command-adapter.test.ts
   baseContext: Omit<InvocationContext, "signal" | "effects">,
 ): void {
   program.exitOverride();
@@ -1086,7 +1086,7 @@ export function registerCliCommands(
         // its caller context: a command with no session selector never reads
         // `context.sessionId`, and a malformed ambient minted value must not
         // break an unrelated read.
-        // see packages/cli/src/command-adapter.test.ts
+        // see packages/cli/test/command-adapter.test.ts
         let sessionIdentity: Pick<InvocationContext, "sessionId" | "sessionIdSource" | "executionIdentity"> = {};
         if (sessionOption !== undefined) {
           try {
