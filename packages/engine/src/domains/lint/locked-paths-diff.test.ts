@@ -2,11 +2,16 @@
  * see packages/engine/src/domains/lint/locked-paths-diff.ts — unit tests for
  * locked-paths manifest validation and diff enforcement.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { LOCKED_PATHS_FILE, checkLockedPathsDiff, parseLockedPathsManifest } from "./locked-paths-diff.js";
+import {
+  LOCKED_PATHS_FILE,
+  checkLockedPathsDiff,
+  checkLockedPathsDiffManifest,
+  parseLockedPathsManifest,
+} from "./locked-paths-diff.js";
 
 function withTempRepo(fn: (root: string) => void): void {
   const root = mkdtempSync(join(tmpdir(), "locked-paths-diff-"));
@@ -143,28 +148,118 @@ describe("checkLockedPathsDiff", () => {
     });
   });
 
-  test("refuses locked path when matching unlock record has an empty reason", () => {
+  test("refuses locked path when matching unlock record has blank reason, actor, or timestamp", () => {
+    for (const patch of [{ reason: "   " }, { actor: "  " }, { timestamp: "" }]) {
+      withTempRepo((root) => {
+        writeManifest(
+          root,
+          JSON.stringify({
+            paths: ["test/locked.test.ts"],
+            reason: "release gate",
+            unlocked_records: [
+              {
+                path: "test/locked.test.ts",
+                reason: "valid reason",
+                actor: "alice",
+                timestamp: "2026-12-25T00:00:00Z",
+                ...patch,
+              },
+            ],
+          }),
+        );
+        const result = checkLockedPathsDiff(root, ["test/locked.test.ts"]);
+        expect(result.ok).toBe(false);
+        expect(result.violations).toHaveLength(1);
+        expect(result.violations[0]?.code).toBe("lint.locked-paths.modified");
+        expect(result.unlocked).toEqual([]);
+      });
+    }
+  });
+
+  test("fails closed on broken symlink, symlink to valid manifest, and directory manifest", () => {
+    withTempRepo((root) => {
+      const target = join(root, ".mstar");
+      mkdirSync(target, { recursive: true });
+      symlinkSync(join(root, "does-not-exist.json"), join(root, LOCKED_PATHS_FILE));
+      const result = checkLockedPathsDiff(root, ["test/locked.test.ts"]);
+      expect(result.ok).toBe(false);
+      expect(result.present).toBe(true);
+      expect(result.violations[0]?.code).toBe("lint.locked-paths.invalid-schema");
+    });
+
+    withTempRepo((root) => {
+      const permissive = join(root, "permissive.json");
+      writeFileSync(permissive, JSON.stringify({ paths: [], reason: "empty" }), "utf8");
+      mkdirSync(join(root, ".mstar"), { recursive: true });
+      symlinkSync(permissive, join(root, LOCKED_PATHS_FILE));
+      const result = checkLockedPathsDiff(root, ["test/locked.test.ts"]);
+      expect(result.ok).toBe(false);
+      expect(result.present).toBe(true);
+      expect(result.violations[0]?.code).toBe("lint.locked-paths.invalid-schema");
+    });
+
+    withTempRepo((root) => {
+      mkdirSync(join(root, LOCKED_PATHS_FILE), { recursive: true });
+      const result = checkLockedPathsDiff(root, ["test/locked.test.ts"]);
+      expect(result.ok).toBe(false);
+      expect(result.present).toBe(true);
+      expect(result.violations[0]?.code).toBe("lint.locked-paths.invalid-schema");
+    });
+  });
+
+  test("does not allow parent-directory unlock record to unlock an individually locked file", () => {
     withTempRepo((root) => {
       writeManifest(
         root,
         JSON.stringify({
-          paths: ["test/locked.test.ts"],
+          paths: ["test/b.test.ts"],
           reason: "release gate",
           unlocked_records: [
             {
-              path: "test/locked.test.ts",
-              reason: "   ",
-              actor: "alice",
+              path: "test",
+              reason: "unrelated",
+              actor: "a",
               timestamp: "2026-12-25T00:00:00Z",
             },
           ],
         }),
       );
-      const result = checkLockedPathsDiff(root, ["test/locked.test.ts"]);
+      const result = checkLockedPathsDiff(root, ["test/b.test.ts"]);
       expect(result.ok).toBe(false);
       expect(result.violations).toHaveLength(1);
       expect(result.violations[0]?.code).toBe("lint.locked-paths.modified");
       expect(result.unlocked).toEqual([]);
     });
+
+    withTempRepo((root) => {
+      writeManifest(
+        root,
+        JSON.stringify({
+          paths: ["e2e/"],
+          reason: "release gate",
+          unlocked_records: [
+            {
+              path: "e2e/sub",
+              reason: "narrow unlock",
+              actor: "a",
+              timestamp: "2026-12-25T00:00:00Z",
+            },
+          ],
+        }),
+      );
+      const result = checkLockedPathsDiff(root, ["e2e/sub/login.spec.ts", "e2e/other.spec.ts"]);
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((v) => v.path)).toEqual(["e2e/other.spec.ts"]);
+      expect(result.markers).toHaveLength(1);
+      expect(result.markers[0]).toContain("e2e/sub/login.spec.ts");
+    });
+  });
+
+  test("checkLockedPathsDiffManifest validates changed paths against raw manifest text", () => {
+    const raw = JSON.stringify({ paths: ["test/locked.test.ts"], reason: "base lock" });
+    const result = checkLockedPathsDiffManifest(raw, ["test/locked.test.ts"]);
+    expect(result.ok).toBe(false);
+    expect(result.present).toBe(true);
+    expect(result.violations[0]?.code).toBe("lint.locked-paths.modified");
   });
 });

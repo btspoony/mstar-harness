@@ -2,7 +2,7 @@
  * see packages/engine/src/domains/lint/arch-boundary.ts — diff checker for
  * `.mstar/locked-paths.json` test locks and explicit unlock records.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ValidationResult } from "../../kernel/index.js";
 import { normalizeRepoPath } from "./arch-boundary.js";
@@ -131,20 +131,15 @@ function recordKey(record: LockedPathUnlockRecord): string {
 }
 
 /**
- * Check `changedPaths` against `<repoRoot>/.mstar/locked-paths.json`. Passes
- * silently when the manifest is absent, and fails closed when it is invalid.
+ * Check `changedPaths` against raw `.mstar/locked-paths.json` text. Fails
+ * closed when the manifest schema or JSON is invalid.
  */
-export function checkLockedPathsDiff(
-  repoRoot: string,
+export function checkLockedPathsDiffManifest(
+  rawText: string,
   changedPaths: readonly string[],
+  source: string = LOCKED_PATHS_FILE,
 ): LockedPathsDiffResult {
-  const manifestPath = join(repoRoot, LOCKED_PATHS_FILE);
-  if (!existsSync(manifestPath)) {
-    return { ok: true, present: false, violations: [], markers: [], unlocked: [] };
-  }
-
-  const rawText = readFileSync(manifestPath, "utf8");
-  const parsed = parseLockedPathsManifest(rawText, LOCKED_PATHS_FILE);
+  const parsed = parseLockedPathsManifest(rawText, source);
   if (!parsed.ok) {
     return { ok: false, present: true, violations: [parsed.violation], markers: [], unlocked: [] };
   }
@@ -166,10 +161,16 @@ export function checkLockedPathsDiff(
     if (matchedEntry === undefined) continue;
 
     const unlockRecord = records.find((record) => {
-      if (record.reason.trim() === "") return false;
+      if (record.reason.trim() === "" || record.actor.trim() === "" || record.timestamp.trim() === "") {
+        return false;
+      }
       const recPath = normalizeRepoPath(record.path);
       if (recPath === "") return false;
-      return recPath === changed || recPath === matchedEntry || changed.startsWith(`${recPath}/`);
+      return (
+        recPath === changed ||
+        recPath === matchedEntry ||
+        (recPath.startsWith(`${matchedEntry}/`) && changed.startsWith(`${recPath}/`))
+      );
     });
 
     if (unlockRecord !== undefined) {
@@ -202,4 +203,66 @@ export function checkLockedPathsDiff(
     markers,
     unlocked,
   };
+}
+
+/**
+ * Check `changedPaths` against `<repoRoot>/.mstar/locked-paths.json`. Passes
+ * silently only when the manifest is absent (`ENOENT`), and fails closed on
+ * symlinks, non-regular files, unreadable manifests, or invalid schemas.
+ */
+export function checkLockedPathsDiff(
+  repoRoot: string,
+  changedPaths: readonly string[],
+): LockedPathsDiffResult {
+  const manifestPath = join(repoRoot, LOCKED_PATHS_FILE);
+  let stats;
+  try {
+    stats = lstatSync(manifestPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { ok: true, present: false, violations: [], markers: [], unlocked: [] };
+    }
+    return {
+      ok: false,
+      present: true,
+      violations: [invalidSchema(LOCKED_PATHS_FILE, `cannot stat manifest (${(error as Error).message})`).violation],
+      markers: [],
+      unlocked: [],
+    };
+  }
+
+  if (stats.isSymbolicLink()) {
+    return {
+      ok: false,
+      present: true,
+      violations: [invalidSchema(LOCKED_PATHS_FILE, "manifest must be a regular file, not a symbolic link").violation],
+      markers: [],
+      unlocked: [],
+    };
+  }
+
+  if (!stats.isFile()) {
+    return {
+      ok: false,
+      present: true,
+      violations: [invalidSchema(LOCKED_PATHS_FILE, "manifest must be a regular file").violation],
+      markers: [],
+      unlocked: [],
+    };
+  }
+
+  let rawText: string;
+  try {
+    rawText = readFileSync(manifestPath, "utf8");
+  } catch (error) {
+    return {
+      ok: false,
+      present: true,
+      violations: [invalidSchema(LOCKED_PATHS_FILE, `cannot read manifest (${(error as Error).message})`).violation],
+      markers: [],
+      unlocked: [],
+    };
+  }
+
+  return checkLockedPathsDiffManifest(rawText, changedPaths, LOCKED_PATHS_FILE);
 }

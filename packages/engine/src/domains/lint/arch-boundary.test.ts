@@ -33,6 +33,15 @@ describe("matchRepoGlob", () => {
     expect(matchRepoGlob("src/file(1)+v2.ts", "src/file(1)+v2.ts")).toBe(true);
     expect(matchRepoGlob("src/file1+v2.ts", "src/file(1)+v2.ts")).toBe(false);
     expect(matchRepoGlob("a/b/c.ts", "a**c.ts")).toBe(true);
+    expect(matchRepoGlob("packages/cli", "packages/cli/**")).toBe(false);
+    expect(matchRepoGlob("packages/src/a.ts", "packages/**/src/?.ts")).toBe(true);
+  });
+
+  test("handles adversarial repeated globstars in linear time without backtracking", () => {
+    const deep = `${"a/".repeat(60)}file.ts`;
+    const started = performance.now();
+    expect(matchRepoGlob(deep, "**/**/**/**/**/z")).toBe(false);
+    expect(performance.now() - started).toBeLessThan(200);
   });
 });
 
@@ -83,6 +92,28 @@ describe("extractImports", () => {
   test("handles multiline import containing a comment with a brace", () => {
     const src = ["import {", "  one, // note }", "  two,", '} from "./two.js";'].join("\n");
     expect(extractImports(src)).toEqual([{ specifier: "./two.js", line: 4, kind: "static-import" }]);
+  });
+
+  test("extracts compact forms, quote-matched specifiers, and dynamic imports with nested calls", () => {
+    const src = [
+      'import{a}from"./a.js";',
+      'import type{T}from"./t.js";',
+      'export{b}from"./b.js";',
+      'export*from"./s.js";',
+      'const q = import("./a\'b.js");',
+      'const d = import("./x.js", getOpts());',
+      'const m = myimport("./ignored.js");',
+      'importtype{X}from"./ignored2.js";',
+      'import afrom"./ignored3.js";',
+    ].join("\n");
+    expect(extractImports(src)).toEqual([
+      { specifier: "./a.js", line: 1, kind: "static-import" },
+      { specifier: "./t.js", line: 2, kind: "static-import" },
+      { specifier: "./b.js", line: 3, kind: "re-export" },
+      { specifier: "./s.js", line: 4, kind: "re-export" },
+      { specifier: "./a'b.js", line: 5, kind: "dynamic-import" },
+      { specifier: "./x.js", line: 6, kind: "dynamic-import" },
+    ]);
   });
 });
 

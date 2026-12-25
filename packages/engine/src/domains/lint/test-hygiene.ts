@@ -51,14 +51,15 @@ const CONTRACT_OR_E2E_DIR_RE = /(?:^|\/)(?:test|tests|e2e|integration)\//;
 const CONTRACT_OR_E2E_NAME_RE = /\.(?:contract|integration|e2e)\.(?:test|spec)\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 
 const INTERNAL_MOCK_RE =
-  /\b(?:mock\.module|vi\.mock|vi\.doMock|jest\.mock|jest\.doMock)\s*\(\s*["'`](\.\.?\/[^"'`]+)["'`]/g;
+  /\b(?:mock\.module|vi\.mock|vi\.doMock|jest\.mock|jest\.doMock)\s*\(\s*(["'`])(\.\.?\/(?:(?!\1)[^\r\n])+)\1/g;
 
 const EXPORT_DECL_RE =
   /\bexport\s+(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)\b/g;
 const TEST_ONLY_PREFIX_RE = /^(?:__testOnly|testOnly|_forTest)/i;
 const TEST_ONLY_SUFFIX_RE = /(?:_forTest|ForTest|ForTesting|__testOnly)$/;
 
-const EXPORT_BRACE_RE = /\bexport\s*\{[^}]*\}/;
+const EXPORT_BRACE_BLOCK_RE = /\bexport\s*(?:type\s+)?\{([^}]*)\}/g;
+const EXPORT_BRACE_RE = /\bexport\s*(?:type\s+)?\{[^}]*\}/;
 const TEST_ONLY_COMMENT_RE = /\b(?:for testing|test-only|test only)\b/i;
 
 const INTERNAL_MOCK_FIX =
@@ -82,7 +83,26 @@ export function isSrcMirrorTestPath(repoPath: string): boolean {
 /** Return true when `repoPath` belongs to a contract, integration, or E2E test surface. */
 export function isContractOrE2ETestPath(repoPath: string): boolean {
   const norm = normalizeRepoPath(repoPath);
-  return CONTRACT_OR_E2E_DIR_RE.test(norm) || CONTRACT_OR_E2E_NAME_RE.test(norm);
+  return (CONTRACT_OR_E2E_DIR_RE.test(norm) && isTestFilePath(norm)) || CONTRACT_OR_E2E_NAME_RE.test(norm);
+}
+
+function isRangeTouched(
+  startLine: number,
+  endLine: number,
+  ranges: readonly (readonly [number, number])[],
+): boolean {
+  for (const [start, end] of ranges) {
+    if (startLine <= end && endLine >= start) return true;
+  }
+  return false;
+}
+
+function lineNumberAt(text: string, offset: number): number {
+  let line = 1;
+  for (let i = 0; i < offset && i < text.length; i += 1) {
+    if (text.charCodeAt(i) === 10) line += 1;
+  }
+  return line;
 }
 
 function isLineTouched(line: number, ranges: readonly (readonly [number, number])[]): boolean {
@@ -97,6 +117,7 @@ function isTestOnlyIdentifier(name: string): boolean {
 }
 
 type LineViews = {
+  maskedText: string;
   rawLines: string[];
   maskedLines: string[];
   commentLines: string[];
@@ -110,6 +131,10 @@ function buildLineViews(text: string): LineViews {
   const maskedLines: string[] = [];
   const commentLines: string[] = [];
   const lineOffsets: number[] = [];
+  let maskedText = "";
+  for (let i = 0; i < text.length; i += 1) {
+    maskedText += scan[i] === SOURCE_COMMENT && text[i] !== "\n" && text[i] !== "\r" ? " " : text[i];
+  }
   let offset = 0;
   while (offset <= text.length) {
     let end = text.indexOf("\n", offset);
@@ -133,7 +158,7 @@ function buildLineViews(text: string): LineViews {
     if (end === text.length) break;
     offset = end + 1;
   }
-  return { rawLines, maskedLines, commentLines, lineOffsets, scan };
+  return { maskedText, rawLines, maskedLines, commentLines, lineOffsets, scan };
 }
 
 /**
@@ -154,40 +179,37 @@ export function analyzeTestHygiene(input: TestHygieneInput): TestHygieneResult {
     const views = buildLineViews(file.text);
 
     if (isTest) {
-      for (let idx = 0; idx < views.maskedLines.length; idx += 1) {
-        const line = idx + 1;
-        if (!isLineTouched(line, file.touchedRanges)) continue;
-        const maskedLine = views.maskedLines[idx];
-        const lineOffset = views.lineOffsets[idx];
-        INTERNAL_MOCK_RE.lastIndex = 0;
-        let m: RegExpExecArray | null;
-        while ((m = INTERNAL_MOCK_RE.exec(maskedLine)) !== null) {
-          if (views.scan[lineOffset + m.index] !== SOURCE_CODE) continue;
-          const specifier = m[1];
-          findings.push({
-            kind: "internal-mock",
-            code: "lint.test-hygiene.internal-mock",
-            file: normPath,
-            line,
-            message: `Internal collaborator mock "${specifier}" introduced in test file`,
-            fix: INTERNAL_MOCK_FIX,
-          });
-        }
+      INTERNAL_MOCK_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = INTERNAL_MOCK_RE.exec(views.maskedText)) !== null) {
+        if (views.scan[m.index] !== SOURCE_CODE) continue;
+        const startLine = lineNumberAt(file.text, m.index);
+        const endLine = lineNumberAt(file.text, m.index + m[0].length - 1);
+        if (!isRangeTouched(startLine, endLine, file.touchedRanges)) continue;
+        const specifier = m[2]!;
+        findings.push({
+          kind: "internal-mock",
+          code: "lint.test-hygiene.internal-mock",
+          file: normPath,
+          line: startLine,
+          message: `Internal collaborator mock "${specifier}" introduced in test file`,
+          fix: INTERNAL_MOCK_FIX,
+        });
       }
     } else {
+      const emittedLines = new Set<number>();
+
       for (let idx = 0; idx < views.maskedLines.length; idx += 1) {
         const line = idx + 1;
         if (!isLineTouched(line, file.touchedRanges)) continue;
-        const maskedLine = views.maskedLines[idx];
-        const commentLine = views.commentLines[idx];
-        const lineOffset = views.lineOffsets[idx];
-        let emittedOnLine = false;
+        const maskedLine = views.maskedLines[idx]!;
+        const lineOffset = views.lineOffsets[idx]!;
 
         EXPORT_DECL_RE.lastIndex = 0;
         let m: RegExpExecArray | null;
         while ((m = EXPORT_DECL_RE.exec(maskedLine)) !== null) {
           if (views.scan[lineOffset + m.index] !== SOURCE_CODE) continue;
-          const ident = m[1];
+          const ident = m[1]!;
           if (!isTestOnlyIdentifier(ident)) continue;
           findings.push({
             kind: "test-only-export",
@@ -197,25 +219,59 @@ export function analyzeTestHygiene(input: TestHygieneInput): TestHygieneResult {
             message: `Test-only export "${ident}" introduced in production source`,
             fix: TEST_ONLY_EXPORT_FIX,
           });
-          emittedOnLine = true;
+          emittedLines.add(line);
         }
+      }
 
-        if (!emittedOnLine) {
-          const braceMatch = EXPORT_BRACE_RE.exec(views.rawLines[idx]);
-          if (
-            braceMatch !== null &&
-            views.scan[lineOffset + braceMatch.index] === SOURCE_CODE &&
-            TEST_ONLY_COMMENT_RE.test(commentLine)
-          ) {
-            findings.push({
-              kind: "test-only-export",
-              code: "lint.test-hygiene.test-only-export",
-              file: normPath,
-              line,
-              message: "Test-only export block marked for testing in production source",
-              fix: TEST_ONLY_EXPORT_FIX,
-            });
-          }
+      EXPORT_BRACE_BLOCK_RE.lastIndex = 0;
+      let blockMatch: RegExpExecArray | null;
+      while ((blockMatch = EXPORT_BRACE_BLOCK_RE.exec(views.maskedText)) !== null) {
+        if (views.scan[blockMatch.index] !== SOURCE_CODE) continue;
+        const body = blockMatch[1]!;
+        const bodyStart = blockMatch.index + blockMatch[0].indexOf(body);
+        const itemRe = /[^,]+/g;
+        let itemMatch: RegExpExecArray | null;
+        while ((itemMatch = itemRe.exec(body)) !== null) {
+          const rawItem = itemMatch[0].trim();
+          if (rawItem === "") continue;
+          const cleaned = rawItem.replace(/^type\s+/, "");
+          const parts = cleaned.split(/\s+as\s+/);
+          const flaggedName = parts.find((part) => isTestOnlyIdentifier(part.trim()))?.trim();
+          if (flaggedName === undefined) continue;
+          const nameOffset = bodyStart + itemMatch.index + itemMatch[0].indexOf(flaggedName);
+          const itemLine = lineNumberAt(file.text, nameOffset);
+          if (!isLineTouched(itemLine, file.touchedRanges)) continue;
+          findings.push({
+            kind: "test-only-export",
+            code: "lint.test-hygiene.test-only-export",
+            file: normPath,
+            line: itemLine,
+            message: `Test-only export "${flaggedName}" introduced in production source`,
+            fix: TEST_ONLY_EXPORT_FIX,
+          });
+          emittedLines.add(itemLine);
+        }
+      }
+
+      for (let idx = 0; idx < views.rawLines.length; idx += 1) {
+        const line = idx + 1;
+        if (emittedLines.has(line) || !isLineTouched(line, file.touchedRanges)) continue;
+        const commentLine = views.commentLines[idx]!;
+        const lineOffset = views.lineOffsets[idx]!;
+        const braceMatch = EXPORT_BRACE_RE.exec(views.rawLines[idx]!);
+        if (
+          braceMatch !== null &&
+          views.scan[lineOffset + braceMatch.index] === SOURCE_CODE &&
+          TEST_ONLY_COMMENT_RE.test(commentLine)
+        ) {
+          findings.push({
+            kind: "test-only-export",
+            code: "lint.test-hygiene.test-only-export",
+            file: normPath,
+            line,
+            message: "Test-only export block marked for testing in production source",
+            fix: TEST_ONLY_EXPORT_FIX,
+          });
         }
       }
     }

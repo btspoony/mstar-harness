@@ -25,6 +25,7 @@ function parseArgs(argv: string[]): { help: boolean; diffBase?: string } | { err
     } else if (arg === "--diff-base") {
       const next = argv[i + 1];
       if (!next || next.trim() === "") return { error: "--diff-base requires a git ref" };
+      if (next.startsWith("-")) return { error: `--diff-base ref must not start with "-": ${next}` };
       diffBase = next;
       i += 1;
     } else {
@@ -35,6 +36,7 @@ function parseArgs(argv: string[]): { help: boolean; diffBase?: string } | { err
 }
 
 function refExists(cwd: string, ref: string): boolean {
+  if (ref.startsWith("-")) return false;
   try {
     execFileSync("git", ["rev-parse", "--verify", "--quiet", ref], { cwd, stdio: "ignore" });
     return true;

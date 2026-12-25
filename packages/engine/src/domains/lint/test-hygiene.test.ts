@@ -22,6 +22,8 @@ describe("path classifiers", () => {
     expect(isContractOrE2ETestPath("packages/a/test/foo.test.ts")).toBe(true);
     expect(isContractOrE2ETestPath("packages/a/e2e/login.spec.ts")).toBe(true);
     expect(isContractOrE2ETestPath("packages/a/src/foo.contract.test.ts")).toBe(true);
+    expect(isContractOrE2ETestPath("packages/a/test/README.md")).toBe(false);
+    expect(isContractOrE2ETestPath("packages/a/test/fixtures/data.json")).toBe(false);
     expect(isContractOrE2ETestPath("packages/a/src/foo.test.ts")).toBe(false);
   });
 });
@@ -137,6 +139,15 @@ describe("analyzeTestHygiene", () => {
     expect(invariant.ok).toBe(true);
     expect(invariant.findings).toEqual([]);
 
+    const nonTestInTestDir = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/handler.test.ts", "packages/a/test/README.md", "packages/a/test/fixtures/data.json"],
+      files: [baseFile],
+    });
+    expect(nonTestInTestDir.ok).toBe(false);
+    expect(nonTestInTestDir.findings[0]?.code).toBe("lint.test-hygiene.non-invariant-mirror");
+
     const modified = analyzeTestHygiene({
       ratchet: "error",
       invariantPaths: [],
@@ -145,5 +156,54 @@ describe("analyzeTestHygiene", () => {
     });
     expect(modified.ok).toBe(true);
     expect(modified.findings).toEqual([]);
+  });
+
+  test("flags multiline internal mock calls when any line in the call is touched", () => {
+    const text = [
+      "vi.mock(",
+      '  "./dep.js",',
+      "  () => ({ ok: true })",
+      ");",
+    ].join("\n");
+
+    const touchedSpec = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: ["packages/a/src/**"],
+      allDiffPaths: ["packages/a/src/foo.test.ts"],
+      files: [{ path: "packages/a/src/foo.test.ts", text, added: false, touchedRanges: [[2, 2]] }],
+    });
+    expect(touchedSpec.ok).toBe(false);
+    expect(touchedSpec.findings.map((f) => ({ kind: f.kind, line: f.line }))).toEqual([
+      { kind: "internal-mock", line: 1 },
+    ]);
+
+    const untouched = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: ["packages/a/src/**"],
+      allDiffPaths: ["packages/a/src/foo.test.ts"],
+      files: [{ path: "packages/a/src/foo.test.ts", text, added: false, touchedRanges: [[3, 4]] }],
+    });
+    expect(untouched.ok).toBe(true);
+    expect(untouched.findings).toEqual([]);
+  });
+
+  test("flags named re-exports of test-only identifiers even without a testing comment", () => {
+    const text = [
+      "export { a, __testOnlyReset as reset };",
+      "export { b as __testOnlyAlias };",
+      "export { normal, other };",
+    ].join("\n");
+
+    const result = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [{ path: "packages/a/src/service.ts", text, added: false, touchedRanges: [[1, 3]] }],
+    });
+    expect(result.ok).toBe(false);
+    expect(result.findings.map((f) => ({ kind: f.kind, line: f.line }))).toEqual([
+      { kind: "test-only-export", line: 1 },
+      { kind: "test-only-export", line: 2 },
+    ]);
   });
 });

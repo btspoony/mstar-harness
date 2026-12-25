@@ -36,20 +36,57 @@ const JS_TO_TS_EXT: Readonly<Record<string, string>> = {
   ".cjs": ".cts",
 };
 
-const IMPORT_CLAUSE =
-  "(?:\\*\\s+as\\s+[A-Za-z_$][\\w$]*|\\{[^}]*\\}|[A-Za-z_$][\\w$]*(?:\\s*,\\s*(?:\\*\\s+as\\s+[A-Za-z_$][\\w$]*|\\{[^}]*\\}))?)";
-
 const STATIC_IMPORT_RE = new RegExp(
-  `\\bimport\\b(?:\\s+type\\b)?\\s+${IMPORT_CLAUSE}\\s+from\\s*["']([^"'\\r\\n]+)["']`,
+  `\\bimport\\b(?:\\s+type\\b)?(?:\\s*\\{[^}]*\\}\\s*|\\s+\\*\\s+as\\s+[A-Za-z_$][\\w$]*\\s+|\\s+[A-Za-z_$][\\w$]*\\s*,\\s*\\{[^}]*\\}\\s*|\\s+[A-Za-z_$][\\w$]*\\s*,\\s*\\*\\s+as\\s+[A-Za-z_$][\\w$]*\\s+|\\s+[A-Za-z_$][\\w$]*\\s+)from\\s*(["'])((?:(?!\\1)[^\\r\\n])+)\\1`,
   "g",
 );
 
-const SIDE_EFFECT_IMPORT_RE = /\bimport\b\s*["']([^"'\r\n]+)["']/g;
+const SIDE_EFFECT_IMPORT_RE = /\bimport\b\s*(["'])((?:(?!\1)[^\r\n])+)\1/g;
 
 const RE_EXPORT_RE =
-  /\bexport\b(?:\s+type\b)?\s+(?:\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^}]*\})\s+from\s*["']([^"'\r\n]+)["']/g;
+  /\bexport\b(?:\s+type\b)?(?:\s*\*\s+as\s+[A-Za-z_$][\w$]*\s+|\s*\*\s*|\s*\{[^}]*\}\s*)from\s*(["'])((?:(?!\1)[^\r\n])+)\1/g;
 
-const DYNAMIC_IMPORT_RE = /\bimport\b\s*\(\s*["'`]([^"'`\r\n]+)["'`]\s*(?:,[^)]*)?\)/g;
+const DYNAMIC_IMPORT_RE = /\bimport\b\s*\(\s*(["'`])((?:(?!\1)[^\r\n])+)\1\s*(?:,|\))/g;
+
+type GlobToken =
+  | { kind: "any-dirs" }
+  | { kind: "slash-any" }
+  | { kind: "globstar" }
+  | { kind: "star" }
+  | { kind: "qmark" }
+  | { kind: "lit"; ch: string };
+
+function tokenizeRepoGlob(pattern: string): GlobToken[] {
+  const tokens: GlobToken[] = [];
+  let i = 0;
+  while (i < pattern.length) {
+    if (pattern.startsWith("**/", i)) {
+      tokens.push({ kind: "any-dirs" });
+      i += 3;
+      continue;
+    }
+    if (pattern.startsWith("/**", i) && i + 3 === pattern.length) {
+      tokens.push({ kind: "slash-any" });
+      i += 3;
+      continue;
+    }
+    if (pattern.startsWith("**", i)) {
+      tokens.push({ kind: "globstar" });
+      i += 2;
+      continue;
+    }
+    const ch = pattern[i]!;
+    if (ch === "*") {
+      tokens.push({ kind: "star" });
+    } else if (ch === "?") {
+      tokens.push({ kind: "qmark" });
+    } else {
+      tokens.push({ kind: "lit", ch });
+    }
+    i += 1;
+  }
+  return tokens;
+}
 
 /**
  * Normalize a repository-relative path to POSIX separators without leading
@@ -64,45 +101,62 @@ export function normalizeRepoPath(p: string): string {
 }
 
 /**
- * Match a normalized repository path against a glob supporting `**/`, `/**`,
- * `**`, `*`, and `?`.
+ * Match a normalized repository path against a glob supporting globstar
+ * directory, suffix, and inline wildcards (`*` and `?`) in linear time.
  */
 export function matchRepoGlob(repoPath: string, pattern: string): boolean {
   const normPath = normalizeRepoPath(repoPath);
   const normPattern = normalizeRepoPath(pattern);
   if (normPattern === "") return false;
-  let re = "^";
-  let i = 0;
-  while (i < normPattern.length) {
-    if (normPattern.startsWith("**/", i)) {
-      re += "(?:.*/)?";
-      i += 3;
-      continue;
+  const tokens = tokenizeRepoGlob(normPattern);
+  const n = normPath.length;
+  let prev = new Uint8Array(n + 1);
+  prev[0] = 1;
+
+  for (const tok of tokens) {
+    const curr = new Uint8Array(n + 1);
+    if (tok.kind === "lit") {
+      for (let j = 1; j <= n; j += 1) {
+        if (prev[j - 1] === 1 && normPath[j - 1] === tok.ch) curr[j] = 1;
+      }
+    } else if (tok.kind === "qmark") {
+      for (let j = 1; j <= n; j += 1) {
+        if (prev[j - 1] === 1 && normPath[j - 1] !== "/") curr[j] = 1;
+      }
+    } else if (tok.kind === "star") {
+      let active = 0;
+      for (let j = 0; j <= n; j += 1) {
+        if (j > 0 && normPath[j - 1] === "/") active = 0;
+        if (prev[j] === 1) active = 1;
+        curr[j] = active;
+      }
+    } else if (tok.kind === "globstar") {
+      let active = 0;
+      for (let j = 0; j <= n; j += 1) {
+        if (prev[j] === 1) active = 1;
+        curr[j] = active;
+      }
+    } else if (tok.kind === "any-dirs") {
+      let seen = 0;
+      for (let j = 0; j <= n; j += 1) {
+        if (prev[j] === 1) {
+          seen = 1;
+          curr[j] = 1;
+        } else if (j > 0 && normPath[j - 1] === "/" && seen === 1) {
+          curr[j] = 1;
+        }
+      }
+    } else if (tok.kind === "slash-any") {
+      let active = 0;
+      for (let j = 0; j <= n; j += 1) {
+        curr[j] = active;
+        if (prev[j] === 1 && j < n && normPath[j] === "/") active = 1;
+      }
     }
-    if (normPattern.startsWith("/**", i) && i + 3 === normPattern.length) {
-      re += "/.*";
-      i += 3;
-      continue;
-    }
-    if (normPattern.startsWith("**", i)) {
-      re += ".*";
-      i += 2;
-      continue;
-    }
-    const ch = normPattern[i];
-    if (ch === "*") {
-      re += "[^/]*";
-    } else if (ch === "?") {
-      re += "[^/]";
-    } else if (/[.+^${}()|[\]\\]/.test(ch)) {
-      re += `\\${ch}`;
-    } else {
-      re += ch;
-    }
-    i += 1;
+    prev = curr;
   }
-  re += "$";
-  return new RegExp(re).test(normPath);
+
+  return prev[n] === 1;
 }
 
 function lineNumberAt(text: string, offset: number): number {
@@ -148,7 +202,7 @@ export function extractImports(fileText: string): ExtractedImport[] {
       const kwStart = m.index;
       if (scan[kwStart] !== SOURCE_CODE) continue;
       if (isPrecededByDot(masked, kwStart)) continue;
-      const specifier = m[1];
+      const specifier = m[2]!;
       if (rejectDynamicTemplate && specifier.includes("${")) continue;
       const specOff = specifierOffset(m[0], kwStart, specifier);
       found.push({

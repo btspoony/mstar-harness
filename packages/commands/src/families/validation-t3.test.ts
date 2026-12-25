@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path, { dirname, join } from "node:path";
 
@@ -9,6 +9,7 @@ const CLI_ENTRY = join(REPO_ROOT, "packages/cli/dist/mstar-harness.js");
 const SCRIPT_ENTRY = join(REPO_ROOT, "scripts/lint-test-hygiene.ts");
 
 const tempRoots: string[] = [];
+const CLI_TEST_TIMEOUT_MS = 15_000;
 
 afterEach(() => {
   for (const dir of tempRoots.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -188,7 +189,37 @@ describe("mstar lint T3 CLI contract", () => {
       const invariantRes = runCli(invariant.root, ["lint", "--type", "test-hygiene", "--diff-base", invariant.baseSha]);
       expect(invariantRes.exitCode).toBe(0);
       expect(invariantRes.envelope?.status).toBe("ok");
-    });
+
+      const docOnly = makeRepo({ "test/README.md": "# Tests\n" });
+      commitChanges(docOnly.root, {
+        ".mstarc": "[testing]\nratchet=error\n",
+        "src/foo.test.ts": "export const t = 1;\n",
+        "test/README.md": "# Updated\n",
+        "test/fixtures/data.json": "{}\n",
+      });
+      const docOnlyRes = runCli(docOnly.root, ["lint", "--type", "test-hygiene", "--diff-base", docOnly.baseSha]);
+      expect(docOnlyRes.exitCode).toBe(1);
+      expect(violationCodes(docOnlyRes.envelope)).toEqual(["lint.test-hygiene.non-invariant-mirror"]);
+
+      const deletedTest = makeRepo({ "test/old.test.ts": "export const old = 1;\n" });
+      git(deletedTest.root, ["rm", "-q", "test/old.test.ts"]);
+      commitChanges(deletedTest.root, {
+        ".mstarc": "[testing]\nratchet=error\n",
+        "src/foo.test.ts": "export const t = 1;\n",
+      });
+      const deletedTestRes = runCli(deletedTest.root, ["lint", "--type", "test-hygiene", "--diff-base", deletedTest.baseSha]);
+      expect(deletedTestRes.exitCode).toBe(1);
+      expect(violationCodes(deletedTestRes.envelope)).toEqual(["lint.test-hygiene.non-invariant-mirror"]);
+
+      const emptyMirror = makeRepo();
+      commitChanges(emptyMirror.root, {
+        ".mstarc": "[testing]\nratchet=error\n",
+        "src/empty.test.ts": "",
+      });
+      const emptyMirrorRes = runCli(emptyMirror.root, ["lint", "--type", "test-hygiene", "--diff-base", emptyMirror.baseSha]);
+      expect(emptyMirrorRes.exitCode).toBe(1);
+      expect(violationCodes(emptyMirrorRes.envelope)).toEqual(["lint.test-hygiene.non-invariant-mirror"]);
+    }, CLI_TEST_TIMEOUT_MS);
 
     test("ratchet=warn exits 0 with markers and stderr warning count; ratchet=off exits 0 cleanly", () => {
       const warn = makeRepo();
@@ -212,7 +243,7 @@ describe("mstar lint T3 CLI contract", () => {
       expect(offRes.envelope?.status).toBe("ok");
       expect(allMarkers(offRes.envelope)).toEqual([]);
       expect(offRes.stderr).toBe("");
-    });
+    }, CLI_TEST_TIMEOUT_MS);
 
     test("refuses invalid [testing] ratchet value with testing.invalid-value and recovery", () => {
       const { root, baseSha } = makeRepo();
@@ -276,7 +307,7 @@ describe("mstar lint T3 CLI contract", () => {
       const renRes = runCli(ren.root, ["lint", "--type", "locked-paths", "--diff-base", ren.baseSha]);
       expect(renRes.exitCode).toBe(1);
       expect(renRes.envelope?.code).toBe("lint.locked-paths.modified");
-    });
+    }, CLI_TEST_TIMEOUT_MS);
 
     test("passes when matching unlocked_records entry with non-empty reason exists and echoes unlock marker", () => {
       const { root, baseSha } = makeRepo({
@@ -315,6 +346,34 @@ describe("mstar lint T3 CLI contract", () => {
       expect(res.envelope?.code).toBe("lint.locked-paths.invalid-schema");
       expect(recoveryOf(res.envelope)).toContain(".mstar/locked-paths.json");
       expect(recoveryOf(res.envelope)).toContain("mstar lint --help");
+    });
+
+    test("fails closed when .mstar/locked-paths.json is deleted alongside modifying a locked file", () => {
+      const { root, baseSha } = makeRepo({
+        "test/locked.test.ts": "export const a = 1;\n",
+        ".mstar/locked-paths.json": JSON.stringify({ paths: ["test/locked.test.ts"], reason: "acceptance lock" }),
+      });
+      git(root, ["rm", "-q", ".mstar/locked-paths.json"]);
+      commitChanges(root, { "test/locked.test.ts": "export const a = 2;\n" });
+      const res = runCli(root, ["lint", "--type", "locked-paths", "--diff-base", baseSha]);
+      expect(res.exitCode).toBe(1);
+      expect(res.envelope?.code).toBe("lint.locked-paths.modified");
+      const codes = violationCodes(res.envelope);
+      expect(codes).toContain("lint.locked-paths.modified");
+      expect(codes.length).toBeGreaterThanOrEqual(2);
+    });
+
+    test("detects mode-only edits on locked files", () => {
+      const { root, baseSha } = makeRepo({
+        "test/locked.test.ts": "export const a = 1;\n",
+        ".mstar/locked-paths.json": JSON.stringify({ paths: ["test/locked.test.ts"], reason: "acceptance lock" }),
+      });
+      chmodSync(join(root, "test/locked.test.ts"), 0o755);
+      git(root, ["add", "test/locked.test.ts"]);
+      git(root, ["commit", "-q", "-m", "chmod locked"]);
+      const res = runCli(root, ["lint", "--type", "locked-paths", "--diff-base", baseSha]);
+      expect(res.exitCode).toBe(1);
+      expect(res.envelope?.code).toBe("lint.locked-paths.modified");
     });
   });
 
@@ -382,6 +441,37 @@ describe("mstar lint T3 CLI contract", () => {
       expect(recoveryOf(res.envelope)).toContain(".mstarc");
       expect(recoveryOf(res.envelope)).toContain("mstar lint --help");
     });
+
+    test("does not fall back to cwd git checkout for explicit non-git targets and rejects dash-prefixed refs", () => {
+      const { root, baseSha } = makeRepo();
+      const nonGit = realpathSync(mkdtempSync(join(tmpdir(), "mstar-lint-nongit-")));
+      tempRoots.push(nonGit);
+      writeFiles(nonGit, {
+        ".mstarc": "[architecture]\ndeny_import=src/domain/**->src/infra/**\n",
+        "src/infra/db.ts": "export const db = 1;\n",
+        "src/domain/bad.ts": 'import { db } from "../infra/db.js";\nexport { db };\n',
+      });
+
+      const lockedRes = runCli(root, ["lint", nonGit, "--type", "locked-paths", "--diff-base", baseSha]);
+      expect(lockedRes.exitCode).toBe(2);
+      expect(lockedRes.envelope?.status).toBe("usage");
+
+      const hygieneRes = runCli(root, ["lint", nonGit, "--type", "test-hygiene", "--diff-base", baseSha]);
+      expect(hygieneRes.exitCode).toBe(2);
+      expect(hygieneRes.envelope?.status).toBe("usage");
+
+      const archRes = runCli(root, ["lint", nonGit, "--type", "arch-boundary"]);
+      expect(archRes.exitCode).toBe(1);
+      expect(archRes.envelope?.code).toBe("lint.arch-boundary.forbidden-import");
+
+      const archDiffRes = runCli(root, ["lint", nonGit, "--type", "arch-boundary", "--diff-base", baseSha]);
+      expect(archDiffRes.exitCode).toBe(2);
+      expect(archDiffRes.envelope?.status).toBe("usage");
+
+      const dashRefRes = runCli(root, ["lint", "--type", "test-hygiene", "--diff-base", "-n"]);
+      expect(dashRefRes.exitCode).toBe(2);
+      expect(dashRefRes.envelope?.status).toBe("usage");
+    }, CLI_TEST_TIMEOUT_MS);
   });
 
   describe("scripts/lint-test-hygiene.ts", () => {
@@ -389,6 +479,12 @@ describe("mstar lint T3 CLI contract", () => {
       const proc = spawnSync("bun", [SCRIPT_ENTRY, "--help"], { cwd: REPO_ROOT, encoding: "utf8" });
       expect(proc.status).toBe(0);
       expect(proc.stdout).toContain("--diff-base");
+    });
+
+    test("rejects dash-prefixed --diff-base ref with exit 2", () => {
+      const proc = spawnSync("bun", [SCRIPT_ENTRY, "--diff-base", "-n"], { cwd: REPO_ROOT, encoding: "utf8" });
+      expect(proc.status).toBe(2);
+      expect(proc.stderr).toContain("--diff-base");
     });
 
     test("runs all three checks against a temp repo and propagates violations", () => {
@@ -404,6 +500,6 @@ describe("mstar lint T3 CLI contract", () => {
       commitChanges(dirty.root, { "src/a/mod.ts": 'import { b } from "../b/mod.js";\nexport { b };\n' });
       const dirtyRun = spawnSync("bun", [SCRIPT_ENTRY, "--diff-base", dirty.baseSha], { cwd: dirty.root, encoding: "utf8" });
       expect(dirtyRun.status).toBe(1);
-    });
+    }, CLI_TEST_TIMEOUT_MS);
   });
 });
