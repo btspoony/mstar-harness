@@ -164,10 +164,9 @@ async function execute(id: string, input: SddInput, invocation: InvocationContex
   const data = parsed.data;
   try {
     if (verb === "workspace") {
-      // why: The CLI argument names the worktree root; the MCP `controlRoot`
-      // selector is the call root and names the fixed `.mstar` (see
-      // `rootInputs`). Normalize the selector shape back to the worktree root
-      // the engine pins — it already refused either spelling before this.
+      // The CLI argument names the worktree root; the MCP `controlRoot` selector
+      // names the fixed `.mstar`, normalized back to the worktree root.
+      // see packages/cli/test/mcp-harness-root.test.ts
       const controlRoot = data.controlRoot !== undefined && path.basename(data.controlRoot) === ".mstar"
         ? path.dirname(data.controlRoot)
         : data.controlRoot;
@@ -251,8 +250,8 @@ function cliDefinition(verb: (typeof verbs)[number]): CommandDefinition<SddInput
     id,
     cli: { path: shape.path, arguments: shape.arguments, options: shape.options },
     input: inputSchemas[verb],
-    // why: `workspace` resolves its own root from `controlRoot`, not from a
-    // `harness` field: name the real selector so the per-call root governs it.
+    // `workspace` resolves its root from `controlRoot`, not `harness`; name the
+    // real selector. see packages/commands/src/types.ts (rootInputs)
     ...(verb === "workspace" ? { rootInputs: ["controlRoot"] } : { payloads: contextPayload }),
     ...(requirements === undefined ? {} : { requirements }),
     output: commandEnvelopeSchema,
