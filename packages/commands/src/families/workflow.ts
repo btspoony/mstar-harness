@@ -52,7 +52,7 @@ export function schema() {
   });
 }
 
-export function makeDefinition(
+function makeDefinition(
   id: string,
   description: string,
   effect: "read" | "write",
@@ -124,27 +124,27 @@ export function makeDefinition(
  * merge/fulfilment invariants.
  */
 export const nonBlankEvidenceText = z.string().regex(/\S/, "must be non-empty");
-export const nonSkippedCompoundOutcomes = WORKFLOW_COMPOUND_OUTCOMES.filter(
+const nonSkippedCompoundOutcomes = WORKFLOW_COMPOUND_OUTCOMES.filter(
   (outcome): outcome is Exclude<WorkflowCompoundOutcome, "skipped"> => outcome !== "skipped",
 ) as [Exclude<WorkflowCompoundOutcome, "skipped">, ...Exclude<WorkflowCompoundOutcome, "skipped">[]];
-export const compoundEvidenceSchema = z.union([
+const compoundEvidenceSchema = z.union([
   z.object({ outcome: z.literal("skipped"), reason: nonBlankEvidenceText }).strict(),
   z.object({ outcome: z.enum(nonSkippedCompoundOutcomes), reason: nonBlankEvidenceText.optional() }).strict(),
 ]);
-export const mergeEvidenceSchema = z.union([
+const mergeEvidenceSchema = z.union([
   z.object({ commit: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/) }).strict(),
   z.object({ commits: z.array(z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/)).min(1) }).strict(),
 ]);
-export const deliveryEvidenceFields = {
+const deliveryEvidenceFields = {
   compound: compoundEvidenceSchema.optional(),
   merge: mergeEvidenceSchema.optional(),
 };
-export const deliveryCloseSchema = z.object({
+const deliveryCloseSchema = z.object({
   base_sha: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/),
   result_sha: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/),
   layer_ref: z.string().regex(/\S/),
 }).strict();
-export const deliveryEvidenceSchema: z.ZodType<WorkflowDeliveryEvidence> = z.union([
+const deliveryEvidenceSchema: z.ZodType<WorkflowDeliveryEvidence> = z.union([
   z.object({ ...deliveryEvidenceFields, compound: compoundEvidenceSchema }).strict(),
   z.object({ ...deliveryEvidenceFields, merge: mergeEvidenceSchema }).strict(),
   z.object({ delivery_close: deliveryCloseSchema }).strict(),
