@@ -117,7 +117,7 @@ describe("Rex OSC 7501 emitter", () => {
       ],
       { env, stdout: "pipe", stderr: "pipe" },
     );
-    expect(probe.exitCode).toBe(0);
+    expect(probe.exitCode, probe.stderr.toString("utf8")).toBe(0);
     expect(probe.stdout.toString("utf8")).toBe("");
     const writes = JSON.parse(probe.stderr.toString("utf8")) as string[];
     expect(writes).toHaveLength(1);

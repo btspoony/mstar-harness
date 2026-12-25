@@ -118,14 +118,19 @@ const PLAN_TITLE = "Leaf plan";
 
 async function registeredFixture(): Promise<{ base: string; root: string }> {
   const base = mkdtempSync(join(tmpdir(), "mstar-cli-leaf-seat-"));
-  const root = join(base, ".mstar");
-  mkdirSync(join(root, "plans"), { recursive: true });
-  writeFileSync(join(root, "plans", `${PLAN_ID}.md`), planFrontMatter(PLAN_ID, `# ${PLAN_TITLE}\n`));
-  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: base });
-  writeFixtureRepoId(base);
-  (await initializeStore({ harnessDir: root })).close();
-  await ensureCollaborationAuthority({ harnessDir: root });
-  return { base, root };
+  try {
+    const root = join(base, ".mstar");
+    mkdirSync(join(root, "plans"), { recursive: true });
+    writeFileSync(join(root, "plans", `${PLAN_ID}.md`), planFrontMatter(PLAN_ID, `# ${PLAN_TITLE}\n`));
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: base });
+    writeFixtureRepoId(base);
+    (await initializeStore({ harnessDir: root })).close();
+    await ensureCollaborationAuthority({ harnessDir: root });
+    return { base, root };
+  } catch (error) {
+    rmSync(base, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 function registeredContext({ base, root }: { base: string; root: string }): InvocationContext {
@@ -175,7 +180,7 @@ async function runRegisteredCli(argv: readonly string[], ctx: InvocationContext)
     lines.push(values.map(String).join(" "));
   };
   // Reset process.exitCode to 0 so bun test does not inherit a non-zero exitCode from writeEnvelope or a shard-mate.
-  // see packages/cli/src/command-adapter.ts
+  // see packages/cli/src/command-adapter.ts (writeEnvelope)
   process.exitCode = 0;
   try {
     await program.parseAsync(["node", "mstar", ...argv], { from: "node" });
