@@ -103,20 +103,7 @@ export type CommandSchemaSelection =
   | Readonly<{ kind: "family"; family: string; members: readonly CommandFamilyMember[] }>
   | Readonly<{ kind: "payload"; schema: PayloadSchemaQuery }>;
 
-/**
- * One field table per command. Requirements carry route-verified sources:
- * explicit consumer metadata is published verbatim, the CLI adapter's argv
- * collection yields a `caller` hint on the `cli` route for every argument and
- * default-less option, and the session selector is `caller` on both routes:
- * CLI accepts the flag/environment fallback, while MCP reads per-call input
- * when the selected route requires identity; legacy routes can omit it, and
- * schema — its `required` array stays the separate enforcement fact. Explicit
- * entries override derived ones per name; anything unannotated stays unknown,
- * never all-optional.
- */
-/**
- * `revision` is an integer CAS from the command's read surface, not an execution token.
- */
+/** `revision` is an integer CAS from the read surface, not an execution token. see packages/commands/src/types.ts (CommandTokenKind) */
 const EXPECT_TOKEN_KINDS: Readonly<Record<string, CommandRequirement["tokenKind"]>> = {
   "workflow.evidence": "workflow",
   "workflow.config": "workflow",
@@ -147,11 +134,8 @@ function commandRequirements(definition: CommandDefinition): readonly CommandReq
     ...explicit,
     ...hinted,
   ];
-  // Route-verified session facts from the adapters: CLI collects the session
-  // selector from argv (with its environment fallback); an MCP connection
-  // publishes the selector only when the launcher trusted caller identity
-  // (`mstar mcp --trust-caller-session-id`, off by default), and otherwise the
-  // caller uses the dsh native tool or the CLI.
+  // CLI collects the session selector from argv; MCP publishes it only under
+  // `--trust-caller-session-id`. see docs/specs/architecture/object-first-command-surface.md
   const sessionOption = definition.cli.options.find((option) => option.context === "sessionId");
   if (sessionOption !== undefined) {
     if (!overridden.has(`cli:${sessionOption.key}`)) {
@@ -254,10 +238,9 @@ export function selectCommandSchema(
         ["command"],
       );
     }
-    // The leaf query is the shortest discovery path and the one the refusal
-    // recovery recommends, so it must carry the same transport fact the family
-    // query does: without it the descriptor looks callable on a connection that
-    // does not publish the tool.
+    // The leaf query carries the same transport fact as the family query, so it
+    // never looks callable where the tool is unpublished.
+    // see docs/specs/architecture/object-first-command-surface.md
     return {
       kind: "command",
       descriptor: commandSchemaDescriptor(definition),
@@ -308,11 +291,8 @@ export function getSchemaCommandDefinitions(
   definitions: readonly CommandDefinition[],
 ): readonly CommandDefinition<SchemaCommandInput, unknown>[] {
   const id = "schema";
-  // One branch per selector, each strict: the published JSON schema is an
-  // anyOf with additionalProperties:false, so exactly-one is expressed in the
-  // discoverable contract itself — `{}` or two selectors match no branch and
-  // are refused at the input boundary with the same grouped guidance the
-  // selection error carries.
+  // One strict branch per selector, so exactly-one is expressed in the published
+  // anyOf itself. see docs/specs/architecture/object-first-command-surface.md
   const input = z.union(
     [
       z.strictObject({ command: z.string().min(1) }),

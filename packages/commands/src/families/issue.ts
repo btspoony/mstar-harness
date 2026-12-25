@@ -35,11 +35,7 @@ const inputSchema = z.object({
 });
 type IssueInput = z.infer<typeof inputSchema>;
 
-/**
- * The action vocabulary and its domain facts live once, in the engine (#453).
- * These transport tables are DERIVED from it: adding or renaming an action is
- * one edit in `ISSUE_ACTIONS`, never a second copy here.
- */
+/** Transport tables derived from the engine's action vocabulary. see packages/engine/src/kernel/contracts.ts (ISSUE_ACTIONS) */
 const actions = Object.entries(ISSUE_ACTIONS) as [string, IssueActionSpec][];
 const verbs = ISSUE_ACTION_NAMES;
 const terminalDisposition: Record<string, TerminalDisposition> = Object.fromEntries(
@@ -155,10 +151,8 @@ function refused(id: string, error: unknown, input?: IssueInput, context?: Invoc
   const remoteEffectState = typeof engineDetails?.state === "string" && engineDetails.state !== "" ? engineDetails.state : undefined;
   const hasPaths = paths.length > 0;
   const recovery = issueRecoveryFor(id, code, message, issueId, remoteEffectOperationId, remoteEffectState);
-  // Engine-authored details (e.g. `causes`) are never replaced by the family's
-  // own diagnostic paths: whichever facts the thrown error carries are all
-  // reported, so a structured capture failure keeps both its per-cause facts
-  // and the fields the family rejected.
+  // Engine-authored details (e.g. `causes`) are kept beside the family's paths.
+  // see packages/commands/test/issue.test.ts
   const details = engineDetails === undefined
     ? (hasPaths ? { paths } : undefined)
     : (hasPaths ? { paths, ...engineDetails } : engineDetails);
@@ -490,13 +484,7 @@ const payloadType: Record<string, IssuePayloadName> = Object.fromEntries(
   actions.flatMap(([verb, action]) => (action.payload === null ? [] : [[verb, action.payload] as [string, IssuePayloadName]])),
 );
 const expectedRevisionVerbs: Record<string, true> = Object.fromEntries(actions.filter(([, action]) => action.cas).map(([verb]) => [verb, true]));
-/**
- * The nested payload rejection as refusal diagnostics. The schema is bound to
- * the `payload` input field, so its issue paths are prefixed to name the same
- * `payload.<field>` positions both routes address, and the projection runs
- * through the shared input-aware decoder so each failure carries per-field
- * code/expected/received facts instead of collapsing to prose name lists.
- */
+/** Nested payload rejection as refusal diagnostics, prefixed to `payload.<field>`. see packages/commands/src/input-diagnostics.ts (decodeInputDiagnostics) */
 function payloadDiagnostics(error: z.ZodError, value: unknown): RefusalDiagnostic[] {
   return decodeInputDiagnostics(error, value).map((diagnostic) => ({
     ...diagnostic,

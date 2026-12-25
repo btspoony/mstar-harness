@@ -105,8 +105,6 @@ export function makeDefinition(
         const override = payloadOverride[key];
         return override === undefined ? [] : [[key, { schema: override }]];
       }),
-      // An independent payload key whose option counterpart is a path (the
-      // adapter reads the document), never an inline JSON field.
       ...Object.entries(payloadOverride)
         .filter(([key]) => !keys.includes(key))
         .map(([key, schema]): [string, { schema: z.ZodType }] => [key, { schema }]),

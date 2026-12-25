@@ -155,13 +155,8 @@ function localHarnessErrors(): string[] {
 }
 
 /**
- * The project root this invocation operates on: the workspace the CALLER named
- * (`context.cwd`), never the directory this process happens to run in. On an MCP
- * server the two differ exactly when the launcher declared a workspace
- * (`--workspace`, or a pinned root's parent), and resolving the process-global
- * project root there would answer about the host's checkout instead. The CLI's
- * `context.cwd` is the directory the operator ran from, so its behavior is
- * unchanged.
+ * Caller-named workspace root (`context.cwd`), never the process launch
+ * directory. see docs/specs/architecture/object-first-command-surface.md
  */
 function projectRootAt(workspace: string): string {
   return projectRootFrom(workspace);
@@ -241,9 +236,8 @@ async function diagnose(target: (typeof doctorTargets)[number], scope: "global" 
     };
   }
   if (target === "omp" && scope === "project") {
-    // omp has one user-wide plugin root (its link/listing ignore --scope), so a
-    // project-scoped omp setup cannot exist: report that instead of reporting a
-    // global listing as healthy.
+    // omp has one user-wide plugin root, so project scope cannot exist.
+    // see packages/cli/test/host-presence.test.ts
     return {
       location: harnessRepoPath,
       errors: [
@@ -284,37 +278,26 @@ export function linkedWorktreeOf(controlRoot: string | null, startCheckout: stri
   return controlRoot !== null && startCheckout !== controlRoot;
 }
 
-/** The shared control-root facts `path resolve` and `path check` answer from. */
 type ControlFacts = {
-  /** Harness dir probed from the start path (the local, worktree-local answer). */
   harnessDir: string | null;
-  /** Git main worktree — the process root, `null` outside Git. */
   controlRoot: string | null;
-  /** Harness dir of the control checkout, `null` when unreadable or absent. */
   controlHarnessDir: string | null;
-  /** The start path belongs to a checkout other than the control root. */
   linkedWorktree: boolean;
-  /** Envelope fields describing the control root. */
   control: Record<string, unknown>;
-  /** A named cause when the control root cannot be read at all. */
   unavailable?: { code: "coordination.not-in-git" | "path.control-root-unreadable"; message: string };
 };
 
 /**
- * Resolve the control-root facts from `startDir`: the probed harness dir, the
- * Git main worktree, the control harness and whether `startDir` is a linked
- * checkout. A linked checkout whose main worktree is unreadable is data here,
- * not a failed lookup: the cause is returned so the caller refuses by name
- * instead of falling back to a local guess. Filesystem-availability errors
- * escape the same walk-up and must answer a named refusal too — but they are
- * not "not in git", so they carry their own code.
+ * Resolve the control-root facts from `startDir`; an unreadable main worktree
+ * is returned as a named cause, never a fallback to a local guess.
+ * see packages/commands/test/local.test.ts
  */
 function controlFacts(startDir: string): ControlFacts {
   const harnessDir = resolveHarnessDir(startDir, { localProbe: true });
   let controlHarnessDir: string | null = null;
   let unavailable: ControlFacts["unavailable"];
-  // why: The process root comes from Git only: the first `worktree list` record is
-  // the main checkout, whatever the start path looks like.
+  // The process root comes from Git only: the first `worktree list` record is
+  // the main checkout. see docs/adr/implemented/architecture/2026-11-20-fixed-harness-root.md
   const controlRoot = readMainWorktree(startDir)?.root ?? null;
   if (unavailable === undefined) {
     try {
@@ -328,9 +311,8 @@ function controlFacts(startDir: string): ControlFacts {
       };
     }
   }
-  // A plain subdirectory of the main checkout belongs to that worktree; a
-  // nested `git worktree add` under it is a distinct checkout. Git's own
-  // top-level for the start path decides this, not path prefixes.
+  // A plain subdirectory of the main checkout belongs to that worktree; a nested
+  // `git worktree add` is a distinct checkout. see packages/commands/test/local.test.ts
   const linkedWorktree = linkedWorktreeOf(controlRoot, probeCheckoutRoot(startDir));
   return {
     harnessDir,
@@ -356,23 +338,21 @@ function collaborationDiagnostic(
 }
 
 /**
- * The harness that owns tracked results (`specs` / `knowledge` / `adr`) for a
- * checkout. Tracked results follow the branch the caller has checked out, so
- * this is the caller's own checkout — never the control harness, which owns
- * only gitignored process state. Mirrors the rule `path check` enforces.
+ * The harness owning tracked results (`specs` / `knowledge` / `adr`) follows the
+ * caller's branch, never the control harness.
+ * see docs/specs/architecture/collaboration-authority.md
  */
 function trackedHarnessOf(checkoutRoot: string | null): string | null {
   if (checkoutRoot === null) return null;
   return resolveHarnessDir(checkoutRoot, { localProbe: true }) ?? path.join(checkoutRoot, ".mstar");
 }
 
-/**
- * `path check` answer: no finding is the clean exit-0 envelope (warnings ride
- * along without failing it), every finding is one refusal carrying them all
- * (the operator sees every cause at once).
- */
 type PathCheckFinding = PathOwnershipFinding | (Omit<PathOwnershipFinding, "code"> & { code: "path.notes-not-ignored" });
 
+/**
+ * `path check` answer: no finding is the clean exit-0 envelope; every finding
+ * is one refusal carrying them all. see packages/commands/test/local.test.ts
+ */
 function pathCheckEnvelope(
   command: string,
   data: Record<string, unknown>,
@@ -951,13 +931,8 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
               });
         };
 
-        // The project-scoped diagnosis reads the project around the invocation:
-        // on a connection that declared no workspace that is the HOST's
-        // checkout, so the report would describe a project the caller never
-        // named. The GLOBAL scope needs no workspace (it reads the host
-        // installation, which is this command's own subject), so only the
-        // project half refuses. A declared workspace (`--workspace`, or a
-        // pinned root's parent) anchors the resolution at `context.cwd`.
+        // The project scope refuses an undeclared launch directory; the global
+        // scope reads the host installation. see docs/specs/architecture/object-first-command-surface.md
         if (input.target !== undefined) {
           const scope: DoctorScope = input.scope ?? "project";
           const unnamedProject = scope === "project"
@@ -1025,10 +1000,9 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
       effects: ["validate"],
       description: "Validate a plugin package against Agent Plugins v1.0.0.",
       async execute(input, context) {
-        // An omitted root is the project around the invocation, which only
-        // exists in a directory somebody named: on a connection that declared
-        // no workspace it is the HOST's checkout, and validating the host's own
-        // package as the caller's answer is a silent wrong answer.
+        // An omitted root is the caller-named invocation workspace; on a connection
+        // that declared no workspace the launch directory is the host checkout.
+        // see docs/specs/architecture/object-first-command-surface.md
         const unnamedRoot = launchDirectoryRefusal("host.plugin", context, {
           fields: [{ field: "root", subject: "the plugin package", value: input.root }],
         });

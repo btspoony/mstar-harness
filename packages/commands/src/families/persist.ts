@@ -18,20 +18,16 @@ function payloadSchema(fields: Readonly<Record<string, { readonly required: bool
 }
 
 /**
- * The `json` kind's out-of-contract record, verbatim from the engine contract
- * (`PERSIST_PAYLOAD_CONTRACTS.json`): arbitrary JSON has no domain validator,
- * and the typed alternative is `review`. The same statement is published on
- * both surfaces a caller reads before writing — the kind's schema description
- * in `mstar schema --command persist.write` and the document options in
- * `mstar persist write --help` — so the escape hatch never looks like an
- * undocumented empty schema.
+ * The `json` kind's out-of-contract record, verbatim from the engine contract:
+ * arbitrary JSON has no domain validator and the typed alternative is `review`.
+ * Published on both `schema --command persist.write` and `persist write --help`.
+ * see packages/engine/src/kernel/coordination-primitives.ts (persistPayloadContracts)
  */
 const jsonKindContract = `${payloadContracts.json.reason} ${payloadContracts.json.alternative}`;
 const payloadSchemas = {
   review: { schema: payloadSchema(payloadContracts.review.schema) },
   json: { schema: z.unknown().describe(jsonKindContract) },
 } as const;
-/** One document option's help: which kind is typed, and why `json` is not. */
 const documentHelp = `Document for the addressed kind: review is the typed mstar.review/v1 envelope the engine validates; json is an opaque escape \u2014 ${jsonKindContract}`;
 function command<I, O>(definition: CommandDefinition<I, O>): CommandDefinition<I, O> {
   return definition;

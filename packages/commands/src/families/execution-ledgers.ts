@@ -80,7 +80,6 @@ function usage(id: string, message: string, path?: string): CommandEnvelope<neve
   });
 }
 
-/** One usage refusal carrying every schema issue, in the shared shape. */
 function decodeUsage(id: string, error: z.ZodError, input: unknown): CommandEnvelope<never> {
   return refusalEnvelope({
     command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
@@ -111,11 +110,6 @@ export type LedgerRead = Readonly<{ bytes: Uint8Array | null; readWindow: Workfl
 
 const EMPTY_READ_WINDOW: WorkflowNotesReadWindow = { offset: 0, totalBytes: 0, truncated: false };
 
-/**
- * The one byte immediately before `offset`, or `-1` when the read returns none.
- * Used to tell a window that starts on a record boundary from one that starts
- * inside a record: the LF that terminates the previous record is the marker.
- */
 function precedingByte(fd: number, offset: number): number {
   const buffer = Buffer.alloc(1);
   return readSync(fd, buffer, 0, 1, offset - 1) === 1 ? buffer[0]! : -1;
@@ -184,10 +178,6 @@ export function readLedgerBytes(file: string): LedgerRead {
       read += step;
     }
     const window = buffer.subarray(0, read);
-    // A window that starts mid-file starts mid-line UNLESS the byte before it is
-    // an LF: then the window already begins on a record boundary and trimming
-    // through the next LF would discard a complete record. The preceding byte is
-    // read from the same descriptor, ahead of the window.
     const startsOnRecord = windowOffset === 0 || precedingByte(fd, windowOffset) === 0x0a;
     const boundary = startsOnRecord ? 0 : window.indexOf(0x0a) + 1;
     const bytes = window.subarray(boundary);
@@ -255,9 +245,8 @@ export function getExecutionLedgerCommandDefinitions(): readonly CommandDefiniti
           };
           const executionContext = executionContextFor({ harnessDir: root }, identity);
           const ref = supplied ?? (await readOwnExecutionSession(executionContext)).data;
-          // Provenance is the BOUND session's own scope, never a caller-supplied
-          // field: the note's workflowId/sessionId are taken from the addressed
-          // scope and the decoded reference, not from separate inputs.
+          // Provenance is the bound session's scope, never a separate input.
+          // see packages/commands/test/execution-ledgers-commands.test.ts
           return ok(APPEND_ID, await appendWorkflowNote(executionContext, ref, {
             version: 1,
             id: input.id,
@@ -290,9 +279,8 @@ export async function executeWorkflowNoteCoverage(raw: unknown, context: Invocat
           }
           const file = input.file ?? workflowNotesLedgerPath({ harnessDir: root }, input.workflow);
           const { bytes, readWindow } = readLedgerBytes(file);
-          // A note records the session that appended it, and this command needs
-          // no identity to run, so the raw record would hand out a bearer id for
-          // coordinator-scoped writes on an opted-in connection.
+          // Notes carry a bearer session id; redact before returning.
+          // see packages/commands/test/execution-ledgers-commands.test.ts
           return ok(
             COVERAGE_ID,
             redactSessionIds(normalizeWorkflowNotesCoverage({ workflowId: input.workflow, path: file, bytes, readWindow })),

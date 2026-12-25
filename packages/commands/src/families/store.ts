@@ -273,9 +273,8 @@ function defaultBackupManifestPath(harnessDir: string): string {
   return path.join(harnessDir, "archived", "recovery", `repository-${stamp}-${randomUUID().slice(0, 8)}.json`);
 }
 function jsonFile<T>(value: string, flag: string): T {
-  // The absolute-path boundary is decided BEFORE the read: a relative value is
-  // caller input, and its own diagnostic must not be masked by the I/O error
-  // handling below.
+  // Resolve the path before reading, so a relative value is diagnosed as caller
+  // input rather than an I/O error. see packages/commands/test/error-fidelity.test.ts
   const absolute = absoluteFile(value, flag);
   let text: string;
   try { text = readFileSync(absolute, "utf8"); }
@@ -376,11 +375,6 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
     return refused(id, error, invocation);
   }
 }
-/**
- * The engine validates the full operator attestation. Its published schema and
- * semantic constraints are shared with terminal adoption; the option remains
- * a file path and is never an inline JSON input.
- */
 
 async function executeCollaboration(id: string, input: StoreInput, invocation: InvocationContext): Promise<CommandEnvelope> {
   const verb = id.slice("store.collaboration.".length) as (typeof collaborationVerbs)[number];

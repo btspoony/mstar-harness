@@ -55,9 +55,8 @@ export function requirementsFor(verb: Verb): CommandDefinition["requirements"] {
         // (packages/cli/AGENTS.md § Aggregated validation).
         { name: "requiredDomains", ownership: "caller" as const, route, required: false, constraint: "required at execution; comma-separated non-empty domain names, one entry per required seat - a domain with two seats appears twice; never inferred - an omission is refused beside the other field diagnostics" },
         { name: "openedDomains", ownership: "caller" as const, route, required: false, constraint: "required at execution; comma-separated domain names, one entry per seat that returned evidence - a domain with two seats appears twice, and both entries are needed when both returned; an empty list is legal, an omission is refused beside the other field diagnostics" },
-        // Deliberately no `allowedValues`: admission would short-circuit the
-        // collection phase and hide the other tally faults. The family's own
-        // check is the single validator for the accepted values.
+        // No `allowedValues`, so admission cannot short-circuit the collection
+        // phase. see packages/cli/AGENTS.md § Aggregated validation
         { name: "diffBasis", ownership: "caller" as const, route, required: false, constraint: "required at execution; one of readable | unreadable - an omission or an unaccepted value is refused beside the other field diagnostics" },
         { name: "partialScope", ownership: "caller" as const, route, required: false, constraint: "optional; repeat once per scope a seat declared as truncated coverage; each entry is a single line of non-blank text; the entries join the derived unscanned list when the run is unsettled and are echoed as declaredScopes when it settles" },
       ] : []),
