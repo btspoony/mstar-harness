@@ -35,7 +35,7 @@ Detail for `/codebase-test-rebalance` (loaded inside `Closure`). `--domain <name
 3. **Closed Batch.** Finish coherently or abort without half-migrating. Escalate missing global E2E harness, cross-subsystem destructive refactors, or product/architecture decisions to `pm` / `pm-iteration`.
 4. **Targeted verification.** Run affected path, old/new keepers, package typecheck, and changed-line lint ratchet only (no full-repo suite).
 5. **Auditable exit bill.** Close with `AC | Evidence | Result`, Contract Keeper map (`Legacy | Disposition | Owner / check | A2F proof`), and `git diff --numstat` split Test vs Prod LOC delta.
-6. **Anti-Relocation-Only Gate.** A round with `< 15%` net Test LOC reduction where `>= 80%` of file changes are pure `git mv` relocations, OR creating any same-package twin file (`*-family.test.*`, etc.), is classified **`Layout-Only (Rebalance Incomplete)`**.
+6. **Anti-Relocation-Only Gate.** A round with `< 15%` net Test LOC reduction where `>= 80%` of file changes (by changed file count) are pure `git mv` relocations, OR creating any same-package twin file (`*-family.test.*`, etc.), is classified **`Layout-Only (Rebalance Incomplete)`**.
 
 ## Dry-run and stop
 
