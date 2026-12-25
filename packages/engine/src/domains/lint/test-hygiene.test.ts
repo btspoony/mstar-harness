@@ -23,6 +23,7 @@ describe("path classifiers", () => {
     expect(isContractOrE2ETestPath("packages/a/e2e/login.spec.ts")).toBe(true);
     expect(isContractOrE2ETestPath("packages/a/src/foo.contract.test.ts")).toBe(true);
     expect(isContractOrE2ETestPath("packages/a/test/README.md")).toBe(false);
+    expect(isContractOrE2ETestPath("test/__tests__/README.md")).toBe(false);
     expect(isContractOrE2ETestPath("packages/a/test/fixtures/data.json")).toBe(false);
     expect(isContractOrE2ETestPath("packages/a/src/foo.test.ts")).toBe(false);
   });
@@ -142,7 +143,7 @@ describe("analyzeTestHygiene", () => {
     const nonTestInTestDir = analyzeTestHygiene({
       ratchet: "error",
       invariantPaths: [],
-      allDiffPaths: ["packages/a/src/handler.test.ts", "packages/a/test/README.md", "packages/a/test/fixtures/data.json"],
+      allDiffPaths: ["packages/a/src/handler.test.ts", "packages/a/test/README.md", "test/__tests__/README.md", "packages/a/test/fixtures/data.json"],
       files: [baseFile],
     });
     expect(nonTestInTestDir.ok).toBe(false);
@@ -205,5 +206,64 @@ describe("analyzeTestHygiene", () => {
       { kind: "test-only-export", line: 1 },
       { kind: "test-only-export", line: 2 },
     ]);
+  });
+
+  test("flags multiline export function and multi-declarator export const test-only bindings", () => {
+    const multiline = ["export function", "__testOnlyReset() {}", ""].join("\n");
+    const touchLine2 = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [{ path: "packages/a/src/service.ts", text: multiline, added: false, touchedRanges: [[2, 2]] }],
+    });
+    expect(touchLine2.ok).toBe(false);
+    expect(touchLine2.findings.map((f) => ({ kind: f.kind, line: f.line }))).toEqual([
+      { kind: "test-only-export", line: 2 },
+    ]);
+
+    const touchLine1 = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [{ path: "packages/a/src/service.ts", text: multiline, added: false, touchedRanges: [[1, 1]] }],
+    });
+    expect(touchLine1.ok).toBe(false);
+    expect(touchLine1.findings.map((f) => ({ kind: f.kind, line: f.line }))).toEqual([
+      { kind: "test-only-export", line: 2 },
+    ]);
+
+    const multiFlagged = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const normal = 1, __testOnlyReset = () => {};\n",
+          added: false,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(multiFlagged.ok).toBe(false);
+    expect(multiFlagged.findings.map((f) => ({ kind: f.kind, line: f.line }))).toEqual([
+      { kind: "test-only-export", line: 1 },
+    ]);
+
+    const multiClean = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const normal = helper(1, 2), ok = 3;\n",
+          added: false,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(multiClean.ok).toBe(true);
+    expect(multiClean.findings).toEqual([]);
   });
 });

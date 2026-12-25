@@ -375,6 +375,44 @@ describe("mstar lint T3 CLI contract", () => {
       expect(res.exitCode).toBe(1);
       expect(res.envelope?.code).toBe("lint.locked-paths.modified");
     });
+
+    test("refuses removing a locked entry without an unlock record and allows keeping it with a valid unlock record", () => {
+      const removed = makeRepo({
+        "test/locked.test.ts": "export const a = 1;\n",
+        ".mstar/locked-paths.json": JSON.stringify({ paths: ["test/locked.test.ts"], reason: "acceptance lock" }),
+      });
+      commitChanges(removed.root, {
+        ".mstar/locked-paths.json": JSON.stringify({ paths: [], reason: "acceptance lock" }),
+        "test/locked.test.ts": "export const a = 2;\n",
+      });
+      const removedRes = runCli(removed.root, ["lint", "--type", "locked-paths", "--diff-base", removed.baseSha]);
+      expect(removedRes.exitCode).toBe(1);
+      expect(removedRes.envelope?.code).toBe("lint.locked-paths.modified");
+
+      const unlocked = makeRepo({
+        "test/locked.test.ts": "export const a = 1;\n",
+        ".mstar/locked-paths.json": JSON.stringify({ paths: ["test/locked.test.ts"], reason: "acceptance lock" }),
+      });
+      commitChanges(unlocked.root, {
+        ".mstar/locked-paths.json": JSON.stringify({
+          paths: ["test/locked.test.ts"],
+          reason: "acceptance lock",
+          unlocked_records: [
+            {
+              path: "test/locked.test.ts",
+              reason: "approved contract update",
+              actor: "owner",
+              timestamp: "2026-12-25T00:00:00Z",
+            },
+          ],
+        }),
+        "test/locked.test.ts": "export const a = 2;\n",
+      });
+      const unlockedRes = runCli(unlocked.root, ["lint", "--type", "locked-paths", "--diff-base", unlocked.baseSha]);
+      expect(unlockedRes.exitCode).toBe(0);
+      expect(unlockedRes.envelope?.status).toBe("ok");
+      expect(allMarkers(unlockedRes.envelope).some((m) => m.includes("approved contract update"))).toBe(true);
+    }, CLI_TEST_TIMEOUT_MS);
   });
 
   describe("arch-boundary", () => {
@@ -472,6 +510,38 @@ describe("mstar lint T3 CLI contract", () => {
       expect(dashRefRes.exitCode).toBe(2);
       expect(dashRefRes.envelope?.status).toBe("usage");
     }, CLI_TEST_TIMEOUT_MS);
+
+    test("supports explicit file targets for arch-boundary, test-hygiene, and locked-paths", () => {
+      const { root, baseSha } = makeRepo({
+        ".mstarc": "[architecture]\ndeny_import=src/domain/**->src/infra/**\n[testing]\nratchet=error\n",
+        ".mstar/locked-paths.json": JSON.stringify({ paths: ["src/locked.ts"], reason: "acceptance lock" }),
+        "src/infra/db.ts": "export const db = 1;\n",
+        "src/domain/bad.ts": "export const bad = 0;\n",
+        "src/foo.test.ts": "export const t = 1;\n",
+        "src/locked.ts": "export const l = 1;\n",
+      });
+      commitChanges(root, {
+        "src/domain/bad.ts": 'import { db } from "../infra/db.js";\nexport const bad = db;\n',
+        "src/foo.test.ts": 'vi.mock("./dep");\nexport const t = 2;\n',
+        "src/locked.ts": "export const l = 2;\n",
+      });
+
+      const archNoBase = runCli(root, ["lint", "src/domain/bad.ts", "--type", "arch-boundary"]);
+      expect(archNoBase.exitCode).toBe(1);
+      expect(archNoBase.envelope?.code).toBe("lint.arch-boundary.forbidden-import");
+
+      const archWithBase = runCli(root, ["lint", "src/domain/bad.ts", "--type", "arch-boundary", "--diff-base", baseSha]);
+      expect(archWithBase.exitCode).toBe(1);
+      expect(archWithBase.envelope?.code).toBe("lint.arch-boundary.forbidden-import");
+
+      const hygieneFile = runCli(root, ["lint", "src/foo.test.ts", "--type", "test-hygiene", "--diff-base", baseSha]);
+      expect(hygieneFile.exitCode).toBe(1);
+      expect(violationCodes(hygieneFile.envelope)).toEqual(["lint.test-hygiene.internal-mock"]);
+
+      const lockedFile = runCli(root, ["lint", "src/locked.ts", "--type", "locked-paths", "--diff-base", baseSha]);
+      expect(lockedFile.exitCode).toBe(1);
+      expect(lockedFile.envelope?.code).toBe("lint.locked-paths.modified");
+    }, CLI_TEST_TIMEOUT_MS);
   });
 
   describe("scripts/lint-test-hygiene.ts", () => {
@@ -500,6 +570,13 @@ describe("mstar lint T3 CLI contract", () => {
       commitChanges(dirty.root, { "src/a/mod.ts": 'import { b } from "../b/mod.js";\nexport { b };\n' });
       const dirtyRun = spawnSync("bun", [SCRIPT_ENTRY, "--diff-base", dirty.baseSha], { cwd: dirty.root, encoding: "utf8" });
       expect(dirtyRun.status).toBe(1);
+    }, CLI_TEST_TIMEOUT_MS);
+
+    test("exits 2 with stderr notice when no diff base can be resolved", () => {
+      const single = makeRepo({ "src/a.ts": "export const a = 1;\n" });
+      const res = spawnSync("bun", [SCRIPT_ENTRY], { cwd: single.root, encoding: "utf8" });
+      expect(res.status).toBe(2);
+      expect(res.stderr).toContain("no resolvable diff base");
     }, CLI_TEST_TIMEOUT_MS);
   });
 });

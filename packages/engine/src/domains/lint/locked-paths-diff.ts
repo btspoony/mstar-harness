@@ -130,22 +130,41 @@ function recordKey(record: LockedPathUnlockRecord): string {
   return `${normalizeRepoPath(record.path)}\0${record.reason}\0${record.actor}\0${record.timestamp}`;
 }
 
-/**
- * Check `changedPaths` against raw `.mstar/locked-paths.json` text. Fails
- * closed when the manifest schema or JSON is invalid.
- */
-export function checkLockedPathsDiffManifest(
-  rawText: string,
-  changedPaths: readonly string[],
-  source: string = LOCKED_PATHS_FILE,
-): LockedPathsDiffResult {
-  const parsed = parseLockedPathsManifest(rawText, source);
-  if (!parsed.ok) {
-    return { ok: false, present: true, violations: [parsed.violation], markers: [], unlocked: [] };
+function readManifestFile(
+  repoRoot: string,
+): { ok: true; present: true; rawText: string } | { ok: true; present: false } | { ok: false; violation: ValidationResult } {
+  const manifestPath = join(repoRoot, LOCKED_PATHS_FILE);
+  let stats;
+  try {
+    stats = lstatSync(manifestPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { ok: true, present: false };
+    }
+    return invalidSchema(LOCKED_PATHS_FILE, `cannot stat manifest (${(error as Error).message})`);
   }
 
-  const lockEntries = parsed.manifest.paths.map((entry) => normalizeRepoPath(entry));
-  const records = parsed.manifest.unlocked_records ?? [];
+  if (stats.isSymbolicLink()) {
+    return invalidSchema(LOCKED_PATHS_FILE, "manifest must be a regular file, not a symbolic link");
+  }
+
+  if (!stats.isFile()) {
+    return invalidSchema(LOCKED_PATHS_FILE, "manifest must be a regular file");
+  }
+
+  try {
+    return { ok: true, present: true, rawText: readFileSync(manifestPath, "utf8") };
+  } catch (error) {
+    return invalidSchema(LOCKED_PATHS_FILE, `cannot read manifest (${(error as Error).message})`);
+  }
+}
+
+function evaluateManifest(
+  manifest: LockedPathsManifest,
+  changedPaths: readonly string[],
+): LockedPathsDiffResult {
+  const lockEntries = manifest.paths.map((entry) => normalizeRepoPath(entry));
+  const records = manifest.unlocked_records ?? [];
   const seenChanged = new Set<string>();
   const seenRecords = new Set<string>();
   const violations: (ValidationResult & { path?: string })[] = [];
@@ -191,9 +210,92 @@ export function checkLockedPathsDiffManifest(
       code: "lint.locked-paths.modified",
       file: changed,
       path: changed,
-      message: `Locked path "${changed}" was modified (matched lock entry "${matchedEntry}"; lock reason: ${parsed.manifest.reason}) without a valid unlock record.`,
+      message: `Locked path "${changed}" was modified (matched lock entry "${matchedEntry}"; lock reason: ${manifest.reason}) without a valid unlock record.`,
       fix: `mstar verify unlock-tests --paths ${changed} --reason "<why>"`,
     });
+  }
+
+  return {
+    ok: violations.length === 0,
+    present: true,
+    violations,
+    markers,
+    unlocked,
+  };
+}
+
+/**
+ * Check `changedPaths` against raw `.mstar/locked-paths.json` text. Fails
+ * closed when the manifest schema or JSON is invalid.
+ */
+export function checkLockedPathsDiffManifest(
+  rawText: string,
+  changedPaths: readonly string[],
+  source: string = LOCKED_PATHS_FILE,
+): LockedPathsDiffResult {
+  const parsed = parseLockedPathsManifest(rawText, source);
+  if (!parsed.ok) {
+    return { ok: false, present: true, violations: [parsed.violation], markers: [], unlocked: [] };
+  }
+  return evaluateManifest(parsed.manifest, changedPaths);
+}
+
+/**
+ * Check `changedPaths` against both a base manifest and the working-tree
+ * `.mstar/locked-paths.json` so removing a lock entry cannot bypass the lock.
+ * Valid `unlocked_records` from the working tree still authorize matching paths.
+ */
+export function checkLockedPathsDiffWithBase(
+  repoRoot: string,
+  baseRawText: string,
+  changedPaths: readonly string[],
+  source: string = LOCKED_PATHS_FILE,
+): LockedPathsDiffResult {
+  const baseParsed = parseLockedPathsManifest(baseRawText, source);
+  if (!baseParsed.ok) {
+    return { ok: false, present: true, violations: [baseParsed.violation], markers: [], unlocked: [] };
+  }
+
+  const read = readManifestFile(repoRoot);
+  if (!read.ok) {
+    return { ok: false, present: true, violations: [read.violation], markers: [], unlocked: [] };
+  }
+  if (!read.present) {
+    return evaluateManifest(baseParsed.manifest, changedPaths);
+  }
+
+  const currentParsed = parseLockedPathsManifest(read.rawText, LOCKED_PATHS_FILE);
+  if (!currentParsed.ok) {
+    return { ok: false, present: true, violations: [currentParsed.violation], markers: [], unlocked: [] };
+  }
+
+  const currentResult = evaluateManifest(currentParsed.manifest, changedPaths);
+  const mergedBaseManifest: LockedPathsManifest = {
+    ...baseParsed.manifest,
+    unlocked_records: [
+      ...(currentParsed.manifest.unlocked_records ?? []),
+      ...(baseParsed.manifest.unlocked_records ?? []),
+    ],
+  };
+  const baseResult = evaluateManifest(mergedBaseManifest, changedPaths);
+
+  const violations: (ValidationResult & { path?: string })[] = [];
+  const seenViolations = new Set<string>();
+  for (const v of [...currentResult.violations, ...baseResult.violations]) {
+    const key = `${v.path ?? ""}\0${v.code}`;
+    if (seenViolations.has(key)) continue;
+    seenViolations.add(key);
+    violations.push(v);
+  }
+
+  const markers = [...new Set([...currentResult.markers, ...baseResult.markers])];
+  const unlocked: LockedPathUnlockRecord[] = [];
+  const seenUnlocked = new Set<string>();
+  for (const rec of [...currentResult.unlocked, ...baseResult.unlocked]) {
+    const key = recordKey(rec);
+    if (seenUnlocked.has(key)) continue;
+    seenUnlocked.add(key);
+    unlocked.push(rec);
   }
 
   return {
@@ -214,55 +316,12 @@ export function checkLockedPathsDiff(
   repoRoot: string,
   changedPaths: readonly string[],
 ): LockedPathsDiffResult {
-  const manifestPath = join(repoRoot, LOCKED_PATHS_FILE);
-  let stats;
-  try {
-    stats = lstatSync(manifestPath);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { ok: true, present: false, violations: [], markers: [], unlocked: [] };
-    }
-    return {
-      ok: false,
-      present: true,
-      violations: [invalidSchema(LOCKED_PATHS_FILE, `cannot stat manifest (${(error as Error).message})`).violation],
-      markers: [],
-      unlocked: [],
-    };
+  const read = readManifestFile(repoRoot);
+  if (!read.ok) {
+    return { ok: false, present: true, violations: [read.violation], markers: [], unlocked: [] };
   }
-
-  if (stats.isSymbolicLink()) {
-    return {
-      ok: false,
-      present: true,
-      violations: [invalidSchema(LOCKED_PATHS_FILE, "manifest must be a regular file, not a symbolic link").violation],
-      markers: [],
-      unlocked: [],
-    };
+  if (!read.present) {
+    return { ok: true, present: false, violations: [], markers: [], unlocked: [] };
   }
-
-  if (!stats.isFile()) {
-    return {
-      ok: false,
-      present: true,
-      violations: [invalidSchema(LOCKED_PATHS_FILE, "manifest must be a regular file").violation],
-      markers: [],
-      unlocked: [],
-    };
-  }
-
-  let rawText: string;
-  try {
-    rawText = readFileSync(manifestPath, "utf8");
-  } catch (error) {
-    return {
-      ok: false,
-      present: true,
-      violations: [invalidSchema(LOCKED_PATHS_FILE, `cannot read manifest (${(error as Error).message})`).violation],
-      markers: [],
-      unlocked: [],
-    };
-  }
-
-  return checkLockedPathsDiffManifest(rawText, changedPaths, LOCKED_PATHS_FILE);
+  return checkLockedPathsDiffManifest(read.rawText, changedPaths, LOCKED_PATHS_FILE);
 }

@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, parseDocumentFrontmatterEntries, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
-import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkLockedPathsDiff, checkLockedPathsDiffManifest, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, LOCKED_PATHS_FILE, normalizeRepoPath, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
+import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, LOCKED_PATHS_FILE, normalizeRepoPath, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines, TestHygieneFileInput } from "@mstar-harness/engine/lint";
 import { VERSION_PIN_BASELINE_PATH, VERSION_PIN_BASELINE_STALE_CODE, readVersionPinBaseline, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinBaseline } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, effectiveDirectTriggers, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
@@ -1699,18 +1699,20 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         }
         if (!existsSync(abs)) throw new ValidationInputError(`lint target not found: ${abs}`);
         const isDir = statSync(abs).isDirectory();
+        const probePath = isDir ? abs : path.dirname(abs);
         if (forced === "locked-paths") {
           if (input.diffBase === undefined || input.diffBase.trim() === "") {
             throw new SddScriptError("usage: lint --type locked-paths requires --diff-base <ref> - pass a git ref to compare changed paths against .mstar/locked-paths.json", 2);
           }
-          const targetGitRoot = named !== undefined ? probeCheckoutRoot(abs) : (probeCheckoutRoot(abs) ?? probeCheckoutRoot(context.cwd));
+          const targetGitRoot = named !== undefined ? probeCheckoutRoot(probePath) : (probeCheckoutRoot(probePath) ?? probeCheckoutRoot(context.cwd));
           if (targetGitRoot === null) {
             throw new SddScriptError(`usage: lint --type locked-paths needs a git checkout - ${abs} is not inside one`, 2);
           }
           const changed = await diffChangeMetadata(context, input.diffBase, targetGitRoot);
           let result = checkLockedPathsDiff(changed.root, changed.allPaths);
           const manifestDeleted = changed.deleted.has(LOCKED_PATHS_FILE);
-          if (manifestDeleted || !result.present) {
+          const manifestModified = changed.allPaths.includes(LOCKED_PATHS_FILE);
+          if (manifestDeleted || !result.present || manifestModified) {
             const baseManifest = await context.effects.spawn({
               argv: ["git", "show", `${changed.baseSha}:${LOCKED_PATHS_FILE}`],
               cwd: changed.root,
@@ -1718,32 +1720,36 @@ export async function executeValidation(id: string, input: Input, context: Invoc
               signal: context.signal,
             });
             if (baseManifest.exitCode === 0) {
-              const baseResult = checkLockedPathsDiffManifest(baseManifest.stdout, changed.allPaths, LOCKED_PATHS_FILE);
-              if (manifestDeleted) {
-                const combinedViolations = [...baseResult.violations];
-                if (
-                  !combinedViolations.some((v) => v.code === "lint.locked-paths.invalid-schema") &&
-                  !combinedViolations.some((v) => v.path === LOCKED_PATHS_FILE)
-                ) {
-                  combinedViolations.unshift({
+              if (manifestDeleted || !result.present) {
+                const baseResult = checkLockedPathsDiffManifest(baseManifest.stdout, changed.allPaths, LOCKED_PATHS_FILE);
+                if (manifestDeleted) {
+                  const combinedViolations = [...baseResult.violations];
+                  if (
+                    !combinedViolations.some((v) => v.code === "lint.locked-paths.invalid-schema") &&
+                    !combinedViolations.some((v) => v.path === LOCKED_PATHS_FILE)
+                  ) {
+                    combinedViolations.unshift({
+                      ok: false,
+                      severity: "high",
+                      code: "lint.locked-paths.modified",
+                      file: LOCKED_PATHS_FILE,
+                      path: LOCKED_PATHS_FILE,
+                      message: `Locked-paths manifest "${LOCKED_PATHS_FILE}" was deleted relative to base ${changed.baseSha}.`,
+                      fix: `Restore ${LOCKED_PATHS_FILE} or record an explicit unlock with mstar verify unlock-tests --paths ${LOCKED_PATHS_FILE} --reason "<why>"`,
+                    });
+                  }
+                  result = {
                     ok: false,
-                    severity: "high",
-                    code: "lint.locked-paths.modified",
-                    file: LOCKED_PATHS_FILE,
-                    path: LOCKED_PATHS_FILE,
-                    message: `Locked-paths manifest "${LOCKED_PATHS_FILE}" was deleted relative to base ${changed.baseSha}.`,
-                    fix: `Restore ${LOCKED_PATHS_FILE} or record an explicit unlock with mstar verify unlock-tests --paths ${LOCKED_PATHS_FILE} --reason "<why>"`,
-                  });
+                    present: true,
+                    violations: combinedViolations,
+                    markers: baseResult.markers,
+                    unlocked: baseResult.unlocked,
+                  };
+                } else {
+                  result = baseResult;
                 }
-                result = {
-                  ok: false,
-                  present: true,
-                  violations: combinedViolations,
-                  markers: baseResult.markers,
-                  unlocked: baseResult.unlocked,
-                };
-              } else {
-                result = baseResult;
+              } else if (!result.violations.some((v) => v.code === "lint.locked-paths.invalid-schema")) {
+                result = checkLockedPathsDiffWithBase(changed.root, baseManifest.stdout, changed.allPaths, LOCKED_PATHS_FILE);
               }
             }
           }
@@ -1798,7 +1804,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           if (input.diffBase === undefined || input.diffBase.trim() === "") {
             throw new SddScriptError("usage: lint --type test-hygiene requires --diff-base <ref> - pass a git ref to scope the incremental test-hygiene ratchet", 2);
           }
-          const targetGitRoot = named !== undefined ? probeCheckoutRoot(abs) : (probeCheckoutRoot(abs) ?? probeCheckoutRoot(context.cwd));
+          const targetGitRoot = named !== undefined ? probeCheckoutRoot(probePath) : (probeCheckoutRoot(probePath) ?? probeCheckoutRoot(context.cwd));
           if (targetGitRoot === null) {
             throw new SddScriptError(`usage: lint --type test-hygiene needs a git checkout - ${abs} is not inside one`, 2);
           }
@@ -1875,7 +1881,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
               );
         }
         if (forced === "arch-boundary") {
-          const targetGitRoot = named !== undefined ? probeCheckoutRoot(abs) : (probeCheckoutRoot(abs) ?? probeCheckoutRoot(context.cwd));
+          const targetGitRoot = named !== undefined ? probeCheckoutRoot(probePath) : (probeCheckoutRoot(probePath) ?? probeCheckoutRoot(context.cwd));
           if (input.diffBase !== undefined && targetGitRoot === null) {
             throw new SddScriptError(`usage: lint --type arch-boundary --diff-base requires a git checkout - ${abs} is not inside one`, 2);
           }

@@ -10,6 +10,7 @@ import {
   LOCKED_PATHS_FILE,
   checkLockedPathsDiff,
   checkLockedPathsDiffManifest,
+  checkLockedPathsDiffWithBase,
   parseLockedPathsManifest,
 } from "./locked-paths-diff.js";
 
@@ -261,5 +262,41 @@ describe("checkLockedPathsDiff", () => {
     expect(result.ok).toBe(false);
     expect(result.present).toBe(true);
     expect(result.violations[0]?.code).toBe("lint.locked-paths.modified");
+  });
+
+  test("checkLockedPathsDiffWithBase blocks removing a lock entry, honors new unlock records, and fails closed on bad base", () => {
+    withTempRepo((root) => {
+      const baseRaw = JSON.stringify({ paths: ["test/locked.test.ts"], reason: "base lock" });
+      writeManifest(root, JSON.stringify({ paths: [], reason: "weakened" }));
+      const tampered = checkLockedPathsDiffWithBase(root, baseRaw, [LOCKED_PATHS_FILE, "test/locked.test.ts"]);
+      expect(tampered.ok).toBe(false);
+      expect(tampered.violations.map((v) => ({ path: v.path, code: v.code }))).toEqual([
+        { path: "test/locked.test.ts", code: "lint.locked-paths.modified" },
+      ]);
+
+      writeManifest(
+        root,
+        JSON.stringify({
+          paths: ["test/locked.test.ts"],
+          reason: "base lock",
+          unlocked_records: [
+            {
+              path: "test/locked.test.ts",
+              reason: "approved update",
+              actor: "owner",
+              timestamp: "2026-12-25T00:00:00Z",
+            },
+          ],
+        }),
+      );
+      const unlocked = checkLockedPathsDiffWithBase(root, baseRaw, [LOCKED_PATHS_FILE, "test/locked.test.ts"]);
+      expect(unlocked.ok).toBe(true);
+      expect(unlocked.unlocked).toHaveLength(1);
+      expect(unlocked.markers).toHaveLength(1);
+
+      const badBase = checkLockedPathsDiffWithBase(root, "{broken", [LOCKED_PATHS_FILE, "test/locked.test.ts"]);
+      expect(badBase.ok).toBe(false);
+      expect(badBase.violations[0]?.code).toBe("lint.locked-paths.invalid-schema");
+    });
   });
 });

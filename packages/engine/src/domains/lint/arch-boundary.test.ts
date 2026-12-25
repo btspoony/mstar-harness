@@ -94,6 +94,26 @@ describe("extractImports", () => {
     expect(extractImports(src)).toEqual([{ specifier: "./two.js", line: 4, kind: "static-import" }]);
   });
 
+  test("does not let string literals containing import or export braces swallow following statements", () => {
+    const importSrc = [
+      'const example = "import {";',
+      'import { db } from "../infra/db.js";',
+      "",
+    ].join("\n");
+    expect(extractImports(importSrc)).toEqual([
+      { specifier: "../infra/db.js", line: 2, kind: "static-import" },
+    ]);
+
+    const exportSrc = [
+      'const example = "export {";',
+      'export { db } from "../infra/db.js";',
+      "",
+    ].join("\n");
+    expect(extractImports(exportSrc)).toEqual([
+      { specifier: "../infra/db.js", line: 2, kind: "re-export" },
+    ]);
+  });
+
   test("extracts compact forms, quote-matched specifiers, and dynamic imports with nested calls", () => {
     const src = [
       'import{a}from"./a.js";',

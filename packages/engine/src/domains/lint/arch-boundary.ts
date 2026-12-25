@@ -200,10 +200,15 @@ export function extractImports(fileText: string): ExtractedImport[] {
     let m: RegExpExecArray | null;
     while ((m = re.exec(masked)) !== null) {
       const kwStart = m.index;
-      if (scan[kwStart] !== SOURCE_CODE) continue;
-      if (isPrecededByDot(masked, kwStart)) continue;
+      if (scan[kwStart] !== SOURCE_CODE || isPrecededByDot(masked, kwStart)) {
+        re.lastIndex = kwStart + 1;
+        continue;
+      }
       const specifier = m[2]!;
-      if (rejectDynamicTemplate && specifier.includes("${")) continue;
+      if (rejectDynamicTemplate && specifier.includes("${")) {
+        re.lastIndex = kwStart + 1;
+        continue;
+      }
       const specOff = specifierOffset(m[0], kwStart, specifier);
       found.push({
         specifier,

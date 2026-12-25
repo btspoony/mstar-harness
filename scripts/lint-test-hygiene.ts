@@ -85,7 +85,7 @@ function main(): number {
   if (diffBase === undefined) {
     console.error("lint:test-hygiene: no resolvable diff base (origin/main or HEAD~1); skipping diff-based test-hygiene and locked-paths checks (pass --diff-base <ref> to enable them)");
     const archCode = runCli(["lint", "--type", "arch-boundary"], cwd);
-    return archCode !== 0 ? archCode : 0;
+    return archCode !== 0 ? archCode : 2;
   }
 
   for (const args of [

@@ -53,8 +53,9 @@ const CONTRACT_OR_E2E_NAME_RE = /\.(?:contract|integration|e2e)\.(?:test|spec)\.
 const INTERNAL_MOCK_RE =
   /\b(?:mock\.module|vi\.mock|vi\.doMock|jest\.mock|jest\.doMock)\s*\(\s*(["'`])(\.\.?\/(?:(?!\1)[^\r\n])+)\1/g;
 
-const EXPORT_DECL_RE =
-  /\bexport\s+(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)\b/g;
+const EXPORT_FUNC_CLASS_RE =
+  /\bexport\s+(?:default\s+)?(?:async\s+)?(?:function\s*\*?|class)\s+([A-Za-z_$][\w$]*)\b/g;
+const EXPORT_VAR_RE = /\bexport\s+(?:const|let|var)\s+/g;
 const TEST_ONLY_PREFIX_RE = /^(?:__testOnly|testOnly|_forTest)/i;
 const TEST_ONLY_SUFFIX_RE = /(?:_forTest|ForTest|ForTesting|__testOnly)$/;
 
@@ -83,7 +84,7 @@ export function isSrcMirrorTestPath(repoPath: string): boolean {
 /** Return true when `repoPath` belongs to a contract, integration, or E2E test surface. */
 export function isContractOrE2ETestPath(repoPath: string): boolean {
   const norm = normalizeRepoPath(repoPath);
-  return (CONTRACT_OR_E2E_DIR_RE.test(norm) && isTestFilePath(norm)) || CONTRACT_OR_E2E_NAME_RE.test(norm);
+  return (CONTRACT_OR_E2E_DIR_RE.test(norm) && TEST_FILE_RE.test(norm)) || CONTRACT_OR_E2E_NAME_RE.test(norm);
 }
 
 function isRangeTouched(
@@ -114,6 +115,101 @@ function isLineTouched(line: number, ranges: readonly (readonly [number, number]
 
 function isTestOnlyIdentifier(name: string): boolean {
   return TEST_ONLY_PREFIX_RE.test(name) || TEST_ONLY_SUFFIX_RE.test(name);
+}
+
+function nextNonWsCodeOffset(text: string, scan: Uint8Array, from: number): number {
+  let i = from;
+  while (i < text.length) {
+    if (scan[i] !== SOURCE_CODE || /\s/.test(text[i]!)) {
+      i += 1;
+      continue;
+    }
+    return i;
+  }
+  return -1;
+}
+
+function isContinuationBeforeNewline(text: string, scan: Uint8Array, nlIndex: number): boolean {
+  let i = nlIndex - 1;
+  while (i >= 0 && (scan[i] !== SOURCE_CODE || /[ \t\r]/.test(text[i]!))) i -= 1;
+  if (i < 0) return false;
+  const ch = text[i]!;
+  if (",=:?|&+-*/%.".includes(ch)) return true;
+  if (ch === ">" && i > 0 && text[i - 1] === "=") return true;
+  const wordEnd = i + 1;
+  while (i >= 0 && scan[i] === SOURCE_CODE && /[A-Za-z0-9_$]/.test(text[i]!)) i -= 1;
+  const word = text.slice(i + 1, wordEnd);
+  return word === "as" || word === "satisfies" || word === "const" || word === "let" || word === "var";
+}
+
+function isContinuationAfterNewline(text: string, scan: Uint8Array, nlIndex: number): boolean {
+  const next = nextNonWsCodeOffset(text, scan, nlIndex + 1);
+  if (next === -1) return false;
+  const ch = text[next]!;
+  if (",=:?.|&".includes(ch)) return true;
+  let end = next;
+  while (end < text.length && scan[end] === SOURCE_CODE && /[A-Za-z0-9_$]/.test(text[end]!)) end += 1;
+  const word = text.slice(next, end);
+  return word === "as" || word === "satisfies";
+}
+
+function extractExportVarDeclarators(
+  text: string,
+  scan: Uint8Array,
+  startOffset: number,
+): Array<{ name: string; offset: number }> {
+  const declarators: Array<{ name: string; offset: number }> = [];
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let angleDepth = 0;
+  let expectBinding = true;
+
+  for (let i = startOffset; i < text.length; i += 1) {
+    if (scan[i] !== SOURCE_CODE) continue;
+    const ch = text[i]!;
+    if (expectBinding) {
+      if (/\s/.test(ch)) continue;
+      const identMatch = /^[A-Za-z_$][\w$]*/.exec(text.slice(i));
+      if (identMatch !== null) {
+        declarators.push({ name: identMatch[0], offset: i });
+        i += identMatch[0].length - 1;
+      }
+      expectBinding = false;
+      continue;
+    }
+
+    if (ch === "(") parenDepth += 1;
+    else if (ch === ")" && parenDepth > 0) parenDepth -= 1;
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
+    else if (ch === "{") braceDepth += 1;
+    else if (ch === "}" && braceDepth > 0) braceDepth -= 1;
+    else if (
+      ch === "<" &&
+      i > 0 &&
+      /[A-Za-z0-9_$>]/.test(text[i - 1]!) &&
+      i + 1 < text.length &&
+      /[^\s=<]/.test(text[i + 1]!)
+    ) {
+      angleDepth += 1;
+    } else if (ch === ">" && angleDepth > 0 && (i === 0 || text[i - 1] !== "=")) {
+      angleDepth -= 1;
+    } else if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && angleDepth === 0) {
+      if (ch === ",") {
+        expectBinding = true;
+      } else if (ch === ";") {
+        break;
+      } else if (
+        ch === "\n" &&
+        !isContinuationBeforeNewline(text, scan, i) &&
+        !isContinuationAfterNewline(text, scan, i)
+      ) {
+        break;
+      }
+    }
+  }
+  return declarators;
 }
 
 type LineViews = {
@@ -199,27 +295,60 @@ export function analyzeTestHygiene(input: TestHygieneInput): TestHygieneResult {
     } else {
       const emittedLines = new Set<number>();
 
-      for (let idx = 0; idx < views.maskedLines.length; idx += 1) {
-        const line = idx + 1;
-        if (!isLineTouched(line, file.touchedRanges)) continue;
-        const maskedLine = views.maskedLines[idx]!;
-        const lineOffset = views.lineOffsets[idx]!;
+      EXPORT_FUNC_CLASS_RE.lastIndex = 0;
+      let fcMatch: RegExpExecArray | null;
+      while ((fcMatch = EXPORT_FUNC_CLASS_RE.exec(views.maskedText)) !== null) {
+        if (views.scan[fcMatch.index] !== SOURCE_CODE) {
+          EXPORT_FUNC_CLASS_RE.lastIndex = fcMatch.index + 1;
+          continue;
+        }
+        const ident = fcMatch[1]!;
+        if (!isTestOnlyIdentifier(ident)) continue;
+        const startLine = lineNumberAt(file.text, fcMatch.index);
+        const identOffset = fcMatch.index + fcMatch[0].lastIndexOf(ident);
+        const identLine = lineNumberAt(file.text, identOffset);
+        if (!isRangeTouched(startLine, identLine, file.touchedRanges)) continue;
+        findings.push({
+          kind: "test-only-export",
+          code: "lint.test-hygiene.test-only-export",
+          file: normPath,
+          line: identLine,
+          message: `Test-only export "${ident}" introduced in production source`,
+          fix: TEST_ONLY_EXPORT_FIX,
+        });
+        emittedLines.add(identLine);
+      }
 
-        EXPORT_DECL_RE.lastIndex = 0;
-        let m: RegExpExecArray | null;
-        while ((m = EXPORT_DECL_RE.exec(maskedLine)) !== null) {
-          if (views.scan[lineOffset + m.index] !== SOURCE_CODE) continue;
-          const ident = m[1]!;
-          if (!isTestOnlyIdentifier(ident)) continue;
+      EXPORT_VAR_RE.lastIndex = 0;
+      let varMatch: RegExpExecArray | null;
+      while ((varMatch = EXPORT_VAR_RE.exec(views.maskedText)) !== null) {
+        if (views.scan[varMatch.index] !== SOURCE_CODE) {
+          EXPORT_VAR_RE.lastIndex = varMatch.index + 1;
+          continue;
+        }
+        const exportLine = lineNumberAt(file.text, varMatch.index);
+        const declarators = extractExportVarDeclarators(
+          views.maskedText,
+          views.scan,
+          varMatch.index + varMatch[0].length,
+        );
+        for (let d = 0; d < declarators.length; d += 1) {
+          const decl = declarators[d]!;
+          if (!isTestOnlyIdentifier(decl.name)) continue;
+          const declLine = lineNumberAt(file.text, decl.offset);
+          const touched = d === 0
+            ? isRangeTouched(exportLine, declLine, file.touchedRanges)
+            : isLineTouched(declLine, file.touchedRanges);
+          if (!touched) continue;
           findings.push({
             kind: "test-only-export",
             code: "lint.test-hygiene.test-only-export",
             file: normPath,
-            line,
-            message: `Test-only export "${ident}" introduced in production source`,
+            line: declLine,
+            message: `Test-only export "${decl.name}" introduced in production source`,
             fix: TEST_ONLY_EXPORT_FIX,
           });
-          emittedLines.add(line);
+          emittedLines.add(declLine);
         }
       }
 
