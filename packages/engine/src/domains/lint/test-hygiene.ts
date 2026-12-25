@@ -179,6 +179,12 @@ export function isTestFilePath(repoPath: string): boolean {
   return TEST_FILE_RE.test(norm) || TESTS_DIR_RE.test(norm);
 }
 
+/** Return true when `repoPath` is a test file or source file inside a test directory. */
+export function isTestSourcePath(repoPath: string): boolean {
+  const norm = normalizeRepoPath(repoPath);
+  return isTestFilePath(norm) || CONTRACT_OR_E2E_DIR_RE.test(norm);
+}
+
 /** Return true when `repoPath` is a colocated `src/*.test.*` or `src/*.spec.*` file. */
 export function isSrcMirrorTestPath(repoPath: string): boolean {
   return SRC_MIRROR_TEST_RE.test(normalizeRepoPath(repoPath));
@@ -668,23 +674,6 @@ export function analyzeTestHygiene(input: TestHygieneInput): TestHygieneResult {
           });
         }
       }
-
-      if (bloatedFileGrowthMode !== "off") {
-        const currentLines = countLines(file.text);
-        const netDelta = (file.addedLines ?? 0) - (file.deletedLines ?? 0);
-        if (currentLines > maxTestFileLines && (file.added || netDelta > 0)) {
-          const reason = file.added ? "added above threshold" : `grew by +${netDelta} net lines`;
-          findings.push({
-            kind: "bloated-file-growth",
-            code: "lint.test-hygiene.bloated-file-growth",
-            file: normPath,
-            line: 1,
-            enforcement: bloatedFileGrowthMode,
-            message: `Test file "${normPath}" has ${currentLines} lines (> ${maxTestFileLines}) and ${reason}`,
-            fix: BLOATED_FILE_GROWTH_FIX,
-          });
-        }
-      }
     } else {
       const emittedLines = new Set<number>();
 
@@ -799,6 +788,23 @@ export function analyzeTestHygiene(input: TestHygieneInput): TestHygieneResult {
             fix: TEST_ONLY_EXPORT_FIX,
           });
         }
+      }
+    }
+
+    if (bloatedFileGrowthMode !== "off" && isTestSourcePath(normPath)) {
+      const currentLines = countLines(file.text);
+      const netDelta = (file.addedLines ?? 0) - (file.deletedLines ?? 0);
+      if (currentLines > maxTestFileLines && (file.added || netDelta > 0)) {
+        const reason = file.added ? "added above threshold" : `grew by +${netDelta} net lines`;
+        findings.push({
+          kind: "bloated-file-growth",
+          code: "lint.test-hygiene.bloated-file-growth",
+          file: normPath,
+          line: 1,
+          enforcement: bloatedFileGrowthMode,
+          message: `Test file "${normPath}" has ${currentLines} lines (> ${maxTestFileLines}) and ${reason}`,
+          fix: BLOATED_FILE_GROWTH_FIX,
+        });
       }
     }
 

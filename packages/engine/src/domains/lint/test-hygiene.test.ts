@@ -11,6 +11,7 @@ import {
   isContractOrE2ETestPath,
   isSrcMirrorTestPath,
   isTestFilePath,
+  isTestSourcePath,
 } from "./test-hygiene.js";
 
 describe("path classifiers", () => {
@@ -29,6 +30,16 @@ describe("path classifiers", () => {
     expect(isContractOrE2ETestPath("test/__tests__/README.md")).toBe(false);
     expect(isContractOrE2ETestPath("packages/a/test/fixtures/data.json")).toBe(false);
     expect(isContractOrE2ETestPath("packages/a/src/foo.test.ts")).toBe(false);
+
+    expect(isTestSourcePath("packages/cli/test/harness.ts")).toBe(true);
+    expect(isTestSourcePath("packages/engine/test/support/fixtures.ts")).toBe(true);
+    expect(isTestSourcePath("packages/commands/test/navigation-family.test-support.ts")).toBe(true);
+    expect(isTestSourcePath("tests/helper.ts")).toBe(true);
+    expect(isTestSourcePath("e2e/setup.ts")).toBe(true);
+    expect(isTestSourcePath("integration/db.ts")).toBe(true);
+    expect(isTestSourcePath("packages/cli/src/harness.ts")).toBe(false);
+    expect(isTestSourcePath("packages/commands/src/families/validation.ts")).toBe(false);
+    expect(isTestSourcePath("packages/engine/src/testing-utils.ts")).toBe(false);
   });
 });
 
@@ -932,6 +943,40 @@ describe("analyzeTestHygiene", () => {
     });
     expect(noExtraLine.ok).toBe(true);
     expect(noExtraLine.findings).toEqual([]);
+
+    const growingHelper = analyzeTestHygiene({
+      ratchet: "warn",
+      bloatedFileGrowthMode: "error",
+      twinFileMode: "error",
+      invariantPaths: [],
+      existingTestPaths: ["packages/cli/test/harness.ts"],
+      allDiffPaths: ["packages/cli/test/harness.ts", "packages/cli/test/harness.test.ts"],
+      files: [
+        {
+          path: "packages/cli/test/harness.ts",
+          text: over1501,
+          added: false,
+          touchedRanges: [[1, 1]],
+          addedLines: 5,
+          deletedLines: 0,
+        },
+        {
+          path: "packages/cli/test/harness.test.ts",
+          text: "export const ok = true;\n",
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(growingHelper.ok).toBe(false);
+    expect(growingHelper.findings).toHaveLength(1);
+    expect(growingHelper.findings[0]).toMatchObject({
+      kind: "bloated-file-growth",
+      code: "lint.test-hygiene.bloated-file-growth",
+      file: "packages/cli/test/harness.ts",
+      line: 1,
+      enforcement: "error",
+    });
   });
 
   test("accretion-ratio respects 80-line floor, pure-test diffs, shrinking diffs, and threshold ratio", () => {

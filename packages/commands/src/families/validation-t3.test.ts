@@ -386,6 +386,37 @@ describe("mstar lint T3 CLI contract", () => {
       expect(res.envelope?.status).toBe("ok");
     }, CLI_TEST_TIMEOUT_MS);
 
+    test("counts test-directory support files in accretion-ratio totals and offsets deleted lines", () => {
+      const makeLines = (prefix: string, count: number): string =>
+        Array.from({ length: count }, (_, i) => `export const ${prefix}${i} = ${i};`).join("\n") + "\n";
+
+      const bloated = makeRepo({
+        ".mstarc": "[testing]\nratchet=error\naccretion_ratio=error\nmax_test_to_prod_ratio=1.5\n",
+        "packages/cli/test/harness.ts": makeLines("old", 10),
+        "packages/cli/src/app.ts": makeLines("base", 10),
+      });
+      commitChanges(bloated.root, {
+        "packages/cli/test/harness.ts": makeLines("old", 10) + makeLines("h", 120),
+        "packages/cli/src/app.ts": makeLines("base", 10) + makeLines("p", 20),
+      });
+      const bloatedRes = runCli(bloated.root, ["lint", "--type", "test-hygiene", "--diff-base", bloated.baseSha]);
+      expect(bloatedRes.exitCode).toBe(1);
+      expect(violationCodes(bloatedRes.envelope)).toEqual(["lint.test-hygiene.accretion-ratio"]);
+
+      const offset = makeRepo({
+        ".mstarc": "[testing]\nratchet=error\naccretion_ratio=error\nmax_test_to_prod_ratio=1.5\n",
+        "packages/cli/test/harness.ts": makeLines("old", 100),
+        "packages/cli/src/app.ts": makeLines("base", 10),
+      });
+      commitChanges(offset.root, {
+        "packages/cli/test/harness.ts": makeLines("h", 120),
+        "packages/cli/src/app.ts": makeLines("base", 10) + makeLines("p", 20),
+      });
+      const offsetRes = runCli(offset.root, ["lint", "--type", "test-hygiene", "--diff-base", offset.baseSha]);
+      expect(offsetRes.exitCode).toBe(0);
+      expect(offsetRes.envelope?.status).toBe("ok");
+    }, CLI_TEST_TIMEOUT_MS);
+
     test("handles mixed error and warn modes accurately across exit code and stderr", () => {
       const bloated = Array.from({ length: 1501 }, (_, i) => `export const b${i} = ${i};`).join("\n") + "\n";
       const mixed = makeRepo({
