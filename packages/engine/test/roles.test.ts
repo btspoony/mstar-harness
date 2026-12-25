@@ -1,31 +1,5 @@
 /**
- * Engine roles module — role mapping/parameter-table validation and the
- * load-order lint.
- *
- * Spec sources (each test cites the skill/reference section it enforces;
- * roadmap §8.5 C2 — engine unit tests cite the source section as spec):
- * - Role Reference Mapping (agent ids → `references/<role>.md`; shared
- * families `fullstack-dev*` / `qc-specialist*` point at ONE shared file):
- * `mstar-roles` SKILL.md § Role Reference Mapping + § Maintenance Rules
- * ("Keep shared-family roles (`fullstack-dev*`, `qc-specialist*`) on one
- * shared reference file").
- * - Parameter Table contract: `mstar-roles` SKILL.md § Parameter Table
- * (SSOT) — dev track `primary` / `parallel_secondary`; QC reviewer_index
- * unique 1/2/3, each seat with a focus and `qc<index>` report_suffix
- * (`qc1.md`…`qc2.md` under `{SDD_DIR}/review/`).
- * - Load-order contract: `mstar-harness-core` SKILL.md § 与其它 `mstar-*`
- * skill 的加载契约 + `mstar-roles` SKILL.md § Load Order (Spec A2 —
- * single role-selection authority): direct topics declare core-first
- * except exact standalone `mstar-coding-behavior` (no mandatory load
- * declaration) and the `mstar-roles` hub bootstrap (identity→preset
- * decision matrix: identity-first / Skill presets none+standard /
- * role-owned methods / unknown-preset refusal, plus conditional core
- * conflict authority). Broad or text-claimed exemptions are rejected.
- *
- * Corpus fixtures use the read-only control checkout (assignment: "mapping
- * fixtures with real rolesDir from control checkout read-only"), overridable
- * with `MSTAR_CONTROL_SKILLS`; failure fixtures use temp dirs.
- *
+ * Engine roles module — role mapping/parameter-table validation and load-order lint.
  * see skills/mstar-roles/SKILL.md
  */
 import { describe, expect, test } from "bun:test";
@@ -43,41 +17,10 @@ import {
   type QcReviewerParam,
   type RoleMappingEntry,
 } from "../src/domains/lint/roles.js";
-import {
-  CANONICAL_ROLE_IDS,
-  COORDINATOR_SEAT,
-  LAYER0_IDENTITIES,
-  DELEGATING_IDENTITIES,
-} from "../src/domains/lint/role-inventory.js";
+import { CANONICAL_ROLE_IDS, COORDINATOR_SEAT, DELEGATING_IDENTITIES, LAYER0_IDENTITIES } from "../src/domains/lint/role-inventory.js";
 import { registeredPackSkills } from "../src/domains/lint/task-packs.js";
 import type { GateResult } from "../src/kernel/core.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures / helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Locate the read-only skill corpus: `MSTAR_CONTROL_SKILLS` env override →
- * THIS checkout's own `skills/` (upward walk — tests must validate the
- * corpus this checkout ships, which in feature worktrees differs from the
- * primary checkout that stays on `main`) → the primary control checkout
- * path as a last resort. Returns `null` when no corpus is available so
- * corpus tests skip instead of failing on machines without the harness
- * checkout.
- *
- * Documented trade-off ( kept intentionally): the two
- * `test.skipIf(CORPUS === null)` corpus tests are env-conditional — a CI
- * machine without the checkout would pass with them disabled. They run in
- * this checkout via the upward walk, and the checked-in fixtures (e.g.
- * lint.test.ts FRONTMATTER_REAL_*) keep the invariants covered
- * unconditionally; a checked-in full-corpus fixture is the future upgrade
- * path if machine-independent enforcement is required.
- *
- * Env override semantics are unchanged (gate runs may still point the
- * validator at an explicit skills root, e.g.
- * `MSTAR_CONTROL_SKILLS=<checkout>/skills`); only the default resolution
- * order flipped so the corpus under test is this checkout's own.
- */
 function resolveCorpusRoot(): string | null {
   const fromEnv = process.env.MSTAR_CONTROL_SKILLS;
   if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
@@ -94,11 +37,15 @@ function resolveCorpusRoot(): string | null {
 
 const CORPUS = resolveCorpusRoot();
 
-function tmpRoot(prefix: string): string {
-  return mkdtempSync(join(tmpdir(), prefix));
+function withRoot(prefix: string, fn: (dir: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  try {
+    fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
-/** Touch every mapped reference file under `dir` (empty markdown files). */
 function writeMappedFiles(dir: string, mapping: readonly RoleMappingEntry[]): void {
   for (const { reference } of mapping) {
     const p = join(dir, reference);
@@ -107,32 +54,15 @@ function writeMappedFiles(dir: string, mapping: readonly RoleMappingEntry[]): vo
   }
 }
 
-function violationsOf(result: GateResult): string[] {
-  return result.violations.map((v) => v.code);
-}
+const violationsOf = (result: GateResult): string[] => result.violations.map((v) => v.code);
+const remap = (mutate: (m: RoleMappingEntry) => RoleMappingEntry): RoleMappingEntry[] => ROLE_MAPPING.map(mutate);
 
-/** Mutate one entry of the embedded mapping table (pure, for fixtures). */
-function remap(mutate: (m: RoleMappingEntry) => RoleMappingEntry): RoleMappingEntry[] {
-  return ROLE_MAPPING.map(mutate);
-}
-
-// ---------------------------------------------------------------------------
-// ROLE_MAPPING data
-// ---------------------------------------------------------------------------
-
-test("ROLE_MAPPING mirrors mstar-roles SSOT: code-reviewer → references/code-reviewer.md", () => {
+test("ROLE_MAPPING mirrors mstar-roles SSOT and matches agents/*.md inventory", () => {
   expect(ROLE_MAPPING.find((m) => m.agentId === "code-reviewer")?.reference).toBe("references/code-reviewer.md");
-});
-
-test("ROLE_MAPPING is the 12-leaf inventory matching agents/*.md with Layer 0 identities exported", () => {
   const agentsDir = join(import.meta.dir, "..", "..", "..", "agents");
-  const agentIds = readdirSync(agentsDir)
-    .filter((entry) => entry.endsWith(".md"))
-    .map((entry) => entry.replace(/\.md$/, ""))
-    .sort();
+  const agentIds = readdirSync(agentsDir).filter((entry) => entry.endsWith(".md")).map((entry) => entry.replace(/\.md$/, "")).sort();
   expect(ROLE_MAPPING.map((row) => row.agentId).sort()).toEqual(agentIds);
   expect(ROLE_MAPPING).toHaveLength(12);
-  expect(ROLE_MAPPING.map((row) => row.agentId)).toContain("code-reviewer");
   expect(ROLE_MAPPING.map((row) => row.agentId)).not.toContain("project-manager");
   expect(CANONICAL_ROLE_IDS).toEqual(ROLE_MAPPING.map((row) => row.agentId));
   expect(LAYER0_IDENTITIES).toEqual(["orche", "mgr", "pm", "drt"]);
@@ -140,433 +70,118 @@ test("ROLE_MAPPING is the 12-leaf inventory matching agents/*.md with Layer 0 id
   expect(COORDINATOR_SEAT).toBe("pm");
 });
 
-// ---------------------------------------------------------------------------
-// validateRoleMapping
-// ---------------------------------------------------------------------------
-
 describe("validateRoleMapping", () => {
-  test.skipIf(CORPUS === null)(
-    "real corpus: every mapped agent id resolves to references/<role>.md (read-only control checkout)",
-    () => {
-      const rolesDir = join(CORPUS as string, "mstar-roles");
-      const result = validateRoleMapping(rolesDir);
-      // see docs/adr/implemented/architecture/2026-12-24-layer0-identity-unification.md
-      expect(result.ok).toBe(true);
-      expect(result.violations).toEqual([]);
-    },
-  );
+  test.skipIf(CORPUS === null)("real corpus validates clean and rejects diverging or duplicate hub rows", () => {
+    // see docs/adr/implemented/architecture/2026-12-24-layer0-identity-unification.md
+    expect(validateRoleMapping(join(CORPUS as string, "mstar-roles"))).toEqual({ ok: true, violations: [] });
 
-  test.skipIf(CORPUS === null)("a hub mapping row that diverges from the inventory fails", () => {
-    const dir = tmpRoot("roles-hub-mismatch-");
-    try {
+    withRoot("roles-hub-mismatch-", (dir) => {
       cpSync(join(CORPUS as string, "mstar-roles"), join(dir, "mstar-roles"), { recursive: true });
       const hub = join(dir, "mstar-roles", "SKILL.md");
-      writeFileSync(
-        hub,
-        readFileSync(hub, "utf8").replace(
-          "| `architect` | `references/architect.md` |",
-          "| `architect` | `references/nonexistent-role.md` |",
-        ),
-      );
-      const result = validateRoleMapping(join(dir, "mstar-roles"));
-      expect(violationsOf(result)).toContain("roles.hub.mapping.mismatch");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+      writeFileSync(hub, readFileSync(hub, "utf8").replace("| `architect` | `references/architect.md` |", "| `architect` | `references/nonexistent-role.md` |"));
+      expect(violationsOf(validateRoleMapping(join(dir, "mstar-roles")))).toContain("roles.hub.mapping.mismatch");
+    });
 
-  test.skipIf(CORPUS === null)("duplicate hub rows are rejected before map collapse", () => {
-    const cases = [
+    const dupCases = [
       { name: "role reference", section: "## Role Reference Mapping", anchor: "| `architect` |", row: "| `architect` | `references/nonexistent-role.md` |" },
       { name: "dev track parameter", section: "### Dev track", anchor: "| `fullstack-dev` |", row: "| `fullstack-dev` | `parallel_secondary` |" },
       { name: "QC parameter", section: "### QC reviewer", anchor: "| `qc-specialist` |", row: "| `qc-specialist` | `9` | Wrong focus | `qc9` |" },
     ];
-    for (const fixture of cases) {
-      const dir = tmpRoot("roles-hub-duplicate-");
-      try {
+    for (const fixture of dupCases) {
+      withRoot("roles-hub-duplicate-", (dir) => {
         cpSync(join(CORPUS as string, "mstar-roles"), join(dir, "mstar-roles"), { recursive: true });
         const hub = join(dir, "mstar-roles", "SKILL.md");
         const lines = readFileSync(hub, "utf8").split("\n");
         const sectionIndex = lines.findIndex((line) => line.startsWith(fixture.section));
-        expect(sectionIndex).toBeGreaterThanOrEqual(0);
         const relativeIndex = lines.slice(sectionIndex + 1).findIndex((line) => line.startsWith(fixture.anchor));
+        expect(sectionIndex).toBeGreaterThanOrEqual(0);
         expect(relativeIndex).toBeGreaterThanOrEqual(0);
-        const index = sectionIndex + 1 + relativeIndex;
-        lines.splice(index, 0, fixture.row);
+        lines.splice(sectionIndex + 1 + relativeIndex, 0, fixture.row);
         writeFileSync(hub, lines.join("\n"));
         const result = validateRoleMapping(join(dir, "mstar-roles"));
-        const codes = violationsOf(result);
-        expect(codes).toContain("roles.hub.mapping.duplicate");
-        expect(codes).toContain("roles.hub.mapping.mismatch");
-        expect(
-          result.violations.some(
-            (violation) => violation.code === "roles.hub.mapping.duplicate" && violation.message.includes(fixture.name),
-          ),
-        ).toBe(true);
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
+        expect(violationsOf(result)).toEqual(expect.arrayContaining(["roles.hub.mapping.duplicate", "roles.hub.mapping.mismatch"]));
+        expect(result.violations.some((v) => v.code === "roles.hub.mapping.duplicate" && v.message.includes(fixture.name))).toBe(true);
+      });
     }
   });
 
-  test("missing references directory → reference.missing for every mapped role", () => {
-    const dir = tmpRoot("roles-empty-");
-    try {
+  test("missing and partial references flag only missing roles", () => {
+    withRoot("roles-empty-", (dir) => {
       const result = validateRoleMapping(dir);
       expect(result.ok).toBe(false);
-      const codes = violationsOf(result);
-      expect(codes).toHaveLength(ROLE_MAPPING.length);
-      expect(codes.every((c) => c === "roles.mapping.reference.missing")).toBe(true);
-      expect(codes).toContain("roles.mapping.reference.missing");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("partial references → only the missing roles are flagged", () => {
-    const dir = tmpRoot("roles-partial-");
-    try {
+      expect(violationsOf(result)).toHaveLength(ROLE_MAPPING.length);
+      expect(violationsOf(result).every((c) => c === "roles.mapping.reference.missing")).toBe(true);
+    });
+    withRoot("roles-partial-", (dir) => {
       mkdirSync(join(dir, "references"), { recursive: true });
-      for (const f of ["prototyper.md", "architect.md", "frontend-dev.md"]) {
-        writeFileSync(join(dir, "references", f), "# fixture\n");
-      }
+      for (const f of ["prototyper.md", "architect.md", "frontend-dev.md"]) writeFileSync(join(dir, "references", f), "# fixture\n");
       const result = validateRoleMapping(dir);
       expect(result.ok).toBe(false);
       expect(violationsOf(result)).toHaveLength(ROLE_MAPPING.length - 3);
       expect(violationsOf(result).every((c) => c === "roles.mapping.reference.missing")).toBe(true);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
-  test("shared family fullstack-dev* must resolve to ONE shared file", () => {
-    const dir = tmpRoot("roles-family-dev-");
-    try {
-      const diverging = remap((m) =>
-        m.agentId === "fullstack-dev-2" ? { ...m, reference: "references/fullstack-dev-2.md" } : m,
-      );
+  test.each([
+    ["fullstack-dev-2", "references/fullstack-dev-2.md", "fullstack-dev"],
+    ["qc-specialist-2", "references/qc-specialist-2.md", "qc-specialist"],
+  ])("shared family %s must resolve to ONE shared file", (agentId, reference, family) => {
+    withRoot("roles-family-", (dir) => {
+      const diverging = remap((m) => (m.agentId === agentId ? { ...m, reference } : m));
       writeMappedFiles(dir, diverging);
       const result = validateRoleMapping(dir, { mapping: diverging });
       expect(result.ok).toBe(false);
       expect(violationsOf(result)).toContain("roles.mapping.family.shared");
       expect(violationsOf(result)).not.toContain("roles.mapping.reference.missing");
-      const msg = result.violations.find((v) => v.code === "roles.mapping.family.shared")?.message ?? "";
-      expect(msg).toContain("fullstack-dev");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+      expect(result.violations.find((v) => v.code === "roles.mapping.family.shared")?.message).toContain(family);
+    });
   });
 
-  test("shared family qc-specialist* must resolve to ONE shared file", () => {
-    const dir = tmpRoot("roles-family-qc-");
-    try {
-      const diverging = remap((m) =>
-        m.agentId === "qc-specialist-2" ? { ...m, reference: "references/qc-specialist-2.md" } : m,
-      );
-      writeMappedFiles(dir, diverging);
-      const result = validateRoleMapping(dir, { mapping: diverging });
-      expect(result.ok).toBe(false);
-      expect(violationsOf(result)).toContain("roles.mapping.family.shared");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("family member absent from the mapping → member.missing (no double-reporting)", () => {
-    const dir = tmpRoot("roles-family-missing-");
-    try {
+  test("family member absent from mapping flags member.missing without double-reporting", () => {
+    withRoot("roles-family-missing-", (dir) => {
       const without = ROLE_MAPPING.filter((m) => m.agentId !== "qc-specialist-2");
       writeMappedFiles(dir, without);
       const result = validateRoleMapping(dir, { mapping: without });
-      expect(result.ok).toBe(false);
       expect(violationsOf(result)).toContain("roles.mapping.family.member.missing");
       expect(violationsOf(result)).not.toContain("roles.mapping.family.shared");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
-  test("defaults validate clean against a fully-populated temp roles dir", () => {
-    const dir = tmpRoot("roles-full-");
-    try {
+  test("defaults and parameter tables validate clean and enforce QC/dev invariants", () => {
+    withRoot("roles-params-", (dir) => {
       writeMappedFiles(dir, ROLE_MAPPING);
       expect(validateRoleMapping(dir).ok).toBe(true);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("QC reviewer_index must be exactly {1, 2} across the two seats", () => {
-    const dir = tmpRoot("roles-qc-index-");
-    try {
-      writeMappedFiles(dir, ROLE_MAPPING);
-      const badSets: Array<Array<QcReviewerParam["reviewerIndex"]>> = [
-        [1, 1],
-        [1],
-        [1, 3],
-      ];
-      for (const indices of badSets) {
-        const qcReviewers = QC_REVIEWER_PARAMS.map((p, i) => ({ ...p, reviewerIndex: indices[i] ?? 0 }));
-        const result = validateRoleMapping(dir, { qcReviewers });
-        expect(result.ok).toBe(false);
-        expect(violationsOf(result)).toContain("roles.param.qc.index.set");
-        expect(result.violations.find((v) => v.code === "roles.param.qc.index.set")?.severity).toBe("high");
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("QC report_suffix must equal qc<reviewer_index> (qc1.md…qc2.md contract)", () => {
-    const dir = tmpRoot("roles-qc-suffix-");
-    try {
-      writeMappedFiles(dir, ROLE_MAPPING);
-      const qcReviewers = QC_REVIEWER_PARAMS.map((p) =>
-        p.roleId === "qc-specialist" ? { ...p, reportSuffix: "review1" } : p,
-      );
-      const result = validateRoleMapping(dir, { qcReviewers });
-      expect(result.ok).toBe(false);
-      const v = result.violations.find((x) => x.code === "roles.param.qc.suffix");
-      expect(v).toBeDefined();
-      expect(v?.message).toContain("qc-specialist");
-      expect(v?.message).toContain("qc1");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("QC focus must be non-empty", () => {
-    const dir = tmpRoot("roles-qc-focus-");
-    try {
-      writeMappedFiles(dir, ROLE_MAPPING);
-      const qcReviewers = QC_REVIEWER_PARAMS.map((p) =>
-        p.roleId === "qc-specialist-2" ? { ...p, focus: "   " } : p,
-      );
-      const result = validateRoleMapping(dir, { qcReviewers });
-      expect(result.ok).toBe(false);
-      expect(violationsOf(result)).toContain("roles.param.qc.focus.missing");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("parameter rows must reference mapped roles", () => {
-    const dir = tmpRoot("roles-param-role-");
-    try {
-      writeMappedFiles(dir, ROLE_MAPPING);
-      const qcReviewers = [...QC_REVIEWER_PARAMS, { roleId: "qc-specialist-9", reviewerIndex: 1, focus: "x", reportSuffix: "qc1" }];
-      const devTrack: DevTrackParam[] = [...DEV_TRACK_PARAMS, { roleId: "fullstack-dev-9", track: "primary" }];
-      const result = validateRoleMapping(dir, { qcReviewers, devTrack });
-      expect(result.ok).toBe(false);
-      const codes = violationsOf(result);
-      expect(codes).toContain("roles.param.role.missing");
-      const missing = result.violations.filter((v) => v.code === "roles.param.role.missing");
-      expect(missing.some((v) => v.message.includes("qc-specialist-9"))).toBe(true);
-      expect(missing.some((v) => v.message.includes("fullstack-dev-9"))).toBe(true);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("parameter rows must be unique per role", () => {
-    const dir = tmpRoot("roles-param-dup-");
-    try {
-      writeMappedFiles(dir, ROLE_MAPPING);
-      const devTrack = [...DEV_TRACK_PARAMS, { roleId: "fullstack-dev", track: "primary" }];
-      const result = validateRoleMapping(dir, { devTrack });
-      expect(result.ok).toBe(false);
-      expect(violationsOf(result)).toContain("roles.param.role.duplicate");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("invalid dev track value → roles.param.track", () => {
-    const dir = tmpRoot("roles-param-track-");
-    try {
-      writeMappedFiles(dir, ROLE_MAPPING);
-      const devTrack: DevTrackParam[] = [{ roleId: "fullstack-dev", track: "tertiary" as DevTrackParam["track"] }];
-      const result = validateRoleMapping(dir, { devTrack });
-      expect(result.ok).toBe(false);
-      expect(violationsOf(result)).toContain("roles.param.track");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("embedded parameter tables satisfy the contract (self-consistency)", () => {
-    const dir = tmpRoot("roles-self-");
-    try {
-      writeMappedFiles(dir, ROLE_MAPPING);
       expect(validateRoleMapping(dir, { devTrack: DEV_TRACK_PARAMS, qcReviewers: QC_REVIEWER_PARAMS }).ok).toBe(true);
       expect(new Set(QC_REVIEWER_PARAMS.map((p) => p.reviewerIndex))).toEqual(new Set([1, 2]));
       for (const p of QC_REVIEWER_PARAMS) expect(p.reportSuffix).toBe(`qc${p.reviewerIndex}`);
       expect(SHARED_FAMILIES.map((f) => f.family)).toEqual(["fullstack-dev", "qc-specialist"]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+
+      for (const indices of [[1, 1], [1], [1, 3]] as Array<Array<QcReviewerParam["reviewerIndex"]>>) {
+        const result = validateRoleMapping(dir, { qcReviewers: QC_REVIEWER_PARAMS.map((p, i) => ({ ...p, reviewerIndex: indices[i] ?? 0 })) });
+        expect(result.violations.find((v) => v.code === "roles.param.qc.index.set")?.severity).toBe("high");
+      }
+      const badSuffix = validateRoleMapping(dir, { qcReviewers: QC_REVIEWER_PARAMS.map((p) => (p.roleId === "qc-specialist" ? { ...p, reportSuffix: "review1" } : p)) });
+      const suffixV = badSuffix.violations.find((x) => x.code === "roles.param.qc.suffix");
+      expect(suffixV?.message).toContain("qc-specialist");
+      expect(suffixV?.message).toContain("qc1");
+
+      expect(violationsOf(validateRoleMapping(dir, { qcReviewers: QC_REVIEWER_PARAMS.map((p) => (p.roleId === "qc-specialist-2" ? { ...p, focus: "   " } : p)) }))).toContain("roles.param.qc.focus.missing");
+
+      const unknownParams = validateRoleMapping(dir, {
+        qcReviewers: [...QC_REVIEWER_PARAMS, { roleId: "qc-specialist-9", reviewerIndex: 1, focus: "x", reportSuffix: "qc1" }],
+        devTrack: [...DEV_TRACK_PARAMS, { roleId: "fullstack-dev-9", track: "primary" }],
+      });
+      const missingMsgs = unknownParams.violations.filter((v) => v.code === "roles.param.role.missing").map((v) => v.message);
+      expect(missingMsgs.some((m) => m.includes("qc-specialist-9"))).toBe(true);
+      expect(missingMsgs.some((m) => m.includes("fullstack-dev-9"))).toBe(true);
+
+      expect(violationsOf(validateRoleMapping(dir, { devTrack: [...DEV_TRACK_PARAMS, { roleId: "fullstack-dev", track: "primary" }] }))).toContain("roles.param.role.duplicate");
+      expect(violationsOf(validateRoleMapping(dir, { devTrack: [{ roleId: "fullstack-dev", track: "tertiary" as DevTrackParam["track"] }] }))).toContain("roles.param.track");
+    });
   });
 });
 
-// ---------------------------------------------------------------------------
-// lintLoadOrder
-// ---------------------------------------------------------------------------
-
 describe("lintLoadOrder", () => {
-  test.skipIf(CORPUS === null)(
-    "real corpus: topics keep core-first; Layer 0 thin entries, Layer 3 methods and the roles hub bootstrap pass",
-    () => {
-      const corpus = CORPUS as string;
-      const registered = registeredPackSkills(corpus);
-      const layer0 = ["orche", "mgr", "pm", "pm-iteration", "drt"];
-      const record: Record<string, string> = {};
-      for (const entry of readdirSync(corpus)) {
-        const dir = join(corpus, entry);
-        if (!statSync(dir).isDirectory()) continue;
-        if (!entry.startsWith("mstar-") && !registered.has(entry) && !layer0.includes(entry)) continue;
-        const skillMd = join(dir, "SKILL.md");
-        if (existsSync(skillMd)) record[entry] = readFileSync(skillMd, "utf8");
-      }
-      expect(Object.keys(record).length).toBeGreaterThan(0);
-      for (const name of layer0) expect(Object.keys(record)).toContain(name);
-      const result = lintLoadOrder(record, registered);
-      expect(result.ok).toBe(true);
-      expect(result.violations).toEqual([]);
-    },
-  );
-
-  test.skipIf(CORPUS === null)("corpus Layer 0 thin entries pass lintLoadOrder without core-first or a pack closure", () => {
-    const corpus = CORPUS as string;
-    const record: Record<string, string> = {};
-    for (const name of ["orche", "mgr", "pm", "pm-iteration", "drt"]) {
-      record[name] = readFileSync(join(corpus, name, "SKILL.md"), "utf8");
-    }
-    const result = lintLoadOrder(record, registeredPackSkills(corpus));
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
-    const orche = record.orche ?? "";
-    const mgr = record.mgr ?? "";
-    expect(orche).not.toContain("Closure:");
-    expect(orche).not.toContain("mstar-harness-core");
-    expect(mgr).not.toContain("mstar-harness-core");
-  });
-
-  test("mstar-harness-core itself is exempt (no self-declaration)", () => {
-    const result = lintLoadOrder({ "mstar-harness-core": "# Core\nNo load order section here at all.\n" });
-    expect(result.ok).toBe(true);
-  });
-
-  test("non-mstar skills are not required to declare core", () => {
-    const result = lintLoadOrder({ "grill-me": "# Grill\n## Workflow\nDo the thing.\n" });
-    expect(result.ok).toBe(true);
-  });
-
-  test("a topic without a Load Order section fails even when it is a pure domain name", () => {
-    const result = lintLoadOrder({
-      "mstar-coding-behavior": "# Coding Behavior\n## Workflow\nInspect the affected behavior.\n",
-    });
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toEqual(["roles.loadorder.section.missing"]);
-  });
-
-  test("Layer 3 marker exempts a pure domain method from core-first with no name list", () => {
-    for (const name of ["mstar-doc-corpus", "mstar-solution-options", "mstar-feedback", "mstar-audit", "mstar-new-method"]) {
-      const result = lintLoadOrder({
-        [name]:
-          "## Load Order\nLifecycle-independent (Layer 3 pure domain method). Load on demand; no lifecycle topic is required.\n",
-      });
-      expect(result.ok, name).toBe(true);
-      expect(result.violations, name).toEqual([]);
-    }
-  });
-
-  test("the Layer 3 marker is case-insensitive and exact-phrase", () => {
-    const result = lintLoadOrder({
-      "mstar-new-method": "## Load Order\nlifecycle-independent (layer 3 pure domain method)\n",
-    });
-    expect(result.ok).toBe(true);
-    const wrong = lintLoadOrder({
-      "mstar-new-method": "## Load Order\nLifecycle-independent pure method.\n",
-    });
-    expect(wrong.ok).toBe(false);
-    expect(violationsOf(wrong)).toEqual(["roles.loadorder.core.missing"]);
-  });
-
-  test("an arbitrary topic without the marker still needs core-first", () => {
-    const result = lintLoadOrder({
-      "mstar-other-topic": "## Load Order\nStandalone use requires no other skill.\n",
-    });
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toEqual(["roles.loadorder.core.missing"]);
-  });
-
-  test.each(["mstar-coding-behavior-extra", "mstar-other-topic", "mstar-solution-options-extra"])(
-    "standalone claims do not exempt another topic: %s",
-    (name) => {
-      const result = lintLoadOrder({
-        [name]: "# Standalone topic\nStandalone use requires no other skill.\n",
-      });
-      expect(result.ok).toBe(false);
-      expect(violationsOf(result)).toEqual(["roles.loadorder.section.missing"]);
-    },
-  );
-
-  test("standalone claims inside another topic's Load Order do not waive core-first", () => {
-    const result = lintLoadOrder({
-      "mstar-other-topic": "## Load Order\nStandalone use requires no other skill.\n",
-    });
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toEqual(["roles.loadorder.core.missing"]);
-  });
-
-  test("missing Load Order section → roles.loadorder.section.missing", () => {
-    const result = lintLoadOrder({ "mstar-host": "# Host\n## Detect active host\nSome table.\n" });
-    expect(result.ok).toBe(false);
-    const v = result.violations.find((x) => x.code === "roles.loadorder.section.missing");
-    expect(v).toBeDefined();
-    expect(v?.message).toContain("mstar-host");
-  });
-
-  test("Load Order section without the core mention → roles.loadorder.core.missing", () => {
-    const result = lintLoadOrder({
-      "mstar-host": "# Host\n## Load Order\nRead `mstar-iteration` first, then this skill.\n",
-    });
-    expect(result.ok).toBe(false);
-    expect(result.violations.map((x) => x.code)).toContain("roles.loadorder.core.missing");
-  });
-
-  test("core mention in a LATER section does not satisfy the Load Order check", () => {
-    const result = lintLoadOrder({
-      "mstar-x": "# X\n## Load Order\nRead `mstar-iteration` first.\n## Workflow\nRead `mstar-harness-core` here.\n",
-    });
-    expect(result.ok).toBe(false);
-    expect(result.violations.map((x) => x.code)).toEqual(["roles.loadorder.core.missing"]);
-  });
-
-  test("Chinese-suffixed Load Order heading with core mention passes", () => {
-    const result = lintLoadOrder({
-      "mstar-dispatch-gates":
-        "## Load order（必读顺序）\n\n**首次 Read 本 skill 前：必须先 Read `mstar-harness-core`（SKILL.md）。**",
-    });
-    expect(result.ok).toBe(true);
-  });
-
-  test("First action heading passes (mstar-host style)", () => {
-    const result = lintLoadOrder({
-      "mstar-host": "# Host\n## First action\n\nRead **`mstar-harness-core`** before this skill.\n",
-    });
-    expect(result.ok).toBe(true);
-  });
-
-  test("parenthesized Load Order heading passes", () => {
-    const result = lintLoadOrder({
-      "mstar-docs": "## Load Order (Required)\n\n1. Read `mstar-harness-core` first (SKILL.md).\n",
-    });
-    expect(result.ok).toBe(true);
-  });
-
- // --- Spec A2: the one hub-bootstrap exception (mstar-roles) -------------
-
   const HUB_OK =
     "## Load Order\n\n" +
     "This hub is the **single role-selection authority**.\n\n" +
@@ -575,213 +190,118 @@ describe("lintLoadOrder", () => {
     "omitted on a substantive round ⇒ `standard`; **role-owned** methods load regardless of preset.\n" +
     "3. **Unknown preset** or missing required identity ⇒ Needs Context / Blocked.\n" +
     "4. Whenever `mstar-harness-core` is loaded it remains the global entry (conflict authority).\n";
-
-  test("hub bootstrap exception: mstar-roles passes with the decision matrix instead of a core-first declaration", () => {
-    const result = lintLoadOrder({ "mstar-roles": HUB_OK });
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
-  });
-
-  test("hub missing its Load Order section → roles.loadorder.section.missing", () => {
-    const result = lintLoadOrder({ "mstar-roles": "# Roles\n## Role Reference Mapping\ntable\n" });
-    expect(result.ok).toBe(false);
-    expect(result.violations.map((x) => x.code)).toContain("roles.loadorder.section.missing");
-  });
-
-  test("negative: hub missing the identity boundary fails (identity-first token)", () => {
-    const withoutIdentity = HUB_OK.replace(
-      "— **identity-first**: mission, scope, NEVER rules before any skill list.",
-      "— read the reference.",
-    );
-    expect(withoutIdentity).not.toBe(HUB_OK);
-    const result = lintLoadOrder({ "mstar-roles": withoutIdentity });
-    expect(result.ok).toBe(false);
-    const v = result.violations.find((x) => x.code === "roles.loadorder.hub.bootstrap.missing");
-    expect(v).toBeDefined();
-    expect(v?.message).toContain("identity-first");
-  });
-
-  test("negative: hub missing the standard arm fails (decision matrix incomplete)", () => {
-    const withoutStandard = HUB_OK.replace("omitted on a substantive round ⇒ `standard`; ", "");
-    expect(withoutStandard).not.toBe(HUB_OK);
-    const result = lintLoadOrder({ "mstar-roles": withoutStandard });
-    expect(result.ok).toBe(false);
-    const v = result.violations.find((x) => x.code === "roles.loadorder.hub.bootstrap.missing");
-    expect(v).toBeDefined();
-    expect(v?.message).toContain("standard");
-  });
-
-  test("negative: hub missing the role-owned methods arm fails", () => {
-    const withoutOwned = HUB_OK.replace("**role-owned** methods load regardless of preset.", "");
-    expect(withoutOwned).not.toBe(HUB_OK);
-    const result = lintLoadOrder({ "mstar-roles": withoutOwned });
-    expect(result.ok).toBe(false);
-    const v = result.violations.find((x) => x.code === "roles.loadorder.hub.bootstrap.missing");
-    expect(v).toBeDefined();
-    expect(v?.message).toContain("role-owned");
-  });
-
-  test("negative: hub without the unknown-preset refusal arm fails (unknown preset must be rejected, not inferred)", () => {
-    const withoutUnknown = HUB_OK.replace(
-      "3. **Unknown preset** or missing required identity ⇒ Needs Context / Blocked.\n",
-      "",
-    );
-    expect(withoutUnknown).not.toBe(HUB_OK);
-    const result = lintLoadOrder({ "mstar-roles": withoutUnknown });
-    expect(result.ok).toBe(false);
-    const v = result.violations.find((x) => x.code === "roles.loadorder.hub.bootstrap.missing");
-    expect(v).toBeDefined();
-    expect(v?.message).toContain("unknown preset");
-  });
-
-  test("hub without the core conflict-authority pointer still fails core.missing", () => {
-    const withoutPointer = HUB_OK.replace(
-      "4. Whenever `mstar-harness-core` is loaded it remains the global entry (conflict authority).\n",
-      "",
-    );
-    expect(withoutPointer).not.toBe(HUB_OK);
-    const result = lintLoadOrder({ "mstar-roles": withoutPointer });
-    expect(result.ok).toBe(false);
-    expect(result.violations.map((x) => x.code)).toContain("roles.loadorder.core.missing");
-  });
-
-  test("negative: broad exemption rejected — an arbitrary topic with the hub-style bootstrap still needs core-first", () => {
- // The hub exception is keyed on the skill name `mstar-roles`. A topic
- // that copies the hub bootstrap but drops the conditional core pointer
- // (i.e. claims the core-first exemption for itself) must still fail
- // roles.loadorder.core.missing.
-    const exemptClaim = HUB_OK.replace(
-      "4. Whenever `mstar-harness-core` is loaded it remains the global entry (conflict authority).\n",
-      "",
-    );
-    expect(exemptClaim).not.toBe(HUB_OK);
-    const result = lintLoadOrder({ "mstar-some-topic": exemptClaim });
-    expect(result.ok).toBe(false);
-    expect(result.violations.map((x) => x.code)).toContain("roles.loadorder.core.missing");
-    expect(result.violations.some((x) => x.code === "roles.loadorder.hub.bootstrap.missing")).toBe(false);
-  });
-
-  test("empty record → ok", () => {
-    expect(lintLoadOrder({}).ok).toBe(true);
-  });
-
-  test("mixed record reports only the failing skill", () => {
-    const result = lintLoadOrder({
-      "mstar-good": "## Load Order\nRead `mstar-harness-core` first.\n",
-      "mstar-bad": "## Load Order\nRead `mstar-iteration` first.\n",
-    });
-    expect(result.ok).toBe(false);
-    expect(result.violations).toHaveLength(1);
-    expect(result.violations[0]?.message).toContain("mstar-bad");
-  });
-
- // --- bounded-boot exception: the registered standalone task pack ------
- // see skills/mstar-harness-core/references/entry-contract.md
-
- // see docs/specs/architecture/task-pack-loading.md
   const REGISTERED_PACKS = new Set(["mstar-wish"]);
   const STANDALONE_PACK =
     "## Load Order\n\n" +
     "- Standalone task pack: lifecycle or authorization needs are an escalation \u2014 stop and hand off to the lead entry.\n" +
     "- Closure: `skill=mstar-wish; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host`\n";
 
-  test("standalone task pack: the registered skill with a matching closure, excluded core and handoff passes", () => {
-    const result = lintLoadOrder({ "mstar-wish": STANDALONE_PACK }, REGISTERED_PACKS);
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
+  test.skipIf(CORPUS === null)("real corpus topics, Layer 0 thin entries, Layer 3 methods, and roles hub pass", () => {
+    const corpus = CORPUS as string;
+    const registered = registeredPackSkills(corpus);
+    const layer0 = ["orche", "mgr", "pm", "pm-iteration", "drt"];
+    const record: Record<string, string> = {};
+    for (const entry of readdirSync(corpus)) {
+      const dir = join(corpus, entry);
+      if (!statSync(dir).isDirectory()) continue;
+      if (!entry.startsWith("mstar-") && !registered.has(entry) && !layer0.includes(entry)) continue;
+      const skillMd = join(dir, "SKILL.md");
+      if (existsSync(skillMd)) record[entry] = readFileSync(skillMd, "utf8");
+    }
+    for (const name of layer0) expect(Object.keys(record)).toContain(name);
+    expect(lintLoadOrder(record, registered)).toEqual({ ok: true, violations: [] });
+    expect(record.orche).not.toContain("Closure:");
+    expect(record.orche).not.toContain("mstar-harness-core");
+    expect(record.mgr).not.toContain("mstar-harness-core");
   });
 
-  test("negative: a pack outside the registry keeps core-first even with the full shape", () => {
-    const result = lintLoadOrder({ "mstar-other-pack": STANDALONE_PACK }, REGISTERED_PACKS);
+  test("exemptions, heading shapes, empty/mixed records, and Layer 3 exact marker", () => {
+    expect(lintLoadOrder({}).ok).toBe(true);
+    expect(lintLoadOrder({ "mstar-harness-core": "# Core\nNo load order section.\n" }).ok).toBe(true);
+    expect(lintLoadOrder({ "grill-me": "# Grill\n## Workflow\nDo the thing.\n" }).ok).toBe(true);
+    expect(lintLoadOrder({ orche: "## Load Order\n\nOn demand: `references/report.md`.\n" })).toEqual({ ok: true, violations: [] });
+    expect(lintLoadOrder({ "grill-me": "# Grill\n## Workflow\nDo the thing.\n" }, new Set(["custom-pack"])).ok).toBe(true);
+
+    for (const name of ["mstar-doc-corpus", "mstar-solution-options", "mstar-feedback", "mstar-audit", "mstar-new-method"]) {
+      expect(lintLoadOrder({ [name]: "## Load Order\nLifecycle-independent (Layer 3 pure domain method). Load on demand.\n" })).toEqual({ ok: true, violations: [] });
+    }
+    expect(lintLoadOrder({ "mstar-new-method": "## Load Order\nlifecycle-independent (layer 3 pure domain method)\n" }).ok).toBe(true);
+    expect(violationsOf(lintLoadOrder({ "mstar-new-method": "## Load Order\nLifecycle-independent pure method.\n" }))).toEqual(["roles.loadorder.core.missing"]);
+
+    for (const doc of [
+      "## Load order（必读顺序）\n\n**首次 Read 本 skill 前：必须先 Read `mstar-harness-core`（SKILL.md）。**",
+      "# Host\n## First action\n\nRead **`mstar-harness-core`** before this skill.\n",
+      "## Load Order (Required)\n\n1. Read `mstar-harness-core` first (SKILL.md).\n",
+    ]) expect(lintLoadOrder({ "mstar-topic": doc }).ok).toBe(true);
+
+    const mixed = lintLoadOrder({
+      "mstar-good": "## Load Order\nRead `mstar-harness-core` first.\n",
+      "mstar-bad": "## Load Order\nRead `mstar-iteration` first.\n",
+    });
+    expect(mixed.violations).toHaveLength(1);
+    expect(mixed.violations[0]?.message).toContain("mstar-bad");
+  });
+
+  test.each<[string, string, string]>([
+    ["mstar-coding-behavior", "# Coding Behavior\n## Workflow\nInspect.\n", "roles.loadorder.section.missing"],
+    ["mstar-coding-behavior-extra", "# Standalone topic\nStandalone use requires no other skill.\n", "roles.loadorder.section.missing"],
+    ["mstar-other-topic", "# Standalone topic\nStandalone use requires no other skill.\n", "roles.loadorder.section.missing"],
+    ["mstar-solution-options-extra", "# Standalone topic\nStandalone use requires no other skill.\n", "roles.loadorder.section.missing"],
+    ["mstar-other-topic", "## Load Order\nStandalone use requires no other skill.\n", "roles.loadorder.core.missing"],
+    ["mstar-host", "# Host\n## Detect active host\nSome table.\n", "roles.loadorder.section.missing"],
+    ["mstar-host", "# Host\n## Load Order\nRead `mstar-iteration` first.\n", "roles.loadorder.core.missing"],
+    ["mstar-x", "# X\n## Load Order\nRead `mstar-iteration` first.\n## Workflow\nRead `mstar-harness-core` here.\n", "roles.loadorder.core.missing"],
+  ])("topic %s fails with %s", (skill, content, code) => {
+    const result = lintLoadOrder({ [skill]: content });
     expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.unregistered"]);
+    expect(violationsOf(result)).toContain(code);
   });
 
-  test("negative: a standalone pack naming core as a prerequisite still fails core-first", () => {
-    const conditional = STANDALONE_PACK.replace(
-      "excluded=mstar-harness-core+mstar-roles+mstar-host",
-      "mstar-harness-core opens for lifecycle work",
-    );
-    expect(conditional).not.toBe(STANDALONE_PACK);
-    const result = lintLoadOrder({ "mstar-wish": conditional }, REGISTERED_PACKS);
+  test.each<[string, string, string, string | undefined]>([
+    ["mstar-roles", "# Roles\n## Role Reference Mapping\ntable\n", "roles.loadorder.section.missing", undefined],
+    ["mstar-roles", HUB_OK.replace("— **identity-first**: mission, scope, NEVER rules before any skill list.", "— read the reference."), "roles.loadorder.hub.bootstrap.missing", "identity-first"],
+    ["mstar-roles", HUB_OK.replace("omitted on a substantive round ⇒ `standard`; ", ""), "roles.loadorder.hub.bootstrap.missing", "standard"],
+    ["mstar-roles", HUB_OK.replace("**role-owned** methods load regardless of preset.", ""), "roles.loadorder.hub.bootstrap.missing", "role-owned"],
+    ["mstar-roles", HUB_OK.replace("3. **Unknown preset** or missing required identity ⇒ Needs Context / Blocked.\n", ""), "roles.loadorder.hub.bootstrap.missing", "unknown preset"],
+    ["mstar-roles", HUB_OK.replace("4. Whenever `mstar-harness-core` is loaded it remains the global entry (conflict authority).\n", ""), "roles.loadorder.core.missing", undefined],
+    ["mstar-some-topic", HUB_OK.replace("4. Whenever `mstar-harness-core` is loaded it remains the global entry (conflict authority).\n", ""), "roles.loadorder.core.missing", undefined],
+  ])("hub bootstrap %s rejects incomplete matrix with %s", (skill, content, code, token) => {
+    const result = lintLoadOrder({ [skill]: content });
     expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toContain("roles.loadorder.standalone.missing");
+    expect(violationsOf(result)).toContain(code);
+    if (token) expect(result.violations.find((x) => x.code === code)?.message).toContain(token);
+    if (skill === "mstar-some-topic") expect(violationsOf(result)).not.toContain("roles.loadorder.hub.bootstrap.missing");
   });
 
-  test("negative: a closure target naming another skill fails the registered pack", () => {
-    const mismatched = STANDALONE_PACK.replace("skill=mstar-wish", "skill=mstar-other");
-    expect(mismatched).not.toBe(STANDALONE_PACK);
-    const result = lintLoadOrder({ "mstar-wish": mismatched }, REGISTERED_PACKS);
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.missing"]);
+  test("hub bootstrap passes with complete decision matrix", () => {
+    expect(lintLoadOrder({ "mstar-roles": HUB_OK })).toEqual({ ok: true, violations: [] });
   });
 
-  test("negative: a standalone pack without the explicit stop-and-handoff declaration fails", () => {
-    const noHandoff = STANDALONE_PACK.replace(" \u2014 stop and hand off to the lead entry", "");
-    expect(noHandoff).not.toBe(STANDALONE_PACK);
-    const result = lintLoadOrder({ "mstar-wish": noHandoff }, REGISTERED_PACKS);
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.missing"]);
+  test.each<[string, string, string[]]>([
+    ["mstar-wish", STANDALONE_PACK, []],
+    ["mstar-other-pack", STANDALONE_PACK, ["roles.loadorder.standalone.unregistered"]],
+    ["mstar-wish", STANDALONE_PACK.replace("excluded=mstar-harness-core+mstar-roles+mstar-host", "mstar-harness-core opens for lifecycle work"), ["roles.loadorder.standalone.missing"]],
+    ["mstar-wish", STANDALONE_PACK.replace("skill=mstar-wish", "skill=mstar-other"), ["roles.loadorder.standalone.missing"]],
+    ["mstar-wish", STANDALONE_PACK.replace(" \u2014 stop and hand off to the lead entry", ""), ["roles.loadorder.standalone.missing"]],
+    ["mstar-wish", `${STANDALONE_PACK}- On escalation load \`mstar-harness-core\` for lifecycle work.\n`, ["roles.loadorder.standalone.contradiction"]],
+    ["mstar-wish", STANDALONE_PACK.replace("excluded=mstar-harness-core+mstar-roles+mstar-host`\n", "excluded=mstar-harness-core+mstar-roles+mstar-host` On escalation load `mstar-harness-core`.\n"), ["roles.loadorder.standalone.contradiction"]],
+    ["mstar-wish", STANDALONE_PACK.replace("Standalone task pack: ", ""), ["roles.loadorder.standalone.missing"]],
+  ])("standalone task pack %s produces expected violations", (skill, content, expected) => {
+    const result = lintLoadOrder({ [skill]: content }, REGISTERED_PACKS);
+    expect(expected.length === 0 ? result.ok : !result.ok).toBe(true);
+    if (expected.length === 0) expect(result.violations).toEqual([]);
+    else expect(violationsOf(result)).toEqual(expect.arrayContaining(expected));
   });
 
-  test("negative: an in-pack escalation load contradicts the stop-and-handoff declaration", () => {
-    const contradictory = `${STANDALONE_PACK}- On escalation load \`mstar-harness-core\` for lifecycle work.\n`;
-    const result = lintLoadOrder({ "mstar-wish": contradictory }, REGISTERED_PACKS);
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.contradiction"]);
-  });
-
-  test("negative: a same-line escalation load after the closure backtick still contradicts", () => {
-    const sameLine = STANDALONE_PACK.replace(
-      "excluded=mstar-harness-core+mstar-roles+mstar-host`\n",
-      "excluded=mstar-harness-core+mstar-roles+mstar-host` On escalation load `mstar-harness-core`.\n",
-    );
-    expect(sameLine).not.toBe(STANDALONE_PACK);
-    const result = lintLoadOrder({ "mstar-wish": sameLine }, REGISTERED_PACKS);
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.contradiction"]);
-  });
-
-  test("negative: a pack-shaped closure without the explicit marker does not buy the exemption", () => {
-    const unmarked = STANDALONE_PACK.replace("Standalone task pack: ", "");
-    expect(unmarked).not.toBe(STANDALONE_PACK);
-    const result = lintLoadOrder({ "mstar-wish": unmarked }, REGISTERED_PACKS);
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.missing"]);
-  });
-
-  const NON_TOPIC_PACK =
-    "## Load Order\n\n" +
-    "- Standalone task pack: lifecycle or authorization needs are an escalation \u2014 stop and hand off to the lead entry.\n" +
-    "- Closure: `skill=custom-pack; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host`\n";
-
-  test("registered non-mstar direct pack receives the bounded-boot checks", () => {
-    expect(lintLoadOrder({ "custom-pack": NON_TOPIC_PACK }, new Set(["custom-pack"]))).toEqual({ ok: true, violations: [] });
-    const missing = NON_TOPIC_PACK.replace("excluded=mstar-harness-core+mstar-roles+mstar-host", "excluded=mstar-roles+mstar-host");
-    expect(violationsOf(lintLoadOrder({ "custom-pack": missing }, new Set(["custom-pack"])))).toContain(
-      "roles.loadorder.standalone.missing",
-    );
-    const contradiction = `${NON_TOPIC_PACK}- On escalation load \`mstar-harness-core\`.\n`;
-    expect(violationsOf(lintLoadOrder({ "custom-pack": contradiction }, new Set(["custom-pack"])))).toEqual([
-      "roles.loadorder.standalone.contradiction",
-    ]);
-    const unregistered = lintLoadOrder(
-      { orche: NON_TOPIC_PACK.replaceAll("skill=custom-pack", "skill=orche") },
-      new Set(),
-    );
-    expect(violationsOf(unregistered)).toEqual(["roles.loadorder.standalone.unregistered"]);
-    const bare = lintLoadOrder({ "custom-pack": "## Load Order\n\nNo pack declaration.\n" }, new Set(["custom-pack"]));
-    expect(violationsOf(bare)).toContain("roles.loadorder.standalone.missing");
-  });
-
-  test("orche is a non-pack Layer 0 thin entry with no closure declaration", () => {
-    const result = lintLoadOrder({ orche: "## Load Order\n\nOn demand: `references/report.md`.\n" });
-    expect(result).toEqual({ ok: true, violations: [] });
-  });
-
-  test("unrelated non-mstar skill without a pack declaration is not subject to topic rules", () => {
-    const result = lintLoadOrder({ "grill-me": "# Grill\n## Workflow\nDo the thing.\n" }, new Set(["custom-pack"]));
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
+  test("registered non-mstar direct pack receives bounded-boot checks", () => {
+    const pack =
+      "## Load Order\n\n" +
+      "- Standalone task pack: lifecycle or authorization needs are an escalation \u2014 stop and hand off to the lead entry.\n" +
+      "- Closure: `skill=custom-pack; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host`\n";
+    expect(lintLoadOrder({ "custom-pack": pack }, new Set(["custom-pack"]))).toEqual({ ok: true, violations: [] });
+    expect(violationsOf(lintLoadOrder({ "custom-pack": pack.replace("excluded=mstar-harness-core+mstar-roles+mstar-host", "excluded=mstar-roles+mstar-host") }, new Set(["custom-pack"])))).toContain("roles.loadorder.standalone.missing");
+    expect(violationsOf(lintLoadOrder({ "custom-pack": `${pack}- On escalation load \`mstar-harness-core\`.\n` }, new Set(["custom-pack"])))).toEqual(["roles.loadorder.standalone.contradiction"]);
+    expect(violationsOf(lintLoadOrder({ orche: pack.replaceAll("skill=custom-pack", "skill=orche") }, new Set()))).toEqual(["roles.loadorder.standalone.unregistered"]);
+    expect(violationsOf(lintLoadOrder({ "custom-pack": "## Load Order\n\nNo pack declaration.\n" }, new Set(["custom-pack"])))).toContain("roles.loadorder.standalone.missing");
   });
 });

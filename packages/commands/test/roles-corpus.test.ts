@@ -43,100 +43,96 @@ const HOST_INSTALLS = [
   ["opencode", path.join("node_modules", "@mstar-harness", "opencode-v2", "harness-skills")],
   ["dsh", path.join("node_modules", "@mstar-harness", "dsh", "harness-skills")],
 ] as const;
+const LEAF_CORE = path.join("mstar-roles", "references", "_shared", "leaf-executor-core.md");
+
 const copySkills = (target: string): void => {
   mkdirSync(target, { recursive: true });
   cpSync(REPO_SKILLS, target, { recursive: true });
 };
+
 const directCorpus = async (
   project: string,
   host: string,
 ): Promise<{ rolesDir: string; skillsRoot: string; source: string }> => {
   const result = await definition("roles.direct").execute({ role: "code-reviewer", host }, context(project));
   if (result.status !== "ok") throw new Error(`roles.direct refused for ${host}: ${JSON.stringify(result)}`);
-  const data = result.data as { corpus: { rolesDir: string; skillsRoot: string; source: string } };
-  return data.corpus;
+  return (result.data as { corpus: { rolesDir: string; skillsRoot: string; source: string } }).corpus;
 };
 
-test.skipIf(!corpusReady)("a named host serves a complete checkout corpus over its own install", async () => {
+async function forEachHost(
+  fn: (host: string, project: string, installed: string) => Promise<void>,
+): Promise<void> {
   const previousBundled = process.env["DSH_BUNDLED_SKILL_DIR"];
   try {
     for (const [host, installed] of HOST_INSTALLS) {
       const project = path.join(tempRoot(), "project");
-      copySkills(path.join(project, "skills"));
-      copySkills(path.join(project, installed));
       process.env["DSH_BUNDLED_SKILL_DIR"] = path.join(project, installed);
-      expect(await directCorpus(project, host)).toEqual({
-        rolesDir: path.join(project, "skills", "mstar-roles"),
-        skillsRoot: path.join(project, "skills"),
-        source: `host:${host}:checkout`,
-      });
+      await fn(host, project, installed);
     }
   } finally {
     if (previousBundled === undefined) delete process.env["DSH_BUNDLED_SKILL_DIR"];
     else process.env["DSH_BUNDLED_SKILL_DIR"] = previousBundled;
   }
+}
+
+async function withFakeHome(home: string, fn: () => Promise<void>): Promise<void> {
+  const previousHome = fakeHome;
+  fakeHome = home;
+  try {
+    await fn();
+  } finally {
+    fakeHome = previousHome;
+  }
+}
+
+test.skipIf(!corpusReady)("a named host serves a complete checkout corpus over its own install", async () => {
+  await forEachHost(async (host, project, installed) => {
+    copySkills(path.join(project, "skills"));
+    copySkills(path.join(project, installed));
+    expect(await directCorpus(project, host)).toEqual({
+      rolesDir: path.join(project, "skills", "mstar-roles"),
+      skillsRoot: path.join(project, "skills"),
+      source: `host:${host}:checkout`,
+    });
+  });
 });
 
 test.skipIf(!corpusReady)("a named host serves its install, labelled, when the invocation directory holds no checkout", async () => {
-  const previousBundled = process.env["DSH_BUNDLED_SKILL_DIR"];
-  try {
-    for (const [host, installed] of HOST_INSTALLS) {
-      const project = path.join(tempRoot(), "project");
-      copySkills(path.join(project, installed));
-      process.env["DSH_BUNDLED_SKILL_DIR"] = path.join(project, installed);
-      expect(await directCorpus(project, host)).toEqual({
-        rolesDir: path.join(project, installed, "mstar-roles"),
-        skillsRoot: path.join(project, installed),
-        source: `host:${host}:installed`,
-      });
-    }
-  } finally {
-    if (previousBundled === undefined) delete process.env["DSH_BUNDLED_SKILL_DIR"];
-    else process.env["DSH_BUNDLED_SKILL_DIR"] = previousBundled;
-  }
+  await forEachHost(async (host, project, installed) => {
+    copySkills(path.join(project, installed));
+    expect(await directCorpus(project, host)).toEqual({
+      rolesDir: path.join(project, installed, "mstar-roles"),
+      skillsRoot: path.join(project, installed),
+      source: `host:${host}:installed`,
+    });
+  });
 });
 
 test.skipIf(!corpusReady)("a named host falls back when the checkout lacks a selected target", async () => {
-  const previousBundled = process.env["DSH_BUNDLED_SKILL_DIR"];
-  try {
-    for (const [host, installed] of HOST_INSTALLS) {
-      const project = path.join(tempRoot(), "project");
-      const checkout = path.join(project, "skills");
-      copySkills(checkout);
-      copySkills(path.join(project, installed));
-      process.env["DSH_BUNDLED_SKILL_DIR"] = path.join(project, installed);
-      rmSync(path.join(checkout, "mstar-roles", "references", "_shared", "leaf-executor-core.md"));
-      expect(await directCorpus(project, host)).toEqual({
-        rolesDir: path.join(project, installed, "mstar-roles"),
-        skillsRoot: path.join(project, installed),
-        source: `host:${host}:installed`,
-      });
-    }
-  } finally {
-    if (previousBundled === undefined) delete process.env["DSH_BUNDLED_SKILL_DIR"];
-    else process.env["DSH_BUNDLED_SKILL_DIR"] = previousBundled;
-  }
+  await forEachHost(async (host, project, installed) => {
+    const checkout = path.join(project, "skills");
+    copySkills(checkout);
+    copySkills(path.join(project, installed));
+    rmSync(path.join(checkout, LEAF_CORE));
+    expect(await directCorpus(project, host)).toEqual({
+      rolesDir: path.join(project, installed, "mstar-roles"),
+      skillsRoot: path.join(project, installed),
+      source: `host:${host}:installed`,
+    });
+  });
 });
 
 test.skipIf(!corpusReady)("a named host keeps the checkout refusal when its install cannot serve the selection", async () => {
-  const previousBundled = process.env["DSH_BUNDLED_SKILL_DIR"];
-  try {
-    for (const [host, installed] of HOST_INSTALLS) {
-      const project = path.join(tempRoot(), "project");
-      const checkout = path.join(project, "skills");
-      copySkills(checkout);
-      copySkills(path.join(project, installed));
-      process.env["DSH_BUNDLED_SKILL_DIR"] = path.join(project, installed);
-      rmSync(path.join(checkout, "mstar-roles", "references", "_shared", "leaf-executor-core.md"));
-      rmSync(path.join(project, installed, "mstar-roles", "references", "_shared", "leaf-executor-core.md"));
-      const result = await definition("roles.direct").execute({ role: "code-reviewer", host }, context(project));
-      expect(result.status).toBe("refused");
-      expect(JSON.stringify(result)).toContain("roles.closure.target.unknown");
-    }
-  } finally {
-    if (previousBundled === undefined) delete process.env["DSH_BUNDLED_SKILL_DIR"];
-    else process.env["DSH_BUNDLED_SKILL_DIR"] = previousBundled;
-  }
+  await forEachHost(async (host, project, installed) => {
+    const checkout = path.join(project, "skills");
+    copySkills(checkout);
+    copySkills(path.join(project, installed));
+    rmSync(path.join(checkout, LEAF_CORE));
+    rmSync(path.join(project, installed, LEAF_CORE));
+    const result = await definition("roles.direct").execute({ role: "code-reviewer", host }, context(project));
+    expect(result.status).toBe("refused");
+    expect(JSON.stringify(result)).toContain("roles.closure.target.unknown");
+  });
 });
 
 test.skipIf(!corpusReady)("hostless resolution falls back when the checkout lacks the shared leaf identity core", async () => {
@@ -146,10 +142,8 @@ test.skipIf(!corpusReady)("hostless resolution falls back when the checkout lack
   const project = path.join(tempRoot(), "project");
   const checkout = path.join(project, "skills");
   copySkills(checkout);
-  rmSync(path.join(checkout, "mstar-roles", "references", "_shared", "leaf-executor-core.md"));
-  const previousHome = fakeHome;
-  fakeHome = home;
-  try {
+  rmSync(path.join(checkout, LEAF_CORE));
+  await withFakeHome(home, async () => {
     const result = await definition("roles.direct").execute({ role: "code-reviewer" }, context(project));
     expect(result.status).toBe("ok");
     expect(result.data).toMatchObject({
@@ -159,9 +153,7 @@ test.skipIf(!corpusReady)("hostless resolution falls back when the checkout lack
         source: "installed",
       },
     });
-  } finally {
-    fakeHome = previousHome;
-  }
+  });
 });
 
 test.skipIf(!corpusReady)("Codex keeps serving the installed corpus when the checkout holds only the hub", async () => {
@@ -171,15 +163,11 @@ test.skipIf(!corpusReady)("Codex keeps serving the installed corpus when the che
   const project = path.join(tempRoot(), "project");
   mkdirSync(path.join(project, "skills", "mstar-roles"), { recursive: true });
   writeFileSync(path.join(project, "skills", "mstar-roles", "SKILL.md"), "# partial checkout\n");
-  const previousHome = fakeHome;
-  fakeHome = home;
-  try {
+  await withFakeHome(home, async () => {
     expect(await directCorpus(project, "codex")).toEqual({
       rolesDir: path.join(installed, "mstar-roles"),
       skillsRoot: installed,
       source: "host:codex:installed",
     });
-  } finally {
-    fakeHome = previousHome;
-  }
+  });
 });
