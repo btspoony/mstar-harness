@@ -146,11 +146,52 @@ function isContinuationAfterNewline(text: string, scan: Uint8Array, nlIndex: num
   const next = nextNonWsCodeOffset(text, scan, nlIndex + 1);
   if (next === -1) return false;
   const ch = text[next]!;
-  if (",=:?.|&".includes(ch)) return true;
+  if (",=:?.|&+-*/%<>".includes(ch)) return true;
   let end = next;
   while (end < text.length && scan[end] === SOURCE_CODE && /[A-Za-z0-9_$]/.test(text[end]!)) end += 1;
   const word = text.slice(next, end);
   return word === "as" || word === "satisfies";
+}
+
+function hasBalancedAngleClose(text: string, scan: Uint8Array, openIndex: number): boolean {
+  let depth = 1;
+  let parens = 0;
+  let brackets = 0;
+  let braces = 0;
+
+  for (let i = openIndex + 1; i < text.length; i += 1) {
+    if (scan[i] !== SOURCE_CODE) continue;
+    const ch = text[i]!;
+    if (ch === ";" || ch === "\n") return false;
+    if (
+      (ch === "&" && text[i + 1] === "&") ||
+      (ch === "|" && text[i + 1] === "|") ||
+      ((ch === "=" || ch === "!") && text[i + 1] === "=")
+    ) {
+      return false;
+    }
+    if (ch === "(") parens += 1;
+    else if (ch === ")") {
+      if (parens === 0) return false;
+      parens -= 1;
+    } else if (ch === "[") brackets += 1;
+    else if (ch === "]") {
+      if (brackets === 0) return false;
+      brackets -= 1;
+    } else if (ch === "{") braces += 1;
+    else if (ch === "}") {
+      if (braces === 0) return false;
+      braces -= 1;
+    } else if (parens === 0 && brackets === 0 && braces === 0) {
+      if (ch === "<") {
+        depth += 1;
+      } else if (ch === ">" && text[i - 1] !== "=") {
+        depth -= 1;
+        if (depth === 0) return true;
+      }
+    }
+  }
+  return false;
 }
 
 function extractExportVarDeclarators(
@@ -190,7 +231,8 @@ function extractExportVarDeclarators(
       i > 0 &&
       /[A-Za-z0-9_$>]/.test(text[i - 1]!) &&
       i + 1 < text.length &&
-      /[^\s=<]/.test(text[i + 1]!)
+      /[^\s=<]/.test(text[i + 1]!) &&
+      hasBalancedAngleClose(text, scan, i)
     ) {
       angleDepth += 1;
     } else if (ch === ">" && angleDepth > 0 && (i === 0 || text[i - 1] !== "=")) {

@@ -348,6 +348,20 @@ describe("mstar lint T3 CLI contract", () => {
       expect(recoveryOf(res.envelope)).toContain("mstar lint --help");
     });
 
+    test("fails closed when .mstar/locked-paths.json is modified to invalid JSON alongside modifying a locked file", () => {
+      const { root, baseSha } = makeRepo({
+        "test/locked.test.ts": "export const a = 1;\n",
+        ".mstar/locked-paths.json": JSON.stringify({ paths: ["test/locked.test.ts"], reason: "acceptance lock" }),
+      });
+      commitChanges(root, {
+        ".mstar/locked-paths.json": "{broken",
+        "test/locked.test.ts": "export const a = 2;\n",
+      });
+      const res = runCli(root, ["lint", "--type", "locked-paths", "--diff-base", baseSha]);
+      expect(res.exitCode).toBe(1);
+      expect(res.envelope?.code).toBe("lint.locked-paths.invalid-schema");
+    });
+
     test("fails closed when .mstar/locked-paths.json is deleted alongside modifying a locked file", () => {
       const { root, baseSha } = makeRepo({
         "test/locked.test.ts": "export const a = 1;\n",

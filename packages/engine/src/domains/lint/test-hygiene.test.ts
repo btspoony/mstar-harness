@@ -265,5 +265,76 @@ describe("analyzeTestHygiene", () => {
     });
     expect(multiClean.ok).toBe(true);
     expect(multiClean.findings).toEqual([]);
+
+    const leadingOperator = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const x = foo\n  + bar,\n  __testOnlyReset = 1;\n",
+          added: false,
+          touchedRanges: [[3, 3]],
+        },
+      ],
+    });
+    expect(leadingOperator.ok).toBe(false);
+    expect(leadingOperator.findings).toHaveLength(1);
+    expect(leadingOperator.findings[0]).toMatchObject({ kind: "test-only-export", line: 3 });
+    expect(leadingOperator.findings[0]?.message).toContain("__testOnlyReset");
+
+    const unspacedComparison = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const x = a<b, __testOnlyReset = 1;\n",
+          added: false,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(unspacedComparison.ok).toBe(false);
+    expect(unspacedComparison.findings).toHaveLength(1);
+    expect(unspacedComparison.findings[0]).toMatchObject({ kind: "test-only-export", line: 1 });
+    expect(unspacedComparison.findings[0]?.message).toContain("__testOnlyReset");
+
+    const genericTypeAnnotation = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const m: Map<string, number> = new Map(), __testOnlyReset = 1;\n",
+          added: false,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(genericTypeAnnotation.ok).toBe(false);
+    expect(genericTypeAnnotation.findings).toHaveLength(1);
+    expect(genericTypeAnnotation.findings[0]).toMatchObject({ kind: "test-only-export", line: 1 });
+    expect(genericTypeAnnotation.findings[0]?.message).toContain("__testOnlyReset");
+    expect(genericTypeAnnotation.findings[0]?.message).not.toContain("number");
+
+    const genericCallClean = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const x = fn<string, number>(1), ok = 2;\n",
+          added: false,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(genericCallClean.ok).toBe(true);
+    expect(genericCallClean.findings).toEqual([]);
   });
 });
