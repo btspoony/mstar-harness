@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,13 +57,22 @@ function makeRepo(origin?: string | readonly string[], mstarc?: string, routed =
   const dir = join(ROOT, `repo-${sequence++}`);
   mkdirSync(dir, { recursive: true });
   git(dir, "init", "-q");
-  git(dir, "config", "user.name", "Collaboration Identity Test");
-  git(dir, "config", "user.email", "identity@example.test");
+  let config = "[user]\n\tname = Collaboration Identity Test\n\temail = identity@example.test\n";
+  const deferred: string[] = [];
   if (origin !== undefined) {
     for (const url of typeof origin === "string" ? [origin] : origin) {
-      git(dir, "config", "--add", "remote.origin.url", url);
-      if (routed) git(dir, "config", `url.${EMPTY_ORIGIN}.insteadOf`, url);
+      if (/^[A-Za-z0-9:/@._~+%-]+$/.test(url)) {
+        config += `[remote "origin"]\n\turl = ${url}\n`;
+        if (routed) config += `[url "${EMPTY_ORIGIN}"]\n\tinsteadOf = ${url}\n`;
+      } else {
+        deferred.push(url);
+      }
     }
+  }
+  appendFileSync(join(dir, ".git", "config"), config);
+  for (const url of deferred) {
+    git(dir, "config", "--add", "remote.origin.url", url);
+    if (routed) git(dir, "config", `url.${EMPTY_ORIGIN}.insteadOf`, url);
   }
   if (mstarc !== undefined) writeFileSync(join(dir, ".mstarc"), mstarc);
   return dir;
@@ -183,28 +192,60 @@ describe("collaboration identity", () => {
     expect(location.repoKey).toBe("github.com/acme/widgets");
   });
 
-  test("unsafe origins and ids are named refusals", () => {
-    const unsafe = [
+  test("unsafe origins, bad repo_ids, dot segments, and control chars are named refusals", () => {
+    for (const origin of [
       "https://github.com/acme/widgets.git?ref=main",
       "https://github.com/acme/widgets.git#readme",
       "https://github.com/acme%2Fwidgets/nested.git",
       "/local/path/to/repo",
       "file:///local/path/to/repo",
       "https://github.com/onlyone",
-    ];
-    for (const origin of unsafe) {
-      const result = refusal(() => resolveAt(makeRepo(origin, "[collaboration]\nmode=local\n")));
-      expect(result.code).toBe("collaboration.repo-identity-unresolved");
+      "git@..:team/repo.git",
+      "git@team..:repo.git",
+      "git@git.example.com~2222:team/repo.git",
+      "https://git.example.com/a/../team/repo.git",
+      "https://git.example.com/a/%2e%2e/team/repo.git",
+      "https://git.example.com/%2E/team/repo.git",
+      "git@git.example.com:a/../team/repo.git",
+      "https://git.example.com/a\\..\\team/repo.git",
+      "https://git.example.com\\..\\team/repo.git",
+      "https://github.com/acme/widgets.git?",
+      "https://github.com/acme/widgets.git#",
+      "https://github.com/acme/widgets.git\u0001",
+      "https://github.com/acme/te\tam/repo.git",
+    ]) {
+      expect(refusal(() => resolveAt(makeRepo(origin, "[collaboration]\nmode=local\n"))).code).toBe(
+        "collaboration.repo-identity-unresolved",
+      );
     }
 
-    const withId = refusal(() => resolveAt(makeRepo("/local/path/to/repo", "[collaboration]\nmode=local\nrepo_id=team-repo\n")));
-    expect(withId.code).toBe("collaboration.repo-identity-unresolved");
-
+    expect(refusal(() => resolveAt(makeRepo("/local/path/to/repo", "[collaboration]\nmode=local\nrepo_id=team-repo\n"))).code).toBe(
+      "collaboration.repo-identity-unresolved",
+    );
     for (const repoId of ["Team_Repo", "-leading", "a/b", "x".repeat(129)]) {
       const result = refusal(() => resolveAt(makeRepo(undefined, `[collaboration]\nmode=local\nrepo_id=${repoId}\n`)));
       expect(result.code).toBe("collaboration.repo-identity-unresolved");
       expect(result.message).toContain("repo_id");
     }
+    expect(resolveAt(makeRepo("git@Git.Example.com.:team/repo.git", "[collaboration]\nmode=local\n")).repoKey).toBe(
+      "git.example.com/team/repo",
+    );
+    expect(resolveAt(makeRepo("ssh://git@git.example.com:2222/team/repo.git", "[collaboration]\nmode=local\n")).repoKey).toBe(
+      "git.example.com~2222/team/repo",
+    );
+    expect(resolveAt(makeRepo("https://git.example.com/team/my.repo.git", "[collaboration]\nmode=local\n")).repoKey).toBe(
+      "git.example.com/team/my.repo",
+    );
+
+    const blank = makeRepo(undefined, "[collaboration]\nmode=local\n");
+    git(blank, "config", "remote.origin.url", "");
+    expect(refusal(() => resolveAt(blank)).message.toLowerCase()).toContain("empty");
+    const blankWithId = makeRepo(undefined, "[collaboration]\nmode=local\nrepo_id=team-repo\n");
+    git(blankWithId, "config", "remote.origin.url", "");
+    expect(refusal(() => resolveAt(blankWithId)).code).toBe("collaboration.repo-identity-unresolved");
+    expect(
+      refusal(() => resolveAt(makeRepo(["https://github.com/acme/widgets.git", ""], "[collaboration]\nmode=local\n"))).code,
+    ).toBe("collaboration.repo-identity-unresolved");
   });
 
   test("credentials are never emitted", () => {
@@ -256,48 +297,6 @@ describe("collaboration identity", () => {
 
     expect(resolveAt(makeRepo(origin, "[collaboration]\nmode=local\n")).mode).toBe("local");
     expect(resolveAt(makeRepo(origin, "[collaboration]\nmode=mirror\n")).mode).toBe("mirror");
-  });
-
-  test("scp hosts must be safe DNS names and leave the port delimiter to URLs", () => {
-    for (const origin of ["git@..:team/repo.git", "git@team..:repo.git", "git@git.example.com~2222:team/repo.git"]) {
-      const result = refusal(() => resolveAt(makeRepo(origin, "[collaboration]\nmode=local\n")));
-      expect(result.code).toBe("collaboration.repo-identity-unresolved");
-    }
-    const dotted = resolveAt(makeRepo("git@Git.Example.com.:team/repo.git", "[collaboration]\nmode=local\n"));
-    expect(dotted.repoKey).toBe("git.example.com/team/repo");
-    const ported = resolveAt(makeRepo("ssh://git@git.example.com:2222/team/repo.git", "[collaboration]\nmode=local\n"));
-    expect(ported.repoKey).toBe("git.example.com~2222/team/repo");
-  });
-
-  test("dot segments are refused before URL normalization", () => {
-    for (const origin of [
-      "https://git.example.com/a/../team/repo.git",
-      "https://git.example.com/a/%2e%2e/team/repo.git",
-      "https://git.example.com/%2E/team/repo.git",
-      "git@git.example.com:a/../team/repo.git",
-      "https://git.example.com/a\\..\\team/repo.git",
-      "https://git.example.com\\..\\team/repo.git",
-    ]) {
-      const result = refusal(() => resolveAt(makeRepo(origin, "[collaboration]\nmode=local\n")));
-      expect(result.code).toBe("collaboration.repo-identity-unresolved");
-    }
-    const dotted = resolveAt(makeRepo("https://git.example.com/team/my.repo.git", "[collaboration]\nmode=local\n"));
-    expect(dotted.repoKey).toBe("git.example.com/team/my.repo");
-  });
-
-  test("a configured empty origin is refused, never treated as origin-less", () => {
-    const blank = makeRepo(undefined, "[collaboration]\nmode=local\n");
-    git(blank, "config", "remote.origin.url", "");
-    const empty = refusal(() => resolveAt(blank));
-    expect(empty.code).toBe("collaboration.repo-identity-unresolved");
-    expect(empty.message.toLowerCase()).toContain("empty");
-
-    const blankWithId = makeRepo(undefined, "[collaboration]\nmode=local\nrepo_id=team-repo\n");
-    git(blankWithId, "config", "remote.origin.url", "");
-    expect(refusal(() => resolveAt(blankWithId)).code).toBe("collaboration.repo-identity-unresolved");
-
-    const mixed = makeRepo(["https://github.com/acme/widgets.git", ""], "[collaboration]\nmode=local\n");
-    expect(refusal(() => resolveAt(mixed)).code).toBe("collaboration.repo-identity-unresolved");
   });
 
   test("a repeated collaboration key is authoritative at its last occurrence", () => {
@@ -368,18 +367,6 @@ describe("collaboration identity", () => {
     }
   });
 
-  test("raw query fragment and control characters are refused before normalization", () => {
-    for (const origin of [
-      "https://github.com/acme/widgets.git?",
-      "https://github.com/acme/widgets.git#",
-      "https://github.com/acme/widgets.git\u0001",
-      "https://github.com/acme/te\tam/repo.git",
-    ]) {
-      const result = refusal(() => resolveAt(makeRepo(origin, "[collaboration]\nmode=local\n")));
-      expect(result.code).toBe("collaboration.repo-identity-unresolved");
-    }
-  });
-
   test("an invalid mode never echoes the submitted value", () => {
     const invalidMode = "synthetic-invalid-9f3a";
     const result = refusal(() =>
@@ -437,8 +424,10 @@ function makeSelectorOrigin(): { bare: string; publish(payload: unknown | string
         publisher = join(ROOT, `selector-publisher-${sequence++}`);
         mkdirSync(publisher, { recursive: true });
         git(publisher, "init", "-q");
-        git(publisher, "config", "user.name", "Selector Test");
-        git(publisher, "config", "user.email", "selector@example.test");
+        appendFileSync(
+          join(publisher, ".git", "config"),
+          "[user]\n\tname = Selector Test\n\temail = selector@example.test\n",
+        );
       }
       writeFileSync(
         join(publisher, "authority.json"),
@@ -468,7 +457,7 @@ function selectorPayload(overrides: Record<string, unknown> = {}): Record<string
 
 function remoteRepo(bare: string, mode: "local" | "mirror" | "remote" = "remote"): string {
   const repo = makeRepo(CANONICAL_ORIGIN, `[collaboration]\nmode=${mode}\n`, false);
-  git(repo, "config", `url.${bare}.insteadOf`, CANONICAL_ORIGIN);
+  appendFileSync(join(repo, ".git", "config"), `[url "${bare}"]\n\tinsteadOf = ${CANONICAL_ORIGIN}\n`);
   return repo;
 }
 
@@ -1393,93 +1382,59 @@ const SELECTED_GITHUB_REPO = {
 } as const;
 
 describe("GitHub selector bindings and audience policy", () => {
-  test("accepts a valid GitHub selector binding and defaults audiencePolicy to private-required", () => {
-    const origin = makeSelectorOrigin();
+  let origin!: ReturnType<typeof makeSelectorOrigin>;
+  let repo = "";
+  beforeAll(() => {
+    origin = makeSelectorOrigin();
+    repo = remoteRepo(origin.bare);
+  });
+
+  test("accepts valid GitHub and Linear bindings with audiencePolicy defaults and overrides", () => {
     origin.publish(selectorPayload({ binding: SELECTED_GITHUB_REPO }));
-    const repo = remoteRepo(origin.bare);
-    const resolved = resolveAt(repo);
-    expect(resolved.selection?.binding).toEqual({
-      ...SELECTED_GITHUB_REPO,
-      audiencePolicy: "private-required",
-    });
-  });
-
-  test("accepts explicit private-required and public-opt-in on GitHub bindings", () => {
+    expect(resolveAt(repo).selection?.binding).toEqual({ ...SELECTED_GITHUB_REPO, audiencePolicy: "private-required" });
     for (const audiencePolicy of ["private-required", "public-opt-in"] as const) {
-      const origin = makeSelectorOrigin();
       origin.publish(selectorPayload({ binding: { ...SELECTED_GITHUB_REPO, audiencePolicy } }));
-      const repo = remoteRepo(origin.bare);
-      expect(resolveAt(repo).selection?.binding).toEqual({
-        ...SELECTED_GITHUB_REPO,
-        audiencePolicy,
-      });
+      expect(resolveAt(repo).selection?.binding).toEqual({ ...SELECTED_GITHUB_REPO, audiencePolicy });
     }
-  });
-
-  test("accepts Linear bindings with omitted or private-required audiencePolicy", () => {
-    const origin = makeSelectorOrigin();
     origin.publish(selectorPayload({ binding: { ...SELECTED_PROJECT, audiencePolicy: "private-required" } }));
-    const repo = remoteRepo(origin.bare);
     expect(resolveAt(repo).selection?.binding).toEqual(SELECTED_PROJECT);
   });
 
   test("refuses Linear bindings with public-opt-in using remote.unsafe-fidelity and recovery", () => {
-    const origin = makeSelectorOrigin();
     origin.publish(selectorPayload({ binding: { ...SELECTED_PROJECT, audiencePolicy: "public-opt-in" } }));
-    const repo = remoteRepo(origin.bare);
     const failure = refusal(() => resolveAt(repo));
     expect(failure.code).toBe("remote.unsafe-fidelity");
     expect(failure.message).toContain("public-opt-in");
     expect(failure.recovery).toContain("private-required");
   });
 
-  for (const field of ["repositoryId", "journalIssueId", "writerId"] as const) {
-    test(`rejects non-canonical GitHub ${field} values (#number, leading zero, zero, node ID, title)`, () => {
-      const origin = makeSelectorOrigin();
-      const repo = remoteRepo(origin.bare);
-      for (const badId of ["#42", "0123", "0", "R_kgDOABCDEF", "Issue Title", "123456789012345678901"]) {
-        origin.publish(selectorPayload({ binding: { ...SELECTED_GITHUB_REPO, [field]: badId } }));
-        const failure = refusal(() => resolveAt(repo));
-        expect(failure.code).toBe("remote.selector-unavailable");
-        expect(failure.message).toContain(field);
-      }
-    });
-  }
-
-  test("rejects non-normalized GitHub owner and repo slugs", () => {
-    const origin = makeSelectorOrigin();
-    const repo = remoteRepo(origin.bare);
-    for (const badOwner of ["", "Acme", "-acme", "acme-", `a${"b".repeat(39)}`]) {
-      origin.publish(selectorPayload({ binding: { ...SELECTED_GITHUB_REPO, owner: badOwner } }));
-      const failure = refusal(() => resolveAt(repo));
-      expect(failure.code).toBe("remote.selector-unavailable");
-      expect(failure.message).toContain("owner");
-    }
-    for (const badRepo of ["", ".", "..", "widgets.git", "Widgets", "a".repeat(101)]) {
-      origin.publish(selectorPayload({ binding: { ...SELECTED_GITHUB_REPO, repo: badRepo } }));
-      const failure = refusal(() => resolveAt(repo));
-      expect(failure.code).toBe("remote.selector-unavailable");
-      expect(failure.message).toContain("repo");
-    }
-  });
-
-  test("rejects mixed Linear/GitHub binding fields and unsupported providers or audience policies", () => {
-    const origin = makeSelectorOrigin();
-    const repo = remoteRepo(origin.bare);
-    const cases: readonly Record<string, unknown>[] = [
-      { ...SELECTED_GITHUB_REPO, workspaceId: SELECTED_PROJECT.workspaceId },
-      { ...SELECTED_GITHUB_REPO, teamId: SELECTED_PROJECT.teamId },
-      { ...SELECTED_GITHUB_REPO, projectId: SELECTED_PROJECT.projectId },
-      { ...SELECTED_PROJECT, owner: "acme" },
-      { ...SELECTED_PROJECT, repo: "widgets" },
-      { ...SELECTED_PROJECT, repositoryId: "123456" },
-      { ...SELECTED_GITHUB_REPO, provider: "gitlab" },
-      { ...SELECTED_GITHUB_REPO, audiencePolicy: "public" },
+  test("rejects non-canonical GitHub IDs, slugs, mixed fields, and unsupported values", () => {
+    const invalidBindings: readonly [Record<string, unknown>, string | null][] = [
+      ...(["repositoryId", "journalIssueId", "writerId"] as const).flatMap((field) =>
+        ["#42", "0123", "0", "R_kgDOABCDEF", "Issue Title", "123456789012345678901"].map(
+          (badId): [Record<string, unknown>, string] => [{ ...SELECTED_GITHUB_REPO, [field]: badId }, field],
+        ),
+      ),
+      ...["", "Acme", "-acme", "acme-", `a${"b".repeat(39)}`].map(
+        (badOwner): [Record<string, unknown>, string] => [{ ...SELECTED_GITHUB_REPO, owner: badOwner }, "owner"],
+      ),
+      ...["", ".", "..", "widgets.git", "Widgets", "a".repeat(101)].map(
+        (badRepo): [Record<string, unknown>, string] => [{ ...SELECTED_GITHUB_REPO, repo: badRepo }, "repo"],
+      ),
+      [{ ...SELECTED_GITHUB_REPO, workspaceId: SELECTED_PROJECT.workspaceId }, null],
+      [{ ...SELECTED_GITHUB_REPO, teamId: SELECTED_PROJECT.teamId }, null],
+      [{ ...SELECTED_GITHUB_REPO, projectId: SELECTED_PROJECT.projectId }, null],
+      [{ ...SELECTED_PROJECT, owner: "acme" }, null],
+      [{ ...SELECTED_PROJECT, repo: "widgets" }, null],
+      [{ ...SELECTED_PROJECT, repositoryId: "123456" }, null],
+      [{ ...SELECTED_GITHUB_REPO, provider: "gitlab" }, null],
+      [{ ...SELECTED_GITHUB_REPO, audiencePolicy: "public" }, null],
     ];
-    for (const binding of cases) {
+    for (const [binding, expectedField] of invalidBindings) {
       origin.publish(selectorPayload({ binding }));
       const failure = refusal(() => resolveAt(repo));
       expect(failure.code).toBe("remote.selector-unavailable");
+      if (expectedField !== null) expect(failure.message).toContain(expectedField);
     }
-  });
+  }, 30_000);
 });

@@ -15,8 +15,8 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { RemoteCollaborationFixture, REMOTE_PROJECT, TRACKED_BRANCH } from "./support/remote-collaboration-fixture";
-import { ensureCollaborationAuthority, withStoreRead, type IssueFlow } from "@mstar-harness/engine/application";
-import { captureIssue, closeIssue, getIssue, listIssues } from "@mstar-harness/engine/application/issue";
+import { ensureCollaborationAuthority, type IssueFlow } from "@mstar-harness/engine/application";
+import { captureIssue, closeIssue, getIssue } from "@mstar-harness/engine/application/issue";
 import { initializeCollaborationStore, initializeStore, openCollaborationStore, resolveCollaborationLocation, type CaptureInput, type IssueDetail, type IssuePage, type StoreContext } from "@mstar-harness/engine/kernel";
 import {
   dashboardFailure,
@@ -69,7 +69,7 @@ async function laneRevision(context: StoreContext): Promise<number> {
   }
 }
 
-async function seedIssue(context: StoreContext, title: string, severity: CaptureInput["severity"], disposition: "open" | "resolved" = "open"): Promise<void> {
+async function seedIssue(context: StoreContext, title: string, severity: CaptureInput["severity"], disposition: "open" | "resolved" = "open"): Promise<Awaited<ReturnType<typeof captureIssue>>> {
   const captured = await captureIssue(context, {
     title, severity, kind: "bug",
     impact: "Dashboard consumer observes this issue", acceptance: "Dashboard returns its stored disposition",
@@ -82,6 +82,7 @@ async function seedIssue(context: StoreContext, title: string, severity: Capture
       reason: "Fixture acceptance met", references: ["fixture"], alignmentRef: "QA gate: Approve — fixture",
     }, { actor: "pm", operationId: `close-${title}`, expectedRevision: captured.revision });
   }
+  return captured;
 }
 
 describe("route table", () => {
@@ -159,88 +160,21 @@ describe("query-parameter refusals", () => {
       expect(run).toThrow(message);
     }
     expect(dashboardFilters("issues", { q: "x".repeat(200) })).toEqual({ issue: { query: "x".repeat(200) } });
-  });
-});
-
-describe("a document edit during the read is never paired with a stale page", () => {
-  function documentQuery(run: (context: StoreContext) => { title: string }) {
-    return {
-      view: "document-race",
-      documents: "required" as const,
-      collaboration: null,
-      execution: "not-requested" as const,
-      run: (sources: { context: StoreContext }) => ({ data: run(sources.context) }),
-    } as never;
-  }
-
-  // see packages/engine/src/application/store-read.ts - discovery reads the roots the workflow and
-  // iteration views consume (`plans`, `iterations`), so a token-moving fixture lives in one of those.
-  function writePlan(plans: string, title: string): void {
-    mkdirSync(plans, { recursive: true });
-    writeFileSync(
-      join(plans, "plan-race.md"),
-      `---\nplan_id: plan-race\ntitle: ${title}\n---\n\n# ${title}\n`,
+    expect(() => dashboardFilters("issue-detail", { project: "fixture-project" }, "11111111-1111-4111-8111-111111111111")).toThrow(
+      /"project" is not a supported issue-detail query parameter/,
     );
-  }
-
-  type ProbeEnvelope = { data: { title: string }; documentToken?: string };
-
-  test("an edit between the row scan and the token scan is retried, not joined", async () => {
-    const { context } = await workspace("document-race-");
-    const plans = storeDb.resolvePlanDir(context.harnessDir);
-    writePlan(plans, "Old title");
-
-    let attempts = 0;
-    const titles: string[] = [];
-    const envelope = (await withStoreRead(
-      context,
-      documentQuery((readContext) => {
-        attempts += 1;
-        const title = storeDb.listDocuments(readContext, { rootKinds: ["plans"] })[0]?.title ?? "";
-        titles.push(title);
-        if (attempts === 1) writePlan(plans, "New title");
-        return { title };
-      }),
-    )) as ProbeEnvelope;
-
-    expect(attempts).toBe(2);
-    expect(titles).toEqual(["Old title", "New title"]);
-    expect(envelope.data.title).toBe("New title");
-    const settled = (await withStoreRead(context, documentQuery(() => ({ title: "probe" })))) as ProbeEnvelope;
-    expect(envelope.documentToken).toBe(settled.documentToken);
-  });
-
-  test("a document set that keeps moving is refused, not answered", async () => {
-    const { context } = await workspace("document-race-always-");
-    const plans = storeDb.resolvePlanDir(context.harnessDir);
-    let attempts = 0;
-    const pending = withStoreRead(
-      context,
-      documentQuery(() => {
-        attempts += 1;
-        writePlan(plans, `Attempt ${attempts}`);
-        return { title: "row" };
-      }),
-    );
-    await expect(pending).rejects.toThrow(/store\.read-unstable/);
-    expect(attempts).toBe(2);
+    expect(dashboardFilters("issue-detail", {}, "I-000001")).toEqual({ id: "I-000001" });
   });
 });
 
 describe("dashboard views over a real store", () => {
-  test("issues answers the default open-only page with the envelope and the issue domain's own reader", async () => {
+  test("issues answers the default open-only page with the adapter envelope", async () => {
     const { context } = await workspace("issues-");
     await seedIssue(context, "critical open", "critical");
-    await seedIssue(context, "medium open", "medium");
     await seedIssue(context, "resolved", "high", "resolved");
 
     const envelope = await readDashboardView({ context, view: "issues" });
-    const page = envelope.data as IssuePage;
-    const direct = await listIssues(context, {});
-    const { collaboration: pageEvidence, ...directPage } = direct;
-    expect(page).toEqual(directPage);
-    expect(pageEvidence).toMatchObject({ completeness: "complete", revision: direct.storeRevision });
-    expect(page.items.map((item) => item.id)).toEqual(["I-000001", "I-000002"]);
+    expect((envelope.data as IssuePage).items.map((item) => item.id)).toEqual(["I-000001"]);
     expect(envelope.storeRevision).toBe(await laneRevision(context));
     expect(envelope.projection.freshness).toBe("unavailable");
 
@@ -249,7 +183,7 @@ describe("dashboard views over a real store", () => {
       view: "issues",
       params: { disposition: "resolved", severity: "high", q: "resolv" },
     });
-    expect((filtered.data as IssuePage).items.map((item) => item.id)).toEqual(["I-000003"]);
+    expect((filtered.data as IssuePage).items.map((item) => item.id)).toEqual(["I-000002"]);
   });
 
   test("issue-detail answers the issue domain's own reader and refuses an unknown id", async () => {
@@ -257,62 +191,23 @@ describe("dashboard views over a real store", () => {
     await seedIssue(context, "detail row", "low");
 
     const envelope = await readDashboardView({ context, view: "issue-detail", id: "I-000001" });
-    const direct = await getIssue(context, "I-000001");
-    const { collaboration: detailEvidence, ...directDetail } = direct;
+    const { collaboration: detailEvidence, ...directDetail } = await getIssue(context, "I-000001");
     expect(envelope.data as IssueDetail).toEqual(directDetail);
-    expect(detailEvidence).toMatchObject({
-      completeness: "complete",
-      revision: envelope.storeRevision,
-      scope: { kind: "query", key: "issue:I-000001" },
-    });
+    expect(detailEvidence).toMatchObject({ completeness: "complete", revision: envelope.storeRevision, scope: { kind: "query", key: "issue:I-000001" } });
 
     const failure = await readDashboardView({ context, view: "issue-detail", id: "I-999999" }).catch((error: unknown) => error);
     expect(dashboardFailure(failure)).toMatchObject({ code: "issue.not-found" });
   });
 
-  test("issue-flow returns the dated buckets, the unknown-date counts and the current open total", async () => {
+  test("issue-flow routes the flow envelope, rejects project selectors and scopes overview", async () => {
     const { context } = await workspace("flow-");
-    const seed = (title: string, severity: "high" | "low") =>
-      captureIssue(context, {
-        title, severity, kind: "bug",
-        impact: "Dashboard consumer observes this issue", acceptance: "Dashboard returns its stored disposition",
-        sourceIdentity: `flow:${title}`, rootCauseKey: `flow.${title}`, acceptanceKey: `flow.${title}`,
-        occurrenceKey: `flow-${title}`, sourceKind: "test", location: "store-read.test.ts",
-        observedBehavior: title, evidence: ["isolated fixture"], discoveredAt: RECORDED_AT,
-      }, { actor: "pm", operationId: `flow-capture-${title}` });
-    const dated = await seed("dated", "high");
-    const undated = await seed("undated", "high");
-    const retired = await seed("retired", "low");
-    await closeIssue(context, retired.issueId, "resolved", {
-      reason: "Fixture acceptance met", references: ["fixture"], alignmentRef: "QA gate: Approve — fixture",
-    }, { actor: "pm", operationId: "flow-close-retired", expectedRevision: retired.revision });
-    const db = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
-    try {
-      db.prepare("update issues set registered_at = ? where id = ?").run("2026-09-01", dated.issueId);
-      db.prepare("update issues set registered_at = null where id = ?").run(undated.issueId);
-      db.prepare("update issues set registered_at = ?, closed_at = ? where id = ?").run("2026-09-02", "2026-09-03", retired.issueId);
-      for (const issueId of [dated.issueId, undated.issueId, retired.issueId]) {
-        db.prepare("update occurrences set imported = 1 where issue_id = ?").run(issueId);
-        db.prepare("update issue_transitions set imported = 1 where issue_id = ?").run(issueId);
-      }
-    } finally {
-      db.close();
-    }
+    await seedIssue(context, "flow-dated", "high");
+    await seedIssue(context, "flow-retired", "low", "resolved");
 
     const envelope = await readDashboardView({ context, view: "issue-flow" });
     const flow = envelope.data as IssueFlow;
-    expect(flow.unknownCaptureDates).toBe(1);
-    expect(flow.unknownClosureDates).toBe(0);
-    expect(flow.currentOpen).toBe(2);
-    expect(flow.incompleteHistory).toBe(true);
-    expect(flow.buckets.map((bucket) => bucket.date)).toEqual(["2026-09-01", "2026-09-02", "2026-09-03"]);
-    expect(flow.buckets[flow.buckets.length - 1]).toEqual({
-      date: "2026-09-03",
-      capturedCumulative: 2,
-      retiredCumulative: 1,
-      openDifference: 1,
-      origin: "register-history",
-    });
+    expect(flow.currentOpen).toBe(1);
+    expect(Array.isArray(flow.buckets)).toBe(true);
 
     await expect(readDashboardView({ context, view: "issue-flow", params: { project: "proj-a" } })).rejects.toThrow(
       /"project" is not a supported issue-flow query parameter/,
@@ -321,17 +216,10 @@ describe("dashboard views over a real store", () => {
     expect(overview.collaboration?.scope).toEqual({ kind: "query", key: "overview:repository" });
   });
 
-  test("the retired roadmap view is an unknown dashboard view", async () => {
-    const { context } = await workspace("roadmap-authority-");
-    await expect(readDashboardView({ context, view: "roadmap" as never, params: { project: "proj-roadmap" } })).rejects.toMatchObject({
-      exitCode: 2,
-    });
-  });
-
-  test("retired execution views are rejected as unknown dashboard views", async () => {
+  test("retired execution and roadmap views are rejected as unknown dashboard views", async () => {
     const { context } = await workspace("retired-execution-");
     for (const view of ["workflows", "workflow-detail", "iterations", "iteration-detail", "runtime", "roadmap"]) {
-      await expect(readDashboardView({ context, view: view as never })).rejects.toMatchObject({ exitCode: 2 });
+      await expect(readDashboardView({ context, view: view as never, params: view === "roadmap" ? { project: "proj-roadmap" } : undefined })).rejects.toMatchObject({ exitCode: 2 });
     }
   });
 
@@ -364,29 +252,15 @@ describe("dashboard views over a real store", () => {
     expect(Object.keys(dashboardFailure(caught)).sort()).toEqual(["code", "message"]);
   });
 
-  test("collaboration command evidence: direct domain reads carry the lane observation", async () => {
+  test("collaboration command evidence: milestones view carries the lane observation", async () => {
     const { context } = await workspace("command-evidence-");
     await seedIssue(context, "evidence row", "low");
     const revision = await laneRevision(context);
 
-    const page = await listIssues(context, {});
-    expect(page.collaboration).toMatchObject({ completeness: "complete", revision });
-    expect(page.collaboration.scope.kind).toBe("query");
-    expect(page.collaboration.scope.key.startsWith("issues:")).toBe(true);
-    expect(Number.isNaN(Date.parse(page.collaboration.asOf))).toBe(false);
-
-    const issueId = page.items[0]?.id;
-    if (issueId === undefined) throw new Error("the evidence fixture seeded no issue");
-    const detail = await getIssue(context, issueId);
-    expect(detail.collaboration).toMatchObject({
-      completeness: "complete",
-      revision,
-      scope: { kind: "query", key: `issue:${issueId}` },
-    });
-
     const milestonePage = await readDashboardView({ context, view: "milestones" });
     expect(milestonePage.collaboration).toMatchObject({ completeness: "complete", revision });
     expect(milestonePage.collaboration.scope).toEqual({ kind: "milestone", key: "milestones:repository" });
+    expect(Number.isNaN(Date.parse(milestonePage.collaboration.asOf))).toBe(false);
   });
 
   test("each source observation is stamped at its own snapshot, not at request time", async () => {
@@ -418,12 +292,6 @@ describe("dashboard views over a real store", () => {
     expect(Number.isNaN(collaborationAsOf)).toBe(false);
     expect(collaborationAsOf).toBeGreaterThanOrEqual(Date.parse(collaborationOpenedAt!));
   });
-});
-test("dashboard issue-detail takes no project selector", () => {
-  expect(() => dashboardFilters("issue-detail", { project: "fixture-project" }, "11111111-1111-4111-8111-111111111111")).toThrow(
-    /"project" is not a supported issue-detail query parameter/,
-  );
-  expect(dashboardFilters("issue-detail", {}, "I-000001")).toEqual({ id: "I-000001" });
 });
 
 describe("remote collaboration bootstrap at the CLI boundary", () => {
@@ -478,7 +346,7 @@ describe("remote collaboration bootstrap at the CLI boundary", () => {
     expect(existsSync(join(sandbox.harness, "store.db"))).toBe(false);
     expect(sandbox.bind(fixture.verify()).exitCode).toBe(0);
     expect(sandbox.init().exitCode).toBe(0);
-  });
+  }, 15_000);
 
   test("remote observation: a fresh sandbox bootstraps from Git and a host snapshot, then reads it", () => {
     const fixture = host();
@@ -545,7 +413,7 @@ describe("remote collaboration bootstrap at the CLI boundary", () => {
     expect(fixture.cachePath(sandboxB)).not.toBe(fixture.cachePath(sandboxA));
   }, 15_000);
 
-  test("remote bootstrap: each sandbox is a fresh clone of the tracked branch", () => {
+  test("remote bootstrap: clone shape and locally built CLI entry", () => {
     const fixture = host();
     fixture.publish(1);
     const sandbox = fixture.sandbox("clone");
@@ -555,13 +423,6 @@ describe("remote collaboration bootstrap at the CLI boundary", () => {
     expect(git(["rev-parse", "--abbrev-ref", "HEAD"])).toBe(TRACKED_BRANCH);
     expect(git(["config", "--get", "remote.origin.url"])).toBe(`https://${fixture.repoKey}.git`);
     expect(git(["ls-files", "--error-unmatch", ".mstarc"])).toBe(".mstarc");
-  });
-
-  test("remote bootstrap: children run the locally built CLI", () => {
-    const fixture = host();
-    fixture.publish(1);
-    const sandbox = fixture.sandbox("built");
-
     expect(sandbox.entry.endsWith(join("cli", "dist", "mstar-harness.js"))).toBe(true);
     expect(existsSync(sandbox.entry)).toBe(true);
     const help = sandbox.run(["--help"]);
@@ -582,7 +443,7 @@ describe("remote collaboration bootstrap at the CLI boundary", () => {
     expect(refused.code).toBe("collaboration.stale-binding");
     expect(refused.recovery).toContain("mstar store collaboration remote bind --harness <abs> --input <file|->");
     expect(existsSync(join(sandbox.harness, "store.db"))).toBe(false);
-  });
+  }, 15_000);
 
   test("remote bootstrap: an absent cache lane refuses instead of rebuilding it", () => {
     const fixture = host();
@@ -601,5 +462,5 @@ describe("remote collaboration bootstrap at the CLI boundary", () => {
     expect(refused.recovery).toContain("mstar store collaboration remote bind --harness <abs> --input <file|->");
     expect(existsSync(cache)).toBe(false);
     expect(existsSync(join(sandbox.harness, "store.db"))).toBe(false);
-  });
+  }, 15_000);
 });

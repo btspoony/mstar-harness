@@ -523,34 +523,41 @@ function publishSelectorFixture(options: {
   return { root, bare, repo, harness };
 }
 
-function writeV1Lane(root: string): string {
+function laneRoot(label: string, withGit = true): { root: string; harness: string } {
+  const root = mkdtempSync(join(tmpdir(), `mstar-store-${label}-`));
+  roots.push(root);
+  if (withGit) identifyRepo(root);
+  const harness = join(root, ".mstar");
+  mkdirSync(harness, { recursive: true });
+  return { root, harness };
+}
+
+function writeV1Lane(root: string, authorityState = "active"): string {
   const context = { harnessDir: join(root, ".mstar"), checkoutRoot: root };
   const location = resolveCollaborationLocation(context);
   mkdirSync(dirname(location.dbPath), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(location.dbPath);
+  const at = "2026-11-21T00:00:00.000Z";
   try {
     db.exec(SCHEMA_VERSION_TABLE_SQL);
     const v1 = COLLABORATION_MIGRATIONS[0]!;
     db.exec(v1.sql);
     db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
-      v1.version,
-      v1.name,
-      migrationChecksum(v1),
-      "2026-11-21T00:00:00.000Z",
+      v1.version, v1.name, migrationChecksum(v1), at,
     );
     db.prepare(
       "insert into collaboration_meta(id, repository_key, mode, store_id, authority_state, authority_epoch, revision, " +
-        "catalog_revision, created_at, activated_at) values (1, ?, 'local', 'v1-store', 'active', 1, 1, 0, ?, ?)",
-    ).run(location.repoKey, "2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z");
+        "catalog_revision, created_at, activated_at) values (1, ?, 'local', 'v1-store', ?, 1, 1, 0, ?, ?)",
+    ).run(location.repoKey, authorityState, at, at);
     db.prepare(
       "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
         "identity_key) values ('I-000001', 'proj-issues', 'Retained v1 finding', 'bug', 'high', 'open', 'i', 'a', ?, ?, 'v1-key')",
-    ).run("2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z");
+    ).run(at, at);
     db.prepare(
       "insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, location, " +
         "observed_behavior, evidence_json, recorded_at) values ('I-000001', 'occ-v1', 'legacy', 'src-v1', 'root-v1', 'accept-v1', " +
         "'loc', 'obs', '[]', ?)",
-    ).run("2026-11-21T00:00:00.000Z");
+    ).run(at);
   } finally {
     db.close();
   }
@@ -559,37 +566,32 @@ function writeV1Lane(root: string): string {
   return location.dbPath;
 }
 
-function addCombinedSourceTables(db: { exec(sql: string): void }): void {
-  db.exec(`
+async function seedCombinedSource(root: string, harness: string, identityKey: string, withOpenRun = false): Promise<void> {
+  const initialized = await initializeStore({ harnessDir: harness, checkoutRoot: root });
+  initialized.db.exec(`
 create table issues(
-  id text primary key,
-  project_id text not null,
-  title text not null,
-  kind text not null,
-  severity text not null,
-  disposition text not null default 'open',
-  impact text not null,
-  acceptance text not null,
-  created_at text not null,
-  updated_at text not null,
-  revision integer not null default 1,
-  provider text not null default 'local',
-  external_id text,
-  url text,
-  identity_key text not null unique,
-  milestone_id text
+  id text primary key, project_id text not null, title text not null, kind text not null,
+  severity text not null, disposition text not null default 'open', impact text not null,
+  acceptance text not null, created_at text not null, updated_at text not null,
+  revision integer not null default 1, provider text not null default 'local',
+  external_id text, url text, identity_key text not null unique, milestone_id text
 );
 create table sync_runs(
-  binding_id text not null,
-  direction text not null,
-  run_id text not null,
-  holder_pid integer not null,
-  holder_host text not null,
-  started_at text not null,
-  reason text not null,
-  primary key (binding_id, direction)
-);
-`);
+  binding_id text not null, direction text not null, run_id text not null,
+  holder_pid integer not null, holder_host text not null, started_at text not null,
+  reason text not null, primary key (binding_id, direction)
+);`);
+  initialized.db.prepare(
+    "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
+      "identity_key) values ('I-000001', '_default', 'Combined source finding', 'bug', 'high', 'open', 'i', 'a', ?, ?, ?)",
+  ).run("2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z", identityKey);
+  if (withOpenRun) {
+    initialized.db.prepare(
+      "insert into sync_runs(binding_id, direction, run_id, holder_pid, holder_host, started_at, reason) " +
+        "values ('linear:p-one', 'push', 'run-open', 4242, 'host-a', '2026-11-21T00:00:00.000Z', 'issue-sync pending')",
+    ).run();
+  }
+  initialized.close();
 }
 
 function v1LaneState(dbPath: string): { versions: number[]; issueRef: boolean; issues: number } {
@@ -753,12 +755,7 @@ test("default registration exposes no execution recovery verb", () => {
 });
 
 test("store.upgrade advances an admitted v1 collaboration lane and replays without losing history", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-v1-lane-"));
-  roots.push(root);
-  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
-  identifyRepo(root);
-  const harness = join(root, ".mstar");
-  mkdirSync(harness, { recursive: true });
+  const { root, harness } = laneRoot("upgrade-v1-lane");
   const lanePath = writeV1Lane(root);
   const upgrade = (operator: string) => invoke(definition("store.upgrade"), { harness, operator }, root);
 
@@ -785,11 +782,7 @@ test("store.upgrade advances an admitted v1 collaboration lane and replays witho
 });
 
 test("store.upgrade returns from the admitted lane without opening an unsupported execution store", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-lane-only-"));
-  roots.push(root);
-  identifyRepo(root);
-  const harness = join(root, ".mstar");
-  mkdirSync(harness, { recursive: true });
+  const { root, harness } = laneRoot("upgrade-lane-only");
   expect((await invoke(definition("store.init"), { harness }, root)).status).toBe("ok");
 
   const rawPath = join(harness, "store.db");
@@ -819,12 +812,7 @@ test("store.upgrade returns from the admitted lane without opening an unsupporte
 });
 
 test("store.upgrade refuses a v1 lane this checkout is not bound to and leaves it untouched", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-stale-binding-"));
-  roots.push(root);
-  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
-  identifyRepo(root);
-  const harness = join(root, ".mstar");
-  mkdirSync(harness, { recursive: true });
+  const { root, harness } = laneRoot("upgrade-stale-binding");
   const dbPath = writeV1Lane(root);
   const context = { harnessDir: harness, checkoutRoot: root };
   const location = resolveCollaborationLocation(context);
@@ -889,38 +877,16 @@ test("store.init names the executable adopt recovery for a replacement checkout 
 });
 
 test("store.upgrade refuses a collaboration lane that is not ACTIVE before any write", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-lane-state-"));
-  roots.push(root);
-  identifyRepo(root);
-  const harness = join(root, ".mstar");
-  mkdirSync(harness, { recursive: true });
-  const dbPath = writeV1Lane(root);
-  const lane = new DatabaseSync(dbPath);
-  try {
-    lane.prepare("update collaboration_meta set authority_state = 'staged' where id = 1").run();
-  } finally {
-    lane.close();
-  }
+  const { root, harness } = laneRoot("upgrade-lane-state");
+  const dbPath = writeV1Lane(root, "staged");
   const refused = await invoke(definition("store.upgrade"), { harness, operator: "fixture-operator" }, root);
-  expect(refused.status, refused.status !== "ok" ? JSON.stringify(refused) : "").toBe("refused");
-  if (refused.status === "ok" || refused.status === "usage") throw new Error("expected the upgrade to refuse");
-  expect(refused.code).toBe("collaboration.not-active");
+  expect(refused).toMatchObject({ status: "refused", code: "collaboration.not-active" });
   expect(v1LaneState(dbPath)).toEqual({ versions: [1], issueRef: false, issues: 1 });
 });
 
 test("store.upgrade refuses a combined source at the cutover gate without advancing its execution schema", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-combined-"));
-  roots.push(root);
-  identifyRepo(root);
-  const harness = join(root, ".mstar");
-  mkdirSync(harness, { recursive: true });
-  const initialized = await initializeStore({ harnessDir: harness, checkoutRoot: root });
-  addCombinedSourceTables(initialized.db);
-  initialized.db.prepare(
-    "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
-      "identity_key) values ('I-000001', '_default', 'Combined source finding', 'bug', 'high', 'open', 'i', 'a', ?, ?, 'combined-key')",
-  ).run("2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z");
-  initialized.close();
+  const { root, harness } = laneRoot("upgrade-combined");
+  await seedCombinedSource(root, harness, "combined-key");
 
   const refused = await invoke(definition("store.upgrade"), { harness, operator: "fixture-operator" }, root);
   expect(refused).toMatchObject({ status: "refused", code: "collaboration.cutover-required", exitCode: 1 });
@@ -946,22 +912,8 @@ test("store.upgrade refuses a combined source at the cutover gate without advanc
 });
 
 test("store.upgrade refuses a combined source that holds an open mirror run and preserves the run row", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-run-open-"));
-  roots.push(root);
-  identifyRepo(root);
-  const harness = join(root, ".mstar");
-  mkdirSync(harness, { recursive: true });
-  const initialized = await initializeStore({ harnessDir: harness, checkoutRoot: root });
-  addCombinedSourceTables(initialized.db);
-  initialized.db.prepare(
-    "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
-      "identity_key) values ('I-000001', '_default', 'Combined source finding', 'bug', 'high', 'open', 'i', 'a', ?, ?, 'run-open-key')",
-  ).run("2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z");
-  initialized.db.prepare(
-    "insert into sync_runs(binding_id, direction, run_id, holder_pid, holder_host, started_at, reason) " +
-      "values ('linear:p-one', 'push', 'run-open', 4242, 'host-a', '2026-11-21T00:00:00.000Z', 'issue-sync pending')",
-  ).run();
-  initialized.close();
+  const { root, harness } = laneRoot("upgrade-run-open");
+  await seedCombinedSource(root, harness, "run-open-key", true);
 
   const upgrade = () => invoke(definition("store.upgrade"), { harness, operator: "fixture-operator" }, root);
   expect(await upgrade()).toMatchObject({ status: "refused", code: "collaboration.cutover-required", exitCode: 1 });
@@ -990,11 +942,7 @@ test("store.upgrade refuses a combined source that holds an open mirror run and 
 });
 
 test("store.upgrade keeps a non-combined store's execution rows and demands no attestation for them", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-execution-rows-"));
-  roots.push(root);
-  identifyRepo(root);
-  const harness = join(root, ".mstar");
-  mkdirSync(harness, { recursive: true });
+  const { root, harness } = laneRoot("upgrade-execution-rows");
   const workflowId = "retained-workflow";
   const sessionId = "retained-holder";
   const initialized = await initializeStore({ harnessDir: harness, checkoutRoot: root });

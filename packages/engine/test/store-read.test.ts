@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeFs from "node:fs";
 import * as nodeOs from "node:os";
 import { dirname, join } from "node:path";
@@ -85,27 +85,23 @@ function activateCollaboration(context: StoreContext): void {
   });
 }
 
-async function workspace(name: string): Promise<Fixture> {
+function initLocalRepo(name: string): { dir: string; harness: string; context: StoreContext } {
   const dir = mkdtempSync(join(ROOT, name));
+  const origin = `https://github.com/acme/${name.replace(/[^a-z0-9._-]/gi, "-")}.git`;
   execFileSync("git", ["init", "-q"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
-  execFileSync("git", ["remote", "add", "origin", `https://github.com/acme/${name.replace(/[^a-z0-9._-]/gi, "-")}.git`], {
-    cwd: dir,
-    stdio: ["ignore", "ignore", "ignore"],
-  });
-  execFileSync(
-    "git",
-    ["config", `url.${dir}.insteadOf`, `https://github.com/acme/${name.replace(/[^a-z0-9._-]/gi, "-")}.git`],
-    { cwd: dir, stdio: ["ignore", "ignore", "ignore"] },
-  );
+  appendFileSync(join(dir, ".git", "config"), `[remote "origin"]\n\turl = ${origin}\n[url "${dir}"]\n\tinsteadOf = ${origin}\n`);
   writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n");
   const harness = join(dir, ".mstar");
   mkdirSync(harness, { recursive: true });
-  const context: StoreContext = { harnessDir: harness };
-  const handle = await initializeStore(context);
-  handle.close();
-  await initializeCollaborationStore(resolveCollaborationLocation(context));
-  activateCollaboration(context);
-  return { dir, harness, context };
+  return { dir, harness, context: { harnessDir: harness } };
+}
+
+async function workspace(name: string): Promise<Fixture> {
+  const fixture = initLocalRepo(name);
+  (await initializeStore(fixture.context)).close();
+  await initializeCollaborationStore(resolveCollaborationLocation(fixture.context));
+  activateCollaboration(fixture.context);
+  return fixture;
 }
 
 async function withWrite(context: StoreContext, fn: (db: StoreDb) => void): Promise<void> {
@@ -675,19 +671,7 @@ describe("read envelope and transaction", () => {
   });
 
   test("a missing store fails instead of returning empty findings", async () => {
-    const dir = mkdtempSync(join(ROOT, "no-store-"));
-    execFileSync("git", ["init", "-q"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
-    execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/no-store.git"], {
-      cwd: dir,
-      stdio: ["ignore", "ignore", "ignore"],
-    });
-    execFileSync("git", ["config", `url.${dir}.insteadOf`, "https://github.com/acme/no-store.git"], {
-      cwd: dir,
-      stdio: ["ignore", "ignore", "ignore"],
-    });
-    writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n");
-    mkdirSync(join(dir, ".mstar"), { recursive: true });
-    const context: StoreContext = { harnessDir: join(dir, ".mstar") };
+    const { context } = initLocalRepo("no-store-");
     await expect(withStoreRead(context, queryDashboard("issues"))).rejects.toMatchObject({ code: "collaboration.not-initialized" });
     await expect(withStoreRead(context, queryIssueFlow())).rejects.toMatchObject({ code: "collaboration.not-initialized" });
     await expect(withStoreRead(context, executionProbe())).rejects.toMatchObject({ code: "store.not-initialized" });
@@ -1000,19 +984,8 @@ describe("collaboration rollup snapshot", () => {
     await withWrite(staged, (db) => db.exec("update collaboration_meta set authority_state = 'staged' where id = 1"));
     await expect(withStoreRead(staged, queryOpenIssueRollup())).rejects.toMatchObject({ code: "collaboration.not-active" });
 
-    const dir = mkdtempSync(join(ROOT, "rollup-missing-"));
-    execFileSync("git", ["init", "-q"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
-    execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/rollup-missing.git"], {
-      cwd: dir,
-      stdio: ["ignore", "ignore", "ignore"],
-    });
-    execFileSync("git", ["config", `url.${dir}.insteadOf`, "https://github.com/acme/rollup-missing.git"], {
-      cwd: dir,
-      stdio: ["ignore", "ignore", "ignore"],
-    });
-    writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n");
-    mkdirSync(join(dir, ".mstar"), { recursive: true });
-    await expect(withStoreRead({ harnessDir: join(dir, ".mstar") }, queryOpenIssueRollup())).rejects.toMatchObject({
+    const { context: missing } = initLocalRepo("rollup-missing-");
+    await expect(withStoreRead(missing, queryOpenIssueRollup())).rejects.toMatchObject({
       code: "collaboration.not-initialized",
     });
   });

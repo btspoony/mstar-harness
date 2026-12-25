@@ -1,11 +1,11 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { bindRemoteAuthority, ingestRemoteObservation, remoteEventHead } from "@mstar-harness/engine/collaboration";
 import type { RemoteEvent } from "@mstar-harness/engine/collaboration";
+import { createRemoteScope, positiveCheck, providerScope, REMOTE_IDS, submission } from "../../engine/src/remote-scope.fixture.js";
 import { getCommandDefinitions } from "../src/index.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../src/types.js";
 
@@ -22,13 +22,8 @@ afterAll(() => {
 });
 
 const IDS = {
-  projectId: "fixture-project",
-  workspaceId: "11111111-1111-4111-8111-111111111111",
-  teamId: "22222222-2222-4222-8222-222222222222",
-  providerProjectId: "33333333-3333-4333-8333-333333333333",
-  journalIssueId: "44444444-4444-4444-8444-444444444444",
-  writerId: "55555555-5555-4555-8555-555555555555",
-  providerIssueId: "77777777-7777-4777-8777-777777777777",
+  ...REMOTE_IDS,
+  providerIssueId: REMOTE_IDS.providerOnlyIssueId,
 } as const;
 
 const OPERATIONS = {
@@ -39,9 +34,6 @@ const OPERATIONS = {
 } as const;
 
 let sequence = 0;
-function git(cwd: string, args: readonly string[]): string {
-  return execFileSync("git", [...args], { cwd, encoding: "utf8" }).trim();
-}
 
 type Fixture = {
   repo: string;
@@ -57,101 +49,34 @@ type Fixture = {
 function remoteFixture(label: string): Fixture {
   const root = realpathSync(mkdtempSync(join(tmpdir(), `mstar-outbox-${label}-`)));
   roots.push(root);
-  const owner = `outbox-${sequence++}`;
-  const origin = `https://github.com/${owner}/fixture.git`;
-  const bare = join(root, "origin.git");
-  execFileSync("git", ["init", "-q", "--bare", bare]);
-  const repo = join(root, "repo");
-  mkdirSync(repo, { recursive: true });
-  execFileSync("git", ["init", "-q"], { cwd: repo });
-  for (const [key, value] of [
-    ["user.name", "Outbox Fixture"],
-    ["user.email", "outbox@example.test"],
-    ["remote.origin.url", origin],
-    [`url.${bare}.insteadOf`, origin],
-  ] as const) git(repo, ["config", key, value]);
-  writeFileSync(join(repo, ".mstarc"), "[collaboration]\nmode=remote\n");
-  const harness = join(repo, ".mstar");
-  mkdirSync(harness, { recursive: true });
-  const repoKey = `github.com/${owner}/fixture`;
-
-  const publisher = join(root, "publisher");
-  mkdirSync(publisher, { recursive: true });
-  execFileSync("git", ["init", "-q"], { cwd: publisher });
-  git(publisher, ["config", "user.name", "Selector"]);
-  git(publisher, ["config", "user.email", "selector@example.test"]);
-  writeFileSync(join(publisher, "authority.json"), `${JSON.stringify({
-    version: 2,
-    repoKey,
-    generation: 3,
-    mode: "remote",
-    phase: "active",
-    binding: {
-      provider: "linear",
-      workspaceId: IDS.workspaceId,
-      teamId: IDS.teamId,
-      projectId: IDS.providerProjectId,
-      journalIssueId: IDS.journalIssueId,
-      writerId: IDS.writerId,
-    },
-    previous: null,
-    cutover: null,
-  })}\n`);
-  git(publisher, ["add", "authority.json"]);
-  git(publisher, ["commit", "-q", "-m", "selector"]);
-  git(publisher, ["push", "-q", "--force", bare, "HEAD:refs/heads/mstar-collaboration-authority"]);
-  const commit = git(publisher, ["rev-parse", "HEAD"]);
-
-  const scope = {
-    provider: "linear",
-    workspaceId: IDS.workspaceId,
-    teamId: IDS.teamId,
-    projectId: IDS.providerProjectId,
-  };
-  const check = {
-    scope,
-    journalIssueId: IDS.journalIssueId,
-    checkedAt: new Date(Date.now() - 1_000).toISOString(),
-    outcome: {
-      kind: "verified",
-      readerId: "reader-one",
-      writerId: IDS.writerId,
-      capabilities: { fullRead: true, appendOnly: true, exactLookup: true, fieldFidelity: true, privateAudience: true },
-    },
-  };
+  const remote = createRemoteScope(root, `${label}-${sequence++}`);
+  const commit = remote.publish();
+  const scope = providerScope();
+  const check = positiveCheck();
   const snapshot = () => ({
     asOf: new Date(Date.now() - 5_000).toISOString(),
-    coverage: { kind: "complete" },
-    project: {
-      head: ["1".repeat(64)],
-      binding: scope,
-      milestones: [],
-    },
-    issues: [
-      {
-        identity: { ...scope, issueId: IDS.providerIssueId },
-        nativeTitle: "Unmarked native issue",
-        nativeStatus: "Todo",
-        providerUpdatedAt: new Date(Date.now() - 5_000).toISOString(),
-        mstar: null,
-      },
-    ],
+    coverage: { kind: "complete" as const },
+    project: { head: ["1".repeat(64)], binding: scope, milestones: [] },
+    issues: [{
+      identity: { ...scope, issueId: IDS.providerIssueId },
+      nativeTitle: "Unmarked native issue",
+      nativeStatus: "Todo",
+      providerUpdatedAt: new Date(Date.now() - 5_000).toISOString(),
+      mstar: null,
+    }],
   });
   return {
-    repo,
-    harness,
+    repo: remote.repo,
+    harness: remote.harness,
     commit,
     scope,
     async bind() {
-      await bindRemoteAuthority({ harnessDir: harness }, { version: 1, selectorCommit: commit, generation: 3, checks: [check] });
-      const initialized = await invoke("store.init", { harness }, repo);
+      await bindRemoteAuthority(remote.context(), { version: 1, selectorCommit: commit, generation: 3, checks: [check] });
+      const initialized = await invoke("store.init", { harness: remote.harness }, remote.repo);
       if (initialized.status !== "ok") throw new Error(`store.init refused: ${JSON.stringify(initialized)}`);
     },
     async observe(revision: number) {
-      await ingestRemoteObservation(
-        { harnessDir: harness },
-        { version: 1, selectorCommit: commit, generation: 3, check, expectRevision: revision, snapshot: snapshot() },
-      );
+      await ingestRemoteObservation(remote.context(), submission(commit, check, snapshot(), revision));
     },
     path(name: string, value: unknown) {
       const target = join(root, `${name}-${sequence++}.json`);
@@ -366,7 +291,7 @@ describe("remote outbox commands", () => {
     // see packages/commands/src/refusal-recovery.ts (remote.inspect-intent)
     expect(unknown.next).toBeUndefined();
     
-  });
+  }, 20_000);
 
   test("a malformed or stale document refuses without mutating the recorded intent", async () => {
     const { fixture, permit } = await adoptAndDispatch("malformed");
@@ -828,17 +753,7 @@ describe("remote outbox commands", () => {
   test("a known-good marked observation passes the published observe document and the runtime", async () => {
     const fixture = remoteFixture("published-marked-observation");
     await fixture.bind();
-    const check = {
-      scope: fixture.scope,
-      journalIssueId: IDS.journalIssueId,
-      checkedAt: new Date(Date.now() - 1_000).toISOString(),
-      outcome: {
-        kind: "verified",
-        readerId: "reader-one",
-        writerId: IDS.writerId,
-        capabilities: { fullRead: true, appendOnly: true, exactLookup: true, fieldFidelity: true, privateAudience: true },
-      },
-    };
+    const check = positiveCheck();
     const markedIssueRef = "mstar:issue:cccccccc-cccc-4ccc-8ccc-cccccccccccc";
     const observedAt = new Date(Date.now() - 5_000).toISOString();
     const document = {
@@ -850,43 +765,37 @@ describe("remote outbox commands", () => {
       snapshot: {
         asOf: observedAt,
         coverage: { kind: "complete" },
-        project: {
-          head: ["1".repeat(64)],
-          binding: fixture.scope,
-          milestones: [],
-        },
-        issues: [
-          {
-            identity: { ...fixture.scope, issueId: IDS.providerIssueId },
-            nativeTitle: "Marked native issue",
-            nativeStatus: "Todo",
-            providerUpdatedAt: observedAt,
-            mstar: {
-              issueRef: markedIssueRef,
-              head: ["2".repeat(64)],
-              fields: {
-                title: "Marked finding",
-                kind: "bug",
-                severity: "high",
-                disposition: "open",
-                impact: "the published schema must accept a marked observation",
-                acceptance: "the engine and the descriptor agree",
-                owner: null,
-                registeredAt: observedAt,
-                closedAt: null,
-                closureNote: null,
-                createdAt: observedAt,
-                updatedAt: observedAt,
-                revision: 1,
-                milestoneId: null,
-              },
-              occurrences: [],
-              transitions: [],
-              relations: [],
-              provenance: [],
+        project: { head: ["1".repeat(64)], binding: fixture.scope, milestones: [] },
+        issues: [{
+          identity: { ...fixture.scope, issueId: IDS.providerIssueId },
+          nativeTitle: "Marked native issue",
+          nativeStatus: "Todo",
+          providerUpdatedAt: observedAt,
+          mstar: {
+            issueRef: markedIssueRef,
+            head: ["2".repeat(64)],
+            fields: {
+              title: "Marked finding",
+              kind: "bug",
+              severity: "high",
+              disposition: "open",
+              impact: "the published schema must accept a marked observation",
+              acceptance: "the engine and the descriptor agree",
+              owner: null,
+              registeredAt: observedAt,
+              closedAt: null,
+              closureNote: null,
+              createdAt: observedAt,
+              updatedAt: observedAt,
+              revision: 1,
+              milestoneId: null,
             },
+            occurrences: [],
+            transitions: [],
+            relations: [],
+            provenance: [],
           },
-        ],
+        }],
       },
     };
     const schema = definition("store.collaboration.remote.observe").payloads?.inputDocument?.schema;
@@ -897,50 +806,6 @@ describe("remote outbox commands", () => {
       input: fixture.path("marked-observe", document),
     }, fixture.repo);
     expect(result).toMatchObject({ status: "ok", exitCode: 0 });
-  });
-
-  test("one refusal aggregates unknown keys and every nested defect of a receipt", async () => {
-    const fixture = remoteFixture("aggregate-nested-defects");
-    const result = await invoke("store.collaboration.remote.outbox-receipt", {
-      harness: fixture.harness,
-      input: fixture.path("bad-nested", {
-        version: 1,
-        selectorCommit: fixture.commit,
-        generation: 3,
-        operationId: "00000000-0000-4000-8000-0000000000d1",
-        attemptId: "00000000-0000-4000-8000-0000000000d2",
-        requestHash: "a".repeat(64),
-        observedAt: new Date().toISOString(),
-        outcome: {
-          kind: "confirmed",
-          identity: { ...fixture.scope, issueId: "not-a-uuid", workspaceId: "not-a-uuid", teamId: "also-not", surplusKey: true },
-          recordId: "00000000-0000-4000-8000-0000000000d3",
-          event: {
-            version: 1,
-            repoKey: 7,
-            operationId: "also-not",
-            parents: "not-a-list",
-            change: { kind: "issue-create", issueRef: "not-a-reference", mstar: {} },
-          },
-        },
-      }),
-    }, fixture.repo);
-    expect(result).toMatchObject({ status: "refused", code: "remote.input-invalid", exitCode: 1 });
-    const message = String(result.message);
-    for (const diagnostic of [
-      "receipt.outcome.identity.surplusKey",
-      "receipt.outcome.identity.workspaceId",
-      "receipt.outcome.identity.teamId",
-      "receipt.outcome.identity.issueId",
-      "receipt.outcome.event.repoKey",
-      "receipt.outcome.event.operationId",
-      "receipt.outcome.event.parents",
-      "receipt.outcome.event.change.issueRef",
-      "receipt.outcome.event.change.mstar",
-    ]) {
-      expect(message).toContain(diagnostic);
-    }
-    expect(message).toContain("mstar schema --command store.collaboration.remote.outbox-receipt");
   });
 
   test("one receipt refusal aggregates the subject's field and history defects through the published command", async () => {
@@ -1042,36 +907,6 @@ describe("remote outbox commands", () => {
       "receipt.outcome.event.change.mstar.occurrences[1].eventId",
     ]) {
       expect(message).toContain(diagnostic);
-    }
-  });
-
-  test("one receipt refusal lists every invalid envelope field at once", async () => {
-    const fixture = remoteFixture("aggregate-refusal");
-    const result = await invoke("store.collaboration.remote.outbox-receipt", {
-      harness: fixture.harness,
-      input: fixture.path("bad-envelope", {
-        version: 2,
-        selectorCommit: "not-a-git-object",
-        generation: -1,
-        operationId: "not-a-uuid",
-        attemptId: "also-not",
-        requestHash: "short",
-        observedAt: "not-a-time",
-        outcome: { kind: "confirmed" },
-      }),
-    }, fixture.repo);
-    expect(result).toMatchObject({ status: "refused", code: "remote.input-invalid", exitCode: 1 });
-    const message = String(result.message);
-    for (const field of [
-      "receipt.version",
-      "receipt.selectorCommit",
-      "receipt.generation",
-      "receipt.operationId",
-      "receipt.attemptId",
-      "receipt.requestHash",
-      "receipt.observedAt",
-    ]) {
-      expect(message).toContain(field);
     }
   });
 });

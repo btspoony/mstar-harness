@@ -67,6 +67,23 @@ function tmpRoot(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
+async function withTmpRoot<T>(prefix: string, fn: (root: string) => T | Promise<T>): Promise<T> {
+  const root = tmpRoot(prefix);
+  try {
+    return await fn(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+async function withTempModule<T>(name: string, content: string, fn: (filePath: string) => T | Promise<T>): Promise<T> {
+  return withTmpRoot("store-module-", (dir) => {
+    const filePath = join(dir, name);
+    writeFileSync(filePath, content, "utf8");
+    return fn(filePath);
+  });
+}
+
 /** why: Run `fn` with the process cwd set to `value` (undefined leaves it
  * unchanged), restoring the previous cwd after the await. `value` must be an
  * existing directory; cwd is process-global, so the window closes only once
@@ -247,66 +264,33 @@ describe("persist-family kind retirement", () => {
 // ---------------------------------------------------------------------------
 
 describe("createFsStore path mapping", () => {
-  test("the retired status/snapshot kinds no longer resolve a path", () => {
-    const root = tmpRoot("store-legacy-kinds-");
-    try {
+  test("the retired status/snapshot/residuals kinds no longer resolve or persist", async () => {
+    await withTmpRoot("store-legacy-kinds-", async (root) => {
       for (const kind of ["status", "snapshot"]) {
         expect(() => resolveArtifactPath(root, { kind: kind as never, key: "root" })).toThrow(/no longer admits/);
       }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("issue authority: the retired residuals kind is refused, never mapped", async () => {
-    const root = tmpRoot("store-residuals-");
-    try {
       const store = authorizedStore(createFsStore(root));
-      expect(
-        store.put({ kind: "residuals", key: "proj-1", payload: { entries: [] } } as never),
-      ).rejects.toThrow(/no longer persists project registers/);
+      await expect(store.put({ kind: "residuals", key: "proj-1", payload: { entries: [] } } as never)).rejects.toThrow(
+        /no longer persists project registers/,
+      );
       expect(existsSync(join(root, "projects", "proj-1", "residuals.json"))).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
-  test("review plan-shaped key maps to {HARNESS_DIR}/sdd/<key>/review/report.json", async () => {
-    const root = tmpRoot("store-review-plan-");
-    try {
+  test.each([
+    ["20260827-artifact-store", join("sdd", "20260827-artifact-store", "review", "report.json")],
+    ["review-abc", join("sdd", "_reviews", "review-abc.json")],
+    ["20260827", join("sdd", "_reviews", "20260827.json")],
+  ] as const)("review key %s maps to %s", async (key, relPath) => {
+    await withTmpRoot("store-review-map-", async (root) => {
       const store = authorizedStore(createFsStore(root));
-      await store.put({ kind: "review", key: "20260827-artifact-store", payload: { verdict: "approve" } });
-      expect(existsSync(join(root, "sdd", "20260827-artifact-store", "review", "report.json"))).toBe(true);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("review non-plan-shaped key maps to {HARNESS_DIR}/sdd/_reviews/<key>.json", async () => {
-    const root = tmpRoot("store-review-other-");
-    try {
-      const store = authorizedStore(createFsStore(root));
-      await store.put({ kind: "review", key: "review-abc", payload: { verdict: "approve" } });
-      expect(existsSync(join(root, "sdd", "_reviews", "review-abc.json"))).toBe(true);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("review key with date prefix but no plan suffix is not plan-shaped", async () => {
-    const root = tmpRoot("store-review-date-");
-    try {
-      const store = authorizedStore(createFsStore(root));
-      await store.put({ kind: "review", key: "20260827", payload: { verdict: "approve" } });
-      expect(existsSync(join(root, "sdd", "_reviews", "20260827.json"))).toBe(true);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      await store.put({ kind: "review", key, payload: { verdict: "approve" } });
+      expect(existsSync(join(root, relPath))).toBe(true);
+    });
   });
 
   test("a json alias through a symlinked parent cannot create a missing protected document", async () => {
-    const root = tmpRoot("store-symlink-parent-");
-    try {
+    await withTmpRoot("store-symlink-parent-", async (root) => {
       const canonical = realpathSync(root);
       mkdirSync(join(canonical, "workflows"), { recursive: true });
       symlinkSync(canonical, join(canonical, "alias"), "dir");
@@ -333,63 +317,39 @@ describe("createFsStore path mapping", () => {
         store.put({ kind: "json", key: snapshotAlias, payload: { id: "wf-symlink-parent" } }),
       );
       expect(existsSync(snapshotPath)).toBe(true);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a json alias of a legacy snapshot under a .mstarc workflow_dir override is still classified protected", async () => {
-    const root = tmpRoot("store-mstarc-");
-    try {
+    await withTmpRoot("store-mstarc-", async (root) => {
       writeFileSync(join(root, ".mstarc"), "[config]\nworkflow_dir=wf-custom\n");
       const store = createFsStore(root);
-      // The override applies to the protected-target classification too: the
-      // alias is judged against the RESOLVED workflow dir, not the default.
       const snapshotPath = join(root, "wf-custom", "wf-1", "snapshot.json");
       await expect(store.put({ kind: "json", key: snapshotPath, payload: { probe: true } })).rejects.toMatchObject({
         code: "coordination.direct-write-refused",
       });
       expect(existsSync(snapshotPath)).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
-// ---------------------------------------------------------------------------
-// Round-trip (put then get returns the payload; missing → undefined)
-// ---------------------------------------------------------------------------
-
 describe("FsStore round-trip", () => {
-  test("review put then get returns the payload", async () => {
-    const root = tmpRoot("store-roundtrip-");
-    try {
+  test("review put/get/delete round-trips and missing returns undefined", async () => {
+    await withTmpRoot("store-roundtrip-", async (root) => {
       const store = authorizedStore(createFsStore(root));
       const review = { verdict: "approve" };
+      expect(await store.get({ kind: "review", key: "20260827-artifact-store" })).toBeUndefined();
       await store.put({ kind: "review", key: "20260827-artifact-store", payload: review });
- // Intermediate variable: a nested `expect(await store.get(...))` lets
- // TS infer the get<T> type parameter from the expect overload (never)
- // and narrows the actual to undefined — assign first, then assert.
       const gotReview = await store.get({ kind: "review", key: "20260827-artifact-store" });
       expect(gotReview).toEqual(review);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("get on a missing artifact returns undefined", async () => {
-    const root = tmpRoot("store-missing-");
-    try {
-      const store = authorizedStore(createFsStore(root));
+      await store.delete?.({ kind: "review", key: "20260827-artifact-store" });
       expect(await store.get({ kind: "review", key: "20260827-artifact-store" })).toBeUndefined();
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      await store.delete?.({ kind: "review", key: "20260827-artifact-store" });
+    });
   });
 
   test("get on malformed JSON throws with the file path (readJson contract)", async () => {
-    const root = tmpRoot("store-malformed-");
-    try {
+    await withTmpRoot("store-malformed-", async (root) => {
       const malformed = join(root, "sdd", "_reviews", "r-1.json");
       mkdirSync(dirname(malformed), { recursive: true });
       writeFileSync(malformed, "{ not json", "utf8");
@@ -397,24 +357,7 @@ describe("FsStore round-trip", () => {
       await expect(store.get({ kind: "review", key: "r-1" })).rejects.toThrow(
         /Invalid JSON in .*sdd[\\/]_reviews[\\/]r-1\.json/,
       );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("delete removes the artifact; get returns undefined afterwards", async () => {
-    const root = tmpRoot("store-delete-");
-    try {
-      const store = authorizedStore(createFsStore(root));
-      await store.put({ kind: "review", key: "review-delete", payload: { verdict: "approve" } });
-      expect(await store.get({ kind: "review", key: "review-delete" })).toBeDefined();
-      await store.delete?.({ kind: "review", key: "review-delete" });
-      expect(await store.get({ kind: "review", key: "review-delete" })).toBeUndefined();
- // deleting a missing artifact is a no-op
-      await store.delete?.({ kind: "review", key: "review-delete" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
@@ -429,186 +372,94 @@ const SCHEMA_GUARD_MESSAGE =
 
 describe("FsStore schema guard (D3)", () => {
   test("doc carrying an envelope schema is rejected with the canonical message and no file is written", async () => {
-    const root = tmpRoot("store-schema-guard-");
-    try {
+    await withTmpRoot("store-schema-guard-", async (root) => {
       const store = authorizedStore(createFsStore(root));
-      const doc: ArtifactDoc = {
-        kind: "review",
-        key: "r-1",
-        payload: { verdict: "approve" },
-        schema: "mstar.review/v1",
-      };
+      const doc: ArtifactDoc = { kind: "review", key: "r-1", payload: { verdict: "approve" }, schema: "mstar.review/v1" };
       await expect(store.put(doc)).rejects.toThrow(SCHEMA_GUARD_MESSAGE);
- // Fail-loud means refuse-before-write: nothing may land on disk.
       expect(existsSync(resolveArtifactPath(root, doc))).toBe(false);
       expect(await store.get({ kind: "review", key: "r-1" })).toBeUndefined();
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
-  test("doc without schema puts unchanged (payload written verbatim)", async () => {
-    const root = tmpRoot("store-schema-absent-");
-    try {
+  test("doc without envelope schema and payload.schema both write verbatim", async () => {
+    await withTmpRoot("store-schema-ok-", async (root) => {
       const store = authorizedStore(createFsStore(root));
-      const payload = { verdict: "approve", findings: [] };
-      await store.put({ kind: "review", key: "review-verbatim", payload });
-      const got = await store.get({ kind: "review", key: "review-verbatim" });
-      expect(got).toEqual(payload);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("review payload with inner schema field still writes (payload.schema is data, not doc.schema)", async () => {
-    const root = tmpRoot("store-payload-schema-");
-    try {
-      const store = authorizedStore(createFsStore(root));
+      const plain = { verdict: "approve", findings: [] };
+      await store.put({ kind: "review", key: "review-verbatim", payload: plain });
+      expect(await store.get({ kind: "review", key: "review-verbatim" })).toEqual(plain);
       const ref = { kind: "review", key: "20260828-store-engine-contract" } as const;
-      const payload = { schema: "mstar.review/v1", verdict: "approve", findings: [] };
-      await store.put({ ...ref, payload });
-      const got = await store.get(ref);
-      expect(got).toEqual(payload);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      const withInner = { schema: "mstar.review/v1", verdict: "approve", findings: [] };
+      await store.put({ ...ref, payload: withInner });
+      expect(await store.get(ref)).toEqual(withInner);
+    });
   });
 });
 
-// ---------------------------------------------------------------------------
-// list? enumeration — store-contract-completion D4 (FsStore per-kind table)
-// ---------------------------------------------------------------------------
-
-/** Canonical json non-enumerable message (single home: spec
- * store-contract-completion § D4 — do not reword). */
 const LIST_JSON_MESSAGE = "ArtifactStore json keys are absolute paths and cannot be listed";
 
 describe("FsStore list (D4)", () => {
-  test("the retired status/snapshot kinds are refused by list", async () => {
-    const root = tmpRoot("store-list-legacy-");
-    try {
+  test("retired status/snapshot/residuals kinds are refused by list", async () => {
+    await withTmpRoot("store-list-legacy-", async (root) => {
       const store = authorizedStore(createFsStore(root));
       for (const kind of ["status", "snapshot"]) {
         await expect(store.list!(kind as never)).rejects.toThrow(/no longer admits/);
       }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("issue authority: list refuses the retired residuals kind", async () => {
-    const root = tmpRoot("store-list-residuals-");
-    try {
-      const store = authorizedStore(createFsStore(root));
       expect(() => store.list!("residuals" as never)).toThrow();
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("review union lists _reviews flat keys + plan-shaped dirs with report.json, ascending; non-qualifying entries excluded", async () => {
-    const root = tmpRoot("store-list-review-");
-    try {
+    await withTmpRoot("store-list-review-", async (root) => {
       const store = authorizedStore(createFsStore(root));
-      expect(await store.list!("review")).toEqual([]); // missing sdd backing
+      expect(await store.list!("review")).toEqual([]);
       await store.put({ kind: "review", key: "review-inline", payload: { verdict: "approve" } });
       await store.put({ kind: "review", key: "20260828-store-engine", payload: { verdict: "approve" } });
- // Plan-shaped dir without report.json: not listed (no backing).
       mkdirSync(join(root, "sdd", "20260828-empty-plan"), { recursive: true });
- // Non-plan-shaped dir directly under sdd: not part of the union.
       mkdirSync(join(root, "sdd", "scratch"));
       expect(await store.list!("review")).toEqual([
         { kind: "review", key: "20260828-store-engine" },
         { kind: "review", key: "review-inline" },
       ]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      for (const ref of await store.list!("review")) {
+        const got = await store.get(ref);
+        expect(got).toEqual({ verdict: "approve" });
+      }
+    });
   });
 
-  test("review: a plan-shaped _reviews file is not listed (get would route elsewhere) until the plan dir exists \u2014 then exactly once", async () => {
-    const root = tmpRoot("store-list-review-guard-");
-    try {
+  test("review: orphan plan-shaped _reviews file and unsafe filenames are excluded", async () => {
+    await withTmpRoot("store-list-review-guard-", async (root) => {
       const store = authorizedStore(createFsStore(root));
       mkdirSync(join(root, "sdd", "_reviews"), { recursive: true });
       writeFileSync(join(root, "sdd", "_reviews", "20260828-orphan.json"), "{}", "utf8");
- // Empty case: existing but non-qualifying backing → [].
+      writeFileSync(join(root, "sdd", "_reviews", "bad name.json"), "{}", "utf8");
       expect(await store.list!("review")).toEqual([]);
       await store.put({ kind: "review", key: "20260828-orphan", payload: { verdict: "approve" } });
       expect(await store.list!("review")).toEqual([{ kind: "review", key: "20260828-orphan" }]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("review: an unsafe _reviews filename is skipped without throwing, never advertised", async () => {
-    const root = tmpRoot("store-list-unsafe-review-");
-    try {
-      const store = authorizedStore(createFsStore(root));
-      await store.put({ kind: "review", key: "review-inline", payload: { verdict: "approve" } });
- // Garbage flat filename: advertised pre-fix, then get threw.
-      writeFileSync(join(root, "sdd", "_reviews", "bad name.json"), "{}", "utf8");
-      expect(await store.list!("review")).toEqual([{ kind: "review", key: "review-inline" }]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("every listed review key round-trips through get (D4 uniform rule)", async () => {
-    const root = tmpRoot("store-list-roundtrip-");
-    try {
-      const store = authorizedStore(createFsStore(root));
-      const review = { verdict: "approve" };
-      await store.put({ kind: "review", key: "20260828-store-engine", payload: review });
-      await store.put({ kind: "review", key: "review-inline", payload: review });
-      for (const ref of await store.list!("review")) {
- // Intermediate variable: a nested `expect(await store.get(...))` lets
- // TS infer the get<T> type parameter from the expect overload (never)
- // — assign first, then assert.
-        const got = await store.get(ref);
-        expect(got).toEqual(review);
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("json kind throws the canonical usage error", async () => {
-    const root = tmpRoot("store-list-json-");
-    try {
+    await withTmpRoot("store-list-json-", async (root) => {
       const store = authorizedStore(createFsStore(root));
       await expect(store.list!("json")).rejects.toThrow(LIST_JSON_MESSAGE);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a readdir ENOENT/ENOTDIR 'path gone' race maps to [], never throws out of list (greptile P1)", async () => {
-    const root = tmpRoot("store-list-race-");
-    try {
+    await withTmpRoot("store-list-race-", async (root) => {
       const store = authorizedStore(createFsStore(root));
- // Deterministic stand-in for the existsSync→readdirSync race: a
- // regular file where the backing dir is expected makes readdirSync
- // throw ENOTDIR — the same "path gone" class as ENOENT when the dir
- // vanishes between check and read. Pre-fix list threw; post-fix [].
       writeFileSync(join(root, "sdd"), "not a dir", "utf8");
       expect(await store.list!("review")).toEqual([]);
-      // ENOENT proper: the whole backing tree removed after store
-      // creation — readdirSync throws ENOENT with no existsSync pre-check.
       rmSync(root, { recursive: true, force: true });
       expect(await store.list!("review")).toEqual([]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("optional-member absence: a store with only put/get stays a valid ArtifactStore (D1-adapter class declines)", async () => {
     const store = recordingStore();
     setArtifactStore(store);
     const active = getArtifactStore();
-    // The guard wraps the data ports; the optional members the injected store
-    // declines are not invented, and the body document is still that store's to
-    // persist (a review body is not a control target).
     expect(active.delete).toBeUndefined();
     expect(active.list).toBeUndefined();
     await active.put({ kind: "review", key: "review-declining", payload: { verdict: "approve" } });
@@ -616,66 +467,29 @@ describe("FsStore list (D4)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Key discipline
-// ---------------------------------------------------------------------------
-
 describe("FsStore key discipline", () => {
   test("unsafe review keys are rejected by assertSafePathComponent before mapping", async () => {
-    const root = tmpRoot("store-unsafe-key-");
-    try {
+    await withTmpRoot("store-unsafe-key-", async (root) => {
       const store = authorizedStore(createFsStore(root));
       for (const key of ["../evil", "a/b", "", ".", ".."]) {
         await expect(store.put({ kind: "review", key, payload: {} })).rejects.toThrow(/single safe path component/);
       }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
-// ---------------------------------------------------------------------------
-// json escape hatch (absolute path; reject .. / non-absolute)
-// ---------------------------------------------------------------------------
-
 describe("FsStore json escape hatch", () => {
-  test("absolute key round-trips to the caller-supplied path", async () => {
-    const root = tmpRoot("store-json-ok-");
-    try {
+  test("absolute key round-trips while relative and dotdot keys reject", async () => {
+    await withTmpRoot("store-json-ok-", async (root) => {
       const store = authorizedStore(createFsStore(root));
       const target = join(root, "out", "doc.json");
       await store.put({ kind: "json", key: target, payload: { note: "escape hatch" } });
       expect(existsSync(target)).toBe(true);
       const got = await store.get({ kind: "json", key: target });
       expect(got).toEqual({ note: "escape hatch" });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("non-absolute key is rejected", async () => {
-    const root = tmpRoot("store-json-rel-");
-    try {
-      const store = authorizedStore(createFsStore(root));
-      await expect(store.put({ kind: "json", key: "relative/path.json", payload: {} })).rejects.toThrow(
-        /json key must be an absolute path/,
-      );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("key with a \"..\" segment is rejected", async () => {
-    const root = tmpRoot("store-json-dotdot-");
-    try {
-      const store = authorizedStore(createFsStore(root));
- // join() would normalize the ".." away — build the key literally.
-      await expect(store.put({ kind: "json", key: `${root}/../escape.json`, payload: {} })).rejects.toThrow(
-        /must not contain "\.\." segments/,
-      );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      await expect(store.put({ kind: "json", key: "relative/path.json", payload: {} })).rejects.toThrow(/json key must be an absolute path/);
+      await expect(store.put({ kind: "json", key: `${root}/../escape.json`, payload: {} })).rejects.toThrow(/must not contain "\.\." segments/);
+    });
   });
 });
 
@@ -924,114 +738,29 @@ describe("FsStore root capability", () => {
 // ---------------------------------------------------------------------------
 
 describe("loadStoreModule", () => {
-  test("loads a module with a createArtifactStore named export", async () => {
-    const dir = tmpRoot("store-module-named-");
-    try {
-      const filePath = join(dir, "store-mod.ts");
-      writeFileSync(
-        filePath,
-        [
-          "export function createArtifactStore() {",
-          "  const docs = new Map();",
-          "  return {",
-          "    async put(doc) { docs.set(doc.key, doc.payload); },",
-          "    async get(ref) { return docs.get(ref.key); },",
-          "  };",
-          "}",
-        ].join("\n"),
-        "utf8",
-      );
+  test.each([
+    ["named export", "store-mod.ts", "export function createArtifactStore() { const docs = new Map(); return { async put(doc) { docs.set(doc.key, doc.payload); }, async get(ref) { return docs.get(ref.key); } }; }", "review-module", { verdict: "approve" }],
+    ["default factory", "store-mod.ts", "export default function createArtifactStore() { const docs = new Map(); return { async put(doc) { docs.set(doc.key, doc.payload); }, async get(ref) { return docs.get(ref.key); } }; }", "default-factory", { note: "default factory" }],
+    ["default object", "store-mod.ts", "const docs = new Map(); export default { async put(doc) { docs.set(doc.key, doc.payload); }, async get(ref) { return docs.get(ref.key); } };", "review-1", { note: "default object" }],
+  ] as const)("loads a module with a %s", async (_label, name, source, key, payload) => {
+    await withTempModule(name, source, async (filePath) => {
       const store = await loadStoreModule(filePath);
-      const payload = { verdict: "approve" };
-      await store.put({ kind: "review", key: "review-module", payload });
- // Intermediate variable: a nested `expect(await store.get(...))` lets
- // TS infer get<T> from the expect overload (never) — assign first.
-      const got = await store.get({ kind: "review", key: "review-module" });
+      await store.put({ kind: "review", key, payload });
+      const got = await store.get({ kind: "review", key });
       expect(got).toEqual(payload);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("loads a module with a default-exported factory", async () => {
-    const dir = tmpRoot("store-module-default-fn-");
-    try {
-      const filePath = join(dir, "store-mod.ts");
-      writeFileSync(
-        filePath,
-        [
-          "export default function createArtifactStore() {",
-          "  const docs = new Map();",
-          "  return {",
-          "    async put(doc) { docs.set(doc.key, doc.payload); },",
-          "    async get(ref) { return docs.get(ref.key); },",
-          "  };",
-          "}",
-        ].join("\n"),
-        "utf8",
-      );
-      const store = await loadStoreModule(filePath);
-      const payload = { note: "default factory" };
-      await store.put({ kind: "review", key: "default-factory", payload });
-      const got = await store.get({ kind: "review", key: "default-factory" });
-      expect(got).toEqual(payload);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("loads a module with a default-exported store object", async () => {
-    const dir = tmpRoot("store-module-default-obj-");
-    try {
-      const filePath = join(dir, "store-mod.ts");
-      writeFileSync(
-        filePath,
-        [
-          "const docs = new Map();",
-          "export default {",
-          "  async put(doc) { docs.set(doc.key, doc.payload); },",
-          "  async get(ref) { return docs.get(ref.key); },",
-          "};",
-        ].join("\n"),
-        "utf8",
-      );
-      const store = await loadStoreModule(filePath);
-      const payload = { note: "default object" };
-      await store.put({ kind: "review", key: "review-1", payload });
-      const got = await store.get({ kind: "review", key: "review-1" });
-      expect(got).toEqual(payload);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   test("loads a CommonJS module via the default interop (module.exports)", async () => {
-    const dir = tmpRoot("store-module-cjs-");
-    try {
-      const filePath = join(dir, "store-mod.cjs");
-      writeFileSync(
-        filePath,
-        [
-          "module.exports = {",
-          "  async put(doc) {},",
-          "  async get() { return undefined; },",
-          "};",
-        ].join("\n"),
-        "utf8",
-      );
+    await withTempModule("store-mod.cjs", "module.exports = { async put() {}, async get() { return undefined; } };", async (filePath) => {
       const store = await loadStoreModule(filePath);
       expect(typeof store.put).toBe("function");
       expect(typeof store.get).toBe("function");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
-  test("rejects an empty module path", async () => {
+  test("rejects empty paths, URI schemes, missing files, and invalid exports", async () => {
     await expect(loadStoreModule("")).rejects.toThrow(/module path must not be empty/);
-  });
-
-  test("rejects URI schemes before import (http / https / file / data / node)", async () => {
     for (const modulePath of [
       "http://example.com/store.mjs",
       "https://example.com/store.mjs",
@@ -1041,38 +770,15 @@ describe("loadStoreModule", () => {
     ]) {
       await expect(loadStoreModule(modulePath)).rejects.toThrow(/only filesystem paths are allowed/);
     }
-  });
-
-  test("throws when the module file is missing", async () => {
-    const dir = tmpRoot("store-module-missing-");
-    try {
-      const missing = join(dir, "does-not-exist.ts");
-      await expect(loadStoreModule(missing)).rejects.toThrow(/module file not found/);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("throws when the module has no store export", async () => {
-    const dir = tmpRoot("store-module-noexport-");
-    try {
-      const filePath = join(dir, "store-mod.ts");
-      writeFileSync(filePath, "export const unrelated = 42;\n", "utf8");
+    await withTmpRoot("store-module-missing-", async (dir) => {
+      await expect(loadStoreModule(join(dir, "does-not-exist.ts"))).rejects.toThrow(/module file not found/);
+    });
+    await withTempModule("store-mod.ts", "export const unrelated = 42;\n", async (filePath) => {
       await expect(loadStoreModule(filePath)).rejects.toThrow(/does not export an ArtifactStore/);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("throws when the default export is not a store shape", async () => {
-    const dir = tmpRoot("store-module-shape-");
-    try {
-      const filePath = join(dir, "store-mod.ts");
-      writeFileSync(filePath, "export default { put: \"not a function\" };\n", "utf8");
+    });
+    await withTempModule("store-mod.ts", 'export default { put: "not a function" };\n', async (filePath) => {
       await expect(loadStoreModule(filePath)).rejects.toThrow(/does not export an ArtifactStore/);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 });
 
