@@ -11,12 +11,18 @@
  * property this test pins).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { executeCommand, type InvocationContext } from "@mstar-harness/commands";
-import { resolveCliSessionIdentity } from "../src/command-adapter";
-import { clearIdentityChannels, restoreIdentityChannels } from "./harness";
+import { Command } from "commander";
+import { executeCommand, getCommandDefinitions, type InvocationContext } from "@mstar-harness/commands";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore } from "@mstar-harness/engine/kernel";
+import { readExecutionState } from "@mstar-harness/engine/workflow";
+import { registerCliCommands, resolveCliSessionIdentity } from "../src/command-adapter";
+import { clearIdentityChannels, restoreIdentityChannels, writeFixtureRepoId } from "./harness";
+import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 
 afterEach(restoreIdentityChannels);
 
@@ -103,6 +109,154 @@ describe("the shell leaf marker reaches the engine refusal on a CLI registration
       expect(envelope.code).not.toBe("coordination.leaf-seat");
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+const PLAN_ID = "plan-leaf";
+const PLAN_TITLE = "Leaf plan";
+
+async function registeredFixture(): Promise<{ base: string; root: string }> {
+  const base = mkdtempSync(join(tmpdir(), "mstar-cli-leaf-seat-"));
+  const root = join(base, ".mstar");
+  mkdirSync(join(root, "plans"), { recursive: true });
+  writeFileSync(join(root, "plans", `${PLAN_ID}.md`), planFrontMatter(PLAN_ID, `# ${PLAN_TITLE}\n`));
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: base });
+  writeFixtureRepoId(base);
+  (await initializeStore({ harnessDir: root })).close();
+  await ensureCollaborationAuthority({ harnessDir: root });
+  return { base, root };
+}
+
+function registeredContext({ base, root }: { base: string; root: string }): InvocationContext {
+  return {
+    cwd: base,
+    controlRoot: root,
+    versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+    signal: new AbortController().signal,
+    effects: {
+      async readInput() {
+        return "";
+      },
+      async spawn() {
+        throw new Error("unused");
+      },
+      async startDashboard() {
+        throw new Error("unused");
+      },
+      async startView() {
+        throw new Error("unused");
+      },
+      async openBrowser() {
+        throw new Error("unused");
+      },
+    },
+  };
+}
+
+function planRunArgv({ root }: { root: string }): string[] {
+  return [
+    "plan", "run",
+    "--plan-file", join(root, "plans", `${PLAN_ID}.md`),
+    "--plan", PLAN_ID,
+    "--branch-work", "feature/plan-leaf",
+    "--branch-target", "main",
+    "--harness", root,
+  ];
+}
+
+async function runRegisteredCli(argv: readonly string[], ctx: InvocationContext): Promise<Record<string, unknown>> {
+  const program = new Command();
+  program.name("mstar").exitOverride();
+  registerCliCommands(program, getCommandDefinitions(), ctx);
+  const lines: string[] = [];
+  const log = console.log;
+  console.log = (...values: unknown[]) => {
+    lines.push(values.map(String).join(" "));
+  };
+  // Reset process.exitCode to 0 so bun test does not inherit a non-zero exitCode from writeEnvelope or a shard-mate.
+  // see packages/cli/src/command-adapter.ts
+  process.exitCode = 0;
+  try {
+    await program.parseAsync(["node", "mstar", ...argv], { from: "node" });
+  } finally {
+    console.log = log;
+    process.exitCode = 0;
+  }
+  return JSON.parse(lines.join("")) as Record<string, unknown>;
+}
+
+async function registerPlan(fixtureRoot: { base: string; root: string }): Promise<void> {
+  clearIdentityChannels();
+  process.env.MSTAR_HOST_SESSION_ID = "coordinator-session";
+  const envelope = await runRegisteredCli(planRunArgv(fixtureRoot), registeredContext(fixtureRoot));
+  expect(envelope.status).toBe("ok");
+}
+
+describe("the shell leaf marker refuses a coordinator registration through the registered CLI", () => {
+  test("plan run with DSH_MSTAR_LEAF_SEAT=1 ends in the engine's coordination.leaf-seat refusal before any store write", async () => {
+    const fixtureRoot = await registeredFixture();
+    try {
+      clearIdentityChannels();
+      process.env.DSH_MSTAR_LEAF_SEAT = "1";
+      process.env.MSTAR_HOST_SESSION_ID = "leaf-session";
+      const envelope = await runRegisteredCli(planRunArgv(fixtureRoot), registeredContext(fixtureRoot));
+      expect({ status: envelope.status, code: envelope.code }).toEqual({ status: "refused", code: "coordination.leaf-seat" });
+      expect(envelope.details).toMatchObject({ leaf_seat: true });
+      const state = await readExecutionState({ harnessDir: fixtureRoot.root });
+      expect(state.data.workflows).toEqual([]);
+    } finally {
+      rmSync(fixtureRoot.base, { recursive: true, force: true });
+    }
+  });
+
+  test("without the marker the same registration passes the identity boundary (negative control)", async () => {
+    const fixtureRoot = await registeredFixture();
+    try {
+      clearIdentityChannels();
+      process.env.MSTAR_HOST_SESSION_ID = "coordinator-session";
+      const envelope = await runRegisteredCli(planRunArgv(fixtureRoot), registeredContext(fixtureRoot));
+      expect(envelope.status).toBe("ok");
+      expect(envelope.data).toMatchObject({ workflowId: PLAN_ID });
+    } finally {
+      rmSync(fixtureRoot.base, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the leaf marker covers the execution entries and leaves the workflow read open", () => {
+  test("plan done refuses a leaf before its terminal replay or file read", async () => {
+    const fixtureRoot = await registeredFixture();
+    try {
+      clearIdentityChannels();
+      process.env.DSH_MSTAR_LEAF_SEAT = "1";
+      process.env.MSTAR_HOST_SESSION_ID = "leaf-session";
+      const envelope = await runRegisteredCli([
+        "plan", "done",
+        "--plan", PLAN_ID,
+        "--file", join(fixtureRoot.root, "plans", "absent.json"),
+        "--harness", fixtureRoot.root,
+      ], registeredContext(fixtureRoot));
+      expect({ status: envelope.status, code: envelope.code }).toEqual({ status: "refused", code: "coordination.leaf-seat" });
+    } finally {
+      rmSync(fixtureRoot.base, { recursive: true, force: true });
+    }
+  });
+
+  test("workflow status stays readable for a leaf connection", async () => {
+    const fixtureRoot = await registeredFixture();
+    try {
+      await registerPlan(fixtureRoot);
+      clearIdentityChannels();
+      process.env.DSH_MSTAR_LEAF_SEAT = "1";
+      process.env.MSTAR_HOST_SESSION_ID = "leaf-session";
+      const envelope = await runRegisteredCli([
+        "workflow", "status", "--workflow", PLAN_ID, "--harness", fixtureRoot.root,
+      ], registeredContext(fixtureRoot));
+      expect(envelope.status).toBe("ok");
+      expect(envelope.data).toMatchObject({ workflow: { id: PLAN_ID, status: "running" } });
+    } finally {
+      rmSync(fixtureRoot.base, { recursive: true, force: true });
     }
   });
 });

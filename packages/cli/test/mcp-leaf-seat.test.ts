@@ -27,13 +27,14 @@ import {
   coordinatorSeatCommandFor,
   getCommandDefinitions,
   isCoordinatorSeatCommand,
+  isSeatDefinition,
   type CommandDefinition,
   type CommandEnvelope,
 } from "@mstar-harness/commands";
 import { bindExecutionSession, createExecutionWorkflow, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
 import { initializeStore } from "@mstar-harness/engine/kernel";
 import { familyOf, familyToolName } from "../src/mcp/fold";
-import { createMcpServer } from "../src/mcp/server";
+import { createMcpServer, seatDefinitions } from "../src/mcp/server";
 import { createContextResolver, type McpStdioOptions } from "../src/mcp/stdio";
 
 const SELECTED = [
@@ -293,6 +294,31 @@ describe("MCP leaf seat", () => {
       expect(envelope.code).not.toBe("plan.prepare.leaf-seat");
     } finally {
       fixture.dispose();
+    }
+  });
+});
+
+describe("the leaf MCP seat refuses every coordinator entry before execution", () => {
+  const noopContext = {} as Parameters<ReturnType<typeof seatDefinitions>[number]["execute"]>[1];
+
+  test("plan.run, plan.done and the workflow writes are replaced by the named refusal", async () => {
+    const leaf = seatDefinitions(getCommandDefinitions(), "leaf");
+    for (const id of ["plan.run", "plan.done", "workflow.resume", "workflow.close", "workflow.cleanup"]) {
+      const definition = leaf.find((entry) => entry.id === id);
+      if (definition === undefined) throw new Error(`definition ${id} is not published`);
+      const envelope = await definition.execute({}, noopContext) as CommandEnvelope;
+      expect({ id, status: envelope.status, code: envelope.code }).toEqual({ id, status: "refused", code: `${id}.leaf-seat` });
+    }
+  });
+
+  test("workflow.status and plan.status keep their own execution", () => {
+    const published = getCommandDefinitions();
+    const leaf = seatDefinitions(published, "leaf");
+    for (const id of ["workflow.status", "plan.status"]) {
+      const original = published.find((entry) => entry.id === id);
+      const seated = leaf.find((entry) => entry.id === id);
+      expect(seated?.execute).toBe(original?.execute as never);
+      expect(isSeatDefinition(original!)).toBe(false);
     }
   });
 });

@@ -739,7 +739,7 @@ export function resolveCliSessionIdentity(
   // families build (never on a leaf-permitted write such as a workflow note), is
   // fail-closed only — it can only trigger the engine's `coordination.leaf-seat`
   // refusal — and an empty/other value is not a leaf claim, so it never throws.
-  // see packages/cli/src/leaf-seat-refusal.test.ts
+  // see packages/cli/test/leaf-seat-registration.test.ts
   const leafSeat =
     process.env.DSH_MSTAR_LEAF_SEAT === "1" || process.env.MSTAR_LEAF_SEAT === "1" ? { leafSeat: true as const } : {};
   if (typeof sessionId === "string") return { sessionId, sessionIdSource: "flag", ...leafSeat };
