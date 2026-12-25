@@ -5,10 +5,11 @@ import path from "node:path";
 import { z } from "zod";
 import { initializeStore } from "@mstar-harness/engine/kernel";
 import type { ExecutionSessionRef, ExecutionToken, ExecutionIdentity } from "@mstar-harness/engine/kernel";
-import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
-import { executeCommand } from "../src/definitions.js";
-import { executeWorkflowNoteCoverage } from "../src/families/execution-ledgers.js";
+import { WORKFLOW_NOTES_LEDGER_READ_BYTES, bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, normalizeWorkflowNotesCoverage, readExecutionState } from "@mstar-harness/engine/workflow";
+import { executeCommand, getCommandDefinitions } from "../src/definitions.js";
+import { executeWorkflowNoteCoverage, readLedgerBytes } from "../src/families/execution-ledgers.js";
 import type { InvocationContext } from "../src/types.js";
+import { assertFamilyInventory, assertWrapperOutcome } from "./navigation-family.test-support.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -327,4 +328,146 @@ describe("workflow.note public routes", () => {
     expect((envelope as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
   });
 
+});
+
+function scratchLedger(name: string, bytes: Buffer | string): string {
+  const root = mkdtempSync(path.join(os.tmpdir(), "execution-ledgers-read-window-"));
+  roots.push(root);
+  const file = path.join(root, name);
+  writeFileSync(file, bytes);
+  return file;
+}
+
+function noteLine(index: number, text: string): string {
+  return `${JSON.stringify({
+    version: 1,
+    id: `note-${index}`,
+    workflowId: "wf-notes-window",
+    sessionId: "coordinator-notes",
+    kind: "note",
+    ts: "2026-10-08T00:00:00.000Z",
+    text,
+  })}\n`;
+}
+
+function exactLengthNoteLine(index: number, bytes: number): string {
+  return noteLine(index, "y".repeat(bytes - Buffer.byteLength(noteLine(index, ""))));
+}
+
+function compactionMarker(droppedBytes: number, droppedLines: number, digest: string): string {
+  return `${JSON.stringify({
+    version: 1,
+    kind: "workflow-notes-compaction",
+    ts: "2026-10-08T00:00:00.000Z",
+    workflowId: "wf-notes-window",
+    dropped: { bytes: droppedBytes, lines: droppedLines, records: droppedLines, historical: 0, unrecognized: 0 },
+    prefixSha256: digest,
+  })}\n`;
+}
+
+describe("execution-ledgers (command family): the coverage read window", () => {
+  const coverageCases = [
+    {
+      name: "reads at most the exported read window from the tail and discloses truncation",
+      file: "oversize.jsonl",
+      build: () => {
+        const line = noteLine(0, "y".repeat(1024));
+        return line.repeat(Math.ceil((WORKFLOW_NOTES_LEDGER_READ_BYTES * 3) / Buffer.byteLength(line)));
+      },
+      verify: (read: ReturnType<typeof readLedgerBytes>, file: string, ledger: string) => {
+        expect(read.bytes).not.toBeNull();
+        expect(read.bytes!.length).toBeLessThanOrEqual(WORKFLOW_NOTES_LEDGER_READ_BYTES);
+        expect(read.readWindow).toMatchObject({ totalBytes: Buffer.byteLength(ledger), truncated: true });
+        expect(read.readWindow.offset).toBeGreaterThan(0);
+        expect(Buffer.from(read.bytes!).toString("utf8").startsWith('{"version":1,"id":"note-0"')).toBe(true);
+        expect(read.readWindow.offset + read.bytes!.length).toBe(read.readWindow.totalBytes);
+        const facts = normalizeWorkflowNotesCoverage({ workflowId: "wf-notes-window", path: file, bytes: read.bytes!, readWindow: read.readWindow });
+        expect(facts).toMatchObject({ readWindow: read.readWindow, bytes: read.bytes!.length, counts: { unrecognized: 0 }, tail: null });
+      },
+    },
+    {
+      name: "a ledger inside the read window is disclosed untruncated from offset zero",
+      file: "small.jsonl",
+      build: () => noteLine(0, "small") + noteLine(1, "also small"),
+      verify: (read: ReturnType<typeof readLedgerBytes>, _file: string, ledger: string) => {
+        expect(read.readWindow).toEqual({ offset: 0, totalBytes: Buffer.byteLength(ledger), truncated: false });
+        expect(Buffer.from(read.bytes!).toString("utf8")).toBe(ledger);
+      },
+    },
+    {
+      name: "an absent ledger reads as no bytes with an empty window",
+      file: null,
+      build: () => "",
+      verify: (read: ReturnType<typeof readLedgerBytes>) => {
+        expect(read).toEqual({ bytes: null, readWindow: { offset: 0, totalBytes: 0, truncated: false } });
+      },
+    },
+    {
+      name: "a compacted ledger tail window still reports the marker and dropped facts",
+      file: "compacted.jsonl",
+      build: () => `${noteLine(0, "z".repeat(2048))}\n${compactionMarker(8192, 4, "a".repeat(64))}`,
+      verify: (read: ReturnType<typeof readLedgerBytes>, file: string) => {
+        const facts = normalizeWorkflowNotesCoverage({ workflowId: "wf-notes-window", path: file, bytes: read.bytes!, readWindow: read.readWindow });
+        expect(facts.compaction).toMatchObject({
+          kind: "workflow-notes-compaction",
+          dropped: { bytes: 8192, lines: 4, records: 4, historical: 0, unrecognized: 0 },
+          prefixSha256: "a".repeat(64),
+        });
+        expect(facts.counts).toEqual({ historical: 0, records: 1, unrecognized: 0 });
+        expect(facts.readWindow.truncated).toBe(false);
+      },
+    },
+    {
+      name: "a tail window starting exactly on a record boundary keeps that whole record",
+      file: "aligned.jsonl",
+      build: () => exactLengthNoteLine(0, 4096).repeat(Math.ceil(WORKFLOW_NOTES_LEDGER_READ_BYTES / 4096) + 2),
+      verify: (read: ReturnType<typeof readLedgerBytes>, file: string, ledger: string) => {
+        const totalBytes = Buffer.byteLength(ledger);
+        expect(read.readWindow).toEqual({ offset: totalBytes - WORKFLOW_NOTES_LEDGER_READ_BYTES, totalBytes, truncated: true });
+        expect(read.bytes!.length).toBe(WORKFLOW_NOTES_LEDGER_READ_BYTES);
+        expect(Buffer.from(read.bytes!).toString("utf8").startsWith('{"version":1,"id":"note-0"')).toBe(true);
+        const facts = normalizeWorkflowNotesCoverage({ workflowId: "wf-notes-window", path: file, bytes: read.bytes!, readWindow: read.readWindow });
+        expect(facts.counts).toEqual({ historical: 0, records: WORKFLOW_NOTES_LEDGER_READ_BYTES / 4096, unrecognized: 0 });
+        expect(facts.tail).toBeNull();
+      },
+    },
+    {
+      name: "a single record that exactly fills the window is not dropped",
+      file: "single-record-window.jsonl",
+      build: () => exactLengthNoteLine(0, 1024).repeat(3) + exactLengthNoteLine(1, WORKFLOW_NOTES_LEDGER_READ_BYTES),
+      verify: (read: ReturnType<typeof readLedgerBytes>, file: string) => {
+        const fillerBytes = 1024 * 3;
+        expect(read.readWindow).toEqual({ offset: fillerBytes, totalBytes: fillerBytes + WORKFLOW_NOTES_LEDGER_READ_BYTES, truncated: true });
+        const facts = normalizeWorkflowNotesCoverage({ workflowId: "wf-notes-window", path: file, bytes: read.bytes!, readWindow: read.readWindow });
+        expect(facts.counts).toEqual({ historical: 0, records: 1, unrecognized: 0 });
+        expect(facts.records.map((entry) => entry.id)).toEqual(["note-1"]);
+      },
+    },
+  ];
+
+  test.each(coverageCases)("$name", ({ file: fileName, build, verify }) => {
+    const ledger = build();
+    const target = fileName === null ? path.join(mkdtempSync(path.join(os.tmpdir(), "execution-ledgers-read-window-")), "missing.jsonl") : scratchLedger(fileName, ledger);
+    if (fileName === null) roots.push(path.dirname(target));
+    verify(readLedgerBytes(target), target, ledger);
+  });
+});
+
+describe("workflow note navigation", () => {
+  test("workflow.note has an explicit wrapped classification", () => {
+    const ids = getCommandDefinitions().filter((definition) => definition.id === "workflow.note").map((definition) => definition.id);
+    assertFamilyInventory(ids);
+    for (const id of ids) assertWrapperOutcome(id);
+  });
+
+  test("workflow.note leaves CLI leafSeat unstamped (deliberate CLI/MCP split)", async () => {
+    const note = getCommandDefinitions().find((definition) => definition.id === "workflow.note");
+    expect(note).toBeDefined();
+    if (note === undefined) return;
+    const result = await note.execute(
+      { workflow: "wf-leaf-note", id: "note-1", text: "blocked", harness: "/tmp/mstar-missing-leaf-note-harness" },
+      { ...context(process.cwd(), "leaf-session-1"), leafSeat: true },
+    );
+    expect(result.code).not.toBe("coordination.leaf-seat");
+  });
 });

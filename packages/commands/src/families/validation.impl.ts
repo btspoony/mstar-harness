@@ -133,17 +133,17 @@ function resolveRecordedMainBranch(rows: readonly { planId: string; file: string
   return { ok: true, branch: distinct[0]! };
 }
 
-/** see packages/commands/test/validation-family.test.ts "lint --annotations" — one
+/** see packages/commands/test/validation-lint-git.test.ts "lint --annotations" — one
  * workflow-command line per violation; `line` is omitted when the row carries none and never invented. */
 function annotationLine(file: string, violation: { code: string; message: string; line?: number }): string {
   const escape = (text: string): string => text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
-  // see packages/commands/test/validation-family.test.ts escaping test — `,` and `:` are escaped only inside the `file=`/`line=` properties, per the workflow-command grammar.
+  // see packages/commands/test/validation-lint-git.test.ts "%, comma and colon escaping follows the workflow-command grammar" — `,` and `:` are escaped only inside the `file=`/`line=` properties, per the workflow-command grammar.
   const props = `file=${escape(file).replaceAll(",", "%2C").replaceAll(":", "%3A")}${violation.line === undefined ? "" : `,line=${violation.line}`}`;
   return `::error ${props}::${escape(violation.code)} - ${escape(violation.message)}`;
 }
 
 /**
- * see packages/commands/test/validation-family.test.ts "lint --annotations" —
+ * see packages/commands/test/validation-lint-git.test.ts "lint --annotations" —
  * `--annotations` emits one stderr workflow command per violation and returns
  * the envelope untouched, so stdout, the exit code and the stderr count lines
  * stay byte-identical to a run without the flag. Rows come from `data.results`
@@ -342,7 +342,7 @@ function canonicalPath(target: string): string {
   try { return realpathSync(target); } catch { return path.resolve(target); }
 }
 /**
- * see packages/commands/test/validation-family.test.ts "an in-checkout `..notes/`" —
+ * see packages/commands/test/validation-lint-git.test.ts "an in-checkout `..notes/` directory is accepted" —
  * containment on the RESOLVED paths: both sides are canonical first, then the
  * target is under the root when its path segments do not climb out. A relative
  * spelling cannot answer this: an in-checkout directory named `..notes` has a
@@ -1658,7 +1658,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         });
       }
       case "lint": {
-        // see packages/commands/test/validation-family.test.ts "lint --annotations" — this only ADDS stderr workflow
+        // see packages/commands/test/validation-lint-git.test.ts "lint --annotations" — this only ADDS stderr workflow
         // commands; the envelope, exit code and count lines stay byte-identical.
         const annotations = input.annotations === true ? (line: string) => context.effects.writeStderr?.(line) : undefined;
         const forced = input.type?.trim().toLowerCase();
