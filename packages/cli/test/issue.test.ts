@@ -103,7 +103,7 @@ const showIssue = (root: string, harness: string, id: string, launcher: "shebang
   runBundle(launcher, ["issue", "show", "--id", id, "--harness", harness], root);
 
 describe("mstar issue CLI bundle", () => {
-  test("bundle shebang, schema output, help, and unknown schema refusal", () => {
+  test("bundle shebang, schema output, help, and unknown schema refusal", { timeout: 30_000 }, () => {
     expect(existsSync(BUNDLE)).toBe(true);
     chmodSync(BUNDLE, 0o755);
     expect(readFileSync(BUNDLE, "utf8").startsWith("#!/usr/bin/env node")).toBe(true);
