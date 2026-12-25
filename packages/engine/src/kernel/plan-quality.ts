@@ -577,6 +577,39 @@ export function planTaskTrace(planText: string): PlanTaskTrace {
   return { body, visible, tasks };
 }
 
+const ROLLOUT_PROBE_DISMISSAL_RE = /\b(?:out of scope|not applicable|n\/a|none|not required|no rollback|no ability[- ]to[- ]fail|skipped|deferred|omitted|without)\b/i;
+
+/** see docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md - Match concrete non-heading rollout
+ * probe content outside Non-goals sections so empty headings, bare labels, or out-of-scope disclaimers cannot satisfy
+ * reversible-migration or irreversible-contract obligations. */
+function hasRolloutProbeDeclaration(visible: readonly string[], keyword: RegExp): boolean {
+  let nonGoalsLevel: number | null = null;
+  for (const raw of visible) {
+    const heading = atxHeading(raw);
+    if (heading !== null) {
+      if (nonGoalsLevel !== null && heading.level <= nonGoalsLevel) nonGoalsLevel = null;
+      if (/^non[- ]goals$/i.test(heading.name)) nonGoalsLevel = heading.level;
+      continue;
+    }
+    if (nonGoalsLevel !== null || raw === "" || !keyword.test(raw)) continue;
+    // see skills/mstar-coding-behavior/references/comments.md - On table rows, evaluate only the cell(s) carrying the
+    // keyword so an unrelated column (e.g. Prototype revision "N/A") never triggers the dismissal guard.
+    const segments = raw.startsWith("|") && raw.endsWith("|")
+      ? raw.slice(1, -1).split("|").map((cell) => cell.trim()).filter((cell) => keyword.test(cell))
+      : [raw];
+    for (const segment of segments) {
+      if (ROLLOUT_PROBE_DISMISSAL_RE.test(segment)) continue;
+      const stripped = segment
+        .replace(/^[-*+]\s+/, "")
+        .replace(keyword, "")
+        .replace(/\b(?:probe|proof|plan|test)\b/gi, "")
+        .replace(/[|:\u2014\u2013\-`_*()[\]{}.,;'"<> ]/g, "");
+      if (stripped.length >= 3) return true;
+    }
+  }
+  return false;
+}
+
 /** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Criterion and task trace: every criterion row names
  * the confirmed contract revision, at least one enumerated goal item and exactly one evidence type; every goal item is
  * served by a criterion; every task names only declared criteria. A visible contract always owes an enumerated goal
@@ -845,8 +878,7 @@ function goalTraceViolations(
       );
     }
     // see docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md - Enforce declared rollout_safety
-    // against parsed AC evidence types and explicit rollback / Ability-to-Fail obligations.
-    const bodyText = trace.visible.join("\n");
+    // against parsed AC evidence types and concrete rollback / Ability-to-Fail probe declarations outside Non-goals.
     if (declaredRolloutSafety === "feature-flagged") {
       if (!evidenceTypes.has("hermetic-e2e")) {
         violations.push(
@@ -869,7 +901,7 @@ function goalTraceViolations(
           ),
         );
       }
-      if (!/\brollback\b/i.test(bodyText)) {
+      if (!hasRolloutProbeDeclaration(trace.visible, /\brollback\b/i)) {
         violations.push(
           violation(
             "high",
@@ -894,7 +926,7 @@ function goalTraceViolations(
           ),
         );
       }
-      if (!/\bability[- ]to[- ]fail\b/i.test(bodyText)) {
+      if (!hasRolloutProbeDeclaration(trace.visible, /\bability[- ]to[- ]fail\b/i)) {
         violations.push(
           violation(
             "high",

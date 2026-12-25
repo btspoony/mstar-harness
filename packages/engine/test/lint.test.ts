@@ -2948,6 +2948,41 @@ The frontmatter reader stays the admission seam.
     expect(result.violations[1]!.message).toContain("Ability-to-Fail");
   });
 
+  test("rollout_safety rejects Non-goals disclaimers, empty headings, and bare labels", () => {
+    const revRows = VALID_ROWS.map((row) =>
+      row === VALID_ROWS[0] ? "| AC-1 | r1 | G1 | contract-integration | N/A | Migrates schema cleanly. |" : row,
+    );
+    const nonGoalsRollback = `${TWO_GOALS}\n\n## Non-goals\n\n- Rollback is out of scope.\n\n${table(revRows)}\n`;
+    const r1 = planQualityBar(tracePlan(nonGoalsRollback, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual"));
+    expect(r1.violations.map((v) => v.code)).toEqual(["lint.plan.rollout-safety.evidence"]);
+    expect(r1.violations[0]!.message).toContain("rollback");
+
+    const emptyHeadingRollback = `${TWO_GOALS}\n\n## Rollback probe\n\n${table(revRows)}\n`;
+    const r2 = planQualityBar(tracePlan(emptyHeadingRollback, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual"));
+    expect(r2.violations.map((v) => v.code)).toEqual(["lint.plan.rollout-safety.evidence"]);
+
+    const naRollback = `${TWO_GOALS}\n\n## Architecture\n\n- Rollback probe: N/A\n\n${table(revRows)}\n`;
+    const r3 = planQualityBar(tracePlan(naRollback, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual"));
+    expect(r3.violations.map((v) => v.code)).toEqual(["lint.plan.rollout-safety.evidence"]);
+
+    const irrRows = [
+      "| AC-1 | r1 | G1 | contract-integration | N/A | Cross-module contract. |",
+      "| AC-2 | r1 | G2 | hermetic-e2e | N/A | Isolated end-to-end journey. |",
+    ];
+    const emptyAtfHeading = `${TWO_GOALS}\n\n## Ability-to-Fail\n\n${table(irrRows)}\n`;
+    const r4 = planQualityBar(tracePlan(emptyAtfHeading, `${VISUAL_DECLARATIONS}\nrollout_safety: irreversible-contract`, "visual"));
+    expect(r4.violations.map((v) => v.code)).toEqual(["lint.plan.rollout-safety.evidence"]);
+    expect(r4.violations[0]!.message).toContain("Ability-to-Fail");
+
+    const bareAtfLabel = `${TWO_GOALS}\n\n## Architecture\n\n- Ability-to-Fail:\n\n${table(irrRows)}\n`;
+    const r5 = planQualityBar(tracePlan(bareAtfLabel, `${VISUAL_DECLARATIONS}\nrollout_safety: irreversible-contract`, "visual"));
+    expect(r5.violations.map((v) => v.code)).toEqual(["lint.plan.rollout-safety.evidence"]);
+
+    const deferredAtf = `${TWO_GOALS}\n\n## Architecture\n\n- Ability-to-Fail proof is deferred.\n\n${table(irrRows)}\n`;
+    const r6 = planQualityBar(tracePlan(deferredAtf, `${VISUAL_DECLARATIONS}\nrollout_safety: irreversible-contract`, "visual"));
+    expect(r6.violations.map((v) => v.code)).toEqual(["lint.plan.rollout-safety.evidence"]);
+  });
+
   test("an invalid rollout_safety value refuses with lint.plan.frontmatter.invalid naming valid enum values", () => {
     const plan = tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: yolo`, "visual");
     const result = planQualityBar(plan);
