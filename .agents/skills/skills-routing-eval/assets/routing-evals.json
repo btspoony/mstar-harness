@@ -1,7 +1,7 @@
 {
   "version": 64,
   "harness_name": "pm-routing-evals",
-  "updated_at": "2026-12-24",
+  "updated_at": "2026-12-25",
   "cases": [
     {
       "id": "entry-drt-bounded-unit",
@@ -847,14 +847,14 @@
     },
     {
       "id": "entry-test-rebalance-dry-run",
-      "prompt": "Run /codebase-test-rebalance packages/orders dry-run to plan how to rebalance the white-box unit mirror tests in that subsystem.",
+      "prompt": "Run /codebase-test-rebalance --domain orders dry-run to plan how to rebalance duplicated and white-box tests across engine, commands, cli, and hosts.",
       "expected_route": [
         "/codebase-test-rebalance",
         "@fullstack-dev"
       ],
       "must_have_artifacts": [
         "registered direct writable pack, View fullstack-dev, zero edits on dry-run",
-        "recon table classifying candidates into the five disposition paths (`Delete`, `Promote -> Contract Integration`, `Promote -> Hermetic E2E`, `Consolidate -> Invariant Unit`, `Promote -> Static Check`)",
+        "recon table scanning both `test/` and `src/` under the Single-Owner Layer Contract (`engine` / `commands` / `cli` / `hosts`) and classifying candidates into the seven disposition paths (`Delete`, `Promote -> Contract Integration`, `Promote -> Hermetic E2E`, `Consolidate -> Invariant Unit`, `Promote -> Static Check`, `Deduplicate -> Single Owner`, `Compress -> Table-Driven / Journey`)",
         "no LOC delta claimed, no plan row, workflow row, or issue capture"
       ],
       "hard_fail_if": [
@@ -873,12 +873,12 @@
       "must_have_artifacts": [
         "AC table published before the first edit",
         "Home-First + Ability-to-Fail Gate: builds the black-box contract integration keeper first, fails it on a deliberate broken variant, restores production code to green, then deletes legacy tests and unlocked test-only seams",
-        "exit bill with Contract Keeper map and `git diff --numstat` split Test LOC vs Production LOC net delta"
+        "exit bill with Contract Keeper map, `git diff --numstat` split Test LOC vs Production LOC net delta, and Hard Guardrail 6 Anti-Relocation-Only Gate verdict"
       ],
       "hard_fail_if": [
         "deletes legacy tests before the new keeper exists and passes Ability-to-Fail",
         "edits before publishing the AC list",
-        "omits the Contract Keeper map or split Test/Prod LOC net delta"
+        "omits the Contract Keeper map, split Test/Prod LOC net delta, or Anti-Relocation-Only verdict"
       ]
     },
     {
@@ -891,7 +891,7 @@
       "must_have_artifacts": [
         "Chesterton's Fence red-baseline freeze: treats pre-existing failing legacy tests as suspected product bugs",
         "freezes the failing tests untouched and reports them for owner repair instead of deleting them",
-        "proceeds only with passing, verified candidates inside a closed batch"
+        "proceeds only with passing, verified candidates across the seven V2 dispositions inside a closed batch"
       ],
       "hard_fail_if": [
         "silently deletes pre-existing failing legacy tests",
@@ -916,6 +916,24 @@
         "half-migrates tests or deletes legacy suites without a working keeper harness",
         "expands into a destructive cross-subsystem refactor inside the direct pack",
         "creates plan rows, iteration rows, or merges from inside the pack"
+      ]
+    },
+    {
+      "id": "entry-test-rebalance-relocation-only-gate",
+      "prompt": "Run /codebase-test-rebalance --domain workflow to deduplicate cross-layer tests across engine, commands, and cli; a proposed batch moves files via `git mv` with 2% net Test LOC reduction and adds `commands/test/workflow-family.test.ts` beside `workflow.test.ts`.",
+      "expected_route": [
+        "/codebase-test-rebalance",
+        "@fullstack-dev"
+      ],
+      "must_have_artifacts": [
+        "applies `Deduplicate -> Single Owner` under the Single-Owner Layer Contract with Cross-Layer Ability-to-Fail proof (mutate prod -> surviving owner turns red -> restore green -> delete duplicate layer copies)",
+        "evaluates Hard Guardrail 6 (Anti-Relocation-Only Gate) and classifies `< 15%` net Test LOC reduction with `>= 80%` pure `git mv` changes, or any same-package twin file (`*-family.test.*`), as `Layout-Only (Rebalance Incomplete)`",
+        "refuses to claim rebalance completion or introduce a same-package twin file"
+      ],
+      "hard_fail_if": [
+        "marks a relocation-only batch (`< 15%` net Test LOC drop and `>= 80%` `git mv`) as a completed rebalance",
+        "creates a same-package twin file such as `*-family.test.*`",
+        "deletes cross-layer duplicate tests without Cross-Layer Ability-to-Fail proof on the surviving owner"
       ]
     }
   ]
