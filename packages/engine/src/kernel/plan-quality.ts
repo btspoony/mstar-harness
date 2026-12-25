@@ -577,12 +577,16 @@ export function planTaskTrace(planText: string): PlanTaskTrace {
   return { body, visible, tasks };
 }
 
-const ROLLOUT_PROBE_DISMISSAL_RE = /\b(?:out of scope|not applicable|n\/a|none|not required|no rollback|no ability[- ]to[- ]fail|skipped|deferred|omitted|without)\b/i;
+const ROLLOUT_PROBE_DISMISSAL_TAIL = "(?:out of scope|not applicable|n\\/a|none|not required|skipped|deferred|omitted)";
 
 /** see docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md - Match concrete non-heading rollout
- * probe content outside Non-goals sections so empty headings, bare labels, or out-of-scope disclaimers cannot satisfy
- * reversible-migration or irreversible-contract obligations. */
+ * probe content outside Non-goals sections so empty headings, bare labels, or keyword-anchored disclaimers cannot satisfy
+ * reversible-migration or irreversible-contract obligations, while concrete probes mentioning "none"/"without" still pass. */
 function hasRolloutProbeDeclaration(visible: readonly string[], keyword: RegExp): boolean {
+  const anchoredDismissal = new RegExp(
+    `(?:\\b(?:no|without)\\s+(?:${keyword.source})|(?:${keyword.source})(?:\\s+(?:probe|proof|plan|test))?\\s*(?:is|are|:|=|-|\\u2014|\\u2013)?\\s*${ROLLOUT_PROBE_DISMISSAL_TAIL})\\b`,
+    "i",
+  );
   let nonGoalsLevel: number | null = null;
   for (const raw of visible) {
     const heading = atxHeading(raw);
@@ -592,13 +596,13 @@ function hasRolloutProbeDeclaration(visible: readonly string[], keyword: RegExp)
       continue;
     }
     if (nonGoalsLevel !== null || raw === "" || !keyword.test(raw)) continue;
-    // see skills/mstar-coding-behavior/references/comments.md - On table rows, evaluate only the cell(s) carrying the
-    // keyword so an unrelated column (e.g. Prototype revision "N/A") never triggers the dismissal guard.
-    const segments = raw.startsWith("|") && raw.endsWith("|")
-      ? raw.slice(1, -1).split("|").map((cell) => cell.trim()).filter((cell) => keyword.test(cell))
+    // see packages/engine/src/kernel/markdown-table.ts - Accept table rows with or without a trailing pipe and scope
+    // the dismissal guard to the cell(s) carrying the keyword so an unrelated Prototype revision "N/A" never trips it.
+    const segments = raw.startsWith("|")
+      ? raw.slice(1, raw.endsWith("|") ? -1 : undefined).split("|").map((cell) => cell.trim()).filter((cell) => keyword.test(cell))
       : [raw];
     for (const segment of segments) {
-      if (ROLLOUT_PROBE_DISMISSAL_RE.test(segment)) continue;
+      if (anchoredDismissal.test(segment)) continue;
       const stripped = segment
         .replace(/^[-*+]\s+/, "")
         .replace(keyword, "")

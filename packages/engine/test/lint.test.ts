@@ -2983,6 +2983,20 @@ The frontmatter reader stays the admission seam.
     expect(r6.violations.map((v) => v.code)).toEqual(["lint.plan.rollout-safety.evidence"]);
   });
 
+  test("rollout_safety accepts concrete probes containing none/without and table rows without trailing pipes", () => {
+    const revNoTrailingPipe = [
+      "| AC-1 | r1 | G1 | contract-integration | N/A | Rollback restores v1 leaving none of the new columns",
+      "| AC-2 | r1 | G2 | manual checklist | N/A | Checks docs.",
+    ];
+    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(revNoTrailingPipe)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual")).violations).toEqual([]);
+
+    const irrWithWithout = [
+      "| AC-1 | r1 | G1 | contract-integration | N/A | Ability-to-Fail turns red on broken variant without editing prod",
+      "| AC-2 | r1 | G2 | hermetic-e2e | N/A | Isolated end-to-end journey.",
+    ];
+    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(irrWithWithout)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: irreversible-contract`, "visual")).violations).toEqual([]);
+  });
+
   test("an invalid rollout_safety value refuses with lint.plan.frontmatter.invalid naming valid enum values", () => {
     const plan = tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: yolo`, "visual");
     const result = planQualityBar(plan);
