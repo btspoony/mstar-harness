@@ -1,16 +1,9 @@
 /**
  * `mstar-engine` catalog source + payload: the durable `catalog`-form
- * MessageSource the plugin appends to every composed step at
- * `agent/pre-step`, so the model-visible engine-status row is
- * reconstructable from the session log without re-parsing its prose
- * (model-visible ⟺ logged — see docs/knowledge/conventions/dsh-plugin-authoring.md), plus the NON-persisted
- * payload that row is rendered from.
+ * MessageSource the plugin appends to every composed step at `agent/pre-step`,
+ * plus the NON-persisted payload that row is rendered from.
  *
- * The source is the plugin's PRODUCER-OWNED kind, not the retired
- * `{ kind: 'plugin', plugin }` wrapper: dsh session-format V4 refuses that
- * wrapper at message admission, and a source member outside the declared kind
- * is refused by the released format edges. The structured facts live in
- * {@link MstarEngineStatusPayload} instead.
+ * see docs/knowledge/conventions/dsh-plugin-authoring.md
  *
  * @module @mstar-harness/dsh
  */
@@ -21,15 +14,17 @@ import type { EnforcementFlag } from '@mstar-harness/engine/kernel'
 /**
  * `MessageSourceMap` is merge-extensible and each producer declares its own
  * `kind` in its own module (dsh-agent's `model-selection` is the shipped
- * precedent). This is the engine-status catalog producer's declaration; the
- * `@persistenceAttribution` promise is that an unknown kind and its JSON
- * metadata stay readable without the producer, and that the kind imposes no
- * validation, replay, or authority requirement on other readers.
+ * precedent); this is the engine-status catalog producer's declaration.
+ *
+ * see docs/knowledge/conventions/dsh-plugin-authoring.md
  */
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    /** Engine-status catalog attribution; readers preserve the content without this producer.
+    /**
+     * Engine-status catalog attribution; readers preserve the content without this producer,
+     * and the kind imposes no validation, replay, or authority requirement on other readers.
      * @persistenceAttribution
+     * see docs/knowledge/conventions/dsh-plugin-authoring.md
      */
     'mstar-engine': { kind: 'mstar-engine' } & ContextFormed
   }
@@ -68,13 +63,11 @@ export interface MstarEngineStatusSource {
 export interface MstarEngineStatusPayload {
   /**
    * The unified mstar version: the `@mstar-harness/dsh` plugin package
-   * version (own manifest). The single-version invariant pins the bundled
-   * `@mstar-harness/engine` to the same version, so one field covers both.
+   * version, which the single-version invariant pins to the bundled engine.
+   * see packages/dsh/README.md
    */
   readonly version: string
-  /** Resolved `{HARNESS_DIR}` (null when probing found none). */
   readonly harnessDir: string | null
-  /** Repo-level hard-enforcement flag from the iteration compass. */
   readonly enforcement: EnforcementFlag
   readonly iteration?: MstarIterationGateView
   readonly state: MstarHarnessState | null
@@ -110,21 +103,14 @@ export interface IterationGateView {
 
 /** The iteration phase-gate section of the unified engine-status row. */
 export interface MstarIterationGateView {
-  /** Iteration id whose steering compass was evaluated. */
   readonly iterationId: string
-  /** The steering `{ITERATION_DIR}/<id>/delivery-compass.md` evaluated. */
   readonly compassPath: string
-  /** Cached `evaluatePhaseGate` result (tool result shape). */
   readonly gate: IterationGateView
   /**
-   * The steering compass frontmatter `status` (`'active' | 'locked'`), the
-   * authoritative signal for whether Phase 1 is still in flight vs. complete
-   * (spec panel-f4 §2.3 R9 / §5 D5). Optional and OMITTED when absent or
-   * not one of the two steering values (lossless omit-when-absent — the
-   * `iteration` key's discipline: `Session.append` rejects undefined-valued
-   * properties) — old catalog rows / typed fixtures without the field keep
-   * compiling and the projection degrades to the existing transition-driven
-   * behavior.
+   * The steering compass frontmatter `status` (`'active' | 'locked'`);
+   * omitted when absent (lossless JSON: `Session.append` rejects
+   * undefined-valued properties), so old catalog rows keep compiling.
+   * see packages/dsh/tests/catalog.spec.ts
    */
   readonly compassStatus?: 'active' | 'locked'
 }
@@ -134,17 +120,11 @@ export interface HarnessPlanView {
   readonly id: string
   readonly status: string
   /**
-   * The ACTIVE plan row `done_at` (trimmed string). ALWAYS-present
-   * nullable scalar: a missing/empty `done_at` projects to `null` (lossless
-   * JSON — never an `undefined` property; the omit pattern is reserved for
-   * optional fields like `verdict?`).
+   * The ACTIVE plan row `done_at` (trimmed); missing/empty projects to `null`
+   * — never an `undefined` property (lossless JSON).
+   * see packages/dsh/tests/catalog.spec.ts
    */
   readonly doneAt: string | null
-  /**
-   * The ACTIVE plan row `metadata.iteration_refs` (array of iteration
-   * ids the plan is registered under). ALWAYS-present array: a missing/non-array value projects
-   * to `[]` — the empty default, never an omitted field (lossless JSON).
-   */
   readonly iterationRefs: string[]
 }
 
@@ -157,11 +137,8 @@ export interface HarnessPlanView {
  */
 export interface ResidualFindingView {
   readonly planId: string
-  /** The issue id (`I-000001`); '' when the source row carries none. */
   readonly id: string
-  /** The issue's `severity` (the issue contract vocabulary, verbatim). */
   readonly severity: string
-  /** The issue's `title`; '' when the source row carries none. */
   readonly title: string
 }
 
@@ -235,11 +212,9 @@ export interface MilestoneSourceView {
 export type WorkflowSelectionView =
   | {
       readonly kind: 'active'
-      /** The selected active lifecycle id (a root v2 `workflows[]` entry). */
       readonly workflowId: string
-      /** Harness-relative workflow dir (e.g. `workflows/<id>`). */
+      /** Harness-relative workflow dir (e.g. `workflows/<id>`). see packages/dsh/tests/catalog.spec.ts */
       readonly dir: string
-      /** Structured warning attached by a resolver, when it has one. */
       readonly warning?: { readonly code: string; readonly message: string }
     }
   | {
@@ -251,10 +226,6 @@ export type WorkflowSelectionView =
       readonly kind: 'error'
       readonly code: string
       readonly message: string
-      /**
-       * Present on the multi-active-unbound error: the validated active ids,
-       * in registry order — the actionable rows of the operator's picker.
-       */
       readonly activeWorkflowIds?: readonly string[]
     }
 
@@ -269,154 +240,88 @@ export type WorkflowSelectionView =
  * `buildCatalogPayload`).
  */
 export interface MstarHarnessState {
-  /**
-   * The selected workflow lifecycle (compass v3.0.0 § Catalog selection
-   * rule): active `workflows[]` first → latest terminal snapshot by mtime →
-   * clear error. The state section aggregates the SELECTED lifecycle only;
-   * a selection error carries the operator-visible reason (never a root v1
-   * read).
-   */
   readonly selection: WorkflowSelectionView
   /**
    * The selected workflow snapshot's top-level `type` (`plan` / `iteration`),
-   * projected loose (`string`) like `HarnessPlanView.status`. ALWAYS-present
-   * nullable scalar (lossless JSON, never omitted): missing/empty → `null`;
-   * `null` on selection error (no snapshot read). Added for the slim
-   * `mstar:engine-status` digest.   */
+   * loose `string`; missing/empty → `null` and `null` on selection error.
+   * see packages/dsh/tests/catalog.spec.ts
+   */
   readonly workflowType: string | null
   /**
-   * The selected workflow snapshot's top-level lifecycle `status`
-   * (`running` / `paused`; a terminal word for a stale-but-registered entry,
-   * decision D3). Same ALWAYS-present nullable discipline as `workflowType`.
+   * The selected workflow snapshot's lifecycle `status` (`running` / `paused`;
+   * a terminal word for a stale-but-registered entry).
+   * see packages/dsh/tests/catalog.spec.ts
    */
   readonly workflowStatus: string | null
-  /** Registered plan rows (`plan_id`/`id` + `status`), snapshot plans[] order. */
+  /** Registered plan rows (`plan_id`/`id` + `status`), in snapshot `plans[]` order. see packages/dsh/tests/catalog.spec.ts */
   readonly plans: readonly HarnessPlanView[]
-  /** Open issue counts by severity (non-zero only) — the issue authority's own rollup. */
   readonly residuals: readonly HarnessResidualView[]
   /** see packages/dsh/src/gates/catalog.ts - Store-authoritative milestone names in deterministic catalog order, ordinal order within each milestone. Always-present (lossless). */
   readonly milestones: readonly string[]
   /** see packages/dsh/src/gates/catalog.ts - Whether the store-backed milestone rollup answered or could not be read. Always-present (lossless), including the explicit verdict. */
   readonly milestoneSource: MilestoneSourceView
   /**
-   * Open issue detail (issue id + severity + title), in the issue authority's
-   * own order (severity rank desc → last real activity desc → id asc) and
-   * capped at 10. Null when the store could not be read (advisory — same null
-   * pattern as `knowledge`, and `storeFacts` carries the refusal); `[]` when
-   * the authority was read and holds no open issue. Independent of the
-   * `residuals` rollup.
+   * Open issue detail rows, in the issue authority's order and capped at 10;
+   * `null` when the store could not be read, `[]` when it was read and empty.
+   * see packages/dsh/tests/harness-state.spec.ts
    */
   readonly residualFindings: readonly ResidualFindingView[] | null
-  /** `metadata.iteration_base_branch` (compass frontmatter fallback), null when absent. */
+  /** `metadata.iteration_base_branch` (compass frontmatter fallback), null when absent. see packages/dsh/README.md */
   readonly iterationBaseBranch: string | null
-  /** `metadata.target_branch` (compass frontmatter fallback), null when absent. */
+  /** `metadata.target_branch` (compass frontmatter fallback), null when absent. see packages/dsh/README.md */
   readonly targetBranch: string | null
   readonly deliveryHeadRef: string | null
-  /** `metadata.push_policy`, null when absent. */
+  /** `metadata.push_policy`, null when absent. see packages/dsh/README.md */
   readonly pushPolicy: string | null
-  /** `metadata.worktree_mode`, null when absent. */
+  /** `metadata.worktree_mode`, null when absent. see packages/dsh/README.md */
   readonly worktreeMode: string | null
   readonly deliveryWorktreePath: string | null
-  /** Plan rows' own recorded writable scope (worktree + branch). */
   readonly rowScopes: readonly HarnessRowScopeView[]
   readonly knowledge: { readonly docCount: number; readonly categories: readonly string[] } | null
-  /**
-   * The open-item authority disclosure: where `residuals` / `residualFindings`
-   * / `knowledge` came from and whether that read was whole. ABSENT when the
-   * build ran without a store read (see {@link StoreFactsView}).
-   */
   readonly storeFacts?: StoreFactsView
-  /** Steering compass direction one-liner (problem statement digest), null when unavailable. */
   readonly direction: string | null
   /**
-   * Actual subagent flow evidence (the agent-flow ledger read — spec
-   * §2.1.3/§2.2): the latest dispatch/settle events (≤50) plus a role ×
-   * outcome summary over the same window. Null when the ledger file is
-   * missing or unreadable (advisory degrade — the agent-flow line is absent
-   * from the model text). Rendered text stays ~1 compact line (only when
-   * `events.length > 0`); the event detail lives in this structured source
-   * only. Same TTL as the rest of the state section (the catalog cache
-   * refreshes the ledger read at most once per `catalogTtlMs`).
+   * Actual subagent flow evidence (the agent-flow ledger read): the latest
+   * events (≤50) plus a role × outcome summary; `null` when the ledger is
+   * missing or unreadable.
+   * see docs/knowledge/architecture-patterns/dsh-agent-flow-ledger.md
    */
   readonly agentFlow: AgentFlowView | null
 }
 
 /**
  * One agent-flow ledger event in the catalog view. Optional fields (dispatch/
- * settle + the W-B2 `workflow-*` kinds — plan  ) are OMITTED (never `undefined`-valued properties — `Session.append`
- * rejects non-lossless JSON) using the `iterationViolationView` omit pattern.
+ * settle + the W-B2 `workflow-*` kinds) are OMITTED — never
+ * `undefined`-valued properties; `Session.append` rejects non-lossless JSON
+ * (the `iterationViolationView` omit pattern).
+ * see docs/knowledge/architecture-patterns/dsh-agent-flow-ledger.md
  */
 export interface AgentFlowEventView {
   readonly ts: number
   readonly kind: 'dispatch' | 'settle' | 'subagent-link' | 'workflow-run' | 'workflow-agent' | 'workflow-run-end' | 'workflow-verdict'
-  /** The session's stable id; null when the event carried none. */
   readonly agent: string | null
-  /** Assignment `Execute as` ('' for settle rows without a paired identity). */
   readonly role: string
   readonly planId: string | null
   readonly taskId: string | null
   readonly taskCategory: string | null
-  /** Gate verdict (dispatch + workflow-verdict events only; `ask` is the workflow-verdict pending-decision member). */
   readonly verdict?: 'ok' | 'advisory' | 'denied' | 'ask'
-  /** resolveDispatchHard result (dispatch events only). */
   readonly hard?: boolean
-  /** Settle outcome (settle events only). */
   readonly outcome?: 'ok' | 'error' | 'denied'
-  /** Settle duration in ms (settle events only, when recorded). */
   readonly durationMs?: number | null
-  /**
-   * Settle rows only : true when
-   * the settle carries the PAIRED dispatch's identity (`role`/`planId`/
-   * `taskId` — same fields + semantics as the dispatch event) — the client
-   * pairs exactly on that identity. ABSENT on unpaired (legacy) settles →
-   * they stay unpaired (honest, no owner+time guessing).
-   */
   readonly paired?: boolean
-  /** Workflow run identity (workflow events only). */
   readonly runId?: string
-  /** Workflow run display name (workflow-run events only). */
   readonly name?: string
-  /** Run-member 1-based sequence within the run (workflow-agent events only). */
   readonly seq?: number
-  /** Run-member display label (workflow-agent events), or the delegation label a `subagent-link` correlated (link events). */
   readonly label?: string
-  /** Run-member phase — workflow-agent events only, when carried. */
   readonly phase?: string
-  /**
-   * The child session identity the row carries, when its source supplied one:
-   * workflow-agent rows — the published member's child; settle rows — the
-   * returned foreground `runId`, or a background child id the catalog join
-   * supplied (OMITTED when the completion knew none); `subagent-link` rows —
-   * the required catalog child id. Never a registry job id (that is
-   * `taskRef`) and never fabricated.
-   */
   readonly childId?: string
-  /**
-   * Settle + `subagent-link` rows: the registry background-job id the row
-   * carries (`jobs.events` settled notification → `recordJobSettle`; the
-   * post-execute background branch for a link). A jobs-registry key
-   * (`<kind>-N`), never a child session id or Assignment `Task N` tag. A
-   * continuable link omits it (that path starts no registry job).
-   */
   readonly taskRef?: string
-  /** Terminal workflow run reason (workflow-run-end events only). */
   readonly stopReason?: 'completed' | 'cancelled' | 'error'
-  /** The matched workflow/ralph tool name (workflow-verdict events only). */
   readonly tool?: 'workflow' | 'ralph'
-  /** The workflow `meta.name` (workflow-verdict events only). */
   readonly workflow?: string
-  /** The ralph `objective` (workflow-verdict events only). */
   readonly objective?: string
-  /** The effective `workflowGate` mode at decision time (workflow-verdict events only). */
   readonly mode?: 'off' | 'warn' | 'ask' | 'hard'
-  /** The policy violation code (workflow-verdict events only, non-ok verdicts). */
   readonly code?: string
-  /**
-   * The live tool-call id the row's own seam observed (dispatch and settle
-   * rows only): the call-scoped pairing identity that keeps two concurrent
-   * same-identity dispatches distinct. Absent when the seam supplied none —
-   * never fabricated.
-   */
   readonly callId?: string
 }
 
@@ -431,19 +336,14 @@ export interface AgentFlowEventView {
 export interface AgentFlowContinuationEventView {
   readonly ts: number
   readonly kind: 'continuation'
-  /** The dispatching session's stable id; null when the row carried none. */
   readonly agent: string | null
-  /** The paired dispatch's Assignment `Execute as` ('' allowed — the dispatch row's grammar). */
   readonly role: string
   readonly planId: string | null
   readonly taskId: string | null
-  /** Always null — the identity is the DISPATCH's (the same seat every identity-bearing row keeps). */
+  /** Always null — the identity is the DISPATCH's. see docs/knowledge/architecture-patterns/dsh-agent-flow-ledger.md */
   readonly taskCategory: null
-  /** The live tool-call id of the dispatch this continuation names; null when the row carried none. */
   readonly callId: string | null
-  /** The continuation state — `unresolved` is the ONLY value. */
   readonly state: 'unresolved'
-  /** Bounded display reason (why the continuation could not be paired). */
   readonly reason: string
 }
 
