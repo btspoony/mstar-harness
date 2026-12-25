@@ -95,6 +95,7 @@ for (const surface of ENGINE_RANGE_SURFACES) {
 
 // The lockfile records each bumped workspace's version, so a release that skipped
 // the sync leaves every clone dirty on the next `bun i`.
+// see docs/knowledge/tooling-decisions/bun-lock-workspace-stamp-refresh.md
 {
   const lockPath = "bun.lock";
   const gate = lockfileReleaseGate(

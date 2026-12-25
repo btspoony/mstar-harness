@@ -65,6 +65,7 @@ async function main(): Promise<void> {
 
   // Checked first, and before the file is read: without a version there is no
   // heading to look for, so a section-lookup refusal would name the wrong cause.
+  // see scripts/extract-changelog-section.test.ts
   if (!version) {
     console.error(
       "A release version is required — pass it as the first argument (e.g. `bun run scripts/extract-changelog-section.ts 4.0.0`) or set RELEASE_VERSION.",
@@ -83,7 +84,6 @@ async function main(): Promise<void> {
       process.exit(1);
     }
 
-    // Smallest cap whose own truncation notice fits inside it (87 today).
     let floor = 1;
     while (floor < truncationNoticeBytes(floor)) floor++;
 
@@ -106,11 +106,7 @@ async function run(version: string, maxBytes: number): Promise<void> {
   try {
     changelog = await Bun.file("CHANGELOG.md").text();
   } catch (error) {
-    // Strip the errno prefix so a raw stack/ENOENT never reaches the operator.
     const reason = (error as Error).message.split("\n")[0].replace(/^[A-Z][A-Z0-9]+:\s*/, "");
-    // Only a missing file is answered by "wrong directory"; any other read
-    // failure (permissions, CHANGELOG.md being a directory) has the file right
-    // there, so pointing at the repository root would name the wrong cause.
     console.error(
       (error as NodeJS.ErrnoException).code === "ENOENT"
         ? `CHANGELOG.md is not readable in ${process.cwd()} (${reason}) — run this from the repository root that holds CHANGELOG.md.`
