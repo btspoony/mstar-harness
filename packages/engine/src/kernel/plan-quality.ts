@@ -577,40 +577,29 @@ export function planTaskTrace(planText: string): PlanTaskTrace {
   return { body, visible, tasks };
 }
 
-const ROLLOUT_PROBE_DISMISSAL_TAIL = "(?:out of scope|not applicable|n\\/a|none|not required|skipped|deferred|omitted|tbd|todo)";
+const ROLLOUT_PLACEHOLDER_VALUE_RE =
+  /^\(?\s*(?:n\/a|tbd|todo|none|not\s+applicable|not\s+required|out\s+of\s+scope|deferred|skipped|omitted)\s*\)?\s*[.!]*\s*$/i;
+const ROLLBACK_HEADING_RE = /^rollback(?:\s+probe)?$/i;
+const ROLLBACK_FIELD_RE = /^(?:\*{0,2})rollback(?:\s+probe)?(?:\*{0,2})\s*:\s*(.*)$/i;
+const ATF_HEADING_RE = /^ability[- ]to[- ]fail(?:\s+(?:proof|probe|plan))?$/i;
+const ATF_FIELD_RE = /^(?:\*{0,2})ability[- ]to[- ]fail(?:\s+(?:proof|probe|plan))?(?:\*{0,2})\s*:\s*(.*)$/i;
 
-/** see docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md - Match concrete non-heading rollout
- * probe content either inside a dedicated heading section (e.g. `## Rollback probe`) or on a keyword-bearing line
- * outside `Non-goals`. Rejects empty headings, bare labels, and disclaimer phrasings (including parenthetical N/A,
- * auxiliary/modifier disclaimers, and "no/without a <keyword>"), while preserving concrete probes mentioning "none"/"without". */
-function hasRolloutProbeDeclaration(visible: readonly string[], keyword: RegExp): boolean {
-  // see docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md - Only treat "no/without <keyword>"
-  // as a disclaimer when it ends the clause or introduces a copula/absence verb, so result nouns like "no rollback errors"
-  // or "no rollback residue" stay accepted.
-  const leadNegation = new RegExp(
-    `\\b(?:no|without)\\s+(?:(?:an?|the)\\s+)?(?:${keyword.source})(?:\\s+(?:probe|proof|plan|test))?(?=\\s*(?:$|[.,;:!?\\)\\]]|(?:is|are|was|were|exists?|needed|required|planned|included|provided|here)\\b))`,
-    "i",
-  );
-  const leadLabel = new RegExp(`^[-*+]?\\s*(?:${keyword.source})(?:\\s+(?:probe|proof|plan|test))?\\s*[:=\\-\u2014\u2013]*\\s*`, "i");
-  const standaloneDisclaimer = new RegExp(`^\\(?\\s*${ROLLOUT_PROBE_DISMISSAL_TAIL}\\s*\\)?\\s*[.!]*\\s*$`, "i");
-  const clauseDisclaimer = new RegExp(
-    `(?:${keyword.source})(?:\\s+(?:probe|proof|plan|test))?\\s+(?:is|are|was|were|will\\s+be|remains?|stays?)\\s+(?:(?!(?:not|never|no)\\b)[\\w-]+\\s+){0,2}${ROLLOUT_PROBE_DISMISSAL_TAIL}\\b`,
-    "i",
-  );
-  const isSubstantive = (text: string): boolean => {
-    const trimmed = text.trim();
-    if (trimmed === "" || leadNegation.test(trimmed) || clauseDisclaimer.test(trimmed)) return false;
-    const withoutBullet = trimmed.replace(/^[-*+]\s+/, "");
-    const withoutLead = withoutBullet.replace(leadLabel, "");
-    if (withoutLead === "" || standaloneDisclaimer.test(withoutLead) || standaloneDisclaimer.test(withoutBullet)) return false;
-    const remainder = withoutLead
-      .replace(keyword, "")
-      .replace(/\b(?:probe|proof|plan|test)\b/gi, "")
-      .replace(/[|:\u2014\u2013\-`_*()[\]{}.,;'"<> ]/g, "");
-    return remainder.length >= 3;
-  };
+/** see docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md - Deterministic structural check for
+ * rollout_safety probes outside Non-goals: accepts either (a) a dedicated Rollback Probe / Ability-to-Fail heading
+ * section with at least one non-placeholder body line, or (b) an explicit labeled field (`Rollback probe: <concrete>`
+ * or `Ability-to-Fail: <concrete>`), rejecting empty values and exact placeholder values only. */
+function hasRolloutProbeDeclaration(
+  visible: readonly string[],
+  headingRe: RegExp,
+  fieldRe: RegExp,
+): boolean {
   let nonGoalsLevel: number | null = null;
   let probeSectionLevel: number | null = null;
+  const isConcreteValue = (value: string): boolean => {
+    const trimmed = value.trim();
+    if (trimmed === "" || ROLLOUT_PLACEHOLDER_VALUE_RE.test(trimmed)) return false;
+    return trimmed.replace(/[`_*()[\]{}.,;:'"<> -]/g, "").length >= 3;
+  };
   for (const raw of visible) {
     const heading = atxHeading(raw);
     if (heading !== null) {
@@ -618,23 +607,27 @@ function hasRolloutProbeDeclaration(visible: readonly string[], keyword: RegExp)
       if (probeSectionLevel !== null && heading.level <= probeSectionLevel) probeSectionLevel = null;
       if (/^non[- ]goals$/i.test(heading.name)) {
         nonGoalsLevel = heading.level;
-      } else if (nonGoalsLevel === null && keyword.test(heading.name)) {
+      } else if (nonGoalsLevel === null && headingRe.test(heading.name)) {
         probeSectionLevel = heading.level;
       }
       continue;
     }
     if (nonGoalsLevel !== null || raw === "") continue;
     if (probeSectionLevel !== null) {
-      if (isSubstantive(raw)) return true;
+      const strippedBullet = raw.replace(/^[-*+]\s+/, "").trim();
+      const fieldMatch = fieldRe.exec(strippedBullet);
+      const value = fieldMatch !== null ? fieldMatch[1]! : strippedBullet;
+      if (isConcreteValue(value)) return true;
       continue;
     }
-    if (!keyword.test(raw)) continue;
-    // see packages/engine/src/kernel/markdown-table.ts - Accept table rows with or without a trailing pipe and scope
-    // the check to the cell(s) carrying the keyword so an unrelated Prototype revision "N/A" never trips it.
-    const segments = raw.startsWith("|")
-      ? raw.slice(1, raw.endsWith("|") ? -1 : undefined).split("|").map((cell) => cell.trim()).filter((cell) => keyword.test(cell))
-      : [raw];
-    if (segments.some(isSubstantive)) return true;
+    // see packages/engine/src/kernel/markdown-table.ts - Accept table rows with or without a trailing pipe.
+    const cells = raw.startsWith("|")
+      ? raw.slice(1, raw.endsWith("|") ? -1 : undefined).split("|").map((cell) => cell.trim())
+      : [raw.replace(/^[-*+]\s+/, "").trim()];
+    for (const cell of cells) {
+      const match = fieldRe.exec(cell);
+      if (match !== null && isConcreteValue(match[1]!)) return true;
+    }
   }
   return false;
 }
@@ -930,13 +923,13 @@ function goalTraceViolations(
           ),
         );
       }
-      if (!hasRolloutProbeDeclaration(trace.visible, /\brollback\b/i)) {
+      if (!hasRolloutProbeDeclaration(trace.visible, ROLLBACK_HEADING_RE, ROLLBACK_FIELD_RE)) {
         violations.push(
           violation(
             "high",
             "lint.plan.rollout-safety.evidence",
-            `rollout_safety "reversible-migration" requires a documented rollback probe in the plan body`,
-            `describe the rollback probe in Architecture, Verification Checkpoints, Async Verification, or an AC Definition`,
+            `rollout_safety "reversible-migration" requires a documented rollback probe outside Non-goals`,
+            `add a "## Rollback Probe" (or "### Rollback Probe") section with a concrete line, or an explicit "Rollback probe: <concrete>" field outside Non-goals (not N/A, TBD, TODO, none, out of scope, deferred, skipped, or omitted)`,
           ),
         );
       }
@@ -955,13 +948,13 @@ function goalTraceViolations(
           ),
         );
       }
-      if (!hasRolloutProbeDeclaration(trace.visible, /\bability[- ]to[- ]fail\b/i)) {
+      if (!hasRolloutProbeDeclaration(trace.visible, ATF_HEADING_RE, ATF_FIELD_RE)) {
         violations.push(
           violation(
             "high",
             "lint.plan.rollout-safety.evidence",
-            `rollout_safety "irreversible-contract" requires an explicit Ability-to-Fail proof plan in the plan body`,
-            `document the Ability-to-Fail proof (deliberate broken variant turning the contract red before passing) in the plan body`,
+            `rollout_safety "irreversible-contract" requires an explicit Ability-to-Fail proof declaration outside Non-goals`,
+            `add a "## Ability-to-Fail" (or "### Ability-to-Fail") section with a concrete line, or an explicit "Ability-to-Fail: <concrete>" field outside Non-goals (not N/A, TBD, TODO, none, out of scope, deferred, skipped, or omitted)`,
           ),
         );
       }

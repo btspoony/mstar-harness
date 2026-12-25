@@ -14,7 +14,7 @@ goal_contract_revision: <revision id of this plan's Goal Contract — advances o
 goal_contract_confirmed_revision: <revision id the owner confirmed — must equal goal_contract_revision to lock>
 goal_contract_confirmation: <owner-confirmed — the owner confirmed goal_contract_confirmed_revision>
 goal_contract_confirmed_at: <YYYY-MM-DD the owner confirmed that revision>
-rollout_safety: <optional: feature-flagged | reversible-migration | irreversible-contract — omit when inapplicable; gating matrix → `docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md`>
+rollout_safety: <optional: feature-flagged | reversible-migration | irreversible-contract — `## Rollback Probe` / `Rollback probe: <v>`; `## Ability-to-Fail` / `Ability-to-Fail: <v>` outside Non-goals>
 status: Todo
 ---
 # [Feature Name] Implementation Plan
