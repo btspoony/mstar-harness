@@ -1129,6 +1129,50 @@ describe("write gate - opt-in tamper-lock", () => {
       expect(run.stderr).toContain("repair or remove .mstar/locked-paths.json outside the implementation turn, or set MSTAR_WRITE_GATE=off");
     }
   });
+
+  test("ancestor manifest above a nested git repo keeps manifest-relative checkout root", () => {
+    const parent = lockRepo("wgate-ancestor-nested-");
+    mkdirSync(join(parent, ".mstar"), { recursive: true });
+    writeFileSync(
+      join(parent, ".mstar", "locked-paths.json"),
+      JSON.stringify({
+        paths: ["nested-repo/locked.txt", "other.txt"],
+        reason: "protect nested locked file",
+      }),
+    );
+
+    const nestedRepo = join(parent, "nested-repo");
+    mkdirSync(nestedRepo, { recursive: true });
+    writeFileSync(join(nestedRepo, "locked.txt"), "original\n");
+    writeFileSync(join(nestedRepo, "other.txt"), "ok\n");
+    const init = spawnSync("git", ["init", "-b", "main"], {
+      cwd: nestedRepo,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Test",
+        GIT_AUTHOR_EMAIL: "test@example.com",
+        GIT_COMMITTER_NAME: "Test",
+        GIT_COMMITTER_EMAIL: "test@example.com",
+      },
+    });
+    if (init.status !== 0) throw new Error(`git init failed: ${init.stderr}`);
+
+    const blocked = runGate(
+      writeEvent({ file_path: join(nestedRepo, "locked.txt"), content: "tamper" }, nestedRepo),
+    );
+    expect(blocked.exitCode).toBe(2);
+    expect(blocked.stdout).toBe("");
+    expect(blocked.stderr).toContain("[high] write.tamper-lock:");
+    expect(blocked.stderr).toContain("protect nested locked file");
+
+    const allowed = runGate(
+      writeEvent({ file_path: join(nestedRepo, "other.txt"), content: "updated" }, nestedRepo),
+    );
+    expect(allowed.exitCode).toBe(0);
+    expect(allowed.stdout).toBe("");
+    expect(allowed.stderr).toBe("");
+  });
 });
 
 describe("write gate - Rex status permission blocks", () => {

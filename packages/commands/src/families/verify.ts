@@ -355,6 +355,10 @@ export function runBoundedJourneyCommand(options: BoundedJourneyCommandOptions):
   };
 
   const onCallerAbort = () => {
+    if (timeoutTimer !== undefined) {
+      clearTimeout(timeoutTimer);
+      timeoutTimer = undefined;
+    }
     terminateGroup(false);
   };
 
@@ -414,7 +418,7 @@ export function runBoundedJourneyCommand(options: BoundedJourneyCommandOptions):
     });
   });
 
-  if (options.signal.aborted) terminateGroup(false);
+  if (options.signal.aborted) onCallerAbort();
   return promise;
 }
 
@@ -755,17 +759,24 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
           } else {
             const timeoutController = new AbortController();
             let timedOut = false;
-            const onCallerAbort = () => timeoutController.abort(context.signal.reason);
+            let timer: NodeJS.Timeout | undefined;
+            const onCallerAbort = () => {
+              if (timer !== undefined) {
+                clearTimeout(timer);
+                timer = undefined;
+              }
+              timeoutController.abort(context.signal.reason);
+            };
             if (context.signal.aborted) {
               timeoutController.abort(context.signal.reason);
             } else {
               context.signal.addEventListener("abort", onCallerAbort, { once: true });
+              timer = setTimeout(() => {
+                timedOut = true;
+                timeoutController.abort(new Error(`journey command timed out after ${JOURNEY_COMMAND_TIMEOUT_MS}ms`));
+              }, JOURNEY_COMMAND_TIMEOUT_MS);
+              timer.unref();
             }
-            const timer = setTimeout(() => {
-              timedOut = true;
-              timeoutController.abort(new Error(`journey command timed out after ${JOURNEY_COMMAND_TIMEOUT_MS}ms`));
-            }, JOURNEY_COMMAND_TIMEOUT_MS);
-            timer.unref();
             try {
               const spawned = await context.effects.spawn({
                 argv: ["sh", "-c", prepared.trimmedCommand],
@@ -803,7 +814,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
                 };
               }
             } finally {
-              clearTimeout(timer);
+              if (timer !== undefined) clearTimeout(timer);
               context.signal.removeEventListener("abort", onCallerAbort);
             }
           }

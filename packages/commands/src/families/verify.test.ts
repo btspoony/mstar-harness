@@ -1714,4 +1714,55 @@ describe("verify command family", () => {
     expect(Buffer.byteLength(noisy.stdout, "utf8")).toBeLessThanOrEqual(16 * 1024);
     expect(noisy.stdout).toContain("TAIL_MARKER");
   });
+
+  test("caller abort during a short timeout window never sets timedOut and surfaces command.cancelled", async () => {
+    const f = fixture();
+    const preAborted = new AbortController();
+    preAborted.abort(new Error("already stopped"));
+    await expect(runBoundedJourneyCommand({
+      command: "sleep 5",
+      cwd: f.root,
+      env: { ...process.env } as Record<string, string>,
+      signal: preAborted.signal,
+      timeoutMs: 100,
+      killGraceMs: 300,
+    })).rejects.toMatchObject({ code: "command.cancelled" });
+
+    const controller = new AbortController();
+    const abortTimer = setTimeout(() => controller.abort(new Error("caller abort")), 50);
+    try {
+      const result = await runBoundedJourneyCommand({
+        command: `trap '' TERM; sleep 5`,
+        cwd: f.root,
+        env: { ...process.env } as Record<string, string>,
+        signal: controller.signal,
+        timeoutMs: 150,
+        killGraceMs: 400,
+      });
+      expect(result.timedOut).toBe(false);
+      expect(result.errorMessage).toBeUndefined();
+    } finally {
+      clearTimeout(abortTimer);
+    }
+
+    const journeyController = new AbortController();
+    journeyController.abort(new Error("caller cancelled"));
+    const baseCtx = invocation(f.root, null, async (opts) => {
+      if (opts.signal?.aborted) {
+        throw Object.assign(new Error("spawn cancelled"), { code: "command.cancelled" });
+      }
+      return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+    });
+    const cancelledCtx: InvocationContext = {
+      ...baseCtx,
+      signal: journeyController.signal,
+    };
+    const cancelledResult = await executeCommand("verify.journey", {
+      workflow: "wf-abort-race",
+      scenario: "S1",
+      command: "echo hi",
+      harness: f.harness,
+    }, cancelledCtx);
+    expect(cancelledResult.code).toBe("command.cancelled");
+  });
 });

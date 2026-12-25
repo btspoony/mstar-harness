@@ -250,14 +250,36 @@ function hasManifestEntry(dir: string): boolean {
   }
 }
 
-function findAncestorManifestRoot(startDir: string): string | null {
+function hasLinkedGitFile(dir: string): boolean {
+  try {
+    return lstatSync(join(dir, ".git")).isFile();
+  } catch {
+    return false;
+  }
+}
+
+interface AncestorLockHint {
+  ancestorManifest: string | null;
+  hasLinkedGit: boolean;
+}
+
+function scanAncestorLockHints(startDir: string): AncestorLockHint {
   let current = resolve(startDir);
+  let ancestorManifest: string | null = null;
+  let hasLinkedGit = false;
   for (;;) {
-    if (hasManifestEntry(current)) return current;
+    if (ancestorManifest === null && hasManifestEntry(current)) {
+      ancestorManifest = current;
+    }
+    if (!hasLinkedGit && hasLinkedGitFile(current)) {
+      hasLinkedGit = true;
+    }
+    if (ancestorManifest !== null && hasLinkedGit) break;
     const parent = dirname(current);
-    if (parent === current) return null;
+    if (parent === current) break;
     current = parent;
   }
+  return { ancestorManifest, hasLinkedGit };
 }
 
 const GIT_COMMON_DIR_TIMEOUT_MS = 2000;
@@ -267,7 +289,13 @@ interface TamperLockSource {
   checkoutRoots: string[];
 }
 
+interface ResolvedManifestSources {
+  activeRoot: string | null;
+  sources: TamperLockSource[];
+}
+
 interface TamperLockCaches {
+  resolved: Map<string, ResolvedManifestSources>;
   toplevel: Map<string, string | null>;
   mainRoot: Map<string, string | null>;
   manifest: Map<string, ManifestLockResult>;
@@ -310,12 +338,24 @@ function resolveMainWorktreeRootCached(existingDir: string, cache: Map<string, s
 function resolveManifestSourcesForDir(
   dir: string,
   caches: TamperLockCaches,
-): { activeRoot: string | null; sources: TamperLockSource[] } {
+): ResolvedManifestSources {
   const existingDir = nearestExistingCanonicalDir(dir);
   if (existingDir === null) return { activeRoot: null, sources: [] };
+  const dirKey = comparisonKey(existingDir);
+  const cached = caches.resolved.get(dirKey);
+  if (cached !== undefined) return cached;
+
+  const { ancestorManifest, hasLinkedGit } = scanAncestorLockHints(existingDir);
+  if (ancestorManifest === null && !hasLinkedGit) {
+    const empty: ResolvedManifestSources = { activeRoot: null, sources: [] };
+    caches.resolved.set(dirKey, empty);
+    return empty;
+  }
 
   const toplevel = resolveGitToplevelCached(existingDir, caches.toplevel);
-  const mainRoot = toplevel !== null ? resolveMainWorktreeRootCached(existingDir, caches.mainRoot) : null;
+  const mainRoot = toplevel !== null && hasLinkedGit
+    ? resolveMainWorktreeRootCached(existingDir, caches.mainRoot)
+    : null;
   const sources: TamperLockSource[] = [];
 
   if (toplevel !== null) {
@@ -326,23 +366,27 @@ function resolveManifestSourcesForDir(
 
     if (hasManifestEntry(toplevel)) {
       sources.push({ manifestRoot: toplevel, checkoutRoots: [toplevel] });
-    } else if (!isLinkedWorktree) {
-      const ancestorManifest = findAncestorManifestRoot(existingDir);
-      if (ancestorManifest !== null) {
-        sources.push({ manifestRoot: ancestorManifest, checkoutRoots: [toplevel] });
-      }
+    } else if (!isLinkedWorktree && ancestorManifest !== null) {
+      sources.push({ manifestRoot: ancestorManifest, checkoutRoots: [ancestorManifest] });
     }
 
     if (isLinkedWorktree && mainRoot !== null && hasManifestEntry(mainRoot)) {
       sources.push({ manifestRoot: mainRoot, checkoutRoots: [toplevel, mainRoot] });
     }
-    return { activeRoot: toplevel, sources };
+    const result: ResolvedManifestSources = { activeRoot: toplevel, sources };
+    caches.resolved.set(dirKey, result);
+    return result;
   }
 
-  const ancestorManifest = findAncestorManifestRoot(existingDir);
-  if (ancestorManifest === null) return { activeRoot: null, sources: [] };
+  if (ancestorManifest === null) {
+    const empty: ResolvedManifestSources = { activeRoot: null, sources: [] };
+    caches.resolved.set(dirKey, empty);
+    return empty;
+  }
   sources.push({ manifestRoot: ancestorManifest, checkoutRoots: [ancestorManifest] });
-  return { activeRoot: ancestorManifest, sources };
+  const result: ResolvedManifestSources = { activeRoot: ancestorManifest, sources };
+  caches.resolved.set(dirKey, result);
+  return result;
 }
 
 function tamperLockSourceKey(source: TamperLockSource): string {
@@ -681,6 +725,7 @@ try {
   );
 
   const caches: TamperLockCaches = {
+    resolved: new Map(),
     toplevel: new Map(),
     mainRoot: new Map(),
     manifest: new Map(),

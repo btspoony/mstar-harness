@@ -4074,12 +4074,27 @@ const EMBEDDED_UNIT_RUNNER_RE =
 
 const EMBEDDED_UNIT_FILE_RE = /\.(?:test|spec)\.[a-z0-9]+\b|\btest_[a-z0-9_]+\.py\b/i;
 
-function stripOuterBackticks(value: string): string {
-  const trimmed = value.trim();
-  if (trimmed.length >= 2 && trimmed.startsWith("`") && trimmed.endsWith("`")) {
-    return trimmed.slice(1, -1).trim();
+function isWrappedByQuote(value: string, quote: "`" | "'" | '"'): boolean {
+  if (value.length < 2 || value[0] !== quote || value[value.length - 1] !== quote) return false;
+  for (let i = 1; i < value.length - 1; i += 1) {
+    if (quote === '"' && value[i] === "\\") {
+      i += 1;
+      continue;
+    }
+    if (value[i] === quote) return false;
   }
-  return trimmed;
+  return true;
+}
+
+function stripOuterBackticks(value: string): string {
+  let current = value.trim();
+  if (isWrappedByQuote(current, "`")) {
+    current = current.slice(1, -1).trim();
+  }
+  if (isWrappedByQuote(current, "'") || isWrappedByQuote(current, '"')) {
+    current = current.slice(1, -1).trim();
+  }
+  return current;
 }
 
 function detectEmbeddedUnitOnlyRunner(text: string): BehavioralProbeCheck {
@@ -4185,7 +4200,7 @@ function warnUnitOnlyBehavioralProbes(
     }
   }
   if (cadence === "async-sidecar" && asyncConfig !== null) {
-    const check = detectUnitOnlyBehavioralProbe(asyncConfig.probe);
+    const check = detectUnitOnlyBehavioralProbe(stripOuterBackticks(asyncConfig.probe));
     if (check.downgraded) {
       warnings.push(
         `Behavioral async_config.probe appears downgraded (${check.reason}): "${redactVerificationSecrets(check.matched ?? "")}". ` +
@@ -4725,18 +4740,26 @@ export type RecordVerificationJourneyResult = RecordVerificationResult & {
 const SECRET_REDACTION_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   [/(Authorization\s*:\s*Bearer\s+)\S+/gi, "$1[REDACTED]"],
   [/(\bBearer\s+)\S+/gi, "$1[REDACTED]"],
-  [
-    /(\b(?:[A-Z0-9_]*(?:TOKEN|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD)|TOKEN|SECRET|PASSWORD)\s*=\s*)("[^"]*"|'[^']*'|[^\s]+)/gi,
-    "$1[REDACTED]",
-  ],
   [/([a-z][a-z0-9+.-]*:\/\/)[^@\s/]+@/gi, "$1[REDACTED]@"],
 ];
+
+const SECRET_ASSIGNMENT_RE =
+  /(\b(?:[A-Z0-9_]*(?:TOKEN|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD)|TOKEN|SECRET|PASSWORD)\s*=\s*)("[^"]*"|'[^']*'|[^\s]+)/gi;
 
 const GIT_OVERRIDE_ENV_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"] as const;
 
 /** Redact bearer tokens, secret env assignments, and URL credentials from persisted verification text. */
 export function redactVerificationSecrets(text: string): string {
   let redacted = text;
+  redacted = redacted.replace(SECRET_ASSIGNMENT_RE, (_match, prefix: string, value: string) => {
+    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+      return `${prefix}"[REDACTED]"`;
+    }
+    if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
+      return `${prefix}'[REDACTED]'`;
+    }
+    return `${prefix}[REDACTED]`;
+  });
   for (const [pattern, replacement] of SECRET_REDACTION_PATTERNS) {
     redacted = redacted.replace(pattern, replacement);
   }

@@ -12429,7 +12429,7 @@ function displaySafe(text) {
 init_index_xssvqbrk();
 init_index_5ahwz2nd();
 
-// packages/engine/dist/chunks/index-b4kqwehf.js
+// packages/engine/dist/chunks/index-deb9pjd3.js
 init_index_xssvqbrk();
 init_index_5ahwz2nd();
 init_index_9dpxsc85();
@@ -12459,7 +12459,7 @@ var TRACE_SEPARATOR_REFUSAL = {
 // packages/engine/dist/chunks/index-npcrdahp.js
 init_index_xssvqbrk();
 
-// packages/engine/dist/chunks/index-b4kqwehf.js
+// packages/engine/dist/chunks/index-deb9pjd3.js
 import { existsSync as existsSync4, readFileSync as readFileSync6, readdirSync as readdirSync2, realpathSync as realpathSync4 } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, relative as relative4, resolve as resolve24, sep as sep32 } from "node:path";
@@ -13715,16 +13715,32 @@ function hasManifestEntry(dir) {
     return code !== "ENOENT" && code !== "ENOTDIR";
   }
 }
-function findAncestorManifestRoot(startDir) {
+function hasLinkedGitFile(dir) {
+  try {
+    return lstatSync4(join8(dir, ".git")).isFile();
+  } catch {
+    return false;
+  }
+}
+function scanAncestorLockHints(startDir) {
   let current = resolve10(startDir);
+  let ancestorManifest = null;
+  let hasLinkedGit = false;
   for (;; ) {
-    if (hasManifestEntry(current))
-      return current;
+    if (ancestorManifest === null && hasManifestEntry(current)) {
+      ancestorManifest = current;
+    }
+    if (!hasLinkedGit && hasLinkedGitFile(current)) {
+      hasLinkedGit = true;
+    }
+    if (ancestorManifest !== null && hasLinkedGit)
+      break;
     const parent = dirname8(current);
     if (parent === current)
-      return null;
+      break;
     current = parent;
   }
+  return { ancestorManifest, hasLinkedGit };
 }
 var GIT_COMMON_DIR_TIMEOUT_MS = 2000;
 function resolveMainWorktreeRoot(dir) {
@@ -13765,8 +13781,18 @@ function resolveManifestSourcesForDir(dir, caches) {
   const existingDir = nearestExistingCanonicalDir(dir);
   if (existingDir === null)
     return { activeRoot: null, sources: [] };
+  const dirKey = comparisonKey(existingDir);
+  const cached = caches.resolved.get(dirKey);
+  if (cached !== undefined)
+    return cached;
+  const { ancestorManifest, hasLinkedGit } = scanAncestorLockHints(existingDir);
+  if (ancestorManifest === null && !hasLinkedGit) {
+    const empty = { activeRoot: null, sources: [] };
+    caches.resolved.set(dirKey, empty);
+    return empty;
+  }
   const toplevel = resolveGitToplevelCached(existingDir, caches.toplevel);
-  const mainRoot = toplevel !== null ? resolveMainWorktreeRootCached(existingDir, caches.mainRoot) : null;
+  const mainRoot = toplevel !== null && hasLinkedGit ? resolveMainWorktreeRootCached(existingDir, caches.mainRoot) : null;
   const sources = [];
   if (toplevel !== null) {
     const canonicalToplevel = canonicalizePath(toplevel);
@@ -13774,22 +13800,25 @@ function resolveManifestSourcesForDir(dir, caches) {
     const isLinkedWorktree = canonicalMainRoot !== null && comparisonKey(canonicalMainRoot) !== comparisonKey(canonicalToplevel);
     if (hasManifestEntry(toplevel)) {
       sources.push({ manifestRoot: toplevel, checkoutRoots: [toplevel] });
-    } else if (!isLinkedWorktree) {
-      const ancestorManifest = findAncestorManifestRoot(existingDir);
-      if (ancestorManifest !== null) {
-        sources.push({ manifestRoot: ancestorManifest, checkoutRoots: [toplevel] });
-      }
+    } else if (!isLinkedWorktree && ancestorManifest !== null) {
+      sources.push({ manifestRoot: ancestorManifest, checkoutRoots: [ancestorManifest] });
     }
     if (isLinkedWorktree && mainRoot !== null && hasManifestEntry(mainRoot)) {
       sources.push({ manifestRoot: mainRoot, checkoutRoots: [toplevel, mainRoot] });
     }
-    return { activeRoot: toplevel, sources };
+    const result = { activeRoot: toplevel, sources };
+    caches.resolved.set(dirKey, result);
+    return result;
   }
-  const ancestorManifest = findAncestorManifestRoot(existingDir);
-  if (ancestorManifest === null)
-    return { activeRoot: null, sources: [] };
+  if (ancestorManifest === null) {
+    const empty = { activeRoot: null, sources: [] };
+    caches.resolved.set(dirKey, empty);
+    return empty;
+  }
   sources.push({ manifestRoot: ancestorManifest, checkoutRoots: [ancestorManifest] });
-  return { activeRoot: ancestorManifest, sources };
+  const result = { activeRoot: ancestorManifest, sources };
+  caches.resolved.set(dirKey, result);
+  return result;
 }
 function tamperLockSourceKey(source) {
   const manifestKey = comparisonKey(canonicalizePath(source.manifestRoot));
@@ -14069,6 +14098,7 @@ try {
     process.exit(0);
   const resolvedTargets = targetPaths.map((rawPath) => resolve10(isAbsolute4(rawPath) ? rawPath : join8(cwd, rawPath)));
   const caches = {
+    resolved: new Map,
     toplevel: new Map,
     mainRoot: new Map,
     manifest: new Map,

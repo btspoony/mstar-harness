@@ -3915,6 +3915,42 @@ describe("behavioral anti-downgrade, bootstrap, doctor, and journey", () => {
       planFilePath: asyncPlan,
     });
     expect(asyncRes.warnings.some((w) => w.includes("async_config.probe") && w.includes("mstar verify journey"))).toBe(true);
+
+    const asyncCases: Array<{ id: string; probe: string; expectsWarn: boolean }> = [
+      { id: "backtick-unit", probe: "`bun test src/foo.test.ts`", expectsWarn: true },
+      { id: "single-quoted-unit", probe: "'bun test src/foo.test.ts'", expectsWarn: true },
+      { id: "double-quoted-unit", probe: '"bun test src/foo.test.ts"', expectsWarn: true },
+      { id: "backtick-real", probe: "`node packages/cli/dist/mstar-harness.js verify --help`", expectsWarn: false },
+    ];
+    for (const c of asyncCases) {
+      const planPath = writeText(
+        join(harness, "plans", `plan-behav-async-${c.id}.md`),
+        [
+          "---",
+          `id: plan-behav-async-${c.id}`,
+          "verification_surface: behavioral",
+          "verification_cadence: async-sidecar",
+          "---",
+          "",
+          "## Async Verification",
+          "",
+          "- base_sha: abcdef1",
+          "- bootstrap: start server",
+          `- probe: ${c.probe}`,
+          "- scenarios: smoke",
+          "- redaction: strip tokens",
+          "",
+        ].join("\n"),
+      );
+      const res = initVerification({
+        harnessRoot: harness,
+        workflowId: `wf-behav-async-${c.id}`,
+        planId: `plan-behav-async-${c.id}`,
+        planFilePath: planPath,
+      });
+      const hasProbeWarn = res.warnings.some((w) => w.includes("async_config.probe") && w.includes("mstar verify journey"));
+      expect(hasProbeWarn).toBe(c.expectsWarn);
+    }
   });
 
   test("behavioral anti-downgrade detects all checkpoint layouts (v2-v6) and record summary without false positives (memo-001)", () => {
@@ -4326,12 +4362,18 @@ describe("behavioral anti-downgrade, bootstrap, doctor, and journey", () => {
     expect(sanitizedEnv.GIT_INDEX_FILE).toBeUndefined();
 
     const redacted = redactVerificationSecrets(
-      'curl -H "Authorization: Bearer sk-live-123" API_KEY=topsecret MY_TOKEN="a b" https://alice:pw@example.com/hook',
+      'curl -H "Authorization: Bearer sk-live-123" API_KEY=topsecret MY_TOKEN="a b" TOKEN="abc" PASSWORD=\'xyz\' https://alice:pw@example.com/hook',
     );
     expect(redacted).not.toContain("sk-live-123");
     expect(redacted).not.toContain("topsecret");
     expect(redacted).not.toContain("a b");
     expect(redacted).not.toContain("alice:pw");
+    expect(redacted).not.toContain("abc");
+    expect(redacted).not.toContain("xyz");
+    expect(redacted).toContain('MY_TOKEN="[REDACTED]"');
+    expect(redacted).toContain('TOKEN="[REDACTED]"');
+    expect(redacted).toContain("PASSWORD='[REDACTED]'");
+    expect(redacted).toContain("API_KEY=[REDACTED]");
     expect(redacted).toContain("[REDACTED]");
 
     expectVerificationError(
