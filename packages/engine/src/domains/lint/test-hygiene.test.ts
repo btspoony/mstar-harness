@@ -372,5 +372,75 @@ describe("analyzeTestHygiene", () => {
     expect(multilineGeneric.findings).toHaveLength(1);
     expect(multilineGeneric.findings[0]).toMatchObject({ kind: "test-only-export", line: 4 });
     expect(multilineGeneric.findings[0]?.message).toContain("__testOnlyReset");
+
+    const destructuredObject = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const { a, __testOnlyReset, b: { c: __testOnlyDeep = fn(1, 2) } } = obj;\n",
+          added: false,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(destructuredObject.ok).toBe(false);
+    expect(destructuredObject.findings.map((f) => f.message)).toEqual([
+      expect.stringContaining("__testOnlyReset"),
+      expect.stringContaining("__testOnlyDeep"),
+    ]);
+
+    const destructuredArray = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const [first, __testOnlyReset] = arr;\n",
+          added: false,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(destructuredArray.ok).toBe(false);
+    expect(destructuredArray.findings).toHaveLength(1);
+    expect(destructuredArray.findings[0]?.message).toContain("__testOnlyReset");
+
+    const destructuredAliasClean = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const { __testOnlyInternal: publicApi } = obj;\n",
+          added: false,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(destructuredAliasClean.ok).toBe(true);
+    expect(destructuredAliasClean.findings).toEqual([]);
+
+    const multilineComparison = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const x = a<b\n  , __testOnlyReset = c > d;\n",
+          added: false,
+          touchedRanges: [[2, 2]],
+        },
+      ],
+    });
+    expect(multilineComparison.ok).toBe(false);
+    expect(multilineComparison.findings).toHaveLength(1);
+    expect(multilineComparison.findings[0]).toMatchObject({ kind: "test-only-export", line: 2 });
+    expect(multilineComparison.findings[0]?.message).toContain("__testOnlyReset");
   });
 });

@@ -185,7 +185,8 @@ function hasBalancedAngleClose(text: string, scan: Uint8Array, openIndex: number
       if (
         (ch === "&" && text[i + 1] === "&") ||
         (ch === "|" && text[i + 1] === "|") ||
-        ((ch === "=" || ch === "!") && text[i + 1] === "=")
+        ((ch === "=" || ch === "!") && text[i + 1] === "=") ||
+        (ch === "=" && text[i - 1] !== "=" && text[i + 1] !== ">")
       ) {
         return false;
       }
@@ -198,6 +199,101 @@ function hasBalancedAngleClose(text: string, scan: Uint8Array, openIndex: number
     }
   }
   return false;
+}
+
+function extractDestructuredBindings(
+  text: string,
+  scan: Uint8Array,
+  openIndex: number,
+): { bindings: Array<{ name: string; offset: number }>; endIndex: number } {
+  const bindings: Array<{ name: string; offset: number }> = [];
+  const stack: Array<"object" | "array"> = [text[openIndex] === "{" ? "object" : "array"];
+  let expectKey = true;
+  let inDefault = false;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let i = openIndex + 1;
+
+  const isTopEntry = (): boolean => parenDepth === 0 && bracketDepth === 0 && braceDepth === 0;
+
+  while (i < text.length && stack.length > 0) {
+    if (scan[i] !== SOURCE_CODE) {
+      i += 1;
+      continue;
+    }
+    const ch = text[i]!;
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (inDefault) {
+      if (ch === "(") parenDepth += 1;
+      else if (ch === ")" && parenDepth > 0) parenDepth -= 1;
+      else if (ch === "[") bracketDepth += 1;
+      else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
+      else if (ch === "{") braceDepth += 1;
+      else if (ch === "}" && braceDepth > 0) braceDepth -= 1;
+      else if (isTopEntry()) {
+        if (ch === ",") {
+          inDefault = false;
+          expectKey = true;
+        } else if (ch === "}" || ch === "]") {
+          inDefault = false;
+          stack.pop();
+          expectKey = false;
+        }
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === "}" || ch === "]") {
+      stack.pop();
+      expectKey = false;
+      i += 1;
+      continue;
+    }
+    if (ch === ",") {
+      expectKey = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "=") {
+      inDefault = true;
+      expectKey = false;
+      i += 1;
+      continue;
+    }
+    if (ch === "{" || ch === "[") {
+      stack.push(ch === "{" ? "object" : "array");
+      expectKey = true;
+      i += 1;
+      continue;
+    }
+    if (ch === ".") {
+      i += 1;
+      continue;
+    }
+    if (ch === ":") {
+      expectKey = true;
+      i += 1;
+      continue;
+    }
+    if (expectKey) {
+      const identMatch = /^[A-Za-z_$][\w$]*/.exec(text.slice(i));
+      if (identMatch !== null) {
+        const afterIdent = nextNonWsCodeOffset(text, scan, i + identMatch[0].length);
+        if (stack[stack.length - 1] !== "object" || afterIdent === -1 || text[afterIdent] !== ":") {
+          bindings.push({ name: identMatch[0], offset: i });
+        }
+        i += identMatch[0].length;
+        expectKey = false;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return { bindings, endIndex: Math.max(openIndex, i - 1) };
 }
 
 function extractExportVarDeclarators(
@@ -217,6 +313,13 @@ function extractExportVarDeclarators(
     const ch = text[i]!;
     if (expectBinding) {
       if (/\s/.test(ch)) continue;
+      if (ch === "{" || ch === "[") {
+        const parsed = extractDestructuredBindings(text, scan, i);
+        declarators.push(...parsed.bindings);
+        i = parsed.endIndex;
+        expectBinding = false;
+        continue;
+      }
       const identMatch = /^[A-Za-z_$][\w$]*/.exec(text.slice(i));
       if (identMatch !== null) {
         declarators.push({ name: identMatch[0], offset: i });
