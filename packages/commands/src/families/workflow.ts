@@ -105,8 +105,6 @@ export function makeDefinition(
         const override = payloadOverride[key];
         return override === undefined ? [] : [[key, { schema: override }]];
       }),
-      // An independent payload key whose option counterpart is a path (the
-      // adapter reads the document), never an inline JSON field.
       ...Object.entries(payloadOverride)
         .filter(([key]) => !keys.includes(key))
         .map(([key, schema]): [string, { schema: z.ZodType }] => [key, { schema }]),
@@ -125,7 +123,7 @@ export function makeDefinition(
  * contract authorities for members, partial updates, lifecycle kind and the
  * merge/fulfilment invariants.
  */
-export const nonBlankEvidenceText = z.string().regex(/\S/, "must be non-empty");
+export const nonBlankEvidenceText = z.string().regex(/\\S/, "must be non-empty");
 export const nonSkippedCompoundOutcomes = WORKFLOW_COMPOUND_OUTCOMES.filter(
   (outcome): outcome is Exclude<WorkflowCompoundOutcome, "skipped"> => outcome !== "skipped",
 ) as [Exclude<WorkflowCompoundOutcome, "skipped">, ...Exclude<WorkflowCompoundOutcome, "skipped">[]];
@@ -144,7 +142,7 @@ export const deliveryEvidenceFields = {
 export const deliveryCloseSchema = z.object({
   base_sha: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/),
   result_sha: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/),
-  layer_ref: z.string().regex(/\S/),
+  layer_ref: z.string().regex(/\\S/),
 }).strict();
 export const deliveryEvidenceSchema: z.ZodType<WorkflowDeliveryEvidence> = z.union([
   z.object({ ...deliveryEvidenceFields, compound: compoundEvidenceSchema }).strict(),
