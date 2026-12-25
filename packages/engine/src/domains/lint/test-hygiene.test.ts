@@ -740,6 +740,75 @@ describe("analyzeTestHygiene", () => {
     expect(multiSuffix.findings).toEqual([]);
   });
 
+  test("twin-file strips plain source extensions inside __tests__ without flagging distinct siblings", () => {
+    const plainTwin = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      existingTestPaths: ["packages/pkg/__tests__/foo.ts"],
+      allDiffPaths: ["packages/pkg/__tests__/foo-extra.ts"],
+      files: [
+        {
+          path: "packages/pkg/__tests__/foo-extra.ts",
+          text: "export const ok = true;\n",
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(plainTwin.ok).toBe(false);
+    expect(plainTwin.findings).toHaveLength(1);
+    expect(plainTwin.findings[0]).toMatchObject({
+      kind: "twin-file",
+      code: "lint.test-hygiene.twin-file",
+      file: "packages/pkg/__tests__/foo-extra.ts",
+      line: 1,
+      enforcement: "error",
+    });
+    expect(plainTwin.findings[0]?.message).toContain("packages/pkg/__tests__/foo.ts");
+
+    const mixedExtTwin = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      existingTestPaths: ["packages/pkg/__tests__/foo.ts"],
+      allDiffPaths: ["packages/pkg/__tests__/foo-extra.test.ts"],
+      files: [
+        {
+          path: "packages/pkg/__tests__/foo-extra.test.ts",
+          text: "export const ok = true;\n",
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(mixedExtTwin.ok).toBe(false);
+    expect(mixedExtTwin.findings).toHaveLength(1);
+    expect(mixedExtTwin.findings[0]).toMatchObject({
+      kind: "twin-file",
+      code: "lint.test-hygiene.twin-file",
+      file: "packages/pkg/__tests__/foo-extra.test.ts",
+      line: 1,
+      enforcement: "error",
+    });
+    expect(mixedExtTwin.findings[0]?.message).toContain("packages/pkg/__tests__/foo.ts");
+
+    const distinctSibling = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      existingTestPaths: ["packages/pkg/__tests__/foo.ts"],
+      allDiffPaths: ["packages/pkg/__tests__/bar.ts"],
+      files: [
+        {
+          path: "packages/pkg/__tests__/bar.ts",
+          text: "export const ok = true;\n",
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(distinctSibling.ok).toBe(true);
+    expect(distinctSibling.findings).toEqual([]);
+  });
+
   test("bloated-file-growth flags oversized added or growing test files and ignores exact-limit, shrinking, or net-zero", () => {
     const exact1500 = "x\n".repeat(1500);
     const over1501 = "x\n".repeat(1501);

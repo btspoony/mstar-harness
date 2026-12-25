@@ -69,6 +69,7 @@ export type TestHygieneResult = {
 };
 
 const TEST_FILE_RE = /\.(?:test|spec)\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+const SOURCE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const TWIN_SUFFIX_RE = /-(?:family|commands|cli|unit|extra|v2|more)$/;
 const TESTS_DIR_RE = /(?:^|\/)__tests__\//;
 const SRC_MIRROR_TEST_RE = /(?:^|\/)src\/.+\.(?:test|spec)\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
@@ -133,7 +134,11 @@ function isUnderPackageLayer(normPath: string, pkgRoot: string, layer: "src" | "
 
 function canonicalStem(normPath: string): string {
   const base = repoBasename(normPath);
-  const withoutTestExt = base.replace(TEST_FILE_RE, "");
+  const withoutTestExt = TEST_FILE_RE.test(base)
+    ? base.replace(TEST_FILE_RE, "")
+    : TESTS_DIR_RE.test(normPath)
+      ? base.replace(SOURCE_EXT_RE, "")
+      : base;
   return withoutTestExt.replace(TWIN_SUFFIX_RE, "");
 }
 
