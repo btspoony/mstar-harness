@@ -848,13 +848,13 @@ function goalTraceViolations(
     // against parsed AC evidence types and explicit rollback / Ability-to-Fail obligations.
     const bodyText = trace.visible.join("\n");
     if (declaredRolloutSafety === "feature-flagged") {
-      if (!evidenceTypes.has("hermetic-e2e") && !evidenceTypes.has("contract-integration")) {
+      if (!evidenceTypes.has("hermetic-e2e")) {
         violations.push(
           violation(
             "high",
             "lint.plan.rollout-safety.evidence",
-            `rollout_safety "feature-flagged" requires at least one hermetic-e2e or contract-integration criterion covering the flagged path and default-off isolation`,
-            `add a hermetic-e2e or contract-integration row to ## Acceptance Criteria, or change rollout_safety to match the declared verification`,
+            `rollout_safety "feature-flagged" requires at least one hermetic-e2e criterion covering the flagged path and default-off isolation`,
+            `add a hermetic-e2e row to ## Acceptance Criteria, or change rollout_safety to match the declared verification`,
           ),
         );
       }

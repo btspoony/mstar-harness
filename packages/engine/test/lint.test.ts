@@ -2888,18 +2888,19 @@ The frontmatter reader stays the admission seam.
     expect(result.violations[0]!.fix).toContain("N/A");
   });
 
-  test("rollout_safety feature-flagged admits with hermetic-e2e or contract-integration and refuses without either", () => {
+  test("rollout_safety feature-flagged requires hermetic-e2e and refuses contract-integration alone", () => {
     const validRows = VALID_ROWS.map((row) => (row === VALID_ROWS[0] ? "| AC-1 | r1 | G1 | hermetic-e2e | N/A | Flagged path. |" : row));
     const valid = tracePlan(`${TWO_GOALS}\n${table(validRows)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: feature-flagged`, "visual");
     expect(planQualityBar(valid).violations).toEqual([]);
 
-    const traceOnly = [
-      "| AC-1 | r1 | G1 | trace | N/A | Trace only. |",
+    const contractOnly = [
+      "| AC-1 | r1 | G1 | contract-integration | N/A | Contract only. |",
       "| AC-2 | r1 | G2 | manual checklist | N/A | Manual check. |",
     ];
-    const invalid = tracePlan(`${TWO_GOALS}\n${table(traceOnly)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: feature-flagged`, "visual");
+    const invalid = tracePlan(`${TWO_GOALS}\n${table(contractOnly)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: feature-flagged`, "visual");
     const result = planQualityBar(invalid);
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.rollout-safety.evidence"]);
+    expect(result.violations[0]!.message).toContain("hermetic-e2e");
     expect(result.violations[0]!.fix).toContain("hermetic-e2e");
   });
 
