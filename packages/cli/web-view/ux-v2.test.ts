@@ -27,6 +27,7 @@ import {
   isBundlePrototypeFile,
   loadPins,
   pickArtifactFirstFile,
+  reconcileViewRefresh,
   resolveExpandSidebarForBundle,
   resolveInitialTheme,
 } from "./state";
@@ -987,6 +988,36 @@ describe("theme detection, resolve-memo helper, and fetch timeout", () => {
     expect(state.slotP1Rel).toBeNull();
     expect(state.slotP2Rel).toBe(guide.relPath);
     expect(state.splitMode).toBe("single");
+  });
+
+  test("reconcileViewRefresh preserves heading-anchored pins for surviving files and prunes missing ones", () => {
+    const refreshed = [
+      {
+        root: "notes" as const,
+        bundleId: "notes:demo",
+        title: "Demo",
+        relPath: "2026-12-25/demo",
+        pendingCount: 0,
+        approvedCount: 0,
+        changesRequestedCount: 0,
+        files: [{ relPath: "2026-12-25/demo/goal-contract.md", kind: "markdown" as const }],
+      },
+    ];
+    const next = reconcileViewRefresh(
+      {
+        activePacketId: "notes:demo",
+        activeFileRel: "2026-12-25/demo/goal-contract.md",
+        scrollTop: 120,
+        activeRevision: null,
+        pins: [
+          { id: "h1", target: "2026-12-25/demo/goal-contract.md#goals", text: "Keep heading pin" },
+          { id: "p1", target: "2026-12-25/demo/goal-contract.md", text: "Keep file pin" },
+          { id: "d1", target: "2026-12-25/demo/deleted.md#old", text: "Drop deleted file pin" },
+        ],
+      },
+      refreshed,
+    );
+    expect(next.pins.map((p) => p.id)).toEqual(["h1", "p1"]);
   });
 
   test("filterPinsForPacket matches standalone hash-anchored pins", () => {
