@@ -2969,6 +2969,7 @@ The frontmatter reader stays the admission seam.
       `${TWO_GOALS}\n\n## Rollback probe\n\nRollback is out of scope.\n\n${table(revRows)}\n`,
       `${TWO_GOALS}\n\n## Rollback probe\n\nRollback probe (N/A)\n\n${table(revRows)}\n`,
       `${TWO_GOALS}\n\n## Rollback probe\n\nWe are shipping without a rollback plan.\n\n${table(revRows)}\n`,
+      `${TWO_GOALS}\n\n## Rollback probe\n\nAbility-to-Fail: broken variant turns red.\n\n${table(revRows)}\n`,
     ];
     for (const body of revInvalidBodies) {
       const res = planQualityBar(tracePlan(body, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual"));
@@ -2983,6 +2984,7 @@ The frontmatter reader stays the admission seam.
       `${TWO_GOALS}\n\n## Ability-to-Fail\n\n${table(irrRows)}\n`,
       `${TWO_GOALS}\n\n## Ability-to-Fail\n\nAbility-to-Fail proof is deferred.\n\n${table(irrRows)}\n`,
       `${TWO_GOALS}\n\n## Ability-to-Fail\n\nNo Ability-to-Fail proof exists.\n\n${table(irrRows)}\n`,
+      `${TWO_GOALS}\n\n## Ability-to-Fail\n\nRollback probe: restore snapshot and verify old rows.\n\n${table(irrRows)}\n`,
       `${TWO_GOALS}\n\n## Architecture\n\n- Ability-to-Fail:\n\n${table(irrRows)}\n`,
       `${TWO_GOALS}\n\n## Architecture\n\n- **Ability-to-Fail:** N/A\n\n${table(irrRows)}\n`,
       `${TWO_GOALS}\n\n## Architecture\n\n- Ability-to-Fail: skipped\n\n${table(irrRows)}\n`,
@@ -3003,6 +3005,7 @@ The frontmatter reader stays the admission seam.
       `${TWO_GOALS}\n\n## Rollback probe\n\n- Probe: Restore the snapshot, restart v1, and check old clients.\n\n${table(revRows)}\n`,
       `${TWO_GOALS}\n\n## Rollback probe\n\nRun: \`bun test test/rollback.test.ts\`\n\n${table(revRows)}\n`,
       `${TWO_GOALS}\n\n## Architecture\n\n- **Rollback probe:** restore snapshot, restart v1, and verify no rollback errors are logged.\n\n${table(revRows)}\n`,
+      `${TWO_GOALS}\n\n## Architecture\n\n- **Rollback probe: restore the snapshot and verify old clients**\n\n${table(revRows)}\n`,
       `${TWO_GOALS}\n\n${table(revRows.map((row) => row === revRows[0] ? "| AC-1 | r1 | G1 | contract-integration | N/A | Rollback probe: restores v1 leaving none of the new columns" : row))}\n`,
     ];
     for (const body of revValidBodies) {
@@ -3017,6 +3020,7 @@ The frontmatter reader stays the admission seam.
       `${TWO_GOALS}\n\n## Ability-to-Fail\n\n- Expected: broken variant turns contract red before restoring.\n\n${table(irrRows)}\n`,
       `${TWO_GOALS}\n\n## Ability-to-Fail\n\nVerify: \`bun test test/contract.test.ts\`\n\n${table(irrRows)}\n`,
       `${TWO_GOALS}\n\n## Architecture\n\n- Ability-to-Fail: turns red on broken variant without editing prod.\n\n${table(irrRows)}\n`,
+      `${TWO_GOALS}\n\n## Architecture\n\n- **Ability-to-Fail: turns red on broken variant before restoring**\n\n${table(irrRows)}\n`,
     ];
     for (const body of irrValidBodies) {
       expect(planQualityBar(tracePlan(body, `${VISUAL_DECLARATIONS}\nrollout_safety: irreversible-contract`, "visual")).violations).toEqual([]);

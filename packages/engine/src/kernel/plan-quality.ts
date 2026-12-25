@@ -583,16 +583,16 @@ const ROLLBACK_HEADING_RE = /^rollback(?:\s+probe)?$/i;
 const ROLLBACK_FIELD_RE = /^rollback(?:\s+probe)?\s*:\s*(.*)$/i;
 const ATF_HEADING_RE = /^ability[- ]to[- ]fail(?:\s+(?:proof|probe|plan))?$/i;
 const ATF_FIELD_RE = /^ability[- ]to[- ]fail(?:\s+(?:proof|probe|plan))?\s*:\s*(.*)$/i;
-const STRUCTURED_PROBE_FIELD_RE =
-  /^(?:rollback(?:\s+probe)?|ability[- ]to[- ]fail(?:\s+(?:proof|probe|plan))?|probe|command|run|expected|verify)\s*:\s*(.*)$/i;
+const STRUCTURED_PROBE_FIELD_RE = /^(?:probe|command|run|expected|verify)\s*:\s*(.*)$/i;
 const INLINE_CODE_SPAN_RE = /`([^`]+)`/g;
 
-/** see docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md - Strip inline emphasis around a
- * bullet label before matching `:`, so `- **Rollback probe:** N/A`, `- **Rollback probe**: N/A`, and plain labels
- * normalize to one shape without touching the field value. */
+/** see docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md - Strip whole-field or label-local
+ * inline emphasis before matching `:`, so `**Rollback probe: ...**`, `- **Rollback probe:** N/A`,
+ * `- **Rollback probe**: N/A`, and plain labels normalize to one shape without touching the field value. */
 function normalizeLabeledLine(raw: string): string {
   const withoutBullet = raw.replace(/^[-*+]\s+/, "").trim();
-  return withoutBullet.replace(/^([*`]{1,2})([^:`*]+?)(:?\1)(\s*:?)/, (_match, _mark, label, tail, after) => {
+  const unwrapped = withoutBullet.replace(/^(\*{1,2})([^*]+)\1$/, "$2").trim();
+  return unwrapped.replace(/^([*`]{1,2})([^:`*]+?)(:?\1)(\s*:?)/, (_match, _mark, label, tail, after) => {
     if (tail.startsWith(":")) return `${label.trim()}:`;
     if (after.includes(":")) return `${label.trim()}:`;
     return _match;
@@ -631,7 +631,7 @@ function hasRolloutProbeDeclaration(
     if (nonGoalsLevel !== null || raw === "") continue;
     if (probeSectionLevel !== null) {
       const normalized = normalizeLabeledLine(raw);
-      const sectionField = STRUCTURED_PROBE_FIELD_RE.exec(normalized);
+      const sectionField = fieldRe.exec(normalized) ?? STRUCTURED_PROBE_FIELD_RE.exec(normalized);
       if (sectionField !== null) {
         if (isConcreteValue(sectionField[1]!)) return true;
         continue;
