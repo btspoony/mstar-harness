@@ -43,20 +43,35 @@ function writeFiles(root: string, files: Record<string, string>): void {
   }
 }
 
+const GIT_ENV_SCRUB: Record<string, undefined> = {
+  GIT_DIR: undefined,
+  GIT_WORK_TREE: undefined,
+  GIT_INDEX_FILE: undefined,
+  GIT_OBJECT_DIRECTORY: undefined,
+  GIT_COMMON_DIR: undefined,
+  GIT_PREFIX: undefined,
+  GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
+};
+
+function isolatedEnv(
+  home?: string,
+  extra?: Record<string, string | undefined>,
+): Record<string, string> {
+  return cliEnv({
+    ...GIT_ENV_SCRUB,
+    ...(home !== undefined ? { HOME: home, USERPROFILE: home } : {}),
+    ...extra,
+  });
+}
+
 function git(cwd: string, args: string[], home?: string): string {
   return execFileSync(
     "git",
     ["-c", "user.email=hermetic-test@example.invalid", "-c", "user.name=Hermetic Test", ...args],
     {
       cwd,
-      env: cliEnv({
-        ...(home !== undefined ? { HOME: home, USERPROFILE: home } : {}),
+      env: isolatedEnv(home, {
         GIT_CONFIG_NOSYSTEM: "1",
-        GIT_DIR: undefined,
-        GIT_WORK_TREE: undefined,
-        GIT_INDEX_FILE: undefined,
-        GIT_OBJECT_DIRECTORY: undefined,
-        GIT_COMMON_DIR: undefined,
       }),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -79,11 +94,7 @@ function runCli(
 ): CliRun {
   const proc = spawnSync(NODE_BIN, [CLI_BUNDLE, ...args], {
     cwd,
-    env: cliEnv({
-      HOME: home,
-      USERPROFILE: home,
-      ...extraEnv,
-    }),
+    env: isolatedEnv(home, extraEnv),
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
     timeout: 20_000,
@@ -109,9 +120,7 @@ function runWriteGate(
 ): { exitCode: number; stdout: string; stderr: string } {
   const proc = spawnSync(NODE_BIN, [WRITE_GATE_BUNDLE], {
     cwd,
-    env: cliEnv({
-      HOME: home,
-      USERPROFILE: home,
+    env: isolatedEnv(home, {
       MSTAR_WRITE_GATE: undefined,
       MSTAR_LOCKED_PATHS: undefined,
     }),
@@ -408,6 +417,8 @@ describe("verify-mstar hermetic E2E journeys", () => {
           "",
           "[architecture]",
           "deny_import = packages/a/src/**->packages/b/src/**",
+          "deny_import = packages/a/src/**->@mstar-harness/commands",
+          "deny_import = packages/a/src/**->@mstar-harness/commands/**",
           "",
         ].join("\n"),
         "packages/core/src/service.ts": "export const service = () => 1;\n",
@@ -493,6 +504,26 @@ describe("verify-mstar hermetic E2E journeys", () => {
       expect(archFail.envelope?.code).toBe("lint.arch-boundary.forbidden-import");
 
       writeFiles(repo, {
+        "packages/a/src/index.ts": 'import { x } from "@mstar-harness/commands";\nexport const a = x;\n',
+      });
+      git(repo, ["add", "-A"], home);
+      git(repo, ["commit", "-q", "-m", "introduce forbidden bare package import"], home);
+
+      const archPkgBareFail = runCli(repo, home, ["lint", "--type", "arch-boundary", "--diff-base", baseSha]);
+      expect(archPkgBareFail.exitCode).toBe(1);
+      expect(archPkgBareFail.envelope?.code).toBe("lint.arch-boundary.forbidden-import");
+
+      writeFiles(repo, {
+        "packages/a/src/index.ts": 'import { x } from "@mstar-harness/commands/lazy";\nexport const a = x;\n',
+      });
+      git(repo, ["add", "-A"], home);
+      git(repo, ["commit", "-q", "-m", "introduce forbidden package subpath import"], home);
+
+      const archPkgSubpathFail = runCli(repo, home, ["lint", "--type", "arch-boundary", "--diff-base", baseSha]);
+      expect(archPkgSubpathFail.exitCode).toBe(1);
+      expect(archPkgSubpathFail.envelope?.code).toBe("lint.arch-boundary.forbidden-import");
+
+      writeFiles(repo, {
         "packages/a/src/index.ts": "export const a = 3;\n",
       });
       git(repo, ["add", "-A"], home);
@@ -529,7 +560,7 @@ describe("verify-mstar hermetic E2E journeys", () => {
         [CLI_BUNDLE, "view", "serve", "--harness", harness, "--bind", "127.0.0.1", "--port", "0", "--lang", "en"],
         {
           cwd: repo,
-          env: cliEnv({ HOME: home, USERPROFILE: home }),
+          env: isolatedEnv(home),
           stdio: ["ignore", "pipe", "pipe"],
           detached: true,
         },

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMcpEffects } from "../src/mcp/effects.js";
@@ -11,6 +12,32 @@ function createTempHarnessRoot(): { root: string; harnessDir: string } {
   mkdirSync(join(harnessDir, "iterations"), { recursive: true });
   mkdirSync(join(harnessDir, "evidence"), { recursive: true });
   return { root, harnessDir };
+}
+
+type TcpProbeResult = "closed" | "open" | "timeout" | string;
+
+function probeTcpClosed(port: number, timeoutMs = 2_000): Promise<TcpProbeResult> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const socket = createConnection({ host: "127.0.0.1", port });
+    const done = (result: TcpProbeResult) => {
+      if (settled) return;
+      settled = true;
+      socket.setTimeout(0);
+      socket.off("connect", onConnect);
+      socket.off("timeout", onTimeout);
+      socket.destroy();
+      resolve(result);
+    };
+    const onConnect = () => done("open");
+    const onTimeout = () => done("timeout");
+    const onError = (error: NodeJS.ErrnoException) => {
+      done(error.code === "ECONNREFUSED" ? "closed" : (error.code ?? error.message));
+    };
+    socket.setTimeout(timeoutMs, onTimeout);
+    socket.once("connect", onConnect);
+    socket.once("error", onError);
+  });
 }
 
 describe("createMcpEffects.startView", () => {
@@ -66,23 +93,16 @@ describe("createMcpEffects.startView", () => {
       await Promise.all(services.map((service) => service.close()));
       closed = true;
 
-      let afterCloseError: unknown;
-      try {
-        await fetch(pageUrl, {
-          headers: { cookie: cookiePair },
-          redirect: "manual",
-          signal: AbortSignal.timeout(2_000),
-        });
-      } catch (error) {
-        afterCloseError = error;
-      }
-      expect(afterCloseError).toBeDefined();
+      const probeResult = await probeTcpClosed(handle.port);
+      expect(probeResult).toBe("closed");
     } finally {
       if (!closed) {
-        await Promise.allSettled([
-          ...services.map((service) => service.close()),
-          ...(activeHandle ? [activeHandle.close()] : []),
-        ]);
+        const closables = [...services, ...(activeHandle ? [activeHandle] : [])];
+        await Promise.allSettled(
+          closables.map((closable) =>
+            Promise.resolve().then(() => closable.close()),
+          ),
+        );
       }
       rmSync(root, { recursive: true, force: true });
     }
