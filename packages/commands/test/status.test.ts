@@ -14,6 +14,7 @@ import {
   executionContextFor,
   initVerification,
   inspectVerification,
+  readActiveExecutionState,
   readExecutionState,
   recordVerification,
 } from "@mstar-harness/engine/workflow";
@@ -628,6 +629,56 @@ describe("status command family", () => {
       const execution = (result.data as { execution: { available: boolean; recovery?: string } }).execution;
       expect(execution.available).toBe(false);
       expect(String(execution.recovery ?? "")).not.toContain("status validate");
+    });
+  });
+
+  test("readActiveExecutionState skips closed terminal workflows that readExecutionState returns", async () => {
+    await withTempDir("status-active-read-only-", async (root) => {
+      const harness = path.join(root, ".mstar");
+      mkdirSync(harness, { recursive: true });
+      (await initializeStore({ harnessDir: harness })).close();
+      const writer = await openStore({ harnessDir: harness }, "write");
+      try {
+        const at = "2026-12-25T00:00:00.000Z";
+        writer.db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 2, null, ?, ?, ?)")
+          .run("wf-closed", JSON.stringify({ schema_version: 1, id: "wf-closed", type: "plan", status: "completed", started_at: at, updated_at: at, ended_at: at }), at, at);
+        writer.db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 3, null, ?, ?, ?)")
+          .run(
+            "wf-adopted",
+            JSON.stringify({
+              schema_version: 1,
+              id: "wf-adopted",
+              type: "plan",
+              status: "completed",
+              started_at: at,
+              updated_at: at,
+              lifecycle_adopted_at: at,
+              adopt_reason: "adopted fixture",
+              adoption_actor_session_id: "adopt-session",
+              adoption_operation_id: "adopt-op",
+            }),
+            at,
+            at,
+          );
+      } finally {
+        writer.close();
+      }
+      const full = await readExecutionState({ harnessDir: harness });
+      expect(full.data.terminalUnregistered?.map((entry) => entry.id)).toEqual(["wf-closed"]);
+      expect(full.data.terminalAdoptions?.map((entry) => entry.id)).toEqual(["wf-adopted"]);
+
+      const active = await readActiveExecutionState({ harnessDir: harness });
+      expect(active.data.workflows).toHaveLength(0);
+      expect(active.data.terminalUnregistered).toBeUndefined();
+      expect(active.data.terminalAdoptions).toBeUndefined();
+
+      const snap = await executeCommand("status.snapshot", { harness }, context(root));
+      expect(snap.status).toBe("ok");
+      const serialized = JSON.stringify(snap);
+      expect(serialized).not.toContain("wf-closed");
+      expect(serialized).not.toContain("wf-adopted");
+      expect(serialized).not.toContain("terminalUnregistered");
+      expect(serialized).not.toContain("terminalAdoptions");
     });
   });
 });

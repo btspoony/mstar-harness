@@ -645,10 +645,12 @@ describe("folded tool schema measurement", () => {
     // surface a host lists.
     // see packages/cli/src/mcp/register.ts `publishedFoldMember`
     const raw = foldFamilyTools(
-      definitions.map((definition) => ({
-        definition,
-        input: descriptors.get(definition.id)!.input as Readonly<Record<string, unknown>>,
-      })),
+      definitions
+        .filter((definition) => !isCliOnlyCommand(definition.id))
+        .map((definition) => ({
+          definition,
+          input: descriptors.get(definition.id)!.input as Readonly<Record<string, unknown>>,
+        })),
     );
     expect(publishedBytes).not.toBe(measureFoldedToolSchemaBytes(raw.map(publishedTriple)));
   });

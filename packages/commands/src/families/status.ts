@@ -6,7 +6,7 @@ import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
 import { resolveCurrentAuthority, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { ExecutionToken, ExecutionIdentity } from "@mstar-harness/engine/kernel";
 import { resolveViewRoots } from "@mstar-harness/engine/view";
-import { decodeExecutionSessionRef, executionContextFor, inspectVerification, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { decodeExecutionSessionRef, executionContextFor, inspectVerification, readActiveExecutionState, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { buildPacketCatalog, projectViewBundleSummary } from "../view/decisions.js";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
@@ -347,8 +347,8 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
         let execution: Record<string, unknown>;
         try {
           const authority = await resolveCurrentAuthority({ harnessDir });
-          const read = await readExecutionAuthority({ harnessDir });
-          const rawWorkflows = "workflows" in read.data ? read.data.workflows : [];
+          const read = await readActiveExecutionState({ harnessDir });
+          const rawWorkflows = read.data.workflows;
           const workflows = rawWorkflows.map((entry) => {
             const plans = entry.plans.map((planView) => {
               const id = typeof planView.plan.id === "string" ? planView.plan.id : null;
@@ -383,7 +383,7 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
           execution = {
             available: true,
             state: authority.route,
-            updatedAt: "root" in read.data ? read.data.root.updated_at : null,
+            updatedAt: read.data.root.updated_at,
             workflows,
           };
         } catch (error) {

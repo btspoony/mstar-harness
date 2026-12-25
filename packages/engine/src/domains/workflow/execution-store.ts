@@ -827,7 +827,7 @@ function terminalProjection(
 }
 
 /** see docs/specs/architecture/store-authority.md - The whole graph in the caller's transaction: registry order is creation order. */
-function readExecutionGraph(db: StoreDb, store: StoreIdentity, meta: ExecutionMeta): ExecutionState {
+function readExecutionGraph(db: StoreDb, store: StoreIdentity, meta: ExecutionMeta, includeTerminal = true): ExecutionState {
   const registry = db
     .prepare("select workflow_id, entry_json from execution_registry order by rowid")
     .all() as Array<{ workflow_id?: unknown; entry_json?: unknown }>;
@@ -845,6 +845,12 @@ function readExecutionGraph(db: StoreDb, store: StoreIdentity, meta: ExecutionMe
     registeredIds.add(workflowId);
     entries.push(entry as unknown as WorkflowEntry);
     workflows.push(readWorkflowView(db, store, workflowId));
+  }
+  if (!includeTerminal) {
+    return {
+      root: { version: 2, updated_at: meta.rootUpdatedAt, workflows: entries },
+      workflows,
+    };
   }
   const terminalUnregistered: NonNullable<ExecutionState["terminalUnregistered"]> = [];
   const terminalAdoptions: NonNullable<ExecutionState["terminalAdoptions"]> = [];
@@ -942,6 +948,16 @@ export async function readLatestTransitionReceipt(
 export async function readExecutionState(context: StoreContext): Promise<ExecutionRead<ExecutionState>> {
   return withExecutionReadTransaction(context, (tx) => ({
     data: readExecutionGraph(tx.db, { storeId: tx.storeId, epoch: tx.epoch }, tx.execution),
+    token: executionToken("root", tx.storeId, tx.epoch, [], tx.execution.revision),
+    storeId: tx.storeId,
+    epoch: tx.epoch,
+  }));
+}
+
+/** Read registered active workflows only, skipping closed terminal history scans. */
+export async function readActiveExecutionState(context: StoreContext): Promise<ExecutionRead<ExecutionState>> {
+  return withExecutionReadTransaction(context, (tx) => ({
+    data: readExecutionGraph(tx.db, { storeId: tx.storeId, epoch: tx.epoch }, tx.execution, false),
     token: executionToken("root", tx.storeId, tx.epoch, [], tx.execution.revision),
     storeId: tx.storeId,
     epoch: tx.epoch,

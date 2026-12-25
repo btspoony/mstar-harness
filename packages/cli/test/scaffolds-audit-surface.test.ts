@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, InMemoryTransport, type CallToolResult } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
-import { getCommandDefinitions, getCommandSchemas, type CommandDefinition, type CommandEnvelope, type InvocationContext } from "@mstar-harness/commands";
+import { getCommandDefinitions, getCommandSchemas, isCliOnlyCommand, type CommandDefinition, type CommandEnvelope, type InvocationContext } from "@mstar-harness/commands";
 import { registerMcpCommands, publishedFoldMember, type McpConnectionBasis, type ResolveContext } from "../src/mcp/register";
 import { foldFamilyTools } from "../src/mcp/fold";
 
@@ -18,10 +18,12 @@ const definitions = getCommandDefinitions();
 const pinned: McpConnectionBasis = { unpinnedRootRequired: false, publishSelector: false };
 
 function foldedFamilies() {
-  const members = definitions.map((definition) => {
-    const descriptor = getCommandSchemas([definition])[0]!;
-    return publishedFoldMember(definition, descriptor, pinned).member;
-  });
+  const members = definitions
+    .filter((definition) => !isCliOnlyCommand(definition.id))
+    .map((definition) => {
+      const descriptor = getCommandSchemas([definition])[0]!;
+      return publishedFoldMember(definition, descriptor, pinned).member;
+    });
   return new Map(foldFamilyTools(members).map((tool) => [tool.toolName, tool]));
 }
 
