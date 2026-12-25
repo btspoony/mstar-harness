@@ -5,6 +5,8 @@
  * loads the prototype through here, so "unreadable baseline" has one implementation and one
  * regression test. The four scripts keep their own exit: they print
  * `<script>: <the message below>` and exit 1.
+ *
+ * See packages/ui/scripts/prototype-baseline.test.ts.
  */
 import { readFileSync } from "node:fs";
 

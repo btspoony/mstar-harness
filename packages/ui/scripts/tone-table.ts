@@ -17,7 +17,6 @@ import { loadPrototype } from "./prototype-baseline.ts";
 
 const PROTOTYPE = join(import.meta.dir, "..", "design-system", "prototype.html");
 
-/** Every `.tone-<name> .dot { background: … }` value in a sheet, by tone name. */
 function toneTable(source: string): Map<string, string> {
   const out = new Map<string, string>();
   const rule = /((?:\.[a-z0-9-]+ )?\.tone-[a-z]+ \.dot(?:\s*,\s*(?:\.[a-z0-9-]+ )?\.tone-[a-z]+ \.dot)*)\s*\{([^}]*)\}/g;
@@ -58,6 +57,7 @@ for (const name of [...new Set([...prototype.keys(), ...ours.keys()])].sort()) {
   const got = strip(ours.get(name));
   if (want === got) continue;
   // A name only this implementation has is its own vocabulary, not a mismatch.
+  // See packages/ui/design-system/README.md.
   if (want === "") continue;
   rows.push(`.tone-${name}  prototype=${want} ours=${got || "(none)"}`);
 }
