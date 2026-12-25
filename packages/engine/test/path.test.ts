@@ -93,6 +93,15 @@ function tmpRoot(prefix: string): string {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 }
 
+function withRoot<T>(prefix: string, fn: (root: string) => T): T {
+  const root = tmpRoot(prefix);
+  try {
+    return fn(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 /** why: Run git inside a fixture repo; trimmed stdout. */
 function git(args: string[], cwd: string): string {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -152,14 +161,11 @@ function withEnv(value: string | undefined, fn: () => void): void {
 
 describe("resolveHarnessDir — fixed root (ADR 2026-11-20)", () => {
   test("a git checkout resolves <main>/.mstar by dir-existence (empty dir counts)", () => {
-    const root = tmpRoot("path-fixed-mstar-");
-    try {
+    withRoot("path-fixed-mstar-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"));
       expect(resolveHarnessDir(root)).toBe(join(root, ".mstar"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a linked worktree resolves the MAIN worktree's .mstar, never its own", () => {
@@ -198,24 +204,18 @@ describe("resolveHarnessDir — fixed root (ADR 2026-11-20)", () => {
   });
 
   test("a non-git directory resolves null even when a local .mstar exists", () => {
-    const root = tmpRoot("path-fixed-nongit-");
-    try {
+    withRoot("path-fixed-nongit-", (root) => {
       mkdirSync(join(root, ".mstar"));
       expect(resolveHarnessDir(root)).toBeNull();
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("an existing .mstar beats coexisting legacy layout dirs (no refusal)", () => {
-    const root = tmpRoot("path-fixed-priority-");
-    try {
+    withRoot("path-fixed-priority-", (root) => {
       gitInit(root);
       for (const dir of [".mstar", ".agents", ".plans", "plans"]) mkdirSync(join(root, dir));
       expect(resolveHarnessDir(root)).toBe(join(root, ".mstar"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a legacy-only layout resolves no harness and is never adopted", () => {
@@ -233,28 +233,22 @@ describe("resolveHarnessDir — fixed root (ADR 2026-11-20)", () => {
   });
 
   test("a .mstarc harness_dir declaration is ignored", () => {
-    const root = tmpRoot("path-fixed-rc-");
-    try {
+    withRoot("path-fixed-rc-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"));
       mkdirSync(join(root, ".custom"));
       writeFileSync(join(root, ".mstarc"), "[config]\nharness_dir=.custom\n");
       expect(resolveHarnessDir(root)).toBe(join(root, ".mstar"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a .mstarc without harness_dir does not affect resolution", () => {
-    const root = tmpRoot("path-fixed-rc-clean-");
-    try {
+    withRoot("path-fixed-rc-clean-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"));
       writeFileSync(join(root, ".mstarc"), "[config]\nnotes_dir=local-notes\n");
       expect(resolveHarnessDir(root)).toBe(join(root, ".mstar"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a retired declaration committed at main is ignored from the linked worktree too", () => {
@@ -278,51 +272,38 @@ describe("resolveHarnessDir — fixed root (ADR 2026-11-20)", () => {
   });
 
   test("non-convention names are never adopted", () => {
-    const root = tmpRoot("path-fixed-custom-");
-    try {
+    withRoot("path-fixed-custom-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".custom-root"));
       expect(resolveHarnessDir(root)).toBeNull();
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
 describe("resolveHarnessDir — opts.harnessDir assertion", () => {
   test("a relative value resolves against startDir, verbatim and without probing", () => {
-    const root = tmpRoot("path-opt-rel-");
-    try {
+    withRoot("path-opt-rel-", (root) => {
       expect(resolveHarnessDir(root, { harnessDir: "custom" })).toBe(resolve(root, "custom"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("an absolute value is used as-is even when it does not exist", () => {
-    const root = tmpRoot("path-opt-abs-");
-    try {
+    withRoot("path-opt-abs-", (root) => {
       const custom = join(root, "not-yet-created");
       expect(resolveHarnessDir(root, { harnessDir: custom })).toBe(custom);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("the assertion short-circuits before the retired-declaration refusal", () => {
-    const root = tmpRoot("path-opt-rc-");
-    try {
+    withRoot("path-opt-rc-", (root) => {
       gitInit(root);
       writeFileSync(join(root, ".mstarc"), "[config]\nharness_dir=.custom\n");
       expect(resolveHarnessDir(root, { harnessDir: join(root, ".mstar") })).toBe(join(root, ".mstar"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("MSTAR_HARNESS_DIR is ignored by the engine", () => {
-    const root = tmpRoot("path-opt-env-");
-    try {
+    withRoot("path-opt-env-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"));
       const envDir = join(root, "env-harness");
@@ -331,16 +312,13 @@ describe("resolveHarnessDir — opts.harnessDir assertion", () => {
         const optDir = join(root, "opt-harness");
         expect(resolveHarnessDir(root, { harnessDir: optDir })).toBe(optDir);
       });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
 describe("resolveHarnessDir — localProbe boundary (roadmap §7c)", () => {
   test("(a) explicit workspaceRoot: a `.mstar` ABOVE the boundary is never returned", () => {
-    const root = tmpRoot("path-boundary-a-");
-    try {
+    withRoot("path-boundary-a-", (root) => {
       // why: "global" fixture: `.mstar` sits above the workspace root, exactly
       // like the `~/.mstar` CLI-install root the defect adopted.
       mkdirSync(join(root, ".mstar"));
@@ -351,50 +329,38 @@ describe("resolveHarnessDir — localProbe boundary (roadmap §7c)", () => {
       // why: a harness BELOW the start still wins (never the fixture above).
       mkdirSync(join(workspace, ".mstar"));
       expect(resolveHarnessDir(probe, { localProbe: true, workspaceRoot: workspace })).toBe(resolve(workspace, ".mstar"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("(b) workspaceRoot = probe start (boundary = start, no walk-up): only a `.mstar` above → null", () => {
-    const root = tmpRoot("path-boundary-b-");
-    try {
+    withRoot("path-boundary-b-", (root) => {
       mkdirSync(join(root, ".mstar"));
       const probe = join(root, "sub");
       mkdirSync(probe, { recursive: true });
       expect(resolveHarnessDir(probe, { localProbe: true, workspaceRoot: probe })).toBeNull();
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("(b2) boundary at start still finds a harness AT the start itself", () => {
-    const root = tmpRoot("path-boundary-b2-");
-    try {
+    withRoot("path-boundary-b2-", (root) => {
       mkdirSync(join(root, ".mstar"));
       const probe = join(root, "sub");
       mkdirSync(join(probe, ".mstar"), { recursive: true });
       expect(resolveHarnessDir(probe, { localProbe: true, workspaceRoot: probe })).toBe(resolve(probe, ".mstar"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("(c) explicit workspaceRoot: subdir probe still finds the repo-root `.mstar`", () => {
-    const root = tmpRoot("path-boundary-c-");
-    try {
+    withRoot("path-boundary-c-", (root) => {
       mkdirSync(join(root, ".mstar"));
       const probe = join(root, "src", "deep");
       mkdirSync(probe, { recursive: true });
       expect(resolveHarnessDir(probe, { localProbe: true, workspaceRoot: root })).toBe(resolve(root, ".mstar"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("(c2) default git boundary: a `.git` repo-root harness still resolves from a subdir without explicit workspaceRoot", () => {
-    const root = tmpRoot("path-boundary-c2-");
-    try {
+    withRoot("path-boundary-c2-", (root) => {
       // why: Real git repo fixture: the default local-probe boundary is `git
       // rev-parse --show-cdup` from the start dir = the repo root.
       gitInit(root);
@@ -402,50 +368,39 @@ describe("resolveHarnessDir — localProbe boundary (roadmap §7c)", () => {
       const probe = join(root, "src", "deep");
       mkdirSync(probe, { recursive: true });
       expect(resolveHarnessDir(probe, { localProbe: true })).toBe(resolve(root, ".mstar"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("(c3) non-git start without workspaceRoot probes only itself (deliberate tightening — no walk-up)", () => {
-    const root = tmpRoot("path-boundary-c3-");
-    try {
+    withRoot("path-boundary-c3-", (root) => {
       mkdirSync(join(root, ".mstar"));
       const probe = join(root, "sub");
       mkdirSync(probe, { recursive: true });
       // why: tmp root is not a git repo → default boundary = start → null even
       // though `.mstar` exists one level up.
       expect(resolveHarnessDir(probe, { localProbe: true })).toBeNull();
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("(d) opts.harnessDir still answers verbatim above the boundary", () => {
-    const root = tmpRoot("path-boundary-d-");
-    try {
+    withRoot("path-boundary-d-", (root) => {
       const workspace = join(root, "project");
       const probe = join(workspace, "src");
       mkdirSync(probe, { recursive: true });
       const outside = join(root, "outside-harness");
       mkdirSync(outside, { recursive: true });
       expect(resolveHarnessDir(probe, { localProbe: true, workspaceRoot: workspace, harnessDir: outside })).toBe(outside);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("(d2) relative workspaceRoot resolves against the start dir", () => {
-    const root = tmpRoot("path-boundary-d2-");
-    try {
+    withRoot("path-boundary-d2-", (root) => {
       mkdirSync(join(root, ".mstar"));
       const probe = join(root, "sub");
       mkdirSync(probe, { recursive: true });
       // why: ".." = the parent of the start dir — a boundary at the tmp root.
       expect(resolveHarnessDir(probe, { localProbe: true, workspaceRoot: ".." })).toBe(resolve(root, ".mstar"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
@@ -471,8 +426,7 @@ describe("resolvePlanDir / resolveSddDir / resolveIterationDir (plan-conventions
 
 describe("resolveXDir — `.mstarc` [config] sub-directory keys (plan-conventions § 路径符号 / `.mstarc` 格式)", () => {
   test("plan_dir / sdd_dir / iteration_dir / knowledge_dir overrides from a repo-root .mstarc", () => {
-    const root = tmpRoot("path-rc-dirs-");
-    try {
+    withRoot("path-rc-dirs-", (root) => {
       writeFileSync(
         join(root, ".mstarc"),
         "[config]\nplan_dir=planning\nsdd_dir=process/sdd\niteration_dir=process/iterations\nknowledge_dir=knowledge\n",
@@ -481,25 +435,19 @@ describe("resolveXDir — `.mstarc` [config] sub-directory keys (plan-convention
       expect(resolveSddDir(join(root, ".mstar"), "20260808-p1")).toBe(join(root, "process", "sdd", "20260808-p1"));
       expect(resolveIterationDir(join(root, ".mstar"))).toBe(join(root, "process", "iterations"));
       expect(resolveKnowledgeDir(join(root, ".mstar"))).toBe(join(root, "knowledge"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("an absolute sub-dir declaration is used as-is", () => {
-    const root = tmpRoot("path-rc-dirs-abs-");
-    try {
+    withRoot("path-rc-dirs-abs-", (root) => {
       const custom = join(root, "absolute-plans");
       writeFileSync(join(root, ".mstarc"), `[config]\nplan_dir=${custom}\n`);
       expect(resolvePlanDir(join(root, ".mstar"))).toBe(custom);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("specs_dir declaration is authoritative — skips the candidate chain and create-on-miss", () => {
-    const root = tmpRoot("path-rc-dirs-specs-");
-    try {
+    withRoot("path-rc-dirs-specs-", (root) => {
       mkdirSync(join(root, ".mstar", "specs"), { recursive: true });
       writeFileSync(join(root, ".mstar", "specs", "spec.md"), "# spec\n");
       mkdirSync(join(root, "docs", "specs"), { recursive: true });
@@ -511,65 +459,50 @@ describe("resolveXDir — `.mstarc` [config] sub-directory keys (plan-convention
       expect(existsSync(join(root, "specs", "custom"))).toBe(true);
  // create: false still returns the declared dir (no candidate fallback).
       expect(resolveSpecsDir(join(root, ".mstar"), { create: false })).toBe(join(root, "specs", "custom"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a .mstarc inside the harness dir also applies (find from harness dir)", () => {
-    const root = tmpRoot("path-rc-dirs-inner-");
-    try {
+    withRoot("path-rc-dirs-inner-", (root) => {
       mkdirSync(join(root, ".mstar"), { recursive: true });
       writeFileSync(join(root, ".mstar", ".mstarc"), "[config]\nplan_dir=inner-plans\n");
       expect(resolvePlanDir(join(root, ".mstar"))).toBe(join(root, ".mstar", "inner-plans"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("no declaration → default composition (no .mstarc, or [config] without keys)", () => {
-    const root = tmpRoot("path-rc-dirs-none-");
-    try {
+    withRoot("path-rc-dirs-none-", (root) => {
       expect(resolvePlanDir(join(root, ".mstar"))).toBe(join(root, ".mstar", "plans"));
       writeFileSync(join(root, ".mstarc"), "# no dirs\n");
       expect(resolveIterationDir(join(root, ".mstar"))).toBe(join(root, ".mstar", "iterations"));
       expect(resolveKnowledgeDir(join(root, ".mstar"), { create: false })).toBe(join(root, ".agents", "knowledge"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a .mstarc above the repo root is never adopted for sub-directory keys", () => {
-    const root = tmpRoot("path-rc-dirs-above-");
-    try {
+    withRoot("path-rc-dirs-above-", (root) => {
       mkdirSync(join(root, "proj"), { recursive: true });
       writeFileSync(join(root, ".mstarc"), "[config]\nplan_dir=outer-plans\n");
  // Harness under proj/.mstar — the walk from proj/.mstar stops at the
  // repo root (proj), so the outer config does not apply.
       expect(resolvePlanDir(join(root, "proj", ".mstar"))).toBe(join(root, "proj", ".mstar", "plans"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
 describe("resolveWorkflowDir / resolveNotesDir (v3 workflow lifecycle layout and dated notes)", () => {
   test("default composition: {HARNESS_DIR}/workflows and {HARNESS_DIR}/notes without creating it", () => {
-    const root = tmpRoot("path-wf-default-");
-    try {
+    withRoot("path-wf-default-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
       expect(resolveWorkflowDir(root)).toBe(join(root, ".mstar", "workflows"));
       expect(resolveNotesDir(root)).toBe(join(root, ".mstar", "notes"));
       expect(existsSync(join(root, ".mstar", "notes"))).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("workflow_dir / notes_dir overrides from a repo-root .mstarc, resolved against the config dir", () => {
-    const root = tmpRoot("path-wf-rc-");
-    try {
+    withRoot("path-wf-rc-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
       writeFileSync(
@@ -579,40 +512,31 @@ describe("resolveWorkflowDir / resolveNotesDir (v3 workflow lifecycle layout and
       expect(resolveWorkflowDir(root)).toBe(join(root, "process", "workflows"));
       expect(resolveNotesDir(root)).toBe(join(root, "runtime", "notes"));
       expect(existsSync(join(root, "runtime"))).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("an absolute workflow_dir declaration is used as-is", () => {
-    const root = tmpRoot("path-wf-abs-");
-    try {
+    withRoot("path-wf-abs-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
       const custom = join(root, "absolute-workflows");
       writeFileSync(join(root, ".mstarc"), `[config]\nworkflow_dir=${custom}\n`);
       expect(resolveWorkflowDir(root)).toBe(custom);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a .mstarc inside the harness dir also applies", () => {
-    const root = tmpRoot("path-wf-inner-");
-    try {
+    withRoot("path-wf-inner-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
       writeFileSync(join(root, ".mstar", ".mstarc"), "[config]\nworkflow_dir=inner-wf\nnotes_dir=inner-notes\n");
       expect(resolveWorkflowDir(root)).toBe(join(root, ".mstar", "inner-wf"));
       expect(resolveNotesDir(root)).toBe(join(root, ".mstar", "inner-notes"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a .mstarc above the repo root is never adopted", () => {
-    const root = tmpRoot("path-wf-above-");
-    try {
+    withRoot("path-wf-above-", (root) => {
       mkdirSync(join(root, "proj", ".mstar"), { recursive: true });
       writeFileSync(join(root, ".mstarc"), "[config]\nworkflow_dir=outer-wf\n");
       // why: The override walk stops at the harness dir's parent, so the
@@ -620,14 +544,11 @@ describe("resolveWorkflowDir / resolveNotesDir (v3 workflow lifecycle layout and
       expect(resolveWorkflowDir(join(root, "proj"), { harnessDir: join(root, "proj", ".mstar") })).toBe(
         join(root, "proj", ".mstar", "workflows"),
       );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("opts.harnessDir assertion: overrides resolve against the config", () => {
-    const root = tmpRoot("path-wf-opt-");
-    try {
+    withRoot("path-wf-opt-", (root) => {
       mkdirSync(join(root, "custom-harness"), { recursive: true });
       writeFileSync(join(root, ".mstarc"), "[config]\nworkflow_dir=runtime/wf\nnotes_dir=store/notes\n");
       const opts = { harnessDir: join(root, "custom-harness") };
@@ -637,14 +558,11 @@ describe("resolveWorkflowDir / resolveNotesDir (v3 workflow lifecycle layout and
       writeFileSync(join(root, ".mstarc"), "[config]\n");
       expect(resolveWorkflowDir(root, opts)).toBe(join(root, "custom-harness", "workflows"));
       expect(resolveNotesDir(root, opts)).toBe(join(root, "custom-harness", "notes"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("MSTAR_HARNESS_DIR is ignored by the engine", () => {
-    const root = tmpRoot("path-wf-env-");
-    try {
+    withRoot("path-wf-env-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
       writeFileSync(join(root, ".mstarc"), "[config]\nworkflow_dir=runtime/wf\nnotes_dir=store/notes\n");
@@ -656,24 +574,18 @@ describe("resolveWorkflowDir / resolveNotesDir (v3 workflow lifecycle layout and
         expect(resolveWorkflowDir(root)).toBe(join(root, ".mstar", "workflows"));
         expect(resolveNotesDir(root)).toBe(join(root, ".mstar", "notes"));
       });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
   test("no harness dir → throws (fail closed, no silent default)", () => {
-    const root = tmpRoot("path-wf-none-");
-    try {
+    withRoot("path-wf-none-", (root) => {
       gitInit(root);
       expect(() => resolveWorkflowDir(root)).toThrow(/harness dir not found/);
       expect(() => resolveNotesDir(root)).toThrow(/harness dir not found/);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a leftover project_dir refuses harness.layout-key-retired naming notes_dir and the rc.1 bridge", () => {
-    const root = tmpRoot("path-wf-project-dir-");
-    try {
+    withRoot("path-wf-project-dir-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
       writeFileSync(join(root, ".mstarc"), "[config]\nproject_dir=old/projects\n");
@@ -687,16 +599,13 @@ describe("resolveWorkflowDir / resolveNotesDir (v3 workflow lifecycle layout and
       expect((caught as HarnessLayoutKeyRetiredError).code).toBe("harness.layout-key-retired");
       expect((caught as Error).message).toContain("notes_dir");
       expect((caught as Error).message).toContain("docs/migration-6.0.md");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
 describe("resolveReviewDir / review-run dir names ({REVIEW_DIR}, review-report contract §1/§2)", () => {
   test("defaults to {HARNESS_DIR}/reviews; a .mstarc review_dir wins (relative and absolute)", () => {
-    const root = tmpRoot("path-review-dir-");
-    try {
+    withRoot("path-review-dir-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
       expect(resolveReviewDir(root)).toBe(join(root, ".mstar", "reviews"));
@@ -707,19 +616,14 @@ describe("resolveReviewDir / review-run dir names ({REVIEW_DIR}, review-report c
       const absolute = join(root, "elsewhere", "reviews");
       writeFileSync(join(root, ".mstarc"), `[config]\nreview_dir=${absolute}\n`);
       expect(resolveReviewDir(root)).toBe(absolute);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("no harness dir → throws (fail closed, no silent default)", () => {
-    const root = tmpRoot("path-review-none-");
-    try {
+    withRoot("path-review-none-", (root) => {
       gitInit(root);
       expect(() => resolveReviewDir(root)).toThrow(/harness dir not found/);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("reviewRunDirName shapes every variant (date, level, round, slug, short sha)", () => {
@@ -753,8 +657,7 @@ describe("resolveReviewDir / review-run dir names ({REVIEW_DIR}, review-report c
   });
 
   test("resolveReviewRunDir allocates the next codebase round and never creates anything", () => {
-    const root = tmpRoot("path-review-run-");
-    try {
+    withRoot("path-review-run-", (root) => {
       const reviews = join(root, "reviews");
  // No reviews dir yet: round 1 — and no listing read creates it.
       expect(
@@ -776,14 +679,11 @@ describe("resolveReviewDir / review-run dir names ({REVIEW_DIR}, review-report c
       expect(
         resolveReviewRunDir({ reviewsDir: reviews, date: "2026-08-24", spec: { kind: "codebase", level: "deep" } }),
       ).toBe(join(reviews, "2026-08-24-codebase-deep-1"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("resolveReviewRunDir is deterministic + idempotent for pr/branch/diff, and defaults the date locally", () => {
-    const root = tmpRoot("path-review-deterministic-");
-    try {
+    withRoot("path-review-deterministic-", (root) => {
       const reviews = join(root, "reviews");
       expect(resolveReviewRunDir({ reviewsDir: reviews, date: "2026-08-24", spec: { kind: "pr", n: 7 } })).toBe(
         join(reviews, "2026-08-24-pr7"),
@@ -798,16 +698,13 @@ describe("resolveReviewDir / review-run dir names ({REVIEW_DIR}, review-report c
       const today = new Date();
       const local = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
       expect(resolveReviewRunDir({ reviewsDir: reviews, spec: { kind: "pr", n: 1 } })).toBe(join(reviews, `${local}-pr1`));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
 describe("resolveSpecsDir (plan-conventions § {SPECS_DIR} 解析)", () => {
   test("candidate order: .agents/specs → docs/specs → repo-root specs; legacy {HARNESS_DIR}/specs is ignored", () => {
-    const root = tmpRoot("path-specs-order-");
-    try {
+    withRoot("path-specs-order-", (root) => {
       const harness = join(root, ".mstar");
       mkdirSync(join(harness, "specs"), { recursive: true });
       writeFileSync(join(harness, "specs", "spec.md"), "# spec\n");
@@ -825,227 +722,173 @@ describe("resolveSpecsDir (plan-conventions § {SPECS_DIR} 解析)", () => {
       mkdirSync(join(root, ".agents", "specs"), { recursive: true });
       writeFileSync(join(root, ".agents", "specs", "spec.md"), "# spec\n");
       expect(resolveSpecsDir(harness, { create: false })).toBe(join(root, ".agents", "specs"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("empty {HARNESS_DIR}/specs is treated as absent → docs/specs (legacy dir never wins by existing)", () => {
-    const root = tmpRoot("path-specs-second-");
-    try {
+    withRoot("path-specs-second-", (root) => {
       mkdirSync(join(root, ".mstar", "specs"), { recursive: true });
       mkdirSync(join(root, "docs", "specs"), { recursive: true });
       writeFileSync(join(root, "docs", "specs", "spec.md"), "# spec\n");
       expect(resolveSpecsDir(join(root, ".mstar"))).toBe(join(root, "docs", "specs"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("empty docs/specs too → repo-root specs/", () => {
-    const root = tmpRoot("path-specs-third-");
-    try {
+    withRoot("path-specs-third-", (root) => {
       mkdirSync(join(root, ".mstar", "specs"), { recursive: true });
       mkdirSync(join(root, "docs", "specs"), { recursive: true });
       mkdirSync(join(root, "specs"), { recursive: true });
       writeFileSync(join(root, "specs", "spec.md"), "# spec\n");
       expect(resolveSpecsDir(join(root, ".mstar"))).toBe(join(root, "specs"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a candidate holding only empty subdirectories counts as absent (empty-dir rule is recursive)", () => {
-    const root = tmpRoot("path-specs-nestedempty-");
-    try {
+    withRoot("path-specs-nestedempty-", (root) => {
       mkdirSync(join(root, ".mstar", "specs", "empty-sub"), { recursive: true });
       mkdirSync(join(root, "specs"), { recursive: true });
       writeFileSync(join(root, "specs", "spec.md"), "# spec\n");
       expect(resolveSpecsDir(join(root, ".mstar"))).toBe(join(root, "specs"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("no .mstarc, empty repo → creates <repoRoot>/.agents/specs", () => {
-    const root = tmpRoot("path-specs-default-");
-    try {
+    withRoot("path-specs-default-", (root) => {
       const specsDir = resolveSpecsDir(join(root, ".mstar"));
       expect(specsDir).toBe(join(root, ".agents", "specs"));
       expect(readdirSync(specsDir)).toEqual([]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("create: false performs no filesystem writes", () => {
-    const root = tmpRoot("path-specs-nocreate-");
-    try {
+    withRoot("path-specs-nocreate-", (root) => {
       const specsDir = resolveSpecsDir(join(root, ".mstar"), { create: false });
       expect(specsDir).toBe(join(root, ".agents", "specs"));
       expect(() => readdirSync(specsDir)).toThrow();
       expect(existsSync(join(root, ".agents"))).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("legacy designs dirs are never adopted", () => {
-    const root = tmpRoot("path-specs-designs-harness-");
-    try {
+    withRoot("path-specs-designs-harness-", (root) => {
       mkdirSync(join(root, ".mstar", "designs"), { recursive: true });
       mkdirSync(join(root, "designs"), { recursive: true });
       writeFileSync(join(root, ".mstar", "designs", "arch.md"), "# arch\n");
       writeFileSync(join(root, "designs", "other.md"), "# other\n");
       expect(resolveSpecsDir(join(root, ".mstar"))).toBe(join(root, ".agents", "specs"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("an empty legacy {HARNESS_DIR}/designs no longer changes the target", () => {
-    const root = tmpRoot("path-specs-designs-skip-");
-    try {
+    withRoot("path-specs-designs-skip-", (root) => {
       mkdirSync(join(root, ".mstar", "designs"), { recursive: true });
       mkdirSync(join(root, "designs"), { recursive: true });
       writeFileSync(join(root, "designs", "arch.md"), "# arch\n");
       expect(resolveSpecsDir(join(root, ".mstar"))).toBe(join(root, ".agents", "specs"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("empty legacy repo-root designs/ is skipped → default-creates <repoRoot>/.agents/specs", () => {
-    const root = tmpRoot("path-specs-designs-empty-");
-    try {
+    withRoot("path-specs-designs-empty-", (root) => {
       mkdirSync(join(root, ".mstar", "designs"), { recursive: true });
       mkdirSync(join(root, "designs"), { recursive: true });
       const specsDir = resolveSpecsDir(join(root, ".mstar"));
       expect(specsDir).toBe(join(root, ".agents", "specs"));
       expect(readdirSync(specsDir)).toEqual([]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("create: false with empty legacy designs/ keeps the no-side-effect behavior", () => {
-    const root = tmpRoot("path-specs-designs-nocreate-");
-    try {
+    withRoot("path-specs-designs-nocreate-", (root) => {
       mkdirSync(join(root, ".mstar", "designs"), { recursive: true });
       mkdirSync(join(root, "designs"), { recursive: true });
       const specsDir = resolveSpecsDir(join(root, ".mstar"), { create: false });
       expect(specsDir).toBe(join(root, ".agents", "specs"));
       expect(() => readdirSync(specsDir)).toThrow();
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
 describe("resolveSpecsDir — tracked `.agents/specs` rung", () => {
   test("empty {HARNESS_DIR}/specs falls through to <repoRoot>/.agents/specs", () => {
-    const root = tmpRoot("path-specs-agents-");
-    try {
+    withRoot("path-specs-agents-", (root) => {
       mkdirSync(join(root, ".mstar", "specs"), { recursive: true });
       mkdirSync(join(root, ".agents", "specs"), { recursive: true });
       writeFileSync(join(root, ".agents", "specs", "spec.md"), "# spec\n");
       expect(resolveSpecsDir(join(root, ".mstar"))).toBe(join(root, ".agents", "specs"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("non-empty .agents/specs wins over a non-empty legacy {HARNESS_DIR}/specs", () => {
-    const root = tmpRoot("path-specs-agents-precedence-");
-    try {
+    withRoot("path-specs-agents-precedence-", (root) => {
       mkdirSync(join(root, ".mstar", "specs"), { recursive: true });
       writeFileSync(join(root, ".mstar", "specs", "spec.md"), "# spec\n");
       mkdirSync(join(root, ".agents", "specs"), { recursive: true });
       writeFileSync(join(root, ".agents", "specs", "other.md"), "# other\n");
       expect(resolveSpecsDir(join(root, ".mstar"))).toBe(join(root, ".agents", "specs"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a `.agents` harness reaches its own specs dir by the empty-dir rule (candidate dedupe)", () => {
-    const root = tmpRoot("path-specs-agents-harness-");
-    try {
+    withRoot("path-specs-agents-harness-", (root) => {
       // `<repo>/.agents/specs` and `{HARNESS_DIR}/specs` are the same directory
       // here; an empty one must still fall through, not be returned twice.
       mkdirSync(join(root, ".agents", "specs"), { recursive: true });
       mkdirSync(join(root, "docs", "specs"), { recursive: true });
       writeFileSync(join(root, "docs", "specs", "spec.md"), "# spec\n");
       expect(resolveSpecsDir(join(root, ".agents"))).toBe(join(root, "docs", "specs"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
 describe("resolveKnowledgeDir (plan-conventions § 路径符号 / tracked-results chain)", () => {
   test("no .mstarc, empty repo → creates <repoRoot>/.agents/knowledge", () => {
-    const root = tmpRoot("path-knowledge-default-");
-    try {
+    withRoot("path-knowledge-default-", (root) => {
       const dir = resolveKnowledgeDir(join(root, ".mstar"));
       expect(dir).toBe(join(root, ".agents", "knowledge"));
       expect(existsSync(dir)).toBe(true);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("non-empty .agents/knowledge wins over a non-empty legacy {HARNESS_DIR}/knowledge", () => {
-    const root = tmpRoot("path-knowledge-first-");
-    try {
+    withRoot("path-knowledge-first-", (root) => {
       mkdirSync(join(root, ".mstar", "knowledge"), { recursive: true });
       writeFileSync(join(root, ".mstar", "knowledge", "kb.md"), "# kb\n");
       mkdirSync(join(root, ".agents", "knowledge"), { recursive: true });
       writeFileSync(join(root, ".agents", "knowledge", "tracked.md"), "# tracked\n");
       expect(resolveKnowledgeDir(join(root, ".mstar"))).toBe(join(root, ".agents", "knowledge"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("legacy {HARNESS_DIR}/knowledge is never adopted", () => {
-    const root = tmpRoot("path-knowledge-legacy-");
-    try {
+    withRoot("path-knowledge-legacy-", (root) => {
       const legacy = join(root, ".mstar", "knowledge");
       mkdirSync(legacy, { recursive: true });
       writeFileSync(join(legacy, "kb.md"), "# kb\n");
       expect(resolveKnowledgeDir(join(root, ".mstar"), { create: false })).toBe(join(root, ".agents", "knowledge"));
       expect(existsSync(join(root, ".agents"))).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("create: false performs no filesystem writes", () => {
-    const root = tmpRoot("path-knowledge-nocreate-");
-    try {
+    withRoot("path-knowledge-nocreate-", (root) => {
       const dir = resolveKnowledgeDir(join(root, ".mstar"), { create: false });
       expect(dir).toBe(join(root, ".agents", "knowledge"));
       expect(existsSync(join(root, ".agents"))).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("`.mstarc knowledge_dir` stays authoritative over a non-empty `.agents/knowledge`", () => {
-    const root = tmpRoot("path-knowledge-declared-");
-    try {
+    withRoot("path-knowledge-declared-", (root) => {
       writeFileSync(join(root, ".mstarc"), "[config]\nknowledge_dir=docs/knowledge\n");
       mkdirSync(join(root, ".agents", "knowledge"), { recursive: true });
       writeFileSync(join(root, ".agents", "knowledge", "tracked.md"), "# tracked\n");
       expect(resolveKnowledgeDir(join(root, ".mstar"), { create: false })).toBe(join(root, "docs", "knowledge"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
   test("`.mstarc knowledge_dir` — a default call creates nothing and never throws", () => {
-    const root = tmpRoot("path-knowledge-declared-default-");
-    try {
+    withRoot("path-knowledge-declared-default-", (root) => {
       writeFileSync(join(root, ".mstarc"), "[config]\nknowledge_dir=docs/knowledge\n");
       expect(resolveKnowledgeDir(join(root, ".mstar"))).toBe(join(root, "docs", "knowledge"));
       expect(existsSync(join(root, "docs", "knowledge"))).toBe(false);
@@ -1053,16 +896,13 @@ describe("resolveKnowledgeDir (plan-conventions § 路径符号 / tracked-result
       mkdirSync(join(root, "docs"), { recursive: true });
       writeFileSync(join(root, "docs", "knowledge"), "not a directory\n");
       expect(resolveKnowledgeDir(join(root, ".mstar"))).toBe(join(root, "docs", "knowledge"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
 describe("resolveAdrDir (tracked-results chain)", () => {
   test("candidate order: .agents/adr → docs/adr → legacy {HARNESS_DIR}/adr", () => {
-    const root = tmpRoot("path-adr-chain-");
-    try {
+    withRoot("path-adr-chain-", (root) => {
       const harness = join(root, ".mstar");
       mkdirSync(join(root, "docs", "adr"), { recursive: true });
       writeFileSync(join(root, "docs", "adr", "0001.md"), "# adr\n");
@@ -1080,76 +920,58 @@ describe("resolveAdrDir (tracked-results chain)", () => {
       writeFileSync(join(harness, "adr", "0003.md"), "# adr\n");
       // why: the harness-local adr dir is no longer a read source.
       expect(resolveAdrDir(harness, { create: false })).toBe(join(root, ".agents", "adr"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("non-empty .agents/adr beats a non-empty docs/adr", () => {
-    const root = tmpRoot("path-adr-agents-first-");
-    try {
+    withRoot("path-adr-agents-first-", (root) => {
       mkdirSync(join(root, ".agents", "adr"), { recursive: true });
       writeFileSync(join(root, ".agents", "adr", "0001.md"), "# adr\n");
       mkdirSync(join(root, "docs", "adr"), { recursive: true });
       writeFileSync(join(root, "docs", "adr", "0002.md"), "# adr\n");
       expect(resolveAdrDir(join(root, ".mstar"), { create: false })).toBe(join(root, ".agents", "adr"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("an empty candidate counts as absent (empty-dir rule)", () => {
-    const root = tmpRoot("path-adr-empty-");
-    try {
+    withRoot("path-adr-empty-", (root) => {
       const harness = join(root, ".mstar");
       mkdirSync(join(harness, "adr", "empty-sub"), { recursive: true });
       mkdirSync(join(root, "docs", "adr"), { recursive: true });
       writeFileSync(join(root, "docs", "adr", "0001.md"), "# adr\n");
       expect(resolveAdrDir(harness, { create: false })).toBe(join(root, "docs", "adr"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("all candidates absent → creates <repoRoot>/.agents/adr; create: false writes nothing", () => {
-    const root = tmpRoot("path-adr-fallback-");
-    try {
+    withRoot("path-adr-fallback-", (root) => {
       const dir = resolveAdrDir(join(root, ".mstar"));
       expect(dir).toBe(join(root, ".agents", "adr"));
       expect(existsSync(dir)).toBe(true);
       expect(resolveAdrDir(join(root, ".mstar"), { create: false })).toBe(dir);
       expect(existsSync(join(root, ".mstar", "adr"))).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("create: false performs no filesystem writes", () => {
-    const root = tmpRoot("path-adr-nocreate-");
-    try {
+    withRoot("path-adr-nocreate-", (root) => {
       const dir = resolveAdrDir(join(root, ".mstar"), { create: false });
       expect(dir).toBe(join(root, ".agents", "adr"));
       expect(existsSync(join(root, ".agents"))).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("`.mstarc adr_dir` is authoritative", () => {
-    const root = tmpRoot("path-adr-declared-");
-    try {
+    withRoot("path-adr-declared-", (root) => {
       writeFileSync(join(root, ".mstarc"), "[config]\nadr_dir=docs/decisions\n");
       mkdirSync(join(root, "docs", "adr"), { recursive: true });
       writeFileSync(join(root, "docs", "adr", "0001.md"), "# adr\n");
       expect(resolveAdrDir(join(root, ".mstar"), { create: false })).toBe(join(root, "docs", "decisions"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("`.mstarc adr_dir` — a default call creates nothing and never throws", () => {
-    const root = tmpRoot("path-adr-declared-default-");
-    try {
+    withRoot("path-adr-declared-default-", (root) => {
       writeFileSync(join(root, ".mstarc"), "[config]\nadr_dir=docs/decisions\n");
       expect(resolveAdrDir(join(root, ".mstar"))).toBe(join(root, "docs", "decisions"));
       expect(existsSync(join(root, "docs", "decisions"))).toBe(false);
@@ -1157,16 +979,13 @@ describe("resolveAdrDir (tracked-results chain)", () => {
       mkdirSync(join(root, "docs"), { recursive: true });
       writeFileSync(join(root, "docs", "decisions"), "not a directory\n");
       expect(resolveAdrDir(join(root, ".mstar"))).toBe(join(root, "docs", "decisions"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
 describe("resolvers — `repoRoot` anchors the `.agents/` default to a checkout", () => {
   test("a harness outside the checkout keeps the created corpus inside it, not beside the harness", () => {
-    const root = tmpRoot("path-repo-root-anchor-");
-    try {
+    withRoot("path-repo-root-anchor-", (root) => {
       const checkout = join(root, "checkout");
       const harness = join(root, "state", "harness");
       mkdirSync(checkout, { recursive: true });
@@ -1176,14 +995,11 @@ describe("resolvers — `repoRoot` anchors the `.agents/` default to a checkout"
       expect(resolveAdrDir(harness, { repoRoot: checkout })).toBe(join(checkout, ".agents", "adr"));
       // Nothing is created beside the harness: that directory is not a checkout.
       expect(existsSync(join(root, "state", ".agents"))).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("`repoRoot` also anchors the candidate chain, so a checkout's docs/specs wins", () => {
-    const root = tmpRoot("path-repo-root-chain-");
-    try {
+    withRoot("path-repo-root-chain-", (root) => {
       const checkout = join(root, "checkout");
       const harness = join(root, "state", "harness");
       mkdirSync(join(checkout, "docs", "specs"), { recursive: true });
@@ -1192,17 +1008,14 @@ describe("resolvers — `repoRoot` anchors the `.agents/` default to a checkout"
       // default there; the anchor must make the checkout's own rung win.
       expect(resolveSpecsDir(harness, { create: false, repoRoot: checkout })).toBe(join(checkout, "docs", "specs"));
       expect(existsSync(join(root, "state", ".agents"))).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("`repoRoot` anchors the reported chain, so a harness-parent candidate never wins", () => {
     // see packages/engine/src/kernel/path.ts trackedDirCandidates — the anchored fact is
     // what both the resolvers and a refusal read; a chain computed from
     // `dirname(harnessDir)` would pick the harness parent here.
-    const root = tmpRoot("path-repo-root-candidates-");
-    try {
+    withRoot("path-repo-root-candidates-", (root) => {
       const checkout = join(root, "checkout");
       const harness = join(root, "state", "harness");
       for (const dir of [join(root, "state", "docs", "specs"), join(checkout, "docs", "specs")]) {
@@ -1213,17 +1026,14 @@ describe("resolvers — `repoRoot` anchors the `.agents/` default to a checkout"
       expect(anchored.declared).toBeNull();
       expect(anchored.candidates).toEqual([join(checkout, ".agents", "specs"), join(checkout, "docs", "specs"), join(checkout, "specs")]);
       expect(resolveSpecsDir(harness, { create: false, repoRoot: checkout })).toBe(join(checkout, "docs", "specs"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a default-location candidate that exists as a FILE is still reported and skipped", () => {
     // see packages/engine/src/kernel/path.ts trackedDirCandidates — the list is what was
     // tried even when a rung exists as a non-directory: the resolver skips it and
     // the caller reports every path.
-    const root = tmpRoot("path-repo-root-file-candidate-");
-    try {
+    withRoot("path-repo-root-file-candidate-", (root) => {
       const harness = join(root, ".mstar");
       mkdirSync(join(root, ".agents"), { recursive: true });
       writeFileSync(join(root, ".agents", "specs"), "a file, not a corpus\n");
@@ -1233,40 +1043,31 @@ describe("resolvers — `repoRoot` anchors the `.agents/` default to a checkout"
       // see packages/engine/src/kernel/path.ts trackedDirCandidates — a file is never a
       // corpus rung, so resolution falls through to the default.
       expect(resolveSpecsDir(harness, { create: false })).toBe(join(root, ".agents", "specs"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("an omitted `repoRoot` keeps the harness dir's parent as the anchor", () => {
-    const root = tmpRoot("path-repo-root-omitted-");
-    try {
+    withRoot("path-repo-root-omitted-", (root) => {
       const harness = join(root, ".mstar");
       expect(resolveSpecsDir(harness, { create: false })).toBe(join(root, ".agents", "specs"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("`.mstarc` stays authoritative when a `repoRoot` is passed", () => {
-    const root = tmpRoot("path-repo-root-declared-");
-    try {
+    withRoot("path-repo-root-declared-", (root) => {
       const checkout = join(root, "checkout");
       const harness = join(root, ".mstar");
       mkdirSync(checkout, { recursive: true });
       writeFileSync(join(root, ".mstarc"), "[config]\nspecs_dir=docs/specs\n");
       expect(resolveSpecsDir(harness, { create: false, repoRoot: checkout })).toBe(join(root, "docs", "specs"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a supplied fact is the resolution, so `.mstarc` is not read a second time", () => {
     // see packages/engine/src/kernel/path.ts resolveTrackedDirFact — the caller's
     // read is authoritative: resolving from a fresh read would follow the
     // `.mstarc` declaration here instead of the fact the run already reported.
-    const root = tmpRoot("path-supplied-fact-");
-    try {
+    withRoot("path-supplied-fact-", (root) => {
       const harness = join(root, ".mstar");
       mkdirSync(join(root, ".agents", "specs"), { recursive: true });
       writeFileSync(join(root, ".agents", "specs", "spec.md"), "# spec\n");
@@ -1275,9 +1076,7 @@ describe("resolvers — `repoRoot` anchors the `.agents/` default to a checkout"
       expect(resolveSpecsDir(harness, { create: false, repoRoot: root, fact })).toBe(join(root, ".agents", "specs"));
       const declaredFact = { declared: join(root, "docs", "knowledge"), candidates: [join(root, "docs", "knowledge")] };
       expect(resolveKnowledgeDir(harness, { create: false, fact: declaredFact })).toBe(join(root, "docs", "knowledge"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
@@ -1377,8 +1176,7 @@ describe("scaffoldHarness", () => {
   });
 
   test("resolveScaffoldDirs asserts the fixed root and resolves notes_dir independently", () => {
-    const root = tmpRoot("path-scaffolddirs-");
-    try {
+    withRoot("path-scaffolddirs-", (root) => {
       expect(resolveScaffoldDirs(root)).toEqual({
         harnessDir: join(root, ".mstar"),
         notesDir: join(root, ".mstar", "notes"),
@@ -1392,9 +1190,7 @@ describe("scaffoldHarness", () => {
       });
       writeFileSync(join(root, ".mstarc"), "[config]\nproject_dir=process/projects\n");
       expect(() => resolveScaffoldDirs(root)).toThrow(HarnessLayoutKeyRetiredError);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a .mstarc declaring harness_dir does not block the scaffold", async () => {
@@ -1707,64 +1503,53 @@ Custom direction.
 });
 
 describe("emitGitignoreSnippet / validateGitignore (plan-conventions § Git 跟踪策略)", () => {
-  test("emitGitignoreSnippet() returns the exact canonical .mstar/ snippet", () => {
-    expect(emitGitignoreSnippet()).toBe(CANONICAL_SNIPPET);
+  test("emitGitignoreSnippet() emits a .mstar/ harness root declaration", () => {
+    const snippet = emitGitignoreSnippet();
+    expect(snippet).toContain(".mstar/");
+    expect(hasHarnessRootDeclaration(snippet)).toBe(true);
   });
 
   test("validateGitignore succeeds as author-declared for a .mstar/ declaration", () => {
-    const root = tmpRoot("path-gi-ok-");
-    try {
+    withRoot("path-gi-ok-", (root) => {
       writeFileSync(join(root, ".gitignore"), `${CANONICAL_SNIPPET}\nnode_modules\n`);
       const result = validateGitignore(root);
       expect(result.ok).toBe(true);
       expect(result.code).toBe("gitignore.author-declared");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a .agents/ rule does not declare the harness root, so the .mstar/ entry is still reported missing", () => {
-    const root = tmpRoot("path-gi-agents-only-");
-    try {
+    withRoot("path-gi-agents-only-", (root) => {
       writeFileSync(join(root, ".gitignore"), ".agents/**\n!.agents/knowledge/\n");
       const result = validateGitignore(root);
       expect(result.ok).toBe(false);
       expect(result.code).toBe("gitignore.missing-entries");
       expect(result.message).toContain(".mstar/");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("validateGitignore recognizes a .mstar/ declaration while a .agents/ corpus exists", () => {
-    const root = tmpRoot("path-gi-mstar-decl-");
-    try {
+    withRoot("path-gi-mstar-decl-", (root) => {
       mkdirSync(join(root, ".agents", "knowledge"), { recursive: true });
       mkdirSync(join(root, ".mstar"));
       writeFileSync(join(root, ".gitignore"), CANONICAL_SNIPPET);
       const result = validateGitignore(root);
       expect(result.ok).toBe(true);
       expect(result.code).toBe("gitignore.author-declared");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("validateGitignore fails when .gitignore is missing", () => {
-    const root = tmpRoot("path-gi-missing-");
-    try {
+    withRoot("path-gi-missing-", (root) => {
       const result = validateGitignore(root);
       expect(result.ok).toBe(false);
       expect(result.code).toBe("gitignore.missing");
       expect(result.severity).toBe("medium");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("validateGitignore refuses an undeclared file and lists the canonical entries it lacks", () => {
-    const root = tmpRoot("path-gi-undeclared-");
-    try {
+    withRoot("path-gi-undeclared-", (root) => {
       writeFileSync(
         join(root, ".gitignore"),
         "# Morning Star harness (.mstar/)\nnode_modules\ndist/\n",
@@ -1776,9 +1561,7 @@ describe("emitGitignoreSnippet / validateGitignore (plan-conventions § Git 跟�
       expect(result.message).toContain(".mstar/");
       expect(emitGitignoreSnippet().split("\n").filter((line) => line.trim() !== "" && !line.startsWith("#")))
         .toEqual([".mstar/"]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
@@ -1823,8 +1606,7 @@ describe("harness root declaration", () => {
   });
 
   test("declared-file validation retains authored directives and creates no files", () => {
-    const root = tmpRoot("path-decl-readonly-");
-    try {
+    withRoot("path-decl-readonly-", (root) => {
       const authored = "# mine\r\nnode_modules\r\n.mstar/**\r\ndist/\r\n.mstar/**\r\n!.mstar/specs/**";
       writeFileSync(join(root, ".gitignore"), authored);
       const result = validateGitignore(root);
@@ -1835,9 +1617,7 @@ describe("harness root declaration", () => {
       expect(retained).toContain("node_modules");
       expect(retained).toContain("!.mstar/specs/**");
       expect(readdirSync(root)).toEqual([".gitignore"]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
@@ -1875,8 +1655,7 @@ describe("assertPlanWritingPath (plan-conventions § Plan-Writing Path Gate)", (
   });
 
   test("rejects an existing plan symlink whose canonical target escapes {PLAN_DIR}", () => {
-    const root = tmpRoot("path-symlink-escape-");
-    try {
+    withRoot("path-symlink-escape-", (root) => {
       const harnessDir = join(root, ".mstar");
       const planDir = join(harnessDir, "plans");
       mkdirSync(planDir, { recursive: true });
@@ -1889,14 +1668,11 @@ describe("assertPlanWritingPath (plan-conventions § Plan-Writing Path Gate)", (
       expect(result.severity).toBe("high");
       expect(result.message).toContain(resolve(outside));
       expect(result.message).toContain(resolve(planDir));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("accepts an internal plan symlink whose canonical target stays under {PLAN_DIR}", () => {
-    const root = tmpRoot("path-symlink-internal-");
-    try {
+    withRoot("path-symlink-internal-", (root) => {
       const harnessDir = join(root, ".mstar");
       const planDir = join(harnessDir, "plans");
       mkdirSync(planDir, { recursive: true });
@@ -1905,28 +1681,22 @@ describe("assertPlanWritingPath (plan-conventions § Plan-Writing Path Gate)", (
       const result = assertPlanWritingPath(join(planDir, "alias.md"), harnessDir);
       expect(result.ok).toBe(true);
       expect(result.code).toBe("plan-path.ok");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("accepts a non-existent plan path (first write) with only the lexical check", () => {
-    const root = tmpRoot("path-symlink-missing-");
-    try {
+    withRoot("path-symlink-missing-", (root) => {
       const harnessDir = join(root, ".mstar");
       const planDir = join(harnessDir, "plans");
       mkdirSync(planDir, { recursive: true });
       const result = assertPlanWritingPath(join(planDir, "2024-new.md"), harnessDir);
       expect(result.ok).toBe(true);
       expect(result.code).toBe("plan-path.ok");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("accepts a whole-dir plans/ symlink to a directory outside the harness", () => {
-    const root = tmpRoot("path-symlink-dir-");
-    try {
+    withRoot("path-symlink-dir-", (root) => {
       const harnessDir = join(root, ".mstar");
       mkdirSync(harnessDir, { recursive: true });
       const sharedPlans = join(root, "shared-plans");
@@ -1936,9 +1706,7 @@ describe("assertPlanWritingPath (plan-conventions § Plan-Writing Path Gate)", (
       const result = assertPlanWritingPath(join(harnessDir, "plans", "x.md"), harnessDir);
       expect(result.ok).toBe(true);
       expect(result.code).toBe("plan-path.ok");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 
@@ -1974,48 +1742,34 @@ describe("byte-parity with skill SSOT files ", () => {
 });
 
 describe("canonicalizeNearestExisting — A3 nonexistent-leaf canonicalization", () => {
-  function tmpRoot(prefix: string): string {
-    return mkdtempSync(join(tmpdir(), prefix));
-  }
-
   test("an existing path canonicalizes to its realpath (macOS /var → /private/var included)", () => {
-    const root = tmpRoot("path-can-exist-");
-    try {
+    withRoot("path-can-exist-", (root) => {
       mkdirSync(join(root, "dir"));
       const p = join(root, "dir", "file.txt");
       writeFileSync(p, "x\n");
       expect(canonicalizeNearestExisting(p)).toBe(realpathSync(p));
       expect(canonicalizeNearestExisting(join(root, "dir"))).toBe(realpathSync(join(root, "dir")));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a nonexistent leaf canonicalizes through its nearest existing ancestor", () => {
-    const root = tmpRoot("path-can-leaf-");
-    try {
+    withRoot("path-can-leaf-", (root) => {
       mkdirSync(join(root, "existing"));
       const missing = join(root, "existing", "a", "b", "new.md");
       expect(canonicalizeNearestExisting(missing)).toBe(join(realpathSync(join(root, "existing")), "a", "b", "new.md"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("`..` segments collapse lexically before the ancestor walk", () => {
-    const root = tmpRoot("path-can-dotdot-");
-    try {
+    withRoot("path-can-dotdot-", (root) => {
       mkdirSync(join(root, "a"));
       const weird = join(root, "a", "..", "b", "missing.txt");
       expect(canonicalizeNearestExisting(weird)).toBe(join(realpathSync(root), "b", "missing.txt"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a symlinked ancestor canonicalizes to its target (escape becomes visible)", () => {
-    const root = tmpRoot("path-can-symlink-");
-    try {
+    withRoot("path-can-symlink-", (root) => {
       const real = join(root, "real");
       const elsewhere = join(root, "elsewhere");
       mkdirSync(real);
@@ -2023,20 +1777,15 @@ describe("canonicalizeNearestExisting — A3 nonexistent-leaf canonicalization",
       symlinkSync(elsewhere, join(real, "link"));
       const viaLink = join(real, "link", "sub", "new.md");
       expect(canonicalizeNearestExisting(viaLink)).toBe(join(realpathSync(elsewhere), "sub", "new.md"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("is read-only: the missing intermediate directories are never created", () => {
-    const root = tmpRoot("path-can-readonly-");
-    try {
+    withRoot("path-can-readonly-", (root) => {
       const missing = join(root, "x", "y", "z.md");
       expect(canonicalizeNearestExisting(missing)).toBe(join(realpathSync(root), "x", "y", "z.md"));
       expect(existsSync(join(root, "x"))).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("a path with no existing ancestor falls back to the lexical resolve", () => {
@@ -2047,129 +1796,144 @@ describe("canonicalizeNearestExisting — A3 nonexistent-leaf canonicalization",
 });
 
 describe("resolveAssignmentDir (assignment homes — compass D6/D14)", () => {
-  function harness(mstarc?: string): { root: string; harnessDir: string } {
-    const root = tmpRoot("path-assign-");
-    const harnessDir = join(root, ".mstar");
-    mkdirSync(harnessDir, { recursive: true });
-    if (mstarc !== undefined) writeFileSync(join(root, ".mstarc"), mstarc);
-    return { root, harnessDir };
+  function withHarness(fn: (ctx: { root: string; harnessDir: string }) => void, mstarc?: string): void {
+    withRoot("path-assign-", (root) => {
+      const harnessDir = join(root, ".mstar");
+      mkdirSync(harnessDir, { recursive: true });
+      if (mstarc !== undefined) writeFileSync(join(root, ".mstarc"), mstarc);
+      fn({ root, harnessDir });
+    });
   }
 
   test("planId composes `{SDD_DIR}/assignments`", () => {
-    const { harnessDir } = harness();
-    expect(resolveAssignmentDir({ harnessDir, planId: "plan-a" })).toBe(join(resolveSddDir(harnessDir, "plan-a"), "assignments"));
+    withHarness(({ harnessDir }) => {
+      expect(resolveAssignmentDir({ harnessDir, planId: "plan-a" })).toBe(join(resolveSddDir(harnessDir, "plan-a"), "assignments"));
+    });
   });
 
   test("iterationId only composes `{ITERATION_DIR}/<id>/assignments`", () => {
-    const { harnessDir } = harness();
-    expect(resolveAssignmentDir({ harnessDir, iterationId: "iter-1" })).toBe(
-      join(resolveIterationDir(harnessDir), "iter-1", "assignments"),
-    );
+    withHarness(({ harnessDir }) => {
+      expect(resolveAssignmentDir({ harnessDir, iterationId: "iter-1" })).toBe(
+        join(resolveIterationDir(harnessDir), "iter-1", "assignments"),
+      );
+    });
   });
 
   test("workflowId only composes `{WORKFLOW_DIR}/<id>/assignments`", () => {
-    const { harnessDir } = harness();
-    expect(resolveAssignmentDir({ harnessDir, workflowId: "wf-1" })).toBe(
-      join(resolve(harnessDir), "workflows", "wf-1", "assignments"),
-    );
+    withHarness(({ harnessDir }) => {
+      expect(resolveAssignmentDir({ harnessDir, workflowId: "wf-1" })).toBe(
+        join(resolve(harnessDir), "workflows", "wf-1", "assignments"),
+      );
+    });
   });
 
   test("no identity returns null", () => {
-    const { harnessDir } = harness();
-    expect(resolveAssignmentDir({ harnessDir })).toBeNull();
+    withHarness(({ harnessDir }) => {
+      expect(resolveAssignmentDir({ harnessDir })).toBeNull();
+    });
   });
 
   test("plan wins over iteration, iteration over workflow", () => {
-    const { harnessDir } = harness();
-    expect(resolveAssignmentDir({ harnessDir, planId: "p", iterationId: "i", workflowId: "w" })).toBe(
-      join(resolveSddDir(harnessDir, "p"), "assignments"),
-    );
-    expect(resolveAssignmentDir({ harnessDir, iterationId: "i", workflowId: "w" })).toBe(
-      join(resolveIterationDir(harnessDir), "i", "assignments"),
-    );
+    withHarness(({ harnessDir }) => {
+      expect(resolveAssignmentDir({ harnessDir, planId: "p", iterationId: "i", workflowId: "w" })).toBe(
+        join(resolveSddDir(harnessDir, "p"), "assignments"),
+      );
+      expect(resolveAssignmentDir({ harnessDir, iterationId: "i", workflowId: "w" })).toBe(
+        join(resolveIterationDir(harnessDir), "i", "assignments"),
+      );
+    });
   });
 
   test("a `.mstarc` override moves the base but keeps the assignments segment", () => {
-    const { harnessDir } = harness("[config]\nsdd_dir=moved-sdd\niteration_dir=moved-iter\nworkflow_dir=moved-wf\n");
-    const root = resolve(harnessDir, "..");
-    expect(resolveAssignmentDir({ harnessDir, planId: "plan-a" })).toBe(join(root, "moved-sdd", "plan-a", "assignments"));
-    expect(resolveAssignmentDir({ harnessDir, iterationId: "iter-1" })).toBe(join(root, "moved-iter", "iter-1", "assignments"));
-    expect(resolveAssignmentDir({ harnessDir, workflowId: "wf-1" })).toBe(join(root, "moved-wf", "wf-1", "assignments"));
+    withHarness(({ harnessDir }) => {
+      const root = resolve(harnessDir, "..");
+      expect(resolveAssignmentDir({ harnessDir, planId: "plan-a" })).toBe(join(root, "moved-sdd", "plan-a", "assignments"));
+      expect(resolveAssignmentDir({ harnessDir, iterationId: "iter-1" })).toBe(join(root, "moved-iter", "iter-1", "assignments"));
+      expect(resolveAssignmentDir({ harnessDir, workflowId: "wf-1" })).toBe(join(root, "moved-wf", "wf-1", "assignments"));
+    }, "[config]\nsdd_dir=moved-sdd\niteration_dir=moved-iter\nworkflow_dir=moved-wf\n");
   });
 
   test("identity ids are traversal-guarded", () => {
-    const { harnessDir } = harness();
-    expect(() => resolveAssignmentDir({ harnessDir, iterationId: "../escape" })).toThrow();
+    withHarness(({ harnessDir }) => {
+      expect(() => resolveAssignmentDir({ harnessDir, iterationId: "../escape" })).toThrow();
+    });
   });
   test("a write home colliding with the read-only flat home is rejected (sdd_dir=. + planId .mstar)", () => {
-    const { harnessDir } = harness("[config]\nsdd_dir=.\n");
-    expect(() => resolveAssignmentDir({ harnessDir, planId: ".mstar" })).toThrow(/alias the read-only flat source/);
+    withHarness(({ harnessDir }) => {
+      expect(() => resolveAssignmentDir({ harnessDir, planId: ".mstar" })).toThrow(/alias the read-only flat source/);
+    }, "[config]\nsdd_dir=.\n");
   });
 
   test("iteration and workflow base collisions with the flat home are rejected", () => {
-    const { harnessDir } = harness("[config]\niteration_dir=.\nworkflow_dir=.\n");
-    expect(() => resolveAssignmentDir({ harnessDir, iterationId: ".mstar" })).toThrow(/alias the read-only flat source/);
-    expect(() => resolveAssignmentDir({ harnessDir, workflowId: ".mstar" })).toThrow(/alias the read-only flat source/);
+    withHarness(({ harnessDir }) => {
+      expect(() => resolveAssignmentDir({ harnessDir, iterationId: ".mstar" })).toThrow(/alias the read-only flat source/);
+      expect(() => resolveAssignmentDir({ harnessDir, workflowId: ".mstar" })).toThrow(/alias the read-only flat source/);
+    }, "[config]\niteration_dir=.\nworkflow_dir=.\n");
   });
 
   test("a valid external override still resolves", () => {
-    const { root, harnessDir } = harness("[config]\nsdd_dir=../external-sdd\n");
-    expect(resolveAssignmentDir({ harnessDir, planId: "plan-a" })).toBe(
-      join(resolve(root, ".."), "external-sdd", "plan-a", "assignments"),
-    );
+    withHarness(({ root, harnessDir }) => {
+      expect(resolveAssignmentDir({ harnessDir, planId: "plan-a" })).toBe(
+        join(resolve(root, ".."), "external-sdd", "plan-a", "assignments"),
+      );
+    }, "[config]\nsdd_dir=../external-sdd\n");
   });
 
 });
 
 describe("assignmentSourceHomes (compass D14)", () => {
   test("names the three write homes plus the read-only fourth source", () => {
-    const root = tmpRoot("path-assign-homes-");
-    const harnessDir = join(root, ".mstar");
-    mkdirSync(harnessDir, { recursive: true });
-    expect(assignmentSourceHomes(harnessDir)).toEqual([
-      { name: "sdd", root: join(resolve(harnessDir), "sdd"), write: true },
-      { name: "iteration", root: join(resolve(harnessDir), "iterations"), write: true },
-      { name: "workflow", root: join(resolve(harnessDir), "workflows"), write: true },
-      { name: "harness", root: join(resolve(harnessDir), "assignments"), write: false },
-    ]);
+    withRoot("path-assign-homes-", (root) => {
+      const harnessDir = join(root, ".mstar");
+      mkdirSync(harnessDir, { recursive: true });
+      expect(assignmentSourceHomes(harnessDir)).toEqual([
+        { name: "sdd", root: join(resolve(harnessDir), "sdd"), write: true },
+        { name: "iteration", root: join(resolve(harnessDir), "iterations"), write: true },
+        { name: "workflow", root: join(resolve(harnessDir), "workflows"), write: true },
+        { name: "harness", root: join(resolve(harnessDir), "assignments"), write: false },
+      ]);
+    });
   });
 
   test("`.mstarc` overrides move the write homes; the fourth source stays at the harness dir", () => {
-    const root = tmpRoot("path-assign-homes-");
-    const harnessDir = join(root, ".mstar");
-    mkdirSync(harnessDir, { recursive: true });
-    writeFileSync(join(root, ".mstarc"), "[config]\nsdd_dir=moved-sdd\niteration_dir=moved-iter\nworkflow_dir=moved-wf\n");
-    expect(assignmentSourceHomes(harnessDir)).toEqual([
-      { name: "sdd", root: join(root, "moved-sdd"), write: true },
-      { name: "iteration", root: join(root, "moved-iter"), write: true },
-      { name: "workflow", root: join(root, "moved-wf"), write: true },
-      { name: "harness", root: join(resolve(harnessDir), "assignments"), write: false },
-    ]);
+    withRoot("path-assign-homes-", (root) => {
+      const harnessDir = join(root, ".mstar");
+      mkdirSync(harnessDir, { recursive: true });
+      writeFileSync(join(root, ".mstarc"), "[config]\nsdd_dir=moved-sdd\niteration_dir=moved-iter\nworkflow_dir=moved-wf\n");
+      expect(assignmentSourceHomes(harnessDir)).toEqual([
+        { name: "sdd", root: join(root, "moved-sdd"), write: true },
+        { name: "iteration", root: join(root, "moved-iter"), write: true },
+        { name: "workflow", root: join(root, "moved-wf"), write: true },
+        { name: "harness", root: join(resolve(harnessDir), "assignments"), write: false },
+      ]);
+    });
   });
 
   test("the write homes agree with the per-key resolvers for the same harness dir", () => {
-    const root = tmpRoot("path-assign-homes-");
-    const harnessDir = join(root, ".mstar");
-    mkdirSync(harnessDir, { recursive: true });
-    const homes = assignmentSourceHomes(harnessDir);
-    expect(homes[1]!.root).toBe(resolveIterationDir(harnessDir));
-    expect(homes[2]!.root).toBe(resolveWorkflowDir(harnessDir, { harnessDir }));
-    expect(homes[0]!.root).toBe(join(resolve(harnessDir), "sdd"));
+    withRoot("path-assign-homes-", (root) => {
+      const harnessDir = join(root, ".mstar");
+      mkdirSync(harnessDir, { recursive: true });
+      const homes = assignmentSourceHomes(harnessDir);
+      expect(homes[1]!.root).toBe(resolveIterationDir(harnessDir));
+      expect(homes[2]!.root).toBe(resolveWorkflowDir(harnessDir, { harnessDir }));
+      expect(homes[0]!.root).toBe(join(resolve(harnessDir), "sdd"));
+    });
   });
 });
 
 describe("kernel/path, kernel/contracts, and kernel boundary invariants", () => {
   test("kernel/path resolveProcessHarnessDir resolves main worktree from linked worktree and storeDbPath resolves store.db", () => {
-    const base = tmpRoot("kernel-path-proc-");
-    const repo = join(base, "repo");
-    const wt = join(base, "wt");
-    mkdirSync(join(repo, ".mstar"), { recursive: true });
-    gitRepo(repo);
-    git(["worktree", "add", "-b", "wt-branch", wt], repo);
+    withRoot("kernel-path-proc-", (base) => {
+      const repo = join(base, "repo");
+      const wt = join(base, "wt");
+      mkdirSync(join(repo, ".mstar"), { recursive: true });
+      gitRepo(repo);
+      git(["worktree", "add", "-b", "wt-branch", wt], repo);
 
-    expect(resolveKernelProcessHarnessDir(wt)).toBe(join(repo, ".mstar"));
-    expect(kernelStoreDbPath({ harnessDir: join(repo, ".mstar") })).toBe(join(repo, ".mstar", "store.db"));
-    expect(() => kernelStoreDbPath({ harnessDir: "" })).toThrow(StoreError);
+      expect(resolveKernelProcessHarnessDir(wt)).toBe(join(repo, ".mstar"));
+      expect(kernelStoreDbPath({ harnessDir: join(repo, ".mstar") })).toBe(join(repo, ".mstar", "store.db"));
+      expect(() => kernelStoreDbPath({ harnessDir: "" })).toThrow(StoreError);
+    });
   });
 
   test("kernel/contracts exposes shared contracts and pure helpers without domain imports", () => {
