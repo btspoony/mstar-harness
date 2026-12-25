@@ -545,7 +545,7 @@ describe("milestone views", () => {
     ]);
     expect(present.data.unassignedIssues).toBe(1);
 
-    // see packages/engine/test/store-read.test.ts - // invariant: The grouping is collaboration data read from the committed rows, and
+    // see packages/engine/src/application/issue-use-cases.ts - the grouping is collaboration data read from the committed rows, and
     // the view never opens the disposable execution projection at all.
     expect(existsSync(join(harness, "projects"))).toBe(false);
     const again = await withStoreRead(context, queryMilestones());
@@ -1292,7 +1292,7 @@ describe("remote read boundary", () => {
     const document = JSON.parse(
       JSON.stringify(submission(commit, check, completeSnapshot(check), 1)),
     ) as Record<string, unknown>;
-    // see packages/engine/test/store-read.test.ts - // invariant: The retired member is refused by name at its own path, and the published
+    // see packages/engine/src/domains/collaboration/remote-documents.ts - the retired member is refused by name at its own path, and the published
     // descriptor refuses it too - the shape was revised in place, so `version` stays 1.
     expect(document.version).toBe(1);
     const withRoadmap = JSON.parse(JSON.stringify(document)) as {
@@ -1304,7 +1304,7 @@ describe("remote read boundary", () => {
       code: "remote.input-invalid",
       message: expect.stringContaining("submission.snapshot.project.roadmap: is not a contract field"),
     });
-    // see packages/engine/test/store-read.test.ts - // invariant: Without the member the same document is accepted.
+    // see packages/engine/src/domains/collaboration/remote-documents.ts - without the member the same document is accepted.
     expect(remoteObserveDocumentSchema.safeParse(document).success).toBe(true);
     expect(await ingestRemoteObservation(context, document as never)).toBeDefined();
   });

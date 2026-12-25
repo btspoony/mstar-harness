@@ -1,4 +1,9 @@
 {
+  // Scoped to src/**/*.ts plus the 13 suites relocated/merged out of src/ so
+  // they keep the tsc coverage they had before the move without emitting
+  // *.test.d.ts into dist/. Widening to test/**/*.ts currently surfaces 103
+  // pre-existing TS errors across 19 untouched legacy test files (tracked as
+  // a follow-up outside this zero-prod-change rebalance).
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
