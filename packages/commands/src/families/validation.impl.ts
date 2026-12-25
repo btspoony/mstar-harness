@@ -1198,6 +1198,11 @@ function loadRepoMstarc(root: string): { ok: true; loaded: ReturnType<typeof loa
     return { ok: true, loaded: loadMstarc(root, root, { ignoreLanguage: true }) };
   } catch (error) {
     if (error instanceof TestingConfigError) {
+      const recovery = error.recovery.includes("positive integer")
+        ? "Set [testing] max_test_file_lines to a positive integer in .mstarc (for example: max_test_file_lines=1500). Valid [testing] keys: ratchet, invariant_paths, twin_file, bloated_file_growth, max_test_file_lines, accretion_ratio, max_test_to_prod_ratio. Check mstar lint --help and rerun mstar lint --type test-hygiene --diff-base <ref>."
+        : error.recovery.includes("positive finite decimal")
+          ? "Set [testing] max_test_to_prod_ratio to a positive finite decimal in .mstarc (for example: max_test_to_prod_ratio=1.5). Valid [testing] keys: ratchet, invariant_paths, twin_file, bloated_file_growth, max_test_file_lines, accretion_ratio, max_test_to_prod_ratio. Check mstar lint --help and rerun mstar lint --type test-hygiene --diff-base <ref>."
+          : "Set the invalid [testing] mode key (ratchet, twin_file, bloated_file_growth, accretion_ratio) to warn, error, or off in .mstarc (for example: twin_file=warn). Valid [testing] keys: ratchet, invariant_paths, twin_file, bloated_file_growth, max_test_file_lines, accretion_ratio, max_test_to_prod_ratio. Check mstar lint --help and rerun mstar lint --type test-hygiene --diff-base <ref>.";
       return {
         ok: false,
         envelope: refusal(
@@ -1205,7 +1210,7 @@ function loadRepoMstarc(root: string): { ok: true; loaded: ReturnType<typeof loa
           error.code,
           error.message,
           { root, section: "testing" },
-          "Configure [testing] keys (ratchet, invariant_paths, twin_file, bloated_file_growth, max_test_file_lines, accretion_ratio, max_test_to_prod_ratio) with valid values in .mstarc, then check mstar lint --help and rerun mstar lint --type test-hygiene --diff-base <ref>.",
+          recovery,
         ),
       };
     }
@@ -1822,19 +1827,26 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           if (ratchet === "off") {
             return annotate(ok(id, { results: [{ file: abs, violations: [] as Violation[], markers: [] as string[] }], ratchet: "off", findings: [] }), annotations, changed.root);
           }
-          const lsFiles = await context.effects.spawn({
-            argv: ["git", "ls-files", "-z"],
-            cwd: changed.root,
-            env: {},
-            signal: context.signal,
-          });
-          if (lsFiles.exitCode !== 0) {
-            throw new SddScriptError(
-              `lint --type test-hygiene failed to list tracked files via git ls-files -z: ${lsFiles.stderr.trim() || `exit ${lsFiles.exitCode}`}`,
-              1,
-            );
+          const effectiveTwinFileMode = twinFileMode ?? ratchet;
+          let existingTestPaths: string[] = [];
+          if (effectiveTwinFileMode !== "off") {
+            const lsFiles = await context.effects.spawn({
+              argv: ["git", "ls-files", "-z"],
+              cwd: changed.root,
+              env: {},
+              signal: context.signal,
+            });
+            if (lsFiles.exitCode !== 0) {
+              return refusal(
+                id,
+                "lint.test-hygiene.ls-files-failed",
+                `lint --type test-hygiene failed to list tracked files via git ls-files -z: ${lsFiles.stderr.trim() || `exit ${lsFiles.exitCode}`}`,
+                { root: changed.root, exitCode: lsFiles.exitCode },
+                "Verify the git checkout is healthy (git status / git ls-files) or set [testing] twin_file=off in .mstarc, then check mstar lint --help and rerun mstar lint --type test-hygiene --diff-base <ref>.",
+              );
+            }
+            existingTestPaths = lsFiles.stdout.split("\0").filter((entry) => entry !== "" && isTestFilePath(entry));
           }
-          const existingTestPaths = lsFiles.stdout.split("\0").filter((entry) => entry !== "" && isTestFilePath(entry));
           const diffTotals = { testAdded: 0, testDeleted: 0, prodAdded: 0 };
           for (const [relPath, counts] of changed.lineCounts) {
             const ext = path.extname(relPath).toLowerCase();

@@ -368,6 +368,24 @@ describe("mstar lint T3 CLI contract", () => {
       expect(violationCodes(overErrRes.envelope)).toEqual(["lint.test-hygiene.accretion-ratio"]);
     }, CLI_TEST_TIMEOUT_MS);
 
+    test("subtracts deleted test files from net accretion ratio", () => {
+      const makeLines = (prefix: string, count: number): string =>
+        Array.from({ length: count }, (_, i) => `export const ${prefix}${i} = ${i};`).join("\n") + "\n";
+
+      const repo = makeRepo({
+        ".mstarc": "[testing]\nratchet=error\naccretion_ratio=error\nmax_test_to_prod_ratio=1.5\n",
+        "test/old.test.ts": makeLines("old", 100),
+      });
+      git(repo.root, ["rm", "-q", "test/old.test.ts"]);
+      commitChanges(repo.root, {
+        "test/new.test.ts": makeLines("new", 100),
+        "src/a.ts": makeLines("p", 10),
+      });
+      const res = runCli(repo.root, ["lint", "--type", "test-hygiene", "--diff-base", repo.baseSha]);
+      expect(res.exitCode).toBe(0);
+      expect(res.envelope?.status).toBe("ok");
+    }, CLI_TEST_TIMEOUT_MS);
+
     test("handles mixed error and warn modes accurately across exit code and stderr", () => {
       const bloated = Array.from({ length: 1501 }, (_, i) => `export const b${i} = ${i};`).join("\n") + "\n";
       const mixed = makeRepo({
