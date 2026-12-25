@@ -8,12 +8,11 @@ import { initializeStore } from "@mstar-harness/engine/kernel";
 import { runCli, writeFixtureRepoId } from "./harness";
 
 const roots: string[] = [];
-
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function makeHarness(): Promise<{ root: string; harness: string }> {
+async function runBatchManifest(body: unknown) {
   const root = mkdtempSync(join(tmpdir(), "mstar-issue-batch-cli-"));
   roots.push(root);
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
@@ -22,50 +21,31 @@ async function makeHarness(): Promise<{ root: string; harness: string }> {
   mkdirSync(harness, { recursive: true });
   await initializeStore({ harnessDir: harness }).then((handle) => handle.close());
   await ensureCollaborationAuthority({ harnessDir: harness });
-  return { root, harness };
+  const manifest = join(root, "batch.json");
+  writeFileSync(manifest, `${JSON.stringify(body)}\n`);
+  return runCli(["issue", "batch", "--file", manifest, "--actor", "pm", "--harness", harness], {
+    cwd: root,
+    env: { MSTAR_CLI_ENTRY: undefined },
+  });
 }
 
 const capture = {
-  title: "Unscoped finding",
-  kind: "bug",
-  severity: "high",
-  impact: "users see a failure",
-  acceptance: "failure no longer reproduces",
-  sourceIdentity: "qc/review.md",
-  rootCauseKey: "missing-null-check",
-  acceptanceKey: "null-guard-present",
-  occurrenceKey: "batch-cli-1",
-  sourceKind: "qc",
-  location: "packages/engine/src/store-db.ts:10",
-  observedBehavior: "throws on empty path",
-  evidence: ["stack: TypeError"],
-  discoveredAt: "2026-09-18T10:00:00.000Z",
+  title: "Unscoped finding", kind: "bug", severity: "high", impact: "users see a failure",
+  acceptance: "failure no longer reproduces", sourceIdentity: "qc/review.md", rootCauseKey: "missing-null-check",
+  acceptanceKey: "null-guard-present", occurrenceKey: "batch-cli-1", sourceKind: "qc",
+  location: "packages/engine/src/store-db.ts:10", observedBehavior: "throws on empty path",
+  evidence: ["stack: TypeError"], discoveredAt: "2026-09-18T10:00:00.000Z",
 };
 
 describe("mstar issue batch CLI", () => {
   test("a semantic refusal names the failing item in the JSON envelope", { timeout: 30_000 }, async () => {
-    const { root, harness } = await makeHarness();
-    const manifest = join(root, "batch.json");
-    writeFileSync(
-      manifest,
-      `${JSON.stringify(
-        {
-          version: 1,
-          operations: [
-            { op: "add", capture },
-            { op: "triage", id: "I-999999", triage: { reason: "missing issue" }, expect: 1 },
-          ],
-        },
-        null,
-        2,
-      )}\n`,
-    );
-
-    const refused = runCli(["issue", "batch", "--file", manifest, "--actor", "pm", "--harness", harness], {
-      cwd: root,
-      env: { MSTAR_CLI_ENTRY: undefined },
+    const refused = await runBatchManifest({
+      version: 1,
+      operations: [
+        { op: "add", capture },
+        { op: "triage", id: "I-999999", triage: { reason: "missing issue" }, expect: 1 },
+      ],
     });
-
     expect(refused.exitCode).toBe(1);
     expect(JSON.parse(refused.stdout) as Record<string, unknown>).toMatchObject({
       status: "refused",
@@ -76,24 +56,14 @@ describe("mstar issue batch CLI", () => {
 
   // Exit codes: see docs/specs/architecture/collaboration-authority.md
   test("an invalid manifest exits 1 with one details.errors entry per failure", { timeout: 30_000 }, async () => {
-    const { root, harness } = await makeHarness();
-    const manifest = join(root, "batch.json");
-    writeFileSync(manifest, `${JSON.stringify({ version: 1, operations: [{ op: "delete", id: "I-000001" }] })}\n`);
-
-    const refused = runCli(["issue", "batch", "--file", manifest, "--actor", "pm", "--harness", harness], {
-      cwd: root,
-      env: { MSTAR_CLI_ENTRY: undefined },
-    });
-
+    const refused = await runBatchManifest({ version: 1, operations: [{ op: "delete", id: "I-000001" }] });
     expect(refused.exitCode).toBe(1);
     expect(JSON.parse(refused.stdout) as Record<string, unknown>).toMatchObject({
       status: "refused",
       code: "issue.invalid-payload",
       details: {
         recovery: expect.stringContaining("mstar schema --command issue.batch"),
-        errors: [
-          expect.objectContaining({ index: 0, op: "delete", path: "operations[0].op", code: "issue.invalid-payload" }),
-        ],
+        errors: [expect.objectContaining({ index: 0, op: "delete", path: "operations[0].op", code: "issue.invalid-payload" })],
       },
     });
   });

@@ -41,7 +41,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "records what the host's provider tools reported for planned items",
     protectedRisk: "a delivery marked confirmed when the remote write never landed, or a second create for one local issue",
     recovery: { registrationId: "sync.run-held" },
-    testSelector: "packages/commands/test/issue-sync-family.test.ts::a second run is refused by name while the first still holds the lease",
+    testSelector: "packages/commands/test/issue-sync.test.ts::a second run is refused by name while the first still holds the lease",
   },
   {
     id: "issue-sync.ingest",
@@ -50,7 +50,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "associates a provider listing with local issues",
     protectedRisk: "a marker-keyed association that pairs a remote issue with the wrong local record",
     recovery: { registrationId: "sync.illegal-transition" },
-    testSelector: "packages/commands/test/issue-sync-family.test.ts::--release clears an unconfirmed create, and an associated item is not releasable",
+    testSelector: "packages/commands/test/issue-sync.test.ts::--release clears an unconfirmed create, and an associated item is not releasable",
   },
   {
     id: "persist.write",
