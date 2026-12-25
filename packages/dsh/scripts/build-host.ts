@@ -136,3 +136,4 @@ export async function buildHost(root: string = PACKAGE_ROOT): Promise<void> {
 if (import.meta.main) {
   await buildHost()
 }
+
