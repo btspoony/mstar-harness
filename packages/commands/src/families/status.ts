@@ -109,7 +109,7 @@ export function workflowCloseRecovery(code: string, details: Record<string, unkn
  * closed and unregistered: the fact the idempotent close hop reports. An id
  * this authority never held (a foreign or malformed scope) has no such header
  * and keeps the not-found refusal it earned.
- * see packages/commands/test/status.test.ts
+ * see packages/cli/test/workflow-close.test.ts
  */
 async function retainedClosedLifecycle(harnessDir: string, workflowId: string): Promise<{ status: string; revision: number } | undefined> {
   const read = await readExecutionAuthority({ harnessDir });
@@ -334,7 +334,7 @@ export async function executeStatusWorkflowClose(input: unknown, context: Invoca
           // authority never closed, or one whose recorded outcome is not the
           // requested `completed` (a closed lifecycle is never amended), keeps
           // the engine's own refusal.
-          // see packages/commands/test/status.test.ts
+          // see packages/cli/test/workflow-close.test.ts
           if (code === "coordination.workflow-not-found") {
             const retained = await retainedClosedLifecycle(harnessDir, workflow).catch(() => undefined);
             if (retained !== undefined && retained.status === "completed") {
