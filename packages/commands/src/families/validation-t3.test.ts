@@ -98,6 +98,20 @@ describe("mstar lint T3 CLI contract", () => {
     expect(res.stdout).toContain("test-hygiene");
     expect(res.stdout).toContain("locked-paths");
     expect(res.stdout).toContain("arch-boundary");
+    for (const token of [
+      "twin-file",
+      "bloated-file-growth",
+      "accretion-ratio",
+      "ratchet",
+      "invariant_paths",
+      "twin_file",
+      "bloated_file_growth",
+      "max_test_file_lines",
+      "accretion_ratio",
+      "max_test_to_prod_ratio",
+    ]) {
+      expect(res.stdout).toContain(token);
+    }
   });
 
   describe("test-hygiene", () => {
@@ -256,6 +270,148 @@ describe("mstar lint T3 CLI contract", () => {
       expect(recoveryOf(res.envelope)).toContain(".mstarc");
       expect(recoveryOf(res.envelope)).toContain("mstar lint --help");
     });
+
+    test("detects same-dir and cross-layer twin-file additions and allows pure git mv", () => {
+      const sameDir = makeRepo({ "test/widget.test.ts": "export const w = 1;\n" });
+      commitChanges(sameDir.root, {
+        ".mstarc": "[testing]\nratchet=error\ntwin_file=error\n",
+        "test/widget-family.test.ts": "export const w2 = 2;\n",
+      });
+      const sameDirRes = runCli(sameDir.root, ["lint", "--type", "test-hygiene", "--diff-base", sameDir.baseSha]);
+      expect(sameDirRes.exitCode).toBe(1);
+      expect(violationCodes(sameDirRes.envelope)).toEqual(["lint.test-hygiene.twin-file"]);
+
+      const crossLayer = makeRepo({ "test/widget.test.ts": "export const w = 1;\n" });
+      commitChanges(crossLayer.root, {
+        ".mstarc": "[testing]\nratchet=error\ntwin_file=error\ninvariant_paths=src/**\n",
+        "src/widget.test.ts": "export const w2 = 2;\n",
+      });
+      const crossLayerRes = runCli(crossLayer.root, ["lint", "--type", "test-hygiene", "--diff-base", crossLayer.baseSha]);
+      expect(crossLayerRes.exitCode).toBe(1);
+      expect(violationCodes(crossLayerRes.envelope)).toEqual(["lint.test-hygiene.twin-file"]);
+
+      const moved = makeRepo({
+        ".mstarc": "[testing]\nratchet=error\ntwin_file=error\n",
+        "src/x.test.ts": "export const x = 1;\n",
+      });
+      mkdirSync(join(moved.root, "test"), { recursive: true });
+      git(moved.root, ["mv", "src/x.test.ts", "test/x.test.ts"]);
+      git(moved.root, ["commit", "-q", "-m", "move test"]);
+      const movedRes = runCli(moved.root, ["lint", "--type", "test-hygiene", "--diff-base", moved.baseSha]);
+      expect(movedRes.exitCode).toBe(0);
+      expect(movedRes.envelope?.status).toBe("ok");
+      expect(movedRes.stderr).toBe("");
+    }, CLI_TEST_TIMEOUT_MS);
+
+    test("checks bloated-file-growth for warn, error, shrinking, and net-zero edits", () => {
+      const bloated = Array.from({ length: 1501 }, (_, i) => `export const line${i} = ${i};`).join("\n") + "\n";
+
+      const growWarn = makeRepo({
+        ".mstarc": "[testing]\nratchet=error\nbloated_file_growth=warn\nmax_test_file_lines=1500\n",
+        "test/big.test.ts": bloated,
+      });
+      commitChanges(growWarn.root, { "test/big.test.ts": `${bloated}export const extra = 1;\n` });
+      const growWarnRes = runCli(growWarn.root, ["lint", "--type", "test-hygiene", "--diff-base", growWarn.baseSha]);
+      expect(growWarnRes.exitCode).toBe(0);
+      expect(growWarnRes.stderr).toContain("test-hygiene warnings: 1");
+      expect(allMarkers(growWarnRes.envelope).some((m) => m.includes("bloated-file-growth"))).toBe(true);
+
+      const growErr = makeRepo({
+        ".mstarc": "[testing]\nratchet=error\nbloated_file_growth=error\nmax_test_file_lines=1500\n",
+        "test/big.test.ts": bloated,
+      });
+      commitChanges(growErr.root, { "test/big.test.ts": `${bloated}export const extra = 1;\n` });
+      const growErrRes = runCli(growErr.root, ["lint", "--type", "test-hygiene", "--diff-base", growErr.baseSha]);
+      expect(growErrRes.exitCode).toBe(1);
+      expect(violationCodes(growErrRes.envelope)).toEqual(["lint.test-hygiene.bloated-file-growth"]);
+
+      const netZero = makeRepo({
+        ".mstarc": "[testing]\nratchet=error\nbloated_file_growth=error\nmax_test_file_lines=1500\n",
+        "test/big.test.ts": bloated,
+      });
+      commitChanges(netZero.root, { "test/big.test.ts": bloated.replace("line0 = 0", "line0 = 99") });
+      const netZeroRes = runCli(netZero.root, ["lint", "--type", "test-hygiene", "--diff-base", netZero.baseSha]);
+      expect(netZeroRes.exitCode).toBe(0);
+
+      const shrink = makeRepo({
+        ".mstarc": "[testing]\nratchet=error\nbloated_file_growth=error\nmax_test_file_lines=1500\n",
+        "test/big.test.ts": `${bloated}export const extra = 1;\n`,
+      });
+      commitChanges(shrink.root, { "test/big.test.ts": bloated });
+      const shrinkRes = runCli(shrink.root, ["lint", "--type", "test-hygiene", "--diff-base", shrink.baseSha]);
+      expect(shrinkRes.exitCode).toBe(0);
+    }, CLI_TEST_TIMEOUT_MS);
+
+    test("checks accretion-ratio thresholds, pure-test diffs, and warn vs error modes", () => {
+      const makeLines = (prefix: string, count: number): string =>
+        Array.from({ length: count }, (_, i) => `export const ${prefix}${i} = ${i};`).join("\n") + "\n";
+
+      const small = makeRepo({ ".mstarc": "[testing]\nratchet=error\naccretion_ratio=error\nmax_test_to_prod_ratio=1.5\n" });
+      commitChanges(small.root, { "src/a.ts": makeLines("p", 5), "test/a.test.ts": makeLines("t", 40) });
+      expect(runCli(small.root, ["lint", "--type", "test-hygiene", "--diff-base", small.baseSha]).exitCode).toBe(0);
+
+      const pureTest = makeRepo({ ".mstarc": "[testing]\nratchet=error\naccretion_ratio=error\nmax_test_to_prod_ratio=1.5\n" });
+      commitChanges(pureTest.root, { "test/a.test.ts": makeLines("t", 100) });
+      expect(runCli(pureTest.root, ["lint", "--type", "test-hygiene", "--diff-base", pureTest.baseSha]).exitCode).toBe(0);
+
+      const overWarn = makeRepo({ ".mstarc": "[testing]\nratchet=error\naccretion_ratio=warn\nmax_test_to_prod_ratio=1.5\n" });
+      commitChanges(overWarn.root, { "src/a.ts": makeLines("p", 20), "test/a.test.ts": makeLines("t", 90) });
+      const overWarnRes = runCli(overWarn.root, ["lint", "--type", "test-hygiene", "--diff-base", overWarn.baseSha]);
+      expect(overWarnRes.exitCode).toBe(0);
+      expect(overWarnRes.stderr).toContain("test-hygiene warnings: 1");
+      expect(allMarkers(overWarnRes.envelope).some((m) => m.includes("accretion-ratio"))).toBe(true);
+
+      const overErr = makeRepo({ ".mstarc": "[testing]\nratchet=error\naccretion_ratio=error\nmax_test_to_prod_ratio=1.5\n" });
+      commitChanges(overErr.root, { "src/a.ts": makeLines("p", 20), "test/a.test.ts": makeLines("t", 90) });
+      const overErrRes = runCli(overErr.root, ["lint", "--type", "test-hygiene", "--diff-base", overErr.baseSha]);
+      expect(overErrRes.exitCode).toBe(1);
+      expect(violationCodes(overErrRes.envelope)).toEqual(["lint.test-hygiene.accretion-ratio"]);
+    }, CLI_TEST_TIMEOUT_MS);
+
+    test("handles mixed error and warn modes accurately across exit code and stderr", () => {
+      const bloated = Array.from({ length: 1501 }, (_, i) => `export const b${i} = ${i};`).join("\n") + "\n";
+      const mixed = makeRepo({
+        ".mstarc": "[testing]\nratchet=error\ntwin_file=error\nbloated_file_growth=warn\nmax_test_file_lines=1500\n",
+        "test/widget.test.ts": "export const w = 1;\n",
+        "test/big.test.ts": bloated,
+      });
+      commitChanges(mixed.root, {
+        "test/widget-family.test.ts": "export const w2 = 2;\n",
+        "test/big.test.ts": `${bloated}export const extra = 1;\n`,
+      });
+      const res = runCli(mixed.root, ["lint", "--type", "test-hygiene", "--diff-base", mixed.baseSha]);
+      expect(res.exitCode).toBe(1);
+      expect(violationCodes(res.envelope)).toEqual(["lint.test-hygiene.twin-file"]);
+      expect(res.stderr).toContain("test-hygiene warnings: 1");
+      expect(allMarkers(res.envelope).some((m) => m.includes("bloated-file-growth"))).toBe(true);
+    }, CLI_TEST_TIMEOUT_MS);
+
+    test("refuses invalid v2 [testing] keys with testing.invalid-value and actionable recovery", () => {
+      for (const snippet of [
+        "[testing]\nmax_test_file_lines=0\n",
+        "[testing]\nmax_test_to_prod_ratio=-1\n",
+        "[testing]\ntwin_file=strict\n",
+      ]) {
+        const { root, baseSha } = makeRepo();
+        commitChanges(root, { ".mstarc": snippet });
+        const res = runCli(root, ["lint", "--type", "test-hygiene", "--diff-base", baseSha]);
+        expect(res.exitCode).toBe(1);
+        expect(res.envelope?.code).toBe("testing.invalid-value");
+        const rec = recoveryOf(res.envelope);
+        for (const key of [
+          "ratchet",
+          "invariant_paths",
+          "twin_file",
+          "bloated_file_growth",
+          "max_test_file_lines",
+          "accretion_ratio",
+          "max_test_to_prod_ratio",
+          "mstar lint --help",
+        ]) {
+          expect(rec).toContain(key);
+        }
+      }
+    }, CLI_TEST_TIMEOUT_MS);
   });
 
   describe("locked-paths", () => {
