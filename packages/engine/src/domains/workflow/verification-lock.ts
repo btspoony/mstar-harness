@@ -329,9 +329,20 @@ function writeLockedPathsManifestAtomic(manifestPath: string, manifest: LockedPa
   writeFileAtomic(manifestPath, serialized);
 }
 
+function assertWriteGateDiscoverableHarness(resolvedHarness: string): void {
+  if (basename(resolvedHarness).toLowerCase() === ".mstar") return;
+  throw new VerificationError(
+    "verify.invalid-input",
+    `Tamper-lock manifests must live inside a .mstar directory (${LOCKED_PATHS_MANIFEST_REL}) so hooks/mstar-write-gate.mjs enforces them; got ${resolvedHarness}. ` +
+      "Pass --harness <repo>/.mstar (or omit --harness to use the default control root).",
+    { field: "harnessRoot", harness_root: resolvedHarness, expected_path: LOCKED_PATHS_MANIFEST_REL },
+  );
+}
+
 /** Add one or more repo-contained paths to <harnessRoot>/locked-paths.json atomically. */
 export function lockVerificationTests(input: LockVerificationTestsInput): LockVerificationTestsResult {
   const resolvedHarness = resolveLockHarnessRoot(input.harnessRoot);
+  assertWriteGateDiscoverableHarness(resolvedHarness);
   if (!Array.isArray(input.paths) || input.paths.length === 0) {
     throw new VerificationError(
       "verify.invalid-input",
@@ -400,6 +411,7 @@ export function lockVerificationTests(input: LockVerificationTestsInput): LockVe
 /** Remove locked paths from <harnessRoot>/locked-paths.json and append unlock audit records. */
 export function unlockVerificationTests(input: UnlockVerificationTestsInput): UnlockVerificationTestsResult {
   const resolvedHarness = resolveLockHarnessRoot(input.harnessRoot);
+  assertWriteGateDiscoverableHarness(resolvedHarness);
   const trimmedReason = typeof input.reason === "string" ? input.reason.trim() : "";
   if (trimmedReason === "") {
     throw new VerificationError(

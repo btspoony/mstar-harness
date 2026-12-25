@@ -13,7 +13,7 @@ export type BehavioralProbeCheck = {
 };
 
 const UNIT_RUNNER_START_RE =
-  /^(?:(?:npx|bunx|pnpm\s+exec|yarn\s+exec|uv\s+run)\s+)?(bun\s+test|vitest(?:\s+run)?|jest|mocha|pytest|go\s+test|cargo\s+test|npm\s+(?:run\s+)?test(?::unit)?|pnpm\s+(?:run\s+)?test(?::unit)?|yarn\s+(?:run\s+)?test(?::unit)?|node\s+--test)(?![\w:-])/i;
+  /^(?:(?:npx(?:\s+(?:--yes|-y|--no-install))?|bunx(?:\s+--bun)?|pnpm\s+exec|yarn\s+exec|uv\s+run)\s+)?(bun\s+test|vitest(?:\s+run)?|jest|mocha|pytest|go\s+test|cargo\s+test|npm\s+(?:run\s+)?test(?::unit)?|pnpm\s+(?:run\s+)?test(?::unit)?|yarn\s+(?:run\s+)?test(?::unit)?|node\s+--test)(?![\w:-])/i;
 
 const UNIT_EXPLICIT_REJECT_RE =
   /(?:^|[\s"'=/])src\/|(?:^|[\s"'=/])unit\/|(?:^|\s)--unit\b/i;
@@ -130,10 +130,57 @@ function splitShellSegments(command: string): string[] {
   return segments;
 }
 
-function stripLeadingEnvAssignments(segment: string): string {
+function stripEnclosingParens(segment: string): string {
   let cursor = segment.trim();
-  while (LEADING_ENV_ASSIGN_RE.test(cursor)) {
-    cursor = cursor.replace(LEADING_ENV_ASSIGN_RE, "").trim();
+  while (cursor.length >= 2 && cursor.startsWith("(") && cursor.endsWith(")")) {
+    let depth = 0;
+    let quote: "'" | '"' | null = null;
+    let wrapsWhole = true;
+    for (let i = 0; i < cursor.length; i += 1) {
+      const ch = cursor[i]!;
+      if (quote !== null) {
+        if (ch === "\\" && quote === '"' && i + 1 < cursor.length) {
+          i += 1;
+          continue;
+        }
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        quote = ch;
+        continue;
+      }
+      if (ch === "(") depth += 1;
+      else if (ch === ")") {
+        depth -= 1;
+        if (depth === 0 && i < cursor.length - 1) {
+          wrapsWhole = false;
+          break;
+        }
+      }
+    }
+    if (!wrapsWhole || depth !== 0) break;
+    cursor = cursor.slice(1, -1).trim();
+  }
+  return cursor;
+}
+
+const LEADING_ENV_CMD_RE = /^env(?:\s+(?:-[iu]\s+\S+|-[a-zA-Z]+))*\s+/;
+const LEADING_TIMEOUT_CMD_RE =
+  /^timeout(?:\s+(?:--[a-z-]+(?:=\S+)?|-[sk]\s+\S+|-[a-zA-Z]+))*\s+\d+(?:\.\d+)?[smhd]?\s+/;
+const LEADING_SIMPLE_WRAPPER_RE = /^(?:command(?:\s+-[pvV]+)*|exec(?:\s+(?:-a\s+\S+|-[cl]+))*|nohup)\s+/;
+
+function stripLeadingEnvAssignments(segment: string): string {
+  let cursor = stripEnclosingParens(segment);
+  for (let i = 0; i < 16; i += 1) {
+    const next = stripEnclosingParens(cursor)
+      .replace(LEADING_ENV_ASSIGN_RE, "")
+      .replace(LEADING_ENV_CMD_RE, "")
+      .replace(LEADING_TIMEOUT_CMD_RE, "")
+      .replace(LEADING_SIMPLE_WRAPPER_RE, "")
+      .trim();
+    if (next === cursor) break;
+    cursor = next;
   }
   return cursor;
 }
@@ -250,7 +297,7 @@ export function detectUnitOnlyBehavioralProbe(command: string): BehavioralProbeC
 }
 
 const EMBEDDED_UNIT_RUNNER_RE =
-  /(?:^|[\s"'`(:=;|&])((?:(?:npx|bunx|pnpm\s+exec|yarn\s+exec|uv\s+run)\s+)?(?:bun\s+test|vitest(?:\s+run)?|jest|mocha|pytest|go\s+test|cargo\s+test|npm\s+(?:run\s+)?test(?::unit)?|pnpm\s+(?:run\s+)?test(?::unit)?|yarn\s+(?:run\s+)?test(?::unit)?|node\s+--test)(?![\w:-])[^;\n|`]*)/gi;
+  /(?:^|[\s"'`(:=;|&])((?:(?:npx(?:\s+(?:--yes|-y|--no-install))?|bunx(?:\s+--bun)?|pnpm\s+exec|yarn\s+exec|uv\s+run)\s+)?(?:bun\s+test|vitest(?:\s+run)?|jest|mocha|pytest|go\s+test|cargo\s+test|npm\s+(?:run\s+)?test(?::unit)?|pnpm\s+(?:run\s+)?test(?::unit)?|yarn\s+(?:run\s+)?test(?::unit)?|node\s+--test)(?![\w:-])[^;\n|`]*)/gi;
 
 const EMBEDDED_UNIT_FILE_RE = /\.(?:test|spec)\.[a-z0-9]+\b|\btest_[a-z0-9_]+\.py\b/i;
 

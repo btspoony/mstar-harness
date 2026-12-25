@@ -3590,6 +3590,14 @@ describe("tamper-lock verification tests helpers", () => {
     expectVerificationError(() => lockVerificationTests({ harnessRoot: harness, paths: ["escape-file.test.ts"] }), "verify.invalid-input");
     expectVerificationError(() => lockVerificationTests({ harnessRoot: harness, paths: ["escape-dir/new.test.ts"] }), "verify.invalid-input");
     expectVerificationError(() => lockVerificationTests({ harnessRoot: harness, paths: ["cycle-a"] }), "verify.invalid-input");
+    expectVerificationError(
+      () => lockVerificationTests({ harnessRoot: join(repo, "custom-state"), paths: ["a.ts"] }),
+      "verify.invalid-input",
+    );
+    expectVerificationError(
+      () => unlockVerificationTests({ harnessRoot: join(repo, "custom-state"), all: true, reason: "bad dir" }),
+      "verify.invalid-input",
+    );
     expect(existsSync(join(harness, "locked-paths.json"))).toBe(false);
   });
 
@@ -3822,6 +3830,12 @@ describe("behavioral anti-downgrade, bootstrap, doctor, and journey", () => {
       "npm run test:unit",
       "npm run test -- src/x.test.ts",
       "pnpm test:unit",
+      "timeout 60 vitest run",
+      "env CI=1 vitest run",
+      "command npm test",
+      "exec pytest",
+      "(vitest run)",
+      "npx --yes vitest run",
     ];
     for (const cmd of downgradedCases) {
       const check = detectUnitOnlyBehavioralProbe(cmd);
