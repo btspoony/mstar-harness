@@ -525,5 +525,24 @@ describe("analyzeTestHygiene", () => {
     });
     expect(genericDefault.ok).toBe(true);
     expect(genericDefault.findings).toEqual([]);
+
+    const nestedArrayAfterColon = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [
+        {
+          path: "packages/a/src/service.ts",
+          text: "export const { props: [__testOnlyReset], [helperForTesting]: ok, other: [{ nested: __testOnlyDeep }] } = cfg;\n",
+          added: false,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(nestedArrayAfterColon.ok).toBe(false);
+    expect(nestedArrayAfterColon.findings.map((f) => f.message)).toEqual([
+      expect.stringContaining("__testOnlyReset"),
+      expect.stringContaining("__testOnlyDeep"),
+    ]);
   });
 });

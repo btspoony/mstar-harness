@@ -256,6 +256,7 @@ function extractDestructuredBindings(
   const bindings: Array<{ name: string; offset: number }> = [];
   const stack: Array<"object" | "array"> = [text[openIndex] === "{" ? "object" : "array"];
   let expectKey = true;
+  let expectPropKey = text[openIndex] === "{";
   let inDefault = false;
   let parenDepth = 0;
   let bracketDepth = 0;
@@ -302,10 +303,12 @@ function extractDestructuredBindings(
         if (ch === ",") {
           inDefault = false;
           expectKey = true;
+          expectPropKey = stack[stack.length - 1] === "object";
         } else if (ch === "}" || ch === "]") {
           inDefault = false;
           stack.pop();
           expectKey = false;
+          expectPropKey = false;
         }
       }
       i += 1;
@@ -314,28 +317,33 @@ function extractDestructuredBindings(
     if (ch === "}" || ch === "]") {
       stack.pop();
       expectKey = false;
+      expectPropKey = false;
       i += 1;
       continue;
     }
     if (ch === ",") {
       expectKey = true;
+      expectPropKey = stack[stack.length - 1] === "object";
       i += 1;
       continue;
     }
     if (ch === "=") {
       inDefault = true;
       expectKey = false;
+      expectPropKey = false;
       i += 1;
       continue;
     }
-    if (ch === "[" && expectKey && stack[stack.length - 1] === "object") {
+    if (ch === "[" && expectPropKey && stack[stack.length - 1] === "object") {
       i = skipComputedKey(text, scan, i);
       expectKey = false;
+      expectPropKey = false;
       continue;
     }
     if (ch === "{" || ch === "[") {
       stack.push(ch === "{" ? "object" : "array");
       expectKey = true;
+      expectPropKey = ch === "{";
       i += 1;
       continue;
     }
@@ -345,6 +353,7 @@ function extractDestructuredBindings(
     }
     if (ch === ":") {
       expectKey = true;
+      expectPropKey = false;
       i += 1;
       continue;
     }
@@ -357,6 +366,7 @@ function extractDestructuredBindings(
         }
         i += identMatch[0].length;
         expectKey = false;
+        expectPropKey = false;
         continue;
       }
     }
