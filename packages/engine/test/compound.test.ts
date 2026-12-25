@@ -1,24 +1,12 @@
-/**
- * Engine compound module — knowledge-doc frontmatter schema validation,
- * reference existence checks, knowledge corpus completeness, and Maintain scope
- * guarding.
- *
- * Spec sources (cited per test): skills/mstar-doc-corpus/references/schema.yaml
- * (required/optional fields, track rules),
- * skills/mstar-doc-corpus/references/category-mapping.md
- * (problem_type → category directory),
- * mstar-knowledge SKILL.md (`## Workflow — Capture`) Phase 6 (every knowledge
- * body is validated directly; Git holds the corpus) and
- * mstar-knowledge SKILL.md (`## Workflow — Maintain`) (scope SSOT:
- * knowledge/**,
- * knowledge/README.md, and CONCEPTS.md).
- */
+// see skills/mstar-doc-corpus/references/schema.yaml
+// see skills/mstar-doc-corpus/references/category-mapping.md
+// see skills/mstar-knowledge/SKILL.md
 import * as fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
   assertKnowledgeDocumentCompleteness,
   compoundRefreshScope,
@@ -30,310 +18,181 @@ import { resolveKnowledgeDir } from "../src/kernel/path.js";
 import { createFsStore } from "../src/domains/workflow/store.js";
 import { initializeStore, type StoreContext } from "../src/kernel/store-db.js";
 
-const hasCode = (g: { violations: { code: string }[] }, code: string) =>
-  g.violations.some((v) => v.code === code);
+const codesOf = (g: { violations: { code: string }[] }) => g.violations.map((v) => v.code);
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
+function withRoot<T>(prefix: string, fn: (root: string) => T | Promise<T>): T | Promise<T> {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  const finish = () => rmSync(root, { recursive: true, force: true });
+  try {
+    const out = fn(root);
+    if (out instanceof Promise) return out.finally(finish);
+    finish();
+    return out;
+  } catch (err) {
+    finish();
+    throw err;
+  }
+}
 
-/** Bug-track doc frontmatter — every required field per schema.yaml. */
-const DOC_BUG_GOOD = `---
-module: dispatch
-date: 2026-08-08
-problem_type: logic_error
-category: logic-errors
-severity: high
-symptoms:
-  - "Assignment parser returned null for a valid header"
-  - "dispatch tests flaked on parse"
-root_cause: "The grammar regex required a trailing colon."
-resolution_type: code_fix
-tags:
-  - sdd
-  - dispatch
-last_updated: 2026-08-09
----
-`;
+const frontmatter = (lines: string[]) => ["---", ...lines, "---", ""].join("\n");
 
-/** Knowledge-track doc — applies_when optional field present. */
-const DOC_KNOWLEDGE_GOOD = `---
-module: engine
-date: 2026-08-01
-problem_type: best_practice
-category: best-practices
-severity: medium
-applies_when:
-  - "When adding a new engine module"
-related_components:
-  - path
-  - status
-plan_id: "20260808-slice4-lints-scaffolds"
----
-`;
+const DOC_BUG_GOOD = frontmatter([
+  "module: dispatch",
+  "date: 2026-08-08",
+  "problem_type: logic_error",
+  "category: logic-errors",
+  "severity: high",
+  "symptoms:",
+  '  - "Assignment parser returned null for a valid header"',
+  '  - "dispatch tests flaked on parse"',
+  'root_cause: "The grammar regex required a trailing colon."',
+  "resolution_type: code_fix",
+  "tags:",
+  "  - sdd",
+  "  - dispatch",
+  "last_updated: 2026-08-09",
+]);
 
-/** Missing required fields entirely. */
-const DOC_NO_FIELDS = `---
-date: 2026-08-08
----
-`;
-
-/** Invalid values for date / problem_type / severity + category mismatch. */
-const DOC_BAD_VALUES = `---
-module: dispatch
-date: 08/08/2026
-problem_type: not_a_type
-category: best-practices
-severity: extreme
----
-`;
-
-/** Bug track missing symptoms / root_cause / resolution_type. */
-const DOC_BUG_MISSING_TRACK = `---
-module: dispatch
-date: 2026-08-08
-problem_type: runtime_error
-category: runtime-errors
-severity: low
----
-`;
-
-/** Bug track with an invalid resolution_type. */
-const DOC_BAD_RESOLUTION = `---
-module: dispatch
-date: 2026-08-08
-problem_type: build_error
-category: build-errors
-severity: medium
-symptoms:
-  - "bun build failed"
-root_cause: "Missing export"
-resolution_type: delete_everything
----
-`;
-
-/** Knowledge track where category contradicts the category-mapping. */
-const DOC_CATEGORY_MISMATCH = `---
-module: engine
-date: 2026-08-01
-problem_type: best_practice
-category: runtime-errors
-severity: low
----
-`;
-
-/** Too many tags (9 > max 8) and a malformed last_updated date. */
-const DOC_BAD_OPTIONALS = `---
-module: engine
-date: 2026-08-01
-problem_type: convention
-category: conventions
-severity: low
-tags:
-  - a
-  - b
-  - c
-  - d
-  - e
-  - f
-  - g
-  - h
-  - i
-last_updated: "yesterday"
----
-`;
-
-/** No frontmatter block. */
-const DOC_NONE = `# Knowledge
-
-Body only.
-`;
-
-// ---------------------------------------------------------------------------
-// validateSchemaYaml — skills/mstar-doc-corpus/references/schema.yaml
-// ---------------------------------------------------------------------------
+const DOC_KNOWLEDGE_GOOD = frontmatter([
+  "module: engine",
+  "date: 2026-08-01",
+  "problem_type: best_practice",
+  "category: best-practices",
+  "severity: medium",
+  "applies_when:",
+  '  - "When adding a new engine module"',
+  "related_components:",
+  "  - path",
+  "  - status",
+  'plan_id: "20260808-slice4-lints-scaffolds"',
+]);
 
 describe("validateSchemaYaml", () => {
-  test("passes a complete bug-track doc", () => {
-    const result = validateSchemaYaml(DOC_BUG_GOOD);
+  test.each([
+    ["complete bug-track doc", DOC_BUG_GOOD],
+    ["complete knowledge-track doc with optionals", DOC_KNOWLEDGE_GOOD],
+  ])("passes %s", (_label, doc) => {
+    const result = validateSchemaYaml(doc);
     expect(result.ok).toBe(true);
     expect(result.violations).toEqual([]);
   });
 
-  test("passes a complete knowledge-track doc with optionals", () => {
-    const result = validateSchemaYaml(DOC_KNOWLEDGE_GOOD);
-    expect(result.ok).toBe(true);
-  });
-
-  test("reports missing required fields", () => {
-    const result = validateSchemaYaml(DOC_NO_FIELDS);
+  test.each([
+    [
+      "missing required fields",
+      frontmatter(["date: 2026-08-08"]),
+      ["compound.schema.missing-field"],
+      ["module", "problem_type"],
+    ],
+    [
+      "non-string YAML-lite numbers for date/problem_type/severity",
+      frontmatter([
+        "module: dispatch", "date: 20260808", "problem_type: 42", "severity: 123",
+        "category: build-error", "symptoms:", '  - "crash"', 'root_cause: "numeric values"', "resolution_type: code_fix",
+      ]),
+      ["compound.schema.invalid-date", "compound.schema.invalid-problem-type", "compound.schema.invalid-severity"],
+      [],
+    ],
+    [
+      "invalid date, problem_type, and severity",
+      frontmatter(["module: dispatch", "date: 08/08/2026", "problem_type: not_a_type", "category: best-practices", "severity: extreme"]),
+      ["compound.schema.invalid-date", "compound.schema.invalid-problem-type", "compound.schema.invalid-severity"],
+      [],
+    ],
+    [
+      "bug track missing symptoms/root_cause/resolution_type",
+      frontmatter(["module: dispatch", "date: 2026-08-08", "problem_type: runtime_error", "category: runtime-errors", "severity: low"]),
+      ["compound.schema.missing-track-field"],
+      ["symptoms", "root_cause", "resolution_type"],
+    ],
+    [
+      "invalid resolution_type",
+      frontmatter([
+        "module: dispatch", "date: 2026-08-08", "problem_type: build_error", "category: build-errors",
+        "severity: medium", "symptoms:", '  - "bun build failed"', 'root_cause: "Missing export"', "resolution_type: delete_everything",
+      ]),
+      ["compound.schema.invalid-resolution-type"],
+      [],
+    ],
+    [
+      "category mismatch against category-mapping",
+      frontmatter(["module: engine", "date: 2026-08-01", "problem_type: best_practice", "category: runtime-errors", "severity: low"]),
+      ["compound.schema.category-mismatch"],
+      ["best-practices"],
+    ],
+    [
+      ">8 tags and malformed last_updated",
+      frontmatter([
+        "module: engine", "date: 2026-08-01", "problem_type: convention", "category: conventions", "severity: low",
+        "tags:", ...["a", "b", "c", "d", "e", "f", "g", "h", "i"].map((t) => `  - ${t}`), 'last_updated: "yesterday"',
+      ]),
+      ["compound.schema.tags-too-many", "compound.schema.invalid-last-updated"],
+      [],
+    ],
+    [
+      "missing frontmatter block",
+      "# Knowledge\n\nBody only.\n",
+      ["compound.schema.missing-frontmatter"],
+      [],
+    ],
+  ])("reports %s", (_label, doc, expectedCodes, expectedMessages) => {
+    const result = validateSchemaYaml(doc);
     expect(result.ok).toBe(false);
-    expect(hasCode(result, "compound.schema.missing-field")).toBe(true);
-    const missing = result.violations
-      .filter((v) => v.code === "compound.schema.missing-field")
-      .map((v) => v.message)
-      .join("\n");
-    expect(missing).toContain("module");
-    expect(missing).toContain("problem_type");
-  });
-
-  test("reports non-string values for date / problem_type / severity (YAML-lite numbers)", () => {
-    const result = validateSchemaYaml(`---
-module: dispatch
-date: 20260808
-problem_type: 42
-severity: 123
-category: build-error
-symptoms:
-  - "crash"
-root_cause: "numeric values"
-resolution_type: code_fix
----
-`);
-    expect(result.ok).toBe(false);
-    expect(hasCode(result, "compound.schema.invalid-date")).toBe(true);
-    expect(hasCode(result, "compound.schema.invalid-problem-type")).toBe(true);
-    expect(hasCode(result, "compound.schema.invalid-severity")).toBe(true);
-  });
-
-  test("reports invalid date, problem_type, and severity", () => {
-    const result = validateSchemaYaml(DOC_BAD_VALUES);
-    expect(result.ok).toBe(false);
-    expect(hasCode(result, "compound.schema.invalid-date")).toBe(true);
-    expect(hasCode(result, "compound.schema.invalid-problem-type")).toBe(true);
-    expect(hasCode(result, "compound.schema.invalid-severity")).toBe(true);
-  });
-
-  test("reports bug-track docs missing symptoms / root_cause / resolution_type", () => {
-    const result = validateSchemaYaml(DOC_BUG_MISSING_TRACK);
-    expect(result.ok).toBe(false);
-    expect(hasCode(result, "compound.schema.missing-track-field")).toBe(true);
-    const messages = result.violations
-      .filter((v) => v.code === "compound.schema.missing-track-field")
-      .map((v) => v.message)
-      .join("\n");
-    expect(messages).toContain("symptoms");
-    expect(messages).toContain("root_cause");
-    expect(messages).toContain("resolution_type");
-  });
-
-  test("reports an invalid resolution_type", () => {
-    const result = validateSchemaYaml(DOC_BAD_RESOLUTION);
-    expect(result.ok).toBe(false);
-    expect(hasCode(result, "compound.schema.invalid-resolution-type")).toBe(true);
-  });
-
-  test("reports category that contradicts the category-mapping", () => {
-    const result = validateSchemaYaml(DOC_CATEGORY_MISMATCH);
-    expect(result.ok).toBe(false);
-    expect(hasCode(result, "compound.schema.category-mismatch")).toBe(true);
-    const v = result.violations.find((x) => x.code === "compound.schema.category-mismatch")!;
-    expect(v.message).toContain("best-practices");
-  });
-
-  test("reports >8 tags and malformed last_updated", () => {
-    const result = validateSchemaYaml(DOC_BAD_OPTIONALS);
-    expect(result.ok).toBe(false);
-    expect(hasCode(result, "compound.schema.tags-too-many")).toBe(true);
-    expect(hasCode(result, "compound.schema.invalid-last-updated")).toBe(true);
-  });
-
-  test("reports missing frontmatter", () => {
-    const result = validateSchemaYaml(DOC_NONE);
-    expect(result.ok).toBe(false);
-    expect(hasCode(result, "compound.schema.missing-frontmatter")).toBe(true);
+    expect(codesOf(result)).toEqual(expect.arrayContaining(expectedCodes));
+    const joined = result.violations.map((v) => v.message).join("\n");
+    for (const needle of expectedMessages) expect(joined).toContain(needle);
   });
 });
 
-// ---------------------------------------------------------------------------
-// referenceExists — Maintain Phase 2 (referenced code still exists?)
-// ---------------------------------------------------------------------------
-
 describe("referenceExists", () => {
-  const tmp = mkdtempSync(join(tmpdir(), "engine-compound-ref-"));
-  afterAll(() => rmSync(tmp, { recursive: true, force: true }));
-
-  const repo = join(tmp, "repo");
-  beforeAll(() => {
-    mkdirSync(join(repo, "src"), { recursive: true });
-    writeFileSync(join(repo, "src", "core.ts"), "export function validateStatus() {}\n");
-    writeFileSync(join(repo, "README.md"), "# Repo\n");
-  });
-
-  test("accepts referenced files that exist on disk", () => {
-    const doc = "See `src/core.ts` and `README.md` for details.";
-    const result = referenceExists(repo, doc);
-    expect(result.ok).toBe(true);
-    expect(result.checked).toBe(2);
-  });
-
-  test("flags referenced paths that do not exist", () => {
-    const doc = "See `src/missing.ts` and `status.json`.";
-    const result = referenceExists(repo, doc);
-    expect(result.ok).toBe(false);
-    expect(hasCode(result, "compound.reference.missing-file")).toBe(true);
-    const messages = result.violations.map((v) => v.message).join("\n");
-    expect(messages).toContain("src/missing.ts");
-    expect(messages).toContain("status.json");
-  });
-
-  test("skips URLs, placeholders, and glob patterns", () => {
-    const doc = "See https://example.com/x.md, `{KNOWLEDGE_DIR}/x.md`, and `src/*.ts`.";
-    const result = referenceExists(repo, doc);
-    expect(result.ok).toBe(true);
-    expect(result.checked).toBe(0);
-  });
-
-  test("module.symbol refs resolve via the module-file heuristic", () => {
-    const doc = "Call `core.validateStatus` to check the gate.";
-    const result = referenceExists(repo, doc);
-    expect(result.ok).toBe(true);
-    expect(result.checked).toBe(1);
-  });
-
-  test("flags module.symbol refs whose module file is missing (heuristic, low)", () => {
-    const doc = "Call `nope.validateThing` in the hook.";
-    const result = referenceExists(repo, doc);
-    expect(result.ok).toBe(false);
-    expect(hasCode(result, "compound.reference.module-missing")).toBe(true);
-    const v = result.violations.find((x) => x.code === "compound.reference.module-missing")!;
-    expect(v.severity).toBe("low");
-  });
-
-  test("handles line-number suffixes on path refs", () => {
-    const doc = "See `src/core.ts:42-58` for the implementation.";
-    const result = referenceExists(repo, doc);
-    expect(result.ok).toBe(true);
-    expect(result.checked).toBe(1);
-  });
-
-  test("resolves N module refs with a single repo walk (perf regression)", () => {
-    const walkRepo = join(tmp, "single-walk");
-    mkdirSync(join(walkRepo, "src"), { recursive: true });
-    writeFileSync(join(walkRepo, "src", "core.ts"), "// core\n");
-    writeFileSync(join(walkRepo, "src", "path.ts"), "// path\n");
-    writeFileSync(join(walkRepo, "src", "lease.ts"), "// lease\n");
-    const doc = "Refs: `core.validateStatus`, `path.resolvePlan`, `lease.verifyPlanExecutionLease`.";
-    const readdirSpy = spyOn(fs, "readdirSync");
-    try {
-      const result = referenceExists(walkRepo, doc);
-      expect(result.ok).toBe(true);
-      expect(result.checked).toBe(3);
-      // One walk = one readdirSync per directory (repo root + src); a
-      // per-module walk would call it 3x per directory.
-      expect(readdirSpy.mock.calls.length).toBeLessThanOrEqual(2);
-    } finally {
-      readdirSpy.mockRestore();
+  function seedRepo(root: string, files: Record<string, string>): string {
+    const repo = join(root, "repo");
+    for (const [rel, body] of Object.entries(files)) {
+      const target = join(repo, rel);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, body);
     }
+    return repo;
+  }
+
+  test("resolves existing paths, line suffixes, module.symbol refs, and skips URLs/placeholders/globs", () => {
+    withRoot("engine-compound-ref-", (tmp) => {
+      const repo = seedRepo(tmp, { "src/core.ts": "export function validateStatus() {}\n", "README.md": "# Repo\n" });
+      expect(referenceExists(repo, "See `src/core.ts` and `README.md` for details.")).toMatchObject({ ok: true, checked: 2 });
+      expect(referenceExists(repo, "See https://example.com/x.md, `{KNOWLEDGE_DIR}/x.md`, and `src/*.ts`.")).toMatchObject({ ok: true, checked: 0 });
+      expect(referenceExists(repo, "Call `core.validateStatus` to check the gate.")).toMatchObject({ ok: true, checked: 1 });
+      expect(referenceExists(repo, "See `src/core.ts:42-58` for the implementation.")).toMatchObject({ ok: true, checked: 1 });
+
+      const missingFile = referenceExists(repo, "See `src/missing.ts` and `status.json`.");
+      expect(missingFile.ok).toBe(false);
+      expect(codesOf(missingFile)).toContain("compound.reference.missing-file");
+      const fileMsgs = missingFile.violations.map((v) => v.message).join("\n");
+      expect(fileMsgs).toContain("src/missing.ts");
+      expect(fileMsgs).toContain("status.json");
+
+      const missingMod = referenceExists(repo, "Call `nope.validateThing` in the hook.");
+      expect(missingMod.ok).toBe(false);
+      expect(missingMod.violations.find((x) => x.code === "compound.reference.module-missing")?.severity).toBe("low");
+    });
+  });
+
+  test("resolves N module refs with a single repo walk", () => {
+    withRoot("engine-compound-ref-", (tmp) => {
+      const repo = seedRepo(tmp, { "src/core.ts": "// core\n", "src/path.ts": "// path\n", "src/lease.ts": "// lease\n" });
+      const readdirSpy = spyOn(fs, "readdirSync");
+      try {
+        const result = referenceExists(repo, "Refs: `core.validateStatus`, `path.resolvePlan`, `lease.verifyPlanExecutionLease`.");
+        expect(result).toMatchObject({ ok: true, checked: 3 });
+        expect(readdirSpy.mock.calls.length).toBeLessThanOrEqual(2);
+      } finally {
+        readdirSpy.mockRestore();
+      }
+    });
   });
 });
 
 describe("knowledge corpus completeness", () => {
-  const tmp = mkdtempSync(join(tmpdir(), "engine-compound-corpus-"));
-  afterAll(() => rmSync(tmp, { recursive: true, force: true }));
-
-  function knowledgeWorkspace(name: string, bodies: string[]): { root: string; context: StoreContext } {
-    const root = mkdtempSync(join(tmp, name));
+  function seedKnowledge(root: string, bodies: string[]): StoreContext {
     execFileSync("git", ["init", "-q"], { cwd: root, stdio: ["ignore", "ignore", "ignore"] });
     mkdirSync(join(root, ".mstar", "plans"), { recursive: true });
     const knowledge = join(root, ".agents", "knowledge");
@@ -342,106 +201,72 @@ describe("knowledge corpus completeness", () => {
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, relative === "README.md" || relative === "index.md" ? "# Index\n" : DOC_BUG_GOOD);
     }
-    return { root, context: { harnessDir: join(root, ".mstar") } };
+    return { harnessDir: join(root, ".mstar") };
   }
 
-  test("every knowledge body validates without any README index or registration", async () => {
-    const { context } = knowledgeWorkspace("knowledge-ok-", [
-      "logic-errors/parser-null.md",
-      "logic-errors/engine-modules.md",
-      "README.md",
-      "index.md",
-    ]);
-    // The index files themselves are not knowledge documents.
-    const result = await assertKnowledgeDocumentCompleteness(context);
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
-  });
-
-  test("a symlink cycle inside the knowledge dir cannot hang the walk", async () => {
-    const { root, context } = knowledgeWorkspace("knowledge-cycle-", ["logic-errors/cycle-a.md"]);
-    const knowledgeDir = join(root, ".agents", "knowledge");
-    // Two cycle shapes: a dir → root loop and a self-loop. Both must be skipped
-    // as symlinks (bounded walk — the test itself would hang on a
-    // follow-everything walker).
-    symlinkSync(knowledgeDir, join(knowledgeDir, "logic-errors", "back-to-root"));
-    symlinkSync(knowledgeDir, join(knowledgeDir, "self-loop"));
-    const result = await assertKnowledgeDocumentCompleteness(context);
-    expect(result.ok).toBe(false);
-    const symlinkViolations = result.violations.filter((entry) => entry.code === "document.symlink-refused");
-    expect(symlinkViolations).toHaveLength(2);
-    const messages = symlinkViolations.map((entry) => entry.message).join("\n");
-    expect(messages).toContain("self-loop");
-    expect(messages).toContain("back-to-root");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// scopeGuard / compoundRefreshScope — mstar-knowledge Maintain scope SSOT
-// ---------------------------------------------------------------------------
-
-describe("scopeGuard", () => {
-  const tmp = mkdtempSync(join(tmpdir(), "engine-compound-scope-"));
-  afterAll(() => rmSync(tmp, { recursive: true, force: true }));
-
-  const harness = join(tmp, ".mstar");
-  // The caller resolves the corpus and passes the answer; the scope never
-  // composes `harnessDir/knowledge`, which is what made a scope silently
-  // cover the pre-move location instead of the resolved one (issue #714).
-  const resolved = resolveKnowledgeDir(harness, { create: false });
-  const roots = compoundRefreshScope(resolved, tmp);
-
-  test("refresh scope is the caller's resolved knowledge root, not a composed harness path", () => {
-    const knowledge = join(tmp, ".agents", "knowledge");
-    expect(resolved).toBe(knowledge);
-    expect(roots).toEqual([knowledge, join(knowledge, "README.md"), join(tmp, "CONCEPTS.md")]);
-    expect(scopeGuard(knowledge, roots).ok).toBe(true);
-    expect(scopeGuard(join(harness, "knowledge"), roots).ok).toBe(false);
-  });
-
-  test("refresh scope excludes status.json", () => {
-    expect(scopeGuard(join(harness, "status.json"), roots).ok).toBe(false);
-  });
-
-  test("ACTIVE execution authority refuses status.json-class writes through the write port", async () => {
-    const context: StoreContext = { harnessDir: tmp };
-    const initialized = await initializeStore(context);
-    initialized.close();
-
-    const store = createFsStore(tmp);
-    await expect(store.put({ kind: "status", key: "root", payload: {} })).rejects.toMatchObject({
-      code: "coordination.direct-write-refused",
+  test("every knowledge body validates without README index or registration", async () => {
+    await withRoot("engine-compound-corpus-", async (root) => {
+      const context = seedKnowledge(root, ["logic-errors/parser-null.md", "logic-errors/engine-modules.md", "README.md", "index.md"]);
+      expect(await assertKnowledgeDocumentCompleteness(context)).toEqual({ ok: true, violations: [] });
     });
   });
 
-  test("rejects docs/, plans/, iterations/, specs/ and arbitrary paths", () => {
-    for (const p of [
-      join(tmp, "docs", "guide.md"),
-      join(harness, "plans", "2026-x.md"),
-      join(harness, "iterations", "2026-x", "compass.md"),
-      join(harness, "specs", "x.md"),
-      join(tmp, "package.json"),
-    ]) {
-      const result = scopeGuard(p, roots);
+  test("symlink cycles inside knowledge dir are refused without hanging", async () => {
+    await withRoot("engine-compound-corpus-", async (root) => {
+      const context = seedKnowledge(root, ["logic-errors/cycle-a.md"]);
+      const knowledgeDir = join(root, ".agents", "knowledge");
+      symlinkSync(knowledgeDir, join(knowledgeDir, "logic-errors", "back-to-root"));
+      symlinkSync(knowledgeDir, join(knowledgeDir, "self-loop"));
+      const result = await assertKnowledgeDocumentCompleteness(context);
       expect(result.ok).toBe(false);
-      expect(hasCode(result, "compound.scope.outside")).toBe(true);
-    }
+      const symlinkViolations = result.violations.filter((entry) => entry.code === "document.symlink-refused");
+      expect(symlinkViolations).toHaveLength(2);
+      const messages = symlinkViolations.map((entry) => entry.message).join("\n");
+      expect(messages).toContain("self-loop");
+      expect(messages).toContain("back-to-root");
+    });
   });
+});
 
-  test("allows an exact file root but not siblings", () => {
-    const roots2 = [join(tmp, "CONCEPTS.md")];
-    expect(scopeGuard(join(tmp, "CONCEPTS.md"), roots2).ok).toBe(true);
-    expect(scopeGuard(join(tmp, "CONCEPTS.draft.md"), roots2).ok).toBe(false);
+describe("scopeGuard", () => {
+  test("refresh scope binds to resolved knowledge root, excludes status.json, docs/plans/iterations/specs, and blocks traversal", async () => {
+    await withRoot("engine-compound-scope-", async (tmp) => {
+      const harness = join(tmp, ".mstar");
+      const knowledge = join(tmp, ".agents", "knowledge");
+      const resolved = resolveKnowledgeDir(harness, { create: false });
+      const roots = compoundRefreshScope(resolved, tmp);
+      expect(resolved).toBe(knowledge);
+      expect(roots).toEqual([knowledge, join(knowledge, "README.md"), join(tmp, "CONCEPTS.md")]);
+      expect(scopeGuard(knowledge, roots).ok).toBe(true);
+      expect(scopeGuard(join(harness, "knowledge"), roots).ok).toBe(false);
+      expect(scopeGuard(join(harness, "status.json"), roots).ok).toBe(false);
+
+      for (const p of [
+        join(tmp, "docs", "guide.md"),
+        join(harness, "plans", "2026-x.md"),
+        join(harness, "iterations", "2026-x", "compass.md"),
+        join(harness, "specs", "x.md"),
+        join(tmp, "package.json"),
+      ]) {
+        const result = scopeGuard(p, roots);
+        expect(result.ok).toBe(false);
+        expect(codesOf(result)).toContain("compound.scope.outside");
+      }
+
+      const fileRoots = [join(tmp, "CONCEPTS.md")];
+      expect(scopeGuard(join(tmp, "CONCEPTS.md"), fileRoots).ok).toBe(true);
+      expect(scopeGuard(join(tmp, "CONCEPTS.draft.md"), fileRoots).ok).toBe(false);
+
+      const dirRoots = [join(harness, "knowledge")];
+      expect(scopeGuard(join(harness, "knowledge", "sub", "..", "..", "status.json"), dirRoots).ok).toBe(false);
+      expect(scopeGuard(join(harness, "knowledge", "..", "plans", "x.md"), dirRoots).ok).toBe(false);
+      expect(scopeGuard(join(harness, "knowledge", "sub", "..", "README.md"), dirRoots).ok).toBe(true);
+
+      const initialized = await initializeStore({ harnessDir: tmp });
+      initialized.close();
+      await expect(createFsStore(tmp).put({ kind: "status", key: "root", payload: {} })).rejects.toMatchObject({
+        code: "coordination.direct-write-refused",
+      });
+    });
   });
-
-  test("rejects '..' traversal-out of an allowed root", () => {
-    const roots3 = [join(harness, "knowledge")];
-    // `..` escaping the knowledge root — resolve() normalization makes the
-    // escape observable even though the path text starts inside the root.
-    expect(scopeGuard(join(harness, "knowledge", "sub", "..", "..", "status.json"), roots3).ok).toBe(false);
-    expect(scopeGuard(join(harness, "knowledge", "..", "plans", "x.md"), roots3).ok).toBe(false);
-    // `..` that stays inside the root is still allowed.
-    expect(scopeGuard(join(harness, "knowledge", "sub", "..", "README.md"), roots3).ok).toBe(true);
-  });
-
 });
