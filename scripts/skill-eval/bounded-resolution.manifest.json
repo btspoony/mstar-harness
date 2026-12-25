@@ -1638,6 +1638,9 @@
       "view.serve": {
         "excluded": "long-lived local review service; deterministic lifecycle/security coverage lives in packages/commands/src/view and packages/cli/test/view-service-signal.test.ts"
       },
+      "view.list": {
+        "excluded": "read-only bundle summary listing helper; deterministic coverage lives in packages/commands/src/families/view.test.ts and packages/commands/src/view"
+      },
       "view.decisions": {
         "excluded": "read-only append-only receipt helper; deterministic coverage lives in packages/engine/src/domains/view and packages/commands/src/view"
       }
