@@ -1,5 +1,3 @@
-import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
-import { constants } from "node:os";
 import path from "node:path";
 import { LanguageConfigError, PROCESS_LANGUAGES, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { ProcessLanguage } from "@mstar-harness/engine/kernel";
@@ -25,7 +23,6 @@ import {
 } from "@mstar-harness/engine/workflow";
 import type { BaseStatus, JourneyCommandResult, JourneyOutcome, MemoDisposition, VerificationVerdict } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
-import { spawnFailure, spawnProcess } from "../effects/process.js";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -220,207 +217,6 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
 };
 
 export const JOURNEY_STREAM_TAIL_BYTES = 256 * 1024;
-const JOURNEY_KILL_GRACE_MS = 300;
-
-class RollingTailBuffer {
-  private chunks: Buffer[] = [];
-  private totalBytes = 0;
-
-  constructor(private readonly maxBytes: number) {}
-
-  push(chunk: Buffer): void {
-    if (chunk.length === 0) return;
-    if (chunk.length >= this.maxBytes) {
-      this.chunks = [Buffer.from(chunk.subarray(chunk.length - this.maxBytes))];
-      this.totalBytes = this.maxBytes;
-      return;
-    }
-    this.chunks.push(Buffer.from(chunk));
-    this.totalBytes += chunk.length;
-    while (this.totalBytes > this.maxBytes) {
-      const overflow = this.totalBytes - this.maxBytes;
-      const head = this.chunks[0]!;
-      if (head.length <= overflow) {
-        this.chunks.shift();
-        this.totalBytes -= head.length;
-      } else {
-        this.chunks[0] = head.subarray(overflow);
-        this.totalBytes -= overflow;
-        break;
-      }
-    }
-  }
-
-  toUtf8(): string {
-    if (this.chunks.length === 0) return "";
-    return Buffer.concat(this.chunks, this.totalBytes).toString("utf8");
-  }
-}
-
-function signalProcessGroup(child: ChildProcess, sig: NodeJS.Signals): void {
-  const pid = child.pid;
-  if (pid === undefined) return;
-  if (process.platform !== "win32") {
-    try {
-      process.kill(-pid, sig);
-      return;
-    } catch {
-      void 0;
-    }
-  }
-  try {
-    child.kill(sig);
-  } catch {
-    void 0;
-  }
-}
-
-export type BoundedJourneyCommandOptions = {
-  command: string;
-  cwd: string;
-  env: Readonly<Record<string, string>>;
-  signal: AbortSignal;
-  timeoutMs?: number;
-  killGraceMs?: number;
-  streamTailBytes?: number;
-};
-
-/** Spawn a journey command in its own process group with bounded tail buffers and group termination on abort/timeout. */
-export function runBoundedJourneyCommand(options: BoundedJourneyCommandOptions): Promise<JourneyCommandResult> {
-  const timeoutMs = options.timeoutMs ?? JOURNEY_COMMAND_TIMEOUT_MS;
-  const killGraceMs = options.killGraceMs ?? JOURNEY_KILL_GRACE_MS;
-  const streamTailBytes = options.streamTailBytes ?? JOURNEY_STREAM_TAIL_BYTES;
-  if (options.signal.aborted) {
-    return Promise.reject(Object.assign(new Error("process admission cancelled"), { code: "command.cancelled" }));
-  }
-
-  const { promise, resolve, reject } = Promise.withResolvers<JourneyCommandResult>();
-  const stdoutBuf = new RollingTailBuffer(streamTailBytes);
-  const stderrBuf = new RollingTailBuffer(streamTailBytes);
-  let child: ChildProcess | undefined;
-  let settled = false;
-  let timedOut = false;
-  let aborted = false;
-  let lastSignal: string | null = null;
-  let timeoutTimer: NodeJS.Timeout | undefined;
-  let killTimer: NodeJS.Timeout | undefined;
-  let resolveTimer: NodeJS.Timeout | undefined;
-
-  const destroyStreams = () => {
-    child?.stdout?.destroy();
-    child?.stderr?.destroy();
-  };
-
-  const cleanup = () => {
-    options.signal.removeEventListener("abort", onCallerAbort);
-    if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
-    if (killTimer !== undefined) clearTimeout(killTimer);
-    if (resolveTimer !== undefined) clearTimeout(resolveTimer);
-  };
-
-  const finish = (result: JourneyCommandResult) => {
-    if (settled) return;
-    settled = true;
-    cleanup();
-    resolve(result);
-  };
-
-  const terminateGroup = (isTimeout: boolean) => {
-    if (settled) return;
-    if (isTimeout) timedOut = true;
-    aborted = true;
-    if (child === undefined || child.pid === undefined) return;
-    signalProcessGroup(child, "SIGTERM");
-    if (killTimer === undefined) {
-      killTimer = setTimeout(() => {
-        if (child !== undefined) signalProcessGroup(child, "SIGKILL");
-        destroyStreams();
-      }, killGraceMs);
-      killTimer.unref();
-    }
-    if (resolveTimer === undefined) {
-      resolveTimer = setTimeout(() => {
-        destroyStreams();
-        finish({
-          exitCode: null,
-          signal: lastSignal ?? "SIGKILL",
-          stdout: stdoutBuf.toUtf8(),
-          stderr: stderrBuf.toUtf8(),
-          timedOut,
-          ...(timedOut ? { errorMessage: `Command timed out after ${timeoutMs}ms` } : {}),
-        });
-      }, killGraceMs * 2 + 100);
-      resolveTimer.unref();
-    }
-  };
-
-  const onCallerAbort = () => {
-    if (timeoutTimer !== undefined) {
-      clearTimeout(timeoutTimer);
-      timeoutTimer = undefined;
-    }
-    terminateGroup(false);
-  };
-
-  options.signal.addEventListener("abort", onCallerAbort, { once: true });
-  timeoutTimer = setTimeout(() => {
-    terminateGroup(true);
-  }, timeoutMs);
-  timeoutTimer.unref();
-
-  try {
-    child = nodeSpawn("sh", ["-c", options.command], {
-      cwd: options.cwd,
-      env: { ...options.env },
-      shell: false,
-      detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (error) {
-    cleanup();
-    reject(spawnFailure(error, { argv: ["sh", "-c", options.command], cwd: options.cwd }));
-    return promise;
-  }
-
-  child.stdout?.on("data", (chunk: Buffer) => stdoutBuf.push(chunk));
-  child.stderr?.on("data", (chunk: Buffer) => stderrBuf.push(chunk));
-  child.once("error", (error) => {
-    if (settled) return;
-    cleanup();
-    settled = true;
-    reject(spawnFailure(error, { argv: ["sh", "-c", options.command], cwd: options.cwd }));
-  });
-  child.once("exit", (exitCode, signal) => {
-    if (signal !== null) lastSignal = signal;
-    if (aborted) {
-      signalProcessGroup(child!, "SIGKILL");
-      destroyStreams();
-      finish({
-        exitCode: timedOut ? null : exitCode,
-        signal: lastSignal,
-        stdout: stdoutBuf.toUtf8(),
-        stderr: stderrBuf.toUtf8(),
-        timedOut,
-        ...(timedOut ? { errorMessage: `Command timed out after ${timeoutMs}ms` } : {}),
-      });
-    }
-  });
-  child.once("close", (exitCode, signal) => {
-    const resolvedSignal = signal ?? lastSignal;
-    const computedExit = exitCode ?? (resolvedSignal ? 128 + ((constants.signals as Record<string, number>)[resolvedSignal] ?? 0) : 1);
-    finish({
-      exitCode: timedOut ? null : computedExit,
-      signal: resolvedSignal,
-      stdout: stdoutBuf.toUtf8(),
-      stderr: stderrBuf.toUtf8(),
-      timedOut,
-      ...(timedOut ? { errorMessage: `Command timed out after ${timeoutMs}ms` } : {}),
-    });
-  });
-
-  if (options.signal.aborted) onCallerAbort();
-  return promise;
-}
 
 function splitCsvPaths(raw: string | undefined): string[] {
   if (raw === undefined) return [];
@@ -736,18 +532,67 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
           ...(data.evidenceDir === undefined ? {} : { evidenceDir: data.evidenceDir }),
         });
         if (prepared.trimmedCommand !== null) {
-          if (context.effects.spawn === spawnProcess) {
-            try {
-              commandResult = await runBoundedJourneyCommand({
-                command: prepared.trimmedCommand,
-                cwd: context.cwd,
-                env: buildHermeticJourneyEnv(process.env),
-                signal: context.signal,
-                timeoutMs: JOURNEY_COMMAND_TIMEOUT_MS,
-              });
-            } catch (error) {
+          const timeoutController = new AbortController();
+          let timedOut = false;
+          let callerAborted = false;
+          let timer: NodeJS.Timeout | undefined;
+          const onCallerAbort = () => {
+            callerAborted = true;
+            if (timer !== undefined) {
+              clearTimeout(timer);
+              timer = undefined;
+            }
+            timeoutController.abort(context.signal.reason);
+          };
+          if (context.signal.aborted) {
+            callerAborted = true;
+            timeoutController.abort(context.signal.reason);
+          } else {
+            context.signal.addEventListener("abort", onCallerAbort, { once: true });
+            timer = setTimeout(() => {
+              timedOut = true;
+              timeoutController.abort(new Error(`journey command timed out after ${JOURNEY_COMMAND_TIMEOUT_MS}ms`));
+            }, JOURNEY_COMMAND_TIMEOUT_MS);
+            timer.unref();
+          }
+          try {
+            const spawned = await context.effects.spawn({
+              argv: ["sh", "-c", prepared.trimmedCommand],
+              cwd: context.cwd,
+              env: buildHermeticJourneyEnv(process.env),
+              stdinMode: "ignore",
+              signal: timeoutController.signal,
+              processGroup: true,
+              maxTailBytes: JOURNEY_STREAM_TAIL_BYTES,
+            });
+            if (callerAborted && !timedOut) {
+              throw Object.assign(new Error("process admission cancelled"), { code: "command.cancelled" });
+            }
+            const isTimedOut = timedOut || spawned.timeout !== undefined;
+            commandResult = {
+              exitCode: isTimedOut ? null : spawned.exitCode,
+              signal: spawned.signal,
+              stdout: spawned.stdout,
+              stderr: spawned.stderr,
+              timedOut: isTimedOut,
+              ...(isTimedOut ? { errorMessage: `Command timed out after ${JOURNEY_COMMAND_TIMEOUT_MS}ms` } : {}),
+            };
+          } catch (error) {
+            if (timedOut) {
+              commandResult = {
+                exitCode: null,
+                signal: null,
+                stdout: "",
+                stderr: "",
+                timedOut: true,
+                errorMessage: `Command timed out after ${JOURNEY_COMMAND_TIMEOUT_MS}ms`,
+              };
+            } else {
               const err = error as { code?: string };
               if (err?.code === "command.cancelled") throw error;
+              if (callerAborted) {
+                throw Object.assign(new Error("process admission cancelled"), { code: "command.cancelled" });
+              }
               commandResult = {
                 exitCode: null,
                 signal: null,
@@ -756,67 +601,9 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
                 errorMessage: error instanceof Error ? error.message : String(error),
               };
             }
-          } else {
-            const timeoutController = new AbortController();
-            let timedOut = false;
-            let timer: NodeJS.Timeout | undefined;
-            const onCallerAbort = () => {
-              if (timer !== undefined) {
-                clearTimeout(timer);
-                timer = undefined;
-              }
-              timeoutController.abort(context.signal.reason);
-            };
-            if (context.signal.aborted) {
-              timeoutController.abort(context.signal.reason);
-            } else {
-              context.signal.addEventListener("abort", onCallerAbort, { once: true });
-              timer = setTimeout(() => {
-                timedOut = true;
-                timeoutController.abort(new Error(`journey command timed out after ${JOURNEY_COMMAND_TIMEOUT_MS}ms`));
-              }, JOURNEY_COMMAND_TIMEOUT_MS);
-              timer.unref();
-            }
-            try {
-              const spawned = await context.effects.spawn({
-                argv: ["sh", "-c", prepared.trimmedCommand],
-                cwd: context.cwd,
-                env: buildHermeticJourneyEnv(process.env),
-                stdinMode: "ignore",
-                signal: timeoutController.signal,
-              });
-              commandResult = {
-                exitCode: spawned.exitCode,
-                signal: spawned.signal,
-                stdout: spawned.stdout,
-                stderr: spawned.stderr,
-                timedOut: timedOut || spawned.timeout !== undefined,
-              };
-            } catch (error) {
-              if (timedOut) {
-                commandResult = {
-                  exitCode: null,
-                  signal: null,
-                  stdout: "",
-                  stderr: "",
-                  timedOut: true,
-                  errorMessage: `Command timed out after ${JOURNEY_COMMAND_TIMEOUT_MS}ms`,
-                };
-              } else {
-                const err = error as { code?: string };
-                if (err?.code === "command.cancelled") throw error;
-                commandResult = {
-                  exitCode: null,
-                  signal: null,
-                  stdout: "",
-                  stderr: "",
-                  errorMessage: error instanceof Error ? error.message : String(error),
-                };
-              }
-            } finally {
-              if (timer !== undefined) clearTimeout(timer);
-              context.signal.removeEventListener("abort", onCallerAbort);
-            }
+          } finally {
+            if (timer !== undefined) clearTimeout(timer);
+            context.signal.removeEventListener("abort", onCallerAbort);
           }
         }
       }

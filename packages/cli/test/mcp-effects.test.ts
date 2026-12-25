@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
@@ -119,5 +119,55 @@ describe("mcp process effects", () => {
     expect(refused).toMatchObject({ status: "refused", code: "process.cwd-not-found", details: { cwd: workspace } });
     const recovery = refused.status === "ok" ? "" : (refused.details?.recovery as string);
     expect(recovery).toContain("mstar mcp --workspace");
+  });
+
+  test("processGroup kills background grandchildren on abort and maxTailBytes bounds noisy stdout", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "mstar-mcp-pg-"));
+    try {
+      const pidFile = path.join(dir, "grandchild.pid");
+      const isAlive = (pid: number): boolean => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const controller = new AbortController();
+      const started = Date.now();
+      const timer = setTimeout(() => controller.abort(new Error("stop")), 150);
+      try {
+        const aborted = await createMcpEffects([]).spawn({
+          argv: ["sh", "-c", `(sleep 60) & echo $! > "${pidFile}"; wait`],
+          cwd: dir,
+          env: { ...process.env } as Record<string, string>,
+          signal: controller.signal,
+          processGroup: true,
+          maxTailBytes: 16 * 1024,
+        });
+        expect(aborted.timeout).toBeUndefined();
+      } finally {
+        clearTimeout(timer);
+      }
+      expect(Date.now() - started).toBeLessThan(5000);
+      const grandchildPid = Number(readFileSync(pidFile, "utf8").trim());
+      expect(Number.isInteger(grandchildPid) && grandchildPid > 0).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(isAlive(grandchildPid)).toBe(false);
+
+      const noisy = await createMcpEffects([]).spawn({
+        argv: ["sh", "-c", `${JSON.stringify(process.execPath)} -e 'for (let i = 0; i < 6000; i++) console.log("line-" + i + "-" + "x".repeat(220)); console.log("MCP_TAIL_MARKER");'`],
+        cwd: dir,
+        env: { ...process.env } as Record<string, string>,
+        signal: new AbortController().signal,
+        processGroup: true,
+        maxTailBytes: 16 * 1024,
+      });
+      expect(noisy.exitCode).toBe(0);
+      expect(Buffer.byteLength(noisy.stdout, "utf8")).toBeLessThanOrEqual(16 * 1024);
+      expect(noisy.stdout).toContain("MCP_TAIL_MARKER");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

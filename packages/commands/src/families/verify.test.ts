@@ -5,7 +5,7 @@ import path from "node:path";
 import { executeCommand, getVerifyCommandDefinitions, isCoordinatorSeatCommand } from "../index.js";
 import { foldedFamilyToolName } from "../coordinator-seat.js";
 import { spawnProcess } from "../effects/process.js";
-import { runBoundedJourneyCommand } from "./verify.js";
+import { JOURNEY_STREAM_TAIL_BYTES } from "./verify.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
 const tempDirs: string[] = [];
@@ -1549,9 +1549,21 @@ describe("verify command family", () => {
 
   test("verify.journey runs hermetic commands, refuses unit-only probes, records ability-to-fail, and emits memos on failure", async () => {
     const f = fixture();
-    const spawnCalls: Array<{ argv: readonly string[]; cwd: string; env: Readonly<Record<string, string>> }> = [];
+    const spawnCalls: Array<{
+      argv: readonly string[];
+      cwd: string;
+      env: Readonly<Record<string, string>>;
+      processGroup?: boolean;
+      maxTailBytes?: number;
+    }> = [];
     const ctx = invocation(f.root, null, async (req) => {
-      spawnCalls.push({ argv: req.argv, cwd: req.cwd, env: req.env });
+      spawnCalls.push({
+        argv: req.argv,
+        cwd: req.cwd,
+        env: req.env,
+        processGroup: req.processGroup,
+        maxTailBytes: req.maxTailBytes,
+      });
       return spawnProcess(req);
     });
 
@@ -1620,6 +1632,8 @@ describe("verify command family", () => {
       expect(spawnCalls[0]?.cwd).toBe(f.root);
       expect(spawnCalls[0]?.env.MSTAR_HERMETIC).toBe("1");
       expect(spawnCalls[0]?.env.GIT_DIR).toBeUndefined();
+      expect(spawnCalls[0]?.processGroup).toBe(true);
+      expect(spawnCalls[0]?.maxTailBytes).toBe(JOURNEY_STREAM_TAIL_BYTES);
     } finally {
       if (savedGitDir === undefined) delete process.env.GIT_DIR;
       else process.env.GIT_DIR = savedGitDir;
@@ -1651,9 +1665,8 @@ describe("verify command family", () => {
     expect(String((contradicted as { message?: string }).message ?? "")).toContain("--outcome passed");
   });
 
-  test("runBoundedJourneyCommand kills background grandchildren on timeout/abort and bounds noisy stream memory", async () => {
+  test("verify.journey routes through shared spawnProcess with process-group termination and bounded tail", async () => {
     const f = fixture();
-    const pidFile = path.join(f.root, "grandchild.pid");
     const isAlive = (pid: number): boolean => {
       try {
         process.kill(pid, 0);
@@ -1663,87 +1676,110 @@ describe("verify command family", () => {
       }
     };
 
-    const started = Date.now();
-    const timedOut = await runBoundedJourneyCommand({
-      command: `(sleep 60) & echo $! > "${pidFile}"; wait`,
-      cwd: f.root,
-      env: { ...process.env } as Record<string, string>,
-      signal: new AbortController().signal,
-      timeoutMs: 250,
-      killGraceMs: 150,
+    const capturedOptions: Array<{ processGroup?: boolean; maxTailBytes?: number }> = [];
+    const fakeCtx = invocation(f.root, null, async (req) => {
+      capturedOptions.push({ processGroup: req.processGroup, maxTailBytes: req.maxTailBytes });
+      return { exitCode: 0, signal: null, stdout: "ok", stderr: "" };
     });
-    const elapsedMs = Date.now() - started;
-    expect(timedOut.timedOut).toBe(true);
-    expect(elapsedMs).toBeLessThan(5000);
+    const fakeRes = await executeCommand("verify.journey", {
+      workflow: "wf-j-opts",
+      scenario: "S1",
+      command: "echo ok",
+      harness: f.harness,
+    }, fakeCtx);
+    expect(fakeRes.status).toBe("ok");
+    expect(capturedOptions).toEqual([{ processGroup: true, maxTailBytes: JOURNEY_STREAM_TAIL_BYTES }]);
 
-    const grandchildPid = Number(readFileSync(pidFile, "utf8").trim());
-    expect(Number.isInteger(grandchildPid) && grandchildPid > 0).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(isAlive(grandchildPid)).toBe(false);
-
-    const abortPidFile = path.join(f.root, "grandchild-abort.pid");
+    const abortPidFile = path.join(f.root, "journey-grandchild-abort.pid");
     const controller = new AbortController();
+    const journeyCtx: InvocationContext = {
+      ...invocation(f.root, null, spawnProcess),
+      signal: controller.signal,
+    };
+    const started = Date.now();
     const abortTimer = setTimeout(() => controller.abort(new Error("stop")), 150);
     try {
-      const aborted = await runBoundedJourneyCommand({
+      const aborted = await executeCommand("verify.journey", {
+        workflow: "wf-j-abort",
+        scenario: "S1",
         command: `(sleep 60) & echo $! > "${abortPidFile}"; wait`,
-        cwd: f.root,
-        env: { ...process.env } as Record<string, string>,
-        signal: controller.signal,
-        timeoutMs: 10_000,
-        killGraceMs: 150,
-      });
-      expect(aborted.timedOut).toBe(false);
+        harness: f.harness,
+      }, journeyCtx);
+      expect(aborted.code).toBe("command.cancelled");
     } finally {
       clearTimeout(abortTimer);
     }
+    expect(Date.now() - started).toBeLessThan(5000);
     const abortPid = Number(readFileSync(abortPidFile, "utf8").trim());
     expect(Number.isInteger(abortPid) && abortPid > 0).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(isAlive(abortPid)).toBe(false);
 
-    const noisy = await runBoundedJourneyCommand({
+    let capturedNoisyStdout = "";
+    const noisyRes = await executeCommand("verify.journey", {
+      workflow: "wf-j-noisy",
+      scenario: "S1",
       command: `${JSON.stringify(process.execPath)} -e 'for (let i = 0; i < 4000; i++) console.log("line-" + i + "-" + "x".repeat(200)); console.log("TAIL_MARKER");'`,
+      harness: f.harness,
+    }, invocation(f.root, null, async (req) => {
+      const res = await spawnProcess(req);
+      capturedNoisyStdout = res.stdout;
+      return res;
+    }));
+    expect(noisyRes.status).toBe("ok");
+    expect((dataOf(noisyRes) as { exit_code: number }).exit_code).toBe(0);
+    expect(Buffer.byteLength(capturedNoisyStdout, "utf8")).toBeLessThanOrEqual(JOURNEY_STREAM_TAIL_BYTES);
+    expect(capturedNoisyStdout).toContain("TAIL_MARKER");
+
+    const directNoisy = await spawnProcess({
+      argv: ["sh", "-c", `${JSON.stringify(process.execPath)} -e 'for (let i = 0; i < 4000; i++) console.log("line-" + i + "-" + "x".repeat(200)); console.log("TAIL_MARKER");'`],
       cwd: f.root,
       env: { ...process.env } as Record<string, string>,
+      stdinMode: "ignore",
       signal: new AbortController().signal,
-      timeoutMs: 10_000,
-      streamTailBytes: 16 * 1024,
+      processGroup: true,
+      maxTailBytes: 16 * 1024,
     });
-    expect(noisy.exitCode).toBe(0);
-    expect(Buffer.byteLength(noisy.stdout, "utf8")).toBeLessThanOrEqual(16 * 1024);
-    expect(noisy.stdout).toContain("TAIL_MARKER");
+    expect(directNoisy.exitCode).toBe(0);
+    expect(Buffer.byteLength(directNoisy.stdout, "utf8")).toBeLessThanOrEqual(16 * 1024);
+    expect(directNoisy.stdout).toContain("TAIL_MARKER");
+
+    const trapPidFile = path.join(f.root, "trap-grandchild.pid");
+    const trapController = new AbortController();
+    const trapTimer = setTimeout(() => trapController.abort(new Error("caller abort")), 100);
+    try {
+      const trapped = await spawnProcess({
+        argv: ["sh", "-c", `trap '' TERM; (sleep 60) & echo $! > "${trapPidFile}"; sleep 60`],
+        cwd: f.root,
+        env: { ...process.env } as Record<string, string>,
+        stdinMode: "ignore",
+        signal: trapController.signal,
+        processGroup: true,
+        maxTailBytes: 16 * 1024,
+      });
+      expect(trapped.timeout).toBeUndefined();
+    } finally {
+      clearTimeout(trapTimer);
+    }
+    const trapPid = Number(readFileSync(trapPidFile, "utf8").trim());
+    expect(Number.isInteger(trapPid) && trapPid > 0).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(isAlive(trapPid)).toBe(false);
   });
 
-  test("caller abort during a short timeout window never sets timedOut and surfaces command.cancelled", async () => {
+  test("caller abort surfaces command.cancelled before spawning", async () => {
     const f = fixture();
     const preAborted = new AbortController();
     preAborted.abort(new Error("already stopped"));
-    await expect(runBoundedJourneyCommand({
-      command: "sleep 5",
+    await expect(spawnProcess({
+      argv: ["sh", "-c", "sleep 5"],
       cwd: f.root,
       env: { ...process.env } as Record<string, string>,
+      stdinMode: "ignore",
       signal: preAborted.signal,
-      timeoutMs: 100,
-      killGraceMs: 300,
+      processGroup: true,
+      maxTailBytes: 16 * 1024,
     })).rejects.toMatchObject({ code: "command.cancelled" });
-
-    const controller = new AbortController();
-    const abortTimer = setTimeout(() => controller.abort(new Error("caller abort")), 50);
-    try {
-      const result = await runBoundedJourneyCommand({
-        command: `trap '' TERM; sleep 5`,
-        cwd: f.root,
-        env: { ...process.env } as Record<string, string>,
-        signal: controller.signal,
-        timeoutMs: 150,
-        killGraceMs: 400,
-      });
-      expect(result.timedOut).toBe(false);
-      expect(result.errorMessage).toBeUndefined();
-    } finally {
-      clearTimeout(abortTimer);
-    }
 
     const journeyController = new AbortController();
     journeyController.abort(new Error("caller cancelled"));

@@ -1,25 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { constants } from "node:os";
-import { spawnFailure, startDashboard, startView, type CommandEffects } from "@mstar-harness/commands/lazy";
+import { spawnFailure, spawnProcess, startDashboard, startView, type CommandEffects, type ProcessRequest, type ProcessResult } from "@mstar-harness/commands/lazy";
 import { openBrowserBounded } from "../browser-opener.js";
 import { detectInstalledPluginVersion } from "../plugin-version-alignment.js";
 import type { Scope, Target } from "../types.js";
 
-type ProcessRequest = {
-  argv: readonly string[];
-  cwd: string;
-  env: Readonly<Record<string, string>>;
-  stdin?: string;
-  stdinMode?: "inherit" | "ignore";
-  signal: AbortSignal;
-};
-type ProcessResult = {
-  exitCode: number | null;
-  signal: string | null;
-  stdout: string;
-  stderr: string;
-};
 type InputState = { stdin: string | undefined; consumed: boolean; cwd: string; signal: AbortSignal };
 export type McpEffects = CommandEffects & {
   /**
@@ -79,6 +65,9 @@ function spawnBounded(request: ProcessRequest): Promise<ProcessResult> {
   if (request.argv.length === 0) return Promise.reject(new TypeError("process argv must include an executable"));
   if (request.stdin !== undefined && Buffer.byteLength(request.stdin) > MAX_STREAM_BYTES) {
     return Promise.reject(Object.assign(new Error(`child stdin exceeds ${MAX_STREAM_BYTES} bytes`), { code: "command.invalid-input" }));
+  }
+  if (request.processGroup === true || request.maxTailBytes !== undefined) {
+    return spawnProcess(request);
   }
   return new Promise((resolve, reject) => {
     let child: ChildProcess;

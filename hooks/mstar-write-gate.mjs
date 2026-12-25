@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-xssvqbrk.js
+// packages/engine/dist/chunks/index-m2zpds8f.js
 import { existsSync, mkdirSync, readFileSync as readFileSync2, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve as resolve2 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -529,6 +529,23 @@ function checkoutRootOrFailure2(startDir, opts = {}) {
     return { root: null, failed: !notARepository };
   }
 }
+function parseDenyImportRule2(raw) {
+  const trimmed = raw.trim();
+  const parts = trimmed.split("->");
+  if (parts.length !== 2) {
+    const detail = parts.length === 1 ? 'missing "->"' : 'contains multiple ambiguous "->" separators';
+    throw new ArchitectureConfigError2("architecture.invalid-rule", `architecture.invalid-rule: [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2}="${trimmed}" is invalid (${detail}); expected <from>-><to> (example: deny_import=packages/engine/src/kernel/**->packages/cli/**)`, `Write [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2} as <from>-><to> with a single "->" separator in .mstarc (for example: deny_import=packages/engine/src/kernel/**->packages/cli/**).`);
+  }
+  const from = parts[0].trim().replace(/\\/g, "/");
+  const to = parts[1].trim().replace(/\\/g, "/");
+  if (from === "" || to === "") {
+    throw new ArchitectureConfigError2("architecture.invalid-rule", `architecture.invalid-rule: [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2}="${trimmed}" is invalid (both sides of "->" must be non-empty); expected <from>-><to> (example: deny_import=packages/engine/src/kernel/**->packages/cli/**)`, `Provide non-empty <from> and <to> globs around "->" for [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2} in .mstarc (for example: deny_import=packages/engine/src/kernel/**->packages/cli/**).`);
+  }
+  return { from, to, raw: trimmed };
+}
+function stripInlineComment(value) {
+  return value.replace(/\s+;.*$/, "").trim();
+}
 function parseMstarc2(text, options = {}) {
   let section = null;
   const out = {};
@@ -538,6 +555,9 @@ function parseMstarc2(text, options = {}) {
   let collaborationConfigured = false;
   const language = {};
   let languageConfigured = false;
+  const testing = {};
+  let testingConfigured = false;
+  const denyImport = [];
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (line === "" || line.startsWith("#") || line.startsWith(";"))
@@ -598,6 +618,42 @@ function parseMstarc2(text, options = {}) {
       }
       continue;
     }
+    if (section === TESTING_SECTION2) {
+      const eq = line.indexOf("=");
+      if (eq === -1)
+        continue;
+      const key = line.slice(0, eq).trim();
+      const value = stripInlineComment(line.slice(eq + 1));
+      if (key === "" || value === "")
+        continue;
+      if (key === MSTARC_TESTING_RATCHET_KEY2) {
+        if (!TESTING_RATCHET_MODES2.includes(value)) {
+          throw new TestingConfigError2("testing.invalid-value", `testing.invalid-value: [testing] ${MSTARC_TESTING_RATCHET_KEY2}="${value}" is invalid; allowed values are ${TESTING_RATCHET_MODES2.join(", ")} (example: ratchet=warn)`, `Set [testing] ${MSTARC_TESTING_RATCHET_KEY2} to one of: ${TESTING_RATCHET_MODES2.join(", ")} in .mstarc (for example: ratchet=warn).`);
+        }
+        testing.ratchet = value;
+        testingConfigured = true;
+      } else if (key === MSTARC_TESTING_INVARIANT_PATHS_KEY2) {
+        const paths = value.split(",").map((entry) => entry.trim().replace(/\\/g, "/")).filter((entry) => entry !== "");
+        if (paths.length > 0) {
+          testing.invariantPaths = paths;
+          testingConfigured = true;
+        }
+      }
+      continue;
+    }
+    if (section === ARCHITECTURE_SECTION2) {
+      const eq = line.indexOf("=");
+      if (eq === -1)
+        continue;
+      const key = line.slice(0, eq).trim();
+      const value = stripInlineComment(line.slice(eq + 1));
+      if (key === "" || value === "")
+        continue;
+      if (key === MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2) {
+        denyImport.push(parseDenyImportRule2(value));
+      }
+      continue;
+    }
     if (section !== MSTARC_SECTION2)
       continue;
     const eq = line.indexOf("=");
@@ -624,6 +680,10 @@ function parseMstarc2(text, options = {}) {
     out.collaboration = collaboration;
   if (languageConfigured)
     out.language = language;
+  if (testingConfigured)
+    out.testing = testing;
+  if (denyImport.length > 0)
+    out.architecture = { denyImport };
   return out;
 }
 function isFile(file) {
@@ -3947,7 +4007,7 @@ function isDirectory2(dir) {
     return false;
   }
 }
-var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX, GIT_SHA, HASH_RE, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "linear", LINEAR_MAPPING_SECTION2 = "linear.mapping", COLLABORATION_SECTION2 = "collaboration", LANGUAGE_SECTION2 = "language", MSTARC_TRACKED_LANG_KEY2 = "tracked", MSTARC_PROCESS_LANG_KEY2 = "process", TRACKED_LANGUAGES2, PROCESS_LANGUAGES2, LanguageConfigError2, MSTARC_PLAN_DIR_KEY2 = "plan_dir", MSTARC_SDD_DIR_KEY2 = "sdd_dir", MSTARC_ITERATION_DIR_KEY2 = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir", MSTARC_SPECS_DIR_KEY2 = "specs_dir", MSTARC_ADR_DIR_KEY2 = "adr_dir", MSTARC_WORKFLOW_DIR_KEY2 = "workflow_dir", MSTARC_NOTES_DIR_KEY2 = "notes_dir", RETIRED_PROJECT_DIR_KEY = "project_dir", HarnessLayoutKeyRetiredError2, MSTARC_REVIEW_DIR_KEY2 = "review_dir", MSTARC_ENFORCEMENT_KEY2 = "enforcement", CONFIG_KEYS, DocumentFrontmatterError2, BARE_KEY, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
+var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX, GIT_SHA, HASH_RE, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "linear", LINEAR_MAPPING_SECTION2 = "linear.mapping", COLLABORATION_SECTION2 = "collaboration", LANGUAGE_SECTION2 = "language", MSTARC_TRACKED_LANG_KEY2 = "tracked", MSTARC_PROCESS_LANG_KEY2 = "process", TRACKED_LANGUAGES2, PROCESS_LANGUAGES2, LanguageConfigError2, TESTING_SECTION2 = "testing", MSTARC_TESTING_RATCHET_KEY2 = "ratchet", MSTARC_TESTING_INVARIANT_PATHS_KEY2 = "invariant_paths", TESTING_RATCHET_MODES2, TestingConfigError2, ARCHITECTURE_SECTION2 = "architecture", MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2 = "deny_import", ArchitectureConfigError2, MSTARC_PLAN_DIR_KEY2 = "plan_dir", MSTARC_SDD_DIR_KEY2 = "sdd_dir", MSTARC_ITERATION_DIR_KEY2 = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir", MSTARC_SPECS_DIR_KEY2 = "specs_dir", MSTARC_ADR_DIR_KEY2 = "adr_dir", MSTARC_WORKFLOW_DIR_KEY2 = "workflow_dir", MSTARC_NOTES_DIR_KEY2 = "notes_dir", RETIRED_PROJECT_DIR_KEY = "project_dir", HarnessLayoutKeyRetiredError2, MSTARC_REVIEW_DIR_KEY2 = "review_dir", MSTARC_ENFORCEMENT_KEY2 = "enforcement", CONFIG_KEYS, DocumentFrontmatterError2, BARE_KEY, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
   inst.name = "$ZodError";
   _issuesDesc.value = def;
   Object.defineProperty(inst, "issues", _issuesDesc);
@@ -4523,7 +4583,7 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_xssvqbrk = __esm(() => {
+var init_index_m2zpds8f = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -4550,6 +4610,27 @@ var init_index_xssvqbrk = __esm(() => {
       this.code = code;
       this.recovery = recovery;
       this.name = "LanguageConfigError";
+    }
+  };
+  TESTING_RATCHET_MODES2 = ["warn", "error", "off"];
+  TestingConfigError2 = class TestingConfigError2 extends Error {
+    code;
+    recovery;
+    constructor(code, message, recovery) {
+      super(message);
+      this.code = code;
+      this.recovery = recovery;
+      this.name = "TestingConfigError";
+    }
+  };
+  ArchitectureConfigError2 = class ArchitectureConfigError2 extends Error {
+    code;
+    recovery;
+    constructor(code, message, recovery) {
+      super(message);
+      this.code = code;
+      this.recovery = recovery;
+      this.name = "ArchitectureConfigError";
     }
   };
   HarnessLayoutKeyRetiredError2 = class HarnessLayoutKeyRetiredError2 extends Error {
@@ -7611,7 +7692,7 @@ end;
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-5ahwz2nd.js
+// packages/engine/dist/chunks/index-x714xgqx.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -10389,8 +10470,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_GITHUB_PROVIDER_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_V12_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_V13, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_5ahwz2nd = __esm(() => {
-  init_index_xssvqbrk();
+var init_index_x714xgqx = __esm(() => {
+  init_index_m2zpds8f();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -11809,7 +11890,7 @@ end;
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-9dpxsc85.js
+// packages/engine/dist/chunks/index-tantmj5k.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -11922,9 +12003,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_9dpxsc85 = __esm(() => {
-  init_index_xssvqbrk();
-  init_index_5ahwz2nd();
+var init_index_tantmj5k = __esm(() => {
+  init_index_m2zpds8f();
+  init_index_x714xgqx();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -11934,10 +12015,10 @@ var init_index_9dpxsc85 = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-z2j8a6zz.js
+// packages/engine/dist/chunks/index-q0p3msjh.js
 var uuidId2, githubId2, remoteProviderRecordId2, githubOwner2, githubRepo2, sha256Digest2, issueRef2, moveHandoffDocumentSchema2;
-var init_index_z2j8a6zz = __esm(() => {
-  init_index_xssvqbrk();
+var init_index_q0p3msjh = __esm(() => {
+  init_index_m2zpds8f();
   uuidId2 = string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
   githubId2 = string().regex(/^[1-9][0-9]{0,19}$/, "a canonical base-10 GitHub numeric id");
   remoteProviderRecordId2 = union([uuidId2, githubId2]);
@@ -11975,7 +12056,7 @@ var init_index_z2j8a6zz = __esm(() => {
   }).strict();
 });
 
-// packages/engine/dist/chunks/index-sh02fq2d.js
+// packages/engine/dist/chunks/index-ab8wjt2b.js
 function checkMatchesProviderId(provider, value, field, ctx, path) {
   const schema = provider === "github" ? githubId2 : uuidId2;
   if (!schema.safeParse(value).success) {
@@ -11987,11 +12068,11 @@ function checkMatchesProviderId(provider, value, field, ctx, path) {
   }
 }
 var ZodIssueCode, ZodFirstPartyTypeKind, gitObjectId, rfc3339, audiencePolicy, linearProviderScope, githubProviderScope, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome, scopeCheck, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord, transitionRecord, relationRecord, provenanceKinds, provenanceRecord, subjectHistory, issueSubject, portableSubject, remoteIssue, milestoneDocument, snapshotProjectDocument, remoteSnapshotSchema2, frozenEvent, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, remoteAdoptionDocumentSchema2, confirmedOutcome, unconfirmedOutcome, observedConflictRecord, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema2, remoteReconcileDocumentSchema2, migrationIssueDocument, remoteMigrationManifestSchema2, remoteBatchReceiptDocumentSchema2, remoteResolutionDocumentSchema2, remoteForkObservationDocumentSchema2, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, TERMINAL, INSTANT_SECONDS_END;
-var init_index_sh02fq2d = __esm(() => {
-  init_index_xssvqbrk();
-  init_index_z2j8a6zz();
-  init_index_5ahwz2nd();
-  init_index_9dpxsc85();
+var init_index_ab8wjt2b = __esm(() => {
+  init_index_m2zpds8f();
+  init_index_q0p3msjh();
+  init_index_x714xgqx();
+  init_index_tantmj5k();
   ZodIssueCode = {
     invalid_type: "invalid_type",
     too_big: "too_big",
@@ -12338,11 +12419,11 @@ var init_index_sh02fq2d = __esm(() => {
   INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 
-// packages/engine/dist/chunks/index-f7z53y73.js
+// packages/engine/dist/chunks/index-ffadh88g.js
 var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, ISSUE_WRITE_SEATS, ISSUE_WRITE_SEAT_LIST, OTHER_RETIRED_DISPOSITION_SQL, MILESTONE_TRANSITIONS2;
-var init_index_f7z53y73 = __esm(() => {
-  init_index_xssvqbrk();
-  init_index_5ahwz2nd();
+var init_index_ffadh88g = __esm(() => {
+  init_index_m2zpds8f();
+  init_index_x714xgqx();
   DISPOSITIONS = vocabularyMap2(ISSUE_DISPOSITIONS2);
   ISSUE_KIND_MAP = vocabularyMap2(ISSUE_KINDS2);
   ISSUE_SEVERITY_MAP = vocabularyMap2(ISSUE_SEVERITIES2);
@@ -12358,13 +12439,13 @@ var init_index_f7z53y73 = __esm(() => {
   };
 });
 
-// packages/engine/dist/chunks/index-z0mt1d0r.js
-var init_index_z0mt1d0r = __esm(() => {
-  init_index_xssvqbrk();
-  init_index_5ahwz2nd();
-  init_index_9dpxsc85();
-  init_index_sh02fq2d();
-  init_index_f7z53y73();
+// packages/engine/dist/chunks/index-bv9vj0tx.js
+var init_index_bv9vj0tx = __esm(() => {
+  init_index_m2zpds8f();
+  init_index_x714xgqx();
+  init_index_tantmj5k();
+  init_index_ab8wjt2b();
+  init_index_ffadh88g();
 });
 
 // hooks/src/mstar-write-gate.ts
@@ -12426,16 +12507,16 @@ function displaySafe(text) {
 }
 
 // packages/engine/dist/domains/workflow/index.js
-init_index_xssvqbrk();
-init_index_5ahwz2nd();
+init_index_m2zpds8f();
+init_index_x714xgqx();
 
-// packages/engine/dist/chunks/index-deb9pjd3.js
-init_index_xssvqbrk();
-init_index_5ahwz2nd();
-init_index_9dpxsc85();
+// packages/engine/dist/chunks/index-4ytt2037.js
+init_index_m2zpds8f();
+init_index_x714xgqx();
+init_index_tantmj5k();
 
-// packages/engine/dist/chunks/index-ve6f8acb.js
-init_index_xssvqbrk();
+// packages/engine/dist/chunks/index-0b7ct2qv.js
+init_index_m2zpds8f();
 var GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
 var GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
 var TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
@@ -12456,10 +12537,10 @@ var TRACE_SEPARATOR_REFUSAL = {
   }
 };
 
-// packages/engine/dist/chunks/index-npcrdahp.js
-init_index_xssvqbrk();
+// packages/engine/dist/chunks/index-gh8yhex9.js
+init_index_m2zpds8f();
 
-// packages/engine/dist/chunks/index-deb9pjd3.js
+// packages/engine/dist/chunks/index-4ytt2037.js
 import { existsSync as existsSync4, readFileSync as readFileSync6, readdirSync as readdirSync2, realpathSync as realpathSync4 } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, relative as relative4, resolve as resolve24, sep as sep32 } from "node:path";
@@ -13280,7 +13361,7 @@ function validateLockedPathsManifestObject2(parsed) {
 var JOURNEY_MAX_BUFFER_BYTES2 = 10 * 1024 * 1024;
 
 // packages/engine/dist/domains/workflow/index.js
-init_index_9dpxsc85();
+init_index_tantmj5k();
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 import { existsSync as existsSync33, readFileSync as readFileSync23 } from "node:fs";
 var invocation = new AsyncLocalStorage3;
@@ -13420,21 +13501,21 @@ var DROPPED_KEYS = ["bytes", "lines", "records", "historical", "unrecognized"];
 var DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
 
 // packages/engine/dist/application/index.js
-init_index_xssvqbrk();
-init_index_5ahwz2nd();
-init_index_9dpxsc85();
-init_index_sh02fq2d();
-init_index_z2j8a6zz();
-init_index_f7z53y73();
-init_index_z0mt1d0r();
+init_index_m2zpds8f();
+init_index_x714xgqx();
+init_index_tantmj5k();
+init_index_ab8wjt2b();
+init_index_q0p3msjh();
+init_index_ffadh88g();
+init_index_bv9vj0tx();
 
-// packages/engine/dist/chunks/index-qrf9qy3d.js
-init_index_xssvqbrk();
+// packages/engine/dist/chunks/index-j048q09y.js
+init_index_m2zpds8f();
 var MAX_DOCUMENT_BYTES2 = 1024 * 1024;
 var NO_PATHS = new Set;
 
-// packages/engine/dist/chunks/index-2n35sw3c.js
-init_index_xssvqbrk();
+// packages/engine/dist/chunks/index-nzb5d4z1.js
+init_index_m2zpds8f();
 var RULES = [
   { category: "exact-pin", re: new RegExp(String.raw`["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'](v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)["']`, "g"), name: (match) => match[1] },
   { category: "range", re: /["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'][\^~]=?\s?(v?\d+\.\d+(?:\.\d+)*)["']/g, name: (match) => match[1] },
@@ -13490,14 +13571,14 @@ var SCENARIO_RESULT_FIELDS = ["Contract result", "Prototype result"];
 var SCENARIO_FIELD_NAMES = [...SCENARIO_BASELINE_FIELDS, ...SCENARIO_RESULT_FIELDS, "Artifact"];
 var SCENARIO_FIELD_KEYS = new Map(SCENARIO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
 
-// packages/engine/dist/chunks/index-7qkcyjdf.js
-init_index_xssvqbrk();
-init_index_5ahwz2nd();
+// packages/engine/dist/chunks/index-nc9atb8k.js
+init_index_m2zpds8f();
+init_index_x714xgqx();
 
-// packages/engine/dist/chunks/index-ah7rwxva.js
-init_index_xssvqbrk();
-init_index_5ahwz2nd();
-init_index_sh02fq2d();
+// packages/engine/dist/chunks/index-d6jpasmh.js
+init_index_m2zpds8f();
+init_index_x714xgqx();
+init_index_ab8wjt2b();
 
 // packages/engine/dist/application/index.js
 var COMPASS_READ_LIMIT_BYTES = 1 << 20;
