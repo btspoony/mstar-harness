@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { initializeStore } from "@mstar-harness/engine/kernel";
@@ -269,6 +269,46 @@ describe("persist command family", () => {
     expect(stored.status).toBe("ok");
     const checked = await definition("persist.get").execute({ kind: "json", key: arbitraryPath, validate: true }, context);
     expect(checked).toMatchObject({ status: "ok", data: { validation: "parse-only", payload: { anything: [1, true] } } });
+  });
+
+  test("persist.get --validate checks stored review docs, leaves unvalidated reads raw, and refuses misses", async () => {
+    const { harness, context } = setup();
+    const reviewDir = join(harness, "sdd", "_reviews");
+    mkdirSync(reviewDir, { recursive: true });
+    writeFileSync(join(reviewDir, "bad-review.json"), JSON.stringify({ ...REVIEW, verdict: "approve" }));
+    const invalid = await definition("persist.get").execute({ kind: "review", key: "bad-review", validate: true }, context);
+    expect(invalid).toMatchObject({ status: "refused" });
+    expect(invalid.message).toContain("refusing to persist invalid review document");
+
+    const raw = await definition("persist.get").execute({ kind: "review", key: "bad-review" }, context);
+    expect(raw).toMatchObject({ status: "ok", data: { payload: { ...REVIEW, verdict: "approve" } } });
+
+    const miss = await definition("persist.get").execute({ kind: "review", key: "no-such-review", validate: true }, context);
+    expect(miss).toMatchObject({ status: "refused", code: "persist.not-found" });
+    expect(miss.message).toContain("no stored document");
+  });
+
+  test("injected store capability probes refuse missing list/delete and route delete refs", async () => {
+    const { root, context } = setup();
+    const minimalModule = join(root, "minimal-store.mjs");
+    writeFileSync(minimalModule, "export function createArtifactStore() { return { async put() {}, async get() { return undefined; } }; }\n");
+    const noList = await definition("persist.list").execute({ kind: "review", store: minimalModule }, context);
+    expect(noList).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(noList.message).toContain("store does not support list");
+
+    const noDelete = await definition("persist.delete").execute({ kind: "review", key: "r-1", store: minimalModule }, context);
+    expect(noDelete).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(noDelete.message).toContain("store does not support delete");
+
+    const recordFile = join(root, "deleted-ref.json");
+    const deletingModule = join(root, "deleting-store.mjs");
+    writeFileSync(
+      deletingModule,
+      `import { writeFileSync } from "node:fs";\nexport function createArtifactStore() { return { async put() {}, async get() { return undefined; }, async delete(ref) { writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify({ kind: ref.kind, key: ref.key })); } }; }\n`,
+    );
+    const deleted = await definition("persist.delete").execute({ kind: "review", key: "review-abc", store: deletingModule }, context);
+    expect(deleted).toMatchObject({ status: "ok", data: { deleted: true, kind: "review", key: "review-abc" } });
+    expect(JSON.parse(readFileSync(recordFile, "utf8"))).toEqual({ kind: "review", key: "review-abc" });
   });
 
   test("persist.list outcome carries navigation against an isolated root", async () => {

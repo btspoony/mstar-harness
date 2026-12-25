@@ -96,15 +96,15 @@ function validSnapshot(overrides: Record<string, unknown> = {}): Record<string, 
 }
 
 
-describe("validateWorkflowSnapshot — schema basics", () => {
-  test("valid terminal iteration snapshot with compass ref + execution_policy + verbatim legacy rows passes", () => {
-    const result = validateWorkflowSnapshot(validSnapshot());
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
-  });
+function omit(key: string): Record<string, unknown> {
+  const { [key]: _dropped, ...rest } = validSnapshot();
+  return rest;
+}
 
-  test("valid active plan snapshot with row metadata scope and no ended_at passes", () => {
-    const snapshot = validSnapshot({
+describe("validateWorkflowSnapshot — schema basics", () => {
+  test("valid terminal iteration and active plan snapshots pass", () => {
+    expect(validateWorkflowSnapshot(validSnapshot())).toEqual({ ok: true, violations: [] });
+    const active = validSnapshot({
       type: "plan",
       status: "running",
       ended_at: undefined,
@@ -125,144 +125,72 @@ describe("validateWorkflowSnapshot — schema basics", () => {
         target_branch: "spec_integration_branch",
       },
     });
-    const result = validateWorkflowSnapshot(snapshot);
-    expect(result.ok).toBe(true);
-    expect(result.violations).toEqual([]);
+    expect(validateWorkflowSnapshot(active)).toEqual({ ok: true, violations: [] });
   });
 
-  test("non-object input is rejected", () => {
-    expectViolations(validateWorkflowSnapshot(null), "workflow.snapshot.invalid");
-    expectViolations(validateWorkflowSnapshot("nope"), "workflow.snapshot.invalid");
-    expectViolations(validateWorkflowSnapshot([]), "workflow.snapshot.invalid");
+  test.each<[string, unknown, string]>([
+    ["null root", null, "workflow.snapshot.invalid"],
+    ["string root", "nope", "workflow.snapshot.invalid"],
+    ["array root", [], "workflow.snapshot.invalid"],
+    ["missing schema_version", omit("schema_version"), "workflow.snapshot.missing-schema-version"],
+    ["schema_version !== 1", validSnapshot({ schema_version: 2 }), "workflow.snapshot.invalid-schema-version"],
+    ["reserved top-level version", validSnapshot({ version: 2 }), "workflow.snapshot.reserved-version"],
+    ["missing id", omit("id"), "workflow.snapshot.missing-id"],
+    ["empty id", validSnapshot({ id: "" }), "workflow.snapshot.invalid-id"],
+    ["numeric id", validSnapshot({ id: 42 }), "workflow.snapshot.invalid-id"],
+    ["missing type", omit("type"), "workflow.snapshot.missing-type"],
+    ["invalid type", validSnapshot({ type: "project" }), "workflow.snapshot.invalid-type"],
+    ["missing status", omit("status"), "workflow.snapshot.missing-status"],
+    ["invalid status", validSnapshot({ status: "archived" }), "workflow.snapshot.invalid-status"],
+    ["missing started_at", omit("started_at"), "workflow.snapshot.missing-started-at"],
+    ["empty started_at", validSnapshot({ started_at: "" }), "workflow.snapshot.invalid-started-at"],
+    ["missing updated_at", omit("updated_at"), "workflow.snapshot.missing-updated-at"],
+    ["numeric updated_at", validSnapshot({ updated_at: 5 }), "workflow.snapshot.invalid-updated-at"],
+    ["numeric phase", validSnapshot({ phase: 7 }), "workflow.snapshot.invalid-phase"],
+    ["missing plans", omit("plans"), "workflow.snapshot.missing-plans"],
+    ["non-array plans", validSnapshot({ plans: {} }), "workflow.snapshot.invalid-plans"],
+    ["plan row missing id", validSnapshot({ plans: [legacyRow({ id: undefined, plan_id: undefined })] }), "status.plan-row.missing-id"],
+    ["non-object execution_policy", validSnapshot({ execution_policy: "serial" }), "workflow.snapshot.invalid-execution-policy"],
+    ["empty branch.base", validSnapshot({ branch: { base: "" } }), "workflow.snapshot.invalid-branch"],
+    ["non-object branch", validSnapshot({ branch: "main" }), "workflow.snapshot.invalid-branch"],
+    ["retired legacy_metadata", validSnapshot({ legacy_metadata: { program_roadmap: "roadmap.md" } }), "workflow.snapshot.retired-legacy-metadata"],
+    ["empty compass_ref", validSnapshot({ compass_ref: "" }), "workflow.snapshot.invalid-compass-ref"],
+  ])("rejects %s", (_label, input, code) => {
+    expectViolations(validateWorkflowSnapshot(input), code);
   });
 
-  test("schema_version is required and must be 1", () => {
-    const { schema_version: _dropped, ...noVersion } = validSnapshot();
-    expectViolations(validateWorkflowSnapshot(noVersion), "workflow.snapshot.missing-schema-version");
-    expectViolations(
-      validateWorkflowSnapshot(validSnapshot({ schema_version: 2 })),
-      "workflow.snapshot.invalid-schema-version",
-    );
-  });
-
-  test("top-level version is rejected — reserved for the root-file discriminator ", () => {
-    expectViolations(
-      validateWorkflowSnapshot(validSnapshot({ version: 2 })),
-      "workflow.snapshot.reserved-version",
-    );
-  });
-
-  test("id is required and must be a non-empty string", () => {
-    const { id: _dropped, ...noId } = validSnapshot();
-    expectViolations(validateWorkflowSnapshot(noId), "workflow.snapshot.missing-id");
-    expectViolations(validateWorkflowSnapshot(validSnapshot({ id: "" })), "workflow.snapshot.invalid-id");
-    expectViolations(validateWorkflowSnapshot(validSnapshot({ id: 42 })), "workflow.snapshot.invalid-id");
-  });
-
-  test("type is required and must be plan | iteration", () => {
-    const { type: _dropped, ...noType } = validSnapshot();
-    expectViolations(validateWorkflowSnapshot(noType), "workflow.snapshot.missing-type");
-    expectViolations(validateWorkflowSnapshot(validSnapshot({ type: "project" })), "workflow.snapshot.invalid-type");
-  });
-
-  test("status is required and must be one of the lifecycle enum", () => {
-    const { status: _dropped, ...noStatus } = validSnapshot();
-    expectViolations(validateWorkflowSnapshot(noStatus), "workflow.snapshot.missing-status");
-    expectViolations(validateWorkflowSnapshot(validSnapshot({ status: "archived" })), "workflow.snapshot.invalid-status");
+  test("accepts valid enum, optional, opaque, and verbatim row fields", () => {
     for (const status of ["running", "paused", "completed", "failed", "stopped"]) {
       expect(validateWorkflowSnapshot(validSnapshot({ status })).ok).toBe(true);
     }
-  });
-
-  test("started_at and updated_at are required non-empty strings", () => {
-    const { started_at: _dropped, ...noStarted } = validSnapshot();
-    expectViolations(validateWorkflowSnapshot(noStarted), "workflow.snapshot.missing-started-at");
-    expectViolations(validateWorkflowSnapshot(validSnapshot({ started_at: "" })), "workflow.snapshot.invalid-started-at");
-    const { updated_at: _dropped2, ...noUpdated } = validSnapshot();
-    expectViolations(validateWorkflowSnapshot(noUpdated), "workflow.snapshot.missing-updated-at");
-    expectViolations(validateWorkflowSnapshot(validSnapshot({ updated_at: 5 })), "workflow.snapshot.invalid-updated-at");
-  });
-
-  test("phase is optional and free-form string", () => {
     expect(validateWorkflowSnapshot(validSnapshot({ phase: undefined })).ok).toBe(true);
-    expectViolations(validateWorkflowSnapshot(validSnapshot({ phase: 7 })), "workflow.snapshot.invalid-phase");
-  });
-
-  test("plans is required and must be an array of legacy plan rows", () => {
-    const { plans: _dropped, ...noPlans } = validSnapshot();
-    expectViolations(validateWorkflowSnapshot(noPlans), "workflow.snapshot.missing-plans");
-    expectViolations(validateWorkflowSnapshot(validSnapshot({ plans: {} })), "workflow.snapshot.invalid-plans");
-    expectViolations(validateWorkflowSnapshot(validSnapshot({ plans: [legacyRow({ id: undefined, plan_id: undefined })] })), "status.plan-row.missing-id");
-  });
-
-  test("unknown row fields are preserved on the row, never re-bucketed", () => {
+    expect(validateWorkflowSnapshot(validSnapshot({ execution_policy: { plan_parallelism: "serial", worktree_mode: "waived", push_policy: 42 } })).ok).toBe(true);
+    expect(validateWorkflowSnapshot(validSnapshot({ branch: undefined })).ok).toBe(true);
+    expect(validateWorkflowSnapshot(validSnapshot({ branch: { base: "main" } })).ok).toBe(true);
     const row = legacyRow({ custom_field: { nested: [1, 2] }, task_commits: ["a", "b"], notes: ["x"] });
     const snapshot = validSnapshot({ plans: [row] });
     expect(validateWorkflowSnapshot(snapshot).ok).toBe(true);
-    // The validator must not move or drop unknown row fields — the row passes
-    // through verbatim (writer round-trip is asserted in the writer describe).
     expect(snapshot.plans[0]).toEqual(row);
   });
 
-  test("execution_policy keys are accepted-but-opaque (no semantic gate)", () => {
-    expect(
-      validateWorkflowSnapshot(
-        validSnapshot({ execution_policy: { plan_parallelism: "serial", worktree_mode: "waived", push_policy: 42 } }),
-      ).ok,
-    ).toBe(true);
-    expectViolations(
-      validateWorkflowSnapshot(validSnapshot({ execution_policy: "serial" })),
-      "workflow.snapshot.invalid-execution-policy",
-    );
-  });
-
-  test("branch anchors are optional objects with non-empty string keys", () => {
-    expect(validateWorkflowSnapshot(validSnapshot({ branch: undefined })).ok).toBe(true);
-    expect(validateWorkflowSnapshot(validSnapshot({ branch: { base: "main" } })).ok).toBe(true);
-    expectViolations(
-      validateWorkflowSnapshot(validSnapshot({ branch: { base: "" } })),
-      "workflow.snapshot.invalid-branch",
-    );
-    expectViolations(
-      validateWorkflowSnapshot(validSnapshot({ branch: "main" })),
-      "workflow.snapshot.invalid-branch",
-    );
-  });
-
-  test("an ACTIVE snapshot refuses ANY branch.integration property; terminal history stays unvalidated", () => {
+  test("active snapshot refuses any branch.integration property while terminal history stays unvalidated", () => {
     const active = (branch: Record<string, unknown>): Record<string, unknown> => {
       const { ended_at: _ended, ...rest } = validSnapshot({ status: "running", branch });
       return rest;
     };
     for (const integration of ["iteration/legacy", "", 42, null]) {
-      expectViolations(
-        validateWorkflowSnapshot(active({ base: "main", integration, target: "main" })),
-        "workflow.snapshot.retired-integration-anchor",
-      );
+      expectViolations(validateWorkflowSnapshot(active({ base: "main", integration, target: "main" })), "workflow.snapshot.retired-integration-anchor");
     }
-    expect(validateWorkflowSnapshot(validSnapshot({ branch: { base: "main", integration: "", target: "main" } })).ok).toBe(true);
-    expect(validateWorkflowSnapshot(validSnapshot({ branch: { base: "main", integration: 42, target: "main" } })).ok).toBe(true);
-  });
-
-  test("retired legacy_metadata is refused and compass_ref is shape-checked", () => {
-    expectViolations(
-      validateWorkflowSnapshot(validSnapshot({ legacy_metadata: { program_roadmap: "roadmap.md" } })),
-      "workflow.snapshot.retired-legacy-metadata",
-    );
-    expectViolations(
-      validateWorkflowSnapshot(validSnapshot({ compass_ref: "" })),
-      "workflow.snapshot.invalid-compass-ref",
-    );
+    for (const integration of ["", 42]) {
+      expect(validateWorkflowSnapshot(validSnapshot({ branch: { base: "main", integration, target: "main" } })).ok).toBe(true);
+    }
   });
 });
 
 describe("validateWorkflowSnapshot — delivery worktree path (canonical member, v1 read alias, conflict)", () => {
-  test("canonical delivery_worktree_path is accepted when non-empty and absolute", () => {
+  test("canonical delivery_worktree_path accepts absent or absolute path and rejects invalid values as high severity", () => {
     expect(validateWorkflowSnapshot(validSnapshot({ delivery_worktree_path: undefined })).ok).toBe(true);
     expect(validateWorkflowSnapshot(validSnapshot()).ok).toBe(true);
-  });
-
-  test("empty / relative / non-string canonical path → workflow.snapshot.invalid-delivery-worktree-path (high)", () => {
     for (const bad of ["", "relative/path", "./rel", 42]) {
       const result = validateWorkflowSnapshot(validSnapshot({ delivery_worktree_path: bad }));
       expectViolations(result, "workflow.snapshot.invalid-delivery-worktree-path");
@@ -270,20 +198,12 @@ describe("validateWorkflowSnapshot — delivery worktree path (canonical member,
     }
   });
 
-  test("retired control_worktree_path is a failing gate with no compatibility alias", () => {
+  test("retired control_worktree_path is refused both alone and beside the canonical member", () => {
     const { delivery_worktree_path: _canonical, ...legacyOnly } = validSnapshot();
-    const legacy = { ...legacyOnly, control_worktree_path: "/tmp/mstar-fixture/harness" };
-    const result = validateWorkflowSnapshot(legacy);
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toContain("workflow.snapshot.retired-worktree-path");
-    expect(result.violations.find((v) => v.code === "workflow.snapshot.retired-worktree-path")?.severity).toBe("high");
-  });
-
-  test("a retired control_worktree_path beside the canonical member is refused", () => {
-    const both = validSnapshot({ control_worktree_path: "/tmp/mstar-fixture/harness" });
-    const result = validateWorkflowSnapshot(both);
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toContain("workflow.snapshot.retired-worktree-path");
+    const alone = validateWorkflowSnapshot({ ...legacyOnly, control_worktree_path: "/tmp/mstar-fixture/harness" });
+    expectViolations(alone, "workflow.snapshot.retired-worktree-path");
+    expect(alone.violations.find((v) => v.code === "workflow.snapshot.retired-worktree-path")?.severity).toBe("high");
+    expectViolations(validateWorkflowSnapshot(validSnapshot({ control_worktree_path: "/tmp/mstar-fixture/harness" })), "workflow.snapshot.retired-worktree-path");
   });
 });
 
@@ -534,63 +454,22 @@ function recoveredSnapshot(overrides: Record<string, unknown> = {}): Record<stri
 describe("prepare coordinator recovery audit schema", () => {
   test("prepare coordinator recovery audit entries are validated strictly by the snapshot schema owner", () => {
     expect(validateWorkflowSnapshot(recoveredSnapshot()).ok).toBe(true);
-
-    const cases: ReadonlyArray<{ name: string; document: Record<string, unknown>; code: string }> = [
-      {
-        name: "a missing operation id",
-        document: recoveredSnapshot({
-          coordination: { coordinator: { session_id: "s", session_file: "/fixture/s.json", bound_at: "2026-09-21" }, identity_recoveries: [recoveryEntry({ operation_id: "" })] },
-        }),
-        code: "coordination.recovery.field",
-      },
-      {
-        name: "a request hash that is not a bare sha256 digest",
-        document: recoveredSnapshot({
-          coordination: { coordinator: { session_id: "s", session_file: "/fixture/s.json", bound_at: "2026-09-21" }, identity_recoveries: [recoveryEntry({ request_hash: "sha256:short" })] },
-        }),
-        code: "coordination.recovery.hash",
-      },
-      {
-        name: "a malformed version token",
-        document: recoveredSnapshot({
-          coordination: { coordinator: { session_id: "s", session_file: "/fixture/s.json", bound_at: "2026-09-21" }, identity_recoveries: [recoveryEntry({ compass_version: "not-a-version" })] },
-        }),
-        code: "coordination.recovery.version",
-      },
-      {
-        name: "an empty stop assertion",
-        document: recoveredSnapshot({
-          coordination: { coordinator: { session_id: "s", session_file: "/fixture/s.json", bound_at: "2026-09-21" }, identity_recoveries: [recoveryEntry({ stopped_session_ids: [] })] },
-        }),
-        code: "coordination.recovery.stopped",
-      },
-      {
-        name: "an unexpected audit field",
-        document: recoveredSnapshot({
-          coordination: { coordinator: { session_id: "s", session_file: "/fixture/s.json", bound_at: "2026-09-21" }, identity_recoveries: [recoveryEntry({ envelope: "leaked" })] },
-        }),
-        code: "coordination.recovery.field",
-      },
-      {
-        name: "an audit that is not an array",
-        document: recoveredSnapshot({
-          coordination: { coordinator: { session_id: "s", session_file: "/fixture/s.json", bound_at: "2026-09-21" }, identity_recoveries: recoveryEntry() },
-        }),
-        code: "coordination.snapshot.field",
-      },
-      {
-        name: "an unexpected coordination-block key",
-        document: recoveredSnapshot({
-          coordination: { coordinator: { session_id: "s", session_file: "/fixture/s.json", bound_at: "2026-09-21" }, recoveries: [] },
-        }),
-        code: "coordination.snapshot.field",
-      },
+    const coord = (overrides: Record<string, unknown>) =>
+      recoveredSnapshot({
+        coordination: { coordinator: { session_id: "s", session_file: "/fixture/s.json", bound_at: "2026-09-21" }, ...overrides },
+      });
+    const cases: ReadonlyArray<readonly [string, Record<string, unknown>, string]> = [
+      ["missing operation id", coord({ identity_recoveries: [recoveryEntry({ operation_id: "" })] }), "coordination.recovery.field"],
+      ["non-bare request hash", coord({ identity_recoveries: [recoveryEntry({ request_hash: "sha256:short" })] }), "coordination.recovery.hash"],
+      ["malformed version token", coord({ identity_recoveries: [recoveryEntry({ compass_version: "not-a-version" })] }), "coordination.recovery.version"],
+      ["empty stop assertion", coord({ identity_recoveries: [recoveryEntry({ stopped_session_ids: [] })] }), "coordination.recovery.stopped"],
+      ["unexpected audit field", coord({ identity_recoveries: [recoveryEntry({ envelope: "leaked" })] }), "coordination.recovery.field"],
+      ["non-array audit", coord({ identity_recoveries: recoveryEntry() }), "coordination.snapshot.field"],
+      ["unexpected coordination key", coord({ recoveries: [] }), "coordination.snapshot.field"],
     ];
-    for (const recoveryCase of cases) {
-      const result = validateWorkflowSnapshot(recoveryCase.document);
-      expect(`${recoveryCase.name}: ${result.ok ? "accepted" : violationsOf(result).includes(recoveryCase.code)}`).toBe(
-        `${recoveryCase.name}: true`,
-      );
+    for (const [name, document, code] of cases) {
+      const result = validateWorkflowSnapshot(document);
+      expect(`${name}: ${result.ok ? "accepted" : violationsOf(result).includes(code)}`).toBe(`${name}: true`);
     }
   });
 });

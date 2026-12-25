@@ -286,45 +286,31 @@ describe("workflow.note public routes", () => {
     expect(result).toMatchObject({ status: "ok", data: { format: "empty", bytes: 0, fileSha256: expect.any(String) } });
   });
 
-  test("an uncoded append throw publishes the classifier failure facts", async () => {
+  test.each([
+    {
+      name: "uncoded append throw publishes classifier failure facts",
+      aborted: false,
+      expected: { status: "error", code: "command.internal", category: "internal", cause: "command.internal", commitState: "unknown", retryable: false },
+    },
+    {
+      name: "aborted uncoded append throw is command.cancelled",
+      aborted: true,
+      expected: { status: "error", code: "command.cancelled", category: "state", cause: "command.cancelled", commitState: "unknown", retryable: false, message: "cancelled" },
+    },
+  ])("$name", async ({ aborted, expected }) => {
     const fixture = await activeFixture();
-    const ctx = context(fixture.root);
     await installUncodedAppendProbe();
     uncodedAppendFlag = true;
     let envelope;
     try {
+      const ctx = aborted ? { ...context(fixture.root), signal: AbortSignal.abort() } : context(fixture.root);
       envelope = await executeCommand("workflow.note", {
-        workflow: WORKFLOW, sessionRef: fixture.sessionRef, id: "note-uncoded", text: "first note", harness: fixture.harnessDir, sessionId: COORDINATOR,
+        workflow: WORKFLOW, sessionRef: fixture.sessionRef, id: aborted ? "note-aborted" : "note-uncoded", text: "first note", harness: fixture.harnessDir, sessionId: COORDINATOR,
       }, ctx);
     } finally {
       uncodedAppendFlag = false;
     }
-    // see packages/commands/src/families/execution-ledgers.ts (engineRefusal)
-    expect(envelope).toMatchObject({
-      status: "error", code: "command.internal",
-      category: "internal", cause: "command.internal", commitState: "unknown", retryable: false,
-    });
-    expect((envelope as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
-  });
-
-  test("an aborted uncoded append throw is command.cancelled with the carried commit state", async () => {
-    const fixture = await activeFixture();
-    const ctx = context(fixture.root);
-    await installUncodedAppendProbe();
-    uncodedAppendFlag = true;
-    let envelope;
-    try {
-      envelope = await executeCommand("workflow.note", {
-        workflow: WORKFLOW, sessionRef: fixture.sessionRef, id: "note-aborted", text: "first note", harness: fixture.harnessDir, sessionId: COORDINATOR,
-      }, { ...ctx, signal: AbortSignal.abort() });
-    } finally {
-      uncodedAppendFlag = false;
-    }
-    // see packages/commands/src/families/execution-ledgers.ts (engineRefusal)
-    expect(envelope).toMatchObject({
-      status: "error", code: "command.cancelled",
-      category: "state", cause: "command.cancelled", commitState: "unknown", retryable: false, message: "cancelled",
-    });
+    expect(envelope).toMatchObject(expected);
     expect((envelope as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
   });
 

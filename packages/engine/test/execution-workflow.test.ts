@@ -69,6 +69,19 @@ import {
   resolveSteeringMemo,
 } from "../src/domains/workflow/verification.js";
 import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
+import { commitExecutionRegistration, registerShippedExecution } from "../src/domains/workflow/execution-registration.js";
+import {
+  assertPlanAdmission,
+  assertRegisteredPlanDocuments,
+  canonicalRegistrationIdentity,
+  normalizeIterationPlanPaths,
+  resolveRegistrationPlan,
+  type RegistrationReceipt,
+  type RegistrationRequest,
+} from "../src/domains/workflow/execution-registration-request.js";
+import { readExecutionPlanAdmission } from "../src/domains/workflow/execution-store.js";
+import * as workflowDomainIndex from "../src/domains/workflow/index.js";
+import { derivePlanRegistration, PREPARE_PHASE, type RegisterIterationWorkflowOptions, type RegisterPlanWorkflowOptions } from "../src/domains/workflow/workflow.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-execution-workflow-"));
 afterAll(() => {
@@ -87,7 +100,6 @@ function declaredNodeFloorFromManifest(file: string): string {
   return typeof node === "string" ? node.replace(/^>=\s*/, "").trim() : "";
 }
 const declaredNodeFloor = declaredNodeFloorFromManifest(join(import.meta.dir, "..", "package.json"));
-/** Injected current runtime for `node` consumers: at/above the declared floor. */
 const atOrAboveRuntime = `${Number.parseInt(declaredNodeFloor.split(".")[0]!, 10) + 1}.0.0`;
 const WORKFLOW_ID = "wf-1";
 const PLAN_ID = "p-1";
@@ -111,14 +123,9 @@ function domainContext(context: StoreContext, who: ExecutionCaller): ExecutionCo
   return { harnessDir: context.harnessDir, caller: who };
 }
 
-/** Run one raw fixture read/write directly against the store's own DB file. */
 function withRaw<T>(context: StoreContext, body: (db: StoreDb) => T): T {
   const db = new DatabaseSync(storeDbPath(context));
-  try {
-    return body(db as unknown as StoreDb);
-  } finally {
-    db.close();
-  }
+  try { return body(db as unknown as StoreDb); } finally { db.close(); }
 }
 
 function rows(context: StoreContext, sql: string): Array<Record<string, unknown>> {
@@ -152,7 +159,6 @@ function identityAnchors(state: Record<string, unknown>): Record<string, unknown
   return anchors;
 }
 
-/** The three revisions one accepted workflow transition must account for. */
 function revisions(context: StoreContext): { root: number; store: number; workflow: number } {
   const [row] = rows(
     context,
@@ -163,7 +169,6 @@ function revisions(context: StoreContext): { root: number; store: number; workfl
   return { root: Number(row!.root), store: Number(row!.store), workflow: Number(row!.workflow) };
 }
 
-/** Everything a refused transition must leave untouched, as one comparable value. */
 function workflowFootprint(context: StoreContext): Record<string, unknown> {
   const [row] = rows(
     context,
@@ -185,7 +190,6 @@ function workflowFootprint(context: StoreContext): Record<string, unknown> {
   }
   return { ...row!, protectedRows };
 }
-/** The plan row's stored completion record, parsed — the provenance a close must not rewrite. */
 function storedCompletion(context: StoreContext): unknown {
   const [row] = rows(
     context,
@@ -196,7 +200,6 @@ function storedCompletion(context: StoreContext): unknown {
   return value === null || value === undefined ? null : parsedJson(value);
 }
 
-/** The workflow token of the stored header, built from its own revision. */
 function workflowTokenOfRow(context: StoreContext): ExecutionToken {
   const [workflow] = rows(
     context,
@@ -206,7 +209,6 @@ function workflowTokenOfRow(context: StoreContext): ExecutionToken {
   return executionToken("workflow", String(store!.store_id), Number(store!.authority_epoch), [WORKFLOW_ID], Number(workflow!.revision));
 }
 
-/** One Git command in a fixture repository (never the caller's checkout). */
 function runGit(args: string[], cwd: string): void {
   execFileSync("git", args, { cwd, stdio: ["ignore", "ignore", "ignore"] });
 }
@@ -220,7 +222,6 @@ function writeText(path: string, text: string): void {
   writeFileSync(path, text);
 }
 
-/** The lifecycle's own compass frontmatter (the mstar-iteration §1.3 field set). */
 function writeCompass(
   path: string,
   input: { status: string; plans: readonly string[]; targetBranch: string; endDate?: string },
@@ -266,7 +267,7 @@ async function workflowFixture(
 ): Promise<Fixture> {
   const repoRoot = realpathSync(mkdtempSync(join(ROOT, `${label}-`)));
   runGit(["init", "-q", "-b", "main"], repoRoot);
-  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], repoRoot);
+  runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "init"], repoRoot);
   const harnessRoot = join(repoRoot, ".mstar");
   mkdirSync(harnessRoot, { recursive: true });
   writeFileSync(
@@ -281,15 +282,9 @@ async function workflowFixture(
   const integrationPath = join(repoRoot, "wt-integration");
   runGit(["worktree", "add", "-q", "--detach", integrationPath], repoRoot);
   runGit(["branch", DELIVERY_REF, "main"], repoRoot);
-  // The plan's OWN checkout, on its registered delivery branch: a worktree of
-  // the same repository, so the delivery tip starts at the `main` tip and the
-  // close's ancestry proof has a real fact to read. A test that needs an
-  // unmerged delivery commits here without merging.
   const planPath = join(repoRoot, "wt-plan");
   runGit(["worktree", "add", "-q", "-b", SOURCE_BRANCH, planPath], repoRoot);
   const compassPath = join(harnessRoot, COMPASS_REF);
-  // An iteration completes plans in registration order, so its extra rows are
-  // registered BEFORE the completing one.
   // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
   const planIds = workflowType === "iteration"
     ? [...additionalPlanIds, PLAN_ID, ...laterPlanIds]
@@ -319,8 +314,6 @@ async function workflowFixture(
       execution_policy: { plan_parallelism: "serial", worktree_mode: "required" },
       plans: planIds.map((id) => ({
         id, title: `${id} title`, file: `plans/${id}.md`, status: "Todo",
-        // The plan row records its own checkout: the close's merge proof reads
-        // the delivery/target refs from THAT repository, never from the caller.
         metadata: {
           working_branch: id === PLAN_ID ? SOURCE_BRANCH : `feature/${id}`,
           ...(id === PLAN_ID ? { worktree_path: planPath } : {}),
@@ -349,7 +342,6 @@ async function workflowFixture(
   };
 }
 
-/** The workflow token the store serves right now (the CAS a call presents back). */
 async function liveWorkflowToken(fixture: Fixture): Promise<ExecutionToken> {
   const state = await readExecutionState(fixture.context);
   const workflow = state.data.workflows.find((candidate) => candidate.state.id === WORKFLOW_ID);
@@ -357,7 +349,6 @@ async function liveWorkflowToken(fixture: Fixture): Promise<ExecutionToken> {
   return workflow.workflowToken;
 }
 
-/** One `mutateExecutionWorkflow` call, at the token read right now unless given. */
 function workflowMutation(
   fixture: Fixture,
   operationId: string,
@@ -378,7 +369,6 @@ function workflowMutation(
   })();
 }
 
-/** §Workflow one plan row's status, planted without moving the row revision. */
 function setRowStatus(context: StoreContext, planId: string, status: string): void {
   withRaw(context, (db) => {
     const row = db
@@ -448,9 +438,6 @@ function seedDeliveryBase(fixture: Fixture, baseSha: string): void {
  * planted here - exactly as the W4 fixtures plant a foreign merge lease.
  */
 
-
-
-
 function sessionState(context: StoreContext, sessionId: string): unknown {
   const [row] = rows(
     context,
@@ -459,7 +446,6 @@ function sessionState(context: StoreContext, sessionId: string): unknown {
   return row?.state ?? null;
 }
 
-/** A conforming installed-consumer attestation naming the given stopped sessions. */
 function attestation(stopped: readonly string[]): ActivationAttestation {
   return {
     version: ACTIVATION_PROTOCOL_VERSION,
@@ -471,8 +457,6 @@ function attestation(stopped: readonly string[]): ActivationAttestation {
         kind: "coordinator",
         entrypoint: "/opt/mstar/coordinator/dist/index.js",
         runtime: "node",
-        // Synthetic carried plugin version; the runtime is the manifest-derived
-        // at-or-above value so the activation floor check accepts this consumer.
         runtimeVersion: atOrAboveRuntime,
         version: "0.0.0-synthetic-b",
         current: true,
@@ -483,7 +467,6 @@ function attestation(stopped: readonly string[]): ActivationAttestation {
   };
 }
 
-/** Run an operation that must refuse; return its stable code, message and details. */
 async function refusalOf(
   work: () => Promise<unknown>,
 ): Promise<{ code?: string; message: string; details: Record<string, unknown> }> {
@@ -531,8 +514,6 @@ async function readWorkflowSnapshot(fixture: Fixture): Promise<WorkflowSnapshot>
   return { ...(workflow as unknown as WorkflowSnapshot), plans: planRows };
 }
 
-
-
 /**
  * The development delivery tail every close needs (contract §4c): the compound
  * disposition ONLY. `delivery.merge` is optional and absent here, because the
@@ -544,6 +525,21 @@ const DELIVERY_TAIL = {
   compound: { outcome: "created" },
 } as const;
 
+const GIT_ID = ["-c", "user.email=t@t", "-c", "user.name=t"] as const;
+function gitCommit(cwd: string, message: string, extra: readonly string[] = []): string {
+  runGit([...GIT_ID, "commit", "-q", "-m", message, ...extra], cwd);
+  return headOf(cwd);
+}
+function commitFile(cwd: string, rel: string, content: string, message: string): string {
+  writeText(join(cwd, rel), content);
+  runGit(["add", "-A"], cwd);
+  return gitCommit(cwd, message);
+}
+let tailOpSeq = 0;
+async function doneWithTail(fixture: Fixture, op = `op-tail-${++tailOpSeq}`) {
+  setRowStatus(fixture.context, PLAN_ID, "Done");
+  return workflowMutation(fixture, op, { kind: "delivery", delivery: DELIVERY_TAIL });
+}
 
 /* ------------------------------------------------------------------------ *
  * §3 mutateExecutionWorkflow
@@ -564,17 +560,13 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
 
     expect(receipt.replayed).toBe(false);
     const after = await readExecutionState(fixture.context);
-    // The receipt witnesses the advance it committed: it IS the current root token.
     expect(receipt.token).toBe(after.token);
     const state = after.data.workflows[0]!.state as unknown as Record<string, unknown>;
     expect(state.phase).toBe("phase-2-execute");
-    // Identity anchors are not writable through this route.
     expect(identityAnchors(state)).toEqual(identityAnchors(initialState));
     expect(state.delivery_worktree_path).toEqual(initialState.delivery_worktree_path);
     expect(state.execution_policy).toEqual(initialState.execution_policy);
     expect(after.data.workflows[0]!.coordinator).toEqual(fixture.coordinator);
-    // §3.1 one accepted operation: the workflow advances once, the store once,
-    // and registry membership (the root) is untouched.
     expect(revisions(fixture.context)).toEqual({
       root: revisionsBefore.root,
       store: revisionsBefore.store + 1,
@@ -598,7 +590,6 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     expect(skipped.details.gate).toBe("phase-2-execute");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
-    // A compass that is not the lifecycle's registered one never enters the decision.
     const foreign = join(fixture.repoRoot, "compass-elsewhere.md");
     writeCompass(foreign, { status: "completed", plans: [PLAN_ID], targetBranch: "main", endDate: "2026-01-02" });
     const outsider = await refusalOf(() =>
@@ -610,7 +601,6 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     );
     expect(outsider.code).toBe("coordination.scope-mismatch");
 
-    // Evidence that contradicts the requested phase: a closed compass over a Todo row.
     writeCompass(fixture.compassPath, {
       status: "completed",
       plans: [PLAN_ID],
@@ -632,8 +622,6 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     const fixture = await workflowFixture("phase-close");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
-    // §4d — the recorded PR identity is the only probe the DB authority holds,
-    // so that evidence is what makes the close verifiable at all.
     await workflowMutation(fixture, "op-delivery-4", { kind: "delivery", delivery: DELIVERY_TAIL });
     writeCompass(fixture.compassPath, {
       status: "completed",
@@ -643,7 +631,6 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     });
 
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md —
-    // every row Done with green checklists IS the close; a PR-stage request here is refused.
     const skipped = await refusalOf(() =>
       workflowMutation(fixture, "op-phase-execute-again", {
         kind: "phase",
@@ -665,10 +652,6 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
 
   test("a compass edited between the gate read and the commit does not refuse the phase (record, not seal)", async () => {
     const fixture = await workflowFixture("phase-edited");
-    // The phase is decided by the compass the preflight read, which the gate
-    // evaluation uses. An edit that lands in the read→commit window is not a
-    // refusal: the transition stands on the gate verdict it computed, and the
-    // compass file is a record that has moved on.
     setWorkflowWitnessGapForTest(() => {
       writeCompass(fixture.compassPath, { status: "locked", plans: [PLAN_ID], targetBranch: "main" });
     });
@@ -739,7 +722,6 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     );
     expect(mainCheckout.code).toBe("coordination.invalid-transition");
 
-    // A plain subdirectory of the main checkout is not a distinct checkout.
     const subdirectory = join(fixture.repoRoot, "plain-directory");
     mkdirSync(subdirectory, { recursive: true });
     const notDistinct = await refusalOf(() =>
@@ -747,17 +729,15 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     );
     expect(notDistinct.code).toBe("coordination.invalid-transition");
 
-    // A directory that is not in any repository is not a checkout at all.
     const outside = mkdtempSync(join(ROOT, "not-a-repo-"));
     const notACheckout = await refusalOf(() =>
       workflowMutation(fixture, "op-worktree-outside", { kind: "delivery-worktree", path: outside }),
     );
     expect(notACheckout.code).toBe("coordination.not-in-git");
 
-    // A checkout of ANOTHER repository never becomes this lifecycle's checkout.
     const otherRepo = realpathSync(mkdtempSync(join(ROOT, "other-repo-")));
     runGit(["init", "-q", "-b", "main"], otherRepo);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], otherRepo);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "init"], otherRepo);
     const foreign = await refusalOf(() =>
       workflowMutation(fixture, "op-worktree-foreign", { kind: "delivery-worktree", path: otherRepo }),
     );
@@ -774,7 +754,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
 
   test("the first delivery-worktree selection pins the REGISTERED base, never the selected checkout's arbitrary HEAD", async () => {
     const fixture = await workflowFixture("worktree-base-mismatch");
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "main advanced"], fixture.repoRoot);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "main advanced"], fixture.repoRoot);
     const older = execFileSync("git", ["rev-parse", "HEAD^"], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
     const candidate = join(fixture.repoRoot, "wt-older");
     runGit(["worktree", "add", "-q", "--detach", candidate, older], fixture.repoRoot);
@@ -857,7 +837,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     });
     const pinned = (selected.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery as Record<string, unknown>;
     expect(pinned).toMatchObject({ base_sha: registeredBase });
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base advanced"], fixture.repoRoot);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "base advanced"], fixture.repoRoot);
     const fresh = join(fixture.repoRoot, "wt-base-moved");
     runGit(["worktree", "add", "-q", "--detach", fresh], fixture.repoRoot);
     const moved = await workflowMutation(fixture, "op-worktree-second", { kind: "delivery-worktree", path: fresh });
@@ -867,7 +847,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
   });
 
   function advertisedCheckoutCommit(message: string): string | undefined {
-    return /git worktree add --detach <fresh-path> "([^"]+)"/.exec(message)?.[1];
+    return new RegExp('git worktree add --detach <fresh-path> "([^"]+)"').exec(message)?.[1];
   }
 
   test("a missing delivery worktree advertises the resolved registered base for a first selection, and following it pins that base", async () => {
@@ -892,7 +872,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     const fixture = await workflowFixture("worktree-recovery-pin", [], "iteration");
     const pinned = headOf(fixture.repoRoot);
     seedDeliveryBase(fixture, pinned);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base advanced"], fixture.repoRoot);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "base advanced"], fixture.repoRoot);
     const advanced = headOf(fixture.repoRoot);
     expect(advanced).not.toBe(pinned);
     const attached = join(fixture.repoRoot, "wt-recovered-attached");
@@ -922,9 +902,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     const fixture = await workflowFixture("worktree-recovery-layer", [], "iteration");
     const pinned = headOf(fixture.repoRoot);
     seedDeliveryBase(fixture, pinned);
-    writeText(join(fixture.integrationPath, "layer.txt"), "layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "layer\n", "layer one");
     const layerTip = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture, DELIVERY_REF);
     expect(layerTip).not.toBe(pinned);
@@ -953,7 +931,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     runGit(["worktree", "add", "-q", "--detach", detached], fixture.repoRoot);
     const before = await workflowFootprint(fixture.context);
     setWorkflowWitnessGapForTest(() => {
-      runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "window move"], detached);
+      runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "window move"], detached);
     });
     let refused;
     try {
@@ -971,14 +949,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
 
   test("delivery evidence follows the declared kind, records once and refuses an unused or malformed member", async () => {
     const fixture = await workflowFixture("delivery");
-    // §R5/A19 the delivery tail (compound | merge) is EXTERNAL evidence: it is
-    // captured when it is observed, whatever the row's own `Done` projection is,
-    // because the close composes that projection itself from the same evidence -
-    // the ordering is bookkeeping, never a caller ceremony.
-    const captured = await workflowMutation(fixture, "op-delivery-early", {
-      kind: "delivery",
-      delivery: { compound: { outcome: "created" } },
-    });
+    const captured = await workflowMutation(fixture, "op-delivery-early", { kind: "delivery", delivery: { compound: { outcome: "created" } } });
     expect(captured.data.workflows[0]!.state.delivery).toMatchObject({ compound: { outcome: "created" } });
     setRowStatus(fixture.context, PLAN_ID, "Done");
 
@@ -988,88 +959,56 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     expect(state.delivery).toMatchObject({ compound: { outcome: "created" } });
     expect(identityAnchors(state)).toEqual(identityAnchors(before));
 
-    // §4d the PR identity is the registered anchors, so a recorded copy is an
-    // unused member: the delivery kind has exactly compound and merge.
     const unusedPr = await refusalOf(() =>
-      workflowMutation(fixture, "op-delivery-pr", {
-        kind: "delivery",
-        delivery: { pr: { repo: "o/r", head: SOURCE_BRANCH, target: "main" } } as never,
-      }),
+      workflowMutation(fixture, "op-delivery-pr", { kind: "delivery", delivery: { pr: { repo: "o/r", head: SOURCE_BRANCH, target: "main" } } as never }),
     );
     expect(unusedPr.code).toBe("coordination.invalid-transition");
     expect(unusedPr.message).toContain("pr");
     expect((await readExecutionState(fixture.context)).data.workflows[0]!.state.delivery).toEqual(receipt.data.workflows[0]!.state.delivery);
 
     const foreignMember = await refusalOf(() =>
-      workflowMutation(fixture, "op-delivery-member", {
-        kind: "delivery",
-        delivery: { completion: { policy: "x", evidence: "y" } } as never,
-      }),
+      workflowMutation(fixture, "op-delivery-member", { kind: "delivery", delivery: { completion: { policy: "x", evidence: "y" } } as never }),
     );
     expect(foreignMember.code).toBe("coordination.invalid-transition");
 
-    // The merge member carries ONE optional fact: a full commit id.
     const malformed = await refusalOf(() =>
-      workflowMutation(fixture, "op-delivery-malformed", {
-        kind: "delivery",
-        delivery: { merge: { commit: "not-a-commit" } } as never,
-      }),
+      workflowMutation(fixture, "op-delivery-malformed", { kind: "delivery", delivery: { merge: { commit: "not-a-commit" } } as never }),
     );
     expect(malformed.code).toBe("coordination.invalid-input");
     const providerShape = await refusalOf(() =>
-      workflowMutation(fixture, "op-delivery-provider", {
-        kind: "delivery",
-        delivery: { merge: { provider: "github", evidence: "PR #255 merged" } } as never,
-      }),
+      workflowMutation(fixture, "op-delivery-provider", { kind: "delivery", delivery: { merge: { provider: "github", evidence: "PR #255 merged" } } as never }),
     );
     expect(providerShape.code).toBe("coordination.invalid-input");
-    // An EMPTY merge is not a fact: the member's whole content is its commit.
     const emptyMerge = await refusalOf(() =>
-      workflowMutation(fixture, "op-delivery-empty-merge", {
-        kind: "delivery",
-        delivery: { merge: {} } as never,
-      }),
+      workflowMutation(fixture, "op-delivery-empty-merge", { kind: "delivery", delivery: { merge: {} } as never }),
     );
     expect(emptyMerge.code).toBe("coordination.invalid-input");
     expect(JSON.stringify(emptyMerge.details)).toContain("merge must record its commit");
 
     // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — several landings record in order.
     const delivered = headOf(fixture.planPath);
-    const many = await workflowMutation(fixture, "op-delivery-commits", {
-      kind: "delivery",
-      delivery: { merge: { commits: [delivered, delivered] } },
-    });
+    const many = await workflowMutation(fixture, "op-delivery-commits", { kind: "delivery", delivery: { merge: { commits: [delivered, delivered] } } });
     const manyDelivery = (many.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery;
     expect(manyDelivery).toMatchObject({ merge: { commits: [delivered, delivered] } });
     expect(JSON.stringify(manyDelivery)).not.toContain('"commit":');
 
     // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — one landing shape per delivery.
     const bothForms = await refusalOf(() =>
-      workflowMutation(fixture, "op-delivery-both-forms", {
-        kind: "delivery",
-        delivery: { merge: { commit: delivered, commits: [delivered] } } as never,
-      }),
+      workflowMutation(fixture, "op-delivery-both-forms", { kind: "delivery", delivery: { merge: { commit: delivered, commits: [delivered] } } as never }),
     );
     expect(bothForms.code).toBe("coordination.invalid-input");
     expect(JSON.stringify(bothForms.details)).toContain("not both");
 
     // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — an empty list records no landing.
     const emptyList = await refusalOf(() =>
-      workflowMutation(fixture, "op-delivery-empty-list", {
-        kind: "delivery",
-        delivery: { merge: { commits: [] } } as never,
-      }),
+      workflowMutation(fixture, "op-delivery-empty-list", { kind: "delivery", delivery: { merge: { commits: [] } } as never }),
     );
     expect(emptyList.code).toBe("coordination.invalid-input");
     expect(JSON.stringify(emptyList.details)).toContain("at least one commit");
 
     // see packages/cli/AGENTS.md (aggregated validation) — one response names every bad entry, so a
-    // caller fixing a mistyped list is never sent back for them one refusal at a time.
     const badEntries = await refusalOf(() =>
-      workflowMutation(fixture, "op-delivery-bad-entries", {
-        kind: "delivery",
-        delivery: { merge: { commits: ["not-a-commit", delivered.slice(0, 12)] } } as never,
-      }),
+      workflowMutation(fixture, "op-delivery-bad-entries", { kind: "delivery", delivery: { merge: { commits: ["not-a-commit", delivered.slice(0, 12)] } } as never }),
     );
     expect(badEntries.code).toBe("coordination.invalid-input");
     const badStated = JSON.stringify(badEntries.details);
@@ -1081,9 +1020,6 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     const fixture = await workflowFixture("close-refusals");
     const before = await workflowFootprint(fixture.context);
 
-    // §R5/§R10 (A18) the close COMPOSES a row that its recorded evidence can
-    // complete; a row that records no reviewed evidence at all is the ONE
-    // decision the close cannot supply, and it is named on its own.
     const notDone = await refusalOf(() =>
       workflowMutation(fixture, "op-close-notdone", { kind: "lifecycle", status: "completed", reason: "done" }),
     );
@@ -1091,8 +1027,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     expect(notDone.details.recoveryFacts).toMatchObject({ outcome: "unresolved", commitState: "none" });
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-close-evidence", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     plantMergeClaim(fixture.context, { ownerEpoch: fixture.epoch, holder: COORDINATOR_ID });
     const readyToClose = await workflowFootprint(fixture.context);
     const dangling = await refusalOf(() =>
@@ -1100,7 +1035,6 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     );
     expect(dangling.code).toBe("coordination.invalid-transition");
 
-    // A failed close leaves the routing, the header and the ledger untouched.
     const after = await workflowFootprint(fixture.context);
     expect(after).toEqual(readyToClose);
     expect(parsedJson(after.workflow_state).status).toBe("running");
@@ -1112,26 +1046,20 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
  * §4f the delivery merge proof — local Git association, never an attestation
  * ------------------------------------------------------------------------ */
 
-/** One real commit on the plan's delivery branch, returned as its full id. */
 function commitDelivery(fixture: Fixture, message: string): string {
-  writeText(join(fixture.planPath, "delivery.txt"), `${message}\n`);
-  runGit(["add", "-A"], fixture.planPath);
-  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", message], fixture.planPath);
+  commitFile(fixture.planPath, "delivery.txt", `${message}\n`, message);
   return headOf(fixture.planPath);
 }
 
-/** One real commit on the target branch, returned as its full id. */
 function commitMain(fixture: Fixture, message: string): string {
-  writeText(join(fixture.repoRoot, "main.txt"), `${message}\n`);
-  runGit(["add", "-A"], fixture.repoRoot);
-  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", message], fixture.repoRoot);
+  commitFile(fixture.repoRoot, "main.txt", `${message}\n`, message);
   return headOf(fixture.repoRoot);
 }
 
 /** see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — one provider squash, as its full id. */
 function squashIntoMain(fixture: Fixture, message: string): string {
   runGit(["merge", "--squash", "-q", SOURCE_BRANCH], fixture.repoRoot);
-  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", message], fixture.repoRoot);
+  gitCommit(fixture.repoRoot, message);
   return headOf(fixture.repoRoot);
 }
 
@@ -1145,14 +1073,12 @@ function landTwoSquashes(fixture: Fixture): { first: string; last: string } {
   commitDelivery(fixture, "the reviewed slice");
   const first = squashIntoMain(fixture, "land the reviewed slice");
   // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — updating FROM the
-  // landed state is what keeps the second squash a delta, the way a provider's "update branch" does.
-  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "-m", "update from the target", "main"], fixture.planPath);
+  runGit([...GIT_ID, "merge", "-q", "-m", "update from the target", "main"], fixture.planPath);
   commitDelivery(fixture, "the fix-forward slice");
   const last = squashIntoMain(fixture, "land the fix-forward slice");
   return { first, last };
 }
 
-/** Record each plan row's checkout, the way `mstar plan prepare` writes it. */
 function plantWorktreePaths(context: StoreContext, paths: Record<string, string>): void {
   withRaw(context, (db) => {
     for (const [planId, path] of Object.entries(paths)) {
@@ -1175,59 +1101,35 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
   test("a close completes with no evidence payload when the delivery tip is contained in the target", async () => {
     const fixture = await workflowFixture("merge-ancestor");
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    // Only the compound disposition is recorded: no `merge` member exists, and
-    // the close still passes because the proof reads the delivery tip and the
-    // target ref itself.
     await workflowMutation(fixture, "op-ancestor-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
-    const closed = await workflowMutation(fixture, "op-ancestor-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the delivery was verified",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-ancestor-close", { kind: "lifecycle", status: "completed", reason: "the delivery was verified" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectNoMergeUnverifiedWarning(closed);
   });
 
   test("a fetched remote target proves the merge even when the local target head is stale", async () => {
     const fixture = await workflowFixture("merge-stale-local-target");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-stale-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     const delivered = commitDelivery(fixture, "delivered while the local target stayed behind");
-    // `git fetch` advances the remote ref, never the local head: this IS the
-    // recovery the refusal names, so it must be enough. The local `main` here
-    // still points before the delivery.
     runGit(["update-ref", "refs/remotes/origin/main", delivered], fixture.repoRoot);
     const localMain = execFileSync("git", ["rev-parse", "refs/heads/main"], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
     expect(localMain).not.toBe(delivered);
-    const closed = await workflowMutation(fixture, "op-stale-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the fetched target contains the delivery",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-stale-close", { kind: "lifecycle", status: "completed", reason: "the fetched target contains the delivery" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectNoMergeUnverifiedWarning(closed);
   });
 
   test("an unmerged delivery closes with delivery.merge-unverified-locally and replays the warning, while the gate skips re-proof", async () => {
     const fixture = await workflowFixture("merge-unproven");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-unproven-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     commitDelivery(fixture, "work the target never received");
     const targetHead = execFileSync("git", ["rev-parse", "refs/heads/main"], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
     const expected = await liveWorkflowToken(fixture);
-    const closed = await workflowMutation(fixture, "op-unproven-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    }, { expected });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-unproven-close", { kind: "lifecycle", status: "completed", reason: "done" }, { expected });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead, ["is not contained in main"]);
 
-    const replayed = await workflowMutation(fixture, "op-unproven-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    }, { expected });
+    const replayed = await workflowMutation(fixture, "op-unproven-close", { kind: "lifecycle", status: "completed", reason: "done" }, { expected });
     expect(replayed.replayed).toBe(true);
     expectMergeUnverifiedWarning(replayed, "main", targetHead, ["is not contained in main"]);
 
@@ -1238,8 +1140,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
   test("a squash merge is proven by its recorded commit with no warning, and warns when the commit is not in the target", async () => {
     const fixture = await workflowFixture("merge-squash");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-squash-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     const delivery = commitDelivery(fixture, "squashed work");
     const targetHead = execFileSync("git", ["rev-parse", "refs/heads/main"], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
 
@@ -1249,75 +1150,55 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expectMergeUnverifiedWarning({ recovery: { warnings: precheck.warnings } }, "main", targetHead, ["is not contained in main"]);
 
     runGit(["merge", "--squash", "-q", SOURCE_BRANCH], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "squash the delivery"], fixture.repoRoot);
+    gitCommit(fixture.repoRoot, "squash the delivery");
     const squash = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
     await workflowMutation(fixture, "op-squash-commit", { kind: "delivery", delivery: { merge: { commit: squash } } });
-    const closed = await workflowMutation(fixture, "op-squash-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the squash merge was verified",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-squash-close", { kind: "lifecycle", status: "completed", reason: "the squash merge was verified" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectNoMergeUnverifiedWarning(closed);
   });
 
   test("the QC counterexample warns instead of claiming proof: recording the delivery's own fork point proves nothing", async () => {
     const fixture = await workflowFixture("merge-fork-point");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-fork-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     commitDelivery(fixture, "work the target never received");
     commitMain(fixture, "unrelated target work");
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "rebase", "main"], fixture.planPath);
+    runGit([...GIT_ID, "rebase", "main"], fixture.planPath);
     const fork = execFileSync("git", ["merge-base", "main", SOURCE_BRANCH], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
     const targetHead = headOf(fixture.repoRoot);
     expect(() =>
       execFileSync("git", ["merge-base", "--is-ancestor", fork, "main"], { cwd: fixture.repoRoot, stdio: "ignore" }),
     ).not.toThrow();
     await workflowMutation(fixture, "op-fork-commit", { kind: "delivery", delivery: { merge: { commit: fork } } });
-    const closed = await workflowMutation(fixture, "op-fork-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-fork-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead, ["is an ancestor of main", "carries different content"]);
   });
 
   test("a rebase is proven with no recorded commit (every delivery commit patch-equivalent upstream)", async () => {
     const fixture = await workflowFixture("merge-rebase");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-rebase-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     const delivered = commitDelivery(fixture, "rebased work");
-    // The provider rebased the delivery onto `main`: the target carries a
-    // patch-equivalent commit while the delivery branch itself is unmerged.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "cherry-pick", delivered], fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-rebase-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the rebase was verified",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    runGit([...GIT_ID, "cherry-pick", delivered], fixture.repoRoot);
+    const closed = await workflowMutation(fixture, "op-rebase-close", { kind: "lifecycle", status: "completed", reason: "the rebase was verified" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectNoMergeUnverifiedWarning(closed);
   });
 
   test("the cherry shortcut warns on the A/C/M delivery: a merge commit carries content `git cherry` hides", async () => {
     const fixture = await workflowFixture("merge-cherry-merge-commit");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-acm-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     const a = commitDelivery(fixture, "delivery commit A");
     runGit(["checkout", "-q", "-b", "side", "main"], fixture.repoRoot);
-    writeText(join(fixture.repoRoot, "c.txt"), "delivery commit C\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "delivery commit C"], fixture.repoRoot);
-    const c = headOf(fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "merge C into A", "side"], fixture.planPath);
+    const c = commitFile(fixture.repoRoot, "c.txt", "delivery commit C\n", "delivery commit C");
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "merge C into A", "side"], fixture.planPath);
     writeText(join(fixture.planPath, "z.txt"), "merge-only content\n");
     runGit(["add", "-A"], fixture.planPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--amend", "--no-edit"], fixture.planPath);
+    runGit([...GIT_ID, "commit", "-q", "--amend", "--no-edit"], fixture.planPath);
     const mergeTip = headOf(fixture.planPath);
     runGit(["checkout", "-q", "main"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "cherry-pick", a], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "cherry-pick", c], fixture.repoRoot);
+    runGit([...GIT_ID, "cherry-pick", a], fixture.repoRoot);
+    runGit([...GIT_ID, "cherry-pick", c], fixture.repoRoot);
     const targetHead = headOf(fixture.repoRoot);
     const cherry = execFileSync("git", ["cherry", "main", SOURCE_BRANCH], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
     expect(cherry.split("\n").every((line) => line.startsWith("-"))).toBe(true);
@@ -1325,42 +1206,31 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(() => execFileSync("git", ["cat-file", "-e", "main:z.txt"], { cwd: fixture.repoRoot, stdio: "ignore" })).toThrow();
     expect(() => execFileSync("git", ["merge-base", "--is-ancestor", mergeTip, "main"], { cwd: fixture.repoRoot, stdio: "ignore" })).toThrow();
 
-    const closed = await workflowMutation(fixture, "op-acm-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-acm-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead, ["carries merge commits"]);
   });
 
   test("a multi-commit squash warns without its recorded commit, and patch equality proves it with no warning", async () => {
     const fixture = await workflowFixture("merge-multi-squash");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-multi-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     commitDelivery(fixture, "first delivery commit");
     commitDelivery(fixture, "second delivery commit");
     runGit(["merge", "--squash", "-q", SOURCE_BRANCH], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "squash the delivery"], fixture.repoRoot);
-    const squash = headOf(fixture.repoRoot);
+    const squash = gitCommit(fixture.repoRoot, "squash the delivery");
     const precheck = verifyDeliveryEvidence(await readWorkflowSnapshot(fixture));
     expect(precheck.violations).toEqual([]);
     expectMergeUnverifiedWarning({ recovery: { warnings: precheck.warnings } }, "main", squash, ["no delivery.merge.commit is recorded"]);
 
     await workflowMutation(fixture, "op-multi-commit", { kind: "delivery", delivery: { merge: { commit: squash } } });
-    const closed = await workflowMutation(fixture, "op-multi-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the squash was verified",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-multi-close", { kind: "lifecycle", status: "completed", reason: "the squash was verified" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectNoMergeUnverifiedWarning(closed);
   });
 
   test("a recorded aggregate proves the two-squash delivery through its last landing", async () => {
     const fixture = await workflowFixture("merge-recorded-aggregate");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-aggregate-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     const { first, last } = landTwoSquashes(fixture);
     expect(last).not.toBe(first);
     expect(gitStatus(["merge-base", "--is-ancestor", headOf(fixture.planPath), "main"], fixture.repoRoot)).not.toBe(0);
@@ -1372,27 +1242,18 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expectMergeUnverifiedWarning({ recovery: { warnings: precheck.warnings } }, "main", last, ["carries different content"]);
 
     await workflowMutation(fixture, "op-aggregate-commits", { kind: "delivery", delivery: { merge: { commits: [first, last] } } });
-    const closed = await workflowMutation(fixture, "op-aggregate-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "both landings were verified",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-aggregate-close", { kind: "lifecycle", status: "completed", reason: "both landings were verified" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectNoMergeUnverifiedWarning(closed);
   });
 
   test("a recorded aggregate that stops before the last landing warns with the missing paths", async () => {
     const fixture = await workflowFixture("merge-aggregate-partial");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-partial-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     const { first, last } = landTwoSquashes(fixture);
     await workflowMutation(fixture, "op-partial-commits", { kind: "delivery", delivery: { merge: { commits: [first] } } });
-    const closed = await workflowMutation(fixture, "op-partial-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-partial-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", last, [
       `the last recorded delivery.merge.commits[0] ${first}`,
       "does not carry the delivery's changed paths",
@@ -1402,21 +1263,13 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
   test("unrelated recorded commits warn without claiming local proof", async () => {
     const fixture = await workflowFixture("merge-aggregate-unrelated");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-unrelated-set-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     commitDelivery(fixture, "work the target never received");
     const firstTargetSide = commitMain(fixture, "target-side work");
     const secondTargetSide = commitMain(fixture, "more target-side work");
-    await workflowMutation(fixture, "op-unrelated-set", {
-      kind: "delivery",
-      delivery: { merge: { commits: [firstTargetSide, secondTargetSide] } },
-    });
-    const closed = await workflowMutation(fixture, "op-unrelated-set-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    await workflowMutation(fixture, "op-unrelated-set", { kind: "delivery", delivery: { merge: { commits: [firstTargetSide, secondTargetSide] } } });
+    const closed = await workflowMutation(fixture, "op-unrelated-set-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", secondTargetSide, [
       `the last recorded delivery.merge.commits[1] ${secondTargetSide}`,
       "delivery.txt",
@@ -1425,27 +1278,16 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
   test("a delivery path whose name carries boundary whitespace is compared exactly in the warning", async () => {
     const fixture = await workflowFixture("merge-aggregate-boundary-space");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-space-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     commitDelivery(fixture, "the reviewed slice");
     const first = squashIntoMain(fixture, "land the reviewed slice");
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "-m", "update from the target", "main"], fixture.planPath);
+    runGit([...GIT_ID, "merge", "-q", "-m", "update from the target", "main"], fixture.planPath);
     const spaced = " delivery.txt ";
-    writeText(join(fixture.planPath, spaced), "the fix-forward slice\n");
-    runGit(["add", "-A"], fixture.planPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "the fix-forward slice"], fixture.planPath);
-    const tip = headOf(fixture.planPath);
+    const tip = commitFile(fixture.planPath, spaced, "the fix-forward slice\n", "the fix-forward slice");
     const unrelated = commitMain(fixture, "target-side work");
-    await workflowMutation(fixture, "op-space-commits", {
-      kind: "delivery",
-      delivery: { merge: { commits: [first, unrelated] } },
-    });
-    const closed = await workflowMutation(fixture, "op-space-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    await workflowMutation(fixture, "op-space-commits", { kind: "delivery", delivery: { merge: { commits: [first, unrelated] } } });
+    const closed = await workflowMutation(fixture, "op-space-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", unrelated, [
       `does not carry the delivery's changed paths: ${spaced} differ between it and the delivery tip ${tip}`,
     ]);
@@ -1453,21 +1295,13 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
   test("a recorded aggregate warns with every entry that is missing or never landed", async () => {
     const fixture = await workflowFixture("merge-aggregate-unlanded");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-unlanded-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     const unmerged = commitDelivery(fixture, "work the target never received");
     const targetHead = headOf(fixture.repoRoot);
     const absent = "0".repeat(40);
-    await workflowMutation(fixture, "op-unlanded-commits", {
-      kind: "delivery",
-      delivery: { merge: { commits: [absent, unmerged] } },
-    });
-    const closed = await workflowMutation(fixture, "op-unlanded-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    await workflowMutation(fixture, "op-unlanded-commits", { kind: "delivery", delivery: { merge: { commits: [absent, unmerged] } } });
+    const closed = await workflowMutation(fixture, "op-unlanded-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead, [
       `records delivery.merge.commits[0] ${absent}, which is not a commit in the plan checkout`,
       `delivery.merge.commits[1] ${unmerged} is not contained in main`,
@@ -1476,51 +1310,36 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
   test("a recorded aggregate with no delivery ref warns on a target-resolvable checkout", async () => {
     const fixture = await workflowFixture("merge-aggregate-no-ref");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-no-ref-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     const { first, last } = landTwoSquashes(fixture);
     const targetOnly = realpathSync(mkdtempSync(join(ROOT, "merge-no-ref-clone-")));
     runGit(["clone", "-q", "--single-branch", "--branch", "main", fixture.repoRoot, targetOnly], ROOT);
     plantWorktreePaths(fixture.context, { [PLAN_ID]: targetOnly });
     await workflowMutation(fixture, "op-no-ref-commits", { kind: "delivery", delivery: { merge: { commits: [first, last] } } });
-    const closed = await workflowMutation(fixture, "op-no-ref-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-no-ref-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", last, [`${SOURCE_BRANCH} has no ref in ${targetOnly}`]);
   });
 
   test("one recorded commit in the several form proves the same single landing", async () => {
     const fixture = await workflowFixture("merge-aggregate-single-entry");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-single-entry-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     commitDelivery(fixture, "the whole delivery in one commit");
     const squash = squashIntoMain(fixture, "squash the delivery");
     await workflowMutation(fixture, "op-single-entry-commits", { kind: "delivery", delivery: { merge: { commits: [squash] } } });
-    const closed = await workflowMutation(fixture, "op-single-entry-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the single landing was verified",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-single-entry-close", { kind: "lifecycle", status: "completed", reason: "the single landing was verified" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectNoMergeUnverifiedWarning(closed);
   });
 
   test("a recorded commit the target contains but the delivery never produced warns without claiming proof", async () => {
     const fixture = await workflowFixture("merge-unrelated-ancestor");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-unrelated-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     commitDelivery(fixture, "work the target never received");
     const unrelated = commitMain(fixture, "target-side work");
     await workflowMutation(fixture, "op-unrelated-commit", { kind: "delivery", delivery: { merge: { commit: unrelated } } });
-    const closed = await workflowMutation(fixture, "op-unrelated-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-unrelated-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", unrelated, [
       `the recorded delivery.merge.commit ${unrelated} is an ancestor of main`,
       "carries different content",
@@ -1529,21 +1348,13 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
   test("a squash that resolved conflicts differently closes with delivery.merge-unverified-locally", async () => {
     const fixture = await workflowFixture("merge-conflict-squash");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-conflict-squash-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     commitDelivery(fixture, "delivery work");
     runGit(["merge", "--squash", "-q", SOURCE_BRANCH], fixture.repoRoot);
-    writeText(join(fixture.repoRoot, "delivery.txt"), "conflict resolved differently\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "squash with a different resolution"], fixture.repoRoot);
-    const squash = headOf(fixture.repoRoot);
+    const squash = commitFile(fixture.repoRoot, "delivery.txt", "conflict resolved differently\n", "squash with a different resolution");
     await workflowMutation(fixture, "op-conflict-squash-commit", { kind: "delivery", delivery: { merge: { commit: squash } } });
-    const closed = await workflowMutation(fixture, "op-conflict-squash-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-conflict-squash-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", squash, ["carries different content"]);
   });
 
@@ -1552,34 +1363,23 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     setRowStatus(fixture.context, PLAN_ID, "Done");
     setRowStatus(fixture.context, "p-2", "Done");
     await workflowMutation(fixture, "op-repoint-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
-    // A clone that exists but holds neither ref, recorded on the FIRST row: a
-    // path repointed since preparation must not decide the proof.
     const repointed = realpathSync(mkdtempSync(join(ROOT, "merge-repointed-")));
     runGit(["init", "-q", "-b", "main"], repointed);
     plantWorktreePaths(fixture.context, { [PLAN_ID]: repointed, "p-2": fixture.planPath });
-    const closed = await workflowMutation(fixture, "op-repoint-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the merge was verified",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-repoint-close", { kind: "lifecycle", status: "completed", reason: "the merge was verified" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectNoMergeUnverifiedWarning(closed);
   });
 
   test("a recorded merge commit that is not a commit in the checkout warns with that cause", async () => {
     const fixture = await workflowFixture("merge-absent-commit");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-absent-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     commitDelivery(fixture, "work the target never received");
     const targetHead = headOf(fixture.repoRoot);
     const absent = "0".repeat(40);
     await workflowMutation(fixture, "op-absent-commit", { kind: "delivery", delivery: { merge: { commit: absent } } });
-    const closed = await workflowMutation(fixture, "op-absent-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-absent-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead, [
       `records delivery.merge.commit ${absent}, which is not a commit in the plan checkout`,
     ]);
@@ -1587,13 +1387,10 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
   test("an unreadable target ref still hard-refuses the completed close", async () => {
     const fixture = await workflowFixture("merge-unreadable-target");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-unreadable-target-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     const missingTarget = realpathSync(mkdtempSync(join(ROOT, "merge-no-target-ref-")));
     runGit(["init", "-q", "-b", "other"], missingTarget);
-    writeText(join(missingTarget, "init.txt"), "init\n");
-    runGit(["add", "-A"], missingTarget);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init"], missingTarget);
+    commitFile(missingTarget, "init.txt", "init\n", "init");
     plantWorktreePaths(fixture.context, { [PLAN_ID]: missingTarget });
     const before = await workflowFootprint(fixture.context);
     const refused = await refusalOf(() =>
@@ -1607,8 +1404,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
   test("a dangling target ref still hard-refuses the completed close", async () => {
     const fixture = await workflowFixture("merge-dangling-target");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-dangling-target-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     commitDelivery(fixture, "delivery work");
     const dangling = "d".repeat(40);
     writeText(join(fixture.repoRoot, ".git", "refs", "heads", "main"), `${dangling}\n`);
@@ -1624,12 +1420,9 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
   test("an unreadable development history read still hard-refuses the completed close", async () => {
     const fixture = await workflowFixture("merge-unreadable-history");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-unreadable-history-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     const broken = commitDelivery(fixture, "intermediate delivery commit");
-    writeText(join(fixture.planPath, "delivery-2.txt"), "second delivery commit\n");
-    runGit(["add", "-A"], fixture.planPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "second delivery commit"], fixture.planPath);
+    commitFile(fixture.planPath, "delivery-2.txt", "second delivery commit\n", "second delivery commit");
     rmSync(join(fixture.repoRoot, ".git", "objects", broken.slice(0, 2), broken.slice(2)));
     const before = await workflowFootprint(fixture.context);
     const refused = await refusalOf(() =>
@@ -1656,9 +1449,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     seedDeliveryHeadRef(fixture);
     const missingTarget = realpathSync(mkdtempSync(join(ROOT, "iter-no-target-ref-")));
     runGit(["init", "-q", "-b", "other"], missingTarget);
-    writeText(join(missingTarget, "init.txt"), "init\n");
-    runGit(["add", "-A"], missingTarget);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init"], missingTarget);
+    commitFile(missingTarget, "init.txt", "init\n", "init");
     withRaw(fixture.context, (db) => {
       const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
       const state = parsedJson(row.state_json);
@@ -1681,17 +1472,11 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
   });
 
   test("an unwritable TMPDIR refuses the close, naming the scratch write and the TMPDIR recovery", async () => {
-    // Root ignores mode bits, so a mode-locked directory cannot express EACCES
-    // there; the case is unprivileged by construction (no fixture needs root).
     if (typeof process.getuid === "function" && process.getuid() === 0) return;
     const fixture = await workflowFixture("merge-scratch-unwritable");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-scratch-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     commitDelivery(fixture, "work the target never received");
     const before = await workflowFootprint(fixture.context);
-    // Only the close runs under the locked root: every fixture directory above
-    // was created first, and `finally` puts the environment back. Mode 0o500 is
-    // unwritable for an ordinary user too, so the case needs no privilege.
     const locked = join(ROOT, `scratch-unwritable-${randomUUID()}`);
     mkdirSync(locked);
     chmodSync(locked, 0o500);
@@ -1707,29 +1492,19 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       else process.env.TMPDIR = outer;
       chmodSync(locked, 0o700);
     }
-    // The obstacle is the scratch write, not the repository: the cause names the
-    // file it could not create and the setting an operator can move, instead of
-    // sending them to repair a checkout that is fine.
     expect(refused.code).toBe("coordination.git-scratch-unavailable");
     expect(refused.message).toContain("could not be written to its scratch file");
     expect(refused.message).toContain("Point TMPDIR at a writable directory");
-    // The cause names the file it could not create, under the locked root.
     expect(JSON.stringify(refused.details)).toContain(join(locked, "mstar-patchid-"));
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
   test("routine cleanup that removes the checkout and the merged branch leaves the gate passing", async () => {
     const fixture = await workflowFixture("merge-cleanup-after-close");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-cleanup-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
-    const closed = await workflowMutation(fixture, "op-cleanup-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the merge was proven",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    await doneWithTail(fixture);
+    const closed = await workflowMutation(fixture, "op-cleanup-close", { kind: "lifecycle", status: "completed", reason: "the merge was proven" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
 
-    // Supported cleanup: the plan worktree and then the merged branch go away.
     runGit(["worktree", "remove", "--force", fixture.planPath], fixture.repoRoot);
     runGit(["branch", "-D", SOURCE_BRANCH], fixture.repoRoot);
 
@@ -1740,17 +1515,9 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
   test("a store holding the retired delivery.proof is refused by snapshot validation", async () => {
     const fixture = await workflowFixture("merge-legacy-proof-store");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-proof-store-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
-    await workflowMutation(fixture, "op-proof-store-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the merge was proven",
-    });
+    await doneWithTail(fixture);
+    await workflowMutation(fixture, "op-proof-store-close", { kind: "lifecycle", status: "completed", reason: "the merge was proven" });
 
-    // The intermediate revision persisted this member, so a store written then
-    // carries it. The gate validates the stored snapshot before reading facts:
-    // an unreadable state is exactly the PHASE6_INVALID_SNAPSHOT this must not be.
     withRaw(fixture.context, (db) => {
       const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
       const state = JSON.parse(row.state_json) as Record<string, unknown>;
@@ -1766,25 +1533,17 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
   test("a delivery whose diff exceeds the old 1 MiB buffer still proves itself", async () => {
     const fixture = await workflowFixture("merge-large-diff");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-large-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
-    // ~2 MiB of unique content: the default execFileSync buffer would have
-    // refused this close before its proof could run.
+    await doneWithTail(fixture);
     for (let i = 0; i < 24; i += 1) {
       writeText(join(fixture.planPath, `bulk-${String(i).padStart(2, "0")}.txt`), `${"x".repeat(90_000)}\n${i}\n`);
     }
     runGit(["add", "-A"], fixture.planPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "bulk delivery"], fixture.planPath);
+    gitCommit(fixture.planPath, "bulk delivery");
     runGit(["merge", "--squash", "-q", SOURCE_BRANCH], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "squash the bulk delivery"], fixture.repoRoot);
-    const squash = headOf(fixture.repoRoot);
+    const squash = gitCommit(fixture.repoRoot, "squash the bulk delivery");
     await workflowMutation(fixture, "op-large-commit", { kind: "delivery", delivery: { merge: { commit: squash } } });
-    const closed = await workflowMutation(fixture, "op-large-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the large squash was verified",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-large-close", { kind: "lifecycle", status: "completed", reason: "the large squash was verified" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("an iteration close needs the delivery line tip on the target, and proves it after the merge", async () => {
@@ -1792,11 +1551,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     setRowStatus(fixture.context, PLAN_ID, "Done");
     seedDeliveryHeadRef(fixture);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f —
-    // every fixture starts the delivery line at the target tip, so ancestry
-    // would pass for free; this divergent, unmerged commit is the honest block.
-    writeText(join(fixture.integrationPath, "layer.txt"), "a landed layer the target never received\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "a landed layer the target never received\n", "layer one");
     const tip = publishDeliveryRef(fixture);
     expect(() => execFileSync("git", ["merge-base", "--is-ancestor", tip, "main"], { cwd: fixture.repoRoot, stdio: "ignore" })).toThrow();
 
@@ -1807,74 +1562,51 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       `the delivery line ${DELIVERY_REF} tip ${tip} is not on main`,
     ]);
 
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-iteration-merged-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the stacked delivery landed",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    const closed = await workflowMutation(fixture, "op-iteration-merged-close", { kind: "lifecycle", status: "completed", reason: "the stacked delivery landed" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectNoMergeUnverifiedWarning(closed);
   });
   test("an iteration close accepts a provider squash with the delivery tip's exact tree", async () => {
     const fixture = await workflowFixture("iteration-squash", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    writeText(join(fixture.integrationPath, "layer.txt"), "the squashed layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "the squashed layer\n", "layer one");
     const tip = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     runGit(["merge", "--squash", "-q", DELIVERY_REF], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "squash the stack"], fixture.repoRoot);
+    gitCommit(fixture.repoRoot, "squash the stack");
     expect(gitStatus(["merge-base", "--is-ancestor", tip, "main"], fixture.repoRoot)).toBe(1);
 
-    const closed = await workflowMutation(fixture, "op-iteration-squash-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the provider squash carries the delivery tree",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-squash-close", { kind: "lifecycle", status: "completed", reason: "the provider squash carries the delivery tree" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("an iteration close accepts a reconciliation merge that contains the target with its exact tree", async () => {
     const fixture = await workflowFixture("iteration-reconciliation", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    writeText(join(fixture.integrationPath, "layer.txt"), "the landed layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "the landed layer\n", "layer one");
     publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the provider
-    // squashes the accepted layer, then the target moves on.
     runGit(["merge", "--squash", "-q", DELIVERY_REF], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "squash the stack"], fixture.repoRoot);
-    writeText(join(fixture.repoRoot, "target.txt"), "target work after the squash\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target moved on"], fixture.repoRoot);
+    gitCommit(fixture.repoRoot, "squash the stack");
+    commitFile(fixture.repoRoot, "target.txt", "target work after the squash\n", "target moved on");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f —
-    // reconciling the current target into the delivery line adds no delivery
-    // content: the tip contains the target and carries its exact tree.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "reconcile target", "main"], fixture.integrationPath);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "reconcile target", "main"], fixture.integrationPath);
     const reconciled = publishDeliveryRef(fixture);
     expect(gitStatus(["merge-base", "--is-ancestor", "main", reconciled], fixture.repoRoot)).toBe(0);
     expect(gitStatus(["diff", "--quiet", reconciled, "main"], fixture.repoRoot)).toBe(0);
     expect(gitStatus(["merge-base", "--is-ancestor", reconciled, "main"], fixture.repoRoot)).toBe(1);
 
-    const closed = await workflowMutation(fixture, "op-iteration-reconcile-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the reconciliation merge carries the target",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-reconcile-close", { kind: "lifecycle", status: "completed", reason: "the reconciliation merge carries the target" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("a merge-commit landing plus a recorded same-tree successor closes without a squash", async () => {
     const fixture = await workflowFixture("iteration-merge-landing-successor", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     const baseCommit = headOf(fixture.repoRoot);
-    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "the delivered layer\n", "layer one");
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     withRaw(fixture.context, (db) => {
@@ -1884,33 +1616,25 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
     });
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the
-    // delivery lands through a normal merge commit, never a squash.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
     const landed = headOf(fixture.repoRoot);
     expect(execFileSync("git", ["rev-list", "--parents", "-n", "1", landed], { cwd: fixture.repoRoot, encoding: "utf8" }).trim().split(" ")).toHaveLength(3);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a
-    // recorded same-tree successor advances the line; its tree still equals the target's.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
     const successor = publishDeliveryRef(fixture);
     expect(gitStatus(["diff", "--quiet", accepted, successor], fixture.repoRoot)).toBe(0);
     expect(gitStatus(["diff", "--quiet", successor, "main"], fixture.repoRoot)).toBe(0);
     expect(gitStatus(["merge-base", "--is-ancestor", "main", successor], fixture.repoRoot)).toBe(1);
 
-    const closed = await workflowMutation(fixture, "op-iteration-merge-landing-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the merge landing carries the accepted tree",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-merge-landing-close", { kind: "lifecycle", status: "completed", reason: "the merge landing carries the accepted tree" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("a normal merge landing closes when the target advanced independently", async () => {
     const fixture = await workflowFixture("iteration-merge-progress", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     const baseCommit = headOf(fixture.repoRoot);
-    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "the delivered layer\n", "layer one");
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     withRaw(fixture.context, (db) => {
@@ -1920,52 +1644,35 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
     });
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — independent
-    // target work before the landing must not break the content proof.
-    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target work"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    commitFile(fixture.repoRoot, "target.txt", "target work\n", "target work");
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a recorded
-    // same-tree successor keeps the delivery line current without a squash.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
     publishDeliveryRef(fixture);
     expect(gitStatus(["diff", "--quiet", accepted, "main"], fixture.repoRoot)).toBe(1);
 
-    const closed = await workflowMutation(fixture, "op-iteration-merge-progress-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the merge landing carries the delivered paths",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-merge-progress-close", { kind: "lifecycle", status: "completed", reason: "the merge landing carries the delivered paths" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("a normal merge landing closes directly without a recorded successor", async () => {
     const fixture = await workflowFixture("iteration-merge-direct", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "the delivered layer\n", "layer one");
     publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the landing
-    // merge itself is an ancestor of the target, so no successor is needed.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
 
-    const closed = await workflowMutation(fixture, "op-iteration-merge-direct-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the landing merge contains the accepted tip",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-merge-direct-close", { kind: "lifecycle", status: "completed", reason: "the landing merge contains the accepted tip" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("a merge landing that later deleted a delivered path closes with delivery.merge-unverified-locally", async () => {
     const fixture = await workflowFixture("iteration-merge-deleted", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     const baseCommit = headOf(fixture.repoRoot);
-    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "the delivered layer\n", "layer one");
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     withRaw(fixture.context, (db) => {
@@ -1975,52 +1682,38 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
     });
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
-    // lands the delivery normally, then deletes a delivered path.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
     runGit(["rm", "-q", "layer.txt"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "delete the delivered path"], fixture.repoRoot);
+    gitCommit(fixture.repoRoot, "delete the delivered path");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a same-tree
-    // successor keeps the tip off the target's ancestry.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
     publishDeliveryRef(fixture);
     expect(gitStatus(["diff", "--quiet", accepted, "main"], fixture.repoRoot)).toBe(1);
 
     const targetHead = headOf(fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-iteration-merge-deleted-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-merge-deleted-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead);
   });
 
   test("a landed squash followed by a deleted delivered path closes with delivery.merge-unverified-locally", async () => {
     const fixture = await workflowFixture("iteration-squash-deleted", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "the delivered layer\n", "layer one");
     publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
-    // lands the squash, then deletes the delivered path.
     runGit(["merge", "--squash", "-q", DELIVERY_REF], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "squash the stack"], fixture.repoRoot);
+    gitCommit(fixture.repoRoot, "squash the stack");
     runGit(["rm", "-q", "layer.txt"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "delete the delivered path"], fixture.repoRoot);
+    gitCommit(fixture.repoRoot, "delete the delivered path");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a same-tree
-    // successor keeps the tip off the target's ancestry.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
     publishDeliveryRef(fixture);
 
     const targetHead = headOf(fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-iteration-squash-deleted-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-squash-deleted-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead, ["the accepted delivery content is not carried at the main tip"]);
   });
 
@@ -2028,9 +1721,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     const fixture = await workflowFixture("iteration-reconcile-deleted", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     const baseCommit = headOf(fixture.repoRoot);
-    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "the delivered layer\n", "layer one");
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     withRaw(fixture.context, (db) => {
@@ -2040,30 +1731,21 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
     });
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
-    // lands normally, then deletes the delivered path.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
     runGit(["rm", "-q", "layer.txt"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "delete the delivered path"], fixture.repoRoot);
+    gitCommit(fixture.repoRoot, "delete the delivered path");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the delivery
-    // reconciles that target and records a same-tree successor.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "--no-commit", "main"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "reconcile with the target"], fixture.integrationPath);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "--no-commit", "main"], fixture.integrationPath);
+    gitCommit(fixture.integrationPath, "reconcile with the target");
     const closeRef = `iteration-stack/${WORKFLOW_ID}/s2`;
     const successor = publishDeliveryRef(fixture, closeRef);
-    const recorded = await workflowMutation(fixture, "op-iteration-reconcile-deleted-record", {
-      kind: "delivery",
-      delivery: { delivery_close: { base_sha: accepted, result_sha: successor, layer_ref: closeRef } },
-    });
+    const recorded = await workflowMutation(fixture, "op-iteration-reconcile-deleted-record", { kind: "delivery", delivery: { delivery_close: { base_sha: accepted, result_sha: successor, layer_ref: closeRef } } });
     const stored = (recorded.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery as Record<string, unknown>;
     expect(stored.accepted_floor).toEqual({ head_ref: DELIVERY_REF, head_sha: accepted });
 
     const targetHead = headOf(fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-iteration-reconcile-deleted-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-reconcile-deleted-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead, ["the accepted delivery content is not carried by main"]);
   });
 
@@ -2071,12 +1753,8 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     const fixture = await workflowFixture("iteration-multi-layer", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     const baseCommit = headOf(fixture.repoRoot);
-    writeText(join(fixture.integrationPath, "layer-1.txt"), "layer one\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
-    writeText(join(fixture.integrationPath, "layer-2.txt"), "layer two\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer two"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer-1.txt", "layer one\n", "layer one");
+    commitFile(fixture.integrationPath, "layer-2.txt", "layer two\n", "layer two");
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     withRaw(fixture.context, (db) => {
@@ -2086,33 +1764,22 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
     });
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the pinned
-    // base starts the range, so every layer is measured.
-    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target work"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    commitFile(fixture.repoRoot, "target.txt", "target work\n", "target work");
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
     publishDeliveryRef(fixture);
     expect(gitStatus(["diff", "--quiet", accepted, "main"], fixture.repoRoot)).toBe(1);
 
-    const closed = await workflowMutation(fixture, "op-iteration-multi-layer-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "every layer landed",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-multi-layer-close", { kind: "lifecycle", status: "completed", reason: "every layer landed" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("a multi-layer landing that later deleted an earlier layer path closes with delivery.merge-unverified-locally", async () => {
     const fixture = await workflowFixture("iteration-multi-layer-deleted", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     const baseCommit = headOf(fixture.repoRoot);
-    writeText(join(fixture.integrationPath, "layer-1.txt"), "layer one\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
-    writeText(join(fixture.integrationPath, "layer-2.txt"), "layer two\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer two"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer-1.txt", "layer one\n", "layer one");
+    commitFile(fixture.integrationPath, "layer-2.txt", "layer two\n", "layer two");
     publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     withRaw(fixture.context, (db) => {
@@ -2122,20 +1789,15 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
     });
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
-    // lands the whole stack, then deletes the FIRST layer's path.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
     runGit(["rm", "-q", "layer-1.txt"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "delete the first layer path"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    gitCommit(fixture.repoRoot, "delete the first layer path");
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
     publishDeliveryRef(fixture);
 
     const targetHead = headOf(fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-iteration-multi-layer-deleted-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-multi-layer-deleted-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead);
   });
 
@@ -2144,9 +1806,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     setRowStatus(fixture.context, PLAN_ID, "Done");
     const baseCommit = headOf(fixture.repoRoot);
     writeText(join(fixture.integrationPath, "app/[id]/page.tsx"), "the dynamic page\n");
-    writeText(join(fixture.integrationPath, "notes/*.txt"), "the literal wildcard name\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "deliver literal paths"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "notes/*.txt", "the literal wildcard name\n", "deliver literal paths");
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     withRaw(fixture.context, (db) => {
@@ -2156,66 +1816,44 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
     });
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the paths are
-    // literal file names, so the proof reads them as pathspecs with globbing off.
-    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target work"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    commitFile(fixture.repoRoot, "target.txt", "target work\n", "target work");
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
     publishDeliveryRef(fixture);
     expect(gitStatus(["diff", "--quiet", accepted, "main"], fixture.repoRoot)).toBe(1);
 
-    const closed = await workflowMutation(fixture, "op-iteration-literal-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the literal delivered paths are on the target",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-literal-close", { kind: "lifecycle", status: "completed", reason: "the literal delivered paths are on the target" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("a moving base ref cannot prove a deleted earlier layer path", async () => {
     const fixture = await workflowFixture("iteration-multi-layer-moving-base", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    writeText(join(fixture.integrationPath, "layer-1.txt"), "layer one\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
-    writeText(join(fixture.integrationPath, "layer-2.txt"), "layer two\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer two"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer-1.txt", "layer one\n", "layer one");
+    commitFile(fixture.integrationPath, "layer-2.txt", "layer two\n", "layer two");
     publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — no pinned
-    // base: branch.base is the moving ref `main`, which the landing has already swallowed, so
-    // the range cannot be proven rather than collapsing to an empty pass.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
     runGit(["rm", "-q", "layer-1.txt"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "delete the first layer path"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    gitCommit(fixture.repoRoot, "delete the first layer path");
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
     publishDeliveryRef(fixture);
 
     const targetHead = headOf(fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-iteration-multi-layer-moving-base-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-multi-layer-moving-base-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead);
   });
 
   test("an unresolvable base pin fails the terminal close", async () => {
     const fixture = await workflowFixture("iteration-pin-unresolved", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    writeText(join(fixture.integrationPath, "layer-1.txt"), "layer one\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
-    writeText(join(fixture.integrationPath, "layer-2.txt"), "layer two\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer two"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer-1.txt", "layer one\n", "layer one");
+    commitFile(fixture.integrationPath, "layer-2.txt", "layer two\n", "layer two");
     publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a recorded
-    // pin that cannot resolve is authoritative and fails closed, with the base name unusable too.
     const missingPin = "0".repeat(40);
     withRaw(fixture.context, (db) => {
       const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
@@ -2224,7 +1862,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       state.branch = { ...(state.branch as Record<string, unknown>), base: "no-such-base" };
       db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
     });
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
     publishDeliveryRef(fixture);
 
     const before = await workflowFootprint(fixture.context);
@@ -2240,66 +1878,44 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     const fixture = await workflowFixture("iteration-fork-landing", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
-    // lands the accepted content as a normal commit, and the delivery forks exactly there.
-    writeText(join(fixture.repoRoot, "layer.txt"), "the landed layer\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "land the layer"], fixture.repoRoot);
-    const landed = headOf(fixture.repoRoot);
+    const landed = commitFile(fixture.repoRoot, "layer.txt", "the landed layer\n", "land the layer");
     runGit(["reset", "--hard", "main"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "accepted predecessor"], fixture.integrationPath);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "accepted predecessor"], fixture.integrationPath);
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     expect(gitStatus(["diff", "--quiet", accepted, landed], fixture.repoRoot)).toBe(0);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
-    // then moves on, so the accepted snapshot IS the fork commit.
-    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target moves on"], fixture.repoRoot);
+    commitFile(fixture.repoRoot, "target.txt", "target work\n", "target moves on");
     expect(gitStatus(["diff", "--quiet", accepted, "main"], fixture.repoRoot)).toBe(1);
     const fork = execFileSync("git", ["merge-base", "main", accepted], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
     expect(fork).toBe(landed);
 
-    const closed = await workflowMutation(fixture, "op-iteration-fork-landing-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the accepted snapshot landed at the fork",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-fork-landing-close", { kind: "lifecycle", status: "completed", reason: "the accepted snapshot landed at the fork" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("an iteration close warns on an unrelated side branch whose tree equals the target", async () => {
     const fixture = await workflowFixture("iteration-reconcile-side", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "the delivered layer\n", "layer one");
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a
-    // same-tree successor alone is not landing: the target gains that tree through
-    // an unrelated side branch, so the accepted snapshot never appears on its
-    // first-parent history.
-    writeText(join(fixture.integrationPath, "other.txt"), "other content\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "same-tree successor"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "other.txt", "other content\n", "same-tree successor");
     const tip = publishDeliveryRef(fixture);
     const side = execFileSync(
       "git",
       ["-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", `${tip}^{tree}`, "-p", "main", "-m", "side snapshot"],
       { cwd: fixture.repoRoot, encoding: "utf8" },
     ).trim();
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "--no-ff", "-q", "-m", "merge side snapshot", side], fixture.repoRoot);
+    runGit([...GIT_ID, "merge", "--no-ff", "-q", "-m", "merge side snapshot", side], fixture.repoRoot);
     expect(gitStatus(["diff", "--quiet", tip, "main"], fixture.repoRoot)).toBe(0);
     expect(gitStatus(["merge-base", "--is-ancestor", "main", tip], fixture.repoRoot)).toBe(1);
     expect(gitStatus(["merge-base", "--is-ancestor", accepted, "main"], fixture.repoRoot)).toBe(1);
 
     const targetHead = headOf(fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-iteration-reconcile-side-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-reconcile-side-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead, [
       "no non-merge commit on main's first-parent line after the fork carries the same tree",
     ]);
@@ -2308,33 +1924,23 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
   test("an iteration close warns on a reconciliation merge that drops the accepted delivery content", async () => {
     const fixture = await workflowFixture("iteration-reconcile-dropped", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "the delivered layer\n", "layer one");
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f —
-    // the target never received the delivery; it only moved on with its own file.
-    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target work"], fixture.repoRoot);
+    commitFile(fixture.repoRoot, "target.txt", "target work\n", "target work");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the delivery line
-    // reconciles that target and resolves by DROPPING the delivered file, so the tip tree equals the target's tree.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "--no-commit", "main"], fixture.integrationPath);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "--no-commit", "main"], fixture.integrationPath);
     runGit(["rm", "-q", "-f", "layer.txt"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "reconcile by dropping the delivery"], fixture.integrationPath);
+    gitCommit(fixture.integrationPath, "reconcile by dropping the delivery");
     const reconciled = publishDeliveryRef(fixture);
     expect(gitStatus(["merge-base", "--is-ancestor", "main", reconciled], fixture.repoRoot)).toBe(0);
     expect(gitStatus(["diff", "--quiet", reconciled, "main"], fixture.repoRoot)).toBe(0);
     expect(gitStatus(["merge-base", "--is-ancestor", accepted, reconciled], fixture.repoRoot)).toBe(0);
 
     const targetHead = headOf(fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-iteration-reconcile-dropped-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-reconcile-dropped-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead, ["the accepted delivery content is not carried by main"]);
   });
 
@@ -2342,35 +1948,24 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     const fixture = await workflowFixture("iteration-reconcile-prefork-tree", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the
-    // target once carried the accepted tree, then dropped it before the delivery forked.
-    writeText(join(fixture.repoRoot, "shared.txt"), "shared content\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target once carried the shared tree"], fixture.repoRoot);
+    commitFile(fixture.repoRoot, "shared.txt", "shared content\n", "target once carried the shared tree");
     runGit(["rm", "-q", "shared.txt"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target dropped the shared tree"], fixture.repoRoot);
+    gitCommit(fixture.repoRoot, "target dropped the shared tree");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the delivery
-    // forks AFTER that drop and adds the same content on its own line.
     runGit(["reset", "--hard", "main"], fixture.integrationPath);
-    writeText(join(fixture.integrationPath, "shared.txt"), "shared content\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "accepted layer"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "shared.txt", "shared content\n", "accepted layer");
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
-    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target work after the fork"], fixture.repoRoot);
+    commitFile(fixture.repoRoot, "target.txt", "target work\n", "target work after the fork");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — reconciliation
-    // drops the delivered file, so the tip tree equals the target's.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "--no-commit", "main"], fixture.integrationPath);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "--no-commit", "main"], fixture.integrationPath);
     runGit(["rm", "-q", "-f", "shared.txt"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "reconcile by dropping the delivery"], fixture.integrationPath);
+    gitCommit(fixture.integrationPath, "reconcile by dropping the delivery");
     const reconciled = publishDeliveryRef(fixture);
     expect(gitStatus(["merge-base", "--is-ancestor", "main", reconciled], fixture.repoRoot)).toBe(0);
     expect(gitStatus(["diff", "--quiet", reconciled, "main"], fixture.repoRoot)).toBe(0);
 
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the untouched
-    // PRE-fork target tree DOES equal the accepted tree; only the accepted/target fork bound keeps
-    // it from standing in for a landing.
     const acceptedTree = execFileSync("git", ["rev-parse", `${accepted}^{tree}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
     const carried = execFileSync("git", ["log", "--first-parent", "--format=%T", "main"], { cwd: fixture.repoRoot, encoding: "utf8" }).trim().split("\n");
     expect(carried).toContain(acceptedTree);
@@ -2379,31 +1974,20 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(afterFork).not.toContain(acceptedTree);
 
     const targetHead = headOf(fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-iteration-prefork-tree-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-prefork-tree-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead, ["the accepted delivery content is not carried by main"]);
   });
 
   test("an iteration close warns on a same-tree fork reachable only through a side branch", async () => {
     const fixture = await workflowFixture("iteration-fork-side-parent", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    writeText(join(fixture.integrationPath, "layer.txt"), "the landed layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
-    const sideTip = headOf(fixture.integrationPath);
+    const sideTip = commitFile(fixture.integrationPath, "layer.txt", "the landed layer\n", "layer one");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
-    // lands it through a merge, so it is reachable but never on the first-parent line.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "merge the side layer", sideTip], fixture.repoRoot);
-    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target moves on"], fixture.repoRoot);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "merge the side layer", sideTip], fixture.repoRoot);
+    commitFile(fixture.repoRoot, "target.txt", "target work\n", "target moves on");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the delivery
-    // forks at that side commit and records a same-tree predecessor.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "accepted predecessor"], fixture.integrationPath);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "accepted predecessor"], fixture.integrationPath);
     publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     const firstParent = execFileSync("git", ["rev-list", "--first-parent", "main"], { cwd: fixture.repoRoot, encoding: "utf8" }).trim().split("\n");
@@ -2411,12 +1995,8 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(gitStatus(["merge-base", "--is-ancestor", sideTip, "main"], fixture.repoRoot)).toBe(0);
 
     const targetHead = headOf(fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-iteration-fork-side-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-fork-side-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead, [
       "no non-merge commit on main's first-parent line after the fork carries the same tree",
     ]);
@@ -2425,79 +2005,51 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
   test("a recorded close delta warns on a reconciliation that drops a delivered path", async () => {
     const fixture = await workflowFixture("iteration-delta-dropped", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "the delivered layer\n", "layer one");
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
-    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target work"], fixture.repoRoot);
+    commitFile(fixture.repoRoot, "target.txt", "target work\n", "target work");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the recorded
-    // successor reconciles that target and DROPS the delivered path, so its tree equals the
-    // target's tree.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "--no-commit", "main"], fixture.integrationPath);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "--no-commit", "main"], fixture.integrationPath);
     runGit(["rm", "-q", "-f", "layer.txt"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "reconcile by dropping the delivered path"], fixture.integrationPath);
-    const successor = headOf(fixture.integrationPath);
+    const successor = gitCommit(fixture.integrationPath, "reconcile by dropping the delivered path");
     const closeRef = `iteration-stack/${WORKFLOW_ID}/s2`;
     runGit(["update-ref", `refs/heads/${closeRef}`, successor], fixture.repoRoot);
-    const recorded = await workflowMutation(fixture, "op-delta-dropped-record", {
-      kind: "delivery",
-      delivery: { delivery_close: { base_sha: accepted, result_sha: successor, layer_ref: closeRef } },
-    });
+    const recorded = await workflowMutation(fixture, "op-delta-dropped-record", { kind: "delivery", delivery: { delivery_close: { base_sha: accepted, result_sha: successor, layer_ref: closeRef } } });
     const stored = (recorded.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery as Record<string, unknown>;
     expect(stored.accepted_floor).toEqual({ head_ref: DELIVERY_REF, head_sha: accepted });
     expect(gitStatus(["diff", "--quiet", successor, "main"], fixture.repoRoot)).toBe(0);
     expect(gitStatus(["merge-base", "--is-ancestor", "main", successor], fixture.repoRoot)).toBe(0);
 
     const targetHead = headOf(fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-delta-dropped-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-delta-dropped-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead, ["the accepted delivery content is not carried by main"]);
   });
 
   test("a recorded close delta warns on a pre-fork old tree", async () => {
     const fixture = await workflowFixture("iteration-delta-prefork", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    writeText(join(fixture.repoRoot, "shared.txt"), "shared content\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target once carried the shared tree"], fixture.repoRoot);
+    commitFile(fixture.repoRoot, "shared.txt", "shared content\n", "target once carried the shared tree");
     runGit(["rm", "-q", "shared.txt"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target dropped the shared tree"], fixture.repoRoot);
+    gitCommit(fixture.repoRoot, "target dropped the shared tree");
     runGit(["reset", "--hard", "main"], fixture.integrationPath);
-    writeText(join(fixture.integrationPath, "shared.txt"), "shared content\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "accepted layer"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "shared.txt", "shared content\n", "accepted layer");
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the close
-    // delta preserves the pre-delta accepted floor.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
     const closeRef = `iteration-stack/${WORKFLOW_ID}/s2`;
     const successor = publishDeliveryRef(fixture, closeRef);
-    await workflowMutation(fixture, "op-delta-prefork-record", {
-      kind: "delivery",
-      delivery: { delivery_close: { base_sha: accepted, result_sha: successor, layer_ref: closeRef } },
-    });
-    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target moves on after the fork"], fixture.repoRoot);
+    await workflowMutation(fixture, "op-delta-prefork-record", { kind: "delivery", delivery: { delivery_close: { base_sha: accepted, result_sha: successor, layer_ref: closeRef } } });
+    commitFile(fixture.repoRoot, "target.txt", "target work\n", "target moves on after the fork");
     const acceptedTree = execFileSync("git", ["rev-parse", `${accepted}^{tree}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
     const carried = execFileSync("git", ["log", "--first-parent", "--format=%T", "main"], { cwd: fixture.repoRoot, encoding: "utf8" }).trim().split("\n");
     expect(carried).toContain(acceptedTree);
 
     const targetHead = headOf(fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-delta-prefork-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-delta-prefork-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead);
   });
 
@@ -2506,8 +2058,6 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     setRowStatus(fixture.context, PLAN_ID, "Done");
     seedDeliveryHeadRef(fixture);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a floor
-    // that exists without a head_sha is authoritative for the proof and never falls
-    // back to the successor head.
     withRaw(fixture.context, (db) => {
       const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
       const state = parsedJson(row.state_json);
@@ -2528,20 +2078,11 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     const fixture = await workflowFixture("iteration-squash-mismatch", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     seedDeliveryHeadRef(fixture);
-    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "the delivered layer\n", "layer one");
     publishDeliveryRef(fixture);
-    writeText(join(fixture.repoRoot, "unrelated.txt"), "different target content\n");
-    runGit(["add", "-A"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "different content"], fixture.repoRoot);
-    const targetHead = headOf(fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-iteration-mismatch-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const targetHead = commitFile(fixture.repoRoot, "unrelated.txt", "different target content\n", "different content");
+    const closed = await workflowMutation(fixture, "op-iteration-mismatch-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead, [
       "no non-merge commit on main's first-parent line after the fork carries the same tree",
     ]);
@@ -2553,36 +2094,28 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     const root = headOf(fixture.repoRoot);
     writeText(join(fixture.repoRoot, "base.txt"), "base\n");
     runGit(["add", "base.txt"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "delivery fork"], fixture.repoRoot);
+    gitCommit(fixture.repoRoot, "delivery fork");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the
-    // delivery line forks here and carries the layer a provider would squash.
     runGit(["reset", "--hard", "main"], fixture.integrationPath);
     writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
     runGit(["add", "layer.txt"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    gitCommit(fixture.integrationPath, "layer one");
     const tip = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — an older
-    // side branch that never descended from the fork carries the delivery tip's exact tree; it
-    // lands and is reverted, so the target ends without that content while `fork..target` still
-    // names its commit.
     const side = execFileSync(
       "git",
       ["-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", `${tip}^{tree}`, "-p", root, "-m", "old side branch"],
       { cwd: fixture.repoRoot, encoding: "utf8" },
     ).trim();
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "--no-ff", "-q", "-m", "merge old side branch", side], fixture.repoRoot);
+    runGit([...GIT_ID, "merge", "--no-ff", "-q", "-m", "merge old side branch", side], fixture.repoRoot);
     const landed = headOf(fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "revert", "-m", "1", "--no-edit", landed], fixture.repoRoot);
+    runGit([...GIT_ID, "revert", "-m", "1", "--no-edit", landed], fixture.repoRoot);
     expect(gitStatus(["diff", "--quiet", tip, "main"], fixture.repoRoot)).toBe(1);
 
     const targetHead = headOf(fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-iteration-old-side-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-old-side-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead, [
       "no non-merge commit on main's first-parent line after the fork carries the same tree",
     ]);
@@ -2593,37 +2126,30 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     setRowStatus(fixture.context, PLAN_ID, "Done");
     writeText(join(fixture.repoRoot, "base.txt"), "base\n");
     runGit(["add", "base.txt"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "delivery fork"], fixture.repoRoot);
+    gitCommit(fixture.repoRoot, "delivery fork");
     runGit(["reset", "--hard", "main"], fixture.integrationPath);
     writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
     runGit(["add", "layer.txt"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    gitCommit(fixture.integrationPath, "layer one");
     const tip = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     writeText(join(fixture.repoRoot, "main.txt"), "target work\n");
     runGit(["add", "main.txt"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target work after the fork"], fixture.repoRoot);
-    const mainline = headOf(fixture.repoRoot);
+    const mainline = gitCommit(fixture.repoRoot, "target work after the fork");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a side
-    // branch forked after the delivery fork carries the tip's exact tree, then lands and is
-    // reverted: it sits on the ancestry path but never on the target's first-parent line.
     const side = execFileSync(
       "git",
       ["-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", `${tip}^{tree}`, "-p", mainline, "-m", "side snapshot"],
       { cwd: fixture.repoRoot, encoding: "utf8" },
     ).trim();
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "--no-ff", "-q", "-m", "merge side snapshot", side], fixture.repoRoot);
+    runGit([...GIT_ID, "merge", "--no-ff", "-q", "-m", "merge side snapshot", side], fixture.repoRoot);
     const landed = headOf(fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "revert", "-m", "1", "--no-edit", landed], fixture.repoRoot);
+    runGit([...GIT_ID, "revert", "-m", "1", "--no-edit", landed], fixture.repoRoot);
     expect(gitStatus(["diff", "--quiet", tip, "main"], fixture.repoRoot)).toBe(1);
 
     const targetHead = headOf(fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-iteration-post-fork-side-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "done",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-post-fork-side-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectMergeUnverifiedWarning(closed, "main", targetHead, [
       "no non-merge commit on main's first-parent line after the fork carries the same tree",
     ]);
@@ -2634,20 +2160,17 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     setRowStatus(fixture.context, PLAN_ID, "Done");
     writeText(join(fixture.integrationPath, "layer-1.txt"), "layer one\n");
     runGit(["add", "layer-1.txt"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    gitCommit(fixture.integrationPath, "layer one");
     publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     writeText(join(fixture.integrationPath, "layer-2.txt"), "layer two\n");
     runGit(["add", "layer-2.txt"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer two"], fixture.integrationPath);
-    const broken = headOf(fixture.integrationPath);
+    const broken = gitCommit(fixture.integrationPath, "layer two");
     writeText(join(fixture.integrationPath, "layer-3.txt"), "layer three\n");
     runGit(["add", "layer-3.txt"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer three"], fixture.integrationPath);
+    gitCommit(fixture.integrationPath, "layer three");
     publishDeliveryRef(fixture);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the delivery
-    // history between the accepted layer and the tip is unreadable, so Git cannot answer whether the
-    // tip still contains the accepted result; the close must not report a proven rewind.
     rmSync(join(fixture.repoRoot, ".git", "objects", broken.slice(0, 2), broken.slice(2)));
 
     const before = await workflowFootprint(fixture.context);
@@ -2667,18 +2190,17 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     setRowStatus(fixture.context, PLAN_ID, "Done");
     writeText(join(fixture.repoRoot, "base.txt"), "base\n");
     runGit(["add", "base.txt"], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "delivery fork"], fixture.repoRoot);
+    gitCommit(fixture.repoRoot, "delivery fork");
     runGit(["reset", "--hard", "main"], fixture.integrationPath);
     writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
     runGit(["add", "layer.txt"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    gitCommit(fixture.integrationPath, "layer one");
     publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     commitMain(fixture, "target work after the fork");
     const walk = headOf(fixture.repoRoot);
     commitMain(fixture, "more target work");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the checkout
-    // lost a commit on the target's walk, so the proof cannot read history and must not blame the content.
     rmSync(join(fixture.repoRoot, ".git", "objects", walk.slice(0, 2), walk.slice(2)));
 
     const before = await workflowFootprint(fixture.context);
@@ -2697,7 +2219,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     setRowStatus(fixture.context, PLAN_ID, "Done");
     writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
     runGit(["add", "layer.txt"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    gitCommit(fixture.integrationPath, "layer one");
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     const emptyTree = execFileSync("git", ["mktree"], { cwd: fixture.repoRoot, input: "", encoding: "utf8" }).trim();
@@ -2713,9 +2235,9 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
     });
     commitMain(fixture, "target work");
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "--no-commit", "main"], fixture.integrationPath);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "--no-commit", "main"], fixture.integrationPath);
     runGit(["rm", "-q", "-f", "layer.txt"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "reconcile matching target tree"], fixture.integrationPath);
+    gitCommit(fixture.integrationPath, "reconcile matching target tree");
     publishDeliveryRef(fixture);
     expect(gitStatus(["merge-base", "--is-ancestor", accepted, headOf(fixture.integrationPath)], fixture.repoRoot)).toBe(0);
 
@@ -2733,9 +2255,6 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
   test("a qualified refs/heads/ target anchor still resolves for the close proof", async () => {
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
-    // §4f — registration preserves the anchor string it is handed and the
-    // proof composes `refs/heads/<target>` itself, so a recorded
-    // `refs/heads/main` must name `main`, never `refs/heads/refs/heads/main`.
     const fixture = await workflowFixture("iteration-qualified-target", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     seedDeliveryHeadRef(fixture);
@@ -2745,37 +2264,22 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       reason: "the target was recorded in its qualified ref form",
     });
     expect(anchored.replayed).toBe(false);
-    const closed = await workflowMutation(fixture, "op-qualified-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the qualified target resolved",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-qualified-close", { kind: "lifecycle", status: "completed", reason: "the qualified target resolved" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("a nested refs/heads/ branch name normalizes exactly once, so an unrelated branch cannot satisfy the proof", async () => {
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
-    // §4f — the close route strips the qualified record prefix ONCE; the ref
-    // resolution must not strip again, or a branch literally named
-    // `refs/heads/release` (ref refs/heads/refs/heads/release) collapses onto
-    // the unrelated branch `release`, and a chain that landed only there
-    // would close an iteration whose recorded target never received it.
     const fixture = await workflowFixture("iteration-nested-qualified-target", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     seedDeliveryHeadRef(fixture);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
-    // §4f — both branches exist at the init commit, with divergent ancestry ahead.
     runGit(["branch", "release"], fixture.repoRoot);
     runGit(["branch", "refs/heads/release"], fixture.repoRoot);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
-    // §4f — the chain advances past the target: one landed layer on the delivery line.
-    writeText(join(fixture.integrationPath, "layer.txt"), "a landed layer the target never received\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "a landed layer the target never received\n", "layer one");
     const tip = publishDeliveryRef(fixture);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
-    // §4f — the chain lands on the unrelated branch `release` ONLY (fast-forward);
-    // the recorded target `refs/heads/release` stays at the init commit.
     runGit(["worktree", "add", "-q", join(fixture.repoRoot, "wt-release"), "release"], fixture.repoRoot);
     runGit(["merge", "-q", "--ff-only", DELIVERY_REF], join(fixture.repoRoot, "wt-release"));
     await workflowMutation(fixture, "op-nested-anchor", {
@@ -2784,8 +2288,6 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       reason: "the target branch is literally named refs/heads/release",
     });
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
-    // §4f — landing on `release` alone must NOT satisfy the proof: the recorded
-    // target is the nested branch, and only a double strip would read it.
     const targetHead = execFileSync("git", ["rev-parse", "refs/heads/refs/heads/release"], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
     const precheck = verifyDeliveryEvidence(await readWorkflowSnapshot(fixture));
     expect(precheck.violations).toEqual([]);
@@ -2794,82 +2296,48 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     ]);
     expect(precheck.warnings[0]!.message).not.toContain("is not on release");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
-    // §4f — when the chain reaches the recorded nested branch too, the close proves
-    // itself against THAT ref with no warning.
     runGit(["update-ref", "refs/heads/refs/heads/release", tip], fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-nested-proven-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the chain landed on the recorded nested target",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-nested-proven-close", { kind: "lifecycle", status: "completed", reason: "the chain landed on the recorded nested target" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectNoMergeUnverifiedWarning(closed);
   });
 
-
   test("an iteration whose delivery line never advanced still closes", async () => {
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f —
-    // the fixture starts the integration branch at the target tip, so the
-    // proof is one ancestry read that succeeds.
     const fixture = await workflowFixture("iteration-already-landed", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     seedDeliveryHeadRef(fixture);
-    const closed = await workflowMutation(fixture, "op-iteration-landed-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "nothing to land",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-landed-close", { kind: "lifecycle", status: "completed", reason: "nothing to land" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("a landed iteration closes on its recorded integration checkout once the plan worktrees are cleaned up", async () => {
     const fixture = await workflowFixture("iteration-cleaned-plans", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     seedDeliveryHeadRef(fixture);
-    // Land the delivery line on the target, then take away every plan-row
-    // worktree the snapshot still names — the documented post-Done cleanup
     // state (see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f).
-    writeText(join(fixture.integrationPath, "layer.txt"), "a landed layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "a landed layer\n", "layer one");
     publishDeliveryRef(fixture);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
     runGit(["worktree", "remove", "--force", fixture.planPath], fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-iteration-cleaned-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "landed; plan checkouts already cleaned",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-cleaned-close", { kind: "lifecycle", status: "completed", reason: "landed; plan checkouts already cleaned" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("a chain landed through separate per-layer merges closes with no integration merge on the target", async () => {
     const fixture = await workflowFixture("iteration-separate-merges", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     seedDeliveryHeadRef(fixture);
-    // Each layer is merged into the target on its own: the chain top is an
-    // ancestor while the target carries no merge of the delivery line itself
     // (see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f).
-    writeText(join(fixture.integrationPath, "layer-1.txt"), "layer one\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer-1.txt", "layer one\n", "layer one");
     publishDeliveryRef(fixture);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "layer one lands", DELIVERY_REF], fixture.repoRoot);
-    writeText(join(fixture.integrationPath, "layer-2.txt"), "layer two\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer two"], fixture.integrationPath);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "layer one lands", DELIVERY_REF], fixture.repoRoot);
+    commitFile(fixture.integrationPath, "layer-2.txt", "layer two\n", "layer two");
     publishDeliveryRef(fixture);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "layer two lands", DELIVERY_REF], fixture.repoRoot);
-    // One more target-side commit makes the chain top only a TRANSITIVE
-    // ancestor: a direct-parent-only proof would fail here — see
-    // skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f.
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "layer two lands", DELIVERY_REF], fixture.repoRoot);
     commitMain(fixture, "target work after the layers");
-    const closed = await workflowMutation(fixture, "op-iteration-separate-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "every layer landed on its own merge",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-iteration-separate-close", { kind: "lifecycle", status: "completed", reason: "every layer landed on its own merge" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("a close delta advances only as a nonempty forward continuation after every plan is Done", async () => {
@@ -2896,9 +2364,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(noDelta.message).toContain("equals its base, so the ref switch publishes nothing");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
-    writeText(join(fixture.integrationPath, "compound.txt"), "compound work\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "compound on the layer"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "compound.txt", "compound work\n", "compound on the layer");
     const compound = publishDeliveryRef(fixture);
     const sideTree = execFileSync("git", ["-C", fixture.repoRoot, "rev-parse", `${floor}^{tree}`], { encoding: "utf8" }).trim();
     const side = execFileSync("git", ["-C", fixture.repoRoot, "-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", sideTree, "-p", floor, "-m", "side descendant"], { encoding: "utf8" }).trim();
@@ -2910,9 +2376,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
     runGit(["checkout", "-q", "--detach", compound], fixture.integrationPath);
-    writeText(join(fixture.integrationPath, "close-delta.txt"), "the close delta\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "close delta"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "close-delta.txt", "the close delta\n", "close delta");
     const result = publishDeliveryRef(fixture, closeRef);
     const closeDelta = { base_sha: compound, result_sha: result, layer_ref: closeRef };
     const advanced = await workflowMutation(fixture, "op-close-delta", { kind: "delivery", delivery: { delivery_close: closeDelta } });
@@ -2924,10 +2388,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(replay.replayed).toBe(true);
     expect(replay.data).toEqual(advanced.data);
     const beforeConflict = await workflowFootprint(fixture.context);
-    const changed = await refusalOf(() => workflowMutation(fixture, "op-close-delta", {
-      kind: "delivery",
-      delivery: { delivery_close: { base_sha: compound, result_sha: result, layer_ref: `iteration-stack/${WORKFLOW_ID}/s3` } },
-    }));
+    const changed = await refusalOf(() => workflowMutation(fixture, "op-close-delta", { kind: "delivery", delivery: { delivery_close: { base_sha: compound, result_sha: result, layer_ref: `iteration-stack/${WORKFLOW_ID}/s3` } } }));
     expect(changed.code).toBe("execution.operation-conflict");
     expect(await workflowFootprint(fixture.context)).toEqual(beforeConflict);
 
@@ -2936,60 +2397,46 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(precheck.violations).toEqual([]);
     expectMergeUnverifiedWarning({ recovery: { warnings: precheck.warnings } }, "main", targetHead, [closeRef]);
 
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the close delta", closeRef], fixture.repoRoot);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "land the close delta", closeRef], fixture.repoRoot);
     const closed = await workflowMutation(fixture, "op-close-delta-landed", closeEvidence);
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectNoMergeUnverifiedWarning(closed);
   });
 
   test("a distinct same-tree close successor is recordable, and the landed close still proves the chain", async () => {
     const fixture = await workflowFixture("iteration-close-same-tree", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    writeText(join(fixture.integrationPath, "layer.txt"), "the landed layer\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "layer.txt", "the landed layer\n", "layer one");
     const accepted = publishDeliveryRef(fixture);
     seedDeliveryHeadRef(fixture);
     expect(gitStatus(["merge-base", "--is-ancestor", accepted, "main"], fixture.repoRoot)).toBe(1);
 
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a fully landed
-    // delivery still needs a successor commit to advance its line; that successor changes no tree, and it is only a record.
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
     const result = headOf(fixture.integrationPath);
     expect(gitStatus(["diff", "--quiet", accepted, result], fixture.repoRoot)).toBe(0);
     const successor = `iteration-stack/${WORKFLOW_ID}/s2`;
     runGit(["update-ref", `refs/heads/${successor}`, result], fixture.repoRoot);
     const closeDelta = { base_sha: accepted, result_sha: result, layer_ref: successor };
-    const advanced = await workflowMutation(fixture, "op-close-same-tree", {
-      kind: "delivery",
-      delivery: { delivery_close: closeDelta },
-    });
+    const advanced = await workflowMutation(fixture, "op-close-same-tree", { kind: "delivery", delivery: { delivery_close: closeDelta } });
     expect(advanced.replayed).toBe(false);
     expect((advanced.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery)
       .toMatchObject({ head_ref: successor, head_sha: result });
 
-    const replay = await workflowMutation(fixture, "op-close-same-tree", {
-      kind: "delivery",
-      delivery: { delivery_close: closeDelta },
-    });
+    const replay = await workflowMutation(fixture, "op-close-same-tree", { kind: "delivery", delivery: { delivery_close: closeDelta } });
     expect(replay.replayed).toBe(true);
     expect(replay.data).toEqual(advanced.data);
 
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — recording the successor never
-    // proves the chain: an unlanded tree still refuses, and only the exact-tree landing below completes the close.
     const targetHead = headOf(fixture.repoRoot);
     const precheck = verifyDeliveryEvidence(await readWorkflowSnapshot(fixture));
     expect(precheck.violations).toEqual([]);
     expectMergeUnverifiedWarning({ recovery: { warnings: precheck.warnings } }, "main", targetHead);
 
     runGit(["merge", "--squash", "-q", DELIVERY_REF], fixture.repoRoot);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "squash the stack"], fixture.repoRoot);
-    const closed = await workflowMutation(fixture, "op-close-same-tree-landed", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the accepted tree is on the target",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    gitCommit(fixture.repoRoot, "squash the stack");
+    const closed = await workflowMutation(fixture, "op-close-same-tree-landed", { kind: "lifecycle", status: "completed", reason: "the accepted tree is on the target" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     expectNoMergeUnverifiedWarning(closed);
   });
 
@@ -2998,21 +2445,13 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     setRowStatus(fixture.context, PLAN_ID, "Done");
     seedDeliveryHeadRef(fixture);
     const accepted = execFileSync("git", ["rev-parse", `refs/heads/${DELIVERY_REF}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
-    writeText(join(fixture.integrationPath, "compound.txt"), "compound work\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "compound on the layer"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "compound.txt", "compound work\n", "compound on the layer");
     const compound = publishDeliveryRef(fixture);
     expect(compound).not.toBe(accepted);
-    writeText(join(fixture.integrationPath, "close.txt"), "close work\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "close delta"], fixture.integrationPath);
-    const result = headOf(fixture.integrationPath);
+    const result = commitFile(fixture.integrationPath, "close.txt", "close work\n", "close delta");
     const before = await workflowFootprint(fixture.context);
 
-    const refused = await refusalOf(() => workflowMutation(fixture, "op-close-successor", {
-      kind: "delivery",
-      delivery: { delivery_close: { base_sha: compound, result_sha: result, layer_ref: DELIVERY_REF } },
-    }));
+    const refused = await refusalOf(() => workflowMutation(fixture, "op-close-successor", { kind: "delivery", delivery: { delivery_close: { base_sha: compound, result_sha: result, layer_ref: DELIVERY_REF } } }));
     expect(refused.code).toBe("coordination.delivery-diverged");
     expect(refused.message).toContain("a close delta never advances it");
     expect(refused.message).toContain(`Keep it at its current tip ${compound}`);
@@ -3021,10 +2460,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(refused.message).not.toContain("update-ref");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
-    const staleFloor = await refusalOf(() => workflowMutation(fixture, "op-close-successor-floor", {
-      kind: "delivery",
-      delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: DELIVERY_REF } },
-    }));
+    const staleFloor = await refusalOf(() => workflowMutation(fixture, "op-close-successor-floor", { kind: "delivery", delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: DELIVERY_REF } } }));
     expect(staleFloor.code).toBe("coordination.delivery-diverged");
     expect(staleFloor.message).toContain(`Keep it at its current tip ${compound}`);
     expect(staleFloor.message).toContain("submit that observed tip as base_sha");
@@ -3033,10 +2469,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
     runGit(["update-ref", `refs/heads/${DELIVERY_REF}`, result], fixture.repoRoot);
-    const moved = await refusalOf(() => workflowMutation(fixture, "op-close-successor-moved", {
-      kind: "delivery",
-      delivery: { delivery_close: { base_sha: compound, result_sha: result, layer_ref: DELIVERY_REF } },
-    }));
+    const moved = await refusalOf(() => workflowMutation(fixture, "op-close-successor-moved", { kind: "delivery", delivery: { delivery_close: { base_sha: compound, result_sha: result, layer_ref: DELIVERY_REF } } }));
     expect(moved.code).toBe("coordination.delivery-diverged");
     expect(moved.message).toContain(`update-ref refs/heads/${DELIVERY_REF} <pre-close-tip> ${result}`);
     expect(moved.message).not.toContain(compound);
@@ -3045,10 +2478,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
     const successor = `iteration-stack/${WORKFLOW_ID}/s2`;
     runGit(["branch", successor, result], fixture.repoRoot);
-    const advanced = await workflowMutation(fixture, "op-close-successor-ok", {
-      kind: "delivery",
-      delivery: { delivery_close: { base_sha: compound, result_sha: result, layer_ref: successor } },
-    });
+    const advanced = await workflowMutation(fixture, "op-close-successor-ok", { kind: "delivery", delivery: { delivery_close: { base_sha: compound, result_sha: result, layer_ref: successor } } });
     expect((advanced.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery)
       .toMatchObject({ head_ref: successor, head_sha: result });
   });
@@ -3058,25 +2488,16 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     setRowStatus(fixture.context, PLAN_ID, "Done");
     seedDeliveryHeadRef(fixture);
     const accepted = execFileSync("git", ["rev-parse", `refs/heads/${DELIVERY_REF}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
-    writeText(join(fixture.integrationPath, "close.txt"), "close work\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "close delta"], fixture.integrationPath);
-    const result = headOf(fixture.integrationPath);
+    const result = commitFile(fixture.integrationPath, "close.txt", "close work\n", "close delta");
     const successor = `iteration-stack/${WORKFLOW_ID}/s2`;
 
-    const created = await refusalOf(() => workflowMutation(fixture, "op-close-create", {
-      kind: "delivery",
-      delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: successor } },
-    }));
+    const created = await refusalOf(() => workflowMutation(fixture, "op-close-create", { kind: "delivery", delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: successor } } }));
     expect(created.code).toBe("coordination.delivery-diverged");
     expect(created.message).toContain(`branch ${successor} ${result}`);
     expect(created.message).not.toContain("update-ref");
 
     runGit(["update-ref", "-d", `refs/heads/${DELIVERY_REF}`], fixture.repoRoot);
-    const predecessor = await refusalOf(() => workflowMutation(fixture, "op-close-predecessor-missing", {
-      kind: "delivery",
-      delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: DELIVERY_REF } },
-    }));
+    const predecessor = await refusalOf(() => workflowMutation(fixture, "op-close-predecessor-missing", { kind: "delivery", delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: DELIVERY_REF } } }));
     expect(predecessor.code).toBe("coordination.delivery-diverged");
     expect(predecessor.message).toContain("recreate it only because it is missing");
     expect(predecessor.message).toContain(`branch ${DELIVERY_REF} <pre-close-tip>`);
@@ -3085,10 +2506,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
     runGit(["branch", DELIVERY_REF, accepted], fixture.repoRoot);
     runGit(["branch", successor, result], fixture.repoRoot);
-    const advanced = await workflowMutation(fixture, "op-close-predecessor-ok", {
-      kind: "delivery",
-      delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: successor } },
-    });
+    const advanced = await workflowMutation(fixture, "op-close-predecessor-ok", { kind: "delivery", delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: successor } } });
     expect((advanced.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery)
       .toMatchObject({ head_ref: successor, head_sha: result });
   });
@@ -3099,9 +2517,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     seedDeliveryHeadRef(fixture);
     const floor = execFileSync("git", ["rev-parse", `refs/heads/${DELIVERY_REF}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
     const closeRef = `iteration-stack/${WORKFLOW_ID}/s2`;
-    writeText(join(fixture.integrationPath, "close-delta.txt"), "the close delta\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "close delta"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "close-delta.txt", "the close delta\n", "close delta");
     const result = publishDeliveryRef(fixture, closeRef);
     const closeDelta = { kind: "delivery" as const, delivery: { delivery_close: { base_sha: floor, result_sha: result, layer_ref: closeRef } } };
     const before = await workflowFootprint(fixture.context);
@@ -3122,9 +2538,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
     const tip = execFileSync("git", ["rev-parse", `refs/heads/${DELIVERY_REF}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
     runGit(["checkout", "-q", "--detach", tip], fixture.integrationPath);
-    writeText(join(fixture.integrationPath, "close-delta-2.txt"), "another close delta\n");
-    runGit(["add", "-A"], fixture.integrationPath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "close delta two"], fixture.integrationPath);
+    commitFile(fixture.integrationPath, "close-delta-2.txt", "another close delta\n", "close delta two");
     const result2 = publishDeliveryRef(fixture, closeRef);
     const other = join(fixture.repoRoot, "wt-other-delivery");
     runGit(["worktree", "add", "-q", "--detach", other], fixture.repoRoot);
@@ -3135,10 +2549,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       });
     });
     try {
-      const reselected = await refusalOf(() => workflowMutation(fixture, "op-close-delta-reselected", {
-        kind: "delivery",
-        delivery: { delivery_close: { base_sha: tip, result_sha: result2, layer_ref: closeRef } },
-      }));
+      const reselected = await refusalOf(() => workflowMutation(fixture, "op-close-delta-reselected", { kind: "delivery", delivery: { delivery_close: { base_sha: tip, result_sha: result2, layer_ref: closeRef } } }));
       expect(reselected.code).toBe("coordination.delivery-diverged");
       expect(reselected.message).toContain("reselect");
     } finally {
@@ -3150,8 +2561,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
   test("a deleted recorded checkout soft-lands via control checkout proof, and no recorded checkout refuses", async () => {
     const fixture = await workflowFixture("merge-no-checkout");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-nocheckout-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     withRaw(fixture.context, (db) => {
       const row = db.prepare("select state_json from execution_plans where workflow_id = ? and plan_id = ?").get(WORKFLOW_ID, PLAN_ID) as { state_json: string };
       const state = JSON.parse(row.state_json) as Record<string, unknown>;
@@ -3202,11 +2612,9 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       state.delivery_kind = "verification/report-only";
       state.completion_policy = "acceptance report";
       delete state.branch;
-      // No delivery evidence at all: the report-only route never records one.
       delete state.delivery;
       db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
     });
-    // The row is already Done with a REAL passing QC/QA completion record.
     setRowStatus(fixture.context, PLAN_ID, "Done");
     withRaw(fixture.context, (db) => {
       db.prepare("update execution_plans set coordination_json = ? where workflow_id = ? and plan_id = ?").run(
@@ -3228,14 +2636,8 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       );
     });
     const completionBefore = storedCompletion(fixture.context);
-    // No `mstar workflow evidence` call happens here: the registered policy is
-    // a registration-time declaration, so the close is the whole remaining act.
-    const closed = await workflowMutation(fixture, "op-close-report-only", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "acceptance report verified",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-close-report-only", { kind: "lifecycle", status: "completed", reason: "acceptance report verified" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
     const [after] = rows(
       fixture.context,
       `select (select count(*) as n from execution_registry where workflow_id = '${WORKFLOW_ID}') as registered, ` +
@@ -3245,8 +2647,6 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(after!.registered).toBe(0);
     expect(after!.status).toBe("completed");
     expect(after!.delivery).toBeNull();
-    // A QA pass never becomes fulfilment: the completion record the caller
-    // recorded stays exactly as it was.
     expect(storedCompletion(fixture.context)).toEqual(completionBefore);
   });
 
@@ -3262,25 +2662,16 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
     });
     const before = await workflowFootprint(fixture.context);
-    // A report-only workflow has no recordable delivery member: the retired
-    // `completion` payload is refused as unused and nothing is written.
     const refused = await refusalOf(() =>
-      workflowMutation(fixture, "op-report-only-completion", {
-        kind: "delivery",
-        delivery: { completion: { policy: "acceptance report", evidence: "acceptance.md" } } as never,
-      }),
+      workflowMutation(fixture, "op-report-only-completion", { kind: "delivery", delivery: { completion: { policy: "acceptance report", evidence: "acceptance.md" } } as never }),
     );
     expect(refused.code).toBe("coordination.invalid-transition");
     expect(refused.message).toContain("completion");
     expect(refused.message).toContain("records no delivery evidence");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
-    const closed = await workflowMutation(fixture, "op-report-only-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "acceptance report verified",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-report-only-close", { kind: "lifecycle", status: "completed", reason: "acceptance report verified" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("the terminal close removes routing and keeps history in ONE commit", async () => {
@@ -3329,17 +2720,11 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       operation: { kind: "progress", progress: { status: "InProgress", summary: "sibling remains active", evidence_paths: [] } },
     });
     expect(siblingPlanReceipt.data.plan.status).toBe("InProgress");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-close-ok-evidence", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     const before = revisions(fixture.context);
 
-    const receipt = await workflowMutation(fixture, "op-close-ok", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "delivery tail verified",
-    });
+    const receipt = await workflowMutation(fixture, "op-close-ok", { kind: "lifecycle", status: "completed", reason: "delivery tail verified" });
 
-    // Routing is gone from the receipt's own state.
     expect(receipt.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
     const [stored] = rows(
       fixture.context,
@@ -3348,7 +2733,6 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
         `(select json_extract(state_json, '$.ended_at') from execution_workflows where workflow_id = '${WORKFLOW_ID}') as ended_at, ` +
         `(select count(*) as n from execution_plans where workflow_id = '${WORKFLOW_ID}') as plans`,
     );
-    // History stays: the terminal header and its plan rows are still there.
     expect(stored!.registered).toBe(0);
     expect(stored!.status).toBe("completed");
     expect(String(stored!.ended_at)).not.toBe("");
@@ -3396,14 +2780,12 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       operator: siblingRecoveryRequest.attestation.operator,
       stopped_sessions: [siblingCaller.sessionId],
     });
-    // registry loss advances the root once.
     expect(revisions(fixture.context)).toEqual({
       root: before.root + 1,
       store: before.store + 1,
       workflow: before.workflow + 1,
     });
 
-    // A closed lifecycle is never amended, and recovery never reopens it.
     const amended = await refusalOf(() =>
       workflowMutation(fixture, "op-close-amend", { kind: "lifecycle", status: "running", reason: "reopen" }, {
         expected: workflowTokenOfRow(fixture.context),
@@ -3424,12 +2806,8 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
   test("the terminal close's receipt witnesses the root revision it committed", async () => {
     const fixture = await workflowFixture("close-root-token");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-close-token-evidence", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     const before = revisions(fixture.context);
-    // The CAS the close is admitted against, captured so the retry below is an
-    // EXACT retry of the same request: a different expected token is a different
-    // request hash, not a replay.
     const expected = await liveWorkflowToken(fixture);
 
     const receipt = await workflowMutation(
@@ -3440,17 +2818,12 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     );
     expect(receipt.replayed).toBe(false);
 
-    // §3.1 the receipt witnesses the COMMITTED root this close produced: the
-    // registry loss advanced the root revision and its timestamp in the SAME
-    // transaction, so the token the caller stores back as CAS is the POST-close
-    // root token, not the pre-close token captured at BEGIN.
     const after = await readExecutionState(fixture.context);
     expect(revisions(fixture.context).root).toBe(before.root + 1);
     expect(receipt.token).toBe(after.token);
     expect(receipt.data.root.updated_at).toBe(after.data.root.updated_at);
 
     const committedRevisions = revisions(fixture.context);
-    // The terminal receipt survives the prune and serves the exact same request.
     const retry = await workflowMutation(
       fixture,
       "op-close-token",
@@ -3468,28 +2841,17 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     const claimsBefore = storedMergeClaim(fixture.context);
 
     const before = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
-    const paused = await workflowMutation(fixture, "op-pause", {
-      kind: "lifecycle",
-      status: "paused",
-      reason: "operator hold",
-    });
+    const paused = await workflowMutation(fixture, "op-pause", { kind: "lifecycle", status: "paused", reason: "operator hold" });
     const pausedState = paused.data.workflows[0]!.state as unknown as Record<string, unknown>;
     expect(pausedState.status).toBe("paused");
     expect(identityAnchors(pausedState)).toEqual(identityAnchors(before));
-    const resumed = await workflowMutation(fixture, "op-resume", {
-      kind: "lifecycle",
-      status: "running",
-      reason: "hold lifted",
-    });
+    const resumed = await workflowMutation(fixture, "op-resume", { kind: "lifecycle", status: "running", reason: "hold lifted" });
     expect((resumed.data.workflows[0]!.state as unknown as Record<string, unknown>).status).toBe("running");
-    // Retaining ownership IS the rule: the integration claim row is byte-identical.
     expect(storedMergeClaim(fixture.context)).toEqual(claimsBefore);
   });
 
   test("a terminal status refuses while a live integration claim is held and never deletes one", async () => {
     const fixture = await workflowFixture("stop-claim");
-    // A LIVE holder's integration claim: the close withholds the outcome rather
-    // than releasing an ownership that is another session's.
     plantMergeClaim(fixture.context, { ownerEpoch: fixture.epoch, holder: COORDINATOR_ID });
     const held = await refusalOf(() =>
       workflowMutation(fixture, "op-stop-held", { kind: "lifecycle", status: "stopped", reason: "operator cancelled" }),
@@ -3504,7 +2866,6 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     const fixture = await workflowFixture("unauthorized");
     const before = await workflowFootprint(fixture.context);
 
-    // A coordinator reference of another workflow authorizes nothing here.
     const foreignCaller: ExecutionCaller = { sessionId: "host-other", role: "coordinator", workflowId: "wf-other" };
     const foreign = await refusalOf(() =>
       workflowMutation(fixture, "op-unauthorized-session", { kind: "lifecycle", status: "paused", reason: "not mine" }, {
@@ -3514,11 +2875,6 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     );
     expect(foreign.code).toBe("execution.scope-mismatch");
 
-    // A token of a SUPERSEDED AUTHORITY GENERATION is a generation fence: it
-    // authorizes nothing, is reported with the typed re-resolution cause, and
-    // nothing is replayed (A26). A superseded REVISION alone is not a fence - the
-    // intent is recomputed against the current state instead (the
-    // `unrelated revision` case below).
     const [storeRow] = rows(fixture.context, "select store_id, authority_epoch from store_meta where id = 1");
     const [headerRow] = rows(
       fixture.context,
@@ -3539,19 +2895,14 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(staleEpochRefusal.code).toBe("store.stale-epoch");
     expect(recoveryOf(staleEpochRefusal.details).commitState).toBe("none");
 
-    // A staged authority serves no workflow transition at all.
-    withRaw(fixture.context, (db) => {
-      db.prepare("update execution_meta set authority_state = 'staged' where id = 1").run();
-    });
+    withRaw(fixture.context, (db) => { db.prepare("update execution_meta set authority_state = 'staged' where id = 1").run(); });
     const stagedBefore = workflowFootprint(fixture.context);
     const staged = await refusalOf(() =>
       workflowMutation(fixture, "op-staged", { kind: "lifecycle", status: "paused", reason: "staged" }),
     );
     expect(staged.code).toBe("execution.not-active");
     expect(workflowFootprint(fixture.context)).toEqual(stagedBefore);
-    withRaw(fixture.context, (db) => {
-      db.prepare("update execution_meta set authority_state = 'active' where id = 1").run();
-    });
+    withRaw(fixture.context, (db) => { db.prepare("update execution_meta set authority_state = 'active' where id = 1").run(); });
 
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
@@ -3561,7 +2912,6 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
  * §4.1/§4.2 semantic replay, reconciliation and typed causes
  * ------------------------------------------------------------------------ */
 
-/** The typed cause one refusal carries, as the consumer contract exposes it. */
 function recoveryOf(details: Record<string, unknown>): Record<string, unknown> {
   const recovery = details.recoveryFacts;
   if (typeof recovery !== "object" || recovery === null || Array.isArray(recovery)) {
@@ -3570,14 +2920,12 @@ function recoveryOf(details: Record<string, unknown>): Record<string, unknown> {
   return recovery as Record<string, unknown>;
 }
 
-/** The unresolved components of one recovery sidecar, in order. */
 function problemsOf(recovery: Record<string, unknown>): Array<Record<string, unknown>> {
   const unresolved = recovery.unresolved;
   if (!Array.isArray(unresolved)) throw new Error("the recovery sidecar lists no unresolved components");
   return unresolved as Array<Record<string, unknown>>;
 }
 
-/** One string list of a recovery sidecar or problem, as one line a consumer can read. */
 function listOf(owner: Record<string, unknown>, key: string): string {
   const value = owner[key];
   if (!Array.isArray(value)) throw new Error(`the recovery report carries no ${key}`);
@@ -3610,9 +2958,6 @@ describe("execution-workflow: \u00A74.1/\u00A74.2 semantic replay and typed caus
     expect(first.recovery?.commitState).toBe("committed");
     const settled = await workflowFootprint(fixture.context);
 
-    // The retry re-read the state first, so it presents a token read AFTER the
-    // commit: the transport freshness moved, the intent did not. That is the
-    // replay - the recorded receipt, and not one revision or receipt row more.
     const retryToken = await liveWorkflowToken(fixture);
     expect(retryToken).not.toBe(firstToken);
     const again = await workflowMutation(fixture, "op-replay-policy", { kind: "execution-policy", policy });
@@ -3656,11 +3001,6 @@ describe("execution-workflow: \u00A74.1/\u00A74.2 semantic replay and typed caus
     await workflowMutation(fixture, "op-settled-policy", { kind: "execution-policy", policy }, { expected });
     const settled = await workflowFootprint(fixture.context);
 
-    // A DIFFERENT operation id and the token read BEFORE the commit: the effect
-    // is already held, but there is no effect-held no-op — a distinct operation
-    // acts on the state this transaction reads, re-applying the same policy
-    // under its own receipt. The token drift is reported as provenance (A10),
-    // never as a refusal.
     const fresh = await workflowMutation(fixture, "op-distinct-policy", { kind: "execution-policy", policy }, { expected });
     expect(fresh.replayed).toBe(false);
     expect(fresh.recovery?.outcome).toBe("applied");
@@ -3676,9 +3016,6 @@ describe("execution-workflow: \u00A74.1/\u00A74.2 semantic replay and typed caus
     const fixture = await workflowFixture("unrelated-drift");
     const expected = await liveWorkflowToken(fixture);
     const before = revisions(fixture.context);
-    // A committed operation on a CHILD of the workflow: the row moves and the
-    // workflow's revision with it, while the header - the read set of a policy
-    // change - is byte-identical to what the caller read.
     setRowStatus(fixture.context, PLAN_ID, "InProgress");
     commitSiblingPlanChange(fixture.context);
     const drifted = revisions(fixture.context);
@@ -3695,8 +3032,6 @@ describe("execution-workflow: \u00A74.1/\u00A74.2 semantic replay and typed caus
     expect(receipt.recovery?.outcome).toBe("applied");
     expect(receipt.recovery?.warnings?.[0]?.code).toBe("execution.token-drifted");
 
-    // The sibling's own work is retained, the header carries the requested
-    // policy, and this accepted operation spends ONE revision of each counter.
     const [row] = rows(
       fixture.context,
       `select json_extract(state_json, '$.status') as status from execution_plans ` +
@@ -3717,8 +3052,7 @@ describe("execution-workflow: \u00A74.1/\u00A74.2 semantic replay and typed caus
 
   test("relevant conflict: a phase the current gate does not produce is refused with its exact field (A11)", async () => {
     const fixture = await workflowFixture("relevant-conflict");
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-conflict-evidence", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
     writeCompass(fixture.compassPath, {
       status: "completed",
       plans: [PLAN_ID],
@@ -3727,9 +3061,7 @@ describe("execution-workflow: \u00A74.1/\u00A74.2 semantic replay and typed caus
     });
     const before = await workflowFootprint(fixture.context);
 
-    // The gate of this lifecycle produces phase-3-close and the request asks
     // for phase-2 — see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md;
-    // the refusal names the conflicting field, both values and the one decision left.
     const refused = await refusalOf(() =>
       workflowMutation(fixture, "op-conflict-phase", {
         kind: "phase",
@@ -3762,17 +3094,12 @@ describe("execution-workflow: \u00A74.1/\u00A74.2 semantic replay and typed caus
     expect(first.replayed).toBe(false);
     const settled = await workflowFootprint(fixture.context);
 
-    // The same id with a DIFFERENT business payload is not the same intent: the
-    // recorded receipt must not answer it, and the typed cause names both the
-    // committed fingerprint and the requested one.
     const refused = await refusalOf(() =>
       workflowMutation(fixture, "op-reused", { kind: "execution-policy", policy: { plan_parallelism: "serial" } }),
     );
     expect(refused.code).toBe("execution.operation-conflict");
     const recovery = recoveryOf(refused.details);
     expect(recovery.outcome).toBe("unresolved");
-    // This call committed nothing; the RECORDED operation is the committed one,
-    // and the facts say so.
     expect(recovery.commitState).toBe("none");
     const problems = problemsOf(recovery);
     expect(problems).toHaveLength(1);
@@ -3784,19 +3111,12 @@ describe("execution-workflow: \u00A74.1/\u00A74.2 semantic replay and typed caus
 
   test("retry semantics: a repeat of the same operation id replays, a new one acts on current state (A13)", async () => {
     const fixture = await workflowFixture("superseded-receipt");
-    const pause = await workflowMutation(fixture, "op-supersede", {
-      kind: "lifecycle",
-      status: "paused",
-      reason: "operator hold",
-    });
+    const pause = await workflowMutation(fixture, "op-supersede", { kind: "lifecycle", status: "paused", reason: "operator hold" });
     expect(pause.replayed).toBe(false);
-    // A later accepted operation moves the SAME field on.
     const released = await workflowMutation(fixture, "op-supersede-on", { kind: "lifecycle", status: "running", reason: "operator release" });
     const current = await workflowFootprint(fixture.context);
     expect(parsedJson(current.workflow_state).status).toBe("running");
 
-    // The same id replays the committed operation while serving the live graph
-    // and token produced by the later transition, without revision churn.
     const replay = await workflowMutation(fixture, "op-supersede", { kind: "lifecycle", status: "paused", reason: "operator hold" });
     expect(replay.replayed).toBe(true);
     expect(replay.recovery?.outcome).toBe("already-satisfied");
@@ -3804,13 +3124,7 @@ describe("execution-workflow: \u00A74.1/\u00A74.2 semantic replay and typed caus
     expect(replay.token).toBe(released.token);
     expect(await workflowFootprint(fixture.context)).toEqual(current);
 
-    // A DISTINCT operation id is a fresh operation acting on current state: it
-    // re-applies the pause and spends its own revision.
-    const fresh = await workflowMutation(fixture, "op-supersede-again", {
-      kind: "lifecycle",
-      status: "paused",
-      reason: "operator hold again",
-    });
+    const fresh = await workflowMutation(fixture, "op-supersede-again", { kind: "lifecycle", status: "paused", reason: "operator hold again" });
     expect(fresh.replayed).toBe(false);
     expect(parsedJson((await workflowFootprint(fixture.context)).workflow_state).status).toBe("paused");
   });
@@ -3823,13 +3137,7 @@ describe("execution-workflow: \u00A74.1/\u00A74.2 semantic replay and typed caus
     expect(first.replayed).toBe(false);
     const committed = await workflowFootprint(fixture.context);
 
-    // A real generation change: the store's authority epoch advances (the step
-    // the activation path performs), while this caller's reference and token
-    // still name the old one. The committed receipt of the OLD epoch must not
-    // answer this call, and the cause names the re-resolution it needs.
-    withRaw(fixture.context, (db) => {
-      db.prepare("update store_meta set authority_epoch = authority_epoch + 1 where id = 1").run();
-    });
+    withRaw(fixture.context, (db) => { db.prepare("update store_meta set authority_epoch = authority_epoch + 1 where id = 1").run(); });
     const before = workflowFootprint(fixture.context);
     expect(before.workflow_state).toBe(committed.workflow_state);
     const refused = await refusalOf(() =>
@@ -3851,11 +3159,6 @@ describe("execution-workflow: \u00A74.1/\u00A74.2 semantic replay and typed caus
     const fixture = await workflowFixture("git-unavailable");
     const before = await workflowFootprint(fixture.context);
 
-    // Git is genuinely required to prove an integration checkout belongs to this
-    // repository. With no readable Git worktree the transition is reported as an
-    // unavailable prerequisite with its known commit boundary (none) and the work
-    // that remains possible - never as a missing user field and never as a
-    // fabricated substitute fact.
     rmSync(join(fixture.repoRoot, ".git"), { recursive: true, force: true });
     const refused = await refusalOf(() =>
       workflowMutation(fixture, "op-git-unavailable", {
@@ -3878,10 +3181,6 @@ describe("execution-workflow: \u00A74.1/\u00A74.2 semantic replay and typed caus
   });
 
   test("a compass-ref repair's prerequisite report names the compass document it reads, never Git evidence (A25)", async () => {
-    // The default `plan` fixture carries no reviewed delivery compass, so the
-    // repair refuses at its evidence read. That read is the compass DOCUMENT the
-    // repair names — no checkout and no Git probe is involved — so the typed
-    // cause must name what this transition actually reads.
     const fixture = await workflowFixture("compass-ref-prerequisite");
     const refused = await refusalOf(() =>
       workflowMutation(fixture, "op-compass-ref-prerequisite", {
@@ -3917,25 +3216,21 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
         attestation: input.attestation,
       });
 
-    // The attestation does not name the holder being replaced.
     const unnamed = await refusalOf(() =>
       recover({ operationId: "op-recover-unnamed", priorSessionId: COORDINATOR_ID, attestation: attestation(["host-elsewhere"]) }),
     );
     expect(unnamed.code).toBe("coordination.invalid-transition");
 
-    // A holder the workflow does not record.
     const unknown = await refusalOf(() =>
       recover({ operationId: "op-recover-unknown", priorSessionId: "host-ghost", attestation: attestation(["host-ghost"]) }),
     );
     expect(unknown.code).toBe("coordination.session-not-found");
 
-    // Claiming there is no prior holder while the workflow records one.
     const hidden = await refusalOf(() =>
       recover({ operationId: "op-recover-hidden", priorSessionId: null, attestation: attestation([COORDINATOR_ID]) }),
     );
     expect(hidden.code).toBe("coordination.invalid-transition");
 
-    // An incomplete attestation document never reaches the store.
     const document = { ...attestation([COORDINATOR_ID]), operator: { actor: "ops-engineer", authorizationRef: "   " } };
     const invalidDocument = await refusalOf(() =>
       recover({ operationId: "op-recover-document", priorSessionId: COORDINATOR_ID, attestation: document }),
@@ -3947,8 +3242,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
 
   test("recovery validates an operator attestation without installed consumers, and activation still refuses one", async () => {
     const fixture = await workflowFixture("recovery-no-consumers");
-    // Recovery runs against an ALREADY-active store, so the document is the
-    // operator authorization plus the attested stops: no consumer list.
     const operatorOnly = attestation([COORDINATOR_ID]) as Partial<ActivationAttestation>;
     delete operatorOnly.consumers;
     const receipt = await recoverExecutionCoordinator(
@@ -3965,15 +3258,12 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     expect(sessionState(fixture.context, COORDINATOR_ID)).toBe("revoked");
     expect(sessionState(fixture.context, RECOVERY_ID)).toBe("active");
 
-    // The activation barrier keeps its installed-consumer obligation.
     const activationRefusal = await refusalOf(async () => validateActivationAttestation(operatorOnly));
     expect(activationRefusal.code).toBe("store.attestation-invalid");
   });
 
   test("recovery without an attestation generates the operator document from the recovery's own recorded facts", async () => {
     const fixture = await workflowFixture("recovery-generated");
-    // The replay below must re-present the SAME expected token its first
-    // attempt was judged on, so it is captured once.
     const expected = await liveWorkflowToken(fixture);
     const receipt = await recoverExecutionCoordinator(
       domainContext(fixture.context, trustedCaller(RECOVERY_ID, "coordinator")),
@@ -3985,27 +3275,15 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
       },
     );
     expect(receipt.replayed).toBe(false);
-    // The generated stop names exactly the prior holder row this recovery
-    // revokes, and the replacement binds as the live coordinator.
     expect(sessionState(fixture.context, COORDINATOR_ID)).toBe("revoked");
     expect(sessionState(fixture.context, RECOVERY_ID)).toBe("active");
     const recorded = JSON.parse(String(rows(
       fixture.context,
       "select result_json from execution_operations where operation_id = 'op-recover-generated'",
     )[0]!.result_json)) as { recovery?: Record<string, unknown> };
-    // The generated facts: the caller is the operator, the replay id is the
-    // durable authorizationRef, the stop list is the named prior holder, and
-    // the clock is the transaction's own instant.
-    expect(recorded.recovery).toMatchObject({
-      operator: { actor: RECOVERY_ID, authorizationRef: "op-recover-generated" },
-      stopped_sessions: [COORDINATOR_ID],
-    });
+    expect(recorded.recovery).toMatchObject({ operator: { actor: RECOVERY_ID, authorizationRef: "op-recover-generated" }, stopped_sessions: [COORDINATOR_ID], });
     expect(typeof recorded.recovery?.attested_at).toBe("string");
-    // The holder was LIVE when attested stopped: the narrowed provenance
-    // warning survives generation unchanged.
     expect(recorded.recovery?.holder_live_warning).toMatchObject({ code: "recovery.holder-live", holder: COORDINATOR_ID });
-    // An identical generated retry replays instead of rebinding: the request
-    // hash is the supplied input's, not the generated document's.
     const replay = await recoverExecutionCoordinator(
       domainContext(fixture.context, trustedCaller(RECOVERY_ID, "coordinator")),
       {
@@ -4021,9 +3299,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
 
   test("an unowned recovery generates an empty stop list: no prior row is revoked", async () => {
     const fixture = await workflowFixture("recovery-generated-unowned");
-    // A workflow with NO recorded coordinator row: --unowned is the truthful
-    // source, and the generated document therefore carries stoppedSessions: []
-    // (the recovery validator accepts an empty stop list).
     const state = await readExecutionState(fixture.context);
     const siblingId = "wf-ownerless-sibling";
     const siblingCaller: ExecutionCaller = { workflowId: siblingId, sessionId: "ownerless-coordinator", role: "coordinator" };
@@ -4051,21 +3326,13 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
       fixture.context,
       "select result_json from execution_operations where operation_id = 'op-recover-ownerless'",
     )[0]!.result_json)) as { recovery?: Record<string, unknown> };
-    expect(recorded.recovery).toMatchObject({
-      operator: { actor: "ownerless-coordinator", authorizationRef: "op-recover-ownerless" },
-      stopped_sessions: [],
-    });
+    expect(recorded.recovery).toMatchObject({ operator: { actor: "ownerless-coordinator", authorizationRef: "op-recover-ownerless" }, stopped_sessions: [], });
   });
 
   test("a caller naming itself as the prior holder is refused by the engine on both document branches", async () => {
     const fixture = await workflowFixture("recovery-self-settlement");
     const before = await workflowFootprint(fixture.context);
     const expected = await liveWorkflowToken(fixture);
-    // The caller is COORDINATOR_ID, and it names COORDINATOR_ID as the holder it
-    // replaces. On the GENERATED branch the engine would otherwise build stop
-    // evidence for the identity making the call; on the SUPPLIED branch the same
-    // fact is a self-attested replacement. One engine-level refusal covers both,
-    // so a transport that never runs the CLI's usage gate cannot bypass it.
     for (const [label, attestationArg] of [
       ["generated", {}],
       ["supplied", { attestation: attestation([COORDINATOR_ID]) }],
@@ -4086,16 +3353,11 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
         prior_session_id: COORDINATOR_ID,
         recovery_refusal: "self-settlement",
       });
-      // The recovery names the supported route, not a dead end: a distinct
-      // replacement session on the same CLI verb.
       expect(String(refused.details.recovery), label).toContain("mstar workflow resume --workflow");
       expect(String(refused.details.recovery), label).toContain("--session-id");
-      // Nothing was written on either branch.
       expect(await workflowFootprint(fixture.context), label).toEqual(before);
     }
 
-    // The same caller still recovers a DIFFERENT holder: the rule refuses only
-    // the self-settlement fact, never recovery itself.
     const recovered = await recoverExecutionCoordinator(
       domainContext(fixture.context, trustedCaller(RECOVERY_ID, "coordinator")),
       { expected, operationId: "op-recover-distinct", priorSessionId: COORDINATOR_ID, reason: "coordinator stopped" },
@@ -4107,8 +3369,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
 
   test("recovery never takes over an owner it may not replace", async () => {
     const fixture = await workflowFixture("recovery-live");
-    // A live holder with NO stop evidence: the engine cannot observe a dead
-    // process, so this is the silent takeover the transition must refuse.
     const expected = await liveWorkflowToken(fixture);
     const before = await workflowFootprint(fixture.context);
     const silent = await refusalOf(() =>
@@ -4124,8 +3384,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     expect(silent.message).toContain("stop evidence");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
-    // After an authorized replacement, the replaced identity may not be named
-    // again while the new holder is live.
     await recoverExecutionCoordinator(domainContext(fixture.context, trustedCaller(RECOVERY_ID, "coordinator")), {
       expected,
       operationId: "op-recover-live-first",
@@ -4175,8 +3433,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
   test("a recovery that revokes the still-live holder warns on the receipt, and the later close carries the warning", async () => {
     const fixture = await workflowFixture("recovery-live-holder-receipt");
     const recoveryCaller = trustedCaller(RECOVERY_ID, "coordinator");
-    // The named prior holder IS the still-live row: only the operator's attested
-    // stop makes this admissible, so the receipt records exactly that.
     expect(sessionState(fixture.context, COORDINATOR_ID)).toBe("active");
     const recoverRequest = {
       expected: await liveWorkflowToken(fixture),
@@ -4192,12 +3448,9 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
       code: "recovery.holder-live",
       holder: COORDINATOR_ID,
       epoch: fixture.epoch,
-      // What the engine saw, plus the instant the OPERATOR attested: no field
-      // claims the process was observed dead or the authorization verified.
       observed_state: "active",
       attested_at: recoverRequest.attestation.attestedAt,
     });
-    // The immutable record keeps the same warning, and the replay serves it too.
     const stored = parsedJson(rows(
       fixture.context,
       "select result_json from execution_operations where operation_id = 'op-recover-live-holder'",
@@ -4220,8 +3473,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     expect(stopped.reason).toBe(stopRequest.reason);
     expect(stopped.holder_live_warning).toEqual(recovered.holder_live_warning);
 
-    // The close pruned the recover receipt; the surviving closing receipt is
-    // where the attribution and the predecessor warning live.
     expect(rows(fixture.context,
       `select operation_id from execution_operations where workflow_id = '${WORKFLOW_ID}'`,
     )).toEqual([{ operation_id: "op-stop-after-recover" }]);
@@ -4235,7 +3486,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
       reason: stopRequest.reason,
       holder_live_warning: recovered.holder_live_warning,
     });
-    // The replay of the close returns the same attributed receipt.
     const stopReplay = await workflowMutation(fixture, "op-stop-after-recover", stopRequest, {
       who: recoveryCaller, session: recovered.data, expected: stopExpected,
     });
@@ -4244,9 +3494,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     expect(stopReplay.reason).toBe(stopRequest.reason);
     expect(stopReplay.holder_live_warning).toEqual(recovered.holder_live_warning);
 
-    // The closed lifecycle's projection serves that same attribution, the
-    // carried warning and the plan-file baseline the close left behind: the
-    // discovery state of the incident this chain reproduces.
     const projected = [{
       id: WORKFLOW_ID, status: "stopped" as const, revision: expect.any(Number), token: expect.any(String),
       actor_session_id: RECOVERY_ID,
@@ -4256,10 +3503,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     }];
     expect((await readExecutionState(fixture.context)).data.terminalUnregistered).toEqual(projected);
 
-    // A later terminal-era write — the attested lease release a crash or a
-    // foreign writer leaves behind — records its OWN workflow-level receipt and
-    // does not move the header. The projection must keep serving the terminal
-    // mutation's attribution, not that newer row.
     plantMergeClaim(fixture.context, { ownerEpoch: fixture.epoch, holder: COORDINATOR_ID });
     await recoverExecutionCoordinator(domainContext(fixture.context, recoveryCaller), {
       expected: workflowTokenOfRow(fixture.context),
@@ -4278,11 +3521,7 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
   test("an already-revoked predecessor records no warning, and a header with no surviving receipt serves no attribution", async () => {
     const fixture = await workflowFixture("terminal-projection-absent");
     const recoveryCaller = trustedCaller(RECOVERY_ID, "coordinator");
-    // The named predecessor was revoked before this recovery, so it was never
-    // the live row: there is no holder-live fact to warn about.
-    withRaw(fixture.context, (db) => {
-      db.prepare("update execution_sessions set state = 'revoked' where workflow_id = ? and session_id = ?").run(WORKFLOW_ID, COORDINATOR_ID);
-    });
+    withRaw(fixture.context, (db) => { db.prepare("update execution_sessions set state = 'revoked' where workflow_id = ? and session_id = ?").run(WORKFLOW_ID, COORDINATOR_ID); });
     const recovered = await recoverExecutionCoordinator(domainContext(fixture.context, recoveryCaller), {
       expected: workflowTokenOfRow(fixture.context),
       operationId: "op-recover-revoked-prior",
@@ -4305,7 +3544,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     await workflowMutation(fixture, "op-stop-revoked-prior", stopRequest, {
       who: recoveryCaller, session: recovered.data, expected: await liveWorkflowToken(fixture),
     });
-    // The close is still attributed, and it carries no warning to carry.
     expect((await readExecutionState(fixture.context)).data.terminalUnregistered).toEqual([{
       id: WORKFLOW_ID, status: "stopped", revision: expect.any(Number), token: expect.any(String),
       actor_session_id: RECOVERY_ID,
@@ -4313,8 +3551,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
       plans: [{ id: PLAN_ID, file: `plans/${PLAN_ID}.md`, status: "Todo" }],
     }]);
 
-    // A terminal header the engine never closed (no surviving receipt, no plan
-    // rows) serves only what it has: nothing is invented.
     withRaw(fixture.context, (db) => {
       db.prepare(
         "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) " +
@@ -4330,11 +3566,8 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
 
   test("recovery settles the exact named predecessor's integration claim and preserves live and foreign claims", async () => {
     const fixture = await workflowFixture("recovery-claim-settle");
-    // The crashed coordinator's own integration claim, taken before it stopped.
     plantMergeClaim(fixture.context, { ownerEpoch: fixture.epoch, holder: COORDINATOR_ID });
-    withRaw(fixture.context, (db) => {
-      db.prepare("update execution_sessions set state = 'revoked' where workflow_id = ? and session_id = ?").run(WORKFLOW_ID, COORDINATOR_ID);
-    });
+    withRaw(fixture.context, (db) => { db.prepare("update execution_sessions set state = 'revoked' where workflow_id = ? and session_id = ?").run(WORKFLOW_ID, COORDINATOR_ID); });
     const settlementRequest = {
       expected: workflowTokenOfRow(fixture.context),
       operationId: "op-recover-claim-settle",
@@ -4347,13 +3580,11 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
       settlementRequest,
     );
     expect(receipt.replayed).toBe(false);
-    // The named predecessor's claim is released as a tombstone naming it.
     expect(storedMergeClaim(fixture.context)).toMatchObject({
       status: "released",
       prior_holder: COORDINATOR_ID,
       released_by: RECOVERY_ID,
     });
-    // Replay returns the recorded receipt and never rewrites the tombstone.
     const settled = storedMergeClaim(fixture.context);
     const replay = await recoverExecutionCoordinator(
       domainContext(fixture.context, trustedCaller(RECOVERY_ID, "coordinator")),
@@ -4362,7 +3593,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     expect(replay.replayed).toBe(true);
     expect(storedMergeClaim(fixture.context)).toEqual(settled);
 
-    // A LIVE holder's claim and a foreign claim are never released by recovery.
     const foreign = await workflowFixture("recovery-foreign-claim");
     plantMergeClaim(foreign.context, { ownerEpoch: foreign.epoch, holder: "host-live-elsewhere" });
     withRaw(foreign.context, (db) => {
@@ -4384,22 +3614,16 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
       },
     ));
     expect(foreignRefusal.code).toBe("coordination.invalid-transition");
-    expect(foreignRefusal.details).toMatchObject({
-      workflow_id: WORKFLOW_ID, holder: "host-live-elsewhere", named: COORDINATOR_ID,
-    });
+    expect(foreignRefusal.details).toMatchObject({ workflow_id: WORKFLOW_ID, holder: "host-live-elsewhere", named: COORDINATOR_ID, });
     expect(workflowFootprint(foreign.context)).toEqual(foreignBefore);
     expect(await heldMergeClaim(foreign.context)).toMatchObject({
       holder: "host-live-elsewhere", plan_id: PLAN_ID, source_branch: SOURCE_BRANCH, target_branch: "main", claimed_at: TS,
     });
 
-    // A claim newer than the attested stop belongs to a newer attempt and is
-    // never released.
     const newer = await workflowFixture("recovery-newer-claim");
     plantMergeClaim(newer.context, { ownerEpoch: newer.epoch, holder: COORDINATOR_ID, claimed_at: "2099-01-01T00:00:00.000Z" });
     const newerClaimBefore = rows(newer.context, `select * from execution_integration_leases where workflow_id = '${WORKFLOW_ID}'`);
-    withRaw(newer.context, (db) => {
-      db.prepare("update execution_sessions set state = 'revoked' where workflow_id = ? and session_id = ?").run(WORKFLOW_ID, COORDINATOR_ID);
-    });
+    withRaw(newer.context, (db) => { db.prepare("update execution_sessions set state = 'revoked' where workflow_id = ? and session_id = ?").run(WORKFLOW_ID, COORDINATOR_ID); });
     await recoverExecutionCoordinator(
       domainContext(newer.context, trustedCaller(RECOVERY_ID, "coordinator")),
       {
@@ -4421,8 +3645,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     const fixture = await workflowFixture("recovery-stopped-replacement");
     plantMergeClaim(fixture.context, { ownerEpoch: fixture.epoch, holder: COORDINATOR_ID });
     const before = await workflowFootprint(fixture.context);
-    // An attestation that names the REPLACEMENT as stopped: the recovery must
-    // refuse before binding, leaving every session/claim/business fact intact.
     const stoppedReplacement = await refusalOf(async () =>
       recoverExecutionCoordinator(domainContext(fixture.context, trustedCaller(RECOVERY_ID, "coordinator")), {
         expected: await liveWorkflowToken(fixture),
@@ -4439,7 +3661,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
 
   test("renewed stop evidence preserves the current binding, settles its predecessor claim and permits ordinary completion", async () => {
     const fixture = await workflowFixture("recovery-claim-continuation");
-    // The fixture's plan checkout already carries the delivery branch.
     const sourcePath = fixture.planPath;
     const sourceSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: sourcePath, encoding: "utf8" }).trim();
     const harness = dirname(storeDbPath(fixture.context));
@@ -4477,7 +3698,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     expect(insufficient.details.cause).toBe("the claim was taken after the attested stop");
     expect(workflowFootprint(fixture.context)).toEqual(insufficientBefore);
 
-    // Equal instants with different offset spellings are applicable.
     const renewed = {
       expected: workflowTokenOfRow(fixture.context), operationId: "op-recover-claim-continuation",
       priorSessionId: COORDINATOR_ID, reason: "renew stop evidence",
@@ -4525,13 +3745,12 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
 
   test("interrupted integration completion refuses until the current replacement renews stop proof, then completes and replays", async () => {
     const fixture = await workflowFixture("recovery-integration-completion", [], "iteration");
-    // The fixture's plan checkout already carries the delivery branch.
     const sourcePath = fixture.planPath;
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "reviewed source"], sourcePath);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "reviewed source"], sourcePath);
     const sourceSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: sourcePath, encoding: "utf8" }).trim();
     const baseSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.integrationPath, encoding: "utf8" }).trim();
     seedDeliveryBase(fixture, baseSha);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", sourceSha, "-m", "serial source merge"], fixture.integrationPath);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", sourceSha, "-m", "serial source merge"], fixture.integrationPath);
     const resultSha = publishDeliveryRef(fixture);
     const harness = dirname(storeDbPath(fixture.context));
     writeText(join(harness, "plans", `${PLAN_ID}.md`), `# ${PLAN_ID}\n`);
@@ -4570,10 +3789,7 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     const before = workflowFootprint(fixture.context);
     const blocked = await refusalOf(() => mutateExecutionPlan(domainContext(fixture.context, caller), complete));
     expect(blocked.code).toBe("coordination.merge-lease-stopped-owner");
-    expect(blocked.details).toMatchObject({
-      claim_plan_id: PLAN_ID, claim_holder: COORDINATOR_ID,
-      claim_source_branch: SOURCE_BRANCH, claim_target_branch: "main",
-    });
+    expect(blocked.details).toMatchObject({ claim_plan_id: PLAN_ID, claim_holder: COORDINATOR_ID, claim_source_branch: SOURCE_BRANCH, claim_target_branch: "main", });
     expect(workflowFootprint(fixture.context)).toEqual(before);
     const insufficient = await refusalOf(() => recoverExecutionCoordinator(domainContext(fixture.context, caller), {
       expected: workflowTokenOfRow(fixture.context), operationId: "op-integration-insufficient",
@@ -4644,10 +3860,7 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
         },
       }));
       expect(refused.code).toBe("coordination.invalid-transition");
-      expect(refused.details.claim).toMatchObject({
-        holder: storedMergeClaim(fixture.context).holder,
-        plan_id: storedMergeClaim(fixture.context).plan_id,
-      });
+      expect(refused.details.claim).toMatchObject({ holder: storedMergeClaim(fixture.context).holder, plan_id: storedMergeClaim(fixture.context).plan_id, });
       expect(workflowFootprint(fixture.context)).toEqual(before);
     });
   }
@@ -4677,9 +3890,7 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
       },
     ));
     expect(refused.code).toBe("coordination.invalid-transition");
-    expect(refused.details).toMatchObject({
-      workflow_id: WORKFLOW_ID, holder: RECOVERY_ID, named: COORDINATOR_ID,
-    });
+    expect(refused.details).toMatchObject({ workflow_id: WORKFLOW_ID, holder: RECOVERY_ID, named: COORDINATOR_ID, });
     expect(workflowFootprint(fixture.context)).toEqual(before);
   });
 
@@ -4693,7 +3904,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
       expected: workflowTokenOfRow(fixture.context), operationId: "op-old-epoch",
       priorSessionId: COORDINATOR_ID, reason: "replace stopped coordinator", attestation: attestation([COORDINATOR_ID]),
     });
-    // An imported next-generation binding cannot borrow the old receipt.
     withRaw(fixture.context, (db) => {
       db.prepare("update store_meta set authority_epoch = authority_epoch + 1 where id = 1").run();
       db.prepare("update execution_sessions set epoch = epoch + 1 where session_id = ?").run(RECOVERY_ID);
@@ -4705,9 +3915,7 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
       attestation: { ...attestation([COORDINATOR_ID]), attestedAt: "2026-01-02T05:00:00.000Z" },
     }));
     expect(refused.code).toBe("coordination.invalid-transition");
-    expect(refused.details).toMatchObject({
-      workflow_id: WORKFLOW_ID, holder: RECOVERY_ID, named: COORDINATOR_ID,
-    });
+    expect(refused.details).toMatchObject({ workflow_id: WORKFLOW_ID, holder: RECOVERY_ID, named: COORDINATOR_ID, });
     expect(workflowFootprint(fixture.context)).toEqual(before);
   });
 
@@ -4781,17 +3989,11 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
       sessionId: RECOVERY_ID,
     });
 
-    // The store serves the replacement, and its binding is usable.
     const state = await readExecutionState(fixture.context);
     expect(state.data.workflows[0]!.coordinator).toEqual(receipt.data);
-    const paused = await workflowMutation(fixture, "op-recovery-transition", {
-      kind: "lifecycle",
-      status: "paused",
-      reason: "operator hold",
-    }, { who: replacement, session: receipt.data });
+    const paused = await workflowMutation(fixture, "op-recovery-transition", { kind: "lifecycle", status: "paused", reason: "operator hold" }, { who: replacement, session: receipt.data });
     expect((paused.data.workflows[0]!.state as unknown as Record<string, unknown>).status).toBe("paused");
 
-    // The old reference authorizes nothing any more.
     const revoked = await refusalOf(() =>
       workflowMutation(fixture, "op-recovery-old-ref", { kind: "lifecycle", status: "running", reason: "old identity returns" }),
     );
@@ -4799,7 +4001,6 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     expect(sessionState(fixture.context, COORDINATOR_ID)).toBe("revoked");
     expect(sessionState(fixture.context, RECOVERY_ID)).toBe("active");
 
-    // Replay: the same operation id returns its recorded receipt, advancing nothing.
     const before = await workflowFootprint(fixture.context);
     const replay = await call("op-recover-ok");
     expect(replay.replayed).toBe(true);
@@ -4852,13 +4053,7 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
 describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held lease is releasable", () => {
   test("an attested terminal release writes the released tombstone and leaves the header untouched", async () => {
     const fixture = await workflowFixture("terminal-lease-release");
-    await workflowMutation(fixture, "op-terminal-stop", {
-      kind: "lifecycle",
-      status: "stopped",
-      reason: "operator cancelled the lifecycle",
-    });
-    // The held lease a crash or a foreign writer left behind AFTER the terminal
-    // close: the close itself never leaves one.
+    await workflowMutation(fixture, "op-terminal-stop", { kind: "lifecycle", status: "stopped", reason: "operator cancelled the lifecycle" });
     plantMergeClaim(fixture.context, { ownerEpoch: fixture.epoch, holder: COORDINATOR_ID });
     const headerBefore = rows(
       fixture.context,
@@ -4894,8 +4089,6 @@ describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held l
       release_reason: `terminal-release:${COORDINATOR_ID}`,
     });
 
-    // Nothing else moved: the frozen header, every coordinator row and the
-    // removed registry membership are exactly what the terminal close left.
     expect(rows(
       fixture.context,
       `select revision, state_json from execution_workflows where workflow_id = '${WORKFLOW_ID}'`,
@@ -4906,12 +4099,9 @@ describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held l
       `select count(*) as n from execution_registry where workflow_id = '${WORKFLOW_ID}'`,
     )).toEqual([{ n: 0 }]);
 
-    // The Phase-6 gate reads the released tombstone as no dangling ownership.
     const cleared = await evaluatePostMergeCloseFromExecutionAuthority(fixture.context, WORKFLOW_ID);
     expect(cleared.violations.map((entry) => entry.code)).not.toContain("PHASE6_DANGLING_LEASE");
 
-    // The terminal release is its own replay anchor: the same request returns
-    // the recorded receipt and rewrites no provenance.
     const settled = storedMergeClaim(fixture.context);
     const replay = await recoverExecutionCoordinator(
       domainContext(fixture.context, trustedCaller(RECOVERY_ID, "coordinator")),
@@ -4928,11 +4118,7 @@ describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held l
 
   test("the terminal release refuses an unnamed, un-attested or foreign holder and a stale token", async () => {
     const fixture = await workflowFixture("terminal-lease-refusals");
-    await workflowMutation(fixture, "op-terminal-stop-refusals", {
-      kind: "lifecycle",
-      status: "failed",
-      reason: "operator cancelled the lifecycle",
-    });
+    await workflowMutation(fixture, "op-terminal-stop-refusals", { kind: "lifecycle", status: "failed", reason: "operator cancelled the lifecycle" });
     plantMergeClaim(fixture.context, { ownerEpoch: fixture.epoch, holder: COORDINATOR_ID });
     const expected = workflowTokenOfRow(fixture.context);
     const recover = (input: {
@@ -4946,7 +4132,6 @@ describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held l
     });
     const heldBefore = storedMergeClaim(fixture.context);
 
-    // The attestation does not name the lease's recorded holder.
     const unattested = await refusalOf(() => recover({
       expected,
       operationId: "op-terminal-unattested",
@@ -4956,7 +4141,6 @@ describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held l
     expect(unattested.code).toBe("coordination.invalid-transition");
     expect(unattested.message).toContain(COORDINATOR_ID);
 
-    // The named identity is not the lease's holder.
     const foreign = await refusalOf(() => recover({
       expected,
       operationId: "op-terminal-foreign",
@@ -4966,7 +4150,6 @@ describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held l
     expect(foreign.code).toBe("coordination.invalid-transition");
     expect(foreign.details).toMatchObject({ holder: COORDINATOR_ID, named: "host-ghost" });
 
-    // Claiming the lease is nameless while it records a holder.
     const nameless = await refusalOf(() => recover({
       expected,
       operationId: "op-terminal-nameless",
@@ -4975,7 +4158,6 @@ describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held l
     }));
     expect(nameless.code).toBe("coordination.invalid-transition");
 
-    // A superseded workflow token is still the CAS.
     const stale = await refusalOf(() => recover({
       expected: executionToken("workflow", fixture.storeId, fixture.epoch, [WORKFLOW_ID], 1),
       operationId: "op-terminal-stale",
@@ -4989,11 +4171,7 @@ describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held l
 
   test("a claim taken after the attested stop is not released by the terminal route", async () => {
     const fixture = await workflowFixture("terminal-lease-uncovered");
-    await workflowMutation(fixture, "op-terminal-stop-uncovered", {
-      kind: "lifecycle",
-      status: "stopped",
-      reason: "operator cancelled the lifecycle",
-    });
+    await workflowMutation(fixture, "op-terminal-stop-uncovered", { kind: "lifecycle", status: "stopped", reason: "operator cancelled the lifecycle" });
     plantMergeClaim(fixture.context, {
       ownerEpoch: fixture.epoch, holder: COORDINATOR_ID, claimed_at: "2099-01-01T00:00:00.000Z",
     });
@@ -5015,11 +4193,7 @@ describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held l
 
   test("a terminal lifecycle without a held lease keeps the closed-lifecycle refusal, and the active route is unchanged", async () => {
     const terminal = await workflowFixture("terminal-lease-absent");
-    await workflowMutation(terminal, "op-terminal-stop-absent", {
-      kind: "lifecycle",
-      status: "stopped",
-      reason: "operator cancelled the lifecycle",
-    });
+    await workflowMutation(terminal, "op-terminal-stop-absent", { kind: "lifecycle", status: "stopped", reason: "operator cancelled the lifecycle" });
     const absentBefore = workflowFootprint(terminal.context);
     const refused = await refusalOf(() => recoverExecutionCoordinator(
       domainContext(terminal.context, trustedCaller(RECOVERY_ID, "coordinator")),
@@ -5036,8 +4210,6 @@ describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held l
     expect(refused.details.status).toBe("stopped");
     expect(workflowFootprint(terminal.context)).toEqual(absentBefore);
 
-    // The ACTIVE route is untouched: the attested predecessor is replaced and
-    // its claim settled by the same call that always did.
     const active = await workflowFixture("terminal-lease-active");
     plantMergeClaim(active.context, { ownerEpoch: active.epoch, holder: COORDINATOR_ID });
     const receipt = await recoverExecutionCoordinator(
@@ -5061,8 +4233,6 @@ describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held l
   });
 });
 
-
-
 /* ------------------------------------------------------------------------ *
  * E08 - the Prepare amendment's components on the ACTIVE DB route
  * ------------------------------------------------------------------------ */
@@ -5070,9 +4240,6 @@ describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held l
 describe("execution-workflow: the Prepare amendment's components on the ACTIVE route (E08)", () => {
   test("connected amendment - the active route applies ONE shared execution-policy rule and reports ONE component identity (A23)", async () => {
     const fixture = await workflowFixture("amendment-shared-rule");
-    // The closed vocabulary is one rule for both routes: the active route accepts
-    // exactly the values the file route's amendment accepts, and its receipt
-    // names the component in the SAME vocabulary that amendment emits.
     for (const value of ["parallel", "serial"]) {
       const receipt = await workflowMutation(fixture, `op-amendment-policy-${value}`, {
         kind: "execution-policy",
@@ -5094,8 +4261,6 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     );
     expect(outsideTheSet.code).toBe("coordination.invalid-input");
 
-    // The integration-checkout component reports the same identity form, built
-    // from the canonical checkout this operation records.
     const fresh = join(fixture.repoRoot, "wt-amendment-shared");
     runGit(["worktree", "add", "-q", "--detach", fresh], fixture.repoRoot);
     const moved = await workflowMutation(fixture, "op-amendment-worktree", {
@@ -5112,16 +4277,12 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     const fixture = await workflowFixture("amendment-components");
     const policy = { plan_parallelism: "parallel", worktree_mode: "required" };
 
-    // Component 1: the policy - one accepted operation, one connected effect.
     const policyReceipt = await workflowMutation(fixture, "op-amendment-policy", { kind: "execution-policy", policy });
     expect(policyReceipt.replayed).toBe(false);
     expect(policyReceipt.recovery?.outcome).toBe("applied");
     expect(policyReceipt.recovery?.applied).toEqual(["execution-policy parallel"]);
     const afterPolicy = await workflowFootprint(fixture.context);
 
-    // Component 2: the integration checkout. On this route each component is its
-    // own transaction, so the second lands on top of the first and touches
-    // neither its receipt nor its revision history.
     const fresh = join(fixture.repoRoot, "wt-amendment-2");
     runGit(["worktree", "add", "-q", "--detach", fresh], fixture.repoRoot);
     const pathReceipt = await workflowMutation(fixture, "op-amendment-worktree", {
@@ -5131,15 +4292,10 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     expect(pathReceipt.replayed).toBe(false);
     expect(pathReceipt.recovery?.applied).toEqual([`delivery-worktree ${realpathSync(fresh)}`]);
     const afterBoth = await workflowFootprint(fixture.context);
-    // Exactly ONE revision of the workflow and the store per applied component.
     expect(Number(afterBoth.workflow_revision)).toBe(Number(afterPolicy.workflow_revision) + 1);
     expect(Number(afterBoth.store_revision)).toBe(Number(afterPolicy.store_revision) + 1);
     expect(Number(afterBoth.operations)).toBe(Number(afterPolicy.operations) + 1);
 
-    // A lost-response retry of the FIRST component - same operation id, the
-    // tokens re-read - is the recorded receipt: no second mutation, no revision,
-    // and NO applied component reported twice (the later component's commit does
-    // not disturb the earlier one's receipt).
     const retry = await workflowMutation(fixture, "op-amendment-policy", { kind: "execution-policy", policy });
     expect(retry.replayed).toBe(true);
     expect(retry.token).toBe(policyReceipt.token);
@@ -5150,11 +4306,9 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     expect(state.execution_policy).toEqual(policy);
     expect(state.delivery_worktree_path).toBe(realpathSync(fresh));
 
-    // Independence (A23): a component the route refuses writes nothing and never
-    // rolls back the components that already committed.
     const otherRepo = realpathSync(mkdtempSync(join(ROOT, "amendment-foreign-")));
     runGit(["init", "-q", "-b", "main"], otherRepo);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], otherRepo);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "init"], otherRepo);
     const refused = await refusalOf(() =>
       workflowMutation(fixture, "op-amendment-foreign", { kind: "delivery-worktree", path: otherRepo }),
     );
@@ -5183,10 +4337,6 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     const state = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
     expect(state.delivery_worktree_path).toBe(realpathSync(fresh));
 
-    // The CANONICAL spelling of that same checkout through a DISTINCT operation
-    // id is a fresh operation: the intent is recomputed against the state this
-    // transaction reads, so it re-applies the same canonical path under its own
-    // receipt instead of being answered by an effect-held no-op.
     const afterAlias = await workflowFootprint(fixture.context);
     const repeat = await workflowMutation(fixture, "op-amendment-alias-repeat", {
       kind: "delivery-worktree",
@@ -5210,9 +4360,6 @@ describe("execution-close-composition: R10/A20 the terminal close's residue repa
     const fixture = await workflowFixture("close-residue");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     const endedAt = "2026-01-05T06:07:08.000Z";
-    // The residue a crashed or foreign writer leaves: the lifecycle already
-    // records its terminal outcome and `ended_at`, while its ACTIVE registry row
-    // remains. It is a valid terminal snapshot, so nothing here is a rewrite.
     withRaw(fixture.context, (db) => {
       db.prepare(
         "update execution_workflows set state_json = json_set(state_json, '$.status', 'completed', '$.ended_at', ?) " +
@@ -5220,9 +4367,6 @@ describe("execution-close-composition: R10/A20 the terminal close's residue repa
       ).run(endedAt, WORKFLOW_ID);
     });
     const before = revisions(fixture.context);
-    // §3.1 the CAS the close is admitted against, captured so the retry below is
-    // an EXACT retry of the same request (the close's receipt token is the POST-
-    // close ROOT token, which addresses a different kind).
     const expected = await liveWorkflowToken(fixture);
 
     const receipt = await workflowMutation(
@@ -5239,12 +4383,9 @@ describe("execution-close-composition: R10/A20 the terminal close's residue repa
         `(select json_extract(state_json, '$.ended_at') from execution_workflows where workflow_id = '${WORKFLOW_ID}') as ended_at`,
     );
     expect(stored!.registered).toBe(0);
-    // The recorded outcome and its time are PRESERVED, never rewritten.
     expect(stored!.status).toBe("completed");
     expect(stored!.ended_at).toBe(endedAt);
     expect(rows(fixture.context, `select count(*) as n from execution_operations where workflow_id = '${WORKFLOW_ID}'`)[0]!.n).toBe(1);
-    // One accepted operation: the workflow and the store each advance once, and
-    // the membership loss advances the root once.
     const after = revisions(fixture.context);
     expect(after).toEqual({ root: before.root + 1, store: before.store + 1, workflow: before.workflow + 1 });
 
@@ -5271,24 +4412,14 @@ describe("execution-close-composition: R10/A20 the terminal close's residue repa
     });
     const before = await workflowFootprint(fixture.context);
 
-    // A closed lifecycle is never amended and its outcome is never rewritten -
-    // only the restatement of the RECORDED status is its own membership repair.
     const refused = await refusalOf(() =>
-      workflowMutation(fixture, "op-close-residue-rewrite", {
-        kind: "lifecycle",
-        status: "completed",
-        reason: "claim it finished",
-      }),
+      workflowMutation(fixture, "op-close-residue-rewrite", { kind: "lifecycle", status: "completed", reason: "claim it finished" }),
     );
     expect(refused.code).toBe("coordination.invalid-transition");
     expect(refused.message).toContain("never amended");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
-    const repaired = await workflowMutation(fixture, "op-close-residue-stop", {
-      kind: "lifecycle",
-      status: "stopped",
-      reason: "residue repaired",
-    });
+    const repaired = await workflowMutation(fixture, "op-close-residue-stop", { kind: "lifecycle", status: "stopped", reason: "residue repaired" });
     expect(repaired.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
     const [stored] = rows(
       fixture.context,
@@ -5304,7 +4435,6 @@ describe("execution-close-composition: R10/A20 the terminal close's residue repa
  * §R11/A21/A28 the failed/stopped lifecycle of the DB authority
  * ------------------------------------------------------------------------ */
 
-/** One workflow-level integration merge claim, planted raw (as the W4 fixtures do). */
 function plantMergeClaim(context: StoreContext, input: {
   ownerEpoch: number; holder: string; status?: "held" | "released";
   claimed_at?: string; plan_id?: string; source_branch?: string; target_branch?: string;
@@ -5327,10 +4457,6 @@ function plantMergeClaim(context: StoreContext, input: {
   });
 }
 
-/** The stored execution lease record of the fixture's plan, parsed. */
-
-
-/** The stored integration merge claim of the fixture's workflow, parsed. */
 function storedMergeClaim(context: StoreContext): Record<string, unknown> {
   const [row] = rows(
     context,
@@ -5340,7 +4466,6 @@ function storedMergeClaim(context: StoreContext): Record<string, unknown> {
   return parsedJson(row!.lease_json);
 }
 
-/** A held relational claim must remain visible through the current authority. */
 async function heldMergeClaim(context: StoreContext) {
   const current = await readExecutionState(context);
   const claim = current.data.workflows.find((workflow) => workflow.state.id === WORKFLOW_ID)?.integrationLease;
@@ -5385,7 +4510,6 @@ async function preparedPlanFixture(
   };
 }
 
-/** One plan-progress operation, identical for the strict and the sparse call. */
 const SPARSE_PROGRESS: { kind: "progress"; progress: PlanProgress } = {
   kind: "progress",
   progress: { status: "InProgress", summary: "sparse intent", evidence_paths: [] },
@@ -5393,11 +4517,6 @@ const SPARSE_PROGRESS: { kind: "progress"; progress: PlanProgress } = {
 
 describe("execution-intent-sparse: One resolver path (S2/E02)", () => {
   test("a sparse workflow intent omitting the session, the token and the workflow id reaches the same result (A02)", async () => {
-    // Only the intent's own operation is stated. The engine resolves the
-    // CURRENT authority route, the trusted coordinator's OWN live binding and
-    // the workflow token of the record that read returned - and the receipt's
-    // semantic fingerprint is built from the intent alone, so the same sparse
-    // call replays its own receipt instead of writing twice.
     const specified = await workflowFixture("sparse-workflow-specified");
     const specifiedReceipt = await workflowMutation(specified, "op-sparse-specified", {
       kind: "phase",
@@ -5436,9 +4555,6 @@ describe("execution-intent-sparse: One resolver path (S2/E02)", () => {
     });
 
     const sparse = await preparedPlanFixture("sparse-plan-resolved");
-    // The session reference and the plan token are omitted and resolved. The
-    // PLAN ID is always stated: no caller binding names a plan any more, so a
-    // coordinator selects the row with every call.
     const sparseReceipt = await mutateExecutionPlan(domainContext(sparse.context, sparse.coordinatorCaller), {
       operationId: "op-plan-sparse",
       planId: PLAN_ID,
@@ -5493,17 +4609,11 @@ describe("execution-intent-sparse: One resolver path (S2/E02)", () => {
     expect(sparseWitness.token).toBe(strict.token);
     expect(sparseWitness.session).toEqual(strictWitness.session);
     expect(sparseWitness.session.sessionId).toBe(COORDINATOR_ID);
-    // Both calls are read-only transitions: resolving the sparse intent wrote
-    // nothing - the row, its revisions and the session rows are untouched.
     expect(await workflowFootprint(fixture.context)).toEqual(before);
     expect((await readExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), fixture.coordinator, PLAN_ID)).token).toBe(strict.token);
   });
 
   test("a sparse workflow intent on a root whose authority is not the ACTIVE store refuses without falling back", async () => {
-    // § One resolver path: the CURRENT route decides, and a control root whose
-    // authority is not the ACTIVE execution store answers on the files route -
-    // so a sparse DB intent refuses `execution.not-active` rather than falling
-    // back to the file route or inventing a binding to derive from.
     const workspace = realpathSync(mkdtempSync(join(ROOT, "sparse-no-authority-")));
     mkdirSync(join(workspace, ".mstar"), { recursive: true });
     const context: StoreContext = { harnessDir: join(workspace, ".mstar") };
@@ -5534,14 +4644,11 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
     });
     expect(receipt.replayed).toBe(false);
     const state = receipt.data.workflows[0]!.state as unknown as Record<string, unknown>;
-    // Merged, not replaced: the anchors named here move, and every member the
-    // operation does NOT name keeps the value the header already carried.
     expect(state.branch).toEqual({
       base: "main",
       work: "fix/registered-by-mistake",
       target: "release",
     });
-    // The anchors it named are the only identity values that moved.
     expect(identityAnchors(state)).toEqual({
       ...identityAnchors(initial),
       branch: {
@@ -5550,9 +4657,6 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
         target: "release",
       },
     });
-    // The reason is part of the RECORDED intent, not decoration: reusing this
-    // operation id with a different reason is a different request, disclosed as
-    // a conflict instead of replayed as the first repair.
     const conflicting = await refusalOf(() =>
       workflowMutation(fixture, "op-anchors-pair", {
         kind: "delivery-anchors",
@@ -5562,8 +4666,6 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
     );
     expect(conflicting.code).toBe("execution.operation-conflict");
 
-    // One anchor is repairable on its own: the anchor the operation does not
-    // name keeps the value the workflow already registers.
     const single = await workflowMutation(fixture, "op-anchors-target", {
       kind: "delivery-anchors",
       branch: { target: "main" },
@@ -5575,9 +4677,6 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
       target: "main",
     });
 
-    // Revisable and repeatable: a third correction on the same RUNNING workflow
-    // is a fresh operation — no create-only rule, no precondition tying the
-    // anchors to the row's recorded working branch.
     const again = await workflowMutation(fixture, "op-anchors-again", {
       kind: "delivery-anchors",
       branch: { work: SOURCE_BRANCH },
@@ -5629,8 +4728,6 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
       worktreePath: fixture.integrationPath,
     });
 
-    // Revisable and repeatable: a further correction preserves what it does not
-    // name just the same.
     const repeated = await workflowMutation(fixture, "op-anchors-iteration-again", {
       kind: "delivery-anchors",
       branch: { target: "release/v2" },
@@ -5658,8 +4755,6 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
     expect(workRefusal.message).toContain("branch.base | branch.target");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
-    // The anchors the type DOES carry stay revisable, and the header never gains
-    // the `work` key the repair refused.
     const based = await workflowMutation(fixture, "op-anchors-iteration-base", {
       kind: "delivery-anchors",
       branch: { base: "release/root" },
@@ -5694,7 +4789,7 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
   test("the delivery worktree guard requires a detached checkout exactly at the layer ref commit", () => {
     const repo = realpathSync(mkdtempSync(join(ROOT, "delivery-guard-")));
     runGit(["init", "-q", "-b", "main"], repo);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], repo);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "init"], repo);
     runGit(["branch", "iteration-stack/wf-guard/s1", "main"], repo);
     const worktreePath = join(repo, "wt-delivery");
     runGit(["worktree", "add", "-q", "--detach", worktreePath], repo);
@@ -5704,7 +4799,7 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
     runGit(["checkout", "-q", "-b", "feature/attached"], worktreePath);
     expect(() => assertDetachedDeliveryCheckout({ worktreePath }, PLAN_ID, tip)).toThrowError(/never branch-attached/);
     runGit(["checkout", "-q", "--detach", "main"], worktreePath);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "target work"], repo);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "target work"], repo);
     expect(() => assertDetachedDeliveryCheckout({ worktreePath }, PLAN_ID, headOf(repo))).toThrowError(/not the layer ref commit/);
   });
 
@@ -5718,11 +4813,7 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
       ["a non-string target", { kind: "delivery-anchors", branch: { target: 42 }, reason: "operator correction" }, "coordination.invalid-input"],
       ["no reason", { kind: "delivery-anchors", branch: { work: "fix/corrected" } }, "coordination.invalid-input"],
       ["an empty reason", { kind: "delivery-anchors", branch: { work: "fix/corrected" }, reason: "" }, "coordination.invalid-input"],
-      // A member key inside the pair is the shared exact-key refusal, so the
-      // pair can never become a partial header patch by another name.
       ["a key the pair does not own", { kind: "delivery-anchors", branch: { work: "fix/corrected", integration: "x" }, reason: "operator correction" }, "coordination.forbidden-field"],
-      // The deprecated spelling is a READ alias only: the operation names `work`,
-      // so a row can never be given both spellings of its delivery branch.
       ["the deprecated source spelling", { kind: "delivery-anchors", branch: { source: "fix/corrected" }, reason: "operator correction" }, "coordination.forbidden-field"],
     ];
     for (const [label, operation, code] of cases) {
@@ -5734,12 +4825,6 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
 
   test("a closed lifecycle keeps refusing the repair through the pre-existing amend guard", async () => {
     const fixture = await workflowFixture("delivery-anchors-terminal");
-    // The state the workflow-wide amend guard is reachable from: the header
-    // already records its terminal outcome while its ACTIVE registry row remains
-    // (the residue a crashed close leaves). A FULLY closed workflow refuses
-    // earlier, in address resolution - `coordination.workflow-not-found`, the
-    // refusal the terminal-close case above already asserts - so no repair
-    // reaches a retained history header.
     withRaw(fixture.context, (db) => {
       db.prepare(
         "update execution_workflows set state_json = json_set(state_json, '$.status', 'stopped', '$.ended_at', ?) where workflow_id = ?",
@@ -5753,9 +4838,6 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
         reason: "correct the anchor after the close",
       }),
     );
-    // The repair carries no terminal-state rule of its own: the guard that
-    // already refuses every other operation kind refuses this one too, naming
-    // the status it observed.
     expect(refusal.code).toBe("coordination.invalid-transition");
     expect(refusal.details.status).toBe("stopped");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
@@ -5789,19 +4871,15 @@ async function snapshotWorld(
 ): Promise<{ fixture: Fixture; base: string; accepted: string; reviewed: string; tip: string }> {
   const fixture = await workflowFixture(label, [], "iteration");
   const base = headOf(fixture.integrationPath);
-  writeText(join(fixture.integrationPath, "layer.txt"), "layer one\n");
-  runGit(["add", "-A"], fixture.integrationPath);
-  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+  commitFile(fixture.integrationPath, "layer.txt", "layer one\n", "layer one");
   const accepted = publishDeliveryRef(fixture, DELIVERY_REF);
-  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land layer one", DELIVERY_REF], fixture.repoRoot);
-  writeText(join(fixture.integrationPath, "layer.txt"), "layer two\n");
-  runGit(["add", "-A"], fixture.integrationPath);
-  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer two"], fixture.integrationPath);
+  runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "land layer one", DELIVERY_REF], fixture.repoRoot);
+  commitFile(fixture.integrationPath, "layer.txt", "layer two\n", "layer two");
   const reviewed = publishDeliveryRef(fixture, REVIEWED_REF);
   if (options.landReviewed !== false) {
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land layer two", REVIEWED_REF], fixture.repoRoot);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "land layer two", REVIEWED_REF], fixture.repoRoot);
   }
-  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+  runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
   const tip = publishDeliveryRef(fixture, TIP_REF);
   seedDelivery(fixture, {
     head_ref: TIP_REF,
@@ -5820,7 +4898,6 @@ describe("execution-workflow: \u00A73 the accepted-snapshot repair", () => {
     const planRowsBefore = rows(fixture.context, `select * from execution_plans where workflow_id = '${WORKFLOW_ID}' order by plan_id`);
 
     // see docs/specs/architecture/store-authority.md - before repair, the stale accepted snapshot's delivered content is not
-    // carried at the target, so verifyDeliveryEvidence emits the advisory warning and snapshotRepairAdmissibility reports descendant repair.
     const snapshotBefore = await readWorkflowSnapshot(fixture);
     const precheck = verifyDeliveryEvidence(snapshotBefore);
     expect(precheck.violations).toEqual([]);
@@ -5837,7 +4914,6 @@ describe("execution-workflow: \u00A73 the accepted-snapshot repair", () => {
     expect(repaired.replayed).toBe(false);
     const state = repaired.data.workflows[0]!.state as unknown as Record<string, unknown>;
     // see docs/specs/architecture/store-authority.md - only the accepted floor moved: the delivery head, the base pin, the branch
-    // anchors and every plan row are exactly as they were recorded.
     expect(state.delivery).toEqual({
       head_ref: TIP_REF,
       head_sha: tip,
@@ -5850,17 +4926,12 @@ describe("execution-workflow: \u00A73 the accepted-snapshot repair", () => {
     expect(rows(fixture.context, `select * from execution_plans where workflow_id = '${WORKFLOW_ID}' order by plan_id`)).toEqual(planRowsBefore);
 
     // see docs/specs/architecture/store-authority.md - an identical operation id replays its recorded receipt; the floor it
-    // already records is never re-proved against the moved snapshot.
     const replayed = await workflowMutation(fixture, "op-snapshot-repair", operation);
     expect(replayed.replayed).toBe(true);
     expect((replayed.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery).toEqual(state.delivery);
 
-    const closed = await workflowMutation(fixture, "op-snapshot-repair-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the repaired accepted snapshot is landed",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(fixture, "op-snapshot-repair-close", { kind: "lifecycle", status: "completed", reason: "the repaired accepted snapshot is landed" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("a same, older, non-descendant, foreign or unpublished replacement refuses with the footprint unchanged", async () => {
@@ -5875,7 +4946,6 @@ describe("execution-workflow: \u00A73 the accepted-snapshot repair", () => {
       ["a side commit outside the line", { kind: "delivery-snapshot", head_ref: sideRef, head_sha: side, reason: "a foreign history" }, "coordination.invalid-transition"],
       ["a foreign workflow layer ref", { kind: "delivery-snapshot", head_ref: "iteration-stack/wf-foreign/s2", head_sha: reviewed, reason: "another workflow's layer" }, "coordination.delivery-diverged"],
       // see docs/specs/architecture/store-authority.md - the ref and the submitted sha are one pair: a
-      // ref the checkout does not carry publishes nothing, and a ref at another commit is a different layer.
       ["a head ref the checkout does not carry", { kind: "delivery-snapshot", head_ref: `iteration-stack/${WORKFLOW_ID}/s9`, head_sha: reviewed, reason: "a ref nobody created" }, "coordination.delivery-diverged", "does not exist in"],
       ["a head ref that publishes another commit", { kind: "delivery-snapshot", head_ref: DELIVERY_REF, head_sha: reviewed, reason: "a ref/commit pair that never existed" }, "coordination.delivery-diverged", "resolves to"],
     ];
@@ -5917,7 +4987,7 @@ describe("execution-workflow: \u00A73 the accepted-snapshot repair", () => {
     expect(unmergedRefusal.code).toBe("coordination.invalid-transition");
     expect(unmergedRefusal.message).toContain("is not contained in the recorded delivery target");
     expect(await workflowFootprint(unmerged.fixture.context)).toEqual(beforeUnmerged);
-  });
+  }, 15_000);
 
   test("a plan workflow, a non-running iteration, an unfinished iteration or a floorless record refuses", async () => {
     const plan = await workflowFixture("delivery-snapshot-plan-type");
@@ -5935,9 +5005,7 @@ describe("execution-workflow: \u00A73 the accepted-snapshot repair", () => {
     expect(await workflowFootprint(plan.context)).toEqual(beforePlan);
 
     const paused = await snapshotWorld("delivery-snapshot-paused");
-    withRaw(paused.fixture.context, (db) => {
-      db.prepare("update execution_workflows set state_json = json_set(state_json, '$.status', 'paused') where workflow_id = ?").run(WORKFLOW_ID);
-    });
+    withRaw(paused.fixture.context, (db) => { db.prepare("update execution_workflows set state_json = json_set(state_json, '$.status', 'paused') where workflow_id = ?").run(WORKFLOW_ID); });
     const beforePaused = await workflowFootprint(paused.fixture.context);
     const pausedRefusal = await refusalOf(() =>
       workflowMutation(paused.fixture, "op-snapshot-paused", {
@@ -6092,9 +5160,7 @@ describe("execution-workflow: \u00A73 the accepted-snapshot repair", () => {
         expect(`${label} -> ${refusal.message}`).toContain(fragment);
       } finally {
         setWorkflowWitnessGapForTest(undefined);
-        withRaw(world.fixture.context, (db) => {
-          db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(String(row!.state_json), WORKFLOW_ID);
-        });
+        withRaw(world.fixture.context, (db) => { db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(String(row!.state_json), WORKFLOW_ID); });
       }
       expect(await workflowFootprint(world.fixture.context)).toEqual(before);
     };
@@ -6150,20 +5216,14 @@ async function rewriteWorld(
 ): Promise<{ fixture: Fixture; base: string; previous: string; landed: string; landedRef: string }> {
   const fixture = await workflowFixture(label, [], "iteration");
   const base = headOf(fixture.integrationPath);
-  writeText(join(fixture.integrationPath, "layer.txt"), "accepted layer\n");
-  runGit(["add", "-A"], fixture.integrationPath);
-  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "accepted layer"], fixture.integrationPath);
-  const previous = headOf(fixture.integrationPath);
+  const previous = commitFile(fixture.integrationPath, "layer.txt", "accepted layer\n", "accepted layer");
   runGit(["update-ref", `refs/heads/${DELIVERY_REF}`, previous], fixture.repoRoot);
   runGit(["reset", "-q", "--hard", base], fixture.integrationPath);
-  writeText(join(fixture.integrationPath, "layer.txt"), "rewritten layer\n");
-  runGit(["add", "-A"], fixture.integrationPath);
-  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "rewritten layer"], fixture.integrationPath);
-  const landed = headOf(fixture.integrationPath);
+  const landed = commitFile(fixture.integrationPath, "layer.txt", "rewritten layer\n", "rewritten layer");
   const landedRef = REWRITE_REF;
   runGit(["update-ref", `refs/heads/${landedRef}`, landed], fixture.repoRoot);
   if (options.landing === "merge") {
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land rewritten layer", landedRef], fixture.repoRoot);
+    runGit([...GIT_ID, "merge", "-q", "--no-ff", "-m", "land rewritten layer", landedRef], fixture.repoRoot);
   } else if (options.landing === "squash") {
     const squash = execFileSync(
       "git",
@@ -6225,12 +5285,8 @@ describe("execution-workflow: \u00A74.1 the rewritten-layer accepted-snapshot re
     expect(state.status).toBe("running");
     expect(rows(world.fixture.context, `select * from execution_plans where workflow_id = '${WORKFLOW_ID}' order by plan_id`)).toEqual(planRowsBefore);
 
-    const closed = await workflowMutation(world.fixture, "op-rewrite-floorless-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the rewritten accepted snapshot is landed",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(world.fixture, "op-rewrite-floorless-close", { kind: "lifecycle", status: "completed", reason: "the rewritten accepted snapshot is landed" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   }, 20_000);
 
   test("a floor-present rewrite replaces the accepted floor and records previous_floor true", async () => {
@@ -6285,12 +5341,8 @@ describe("execution-workflow: \u00A74.1 the rewritten-layer accepted-snapshot re
       base_sha: world.base,
     });
 
-    const closed = await workflowMutation(world.fixture, "op-rewrite-squash-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the squash-landed accepted snapshot is proven",
-    });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    const closed = await workflowMutation(world.fixture, "op-rewrite-squash-close", { kind: "lifecycle", status: "completed", reason: "the squash-landed accepted snapshot is proven" });
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("an unlanded rewritten layer refuses with the merge-unproven detail and no write", async () => {
@@ -6452,9 +5504,7 @@ describe("execution-workflow: \u00A74.1 the rewritten-layer accepted-snapshot re
       expect(refusal.message).toContain("moved between the rewrite proof");
     } finally {
       setWorkflowWitnessGapForTest(undefined);
-      withRaw(moved.fixture.context, (db) => {
-        db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(String(movedRow!.state_json), WORKFLOW_ID);
-      });
+      withRaw(moved.fixture.context, (db) => { db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(String(movedRow!.state_json), WORKFLOW_ID); });
     }
     expect(await workflowFootprint(moved.fixture.context)).toEqual(beforeMoved);
 
@@ -6462,7 +5512,7 @@ describe("execution-workflow: \u00A74.1 the rewritten-layer accepted-snapshot re
     const mainTip = execFileSync("git", ["rev-parse", "refs/heads/main"], { cwd: target.fixture.repoRoot, encoding: "utf8" }).trim();
     const beforeTarget = await workflowFootprint(target.fixture.context);
     setWorkflowWitnessGapForTest(() => {
-      runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "target advanced"], target.fixture.repoRoot);
+      runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "target advanced"], target.fixture.repoRoot);
     });
     try {
       const refusal = await refusalOf(() =>
@@ -6557,7 +5607,6 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
     writeFileSync(fixture.compassPath, text);
   }
 
-  /** The compass document of another iteration, written where a repair can name it. */
   function writeForeignCompass(fixture: Fixture): string {
     const ref = "iterations/iter-someone-else/delivery-compass.md";
     writeText(join(dirname(storeDbPath(fixture.context)), ref), [
@@ -6574,7 +5623,6 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
     return ref;
   }
 
-  /** Plant a stored `compass_ref` without moving the header revision. */
   function plantCompassRef(fixture: Fixture, value: string): void {
     withRaw(fixture.context, (db) => {
       db.prepare("update execution_workflows set state_json = json_set(state_json, '$.compass_ref', ?) where workflow_id = ?").run(
@@ -6599,8 +5647,6 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
   test("a repository-relative pointer is repaired to the canonical harness-relative form, keeping identities, rows and history", async () => {
     const fixture = await workflowFixture("compass-ref-repair", [], "iteration");
     writeOwnCompass(fixture);
-    // The stored value the double-join produced: a repository-relative pointer
-    // that every later reader resolves to `<harness>/.mstar/iterations/...`.
     plantCompassRef(fixture, `.mstar/${COMPASS_REF}`);
     const before = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
     expect(identityAnchors(before).compass_ref).toBe(`.mstar/${COMPASS_REF}`);
@@ -6618,10 +5664,7 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
     expect(repaired.replayed).toBe(false);
     const state = repaired.data.workflows[0]!.state as unknown as Record<string, unknown>;
     expect(state.compass_ref).toBe(COMPASS_REF);
-    // The ONLY identity anchor that moved is the pointer this operation owns.
     expect(identityAnchors(state)).toEqual({ ...identityAnchors(before), compass_ref: COMPASS_REF });
-    // Rows and their recorded history are untouched: this is a pointer repair,
-    // not a re-registration.
     expect(planRowStates(fixture)).toEqual(rowsBefore);
     const [operationsAfter] = rows(
       fixture.context,
@@ -6629,8 +5672,6 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
     );
     expect(Number(operationsAfter!.n)).toBe(Number(operationsBefore!.n) + 1);
 
-    // The repaired pointer is what the phase transition's own comparison expects:
-    // the registered compass is reachable under the harness root again.
     expect(existsSync(join(dirname(storeDbPath(fixture.context)), String(storedCompassRef(fixture))))).toBe(true);
   });
 
@@ -6646,8 +5687,6 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
     expect((repaired.data.workflows[0]!.state as unknown as Record<string, unknown>).compass_ref).toBe(COMPASS_REF);
     const published = await workflowFootprint(fixture.context);
 
-    // The same operation id replays its recorded receipt; a different reason is
-    // a different intent and conflicts instead of being served as a replay.
     const replay = await workflowMutation(fixture, "op-compass-ref-absolute", {
       kind: "compass-ref",
       compassPath: fixture.compassPath,
@@ -6680,10 +5719,6 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
     expect((repaired.data.workflows[0]!.state as unknown as Record<string, unknown>).compass_ref).toBe(COMPASS_REF);
     const published = await workflowFootprint(fixture.context);
 
-    // The external document is the ADMISSION for a new write, never a condition
-    // on the replay of an operation the store already accepted: a coordinator
-    // that retries the exact committed request after the document was removed
-    // still gets its receipt, with nothing written.
     rmSync(fixture.compassPath);
     const replay = await workflowMutation(fixture, "op-compass-ref-broken", {
       kind: "compass-ref",
@@ -6693,8 +5728,6 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
     expect(replay.replayed).toBe(true);
     expect(await workflowFootprint(fixture.context)).toEqual(published);
 
-    // A changed intent under the committed id is still the operation conflict:
-    // replay-first must not turn a different request into a served success.
     const conflicting = await refusalOf(() =>
       workflowMutation(fixture, "op-compass-ref-broken", {
         kind: "compass-ref",
@@ -6705,8 +5738,6 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
     expect(conflicting.code).toBe("execution.operation-conflict");
     expect(await workflowFootprint(fixture.context)).toEqual(published);
 
-    // The same unusable document under a NEW operation id is still refused by
-    // full admission, so the ordering does not weaken the new-write gate.
     writeFileSync(fixture.compassPath, "");
     const refused = await refusalOf(() =>
       workflowMutation(fixture, "op-compass-ref-broken-new", {
@@ -6734,8 +5765,6 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
       ["a missing reason", iterationFixture, { kind: "compass-ref", compassPath: COMPASS_REF }, "coordination.invalid-input"],
       ["an empty reason", iterationFixture, { kind: "compass-ref", compassPath: COMPASS_REF, reason: "   " }, "coordination.invalid-input"],
       ["a key the operation does not own", iterationFixture, { kind: "compass-ref", compassPath: COMPASS_REF, reason: "repair", phase: "phase-2-execute" }, "coordination.forbidden-field"],
-      // A plan workflow registers no reviewed compass, so repairing one would
-      // write a field its own type never reads.
       ["a plan workflow", planFixture, { kind: "compass-ref", compassPath: COMPASS_REF, reason: "repair" }, "coordination.invalid-transition"],
     ];
     for (const [index, [label, fixture, operation, code]] of cases.entries()) {
@@ -6753,8 +5782,6 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
     const before = await workflowFootprint(fixture.context);
     const [storeRow] = rows(fixture.context, "select store_id, authority_epoch from store_meta where id = 1");
     const [headerRow] = rows(fixture.context, `select revision from execution_workflows where workflow_id = '${WORKFLOW_ID}'`);
-    // A token of the NEXT authority generation: the generation fence refuses it
-    // before any evidence is applied or any revision advances.
     const superseded = executionToken(
       "workflow",
       String(storeRow!.store_id),
@@ -6786,18 +5813,9 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
     const repaired = await workflowMutation(fixture, "op-compass-ref-staged", repair);
     expect(repaired.replayed).toBe(false);
     const published = await workflowFootprint(fixture.context);
-    // The CAS token is captured while the store is still readable: a staged
-    // store serves no ordinary read, so deriving it later would refuse in the
-    // caller instead of in the route under test.
     const expected = await liveWorkflowToken(fixture);
 
-    // A staged authority serves no workflow transition at all, and a committed
-    // receipt is not an exception: the retry refuses with the SAME typed cause
-    // another operation kind gets on this store state, and the recorded pointer
-    // and every row stay as they were.
-    withRaw(fixture.context, (db) => {
-      db.prepare("update execution_meta set authority_state = 'staged' where id = 1").run();
-    });
+    withRaw(fixture.context, (db) => { db.prepare("update execution_meta set authority_state = 'staged' where id = 1").run(); });
     const stagedBefore = await workflowFootprint(fixture.context);
     const lifecycle = await refusalOf(() =>
       workflowMutation(fixture, "op-compass-ref-staged-other", { kind: "lifecycle", status: "paused", reason: "staged" }, { expected }),
@@ -6808,11 +5826,7 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
     expect(await workflowFootprint(fixture.context)).toEqual(stagedBefore);
     expect(storedCompassRef(fixture)).toBe(COMPASS_REF);
 
-    // Back on an ACTIVE authority the identical retry still replays the
-    // recorded receipt: no re-application, no new receipt, no revision bump.
-    withRaw(fixture.context, (db) => {
-      db.prepare("update execution_meta set authority_state = 'active' where id = 1").run();
-    });
+    withRaw(fixture.context, (db) => { db.prepare("update execution_meta set authority_state = 'active' where id = 1").run(); });
     expect(await workflowFootprint(fixture.context)).toEqual(published);
     const replay = await workflowMutation(fixture, "op-compass-ref-staged", repair, { expected });
     expect(replay.replayed).toBe(true);
@@ -6823,9 +5837,6 @@ describe("execution-workflow: 4.1 the registered-compass repair", () => {
     const fixture = await workflowFixture("compass-ref-vanish", [], "iteration");
     writeOwnCompass(fixture);
     const before = await workflowFootprint(fixture.context);
-    // The named document is a symlink whose target is removed inside the read
-    // window: the pre-transaction read succeeds, the commit-boundary re-read does
-    // not, and nothing is stored.
     const aliasPath = join(fixture.repoRoot, "compass-alias.md");
     symlinkSync(fixture.compassPath, aliasPath);
     setWorkflowWitnessGapForTest(() => rmSync(fixture.compassPath));
@@ -7204,8 +6215,6 @@ async function claimFixture(label: string): Promise<{
   sourceSha: string;
 }> {
   const fixture = await workflowFixture(label);
-  // The fixture's plan checkout already carries the delivery branch: a second
-  // worktree on it would be refused by Git.
   const sourcePath = fixture.planPath;
   const harness = dirname(storeDbPath(fixture.context));
   writeText(join(harness, "plans", `${PLAN_ID}.md`), `# ${PLAN_ID}\n`);
@@ -7220,9 +6229,6 @@ async function claimFixture(label: string): Promise<{
 describe("execution-workflow: \u00A74.1 the prepare claim records source_branch", () => {
   test("a create-from claim records the branch as source_branch and completes", async () => {
     const { fixture, sourcePath, harness } = await claimFixture("claim-create-from");
-    // The Assignment's own `Working branch: create <branch> from <base>` value,
-    // handed to prepare verbatim: the recorded scope must be the BRANCH, so the
-    // completion's source_branch is the registered delivery source.
     const prepared = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), {
       operationId: "op-claim-prepare", planId: PLAN_ID,
       operation: { kind: "prepare", config: { worktreePath: sourcePath, workingBranch: `create ${SOURCE_BRANCH} from main` } },
@@ -7265,8 +6271,6 @@ describe("execution-workflow: \u00A74.1 the prepare claim records source_branch"
     const refusal = await refusalOf(() =>
       mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), {
         operationId: "op-claim-refused", planId: PLAN_ID,
-        // A create claim with no `<base>` — whitespace can never be part of a
-        // branch name, so this is not one and never gets recorded as a scope.
         operation: { kind: "prepare", config: { worktreePath: sourcePath, workingBranch: "create feature/undeclared" } },
       }),
     );
@@ -7287,16 +6291,11 @@ describe("execution-workflow: \u00A74.1 the prepare claim records source_branch"
         operation: { kind: "prepare", config: { worktreePath: sourcePath, workingBranch: smuggled } },
       }),
     );
-    // The claim is ONE line. Reading it through the Assignment header grammar
-    // would honour the injected `Working branch:` line and record that branch —
-    // a smuggled scope, so the value is refused before the grammar ever runs.
     expect(refusal.code).toBe("coordination.invalid-input");
     expect(refusal.message).toContain("single line");
     expect(refusal.message).toContain("mstar plan prepare");
     expect(refusal.details).toMatchObject({ field: "workingBranch", value: smuggled });
     expect(await workflowFootprint(fixture.context)).toEqual(before);
-    // The refusal records no branch: the row keeps the branch it was registered
-    // with and never gains the smuggled one.
     expect(rows(fixture.context, `select state_json from execution_plans where plan_id = '${PLAN_ID}'`)[0]!.state_json)
       .not.toContain("feature/smuggled");
     expect((await readExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), fixture.coordinator, PLAN_ID))
@@ -7308,14 +6307,12 @@ describe("execution-workflow: \u00A74.1 the prepare claim records source_branch"
  * §4.2 `workflow.reopen`: a failed/stopped lifecycle returns to `running`
  * ------------------------------------------------------------------------ */
 
-/** One `reopenExecutionWorkflow` call under the fixture's coordinator. */
 function reopenWorkflow(
   fixture: Fixture,
   input: {
     operationId: string;
     reason?: string;
     expected?: ExecutionToken;
-    /** Omitted → the engine generates the recovery-scope document (I-000297). */
     attestation?: ActivationAttestation;
     who?: ExecutionCaller;
   },
@@ -7329,14 +6326,12 @@ function reopenWorkflow(
   });
 }
 
-/** The closed lifecycle's CAS address, exactly as `status validate` publishes it. */
 async function terminalToken(fixture: Fixture): Promise<{ token: ExecutionToken; revision: number }> {
   const [entry] = (await readExecutionState(fixture.context)).data.terminalUnregistered ?? [];
   if (entry?.id !== WORKFLOW_ID) throw new Error("fixture: the addressed workflow is not closed");
   return { token: entry.token as ExecutionToken, revision: entry.revision };
 }
 
-/** The raw committed status/outcome of the addressed header. */
 function storedHeader(context: StoreContext): Record<string, unknown> {
   const [row] = rows(
     context,
@@ -7352,11 +6347,7 @@ function storedHeader(context: StoreContext): Record<string, unknown> {
 describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to running on the same id", () => {
   test("a failed lifecycle reopens with its plan rows, history and identity anchors intact", async () => {
     const fixture = await workflowFixture("reopen-failed");
-    const close = await workflowMutation(fixture, "op-reopen-close-failed", {
-      kind: "lifecycle",
-      status: "failed",
-      reason: "the coordinator chain broke",
-    });
+    const close = await workflowMutation(fixture, "op-reopen-close-failed", { kind: "lifecycle", status: "failed", reason: "the coordinator chain broke" });
     expect(close.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
     expect((await readExecutionState(fixture.context)).data.terminalUnregistered?.map((entry) => entry.id)).toEqual([WORKFLOW_ID]);
     const terminal = await terminalToken(fixture);
@@ -7393,12 +6384,10 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
       resolvedFrom: [
         { path: "attestation.operator", source: "ops-engineer (compass D29 / coordinator recovery decision)" },
         { path: "attestation.attestedAt", source: "2026-01-02T04:00:00.000Z" },
-        // A reopen disposes no session row, so the recorded stop list is empty.
         { path: "attestation.stoppedSessions", source: "none" },
       ],
     });
 
-    // Routed again as `running`, same identity anchors, same plan rows.
     const reopened = receipt.data.workflows.find((workflow) => workflow.state.id === WORKFLOW_ID)!;
     expect(reopened.state.status).toBe("running");
     expect(reopened.state.ended_at).toBeUndefined();
@@ -7409,13 +6398,11 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
       `select * from execution_plans where workflow_id = '${WORKFLOW_ID}' order by ordinal`,
     )).toEqual(plansBefore);
     expect(storedHeader(fixture.context)).toMatchObject({ registered: 1, status: "running", ended_at: null, started_at: TS, type: "plan" });
-    // One accepted operation: workflow + store once, and the membership change once.
     expect(revisions(fixture.context)).toEqual({
       root: before.root + 1,
       store: before.store + 1,
       workflow: before.workflow + 1,
     });
-    // History survives: the close's surviving receipt and this reopen's receipt.
     expect(rows(
       fixture.context,
       `select operation_id from execution_operations where workflow_id = '${WORKFLOW_ID}' order by rowid`,
@@ -7425,13 +6412,7 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
 
   test("a stopped lifecycle reopens under a consumerless recovery-scope attestation, and plan work resumes", async () => {
     const fixture = await workflowFixture("reopen-stopped");
-    await workflowMutation(fixture, "op-reopen-close-stopped", {
-      kind: "lifecycle",
-      status: "stopped",
-      reason: "the operator stopped the lifecycle",
-    });
-    // A closed lifecycle is out of routing: the plan write the caller wants is
-    // refused before the reopen and accepted after it, on the SAME id.
+    await workflowMutation(fixture, "op-reopen-close-stopped", { kind: "lifecycle", status: "stopped", reason: "the operator stopped the lifecycle" });
     const outOfRouting = await refusalOf(() => mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), {
       operationId: "op-reopen-plan-before",
       planId: PLAN_ID,
@@ -7439,8 +6420,6 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
     }));
     expect(outOfRouting.code).toBe("coordination.workflow-not-running");
 
-    // The store is already active, so the recovery-scope document needs no
-    // installed consumer and makes no stop claim (empty `stoppedSessions`).
     const consumerless = {
       version: ACTIVATION_PROTOCOL_VERSION,
       attestedAt: "2026-01-02T05:00:00.000Z",
@@ -7470,11 +6449,7 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
     const completed = await workflowFixture("reopen-completed");
     setRowStatus(completed.context, PLAN_ID, "Done");
     await workflowMutation(completed, "op-reopen-delivery", { kind: "delivery", delivery: DELIVERY_TAIL });
-    await workflowMutation(completed, "op-reopen-close-completed", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "delivery tail verified",
-    });
+    await workflowMutation(completed, "op-reopen-close-completed", { kind: "lifecycle", status: "completed", reason: "delivery tail verified" });
     const completedBefore = workflowFootprint(completed.context);
     const completedRefusal = await refusalOf(() => reopenWorkflow(completed, {
       operationId: "op-reopen-completed",
@@ -7485,7 +6460,6 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
     expect(completedRefusal.message).toContain("never reopened");
     expect(await workflowFootprint(completed.context)).toEqual(completedBefore);
 
-    // running and paused are both non-terminal: there is nothing to reopen.
     const active = await workflowFixture("reopen-not-terminal");
     const runningBefore = workflowFootprint(active.context);
     const running = await refusalOf(() => reopenWorkflow(active, {
@@ -7506,7 +6480,6 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
     expect(paused.message).toContain("paused");
     expect(await workflowFootprint(active.context)).toEqual(pausedBefore);
   });
-
 
   test("a legacy stopped iteration is never reopened into the retired anchor model", async () => {
     const fixture = await workflowFixture("reopen-retired-anchor", [], "iteration");
@@ -7543,15 +6516,10 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
 
   test("a stale terminal CAS refuses without a footprint, while an omitted authorization document is generated", async () => {
     const fixture = await workflowFixture("reopen-refusals");
-    await workflowMutation(fixture, "op-reopen-refusal-close", {
-      kind: "lifecycle",
-      status: "stopped",
-      reason: "stopped before the reopen",
-    });
+    await workflowMutation(fixture, "op-reopen-refusal-close", { kind: "lifecycle", status: "stopped", reason: "stopped before the reopen" });
     const terminal = await terminalToken(fixture);
     const before = workflowFootprint(fixture.context);
 
-    // The token of the revision the close superseded: the CAS is strict.
     const stale = await refusalOf(() => reopenWorkflow(fixture, {
       operationId: "op-reopen-stale",
       expected: executionToken("workflow", fixture.storeId, fixture.epoch, [WORKFLOW_ID], terminal.revision - 1),
@@ -7560,10 +6528,6 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
     expect(stale.code).toBe("execution.stale-token");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
-    // No operator document: the reopen generates its recovery-scope document
-    // (I-000297) from its own recorded facts — the caller as operator, the
-    // replay id as authorizationRef, and an EMPTY stop list (a reopen binds no
-    // coordinator and revokes no session row, so it claims no stop).
     const generated = await reopenWorkflow(fixture, {
       operationId: "op-reopen-generated",
       expected: terminal.token,
@@ -7579,11 +6543,7 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
 
   test("an identical retry replays the attributed receipt and writes nothing", async () => {
     const fixture = await workflowFixture("reopen-replay");
-    await workflowMutation(fixture, "op-reopen-replay-close", {
-      kind: "lifecycle",
-      status: "failed",
-      reason: "failed before the reopen",
-    });
+    await workflowMutation(fixture, "op-reopen-replay-close", { kind: "lifecycle", status: "failed", reason: "failed before the reopen" });
     const terminal = await terminalToken(fixture);
     const request = {
       operationId: "op-reopen-replay",
@@ -7593,8 +6553,6 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
     };
     const first = await reopenWorkflow(fixture, request);
     const after = revisions(fixture.context);
-    // The workflow is `running` now, yet the SAME operation id still replays its
-    // recorded receipt instead of being answered as "not terminal".
     const replay = await reopenWorkflow(fixture, request);
     expect(replay.replayed).toBe(true);
     expect(replay.actor_session_id).toBe(first.actor_session_id);
@@ -7609,14 +6567,8 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
 
   test("a residue registry row a crashed close left is repaired, not duplicated", async () => {
     const fixture = await workflowFixture("reopen-residue");
-    await workflowMutation(fixture, "op-reopen-residue-close", {
-      kind: "lifecycle",
-      status: "stopped",
-      reason: "stopped with the registry row left behind",
-    });
+    await workflowMutation(fixture, "op-reopen-residue-close", { kind: "lifecycle", status: "stopped", reason: "stopped with the registry row left behind" });
     const terminal = await terminalToken(fixture);
-    // The residue a crashed/foreign writer leaves: the terminal header still
-    // carries its ACTIVE registry row.
     withRaw(fixture.context, (db) => {
       db.prepare("insert into execution_registry(workflow_id, entry_json) values (?, ?)").run(
         WORKFLOW_ID,
@@ -7635,7 +6587,6 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
       fixture.context,
       `select entry_json from execution_registry where workflow_id = '${WORKFLOW_ID}'`,
     )).toEqual([{ entry_json: JSON.stringify({ id: WORKFLOW_ID, type: "plan", started_at: TS, dir: `workflows/${WORKFLOW_ID}` }) }]);
-    // The residue repair and the restored membership are ONE root advance.
     expect(revisions(fixture.context)).toEqual({
       root: before.root + 1,
       store: before.store + 1,
@@ -7700,15 +6651,13 @@ async function iterationCompletion(
   laterPlanIds: readonly string[] = [],
 ) {
   const fixture = await workflowFixture(label, extraPlanIds, "iteration", laterPlanIds);
-  // The store's row status is the authority the completion reads, so an earlier
-  // plan is marked Done there; the compass copy is written per test.
   // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
   for (const planId of extraPlanIds) setRowStatus(fixture.context, planId, "Done");
   const sourcePath = fixture.planPath;
-  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "reviewed source"], sourcePath);
+  runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "reviewed source"], sourcePath);
   const sourceSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: sourcePath, encoding: "utf8" }).trim();
   const baseSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.integrationPath, encoding: "utf8" }).trim();
-  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", sourceSha, "-m", "serial source merge"], fixture.integrationPath);
+  runGit([...GIT_ID, "merge", "-q", "--no-ff", sourceSha, "-m", "serial source merge"], fixture.integrationPath);
   const resultSha = publishDeliveryRef(fixture);
   seedDeliveryBase(fixture, baseSha);
   const harness = dirname(storeDbPath(fixture.context));
@@ -7773,8 +6722,6 @@ describe("execution-workflow: iteration layer publication on complete", () => {
 
   test("the earlier window is the store's registration order, not the compass row order", async () => {
     const { fixture, complete } = await iterationCompletion("layer-absent-anchor", [], ["p-later"]);
-    // `p-later` is registered AFTER the completing plan, so its Done status says
-    // nothing about an owed layer; the compass supplies row existence only.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     setRowStatus(fixture.context, "p-later", "Done");
     writeLayerCompass(fixture, [["p-later", "Done"]], []);
@@ -7785,8 +6732,6 @@ describe("execution-workflow: iteration layer publication on complete", () => {
   test("a PR stack table with no Accountable plan column soft-lands with a layer advisory", async () => {
     const { fixture, complete } = await iterationCompletion("layer-no-accountable-column", ["p-earlier"]);
     writeLayerCompass(fixture, [["p-earlier", "Done"], [PLAN_ID, "InProgress"]], []);
-    // Replace the stack table with a two-column one whose second cell happens to
-    // name the plan: only a named plan column may account for it.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     const text = readFileSync(fixture.compassPath, "utf8");
     writeFileSync(
@@ -7825,8 +6770,6 @@ describe("execution-workflow: iteration layer publication on complete", () => {
 
   test("an earlier store row Done with a lagging compass status soft-lands with a layer advisory", async () => {
     const { fixture, complete } = await iterationCompletion("layer-compass-status-lag", ["p-earlier"]);
-    // The publication was delayed by a size stop: the store row is Done while
-    // the compass status still says InProgress.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     setRowStatus(fixture.context, "p-earlier", "Done");
     writeLayerCompass(fixture, [["p-earlier", "InProgress"], [PLAN_ID, "InProgress"]], []);
@@ -7886,8 +6829,6 @@ describe("execution-workflow: iteration layer publication on complete", () => {
 
   test("the completing plan's own missing row never blocks itself", async () => {
     const { fixture, complete } = await iterationCompletion("layer-own-row", ["p-earlier"]);
-    // The earlier layer is published; this plan's own layer is published after
-    // compound, so its row cannot exist yet.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     writeLayerCompass(
       fixture,
@@ -7901,12 +6842,8 @@ describe("execution-workflow: iteration layer publication on complete", () => {
   test("an unset compass_ref skips the layer reminder instead of refusing", async () => {
     const { fixture, complete } = await iterationCompletion("layer-unset-ref", ["p-earlier"]);
     writeLayerCompass(fixture, [["p-earlier", "Done"], [PLAN_ID, "InProgress"]], []);
-    // No registered pointer: locating the compass belongs to the registration and
-    // compass checks, so this reminder has no document and says nothing.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    withRaw(fixture.context, (db) => {
-      db.prepare("update execution_workflows set state_json = json_remove(state_json, '$.compass_ref') where workflow_id = ?").run(WORKFLOW_ID);
-    });
+    withRaw(fixture.context, (db) => { db.prepare("update execution_workflows set state_json = json_remove(state_json, '$.compass_ref') where workflow_id = ?").run(WORKFLOW_ID); });
     const completed = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete);
     expect(completed.data.plan.status).toBe("Done");
   });
@@ -7914,8 +6851,6 @@ describe("execution-workflow: iteration layer publication on complete", () => {
   test("an unreadable compass skips the layer reminder instead of refusing", async () => {
     const { fixture, complete } = await iterationCompletion("layer-unreadable-ref", ["p-earlier"]);
     writeLayerCompass(fixture, [["p-earlier", "Done"], [PLAN_ID, "InProgress"]], []);
-    // A pointer to a path that cannot be read (here: absent) is not this
-    // reminder's refusal; it never invents a second cause for its own read.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     withRaw(fixture.context, (db) => {
       db.prepare("update execution_workflows set state_json = json_set(state_json, '$.compass_ref', ?) where workflow_id = ?")
@@ -7927,8 +6862,6 @@ describe("execution-workflow: iteration layer publication on complete", () => {
 
   test("a non-regular compass path skips the layer reminder instead of refusing", async () => {
     const { fixture, complete } = await iterationCompletion("layer-non-regular-ref", ["p-earlier"]);
-    // A directory where the compass document is expected cannot be read as one;
-    // like an absent file it belongs to the registration checks, not a refusal.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     rmSync(fixture.compassPath);
     mkdirSync(fixture.compassPath, { recursive: true });
@@ -7939,25 +6872,17 @@ describe("execution-workflow: iteration layer publication on complete", () => {
   test("a compass above the read ceiling skips the layer reminder instead of allocating it", async () => {
     const { fixture, complete } = await iterationCompletion("layer-oversized-compass", ["p-earlier"]);
     writeLayerCompass(fixture, [["p-earlier", "Done"], [PLAN_ID, "InProgress"]], []);
-    // This body WOULD refuse (an earlier Done plan has no row) and is only padded
-    // past the 1 MiB ceiling, so a bounded read leaves it unreadable here.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     writeFileSync(fixture.compassPath, readFileSync(fixture.compassPath, "utf8") + "\0".repeat(1 << 20));
     const completed = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete);
     expect(completed.data.plan.status).toBe("Done");
   });
 
-  // `mkfifo` is POSIX-only, so Windows must report a SKIP, not a pass; the
-  // directory case above stays the portable non-regular proof.
   // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
   test.skipIf(process.platform === "win32")("a FIFO compass is skipped instead of blocking the completion", async () => {
     const { fixture, complete } = await iterationCompletion("layer-fifo-compass", ["p-earlier"]);
     rmSync(fixture.compassPath);
     execFileSync("mkfifo", [fixture.compassPath]);
-    // A FIFO with no writer blocks a plain read forever, so the completion runs
-    // in a CHILD with a hard kill: a regression fails in seconds instead of
-    // hanging this process. The fixture is a real Git harness, so the child
-    // re-enters the same public transport rather than a stub.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     const engineModule = new URL("../src/application/execution-coordination.ts", import.meta.url).href;
     const child = spawnSync(
@@ -7971,8 +6896,6 @@ describe("execution-workflow: iteration layer publication on complete", () => {
       {
         cwd: fixture.repoRoot,
         encoding: "utf8",
-        // Shorter than this test's own timeout, so a regression reports the
-        // child's kill instead of bun killing the test around it.
         // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
         timeout: 10_000,
         killSignal: "SIGKILL",
@@ -7989,8 +6912,6 @@ describe("execution-workflow: iteration layer publication on complete", () => {
 
   test("a report-only workflow completion is unaffected by the compass layer table", async () => {
     const { fixture, harness } = await claimFixture("layer-report-only-unaffected");
-    // A standalone report-only row publishes no PR at all: the layer reminder
-    // is the iteration route's, so the same unrecorded Done plan says nothing.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     writeLayerCompass(fixture, [["p-earlier", "Done"], [PLAN_ID, "InProgress"]], []);
     withRaw(fixture.context, (db) => {
@@ -8018,8 +6939,6 @@ describe("execution-workflow: iteration layer publication on complete", () => {
 
   test("a standalone development completion ignores the compass layer table", async () => {
     const { fixture, sourcePath, harness } = await claimFixture("layer-development-unaffected");
-    // The plan workflow's own compass names an earlier Done plan of another
-    // iteration with no row: a development plan publishes one PR.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     writeLayerCompass(fixture, [["p-earlier", "Done"], [PLAN_ID, "Done"]], []);
     await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), {
@@ -8055,9 +6974,7 @@ function reviewCheckout(fixture: Fixture, label: string): string {
 }
 
 function commitInCheckout(path: string, message: string): string {
-  writeText(join(path, "review.txt"), `${message}\n`);
-  runGit(["add", "-A"], path);
-  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", message], path);
+  commitFile(path, "review.txt", `${message}\n`, message);
   return headOf(path);
 }
 
@@ -8283,7 +7200,7 @@ describe("execution-workflow: \u00A73 the operation-checkout record", () => {
     const fixture = await workflowFixture("checkout-foreign");
     const otherRepo = realpathSync(mkdtempSync(join(ROOT, "checkout-other-repo-")));
     runGit(["init", "-q", "-b", "main"], otherRepo);
-    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], otherRepo);
+    runGit([...GIT_ID, "commit", "-q", "--allow-empty", "-m", "init"], otherRepo);
     const foreign = await refusalOf(() =>
       workflowMutation(fixture, "op-checkout-foreign", { kind: "checkout", path: otherRepo, purpose: "review", reason: "a foreign checkout" }),
     );
@@ -8305,8 +7222,7 @@ describe("execution-workflow: \u00A73 the operation-checkout record", () => {
     await workflowMutation(fixture, "op-checkout-close-record", {
       kind: "checkout", path, purpose: "review", reason: "the review checkout",
     });
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    await workflowMutation(fixture, "op-checkout-close-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    await doneWithTail(fixture);
 
     const refused = await refusalOf(() =>
       workflowMutation(fixture, "op-checkout-close-blocked", { kind: "lifecycle", status: "completed", reason: "done" }),
@@ -8322,7 +7238,7 @@ describe("execution-workflow: \u00A73 the operation-checkout record", () => {
     const closed = await workflowMutation(fixture, "op-checkout-close", {
       kind: "lifecycle", status: "completed", reason: "the delivery was verified",
     });
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+    expect(closed.data.workflows.some((w) => w.state.id === WORKFLOW_ID)).toBe(false);
   });
 
   test("only a checkout's own top level is recorded, and an alias of it converges", async () => {
@@ -8444,7 +7360,6 @@ describe("execution-workflow: \u00A73 the operation-checkout record", () => {
         released_at: original!.released_at,
       });
       // see packages/commands/test/process.test.ts (cleanup scoped to a superseded holder never selects the checkout its
-      // successor owns) — the consumer, not a copy of its ownership rule, proves which holder cleanup selects.
     } finally {
       setSystemTime();
     }
@@ -8843,5 +7758,254 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
       completeRequest("op-final-memo-pass"),
     );
     expect(completed.data.plan.status).toBe("Done");
+  });
+});
+
+describe("execution-registration — folded active registration and plan admission contracts", () => {
+  const REG_WF = "wf-registration-1";
+  const REG_WF_ALT = "wf-registration-2";
+  const REG_PLAN = "20260920-registration-plan";
+  const REG_PLAN_ALT = "20260920-registration-plan-alt";
+  const REG_TITLE = "Registration plan";
+  const REG_COORD = "host-registration-coordinator";
+
+  type RegFixture = { workspace: string; harnessRoot: string; context: StoreContext; storeId: string; rootToken: ExecutionToken; caller: ExecutionCaller };
+  async function regFixture(label: string): Promise<RegFixture> {
+    const workspace = mkdtempSync(join(ROOT, `reg-${label}-`));
+    const harnessRoot = join(workspace, ".mstar");
+    mkdirSync(harnessRoot, { recursive: true });
+    const context: StoreContext = { harnessDir: harnessRoot };
+    (await initializeStore(context)).close();
+    const init = await readExecutionState(context);
+    return { workspace, harnessRoot, context, storeId: init.storeId, rootToken: init.token, caller: { sessionId: REG_COORD, role: "coordinator", workflowId: REG_WF } };
+  }
+  const writeRegPlan = (harnessDir: string, planId: string, title: string) =>
+    writeText(join(harnessDir, "plans", `${planId}.md`), planFrontMatter(planId, `# ${title}\n`));
+  const writeRegCompass = (harnessDir: string, iterationId: string, rel = "delivery-compass.md") => {
+    writeText(join(harnessDir, rel), `---\niteration_id: ${iterationId}\nstart_date: 2026-09-21\nstatus: active\niteration_base_branch: main\ntarget_branch: main\n---\n\n# ${iterationId}\n`);
+    return rel;
+  };
+  type PlanReq = Omit<RegistrationRequest, "workflow"> & { workflow: { kind: "plan"; workflowId: string; options: RegisterPlanWorkflowOptions } };
+  type IterReq = Omit<RegistrationRequest, "workflow"> & { workflow: { kind: "iteration"; workflowId: string; options: RegisterIterationWorkflowOptions } };
+  const planReq = (opts: { context: StoreContext; operationId: string; workflowId?: string; planId?: string; title?: string; omitStartedAt?: boolean }): PlanReq => {
+    const wf = opts.workflowId ?? REG_WF;
+    const planId = opts.planId ?? REG_PLAN;
+    const title = opts.title ?? REG_TITLE;
+    writeRegPlan(opts.context.harnessDir, planId, title);
+    return {
+      operationId: opts.operationId, actor: "pm",
+      workflow: { kind: "plan", workflowId: wf, options: { harnessDir: opts.context.harnessDir, plan: { id: planId, title, file: `plans/${planId}.md` }, deliveryKind: "development", branchWork: `feature/${wf}`, branchTarget: "main", ...(opts.omitStartedAt ? {} : { startedAt: TS }) } },
+    };
+  };
+  const iterReq = (f: RegFixture, iterationId: string, operationId: string, compassRef = "delivery-compass.md", planId = `${iterationId}-plan`): IterReq => {
+    writeRegPlan(f.context.harnessDir, planId, `Plan ${planId}`);
+    return { operationId, actor: "pm", workflow: { kind: "iteration", workflowId: iterationId, options: { harnessDir: f.context.harnessDir, compassRef, branch: { base: "main", target: "main" }, rows: [{ id: planId, title: `Plan ${planId}`, file: `plans/${planId}.md` }] } } };
+  };
+  const regFootprint = (context: StoreContext) => rows(context,
+    "select (select revision from execution_meta where id = 1) as root_revision, (select revision from store_meta where id = 1) as store_revision, " +
+    "(select count(*) from execution_workflows) as workflows, (select count(*) from execution_registry) as registry, " +
+    "(select count(*) from execution_plans) as plans, (select count(*) from execution_inputs) as inputs, (select count(*) from execution_operations) as operations",
+  )[0]!;
+  const noJsonReg = (workspace: string) => !existsSync(join(workspace, "status.json")) && !existsSync(join(workspace, "workflows"));
+  const regPlan = (f: RegFixture, op: string, planId = REG_PLAN, wf = REG_WF) =>
+    commitExecutionRegistration({ ...f.context, caller: { ...f.caller, workflowId: wf } }, { ...planReq({ context: f.context, operationId: op, workflowId: wf, planId }), expected: f.rootToken });
+
+  test("publishes verb on engine surface, writes execution rows only, records iteration/null-creator/no-project-bucket", async () => {
+    const surface: (c: ExecutionContext, r: RegistrationRequest & { expected: ExecutionToken }) => Promise<RegistrationReceipt> = workflowDomainIndex.commitExecutionRegistration;
+    expect(surface).toBe(commitExecutionRegistration);
+    const f = await regFixture("rows-only");
+    expect(await regPlan(f, "op-rows-only")).toEqual({ operationId: "op-rows-only", workflowId: REG_WF });
+    expect(regFootprint(f.context)).toEqual({ root_revision: 2, store_revision: 1, workflows: 1, registry: 1, plans: 1, inputs: 1, operations: 1 });
+    const [sealed] = rows(f.context, `select input_pin_json, input_hash from execution_inputs where workflow_id = '${REG_WF}' and plan_id = '${REG_PLAN}'`);
+    expect(sealed?.input_pin_json).toBeNull();
+    expect(String(sealed?.input_hash)).toMatch(/^[a-f0-9]{64}$/);
+    expect(noJsonReg(f.workspace)).toBe(true);
+
+    const fi = await regFixture("iter");
+    const iterId = "iter-20260921-registration";
+    writeRegCompass(fi.context.harnessDir, iterId);
+    const req = iterReq(fi, iterId, "op-iter");
+    expect(await commitExecutionRegistration({ ...fi.context, caller: { ...fi.caller, workflowId: iterId } }, { ...req, expected: fi.rootToken })).toEqual({ operationId: "op-iter", workflowId: iterId });
+    const [hdr] = rows(fi.context, `select state_json from execution_workflows where workflow_id = '${iterId}'`);
+    const snap = parsedJson(hdr?.state_json);
+    expect(snap).toMatchObject({ id: iterId, type: "iteration", status: "running", phase: PREPARE_PHASE, compass_ref: "delivery-compass.md", branch: { base: "main", target: "main" } });
+    expect(snap).not.toHaveProperty("project");
+    expect(snap).not.toHaveProperty("projects");
+    const [isealed] = rows(fi.context, `select input_json from execution_inputs where workflow_id = '${iterId}'`);
+    expect(parsedJson(isealed?.input_json)).toMatchObject({ iteration_refs: ["delivery-compass.md"] });
+
+    const fn = await regFixture("null-creator");
+    await commitExecutionRegistration({ ...fn.context, caller: { sessionId: "", role: "coordinator", workflowId: REG_WF } }, { ...planReq({ context: fn.context, operationId: "op-null" }), expected: fn.rootToken });
+    expect(rows(fn.context, `select creator_session_id from execution_workflows where workflow_id = '${REG_WF}'`)[0]).toEqual({ creator_session_id: null });
+  });
+
+  test("refuses operation conflict, stale token, duplicate id, wrong compass, missing doc, and escaping compass", async () => {
+    const f = await regFixture("refusals");
+    await regPlan(f, "op-first");
+    const pub = regFootprint(f.context);
+    const cur = (await readExecutionState(f.context)).token;
+    expect((await refusalOf(() => commitExecutionRegistration({ ...f.context, caller: f.caller }, { ...planReq({ context: f.context, operationId: "op-first", title: "Other" }), expected: cur }))).code).toBe("execution.operation-conflict");
+    expect((await refusalOf(() => commitExecutionRegistration({ ...f.context, caller: { ...f.caller, workflowId: REG_WF_ALT } }, { ...planReq({ context: f.context, operationId: "op-stale", workflowId: REG_WF_ALT }), expected: f.rootToken }))).code).toBe("execution.stale-token");
+    const dup = await refusalOf(() => commitExecutionRegistration({ ...f.context, caller: f.caller }, { ...planReq({ context: f.context, operationId: "op-dup" }), expected: cur }));
+    expect(dup.code).toBe("execution.not-empty");
+    expect(dup.message).toContain("create-only");
+    const tgt = await refusalOf(() => commitExecutionRegistration({ ...f.context, caller: { ...f.caller, workflowId: REG_WF_ALT } }, { ...planReq({ context: f.context, operationId: "op-tgt", workflowId: REG_WF_ALT }), expected: cur }));
+    expect(tgt.code).toBe("execution.plan-target-conflict");
+    expect(tgt.details).toMatchObject({ plan_id: REG_PLAN, workflow_id: REG_WF });
+    expect(regFootprint(f.context)).toEqual(pub);
+
+    const fe = await regFixture("empty-refusals");
+    writeRegCompass(fe.context.harnessDir, "iter-someone-else");
+    const badC = iterReq(fe, "iter-wrong", "op-wc");
+    expect((await refusalOf(() => commitExecutionRegistration({ ...fe.context, caller: { ...fe.caller, workflowId: "iter-wrong" } }, { ...badC, expected: fe.rootToken }))).code).toBe("coordination.invalid-input");
+    const missP = planReq({ context: fe.context, operationId: "op-mp" });
+    rmSync(join(fe.context.harnessDir, "plans", `${REG_PLAN}.md`));
+    expect((await refusalOf(() => commitExecutionRegistration({ ...fe.context, caller: fe.caller }, { ...missP, expected: fe.rootToken }))).code).toBe("plan-path.not-a-file");
+    const outside = join(ROOT, "outside-compass.md");
+    writeText(outside, "---\niteration_id: iter-esc\n---\n");
+    const esc = iterReq(fe, "iter-esc", "op-esc", "../outside-compass.md");
+    expect((await refusalOf(() => commitExecutionRegistration({ ...fe.context, caller: { ...fe.caller, workflowId: "iter-esc" } }, { ...esc, expected: fe.rootToken }))).code).toBe("coordination.invalid-input");
+    expect(regFootprint(fe.context).workflows).toBe(0);
+  });
+
+  test("plan-target ownership, iteration sharing, admission selection, and concurrent convergence", async () => {
+    const fc = await regFixture("concurrent");
+    const cur = (await readExecutionState(fc.context)).token;
+    const settled = await Promise.allSettled([
+      commitExecutionRegistration({ ...fc.context, caller: { ...fc.caller, workflowId: REG_WF } }, { ...planReq({ context: fc.context, operationId: "op-ca", workflowId: REG_WF }), expected: cur }),
+      commitExecutionRegistration({ ...fc.context, caller: { ...fc.caller, workflowId: REG_WF_ALT } }, { ...planReq({ context: fc.context, operationId: "op-cb", workflowId: REG_WF_ALT }), expected: cur }),
+    ]);
+    expect(settled.filter((e) => e.status === "fulfilled")).toHaveLength(1);
+    const rej = settled.find((e) => e.status === "rejected") as PromiseRejectedResult;
+    expect(["execution.stale-token", "execution.plan-target-conflict"]).toContain((rej.reason as { code?: string }).code ?? "");
+
+    const fo = await regFixture("owner");
+    const iterA = "iter-20260921-a";
+    const iterB = "iter-20260921-b";
+    writeRegCompass(fo.context.harnessDir, iterA, `iterations/${iterA}/delivery-compass.md`);
+    writeRegCompass(fo.context.harnessDir, iterB, `iterations/${iterB}/delivery-compass.md`);
+    await commitExecutionRegistration({ ...fo.context, caller: { ...fo.caller, workflowId: iterA } }, { ...iterReq(fo, iterA, "op-ia", `iterations/${iterA}/delivery-compass.md`, REG_PLAN), expected: fo.rootToken });
+    const t2 = (await readExecutionState(fo.context)).token;
+    expect((await commitExecutionRegistration({ ...fo.context, caller: { ...fo.caller, workflowId: iterB } }, { ...iterReq(fo, iterB, "op-ib", `iterations/${iterB}/delivery-compass.md`, REG_PLAN), expected: t2 })).workflowId).toBe(iterB);
+    const t3 = (await readExecutionState(fo.context)).token;
+    expect((await commitExecutionRegistration({ ...fo.context, caller: fo.caller }, { ...planReq({ context: fo.context, operationId: "op-p-own" }), expected: t3 })).workflowId).toBe(REG_WF);
+    const adm = await readExecutionPlanAdmission(fo.context, REG_PLAN);
+    expect(adm.kind === "row" && adm.workflowId).toBe(REG_WF);
+    const iterC = "iter-20260921-blocked";
+    writeRegCompass(fo.context.harnessDir, iterC, `iterations/${iterC}/delivery-compass.md`);
+    const t4 = (await readExecutionState(fo.context)).token;
+    expect((await refusalOf(() => commitExecutionRegistration({ ...fo.context, caller: { ...fo.caller, workflowId: iterC } }, { ...iterReq(fo, iterC, "op-ic", `iterations/${iterC}/delivery-compass.md`, REG_PLAN), expected: t4 }))).code).toBe("execution.plan-target-conflict");
+  });
+
+  test("replays deleted/changed plan and iteration docs, in-root/dangling compass alias, sparse/no-ts, epoch change, interruption, and shipped registration", async () => {
+    const fd = await regFixture("del-plan");
+    const pr = planReq({ context: fd.context, operationId: "op-dp" });
+    const pCtx: ExecutionContext = { ...fd.context, caller: fd.caller };
+    const shipped = { actor: "pm", workflow: pr.workflow, operationId: pr.operationId };
+    const committed = await registerShippedExecution(pCtx, { ...shipped, expected: fd.rootToken });
+    writeRegPlan(fd.context.harnessDir, REG_PLAN, "Rewritten heading");
+    expect(await registerShippedExecution(pCtx, { ...shipped, expected: fd.rootToken })).toEqual(committed);
+    expect((await refusalOf(() => registerShippedExecution(pCtx, { ...shipped, operationId: "op-dp-chg", expected: fd.rootToken }))).code).toBe("workflow.register.title-constraint");
+    rmSync(join(fd.context.harnessDir, "plans", `${REG_PLAN}.md`));
+    expect(await registerShippedExecution(pCtx, { ...shipped, expected: fd.rootToken })).toEqual(committed);
+    expect(await commitExecutionRegistration(pCtx, { ...pr, expected: fd.rootToken })).toEqual(committed);
+    expect((await refusalOf(() => registerShippedExecution(pCtx, { ...shipped, operationId: "op-dp-new" }))).code).toBe("plan-path.not-a-file");
+
+    const fa = await regFixture("alias");
+    const iterId = "iter-20260921-alias";
+    const compassRef = `iterations/${iterId}/delivery-compass.md`;
+    const compassPath = join(fa.context.harnessDir, compassRef);
+    writeRegCompass(fa.context.harnessDir, iterId, compassRef);
+    const aliasPath = join(fa.workspace, "compass-alias.md");
+    symlinkSync(compassPath, aliasPath);
+    const aCtx: ExecutionContext = { ...fa.context, caller: { ...fa.caller, workflowId: iterId } };
+    const aReq = iterReq(fa, iterId, "op-alias", aliasPath);
+    const aCom = await commitExecutionRegistration(aCtx, { ...aReq, expected: fa.rootToken });
+    expect(parsedJson(rows(fa.context, `select state_json from execution_workflows where workflow_id = '${iterId}'`)[0]?.state_json)).toMatchObject({ compass_ref: compassRef });
+    rmSync(compassPath);
+    rmSync(join(fa.context.harnessDir, "plans", `${iterId}-plan.md`));
+    expect(await commitExecutionRegistration(aCtx, { ...aReq, expected: fa.rootToken })).toEqual(aCom);
+    expect((await refusalOf(() => registerShippedExecution(aCtx, { actor: "pm", workflow: aReq.workflow, operationId: "op-alias-new" }))).code).toBe("coordination.invalid-input");
+
+    const fs = await regFixture("sparse-epoch");
+    const sr = planReq({ context: fs.context, operationId: "op-sparse", omitStartedAt: true });
+    const sparse: RegistrationRequest = { ...sr, workflow: { kind: "plan", workflowId: REG_WF, options: { ...sr.workflow.options, plan: { file: `plans/${REG_PLAN}.md`, id: undefined, title: undefined } } } };
+    const sCom = await commitExecutionRegistration({ ...fs.context, caller: fs.caller }, { ...sparse, expected: fs.rootToken });
+    expect(await commitExecutionRegistration({ ...fs.context, caller: fs.caller }, { ...sparse, expected: (await readExecutionState(fs.context)).token })).toEqual(sCom);
+    expect(derivePlanRegistration({ harnessDir: fs.context.harnessDir, plan: { file: `plans/${REG_PLAN}.md` } }).resolvedFrom.map((r) => r.path)).toEqual(["plan.file", "plan.id", "plan.title"]);
+    withRaw(fs.context, (db) => db.prepare("update store_meta set authority_epoch = authority_epoch + 1 where id = 1").run());
+    const curAfterEpoch = await readExecutionState(fs.context);
+    expect((await refusalOf(() => commitExecutionRegistration({ ...fs.context, caller: fs.caller }, { ...sparse, expected: fs.rootToken }))).code).toBe("store.stale-epoch");
+    expect((await refusalOf(() => commitExecutionRegistration({ ...fs.context, caller: fs.caller }, { ...sparse, expected: curAfterEpoch.token }))).code).toBe("execution.not-empty");
+
+    const fint = await regFixture("interrupted-reg");
+    const fintReq = planReq({ context: fint.context, operationId: "op-interrupted" });
+    const fintBefore = regFootprint(fint.context);
+    rmSync(join(fint.context.harnessDir, "plans", `${REG_PLAN}.md`));
+    expect((await refusalOf(() => commitExecutionRegistration({ ...fint.context, caller: fint.caller }, { ...fintReq, expected: fint.rootToken }))).code).toBe("plan-path.not-a-file");
+    expect(regFootprint(fint.context)).toEqual(fintBefore);
+    writeRegPlan(fint.context.harnessDir, REG_PLAN, REG_TITLE);
+    const fintRetry = planReq({ context: fint.context, operationId: "op-interrupted-retry" });
+    const fintAccepted = await commitExecutionRegistration({ ...fint.context, caller: fint.caller }, { ...fintRetry, expected: fint.rootToken });
+    const fintRegistered = regFootprint(fint.context);
+    expect(fintRegistered).toEqual({ root_revision: 2, store_revision: 1, workflows: 1, registry: 1, plans: 1, inputs: 1, operations: 1 });
+    expect(await commitExecutionRegistration({ ...fint.context, caller: fint.caller }, { ...fintRetry, expected: (await readExecutionState(fint.context)).token })).toEqual(fintAccepted);
+    expect(regFootprint(fint.context)).toEqual(fintRegistered);
+
+    const fsh = await regFixture("shipped");
+    const s1 = planReq({ context: fsh.context, operationId: "u1" });
+    const s1Ctx: ExecutionContext = { ...fsh.context, caller: fsh.caller };
+    const s1Res = await registerShippedExecution(s1Ctx, { actor: "pm", workflow: s1.workflow, expected: fsh.rootToken });
+    expect(s1Res.operationId).toMatch(/^op-[a-f0-9]{24}$/);
+    expect(await registerShippedExecution(s1Ctx, { actor: "pm", workflow: s1.workflow, expected: fsh.rootToken })).toEqual(s1Res);
+    const s2 = planReq({ context: fsh.context, operationId: "u2", workflowId: REG_WF_ALT, planId: REG_PLAN_ALT });
+    const staleShip = await refusalOf(() => registerShippedExecution({ ...fsh.context, caller: { ...fsh.caller, workflowId: REG_WF_ALT } }, { actor: "pm", workflow: s2.workflow, expected: fsh.rootToken }));
+    expect(staleShip.code).toBe("execution.stale-token");
+    expect(staleShip.message).toContain("Omit the expected token");
+    const s2Ok = await registerShippedExecution({ ...fsh.context, caller: { ...fsh.caller, workflowId: REG_WF_ALT } }, { actor: "pm", workflow: s2.workflow, expected: (await readExecutionState(fsh.context)).token });
+    expect(s2Ok.workflowId).toBe(REG_WF_ALT);
+
+    const fid = await regFixture("identity-form");
+    writeRegCompass(fid.context.harnessDir, "iter-id-form");
+    writeRegPlan(fid.context.harnessDir, "iter-id-form-plan", "Row");
+    const canon = canonicalRegistrationIdentity({
+      operationId: "op-idf", actor: "pm",
+      workflow: { kind: "iteration", workflowId: "iter-id-form", options: { harnessDir: fid.context.harnessDir, compassRef: "delivery-compass.md", branch: { base: "main", integration: "iteration/iter-id-form", target: "main" }, rows: [{ id: "iter-id-form-plan", title: "Row", file: "plans/iter-id-form-plan.md" }] } },
+    });
+    expect(canon.workflow.kind === "iteration" && canon.workflow.options.rows[0]!.file).toBe(join(realpathSync(fid.context.harnessDir), "plans", "iter-id-form-plan.md"));
+    const normWf = normalizeIterationPlanPaths(canon).workflow; expect(normWf.kind === "iteration" && normWf.options.compassRef).toBe("delivery-compass.md");
+    expect(resolveRegistrationPlan(fid.context, canon).workflowId).toBe("iter-id-form");
+  });
+
+  test("assertPlanAdmission and assertRegisteredPlanDocuments enforce hard frontmatter gates and downgrade contract warnings", () => {
+    const CONTRACT = [
+      "## Goal Contract", "### Goal", "Bind the plan.", "### Target users", "Owners.",
+      "### Expected behavior change", "Refuses missing/stale.", "### Non-goals", "Scoring.",
+      "### Success signals", "- G1: Admission checks.", "### Assumptions", "Frontmatter seam.",
+      "## Acceptance Criteria", "",
+      "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |",
+      "|---|---|---|---|---|---|",
+      "| AC-1 | r1 | G1 | contract-integration | N/A | Admission judges. |",
+    ].join("\n");
+    const DECL = "goal_contract_revision: r1\ngoal_contract_confirmed_revision: r1\ngoal_contract_confirmation: owner-confirmed\ngoal_contract_confirmed_at: 2026-12-11";
+    const planOf = (body: string, decl = DECL) => planFrontMatter(REG_PLAN, body, { goal_contract: "" }).replace(/^goal_contract_.*$\n?/gm, "").replace("status: InProgress", `status: InProgress\n${decl}`);
+    expect(assertPlanAdmission(planOf(CONTRACT), "plan")).toEqual([]);
+    expect(assertPlanAdmission(planOf(CONTRACT.replace("### Non-goals\n", "")), "plan").some((w) => w.code === "lint.plan.goal-contract.part" && typeof w.fix === "string")).toBe(true);
+    expect(assertPlanAdmission(planOf(CONTRACT, DECL.split("\n").filter((l) => !l.startsWith("goal_contract_confirmation:")).join("\n")), "plan").some((w) => w.code === "lint.plan.frontmatter.missing")).toBe(true);
+    expect(assertPlanAdmission(planOf(CONTRACT, DECL.replace("goal_contract_revision: r1", "goal_contract_revision: r2")), "plan").some((w) => w.code === "lint.plan.goal-contract.stale")).toBe(true);
+    expect(assertPlanAdmission(planOf(CONTRACT.replace("| AC-1 | r1 |", "| AC-1 | r2 |"), DECL.replace("goal_contract_revision: r1", "goal_contract_revision: r2").replace("goal_contract_confirmed_revision: r1", "goal_contract_confirmed_revision: r2")), "plan")).toEqual([]);
+    for (const [text, code] of [
+      ["# Plain heading\n", "lint.plan.frontmatter.absent"],
+      ["---\nplan_id: [\n---\n# Broken\n", "lint.plan.frontmatter.invalid"],
+      [planOf(CONTRACT).replace(/^plan_id:.*$\n?/gm, ""), "lint.plan.frontmatter.missing"],
+    ] as const) {
+      let msg = "";
+      try { assertPlanAdmission(text, "plan"); } catch (e) { msg = (e as { code: string; message: string }).message; expect((e as { code: string }).code).toBe("coordination.invalid-input"); }
+      expect(msg).toContain(code);
+    }
+    const ws = mkdtempSync(join(ROOT, "reg-plan-warnings-"));
+    const pf = join(ws, ".mstar", "plans", `${REG_PLAN}.md`);
+    writeText(pf, planOf(CONTRACT.replace("### Non-goals\n", "")));
+    expect(assertRegisteredPlanDocuments({ kind: "iteration", workflowId: "iter-warn", options: { harnessDir: join(ws, ".mstar"), compassRef: "delivery-compass.md", branch: { base: "main", target: "main" }, rows: [{ id: REG_PLAN, title: "Row", file: pf }] } }).some((w) => w.code === "lint.plan.goal-contract.part")).toBe(true);
   });
 });

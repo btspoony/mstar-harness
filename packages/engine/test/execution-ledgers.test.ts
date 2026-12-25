@@ -691,83 +691,55 @@ function hostileEnvLines(fixture: Fixture, keys: readonly string[]): string[] {
 }
 
 describe("execution-ledgers: hostile ambient environment", () => {
-  test("test-control values in the invocation cwd .env execute nothing", async () => {
-    // The ordinary fixture the other cases share: the append under attack is the
-    // same ordinary, authenticated append every one of them exercises.
-    shared.seed({ ledger: "" });
-    const cwd = join(ROOT, "hostile-cwd-exec");
-    mkdirSync(cwd, { recursive: true });
-    const marker = join(cwd, "payload-marker.txt");
-    const sentinel = "HOSTILE-ENV-PAYLOAD-RAN";
-    writeFileSync(
-      join(cwd, "payload.ts"),
-      `
-import { writeFileSync } from "node:fs";
-writeFileSync(new URL("./payload-marker.txt", import.meta.url), ${JSON.stringify(sentinel)} + "\\n");
-`,
-    );
-
-    // The control key AND the script key, exactly the pair the deleted
-    // production seam executed; no replace key, so the seam's own early return
-    // cannot hide the subprocess path.
-    const result = hostileAppendChild(
-      shared,
-      hostileEnvLines(shared, ["MSTAR_STORE_TEST_RUNNER", "MSTAR_LEDGER_PEER_PARTIAL_SCRIPT"]),
-      cwd,
-    );
-    // Precondition, not the assertion: the hostile `.env` really did reach the
-    // launcher, so this case cannot pass vacuously.
-    expect(result.ambientControlKey).toBe("1");
-
-    // The ordinary authenticated append still lands its own complete framed record.
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    expect(result.receipt).toEqual({ id: "note-hostile-env" });
-    const facts = factsOf(shared);
-    expect(facts.format).toBe("versioned");
-    expect(facts.records.map((entry) => entry.record.id)).toEqual(["note-hostile-env"]);
-    expect(facts.counts).toEqual({ historical: 0, records: 1, unrecognized: 0 });
-    expect(facts.tail).toBeNull();
-    expect(ledgerBytes(shared).toString("utf8")).toBe(framedLineOf(note("note-hostile-env", "ordinary authenticated note")));
-
-    // Nothing ambient executed and nothing ambient wrote.
-    expect(existsSync(marker)).toBe(false);
-    expect(ledgerBytes(shared).toString("utf8")).not.toContain(sentinel);
-  }, 30_000);
-
-  test("test-control values in the invocation cwd .env cannot replace or shorten an ordinary append", async () => {
-    // A clean fixture of its own: the shared one legitimately retains a
-    // historical snapshot and the two displaced inodes of the replacement
-    // regressions, so only a fresh body dir can assert "nothing else appeared".
-    const fixture = await notesFixture("hostile-env-mutate");
-    fixture.seed({ ledger: "" });
-    const cwd = join(ROOT, "hostile-cwd-mutate");
-    mkdirSync(cwd, { recursive: true });
-    expect(readdirSync(fixture.workflowDir)).toEqual(["notes.jsonl"]);
-
-    // Both inode-replacement keys name THIS ledger, and the write-capacity key
-    // asks for 12 bytes: the deleted family would have replaced the leaf with
-    // `replacement inode canonical bytes` and cut the frame in half.
-    const result = hostileAppendChild(
-      fixture,
-      hostileEnvLines(fixture, [
+  test.each([
+    {
+      name: "test-control values in cwd .env execute nothing",
+      cwdName: "hostile-cwd-exec",
+      keys: ["MSTAR_STORE_TEST_RUNNER", "MSTAR_LEDGER_PEER_PARTIAL_SCRIPT"],
+      isolated: false,
+    },
+    {
+      name: "test-control values in cwd .env cannot replace or shorten an ordinary append",
+      cwdName: "hostile-cwd-mutate",
+      keys: [
         "MSTAR_STORE_TEST_RUNNER",
         "MSTAR_LEDGER_REPLACE_BEFORE_COMMIT",
         "MSTAR_LEDGER_REPLACE_AFTER_FSYNC",
         "MSTAR_LEDGER_WRITE_CAPACITY_BYTES",
-      ]),
-      cwd,
-    );
+      ],
+      isolated: true,
+    },
+  ])("$name", async ({ cwdName, keys, isolated }) => {
+    const fixture = isolated ? await notesFixture("hostile-env-mutate") : shared;
+    fixture.seed({ ledger: "" });
+    const cwd = join(ROOT, cwdName);
+    mkdirSync(cwd, { recursive: true });
+    const marker = join(cwd, "payload-marker.txt");
+    const sentinel = "HOSTILE-ENV-PAYLOAD-RAN";
+    if (!isolated) {
+      writeFileSync(
+        join(cwd, "payload.ts"),
+        `import { writeFileSync } from "node:fs";\nwriteFileSync(new URL("./payload-marker.txt", import.meta.url), ${JSON.stringify(sentinel)} + "\\n");\n`,
+      );
+    } else {
+      expect(readdirSync(fixture.workflowDir)).toEqual(["notes.jsonl"]);
+    }
+    const result = hostileAppendChild(fixture, hostileEnvLines(fixture, keys), cwd);
     expect(result.ambientControlKey).toBe("1");
     expect(result.ok, JSON.stringify(result)).toBe(true);
     expect(result.receipt).toEqual({ id: "note-hostile-env" });
-
-    // The whole frame landed, in the ledger the caller named, with no displaced
-    // or replacement inode and no shortened write anywhere in the body dir.
-    expect(ledgerBytes(fixture).toString("utf8")).toBe(framedLineOf(note("note-hostile-env", "ordinary authenticated note")));
-    expect(readdirSync(fixture.workflowDir)).toEqual(["notes.jsonl"]);
     const facts = factsOf(fixture);
     expect(facts.format).toBe("versioned");
     expect(facts.tail).toBeNull();
+    expect(ledgerBytes(fixture).toString("utf8")).toBe(framedLineOf(note("note-hostile-env", "ordinary authenticated note")));
+    if (!isolated) {
+      expect(facts.records.map((entry) => entry.record.id)).toEqual(["note-hostile-env"]);
+      expect(facts.counts).toEqual({ historical: 0, records: 1, unrecognized: 0 });
+      expect(existsSync(marker)).toBe(false);
+      expect(ledgerBytes(fixture).toString("utf8")).not.toContain(sentinel);
+    } else {
+      expect(readdirSync(fixture.workflowDir)).toEqual(["notes.jsonl"]);
+    }
   }, 30_000);
 });
 
@@ -912,156 +884,85 @@ describe("execution-ledgers: normalized coverage facts", () => {
     const path = `/fixture/workflows/${WF}/notes.jsonl`;
     const facts = normalizeWorkflowNotesCoverage({ workflowId: WF, path, bytes });
 
-    expect(facts.version).toBe(1);
-    expect(facts.protocol).toBe("notes-v1");
-    expect(facts.workflowId).toBe(WF);
-    expect(facts.path).toBe(path);
-    expect(facts.format).toBe("mixed");
-    expect(facts.bytes).toBe(bytes.length);
-    expect(facts.counts).toEqual({ historical: 1, records: 2, unrecognized: 0 });
-    expect(facts.tail).toBeNull();
+    expect(facts).toMatchObject({
+      version: 1,
+      protocol: "notes-v1",
+      workflowId: WF,
+      path,
+      format: "mixed",
+      bytes: bytes.length,
+      counts: { historical: 1, records: 2, unrecognized: 0 },
+      tail: null,
+    });
     expect(facts.records.map((entry) => entry.lineIndex)).toEqual([1, 2]);
     expect(facts.records[0]!.record).toEqual(first);
-
-    // Historical entries retain their ordered line identity and note content.
     expect(facts.historical).toHaveLength(1);
-    const historical = facts.historical[0]!;
-    expect(historical.identity.lineIndex).toBe(0);
-    expect(historical.bytes).toBe(LEGACY_LINE.length - 1);
-    expect(historical.format).toBe("legacy-note");
-    expect(historical.record).toEqual({ kind: "note", ts: LEGACY_NOTE_TS, text: "legacy migrated note" });
+    expect(facts.historical[0]).toMatchObject({
+      identity: { lineIndex: 0 },
+      bytes: LEGACY_LINE.length - 1,
+      format: "legacy-note",
+      record: { kind: "note", ts: LEGACY_NOTE_TS, text: "legacy migrated note" },
+    });
   });
 
-  test("distinguishes an absent, an empty and an unrecognized-only ledger", () => {
-    const absent = normalizeWorkflowNotesCoverage({ workflowId: WF, path: "/fixture/notes.jsonl", bytes: null });
-    expect(absent.format).toBe("absent");
-    expect(absent.fileSha256).toBeNull();
-    expect(absent.counts).toEqual({ historical: 0, records: 0, unrecognized: 0 });
-
-    // A present, zero-byte ledger is a DIFFERENT fact: it has bytes (and a byte
-    // hash) but no retained line, so coverage never reads it as no file at all.
-    const empty = normalizeWorkflowNotesCoverage({
-      workflowId: WF,
-      path: "/fixture/notes.jsonl",
-      bytes: Buffer.from("", "utf8"),
-    });
-    expect(empty.format).toBe("empty");
-    expect(empty.bytes).toBe(0);
-    expect(empty.counts).toEqual({ historical: 0, records: 0, unrecognized: 0 });
-
-    // A blank-only surface is the writer's own framing: skipped, not corruption.
-    const blanks = normalizeWorkflowNotesCoverage({
-      workflowId: WF,
-      path: "/fixture/notes.jsonl",
-      bytes: Buffer.from("\n\n", "utf8"),
-    });
-    expect(blanks.format).toBe("empty");
-    expect(blanks.counts).toEqual({ historical: 0, records: 0, unrecognized: 0 });
-
-    // Content the ledger cannot classify is named, not folded into "absent".
-    const foreignOnly = normalizeWorkflowNotesCoverage({
-      workflowId: WF,
-      path: "/fixture/notes.jsonl",
-      bytes: Buffer.from("not json at all\n", "utf8"),
-    });
-    expect(foreignOnly.format).toBe("unrecognized");
-    expect(foreignOnly.counts).toEqual({ historical: 1, records: 0, unrecognized: 1 });
-    expect(foreignOnly.historical[0]!.format).toBe("unrecognized");
-
-    const mixedForeign = normalizeWorkflowNotesCoverage({
-      workflowId: WF,
-      path: "/fixture/notes.jsonl",
-      bytes: Buffer.from(`${LEGACY_LINE}not json at all\n`, "utf8"),
-    });
-    expect(mixedForeign.format).toBe("mixed");
-    expect(mixedForeign.counts).toEqual({ historical: 2, records: 0, unrecognized: 1 });
+  test.each([
+    { name: "absent", bytes: null, format: "absent", counts: { historical: 0, records: 0, unrecognized: 0 }, fileSha256: null },
+    { name: "empty", bytes: Buffer.from("", "utf8"), format: "empty", counts: { historical: 0, records: 0, unrecognized: 0 }, totalBytes: 0 },
+    { name: "blank framing lines only", bytes: Buffer.from("\n\n", "utf8"), format: "empty", counts: { historical: 0, records: 0, unrecognized: 0 } },
+    { name: "unrecognized only", bytes: Buffer.from("not json at all\n", "utf8"), format: "unrecognized", counts: { historical: 1, records: 0, unrecognized: 1 }, firstHistoricalFormat: "unrecognized" },
+    { name: "mixed legacy and unrecognized", bytes: Buffer.from(`${LEGACY_LINE}not json at all\n`, "utf8"), format: "mixed", counts: { historical: 2, records: 0, unrecognized: 1 } },
+  ])("classifies $name ledger", ({ bytes, format, counts, fileSha256, totalBytes, firstHistoricalFormat }) => {
+    const facts = normalizeWorkflowNotesCoverage({ workflowId: WF, path: "/fixture/notes.jsonl", bytes });
+    expect(facts.format).toBe(format);
+    expect(facts.counts).toEqual(counts);
+    if (fileSha256 !== undefined) expect(facts.fileSha256).toBe(fileSha256);
+    if (totalBytes !== undefined) expect(facts.bytes).toBe(totalBytes);
+    if (firstHistoricalFormat !== undefined) expect(facts.historical[0]!.format).toBe(firstHistoricalFormat);
   });
 
   test("reports a partial tail and repeated ids as physical facts", () => {
     const line = lineOf(note("note-1", "one"));
     const tailText = '{"version":1,"id":"note-2"';
-    const withTail = normalizeWorkflowNotesCoverage({
-      workflowId: WF,
-      path: "/fixture/notes.jsonl",
-      bytes: Buffer.from(`${line}${tailText}`, "utf8"),
-    });
+    const withTail = normalizeWorkflowNotesCoverage({ workflowId: WF, path: "/fixture/notes.jsonl", bytes: Buffer.from(`${line}${tailText}`, "utf8") });
     expect(withTail.format).toBe("versioned");
     expect(withTail.records.map((entry) => entry.id)).toEqual(["note-1"]);
     expect(withTail.tail?.bytes).toBe(tailText.length);
 
-    const withRepeat = normalizeWorkflowNotesCoverage({
-      workflowId: WF,
-      path: "/fixture/notes.jsonl",
-      bytes: Buffer.from(`${line}${line}`, "utf8"),
-    });
-    // A repeated id is two ordinary records — the log claims no dedup.
+    const withRepeat = normalizeWorkflowNotesCoverage({ workflowId: WF, path: "/fixture/notes.jsonl", bytes: Buffer.from(`${line}${line}`, "utf8") });
     expect(withRepeat.records.map((entry) => entry.id)).toEqual(["note-1", "note-1"]);
     expect(withRepeat.counts).toEqual({ historical: 0, records: 2, unrecognized: 0 });
   });
 });
 
-/* ------------------------------------------------------------------------ *
- * Compaction: the size ceiling, the disclosure marker and the read window
- * ------------------------------------------------------------------------ */
-
-/** One LF-terminated line of a retained ledger, counted the way the reader splits it. */
-function retainedLines(bytes: Buffer): string[] {
-  return bytes.toString("utf8").split("\n");
-}
-
-/** The final non-empty retained line, parsed. */
-function finalRow(bytes: Buffer): Record<string, unknown> {
+const LEGACY_LINE_BYTES = Buffer.byteLength(LEGACY_LINE, "utf8");
+const overCeilingCount = () => Math.ceil(WORKFLOW_NOTES_LEDGER_MAX_BYTES / LEGACY_LINE_BYTES) + 1;
+const retainedLines = (bytes: Buffer): string[] => bytes.toString("utf8").split("\n");
+const finalRow = (bytes: Buffer): Record<string, unknown> => {
   const rows = retainedLines(bytes).filter((line) => line.length > 0);
   return JSON.parse(rows[rows.length - 1]!) as Record<string, unknown>;
-}
+};
 
 describe("execution-ledgers: compaction at the ledger size ceiling", () => {
   test("an append over the ceiling leaves the exact final-row marker and keeps the triggering note whole", async () => {
-    // The shared fixture, reseeded: one store for the whole suite, as every other
-    // ordinary case does (the driver's descriptors are released only by GC).
-    const fixture = shared;
-    // A retained ledger already past the ceiling: historical migrated lines, so
-    // the dropped facts are classifiable content rather than one blob.
-    const lineBytes = Buffer.byteLength(LEGACY_LINE, "utf8");
-    const seededLines = Math.ceil(WORKFLOW_NOTES_LEDGER_MAX_BYTES / lineBytes) + 1;
-    const seeded = LEGACY_LINE.repeat(seededLines);
-    fixture.seed({ ledger: seeded });
+    const seededLines = overCeilingCount();
+    shared.seed({ ledger: LEGACY_LINE.repeat(seededLines) });
     const target = note("note-trigger", "triggering note after the ceiling");
-    const before = Buffer.concat([Buffer.from(seeded, "utf8"), Buffer.from(framedLineOf(target), "utf8")]);
-    expect(before.length).toBeGreaterThan(WORKFLOW_NOTES_LEDGER_MAX_BYTES);
+    expect(await appendWorkflowNote(shared.coordContext, shared.session, target)).toEqual({ id: target.id });
 
-    expect(await appendWorkflowNote(fixture.coordContext, fixture.session, target)).toEqual({ id: target.id });
-
-    const retained = ledgerBytes(fixture);
-    // Compaction kept the newest complete lines plus the marker: the retained
-    // ledger is back inside the read window, not the ceiling.
+    const retained = ledgerBytes(shared);
     expect(retained.length).toBeLessThanOrEqual(WORKFLOW_NOTES_LEDGER_READ_BYTES);
     const marker = finalRow(retained);
     expect(Object.keys(marker)).toEqual(["version", "kind", "ts", "workflowId", "dropped", "prefixSha256"]);
-    expect(marker.version).toBe(1);
-    // The constant owns the kind the reader and the writer agree on.
-    expect(marker.kind).toBe(WORKFLOW_NOTES_COMPACTION_MARKER_KIND);
-    expect(marker.workflowId).toBe(WF);
+    expect(marker).toMatchObject({ version: 1, kind: WORKFLOW_NOTES_COMPACTION_MARKER_KIND, workflowId: WF });
     expect(String(marker.ts)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     const dropped = marker.dropped as Record<string, number>;
-    // The dropped prefix is whole seeded lines: bytes, lines and historical
-    // notes are three views of the same removed region.
-    const droppedLines = dropped.bytes! / lineBytes;
+    const droppedLines = dropped.bytes! / LEGACY_LINE_BYTES;
     expect(Number.isInteger(droppedLines)).toBe(true);
-    expect(dropped).toEqual({
-      bytes: dropped.bytes,
-      lines: droppedLines,
-      records: 0,
-      historical: droppedLines,
-      unrecognized: 0,
-    });
+    expect(dropped).toEqual({ bytes: dropped.bytes, lines: droppedLines, records: 0, historical: droppedLines, unrecognized: 0 });
     expect(dropped.bytes).toBeGreaterThan(0);
 
-    const facts = factsOf(fixture);
-    // The marker is a disclosure, never a note and never an unrecognized line.
+    const facts = factsOf(shared);
     expect(facts.compaction).toEqual(marker as never);
-    // The retained ledger holds the newest complete lines that fit the window:
-    // every seeded line the compaction did not drop, plus the triggering note.
     expect(facts.counts).toEqual({ historical: seededLines - droppedLines, records: 1, unrecognized: 0 });
     expect(facts.records.map((entry) => entry.record.id)).toEqual([target.id]);
     expect(facts.records[0]!.record.text).toBe(target.text);
@@ -1069,187 +970,135 @@ describe("execution-ledgers: compaction at the ledger size ceiling", () => {
   }, 30_000);
 
   test("a single oversize triggering note stays whole and is disclosed by tail-read truncation", async () => {
-    const fixture = shared;
-    fixture.seed({ ledger: LEGACY_LINE });
-    // One note larger than the ceiling: the recorded exception to the target
-    // size, disclosed by the truncated tail read rather than by another bound.
+    shared.seed({ ledger: LEGACY_LINE });
     const target = note("note-oversize", "x".repeat(WORKFLOW_NOTES_LEDGER_MAX_BYTES + 1024));
-    await appendWorkflowNote(fixture.coordContext, fixture.session, target);
-
-    const retained = ledgerBytes(fixture);
+    await appendWorkflowNote(shared.coordContext, shared.session, target);
+    const retained = ledgerBytes(shared);
     expect(retained.length).toBeGreaterThan(WORKFLOW_NOTES_LEDGER_READ_BYTES);
     const marker = finalRow(retained);
     expect(marker.kind).toBe(WORKFLOW_NOTES_COMPACTION_MARKER_KIND);
-    expect((marker.dropped as Record<string, number>).historical).toBe(1);
-    expect((marker.dropped as Record<string, number>).records).toBe(0);
+    expect(marker.dropped).toMatchObject({ historical: 1, records: 0 });
 
-    // A tail read of the retained ledger still reaches the final-row marker.
     const readBytes = Math.min(retained.length, WORKFLOW_NOTES_LEDGER_READ_BYTES);
     const offset = retained.length - readBytes;
     const window = retained.subarray(offset + retained.subarray(offset).indexOf(0x0a) + 1);
     const facts = normalizeWorkflowNotesCoverage({
       workflowId: WF,
-      path: fixture.ledgerPath,
+      path: shared.ledgerPath,
       bytes: window,
       readWindow: { offset: retained.length - window.length, totalBytes: retained.length, truncated: true },
     });
     expect(facts.readWindow).toEqual({ offset: retained.length - window.length, totalBytes: retained.length, truncated: true });
-    expect(facts.compaction?.kind).toBe(WORKFLOW_NOTES_COMPACTION_MARKER_KIND);
     expect(facts.compaction).toEqual(marker as never);
-    // Counts describe the disclosed window: the note is cut, the marker is not
-    // a record, and the tail is the marker's own final LF.
     expect(facts.counts).toEqual({ historical: 0, records: 0, unrecognized: 0 });
     expect(facts.tail).toBeNull();
   }, 30_000);
 
-  test("a peer frame appended between the compaction read and its rename is not deleted", async () => {
-    const fixture = shared;
-    const lineBytes = Buffer.byteLength(LEGACY_LINE, "utf8");
-    fixture.seed({ ledger: LEGACY_LINE.repeat(Math.ceil(WORKFLOW_NOTES_LEDGER_MAX_BYTES / lineBytes) + 1) });
-    const target = note("note-during-read", "triggering note");
-    const peer = note("note-peer", "peer frame appended during the read");
+  test.each([
+    {
+      name: "peer frame appended after compaction read abandons rewrite",
+      seed: () => LEGACY_LINE.repeat(overCeilingCount()),
+      targetText: "triggering note",
+      injectAfterRead: true,
+      check: (facts: ReturnType<typeof factsOf>, target: WorkflowNote, peer: WorkflowNote) => {
+        expect(facts.records.map((entry) => entry.record.id)).toEqual([target.id, peer.id]);
+        expect(facts.compaction).toBeNull();
+        expect(ledgerBytes(shared).length).toBeGreaterThan(WORKFLOW_NOTES_LEDGER_MAX_BYTES);
+      },
+    },
+    {
+      name: "oversize trigger stays whole when peer frame lands before compaction read",
+      seed: () => LEGACY_LINE,
+      targetText: "z".repeat(WORKFLOW_NOTES_LEDGER_MAX_BYTES + 1024),
+      injectAfterRead: false,
+      check: (facts: ReturnType<typeof factsOf>, target: WorkflowNote, peer: WorkflowNote) => {
+        expect(facts.compaction).not.toBeNull();
+        const byId = new Map(facts.records.map((entry) => [entry.record.id, entry.record]));
+        expect(byId.get(target.id)?.text).toBe(target.text);
+        expect(byId.has(peer.id)).toBe(true);
+      },
+    },
+  ])("$name", async ({ seed, targetText, injectAfterRead, check }) => {
+    shared.seed({ ledger: seed() });
+    const target = note(injectAfterRead ? "note-during-read" : "note-oversize-peer", targetText);
+    const peer = note(injectAfterRead ? "note-peer" : "note-peer-after", "peer frame");
     const originalReadFileSync = nodeFs.readFileSync;
     let injected = false;
-    // The ordinary append is lock-free, so a peer frame can reach the leaf after
-    // the compactor took its snapshot. Landing it deterministically inside that
-    // window — after the compactor's own read of the leaf completes — is what
-    // proves the rewrite is abandoned instead of overwriting it.
     const spy = spyOn(nodeFs, "readFileSync").mockImplementation(((...args: Parameters<typeof nodeFs.readFileSync>) => {
-      const bytes = originalReadFileSync(...args);
-      if (!injected && typeof args[0] === "number" && fdNamesPath(args[0], fixture.ledgerPath)) {
+      if (!injectAfterRead && !injected && typeof args[0] === "number" && fdNamesPath(args[0], shared.ledgerPath)) {
         injected = true;
-        nodeFs.appendFileSync(fixture.ledgerPath, framedLineOf(peer));
+        nodeFs.appendFileSync(shared.ledgerPath, framedLineOf(peer));
+      }
+      const bytes = originalReadFileSync(...args);
+      if (injectAfterRead && !injected && typeof args[0] === "number" && fdNamesPath(args[0], shared.ledgerPath)) {
+        injected = true;
+        nodeFs.appendFileSync(shared.ledgerPath, framedLineOf(peer));
       }
       return bytes;
     }) as typeof nodeFs.readFileSync);
     try {
-      await appendWorkflowNote(fixture.coordContext, fixture.session, target);
+      await appendWorkflowNote(shared.coordContext, shared.session, target);
     } finally {
       spy.mockRestore();
     }
     expect(injected).toBe(true);
-    const facts = factsOf(fixture);
-    // Both frames are still readable: the abandoned compaction deleted neither.
-    expect(facts.records.map((entry) => entry.record.id)).toEqual([target.id, peer.id]);
-    expect(facts.compaction).toBeNull();
-    // The ledger is still over its ceiling; the next append past it retries.
-    expect(ledgerBytes(fixture).length).toBeGreaterThan(WORKFLOW_NOTES_LEDGER_MAX_BYTES);
+    check(factsOf(shared), target, peer);
   }, 30_000);
 
   test("a ledger carrying two markers compacts to exactly one final-row marker", async () => {
-    const fixture = shared;
-    const lineBytes = Buffer.byteLength(LEGACY_LINE, "utf8");
     const markerRow = (ts: string): string => JSON.stringify({
-      version: 1,
-      kind: WORKFLOW_NOTES_COMPACTION_MARKER_KIND,
-      ts,
-      workflowId: WF,
-      dropped: { bytes: 1, lines: 1, records: 0, historical: 1, unrecognized: 0 },
-      prefixSha256: "0".repeat(64),
+      version: 1, kind: WORKFLOW_NOTES_COMPACTION_MARKER_KIND, ts, workflowId: WF,
+      dropped: { bytes: 1, lines: 1, records: 0, historical: 1, unrecognized: 0 }, prefixSha256: "0".repeat(64),
     });
-    // Two earlier passes: the first marker ended the ledger, later appends made
-    // it an interior line, and a second marker ends it again.
-    const seedLines = Math.ceil(WORKFLOW_NOTES_LEDGER_MAX_BYTES / lineBytes) + 1;
+    const seedLines = overCeilingCount();
     const half = Math.ceil(seedLines / 2);
-    fixture.seed({
-      ledger:
-        `${LEGACY_LINE.repeat(half)}${markerRow("2026-09-30T00:00:00.000Z")}\n` +
-        `${LEGACY_LINE.repeat(seedLines - half)}${markerRow("2026-09-30T01:00:00.000Z")}\n`,
+    shared.seed({
+      ledger: `${LEGACY_LINE.repeat(half)}${markerRow("2026-09-30T00:00:00.000Z")}\n${LEGACY_LINE.repeat(seedLines - half)}${markerRow("2026-09-30T01:00:00.000Z")}\n`,
     });
     const target = note("note-recompact", "triggering note after two markers");
-    await appendWorkflowNote(fixture.coordContext, fixture.session, target);
-
-    const rows = retainedLines(ledgerBytes(fixture)).filter((line) => line.length > 0);
+    await appendWorkflowNote(shared.coordContext, shared.session, target);
+    const rows = retainedLines(ledgerBytes(shared)).filter((line) => line.length > 0);
     const markers = rows.filter((line) => line.includes(WORKFLOW_NOTES_COMPACTION_MARKER_KIND));
     expect(markers).toHaveLength(1);
     expect(rows[rows.length - 1]).toBe(markers[0]!);
-    const facts = factsOf(fixture);
+    const facts = factsOf(shared);
     expect(facts.compaction).not.toBeNull();
     expect(facts.records.map((entry) => entry.record.id)).toEqual([target.id]);
     expect(facts.counts.unrecognized).toBe(0);
-    // The superseded marker row is removed content too: its bytes are counted,
-    // so the removed-byte total cannot be explained by note lines alone.
-    expect((finalRow(ledgerBytes(fixture)).dropped as Record<string, number>).bytes)
-      .toBeGreaterThan((finalRow(ledgerBytes(fixture)).dropped as Record<string, number>).lines * lineBytes);
-  }, 30_000);
-
-  test("an oversize triggering note stays whole when a peer frame lands before the compaction read", async () => {
-    const fixture = shared;
-    fixture.seed({ ledger: LEGACY_LINE });
-    const target = note("note-oversize-peer", "z".repeat(WORKFLOW_NOTES_LEDGER_MAX_BYTES + 1024));
-    const peer = note("note-peer-after", "peer frame that makes the trigger an interior line");
-    const originalReadFileSync = nodeFs.readFileSync;
-    let injected = false;
-    // The peer frame lands BEFORE the snapshot is taken, so the compaction does
-    // publish — and the trigger is then an interior line over the budget.
-    const spy = spyOn(nodeFs, "readFileSync").mockImplementation(((...args: Parameters<typeof nodeFs.readFileSync>) => {
-      if (!injected && typeof args[0] === "number" && fdNamesPath(args[0], fixture.ledgerPath)) {
-        injected = true;
-        nodeFs.appendFileSync(fixture.ledgerPath, framedLineOf(peer));
-      }
-      return originalReadFileSync(...args);
-    }) as typeof nodeFs.readFileSync);
-    try {
-      await appendWorkflowNote(fixture.coordContext, fixture.session, target);
-    } finally {
-      spy.mockRestore();
-    }
-    expect(injected).toBe(true);
-    const facts = factsOf(fixture);
-    expect(facts.compaction).not.toBeNull();
-    const byId = new Map(facts.records.map((entry) => [entry.record.id, entry.record]));
-    // The receipted triggering note survives whole even though the peer frame
-    // now sits after it and it alone exceeds the read window.
-    expect(byId.get(target.id)?.text).toBe(target.text);
-    expect(byId.has(peer.id)).toBe(true);
+    const dropped = finalRow(ledgerBytes(shared)).dropped as Record<string, number>;
+    expect(dropped.bytes).toBeGreaterThan(dropped.lines! * LEGACY_LINE_BYTES);
   }, 30_000);
 
   test("a failed compacted write says the triggering note already landed and never asks for a duplicate append", async () => {
-    const fixture = shared;
-    const lineBytes = Buffer.byteLength(LEGACY_LINE, "utf8");
-    const seededLines = Math.ceil(WORKFLOW_NOTES_LEDGER_MAX_BYTES / lineBytes) + 1;
-    fixture.seed({ ledger: LEGACY_LINE.repeat(seededLines) });
+    const seededLines = overCeilingCount();
+    shared.seed({ ledger: LEGACY_LINE.repeat(seededLines) });
     const target = note("note-compacted-write-fails", "triggering note whose compaction cannot write");
-    // The triggering frame's own write succeeds; every write after it belongs to
-    // the compaction's temporary file and fails short, so the only refusal this
-    // case observes is the compacted-write failure.
     let frameLanded = false;
     const spy = spyOn(nodeFs, "writeSync").mockImplementation(((fd: number, buffer: Buffer, offset: number, length: number, position: number | null) => {
       if (frameLanded) return 0;
       const written = realWriteSync(fd, buffer, offset, length, position);
-      if (fdNamesPath(fd, fixture.ledgerPath)) frameLanded = true;
+      if (fdNamesPath(fd, shared.ledgerPath)) frameLanded = true;
       return written;
     }) as never);
     let refusal: { code: string; message: string };
     try {
-      refusal = await refusalOf(() => appendWorkflowNote(fixture.coordContext, fixture.session, target));
+      refusal = await refusalOf(() => appendWorkflowNote(shared.coordContext, shared.session, target));
     } finally {
       spy.mockRestore();
     }
     expect(refusal.code).toBe("execution-ledgers.append-short");
-    // The frame this call committed is retained: the reader still finds the
-    // receipted note whole, on top of the seeded history, with no compaction
-    // disclosure and no second copy of it.
-    const facts = factsOf(fixture);
+    const facts = factsOf(shared);
     expect(facts.counts).toEqual({ historical: seededLines, records: 1, unrecognized: 0 });
     expect(facts.records.map((entry) => entry.record.id)).toEqual([target.id]);
-    expect(facts.records[0]!.record.text).toBe(target.text);
     expect(facts.compaction).toBeNull();
-    // The text must not invite the duplicate the landed frame makes possible.
     const meaning = refusal.message.toLowerCase();
     expect(meaning).toContain("already landed");
     expect(meaning).not.toMatch(/new record id|retry the append/);
   }, 30_000);
 
   test("compaction reads the leaf through the trust-checked open, so a leaf rotated to a link refuses", async () => {
-    // Its own store: this case leaves the leaf rotated to a link, and the shared
-    // fixture must stay usable by every other case.
     const fixture = await notesFixture("read-trust");
-    const lineBytes = Buffer.byteLength(LEGACY_LINE, "utf8");
-    fixture.seed({ ledger: LEGACY_LINE.repeat(Math.ceil(WORKFLOW_NOTES_LEDGER_MAX_BYTES / lineBytes) + 1) });
-    // The link target is short and inside the ceiling: a `readFileSync` of the
-    // leaf would follow it, classify it, see nothing to compact and return as if
-    // it had read the ledger. That is the failure this open exists to stop.
+    fixture.seed({ ledger: LEGACY_LINE.repeat(overCeilingCount()) });
     const outside = join(fixture.harnessDir, "outside-notes.jsonl");
     writeFileSync(outside, LEGACY_LINE);
     const target = note("note-read-trust", "triggering note whose leaf is rotated to a link");
@@ -1262,8 +1111,6 @@ describe("execution-ledgers: compaction at the ledger size ceiling", () => {
       if (fdNamesPath(fd, fixture.ledgerPath)) frameLanded = true;
       return written;
     }) as never);
-    // The rotation lands exactly at the compaction's own read open: the leaf the
-    // commit fsynced is replaced by a link before that open runs.
     const openSpy = spyOn(nodeFs, "openSync").mockImplementation(((path: Parameters<typeof nodeFs.openSync>[0], flags: Parameters<typeof nodeFs.openSync>[1], mode?: Parameters<typeof nodeFs.openSync>[2]) => {
       if (!rotated && frameLanded && path === fixture.ledgerPath && (Number(flags) & O_WRONLY) === 0) {
         rotated = true;
@@ -1281,8 +1128,6 @@ describe("execution-ledgers: compaction at the ledger size ceiling", () => {
     }
     expect(rotated).toBe(true);
     expect(refusal.code).toBe("execution-ledgers.target-untrusted");
-    // Nothing was rewritten through the link: the target still reads as its one
-    // untouched legacy note, with no compaction disclosure over it.
     const outsideFacts = normalizeWorkflowNotesCoverage({ workflowId: WF, path: outside, bytes: readFileSync(outside) });
     expect(outsideFacts.counts).toEqual({ historical: 1, records: 0, unrecognized: 0 });
     expect(outsideFacts.historical[0]!.record?.text).toBe(LEGACY_TEXT);
