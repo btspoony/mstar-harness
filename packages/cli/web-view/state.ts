@@ -1,6 +1,15 @@
-import type { ViewRefusal, ViewRoot } from "../../engine/src/domains/view/types";
+import type {
+  ViewEvidenceSummary,
+  ViewFileKind,
+  ViewPendingDecision,
+  ViewRefusal,
+  ViewRoot,
+} from "../../engine/src/domains/view/types";
 import type { ClientPacket } from "../../commands/src/view/decisions";
 import type { KeyValueStorage } from "./locale";
+import { classifyDecisionActionTone, isDecisionDecided, selectActiveReceipt } from "./decisions";
+import { buildQuickNotes, type QuickNotesReceiptInput } from "./quick-notes";
+import type { PacketDecisionStats, PinAnchor } from "./types";
 
 export type { ClientPacket, ClientViewFile } from "../../commands/src/view/decisions";
 
@@ -176,11 +185,30 @@ export function evidenceVerdictClass(verdict: string | undefined): string {
   return "pill-warning";
 }
 
+export type ReviewPinAnchor = {
+  xPct: number;
+  yPct: number;
+  slot: "p1" | "p2";
+};
+
 export type ReviewPin = {
   id: string;
   target: string;
   text: string;
+  anchor?: ReviewPinAnchor;
 };
+
+function isValidPinAnchor(value: unknown): value is ReviewPinAnchor {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.xPct === "number" &&
+    Number.isFinite(candidate.xPct) &&
+    typeof candidate.yPct === "number" &&
+    Number.isFinite(candidate.yPct) &&
+    (candidate.slot === "p1" || candidate.slot === "p2")
+  );
+}
 
 export function loadPins(storage: KeyValueStorage): ReviewPin[] {
   try {
@@ -194,7 +222,8 @@ export function loadPins(storage: KeyValueStorage): ReviewPin[] {
         pin !== null &&
         typeof (pin as ReviewPin).id === "string" &&
         typeof (pin as ReviewPin).target === "string" &&
-        typeof (pin as ReviewPin).text === "string",
+        typeof (pin as ReviewPin).text === "string" &&
+        ((pin as ReviewPin).anchor === undefined || isValidPinAnchor((pin as ReviewPin).anchor)),
     );
   } catch {
     return [];
@@ -212,6 +241,22 @@ export function addPin(storage: KeyValueStorage, pin: ReviewPin): ReviewPin[] {
 
 export function removePin(storage: KeyValueStorage, id: string): ReviewPin[] {
   return storePins(storage, loadPins(storage).filter((pin) => pin.id !== id));
+}
+
+/** Return pins targeting the active packet or any file beneath it; keep all pins when no packet is active. */
+export function filterPinsForPacket(
+  pins: readonly ReviewPin[],
+  packet: { relPath: string } | undefined,
+): ReviewPin[] {
+  if (!packet) return [...pins];
+  const prefix = `${packet.relPath}/`;
+  const hashPrefix = `${packet.relPath}#`;
+  return pins.filter(
+    (pin) =>
+      pin.target === packet.relPath ||
+      pin.target.startsWith(prefix) ||
+      pin.target.startsWith(hashPrefix),
+  );
 }
 
 export function clearPins(storage: KeyValueStorage): ReviewPin[] {
@@ -267,7 +312,12 @@ export function reconcileViewRefresh<
     survivingTargets.add(packet.relPath);
     for (const file of packet.files) survivingTargets.add(file.relPath);
   }
-  const keptPins = current.pins.filter((pin) => survivingTargets.has(pin.target));
+  const survivingList = Array.from(survivingTargets);
+  const keptPins = current.pins.filter(
+    (pin) =>
+      survivingTargets.has(pin.target) ||
+      survivingList.some((target) => pin.target.startsWith(`${target}#`)),
+  );
   const pins = keptPins.length === current.pins.length ? current.pins : keptPins;
 
   const active = current.activePacketId
@@ -511,4 +561,486 @@ export function bootFailureRefusal(error: unknown): ViewRefusal {
     reason: error instanceof Error ? error.message : String(error),
     recovery: "reload the workbench page",
   };
+}
+
+const OWNER_DECISIONS_BASENAME = "owner-decisions.md";
+
+function relBasename(relPath: string): string {
+  const normalized = relPath.replace(/\\/g, "/");
+  const idx = normalized.lastIndexOf("/");
+  return idx === -1 ? normalized : normalized.slice(idx + 1);
+}
+
+/** Return true when a path's exact basename is `owner-decisions.md` (case-insensitive). */
+export function isOwnerDecisionsFile(relPath: string): boolean {
+  return relBasename(relPath).toLowerCase() === OWNER_DECISIONS_BASENAME;
+}
+
+/** Defensively exclude `owner-decisions.md` from visible sidebar/tree file lists. */
+export function filterVisiblePacketFiles<T extends { relPath: string }>(files: readonly T[]): T[] {
+  return files.filter((file) => !isOwnerDecisionsFile(file.relPath));
+}
+
+function extractProtoRank(value: string | undefined): number | null {
+  if (!value) return null;
+  const match = /(?:^|[-_.\s/])p(\d+)(?:\.[a-z0-9]+)?$/i.exec(value.trim());
+  if (match) return Number(match[1]);
+  const bare = /^p(\d+)$/i.exec(value.trim());
+  return bare ? Number(bare[1]) : null;
+}
+
+/** Return the numeric `pN` rank for a prototype file, sorting unranked files after ranked ones. */
+export function rankPrototypeFile(file: { relPath: string; revision?: string }): number {
+  const fromRev = extractProtoRank(file.revision);
+  if (fromRev !== null) return fromRev;
+  const stem = relBasename(file.relPath).replace(/\.[^.]+$/, "");
+  const fromStem = extractProtoRank(stem);
+  return fromStem !== null ? fromStem : Number.MAX_SAFE_INTEGER;
+}
+
+/** Sort prototype files numerically by `pN` rank (`p1`, `p2`, ..., `p10`). */
+export function sortPrototypesByRank<T extends { relPath: string; revision?: string }>(
+  files: readonly T[],
+): T[] {
+  return [...files].sort((a, b) => {
+    const rankDiff = rankPrototypeFile(a) - rankPrototypeFile(b);
+    if (rankDiff !== 0) return rankDiff;
+    return a.relPath.localeCompare(b.relPath, "en", { numeric: true });
+  });
+}
+
+/** Return a short `pN` badge when a prototype carries a numeric revision, else its basename. */
+export function shortProtoBadge(file: { relPath: string; revision?: string }): string {
+  const rank = rankPrototypeFile(file);
+  if (Number.isFinite(rank) && rank !== Number.MAX_SAFE_INTEGER) return `p${rank}`;
+  return relBasename(file.relPath);
+}
+
+/** Return true only for prototype HTML files under `prototypes/` (matching engine revision rules). */
+export function isBundlePrototypeFile(
+  packetRelPath: string,
+  file: { relPath: string; kind: ViewFileKind },
+): boolean {
+  if (file.kind !== "prototype") return false;
+  const rel = packetRelativeFilePath(packetRelPath, file.relPath).replace(/\\/g, "/");
+  return rel.startsWith("prototypes/");
+}
+
+/** Group visible packet files into semantic sections: contract/docs, prototypes, and evidence/process. */
+export function groupPacketFilesSemantic<T extends { relPath: string; kind: ViewFileKind }>(
+  packetRelPath: string,
+  files: readonly T[],
+): { contract: T[]; prototype: T[]; evidence: T[] } {
+  const visible = filterVisiblePacketFiles(files);
+  const contract: T[] = [];
+  const prototype: T[] = [];
+  const evidence: T[] = [];
+  for (const file of visible) {
+    if (isBundlePrototypeFile(packetRelPath, file)) {
+      prototype.push(file);
+      continue;
+    }
+    if (file.kind === "image") {
+      evidence.push(file);
+      continue;
+    }
+    const grouped = groupPacketFiles(packetRelPath, [file]);
+    if (grouped.primary.length > 0) contract.push(file);
+    else evidence.push(file);
+  }
+  return {
+    contract,
+    prototype: sortPrototypesByRank(prototype),
+    evidence,
+  };
+}
+
+/** Pick the artifact-first landing file: latest `pN` prototype -> goal-contract.md -> first markdown -> first visible file. */
+export function pickArtifactFirstFile<
+  T extends { relPath: string; kind: ViewFileKind; revision?: string },
+>(packet: { relPath: string; files: readonly T[]; standalone?: true }): T | undefined {
+  const visible = filterVisiblePacketFiles(packet.files);
+  if (visible.length === 0) return undefined;
+  const protos = sortPrototypesByRank(
+    visible.filter((file) => isBundlePrototypeFile(packet.relPath, file)),
+  );
+  if (protos.length > 0) {
+    const ranked = protos.filter((file) => rankPrototypeFile(file) !== Number.MAX_SAFE_INTEGER);
+    return ranked.length > 0 ? ranked[ranked.length - 1] : protos[0];
+  }
+  const goalContract = visible.find(
+    (file) => relBasename(file.relPath).toLowerCase() === "goal-contract.md",
+  );
+  if (goalContract) return goalContract;
+  const firstMd = visible.find((file) => file.kind === "markdown");
+  return firstMd ?? visible[0];
+}
+
+/** Compute honest 3-state decision counts for a packet without collapsing changes-requested into green. */
+export function computePacketDecisionStats(
+  packet: {
+    bundleId: string;
+    pendingCount?: number;
+    approvedCount?: number;
+    changesRequestedCount?: number;
+  },
+  decisions: readonly (ViewPendingDecision & { id: string })[],
+  receipts: readonly QuickNotesReceiptInput[],
+  apiMode: boolean,
+  serverPending: ReadonlySet<string>,
+): PacketDecisionStats {
+  const bundleDecisions = decisions.filter((d) => d.bundleId === packet.bundleId);
+  const bundleReceipts = receipts.filter((r) => r.bundleId === packet.bundleId && r.status === "active");
+  const hasClientReceipts = bundleReceipts.length > 0;
+
+  let pending = 0;
+  let changesRequested = 0;
+  let approved = 0;
+
+  if (bundleDecisions.length > 0) {
+    for (const d of bundleDecisions) {
+      const receipt = selectActiveReceipt(bundleReceipts, d.id, d.targetRevision);
+      const decided = isDecisionDecided(d.id, receipt, d, { apiMode, serverPending });
+      if (!decided) {
+        pending += 1;
+        continue;
+      }
+      const tone = receipt ? classifyDecisionActionTone(receipt.action) : "pending";
+      if (tone === "changes_requested") changesRequested += 1;
+      else if (tone === "approved") approved += 1;
+      else pending += 1;
+    }
+  } else {
+    pending = packet.pendingCount ?? 0;
+    for (const r of bundleReceipts) {
+      const tone = classifyDecisionActionTone(r.action);
+      if (tone === "changes_requested") changesRequested += 1;
+      else if (tone === "approved") approved += 1;
+    }
+  }
+
+  if (!hasClientReceipts) {
+    const hasV1Counts =
+      packet.approvedCount !== undefined || packet.changesRequestedCount !== undefined;
+    if (hasV1Counts) {
+      pending = packet.pendingCount ?? pending;
+    }
+    if (packet.approvedCount !== undefined) approved = packet.approvedCount;
+    if (packet.changesRequestedCount !== undefined) changesRequested = packet.changesRequestedCount;
+  }
+
+  const total = pending + changesRequested + approved;
+  const state: PacketDecisionStats["state"] =
+    pending > 0
+      ? "pending"
+      : changesRequested > 0
+        ? "changes_requested"
+        : approved > 0
+          ? "approved"
+          : "none";
+  return { total, pending, changesRequested, approved, state };
+}
+
+export type SpotlightState = {
+  pending: number;
+  changesRequested: number;
+  approved: number;
+  tone: "tone-warning" | "tone-success" | "tone-neutral";
+  active: boolean;
+  labelKey: "decisionsWaiting" | "changesRequestedCount" | "allDecided" | "stateNone";
+  singularKey?: "decisionsWaitingSingular" | "changesRequestedCountSingular";
+  count: number;
+  titleKey: "nextPending" | "needsRevisionBadge" | "allApprovedHint" | "stateNone";
+  shortText: string;
+};
+
+/** Compute honest 3-state spotlight button state across scoped decisions and receipts. */
+export function computeSpotlightState(
+  decisions: readonly (ViewPendingDecision & { id: string })[],
+  receipts: readonly QuickNotesReceiptInput[],
+  apiMode: boolean,
+  serverPending: ReadonlySet<string>,
+): SpotlightState {
+  let pending = 0;
+  let changesRequested = 0;
+  let approved = 0;
+
+  for (const d of decisions) {
+    const receipt = selectActiveReceipt(receipts, d.id, d.targetRevision);
+    const decided = isDecisionDecided(d.id, receipt, d, { apiMode, serverPending });
+    if (!decided) {
+      pending += 1;
+      continue;
+    }
+    const tone = receipt ? classifyDecisionActionTone(receipt.action) : "pending";
+    if (tone === "changes_requested") changesRequested += 1;
+    else if (tone === "approved") approved += 1;
+    else pending += 1;
+  }
+
+  if (pending > 0) {
+    return {
+      pending,
+      changesRequested,
+      approved,
+      tone: "tone-warning",
+      active: true,
+      labelKey: "decisionsWaiting",
+      singularKey: "decisionsWaitingSingular",
+      count: pending,
+      titleKey: "nextPending",
+      shortText: String(pending),
+    };
+  }
+  if (changesRequested > 0) {
+    return {
+      pending,
+      changesRequested,
+      approved,
+      tone: "tone-warning",
+      active: true,
+      labelKey: "changesRequestedCount",
+      singularKey: "changesRequestedCountSingular",
+      count: changesRequested,
+      titleKey: "needsRevisionBadge",
+      shortText: String(changesRequested),
+    };
+  }
+  if (approved > 0) {
+    return {
+      pending,
+      changesRequested,
+      approved,
+      tone: "tone-success",
+      active: false,
+      labelKey: "allDecided",
+      count: approved,
+      titleKey: "allApprovedHint",
+      shortText: "",
+    };
+  }
+  return {
+    pending,
+    changesRequested,
+    approved,
+    tone: "tone-neutral",
+    active: false,
+    labelKey: "stateNone",
+    count: 0,
+    titleKey: "stateNone",
+    shortText: "",
+  };
+}
+
+/**
+ * Reset excluding sidebar filters FIRST (restoring page size on reset),
+ * THEN expand the visible window to include `targetBundleId`.
+ */
+export function resolveExpandSidebarForBundle<P extends FilterablePacket>(
+  packets: readonly P[],
+  filter: PacketFilter,
+  visibleCount: number,
+  targetBundleId: string | null | undefined,
+): { filter: PacketFilter; visibleCount: number; didResetFilter: boolean } {
+  const nextFilter = packetFilterForTarget(packets, filter, targetBundleId);
+  const didResetFilter =
+    nextFilter.root !== filter.root ||
+    nextFilter.pendingOnly !== filter.pendingOnly ||
+    nextFilter.search !== filter.search;
+  const baseCount = didResetFilter ? SIDEBAR_PAGE_SIZE : visibleCount;
+  const nextVisible = visibleCountIncludingTarget(
+    filterPackets(packets, nextFilter),
+    baseCount,
+    targetBundleId,
+  );
+  return { filter: nextFilter, visibleCount: nextVisible, didResetFilter };
+}
+
+/** Resolve initial theme from saved preference, falling back to OS prefers-color-scheme. */
+export function resolveInitialTheme(
+  savedPref: string | null | undefined,
+  prefersDark: boolean,
+): "light" | "dark" {
+  if (savedPref === "light" || savedPref === "dark") return savedPref;
+  return prefersDark ? "dark" : "light";
+}
+
+/** Compute true CSS transform scale and HUD percentage readout for the prototype viewport. */
+export function computeProtoScale(
+  preset: ProtoWidth,
+  containerWidth: number,
+  oneToOne: boolean,
+): { naturalWidth: number | null; scale: number; scaledWidth: number | null; pctLabel: string } {
+  if (preset === "fit") {
+    return {
+      naturalWidth: null,
+      scale: 1,
+      scaledWidth: null,
+      pctLabel: "Fit · 100%",
+    };
+  }
+  if (oneToOne) {
+    return {
+      naturalWidth: preset,
+      scale: 1,
+      scaledWidth: preset,
+      pctLabel: `1:1 · 100%`,
+    };
+  }
+  const available = Math.max(0, containerWidth);
+  const scale = available > 0 && available < preset ? Math.max(0.1, available / preset) : 1;
+  const pct = Math.round(scale * 100);
+  return {
+    naturalWidth: preset,
+    scale,
+    scaledWidth: Math.round(preset * scale),
+    pctLabel: `${preset} · ${pct}%`,
+  };
+}
+
+export type FormatOrcheSummaryInput = {
+  packet: {
+    bundleId: string;
+    title: string;
+    root: ViewRoot;
+    relPath: string;
+    evidence?: ViewEvidenceSummary;
+  };
+  link?: string;
+  decisions: readonly (ViewPendingDecision & { id: string })[];
+  receipts: readonly QuickNotesReceiptInput[];
+  pins: readonly ReviewPin[];
+  pinAnchors?: ReadonlyMap<string, PinAnchor>;
+  apiMode: boolean;
+  serverPending: ReadonlySet<string>;
+  resolveMemoCommands?: readonly string[];
+};
+
+/** Format a concise Markdown summary structured for orche handoff reports, reusing buildQuickNotes. */
+export function formatOrcheSummary(input: FormatOrcheSummaryInput): string {
+  const model = buildQuickNotes({
+    bundleId: input.packet.bundleId,
+    evidence: input.packet.evidence,
+    decisions: input.decisions,
+    receipts: input.receipts,
+    apiMode: input.apiMode,
+    serverPending: input.serverPending,
+  });
+
+  const lines: string[] = [
+    `# Review Summary: ${input.packet.title}`,
+    `- Bundle: \`${input.packet.bundleId}\` (${input.packet.root}/${input.packet.relPath})`,
+  ];
+  if (input.link) lines.push(`- Link: ${input.link}`);
+
+  lines.push("", "## Decisions");
+  if (model.pending.length === 0 && model.recorded.length === 0) {
+    lines.push("- None");
+  } else {
+    for (const item of model.pending) {
+      const stale = item.stale ? ` (stale: ${item.stale.from} -> ${item.stale.to})` : "";
+      lines.push(`- [pending] ${item.title} (${item.targetRevision})${stale}`);
+    }
+    for (const item of model.recorded) {
+      const tone = classifyDecisionActionTone(item.action);
+      const opt = item.selectedOption ? ` [${item.selectedOption}]` : "";
+      const note = item.note ? ` — ${item.note}` : "";
+      lines.push(`- [${tone}:${item.action}] ${item.title}${opt} (${item.receiptId} · ${item.receiptTargetRevision})${note}`);
+    }
+  }
+
+  lines.push("", "## Blockers");
+  if (model.blockers.length === 0) {
+    lines.push("- None");
+  } else {
+    for (const blocker of model.blockers) {
+      if (blocker.kind === "steering") {
+        const stale = blocker.stale ? ` (${blocker.stale.from} -> ${blocker.stale.to})` : "";
+        lines.push(`- [steering] ${blocker.title} (${blocker.targetRevision})${stale}`);
+      } else {
+        const base = blocker.baseStatus ? ` · base=${blocker.baseStatus}` : "";
+        lines.push(`- [evidence] verdict=${blocker.verdict}${base}`);
+      }
+    }
+  }
+
+  lines.push("", "## Pins");
+  if (input.pins.length === 0) {
+    lines.push("- None");
+  } else {
+    for (const pin of input.pins) {
+      const anchor = input.pinAnchors?.get(pin.id);
+      const coord = anchor ? ` (${anchor.slot} @ ${Math.round(anchor.xPct)}%, ${Math.round(anchor.yPct)}%)` : "";
+      lines.push(`- \`${pin.target}\`${coord}: ${pin.text}`);
+    }
+  }
+
+  lines.push("", "## Next actions");
+  if (model.nextActions.length === 0 && (!input.resolveMemoCommands || input.resolveMemoCommands.length === 0)) {
+    lines.push("- None");
+  } else {
+    for (const action of model.nextActions) {
+      lines.push(`- Review ${action.title} (${action.targetRevision})`);
+    }
+    for (const cmd of input.resolveMemoCommands ?? []) {
+      lines.push(`- \`${cmd}\``);
+    }
+  }
+
+  lines.push("", "## Evidence pointers");
+  const ev = input.packet.evidence;
+  if (!ev) {
+    lines.push("- None");
+  } else {
+    if (ev.verdict) lines.push(`- Verdict: \`${ev.verdict}\``);
+    if (ev.baseSha) lines.push(`- Base SHA: \`${ev.baseSha}\``);
+    if (ev.baseStatus) lines.push(`- Base status: \`${ev.baseStatus}\``);
+    if (ev.checkpoints.length > 0) lines.push(`- Checkpoints: ${ev.checkpoints.join(", ")}`);
+    if (ev.planPath) lines.push(`- Plan pointer: \`${ev.planPath}\``);
+  }
+
+  return lines.join("\n");
+}
+
+export type PendingInboxItem<P extends FilterablePacket> = {
+  packet: P;
+  stats: PacketDecisionStats;
+};
+
+const INBOX_STATE_RANK: Record<PacketDecisionStats["state"], number> = {
+  pending: 0,
+  changes_requested: 1,
+  approved: 2,
+  none: 3,
+};
+
+/** Build cross-bundle inbox items ordered: pending -> changes_requested -> approved -> none. */
+export function buildPendingInboxItems<
+  P extends FilterablePacket & { approvedCount?: number; changesRequestedCount?: number },
+>(
+  packets: readonly P[],
+  decisions: readonly (ViewPendingDecision & { id: string })[],
+  receipts: readonly QuickNotesReceiptInput[],
+  apiMode: boolean,
+  serverPending: ReadonlySet<string>,
+): PendingInboxItem<P>[] {
+  const items = packets.map((packet, index) => ({
+    packet,
+    stats: computePacketDecisionStats(packet, decisions, receipts, apiMode, serverPending),
+    index,
+  }));
+  items.sort((a, b) => {
+    const rankDiff = INBOX_STATE_RANK[a.stats.state] - INBOX_STATE_RANK[b.stats.state];
+    if (rankDiff !== 0) return rankDiff;
+    if (a.stats.state === "pending") {
+      const pendDiff = b.stats.pending - a.stats.pending;
+      if (pendDiff !== 0) return pendDiff;
+    }
+    if (a.stats.state === "changes_requested") {
+      const crDiff = b.stats.changesRequested - a.stats.changesRequested;
+      if (crDiff !== 0) return crDiff;
+    }
+    return a.index - b.index;
+  });
+  return items.map(({ packet, stats }) => ({ packet, stats }));
 }

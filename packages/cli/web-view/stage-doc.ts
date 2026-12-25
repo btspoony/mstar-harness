@@ -1,0 +1,134 @@
+import type { ViewRenderedDocument, ViewTocEntry } from "../../engine/src/domains/view/types";
+import { dictionaries, formatCount, type Locale } from "./locale";
+import { $, esc } from "./dom";
+
+export type DocumentRenderOptions = {
+  locale: Locale;
+  readOnlyBanner?: string | null;
+  emptyText?: string;
+};
+
+/** Render a single collapsible frontmatter block for Markdown documents. */
+export function renderFrontmatterHtml(
+  fm: Record<string, unknown> | undefined,
+  locale: Locale,
+): string {
+  if (!fm || Object.keys(fm).length === 0) return "";
+  const dict = dictionaries[locale];
+  const entries = Object.entries(fm);
+  const rows = entries
+    .map(
+      ([k, v]) =>
+        `<span class="frontmatter-k">${esc(k)}</span><span class="frontmatter-v">${esc(
+          typeof v === "string" ? v : JSON.stringify(v),
+        )}</span>`,
+    )
+    .join("");
+  return `<details class="frontmatter"><summary><span>${esc(
+    formatCount(dict.metadataFields, entries.length, dict.metadataFieldsSingular),
+  )}</span><span>${esc(dict.expand)} ▾</span></summary><div class="frontmatter-kv">${rows}</div></details>`;
+}
+
+/**
+ * Pure renderer emitting a single frontmatter card ahead of the Markdown body.
+ * Prevents duplicate frontmatter rendering between full and split document panes.
+ */
+export function renderDocumentCardHtml(
+  doc: ViewRenderedDocument | undefined,
+  options: DocumentRenderOptions,
+): string {
+  const dict = dictionaries[options.locale];
+  const banner = options.readOnlyBanner
+    ? `<div class="ro-banner" role="note">${esc(options.readOnlyBanner)}</div>`
+    : "";
+  if (!doc) {
+    return `${banner}<p class="empty-state">${esc(options.emptyText ?? dict.documentUnavailable)}</p>`;
+  }
+  return `${banner}${renderFrontmatterHtml(doc.frontmatter, options.locale)}<div class="doc-body">${doc.html}</div>`;
+}
+
+/** Pure renderer for the contract/markdown split pane beside the persistent prototype canvas. */
+export function renderSplitDocHtml(
+  doc: ViewRenderedDocument | undefined,
+  options: DocumentRenderOptions,
+): string {
+  const dict = dictionaries[options.locale];
+  return renderDocumentCardHtml(doc, {
+    ...options,
+    emptyText: options.emptyText ?? dict.noPrototypeDoc,
+  });
+}
+
+/** Render the right-hand table of contents navigation for a Markdown document. */
+export function renderTocHtml(toc: ViewTocEntry[] | undefined, locale: Locale): string {
+  if (!toc || toc.length === 0) return "";
+  const dict = dictionaries[locale];
+  const items = toc
+    .map(
+      (h) =>
+        `<button type="button" data-depth="${esc(h.depth)}" data-scroll-id="${esc(h.id)}">${esc(h.text)}</button>`,
+    )
+    .join("");
+  return `<div class="doc-toc-title">${esc(dict.onThisPage)}</div>${items}`;
+}
+
+export function attachHeadingPinButtons(
+  container: HTMLElement,
+  fileRelPath: string,
+  locale: Locale,
+): void {
+  const dict = dictionaries[locale];
+  for (const h2 of container.querySelectorAll<HTMLElement>(".doc-body h2[id]")) {
+    if (h2.querySelector(".pin-heading-btn")) continue;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-sm pin-heading-btn";
+    btn.dataset.pinOpen = `${fileRelPath}#${h2.id}`;
+    btn.textContent = dict.pinInlineAdd;
+    btn.style.marginLeft = "8px";
+    btn.style.fontWeight = "400";
+    btn.style.verticalAlign = "middle";
+    h2.appendChild(btn);
+  }
+}
+
+export function renderMarkdownPane(params: {
+  doc: ViewRenderedDocument | undefined;
+  fileRelPath: string;
+  locale: Locale;
+  loading: boolean;
+  loadError: string | null;
+  readOnlyBanner?: string | null;
+}): void {
+  const dict = dictionaries[params.locale];
+  const docMain = $("doc-main");
+  const docToc = $("doc-toc");
+
+  if (params.loading) {
+    docMain.innerHTML = `<div class="empty-state">…</div>`;
+    docToc.innerHTML = "";
+    docToc.hidden = true;
+    return;
+  }
+
+  if (params.loadError) {
+    docMain.innerHTML = `<div class="ro-banner" role="alert">${esc(dict.loadFailed)}: ${esc(params.loadError)}</div>`;
+    docToc.innerHTML = "";
+    docToc.hidden = true;
+    return;
+  }
+
+  docMain.innerHTML = renderDocumentCardHtml(params.doc, {
+    locale: params.locale,
+    readOnlyBanner: params.readOnlyBanner,
+  });
+
+  if (params.doc && params.fileRelPath) {
+    attachHeadingPinButtons(docMain, params.fileRelPath, params.locale);
+  }
+
+  const hasToc = Boolean(params.doc?.toc && params.doc.toc.length > 0);
+  docToc.innerHTML = hasToc ? renderTocHtml(params.doc?.toc, params.locale) : "";
+  docToc.hidden = !hasToc;
+  docToc.setAttribute("aria-label", dict.tocAria);
+}

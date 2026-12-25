@@ -1,0 +1,151 @@
+import type {
+  OwnerDecisionRecord,
+  ViewPendingDecision,
+  ViewRefusal,
+  ViewRenderedDocument,
+  ViewRoot,
+} from "../../engine/src/domains/view/types";
+import type { ClientPacket } from "../../commands/src/view/decisions";
+import type { DeeplinkRoute, PacketFilter, ProtoWidth, ReviewPin, ViewScope } from "./state";
+import type { Locale } from "./locale";
+
+export type PacketItem = ClientPacket & {
+  approvedCount?: number;
+  changesRequestedCount?: number;
+};
+
+export type DecisionItem = ViewPendingDecision & {
+  id: string;
+  rationale?: string;
+};
+
+export type KeyValueStore = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+};
+
+export type Receipt = {
+  id: string;
+  recordId: string;
+  decisionId: string;
+  bundleId: string;
+  targetRevision: string;
+  action: string;
+  selectedOption?: string;
+  note: string;
+  timestamp: string;
+  status: "active" | "superseded";
+};
+
+export type EvidenceCapture = {
+  checkpoint: string;
+  scenario: string;
+  relPath: string;
+  attempt?: string;
+};
+
+export type RootFilter = PacketFilter["root"];
+
+export type DecisionTone = "approved" | "changes_requested" | "pending";
+
+export type PacketDecisionState = "pending" | "changes_requested" | "approved" | "none";
+
+export type PacketDecisionStats = {
+  total: number;
+  pending: number;
+  changesRequested: number;
+  approved: number;
+  state: PacketDecisionState;
+};
+
+export type SplitMode = "single" | "doc-proto" | "compare";
+
+export type SplitLayout = "single-p1" | "single-p2" | "doc-p1" | "doc-p2" | "compare";
+
+export type DockMode = "wide" | "bottom";
+
+export type StageViewMode = "proto" | "markdown" | "evidence" | "history" | "refusal";
+
+export type PinAnchor = {
+  id: string;
+  xPct: number;
+  yPct: number;
+  slot: "p1" | "p2";
+};
+
+export type PinDraft = {
+  target: string;
+  xPct?: number;
+  yPct?: number;
+  slot?: "p1" | "p2";
+  text: string;
+};
+
+export type PopoverId = "sse" | "tools" | "shortcuts" | null;
+
+export type AppState = {
+  locale: Locale;
+  theme: "light" | "dark";
+  packets: PacketItem[];
+  decisions: DecisionItem[];
+  docs: Map<string, ViewRenderedDocument>;
+  loadingDoc: boolean;
+  loadError: string | null;
+  refusal: ViewRefusal | null;
+  activePacketId: string;
+  activeFileRel: string;
+  stageView: StageViewMode;
+  splitMode: SplitMode;
+  splitDocRel: string | null;
+  activeProtoSlot: "p1" | "p2";
+  slotP1Rel: string | null;
+  slotP2Rel: string | null;
+  protoWidth: ProtoWidth;
+  oneToOne: boolean;
+  pinModeArmed: boolean;
+  root: RootFilter;
+  pendingOnly: boolean;
+  search: string;
+  sidebarVisibleCount: number;
+  sidebarOpen: boolean;
+  zenMode: boolean;
+  processGroupsOpen: Set<string>;
+  dockMode: DockMode;
+  compactTop: boolean;
+  dockOpen: boolean;
+  sheetOpen: boolean;
+  openPopover: PopoverId;
+  focusedDecisionId: string | null;
+  lastSpotlightId: string | null;
+  editing: Set<string>;
+  selectedOption: Map<string, string>;
+  selectedIntent: Map<string, string>;
+  draftNote: Map<string, string>;
+  receipts: Receipt[];
+  pins: ReviewPin[];
+  pinAnchors: Map<string, PinAnchor>;
+  pinDraft: PinDraft | null;
+  apiMode: boolean;
+  readOnly: boolean;
+  evidMode: "sbs" | "curtain";
+  evidLeftSlot: string | null;
+  activeCheckpoint: string | null;
+  evidAttempts: Map<string, string>;
+  curtainPct: number;
+  evidScenario: string | null;
+  sseDirty: boolean;
+  sseConnected: boolean;
+  sseDisconnectedOnce: boolean;
+  sseLastEventAt: string | null;
+  autoRefresh: boolean;
+  records: OwnerDecisionRecord[];
+  serverPending: Set<string>;
+  submitting: Set<string>;
+  adhocDoc: { root: ViewRoot; relPath: string; doc: ViewRenderedDocument } | null;
+  scope: ViewScope;
+  route: DeeplinkRoute | null;
+  scopeLocked: boolean;
+  copyLinkActive: boolean;
+  copyOrcheActive: boolean;
+  toastMessage: string | null;
+};

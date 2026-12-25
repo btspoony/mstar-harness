@@ -1,5 +1,53 @@
 import type { OwnerDecisionRecord, OwnerDecisionState } from "../../engine/src/domains/view/types";
 import type { Locale } from "./locale";
+import type { DecisionTone } from "./types";
+
+const STEERING_DISPOSITION_CLI: Record<string, string> = {
+  "fix-reverify": "fixed-and-reverified",
+  "owner-waive": "owner-waived",
+  "reopen-plan": "plan-reopened",
+};
+const SAFE_CLI_ARG_RE = /^[A-Za-z0-9._:/-]+$/;
+
+function shellArg(value: string): string {
+  if (SAFE_CLI_ARG_RE.test(value)) return value;
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Map a decision receipt action into the honest 3-state visual tone without green leaks. */
+export function classifyDecisionActionTone(action: string): DecisionTone {
+  switch (action) {
+    case "approve":
+    case "lock-direction":
+    case "select":
+    case "owner-waive":
+      return "approved";
+    case "request-changes":
+    case "request-revision":
+    case "fix-reverify":
+    case "reopen-plan":
+      return "changes_requested";
+    default:
+      return "pending";
+  }
+}
+
+/** Build a copy-only companion CLI command for a decided Steering Memo receipt. */
+export function buildResolveMemoCommand(
+  receipt: { action: string } | undefined,
+  decision: { kind: string; bundleId: string; decisionKey: string } | undefined,
+): string | null {
+  if (!receipt || !decision || decision.kind !== "steering") return null;
+  const cliDisposition = Object.hasOwn(STEERING_DISPOSITION_CLI, receipt.action)
+    ? STEERING_DISPOSITION_CLI[receipt.action]
+    : undefined;
+  if (!cliDisposition) return null;
+  const colonIdx = decision.bundleId.indexOf(":");
+  const workflowId = (colonIdx === -1 ? decision.bundleId : decision.bundleId.slice(colonIdx + 1)).trim();
+  const memoId = decision.decisionKey.replace(/^steering:/i, "").trim();
+  if (!workflowId || !memoId) return null;
+  return `mstar verify resolve-memo --workflow ${shellArg(workflowId)} --memo ${shellArg(memoId)} --disposition ${cliDisposition}`;
+}
 
 export function isDecisionDecided(
   id: string,

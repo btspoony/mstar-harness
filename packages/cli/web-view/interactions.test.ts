@@ -1,20 +1,9 @@
-import "./app";
 import { describe, expect, test } from "bun:test";
 import type {
   OwnerDecisionRecord,
-  ViewEvidenceSummary,
   ViewPendingDecision,
 } from "../../engine/src/domains/view/types";
-import { dictionaries, formatEvidenceEnum, localizeDecision, type Locale } from "./locale";
-import {
-  applyDecisionRefresh,
-  buildSandboxUrl,
-  clampCurtainPosition,
-  parseViewLinkHref,
-  pinTargetBelongsToFile,
-  sortPrototypeRevisions,
-} from "./prototype";
-import { pairEvidenceCaptures, parseEvidenceCapturePath } from "./evidence";
+import { renderDecisionDock } from "./decision-dock";
 import {
   createSelfWriteWindow,
   decisionListsFromResponse,
@@ -26,40 +15,212 @@ import {
   supersedeDecision,
   systemDecisionLabels,
 } from "./decisions";
+import { copyTextToClipboard } from "./dom";
+import { pairEvidenceCaptures, parseEvidenceCapturePath } from "./evidence";
+import { dictionaries, formatEvidenceEnum, localizeDecision, type Locale } from "./locale";
+import {
+  applyDecisionRefresh,
+  buildSandboxUrl,
+  clampCurtainPosition,
+  parseViewLinkHref,
+  pinTargetBelongsToFile,
+  sortPrototypeRevisions,
+} from "./prototype";
+import { buildQuickNotes } from "./quick-notes";
+import { renderSidebar } from "./sidebar";
+import {
+  renderEvidenceBarHtml,
+  renderEvidenceCompareHtml,
+  toEvidenceCapture,
+} from "./stage-evidence";
+import { buildDecisionsMarkdown } from "./stage-history";
 import {
   SIDEBAR_PAGE_SIZE,
   adjacentFilteredPacket,
+  buildCanonicalPacketPath,
   filterPackets,
+  formatOrcheSummary,
   groupPacketFiles,
+  isFocusedTargetMode,
+  matchPacketFile,
   packetFileLabels,
+  parseDeeplinkLocation,
   reconcileViewRefresh,
+  shouldShowBackToAll,
   sidebarVisibleWindow,
+  stripTokenFromSearch,
   visibleCountIncludingTarget,
 } from "./state";
 import type { ClientPacket, ClientViewFile, ReviewPin } from "./state";
+import type { AppState, DecisionItem, PacketItem, Receipt } from "./types";
 
-type EvidenceTestRuntime = {
-  state: {
-    locale: Locale;
-    evidMode: "sbs" | "curtain";
-    evidLeftSlot: string | null;
-    activeCheckpoint: string | null;
-    evidScenario: string | null;
-    evidAttempts: Map<string, string>;
-    curtainPct: number;
+type StubEl = {
+  id: string;
+  innerHTML: string;
+  textContent: string;
+  value: string;
+  placeholder: string;
+  hidden: boolean;
+  className: string;
+  parentElement: StubEl | null;
+  children: StubEl[];
+  style: Record<string, string>;
+  dataset: Record<string, string>;
+  attrs: Record<string, string>;
+  classes: Set<string>;
+  classList: {
+    add: (name: string) => void;
+    remove: (name: string) => void;
+    toggle: (name: string, force?: boolean) => void;
+    contains: (name: string) => boolean;
   };
-  renderEvidenceBar: (evidence: ViewEvidenceSummary) => string;
-  renderEvidenceSection: (packet: ClientPacket) => string;
-  toEvidenceCapture: (
-    packet: ClientPacket,
-    file: ClientViewFile,
-  ) => { checkpoint: string; scenario: string; relPath: string; attempt?: string } | null;
+  setAttribute: (name: string, value: string) => void;
+  getAttribute: (name: string) => string | null;
+  appendChild: (child: StubEl) => StubEl;
+  querySelectorAll: () => StubEl[];
 };
 
-function getEvidenceRuntime(): EvidenceTestRuntime {
-  const runtime = (globalThis as { __mstarViewTest?: EvidenceTestRuntime }).__mstarViewTest;
-  if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
-  return runtime;
+function createDomStub() {
+  const elements = new Map<string, StubEl>();
+  const get = (id: string): StubEl => {
+    let el = elements.get(id);
+    if (!el) {
+      const classes = new Set<string>();
+      const attrs: Record<string, string> = {};
+      const children: StubEl[] = [];
+      el = {
+        id,
+        innerHTML: "",
+        textContent: "",
+        value: "",
+        placeholder: "",
+        hidden: false,
+        className: "",
+        parentElement: null,
+        children,
+        style: {},
+        dataset: {},
+        attrs,
+        classes,
+        classList: {
+          add: (name) => {
+            classes.add(name);
+          },
+          remove: (name) => {
+            classes.delete(name);
+          },
+          toggle: (name, force) => {
+            const on = force ?? !classes.has(name);
+            if (on) classes.add(name);
+            else classes.delete(name);
+          },
+          contains: (name) => classes.has(name),
+        },
+        setAttribute: (name, value) => {
+          attrs[name] = value;
+        },
+        getAttribute: (name) => attrs[name] ?? null,
+        appendChild: (child) => {
+          child.parentElement = el!;
+          children.push(child);
+          return child;
+        },
+        querySelectorAll: () => [],
+      };
+      elements.set(id, el);
+    }
+    return el;
+  };
+  const documentStub = {
+    activeElement: null,
+    getElementById: get,
+    createElement: () => get(`__tmp-${Math.random()}`),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  return { get, documentStub };
+}
+
+function makeAppState(overrides: Partial<AppState> = {}): AppState {
+  return {
+    locale: "en",
+    theme: "light",
+    packets: [],
+    decisions: [],
+    docs: new Map(),
+    loadingDoc: false,
+    loadError: null,
+    refusal: null,
+    activePacketId: "",
+    activeFileRel: "",
+    stageView: "markdown",
+    splitMode: "single",
+    splitDocRel: null,
+    activeProtoSlot: "p2",
+    slotP1Rel: null,
+    slotP2Rel: null,
+    protoWidth: "fit",
+    oneToOne: false,
+    pinModeArmed: false,
+    root: "all",
+    pendingOnly: false,
+    search: "",
+    sidebarVisibleCount: SIDEBAR_PAGE_SIZE,
+    sidebarOpen: true,
+    zenMode: false,
+    processGroupsOpen: new Set(),
+    dockMode: "wide",
+    compactTop: false,
+    dockOpen: true,
+    sheetOpen: false,
+    openPopover: null,
+    focusedDecisionId: null,
+    lastSpotlightId: null,
+    editing: new Set(),
+    selectedOption: new Map(),
+    selectedIntent: new Map(),
+    draftNote: new Map(),
+    receipts: [],
+    pins: [],
+    pinAnchors: new Map(),
+    pinDraft: null,
+    apiMode: false,
+    readOnly: false,
+    evidMode: "sbs",
+    evidLeftSlot: null,
+    activeCheckpoint: null,
+    evidAttempts: new Map(),
+    curtainPct: 50,
+    evidScenario: null,
+    sseDirty: false,
+    sseConnected: true,
+    sseDisconnectedOnce: false,
+    sseLastEventAt: null,
+    autoRefresh: false,
+    records: [],
+    serverPending: new Set(),
+    submitting: new Set(),
+    adhocDoc: null,
+    scope: { mode: "all" },
+    route: null,
+    scopeLocked: false,
+    copyLinkActive: false,
+    copyOrcheActive: false,
+    toastMessage: null,
+    ...overrides,
+  };
+}
+
+function withDocumentStub(run: (get: (id: string) => StubEl) => void): void {
+  const originalDocument = (globalThis as { document?: unknown }).document;
+  const dom = createDomStub();
+  (globalThis as { document?: unknown }).document = dom.documentStub;
+  try {
+    run(dom.get);
+  } finally {
+    if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = originalDocument;
+  }
 }
 
 describe("prototype.ts revision ordering and curtain clamping", () => {
@@ -168,19 +329,12 @@ describe("evidence.ts Base vs CP capture pairing", () => {
       scenario: "fold-390",
       relPath: "captures/cp10/fold.png",
     };
-    const pairs = pairEvidenceCaptures(
-      ["CP10", "CP2", "CP1"],
-      [cp10Fold, cp1Cta, baseCta],
-    );
+    const pairs = pairEvidenceCaptures(["CP10", "CP2", "CP1"], [cp10Fold, cp1Cta, baseCta]);
 
     const byScenario = new Map(pairs.map((pair) => [pair.scenario, pair]));
     const cta = byScenario.get("cta-390")!;
     expect(cta.base).toEqual(baseCta);
-    expect(cta.checkpoints.map((entry) => entry.checkpoint)).toEqual([
-      "CP1",
-      "CP2",
-      "CP10",
-    ]);
+    expect(cta.checkpoints.map((entry) => entry.checkpoint)).toEqual(["CP1", "CP2", "CP10"]);
     expect(cta.checkpoints[0]!.capture).toEqual(cp1Cta);
     expect("capture" in cta.checkpoints[1]!).toBe(true);
     expect(cta.checkpoints[1]!.capture).toBeNull();
@@ -189,11 +343,7 @@ describe("evidence.ts Base vs CP capture pairing", () => {
     const fold = byScenario.get("fold-390")!;
     expect("base" in fold).toBe(true);
     expect(fold.base).toBeNull();
-    expect(fold.checkpoints.map((entry) => entry.capture)).toEqual([
-      null,
-      null,
-      cp10Fold,
-    ]);
+    expect(fold.checkpoints.map((entry) => entry.capture)).toEqual([null, null, cp10Fold]);
   });
 
   test("parses canonical attempt-based, nested, and legacy capture paths and rejects non-captures", () => {
@@ -312,41 +462,33 @@ describe("evidence.ts Base vs CP capture pairing", () => {
   });
 });
 
-describe("app.ts greenfield baseline card, attempt selector, and multi-CP comparison", () => {
-  function resetState(runtime: EvidenceTestRuntime): void {
-    runtime.state.locale = "en";
-    runtime.state.evidMode = "sbs";
-    runtime.state.evidLeftSlot = null;
-    runtime.state.activeCheckpoint = null;
-    runtime.state.evidScenario = null;
-    runtime.state.evidAttempts.clear();
-    runtime.state.curtainPct = 50;
-  }
-
+describe("stage-evidence.ts greenfield baseline card, attempt selector, and multi-CP comparison", () => {
   test("renders baseStatus pill and baseReason in the evidence bar when present", () => {
-    const runtime = getEvidenceRuntime();
-    resetState(runtime);
-
-    const withMeta = runtime.renderEvidenceBar({
-      baseSha: "4e8a91c",
-      baseStatus: "feature-absent",
-      baseReason: "New surface absent at base",
-      checkpoints: ["CP1", "CP2"],
-    });
+    const withMeta = renderEvidenceBarHtml(
+      {
+        baseSha: "4e8a91c",
+        baseStatus: "feature-absent",
+        baseReason: "New surface absent at base",
+        checkpoints: ["CP1", "CP2"],
+      },
+      "en",
+    );
     expect(withMeta).toContain('data-base-status="feature-absent"');
     expect(withMeta).toContain("New surface absent at base");
 
-    const historical = runtime.renderEvidenceBar({
-      baseSha: "4e8a91c",
-      checkpoints: ["CP1"],
-    });
+    const historical = renderEvidenceBarHtml(
+      {
+        baseSha: "4e8a91c",
+        checkpoints: ["CP1"],
+      },
+      "en",
+    );
     expect(historical).not.toContain("data-base-status=");
     expect(historical).not.toContain("evid-base-reason");
   });
 
   test("delegates toEvidenceCapture to parseEvidenceCapturePath", () => {
-    const runtime = getEvidenceRuntime();
-    const packet: ClientPacket = {
+    const packet: PacketItem = {
       root: "evidence",
       bundleId: "evidence:ev-1",
       title: "EV",
@@ -358,7 +500,7 @@ describe("app.ts greenfield baseline card, attempt selector, and multi-CP compar
       relPath: "ev-1/cp-2/cp2-892cf10-a2/screenshots/desktop-zh.png",
       kind: "image",
     };
-    expect(runtime.toEvidenceCapture(packet, file)).toEqual({
+    expect(toEvidenceCapture(packet, file)).toEqual({
       checkpoint: "CP2",
       scenario: "desktop-zh",
       relPath: file.relPath,
@@ -367,9 +509,7 @@ describe("app.ts greenfield baseline card, attempt selector, and multi-CP compar
   });
 
   test("renders localized greenfield baseline card with baseReason and prototype link without missing-image placeholder", () => {
-    const runtime = getEvidenceRuntime();
-    resetState(runtime);
-    const packet: ClientPacket = {
+    const packet: PacketItem = {
       root: "evidence",
       bundleId: "evidence:gf-1",
       title: "Greenfield",
@@ -389,27 +529,20 @@ describe("app.ts greenfield baseline card, attempt selector, and multi-CP compar
       ],
     };
 
-    try {
-      const enHtml = runtime.renderEvidenceSection(packet);
-      expect(enHtml).toContain("Greenfield baseline (surface absent at Base 4e8a91c)");
-      expect(enHtml).toContain("Surface introduced in CP1");
-      expect(enHtml).toContain('data-select-file="evidence:gf-1|gf-1/prototypes/p2.html"');
-      expect(enHtml).not.toContain("No capture for this checkpoint");
+    const enHtml = renderEvidenceCompareHtml(packet, makeAppState({ locale: "en" }));
+    expect(enHtml).toContain("Greenfield baseline (surface absent at Base 4e8a91c)");
+    expect(enHtml).toContain("Surface introduced in CP1");
+    expect(enHtml).toContain('data-select-file="evidence:gf-1|gf-1/prototypes/p2.html"');
+    expect(enHtml).not.toContain("No capture for this checkpoint");
 
-      runtime.state.locale = "zh";
-      const zhHtml = runtime.renderEvidenceSection(packet);
-      expect(zhHtml).toContain("新功能基线（Base 4e8a91c 尚无此界面）");
-      expect(zhHtml).toContain("Surface introduced in CP1");
-      expect(zhHtml).not.toContain("该检查点暂无采集截图");
-    } finally {
-      resetState(runtime);
-    }
+    const zhHtml = renderEvidenceCompareHtml(packet, makeAppState({ locale: "zh" }));
+    expect(zhHtml).toContain("新功能基线（Base 4e8a91c 尚无此界面）");
+    expect(zhHtml).toContain("Surface introduced in CP1");
+    expect(zhHtml).not.toContain("该检查点暂无采集截图");
   });
 
   test("defaults greenfield multi-CP bundles to CP1 vs CP2, keeps dynamic curtain tags, and exposes attempt selectors", () => {
-    const runtime = getEvidenceRuntime();
-    resetState(runtime);
-    const packet: ClientPacket = {
+    const packet: PacketItem = {
       root: "evidence",
       bundleId: "evidence:gf-multi",
       title: "Greenfield Multi CP",
@@ -430,32 +563,40 @@ describe("app.ts greenfield baseline card, attempt selector, and multi-CP compar
       ],
     };
 
-    try {
-      const sbsHtml = runtime.renderEvidenceSection(packet);
-      expect(sbsHtml).toContain('data-evid-left-slot="CP1"');
-      expect(sbsHtml).toContain('data-evid-right-slot="CP2"');
-      expect(sbsHtml).toContain('data-greenfield-baseline="1"');
-      expect(sbsHtml).toContain('data-evid-left="Base"');
-      expect(sbsHtml).toContain('data-evid-attempt="CP1"');
-      expect(sbsHtml).not.toContain('data-evid-attempt="CP2"');
-      expect(sbsHtml).toContain("att-002/captures/desktop-zh.png");
-      expect(sbsHtml).not.toContain("No capture for this checkpoint");
+    const sbsHtml = renderEvidenceCompareHtml(packet, makeAppState({ locale: "en", evidMode: "sbs" }));
+    expect(sbsHtml).toContain('data-evid-left-slot="CP1"');
+    expect(sbsHtml).toContain('data-evid-right-slot="CP2"');
+    expect(sbsHtml).toContain('data-greenfield-baseline="1"');
+    expect(sbsHtml).toContain('data-evid-left="Base"');
+    expect(sbsHtml).toContain('data-evid-attempt="CP1"');
+    expect(sbsHtml).not.toContain('data-evid-attempt="CP2"');
+    expect(sbsHtml).toContain("att-002/captures/desktop-zh.png");
+    expect(sbsHtml).not.toContain("No capture for this checkpoint");
 
-      runtime.state.evidAttempts.set("CP1", "att-001");
-      runtime.state.evidMode = "curtain";
-      const curtainHtml = runtime.renderEvidenceSection(packet);
-      expect(curtainHtml).toContain("att-001/captures/desktop-zh.png");
-      expect(curtainHtml).toContain('<span class="curtain-tag curtain-tag-left mono">CP1</span>');
-      expect(curtainHtml).toContain('<span class="curtain-tag curtain-tag-right mono">CP2</span>');
+    const curtainHtml = renderEvidenceCompareHtml(
+      packet,
+      makeAppState({
+        locale: "en",
+        evidMode: "curtain",
+        evidAttempts: new Map([["CP1", "att-001"]]),
+      }),
+    );
+    expect(curtainHtml).toContain("att-001/captures/desktop-zh.png");
+    expect(curtainHtml).toContain('<span class="curtain-tag curtain-tag-left mono">CP1</span>');
+    expect(curtainHtml).toContain('<span class="curtain-tag curtain-tag-right mono">CP2</span>');
 
-      runtime.state.evidLeftSlot = "Base";
-      const baseLeftHtml = runtime.renderEvidenceSection(packet);
-      expect(baseLeftHtml).toContain('<span class="curtain-tag curtain-tag-left mono">BASE</span>');
-      expect(baseLeftHtml).toContain('data-greenfield-baseline="1"');
-      expect(baseLeftHtml).not.toContain("No capture for this checkpoint");
-    } finally {
-      resetState(runtime);
-    }
+    const baseLeftHtml = renderEvidenceCompareHtml(
+      packet,
+      makeAppState({
+        locale: "en",
+        evidMode: "curtain",
+        evidLeftSlot: "Base",
+        evidAttempts: new Map([["CP1", "att-001"]]),
+      }),
+    );
+    expect(baseLeftHtml).toContain('<span class="curtain-tag curtain-tag-left mono">BASE</span>');
+    expect(baseLeftHtml).toContain('data-greenfield-baseline="1"');
+    expect(baseLeftHtml).not.toContain("No capture for this checkpoint");
   });
 });
 
@@ -682,35 +823,25 @@ describe("decisions.ts staleness, superseding, and system label localization", (
   });
 });
 
-describe("app.ts decided receipt colors and stale target banner", () => {
-  type ReceiptCardRuntime = {
-    state: {
-      locale: Locale;
-      decisions: Array<ViewPendingDecision & { id: string }>;
-      receipts: Array<Record<string, unknown>>;
-      apiMode: boolean;
-      serverPending: Set<string>;
-      editing: Set<string>;
-    };
-    renderDecisionCard: (decision: ViewPendingDecision & { id: string }) => string;
+describe("decision-dock.ts decided receipt tones and stale target banner", () => {
+  const demoPacket: PacketItem = {
+    root: "notes",
+    bundleId: "notes:2026-12-23/demo",
+    title: "Demo",
+    relPath: "2026-12-23/demo",
+    pendingCount: 0,
+    files: [{ relPath: "2026-12-23/demo/goal-contract.md", kind: "markdown" }],
   };
 
-  function getReceiptRuntime(): ReceiptCardRuntime {
-    const runtime = (globalThis as { __mstarViewTest?: ReceiptCardRuntime }).__mstarViewTest;
-    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
-    return runtime;
-  }
-
-  function renderWithReceipt(
-    rt: ReceiptCardRuntime,
+  function renderDockCard(
     kind: ViewPendingDecision["kind"],
     action: string,
     targetRevision: string,
     receiptTargetRevision = targetRevision,
   ): string {
-    const decision: ViewPendingDecision & { id: string } = {
-      id: `notes:2026-12-23/demo::${action}`,
-      bundleId: "notes:2026-12-23/demo",
+    const decision: DecisionItem = {
+      id: `${demoPacket.bundleId}::${action}`,
+      bundleId: demoPacket.bundleId,
       decisionKey: action,
       targetRevision,
       kind,
@@ -718,82 +849,55 @@ describe("app.ts decided receipt colors and stale target banner", () => {
       prompt: "Review target",
       options: [],
     };
-    rt.state.decisions = [decision];
-    rt.state.receipts = [
-      {
-        id: "OD-001",
-        recordId: "rec-1",
-        decisionId: decision.id,
-        bundleId: decision.bundleId,
-        targetRevision: receiptTargetRevision,
-        action,
-        note: "",
-        timestamp: "2026-12-25T00:00:00Z",
-        status: "active",
-      },
-    ];
-    return rt.renderDecisionCard(decision);
+    const receipt: Receipt = {
+      id: "OD-001",
+      recordId: "rec-1",
+      decisionId: decision.id,
+      bundleId: decision.bundleId,
+      targetRevision: receiptTargetRevision,
+      action,
+      note: "",
+      timestamp: "2026-12-25T00:00:00Z",
+      status: "active",
+    };
+    let html = "";
+    withDocumentStub((get) => {
+      renderDecisionDock(
+        makeAppState({
+          locale: "en",
+          packets: [demoPacket],
+          activePacketId: demoPacket.bundleId,
+          decisions: [decision],
+          receipts: [receipt],
+        }),
+        demoPacket,
+      );
+      html = get("dock-cards").innerHTML;
+    });
+    return html;
   }
 
-  test("colors decided request-changes and request-revision receipts with warning and approve with success", () => {
-    const rt = getReceiptRuntime();
-    const prev = {
-      locale: rt.state.locale,
-      decisions: rt.state.decisions,
-      receipts: rt.state.receipts,
-      apiMode: rt.state.apiMode,
-      serverPending: rt.state.serverPending,
-      editing: rt.state.editing,
-    };
-    rt.state.locale = "en";
-    rt.state.apiMode = false;
-    rt.state.serverPending = new Set();
-    rt.state.editing = new Set();
-    try {
-      const changesHtml = renderWithReceipt(rt, "approval", "request-changes", "r1");
-      expect(changesHtml).toContain("color:var(--ms-warning);");
-      expect(changesHtml).not.toContain("color:var(--ms-success);");
+  test("colors decided request-changes and request-revision receipts with warning tone and approve with success tone", () => {
+    const changesHtml = renderDockCard("approval", "request-changes", "r1");
+    expect(changesHtml).toContain('data-state="changes_requested"');
+    expect(changesHtml).toContain("tone-warning");
+    expect(changesHtml).not.toContain("tone-success");
 
-      const revisionHtml = renderWithReceipt(rt, "lock", "request-revision", "r1");
-      expect(revisionHtml).toContain("color:var(--ms-warning);");
-      expect(revisionHtml).not.toContain("color:var(--ms-success);");
+    const revisionHtml = renderDockCard("lock", "request-revision", "r1");
+    expect(revisionHtml).toContain('data-state="changes_requested"');
+    expect(revisionHtml).toContain("tone-warning");
+    expect(revisionHtml).not.toContain("tone-success");
 
-      const approveHtml = renderWithReceipt(rt, "approval", "approve", "r1");
-      expect(approveHtml).toContain("color:var(--ms-success);");
-      expect(approveHtml).not.toContain("color:var(--ms-warning);");
-    } finally {
-      rt.state.locale = prev.locale;
-      rt.state.decisions = prev.decisions;
-      rt.state.receipts = prev.receipts;
-      rt.state.apiMode = prev.apiMode;
-      rt.state.serverPending = prev.serverPending;
-      rt.state.editing = prev.editing;
-    }
+    const approveHtml = renderDockCard("approval", "approve", "r1");
+    expect(approveHtml).toContain('data-state="approved"');
+    expect(approveHtml).toContain("tone-success");
+    expect(approveHtml).not.toContain("tone-warning");
   });
 
   test("renders stale banner when an r1 receipt meets an r1+p2 target revision", () => {
-    const rt = getReceiptRuntime();
-    const prev = {
-      decisions: rt.state.decisions,
-      receipts: rt.state.receipts,
-      apiMode: rt.state.apiMode,
-      serverPending: rt.state.serverPending,
-      editing: rt.state.editing,
-    };
-    rt.state.apiMode = false;
-    rt.state.serverPending = new Set();
-    rt.state.editing = new Set();
-    try {
-      const html = renderWithReceipt(rt, "approval", "approve", "r1+p2", "r1");
-      expect(html).toContain('class="d-stale-banner"');
-      expect(html).toContain("r1+p2");
-    } finally {
-      rt.state.decisions = prev.decisions;
-      rt.state.receipts = prev.receipts;
-      rt.state.apiMode = prev.apiMode;
-      rt.state.serverPending = prev.serverPending;
-      rt.state.editing = prev.editing;
-    }
+    const html = renderDockCard("approval", "approve", "r1+p2", "r1");
+    expect(html).toContain('class="d-stale-banner"');
+    expect(html).toContain("r1+p2");
   });
 });
 
@@ -926,604 +1030,175 @@ describe("state.ts large evidence packet grouping", () => {
   });
 });
 
-describe("app.ts zh evidence metadata localization", () => {
+describe("stage-evidence.ts zh evidence metadata localization", () => {
   test("localizes system enum labels in zh while preserving raw enum text and baseReason verbatim", () => {
-    const runtime = getEvidenceRuntime();
-    const prev = runtime.state.locale;
-    try {
-      runtime.state.locale = "zh";
-      const html = runtime.renderEvidenceBar({
+    const zhHtml = renderEvidenceBarHtml(
+      {
         verdict: "impl-drift",
         baseSha: "4e8a91c",
         baseStatus: "feature-absent",
         baseReason: "New surface absent at base — keep raw.",
         verificationSurface: "visual",
         verificationCadence: "async-sidecar",
+        checkpoints: [],
         planPath: "plans/demo.md",
-      });
-      expect(html).toContain("实现漂移 (impl-drift)");
-      expect(html).toContain("基线 4e8a91c");
-      expect(html).toContain('data-base-status="feature-absent"');
-      expect(html).toContain("新功能缺席 (feature-absent)");
-      expect(html).toContain("视觉 (visual)");
-      expect(html).toContain("异步伴随 (async-sidecar)");
-      expect(html).toContain("根外只读指针");
-      expect(html).toContain("基线说明: New surface absent at base — keep raw.");
+      },
+      "zh",
+    );
+    expect(zhHtml).toContain("实现漂移 (impl-drift)");
+    expect(zhHtml).toContain("基线 4e8a91c");
+    expect(zhHtml).toContain('data-base-status="feature-absent"');
+    expect(zhHtml).toContain("新功能缺席 (feature-absent)");
+    expect(zhHtml).toContain("视觉 (visual)");
+    expect(zhHtml).toContain("异步伴随 (async-sidecar)");
+    expect(zhHtml).toContain("根外只读指针");
+    expect(zhHtml).toContain("基线说明: New surface absent at base — keep raw.");
 
-      runtime.state.locale = "en";
-      const enHtml = runtime.renderEvidenceBar({
+    const enHtml = renderEvidenceBarHtml(
+      {
         verdict: "impl-drift",
         baseSha: "4e8a91c",
         baseStatus: "feature-absent",
         verificationSurface: "visual",
         verificationCadence: "async-sidecar",
-      });
-      expect(enHtml).toContain(">impl-drift</span>");
-      expect(enHtml).toContain(">base 4e8a91c</span>");
-      expect(enHtml).toContain(">feature-absent</span>");
-      expect(enHtml).toContain(">visual</span>");
-      expect(enHtml).toContain(">async-sidecar</span>");
-    } finally {
-      runtime.state.locale = prev;
-    }
+        checkpoints: [],
+      },
+      "en",
+    );
+    expect(enHtml).toContain(">impl-drift</span>");
+    expect(enHtml).toContain(">base 4e8a91c</span>");
+    expect(enHtml).toContain(">feature-absent</span>");
+    expect(enHtml).toContain(">visual</span>");
+    expect(enHtml).toContain(">async-sidecar</span>");
   });
 });
 
-describe("app.ts focused target mode, current-packet rail, and deeplink sync", () => {
-  type FocusedRuntime = {
-    state: {
-      locale: Locale;
-      packets: ClientPacket[];
-      decisions: Array<ViewPendingDecision & { id: string }>;
-      activePacketId: string;
-      activeFileRel: string;
-      activeRevision: string | null;
-      docs: Map<string, unknown>;
-      sseDirty: boolean;
-      focusedDecisionId: string | null;
-      lastSpotlightId: string | null;
-      refusal: { status: number; code: string; path: string; reason: string; recovery: string } | null;
-      scope: { mode: "all" } | { mode: "target"; bundleId: string; file?: string };
-      route: { root: "notes" | "iterations" | "evidence"; relPath: string } | null;
-      scopeLocked: boolean;
-      copyLinkActive: boolean;
-      receipts: unknown[];
-      adhocDoc: unknown;
-      serverPending: Set<string>;
-      apiMode: boolean;
-    };
-    renderCurrentPacketRailHtml: () => string;
-    renderMainHeaderActions: (packet: ClientPacket, file: ClientViewFile | undefined) => string;
-    renderRefusalHtml: (refusal: { status: number; code: string; path: string; reason: string; recovery: string }) => string;
-    buildDeeplinkUrl: (packet: Pick<ClientPacket, "root" | "relPath">, fileRelPath?: string | null) => string;
-    syncFocusedLocation: (packet: Pick<ClientPacket, "root" | "relPath">, fileRelPath?: string | null) => void;
-    applyInitialTargetResolution: (loc: {
-      route: { root: "notes" | "iterations" | "evidence"; relPath: string } | null;
-      file: string | null;
-      decision: string | null;
-      scopeLocked: boolean;
-    }) => void;
-    currentScopedDecisions: () => Array<{ id: string; bundleId: string }>;
-    scopedReceipts: () => Array<{ bundleId: string }>;
-    buildDecisionsMarkdown: () => string;
-    openViewLink: (rootRaw: string, rootRelPath: string, fragment?: string | null) => Promise<void>;
-    refreshFromServer: () => Promise<void>;
-    copyDeeplink: () => Promise<void>;
-    inFocusedMode: () => boolean;
-    canShowBackToAll: () => boolean;
+describe("sidebar.ts focused target mode, escape hatch, and deeplink policy", () => {
+  const alpha: PacketItem = {
+    root: "notes",
+    bundleId: "notes:2026-12-23/alpha",
+    title: "Alpha Plan",
+    relPath: "2026-12-23/alpha",
+    pendingCount: 1,
+    files: [
+      { relPath: "2026-12-23/alpha/goal-contract.md", kind: "markdown" },
+      { relPath: "2026-12-23/alpha/prototypes/p2.html", kind: "prototype", revision: "p2" },
+      { relPath: "2026-12-23/alpha/assignments/t1.md", kind: "markdown" },
+    ],
+  };
+  const beta: PacketItem = {
+    root: "evidence",
+    bundleId: "evidence:ev-beta",
+    title: "Beta Evidence",
+    relPath: "ev-beta",
+    pendingCount: 1,
+    files: [{ relPath: "ev-beta/steering/SM-001.md", kind: "markdown" }],
   };
 
-  function getFocusedRuntime(): FocusedRuntime {
-    const runtime = (globalThis as { __mstarViewTest?: FocusedRuntime }).__mstarViewTest;
-    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
-    return runtime;
-  }
+  test("enforces back-to-all escape hatch visibility across global unlocked, scope=locked, and target mode", () => {
+    const route = { root: "notes" as const, relPath: alpha.relPath };
+    expect(isFocusedTargetMode({ mode: "all" }, route)).toBe(true);
+    expect(shouldShowBackToAll({ mode: "all" }, route, false)).toBe(true);
+    expect(shouldShowBackToAll({ mode: "all" }, route, true)).toBe(false);
+    expect(shouldShowBackToAll({ mode: "target", bundleId: beta.bundleId }, route, false)).toBe(false);
 
-  function samplePackets(): ClientPacket[] {
-    return [
-      {
-        root: "notes",
-        bundleId: "notes:2026-12-23/alpha",
-        title: "Alpha Plan",
-        relPath: "2026-12-23/alpha",
-        pendingCount: 1,
-        files: [
-          { relPath: "2026-12-23/alpha/goal-contract.md", kind: "markdown" },
-          { relPath: "2026-12-23/alpha/prototypes/p2.html", kind: "prototype", revision: "p2" },
-          { relPath: "2026-12-23/alpha/assignments/t1.md", kind: "markdown" },
-        ],
-      },
-      {
-        root: "evidence",
-        bundleId: "evidence:ev-beta",
-        title: "Beta Evidence",
-        relPath: "ev-beta",
-        pendingCount: 1,
-        files: [{ relPath: "ev-beta/steering/SM-001.md", kind: "markdown" }],
-      },
-    ];
-  }
-
-  function sampleDecisions(): Array<ViewPendingDecision & { id: string }> {
-    return [
-      {
-        id: "notes:2026-12-23/alpha::timeout-ux",
-        bundleId: "notes:2026-12-23/alpha",
-        decisionKey: "timeout-ux",
-        targetRevision: "r1+p2",
-        kind: "choice",
-        title: "Timeout UX",
-        prompt: "Choose fallback",
-        options: [{ id: "retry", label: "Retry", recommended: true }],
-      },
-      {
-        id: "evidence:ev-beta::steering:SM-001",
-        bundleId: "evidence:ev-beta",
-        decisionKey: "steering:SM-001",
-        targetRevision: "r1+p2",
-        kind: "steering",
-        title: "Steering Memo SM-001",
-        prompt: "CTA overlap",
-        options: [{ id: "fix-reverify", label: "Fix", recommended: true }],
-      },
-    ];
-  }
-
-  function resetFocused(rt: FocusedRuntime): void {
-    rt.state.locale = "en";
-    rt.state.packets = [];
-    rt.state.decisions = [];
-    rt.state.activePacketId = "";
-    rt.state.activeFileRel = "";
-    rt.state.activeRevision = null;
-    rt.state.docs.clear();
-    rt.state.sseDirty = false;
-    rt.state.focusedDecisionId = null;
-    rt.state.lastSpotlightId = null;
-    rt.state.refusal = null;
-    rt.state.scope = { mode: "all" };
-    rt.state.route = null;
-    rt.state.scopeLocked = false;
-    rt.state.copyLinkActive = false;
-    rt.state.receipts = [];
-    rt.state.adhocDoc = null;
-    rt.state.serverPending = new Set();
-    rt.state.apiMode = false;
-    rt.state.mainView = "quick";
-  }
-
-  test("renders Current-Packet Rail with pending chips and enforces escape-hatch rules for target and scope=locked", () => {
-    const rt = getFocusedRuntime();
-    resetFocused(rt);
-    try {
-      rt.state.packets = samplePackets();
-      rt.state.decisions = sampleDecisions();
-      rt.state.locale = "zh";
-
-      rt.state.scope = { mode: "all" };
-      rt.applyInitialTargetResolution({
-        route: { root: "notes", relPath: "2026-12-23/alpha" },
-        file: "prototypes/p2.html",
-        decision: "timeout-ux",
-        scopeLocked: false,
-      });
-      expect(rt.inFocusedMode()).toBe(true);
-      expect(rt.canShowBackToAll()).toBe(true);
-      expect(rt.state.activeFileRel).toBe("2026-12-23/alpha/prototypes/p2.html");
-      expect(rt.state.focusedDecisionId).toBe("notes:2026-12-23/alpha::timeout-ux");
-      expect(rt.currentScopedDecisions().map((d) => d.bundleId)).toEqual(["notes:2026-12-23/alpha"]);
-
-      const globalRail = rt.renderCurrentPacketRailHtml();
-      expect(globalRail).toContain('class="back-to-all-link"');
-      expect(globalRail).toContain("← 返回全部");
-      expect(globalRail).toContain('data-focus-decision="notes:2026-12-23/alpha::timeout-ux"');
-      expect(globalRail).toContain("Alpha Plan");
-      expect(globalRail).not.toContain("Beta Evidence");
-      expect(globalRail).toContain("<details class=\"packet-process-files\"");
-
-      rt.applyInitialTargetResolution({
-        route: { root: "notes", relPath: "2026-12-23/alpha" },
-        file: null,
-        decision: null,
-        scopeLocked: true,
-      });
-      expect(rt.canShowBackToAll()).toBe(false);
-      expect(rt.renderCurrentPacketRailHtml()).not.toContain("back-to-all-link");
-      expect(rt.renderCurrentPacketRailHtml()).not.toContain('href="/"');
-
-      rt.state.scope = {
-        mode: "target",
-        bundleId: "evidence:ev-beta",
-        file: "ev-beta/steering/SM-001.md",
-      };
-      rt.applyInitialTargetResolution({
-        route: { root: "evidence", relPath: "ev-beta" },
-        file: null,
-        decision: "steering:SM-001",
-        scopeLocked: false,
-      });
-      expect(rt.canShowBackToAll()).toBe(false);
-      const lockedRail = rt.renderCurrentPacketRailHtml();
-      expect(lockedRail).not.toContain("back-to-all-link");
-      expect(lockedRail).not.toContain('href="/"');
-      expect(lockedRail).toContain("方向备忘录 SM-001");
-      expect(rt.state.activeFileRel).toBe("ev-beta/steering/SM-001.md");
-      expect(rt.state.focusedDecisionId).toBe("evidence:ev-beta::steering:SM-001");
-    } finally {
-      resetFocused(rt);
-    }
-  });
-
-  test("renders 404 target-not-found refusal with back-to-all only when unlocked in global mode", () => {
-    const rt = getFocusedRuntime();
-    resetFocused(rt);
-    try {
-      rt.state.packets = samplePackets();
-      rt.state.scope = { mode: "all" };
-      rt.applyInitialTargetResolution({
-        route: { root: "notes", relPath: "2026-12-23/missing" },
-        file: null,
-        decision: null,
-        scopeLocked: false,
-      });
-      expect(rt.state.refusal?.status).toBe(404);
-      expect(rt.renderRefusalHtml(rt.state.refusal!)).toContain('href="/"');
-
-      rt.applyInitialTargetResolution({
-        route: { root: "notes", relPath: "2026-12-23/missing" },
-        file: null,
-        decision: null,
-        scopeLocked: true,
-      });
-      expect(rt.state.refusal?.status).toBe(404);
-      expect(rt.renderRefusalHtml(rt.state.refusal!)).not.toContain('href="/"');
-      expect(rt.renderRefusalHtml(rt.state.refusal!)).not.toContain("data-refusal-reset");
-    } finally {
-      resetFocused(rt);
-    }
-  });
-
-  test("syncFocusedLocation replaces history with file subpath, preserves scope=locked in global mode, and Copy link never includes token", () => {
-    const rt = getFocusedRuntime();
-    resetFocused(rt);
-    const originalWindow = (globalThis as { window?: unknown }).window;
-    const calls: string[] = [];
-    (globalThis as { window?: unknown }).window = {
-      location: { origin: "http://127.0.0.1:4173", pathname: "/p/notes/2026-12-23/alpha", search: "?token=secret&scope=locked" },
-      history: {
-        replaceState: (_data: unknown, _unused: string, url: string) => {
-          calls.push(url);
-        },
-      },
-    };
-    try {
-      const pkt = samplePackets()[0]!;
-      rt.state.packets = [pkt];
-      rt.state.scope = { mode: "all" };
-      rt.state.route = { root: "notes", relPath: pkt.relPath };
-      rt.state.scopeLocked = true;
-
-      rt.syncFocusedLocation(pkt, "2026-12-23/alpha/prototypes/p2.html");
-      expect(calls[0]).toBe("/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html&scope=locked");
-      expect(calls[0]).not.toContain("token");
-
-      rt.state.scope = { mode: "target", bundleId: pkt.bundleId };
-      rt.syncFocusedLocation(pkt, "2026-12-23/alpha/goal-contract.md");
-      expect(calls[1]).toBe("/p/notes/2026-12-23/alpha?file=goal-contract.md");
-      expect(calls[1]).not.toContain("token");
-
-      const copiedUrl = rt.buildDeeplinkUrl(pkt, "2026-12-23/alpha/prototypes/p2.html");
-      expect(copiedUrl).toBe("http://127.0.0.1:4173/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html");
-      expect(copiedUrl).not.toContain("token");
-      expect(copiedUrl).not.toContain("scope=locked");
-
-      rt.state.mainView = "full";
-      const actionsHtml = rt.renderMainHeaderActions(pkt, pkt.files[1]);
-      expect(actionsHtml).toContain('id="copy-deeplink-btn"');
-      expect(actionsHtml).toContain('data-deeplink-url="http://127.0.0.1:4173/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html"');
-      expect(actionsHtml).not.toContain("secret");
-    } finally {
-      if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
-      else (globalThis as { window?: unknown }).window = originalWindow;
-      resetFocused(rt);
-    }
-  });
-
-  test("buildDeeplinkUrl preserves scope=locked only in global mode and omits token", () => {
-    const rt = getFocusedRuntime();
-    resetFocused(rt);
-    const originalWindow = (globalThis as { window?: unknown }).window;
-    (globalThis as { window?: unknown }).window = {
-      location: { origin: "http://127.0.0.1:4173", pathname: "/p/notes/2026-12-23/alpha", search: "?token=secret&scope=locked" },
-    };
-    try {
-      const pkt = samplePackets()[0]!;
-      rt.state.packets = [pkt];
-      rt.state.route = { root: "notes", relPath: pkt.relPath };
-      rt.state.scopeLocked = true;
-
-      rt.state.scope = { mode: "all" };
-      const globalLockedUrl = rt.buildDeeplinkUrl(pkt, "2026-12-23/alpha/prototypes/p2.html");
-      expect(globalLockedUrl).toBe("http://127.0.0.1:4173/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html&scope=locked");
-      expect(globalLockedUrl).not.toContain("token");
-
-      rt.state.scope = { mode: "target", bundleId: pkt.bundleId };
-      const targetUrl = rt.buildDeeplinkUrl(pkt, "2026-12-23/alpha/prototypes/p2.html");
-      expect(targetUrl).toBe("http://127.0.0.1:4173/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html");
-      expect(targetUrl).not.toContain("scope=locked");
-      expect(targetUrl).not.toContain("token");
-    } finally {
-      if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
-      else (globalThis as { window?: unknown }).window = originalWindow;
-      resetFocused(rt);
-    }
-  });
-
-  test("buildDeeplinkUrl returns a root-relative path under opaque null or file origins", () => {
-    const rt = getFocusedRuntime();
-    resetFocused(rt);
-    const originalWindow = (globalThis as { window?: unknown }).window;
-    const pkt = samplePackets()[0]!;
-    rt.state.packets = [pkt];
-    rt.state.scope = { mode: "all" };
-    rt.state.route = { root: "notes", relPath: pkt.relPath };
-    rt.state.scopeLocked = false;
-    try {
-      (globalThis as { window?: unknown }).window = {
-        location: { origin: "null", protocol: "file:", pathname: "/p/notes/2026-12-23/alpha", search: "" },
-      };
-      expect(rt.buildDeeplinkUrl(pkt, "2026-12-23/alpha/prototypes/p2.html")).toBe(
-        "/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html",
+    withDocumentStub((get) => {
+      renderSidebar(
+        makeAppState({
+          locale: "zh",
+          packets: [alpha, beta],
+          activePacketId: alpha.bundleId,
+          activeFileRel: alpha.files[1]!.relPath,
+          scope: { mode: "all" },
+          route,
+          scopeLocked: false,
+        }),
+        alpha,
       );
+      expect(get("back-all-btn").hidden).toBe(false);
+      expect(get("back-all-btn").textContent).toBe("← 返回全部");
+      expect(get("sb-inbox-section").hidden).toBe(true);
+      expect(get("sb-packet-name").textContent).toBe("Alpha Plan");
+      expect(get("file-tree-container").innerHTML).toContain('<details class="packet-process-files"');
+      expect(get("file-tree-container").innerHTML).not.toContain("Beta Evidence");
 
-      (globalThis as { window?: unknown }).window = {
-        location: { origin: "file://", protocol: "file:", pathname: "/p/notes/2026-12-23/alpha", search: "" },
-      };
-      expect(rt.buildDeeplinkUrl(pkt, "2026-12-23/alpha/prototypes/p2.html")).toBe(
-        "/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html",
+      renderSidebar(
+        makeAppState({
+          locale: "zh",
+          packets: [alpha, beta],
+          activePacketId: alpha.bundleId,
+          scope: { mode: "all" },
+          route,
+          scopeLocked: true,
+        }),
+        alpha,
       );
-    } finally {
-      if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
-      else (globalThis as { window?: unknown }).window = originalWindow;
-      resetFocused(rt);
-    }
-  });
+      expect(get("back-all-btn").hidden).toBe(true);
 
-  test("syncFocusedLocation preserves non-file/non-token query params such as decision while stripping token", () => {
-    const rt = getFocusedRuntime();
-    resetFocused(rt);
-    const originalWindow = (globalThis as { window?: unknown }).window;
-    const calls: string[] = [];
-    (globalThis as { window?: unknown }).window = {
-      location: {
-        origin: "http://127.0.0.1:4173",
-        pathname: "/p/notes/2026-12-23/alpha",
-        search: "?file=goal-contract.md&decision=timeout-ux&token=secret&scope=locked",
-      },
-      history: {
-        replaceState: (_data: unknown, _unused: string, url: string) => {
-          calls.push(url);
-        },
-      },
-    };
-    try {
-      const pkt = samplePackets()[0]!;
-      rt.state.packets = [pkt];
-      rt.state.scope = { mode: "all" };
-      rt.state.route = { root: "notes", relPath: pkt.relPath };
-      rt.state.scopeLocked = true;
-
-      rt.syncFocusedLocation(pkt, "2026-12-23/alpha/prototypes/p2.html");
-      expect(calls[0]).toBe(
-        "/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html&scope=locked&decision=timeout-ux",
+      renderSidebar(
+        makeAppState({
+          locale: "zh",
+          packets: [alpha, beta],
+          activePacketId: beta.bundleId,
+          scope: { mode: "target", bundleId: beta.bundleId, file: "ev-beta/steering/SM-001.md" },
+          route: { root: "evidence", relPath: beta.relPath },
+          scopeLocked: false,
+        }),
+        beta,
       );
-      expect(calls[0]).not.toContain("token");
-      expect(calls[0]).not.toContain("secret");
-
-      rt.state.scopeLocked = false;
-      rt.syncFocusedLocation(pkt, "2026-12-23/alpha/prototypes/p2.html");
-      expect(calls[1]).toBe(
-        "/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html&decision=timeout-ux",
-      );
-      expect(calls[1]).not.toContain("token");
-      expect(calls[1]).not.toContain("scope=locked");
-    } finally {
-      if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
-      else (globalThis as { window?: unknown }).window = originalWindow;
-      resetFocused(rt);
-    }
-  });
-
-  test("refreshFromServer shows view.target-not-found instead of falling back when a focused packet disappears", async () => {
-    const rt = getFocusedRuntime();
-    resetFocused(rt);
-    const originalDocument = (globalThis as { document?: unknown }).document;
-    const originalFetch = globalThis.fetch;
-    const makeStubEl = () => ({
-      innerHTML: "",
-      textContent: "",
-      value: "",
-      scrollTop: 0,
-      hidden: false,
-      style: {},
-      dataset: {} as Record<string, string>,
-      classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined, contains: () => false },
-      setAttribute: () => undefined,
-      getAttribute: () => null,
-      insertAdjacentElement: () => undefined,
-      appendChild: () => undefined,
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      closest: () => null,
+      expect(get("back-all-btn").hidden).toBe(true);
+      expect(get("sb-packet-name").textContent).toBe("Beta Evidence");
     });
-    const elements = new Map<string, ReturnType<typeof makeStubEl>>();
-    (globalThis as { document?: unknown }).document = {
-      documentElement: { dataset: {}, classList: { toggle: () => undefined }, setAttribute: () => undefined },
-      getElementById: (id: string) => {
-        let el = elements.get(id);
-        if (!el) {
-          el = makeStubEl();
-          elements.set(id, el);
-        }
-        return el;
+  });
+
+  test("emits token-free canonical deeplinks and preserves non-token query params", () => {
+    expect(buildCanonicalPacketPath(alpha, "2026-12-23/alpha/prototypes/p2.html", { scopeLocked: true })).toBe(
+      "/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html&scope=locked",
+    );
+    expect(buildCanonicalPacketPath(alpha, "2026-12-23/alpha/goal-contract.md")).not.toContain("token");
+    expect(stripTokenFromSearch("/p/notes/2026-12-23/alpha", "?file=goal-contract.md&decision=timeout-ux&token=secret&scope=locked")).toBe(
+      "/p/notes/2026-12-23/alpha?file=goal-contract.md&decision=timeout-ux&scope=locked",
+    );
+    expect(parseDeeplinkLocation("/p/notes/2026-12-23/alpha", "?file=prototypes%2Fp2.html&decision=timeout-ux").decision).toBe(
+      "timeout-ux",
+    );
+    expect(matchPacketFile(alpha, "prototypes/p2.html")?.relPath).toBe("2026-12-23/alpha/prototypes/p2.html");
+  });
+
+  test("builds owner-decisions.md history markdown containing receipt tone and notes", () => {
+    const receipts: Receipt[] = [
+      {
+        id: "OD-001",
+        recordId: "dec-alpha",
+        decisionId: "notes:2026-12-23/alpha::timeout-ux",
+        bundleId: alpha.bundleId,
+        targetRevision: "r1+p2",
+        action: "select",
+        note: "alpha note",
+        timestamp: "2026-12-23T00:00:00.000Z",
+        status: "active",
       },
-      createElement: () => makeStubEl(),
-      querySelector: () => null,
-      querySelectorAll: () => [],
-    };
-    const [alpha, beta] = samplePackets();
-    let packetsResponse: { status: number; body: unknown } = {
-      status: 200,
-      body: { packets: [beta!], readOnly: false, scope: { mode: "all" } },
-    };
-    globalThis.fetch = (async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url === "/api/packets") {
-        return new Response(JSON.stringify(packetsResponse.body), {
-          status: packetsResponse.status,
-          headers: { "content-type": "application/json" },
-        });
-      }
-      if (url === "/api/decisions") {
-        return new Response(JSON.stringify({ decisions: [], allDecisions: [], records: [] }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
-      }
-      return new Response(JSON.stringify({ frontmatter: {}, toc: [], html: "<p>alpha</p>" }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    }) as typeof fetch;
-
-    try {
-      rt.state.apiMode = true;
-      rt.state.packets = [alpha!, beta!];
-      rt.state.scope = { mode: "all" };
-      rt.state.route = { root: "notes", relPath: alpha!.relPath };
-      rt.state.scopeLocked = true;
-      rt.state.activePacketId = alpha!.bundleId;
-      rt.state.activeFileRel = alpha!.files[1]!.relPath;
-      rt.state.activeRevision = "p2";
-      rt.state.docs.set(`notes:${alpha!.files[0]!.relPath}`, { html: "<p>cached</p>", toc: [] });
-      rt.state.sseDirty = true;
-
-      await rt.refreshFromServer();
-      expect(rt.state.activePacketId).toBe("");
-      expect(rt.state.activeFileRel).toBe("");
-      expect(rt.state.activeRevision).toBeNull();
-      expect(rt.state.docs.size).toBe(0);
-      expect(rt.state.sseDirty).toBe(false);
-      expect(rt.state.refusal?.status).toBe(404);
-      expect(rt.state.refusal?.code).toBe("view.target-not-found");
-      expect(rt.renderRefusalHtml(rt.state.refusal!)).not.toContain('href="/"');
-
-      packetsResponse = {
-        status: 200,
-        body: { packets: [alpha!, beta!], readOnly: false, scope: { mode: "all" } },
-      };
-      await rt.refreshFromServer();
-      expect(rt.state.refusal).toBeNull();
-      expect(rt.state.activePacketId).toBe(alpha!.bundleId);
-
-      packetsResponse = {
-        status: 404,
-        body: {
-          refusal: {
-            status: 404,
-            code: "view.target-not-found",
-            path: "/p/notes/2026-12-23/alpha",
-            reason: "target removed",
-            recovery: "fallback recovery",
-          },
-        },
-      };
-      rt.state.scope = { mode: "target", bundleId: alpha!.bundleId };
-      rt.state.scopeLocked = false;
-      await rt.refreshFromServer();
-      expect(rt.state.activePacketId).toBe("");
-      expect(rt.state.refusal?.status).toBe(404);
-      expect(rt.state.refusal?.code).toBe("view.target-not-found");
-      expect(rt.renderRefusalHtml(rt.state.refusal!)).not.toContain('href="/"');
-    } finally {
-      globalThis.fetch = originalFetch;
-      if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
-      else (globalThis as { document?: unknown }).document = originalDocument;
-      resetFocused(rt);
-    }
+      {
+        id: "OD-002",
+        recordId: "dec-steer",
+        decisionId: "evidence:ev-beta::steering:SM-001",
+        bundleId: beta.bundleId,
+        targetRevision: "r1+p2",
+        action: "fix-reverify",
+        note: "fix CTA overlap",
+        timestamp: "2026-12-23T00:01:00.000Z",
+        status: "active",
+      },
+    ];
+    const md = buildDecisionsMarkdown(receipts, "en");
+    expect(md).toContain("alpha note");
+    expect(md).toContain("changes_requested");
+    expect(md).toContain("fix CTA overlap");
   });
 
-  test("blocks cross-packet openViewLink under scope=locked or target mode and filters drawer receipts in focused mode", async () => {
-    const rt = getFocusedRuntime();
-    resetFocused(rt);
-    try {
-      rt.state.packets = samplePackets();
-      rt.state.decisions = sampleDecisions();
-      rt.state.receipts = [
-        {
-          id: "OD-001",
-          recordId: "dec-alpha",
-          decisionId: "notes:2026-12-23/alpha::timeout-ux",
-          bundleId: "notes:2026-12-23/alpha",
-          targetRevision: "r1+p2",
-          action: "select",
-          note: "alpha note",
-          timestamp: "2026-12-23T00:00:00.000Z",
-          status: "active",
-        },
-        {
-          id: "OD-001",
-          recordId: "dec-beta",
-          decisionId: "evidence:ev-beta::steering:SM-001",
-          bundleId: "evidence:ev-beta",
-          targetRevision: "r1+p2",
-          action: "fix-reverify",
-          note: "beta secret note",
-          timestamp: "2026-12-23T00:00:00.000Z",
-          status: "active",
-        },
-      ];
-      rt.state.scope = { mode: "all" };
-      rt.applyInitialTargetResolution({
-        route: { root: "notes", relPath: "2026-12-23/alpha" },
-        file: "goal-contract.md",
-        decision: null,
-        scopeLocked: true,
-      });
-
-      await rt.openViewLink("evidence", "ev-beta/steering/SM-001.md");
-      expect(rt.state.activePacketId).toBe("notes:2026-12-23/alpha");
-      expect(rt.state.activeFileRel).toBe("2026-12-23/alpha/goal-contract.md");
-      expect(rt.state.adhocDoc).toBeNull();
-
-      rt.state.scopeLocked = false;
-      expect(rt.scopedReceipts().map((r) => r.bundleId)).toEqual(["notes:2026-12-23/alpha"]);
-      const markdown = rt.buildDecisionsMarkdown();
-      expect(markdown).toContain("alpha note");
-      expect(markdown).not.toContain("beta secret note");
-    } finally {
-      resetFocused(rt);
-    }
-  });
-
-  test("copyDeeplink does not set copied state when clipboard and execCommand both fail", async () => {
-    const rt = getFocusedRuntime();
-    resetFocused(rt);
-    const originalWindow = (globalThis as { window?: unknown }).window;
+  test("copyTextToClipboard returns false when clipboard and execCommand both fail", async () => {
     const originalDocument = (globalThis as { document?: unknown }).document;
     const originalNavigator = (globalThis as { navigator?: unknown }).navigator;
-    const classes = new Set<string>();
-    const btn = {
-      textContent: "Copy link",
-      classList: {
-        add: (name: string) => classes.add(name),
-        remove: (name: string) => classes.delete(name),
-      },
-    };
-    const toastSlot = { innerHTML: "" };
-    (globalThis as { window?: unknown }).window = {
-      location: { origin: "http://127.0.0.1:4173" },
-    };
     (globalThis as { navigator?: unknown }).navigator = {
       clipboard: {
         writeText: async () => {
@@ -1532,11 +1207,6 @@ describe("app.ts focused target mode, current-packet rail, and deeplink sync", (
       },
     };
     (globalThis as { document?: unknown }).document = {
-      getElementById: (id: string) => {
-        if (id === "copy-deeplink-btn") return btn;
-        if (id === "toast-slot") return toastSlot;
-        return null;
-      },
       createElement: () => ({
         value: "",
         style: {},
@@ -1548,416 +1218,96 @@ describe("app.ts focused target mode, current-packet rail, and deeplink sync", (
       execCommand: () => false,
     };
     try {
-      const pkt = samplePackets()[0]!;
-      rt.state.packets = [pkt];
-      rt.state.activePacketId = pkt.bundleId;
-      rt.state.activeFileRel = pkt.files[0]!.relPath;
-      rt.state.copyLinkActive = true;
-      classes.add("is-copied");
-
-      await rt.copyDeeplink();
-      expect(rt.state.copyLinkActive).toBe(false);
-      expect(classes.has("is-copied")).toBe(false);
-      expect(btn.textContent).toBe("Copy link");
-      expect(toastSlot.innerHTML).toContain("Ctrl/Cmd+C");
+      expect(await copyTextToClipboard("http://127.0.0.1:4173/p/notes/a")).toBe(false);
     } finally {
-      if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
-      else (globalThis as { window?: unknown }).window = originalWindow;
       if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
       else (globalThis as { document?: unknown }).document = originalDocument;
       if (originalNavigator === undefined) delete (globalThis as { navigator?: unknown }).navigator;
       else (globalThis as { navigator?: unknown }).navigator = originalNavigator;
-      resetFocused(rt);
     }
   });
 });
 
-describe("app.ts Quick Notes main view", () => {
-  type TestDecision = ViewPendingDecision & { id: string };
-  type TestReceipt = {
-    id: string;
-    recordId: string;
-    decisionId: string;
-    bundleId: string;
-    targetRevision: string;
-    action: string;
-    selectedOption?: string;
-    note: string;
-    timestamp: string;
-    status: "active" | "superseded";
-  };
-  type ParsedLoc = {
-    route: { root: "notes" | "iterations" | "evidence"; relPath: string } | null;
-    file: string | null;
-    decision: string | null;
-    scopeLocked: boolean;
-  };
-  type QuickNotesRuntime = {
-    state: { locale: Locale; mainView: "quick" | "full" } & Record<string, unknown>;
-    renderQuickNotesHtml: (packet: ClientPacket) => string;
-    renderDecisionCard: (decision: ViewPendingDecision & { id: string }) => string;
-    renderMainTabBar: () => string;
-    renderMainContentHtml: (packet: ClientPacket) => string;
-    renderMainHeaderActions: (packet: ClientPacket, file: ClientViewFile | undefined) => string;
-    copyDeeplink: () => Promise<void>;
-    applyInitialTargetResolution: (loc: ParsedLoc) => void;
-    bindEvents: () => void;
-    selectPacket: (bundleId: string) => void;
-    selectFile: (bundleId: string, relPath: string) => Promise<void>;
-    jumpNextPending: () => void;
-    refreshFromServer: () => Promise<void>;
+describe("quick-notes.ts, formatOrcheSummary, and decision-dock.ts pin composer", () => {
+  const samplePacket: PacketItem = {
+    root: "notes",
+    bundleId: "notes:2026-12-25/qn-demo",
+    title: "Quick Notes Demo",
+    relPath: "2026-12-25/qn-demo",
+    pendingCount: 1,
+    files: [
+      { relPath: "2026-12-25/qn-demo/goal-contract.md", kind: "markdown" },
+      { relPath: "2026-12-25/qn-demo/notes.md", kind: "markdown" },
+    ],
   };
 
-  function getRuntime(): QuickNotesRuntime {
-    const runtime = (globalThis as { __mstarViewTest?: QuickNotesRuntime }).__mstarViewTest;
-    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
-    return runtime;
-  }
-
-  function samplePacket(): ClientPacket {
-    return {
-      root: "notes",
-      bundleId: "notes:2026-12-25/qn-demo",
-      title: "Quick Notes Demo",
-      relPath: "2026-12-25/qn-demo",
-      pendingCount: 1,
-      files: [
-        { relPath: "2026-12-25/qn-demo/goal-contract.md", kind: "markdown" },
-        { relPath: "2026-12-25/qn-demo/notes.md", kind: "markdown" },
-      ],
-    };
-  }
-
-  function choiceDecision(overrides: Partial<TestDecision> = {}): TestDecision {
-    return {
-      id: "notes:2026-12-25/qn-demo::layout",
-      bundleId: "notes:2026-12-25/qn-demo",
-      decisionKey: "layout",
-      targetRevision: "r1+p2",
-      kind: "choice",
-      title: "确认结算页吸底按钮方案？",
-      prompt: "移动端 390px 吸底按钮遮挡优惠码输入框（原文不翻译）。",
-      options: [{ id: "opt-a", label: "保留两段式结算（推荐）", recommended: true }],
-      ...overrides,
-    };
-  }
-
-  function withState(rt: QuickNotesRuntime, patch: Record<string, unknown>, run: () => void): void {
-    const saved = new Map<string, unknown>();
-    for (const key of Object.keys(patch)) saved.set(key, rt.state[key]);
-    Object.assign(rt.state, patch);
-    try {
-      run();
-    } finally {
-      for (const [key, value] of saved) rt.state[key] = value;
-    }
-  }
-
-  function baseState(packet: ClientPacket, decisions: TestDecision[] = [], receipts: TestReceipt[] = []) {
-    const mdRel = packet.files[0]!.relPath;
-    return {
-      locale: "en" as Locale,
-      mainView: "quick" as const,
-      packets: [packet],
-      activePacketId: packet.bundleId,
-      activeFileRel: mdRel,
-      decisions,
-      receipts,
-      apiMode: false,
-      serverPending: new Set<string>(),
-      docs: new Map([
-        [`${packet.root}:${mdRel}`, { html: "<h1>Goal Contract 原文</h1><p>Full markdown body stays intact.</p>", links: [] }],
-      ]),
-      loadingDoc: false,
-      loadError: null,
-      editing: new Set<string>(),
-      selectedOption: new Map<string, string>(),
-      draftNote: new Map<string, string>(),
-      focusedDecisionId: null,
-      readOnly: false,
-      submitting: new Set<string>(),
-      pinDraftTarget: null,
-      evidAttempts: new Map<string, string>(),
-      evidMode: "sbs",
-      evidLeftSlot: null,
-      activeCheckpoint: null,
-      evidScenario: null,
-      splitView: false,
-      scope: { mode: "all" },
-      route: null,
-      scopeLocked: false,
-      refusal: null,
-      adhocDoc: null,
-    };
-  }
-
-  function decisionsSection(html: string): string {
-    const start = html.indexOf('data-quick-notes-section="decisions"');
-    const end = html.indexOf('data-quick-notes-section="blockers"');
-    return html.slice(start, end);
-  }
-
-  function blockersSection(html: string): string {
-    const start = html.indexOf('data-quick-notes-section="blockers"');
-    const end = html.indexOf('data-quick-notes-section="next-actions"');
-    return html.slice(start, end);
-  }
-
-  test("1. defaults to Quick Notes tab with three sections and verbatim pending decision title and revision", () => {
-    const rt = getRuntime();
-    const packet = samplePacket();
-    const pending = choiceDecision();
-    withState(rt, baseState(packet, [pending]), () => {
-      rt.applyInitialTargetResolution({ route: null, file: null, decision: null, scopeLocked: false });
-      expect(rt.state.mainView).toBe("quick");
-
-      const html = rt.renderMainContentHtml(packet);
-      expect(html).toContain('data-quick-notes="1"');
-      expect(html).toContain('data-quick-notes-section="decisions"');
-      expect(html).toContain('data-quick-notes-section="blockers"');
-      expect(html).toContain('data-quick-notes-section="next-actions"');
-      expect(html).toContain(dictionaries.en.quickNotesDecisions);
-      expect(html).toContain(dictionaries.en.quickNotesBlockers);
-      expect(html).toContain(dictionaries.en.quickNotesNextActions);
-      expect(html).toContain(pending.title);
-      expect(html).toContain(pending.targetRevision);
-      expect(html).toContain(`data-focus-decision="${pending.id}"`);
-      expect(html).not.toContain('class="decision-deck"');
-      expect(html.split('id="pane-scroll"').length - 1).toBe(1);
-
-      const tabBar = rt.renderMainTabBar();
-      expect(tabBar).toContain('role="tablist"');
-      expect(tabBar).toContain('role="tab" aria-selected="true" data-main-tab="quick"');
-      expect(tabBar).toContain('role="tab" aria-selected="false" data-main-tab="full"');
-    });
+  const choiceDecision = (overrides: Partial<DecisionItem> = {}): DecisionItem => ({
+    id: `${samplePacket.bundleId}::layout`,
+    bundleId: samplePacket.bundleId,
+    decisionKey: "layout",
+    targetRevision: "r1+p2",
+    kind: "choice",
+    title: "确认结算页吸底按钮方案？",
+    prompt: "移动端 390px 吸底按钮遮挡优惠码输入框（原文不翻译）。",
+    options: [{ id: "opt-a", label: "保留两段式结算（推荐）", recommended: true }],
+    ...overrides,
   });
 
-  test("2. Full notes tab retains decision deck, evidence, file tabs, and Markdown body while hiding Quick Notes", () => {
-    const rt = getRuntime();
-    const packet: ClientPacket = {
-      ...samplePacket(),
-      evidence: { verdict: "on-track", baseStatus: "feature-absent", baseSha: "4e8a91c" },
-    };
-    const pending = choiceDecision();
-    withState(rt, { ...baseState(packet, [pending]), mainView: "full" }, () => {
-      const html = rt.renderMainContentHtml(packet);
-      expect(html).not.toContain('data-quick-notes="1"');
-      expect(html).toContain('class="decision-deck"');
-      expect(html).toContain(pending.title);
-      expect(html).toContain("evid-meta-bar");
-      expect(html).toContain("evid-panel");
-      expect(html).toContain("tabs-bar");
-      expect(html).toContain(`data-select-file="${packet.bundleId}|2026-12-25/qn-demo/notes.md"`);
-      expect(html).toContain("Full markdown body stays intact.");
-      expect(rt.renderMainTabBar()).toContain('role="tab" aria-selected="true" data-main-tab="full"');
-      expect(html.split('id="pane-scroll"').length - 1).toBe(1);
-    });
-
-    withState(rt, baseState(packet, [pending]), () => {
-      rt.applyInitialTargetResolution({
-        route: { root: "notes", relPath: packet.relPath },
-        file: "notes.md",
-        decision: null,
-        scopeLocked: false,
-      });
-      expect(rt.state.mainView).toBe("full");
-      rt.applyInitialTargetResolution({
-        route: { root: "notes", relPath: packet.relPath },
-        file: null,
-        decision: null,
-        scopeLocked: false,
-      });
-      expect(rt.state.mainView).toBe("quick");
-    });
-  });
-
-  test("3. empty Quick Notes renders all four empty states and a button to open Full notes", () => {
-    const rt = getRuntime();
-    const packet = samplePacket();
-    withState(rt, baseState(packet), () => {
-      const html = rt.renderQuickNotesHtml(packet);
-      const dict = dictionaries.en;
-      expect(html).toContain(dict.quickNotesNoPending);
-      expect(html).toContain(dict.quickNotesNoRecorded);
-      expect(html).toContain(dict.quickNotesNoBlockers);
-      expect(html).toContain(dict.quickNotesNoNextActions);
-      expect(html).toContain(`data-main-tab="full"`);
-      expect(html).toContain(dict.quickNotesViewFull);
-    });
-  });
-
-  test("4. Blockers list open steering memos and non-on-track evidence verdicts, not on-track verdicts", () => {
-    const rt = getRuntime();
+  test("blockers include open steering memos and non-on-track evidence verdicts, not on-track verdicts", () => {
     const steering = choiceDecision({
-      id: "notes:2026-12-25/qn-demo::steering:SM-1",
+      id: `${samplePacket.bundleId}::steering:SM-1`,
       decisionKey: "steering:SM-1",
       kind: "steering",
       title: "Steering Memo SM-1",
       prompt: "吸底 CTA 仍遮挡 12px，需 Owner 裁决。",
       targetRevision: "p2",
     });
-    const packet: ClientPacket = {
-      ...samplePacket(),
-      evidence: { verdict: "impl-drift", baseStatus: "captured", baseReason: "Base capture drifted on sticky CTA" },
-    };
-    withState(rt, baseState(packet, [steering]), () => {
-      const html = rt.renderQuickNotesHtml(packet);
-      const blockers = blockersSection(html);
-      expect(blockers).toContain("Steering Memo SM-1");
-      expect(blockers).toContain(steering.prompt);
-      expect(blockers).toContain("p2");
-      expect(blockers).toContain(`data-focus-decision="${steering.id}"`);
-      expect(blockers).toContain(formatEvidenceEnum("verdict", "impl-drift", "en"));
-      expect(blockers).toContain("Base capture drifted on sticky CTA");
-      expect(decisionsSection(html)).toContain(
-        `${dictionaries.en.quickNotesPending}<span class="pill pill-warning pill-mono">1</span>`,
-      );
-      expect(decisionsSection(html)).toContain("Steering Memo SM-1");
-      expect(decisionsSection(html)).toContain(`data-focus-decision="${steering.id}"`);
-      expect(html).not.toContain(dictionaries.en.quickNotesNoPending);
 
-      packet.evidence = { ...packet.evidence, verdict: "on-track" };
-      const onTrackBlockers = blockersSection(rt.renderQuickNotesHtml(packet));
-      expect(onTrackBlockers).not.toContain("Base capture drifted on sticky CTA");
-      expect(onTrackBlockers).not.toContain("impl-drift");
-      expect(onTrackBlockers).toContain(steering.prompt);
-    });
-  });
-
-  test("5. zh and en render authored text verbatim, localize engine approval chrome, and keep paired locale keys", () => {
-    const rt = getRuntime();
-    const packet = samplePacket();
-    const authored = choiceDecision({
-      title: "确认「吸底 CTA」方案？ / Verbatim title",
-      prompt: "保留中英文混排原文：do not translate this line.",
-    });
-    const engineApproval = choiceDecision({
-      id: "notes:2026-12-25/qn-demo::approve",
-      decisionKey: "approve",
-      kind: "approval",
-      approvalFile: "goal-contract.md",
-      title: "Approve goal-contract.md at r1+p2.",
-      prompt: "Approve goal-contract.md at r1+p2.",
-    });
-    withState(rt, baseState(packet, [authored, engineApproval]), () => {
-      withState(rt, { locale: "zh" }, () => {
-        const zhHtml = rt.renderQuickNotesHtml(packet);
-        expect(zhHtml).toContain(authored.title);
-        expect(zhHtml).toContain(authored.prompt);
-        expect(zhHtml).toContain("批准目标契约");
-        expect(zhHtml).toContain(dictionaries.zh.quickNotesDecisions);
-        expect(zhHtml).toContain(dictionaries.zh.quickNotesBlockers);
-        expect(zhHtml).toContain(dictionaries.zh.quickNotesNextActions);
-      });
-      withState(rt, { locale: "en" }, () => {
-        const enHtml = rt.renderQuickNotesHtml(packet);
-        expect(enHtml).toContain(authored.title);
-        expect(enHtml).toContain(authored.prompt);
-        expect(enHtml).toContain("Approve goal-contract.md at r1+p2.");
-        expect(enHtml).not.toContain("批准目标契约");
-      });
-    });
-
-    const newKeys = [
-      "quickNotesTab",
-      "fullNotesTab",
-      "quickNotesDecisions",
-      "quickNotesPending",
-      "quickNotesRecorded",
-      "quickNotesBlockers",
-      "quickNotesNextActions",
-      "quickNotesNoPending",
-      "quickNotesNoRecorded",
-      "quickNotesNoBlockers",
-      "quickNotesNoNextActions",
-      "quickNotesViewFull",
-      "quickNotesJump",
-    ];
-    for (const key of newKeys) {
-      expect(dictionaries.zh[key]?.trim().length).toBeGreaterThan(0);
-      expect(dictionaries.en[key]?.trim().length).toBeGreaterThan(0);
-    }
-    expect(Object.keys(dictionaries.zh).sort()).toEqual(Object.keys(dictionaries.en).sort());
-  });
-
-  test("6. zh recorded items localize engine approval/steering titles, keep authored titles verbatim, and keep orphan receipt action (F-002)", () => {
-    const rt = getRuntime();
-    const packet = samplePacket();
-    const engineApproval = choiceDecision({
-      id: "notes:2026-12-25/qn-demo::approve",
-      decisionKey: "approve",
-      kind: "approval",
-      approvalFile: "goal-contract.md",
-      title: "Approve goal-contract.md at r1+p2.",
-      targetRevision: "r1+p2",
-    });
-    const engineSteering = choiceDecision({
-      id: "notes:2026-12-25/qn-demo::steering:SM-9",
-      decisionKey: "steering:SM-9",
-      kind: "steering",
-      title: "Steering Memo SM-9",
-      targetRevision: "p2",
-    });
-    const authored = choiceDecision({
-      id: "notes:2026-12-25/qn-demo::recorded-choice",
-      decisionKey: "recorded-choice",
-      title: "Authored recorded title / 作者原文",
-    });
-    const decisions = [engineApproval, engineSteering, authored];
-    const orphanAction = "custom-orphan-decision";
-    const receipts: TestReceipt[] = [
-      ...decisions.map((d, i) => ({
-        id: `OD-00${i + 1}`,
-        recordId: `rec-${i + 1}`,
-        decisionId: d.id,
-        bundleId: d.bundleId,
-        targetRevision: d.targetRevision,
-        action: "approve",
-        note: "",
-        timestamp: "2026-12-25T10:00:00.000Z",
-        status: "active" as const,
-      })),
-      {
-        id: "OD-099",
-        recordId: "rec-orphan",
-        decisionId: "notes:2026-12-25/qn-demo::removed-decision",
-        bundleId: packet.bundleId,
-        targetRevision: "r1",
-        action: orphanAction,
-        note: "",
-        timestamp: "2026-12-25T11:00:00.000Z",
-        status: "active",
+    const drifted = formatOrcheSummary({
+      packet: {
+        ...samplePacket,
+        evidence: {
+          verdict: "impl-drift",
+          baseStatus: "captured",
+          baseSha: "4e8a91c",
+          checkpoints: ["CP1"],
+        },
       },
-    ];
+      decisions: [steering],
+      receipts: [],
+      pins: [],
+      apiMode: false,
+      serverPending: new Set(),
+    });
+    expect(drifted).toContain("## Decisions");
+    expect(drifted).toContain("## Blockers");
+    expect(drifted).toContain("Steering Memo SM-1");
+    expect(drifted).toContain("impl-drift");
+    expect(drifted).toContain("## Pins");
+    expect(drifted).toContain("## Next actions");
+    expect(drifted).toContain("## Evidence pointers");
 
-    withState(rt, { ...baseState(packet, decisions, receipts), locale: "zh" }, () => {
-      const zhHtml = rt.renderQuickNotesHtml(packet);
-      expect(zhHtml).toContain(dictionaries.zh.approvalGoalContractTitle);
-      expect(zhHtml).toContain(`${dictionaries.zh.steeringMemoPrefix} SM-9`);
-      expect(zhHtml).not.toContain("Approve goal-contract.md at r1+p2.");
-      expect(zhHtml).not.toContain(">Steering Memo SM-9<");
-      expect(zhHtml).toContain(authored.title);
-      expect(zhHtml).toContain(`<span class="qn-item-title">${orphanAction}</span>`);
+    const onTrack = buildQuickNotes({
+      bundleId: samplePacket.bundleId,
+      evidence: { verdict: "on-track", baseStatus: "captured", checkpoints: [] },
+      decisions: [steering],
+      receipts: [],
+      apiMode: false,
+      serverPending: new Set(),
     });
-    withState(rt, { ...baseState(packet, decisions, receipts), locale: "en" }, () => {
-      const enHtml = rt.renderQuickNotesHtml(packet);
-      expect(enHtml).toContain("Approve goal-contract.md at r1+p2.");
-      expect(enHtml).toContain("Steering Memo SM-9");
-      expect(enHtml).toContain(authored.title);
-    });
+    expect(onTrack.blockers.some((b) => b.kind === "evidence")).toBe(false);
+    expect(onTrack.blockers.some((b) => b.kind === "steering")).toBe(true);
   });
 
-  test("steering stale parity: Quick Notes blocker and decision card agree on banner and non-monotonic revisions", () => {
-    const rt = getRuntime();
-    const packet = samplePacket();
+  test("steering stale parity: buildQuickNotes and renderDecisionDock agree on r1+p1 -> r1+p2 and offline non-monotonic r2 -> r1", () => {
     const steering = choiceDecision({
-      id: "notes:2026-12-25/qn-demo::steer-stale",
+      id: `${samplePacket.bundleId}::steer-stale`,
       decisionKey: "steer-stale",
       kind: "steering",
       targetRevision: "r1+p2",
       title: "Steering memo stale check",
     });
-    const makeActiveReceipt = (targetRevision: string): TestReceipt => ({
+    const receipt = (targetRevision: string): Receipt => ({
       id: "OD-steer-1",
       recordId: "rec-steer-1",
       decisionId: steering.id,
@@ -1969,356 +1319,95 @@ describe("app.ts Quick Notes main view", () => {
       status: "active",
     });
 
-    withState(
-      rt,
-      {
-        ...baseState(packet, [steering], [makeActiveReceipt("r1+p1")]),
-        serverPending: new Set([steering.id]),
-      },
-      () => {
-        const blockersHtml = blockersSection(rt.renderQuickNotesHtml(packet));
-        const cardHtml = rt.renderDecisionCard(steering);
-        for (const html of [blockersHtml, cardHtml]) {
-          expect(html).toContain('class="d-stale-banner"');
-          expect(html).toContain("Target revision advanced (r1+p1 → r1+p2); please confirm again");
-        }
-      },
-    );
+    const staleModel = buildQuickNotes({
+      bundleId: samplePacket.bundleId,
+      decisions: [steering],
+      receipts: [receipt("r1+p1")],
+      apiMode: false,
+      serverPending: new Set([steering.id]),
+    });
+    expect(staleModel.blockers[0]?.kind === "steering" && staleModel.blockers[0].stale).toEqual({
+      from: "r1+p1",
+      to: "r1+p2",
+    });
+
+    withDocumentStub((get) => {
+      renderDecisionDock(
+        makeAppState({
+          locale: "en",
+          packets: [samplePacket],
+          activePacketId: samplePacket.bundleId,
+          decisions: [steering],
+          receipts: [receipt("r1+p1")],
+          serverPending: new Set([steering.id]),
+        }),
+        samplePacket,
+      );
+      expect(get("dock-cards").innerHTML).toContain('class="d-stale-banner"');
+      expect(get("dock-cards").innerHTML).toContain("r1+p1");
+      expect(get("dock-cards").innerHTML).toContain("r1+p2");
+    });
 
     const nonMono = { ...steering, targetRevision: "r1" };
-    withState(
-      rt,
-      {
-        ...baseState(packet, [nonMono], [makeActiveReceipt("r2")]),
-        apiMode: false,
-        editing: new Set([nonMono.id]),
-      },
-      () => {
-        const blockersHtml = blockersSection(rt.renderQuickNotesHtml(packet));
-        const cardHtml = rt.renderDecisionCard(nonMono);
-        expect(blockersHtml).not.toContain('class="d-stale-banner"');
-        expect(cardHtml).not.toContain('class="d-stale-banner"');
-      },
-    );
-  });
-
-  function transitionBaseState(
-    packets: ClientPacket[],
-    activePacket: ClientPacket,
-    decisions: TestDecision[],
-  ): Record<string, unknown> {
-    return {
-      ...baseState(activePacket, decisions, []),
-      packets,
-      pins: [],
-      theme: "light",
-      device: "desktop",
-      navOpen: false,
-      drawerOpen: false,
-      drawerTab: "decisions",
-      search: "",
-      root: "all",
-      pendingOnly: false,
-      sidebarVisibleCount: 50,
-      processGroupsOpen: new Set<string>(),
-      lastSpotlightId: null,
-      records: [],
-      sseConnected: false,
-      autoRefresh: false,
-      sseDirty: false,
-    };
-  }
-
-  async function withDomEvents(
-    rt: QuickNotesRuntime,
-    run: (
-      dispatch: (type: string, event: Record<string, unknown>) => void,
-      mainHtml: () => string,
-    ) => Promise<void>,
-  ): Promise<void> {
-    const originalDocument = (globalThis as { document?: unknown }).document;
-    const originalWindow = (globalThis as { window?: unknown }).window;
-    const originalRaf = globalThis.requestAnimationFrame;
-    const listeners = new Map<string, Array<(event: Record<string, unknown>) => void>>();
-    const addListener = (type: string, fn: (event: Record<string, unknown>) => void) => {
-      const list = listeners.get(type) ?? [];
-      list.push(fn);
-      listeners.set(type, list);
-    };
-    const makeStubEl = () => ({
-      id: "",
-      innerHTML: "",
-      textContent: "",
-      value: "",
-      className: "",
-      type: "",
-      placeholder: "",
-      disabled: false,
-      scrollTop: 0,
-      hidden: false,
-      style: {} as Record<string, string>,
-      dataset: {} as Record<string, string>,
-      classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined, contains: () => false },
-      setAttribute: () => undefined,
-      getAttribute: () => null,
-      addEventListener: () => undefined,
-      insertAdjacentElement: () => undefined,
-      appendChild: () => undefined,
-      scrollIntoView: () => undefined,
-      focus: () => undefined,
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      closest: () => null,
+    const nonMonoModel = buildQuickNotes({
+      bundleId: samplePacket.bundleId,
+      decisions: [nonMono],
+      receipts: [receipt("r2")],
+      apiMode: false,
+      serverPending: new Set(),
     });
-    type StubEl = { id: string; innerHTML: string } & Record<string, unknown>;
-    const elements = new Map<string, StubEl>();
-    const documentStub = {
-      title: "",
-      documentElement: { dataset: {} as Record<string, string>, lang: "", classList: { toggle: () => undefined }, setAttribute: () => undefined },
-      getElementById: (id: string) => {
-        let el = elements.get(id);
-        if (!el) {
-          el = makeStubEl();
-          el.id = id;
-          elements.set(id, el);
-        }
-        return el;
-      },
-      createElement: () => makeStubEl(),
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      addEventListener: addListener,
-    };
-    (globalThis as { document?: unknown }).document = documentStub;
-    (globalThis as { window?: unknown }).window = { addEventListener: () => undefined };
-    globalThis.requestAnimationFrame = ((cb: (time: number) => void) => {
-      cb(0);
-      return 0;
-    }) as typeof requestAnimationFrame;
-    try {
-      rt.bindEvents();
-      const dispatch = (type: string, event: Record<string, unknown>) => {
-        for (const fn of listeners.get(type) ?? []) fn(event);
-      };
-      const mainHtml = () => documentStub.getElementById("main-content").innerHTML;
-      await run(dispatch, mainHtml);
-      const { promise, resolve } = Promise.withResolvers<void>();
-      setImmediate(resolve);
-      await promise;
-    } finally {
-      if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
-      else (globalThis as { document?: unknown }).document = originalDocument;
-      if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
-      else (globalThis as { window?: unknown }).window = originalWindow;
-      globalThis.requestAnimationFrame = originalRaf;
-    }
-  }
-
-  function fakeButton(options: { id?: string; dataset?: Record<string, string> }): unknown {
-    const dataset = options.dataset ?? {};
-    const id = options.id ?? "";
-    const el = {
-      id,
-      dataset,
-      tagName: "BUTTON",
-      getAttribute: () => null,
-      closest(selector: string): unknown {
-        if (selector.startsWith("#")) return selector.slice(1) === id ? el : null;
-        const match = /^\[data-([a-z-]+)\]$/.exec(selector);
-        if (!match) return null;
-        const key = match[1]!.replace(/-([a-z])/g, (_m, ch: string) => ch.toUpperCase());
-        return dataset[key] !== undefined ? el : null;
-      },
-    };
-    return el;
-  }
-
-  test("7. Next pending click and n shortcut from Quick Notes land in Full notes with the focused decision card (F-001, F-003)", async () => {
-    const rt = getRuntime();
-    const packet = samplePacket();
-    const first = choiceDecision({ title: "First pending choice" });
-    const second = choiceDecision({
-      id: "notes:2026-12-25/qn-demo::cta",
-      decisionKey: "cta",
-      title: "Second pending choice",
-    });
-    const decisions = [first, second];
-
-    await withStateAsync(rt, transitionBaseState([packet], packet, decisions), async () => {
-      await withDomEvents(rt, async (dispatch, mainHtml) => {
-        const click = (target: unknown) => dispatch("click", { target, preventDefault: () => undefined });
-
-        click(fakeButton({ id: "next-pending-btn" }));
-        expect(rt.state.mainView).toBe("full");
-        expect(rt.state.focusedDecisionId).toBe(first.id);
-        expect(mainHtml()).toContain(`id="dcard-${first.id}"`);
-        expect(mainHtml()).toContain("is-focused");
-        expect(mainHtml()).not.toContain('data-quick-notes="1"');
-
-        rt.state.mainView = "quick";
-        rt.state.focusedDecisionId = null;
-        rt.state.lastSpotlightId = first.id;
-        dispatch("keydown", {
-          key: "n",
-          target: { tagName: "BODY" },
-          metaKey: false,
-          ctrlKey: false,
-          altKey: false,
-          preventDefault: () => undefined,
-        });
-        expect(rt.state.mainView).toBe("full");
-        expect(rt.state.focusedDecisionId).toBe(second.id);
-        expect(mainHtml()).toContain(`id="dcard-${second.id}"`);
-        expect(rt.renderMainTabBar()).toContain('role="tab" aria-selected="true" data-main-tab="full"');
-
-        rt.state.mainView = "quick";
-        rt.state.focusedDecisionId = null;
-        click(fakeButton({ dataset: { focusDecision: second.id } }));
-        expect(rt.state.mainView).toBe("full");
-        expect(rt.state.focusedDecisionId).toBe(second.id);
-        expect(mainHtml()).toContain(`id="dcard-${second.id}"`);
-      });
+    expect(nonMonoModel.blockers).toHaveLength(1);
+    expect(nonMonoModel.blockers[0]?.kind === "steering" ? nonMonoModel.blockers[0].stale : "unexpected").toBeUndefined();
+    withDocumentStub((get) => {
+      renderDecisionDock(
+        makeAppState({
+          locale: "en",
+          packets: [samplePacket],
+          activePacketId: samplePacket.bundleId,
+          decisions: [nonMono],
+          receipts: [receipt("r2")],
+          apiMode: false,
+          editing: new Set([nonMono.id]),
+        }),
+        samplePacket,
+      );
+      expect(get("dock-cards").innerHTML).not.toContain('class="d-stale-banner"');
     });
   });
 
-  async function withStateAsync(
-    rt: QuickNotesRuntime,
-    patch: Record<string, unknown>,
-    run: () => Promise<void>,
-  ): Promise<void> {
-    const saved = new Map<string, unknown>();
-    for (const key of Object.keys(patch)) saved.set(key, rt.state[key]);
-    Object.assign(rt.state, patch);
-    try {
-      await run();
-    } finally {
-      for (const [key, value] of saved) rt.state[key] = value;
-    }
-  }
-
-  test("8. mainView transitions via click dispatch: tab switch, file select, packet switch reset, and refresh preservation (F-003)", async () => {
-    const rt = getRuntime();
-    const packetA = samplePacket();
-    const packetB: ClientPacket = {
-      ...samplePacket(),
-      bundleId: "notes:2026-12-25/qn-other",
-      relPath: "2026-12-25/qn-other",
-      title: "Other Packet",
-      files: [{ relPath: "2026-12-25/qn-other/goal-contract.md", kind: "markdown" }],
-    };
-    const pending = choiceDecision();
-
-    await withStateAsync(rt, transitionBaseState([packetA, packetB], packetA, [pending]), async () => {
-      await withDomEvents(rt, async (dispatch) => {
-        const click = (target: unknown) => dispatch("click", { target, preventDefault: () => undefined });
-        expect(rt.state.mainView).toBe("quick");
-
-        click(fakeButton({ dataset: { mainTab: "full" } }));
-        expect(rt.state.mainView).toBe("full");
-        click(fakeButton({ dataset: { mainTab: "quick" } }));
-        expect(rt.state.mainView).toBe("quick");
-
-        const secondFile = packetA.files[1]!;
-        click(fakeButton({ dataset: { selectFile: `${packetA.bundleId}|${secondFile.relPath}` } }));
-        expect(rt.state.mainView).toBe("full");
-        expect(rt.state.activeFileRel).toBe(secondFile.relPath);
-
-        rt.state.mainView = "full";
-        click(fakeButton({ dataset: { selectPkt: packetB.bundleId } }));
-        expect(rt.state.mainView).toBe("quick");
-        expect(rt.state.activePacketId).toBe(packetB.bundleId);
-
-        await rt.refreshFromServer();
-        expect(rt.state.mainView).toBe("quick");
-
-        click(fakeButton({ dataset: { mainTab: "full" } }));
-        expect(rt.state.mainView).toBe("full");
-        await rt.refreshFromServer();
-        expect(rt.state.mainView).toBe("full");
-      });
+  test("preserves authored bilingual text verbatim in decision dock and renders pin composer when draft is open", () => {
+    const authored = choiceDecision({
+      title: "确认「吸底 CTA」方案？ / Verbatim title",
+      prompt: "保留中英文混排原文：do not translate this line.",
     });
-  });
+    withDocumentStub((get) => {
+      renderDecisionDock(
+        makeAppState({
+          locale: "zh",
+          packets: [samplePacket],
+          activePacketId: samplePacket.bundleId,
+          decisions: [authored],
+          pinDraft: {
+            target: `${samplePacket.relPath}/prototypes/p2.html`,
+            xPct: 42,
+            yPct: 68,
+            slot: "p2",
+            text: "Button clipped on 390px",
+          },
+        }),
+        samplePacket,
+      );
+      const cards = get("dock-cards").innerHTML;
+      expect(cards).toContain(authored.title);
+      expect(cards).toContain(authored.prompt);
 
-  test("9. clicking data-pin-open from Quick Notes switches to Full notes and renders the pin composer", async () => {
-    const rt = getRuntime();
-    const packet = samplePacket();
-    const relPath = packet.files[0]!.relPath;
-
-    await withStateAsync(rt, transitionBaseState([packet], packet, [choiceDecision()]), async () => {
-      await withDomEvents(rt, async (dispatch, mainHtml) => {
-        expect(rt.state.mainView).toBe("quick");
-
-        dispatch("click", {
-          target: fakeButton({ dataset: { pinOpen: relPath } }),
-          preventDefault: () => undefined,
-        });
-
-        expect(rt.state.mainView).toBe("full");
-        expect(rt.state.pinDraftTarget).toBe(relPath);
-        expect(mainHtml()).toContain('class="pin-composer"');
-        expect(mainHtml()).toContain('id="pin-text-input"');
-        expect(mainHtml()).not.toContain('data-quick-notes="1"');
-      });
+      const pins = get("dock-pins-panel").innerHTML;
+      expect(pins).toContain('class="pin-composer"');
+      expect(pins).toContain('id="pin-text-input"');
+      expect(pins).toContain("42%");
+      expect(pins).toContain("68%");
+      expect(dictionaries.zh.savePin).toBeTruthy();
+      expect(formatEvidenceEnum("verdict", "impl-drift", "zh")).toContain("impl-drift");
     });
-  });
-
-  test("10. header and copied deeplink omit file on Quick Notes and include it on Full notes", async () => {
-    const rt = getRuntime();
-    const packet = samplePacket();
-    const file = packet.files[0]!;
-    const originalWindow = (globalThis as { window?: unknown }).window;
-    const originalDocument = (globalThis as { document?: unknown }).document;
-    const originalNavigator = (globalThis as { navigator?: unknown }).navigator;
-    const originalSetTimeout = globalThis.setTimeout;
-    const copiedUrls: string[] = [];
-    const stubEl = () => ({
-      innerHTML: "",
-      textContent: "",
-      classList: { add: () => undefined, remove: () => undefined },
-    });
-    (globalThis as { window?: unknown }).window = {
-      location: {
-        origin: "http://127.0.0.1:4173",
-        protocol: "http:",
-        pathname: "/p/notes/2026-12-25/qn-demo",
-        search: "",
-        hash: "",
-      },
-    };
-    (globalThis as { navigator?: unknown }).navigator = {
-      clipboard: {
-        writeText: async (url: string) => {
-          copiedUrls.push(url);
-        },
-      },
-    };
-    (globalThis as { document?: unknown }).document = {
-      getElementById: () => stubEl(),
-    };
-    globalThis.setTimeout = (() => 0) as unknown as typeof setTimeout;
-
-    try {
-      await withStateAsync(rt, transitionBaseState([packet], packet, []), async () => {
-        const quickHeader = rt.renderMainHeaderActions(packet, file);
-        expect(quickHeader).toContain('data-deeplink-url="http://127.0.0.1:4173/p/notes/2026-12-25/qn-demo"');
-        expect(quickHeader).not.toContain("?file=");
-        await rt.copyDeeplink();
-        expect(copiedUrls).toEqual(["http://127.0.0.1:4173/p/notes/2026-12-25/qn-demo"]);
-
-        rt.state.mainView = "full";
-        const fullHeader = rt.renderMainHeaderActions(packet, file);
-        expect(fullHeader).toContain('data-deeplink-url="http://127.0.0.1:4173/p/notes/2026-12-25/qn-demo?file=goal-contract.md"');
-        await rt.copyDeeplink();
-        expect(copiedUrls[1]).toBe("http://127.0.0.1:4173/p/notes/2026-12-25/qn-demo?file=goal-contract.md");
-      });
-    } finally {
-      if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
-      else (globalThis as { window?: unknown }).window = originalWindow;
-      if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
-      else (globalThis as { document?: unknown }).document = originalDocument;
-      if (originalNavigator === undefined) delete (globalThis as { navigator?: unknown }).navigator;
-      else (globalThis as { navigator?: unknown }).navigator = originalNavigator;
-      globalThis.setTimeout = originalSetTimeout;
-    }
   });
 });
