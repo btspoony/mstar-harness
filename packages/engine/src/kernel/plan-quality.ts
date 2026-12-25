@@ -595,6 +595,7 @@ function goalTraceViolations(
   let declaredPrototype = "";
   let prototypeConfirmed = false;
   let declaredSurface = "";
+  let declaredRolloutSafety = "";
   try {
     const doc = parseDocumentFrontmatter(frontmatter, "plan");
     if (typeof doc.goal_contract_revision === "string" && doc.goal_contract_revision.trim() !== "") {
@@ -605,6 +606,7 @@ function goalTraceViolations(
     declaredPrototype = typeof doc.prototype_revision === "string" ? doc.prototype_revision.trim() : "";
     prototypeConfirmed = doc.prototype_confirmation === "owner-confirmed";
     declaredSurface = typeof doc.verification_surface === "string" ? doc.verification_surface : "";
+    declaredRolloutSafety = typeof doc.rollout_safety === "string" ? doc.rollout_safety : "";
   } catch {
     // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - The schema refusal owns an unreadable fence.
   }
@@ -622,6 +624,7 @@ function goalTraceViolations(
   }
   const declaredIds = new Set<string>();
   const covered = new Set<string>();
+  const evidenceTypes = new Set<string>();
   let headerValid = false;
   let visualRows = 0;
   if (table === null) {
@@ -750,6 +753,7 @@ function goalTraceViolations(
           ),
         );
       } else {
+        evidenceTypes.add(evidence);
         // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A visual criterion names the confirmed
         // prototype revision it is judged against, so a capture is never judged against plan prose; every other
         // criterion records N/A in the same column.
@@ -839,6 +843,67 @@ function goalTraceViolations(
           `add a criterion row serving ${goal}, or remove ${goal} from the Goal Contract during Prepare`,
         ),
       );
+    }
+    // see docs/adr/implemented/process/2026-12-25-blackbox-contract-e2e-testing.md - Enforce declared rollout_safety
+    // against parsed AC evidence types and explicit rollback / Ability-to-Fail obligations.
+    const bodyText = trace.visible.join("\n");
+    if (declaredRolloutSafety === "feature-flagged") {
+      if (!evidenceTypes.has("hermetic-e2e") && !evidenceTypes.has("contract-integration")) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.rollout-safety.evidence",
+            `rollout_safety "feature-flagged" requires at least one hermetic-e2e or contract-integration criterion covering the flagged path and default-off isolation`,
+            `add a hermetic-e2e or contract-integration row to ## Acceptance Criteria, or change rollout_safety to match the declared verification`,
+          ),
+        );
+      }
+    } else if (declaredRolloutSafety === "reversible-migration") {
+      if (!evidenceTypes.has("contract-integration")) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.rollout-safety.evidence",
+            `rollout_safety "reversible-migration" requires at least one contract-integration criterion across the old/new boundary`,
+            `add a contract-integration row to ## Acceptance Criteria, or update rollout_safety`,
+          ),
+        );
+      }
+      if (!/\brollback\b/i.test(bodyText)) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.rollout-safety.evidence",
+            `rollout_safety "reversible-migration" requires a documented rollback probe in the plan body`,
+            `describe the rollback probe in Architecture, Verification Checkpoints, Async Verification, or an AC Definition`,
+          ),
+        );
+      }
+    } else if (declaredRolloutSafety === "irreversible-contract") {
+      if (!evidenceTypes.has("contract-integration") || !evidenceTypes.has("hermetic-e2e")) {
+        const missing = [
+          ...(!evidenceTypes.has("contract-integration") ? ["contract-integration"] : []),
+          ...(!evidenceTypes.has("hermetic-e2e") ? ["hermetic-e2e"] : []),
+        ].join(" and ");
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.rollout-safety.evidence",
+            `rollout_safety "irreversible-contract" requires both contract-integration and hermetic-e2e criteria (missing: ${missing})`,
+            `add ${missing} rows to ## Acceptance Criteria, or lower rollout_safety only if rollback is genuinely reversible`,
+          ),
+        );
+      }
+      if (!/\bability[- ]to[- ]fail\b/i.test(bodyText)) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.rollout-safety.evidence",
+            `rollout_safety "irreversible-contract" requires an explicit Ability-to-Fail proof plan in the plan body`,
+            `document the Ability-to-Fail proof (deliberate broken variant turning the contract red before passing) in the plan body`,
+          ),
+        );
+      }
     }
   }
   // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A task number addresses exactly one block: a

@@ -1,6 +1,6 @@
 # ADR: Invert default testing pyramid to tamper-locked black-box contracts and hermetic E2E
 
-Status: implemented — white-box same-source unit mirrors dominated the suite without preventing integration drift; default verification now centers on tamper-locked black-box contract tests, local hermetic E2E, deterministic static constraints, and `rollout_safety` tiering, with zero-mock pure-core `invariant-unit` as an explicit exception.
+Status: implemented — inverted verification protocol, three-tier `Evidence type` enum, enforced `rollout_safety` matrix, `AGENTS.md`, and `/codebase-test-rebalance` are active; automated `lock-tests`/`unlock-tests` CLI verbs, default-on hook enforcement, and CI diff-gate remain planned follow-up work.
 Date: 2026-12-25
 
 ## Problem
@@ -32,9 +32,9 @@ Generic `test` is removed rather than aliased so plan lock and review seats imme
 
 Non-trivial behavioral changes default to pre-written failing black-box contracts locked before implementation begins:
 
-- **Lock:** `mstar verify lock-tests` records the protected test paths in `{HARNESS_DIR}/locked-paths.json` (`.mstar/locked-paths.json` in default layout).
-- **Enforcement:** Hook-backed hosts block edits to locked test paths during implementation via `hooks/mstar-write-gate.mjs` (source `hooks/src/mstar-write-gate.ts`); hookless hosts and PRs are covered by the symmetric CI diff-gate.
-- **Recovery:** When a contract genuinely changes or a pre-written test is proven wrong, operators unlock explicitly via `mstar verify unlock-tests --reason <text>`, which appends an audited entry under `unlocked_records` in `locked-paths.json`. Hand-editing lock state or silently weakening a locked test during implementation is forbidden; trivial and docs-only changes remain exempt.
+- **Lock (active today):** Opt-in via `.mstar/locked-paths.json` (or `MSTAR_LOCKED_PATHS`) read by `hooks/mstar-write-gate.mjs` (source `hooks/src/mstar-write-gate.ts`). Automated `mstar verify lock-tests` activation is planned in the follow-up runtime PR.
+- **Enforcement:** Hook-backed hosts block edits to listed locked paths during implementation via `hooks/mstar-write-gate.mjs` (returning inactive when the manifest and env var are absent). A symmetric CI diff-gate for hookless hosts and PRs is planned in the follow-up lint PR.
+- **Recovery:** Today, unlock by clearing `MSTAR_LOCKED_PATHS` or updating `.mstar/locked-paths.json` outside the implementation turn (or `MSTAR_WRITE_GATE=off` for the session). Audited `mstar verify unlock-tests --reason <text>` appending `unlocked_records` is planned in the follow-up runtime PR. Silently weakening a locked test during implementation is forbidden; trivial and docs-only changes remain exempt.
 
 ### 4. `rollout_safety` optional plan frontmatter matrix
 
@@ -60,13 +60,13 @@ Existing white-box mirror bloat is governed incrementally rather than via destru
 - **Keep `src/<module>.test.ts` as default and rely on review comments to limit mock bloat.** Rejected because review prose failed to arrest the `55.3%` test-to-code share or stop same-source white-box unit suites from standing in for contract proof.
 - **Keep generic `test` as an alias alongside the three new tiers.** Rejected under the repository clean-cut rule: retaining `test` lets plans hide white-box unit-only delivery behind ambiguous labels.
 - **Require `external-e2e` (live providers/devices/deployments) inside ordinary development plans.** Rejected because it couples local iteration to flaky external credentials and infrastructure; `hermetic-e2e` captures deterministic end-to-end behavior locally while `mstar-e2e` isolates real-environment runs.
-- **Block test edits unconditionally with no supported unlock path.** Rejected because pre-written tests can contain genuine specification bugs; `mstar verify unlock-tests --reason` pairs tamper-lock with an auditable recovery path.
+- **Block test edits unconditionally with no supported unlock path.** Rejected because pre-written tests can contain genuine specification bugs; tamper-lock pairs with an explicit unlock path (out-of-band `.mstar/locked-paths.json` / `MSTAR_LOCKED_PATHS` update today; planned `mstar verify unlock-tests --reason`).
 
 ## Consequences
 
 - **Stronger signal with lower coupling:** New features and bug fixes ship with pre-written, tamper-locked black-box contracts or hermetic E2E rather than mock-heavy mirror suites, reducing refactors that break dozens of implementation-coupled tests while missing real boundary bugs.
-- **Higher upfront Prepare/SDD discipline:** Non-trivial tasks author and lock failing contract tests before implementer dispatch, and hookless environments rely on the symmetric CI diff-gate for parity.
+- **Higher upfront Prepare/SDD discipline:** Non-trivial tasks author and lock failing contract tests before implementer dispatch; until the follow-up lint/runtime PRs land, enforcement uses the existing opt-in write-gate manifest/env plus PR review.
 - **Baseline metrics (pending first sample):**
   - `Blind-Unit-Only Delivery Rate`: `unknown` (measured once plans adopt the explicit `Evidence type` enum).
   - 14-day escaped integration regression rate: `unknown` (baseline to be captured after the first post-rollout window).
-- **Reconsider if** (kill/change-mind triggers): `hermetic-e2e` execution time or flake rate routinely blocks single-round task closure without isolating real contract bugs; `unlock-tests --reason` usage spikes because pre-written contracts lack enough design fidelity; or 14-day escaped integration regressions fail to decline relative to the first measured baseline.
+- **Reconsider if** (kill/change-mind triggers): `hermetic-e2e` execution time or flake rate routinely blocks single-round task closure without isolating real contract bugs; tamper-lock unlocks spike because pre-written contracts lack enough design fidelity; or 14-day escaped integration regressions fail to decline relative to the first measured baseline.

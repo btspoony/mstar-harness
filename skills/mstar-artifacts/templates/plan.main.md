@@ -120,7 +120,7 @@ Verification surface map — each code-surface Files entry names its check: `pac
 
 Run: `pytest tests/path/test.py -k exact_case -v` (replace with the actual affected selector)
 
-- [ ] **Step 3: Lock test** (`mstar verify lock-tests`; unlock only via `mstar verify unlock-tests --reason <text>`)
+- [ ] **Step 3: Lock test** (`.mstar/locked-paths.json` or `MSTAR_LOCKED_PATHS` via `hooks/mstar-write-gate.mjs`; unlock outside the turn; automated `mstar verify lock-tests` / `unlock-tests --reason` is planned follow-up)
 
 - [ ] **Step 4: Minimal production implementation**
 

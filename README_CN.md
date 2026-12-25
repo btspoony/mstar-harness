@@ -136,6 +136,7 @@ Morning Star 6.0 是一款面向已支持 AI 编程工具的确定性多代理�
 | `/amazing-perf-check [vet\|forensics] [target\|artifact]` | 只读性能评测防伪清单、优化口诀与 trace/实时取证。 |
 | `/codebase-comment-cleanup [path\|subsystem] [dry-run]` | 将注释归类为删除 / ADR / issue / 按规范保留；按 PR ratchet 检查改动触及的注释。 |
 | `/codebase-arch-governance [path\|subsystem] [dry-run] [rounds N]` | 以闭环验证批次收敛代码库：每批落地一项复杂度最低的改动，迁移全部调用方并移除被替代路径。 |
+| `/codebase-test-rebalance [path\|subsystem] [dry-run] [rounds N] [--from-audit <report>]` | 以闭环批次将存量重 Mock 单元测试再平衡为黑盒契约集成、本地 Hermetic E2E、零 Mock 不变量与静态约束。 |
 | `/codebase-skills-improve [path\|subsystem] [dry-run]` | 审计并压缩 agent 可见文本，把每条要求提升到最强载体。 |
 
 lead 审查轮次在获得 Owner 明确授权时发布 GitHub `COMMENT` 审查；`/amazing-e2e-check` 在明确请求与真实环境授权下运行。完整参数与归属 skill 见 [`docs/commands.md`](docs/commands.md)，`mstar-feedback` 可按需导出单个任务的脱敏反馈报告（见 [角色与技能](docs/runtime-reference.md#roles-and-skills)）。

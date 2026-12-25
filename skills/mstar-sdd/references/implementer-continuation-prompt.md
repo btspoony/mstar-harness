@@ -49,7 +49,7 @@ Dispatch:
 
     1. Implement exactly what this brief specifies (prior tasks are done)
     2. Before creating or keeping tests, apply the `mstar-coding-behavior` § Evidence keep/delete rule: keep product-behaviour assertions and fails-first regression defences, delete incidental / source-shape / wiring / environment-constant assertions, and report the non-product-assertion class and conclude "delete, or replace with a product-behaviour assertion".
-    3. Run assigned locked black-box contract checks (`contract-integration` / `hermetic-e2e`; `invariant-unit` only with zero mocks) — satisfy locked tests via production code only, unlocking solely via `mstar verify unlock-tests --reason <text>` — or applicable scoped-check evidence (file-handoffs.md § Optional retained output), retaining unaffected prior evidence and citing any log path
+    3. Run assigned locked black-box contract checks (`contract-integration` / `hermetic-e2e`; `invariant-unit` only with zero mocks) — satisfy locked tests via production code only (unlock `.mstar/locked-paths.json` / `MSTAR_LOCKED_PATHS` outside the turn only when the contract changes; automated `unlock-tests --reason` planned) — or applicable scoped-check evidence (file-handoffs.md § Optional retained output), retaining unaffected prior evidence and citing any log path
     4. Commit on the Assignment front matter `working_branch`
        Use the configured identity for this task's commit; missing/failing identity is Blocked, never fabricate or use `-c` identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
     5. Write the report file when one is named (with actual evidence); return only the short summary to PM

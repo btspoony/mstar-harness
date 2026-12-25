@@ -2888,9 +2888,63 @@ The frontmatter reader stays the admission seam.
     expect(result.violations[0]!.fix).toContain("N/A");
   });
 
-  test.each(["feature-flagged", "reversible-migration", "irreversible-contract"])("rollout_safety %s admits", (mode) => {
-    const plan = tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: ${mode}`, "visual");
-    expect(planQualityBar(plan).violations).toEqual([]);
+  test("rollout_safety feature-flagged admits with hermetic-e2e or contract-integration and refuses without either", () => {
+    const validRows = VALID_ROWS.map((row) => (row === VALID_ROWS[0] ? "| AC-1 | r1 | G1 | hermetic-e2e | N/A | Flagged path. |" : row));
+    const valid = tracePlan(`${TWO_GOALS}\n${table(validRows)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: feature-flagged`, "visual");
+    expect(planQualityBar(valid).violations).toEqual([]);
+
+    const traceOnly = [
+      "| AC-1 | r1 | G1 | trace | N/A | Trace only. |",
+      "| AC-2 | r1 | G2 | manual checklist | N/A | Manual check. |",
+    ];
+    const invalid = tracePlan(`${TWO_GOALS}\n${table(traceOnly)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: feature-flagged`, "visual");
+    const result = planQualityBar(invalid);
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.rollout-safety.evidence"]);
+    expect(result.violations[0]!.fix).toContain("hermetic-e2e");
+  });
+
+  test("rollout_safety reversible-migration requires contract-integration and a rollback probe", () => {
+    const validRows = VALID_ROWS.map((row) =>
+      row === VALID_ROWS[0] ? "| AC-1 | r1 | G1 | contract-integration | N/A | Migrates schema and runs rollback probe. |" : row,
+    );
+    const valid = tracePlan(`${TWO_GOALS}\n${table(validRows)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual");
+    expect(planQualityBar(valid).violations).toEqual([]);
+
+    const missingBoth = [
+      "| AC-1 | r1 | G1 | trace | N/A | Trace only. |",
+      "| AC-2 | r1 | G2 | manual checklist | N/A | Manual check. |",
+    ];
+    const invalid = tracePlan(`${TWO_GOALS}\n${table(missingBoth)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: reversible-migration`, "visual");
+    const result = planQualityBar(invalid);
+    expect(result.violations.map((v) => v.code)).toEqual([
+      "lint.plan.rollout-safety.evidence",
+      "lint.plan.rollout-safety.evidence",
+    ]);
+    expect(result.violations.map((v) => v.message).join(" ")).toContain("contract-integration");
+    expect(result.violations.map((v) => v.message).join(" ")).toContain("rollback");
+  });
+
+  test("rollout_safety irreversible-contract requires contract-integration, hermetic-e2e, and Ability-to-Fail proof", () => {
+    const validRows = [
+      "| AC-1 | r1 | G1 | contract-integration | N/A | Contract with Ability-to-Fail proof. |",
+      "| AC-2 | r1 | G2 | hermetic-e2e | N/A | Isolated end-to-end journey. |",
+    ];
+    const valid = tracePlan(`${TWO_GOALS}\n${table(validRows)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: irreversible-contract`, "visual");
+    expect(planQualityBar(valid).violations).toEqual([]);
+
+    const missingAll = [
+      "| AC-1 | r1 | G1 | trace | N/A | Trace only. |",
+      "| AC-2 | r1 | G2 | manual checklist | N/A | Manual check. |",
+    ];
+    const invalid = tracePlan(`${TWO_GOALS}\n${table(missingAll)}\n`, `${VISUAL_DECLARATIONS}\nrollout_safety: irreversible-contract`, "visual");
+    const result = planQualityBar(invalid);
+    expect(result.violations.map((v) => v.code)).toEqual([
+      "lint.plan.rollout-safety.evidence",
+      "lint.plan.rollout-safety.evidence",
+    ]);
+    expect(result.violations[0]!.message).toContain("contract-integration");
+    expect(result.violations[0]!.message).toContain("hermetic-e2e");
+    expect(result.violations[1]!.message).toContain("Ability-to-Fail");
   });
 
   test("an invalid rollout_safety value refuses with lint.plan.frontmatter.invalid naming valid enum values", () => {

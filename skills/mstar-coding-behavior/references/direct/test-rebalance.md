@@ -1,6 +1,11 @@
 # Direct test rebalance
 
-Detail for the `/codebase-test-rebalance` writable pack. Reuse `mstar-coding-behavior` § Evidence keep/delete rule and `mstar-audit/references/test-audit.md` §3-5 as single sources of truth rather than restating them here.
+Detail for the `/codebase-test-rebalance` writable pack (loaded inside `Closure`).
+
+## Keep/delete classification criteria
+
+- **Delete (zero unique contract):** tautological mocks, self-comparisons, identity copiers, copied fixtures/manifests/export lists, exact source/import greps, private predicates covered at a real boundary, duplicate contract invocations, test-only exports/wrappers/dead code, or negative controls failing on an unrelated guard.
+- **Retain or promote:** public API, CLI, protocol, config, migration, storage, security, platform, default, release, or architecture contracts, observable ordering, or credible regressions; never delete a baseline-failing test without reproducing and routing it as a suspected product bug.
 
 ## Five disposition paths
 

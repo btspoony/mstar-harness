@@ -135,6 +135,7 @@ Quick install per host (full options in [`INSTALL.md`](INSTALL.md)):
 | `/amazing-perf-check [vet\|forensics] [target\|artifact]` | Read-only benchmark anti-gaming checklist, mantras, and trace/live forensics. |
 | `/codebase-comment-cleanup [path\|subsystem] [dry-run]` | Triages comments into delete / ADR / issue / keep-with-shape; the per-PR ratchet checks touched comments. |
 | `/codebase-arch-governance [path\|subsystem] [dry-run] [rounds N]` | Converges the codebase in closed verified batches: one lowest-complexity change per batch, migrating every caller and retiring replaced paths. |
+| `/codebase-test-rebalance [path\|subsystem] [dry-run] [rounds N] [--from-audit <report>]` | Rebalances legacy mock-heavy unit tests toward black-box contract integration, hermetic E2E, zero-mock invariants, and static checks in closed batches. |
 | `/codebase-skills-improve [path\|subsystem] [dry-run]` | Audits and trims agent-facing text, lifting each requirement to its strongest carrier. |
 
 Lead review rounds publish GitHub `COMMENT` reviews upon explicit Owner authorization; `/amazing-e2e-check` runs upon explicit request and environment authorization. Arguments and owning skills live in [`docs/commands.md`](docs/commands.md), and `mstar-feedback` exports one sanitized task feedback report on request ([roles and skills](docs/runtime-reference.md#roles-and-skills)).
