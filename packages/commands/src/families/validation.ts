@@ -7,7 +7,7 @@ const trackPrefix = (path: readonly PropertyKey[]): string => {
   const index = path.filter((part) => typeof part === "number").at(-1);
   return typeof index === "number" ? `tracks[${index}]` : "tracks";
 };
-export const tracksSchema = z.array(
+const tracksSchema = z.array(
   z.object(
     {
       worktreePath: z.string({ error: (issue) => `${trackPrefix(issue.path ?? [])}.worktreePath must be a string` }),
