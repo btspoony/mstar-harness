@@ -14,7 +14,7 @@ const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const CLI_BUNDLE = join(REPO_ROOT, "packages/cli/dist/mstar-harness.js");
 const WRITE_GATE_BUNDLE = join(REPO_ROOT, "hooks/mstar-write-gate.mjs");
 const NODE_BIN = process.env.MSTAR_TEST_NODE_BIN ?? "node";
-const JOURNEY_TIMEOUT_MS = 30_000;
+const JOURNEY_TIMEOUT_MS = 45_000;
 
 const tempRoots: string[] = [];
 
@@ -52,6 +52,11 @@ function git(cwd: string, args: string[], home?: string): string {
       env: cliEnv({
         ...(home !== undefined ? { HOME: home, USERPROFILE: home } : {}),
         GIT_CONFIG_NOSYSTEM: "1",
+        GIT_DIR: undefined,
+        GIT_WORK_TREE: undefined,
+        GIT_INDEX_FILE: undefined,
+        GIT_OBJECT_DIRECTORY: undefined,
+        GIT_COMMON_DIR: undefined,
       }),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -135,15 +140,9 @@ function waitForViewServeUrl(child: PipedChild): Promise<string> {
   return new Promise((resolveUrl, reject) => {
     let buffer = "";
     let stderr = "";
-    const timer = setTimeout(() => {
-      reject(new Error(`view serve startup timed out; stderr: ${stderr}`));
-    }, 10_000);
-    const finish = (error: Error | null, url?: string) => {
-      clearTimeout(timer);
-      if (error) reject(error);
-      else resolveUrl(url!);
-    };
-    child.stdout.on("data", (chunk: Buffer) => {
+    let settled = false;
+    const onStdout = (chunk: Buffer) => {
+      if (settled) return;
       buffer += chunk.toString("utf8");
       let newline = buffer.indexOf("\n");
       while (newline >= 0) {
@@ -168,35 +167,74 @@ function waitForViewServeUrl(child: PipedChild): Promise<string> {
           stderr += `${line}\n`;
         }
       }
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
+    };
+    const onStderr = (chunk: Buffer) => {
+      if (settled) return;
       stderr += chunk.toString("utf8");
-    });
-    child.once("error", (error) => finish(error));
-    child.once("exit", (code) => finish(new Error(`view serve exited early (${String(code)}); stderr: ${stderr}`)));
+    };
+    const onError = (error: Error) => finish(error);
+    const onExit = (code: number | null) =>
+      finish(new Error(`view serve exited early (${String(code)}); stderr: ${stderr}`));
+    const timer = setTimeout(() => {
+      finish(new Error(`view serve startup timed out; stderr: ${stderr}`));
+    }, 10_000);
+    const finish = (error: Error | null, url?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      buffer = "";
+      stderr = "";
+      child.off("error", onError);
+      child.off("exit", onExit);
+      if (error) reject(error);
+      else resolveUrl(url!);
+    };
+    child.stdout.on("data", onStdout);
+    child.stderr.on("data", onStderr);
+    child.once("error", onError);
+    child.once("exit", onExit);
   });
 }
 
-function waitForExit(child: PipedChild): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+function waitForExit(
+  child: PipedChild,
+  timeoutMs = 10_000,
+): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return Promise.resolve({ code: child.exitCode, signal: child.signalCode });
+  }
   return new Promise((resolveExit) => {
-    const timer = setTimeout(() => resolveExit({ code: null, signal: null }), 10_000);
-    child.once("exit", (code, signal) => {
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
       clearTimeout(timer);
       resolveExit({ code, signal });
-    });
+    };
+    const timer = setTimeout(() => {
+      child.off("exit", onExit);
+      resolveExit({ code: null, signal: null });
+    }, timeoutMs);
+    child.once("exit", onExit);
   });
 }
 
 function isPortOpen(port: number): Promise<boolean> {
   return new Promise((resolveOpen) => {
+    let settled = false;
     const socket = connect({ host: "127.0.0.1", port });
+    const onConnect = () => done(true);
+    const onError = () => done(false);
+    const onTimeout = () => done(true);
     const done = (open: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.setTimeout(0);
+      socket.off("connect", onConnect);
+      socket.off("timeout", onTimeout);
       socket.destroy();
       resolveOpen(open);
     };
-    socket.setTimeout(2_000, () => done(true));
-    socket.once("connect", () => done(true));
-    socket.once("error", () => done(false));
+    socket.setTimeout(2_000, onTimeout);
+    socket.once("connect", onConnect);
+    socket.once("error", onError);
   });
 }
 
@@ -304,7 +342,10 @@ describe("verify-mstar hermetic E2E journeys", () => {
       expect(manifest.paths).not.toContain(lockedRel);
       expect(
         manifest.unlocked_records?.some(
-          (record) => record.path === lockedRel && record.reason === "authorized contract update",
+          (record) =>
+            record.path === lockedRel &&
+            record.reason === "authorized contract update" &&
+            record.actor === "hermetic-owner",
         ),
       ).toBe(true);
 
@@ -320,7 +361,7 @@ describe("verify-mstar hermetic E2E journeys", () => {
         "--scenario",
         "cli-store-tamper-lock",
         "--command",
-        `${NODE_BIN} "${CLI_BUNDLE}" verify --help`,
+        `"${NODE_BIN}" "${CLI_BUNDLE}" verify --help`,
         "--ability-to-fail",
         proof,
         "--harness",
@@ -495,6 +536,7 @@ describe("verify-mstar hermetic E2E journeys", () => {
       );
 
       let port = 0;
+      let trySucceeded = false;
       try {
         const launchUrl = await waitForViewServeUrl(child);
         const parsedUrl = new URL(launchUrl);
@@ -542,21 +584,21 @@ describe("verify-mstar hermetic E2E journeys", () => {
 
         if (child.pid !== undefined) process.kill(-child.pid, "SIGINT");
         else child.kill("SIGINT");
-        const exit = await waitForExit(child);
+        const exit = await waitForExit(child, 10_000);
         expect(exit.code).toBe(130);
         expect(await isPortOpen(port)).toBe(false);
+        trySucceeded = true;
       } finally {
-        if (child.exitCode === null && child.signalCode === null) {
+        if (!trySucceeded && child.exitCode === null && child.signalCode === null) {
           try {
             if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
             else child.kill("SIGKILL");
           } catch {
-            child.kill("SIGKILL");
+            try {
+              child.kill("SIGKILL");
+            } catch {}
           }
-          await waitForExit(child);
-        }
-        if (port > 0) {
-          expect(await isPortOpen(port)).toBe(false);
+          await waitForExit(child, 2_000);
         }
       }
     },

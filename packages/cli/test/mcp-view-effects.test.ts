@@ -68,7 +68,11 @@ describe("createMcpEffects.startView", () => {
 
       let afterCloseError: unknown;
       try {
-        await fetch(pageUrl, { headers: { cookie: cookiePair }, redirect: "manual" });
+        await fetch(pageUrl, {
+          headers: { cookie: cookiePair },
+          redirect: "manual",
+          signal: AbortSignal.timeout(2_000),
+        });
       } catch (error) {
         afterCloseError = error;
       }
