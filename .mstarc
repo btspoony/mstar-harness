@@ -14,6 +14,11 @@ mode=local
 [testing]
 ratchet=error
 invariant_paths=packages/engine/src/kernel/**
+twin_file=error
+bloated_file_growth=warn
+max_test_file_lines=1500
+accretion_ratio=warn
+max_test_to_prod_ratio=1.5
 
 ; Import boundary rules verified clean across all tracked source and test files.
 ; Intra-engine production layer rules (kernel->domains, kernel->application,

@@ -6,8 +6,21 @@ import type { TestingRatchetMode, ValidationResult } from "../../kernel/index.js
 import { matchRepoGlob, normalizeRepoPath } from "./arch-boundary.js";
 import { SOURCE_CODE, SOURCE_COMMENT, scanSource } from "./comment-scan.js";
 
+/** Default line threshold above which growing test files trigger `bloated-file-growth`. */
+export const DEFAULT_MAX_TEST_FILE_LINES = 1500;
+/** Default max ratio of net added test lines to added production lines. */
+export const DEFAULT_MAX_TEST_TO_PROD_RATIO = 1.5;
+/** Minimum net added test lines before `accretion-ratio` is evaluated. */
+export const MIN_ACCRETION_NET_TEST_LINES = 80;
+
 /** Category of test-hygiene ratchet finding. */
-export type TestHygieneKind = "internal-mock" | "test-only-export" | "non-invariant-mirror";
+export type TestHygieneKind =
+  | "internal-mock"
+  | "test-only-export"
+  | "non-invariant-mirror"
+  | "twin-file"
+  | "bloated-file-growth"
+  | "accretion-ratio";
 
 /** Single test-hygiene finding emitted by `analyzeTestHygiene`. */
 export type TestHygieneFinding = {
@@ -15,6 +28,7 @@ export type TestHygieneFinding = {
   code: string;
   file: string;
   line?: number;
+  enforcement: "warn" | "error";
   message: string;
   fix: string;
 };
@@ -25,6 +39,8 @@ export type TestHygieneFileInput = {
   text: string;
   added: boolean;
   touchedRanges: readonly (readonly [number, number])[];
+  addedLines?: number;
+  deletedLines?: number;
 };
 
 /** Input bundle for `analyzeTestHygiene`. */
@@ -33,6 +49,14 @@ export type TestHygieneInput = {
   invariantPaths: readonly string[];
   files: readonly TestHygieneFileInput[];
   allDiffPaths: readonly string[];
+  twinFileMode?: TestingRatchetMode;
+  bloatedFileGrowthMode?: TestingRatchetMode;
+  maxTestFileLines?: number;
+  accretionRatioMode?: TestingRatchetMode;
+  maxTestToProdRatio?: number;
+  existingTestPaths?: readonly string[];
+  deletedPaths?: readonly string[];
+  diffTotals?: { testAdded: number; testDeleted: number; prodAdded: number };
 };
 
 /** Aggregate outcome of `analyzeTestHygiene`. */
@@ -45,6 +69,8 @@ export type TestHygieneResult = {
 };
 
 const TEST_FILE_RE = /\.(?:test|spec)\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+const SOURCE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+const TWIN_SUFFIX_RE = /-(?:family|commands|cli|unit|extra|v2|more)$/;
 const TESTS_DIR_RE = /(?:^|\/)__tests__\//;
 const SRC_MIRROR_TEST_RE = /(?:^|\/)src\/.+\.(?:test|spec)\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const CONTRACT_OR_E2E_DIR_RE = /(?:^|\/)(?:test|tests|e2e|integration)\//;
@@ -69,11 +95,94 @@ const TEST_ONLY_EXPORT_FIX =
   "Remove the test-only export seam and verify observable behavior through the public contract (or run /codebase-test-rebalance).";
 const NON_INVARIANT_MIRROR_FIX =
   "Add a contract-integration or hermetic-e2e test in the diff, run /codebase-test-rebalance, or declare pure-core paths under [testing] invariant_paths in .mstarc.";
+const TWIN_FILE_FIX =
+  "Consolidate the new test into its surviving peer file, remove or rename the obsolete peer in the same diff, or adjust [testing] twin_file in .mstarc.";
+const BLOATED_FILE_GROWTH_FIX =
+  "Split focused contract tests out of the oversized file or shrink redundant cases in the same diff, or adjust [testing] max_test_file_lines / bloated_file_growth in .mstarc.";
+const ACCRETION_RATIO_FIX =
+  "Trim redundant assertions, replace boilerplate with shared fixtures or parameterized cases, or adjust [testing] max_test_to_prod_ratio / accretion_ratio in .mstarc.";
+
+function repoDirname(normPath: string): string {
+  const idx = normPath.lastIndexOf("/");
+  return idx === -1 ? "" : normPath.slice(0, idx);
+}
+
+function repoBasename(normPath: string): string {
+  const idx = normPath.lastIndexOf("/");
+  return idx === -1 ? normPath : normPath.slice(idx + 1);
+}
+
+function packageRootOf(normPath: string): string {
+  const parts = normPath.split("/");
+  if (parts.length < 2) return "";
+  if (parts[0] === "packages" && parts.length >= 3) {
+    return `${parts[0]}/${parts[1]}`;
+  }
+  if (parts[0] === "src" || parts[0] === "test" || parts[0] === "tests") {
+    return "";
+  }
+  return parts[0]!;
+}
+
+function isUnderPackageLayer(normPath: string, pkgRoot: string, layer: "src" | "test"): boolean {
+  const base = pkgRoot === "" ? "" : `${pkgRoot}/`;
+  if (layer === "src") {
+    return normPath.startsWith(`${base}src/`);
+  }
+  return normPath.startsWith(`${base}test/`) || normPath.startsWith(`${base}tests/`);
+}
+
+function canonicalStem(normPath: string): string {
+  const base = repoBasename(normPath);
+  const withoutTestExt = TEST_FILE_RE.test(base)
+    ? base.replace(TEST_FILE_RE, "")
+    : TESTS_DIR_RE.test(normPath)
+      ? base.replace(SOURCE_EXT_RE, "")
+      : base;
+  return withoutTestExt.replace(TWIN_SUFFIX_RE, "");
+}
+
+function countLines(text: string): number {
+  if (text.length === 0) return 0;
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) === 10) count += 1;
+  }
+  return text.charCodeAt(text.length - 1) === 10 ? count : count + 1;
+}
+
+function findTwinPeer(normPath: string, sortedPeers: readonly string[]): string | undefined {
+  const pkgRoot = packageRootOf(normPath);
+  const dir = repoDirname(normPath);
+  const stem = canonicalStem(normPath);
+  const inSrc = isUnderPackageLayer(normPath, pkgRoot, "src");
+  const inTest = isUnderPackageLayer(normPath, pkgRoot, "test");
+
+  for (const peer of sortedPeers) {
+    if (peer === normPath) continue;
+    if (packageRootOf(peer) !== pkgRoot) continue;
+    const peerStem = canonicalStem(peer);
+    if (peerStem !== stem) continue;
+    if (repoDirname(peer) === dir) return peer;
+    if (stem !== "index") {
+      const peerInSrc = isUnderPackageLayer(peer, pkgRoot, "src");
+      const peerInTest = isUnderPackageLayer(peer, pkgRoot, "test");
+      if ((inSrc && peerInTest) || (inTest && peerInSrc)) return peer;
+    }
+  }
+  return undefined;
+}
 
 /** Return true when `repoPath` is a test file path or inside `__tests__/`. */
 export function isTestFilePath(repoPath: string): boolean {
   const norm = normalizeRepoPath(repoPath);
   return TEST_FILE_RE.test(norm) || TESTS_DIR_RE.test(norm);
+}
+
+/** Return true when `repoPath` is a test file or source file inside a test directory. */
+export function isTestSourcePath(repoPath: string): boolean {
+  const norm = normalizeRepoPath(repoPath);
+  return isTestFilePath(norm) || CONTRACT_OR_E2E_DIR_RE.test(norm);
 }
 
 /** Return true when `repoPath` is a colocated `src/*.test.*` or `src/*.spec.*` file. */
@@ -497,6 +606,32 @@ export function analyzeTestHygiene(input: TestHygieneInput): TestHygieneResult {
     return { ok: true, ratchet: "off", findings: [], violations: [], markers: [] };
   }
 
+  const twinFileMode = input.twinFileMode ?? input.ratchet;
+  const bloatedFileGrowthMode = input.bloatedFileGrowthMode ?? "warn";
+  const accretionRatioMode = input.accretionRatioMode ?? "warn";
+  const maxTestFileLines = input.maxTestFileLines ?? DEFAULT_MAX_TEST_FILE_LINES;
+  const maxTestToProdRatio = input.maxTestToProdRatio ?? DEFAULT_MAX_TEST_TO_PROD_RATIO;
+
+  const deletedSet = new Set((input.deletedPaths ?? []).map(normalizeRepoPath));
+  const peerSet = new Set<string>();
+  if (twinFileMode !== "off") {
+    for (const p of input.existingTestPaths ?? []) {
+      const norm = normalizeRepoPath(p);
+      if (norm !== "" && !deletedSet.has(norm) && isTestFilePath(norm)) {
+        peerSet.add(norm);
+      }
+    }
+    for (const f of input.files) {
+      if (f.added) {
+        const norm = normalizeRepoPath(f.path);
+        if (norm !== "" && isTestFilePath(norm)) {
+          peerSet.add(norm);
+        }
+      }
+    }
+  }
+  const sortedPeers = [...peerSet].sort();
+
   const hasContractOrE2EInDiff = input.allDiffPaths.some((p) => isContractOrE2ETestPath(p));
   const findings: TestHygieneFinding[] = [];
 
@@ -519,9 +654,25 @@ export function analyzeTestHygiene(input: TestHygieneInput): TestHygieneResult {
           code: "lint.test-hygiene.internal-mock",
           file: normPath,
           line: startLine,
+          enforcement: input.ratchet,
           message: `Internal collaborator mock "${specifier}" introduced in test file`,
           fix: INTERNAL_MOCK_FIX,
         });
+      }
+
+      if (twinFileMode !== "off" && file.added) {
+        const twin = findTwinPeer(normPath, sortedPeers);
+        if (twin !== undefined) {
+          findings.push({
+            kind: "twin-file",
+            code: "lint.test-hygiene.twin-file",
+            file: normPath,
+            line: 1,
+            enforcement: twinFileMode,
+            message: `New test file "${normPath}" duplicates surviving peer "${twin}" (stem "${canonicalStem(normPath)}")`,
+            fix: TWIN_FILE_FIX,
+          });
+        }
       }
     } else {
       const emittedLines = new Set<number>();
@@ -544,6 +695,7 @@ export function analyzeTestHygiene(input: TestHygieneInput): TestHygieneResult {
           code: "lint.test-hygiene.test-only-export",
           file: normPath,
           line: identLine,
+          enforcement: input.ratchet,
           message: `Test-only export "${ident}" introduced in production source`,
           fix: TEST_ONLY_EXPORT_FIX,
         });
@@ -576,6 +728,7 @@ export function analyzeTestHygiene(input: TestHygieneInput): TestHygieneResult {
             code: "lint.test-hygiene.test-only-export",
             file: normPath,
             line: declLine,
+            enforcement: input.ratchet,
             message: `Test-only export "${decl.name}" introduced in production source`,
             fix: TEST_ONLY_EXPORT_FIX,
           });
@@ -606,6 +759,7 @@ export function analyzeTestHygiene(input: TestHygieneInput): TestHygieneResult {
             code: "lint.test-hygiene.test-only-export",
             file: normPath,
             line: itemLine,
+            enforcement: input.ratchet,
             message: `Test-only export "${flaggedName}" introduced in production source`,
             fix: TEST_ONLY_EXPORT_FIX,
           });
@@ -629,10 +783,28 @@ export function analyzeTestHygiene(input: TestHygieneInput): TestHygieneResult {
             code: "lint.test-hygiene.test-only-export",
             file: normPath,
             line,
+            enforcement: input.ratchet,
             message: "Test-only export block marked for testing in production source",
             fix: TEST_ONLY_EXPORT_FIX,
           });
         }
+      }
+    }
+
+    if (bloatedFileGrowthMode !== "off" && isTestSourcePath(normPath)) {
+      const currentLines = countLines(file.text);
+      const netDelta = (file.addedLines ?? 0) - (file.deletedLines ?? 0);
+      if (currentLines > maxTestFileLines && (file.added || netDelta > 0)) {
+        const reason = file.added ? "added above threshold" : `grew by +${netDelta} net lines`;
+        findings.push({
+          kind: "bloated-file-growth",
+          code: "lint.test-hygiene.bloated-file-growth",
+          file: normPath,
+          line: 1,
+          enforcement: bloatedFileGrowthMode,
+          message: `Test file "${normPath}" has ${currentLines} lines (> ${maxTestFileLines}) and ${reason}`,
+          fix: BLOATED_FILE_GROWTH_FIX,
+        });
       }
     }
 
@@ -647,8 +819,28 @@ export function analyzeTestHygiene(input: TestHygieneInput): TestHygieneResult {
         code: "lint.test-hygiene.non-invariant-mirror",
         file: normPath,
         line: 1,
+        enforcement: input.ratchet,
         message: `New non-invariant src mirror test "${normPath}" added without a contract/integration/E2E test in the diff`,
         fix: NON_INVARIANT_MIRROR_FIX,
+      });
+    }
+  }
+
+  if (accretionRatioMode !== "off" && input.diffTotals !== undefined) {
+    const netTestLines = input.diffTotals.testAdded - input.diffTotals.testDeleted;
+    if (
+      input.diffTotals.prodAdded > 0 &&
+      netTestLines >= MIN_ACCRETION_NET_TEST_LINES &&
+      netTestLines / input.diffTotals.prodAdded > maxTestToProdRatio
+    ) {
+      const ratio = (netTestLines / input.diffTotals.prodAdded).toFixed(2);
+      findings.push({
+        kind: "accretion-ratio",
+        code: "lint.test-hygiene.accretion-ratio",
+        file: ".",
+        enforcement: accretionRatioMode,
+        message: `Diff adds ${netTestLines} net test lines for ${input.diffTotals.prodAdded} added production lines (ratio ${ratio}x > ${maxTestToProdRatio}x)`,
+        fix: ACCRETION_RATIO_FIX,
       });
     }
   }
@@ -658,7 +850,7 @@ export function analyzeTestHygiene(input: TestHygieneInput): TestHygieneResult {
   for (const finding of findings) {
     const loc = finding.line !== undefined ? `:${finding.line}` : "";
     markers.push(`test-hygiene [${finding.kind}] ${finding.file}${loc}: ${finding.message}`);
-    if (input.ratchet === "error") {
+    if (finding.enforcement === "error") {
       violations.push({
         ok: false,
         severity: "medium",

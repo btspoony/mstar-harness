@@ -46,12 +46,30 @@ export const TESTING_SECTION = "testing";
 export const MSTARC_TESTING_RATCHET_KEY = "ratchet";
 /** `[testing]` key declaring comma-separated invariant path globs. */
 export const MSTARC_TESTING_INVARIANT_PATHS_KEY = "invariant_paths";
+/** `[testing]` key declaring the twin-file check mode (`warn` | `error` | `off`). */
+export const MSTARC_TESTING_TWIN_FILE_KEY = "twin_file";
+/** `[testing]` key declaring the bloated-file-growth check mode (`warn` | `error` | `off`). */
+export const MSTARC_TESTING_BLOATED_FILE_GROWTH_KEY = "bloated_file_growth";
+/** `[testing]` key declaring the max line count before bloated-file-growth triggers. */
+export const MSTARC_TESTING_MAX_TEST_FILE_LINES_KEY = "max_test_file_lines";
+/** `[testing]` key declaring the accretion-ratio check mode (`warn` | `error` | `off`). */
+export const MSTARC_TESTING_ACCRETION_RATIO_KEY = "accretion_ratio";
+/** `[testing]` key declaring the max net test-to-production accretion ratio. */
+export const MSTARC_TESTING_MAX_TEST_TO_PROD_RATIO_KEY = "max_test_to_prod_ratio";
 /** Allowed values for `[testing] ratchet`. */
 export const TESTING_RATCHET_MODES = ["warn", "error", "off"] as const;
 /** Mode controlling how callers enforce the test ratchet. */
 export type TestingRatchetMode = (typeof TESTING_RATCHET_MODES)[number];
 /** Parsed `[testing]` section values. */
-export type TestingConfig = { ratchet?: TestingRatchetMode; invariantPaths?: string[] };
+export type TestingConfig = {
+  ratchet?: TestingRatchetMode;
+  invariantPaths?: string[];
+  twinFile?: TestingRatchetMode;
+  bloatedFileGrowth?: TestingRatchetMode;
+  maxTestFileLines?: number;
+  accretionRatio?: TestingRatchetMode;
+  maxTestToProdRatio?: number;
+};
 
 /** Refusal for an invalid `[testing]` config value in `.mstarc`. */
 export class TestingConfigError extends Error {
@@ -115,6 +133,41 @@ export function parseDenyImportRule(raw: string): DenyImportRule {
 
 function stripInlineComment(value: string): string {
   return value.replace(/\s+;.*$/, "").trim();
+}
+
+function parseTestingRatchetMode(key: string, value: string): TestingRatchetMode {
+  if (!(TESTING_RATCHET_MODES as readonly string[]).includes(value)) {
+    throw new TestingConfigError(
+      "testing.invalid-value",
+      `testing.invalid-value: [testing] ${key}="${value}" is invalid; allowed values are ${TESTING_RATCHET_MODES.join(", ")} (example: ${key}=warn)`,
+      `Set [testing] ${key} to one of: ${TESTING_RATCHET_MODES.join(", ")} in .mstarc (for example: ${key}=warn).`,
+    );
+  }
+  return value as TestingRatchetMode;
+}
+
+function parseTestingPositiveInt(key: string, value: string): number {
+  const parsed = /^[1-9]\d*$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new TestingConfigError(
+      "testing.invalid-value",
+      `testing.invalid-value: [testing] ${key}="${value}" is invalid; expected a positive integer (example: ${key}=1500)`,
+      `Set [testing] ${key} to a positive integer in .mstarc (for example: ${key}=1500).`,
+    );
+  }
+  return parsed;
+}
+
+function parseTestingPositiveRatio(key: string, value: string): number {
+  const parsed = /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new TestingConfigError(
+      "testing.invalid-value",
+      `testing.invalid-value: [testing] ${key}="${value}" is invalid; expected a positive finite decimal (example: ${key}=1.5)`,
+      `Set [testing] ${key} to a positive finite decimal in .mstarc (for example: ${key}=1.5).`,
+    );
+  }
+  return parsed;
 }
 /** `[config]` key declaring `{PLAN_DIR}`. */
 export const MSTARC_PLAN_DIR_KEY = "plan_dir";
@@ -293,14 +346,7 @@ export function parseMstarc(text: string, options: ParseMstarcOptions = {}): Mst
       const value = stripInlineComment(line.slice(eq + 1));
       if (key === "" || value === "") continue;
       if (key === MSTARC_TESTING_RATCHET_KEY) {
-        if (!(TESTING_RATCHET_MODES as readonly string[]).includes(value)) {
-          throw new TestingConfigError(
-            "testing.invalid-value",
-            `testing.invalid-value: [testing] ${MSTARC_TESTING_RATCHET_KEY}="${value}" is invalid; allowed values are ${TESTING_RATCHET_MODES.join(", ")} (example: ratchet=warn)`,
-            `Set [testing] ${MSTARC_TESTING_RATCHET_KEY} to one of: ${TESTING_RATCHET_MODES.join(", ")} in .mstarc (for example: ratchet=warn).`,
-          );
-        }
-        testing.ratchet = value as TestingRatchetMode;
+        testing.ratchet = parseTestingRatchetMode(MSTARC_TESTING_RATCHET_KEY, value);
         testingConfigured = true;
       } else if (key === MSTARC_TESTING_INVARIANT_PATHS_KEY) {
         const paths = value
@@ -311,6 +357,21 @@ export function parseMstarc(text: string, options: ParseMstarcOptions = {}): Mst
           testing.invariantPaths = paths;
           testingConfigured = true;
         }
+      } else if (key === MSTARC_TESTING_TWIN_FILE_KEY) {
+        testing.twinFile = parseTestingRatchetMode(MSTARC_TESTING_TWIN_FILE_KEY, value);
+        testingConfigured = true;
+      } else if (key === MSTARC_TESTING_BLOATED_FILE_GROWTH_KEY) {
+        testing.bloatedFileGrowth = parseTestingRatchetMode(MSTARC_TESTING_BLOATED_FILE_GROWTH_KEY, value);
+        testingConfigured = true;
+      } else if (key === MSTARC_TESTING_MAX_TEST_FILE_LINES_KEY) {
+        testing.maxTestFileLines = parseTestingPositiveInt(MSTARC_TESTING_MAX_TEST_FILE_LINES_KEY, value);
+        testingConfigured = true;
+      } else if (key === MSTARC_TESTING_ACCRETION_RATIO_KEY) {
+        testing.accretionRatio = parseTestingRatchetMode(MSTARC_TESTING_ACCRETION_RATIO_KEY, value);
+        testingConfigured = true;
+      } else if (key === MSTARC_TESTING_MAX_TEST_TO_PROD_RATIO_KEY) {
+        testing.maxTestToProdRatio = parseTestingPositiveRatio(MSTARC_TESTING_MAX_TEST_TO_PROD_RATIO_KEY, value);
+        testingConfigured = true;
       }
       continue;
     }
