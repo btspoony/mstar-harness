@@ -52,17 +52,16 @@ export function readVersionAt(json: unknown, versionPath: string): string | unde
   return typeof node === "string" && node !== "" ? node : undefined;
 }
 
-// --- raw-text locator (bump side of readVersionAt) -------------------------
-// These helpers walk raw JSON text that callers have already JSON.parse-
-// validated, so structural malformation is impossible by contract; only the
-// locator resolution itself can fail (returning -1 / undefined).
+// Raw-text locator helpers (bump side of readVersionAt): callers have already
+// JSON.parse-validated the text, so structural malformation is impossible by
+// contract; only the locator resolution itself can fail (returning -1 / undefined).
+// see scripts/prepare-release.test.ts
 
 function skipWs(text: string, i: number): number {
   while (i < text.length && /\s/.test(text[i])) i++;
   return i;
 }
 
-/** Index just past the JSON string literal opening at `i` (`"` required); -1 when unterminated. */
 function skipString(text: string, i: number): number {
   i++;
   while (i < text.length) {
@@ -77,7 +76,6 @@ function skipString(text: string, i: number): number {
   return -1;
 }
 
-/** Index just past the complete JSON value opening at `i`; -1 when malformed. */
 function skipValue(text: string, i: number): number {
   const c = text[i];
   if (c === '"') return skipString(text, i);
@@ -158,12 +156,11 @@ export function locateVersionSpan(text: string, versionPath: string): [number, n
       }
     }
     if (last) {
-      if (text[i] !== '"') return undefined; // leaf must be a JSON string
+      if (text[i] !== '"') return undefined;
       const end = skipString(text, i);
       if (end === -1) return undefined;
       return [i, end];
     }
-    // more segments remain: the value must be a container to descend into
     if (text[i] !== "{" && text[i] !== "[") return undefined;
   }
   return undefined;
@@ -202,7 +199,6 @@ export function workspaceVersionsFromLockfile(lockText: string): { path: string;
   return entries;
 }
 
-/** Index of the `}` closing the `{` at `open`, or -1 when unbalanced. */
 function matchBrace(text: string, open: number): number {
   let depth = 0;
   let inString = false;
@@ -436,7 +432,6 @@ export function compareSemver(a: string, b: string): number {
   return comparePrerelease(preA, preB);
 }
 
-/** Split `X.Y.Z[-pre]` into its core and optional prerelease parts. */
 function splitVersion(v: string): [string, string | undefined] {
   const dash = v.indexOf("-");
   if (dash === -1) return [v, undefined];
@@ -458,6 +453,7 @@ function compareCore(a: string, b: string): number {
  * numeric numerically, alphanumeric ASCII-lexically, numeric < alphanumeric,
  * shorter identifier list < longer with the same prefix. A version without a
  * prerelease outranks any prerelease of the same core.
+ * see https://semver.org/#spec-item-11
  */
 function comparePrerelease(a: string | undefined, b: string | undefined): number {
   if (a === undefined && b === undefined) return 0;
@@ -481,12 +477,7 @@ function compareIdentifier(a: string, b: string): number {
     const nb = BigInt(b);
     return na < nb ? -1 : na > nb ? 1 : 0;
   }
-  if (aNum) return -1; // numeric identifiers sort before alphanumeric
+  if (aNum) return -1;
   if (bNum) return 1;
-  return a < b ? -1 : a > b ? 1 : 0; // ASCII lexicographic
+  return a < b ? -1 : a > b ? 1 : 0;
 }
-
-// Release note: v2.0.0 first release attempt failed at install (engine runtime-dep 404);
-// engine is now a build-time devDependency (consumers bundle it) — see git history.
-
-// Trusted publishing for @mstar-harness/engine configured 2026-08-08 (registry API).

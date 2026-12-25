@@ -66,7 +66,6 @@ const CHANGES_DIR = ".changes";
 const UNRELEASED_DIR = `${CHANGES_DIR}/unreleased`;
 const ARCHIVE_DIR = `${CHANGES_DIR}/archive`;
 
-// Valid `packages:` tokens for changelog fragments (.changes/README.md).
 const FRAGMENT_PACKAGES = [
   "root",
   "cli",
@@ -171,13 +170,13 @@ export async function checkVersionCollision(
 ): Promise<VersionCollision> {
   // One signal bounds the whole probe (reads run together), so a hung registry
   // cannot make prepare wait a full timeout per surface.
+  // see scripts/prepare-release.test.ts
   const signal = AbortSignal.timeout(timeoutMs);
   const probes = await Promise.all(
     packages.map(async (pkg) => {
       try {
         const { status } = await registryFetch(`${REGISTRY_URL}/${encodeURIComponent(pkg)}/${version}`, { signal });
         if (status === 200) return { pkg, kind: "published" as const };
-        // 404 is the only "not published" answer; anything else is unreadable.
         if (status === 404) return { pkg, kind: "absent" as const };
         return { pkg, kind: "error" as const, reason: `HTTP ${status}` };
       } catch (err) {
@@ -186,7 +185,6 @@ export async function checkVersionCollision(
     }),
   );
 
-  // A published surface is decisive even if another read failed.
   const published = probes.find((probe) => probe.kind === "published");
   if (published) {
     return {
@@ -280,6 +278,7 @@ async function readFragments(): Promise<Fragment[]> {
     // Fail loud: an unknown packages token matches no changelog target, so
     // buildSectionBody's filter would silently drop the fragment from every
     // changelog. Hard-stop before any changelog mutation or fragment archival.
+    // see scripts/prepare-release.test.ts
     for (const e of errors) console.error(e);
     process.exit(1);
   }
@@ -290,7 +289,6 @@ async function readFragments(): Promise<Fragment[]> {
 export function buildSectionBody(target: (typeof CHANGELOGS)[number], frags: Fragment[], version: string): string {
   const relevant = frags.filter((f) => f.packages.includes(target.pkg));
 
-  // invariant: groups render in CATEGORY_ORDER rank, Breaking first.
   const groups: { category: string; bullets: string[] }[] = [];
   for (const f of relevant) {
     const cat = f.category ?? DEFAULT_CATEGORY;
@@ -458,6 +456,7 @@ export async function syncLockfile(
   const result = run(cwd);
   if (result.exitCode !== 0) {
     // A killed child reports `exitCode: null`; only the SIGTERM we configured is a timeout.
+    // see scripts/prepare-release.test.ts
     const detail =
       result.exitCode !== null
         ? ""
@@ -470,6 +469,7 @@ export async function syncLockfile(
   }
   // A zero exit is not proof of a rewrite: bun 1.4.0 skips workspace metadata when
   // only versions moved (oven-sh/bun#18906), so both mirrored facts are checked.
+  // see https://github.com/oven-sh/bun/issues/18906
   const lockText = await Bun.file(lockPath).text();
   const workspaces = lockfileWorkspaceDrift(lockText, version);
   const ranges = lockfileRootRangeDrift(
@@ -565,6 +565,7 @@ async function main(): Promise<void> {
   // it does not rebuild it), then the bundles. CI only warns on a stale bundle
   // (the byte diff is version-sensitive), and shipping the previous engine
   // inside the hooks is not an option.
+  // see scripts/build-zcode-hooks.ts
   {
     const engine = Bun.spawnSync(["bun", "run", "--cwd", "packages/engine", "build"], {
       stdout: "inherit",
@@ -580,6 +581,7 @@ async function main(): Promise<void> {
 
   // Both the workspace versions and the root dependency ranges the lockfile
   // mirrors now differ from it, so refresh the lockfile inside the release prep.
+  // see docs/knowledge/tooling-decisions/bun-lock-workspace-stamp-refresh.md
   console.log((await syncLockfile(version)).message);
 
   console.log(`\nDone. Next: commit and open PR "release v${version}".`);
