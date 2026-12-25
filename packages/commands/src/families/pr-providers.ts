@@ -141,7 +141,6 @@ export function registerReviewPublisher(id: string, publisher: ReviewPublisher):
   reviewPublishers.set(id, publisher);
 }
 
-/** Install the built-in publisher only where nothing is registered yet (default-before-override). */
 function ensureReviewPublisher(id: string, publisher: ReviewPublisher): void {
   if (!reviewPublishers.has(id)) reviewPublishers.set(id, publisher);
 }

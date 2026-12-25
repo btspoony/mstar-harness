@@ -11,10 +11,10 @@ import { callHarness } from "./root-selector.js";
 import { kindSchema, type PersistKind, type PersistVerb } from "./persist.js";
 
 /**
- * The engine-reading half of the persist family: the review schema validator,
- * the artifact store, and the document I/O. Only `./persist.js` reaches it,
- * inside the asynchronous `execute` boundary, so publishing the catalog never
+ * The engine-reading half of the persist family; only `./persist.js` reaches it
+ * through the async `execute` boundary, so publishing the catalog never
  * initializes `review-qc` or `workflow`.
+ * see packages/commands/src/families/persist.ts
  */
 type PersistInput = {
   kind: string; key: string; input?: string; file?: string; store?: string; schema?: string; harness?: string;
