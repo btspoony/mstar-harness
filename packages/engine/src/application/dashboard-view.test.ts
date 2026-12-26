@@ -49,27 +49,54 @@ afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
-async function workspace(name: string): Promise<StoreContext> {
+function gitWorkspace(name: string): string {
   const dir = mkdtempSync(join(ROOT, name));
-  execFileSync("git", ["init", "-q"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
-  execFileSync("git", ["remote", "add", "origin", `https://github.com/acme/${name.replace(/[^a-z0-9._-]/gi, "-")}.git`], {
-    cwd: dir,
-    stdio: ["ignore", "ignore", "ignore"],
-  });
-  execFileSync(
-    "git",
-    ["config", `url.${dir}.insteadOf`, `https://github.com/acme/${name.replace(/[^a-z0-9._-]/gi, "-")}.git`],
-    { cwd: dir, stdio: ["ignore", "ignore", "ignore"] },
-  );
+  const remote = `https://github.com/acme/${name.replace(/[^a-z0-9._-]/gi, "-")}.git`;
+  const git = (args: string[]): void => {
+    execFileSync("git", args, { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
+  };
+  git(["init", "-q"]);
+  git(["remote", "add", "origin", remote]);
+  git(["config", `url.${dir}.insteadOf`, remote]);
   writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n");
   const harness = join(dir, ".mstar");
   mkdirSync(harness, { recursive: true });
-  const context: StoreContext = { harnessDir: harness };
+  return harness;
+}
+
+async function workspace(name: string): Promise<StoreContext> {
+  const context: StoreContext = { harnessDir: gitWorkspace(name) };
   const handle = await initializeStore(context);
   handle.close();
   await initializeCollaborationStore(resolveCollaborationLocation(context));
   activateCollaboration(context);
   return context;
+}
+
+type IssueSeverity = "critical" | "high" | "medium" | "low" | "nit";
+
+function fixtureIssue(
+  id: string,
+  severity: IssueSeverity,
+  overrides: { title?: string; impact?: string; acceptance?: string } = {},
+) {
+  const title = overrides.title ?? `Residual ${id}`;
+  return {
+    title,
+    severity,
+    kind: "bug" as const,
+    impact: overrides.impact ?? "The overview residual count must reconcile against the issue list",
+    acceptance: overrides.acceptance ?? "Every severity literal is present, zero included",
+    sourceIdentity: id,
+    rootCauseKey: id,
+    acceptanceKey: id,
+    occurrenceKey: id,
+    sourceKind: "test" as const,
+    location: "dashboard-view.test.ts",
+    observedBehavior: title,
+    evidence: ["isolated fixture"],
+    discoveredAt: RECORDED_AT,
+  };
 }
 
 function activateCollaboration(context: StoreContext): void {
@@ -186,22 +213,11 @@ describe("readDashboardView over a real store", () => {
     const context = await workspace("detail-");
     await captureIssue(
       context,
-      {
+      fixtureIssue("detail row", "low", {
         title: "detail row",
-        severity: "low",
-        kind: "bug",
         impact: "A second transport reads this row through the shared layer",
         acceptance: "The shared layer answers the detail envelope",
-        sourceIdentity: "detail row",
-        rootCauseKey: "detail row",
-        acceptanceKey: "detail row",
-        occurrenceKey: "detail row",
-        sourceKind: "test",
-        location: "dashboard-view.test.ts",
-        observedBehavior: "detail row",
-        evidence: ["isolated fixture"],
-        discoveredAt: RECORDED_AT,
-      },
+      }),
       { actor: "pm", operationId: "capture-detail-row" },
     );
 
@@ -220,20 +236,8 @@ describe("readDashboardView over a real store", () => {
   });
 
   test("surfaces a store refusal through dashboardFailure", async () => {
-    const dir = mkdtempSync(join(ROOT, "uninitialized-"));
-    execFileSync("git", ["init", "-q"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
-    execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/uninitialized.git"], {
-      cwd: dir,
-      stdio: ["ignore", "ignore", "ignore"],
-    });
-    execFileSync("git", ["config", `url.${dir}.insteadOf`, "https://github.com/acme/uninitialized.git"], {
-      cwd: dir,
-      stdio: ["ignore", "ignore", "ignore"],
-    });
-    writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n");
-    const harness = join(dir, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    const failure = await readDashboardView({ context: { harnessDir: harness }, view: "issues" }).catch((error: unknown) => error);
+    const harnessDir = gitWorkspace("uninitialized-");
+    const failure = await readDashboardView({ context: { harnessDir }, view: "issues" }).catch((error: unknown) => error);
     expect(dashboardFailure(failure)).toMatchObject({ code: "collaboration.not-initialized" });
   });
 });
@@ -255,24 +259,18 @@ describe("dashboard collaboration disclosure", () => {
   });
 
   test("a credential-shaped value in a refusal is redacted", () => {
-    for (const [scheme, secret] of [
-      ["Bearer", "sk-live-bearer"],
-      ["Basic", "dXNlcjpwYXNz"],
-      ["Token", "tok-live-123"],
-    ] as const) {
-      const typed = dashboardFailure(new Error(`Authorization: ${scheme} ${secret}`));
-      expect(typed.message).not.toContain(secret);
+    for (const message of [
+      "Authorization: Bearer sk-live-bearer",
+      "Authorization: Basic dXNlcjpwYXNz",
+      "Authorization: Token tok-live-123",
+      "provider refused bearer sk-live-456",
+      "provider refused bAsIc dXNlcjpwYXNz",
+      "provider refused toKeN tok-live-mixed",
+      "provider refused dIgEsT nonce=abc",
+    ]) {
+      const typed = dashboardFailure(new Error(message));
+      expect(typed.message).not.toContain(message.split(" ").at(-1)!);
       expect(typed.message).toContain("{REDACTED}");
-    }
-    for (const [scheme, secret] of [
-      ["bearer", "sk-live-456"],
-      ["bAsIc", "dXNlcjpwYXNz"],
-      ["toKeN", "tok-live-mixed"],
-      ["dIgEsT", "nonce=abc"],
-    ] as const) {
-      const bare = dashboardFailure(new Error(`provider refused ${scheme} ${secret}`));
-      expect(bare.message).not.toContain(secret);
-      expect(bare.message).toContain("{REDACTED}");
     }
     const digest = dashboardFailure(
       new Error('Authorization: Digest username="Mufasa", realm="test", nonce="abc", response="deadbeef"'),
@@ -356,33 +354,10 @@ async function scopedOverviewWorkspace(name: string): Promise<StoreContext> {
   );
 
   for (const [id, severity] of [
-    ["I-critical-1", "critical"],
-    ["I-critical-2", "critical"],
-    ["I-high-1", "high"],
-    ["I-nit-1", "nit"],
-    ["I-nit-2", "nit"],
-    ["I-nit-3", "nit"],
+    ["I-critical-1", "critical"], ["I-critical-2", "critical"], ["I-high-1", "high"],
+    ["I-nit-1", "nit"], ["I-nit-2", "nit"], ["I-nit-3", "nit"],
   ] as const) {
-    await captureIssue(
-      context,
-      {
-        title: `Residual ${id}`,
-        severity,
-        kind: "bug",
-        impact: "The overview residual count must reconcile against the issue list",
-        acceptance: "Every severity literal is present, zero included",
-        sourceIdentity: id,
-        rootCauseKey: id,
-        acceptanceKey: id,
-        occurrenceKey: id,
-        sourceKind: "test",
-        location: "dashboard-view.test.ts",
-        observedBehavior: `Residual ${id}`,
-        evidence: ["isolated fixture"],
-        discoveredAt: RECORDED_AT,
-      },
-      { actor: "pm", operationId: `capture-${id}` },
-    );
+    await captureIssue(context, fixtureIssue(id, severity), { actor: "pm", operationId: `capture-${id}` });
   }
   return context;
 }
@@ -427,22 +402,10 @@ describe("overview read model", () => {
     const context = await workspace("overview-repository-");
     await captureIssue(
       context,
-      {
-        title: "Residual I-1",
-        severity: "high",
-        kind: "bug",
+      fixtureIssue("I-1", "high", {
         impact: "The overview states one repository scope",
         acceptance: "The overview exposes repository members only",
-        sourceIdentity: "I-1",
-        rootCauseKey: "I-1",
-        acceptanceKey: "I-1",
-        occurrenceKey: "I-1",
-        sourceKind: "test",
-        location: "dashboard-view.test.ts",
-        observedBehavior: "Residual I-1",
-        evidence: ["isolated fixture"],
-        discoveredAt: RECORDED_AT,
-      },
+      }),
       { actor: "pm", operationId: "capture-I-1" },
     );
     const overview = (await readDashboardView({ context, view: "overview" })).data as OverviewDTO;

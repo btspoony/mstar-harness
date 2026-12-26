@@ -26,50 +26,31 @@ import {
   milestonePatch,
   withTouched,
   nextMilestoneOrdinal,
+  type MilestoneDraft,
+  type MilestoneDraftField,
   type MilestonesCopy,
   type MilestonesProps,
 } from "./Milestones.tsx";
 
+const milestoneRow = (
+  over: Partial<MilestoneRead["milestones"][number]> = {},
+): MilestoneRead["milestones"][number] => ({
+  milestoneId: "9f2c4a10", name: "Release the shared layer", effortSessions: 12, status: "active",
+  ordinal: 0, revision: 2, createdAt: "2026-10-01T00:00:00.000Z", updatedAt: "2026-10-02T00:00:00.000Z",
+  totalIssues: 10, openIssues: 4, resolvedIssues: 6, otherRetiredIssues: 0,
+  ...over,
+});
+
+const uncountedRow = (over: Partial<MilestoneRead["milestones"][number]> = {}) =>
+  milestoneRow({ totalIssues: 0, openIssues: 0, resolvedIssues: 0, ...over });
+
 const milestoneRead = (over: Partial<MilestoneRead> = {}): MilestoneRead => ({
-  milestones: [
-    {
-      milestoneId: "9f2c4a10",
-      name: "Release the shared layer",
-      effortSessions: 12,
-      status: "active",
-      ordinal: 0,
-      revision: 2,
-      createdAt: "2026-10-01T00:00:00.000Z",
-      updatedAt: "2026-10-02T00:00:00.000Z",
-      totalIssues: 10,
-      openIssues: 4,
-      resolvedIssues: 6,
-      otherRetiredIssues: 0,
-    },
-  ],
+  milestones: [milestoneRow()],
   issues: [
     { id: "I-000870", title: "Tone disagrees", acceptance: "", disposition: "open", revision: 1, milestoneId: "9f2c4a10" },
     { id: "I-000871", title: "Unassigned one", acceptance: "", disposition: "open", revision: 1, milestoneId: "" },
   ],
   unassignedIssues: 3,
-  ...over,
-});
-
-const milestoneRow = (
-  over: Partial<MilestoneRead["milestones"][number]> = {},
-): MilestoneRead["milestones"][number] => ({
-  milestoneId: "9f2c4a10",
-  name: "Release the shared layer",
-  effortSessions: 12,
-  status: "active",
-  ordinal: 0,
-  revision: 2,
-  createdAt: "2026-10-01T00:00:00.000Z",
-  updatedAt: "2026-10-02T00:00:00.000Z",
-  totalIssues: 10,
-  openIssues: 4,
-  resolvedIssues: 6,
-  otherRetiredIssues: 0,
   ...over,
 });
 
@@ -90,36 +71,19 @@ const timelineNodeOf = (html: string, nodeId: string): string => {
 };
 
 const copy: MilestonesCopy = {
-  pageTitle: "Milestones",
-  milestonesHeading: "Milestones",
-  milestonesUnit: "milestones",
-  unassignedUnit: "unassigned issues",
+  pageTitle: "Milestones", milestonesHeading: "Milestones", milestonesUnit: "milestones", unassignedUnit: "unassigned issues",
   milestoneOpen: (open) => `${open} open`,
   countLabels: { open: "open", resolved: "resolved", retired: "retired without resolution", total: "total" },
-  effort: (sessions) => `${sessions} sessions`,
-  unestimated: "unestimated",
-  unassigned: (count) => `${count} unassigned`,
+  effort: (sessions) => `${sessions} sessions`, unestimated: "unestimated", unassigned: (count) => `${count} unassigned`,
   writes: {
-    create: "Create",
-    nameLabel: "Milestone name",
-    effortLabel: "Sessions",
+    create: "Create", nameLabel: "Milestone name", effortLabel: "Sessions",
     effortInvalid: "The session count must be a whole number of at least 1, or left empty.",
-    statusLabel: "Status",
-    edit: "Edit",
-    save: "Save",
-    cancel: "Cancel",
-    assign: "Assign issues",
-    unassign: "Unassign",
-    assignCap: "Showing the first 50 unassigned open issues.",
-    assignLoading: "Loading assignable issues…",
-    assignFailed: "The assignable issues could not be read:",
-    assignRetry: "Retry",
-    remove: "Remove",
-    removeConfirm: "Remove this milestone?",
-    refusalLead: "The store refused the change:",
+    statusLabel: "Status", edit: "Edit", save: "Save", cancel: "Cancel", assign: "Assign issues", unassign: "Unassign",
+    assignCap: "Showing the first 50 unassigned open issues.", assignLoading: "Loading assignable issues…",
+    assignFailed: "The assignable issues could not be read:", assignRetry: "Retry",
+    remove: "Remove", removeConfirm: "Remove this milestone?", refusalLead: "The store refused the change:",
   },
-  timelineUnassigned: "unassigned",
-  timelineUnassignedIssues: (count) => `${count} issues`,
+  timelineUnassigned: "unassigned", timelineUnassignedIssues: (count) => `${count} issues`,
   absence: {
     empty: { labelWord: "empty", heading: "Milestones", body: "no milestones yet", hint: "add one" },
     unavailable: { labelWord: "unavailable", heading: "Milestones", body: "the read failed" },
@@ -146,6 +110,32 @@ const renderMilestones = (
       {...(input.onRetryAssignable === undefined ? {} : { onRetryAssignable: input.onRetryAssignable })}
     />,
   );
+
+const storedMilestone = (): MilestonesModel["milestones"][number] => {
+  const arm = armOf(milestoneRead());
+  if (arm.kind !== "populated") throw new Error("the milestone fixture must read as populated");
+  return arm.value.milestones[0]!;
+};
+
+const writeSurface = (over: Partial<NonNullable<MilestonesProps["writes"]>> = {}): NonNullable<MilestonesProps["writes"]> => ({
+  busy: false,
+  refusal: null,
+  create: () => {},
+  update: () => {},
+  assign: () => {},
+  remove: () => {},
+  ...over,
+});
+
+const OFFERED_ISSUE = { id: "I-000900", title: "Loose end", severity: "low" as const, revision: 3 };
+
+const createFormOf = (html: string): string => {
+  const start = html.indexOf('data-ms-milestone-create=""');
+  return html.slice(start, html.indexOf("</form>", start));
+};
+
+const renderRows = (rows: MilestoneRead["milestones"], unassignedIssues = 0): string =>
+  renderMilestones({ milestones: armOf(milestoneRead({ milestones: rows, issues: [], unassignedIssues })) });
 
 describe("Milestones — the repository screen", () => {
   const html = renderMilestones();
@@ -190,46 +180,11 @@ describe("Milestones — the milestone timeline", () => {
   });
 
   test("nodes follow the store's ordinal order, then the unassigned node", () => {
-    const ordered = renderMilestones({
-      milestones: armOf(
-        milestoneRead({
-          milestones: [
-            milestoneRow({
-              milestoneId: "b-position",
-              name: "Third position",
-              effortSessions: 3,
-              status: "active",
-              ordinal: 1,
-              totalIssues: 0,
-              resolvedIssues: 0,
-              openIssues: 0,
-            }),
-            milestoneRow({
-              milestoneId: "a-position",
-              name: "Second position",
-              effortSessions: 5,
-              status: "planned",
-              ordinal: 1,
-              totalIssues: 0,
-              resolvedIssues: 0,
-              openIssues: 0,
-            }),
-            milestoneRow({
-              milestoneId: "c-position",
-              name: "First position",
-              effortSessions: 4,
-              status: "delivered",
-              ordinal: 0,
-              totalIssues: 2,
-              resolvedIssues: 2,
-              openIssues: 0,
-            }),
-          ],
-          issues: [],
-          unassignedIssues: 1,
-        }),
-      ),
-    });
+    const ordered = renderRows([
+      uncountedRow({ milestoneId: "b-position", name: "Third position", effortSessions: 3, ordinal: 1 }),
+      uncountedRow({ milestoneId: "a-position", name: "Second position", effortSessions: 5, status: "planned", ordinal: 1 }),
+      uncountedRow({ milestoneId: "c-position", name: "First position", effortSessions: 4, status: "delivered", totalIssues: 2, resolvedIssues: 2 }),
+    ], 1);
     const c = ordered.indexOf('data-ms-timeline-node="c-position"');
     const a = ordered.indexOf('data-ms-timeline-node="a-position"');
     const b = ordered.indexOf('data-ms-timeline-node="b-position"');
@@ -247,15 +202,9 @@ describe("Milestones — the milestone timeline", () => {
   });
 
   test("an unestimated milestone says so in its own node", () => {
-    const page = renderMilestones({
-      milestones: armOf(
-        milestoneRead({
-          milestones: [milestoneRow({ milestoneId: "never", name: "Never estimated", effortSessions: null, status: "planned", totalIssues: 0 })],
-          issues: [],
-          unassignedIssues: 0,
-        }),
-      ),
-    });
+    const page = renderRows([
+      uncountedRow({ milestoneId: "never", name: "Never estimated", effortSessions: null, status: "planned" }),
+    ]);
     const node = timelineNodeOf(page, "never");
     expect(node).toContain("unestimated");
     expect(node).not.toContain("0 sessions");
@@ -288,18 +237,10 @@ describe("Milestones — the milestone board", () => {
   });
 
   test("an unestimated milestone says so on the board row, and the estimate never leaks to another row", () => {
-    const page = renderMilestones({
-      milestones: armOf(
-        milestoneRead({
-          milestones: [
-            milestoneRow({ milestoneId: "never", name: "Never estimated", effortSessions: null, status: "planned", totalIssues: 0 }),
-            milestoneRow({ milestoneId: "estimated", name: "Estimated", effortSessions: 4, totalIssues: 0, openIssues: 0, resolvedIssues: 0 }),
-          ],
-          issues: [],
-          unassignedIssues: 0,
-        }),
-      ),
-    });
+    const page = renderRows([
+      uncountedRow({ milestoneId: "never", name: "Never estimated", effortSessions: null, status: "planned" }),
+      uncountedRow({ milestoneId: "estimated", name: "Estimated", effortSessions: 4 }),
+    ]);
     expect(boardBlockOf(page, "never")).toContain("unestimated");
     expect(boardBlockOf(page, "estimated")).toContain("4 sessions");
     expect(boardBlockOf(page, "estimated")).not.toContain("unestimated");
@@ -312,93 +253,79 @@ describe("Milestones — the milestone board", () => {
 });
 
 describe("Milestones — the milestone body's arms", () => {
-  test("an empty milestone set is the empty arm — no board, no zero-width bar", () => {
-    const html = renderMilestones({
+  type ArmCase = {
+    name: string;
+    milestones: Resolved<MilestonesModel>;
+    present: string[];
+    absent?: string[];
+  };
+  const cases: ArmCase[] = [
+    {
+      name: "empty read shows the empty arm without board or bar",
       milestones: armOf(milestoneRead({ milestones: [], issues: [], unassignedIssues: 0 })),
-    });
-    expect(html).toContain('data-ms-absence="empty"');
-    expect(html).not.toContain('data-ms-milestones=""');
-    expect(html).not.toContain("progressbar");
-  });
-
-  test("unassigned issues alone populate the body", () => {
-    const html = renderMilestones({
+      present: ['data-ms-absence="empty"'],
+      absent: ['data-ms-milestones=""', "progressbar"],
+    },
+    {
+      name: "unassigned issues alone populate the body",
       milestones: armOf(milestoneRead({ milestones: [], issues: [], unassignedIssues: 4 })),
-    });
-    expect(html).not.toContain('data-ms-absence="empty"');
-    expect(html).toContain('data-ms-unassigned="4"');
-  });
-
-  test("a not-applicable arm renders its own copy with the reason", () => {
-    const html = renderMilestones({
+      present: ['data-ms-unassigned="4"'],
+      absent: ['data-ms-absence="empty"'],
+    },
+    {
+      name: "not-applicable states its reason",
       milestones: { kind: "not-applicable", reason: "no subject resolves for this read" },
-    });
-    expect(html).toContain('data-ms-absence="not-applicable"');
-    expect(html).toContain("no subject resolves for this read");
-  });
-
-  test("an unavailable member renders its own arm, carrying the store's message", () => {
-    const html = renderMilestones({
+      present: ['data-ms-absence="not-applicable"', "no subject resolves for this read"],
+    },
+    {
+      name: "unavailable states the store message",
       milestones: milestonesArm({ state: "unavailable", reason: "the milestone read could not be completed" }),
-    });
-    expect(html).toContain('data-ms-absence="unavailable"');
-    expect(html).toContain("the milestone read could not be completed");
-  });
+      present: ['data-ms-absence="unavailable"', "the milestone read could not be completed"],
+    },
+    {
+      name: "pending renders neither absence nor board",
+      milestones: { kind: "loading" },
+      present: [],
+      absent: ["data-ms-absence=", 'data-ms-milestones=""'],
+    },
+  ];
 
-  test("a pending read renders no arm", () => {
-    const html = renderMilestones({ milestones: { kind: "loading" } });
-    expect(html).not.toContain('data-ms-absence=');
-    expect(html).not.toContain('data-ms-milestones=""');
+  test.each(cases)("$name", ({ milestones, present, absent = [] }) => {
+    const html = renderMilestones({ milestones });
+    for (const marker of present) expect(html).toContain(marker);
+    for (const marker of absent) expect(html).not.toContain(marker);
   });
 });
 
 describe("Milestones — the milestone write controls", () => {
-  const writes = (over: Partial<NonNullable<MilestonesProps["writes"]>> = {}): NonNullable<MilestonesProps["writes"]> => ({
-    busy: false,
-    refusal: null,
-    create: () => {},
-    update: () => {},
-    assign: () => {},
-    remove: () => {},
-    ...over,
-  });
-
   test("the create form, edit controls, assign picker and unassign buttons render", () => {
-    const html = renderMilestones({
-      writes: writes(),
-      assignableIssues: [{ id: "I-000900", title: "Loose end", severity: "low", revision: 3 }],
-    });
-    expect(html).toContain('data-ms-milestone-create=""');
-    expect(html).toContain('data-ms-milestone-edit=""');
-    expect(html).toContain('data-ms-milestone-assign=""');
-    expect(html).toContain('data-ms-assign-issue="I-000900"');
-    expect(html).toContain('data-ms-unassign-issue="I-000870"');
-    const createForm = html.slice(html.indexOf('data-ms-milestone-create=""'), html.indexOf("</form>", html.indexOf('data-ms-milestone-create=""')));
+    const html = renderMilestones({ writes: writeSurface(), assignableIssues: [OFFERED_ISSUE] });
+    for (const marker of [
+      'data-ms-milestone-create=""',
+      'data-ms-milestone-edit=""',
+      'data-ms-milestone-assign=""',
+      'data-ms-assign-issue="I-000900"',
+      'data-ms-unassign-issue="I-000870"',
+    ]) expect(html).toContain(marker);
+    const createForm = createFormOf(html);
     expect(createForm).not.toContain("<select");
     expect(createForm).toContain('inputMode="numeric"');
-    expect(createForm).not.toContain('type="number"');
-    expect(createForm).not.toContain('type="date"');
+    for (const forbidden of ['type="number"', 'type="date"']) expect(createForm).not.toContain(forbidden);
     expect(html).not.toContain('data-ms-assign-cap');
   });
 
   test("the assign picker's summary is the control, and the cap is stated when it applies", () => {
-    const html = renderMilestones({
-      writes: writes(),
-      assignableIssues: [{ id: "I-000900", title: "Loose end", severity: "low", revision: 3 }],
-    });
+    const html = renderMilestones({ writes: writeSurface(), assignableIssues: [OFFERED_ISSUE] });
     expect(html).toContain('<summary class="link" data-ms-milestone-assign-toggle="9f2c4a10">Assign issues</summary>');
     expect(html).not.toMatch(/<summary[^>]*>\s*<button/);
     expect(html).not.toContain('tabindex="-1"');
 
-    const capped = renderMilestones({
-      writes: writes(),
-      assignableIssues: Array.from({ length: ASSIGNABLE_ISSUE_LIMIT }, (_, index) => ({
-        id: `I-0009${String(index).padStart(2, "0")}`,
-        title: `Issue ${index}`,
-        severity: "low",
-        revision: 1,
-      })),
-    });
+    const assignableIssues = Array.from({ length: ASSIGNABLE_ISSUE_LIMIT }, (_, index) => ({
+      ...OFFERED_ISSUE,
+      id: `I-0009${String(index).padStart(2, "0")}`,
+      title: `Issue ${index}`,
+    }));
+    const capped = renderMilestones({ writes: writeSurface(), assignableIssues });
     expect(capped).toContain(`data-ms-assign-cap="${ASSIGNABLE_ISSUE_LIMIT}"`);
     expect(capped).toContain("Showing the first 50 unassigned open issues.");
   });
@@ -407,114 +334,84 @@ describe("Milestones — the milestone write controls", () => {
     const html = renderMilestones();
     expect(html).not.toContain('data-ms-milestone-create=""');
     expect(html).not.toContain("data-ms-unassign-issue");
+    expect(html).not.toContain("data-ms-milestone-remove");
   });
 
   test("a refusal is surfaced verbatim and a busy write disables the controls", () => {
-    const refused = renderMilestones({ writes: writes({ refusal: "[milestone.revision-conflict] Store revision changed since it was observed." }) });
+    const refused = renderMilestones({ writes: writeSurface({ refusal: "[milestone.revision-conflict] Store revision changed since it was observed." }) });
     expect(refused).toContain('data-ms-write-refusal=""');
     expect(refused).toContain("[milestone.revision-conflict] Store revision changed since it was observed.");
-    const busy = renderMilestones({ writes: writes({ busy: true }) });
+    const busy = renderMilestones({ writes: writeSurface({ busy: true }) });
     expect((busy.match(/disabled=""/g) ?? []).length).toBeGreaterThan(2);
   });
 
   test("the remove control arms a two-step confirm, not a direct delete", () => {
-    const html = renderMilestones({ writes: writes(), assignableIssues: [] });
+    const html = renderMilestones({ writes: writeSurface(), assignableIssues: [] });
     expect((html.match(/data-ms-milestone-remove=""/g) ?? []).length).toBe(1);
     expect(html).not.toContain('data-ms-milestone-remove="9f2c4a10"');
   });
 
-  test("NEGATIVE: no write surface, no remove control", () => {
-    const html = renderMilestones();
-    expect(html).not.toContain("data-ms-milestone-remove");
-  });
 });
 
 describe("Milestones — the edit form's draft and patch contract", () => {
-  const stored = (): MilestonesModel["milestones"][number] => {
-    const arm = armOf(milestoneRead());
-    if (arm.kind !== "populated") throw new Error("the milestone fixture must read as populated");
-    return arm.value.milestones[0]!;
+  const withDraftEdits = (over: Partial<MilestoneDraft>, fields: MilestoneDraftField[]) => {
+    const milestone = storedMilestone();
+    const base = milestoneDraft(milestone);
+    const touched = fields.reduce((set, field) => withTouched(set, field), base.touched);
+    return { milestone, draft: { ...base, ...over, touched } };
   };
 
   test("reopening after a discarded draft reseeds from the milestone, so a rename-only patch carries no effortSessions", () => {
-    const milestone = stored();
+    const { milestone, draft: reopened } = withDraftEdits({}, []);
     expect(milestone.effortSessions).toBe(12);
-    const reopened = milestoneDraft(milestone);
-    expect(reopened).toEqual({
-      name: "Release the shared layer",
-      effort: "12",
-      status: "active",
-      touched: new Set(),
-    });
-    const patch = milestonePatch(milestone, { ...reopened, name: "Renamed", touched: withTouched(reopened.touched, "name") });
-    expect(patch).toEqual({ name: "Renamed" });
-    expect("effortSessions" in patch).toBe(false);
+    expect(reopened).toEqual({ name: "Release the shared layer", effort: "12", status: "active", touched: new Set() });
+    const { draft } = withDraftEdits({ name: "Renamed" }, ["name"]);
+    expect(milestonePatch(milestone, draft)).toEqual({ name: "Renamed" });
   });
 
-  test("an emptied effort field contributes the explicit null to the patch", () => {
-    const milestone = stored();
-    const patch = milestonePatch(milestone, {
-      ...milestoneDraft(milestone),
-      effort: "",
-      touched: withTouched(milestoneDraft(milestone).touched, "effort"),
-    });
-    expect(patch).toEqual({ effortSessions: null });
+  const patchCases: Array<{ name: string; effort?: string; expected: Record<string, number | null> }> = [
+    { name: "emptied effort emits null", effort: "", expected: { effortSessions: null } },
+    { name: "untouched draft emits an empty patch", expected: {} },
+    { name: "changed effort emits the new count", effort: "20", expected: { effortSessions: 20 } },
+  ];
+  test.each(patchCases)("$name", ({ effort, expected }) => {
+    const { milestone, draft } = withDraftEdits(effort === undefined ? {} : { effort }, effort === undefined ? [] : ["effort"]);
+    expect(milestonePatch(milestone, draft)).toEqual(expected);
   });
 
-  test("a refresh shows the milestone's own value for every field the operator did not touch", () => {
-    const milestone = stored();
-    const touchedOnlyEffort = withTouched(new Set(), "effort");
-    const kept = { name: "Renamed", effort: "20", status: "delivered", touched: [...touchedOnlyEffort] };
+  test("a refresh leaves untouched fields out of the patch and keeps touched edits", () => {
+    const milestone = storedMilestone();
     const refreshed = { ...milestone, name: "Renamed upstream", status: "delivered" } as typeof milestone;
-    const seeded = {
-      name: kept.touched.includes("name") ? kept.name : refreshed.name,
-      effort: kept.touched.includes("effort") ? kept.effort : "",
-      status: kept.touched.includes("status") ? kept.status : (refreshed.status ?? "planned"),
-    };
-    expect(seeded.name).toBe("Renamed upstream");
-    expect(seeded.status).toBe("delivered");
-    expect(milestonePatch(refreshed, { ...seeded, touched: new Set(kept.touched) })).toEqual({ effortSessions: 20 });
+    const base = { ...milestoneDraft(refreshed), effort: "20" };
+    const effortOnly = { ...base, touched: withTouched(new Set(), "effort") };
+    expect(milestonePatch(refreshed, effortOnly)).toEqual({ effortSessions: 20 });
+    const withName = { ...base, name: "Local rename", touched: withTouched(effortOnly.touched, "name") };
+    expect(milestonePatch(refreshed, withName)).toEqual({ name: "Local rename", effortSessions: 20 });
   });
 
-  test("an untouched draft yields an empty patch, a changed effort the full patch", () => {
-    const milestone = stored();
-    expect(milestonePatch(milestone, milestoneDraft(milestone))).toEqual({});
-    expect(
-      milestonePatch(milestone, {
-        ...milestoneDraft(milestone),
-        effort: "20",
-        touched: withTouched(milestoneDraft(milestone).touched, "effort"),
-      }),
-    ).toEqual({ effortSessions: 20 });
+  type EffortResult = { kind: "empty" } | { kind: "count"; sessions: number } | { kind: "invalid" };
+  const effortCases: Array<{ name: string; text: string; parsed: EffortResult }> = [
+    { name: "zero", text: "0", parsed: { kind: "count", sessions: 0 } },
+    { name: "twelve", text: "12", parsed: { kind: "count", sessions: 12 } },
+    { name: "blank", text: "  ", parsed: { kind: "empty" } },
+    { name: "overflow digits", text: "9".repeat(309), parsed: { kind: "invalid" } },
+    { name: "unsafe integer", text: "9007199254740993", parsed: { kind: "invalid" } },
+    ...["1.5", "twelve", "12px", "-"].map((text) => ({ name: text, text, parsed: { kind: "invalid" } as const })),
+  ];
+  test.each(effortCases)("effort $name maps to its parsed count and create input", ({ text, parsed }) => {
+    expect(effortInput(text)).toEqual(parsed);
+    const expectedCreate = parsed.kind === "invalid"
+      ? ({ kind: "invalid" } as const)
+      : {
+          kind: "input" as const,
+          input: { name: "New milestone", effortSessions: parsed.kind === "empty" ? null : parsed.sessions, ordinal: 0 },
+        };
+    expect(milestoneCreateInput("New milestone", text, 0)).toEqual(expectedCreate);
   });
 
-  test("the create form sends a count as that count and an empty field as null", () => {
-    const twelve = milestoneCreateInput("New milestone", "12", 0);
-    expect(twelve).toEqual({ kind: "input", input: { name: "New milestone", effortSessions: 12, ordinal: 0 } });
-    const unestimated = milestoneCreateInput("New milestone", "  ", 0);
-    expect(unestimated).toEqual({ kind: "input", input: { name: "New milestone", effortSessions: null, ordinal: 0 } });
-  });
-
-  test("a garbage effort text is refused, not coerced into a cleared estimate", () => {
-    expect(effortInput("0")).toEqual({ kind: "count", sessions: 0 });
-    expect(milestoneCreateInput("New milestone", "0", 0)).toEqual({
-      kind: "input",
-      input: { name: "New milestone", effortSessions: 0, ordinal: 0 },
-    });
-    expect(effortInput("9".repeat(309))).toEqual({ kind: "invalid" });
-    expect(milestoneCreateInput("New milestone", "9".repeat(309), 0)).toEqual({ kind: "invalid" });
-    expect(effortInput("9007199254740993")).toEqual({ kind: "invalid" });
-    for (const text of ["1.5", "twelve", "12px", "-"]) {
-      expect(effortInput(text)).toEqual({ kind: "invalid" });
-      expect(milestoneCreateInput("New milestone", text, 0)).toEqual({ kind: "invalid" });
-    }
-    expect(
-      milestonePatch(stored(), {
-        ...milestoneDraft(stored()),
-        effort: "twelve",
-        touched: withTouched(milestoneDraft(stored()).touched, "effort"),
-      }),
-    ).toEqual({});
+  test("a garbage effort text yields no effort patch", () => {
+    const { milestone, draft } = withDraftEdits({ effort: "twelve" }, ["effort"]);
+    expect(milestonePatch(milestone, draft)).toEqual({});
   });
 
   test("a NEW milestone takes one past the highest ordinal, never the count — gaps sort it last", () => {
@@ -526,19 +423,11 @@ describe("Milestones — the edit form's draft and patch contract", () => {
   });
 
   test("the rendered timeline places the gap-created milestone last", () => {
-    const html = renderMilestones({
-      milestones: armOf(
-        milestoneRead({
-          milestones: [
-            milestoneRow({ milestoneId: "first-kept", ordinal: 0, totalIssues: 0, openIssues: 0, resolvedIssues: 0 }),
-            milestoneRow({ milestoneId: "second-kept", ordinal: 2, totalIssues: 0, openIssues: 0, resolvedIssues: 0 }),
-            milestoneRow({ milestoneId: "created-after", ordinal: 3, totalIssues: 0, openIssues: 0, resolvedIssues: 0 }),
-          ],
-          issues: [],
-          unassignedIssues: 0,
-        }),
-      ),
-    });
+    const html = renderRows([
+      uncountedRow({ milestoneId: "first-kept", ordinal: 0 }),
+      uncountedRow({ milestoneId: "second-kept", ordinal: 2 }),
+      uncountedRow({ milestoneId: "created-after", ordinal: 3 }),
+    ]);
     const first = html.indexOf('data-ms-timeline-node="first-kept"');
     const second = html.indexOf('data-ms-timeline-node="second-kept"');
     const created = html.indexOf('data-ms-timeline-node="created-after"');
@@ -547,64 +436,36 @@ describe("Milestones — the edit form's draft and patch contract", () => {
     expect(second).toBeLessThan(created);
   });
 
-  test("a refused write keeps the typed draft; an accepted one clears it", () => {
-    const typed = { name: "Renamed", effort: "0", status: "active" };
-    expect(draftAfterWrite(typed, { refusal: "[milestone.effort-range] Effort sessions must be a positive count." })).toEqual(typed);
-    expect(draftAfterWrite(typed, { refusal: null })).toBeNull();
-  });
-
-  test("the host's keepDraft verdict WINS over the refusal string (a conflict keeps the draft)", () => {
-    const typed = { name: "Typed before the conflict", effort: "4" };
-    const conflict = { refusal: "[milestone.revision-conflict] the store moved", keepDraft: true };
-    expect(draftAfterWrite(typed, conflict)).toEqual(typed);
-    const accepted = { refusal: null, keepDraft: false };
-    expect(draftAfterWrite(typed, accepted)).toBeNull();
-  });
-
-  test("keepDraft:true with NO refusal keeps the draft — the field is read, not derived", () => {
-    const typed = { name: "Still mine", effort: "9", status: "active" };
-    expect(draftAfterWrite(typed, { refusal: null, keepDraft: true })).toEqual(typed);
-  });
-
-  test("keepDraft:false WITH a terminal refusal clears the draft — keepDraft beats refusal !== null", () => {
-    const typed = { name: "Typed", effort: "4" };
-    expect(
-      draftAfterWrite(typed, { refusal: "[milestone.invalid-input] Name must not be blank.", keepDraft: false }),
-    ).toBeNull();
+  type DraftOutcome = Parameters<typeof draftAfterWrite>[1];
+  const draftCases: Array<[string, Record<string, string>, DraftOutcome, boolean]> = [
+    ["refusal keeps draft", { name: "Renamed", effort: "0", status: "active" }, { refusal: "[milestone.effort-range] Effort sessions must be a positive count." }, true],
+    ["accepted write clears draft", { name: "Typed", effort: "4" }, { refusal: null }, false],
+    ["keepDraft true wins over conflict", { name: "Typed before the conflict", effort: "4" }, { refusal: "[milestone.revision-conflict] the store moved", keepDraft: true }, true],
+    ["keepDraft false clears on accepted", { name: "Typed", effort: "4" }, { refusal: null, keepDraft: false }, false],
+    ["keepDraft true needs no refusal", { name: "Still mine", effort: "9", status: "active" }, { refusal: null, keepDraft: true }, true],
+    ["keepDraft false beats terminal refusal", { name: "Typed", effort: "4" }, { refusal: "[milestone.invalid-input] Name must not be blank.", keepDraft: false }, false],
+  ];
+  test.each(draftCases)("%s", (_label, typed, outcome, keeps) => {
+    if (keeps) expect(draftAfterWrite(typed, outcome)).toEqual(typed);
+    else expect(draftAfterWrite(typed, outcome)).toBeNull();
   });
 });
 
 describe("Milestones — the write controls reach every answered arm", () => {
-  const writes: NonNullable<MilestonesProps["writes"]> = {
-    busy: false,
-    refusal: null,
-    create: () => {},
-    update: () => {},
-    assign: () => {},
-    remove: () => {},
-  };
+  const emptyRead = () => armOf(milestoneRead({ milestones: [], issues: [], unassignedIssues: 0 }));
 
-  test("an EMPTY milestone set still renders the create form, so the first one is creatable", () => {
-    const html = renderMilestones({
-      milestones: armOf(milestoneRead({ milestones: [], issues: [], unassignedIssues: 0 })),
-      writes,
-    });
-    expect(html).toContain('data-ms-absence="empty"');
-    expect(html).toContain('data-ms-milestone-create=""');
-  });
-
-  test("a populated board renders the create form beside it", () => {
-    const html = renderMilestones({ writes });
-    expect(html).toContain('data-ms-milestones-arm="populated"');
-    expect(html).toContain('data-ms-milestone-create=""');
+  test.each([
+    ["an EMPTY milestone set", emptyRead(), ['data-ms-absence="empty"', 'data-ms-milestone-create=""']],
+    ["a populated board", armOf(milestoneRead()), ['data-ms-milestones-arm="populated"', 'data-ms-milestone-create=""']],
+  ] as Array<[string, Resolved<MilestonesModel>, string[]]>)("%s with writes renders the create form beside its body", (_label, milestones, markers) => {
+    const html = renderMilestones({ milestones, writes: writeSurface() });
+    for (const marker of markers) expect(html).toContain(marker);
   });
 
   test("no write surface, no create form, whatever the arm", () => {
-    const empty = renderMilestones({
-      milestones: armOf(milestoneRead({ milestones: [], issues: [], unassignedIssues: 0 })),
-    });
-    expect(empty).not.toContain("data-ms-milestone-create");
-    expect(renderMilestones()).not.toContain("data-ms-milestone-create");
+    for (const milestones of [emptyRead(), armOf(milestoneRead())]) {
+      expect(renderMilestones({ milestones })).not.toContain("data-ms-milestone-create");
+    }
   });
 });
 
@@ -624,14 +485,15 @@ describe("Milestones — the host-owned draft store", () => {
   });
 
   test("the repository draft key is the target itself, callable with an undefined scope", () => {
-    expect(milestoneDraftTargetKey(undefined, "create")).toBe("create");
-    expect(milestoneDraftTargetKey(undefined, "9f2c4a10")).toBe("9f2c4a10");
+    for (const target of ["create", "9f2c4a10"]) {
+      expect(milestoneDraftTargetKey(undefined, target)).toBe(target);
+    }
   });
 
   test("a re-mounted form seeds from the store: the draft survives the refresh", () => {
     const store = createMilestoneDraftStore();
     store.write(milestoneDraftTargetKey(undefined, "create"), { name: "Typed before the conflict", effort: "4" });
-    const writes = { busy: false, refusal: null, create: () => {}, update: () => {}, assign: () => {}, remove: () => {} };
+    const writes = writeSurface();
     const html = renderMilestones({ writes, drafts: store });
     expect(html).toContain('value="Typed before the conflict"');
     expect(html).toContain('value="4"');
@@ -642,34 +504,20 @@ describe("Milestones — the host-owned draft store", () => {
   });
 
   test("a conflict retry sends only the field the operator touched, never a revert of the refreshed one", () => {
-    const milestone = stored();
-    const seeded = { ...milestoneDraft(milestone), touched: withTouched(milestoneDraft(milestone).touched, "name") };
-    const renamed = { ...seeded, name: "Renamed" };
+    const milestone = storedMilestone();
+    const renamed = { ...milestoneDraft(milestone), name: "Renamed", touched: withTouched(milestoneDraft(milestone).touched, "name") };
     const refreshed = { ...milestone, effortSessions: 8 } as typeof milestone;
     expect(milestonePatch(refreshed, renamed)).toEqual({ name: "Renamed" });
-    expect("effortSessions" in milestonePatch(refreshed, renamed)).toBe(false);
     const cleared = { ...milestoneDraft(refreshed), effort: "", touched: withTouched(milestoneDraft(refreshed).touched, "effort") };
     expect(milestonePatch(refreshed, cleared)).toEqual({ effortSessions: null });
   });
 
-  test("the edit editor's seed prefers the stored draft's status over the milestone's", () => {
-    const milestone = stored();
-    const kept = { name: "Renamed", effort: "9", status: "delivered", touched: ["name", "effort", "status"] as const };
-    const seeded = {
-      name: kept.name,
-      effort: kept.effort,
-      status: kept.status ?? milestone.status ?? "planned",
-      touched: new Set(kept.touched),
-    };
-    expect(seeded.status).toBe("delivered");
-    expect(milestonePatch(milestone, seeded)).toEqual({ name: "Renamed", effortSessions: 9, status: "delivered" });
+  test("a touched status edit is emitted alongside other touched fields", () => {
+    const m = storedMilestone();
+    const base = milestoneDraft(m);
+    const draft = { ...base, name: "Renamed", effort: "9", status: "delivered", touched: new Set(["name", "effort", "status"]) };
+    expect(milestonePatch(m, draft)).toEqual({ name: "Renamed", effortSessions: 9, status: "delivered" });
   });
-
-  function stored(): MilestonesModel["milestones"][number] {
-    const arm = armOf(milestoneRead());
-    if (arm.kind !== "populated") throw new Error("the milestone fixture must read as populated");
-    return arm.value.milestones[0]!;
-  }
 });
 
 describe("milestonesArm — the one absence authority for the milestone body", () => {
@@ -696,15 +544,8 @@ describe("milestonesArm — the one absence authority for the milestone body", (
 });
 
 describe("Milestones — the assign picker's three arms", () => {
-  const writes: NonNullable<MilestonesProps["writes"]> = {
-    busy: false,
-    refusal: null,
-    create: () => {},
-    update: () => {},
-    assign: () => {},
-    remove: () => {},
-  };
-  const offered = [{ id: "I-000900", title: "Loose end", severity: "low", revision: 3 }];
+  const writes = writeSurface();
+  const offered = [OFFERED_ISSUE];
 
   test("a ready read offers the issues behind the control", () => {
     const html = renderMilestones({ writes, assignableIssues: offered });

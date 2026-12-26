@@ -27,29 +27,34 @@ function leaves(tree: unknown, prefix = ""): Record<string, string> {
 
 const enLeaves = leaves(en);
 const zhLeaves = leaves(zh);
+const LOCALIZED = [
+  { locale: "en", copy: en, tree: enLeaves },
+  { locale: "zh", copy: zh, tree: zhLeaves },
+] as const;
+const ABSENCE_ARMS = ["not-applicable", "absent", "empty", "unavailable"] as const;
+
+function offendersIn(tree: Record<string, string>, matches: (key: string, value: string) => boolean): string[] {
+  return Object.entries(tree)
+    .filter(([key, value]) => matches(key, value))
+    .map(([key, value]) => `${key} = ${value}`);
+}
 
 describe("the two dictionaries declare the same key set", () => {
   test("key sets are equal, both ways", () => {
     const enKeys = Object.keys(enLeaves).sort();
     const zhKeys = Object.keys(zhLeaves).sort();
-    expect(zhKeys.filter((key) => !enKeys.includes(key))).toEqual([]);
-    expect(enKeys.filter((key) => !zhKeys.includes(key))).toEqual([]);
+    expect(enKeys.length).toBeGreaterThan(0);
     expect(zhKeys).toEqual(enKeys);
   });
 
   test("no value is missing or blank in either locale", () => {
-    for (const [locale, tree] of [["en", enLeaves], ["zh", zhLeaves]] as const) {
-      const blank = Object.entries(tree)
-        .filter(([, value]) => value !== "[function]" && value.trim() === "")
-        .map(([key]) => `${locale}.${key}`);
-      expect(blank).toEqual([]);
+    for (const { tree } of LOCALIZED) {
+      expect(offendersIn(tree, (_key, value) => value !== "[function]" && value.trim() === "")).toEqual([]);
     }
   });
 
   test("every template function produces copy, not an empty string", () => {
-    // A function leaf cannot be checked by reading it; it is called with
-    // representative arguments instead. This is the only place the test knows a
-    // signature, and it uses the narrowest argument every template accepts.
+    // Called with representative arguments; the narrowest shared signature.
     const probes: Array<[string, () => string]> = [
       ["overview.milestonesSummary", () => en.overview.milestonesSummary(3, 4)],
       ["issues.resultSummary", () => en.issues.resultSummary(26)],
@@ -57,25 +62,19 @@ describe("the two dictionaries declare the same key set", () => {
       ["issueDetail.occurrenceCount", () => en.issueDetail.occurrenceCount(2)],
       ["milestones.unassigned", () => en.milestones.unassigned(3)],
       ["milestones.effort", () => en.milestones.effort(4)],
-    ];
-    for (const [name, probe] of probes) expect(`${name}: ${probe()}`.length).toBeGreaterThan(name.length + 3);
-    for (const [name, probe] of [
       ["zh.issues.range", () => zh.issues.range(1, 50, 120)],
       ["zh.milestones.unassigned", () => zh.milestones.unassigned(3)],
-    ] as Array<[string, () => string]>) {
-      expect(`${name}: ${probe()}`.length).toBeGreaterThan(name.length + 3);
-    }
+    ];
+    for (const [name, probe] of probes) expect(`${name}: ${probe()}`.length).toBeGreaterThan(name.length + 3);
   });
 
   test("no project-tier copy remains in either locale", () => {
-    for (const [locale, tree] of [["en", en], ["zh", zh]] as const) {
-      expect("projects" in tree).toBe(false);
-      expect("projectDetail" in tree).toBe(false);
-      expect("scope" in tree.shell).toBe(false);
-      const offenders = Object.entries(leaves(tree))
-        .filter(([key, value]) => /project(?!ion|ed)/i.test(key) || /all projects|project scope|项目/i.test(value))
-        .map(([key, value]) => `${locale}.${key} = ${value}`);
-      expect(offenders).toEqual([]);
+    for (const { copy, tree } of LOCALIZED) {
+      expect("projects" in copy).toBe(false);
+      expect("projectDetail" in copy).toBe(false);
+      expect("scope" in copy.shell).toBe(false);
+      expect(offendersIn(tree, (key, value) => /project(?!ion|ed)/i.test(key) || /all projects|project scope|项目/i.test(value)))
+        .toEqual([]);
     }
   });
 
@@ -92,70 +91,36 @@ describe("enum values, ids, paths and timestamps stay literal", () => {
   // The product renders these verbatim so they can be copied into the CLI. A
   // translated `open` would be a defect, and so would a translated id.
   const LITERALS = [
-    "open",
-    "resolved",
-    "waived",
-    "duplicate",
-    "superseded",
-    "critical",
-    "high",
-    "medium",
-    "low",
-    "nit",
-    "InProgress",
-    "InReview",
-    "Blocked",
-    "Done",
-    "running",
-    "paused",
-    "active",
-    "archived",
-    "not-applicable",
-    "merge-ready",
-    "pr-delivery",
+    "open", "resolved", "waived", "duplicate", "superseded", "critical", "high", "medium", "low", "nit",
+    "InProgress", "InReview", "Blocked", "Done", "running", "paused", "active", "archived",
+    "not-applicable", "merge-ready", "pr-delivery",
   ];
 
   test("no dictionary value is exactly an enum literal", () => {
-    // The milestone board's tally labels are the exception: the prototype prints
-    // `9 open  4 resolved  1 retired without resolution  14 total`, so `open` and
-    // `resolved` ARE the words a reader sees. Everywhere else a label that equals the
-    // enum is the bug this test exists for.
-    const COUNTER_LABELS = new Set([
-      "milestones.countLabels.open",
-      "milestones.countLabels.resolved",
-    ]);
-    for (const [locale, tree] of [["en", enLeaves], ["zh", zhLeaves]] as const) {
-      const offenders = Object.entries(tree)
-        .filter(([key, value]) => LITERALS.includes(value.trim()) && !COUNTER_LABELS.has(key))
-        .map(([key, value]) => `${locale}.${key} = ${value}`);
-      expect(offenders).toEqual([]);
+    // Board tally labels are the exception: the prototype prints `9 open 4 resolved`.
+    const counterLabels = ["milestones.countLabels.open", "milestones.countLabels.resolved"];
+    for (const { tree } of LOCALIZED) {
+      expect(offendersIn(tree, (key, value) => LITERALS.includes(value.trim()) && !counterLabels.includes(key))).toEqual([]);
     }
   });
 
   test("no dictionary value embeds a path, an id or a timestamp", () => {
     const suspicious = /(?:^|\s)(?:[\w-]+\/[\w-\/]+\.\w+|I-\d{6}|\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/;
-    for (const [locale, tree] of [["en", enLeaves], ["zh", zhLeaves]] as const) {
-      const offenders = Object.entries(tree)
-        .filter(([, value]) => suspicious.test(value))
-        .map(([key, value]) => `${locale}.${key} = ${value}`);
-      expect(offenders).toEqual([]);
+    for (const { tree } of LOCALIZED) {
+      expect(offendersIn(tree, (_key, value) => suspicious.test(value))).toEqual([]);
     }
   });
 });
 
 describe("the four absence states own four key families", () => {
   test("each arm has its own family and no generic 'no data' key exists", () => {
-    const arms = ["not-applicable", "absent", "empty", "unavailable"] as const;
-    for (const arm of arms) {
+    for (const arm of ABSENCE_ARMS) {
       expect(en.state[arm]).toBeDefined();
       expect(zh.state[arm]).toBeDefined();
     }
-    // Four label words, four distinct words: the label is what keeps the arms
-    // apart in greyscale and under forced colors.
-    expect(new Set(arms.map((arm) => en.state[arm].labelWord)).size).toBe(4);
-    expect(new Set(arms.map((arm) => zh.state[arm].labelWord)).size).toBe(4);
-    const keys = Object.keys(en.state);
-    const generic = keys.filter((key) => /^(no-?data|nothing|none|empty-state|placeholder)$/i.test(key));
+    expect(new Set(ABSENCE_ARMS.map((arm) => en.state[arm].labelWord)).size).toBe(4);
+    expect(new Set(ABSENCE_ARMS.map((arm) => zh.state[arm].labelWord)).size).toBe(4);
+    const generic = Object.keys(en.state).filter((key) => /^(no-?data|nothing|none|empty-state|placeholder)$/i.test(key));
     expect(generic).toEqual([]);
   });
 
@@ -168,9 +133,8 @@ describe("the four absence states own four key families", () => {
   });
 
   test("the four arms' copy is distinct within each locale", () => {
-    for (const copy of [en, zh]) {
-      const bodies = (["not-applicable", "absent", "empty", "unavailable"] as const).map((arm) => copy.state[arm].body);
-      expect(new Set(bodies).size).toBe(4);
+    for (const { copy } of LOCALIZED) {
+      expect(new Set(ABSENCE_ARMS.map((arm) => copy.state[arm].body)).size).toBe(4);
     }
   });
 });
@@ -180,71 +144,25 @@ describe("no key exists for a fact IA §8 marks not-rendered", () => {
   // spellings is how a surface comes back: someone adds the string, then a screen
   // mounts it. This test fails first.
   const REMOVED_FAMILIES = [
-    "occurrence",
-    "transition",
-    "history",
-    "provenance",
-    "relation",
-    "lease",
-    "adoption",
-    "document",
-    "revision",
-    "counter",
-    "identity-line",
-    "knowledge",
-    "rollup",
-    "pin",
-    "external",
-    "provider-link",
-    "roadmap",
+    "occurrence", "transition", "history", "provenance", "relation", "lease", "adoption",
+    "document", "revision", "counter", "identity-line", "knowledge", "rollup", "pin",
+    "external", "provider-link", "roadmap",
   ];
 
-  /**
-   * The keys whose *name* contains a removed-surface word but whose *fact* §8.2
-   * keeps. Listing them is the difference between a guard and a nuisance: the
-   * blacklist targets rows, logs, inventories and counters, and these three are
-   * a count, a count's label, and a catalog identity field.
-   */
+  // Kept §8 facts whose key name shares a removed-surface word (count, labels,
+  // source/provenance/relation fields the prototype draws, and the row revision).
+  const issueDetailKeys = (keys: readonly string[]): string[] => keys.map((key) => `issueDetail.${key}`);
   const KEPT_DESPITE_THE_WORD = new Set([
-    // §8.2 keeps "the occurrence count as one integer"; the occurrence ROWS are
-    // the log that was removed.
-    "issueDetail.fields.occurrences",
-    "issueDetail.occurrenceCount",
-    // The issue detail states the tracker carry-over, the source of its newest
-    // occurrence, and its relations — panels §8.1 removed and the prototype keeps.
-    "issueDetail.occurrencesHeading",
-    "issueDetail.occurrenceObservedAt",
-    "issueDetail.occurrenceLocation",
-    "issueDetail.occurrenceRecorded",
-    "issueDetail.historyHeading",
-    "issueDetail.historyColumns.from",
-    "issueDetail.historyColumns.to",
-    "issueDetail.historyColumns.reason",
-    "issueDetail.historyColumns.actor",
-    "issueDetail.historyColumns.recorded",
-    "issueDetail.historyNote",
-    "issueDetail.provenanceHeading",
-    "issueDetail.provenanceColumns.kind",
-    "issueDetail.provenanceColumns.target",
-    "issueDetail.provenanceColumns.sourceHash",
-    "issueDetail.provenanceColumns.origin",
-    "issueDetail.provenanceColumns.importedAt",
-    // The issue detail's meta line ends with the issue row's own revision, which the
-    // prototype's does too.
-    "issueDetail.revisionLabel",
-    "issueDetail.relationsHeading",
-    "issueDetail.relationsColumns.relation",
-    "issueDetail.relationsColumns.issue",
-    "issueDetail.relationsColumns.title",
-    "issueDetail.sourceHeading",
-    "issueDetail.sourceKindLabel",
-    "issueDetail.sourceIdentityLabel",
-    "issueDetail.sourceLocationLabel",
-    "issueDetail.sourceRootCauseLabel",
-    "issueDetail.sourceAcceptanceLabel",
-    "issueDetail.identityKeysHeading",
-    "issueDetail.identityKeyLabel",
-    "issueDetail.providerLabel",
+    ...issueDetailKeys(["fields.occurrences", "occurrenceCount"]),
+    ...issueDetailKeys([
+      "occurrencesHeading", "occurrenceObservedAt", "occurrenceLocation", "occurrenceRecorded",
+      "historyHeading", "historyNote", "provenanceHeading", "revisionLabel", "relationsHeading",
+      "sourceHeading", "sourceKindLabel", "sourceIdentityLabel", "sourceLocationLabel",
+      "sourceRootCauseLabel", "sourceAcceptanceLabel", "identityKeysHeading", "identityKeyLabel", "providerLabel",
+      "historyColumns.from", "historyColumns.to", "historyColumns.reason", "historyColumns.actor", "historyColumns.recorded",
+      "provenanceColumns.kind", "provenanceColumns.target", "provenanceColumns.sourceHash", "provenanceColumns.origin", "provenanceColumns.importedAt",
+      "relationsColumns.relation", "relationsColumns.issue", "relationsColumns.title",
+    ]),
   ]);
 
   test("the kept-exception list contains only keys that exist", () => {
@@ -253,34 +171,21 @@ describe("no key exists for a fact IA §8 marks not-rendered", () => {
   });
 
   test("no key name in either dictionary names a removed surface", () => {
-    for (const [locale, tree] of [["en", enLeaves], ["zh", zhLeaves]] as const) {
-      // Compared per key SEGMENT, not per substring: `includes("flow")` matches
-      // `workflows`, which is a live screen. The issue-flow trend used to be on this
-      // list (§8.1 called a dated series a trace, not a state); the owner asked for it
-      // back, so its keys are legitimate again and only the trace-of-session families
-      // below stay removed.
-      const offenders = Object.keys(tree).filter((key) =>
-        key
-          .toLowerCase()
-          .split(".")
-          .some((segment) => REMOVED_FAMILIES.some((family) => segment === family || segment.startsWith(family))),
-      ).filter((key) => !KEPT_DESPITE_THE_WORD.has(key));
-      expect(offenders.map((key) => `${locale}.${key}`)).toEqual([]);
+    for (const { tree } of LOCALIZED) {
+      // Matched per key segment so `workflows` is not a `flow` match.
+      expect(offendersIn(tree, (key) =>
+        !KEPT_DESPITE_THE_WORD.has(key) &&
+        key.toLowerCase().split(".").some((segment) =>
+          REMOVED_FAMILIES.some((family) => segment === family || segment.startsWith(family))),
+      )).toEqual([]);
     }
   });
 
   test("the copy itself never promises a surface that does not exist", () => {
-    // Two phrasings the read model forbids: a checklist step the store does not
-    // carry (D26), and an issue-flow series (D30).
-    for (const [locale, tree] of [["en", enLeaves], ["zh", zhLeaves]] as const) {
-      // The trend is a rendered surface now, so naming it is no longer a promise the
-      // product cannot keep; the two phrasings that remain are the ones the read model
-      // still cannot answer (D26's checklist step).
+    // D26: no checklist-step phrasing the read model cannot answer.
+    for (const { locale, tree } of LOCALIZED) {
       const forbidden = locale === "en" ? [/first uncompleted/i, /next step/i] : [/未完成的第/];
-      const offenders = Object.entries(tree)
-        .filter(([, value]) => forbidden.some((pattern) => pattern.test(value)))
-        .map(([key]) => `${locale}.${key}`);
-      expect(offenders).toEqual([]);
+      expect(offendersIn(tree, (_key, value) => forbidden.some((pattern) => pattern.test(value)))).toEqual([]);
     }
   });
 });
@@ -291,13 +196,12 @@ describe("the provider", () => {
     return <span>{copy.overview.pageTitle}</span>;
   }
 
-  test("a screen reads its copy from the provider", () => {
-    expect(renderToStaticMarkup(<LocaleProvider locale="zh"><Probe /></LocaleProvider>)).toContain("总览");
-    expect(renderToStaticMarkup(<LocaleProvider locale="en"><Probe /></LocaleProvider>)).toContain("Overview");
-  });
-
-  test("an unknown locale falls back to English rather than rendering nothing", () => {
-    expect(renderToStaticMarkup(<LocaleProvider locale="fr"><Probe /></LocaleProvider>)).toContain("Overview");
+  test.each([
+    ["zh", "总览"],
+    ["en", "Overview"],
+    ["fr", "Overview"],
+  ])("LocaleProvider locale %s renders the expected page title", (locale, title) => {
+    expect(renderToStaticMarkup(<LocaleProvider locale={locale}><Probe /></LocaleProvider>)).toContain(title);
   });
 
   test("using the hook outside a provider is a wiring error, not silent English", () => {

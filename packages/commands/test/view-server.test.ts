@@ -1,11 +1,23 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import http from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { LanguageConfigError, resolveLanguagePreferences } from "@mstar-harness/engine/kernel";
-import { appendOwnerDecision } from "@mstar-harness/engine/view";
+import { appendOwnerDecision, readOwnerDecisions } from "@mstar-harness/engine/view";
 import { startView, type RunningView } from "../src/view/server";
+import {
+  cookieFor,
+  field,
+  makeHarnessDir,
+  openViewSession,
+  postDecision,
+  request,
+  sessionRequest,
+  sleep,
+  type RawResponse,
+  type ViewSession,
+  writeFile,
+} from "./view-test-support.js";
 
 const cleanup: string[] = [];
 const running: RunningView[] = [];
@@ -20,57 +32,20 @@ afterEach(async () => {
   for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-type RawResponse = { status: number; headers: http.IncomingHttpHeaders; body: string };
-
-function request(
-  port: number,
-  options: { method?: string; path: string; headers?: Record<string, string>; body?: string | Buffer },
-): Promise<RawResponse> {
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      {
-        host: "127.0.0.1",
-        port,
-        method: options.method ?? "GET",
-        path: options.path,
-        headers: options.headers,
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", () =>
-          resolve({
-            status: res.statusCode ?? 0,
-            headers: res.headers,
-            body: Buffer.concat(chunks).toString("utf8"),
-          }),
-        );
-      },
-    );
-    req.on("error", reject);
-    if (options.body !== undefined) req.write(options.body);
-    req.end();
-  });
-}
-
-function field(value: unknown, key: string): unknown {
-  return value !== null && typeof value === "object" ? Reflect.get(value, key) : undefined;
-}
-
 function parseJson(body: string): unknown {
   return JSON.parse(body);
 }
 
-function cookieFor(setCookie: string | string[] | undefined): string {
-  const raw = Array.isArray(setCookie) ? setCookie[0] : setCookie;
-  if (!raw) throw new Error("missing set-cookie header");
-  return raw.split(";")[0] ?? "";
+function packetsOf(res: RawResponse): unknown[] {
+  const packets = field(parseJson(res.body), "packets");
+  if (!Array.isArray(packets)) throw new Error("expected packets");
+  return packets;
 }
 
-function csrfFromHtml(html: string): string {
-  const match = /data-csrf="([^"]+)"/.exec(html);
-  if (!match?.[1]) throw new Error("missing data-csrf in workbench HTML");
-  return match[1];
+function decisionsOf(res: RawResponse): unknown[] {
+  const decisions = field(parseJson(res.body), "decisions");
+  if (!Array.isArray(decisions)) throw new Error("expected decisions");
+  return decisions;
 }
 
 function prototypeCapability(packet: unknown, filename = "p2.html"): string {
@@ -87,21 +62,8 @@ function prototypeCapability(packet: unknown, filename = "p2.html"): string {
   return capability;
 }
 
-function writeFile(harnessDir: string, relPath: string, content: string): string {
-  const abs = join(harnessDir, relPath);
-  mkdirSync(dirname(abs), { recursive: true });
-  writeFileSync(abs, content, "utf8");
-  return abs;
-}
-
 function makeHarness(options: { inline?: boolean } = {}): string {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), "mstar-view-server-")));
-  cleanup.push(base);
-  const harnessDir = join(base, ".mstar");
-  mkdirSync(join(harnessDir, "notes"), { recursive: true });
-  mkdirSync(join(harnessDir, "iterations"), { recursive: true });
-  mkdirSync(join(harnessDir, "evidence"), { recursive: true });
-
+  const harnessDir = makeHarnessDir("mstar-view-server-", cleanup);
   writeFile(
     harnessDir,
     "notes/2026-12-23/demo/goal-contract.md",
@@ -127,11 +89,7 @@ decisions:
 This body must stay byte-for-byte unchanged after a decision append.
 `,
   );
-  writeFile(
-    harnessDir,
-    "notes/2026-12-23/demo/prototypes/p2.html",
-    "<!doctype html><html><body><h1>Prototype p2</h1></body></html>\n",
-  );
+  writeFile(harnessDir, "notes/2026-12-23/demo/prototypes/p2.html", "<!doctype html><html><body><h1>Prototype p2</h1></body></html>\n");
   if (options.inline === true) {
     writeFile(
       harnessDir,
@@ -142,35 +100,29 @@ This body must stay byte-for-byte unchanged after a decision append.
   return harnessDir;
 }
 
-type Session = { view: RunningView; port: number; cookie: string; csrf: string; html: string; harnessDir: string };
+type Session = ViewSession;
 
 async function openSession(options: { readOnly?: boolean; inline?: boolean; harnessDir?: string } = {}): Promise<Session> {
   const harnessDir = options.harnessDir ?? makeHarness({ ...(options.inline === true ? { inline: true } : {}) });
-  const view = await startView({ harnessDir, port: 0, bind: "127.0.0.1", lang: "en", readOnly: options.readOnly });
-  running.push(view);
-  const parsed = new URL(view.url);
-  const token = parsed.searchParams.get("token");
-  expect(token && token.length).toBeGreaterThan(16);
-
-  const exchange = await request(view.port, {
-    path: `${parsed.pathname}${parsed.search}`,
-    headers: { host: `127.0.0.1:${view.port}` },
+  const opened = await openViewSession(running, {
+    harnessDir,
+    port: 0,
+    bind: "127.0.0.1",
+    lang: "en",
+    readOnly: options.readOnly,
   });
-  expect([302, 303]).toContain(exchange.status);
-  expect(exchange.headers.location).toBe("/");
-  const setCookie = exchange.headers["set-cookie"];
+  expect(opened.token.length).toBeGreaterThan(16);
+  expect([302, 303]).toContain(opened.exchange.status);
+  expect(opened.exchange.headers.location).toBe("/");
+  const setCookie = opened.exchange.headers["set-cookie"];
   const rawCookie = Array.isArray(setCookie) ? setCookie[0] : setCookie;
   expect(rawCookie).toBeDefined();
   expect(rawCookie).toContain("HttpOnly");
   expect(/SameSite=(Lax|Strict)/i.test(rawCookie ?? "")).toBe(true);
-  const cookie = cookieFor(setCookie);
-
-  const shell = await request(view.port, { path: "/", headers: { host: `127.0.0.1:${view.port}`, cookie } });
-  expect(shell.status).toBe(200);
-  expect(shell.headers["content-type"]).toContain("text/html");
-  const csrf = csrfFromHtml(shell.body);
-
-  return { view, port: view.port, cookie, csrf, html: shell.body, harnessDir };
+  expect(opened.shell.status).toBe(200);
+  expect(opened.shell.headers["content-type"]).toContain("text/html");
+  if (opened.csrf === "") throw new Error("missing data-csrf in workbench HTML");
+  return { view: opened.view, port: opened.port, cookie: opened.cookie, csrf: opened.csrf, html: opened.html, harnessDir };
 }
 
 describe("auth and strict Host", () => {
@@ -221,10 +173,7 @@ describe("auth and strict Host", () => {
     expect(firstName).not.toBe(secondName);
 
     for (const session of [first, second]) {
-      const res = await request(session.port, {
-        path: "/api/packets",
-        headers: { host: `127.0.0.1:${session.port}`, cookie: session.cookie },
-      });
+      const res = await sessionRequest(session, { path: "/api/packets" });
       expect(res.status).toBe(200);
     }
     const crossed = await request(second.port, {
@@ -238,17 +187,12 @@ describe("auth and strict Host", () => {
 describe("read API", () => {
   test("GET /api/packets returns client-facing packets with root-relative files, pendingCount, and sandboxCapability", async () => {
     const session = await openSession();
-    const res = await request(session.port, {
-      path: "/api/packets",
-      headers: { host: `127.0.0.1:${session.port}`, cookie: session.cookie },
-    });
+    const res = await sessionRequest(session, { path: "/api/packets" });
     expect(res.status).toBe(200);
     expect(res.headers["content-type"]).toContain("application/json");
     const body = parseJson(res.body);
     expect(field(body, "scope")).toEqual({ mode: "all" });
-    const packets = field(body, "packets");
-    expect(Array.isArray(packets)).toBe(true);
-    if (!Array.isArray(packets)) throw new Error("expected packets array");
+    const packets = packetsOf(res);
     expect(packets.length).toBe(1);
     const packet = packets[0];
     expect(field(packet, "root")).toBe("notes");
@@ -273,14 +217,9 @@ describe("read API", () => {
     const harnessDir = makeHarness();
     writeFile(harnessDir, "notes/2026-12-23/standalone-note.md", "# Standalone Note\n");
     const session = await openSession({ harnessDir });
-    const res = await request(session.port, {
-      path: "/api/packets",
-      headers: { host: `127.0.0.1:${session.port}`, cookie: session.cookie },
-    });
+    const res = await sessionRequest(session, { path: "/api/packets" });
     expect(res.status).toBe(200);
-    const packets = field(parseJson(res.body), "packets");
-    if (!Array.isArray(packets)) throw new Error("expected packets array");
-    const standalone = packets.find((packet) => field(packet, "bundleId") === "notes:2026-12-23/standalone-note.md");
+    const standalone = packetsOf(res).find((packet) => field(packet, "bundleId") === "notes:2026-12-23/standalone-note.md");
     if (standalone === undefined) throw new Error("expected standalone packet");
     const files = field(standalone, "files");
     if (!Array.isArray(files)) throw new Error("expected files array");
@@ -345,14 +284,10 @@ decisions:
     });
 
     const session = await openSession({ harnessDir });
-    const host = `127.0.0.1:${session.port}`;
-    const res1 = await request(session.port, {
-      path: "/api/packets",
-      headers: { host, cookie: session.cookie },
-    });
+    const res1 = await sessionRequest(session, { path: "/api/packets" });
     expect(res1.status).toBe(200);
-    const packets1 = field(parseJson(res1.body), "packets");
-    if (!Array.isArray(packets1) || packets1.length !== 1) throw new Error("expected one packet");
+    const packets1 = packetsOf(res1);
+    if (packets1.length !== 1) throw new Error("expected one packet");
     expect(field(packets1[0], "pendingCount")).toBe(1);
     expect(field(packets1[0], "approvedCount")).toBe(1);
     expect(field(packets1[0], "changesRequestedCount")).toBe(2);
@@ -364,21 +299,17 @@ decisions:
       action: "approve",
       supersedes: firstApproval.decisionId,
     });
-    let packets2: unknown;
+    let packets2: unknown[] | undefined;
     const deadline = Date.now() + 2000;
     while (Date.now() < deadline) {
-      const res2 = await request(session.port, {
-        path: "/api/packets",
-        headers: { host, cookie: session.cookie },
-      });
-      const candidate = field(parseJson(res2.body), "packets");
-      if (Array.isArray(candidate) && candidate.length === 1 && field(candidate[0], "approvedCount") === 2) {
+      const candidate = packetsOf(await sessionRequest(session, { path: "/api/packets" }));
+      if (candidate.length === 1 && field(candidate[0], "approvedCount") === 2) {
         packets2 = candidate;
         break;
       }
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    if (!Array.isArray(packets2) || packets2.length !== 1) throw new Error("expected catalog cache to refresh after supersede");
+    if (!packets2 || packets2.length !== 1) throw new Error("expected catalog cache to refresh after supersede");
     expect(field(packets2[0], "pendingCount")).toBe(1);
     expect(field(packets2[0], "approvedCount")).toBe(2);
     expect(field(packets2[0], "changesRequestedCount")).toBe(1);
@@ -401,25 +332,17 @@ decisions:
       action: "approve",
     });
     const session = await openSession({ harnessDir });
-    const res = await request(session.port, {
-      path: "/api/decisions",
-      headers: { host: `127.0.0.1:${session.port}`, cookie: session.cookie },
-    });
+    const res = await sessionRequest(session, { path: "/api/decisions" });
     expect(res.status).toBe(200);
     expect(field(parseJson(res.body), "records")).toEqual([]);
   });
 
   test("GET /api/decisions returns pending items with stable ids and receipt history", async () => {
     const session = await openSession();
-    const first = await request(session.port, {
-      path: "/api/decisions",
-      headers: { host: `127.0.0.1:${session.port}`, cookie: session.cookie },
-    });
+    const first = await sessionRequest(session, { path: "/api/decisions" });
     expect(first.status).toBe(200);
     const body = parseJson(first.body);
-    const decisions = field(body, "decisions");
-    expect(Array.isArray(decisions)).toBe(true);
-    if (!Array.isArray(decisions)) throw new Error("expected decisions array");
+    const decisions = decisionsOf(first);
     expect(decisions.length).toBeGreaterThan(0);
     for (const decision of decisions) {
       const id = field(decision, "id");
@@ -437,12 +360,8 @@ decisions:
       decisions.map((decision) => field(decision, "id")),
     );
 
-    const second = await request(session.port, {
-      path: "/api/decisions",
-      headers: { host: `127.0.0.1:${session.port}`, cookie: session.cookie },
-    });
-    const decisionsAgain = field(parseJson(second.body), "decisions");
-    if (!Array.isArray(decisionsAgain)) throw new Error("expected decisions array");
+    const second = await sessionRequest(session, { path: "/api/decisions" });
+    const decisionsAgain = decisionsOf(second);
     expect(decisionsAgain.map((decision) => field(decision, "id"))).toEqual(
       decisions.map((decision) => field(decision, "id")),
     );
@@ -450,10 +369,8 @@ decisions:
 
   test("GET /api/document returns { document } for an in-root markdown file and structured 403 refusals", async () => {
     const session = await openSession();
-    const host = `127.0.0.1:${session.port}`;
-    const ok = await request(session.port, {
+    const ok = await sessionRequest(session, {
       path: "/api/document?root=notes&relPath=2026-12-23%2Fdemo%2Fgoal-contract.md",
-      headers: { host, cookie: session.cookie },
     });
     expect(ok.status).toBe(200);
     const document = field(parseJson(ok.body), "document");
@@ -468,10 +385,7 @@ decisions:
       "2026-12-23%2Fdemo%2Fstore.db",
       "2026-12-23%2Fdemo%2Fmanifest.json",
     ]) {
-      const refused = await request(session.port, {
-        path: `/api/document?root=notes&relPath=${relPath}`,
-        headers: { host, cookie: session.cookie },
-      });
+      const refused = await sessionRequest(session, { path: `/api/document?root=notes&relPath=${relPath}` });
       expect(refused.status).toBe(403);
       const refusal = field(parseJson(refused.body), "refusal");
       expect(field(refusal, "status")).toBe(403);
@@ -486,10 +400,7 @@ decisions:
       "2026-12-23%2Fdemo%2F..%2F.mstar%2Fplans%2Fsecret.md",
       "2026-12-23%2F%2Emstar%2Fplans%2Fsecret.md",
     ]) {
-      const refused = await request(session.port, {
-        path: `/api/document?root=notes&relPath=${relPath}`,
-        headers: { host, cookie: session.cookie },
-      });
+      const refused = await sessionRequest(session, { path: `/api/document?root=notes&relPath=${relPath}` });
       expect(refused.status).toBe(403);
       const refusal = field(parseJson(refused.body), "refusal");
       expect(field(refusal, "code")).toBe("view.sensitive-path");
@@ -499,28 +410,6 @@ decisions:
 });
 
 describe("POST /api/decisions", () => {
-  async function postDecision(
-    session: Session,
-    body: unknown,
-    overrides: { headers?: Record<string, string>; rawBody?: string } = {},
-  ): Promise<RawResponse> {
-    const payload = overrides.rawBody ?? JSON.stringify(body);
-    return request(session.port, {
-      method: "POST",
-      path: "/api/decisions",
-      headers: {
-        host: `127.0.0.1:${session.port}`,
-        cookie: session.cookie,
-        "content-type": "application/json",
-        "x-mstar-view-token": session.csrf,
-        origin: `http://127.0.0.1:${session.port}`,
-        "content-length": String(Buffer.byteLength(payload)),
-        ...overrides.headers,
-      },
-      body: payload,
-    });
-  }
-
   const canonicalBody = {
     bundleId: "notes:2026-12-23/demo",
     decisionKey: "approve",
@@ -533,20 +422,7 @@ describe("POST /api/decisions", () => {
     const storePath = writeFile(harnessDir, "store.db", "sentinel-store-bytes");
     const contractPath = join(harnessDir, "notes/2026-12-23/demo/goal-contract.md");
     const contractBefore = readFileSync(contractPath, "utf8");
-
-    const view = await startView({ harnessDir, port: 0, bind: "127.0.0.1", lang: "en" });
-    running.push(view);
-    const parsed = new URL(view.url);
-    const exchange = await request(view.port, {
-      path: `${parsed.pathname}${parsed.search}`,
-      headers: { host: `127.0.0.1:${view.port}` },
-    });
-    const cookie = cookieFor(exchange.headers["set-cookie"]);
-    const shell = await request(view.port, {
-      path: "/",
-      headers: { host: `127.0.0.1:${view.port}`, cookie },
-    });
-    const session: Session = { view, port: view.port, cookie, csrf: csrfFromHtml(shell.body), html: shell.body, harnessDir };
+    const session = await openSession({ harnessDir });
 
     const res = await postDecision(session, canonicalBody);
     expect(res.status).toBe(200);
@@ -566,10 +442,15 @@ describe("POST /api/decisions", () => {
 
     const logPath = join(harnessDir, "notes/2026-12-23/demo/owner-decisions.md");
     expect(existsSync(logPath)).toBe(true);
-    const log = readFileSync(logPath, "utf8");
-    expect(log).toContain("notes:2026-12-23/demo");
-    expect(log).toContain("approve");
-    expect(log).toContain('receipt_id: "OD-001"');
+    const durable = readOwnerDecisions(join(harnessDir, "notes/2026-12-23/demo")).records;
+    expect(durable).toHaveLength(1);
+    expect(durable[0]).toMatchObject({
+      receiptId: "OD-001",
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "approve",
+      action: "approve",
+      decisionId: field(receipt, "decisionId"),
+    });
 
     expect(readFileSync(storePath, "utf8")).toBe("sentinel-store-bytes");
     expect(readFileSync(contractPath, "utf8")).toBe(contractBefore);
@@ -694,18 +575,11 @@ describe("sandbox capability routing", () => {
   test("serves a prototype with hardened CSP and refuses cross-capability escape", async () => {
     const session = await openSession();
     const host = `127.0.0.1:${session.port}`;
-    const packetsRes = await request(session.port, {
-      path: "/api/packets",
-      headers: { host, cookie: session.cookie },
-    });
-    const packets = field(parseJson(packetsRes.body), "packets");
-    if (!Array.isArray(packets) || packets.length === 0) throw new Error("expected packets");
+    const packets = packetsOf(await sessionRequest(session, { path: "/api/packets" }));
+    if (packets.length === 0) throw new Error("expected packets");
     const capability = prototypeCapability(packets[0]);
 
-    const served = await request(session.port, {
-      path: `/sandbox/${capability}/p2.html`,
-      headers: { host },
-    });
+    const served = await request(session.port, { path: `/sandbox/${capability}/p2.html`, headers: { host } });
     expect(served.status).toBe(200);
     const csp = served.headers["content-security-policy"];
     expect(typeof csp).toBe("string");
@@ -723,34 +597,21 @@ describe("sandbox capability routing", () => {
     });
     expect(traversal.status).toBe(403);
 
-    const unknownCap = await request(session.port, {
-      path: "/sandbox/not-a-real-capability/p2.html",
-      headers: { host },
-    });
+    const unknownCap = await request(session.port, { path: "/sandbox/not-a-real-capability/p2.html", headers: { host } });
     expect(unknownCap.status).toBe(403);
 
-    const crossCap = await request(session.port, {
-      path: `/sandbox/${capability}/../other/p2.html`,
-      headers: { host },
-    });
+    const crossCap = await request(session.port, { path: `/sandbox/${capability}/../other/p2.html`, headers: { host } });
     expect(crossCap.status).toBe(403);
   });
 
   test("serves a self-contained inline prototype under the hardened CSP", async () => {
     const session = await openSession({ inline: true });
     const host = `127.0.0.1:${session.port}`;
-    const packetsRes = await request(session.port, {
-      path: "/api/packets",
-      headers: { host, cookie: session.cookie },
-    });
-    const packets = field(parseJson(packetsRes.body), "packets");
-    if (!Array.isArray(packets) || packets.length === 0) throw new Error("expected packets");
+    const packets = packetsOf(await sessionRequest(session, { path: "/api/packets" }));
+    if (packets.length === 0) throw new Error("expected packets");
     const inlineCapability = prototypeCapability(packets[0], "inline.html");
     expect(inlineCapability).toBe(prototypeCapability(packets[0], "p2.html"));
-    const served = await request(session.port, {
-      path: `/sandbox/${inlineCapability}/inline.html`,
-      headers: { host },
-    });
+    const served = await request(session.port, { path: `/sandbox/${inlineCapability}/inline.html`, headers: { host } });
     expect(served.status).toBe(200);
     expect(served.body).toContain("Inline local");
     const csp = served.headers["content-security-policy"];
@@ -877,24 +738,13 @@ decisions:
       selectedOption: "A",
     });
 
-    const fullView = await startView({ harnessDir, port: 0, bind: "127.0.0.1", lang: "en" });
-    running.push(fullView);
-    const fullParsed = new URL(fullView.url);
-    const fullExchange = await request(fullView.port, {
-      path: `${fullParsed.pathname}${fullParsed.search}`,
-      headers: { host: `127.0.0.1:${fullView.port}` },
-    });
-    const fullCookie = cookieFor(fullExchange.headers["set-cookie"]);
-    const fullPacketsRes = await request(fullView.port, {
-      path: "/api/packets",
-      headers: { host: `127.0.0.1:${fullView.port}`, cookie: fullCookie },
-    });
-    const fullPackets = field(parseJson(fullPacketsRes.body), "packets");
-    if (!Array.isArray(fullPackets)) throw new Error("expected packets");
-    const otherPacket = fullPackets.find((p) => field(p, "bundleId") === "notes:2026-12-23/other");
+    const full = await openViewSession(running, { harnessDir, port: 0, bind: "127.0.0.1", lang: "en" });
+    const otherPacket = packetsOf(await sessionRequest(full, { path: "/api/packets" })).find(
+      (p) => field(p, "bundleId") === "notes:2026-12-23/other",
+    );
     expect(otherPacket).toBeDefined();
 
-    const targetView = await startView({
+    const target = await openViewSession(running, {
       harnessDir,
       port: 0,
       bind: "127.0.0.1",
@@ -902,18 +752,9 @@ decisions:
       target: "notes:2026-12-23/demo",
       file: "goal-contract.md",
     });
-    running.push(targetView);
-    const host = `127.0.0.1:${targetView.port}`;
-    const parsed = new URL(targetView.url);
-    const exchange = await request(targetView.port, {
-      path: `${parsed.pathname}${parsed.search}`,
-      headers: { host },
-    });
-    const cookie = cookieFor(exchange.headers["set-cookie"]);
-    const shell = await request(targetView.port, { path: parsed.pathname, headers: { host, cookie } });
-    const csrf = csrfFromHtml(shell.body);
+    const host = `127.0.0.1:${target.port}`;
 
-    const packetsRes = await request(targetView.port, { path: "/api/packets", headers: { host, cookie } });
+    const packetsRes = await sessionRequest(target, { path: "/api/packets" });
     expect(packetsRes.status).toBe(200);
     const packetsBody = parseJson(packetsRes.body);
     expect(field(packetsBody, "scope")).toEqual({
@@ -925,7 +766,7 @@ decisions:
     expect(scopedPackets).toHaveLength(1);
     expect(field(scopedPackets[0], "bundleId")).toBe("notes:2026-12-23/demo");
 
-    const decisionsRes = await request(targetView.port, { path: "/api/decisions", headers: { host, cookie } });
+    const decisionsRes = await sessionRequest(target, { path: "/api/decisions" });
     expect(decisionsRes.status).toBe(200);
     const decisionsBody = parseJson(decisionsRes.body);
     for (const key of ["decisions", "allDecisions", "records"] as const) {
@@ -933,75 +774,52 @@ decisions:
       expect(list.every((entry) => field(entry, "bundleId") === "notes:2026-12-23/demo")).toBe(true);
     }
 
-    const postOther = await request(targetView.port, {
-      method: "POST",
-      path: "/api/decisions",
-      headers: {
-        host,
-        cookie,
-        "content-type": "application/json",
-        "x-mstar-view-token": csrf,
-        origin: `http://${host}`,
-      },
-      body: JSON.stringify({
-        bundleId: "notes:2026-12-23/other",
-        decisionKey: "other-choice",
-        targetRevision: "r1",
-        action: "select",
-        selectedOption: "A",
-      }),
+    const postOther = await postDecision(target, {
+      bundleId: "notes:2026-12-23/other",
+      decisionKey: "other-choice",
+      targetRevision: "r1",
+      action: "select",
+      selectedOption: "A",
     });
     expect(postOther.status).toBe(403);
     const postRefusal = field(parseJson(postOther.body), "refusal");
     expect(field(postRefusal, "code")).toBe("view.target-out-of-scope");
     expect(String(field(postRefusal, "recovery"))).toContain("--target");
 
-    const ownDoc = await request(targetView.port, {
+    const ownDoc = await sessionRequest(target, {
       path: "/api/document?root=notes&relPath=2026-12-23%2Fdemo%2Fgoal-contract.md",
-      headers: { host, cookie },
     });
     expect(ownDoc.status).toBe(200);
 
-    const otherDoc = await request(targetView.port, {
+    const otherDoc = await sessionRequest(target, {
       path: "/api/document?root=notes&relPath=2026-12-23%2Fother%2Fgoal-contract.md",
-      headers: { host, cookie },
     });
     expect(otherDoc.status).toBe(403);
     const docRefusal = field(parseJson(otherDoc.body), "refusal");
     expect(field(docRefusal, "code")).toBe("view.target-out-of-scope");
     expect(String(field(docRefusal, "recovery"))).toContain("--target");
 
-    const otherRootDoc = await request(targetView.port, {
+    const otherRootDoc = await sessionRequest(target, {
       path: "/api/document?root=evidence&relPath=ev-1%2Freport.md",
-      headers: { host, cookie },
     });
     expect(otherRootDoc.status).toBe(403);
     expect(field(field(parseJson(otherRootDoc.body), "refusal"), "code")).toBe("view.target-out-of-scope");
 
-    const ownAsset = await request(targetView.port, {
-      path: "/view/notes/2026-12-23/demo/shot.png",
-      headers: { host, cookie },
-    });
+    const ownAsset = await sessionRequest(target, { path: "/view/notes/2026-12-23/demo/shot.png" });
     expect(ownAsset.status).toBe(200);
 
-    const otherAsset = await request(targetView.port, {
-      path: "/view/notes/2026-12-23/other/shot.png",
-      headers: { host, cookie },
-    });
+    const otherAsset = await sessionRequest(target, { path: "/view/notes/2026-12-23/other/shot.png" });
     expect(otherAsset.status).toBe(403);
     const assetRefusal = field(parseJson(otherAsset.body), "refusal");
     expect(field(assetRefusal, "code")).toBe("view.target-out-of-scope");
     expect(String(field(assetRefusal, "recovery"))).toContain("--target");
 
     const ownCap = prototypeCapability(scopedPackets[0]);
-    const ownSandbox = await request(targetView.port, {
-      path: `/sandbox/${ownCap}/p2.html`,
-      headers: { host },
-    });
+    const ownSandbox = await request(target.port, { path: `/sandbox/${ownCap}/p2.html`, headers: { host } });
     expect(ownSandbox.status).toBe(200);
 
     const otherCapFromFull = prototypeCapability(otherPacket, "other.html");
-    const foreignSandbox = await request(targetView.port, {
+    const foreignSandbox = await request(target.port, {
       path: `/sandbox/${otherCapFromFull}/other.html`,
       headers: { host },
     });
@@ -1015,7 +833,7 @@ decisions:
     writeFile(harnessDir, "notes/2026-12-23/other/manifest.json", "{\"secret\":true}\n");
     writeFile(harnessDir, "notes/2026-12-23/standalone-note.md", "# Standalone Note\n");
 
-    const targetView = await startView({
+    const target = await openViewSession(running, {
       harnessDir,
       port: 0,
       bind: "127.0.0.1",
@@ -1023,14 +841,13 @@ decisions:
       target: "notes:2026-12-23/demo",
       file: "prototypes/p2.html",
     });
-    running.push(targetView);
-    const host = `127.0.0.1:${targetView.port}`;
-    const parsed = new URL(targetView.url);
-    const token = parsed.searchParams.get("token")!;
+    const host = `127.0.0.1:${target.port}`;
+    const parsed = new URL(target.view.url);
+    const token = target.token;
 
     expect(parsed.searchParams.get("file")).toBe("prototypes/p2.html");
 
-    const otherDeeplink = await request(targetView.port, {
+    const otherDeeplink = await request(target.port, {
       path: `/p/notes/2026-12-23/other?token=${encodeURIComponent(token)}`,
       headers: { host },
     });
@@ -1038,32 +855,26 @@ decisions:
     expect(field(field(parseJson(otherDeeplink.body), "refusal"), "code")).toBe("view.target-out-of-scope");
     expect(otherDeeplink.headers["set-cookie"]).toBeUndefined();
 
-    const dupTokenRoot = await request(targetView.port, {
+    const dupTokenRoot = await request(target.port, {
       path: `/?token=${encodeURIComponent(token)}&token=extra`,
       headers: { host },
     });
     expect(dupTokenRoot.status).toBe(403);
     expect(field(field(parseJson(dupTokenRoot.body), "refusal"), "code")).toBe("view.invalid-token");
 
-    const dupTokenDeeplink = await request(targetView.port, {
+    const dupTokenDeeplink = await request(target.port, {
       path: `/p/notes/2026-12-23/demo?token=${encodeURIComponent(token)}&token=extra`,
       headers: { host },
     });
     expect(dupTokenDeeplink.status).toBe(403);
     expect(field(field(parseJson(dupTokenDeeplink.body), "refusal"), "code")).toBe("view.invalid-token");
 
-    const ctrlDeeplink = await request(targetView.port, {
+    const ctrlDeeplink = await request(target.port, {
       path: "/p/notes/2026-12-23/demo%0a",
       headers: { host },
     });
     expect(ctrlDeeplink.status).toBe(403);
     expect(field(field(parseJson(ctrlDeeplink.body), "refusal"), "code")).toBe("view.out-of-root");
-
-    const exchange = await request(targetView.port, {
-      path: `${parsed.pathname}${parsed.search}`,
-      headers: { host },
-    });
-    const cookie = cookieFor(exchange.headers["set-cookie"]);
 
     for (const badDocQuery of [
       "root=notes&relPath=2026-12-23%2Fdemo%2F..%2Fother%2Fgoal-contract.md",
@@ -1074,10 +885,7 @@ decisions:
       "root=notes&relPath=2026-12-23%2Fdemo%5Cgoal-contract.md",
       "root=notes&relPath=2026-12-23%2Fdemo%0a%2Fgoal-contract.md",
     ]) {
-      const res = await request(targetView.port, {
-        path: `/api/document?${badDocQuery}`,
-        headers: { host, cookie },
-      });
+      const res = await sessionRequest(target, { path: `/api/document?${badDocQuery}` });
       expect(res.status, badDocQuery).toBe(403);
       expect(field(field(parseJson(res.body), "refusal"), "code"), badDocQuery).toBe("view.target-out-of-scope");
     }
@@ -1091,10 +899,7 @@ decisions:
       "/view/notes/2026-12-23/demo/%ZZ",
       "/view/notes",
     ]) {
-      const res = await request(targetView.port, {
-        path: badAssetPath,
-        headers: { host, cookie },
-      });
+      const res = await sessionRequest(target, { path: badAssetPath });
       expect(res.status, badAssetPath).toBe(403);
       expect(field(field(parseJson(res.body), "refusal"), "code"), badAssetPath).toBe("view.target-out-of-scope");
     }
@@ -1115,30 +920,22 @@ decisions:
   test("does not fall back to fuzzy substring matching when a locked target disappears", async () => {
     const harnessDir = makeHarness();
     writeFile(harnessDir, "notes/2026-12-23/other/goal-contract.md", "# Contains notes:2026-12-23/demo in title\n");
-    const targetView = await startView({
+    const target = await openViewSession(running, {
       harnessDir,
       port: 0,
       bind: "127.0.0.1",
       lang: "en",
       target: "notes:2026-12-23/demo",
     });
-    running.push(targetView);
-    const host = `127.0.0.1:${targetView.port}`;
-    const parsed = new URL(targetView.url);
-    const exchange = await request(targetView.port, {
-      path: `${parsed.pathname}${parsed.search}`,
-      headers: { host },
-    });
-    const cookie = cookieFor(exchange.headers["set-cookie"]);
 
     rmSync(join(harnessDir, "notes/2026-12-23/demo"), { recursive: true, force: true });
-    await new Promise((done) => setTimeout(done, 250));
+    await sleep(250);
 
-    const packetsRes = await request(targetView.port, { path: "/api/packets", headers: { host, cookie } });
+    const packetsRes = await sessionRequest(target, { path: "/api/packets" });
     expect(packetsRes.status).toBe(404);
     expect(field(field(parseJson(packetsRes.body), "refusal"), "code")).toBe("view.target-not-found");
 
-    const decisionsRes = await request(targetView.port, { path: "/api/decisions", headers: { host, cookie } });
+    const decisionsRes = await sessionRequest(target, { path: "/api/decisions" });
     expect(decisionsRes.status).toBe(404);
     expect(field(field(parseJson(decisionsRes.body), "refusal"), "code")).toBe("view.target-not-found");
   });

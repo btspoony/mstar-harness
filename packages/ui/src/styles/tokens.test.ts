@@ -110,48 +110,45 @@ function names(map: Map<string, string>): string[] {
   return [...map.keys()].sort();
 }
 
+const tokensCss = read(TOKENS_PATH);
+const baseCss = read(BASE_PATH);
+const productCss = read(PRODUCT_PATH);
+const tokenMap = (selector: string): Map<string, string> => declarations(block(tokensCss, selector));
+const lightTokens = tokenMap(":root");
+const darkTokens = tokenMap('[data-ms-theme="dark"]');
+
+function packageCssFiles(): string[] {
+  return [...new Set([TOKENS_PATH, BASE_PATH, ...componentCssFiles()])].filter((file) => existsSync(file));
+}
+
 describe("tokens.css — light/dark role parity", () => {
   test("the dark block is selected by [data-ms-theme=\"dark\"]", () => {
-    const css = read(TOKENS_PATH);
-    expect(css).toContain('[data-ms-theme="dark"] {');
-    expect(block(css, '[data-ms-theme="dark"]').trim()).not.toBe("");
+    expect(tokensCss).toContain('[data-ms-theme="dark"] {');
+    expect(block(tokensCss, '[data-ms-theme="dark"]').trim()).not.toBe("");
   });
 
   test("dark redeclares exactly the colour roles and no non-colour token", () => {
-    const css = read(TOKENS_PATH);
-    const light = declarations(block(css, ":root"));
-    const dark = declarations(block(css, '[data-ms-theme="dark"]'));
-
-    const colourRoles = names(light).filter((name) => isColourValue(light.get(name) ?? ""));
+    const colourRoles = names(lightTokens).filter((name) => isColourValue(lightTokens.get(name) ?? ""));
     expect(colourRoles.length).toBeGreaterThan(0);
-    expect(names(dark)).toEqual(colourRoles);
+    expect(names(darkTokens)).toEqual(colourRoles);
   });
 
   test("every colour role differs between light and dark (a real dark palette)", () => {
-    const css = read(TOKENS_PATH);
-    const light = declarations(block(css, ":root"));
-    const dark = declarations(block(css, '[data-ms-theme="dark"]'));
-    const unchanged = names(dark).filter((name) => light.get(name) === dark.get(name));
+    const unchanged = names(darkTokens).filter((name) => lightTokens.get(name) === darkTokens.get(name));
     expect(unchanged).toEqual([]);
   });
 
   test("no --ms-* value aliases a host token", () => {
-    const css = read(TOKENS_PATH);
-    expect(css).not.toMatch(/--ms-[a-z0-9-]+\s*:\s*var\(--dsw-/);
+    expect(tokensCss).not.toMatch(/--ms-[a-z0-9-]+\s*:\s*var\(--dsw-/);
   });
 });
 
 describe("tokens.css — declaration is consumed or claimed", () => {
   test("every declared token is consumed by package CSS or claimed by a later task", () => {
-    const declared = names(declarations(block(read(TOKENS_PATH), ":root")));
-    // The token sheet counts as a consumer: a token composed from another
-    // (`--ms-hairline: 1px solid var(--ms-border-hairline)`) consumes it.
-    const consumers = [TOKENS_PATH, BASE_PATH, ...componentCssFiles().filter((f) => f !== TOKENS_PATH && f !== BASE_PATH)]
-      .filter((f) => existsSync(f))
-      .map(read)
-      .join("\n");
+    const declared = names(lightTokens);
+    // The token sheet counts as a consumer of composed tokens.
+    const consumers = packageCssFiles().map(read).join("\n");
     const claimed = Object.keys(CONSUMED_BY_LATER_TASK);
-
     const unconsumed = declared.filter(
       (name) => !consumers.includes(`var(${name})`) && !claimed.includes(name),
     );
@@ -159,12 +156,7 @@ describe("tokens.css — declaration is consumed or claimed", () => {
   });
 
   test("no claim is stale: a claimed token is not already consumed by any package CSS", () => {
-    // Every sheet counts, not just base.css: a component that starts consuming a
-    // claimed token must also drop the claim, or the list quietly becomes an
-    // excuse list that no longer describes reality.
-    const sheets = [TOKENS_PATH, BASE_PATH, ...componentCssFiles()]
-      .filter((file) => existsSync(file))
-      .map(read);
+    const sheets = packageCssFiles().map(read);
     const stale = Object.keys(CONSUMED_BY_LATER_TASK).filter((name) =>
       sheets.some((css) => css.includes(`var(${name})`)),
     );
@@ -217,7 +209,7 @@ function lightnessLStar(hex: string): number {
 
 /** The five tone values of one scheme, as declared in tokens.css. */
 function toneValues(selector: string): Record<string, string> {
-  const declared = declarations(block(read(TOKENS_PATH), selector));
+  const declared = tokenMap(selector);
   const tones: Record<string, string> = {};
   for (const tone of ["danger", "warning", "success", "neutral", "purple"]) {
     const value = declared.get(`--ms-${tone}`);
@@ -226,6 +218,14 @@ function toneValues(selector: string): Record<string, string> {
   }
   return tones;
 }
+
+// Prototype pairs below the 3 L* floor keep their floor, and may never get worse.
+// Keys are unordered tone pairs because rank direction differs by scheme.
+const KNOWN_CROWDED: Record<string, Record<string, number>> = {
+  light: { "danger|purple": 2.76, "success|warning": 0.66 },
+  dark: { "danger|purple": 1.01, "purple|success": 2.19, "success|warning": 2.64 },
+};
+const pairKey = (pair: string): string => pair.split("\u2192").sort().join("|");
 
 describe("DESIGN.md Rule 1 — tone luminance separation", () => {
   for (const [scheme, selector] of [
@@ -244,36 +244,13 @@ describe("DESIGN.md Rule 1 — tone luminance separation", () => {
       }));
       expect(gaps).toHaveLength(4);
 
-      // The tone values are the prototype's, verbatim, so three adjacent pairs fall
-      // under the 3 L* floor in one scheme or the other. This is a DESIGN RULE CHANGE,
-      // not a test detail: the floor is kept for every other pair, and the pairs that
-      // the prototype itself puts under it are recorded per scheme with the value they
-      // actually have. A pair is never allowed to get worse than its record.
-      // Keyed by the two tone names in a fixed order: which one ranks darker depends on
-      // the scheme, so the pair is what matters, not the direction.
-      const KNOWN_CROWDED: Record<string, Record<string, number>> = {
-        light: {
-          "danger|purple": 2.76,
-          "success|warning": 0.66,
-        },
-        dark: {
-          "danger|purple": 1.01,
-          "purple|success": 2.19,
-          "success|warning": 2.64,
-        },
-      };
-      const key = (pair: string) => pair.split("\u2192").sort().join("|");
       const known = KNOWN_CROWDED[scheme] ?? {};
       const crowded = gaps.filter((g) => g.gap < MIN_TONE_GAP);
       for (const c of crowded) {
-        const recorded = known[key(c.pair)];
-        expect({ pair: key(c.pair), recorded: recorded !== undefined }).toEqual({
-          pair: key(c.pair),
-          recorded: true,
-        });
+        const recorded = known[pairKey(c.pair)];
+        expect(recorded).toBeDefined();
         expect(c.gap).toBeGreaterThanOrEqual((recorded ?? 0) - 0.05);
       }
-      // and a recorded pair that stops being crowded means the record is stale
       expect(crowded.length).toBe(Object.keys(known).length);
     });
 
@@ -297,8 +274,7 @@ describe("colour literals live in exactly one file", () => {
     const offenders: string[] = [];
     for (const file of componentCssFiles()) {
       if (file === TOKENS_PATH) continue;
-      const text = read(file);
-      for (const match of text.matchAll(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g)) {
+      for (const match of read(file).matchAll(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g)) {
         offenders.push(`${relative(PKG_ROOT, file)}: ${match[0]}`);
       }
     }
@@ -308,8 +284,7 @@ describe("colour literals live in exactly one file", () => {
 
 describe("the scheme is an attribute, never a media query", () => {
   test("no package CSS selects the dark scheme from prefers-color-scheme", () => {
-    const offenders = [TOKENS_PATH, BASE_PATH, ...componentCssFiles()]
-      .filter((f) => existsSync(f))
+    const offenders = packageCssFiles()
       .filter((f) => read(f).includes("prefers-color-scheme"))
       .map((f) => relative(PKG_ROOT, f));
     expect(offenders).toEqual([]);
@@ -318,39 +293,26 @@ describe("the scheme is an attribute, never a media query", () => {
 
 describe("the layout container exists, unnamed", () => {
   test(".ms-container declares an unnamed inline container", () => {
-    // `product.css` expresses every reflow as `@container (…)`. A container query with no
-    // container is dead CSS: nothing errors, the narrow layouts simply never apply. This
-    // happened — the dashboard served the wide layout at 375px until the declaration was
-    // added, while the dsh pane (which declared its own) reflowed correctly.
-    const base = read(BASE_PATH);
-    // One declaration. The indirection that matters is that it exists at all: a container
-    // query with no container is dead CSS, and nothing errors.
-    expect(base).toMatch(/\.ms-container \{[^}]*container:\s*pane\s*\/\s*inline-size;/);
-    // The other half of the contract: a container that can gain a scrollbar is the page.
-    expect(base).toMatch(/\.ms-container \{[^}]*min-inline-size: 0;/);
-    // The QUERIES stay unnamed: a CSS-module bundler rewrites a named prelude to a hashed
-    // name that can never match this global declaration.
-    const product = read(PRODUCT_PATH);
-    expect(product).not.toMatch(/@container\s+pane/);
+    expect(baseCss).toMatch(/\.ms-container \{[^}]*container:\s*pane\s*\/\s*inline-size;/);
+    expect(baseCss).toMatch(/\.ms-container \{[^}]*min-inline-size: 0;/);
+    expect(productCss).not.toMatch(/@container\s+pane/);
   });
 });
 
 describe("forced colors: the status dot stops depending on colour", () => {
   test("the screen shell owns the prototype's gutter and its title scale", () => {
-    // One authority for every screen: the frame the prototype puts around all of them
-    // (`.dash-main`, `prototype.html:201`) rather than ten copies that can drift.
-    const base = read(BASE_PATH);
-    expect(base).toContain(".ms-container [data-ms-screen] {");
-    // Derived from the prototype, not typed here. The literal this replaced said `24px`
-    // while the prototype says `16px`, so the test guarded the wrong number and the dsh
-    // pane drifted from the dashboard — see `design-system/snapshot.ts`.
+    expect(baseCss).toContain(".ms-container [data-ms-screen] {");
     const frame = JSON.parse(read(PROTOTYPE_SNAPSHOT_PATH)) as { screenPadding: string; screenMaxWidth: string };
-    expect(base).toMatch(new RegExp(`\\.ms-container \\[data-ms-screen\\] \\{[^}]*max-inline-size: ${frame.screenMaxWidth};`));
-    expect(base).toMatch(/\.ms-container \[data-ms-screen\] \{[^}]*margin-inline: auto;/);
-    expect(base).toMatch(new RegExp(`\\.ms-container \\[data-ms-screen\\] \\{[^}]*padding: ${frame.screenPadding};`));
-    // `.screen-head h1` — 16px on the 24px line, weight 600.
-    expect(base).toMatch(/\.ms-container \[data-ms-screen\] h1 \{[^}]*font-size: var\(--ms-fs-16\);/);
-    expect(base).toMatch(/\.ms-container \[data-ms-screen\] h1 \{[^}]*line-height: var\(--ms-lh-16\);/);
+    const rule = (selector: string, declaration: string): RegExp =>
+      new RegExp(`${selector} \\{[^}]*${declaration};`);
+    for (const declaration of [
+      `max-inline-size: ${frame.screenMaxWidth}`,
+      "margin-inline: auto",
+      `padding: ${frame.screenPadding}`,
+    ]) expect(baseCss).toMatch(rule("\\.ms-container \\[data-ms-screen\\]", declaration));
+    for (const declaration of ["font-size: var\\(--ms-fs-16\\)", "line-height: var\\(--ms-lh-16\\)"]) {
+      expect(baseCss).toMatch(rule("\\.ms-container \\[data-ms-screen\\] h1", declaration));
+    }
   });
 
   test("no screen re-declares the gutter or the title scale", () => {
@@ -369,24 +331,17 @@ describe("forced colors: the status dot stops depending on colour", () => {
   });
 
   test("a nested screen gives the frame back instead of paying it twice", () => {
-    // `ProjectDetail` embeds the Issues and Iterations screens, so a nested screen
-    // would take a second 20px inset inside the project's own. The reset is what
-    // keeps one gutter per product surface.
-    const base = read(BASE_PATH);
-    expect(base).toMatch(/\.ms-container \[data-ms-screen\] \[data-ms-screen\] \{[^}]*padding: 0;/);
-    expect(base).toMatch(/\.ms-container \[data-ms-screen\] \[data-ms-screen\] \{[^}]*max-inline-size: none;/);
+    const nested = "\\.ms-container \\[data-ms-screen\\] \\[data-ms-screen\\]";
+    for (const declaration of ["padding: 0", "max-inline-size: none"]) {
+      expect(baseCss).toMatch(new RegExp(`${nested} \\{[^}]*${declaration};`));
+    }
   });
 
   test("base.css carries a forced-colors block that re-states the dot", () => {
-    const base = read(BASE_PATH);
-    expect(base).toContain("@media (forced-colors: active)");
-    const start = base.indexOf("@media (forced-colors: active)");
-    const forced = base.slice(start);
-    // The dot's own attribute, never the bare tone: the wrapper carries the tone as
-    // well, so a bare selector would fill the whole label instead of the 6px box.
+    expect(baseCss).toContain("@media (forced-colors: active)");
+    const forced = baseCss.slice(baseCss.indexOf("@media (forced-colors: active)"));
     expect(forced).toContain("[data-ms-dot]");
     expect(forced).not.toMatch(/\n\s*\[data-ms-tone[\]]/);
-    // all five tones get their own shape, so greyscale/forced-colors keeps them apart
     for (const tone of ["danger", "warning", "success", "neutral", "purple"]) {
       expect(forced).toContain(`[data-ms-dot][data-ms-tone="${tone}"]`);
     }
@@ -418,21 +373,17 @@ describe("DESIGN.md and tokens.css are one document", () => {
   }
 
   test("every colour role in tokens.css is declared in DESIGN.md and vice versa", () => {
-    const css = read(TOKENS_PATH);
-    const roles = names(declarations(block(css, ":root")))
-      .filter((name) => isColourValue(declarations(block(css, ":root")).get(name) ?? ""))
+    const roles = names(lightTokens)
+      .filter((name) => isColourValue(lightTokens.get(name) ?? ""))
       .map((name) => name.replace(/^--ms-/, ""));
     expect(roles.length).toBeGreaterThan(0);
     expect(frontmatterColourKeys(read(DESIGN_PATH))).toEqual(roles);
   });
 
   test("DESIGN.md documents the container layout constants the CSS uses", () => {
-    const css = read(TOKENS_PATH);
     const md = read(DESIGN_PATH);
-    // Container queries cannot read custom properties, so the floors are
-    // documented constants: tokens.css lists them, base.css uses them, and
-    // DESIGN.md must carry the same numbers.
-    const constants = /\/\* Layout constants[\s\S]*?\*\//.exec(css);
+    // Container queries cannot read custom properties, so the floors are shared constants.
+    const constants = /\/\* Layout constants[\s\S]*?\*\//.exec(tokensCss);
     expect(constants).not.toBeNull();
     for (const px of ["900", "620", "480", "300", "220"]) {
       expect(constants?.[0]).toContain(`${px}px`);

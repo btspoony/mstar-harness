@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import http from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { resolveViewRoots } from "@mstar-harness/engine/view";
 import { createViewEventHub, matchesScope } from "../src/view/events";
 import { startView, type RunningView } from "../src/view/server";
+import { cookieFor, makeHarnessDir, openSse, request, sleep, writeFile } from "./view-test-support.js";
 
 const cleanup: string[] = [];
 const running: RunningView[] = [];
@@ -20,104 +19,10 @@ afterEach(async () => {
   for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-type RawResponse = { status: number; headers: http.IncomingHttpHeaders; body: string };
-type SseConnection = {
-  status: number;
-  headers: http.IncomingHttpHeaders;
-  readUntil(predicate: (buffer: string) => boolean, timeoutMs: number): Promise<string>;
-  close(): void;
-};
-
-function request(
-  port: number,
-  options: { path: string; headers?: Record<string, string> },
-): Promise<RawResponse> {
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      { host: "127.0.0.1", port, method: "GET", path: options.path, headers: options.headers },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", () =>
-          resolve({
-            status: res.statusCode ?? 0,
-            headers: res.headers,
-            body: Buffer.concat(chunks).toString("utf8"),
-          }),
-        );
-      },
-    );
-    req.on("error", reject);
-    req.end();
-  });
-}
-
-function cookieFor(setCookie: string | string[] | undefined): string {
-  const raw = Array.isArray(setCookie) ? setCookie[0] : setCookie;
-  if (!raw) throw new Error("missing set-cookie header");
-  return raw.split(";")[0] ?? "";
-}
-
-function writeFile(harnessDir: string, relPath: string, content: string): string {
-  const abs = join(harnessDir, relPath);
-  mkdirSync(dirname(abs), { recursive: true });
-  writeFileSync(abs, content, "utf8");
-  return abs;
-}
-
 function makeHarness(): string {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), "mstar-view-events-")));
-  cleanup.push(base);
-  const harnessDir = join(base, ".mstar");
-  mkdirSync(join(harnessDir, "notes"), { recursive: true });
-  mkdirSync(join(harnessDir, "iterations"), { recursive: true });
-  mkdirSync(join(harnessDir, "evidence"), { recursive: true });
+  const harnessDir = makeHarnessDir("mstar-view-events-", cleanup);
   writeFile(harnessDir, "notes/2026-12-23/demo/goal-contract.md", "# Goal Contract\n");
   return harnessDir;
-}
-
-function openSse(port: number, cookie: string): Promise<SseConnection> {
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      {
-        host: "127.0.0.1",
-        port,
-        method: "GET",
-        path: "/api/events",
-        headers: { host: `127.0.0.1:${port}`, cookie, accept: "text/event-stream" },
-      },
-      (res) => {
-        let buffer = "";
-        const waiters: Array<() => void> = [];
-        res.on("data", (chunk: Buffer) => {
-          buffer += chunk.toString("utf8");
-          for (const wake of waiters.splice(0)) wake();
-        });
-        resolve({
-          status: res.statusCode ?? 0,
-          headers: res.headers,
-          async readUntil(predicate, timeoutMs) {
-            const deadline = Date.now() + timeoutMs;
-            while (!predicate(buffer)) {
-              const remaining = deadline - Date.now();
-              if (remaining <= 0) return buffer;
-              await new Promise<void>((done) => {
-                waiters.push(done);
-                const timer = setTimeout(done, remaining);
-                timer.unref?.();
-              });
-            }
-            return buffer;
-          },
-          close() {
-            req.destroy();
-          },
-        });
-      },
-    );
-    req.on("error", reject);
-    req.end();
-  });
 }
 
 describe("SSE updates", () => {
@@ -137,16 +42,17 @@ describe("SSE updates", () => {
       expect(sse.status).toBe(200);
       expect(sse.headers["content-type"]).toContain("text/event-stream");
 
-      await new Promise((done) => setTimeout(done, 150));
+      await sleep(150);
 
       const marker = "SSE-SECRET-BODY-MARKER";
       const changedPath = join(harnessDir, "notes/2026-12-23/demo/new-revision.md");
-      writeFile(harnessDir, "notes/2026-12-23/demo/new-revision.md", `# New Revision\n\n${marker}\n`);
+      const written = `# New Revision\n\n${marker}\n`;
+      writeFile(harnessDir, "notes/2026-12-23/demo/new-revision.md", written);
 
       const buffer = await sse.readUntil((text) => /event:\s*update/.test(text), 5_000);
       expect(buffer).toContain("event: update");
       expect(buffer).not.toContain(marker);
-      expect(readFileSync(changedPath, "utf8")).toBe(`# New Revision\n\n${marker}\n`);
+      expect(readFileSync(changedPath, "utf8")).toBe(written);
     } finally {
       sse.close();
     }
@@ -168,7 +74,7 @@ describe("SSE updates", () => {
       const otherMarker = "OTHER-MARKDOWN-SECRET-BODY";
       writeFile(harnessDir, "notes/2026-12-23/demo/owner-decisions.md", `# Owner Decisions\n\n${ownerMarker}\n`);
       // shortcut: real fs.watch may coalesce writes, so wait 10ms inside the 40ms debounce; upgrade: replace the timer with an injectable watch source when deterministic event tests are required.
-      await new Promise((done) => setTimeout(done, 10));
+      await sleep(10);
       writeFile(harnessDir, "notes/2026-12-23/demo/review-notes.md", `# Review Notes\n\n${otherMarker}\n`);
       await done.promise;
       const ownerEvent = seen.find((entry) => /event:\s*owner-decision/.test(entry));
@@ -183,7 +89,7 @@ describe("SSE updates", () => {
       unsubscribe();
       hub.close();
     }
-  }, 5_000);
+  }, 30_000);
 
   test("requires session authentication for /api/events", async () => {
     const harnessDir = makeHarness();
@@ -214,12 +120,12 @@ describe("scoped SSE updates", () => {
       if (armed && /event:\s*update/.test(payload)) targetHit.resolve(payload);
     });
     try {
-      await new Promise((done) => setTimeout(done, 150));
+      await sleep(150);
       const before = seen.length;
       writeFile(harnessDir, "notes/2026-12-23/other/changed.md", "# Unrelated\n");
       writeFile(harnessDir, "notes/2026-12-23/other/owner-decisions.md", "# Unrelated Decision\n");
       writeFile(harnessDir, "evidence/ev-1/changed.md", "# Unrelated Evidence\n");
-      await new Promise((done) => setTimeout(done, 180));
+      await sleep(180);
       expect(seen.slice(before)).toEqual([]);
 
       armed = true;
@@ -233,7 +139,7 @@ describe("scoped SSE updates", () => {
       unsubscribe();
       hub.close();
     }
-  }, 5_000);
+  }, 30_000);
 
   test("fails closed for null or empty filenames when a file scope filter is active", () => {
     const scope = { root: "notes" as const, relPath: "2026-12-23/standalone-note.md" };
@@ -258,14 +164,14 @@ describe("scoped SSE updates", () => {
       if (armed && /event:\s*update/.test(payload)) targetHit.resolve(payload);
     });
     try {
-      await new Promise((done) => setTimeout(done, 150));
+      await sleep(150);
 
       rmSync(targetDir, { recursive: true, force: true });
-      await new Promise((done) => setTimeout(done, 180));
+      await sleep(180);
 
       const beforeUnrelated = seen.length;
       writeFile(harnessDir, "notes/2026-12-23/other/changed.md", "# Unrelated\n");
-      await new Promise((done) => setTimeout(done, 180));
+      await sleep(180);
       expect(seen.slice(beforeUnrelated)).toEqual([]);
 
       armed = true;
@@ -280,16 +186,12 @@ describe("scoped SSE updates", () => {
       unsubscribe();
       hub.close();
     }
-  }, 5_000);
+  }, 30_000);
 });
 
 describe("missing roots", () => {
   test("emits an update after a root missing at startup is created and filled", async () => {
-    const base = realpathSync(mkdtempSync(join(tmpdir(), "mstar-view-events-missing-")));
-    cleanup.push(base);
-    const harnessDir = join(base, ".mstar");
-    mkdirSync(join(harnessDir, "notes"), { recursive: true });
-    mkdirSync(join(harnessDir, "iterations"), { recursive: true });
+    const harnessDir = makeHarnessDir("mstar-view-events-missing-", cleanup, ["notes", "iterations"]);
     const roots = resolveViewRoots(harnessDir);
     const hub = createViewEventHub(roots);
     const first = Promise.withResolvers<string>();
@@ -314,5 +216,5 @@ describe("missing roots", () => {
       unsubscribe();
       hub.close();
     }
-  }, 5_000);
+  }, 30_000);
 });

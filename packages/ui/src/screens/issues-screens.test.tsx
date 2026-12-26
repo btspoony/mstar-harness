@@ -163,37 +163,20 @@ const detail = (over: Partial<IssueDetail> = {}): IssueDetail => ({
   url: "https://tracker.example/42",
   identityKey: "a|b",
   occurrences: [
-    {
-      id: 1,
-      occurrenceKey: "k1",
-      sourceKind: "review",
-      sourceIdentity: "qc1",
-      rootCauseKey: "rc",
-      acceptanceKey: "ac",
-      location: "src/a.ts:1",
-      observedBehavior: "behaviour",
-      evidence: ["e"],
-      discoveredAt: null,
-      recordedAt: "2026-10-01T09:00:00.000Z",
-      imported: false,
-    },
-    {
-      id: 2,
-      occurrenceKey: "k2",
-      sourceKind: "review",
-      sourceIdentity: "qc2",
-      rootCauseKey: "rc",
-      acceptanceKey: "ac",
-      location: "src/a.ts:1",
-      observedBehavior: "behaviour",
-      evidence: [],
-      discoveredAt: null,
-      recordedAt: "2026-10-02T09:00:00.000Z",
-      imported: false,
-    },
-  ],
-  transitions: [{ id: 1, fromDisposition: null, toDisposition: 'open', actor: 'pm', occurredAt: null, recordedAt: '2026-10-23T09:14:00.000Z', reason: 'Captured from review', evidence: null, imported: false, issueRevision: 1 }],
-  relations: [{ fromIssue: 'I-000870', relation: 'related', toIssue: 'I-000840', title: 'Dark theme border contrast below 3:1' }],
+    { id: 1, occurrenceKey: "k1", sourceIdentity: "qc1", recordedAt: "2026-10-01T09:00:00.000Z", evidence: ["e"] },
+    { id: 2, occurrenceKey: "k2", sourceIdentity: "qc2", recordedAt: "2026-10-02T09:00:00.000Z", evidence: [] },
+  ].map((row) => ({
+    sourceKind: "review",
+    rootCauseKey: "rc",
+    acceptanceKey: "ac",
+    location: "src/a.ts:1",
+    observedBehavior: "behaviour",
+    discoveredAt: null,
+    imported: false,
+    ...row,
+  })),
+  transitions: [{ id: 1, fromDisposition: null, toDisposition: "open", actor: "pm", occurredAt: null, recordedAt: "2026-10-23T09:14:00.000Z", reason: "Captured from review", evidence: null, imported: false, issueRevision: 1 }],
+  relations: [{ fromIssue: "I-000870", relation: "related", toIssue: "I-000840", title: "Dark theme border contrast below 3:1" }],
   provenance: [],
   ...over,
 });
@@ -203,17 +186,15 @@ const renderDetail = (
   generation: number | null = 7,
   /** A read that failed before any record existed: the payload is missing outright. */
   failed = false,
-): string =>
-  renderToStaticMarkup(
-    <IssueDetailScreen
-      read={
-        failed
-          ? ({ data: undefined, projection: { ...projection, generation: null } } as never)
-          : { data: record === null ? null : issueDetailModel(record), projection: { ...projection, generation } }
-      }
-      copy={detailCopy}
-    />,
-  );
+): string => {
+  const read = failed
+    ? ({ data: undefined, projection: { ...projection, generation: null } } as never)
+    : { data: record === null ? null : issueDetailModel(record), projection: { ...projection, generation } };
+  return renderToStaticMarkup(<IssueDetailScreen read={read} copy={detailCopy} />);
+};
+
+const pagerButtonDisabled = (html: string, label: string): boolean =>
+  new RegExp(`<button[^>]*disabled=""[^>]*>${label}<`).test(html);
 
 describe("Issues — the list facts of §8.2", () => {
   const html = renderIssues([summary()], 120, query({}, 50));
@@ -229,43 +210,31 @@ describe("Issues — the list facts of §8.2", () => {
   });
 
   test("NEGATIVE: no project column or filter renders", () => {
-    expect(html).not.toContain(">Project<");
-    expect(html).not.toContain('data-ms-filter="project"');
-    expect(html).not.toContain("project=");
+    for (const marker of [">Project<", 'data-ms-filter="project"', "project="]) expect(html).not.toContain(marker);
   });
 
   test("the pager states the range and both bounds", () => {
-    expect(html).toContain("51–100 of 120");
-    expect(html).toContain("Previous");
-    expect(html).toContain("Next");
+    for (const marker of ["51–100 of 120", "Previous", "Next"]) expect(html).toContain(marker);
   });
 
-  test("the first page has no previous, the last page has no next", () => {
-    // Counted per button, not as a total: the filter bar's "clear" is disabled
-    // too while nothing is applied, and that is a different fact.
-    const disabled = (html: string, label: string) =>
-      new RegExp(`<button[^>]*disabled=""[^>]*>${label}<`).test(html);
-
-    const first = renderIssues([summary()], 120, query());
-    expect(first).toContain("1–50 of 120");
-    expect(disabled(first, "Previous")).toBe(true);
-    expect(disabled(first, "Next")).toBe(false);
-
-    const last = renderIssues([summary()], 50, query());
-    expect(disabled(last, "Previous")).toBe(true);
-    expect(disabled(last, "Next")).toBe(true);
+  // Counted per button, not as a total: the filter bar's "clear" is disabled too.
+  test.each([
+    { name: "first page", total: 120, offset: 0, range: "1–50 of 120", prev: true, next: false },
+    { name: "middle page", total: 120, offset: 50, range: "51–100 of 120", prev: false, next: false },
+    { name: "last page", total: 50, offset: 0, range: null, prev: true, next: true },
+  ])("$name pager bounds match the computed page", ({ total, offset, range, prev, next }) => {
+    const pageHtml = renderIssues([summary()], total, query({}, offset));
+    if (range !== null) expect(pageHtml).toContain(range);
+    expect(pagerButtonDisabled(pageHtml, "Previous")).toBe(prev);
+    expect(pagerButtonDisabled(pageHtml, "Next")).toBe(next);
   });
 
   test("the filters are offered with an explicit any option", () => {
-    expect(html).toContain("Disposition");
-    expect(html).toContain("Any");
-    expect(html).toContain("Clear filters");
+    for (const label of ["Disposition", "Any", "Clear filters"]) expect(html).toContain(label);
   });
 
   test("NEGATIVE: no counters in a footer", () => {
-    expect(html).not.toContain("storeRevision");
-    expect(html).not.toContain("1224");
-    expect(html).not.toContain("catalogRevision");
+    for (const counter of ["storeRevision", "1224", "catalogRevision"]) expect(html).not.toContain(counter);
   });
 });
 
@@ -313,18 +282,14 @@ describe("Issues — the prototype's card and its summary line", () => {
     expect(html).not.toContain("across");
   });
 
-  test("the summary names the disposition the filters select, not always `open`", () => {
-    // Default view: the repository's open issues. see packages/ui/design-system/prototype.html
-    expect(html).toContain('data-ms-scope="">open<');
-    // Filtering to a closed disposition must not tell the reader they are looking
-    // at open issues — the same mistake in the opposite direction.
-    const resolved = renderIssues([summary()], 1, query({ disposition: "resolved" }));
-    expect(resolved).toContain('data-ms-scope="">resolved<');
-    expect(resolved).not.toContain('data-ms-scope="">open<');
-    // "All" is every disposition, so it says so rather than picking one. see packages/ui/design-system/prototype.html
-    const any = renderIssues([summary()], 1, query({ disposition: "" }));
-    expect(any).toContain('data-ms-scope="">all<');
-    expect(any).not.toContain('data-ms-scope="">open<');
+  test.each([
+    ["open", "open", 'data-ms-scope="">all<'],
+    ["resolved", "resolved", 'data-ms-scope="">open<'],
+    ["", "all", 'data-ms-scope="">open<'],
+  ] as const)("summary scope for disposition %j is %s", (disposition, scope, forbidden) => {
+    const rendered = renderIssues([summary()], 1, query({ disposition }));
+    expect(rendered).toContain(`data-ms-scope="">${scope}<`);
+    expect(rendered).not.toContain(forbidden);
   });
 });
 
@@ -344,19 +309,15 @@ describe("Issues — the list state machine", () => {
     expect(html).toContain("I-000870");
   });
 
-  test("an empty result under the default filters is store-empty", () => {
-    const html = renderIssues([], 0);
-    expect(html).toContain('data-ms-absence="empty"');
-    expect(html).toContain('data-ms-empty-family="state.empty.store"');
-    expect(html).toContain("the store holds none");
-  });
-
-  test("an empty result under filters is filtered-empty, with its own copy family", () => {
-    const html = renderIssues([], 0, query({ severity: "critical" }));
-    expect(html).toContain('data-ms-absence="empty"');
-    expect(html).toContain('data-ms-empty-family="state.empty.filtered"');
-    expect(html).toContain("nothing matched");
-    expect(html).not.toContain("the store holds none");
+  test.each([
+    { name: "store-empty", filters: {}, family: "store", body: "the store holds none", absentBody: null },
+    { name: "filtered-empty", filters: { severity: "critical" }, family: "filtered", body: "nothing matched", absentBody: "the store holds none" },
+  ])("an empty result under $name uses its own copy family", ({ filters, family, body, absentBody }) => {
+    const emptyHtml = renderIssues([], 0, query(filters));
+    expect(emptyHtml).toContain('data-ms-absence="empty"');
+    expect(emptyHtml).toContain(`data-ms-empty-family="state.empty.${family}"`);
+    expect(emptyHtml).toContain(body);
+    if (absentBody !== null) expect(emptyHtml).not.toContain(absentBody);
   });
 
   test("an applied filter is a removable chip", () => {
@@ -377,8 +338,7 @@ describe("IssueDetail — the whole page, and nothing more", () => {
   });
 
   test("NEGATIVE: no project field or meta segment renders", () => {
-    expect(html).not.toContain(">Project<");
-    expect(html).not.toContain("engine");
+    for (const marker of [">Project<", "engine"]) expect(html).not.toContain(marker);
   });
 
   test("the occurrence count survives as ONE integer", () => {
@@ -425,11 +385,8 @@ describe("IssueDetail — NEGATIVE: what §8.1 removed", () => {
   });
 
   test("no migration bookkeeping is drawn, only a truncated source hash", () => {
-    // `transitions`, `provenance` and `relations` are rendered now, as the prototype has
-    // them. The legacy migration JSON stays out; the hash is truncated to 16 characters.
-    for (const removed of ["Migration", "legacyProject", "legacyJson"]) {
-      expect(html.toLowerCase()).not.toContain(removed.toLowerCase());
-    }
+    const lower = html.toLowerCase();
+    for (const removed of ["migration", "legacyproject", "legacyjson"]) expect(lower).not.toContain(removed);
   });
 
   test("the tracker identity is stated, but never as a link", () => {
@@ -451,42 +408,24 @@ describe("IssueDetail — NEGATIVE: what §8.1 removed", () => {
 
   test("the model itself cannot carry them: the negative set is enforced by shape", () => {
     const model = issueDetailModel(detail());
-    for (const removed of [
-      "url",
-      "externalId",
-      // `provider` and `identityKey` are carried now: the prototype's `Identity keys`
-      // panel states both. `revision` is carried too: the prototype's meta line ends with
-      // it. The rest of the set still stays out.
-      "createdAt",
-      "updatedAt",
-      "projectMoves",
-    ]) {
-      expect(Object.keys(model)).not.toContain(removed);
+    const keys = Object.keys(model);
+    for (const removed of ["url", "externalId", "createdAt", "updatedAt", "projectMoves"]) {
+      expect(keys).not.toContain(removed);
     }
     expect("projectId" in model).toBe(false);
   });
 });
 
 describe("IssueDetail — the record read: null is absent, a failed read is unavailable", () => {
-  // The package-wide ruling: a null payload means the subject declares nothing
-  // here; a failed read arrives as a projection with no generation and says so
-  // with the store's own reason.
-  test("a null record is the absent arm", () => {
-    const html = renderDetail(null);
-    expect(html).toContain('data-ms-absence="absent"');
-    expect(html).not.toContain('data-ms-absence="unavailable"');
-  });
-
-  test("a failed read is unavailable, and the reason is stated", () => {
-    const html = renderDetail(detail(), 7, true);
-    expect(html).toContain('data-ms-absence="unavailable"');
-    expect(html).toContain("this issue could not be read");
-  });
-
-  test("a record with no published generation is still the record", () => {
-    const html = renderDetail(detail(), null);
-    expect(html).not.toContain('data-ms-absence="unavailable"');
-    expect(html).toContain("I-000870");
+  // A null payload is absent; a failed read has no generation and states its cause.
+  test.each([
+    { name: "null record", record: null, generation: 7 as number | null, failed: false, present: ['data-ms-absence="absent"'], absent: ['data-ms-absence="unavailable"'] },
+    { name: "failed read", record: detail(), generation: 7 as number | null, failed: true, present: ['data-ms-absence="unavailable"', "this issue could not be read"], absent: [] as string[] },
+    { name: "unpublished generation", record: detail(), generation: null, failed: false, present: ["I-000870"], absent: ['data-ms-absence="unavailable"'] },
+  ])("$name renders its own arm", ({ record, generation, failed, present, absent }) => {
+    const html = renderDetail(record, generation, failed);
+    for (const marker of present) expect(html).toContain(marker);
+    for (const marker of absent) expect(html).not.toContain(marker);
   });
 });
 
