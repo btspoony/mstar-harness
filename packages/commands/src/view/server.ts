@@ -253,6 +253,10 @@ function cookieNameFor(port: number): string {
   return `mstar-view-session-${port}`;
 }
 
+function lockedCookieNameFor(port: number): string {
+  return `mstar-view-locked-${port}`;
+}
+
 const MIME_BY_EXT: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
@@ -308,7 +312,7 @@ function isLoopbackPeer(req: IncomingMessage): boolean {
   return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
 }
 
-function baseHeaders(extra: Record<string, string>): Record<string, string> {
+function baseHeaders(extra: Record<string, string | string[]>): Record<string, string | string[]> {
   return {
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
@@ -345,7 +349,7 @@ function sendInternalError(res: ServerResponse, path: string): void {
   );
 }
 
-function sendText(res: ServerResponse, status: number, contentType: string, body: string, extra: Record<string, string> = {}): void {
+function sendText(res: ServerResponse, status: number, contentType: string, body: string, extra: Record<string, string | string[]> = {}): void {
   res.writeHead(status, baseHeaders({ "content-type": contentType, ...extra }));
   res.end(body);
 }
@@ -435,6 +439,7 @@ function lockedRequestScope(ctx: RequestContext): boolean {
     ctx.targetLock !== undefined ||
     ctx.bundleManifest !== undefined ||
     ctx.url.searchParams.get("scope") === "locked" ||
+    parseCookies(ctx.req.headers.cookie)[lockedCookieNameFor(ctx.port)] === "1" ||
     refererIsDeeplink(ctx.req.headers.referer)
   );
 }
@@ -804,6 +809,9 @@ function createViewHandler(
 ): (req: IncomingMessage, res: ServerResponse) => void {
   const trustProxy = options.trustProxy === true;
   const cookieName = cookieNameFor(port);
+  const lockedCookieName = lockedCookieNameFor(port);
+  const lockedCookieSet = `${lockedCookieName}=1; Path=/; HttpOnly; SameSite=Lax`;
+  const lockedCookieClear = `${lockedCookieName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
   const dispatch = (req: IncomingMessage, res: ServerResponse): void => {
     let url: URL;
     try {
@@ -881,12 +889,16 @@ function createViewHandler(
         return;
       }
       const full = url.searchParams.get("full") === "1";
+      const scopeLocked = url.searchParams.get("scope") === "locked";
       sendText(
         res,
         200,
         "text/html; charset=utf-8",
         htmlShell(session, ctx.lang, { ...(full || ctx.embed === undefined ? {} : { embed: ctx.embed }), locked: false }),
-        { "content-security-policy": workbenchCsp(ctx.frameAncestors) },
+        {
+          "content-security-policy": workbenchCsp(ctx.frameAncestors),
+          "set-cookie": scopeLocked ? lockedCookieSet : lockedCookieClear,
+        },
       );
       return;
     }
@@ -920,7 +932,10 @@ function createViewHandler(
           302,
           baseHeaders({
             location,
-            "set-cookie": `${cookieName}=${session.token}; Path=/; HttpOnly; SameSite=Lax`,
+            "set-cookie": [
+              `${cookieName}=${session.token}; Path=/; HttpOnly; SameSite=Lax`,
+              lockedCookieSet,
+            ],
           }),
         );
         res.end();
@@ -937,7 +952,7 @@ function createViewHandler(
         200,
         "text/html; charset=utf-8",
         htmlShell(session, ctx.lang, { ...(full || ctx.embed === undefined ? {} : { embed: ctx.embed }), locked: true }),
-        { "content-security-policy": workbenchCsp(ctx.frameAncestors) },
+        { "content-security-policy": workbenchCsp(ctx.frameAncestors), "set-cookie": lockedCookieSet },
       );
       return;
     }

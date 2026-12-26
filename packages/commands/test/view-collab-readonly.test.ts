@@ -18,6 +18,7 @@ import {
 import { type RunningView } from "../src/view/server.js";
 import { probeCollaboration } from "../src/view/unified.js";
 import {
+  cookieFor,
   field,
   makeHarnessDir,
   openViewSession,
@@ -452,6 +453,72 @@ describe("OD-004 scope enforcement", () => {
       expect(String(field(refusal, "recovery"))).toContain("--target");
       expect(String(field(refusal, "recovery"))).toContain("--bundle");
     }
+  });
+
+  test("locked cookie from /p/ enforces locked scope without query or Referer and root clears it", async () => {
+    const workspace = await collabFixture("locked-cookie");
+    writeFile(workspace.harnessDir, "notes/2026-12-23/demo/goal-contract.md", "# Goal\n");
+    const session = await openViewSession(running, {
+      harnessDir: workspace.harnessDir,
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+    });
+    const lockedName = `mstar-view-locked-${session.port}`;
+
+    const baseline = parseJson((await sessionRequest(session, { path: "/api/packets" })).body);
+    const baselineCapabilities = field(baseline, "capabilities") as Record<string, unknown>;
+    expect(field(baselineCapabilities, "issues")).toBe(true);
+    expect(field(baselineCapabilities, "milestones")).toBe(true);
+
+    const tokenExchange = await sessionRequest(session, {
+      path: `/p/notes/2026-12-23/demo/goal-contract.md?token=${encodeURIComponent(session.token)}`,
+    });
+    expect(tokenExchange.status).toBe(302);
+    const exchangeCookies = String(tokenExchange.headers["set-cookie"]);
+    expect(exchangeCookies).toContain(`mstar-view-session-${session.port}=${session.token}`);
+    expect(exchangeCookies).toContain(`${lockedName}=1`);
+
+    const deeplink = await sessionRequest(session, { path: "/p/notes/2026-12-23/demo/goal-contract.md" });
+    expect(deeplink.status).toBe(200);
+    const lockedSetCookie = String(deeplink.headers["set-cookie"]);
+    expect(lockedSetCookie).toContain(`${lockedName}=1`);
+    expect(lockedSetCookie).toContain("Path=/");
+    expect(lockedSetCookie).toContain("HttpOnly");
+    expect(lockedSetCookie).toContain("SameSite=Lax");
+    const lockedCookie = cookieFor(deeplink.headers["set-cookie"]);
+    const lockedCookieHeader = `${session.cookie}; ${lockedCookie}`;
+
+    const packets = parseJson(
+      (await sessionRequest(session, { path: "/api/packets", headers: { cookie: lockedCookieHeader } })).body,
+    );
+    const capabilities = field(packets, "capabilities") as Record<string, unknown>;
+    expect(field(capabilities, "issues")).toBe(false);
+    expect(field(capabilities, "milestones")).toBe(false);
+
+    for (const path of ["/api/issues", "/api/issues/I-000001", "/api/milestones"]) {
+      const res = await sessionRequest(session, { path, headers: { cookie: lockedCookieHeader } });
+      expect(res.status).toBe(403);
+      expect(field(refusalOf(res), "code")).toBe("view.scope-issues-disabled");
+    }
+
+    const scopedRoot = await sessionRequest(session, { path: "/?scope=locked" });
+    expect(scopedRoot.status).toBe(200);
+    expect(String(scopedRoot.headers["set-cookie"])).toContain(`${lockedName}=1`);
+
+    const root = await sessionRequest(session, { path: "/", headers: { cookie: lockedCookieHeader } });
+    expect(root.status).toBe(200);
+    const clearSetCookie = String(root.headers["set-cookie"]);
+    expect(clearSetCookie).toContain(`${lockedName}=;`);
+    expect(clearSetCookie).toContain("Max-Age=0");
+
+    const restored = parseJson((await sessionRequest(session, { path: "/api/packets" })).body);
+    const restoredCapabilities = field(restored, "capabilities") as Record<string, unknown>;
+    expect(field(restoredCapabilities, "issues")).toBe(true);
+    expect(field(restoredCapabilities, "milestones")).toBe(true);
+    const issues = await sessionRequest(session, { path: "/api/issues" });
+    expect(issues.status).toBe(200);
+    expect(field(parseJson(issues.body), "available")).toBe(true);
   });
 
   test("/p/ Referer refuses collaboration routes and disables capabilities over a real store", async () => {
