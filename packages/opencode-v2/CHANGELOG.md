@@ -1,6 +1,16 @@
 # @mstar-harness/opencode-v2 Changelog
 
 
+## [6.6.0] - 2026-12-26
+
+### Changed
+
+- Reviewed all 24 owned `packages/omp`, `packages/opencode-v2`, and `hooks/` test files and compressed 12 (the other 12 already-compact files were left untouched) covering coordinator identity/extension, Gate-1/Gate-2 parity, goal verification, store cutover, OpenCode V2 entry/assets/gates, git-guard, write gate, and verify-stop: extracted shared in-file fixtures and assertion helpers, table-drove repeated refusal and config-location cases, and added an explicit timeout to the consolidated git-guard bypass test with zero production changes.
+
+- Version alignment with harness **6.6.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.6.0**.
+
 ## [6.5.0] - 2026-12-25
 
 - Version alignment with harness **6.5.0**.

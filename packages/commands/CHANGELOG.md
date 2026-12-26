@@ -6,6 +6,25 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.6.0] - 2026-12-26
+
+### Added
+
+- Added **enriched `view list` bundle summaries** (`deeplinkPath`, `primaryFile`, `latestCheckpoint`, `latestVerdict`, `openMemoCount`, `updatedAt`) computed without `store.db` and deduplicated across verification memo manifests and steering files.
+- Added **CLI-only `mstar-harness view decide`** to append one Owner decision receipt directly to a `notes` or `evidence` bundle's `owner-decisions.md` using exact `bundleId`/`relPath` matching (omitted from MCP `mstar_view`; explicit `action: "decide"` refuses with `view.decide.cli-only`).
+- Added **read-only `mstar-harness status snapshot`** (`--harness`, `--root`, `--pending`) combining bounded active execution workflows (gracefully degrading when `store.db` is missing, staged, or unreadable) with `store.db`-free review bundles and pending owner decisions, omitting terminal history, tokens, and session ids.
+
+### Changed
+
+- Rebalanced tests across the verification (`verification`, `verify`), PR-review (`prreview`, `prreview-execution`, `pr-checks`, `pr-review`, `pr`, `review`, `prreview-execution-cli`, `pr-review-cli`, `review-cli`), and worktree/path (`process`, `worktree-cleanup`, `worktree`, `cleanup`, `path`, `worktree-cli`, `path-resolve`) clusters: deduplicated cross-layer edge matrices into their single owning layer, extracted in-file fixtures and helpers, table-drove repeated scenarios, and added explicit 30s timeouts to consolidated multi-spawn subprocess tests while preserving protected CI shard paths, `tsconfig.test.json` entries, and `gate-registry.ts` selectors with zero production changes.
+- Rebalanced tests across the lint/schema/authoring (`lint`, `document-schema`, `document-frontmatter`, `design-md`, `compound`, `audit-static`, `skill-authoring`, `lint-cli`), dispatch/roles/capability-pack (`dispatch`, `role-capability-packs`, `drt-startup-contract`, `roles`, `task-packs`, `review-selection`, `roles-cli`, `dispatch-cli`, `roles-corpus`), and execution/coordination (`execution-coordination`, `execution-entries`, `delivery-check`, `execution-consumers`, `run-resume`) clusters: deduplicated cross-layer matrices into their single owning layer, extracted in-file fixtures and helpers, table-drove repeated scenarios, wrapped temp directories for cleanup, and added explicit 30s-120s timeouts to consolidated subprocess tests while preserving protected CI shard paths, `tsconfig.test.json` entries, `gate-registry.ts` selectors, and `guard-facts.ts` selectors with zero production changes.
+- Rebalanced CLI, MCP, adapter, navigation-fixture, kernel, and command test suites (`mcp-harness-root`, `command-adapter`, `tools-v2-smoke`, `mcp-identity`, `mcp-fold`, `store-collaboration`, `sdd-review-process`, `remote-provider-isolation`, `dsh-adapter`, `remote-host-roundtrip`, `verify-mstar-hermetic`, `plugin-version-alignment`, `global-cli`, `codex-agent-files`, `agy-agent-files`, `remote-sandbox-handoff`, `store-db`, `local`, `status`, `local-host-health`, `planboard`, `execution-adoption`, `execution-discard`, `definitions`, `collaboration-github-remote`): extracted in-file fixtures and helpers, table-drove repeated scenarios, fixed temp-dir leaks, and added explicit 30s–90s timeouts to consolidated subprocess tests while preserving protected CI shard paths, exported fixture IDs, and `gate-registry.ts` selectors with zero production changes.
+- Rebalanced view, dashboard, and UI test suites (`engine/test/view`, `engine/src/application/dashboard-view`, `commands/test/view`, `commands/test/view-regressions`, `commands/test/view-server`, `commands/test/view-events`, `cli/web-view/interactions`, `cli/web-view/ux-v2`, `cli/web-view/web-view`, `cli/test/dashboard-server`, and the UI screen/component/locale/tokens suites — the private `packages/ui` package has no package changelog route, so its test-only rebalance is recorded in this repo-level entry): extracted shared fixtures and helpers (including an owner-scoped `view.test-support` module), table-drove repeated scenarios, trimmed the 2,022-line engine view suite below 1,500 lines, replaced durable-text snapshot assertions with semantic owner-decision record assertions, and added explicit 30s timeouts to SSE watch tests with zero production changes.
+
+- Version alignment with harness **6.6.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.6.0**.
+
 ## [6.5.0] - 2026-12-25
 
 ### Added

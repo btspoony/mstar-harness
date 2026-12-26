@@ -6,6 +6,29 @@
 
 ## [Unreleased]
 
+## [6.6.0] - 2026-12-26
+
+### Added
+
+- 为 **`view list` 新增增强摘要字段**（`deeplinkPath`、`primaryFile`、`latestCheckpoint`、`latestVerdict`、`openMemoCount`、`updatedAt`），无需读取 `store.db` 并对验证备忘录清单与 steering 文件去重计数。
+- 新增**仅限 CLI 的 `mstar-harness view decide`**，通过精确 `bundleId`/`relPath` 匹配直接向 `notes` 或 `evidence` 审查包的 `owner-decisions.md` 追加一条 Owner 决策回执（不暴露于 MCP `mstar_view`；显式调用 `action: "decide"` 返回 `view.decide.cli-only` 拒绝）。
+- 新增**只读 `mstar-harness status snapshot`**（`--harness`、`--root`、`--pending`），单次返回有界的活跃执行工作流视图（`store.db` 缺失、暂存或不可读时优雅降级）与无需 `store.db` 的审查包及待决决策列表，不包含终态历史、令牌与会话 ID。
+
+### Changed
+
+- 完成验证（`verification`、`verify`）、PR 评审（`prreview`、`prreview-execution`、`pr-checks`、`pr-review`、`pr`、`review`、`prreview-execution-cli`、`pr-review-cli`、`review-cli`）与工作树/路径（`process`、`worktree-cleanup`、`worktree`、`cleanup`、`path`、`worktree-cli`、`path-resolve`）集群的测试再平衡：将跨层重复的边界矩阵收敛至唯一归属层，提取文件内夹具与辅助函数，将重复场景表格化，并为合并后的多子进程用例补充显式 30s 超时；同时原样保留受保护的 CI 分片路径、`tsconfig.test.json` 条目与 `gate-registry.ts` 选择器，零生产代码改动。
+- 完成 lint/schema/authoring（`lint`、`document-schema`、`document-frontmatter`、`design-md`、`compound`、`audit-static`、`skill-authoring`、`lint-cli`）、dispatch/roles/capability-pack（`dispatch`、`role-capability-packs`、`drt-startup-contract`、`roles`、`task-packs`、`review-selection`、`roles-cli`、`dispatch-cli`、`roles-corpus`）与 execution/coordination（`execution-coordination`、`execution-entries`、`delivery-check`、`execution-consumers`、`run-resume`）集群的测试再平衡：将跨层重复矩阵收敛至唯一归属层，提取文件内夹具与辅助函数，将重复场景表格化，统一临时目录清理，并为合并后的子进程用例补充显式 30s-120s 超时；同时原样保留受保护的 CI 分片路径、`tsconfig.test.json` 条目、`gate-registry.ts` 选择器与 `guard-facts.ts` 选择器，零生产代码改动。
+- 完成 CLI、MCP、适配器、导航夹具、内核与命令测试套件的再平衡（`mcp-harness-root`、`command-adapter`、`tools-v2-smoke`、`mcp-identity`、`mcp-fold`、`store-collaboration`、`sdd-review-process`、`remote-provider-isolation`、`dsh-adapter`、`remote-host-roundtrip`、`verify-mstar-hermetic`、`plugin-version-alignment`、`global-cli`、`codex-agent-files`、`agy-agent-files`、`remote-sandbox-handoff`、`store-db`、`local`、`status`、`local-host-health`、`planboard`、`execution-adoption`、`execution-discard`、`definitions`、`collaboration-github-remote`）：提取文件内夹具与辅助函数，将重复场景表格化，修复临时目录泄漏，并为合并后的子进程用例补充显式 30s–90s 超时；同时原样保留受保护的 CI 分片路径、导出夹具 ID 与 `gate-registry.ts` 选择器，零生产代码改动。
+- 完成 `packages/dsh/tests/` 下 24 个测试文件的再平衡，覆盖门禁（`dispatch-gate`、`role-gate`、`workflow-gate`、`worktree-l2`、`lease-gate`、`team-dispatch-gate`、`fork-gate`、`fallbacks-advisory`）、命令/目录/流程（`native-commands`、`catalog`、`role-persona`、`misc-seams`、`host-adapter`、`team-agent-flow`、`agent-flow-workflow`、`system-prompt`、`agent-flow`）以及技能校验/回退/席位（`skill-lint`、`fallbacks-seeds`、`skills-mount`、`workspace-resolution`、`persona-seam-probe`、`leaf-seat`、`harness-state`）：提取文件内夹具与辅助函数，将重复场景表格化，修复临时目录与日志器泄漏，移除未使用的夹具字段，并为合并后的多子进程用例补充显式 30s–60s 超时，零生产代码改动。
+- 完成 `packages/dsh/` 下 15 个面板、引擎状态、运行时、桥接与端到端测试文件的再平衡（`panel-milestone-write`、`panel-snapshot-endpoint`、`engine-status-endpoint`、`panel-navigation`、`engine-status-emission`、`engine-status-store`、`store-cutover`、`execution-read`、`goal-bridge`、`e2e-session`、`plan-mode-bridge`、`install-doctor-e2e`、`install-e2e`、`bundle-layer`、`scripts/check-composition-report.test.ts`）：提取文件内夹具与辅助函数，将重复场景表格化，在条件收敛前补齐显式断言，修复临时目录与 fiber 清理泄漏，移除未使用夹具字段，并为合并后的多步骤用例补充显式 30s 超时，零生产代码改动。
+- 完成 25 个 `scripts/**/*.test.ts` 测试文件以及按关注点拆出的 3 个 `scripts/skill-eval/runner-*.test.ts` 文件的再平衡，覆盖 drift-lint 与契约守卫、skill-eval runner/manifest/report/closure/compare 套件、lint 门禁扫描器以及发布/打包/CI 脚本：提取文件内夹具与辅助函数，将重复场景表格化，精简计划叙事注释并保留契约指针与活约束注释，并按关注点拆分超大 skill-eval runner 套件；保留全部唯一行为契约与门禁规则，零生产代码改动。净减行数由代码去重与注释/空行清理共同构成；原本紧凑的文件保持未改动。
+- 审阅了 `packages/omp`、`packages/opencode-v2` 与 `hooks/` 下全部 24 个归属测试文件，并压缩其中 12 个（其余 12 个已紧凑文件保持不变），覆盖协调者身份/扩展、Gate-1/Gate-2 一致性、目标校验、存储切换、OpenCode V2 入口/资产/门禁、git-guard、写入门禁与校验停止钩子：提取文件内共享夹具与断言辅助函数，将重复的拒绝与配置位置用例表格化，并为合并后的 git-guard 绕过用例补充显式超时，零生产代码改动。
+- 完成 view、dashboard 与 UI 测试套件的再平衡（`engine/test/view`、`engine/src/application/dashboard-view`、`commands/test/view`、`commands/test/view-regressions`、`commands/test/view-server`、`commands/test/view-events`、`cli/web-view/interactions`、`cli/web-view/ux-v2`、`cli/web-view/web-view`、`cli/test/dashboard-server` 以及 UI 的 screen/component/locale/tokens 套件——私有包 `packages/ui` 无独立包 changelog 路由，其纯测试再平衡记录在本仓库级条目中）：提取共享夹具与辅助函数（含命令包内共享的 `view.test-support` 模块），将重复场景表格化，将 2,022 行的引擎 view 套件精简至 1,500 行以下，把持久化文本快照断言改为 owner-decision 记录的语义断言，并为 SSE 监听测试补充显式 30s 超时；生产代码零改动。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/ui、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 6.6.0**。
+
 ## [6.5.0] - 2026-12-25
 
 ### Added
