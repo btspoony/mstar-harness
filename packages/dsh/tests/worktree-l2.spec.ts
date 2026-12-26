@@ -1,45 +1,3 @@
-/**
- * Iteration gate at agent/pre-step + worktree L1/L2 dispatch check
- *. *
- * Two seams under test:
- *
- * (a) agent/pre-step iteration gate — the existing engine-status catalog
- * listener appends ONE unified `mstar-engine` row whose iteration-gate section
- * comes from the engine's `evaluatePhaseGate` against the ACTIVE execution
- * workflow + the steering delivery-compass.md, read through the catalog cache
- * (no per-step disk I/O; a mid-session status/compass change lands at the next
- * TTL refresh, and an unchanged row is never re-appended by a new turn).
- * Advisory contract: calls `next()`, never vetoes, never replaces the
- * delegated messages. No status.json + steering compass at boot → the
- * iteration-gate section is simply absent; with a resolved `{HARNESS_DIR}` the
- * one unified row still appends, rendering `workflow selection: ERROR (...)`.
- * Only a workspace with no resolved `{HARNESS_DIR}` composes no row at all
- * (`catalogPayload.state === null`) and records no digest.
- *
- * (b) tools/pre-execute worktree checks — when the Assignment declares
- * parallel tracks (a `worktree_path` front-matter list of ≥2 entries, with
- * one `working_branch` entry per track or one shared value), the gate runs
- * the engine `l2PreDispatchCheck` over the declared tracks (absolute +
- * distinct paths, dir exists, `git branch --show-current` matches the
- * declared branch; duplicate/relative paths → `worktree.l2.*` violations);
- * with an ACTIVE workflow snapshot + a plan's recorded row scope present,
- * the gate assembles the FULL engine `l1PreDispatchInput` — Git-derived main
- * worktree, the snapshot's canonical `delivery_worktree_path` +
- * `delivery.head_ref`, the recorded residency expectation (Assignment
- * `Main worktree branch` only — no `branch.base` fallback), and lifecycle-owned
- * branches collected from all active workflow snapshots (CLI parity,
- * fail-closed on unreadable sibling state) — and verifies the topology.
- * Violations flow through the existing enforcement path: advisory + allow
- * (warn default), PreToolDecision { kind: 'deny' } without `next()` under
- * hard.
- *
- * Dev-time reality (brief): the llm/agent/tools seams are dev-time stubs, so
- * the waterfalls are simulated with the typed harness — the exact
- * `ctx.waterfall(...)` dispatches the real dsh loop/registry perform.
- * Branch probes run REAL `git -C <path> branch --show-current` against
- * fixture worktrees (engine parity — the engine probes are subprocess-based).
- * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
- */
 import { describe, expect, it, afterEach } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -53,10 +11,10 @@ import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { PreToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { useCleanControlRoot, bootApp, seedActiveWorkflow, seedHarness, type BootResult } from './harness.ts'
-
-useCleanControlRoot()
 import { buildCatalogPayloadWithStore } from '../src/gates/catalog.ts'
 import type { DispatchGateAdvisory } from '../src/index.ts'
+
+useCleanControlRoot()
 
 let booted: BootResult | undefined
 const fixtureRoots: string[] = []
@@ -64,19 +22,9 @@ const fixtureRoots: string[] = []
 afterEach(async () => {
   await booted?.dispose()
   booted = undefined
-  for (const root of fixtureRoots.splice(0)) {
-    rmSync(root, { recursive: true, force: true })
-  }
+  for (const root of fixtureRoots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-/* ------------------------------ shared fixtures ------------------------------ */
-
-/**
- * Valid in-progress delivery compass (mstar-iteration §1.3 template shape).
- * `iteration_id` MUST equal the owning workflow snapshot's `id` (D4): the
- * catalog attributes a compass to the SELECTED lifecycle only when the
- * snapshot's `compass_ref` and this frontmatter id agree.
- */
 const COMPASS_ACTIVE = [
   '---',
   'iteration_id: iter-00000808-wt',
@@ -95,19 +43,12 @@ const COMPASS_ACTIVE = [
 const PLAN_DONE = { id: 'fixture-plan-1', title: 'Fixture plan', status: 'Done', file: 'plans/fixture.md' }
 const PLAN_TODO = { ...PLAN_DONE, status: 'Todo' }
 
-/* ------------------------------ pre-step helpers ------------------------------ */
-
-/** One pre-existing user message the loop pulled from the inbox. */
 const inboxMessage = (): UserMessage => createUserMessage({
   source: { kind: 'user' },
   content: [{ type: 'text', text: 'hello from the inbox' }],
 })
-
-/** The loop's default pre-step decision: enter the step with the inbox messages. */
 const defaultEnter = (messages: UserMessage[]): (() => Promise<PreStepDecision>) =>
   () => Promise.resolve<PreStepDecision>({ kind: 'enter', messages })
-
-/** A `agent/pre-step` payload the agent loop would dispatch (turn defaults to 1). */
 const stepPayload = (messages: UserMessage[], turn = 1) => ({
   agent: {},
   messages,
@@ -115,90 +56,63 @@ const stepPayload = (messages: UserMessage[], turn = 1) => ({
   step: 1,
   signal: new AbortController().signal,
 } as never)
-
-/** The last message of an enter decision (the appended rows when present). */
 const lastMessage = (decision: PreStepDecision): UserMessage | undefined =>
   decision.kind === 'enter' ? decision.messages.at(-1) : undefined
 
-/** Seed one ACTIVE iteration workflow snapshot and its referenced compass. */
 async function seedIteration(root: string, plans: unknown[], compass: string): Promise<void> {
   const harnessDir = join(root, '.mstar')
   await seedActiveWorkflow(harnessDir, 'iter-00000808-wt', plans as never[], {
     type: 'iteration',
     compass_ref: 'iterations/iter-00000808-wt/delivery-compass.md',
   }, 'seed-iter-00000808-wt', root, 'iter-00000808-wt')
-  await seedHarness(harnessDir, {
-    'iterations/iter-00000808-wt/delivery-compass.md': compass,
-  })
+  await seedHarness(harnessDir, { 'iterations/iter-00000808-wt/delivery-compass.md': compass })
 }
 
-/* ------------------------------ dispatch helpers ------------------------------ */
+async function bootIterationApp(prefix: string, plans: unknown[], compass = COMPASS_ACTIVE): Promise<BootResult> {
+  const root = await mkdtemp(join(tmpdir(), prefix))
+  fixtureRoots.push(root)
+  await seedIteration(root, plans, compass)
+  return (booted = await bootApp({ root, harnessDir: join(root, '.mstar') }))
+}
 
 let seq = 0
-
-/** One pending tool call in the registry pipeline shape (dsh-tools 9451be2). */
-function toolExec(name: string, args: unknown, agent?: unknown): ToolExecution {
-  return {
-    callId: `c${++seq}` as ToolExecution['callId'],
-    name,
-    arguments: args,
-    agent,
-    signal: new AbortController().signal,
-    token: Symbol('dsh.tool.execution') as unknown as ToolExecutionToken,
-  } as unknown as ToolExecution
-}
-
-/**
- * The dispatching coordinator: a ROOT session. The dispatch gate derives the
- * anti-recursion caller from `session.header`, so an agent stub without one
- * reads as unreadable and legitimately fails closed.
- */
 const rootAgent = { session: { header: {} } }
-
-/** The subagent tool call shape: `{ description, prompt, run_in_background? }`. */
-const subagentExec = (prompt: string): ToolExecution => toolExec('subagent', { description: 'probe', prompt }, rootAgent)
-
-/** The registry's bare default decision (the waterfall's terminal `next()`). */
+const subagentExec = (prompt: string): ToolExecution => ({
+  callId: `c${++seq}` as ToolExecution['callId'],
+  name: 'subagent',
+  arguments: { description: 'probe', prompt },
+  agent: rootAgent,
+  signal: new AbortController().signal,
+  token: Symbol('dsh.tool.execution') as unknown as ToolExecutionToken,
+} as unknown as ToolExecution)
 const defaultAllow = (): Promise<PreToolDecision> => Promise.resolve<PreToolDecision>({ kind: 'allow' })
-
-/** Collect dispatch-gate advisory emits on the app context. */
-function captureAdvisories(ctx: BootResult['ctx']): DispatchGateAdvisory[] {
-  const advisories: DispatchGateAdvisory[] = []
-  ctx.on('mstar/dispatch-gate', (payload) => { advisories.push(payload) })
-  return advisories
-}
-
 const violationCodes = (advisory: DispatchGateAdvisory | undefined): string[] =>
   advisory?.result.violations.map((v) => v.code) ?? []
 
-/**
- * A writable Assignment front matter with the core fields (track declarations are appended).
- * see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
- */
+async function runPreExecute(
+  app: BootResult,
+  prompt: string,
+): Promise<{ decision: PreToolDecision; advisories: DispatchGateAdvisory[]; codes: string[] }> {
+  const advisories: DispatchGateAdvisory[] = []
+  const dispose = app.ctx.on('mstar/dispatch-gate', (payload) => { advisories.push(payload) })
+  try {
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
+    return { decision, advisories, codes: violationCodes(advisories[0]) }
+  } finally {
+    dispose()
+  }
+}
+
 const TRACK_ASSIGNMENT_HEADER = `---
 execute_as: fullstack-dev
 delegation: forbidden
 task_category: logic
 task_budget: S — one focused implementer round
 `
-
-/**
- * Build an Assignment whose front matter appends the given YAML lines (track declarations).
- * see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
- */
-function trackAssignment(extraLines: string[]): string {
-  return `${TRACK_ASSIGNMENT_HEADER}${extraLines.join('\n')}\n---\n\nDo the thing, evidence-first.\n`
-}
-
-/**
- * One front-matter block list — the schema's parallel-track shape per track.
- * see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
- */
-function yamlList(key: string, values: readonly string[]): string[] {
-  return [`${key}:`, ...values.map((value) => `  - ${value}`)]
-}
-
-/* ------------------------------ git worktree fixtures ------------------------------ */
+const trackAssignment = (extraLines: string[]): string =>
+  `${TRACK_ASSIGNMENT_HEADER}${extraLines.join('\n')}\n---\n\nDo the thing, evidence-first.\n`
+const yamlList = (key: string, values: readonly string[]): string[] =>
+  [`${key}:`, ...values.map((value) => `  - ${value}`)]
 
 function tmpRoot(prefix: string): string {
   const root = mkdtempSync(join(tmpdir(), prefix))
@@ -206,15 +120,9 @@ function tmpRoot(prefix: string): string {
   return root
 }
 
-function git(args: string[], cwd: string): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
-}
+const git = (args: string[], cwd: string): string =>
+  execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 
-/**
- * Create a temp git repo with an initial commit and one linked worktree per
- * branch via real `git worktree add` (L2 probe realism — the engine probes
- * `git -C <path> branch --show-current`). Returns branch → absolute path.
- */
 function worktreeFixture(root: string, branches: readonly string[]): Map<string, string> {
   const repo = join(root, 'repo')
   mkdirSync(repo)
@@ -233,40 +141,26 @@ function worktreeFixture(root: string, branches: readonly string[]): Map<string,
   return paths
 }
 
-/* ===========================================================================
- * (a) pre-step iteration gate — catalog composition
- * ========================================================================== */
-
-describe('pre-step iteration gate — catalog composition (REAL-composition boot)', () => {
-  it('boot with an ACTIVE workflow + compass → pre-step appends ONE engine-status row whose gate: segment carries the iteration gate (compact contract)', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dsh-mstar-wt-l2-gate-'))
-    fixtureRoots.push(root)
-    await seedIteration(root, [PLAN_TODO], COMPASS_ACTIVE)
-    const app = booted = await bootApp({ root, harnessDir: join(root, '.mstar') })
+describe('pre-step iteration gate — catalog composition', () => {
+  // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
+  it('active workflow + compass appends one compact engine-status row with gate: PASS', async () => {
+    const app = await bootIterationApp('dsh-mstar-wt-l2-gate-', [PLAN_TODO])
     const inbox = [inboxMessage()]
 
     const decision = await app.ctx.waterfall('agent/pre-step', stepPayload(inbox), defaultEnter(inbox))
 
-    // Advisory: the delegated decision wins — enter, with every inbox message preserved.
     expect(decision.kind).toBe('enter')
     expect(decision.kind === 'enter' && decision.messages.length).toBe(inbox.length + 1)
     expect(decision.kind === 'enter' && decision.messages.slice(0, -1)).toEqual(inbox)
-
-    // ONE unified catalog row: the iteration-gate section + the state section
-    // (a projection of the payload — no watermark trio).
     const row = lastMessage(decision)
     expect(row?.role).toBe('user')
     expect(row?.source).toEqual({ kind: 'mstar-engine', form: 'catalog' })
-    // The catalog payload is NOT persisted on the row's source — read it from
-    // the same builder the pre-step listener rendered the row from.
+
     const payload = await buildCatalogPayloadWithStore(app.ctx, app.harnessDir)
     expect(payload.iteration).toMatchObject({
       iterationId: 'iter-00000808-wt',
       compassPath: join(app.harnessDir, 'iterations/iter-00000808-wt/delivery-compass.md'),
     })
-    // The cached view reuses the catalog tool result shape (transition /
-    // all_plans_done / ok / entry / exit / violations).
-    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
     expect(payload.iteration!.gate).toMatchObject({
       transition: 'phase-2-execute',
       all_plans_done: false,
@@ -279,12 +173,7 @@ describe('pre-step iteration gate — catalog composition (REAL-composition boot
     const exitCodes = payload.iteration!.gate.exit.violations.map((v) => v.code)
     expect(exitCodes).toContain('EXIT_DELIVERY_HEAD_UNVERIFIABLE')
     expect(exitCodes).toContain('EXIT_PR_BASE_UNVERIFIABLE')
-    // The composed session log carries the model-facing compact delta line:
-    // the workflow id, its pending plans, the branch anchors, and the gate
-    // verdict + transition as the trailing `gate:` segment. The expanded
-    // `iteration:` / `transition:` / `all plans done:` lines the pre-compaction
-    // row emitted are gone (one row, one line — the payload keeps the detail).
-    expect(row?.content[0]?.type).toBe('text')
+
     const text = row?.content[0]?.type === 'text' ? row.content[0].text : ''
     expect(text).toContain('<mstar_engine_status>')
     expect(text).toContain('workflow: iter-00000808-wt (active)')
@@ -292,39 +181,25 @@ describe('pre-step iteration gate — catalog composition (REAL-composition boot
     expect(text).toContain('gate: PASS (phase-2-execute)')
   })
 
-  it('failing gate fixture → row renders FAIL with the violation codes (phase-3-close)', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dsh-mstar-wt-l2-gate-fail-'))
-    fixtureRoots.push(root)
-    // All plans Done but the STEERING compass is still locked — the §3.5
-    // close-exit checklist fails (status must be completed + end_date).
-    await seedIteration(root, [PLAN_DONE], COMPASS_ACTIVE)
-    const app = booted = await bootApp({ root, harnessDir: join(root, '.mstar') })
-
+  it('failing gate fixture renders FAIL with violation codes (phase-3-close)', async () => {
+    const app = await bootIterationApp('dsh-mstar-wt-l2-gate-fail-', [PLAN_DONE])
     const decision = await app.ctx.waterfall('agent/pre-step', stepPayload([]), defaultEnter([]))
 
     const row = lastMessage(decision)
     expect(row?.source).toEqual({ kind: 'mstar-engine', form: 'catalog' })
     const payload = await buildCatalogPayloadWithStore(app.ctx, app.harnessDir)
     expect(payload.iteration!.gate).toMatchObject({ transition: 'phase-3-close', all_plans_done: true, ok: false })
-    const codes = payload.iteration!.gate.violations.map((v) => v.code)
-    expect(codes).toContain('EXIT_STATUS_NOT_COMPLETED')
+    expect(payload.iteration!.gate.violations.map((v) => v.code)).toContain('EXIT_STATUS_NOT_COMPLETED')
     const text = row?.content[0]?.type === 'text' ? row.content[0].text : ''
     expect(text).toContain('gate: FAIL')
     expect(text).toContain('EXIT_STATUS_NOT_COMPLETED')
   })
 
-  it('next() delegation — the iteration row builds on the delegated decision (inbox preserved; later decider messages kept)', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dsh-mstar-wt-l2-delegate-'))
-    fixtureRoots.push(root)
-    await seedIteration(root, [PLAN_TODO], COMPASS_ACTIVE)
-    const app = booted = await bootApp({ root, harnessDir: join(root, '.mstar') })
+  it('next() delegation builds the iteration row on the later decider decision', async () => {
+    const app = await bootIterationApp('dsh-mstar-wt-l2-delegate-', [PLAN_TODO])
     const inbox = [inboxMessage()]
-    // A later-mounted decider replaces the message set with its own enter
-    // decision; the mstar listener must build on THAT.
     const replaced = [inboxMessage()]
-    app.ctx.on('agent/pre-step', async (_payload, _next): Promise<PreStepDecision> => {
-      return { kind: 'enter', messages: replaced }
-    })
+    app.ctx.on('agent/pre-step', async (): Promise<PreStepDecision> => ({ kind: 'enter', messages: replaced }))
 
     const decision = await app.ctx.waterfall('agent/pre-step', stepPayload(inbox), defaultEnter(inbox))
 
@@ -333,11 +208,8 @@ describe('pre-step iteration gate — catalog composition (REAL-composition boot
     expect(decision.kind === 'enter' && decision.messages.at(-1)?.source).toEqual({ kind: 'mstar-engine', form: 'catalog' })
   })
 
-  it('aborted step → the delegated decision returns unchanged, no catalog rows (advisory never publishes on a blocked step)', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dsh-mstar-wt-l2-abort-'))
-    fixtureRoots.push(root)
-    await seedIteration(root, [PLAN_TODO], COMPASS_ACTIVE)
-    const app = booted = await bootApp({ root, harnessDir: join(root, '.mstar') })
+  it('aborted step returns delegated decision unchanged with no catalog rows', async () => {
+    const app = await bootIterationApp('dsh-mstar-wt-l2-abort-', [PLAN_TODO])
     const controller = new AbortController()
     controller.abort()
 
@@ -347,17 +219,12 @@ describe('pre-step iteration gate — catalog composition (REAL-composition boot
       defaultEnter([]),
     )
 
-    // Narrowed abort race: an abort after delegation returns the delegated
-    // decision unchanged; neither catalog row is appended.
     expect(decision).toEqual({ kind: 'enter', messages: [] })
   })
 
-  it('process-stability : the cached build is served — seeding an ACTIVE workflow after boot changes nothing and the new turn re-appends no row', async () => {
+  it('cached build stays stable within TTL after seeding an active workflow mid-session', async () => {
     const app = booted = await bootApp()
     const inbox = [inboxMessage()]
-    // A session-scoped payload: an agent with no stable session id is built
-    // UNCACHED (every step re-reads), so only a session identity can prove the
-    // cache-hit / no-per-step-I/O claim below.
     const stepPayloadFor = (turn: number) => ({
       agent: { session: { header: { id: 's-process-stability' } } },
       messages: inbox,
@@ -366,203 +233,130 @@ describe('pre-step iteration gate — catalog composition (REAL-composition boot
       signal: new AbortController().signal,
     } as never)
 
-    // Boot without an ACTIVE workflow → no engine-status row is injected (the
-    // row is an ACTIVE-workflow-only surface).
     const before = await app.ctx.waterfall('agent/pre-step', stepPayloadFor(1), defaultEnter(inbox))
     expect(before.kind === 'enter' && before.messages.length).toBe(inbox.length)
-    expect(before.kind === 'enter' && before.messages.some((message) => message.source.kind === 'mstar-engine')).toBe(false)
+    expect(before.kind === 'enter' && before.messages.some((m) => m.source.kind === 'mstar-engine')).toBe(false)
 
-    // Adding the ACTIVE workflow + compass mid-session does NOT surface within
-    // the catalog TTL: the cache is built on first use, and the new turn does
-    // not re-read it.
-    await seedActiveWorkflow(app.harnessDir, 'iter-00000808-wt', [PLAN_TODO], {
-      type: 'iteration',
-      compass_ref: 'iterations/iter-00000808-wt/delivery-compass.md',
-    }, 'seed-iter-00000808-wt', app.root, 'iter-00000808-wt')
-    await seedHarness(app.harnessDir, {
-      'iterations/iter-00000808-wt/delivery-compass.md': COMPASS_ACTIVE,
-    })
+    await seedIteration(app.root, [PLAN_TODO], COMPASS_ACTIVE)
     const after = await app.ctx.waterfall('agent/pre-step', stepPayloadFor(2), defaultEnter(inbox))
     expect(after.kind).toBe('enter')
-    if (after.kind !== 'enter') return
-    // The inbox is delegated unchanged — no second copy of the identical row.
-    expect(after.messages).toEqual(inbox)
+    if (after.kind === 'enter') expect(after.messages).toEqual(inbox)
   })
-
-  // Disposition — malformed status.json handling is a retired file-route assertion; ACTIVE execution authority reports store and workflow errors.
 })
 
-/* ===========================================================================
- * (b) dispatch gate — worktree L2 parallel tracks + L1 control-vs-feature
- * ========================================================================== */
-
 describe('dispatch gate — worktree L2 parallel tracks (warn default)', () => {
-  it('two tracks sharing one worktreePath → advisory worktree.l2.track-path-collision, dispatch allowed', async () => {
-    const root = tmpRoot('dsh-wt-l2-dupe-')
-    const shared = join(root, 'wt-shared')
-    const app = booted = await bootApp()
-    const advisories = captureAdvisories(app.ctx)
-    const prompt = trackAssignment([
-      ...yamlList('worktree_path', [shared, shared]),
-      ...yamlList('working_branch', ['feature/a', 'feature/b']),
-    ])
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
-
+  it.each<{
+    name: string
+    boot?: Parameters<typeof bootApp>[0]
+    buildPrompt: () => string
+    expectCode?: string
+    forbidL1?: boolean
+  }>([
+    {
+      name: 'two tracks sharing worktreePath → worktree.l2.track-path-collision (no L1 fabrication)',
+      buildPrompt: () => {
+        const shared = join(tmpRoot('dsh-wt-l2-dupe-'), 'wt-shared')
+        return trackAssignment([...yamlList('worktree_path', [shared, shared]), ...yamlList('working_branch', ['feature/a', 'feature/b'])])
+      },
+      expectCode: 'worktree.l2.track-path-collision',
+      forbidL1: true,
+    },
+    {
+      name: 'relative track worktreePath → worktree.l2.track-path-relative',
+      buildPrompt: () => {
+        const absolute = join(tmpRoot('dsh-wt-l2-relative-'), 'wt-absolute')
+        mkdirSync(absolute, { recursive: true })
+        return trackAssignment([...yamlList('worktree_path', ['wt/relative-a', absolute]), ...yamlList('working_branch', ['feature/a', 'feature/b'])])
+      },
+      expectCode: 'worktree.l2.track-path-relative',
+    },
+    {
+      name: 'valid distinct absolute tracks on their branches → silent pass',
+      boot: { dispatchBinding: 'pm' },
+      buildPrompt: () => {
+        const wts = worktreeFixture(tmpRoot('dsh-wt-l2-valid-'), ['feature/track-a', 'feature/track-b'])
+        return trackAssignment([
+          ...yamlList('worktree_path', [wts.get('feature/track-a')!, wts.get('feature/track-b')!]),
+          ...yamlList('working_branch', ['feature/track-a', 'feature/track-b']),
+        ])
+      },
+    },
+    {
+      name: 'two tracks sharing one working_branch (linked worktree + clone) → silent pass',
+      boot: { dispatchBinding: 'pm' },
+      buildPrompt: () => {
+        const root = tmpRoot('dsh-wt-l2-sharedbranch-')
+        const wts = worktreeFixture(root, ['feature/shared'])
+        const clone = join(root, 'clone-shared')
+        git(['clone', '-q', '-b', 'feature/shared', join(root, 'repo'), clone], root)
+        return trackAssignment([...yamlList('worktree_path', [wts.get('feature/shared')!, clone]), 'working_branch: feature/shared'])
+      },
+    },
+    {
+      name: 'track count mismatch (2 paths vs 3 branches) → worktree.l2.track-count-mismatch',
+      buildPrompt: () => {
+        const root = tmpRoot('dsh-wt-l2-count-')
+        const a = join(root, 'wt-a')
+        mkdirSync(a, { recursive: true })
+        return trackAssignment([...yamlList('worktree_path', [a, join(root, 'wt-b')]), ...yamlList('working_branch', ['feature/a', 'feature/b', 'feature/c'])])
+      },
+      expectCode: 'worktree.l2.track-count-mismatch',
+    },
+    {
+      name: 'one-entry worktree_path list (serial norm) → L2 skipped',
+      boot: { dispatchBinding: 'pm' },
+      buildPrompt: () => {
+        const wts = worktreeFixture(tmpRoot('dsh-wt-l2-single-'), ['feature/single-a'])
+        return trackAssignment([...yamlList('worktree_path', [wts.get('feature/single-a')!]), 'working_branch: feature/single-a'])
+      },
+    },
+    {
+      name: 'working_branch list without worktree_path list → L2 skipped',
+      buildPrompt: () => trackAssignment(yamlList('working_branch', ['feature/a', 'feature/b'])),
+    },
+    {
+      name: 'scalar worktree_path / working_branch → L2 skipped, relative path untouched',
+      boot: { dispatchBinding: 'pm' },
+      buildPrompt: () => trackAssignment(['worktree_path: wt/relative-serial', 'working_branch: feature/a']),
+    },
+  ])('$name', async ({ boot, buildPrompt, expectCode, forbidL1 }) => {
+    const prompt = buildPrompt()
+    const app = booted = await bootApp(boot)
+    const { decision, advisories, codes } = await runPreExecute(app, prompt)
     expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    expect(violationCodes(advisories[0])).toContain('worktree.l2.track-path-collision')
-    // An L2 track scene must not fabricate L1 worktree violations — the L1
-    // and L2 checklists are separate engine gates.
-    expect(violationCodes(advisories[0]).filter((code) => code.startsWith('worktree.l1.'))).toEqual([])
-  })
-
-  it('relative track worktreePath → advisory worktree.l2.track-path-relative', async () => {
-    const root = tmpRoot('dsh-wt-l2-relative-')
-    const absolute = join(root, 'wt-absolute')
-    mkdirSync(absolute, { recursive: true })
-    const app = booted = await bootApp()
-    const advisories = captureAdvisories(app.ctx)
-    const prompt = trackAssignment([
-      ...yamlList('worktree_path', ['wt/relative-a', absolute]),
-      ...yamlList('working_branch', ['feature/a', 'feature/b']),
-    ])
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(violationCodes(advisories[0])).toContain('worktree.l2.track-path-relative')
-  })
-
-  it('valid distinct absolute tracks on their branches → silent pass', async () => {
-    const root = tmpRoot('dsh-wt-l2-valid-')
-    const wts = worktreeFixture(root, ['feature/track-a', 'feature/track-b'])
-    const app = booted = await bootApp({ dispatchBinding: 'pm' })
-    const advisories = captureAdvisories(app.ctx)
-    const prompt = trackAssignment([
-      ...yamlList('worktree_path', [wts.get('feature/track-a')!, wts.get('feature/track-b')!]),
-      ...yamlList('working_branch', ['feature/track-a', 'feature/track-b']),
-    ])
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
+    if (expectCode) {
+      expect(advisories).toHaveLength(1)
+      expect(codes).toContain(expectCode)
+      if (forbidL1) expect(codes.filter((code) => code.startsWith('worktree.l1.'))).toEqual([])
+    } else {
+      expect(advisories).toHaveLength(0)
+    }
   }, 60_000)
-
-  it('two tracks sharing ONE working_branch (same-branch multi-dir topology) → silent pass', async () => {
-    const root = tmpRoot('dsh-wt-l2-sharedbranch-')
-    const wts = worktreeFixture(root, ['feature/shared'])
-    // Second checkout on the SAME branch — a git clone (git forbids the same
-    // branch in two linked worktrees; the multi-dir topology uses clones).
-    const clone = join(root, 'clone-shared')
-    git(['clone', '-q', '-b', 'feature/shared', join(root, 'repo'), clone], root)
-    const app = booted = await bootApp({ dispatchBinding: 'pm' })
-    const advisories = captureAdvisories(app.ctx)
-    // One `Working branch` line applies to every track (mstar-branch-worktree
-    // 同分支多目录例外) — no count-mismatch, both checkouts probe on the branch.
-    const prompt = trackAssignment([
-      ...yamlList('worktree_path', [wts.get('feature/shared')!, clone]),
-      'working_branch: feature/shared',
-    ])
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-  }, 60_000)
-
-  it('track count mismatch (2 worktree_path vs 3 working_branch entries) → worktree.l2.track-count-mismatch', async () => {
-    const root = tmpRoot('dsh-wt-l2-count-')
-    const a = join(root, 'wt-a')
-    mkdirSync(a, { recursive: true })
-    const app = booted = await bootApp()
-    const advisories = captureAdvisories(app.ctx)
-    const prompt = trackAssignment([
-      ...yamlList('worktree_path', [a, join(root, 'wt-b')]),
-      ...yamlList('working_branch', ['feature/a', 'feature/b', 'feature/c']),
-    ])
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(violationCodes(advisories[0])).toContain('worktree.l2.track-count-mismatch')
-  })
-
-  it('a one-entry worktree_path list is the serial norm → L2 does not run (valid track passes)', async () => {
-    const root = tmpRoot('dsh-wt-l2-single-')
-    const wts = worktreeFixture(root, ['feature/single-a'])
-    const app = booted = await bootApp({ dispatchBinding: 'pm' })
-    const advisories = captureAdvisories(app.ctx)
-    const prompt = trackAssignment([
-      ...yamlList('worktree_path', [wts.get('feature/single-a')!]),
-      'working_branch: feature/single-a',
-    ])
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-  }, 60_000)
-
-  it('a working_branch list with no worktree_path list declares no tracks → L2 does not run', async () => {
-    const app = booted = await bootApp()
-    const advisories = captureAdvisories(app.ctx)
-    const prompt = trackAssignment([
-      ...yamlList('working_branch', ['feature/a', 'feature/b']),
-    ])
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-  })
-
-  it('scalar worktree_path / working_branch (serial norm) → L2 does not run, relative path untouched', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'pm' })
-    const advisories = captureAdvisories(app.ctx)
-    const prompt = trackAssignment([
-      'worktree_path: wt/relative-serial',
-      'working_branch: feature/a',
-    ])
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-  })
 })
 
 describe('dispatch gate — worktree L2 hard mode', () => {
-  for (const aliasKind of ['symlink', 'subdirectory'] as const) {
-    it(`two track paths resolving to one checkout (${aliasKind}) deny before dispatch`, async () => {
-      const root = tmpRoot(`dsh-wt-l2-${aliasKind}-`)
-      const wts = worktreeFixture(root, ['feature/shared'])
-      const worktree = wts.get('feature/shared')
-      if (worktree === undefined) throw new Error('fixture did not create its source checkout')
-      const alias = join(aliasKind === 'subdirectory' ? worktree : root, 'alias')
-      if (aliasKind === 'symlink') symlinkSync(worktree, alias)
-      else mkdirSync(alias)
-      const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'pm' })
-      let dispatched = false
-      app.ctx.on('tools/pre-execute', () => {
-        dispatched = true
-        return Promise.resolve<PreToolDecision>({ kind: 'allow' })
-      })
-      const prompt = trackAssignment([
-        ...yamlList('worktree_path', [worktree, alias]),
-        'working_branch: feature/shared',
-      ])
-      const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
-      expect(decision.kind).toBe('deny')
-      expect(decision.kind === 'deny' && decision.reason).toContain('worktree.l2.checkout-collision')
-      expect(dispatched).toBe(false)
-    }, 60_000)
-  }
+  it.each(['symlink', 'subdirectory'] as const)('two track paths resolving to one checkout (%s) deny before dispatch', async (aliasKind) => {
+    const root = tmpRoot(`dsh-wt-l2-${aliasKind}-`)
+    const worktree = worktreeFixture(root, ['feature/shared']).get('feature/shared')
+    if (worktree === undefined) throw new Error('fixture did not create its source checkout')
+    const alias = join(aliasKind === 'subdirectory' ? worktree : root, 'alias')
+    if (aliasKind === 'symlink') symlinkSync(worktree, alias)
+    else mkdirSync(alias)
+    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'pm' })
+    let dispatched = false
+    app.ctx.on('tools/pre-execute', () => {
+      dispatched = true
+      return Promise.resolve<PreToolDecision>({ kind: 'allow' })
+    })
+    const prompt = trackAssignment([...yamlList('worktree_path', [worktree, alias]), 'working_branch: feature/shared'])
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('worktree.l2.checkout-collision')
+    expect(dispatched).toBe(false)
+  }, 60_000)
 
   it('distinct writable tracks dispatch under hard enforcement', async () => {
-    const root = tmpRoot('dsh-wt-l2-hard-valid-')
-    const wts = worktreeFixture(root, ['feature/track-a', 'feature/track-b'])
+    const wts = worktreeFixture(tmpRoot('dsh-wt-l2-hard-valid-'), ['feature/track-a', 'feature/track-b'])
     const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'pm' })
     let dispatched = false
     app.ctx.on('tools/pre-execute', () => {
@@ -577,45 +371,39 @@ describe('dispatch gate — worktree L2 hard mode', () => {
     expect(dispatched).toBe(true)
   }, 60_000)
 
-  it('duplicate track worktreePath under hard → PreToolDecision deny, downstream never runs', async () => {
-    const root = tmpRoot('dsh-wt-l2-hard-')
-    const shared = join(root, 'wt-shared')
+  it.each<{ name: string; buildPrompt: () => string; expectedCode: string }>([
+    {
+      name: 'duplicate track worktreePath under hard → deny, downstream never runs',
+      buildPrompt: () => {
+        const shared = join(tmpRoot('dsh-wt-l2-hard-'), 'wt-shared')
+        return trackAssignment([...yamlList('worktree_path', [shared, shared]), ...yamlList('working_branch', ['feature/a', 'feature/b'])])
+      },
+      expectedCode: 'worktree.l2.track-path-collision',
+    },
+    {
+      name: 'relative track path under hard → deny',
+      buildPrompt: () => trackAssignment([
+        ...yamlList('worktree_path', ['wt/relative-a', join(tmpRoot('dsh-wt-l2-hard-rel-'), 'wt-b')]),
+        ...yamlList('working_branch', ['feature/a', 'feature/b']),
+      ]),
+      expectedCode: 'worktree.l2.track-path-relative',
+    },
+  ])('$name', async ({ buildPrompt, expectedCode }) => {
     const app = booted = await bootApp({ enforcement: 'hard' })
-    const advisories = captureAdvisories(app.ctx)
     let secondRan = false
     app.ctx.on('tools/pre-execute', () => {
       secondRan = true
       return Promise.resolve<PreToolDecision>({ kind: 'allow' })
     })
-    const prompt = trackAssignment([
-      ...yamlList('worktree_path', [shared, shared]),
-      ...yamlList('working_branch', ['feature/a', 'feature/b']),
-    ])
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
-
-    expect(secondRan).toBe(false) // deny without next() short-circuits the waterfall
+    const { decision, advisories } = await runPreExecute(app, buildPrompt())
+    expect(secondRan).toBe(false)
     expect(decision.kind).toBe('deny')
-    expect(decision.kind === 'deny' && decision.reason).toContain('worktree.l2.track-path-collision')
-    expect(advisories).toHaveLength(0) // the veto is the signal; advisory is warn-mode only
-  })
-
-  it('relative track path under hard → deny with worktree.l2.track-path-relative', async () => {
-    const app = booted = await bootApp({ enforcement: 'hard' })
-    const prompt = trackAssignment([
-      ...yamlList('worktree_path', ['wt/relative-a', join(tmpRoot('dsh-wt-l2-hard-rel-'), 'wt-b')]),
-      ...yamlList('working_branch', ['feature/a', 'feature/b']),
-    ])
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
-
-    expect(decision.kind).toBe('deny')
-    expect(decision.kind === 'deny' && decision.reason).toContain('worktree.l2.track-path-relative')
+    expect(decision.kind === 'deny' && decision.reason).toContain(expectedCode)
+    expect(advisories).toHaveLength(0)
   })
 })
 
-describe('dispatch gate — worktree L1 delivery topology (canonical reader + full engine input)', () => {
-  /** InProgress plan row with ordinary source-scope metadata. */
+describe('dispatch gate — worktree L1 delivery topology', () => {
   const planWithScope = (worktree: string, branch: string, metadata?: Record<string, unknown>): Record<string, unknown> => ({
     id: 'l1-plan',
     title: 'L1 fixture',
@@ -638,12 +426,9 @@ describe('dispatch gate — worktree L1 delivery topology (canonical reader + fu
     return { delivery, feature }
   }
 
-  /** Public ACTIVE producer persists the workflow and its ordinary row source facts. */
-  async function seedL1Snapshot(harnessDir: string, overrides: Record<string, unknown>, plan: Record<string, unknown>): Promise<void> {
-    await seedActiveWorkflow(harnessDir, 'wf-1', [plan], overrides, 'seed-wf-1', dirname(harnessDir), 'wf-1')
-  }
+  const seedL1Snapshot = (harnessDir: string, overrides: Record<string, unknown>, plan: Record<string, unknown>) =>
+    seedActiveWorkflow(harnessDir, 'wf-1', [plan], overrides, 'seed-wf-1', dirname(harnessDir), 'wf-1')
 
-  /** Iteration snapshot overrides wiring the seeded topology (canonical field + branch anchors). */
   const iterationSnapshot = (delivery: string): Record<string, unknown> => ({
     type: 'iteration',
     branch: { base: 'main', target: 'main' },
@@ -665,108 +450,80 @@ task_budget: S — one focused implementer round
 Do the thing, evidence-first.
 `
 
-  it('row metadata worktree_path equals the delivery checkout → advisory worktree.l1.feature-equals-delivery (critical)', async () => {
-    const root = tmpRoot('dsh-wt-l1-eq-')
-    const { delivery } = seedL1Topology(root)
-    const app = booted = await bootApp({ root, dispatchBinding: 'pm' }) // see skills/mstar-conventions/SKILL.md - boot inside the git repo so main-discovery resolves the harness dir
-    const advisories = captureAdvisories(app.ctx)
-    await seedL1Snapshot(app.harnessDir, iterationSnapshot(delivery), planWithScope(delivery, 'feature/a'))
+  // see skills/mstar-conventions/SKILL.md
+  it('row worktree equals delivery checkout → critical advisory (warn) and deny (hard)', async () => {
+    const warnRoot = tmpRoot('dsh-wt-l1-eq-')
+    const { delivery: warnDelivery } = seedL1Topology(warnRoot)
+    const warnApp = booted = await bootApp({ root: warnRoot, dispatchBinding: 'pm' })
+    await seedL1Snapshot(warnApp.harnessDir, iterationSnapshot(warnDelivery), planWithScope(warnDelivery, 'feature/a'))
+    const warnRes = await runPreExecute(warnApp, l1Assignment(warnDelivery))
+    expect(warnRes.decision).toEqual({ kind: 'allow' })
+    expect(warnRes.advisories).toHaveLength(1)
+    expect(warnRes.codes).toContain('worktree.l1.feature-equals-delivery')
+    expect(warnRes.advisories[0]!.result.violations.find((v) => v.code === 'worktree.l1.feature-equals-delivery')?.severity).toBe('critical')
+    await warnApp.dispose()
+    booted = undefined
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(l1Assignment(delivery)), defaultAllow)
+    const hardRoot = tmpRoot('dsh-wt-l1-hard-')
+    const { delivery: hardDelivery } = seedL1Topology(hardRoot)
+    const hardApp = booted = await bootApp({ root: hardRoot, enforcement: 'hard', dispatchBinding: 'pm' })
+    await seedL1Snapshot(hardApp.harnessDir, iterationSnapshot(hardDelivery), planWithScope(hardDelivery, 'feature/a'))
+    const hardRes = await runPreExecute(hardApp, l1Assignment(hardDelivery))
+    expect(hardRes.decision.kind).toBe('deny')
+    expect(hardRes.decision.kind === 'deny' && hardRes.decision.reason).toContain('worktree.l1.feature-equals-delivery')
+  }, { timeout: 30_000 })
 
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    const codes = violationCodes(advisories[0])
-    expect(codes).toContain('worktree.l1.feature-equals-delivery')
-    const violation = advisories[0]!.result.violations.find((v) => v.code === 'worktree.l1.feature-equals-delivery')
-    expect(violation?.severity).toBe('critical')
-  })
-
-  it('row worktree equals delivery under hard → deny with the critical code', async () => {
-    const root = tmpRoot('dsh-wt-l1-hard-')
-    const { delivery } = seedL1Topology(root)
-    const app = booted = await bootApp({ root, enforcement: 'hard', dispatchBinding: 'pm' })
-    await seedL1Snapshot(app.harnessDir, iterationSnapshot(delivery), planWithScope(delivery, 'feature/a'))
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(l1Assignment(delivery)), defaultAllow)
-
-    expect(decision.kind).toBe('deny')
-    expect(decision.kind === 'deny' && decision.reason).toContain('worktree.l1.feature-equals-delivery')
-  })
-
-  it('standalone plan without delivery fields → main-vs-feature L1 only; valid topology stays silent', async () => {
+  it('standalone plan without delivery fields → valid topology stays silent', async () => {
     const root = tmpRoot('dsh-wt-l1-standalone-')
     const { feature } = seedL1Topology(root)
     const app = booted = await bootApp({ root, dispatchBinding: 'pm' })
-    const advisories = captureAdvisories(app.ctx)
     await seedL1Snapshot(app.harnessDir, { branch: { base: 'main' } }, planWithScope(feature, 'feature/a'))
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(l1Assignment(feature)), defaultAllow)
-
+    const { decision, advisories } = await runPreExecute(app, l1Assignment(feature))
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(0)
   })
 
-  it('main worktree on a lifecycle-owned branch → worktree.main.residency-switched (recorded expectation + ownership)', async () => {
-    const root = tmpRoot('dsh-wt-l1-owned-')
-    seedL1Topology(root)
-    // Main carries a branch owned by the governing snapshot's retained
-    // `metadata.working_branch` record — L1 must refuse (never re-point the
-    // expectation at the observed branch).
-    git(['checkout', '-q', '-b', 'feature/retired'], root)
-    const app = booted = await bootApp({ root, dispatchBinding: 'pm' })
-    const advisories = captureAdvisories(app.ctx)
-    await seedL1Snapshot(
-      app.harnessDir,
-      { branch: { base: 'main' } },
-      planWithScope(join(root, 'wt-a'), 'feature/a', { track_branches: ['feature/retired'] }),
-    )
+  it('main worktree on a lifecycle-owned branch (same or sibling lifecycle) → worktree.main.residency-switched', async () => {
+    const ownRoot = tmpRoot('dsh-wt-l1-owned-')
+    seedL1Topology(ownRoot)
+    git(['checkout', '-q', '-b', 'feature/retired'], ownRoot)
+    const ownApp = booted = await bootApp({ root: ownRoot, dispatchBinding: 'pm' })
+    await seedL1Snapshot(ownApp.harnessDir, { branch: { base: 'main' } }, planWithScope(join(ownRoot, 'wt-a'), 'feature/a', { track_branches: ['feature/retired'] }))
+    const ownRes = await runPreExecute(ownApp, l1Assignment(join(ownRoot, 'wt-a')))
+    expect(ownRes.decision).toEqual({ kind: 'allow' })
+    expect(ownRes.advisories).toHaveLength(1)
+    expect(ownRes.codes).toContain('worktree.main.residency-switched')
+    await ownApp.dispose()
+    booted = undefined
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(l1Assignment(join(root, 'wt-a'))), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    const codes = violationCodes(advisories[0])
-    expect(codes).toContain('worktree.main.residency-switched')
-  })
-
-  it('a SIBLING lifecycle owns the main worktree branch → worktree.main.residency-switched (every active lifecycle is collected)', async () => {
-    const root = tmpRoot('dsh-wt-l1-sibling-')
-    seedL1Topology(root)
-    // The branch main sits on is owned by the OTHER active lifecycle's plan
-    // row only — the governing snapshot records no claim on it. Dropping
-    // sibling lifecycles from the ownership collection hides this collision.
-    git(['checkout', '-q', '-b', 'feature/sibling'], root)
-    const app = booted = await bootApp({ root, dispatchBinding: 'pm' })
-    const advisories = captureAdvisories(app.ctx)
-    await seedL1Snapshot(app.harnessDir, { branch: { base: 'main' } }, planWithScope(join(root, 'wt-a'), 'feature/a'))
+    const sibRoot = tmpRoot('dsh-wt-l1-sibling-')
+    seedL1Topology(sibRoot)
+    git(['checkout', '-q', '-b', 'feature/sibling'], sibRoot)
+    const sibApp = booted = await bootApp({ root: sibRoot, dispatchBinding: 'pm' })
+    await seedL1Snapshot(sibApp.harnessDir, { branch: { base: 'main' } }, planWithScope(join(sibRoot, 'wt-a'), 'feature/a'))
     await seedActiveWorkflow(
-      app.harnessDir,
+      sibApp.harnessDir,
       'wf-2',
       [{ id: 'sibling-plan', title: 'Sibling plan', status: 'Todo', metadata: { track_branches: ['feature/sibling'] } }],
       { branch: { base: 'main' } },
       'seed-wf-2',
-      root,
+      sibRoot,
       'wf-2',
     )
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(l1Assignment(join(root, 'wt-a'))), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    const ownership = advisories[0]!.result.violations
+    const sibRes = await runPreExecute(sibApp, l1Assignment(join(sibRoot, 'wt-a')))
+    expect(sibRes.decision).toEqual({ kind: 'allow' })
+    expect(sibRes.advisories).toHaveLength(1)
+    const ownership = sibRes.advisories[0]!.result.violations
       .filter((v) => v.code === 'worktree.main.residency-switched')
       .map((v) => v.message)
     expect(ownership.some((message) => message.includes('owned by workflow wf-2'))).toBe(true)
-  })
+  }, { timeout: 30_000 })
 
-  it('a plan row state carrying coordination is refused, never trusted as the row state', async () => {
+  it('plan row state carrying coordination is refused with store.corrupt', async () => {
     const root = tmpRoot('dsh-wt-l1-plan-owned-')
     seedL1Topology(root)
     const harnessDir = join(root, '.mstar')
     await seedActiveWorkflow(harnessDir, 'wf-1', [planWithScope(join(root, 'wt-a'), 'feature/a')], { branch: { base: 'main' } }, 'seed-wf-1', root, 'wf-1')
-    // A second authority written into the row state must refuse the whole
-    // projection: silently reading it would let a stale `state_json` coordinate.
     const db = new DatabaseSync(storeDbPath({ harnessDir }))
     try {
       db.prepare('update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?').run(
@@ -784,71 +541,36 @@ Do the thing, evidence-first.
     expect(refusal?.code).toBe('store.corrupt')
     expect(refusal?.message).toContain('coordination/execution_lease')
   })
-
-  // Disposition — removed unreadable sibling snapshot coverage; ACTIVE workflow state is validated in the execution database, not by scanning snapshot.json files.
-
-  // Disposition — removed hostile workflow-id register fixture; ACTIVE workflow ids are owned and validated by database producers, not joined from status.json paths.
 })
 
 describe('dispatch gate — worktree hostile inputs + front-matter scoping', () => {
-  it('track lines quoted in the task body declare nothing (front matter is the only field contract)', async () => {
-    const root = tmpRoot('dsh-wt-l2-body-')
-    const wts = worktreeFixture(root, ['feature/a', 'feature/b'])
+  // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
+  it('track lines quoted in the task body declare nothing', async () => {
+    const wts = worktreeFixture(tmpRoot('dsh-wt-l2-body-'), ['feature/a', 'feature/b'])
     const app = booted = await bootApp({ dispatchBinding: 'pm' })
-    const advisories = captureAdvisories(app.ctx)
-    // Two valid front-matter tracks + a relative track quoted in the task
-    // body — the quoted lines are prose; if they were read, the relative
-    // path would add a third track and trip the L2 checklist.
-    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
     const prompt = `${trackAssignment([
       ...yamlList('worktree_path', [wts.get('feature/a')!, wts.get('feature/b')!]),
       ...yamlList('working_branch', ['feature/a', 'feature/b']),
-    ])}
-## Task
-
-Quoted example of a parallel-track declaration:
-worktree_path: wt/relative-body
-working_branch: feature/c
-`
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
-
+    ])}\n## Task\n\nQuoted:\nworktree_path: wt/relative-body\nworking_branch: feature/c\n`
+    const { decision, advisories } = await runPreExecute(app, prompt)
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(0)
   })
 
-  it('a blank worktree_path list entry is refused by the schema, not read as a track', async () => {
-    const root = tmpRoot('dsh-wt-l2-empty-')
-    const a = join(root, 'wt-a')
+  // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
+  it('blank worktree_path list entry is refused by schema, not read as a track', async () => {
+    const a = join(tmpRoot('dsh-wt-l2-empty-'), 'wt-a')
     mkdirSync(a, { recursive: true })
     const app = booted = await bootApp({ dispatchBinding: 'pm' })
-    const advisories = captureAdvisories(app.ctx)
-    const prompt = trackAssignment([
-      'worktree_path:',
-      '  -',
-      `  - ${a}`,
-      'working_branch: feature/a',
-    ])
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
-
-    // The malformed entry is a schema refusal — it never becomes a track.
-    // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
+    const { decision, codes } = await runPreExecute(app, trackAssignment(['worktree_path:', '  -', `  - ${a}`, 'working_branch: feature/a']))
     expect(decision).toEqual({ kind: 'allow' })
-    expect(violationCodes(advisories[0])).toContain('document.frontmatter.invalid')
-    expect(violationCodes(advisories[0]).filter((code) => code.startsWith('worktree.l2.'))).toEqual([])
+    expect(codes).toContain('document.frontmatter.invalid')
+    expect(codes.filter((code) => code.startsWith('worktree.l2.'))).toEqual([])
   })
 
-  it('garbage non-Assignment prompt stays silent under hard (shape guard, no false positives)', async () => {
+  it('non-Assignment prompt stays silent under hard enforcement', async () => {
     const app = booted = await bootApp({ enforcement: 'hard' })
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall(
-      'tools/pre-execute',
-      subagentExec('This is not an assignment at all.\n\nJust do some work.\n'),
-      defaultAllow,
-    )
-
+    const { decision, advisories } = await runPreExecute(app, 'This is not an assignment at all.\n\nJust do some work.\n')
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(0)
   })

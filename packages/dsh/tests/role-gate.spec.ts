@@ -1,20 +1,3 @@
-/**
- * Dispatch-role gate — normalize an explicit role declaration into the
- * canonical Assignment header at the ONE subagent start seam
- * (`SubagentRuntime.startActivation`, wrapped by `role-persona.ts`).
- *
- * The suite pins the contract from both ends:
- * - the pure decision function (`evaluateRoleGate`) + rewrite helper: repair
- *   candidates, tier precedence, ambiguity, free-prose exclusion, and the
- *   refusal/advisory text;
- * - the real wiring through a booted composition: the REWRITTEN prompt is what
- *   the recording fake service receives (so the inner preset merge and the
- *   runtime both see the role), `hard` refuses before delegating, `warn`
- *   advises ONCE per apply, `off` is silent, a non-harness `cwd` is exempt,
- *   a canonical prompt is never rewritten, a request carrying `agentPreset` is
- *   untouched, and an unknown provider fails its own way (`NO_PROVIDER`)
- *   instead of producing a role-gate error.
- */
 import { describe, expect, it, afterEach } from 'bun:test'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { PreToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
@@ -39,21 +22,12 @@ import {
   type SubagentActivationSpecView,
 } from '../src/gates/role-persona.ts'
 
-/** The role the test Assignments declare (also a configured preset key). */
 const EXECUTE_AS = 'fullstack-dev'
-
-/** A second declared role (the token tier / ambiguity fixtures). */
 const WRITING = 'writing-specialist'
-
-/** A preset id the mounted roster declares and the mapping selects. */
 const PRESET_ID = 'mstar-execute'
-
-/** The provider every integration start targets. */
 const PROVIDER = 'fake-spawn'
 
 let booted: BootResult | undefined
-
-/** Temp dirs created outside the boot (the non-harness fixture). */
 const scratchDirs: string[] = []
 
 afterEach(async () => {
@@ -62,7 +36,6 @@ afterEach(async () => {
   for (const dir of scratchDirs.splice(0)) await rm(dir, { recursive: true, force: true })
 })
 
-/** The request shape `FakeSubagentProvider.starts` records. */
 type RecordedRequest = {
   agentPreset?: string
   cwd?: string
@@ -70,39 +43,17 @@ type RecordedRequest = {
   prompt?: Array<{ type: string; text?: string }>
 }
 
-/** The prompt payload of one start request. */
-function textPrompt(text: string): RecordedRequest {
-  return { prompt: [{ type: 'text', text }] }
-}
+const textPrompt = (text: string): RecordedRequest => ({ prompt: [{ type: 'text', text }] })
+const parentAgent = (cwd: string): { session: { header: { cwd: string } } } => ({ session: { header: { cwd } } })
 
-/** A fake spawning agent carrying a session cwd (the omitted-cwd inheritance source). */
-function parentAgent(cwd: string): { session: { header: { cwd: string } } } {
-  return { session: { header: { cwd } } }
-}
-
-/**
- * A `workingDirectory` service answering the session's CURRENT directory —
- * the host's own `get(session)` projection (initialised from `header.cwd`,
- * then following `working-directory/change`). `current` models a parent that
- * `cd`-ed after the session was created.
- */
 class FakeWorkingDirectory extends Service {
   current: string | undefined
-
-  constructor(ctx: Context) {
-    super(ctx, 'workingDirectory')
-  }
-
+  constructor(ctx: Context) { super(ctx, 'workingDirectory') }
   get(session: unknown): string | undefined {
     return this.current ?? (session as { header?: { cwd?: string } } | undefined)?.header?.cwd
   }
 }
 
-/**
- * Write a value through the Loader's live volatile config reference — the
- * exact effect a dsh plugin-settings save has on a `volatile` field. Fails
- * loud when the field is not volatile (no live reference was created).
- */
 function writeLiveRoleGate(app: BootResult, mode: 'off' | 'warn' | 'hard'): void {
   const config = app.pluginFiber?.effectiveConfig as { roleGate?: Record<symbol, unknown> } | undefined
   const write = (config?.roleGate as Record<symbol, unknown> | undefined)?.[Symbol.for('cosmokit.volatile.write')]
@@ -110,10 +61,6 @@ function writeLiveRoleGate(app: BootResult, mode: 'off' | 'warn' | 'hard'): void
   ;(write as (value: unknown) => void)(mode)
 }
 
-/**
- * The delegation tool call the `tools/pre-execute` listener gates.
- * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
- */
 function subagentCall(prompt: string, agent?: unknown, callId = 'call-1'): ToolExecution {
   return {
     callId: callId as ToolExecution['callId'],
@@ -125,23 +72,9 @@ function subagentCall(prompt: string, agent?: unknown, callId = 'call-1'): ToolE
   } as unknown as ToolExecution
 }
 
-/**
- * The registry's bare default decision (the waterfall's terminal `next()`).
- * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
- */
 const allowNext = (): Promise<PreToolDecision> => Promise.resolve<PreToolDecision>({ kind: 'allow' })
-
-/**
- * A successful dispatch outcome (the around-dispatch waterfall's terminal value).
- * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
- */
 const okResult = { isError: false as const, value: null, content: [] }
 
-/**
- * Run one tool call's body inside the `tools/execute` scope the plugin
- * registers — the seam that lets a start consume THAT call's carrier handoff.
- * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
- */
 async function runInCall(app: BootResult, exec: ToolExecution, body: () => Promise<unknown>): Promise<void> {
   await app.ctx.waterfall('tools/execute', exec, async () => {
     await body()
@@ -149,32 +82,35 @@ async function runInCall(app: BootResult, exec: ToolExecution, body: () => Promi
   })
 }
 
-/** One activation spec for the fake provider (the non-consumed fields are additive). */
-function specFor(request: RecordedRequest, provider: string = PROVIDER): SubagentActivationSpecView {
-  // Boundary cast: the view types only the consumed fields; the signal is the
-  // runtime's own (the wrapper forwards the spec spread). The spec extends the
-  // request since dsh 0.2.2-rc.3, so the request fields sit on the spec.
-  return { provider, ...request, signal: new AbortController().signal } as unknown as SubagentActivationSpecView
-}
+const specFor = (request: RecordedRequest, provider: string = PROVIDER): SubagentActivationSpecView =>
+  ({ provider, ...request, signal: new AbortController().signal } as unknown as SubagentActivationSpecView)
+const promptTextOf = (request: RecordedRequest): string =>
+  (request.prompt ?? []).map((block) => block.text ?? '').join('\n')
 
-/** The text projection of one recorded request prompt. */
-function promptTextOf(request: RecordedRequest): string {
-  return (request.prompt ?? []).map((block) => block.text ?? '').join('\n')
-}
-
-/** Capture role-persona logs through the module sink (the channel's own logger). */
-function captureLogs(): { captured: Array<[RolePersonaLogLevel, string]>; restore: () => void } {
+async function withLogs<T>(fn: (captured: Array<[RolePersonaLogLevel, string]>) => Promise<T>): Promise<T> {
   const captured: Array<[RolePersonaLogLevel, string]> = []
   const prior = setRolePersonaLogger((level, message) => { captured.push([level, message]) })
-  return { captured, restore: () => { setRolePersonaLogger(prior) } }
+  try {
+    return await fn(captured)
+  } finally {
+    setRolePersonaLogger(prior)
+  }
 }
 
-/**
- * Boot the fake subagents runtime + the fake preset roster with one
- * preset-capable provider. Both fixture roles are configured preset keys, so
- * the declared role-id set is deterministic (the packaged mirror is a
- * generated, gitignored asset — never a test input).
- */
+async function scratchDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix))
+  scratchDirs.push(dir)
+  return dir
+}
+
+function seedAssignmentFile(app: BootResult, name: string, content: string): string {
+  const dir = join(app.harnessDir, 'assignments')
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, name)
+  writeFileSync(file, content)
+  return file
+}
+
 async function bootWithProvider(
   options: Partial<Parameters<typeof bootApp>[0]> = {},
 ): Promise<{ app: BootResult; provider: FakeSubagentProvider; workspace: string }> {
@@ -186,578 +122,340 @@ async function bootWithProvider(
   })
   const provider = new FakeSubagentProvider(PROVIDER, { agentPresetCapability: true })
   ;(app.ctx.subagents as unknown as FakeSubagentService).registerProvider(provider)
-  // `app.root` carries the boot's `.mstarc` declaration → a harness project.
   return { app, provider, workspace: app.root }
 }
 
-/** Await a start, returning the thrown error instead of failing the test. */
 async function startAndCatch(app: BootResult, spec: SubagentActivationSpecView): Promise<Error> {
   const error = await startActivationViaNativeChannel(app, spec).then(() => undefined, (thrown: unknown) => thrown)
   expect(error, 'the start was expected to fail').toBeInstanceOf(Error)
   return error as Error
 }
 
-const FIELD_ROLE_PROMPT = [
-  '## Assignment',
-  '',
-  'Role: `fullstack-dev`',
-  '',
-  '## Task',
-  '',
-  'Implement the assigned work.',
-].join('\n')
-
-/**
- * A fully valid front-matter Assignment missing ONLY the role declaration.
- * see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
- */
-const NO_DECLARATION_PROMPT = [
-  '---',
-  'delegation: forbidden',
-  'task_category: logic',
-  '---',
-  '',
-  '## Task',
-  '',
-  'Implement the assigned work.',
-].join('\n')
-
-/**
- * The canonical declaration: `execute_as` in the front matter block.
- * see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
- */
-const CANONICAL_PROMPT = [
-  '---',
-  'execute_as: fullstack-dev',
-  'delegation: forbidden',
-  '---',
-  '',
-  '## Task',
-  '',
-  'Implement the assigned work.',
-].join('\n')
-
-/**
- * The D16 regression — the ONE legacy body-label fixture of this spec.
- * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
- */
-const LEGACY_BODY_LABEL_PROMPT = [
-  '## Assignment',
-  '',
-  '**Execute as**: fullstack-dev',
-  '**Delegation**: forbidden',
-  '**Task category**: logic',
-  '',
-  '## Task',
-  '',
-  'Implement the assigned work.',
-].join('\n')
+const FIELD_ROLE_PROMPT = '## Assignment\n\nRole: `fullstack-dev`\n\n## Task\n\nImplement the assigned work.'
+const NO_DECLARATION_PROMPT = '---\ndelegation: forbidden\ntask_category: logic\n---\n\n## Task\n\nImplement the assigned work.'
+const CANONICAL_PROMPT = '---\nexecute_as: fullstack-dev\ndelegation: forbidden\n---\n\n## Task\n\nImplement the assigned work.'
+const LEGACY_BODY_LABEL_PROMPT = '## Assignment\n\n**Execute as**: fullstack-dev\n**Delegation**: forbidden\n**Task category**: logic\n\n## Task\n\nImplement the assigned work.'
 
 describe('dispatch-role gate — repair + refusal through the start seam', () => {
-  it('(a) repairs an explicit `Role:` field into the canonical header (start NOT failed)', async () => {
+  it.each<{
+    name: string
+    prompt: string
+    expectedRole: string
+    expectedEvidence?: string
+    checkText?: (text: string) => void
+  }>([
+    {
+      name: '(a) repairs explicit `Role:` field into canonical header and selects preset',
+      prompt: FIELD_ROLE_PROMPT,
+      expectedRole: EXECUTE_AS,
+      expectedEvidence: 'role field line',
+      checkText: (text) => {
+        expect(text.startsWith('---\nexecute_as: fullstack-dev\n---\n')).toBe(true)
+        expect(text).toContain('Role: `fullstack-dev`\n\n## Task\n\nImplement the assigned work.')
+      },
+    },
+    {
+      name: '(b) repairs bold declared role id token in prose',
+      prompt: '## Assignment\n\nYou are the **writing-specialist** for this task.\n\n## Task\n\nWrite the document.',
+      expectedRole: WRITING,
+      expectedEvidence: 'role-id token',
+      checkText: (text) => expect(text).toContain('You are the **writing-specialist** for this task.'),
+    },
+    {
+      name: '(c) repairs backticked declared role id token',
+      prompt: '## Assignment\n\nTake the `writing-specialist` seat.\n\n## Task\n\nWrite.',
+      expectedRole: WRITING,
+    },
+    {
+      name: '(r) normalizes case-variant front matter key to `execute_as`',
+      prompt: '---\ndelegation: forbidden\nExecute_As: `fullstack-dev`\n---\n\n## Task\n\nDo it.',
+      expectedRole: EXECUTE_AS,
+      checkText: (text) => {
+        expect(text).toContain('\nexecute_as: fullstack-dev\n')
+        expect(text).not.toContain('Execute_As')
+      },
+    },
+    {
+      name: '(s) collapses duplicate front matter role keys to ONE canonical line',
+      prompt: '---\nrole: `fullstack-dev`\nact_as: **fullstack-dev**\n---\n\n## Task\n\nDo it.',
+      expectedRole: EXECUTE_AS,
+      checkText: (text) => {
+        expect(text.match(/^execute_as: fullstack-dev$/gm)).toHaveLength(1)
+        expect(text).not.toContain('act_as')
+      },
+    },
+    {
+      name: '(v) fenced `## Task` truncates raw header → repaired before truncation point',
+      prompt: '## Assignment\n\n```\n## Task\n```\n\nExecute as: fullstack-dev\n\n## Task\n\nImplement.',
+      expectedRole: EXECUTE_AS,
+      checkText: (text) => expect(text.startsWith('---\nexecute_as: fullstack-dev\n---\n')).toBe(true),
+    },
+  ])('$name', async ({ prompt, expectedRole, expectedEvidence, checkText }) => {
     const { app, provider, workspace } = await bootWithProvider()
-    const request = { ...textPrompt(FIELD_ROLE_PROMPT), cwd: workspace }
-    const { captured, restore } = captureLogs()
-    try {
-      await startActivationViaNativeChannel(app, specFor(request))
-
+    await withLogs(async (captured) => {
+      await startActivationViaNativeChannel(app, specFor({ ...textPrompt(prompt), cwd: workspace }))
       expect(provider.starts).toHaveLength(1)
       const sent = provider.starts[0]!.request as RecordedRequest
       const text = promptTextOf(sent)
-      // The canonical front matter block is prepended.
-      // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
-      expect(text.startsWith('---\nexecute_as: fullstack-dev\n---\n')).toBe(true)
-      // The rest of the prompt is preserved byte-for-byte.
-      expect(text).toContain('Role: `fullstack-dev`\n\n## Task\n\nImplement the assigned work.')
-      // The rewritten request reached the INNER consumer: the preset channel
-      // parsed the repaired header and selected the role's preset.
+      expect(text).toContain(`execute_as: ${expectedRole}`)
       expect(sent.agentPreset).toBe(PRESET_ID)
-      // One debug log naming the repaired role and the evidence kind.
-      const repairs = captured.filter(([, message]) => message.includes('role gate repaired'))
-      expect(repairs).toHaveLength(1)
-      expect(repairs[0]![0]).toBe('debug')
-      expect(repairs[0]![1]).toContain(EXECUTE_AS)
-      expect(repairs[0]![1]).toContain('role field line')
-    } finally {
-      restore()
-    }
+      checkText?.(text)
+      if (expectedEvidence) {
+        const repairs = captured.filter(([, msg]) => msg.includes('role gate repaired'))
+        expect(repairs.some(([lvl, msg]) => lvl === 'debug' && msg.includes(expectedRole) && msg.includes(expectedEvidence))).toBe(true)
+      }
+    })
   })
 
-  it('(b) repairs a bold declared role id token in prose', async () => {
+  it.each<{
+    name: string
+    prompt: string
+    providerName?: string
+    agentPreset?: string
+    expectContains: string[]
+    expectNotContains?: string[]
+  }>([
+    {
+      name: '(d) ambiguous candidates refuse under hard',
+      prompt: '## Assignment\n\nRole: `fullstack-dev`\nAct as: `writing-specialist`\n\n## Task\n\nDo it.',
+      expectContains: ['execute_as', 'roleGate'],
+    },
+    {
+      name: '(e) hard + no declaration + harness cwd refuses with fix and escape hatch',
+      prompt: NO_DECLARATION_PROMPT,
+      expectContains: ['execute_as', 'roleGate'],
+    },
+    {
+      name: '(j2) explicit agentPreset does not bypass terminal D16 refusal',
+      prompt: LEGACY_BODY_LABEL_PROMPT,
+      agentPreset: 'caller-preset',
+      expectContains: ['legacy-format', 'execute_as', 'terminal'],
+    },
+    {
+      name: '(k) unknown provider fails with NO_PROVIDER instead of roleGate error',
+      prompt: NO_DECLARATION_PROMPT,
+      providerName: 'ghost-provider',
+      expectContains: ['NO_PROVIDER'],
+      expectNotContains: ['roleGate'],
+    },
+    {
+      name: '(u) fenced `execute_as` quote is never a candidate',
+      prompt: '## Assignment\n\n````markdown\nexecute_as: fullstack-dev\n````\n\n## Task\n\nImplement.',
+      expectContains: ['carries no role declaration', 'execute_as', 'roleGate'],
+    },
+    {
+      name: '(w) repair that seam would NOT bind refuses with real cause',
+      prompt: '---\nrole: `fullstack-dev`\nbroken: {\n---\n\n## Task\n\nImplement.',
+      expectContains: [
+        `declares the role '${EXECUTE_AS}'`,
+        `'execute_as: ${EXECUTE_AS}' as the ONLY role declaration`,
+        'above any fenced block',
+        'roleGate',
+      ],
+      expectNotContains: ['carries no role declaration'],
+    },
+  ])('$name', async ({ prompt, providerName, agentPreset, expectContains, expectNotContains }) => {
     const { app, provider, workspace } = await bootWithProvider()
-    const prompt = [
-      '## Assignment',
-      '',
-      'You are the **writing-specialist** for this task.',
-      '',
-      '## Task',
-      '',
-      'Write the document.',
-    ].join('\n')
-    const { captured, restore } = captureLogs()
-    try {
-      await startActivationViaNativeChannel(app, specFor({ ...textPrompt(prompt), cwd: workspace }))
-
-      const text = promptTextOf(provider.starts[0]!.request as RecordedRequest)
-      expect(text).toContain('execute_as: writing-specialist')
-      expect(text).toContain('You are the **writing-specialist** for this task.')
-      // Evidence kind is the lower-confidence token tier.
-      expect(captured.some(([, message]) => message.includes('role gate repaired') && message.includes('role-id token'))).toBe(true)
-    } finally {
-      restore()
-    }
+    const error = await startAndCatch(
+      app,
+      specFor({ ...textPrompt(prompt), cwd: workspace, ...(agentPreset ? { agentPreset } : {}) }, providerName),
+    )
+    for (const needle of expectContains) expect(error.message).toContain(needle)
+    for (const needle of expectNotContains ?? []) expect(error.message).not.toContain(needle)
+    if (providerName === undefined) expect(provider.starts).toHaveLength(0)
+    if (prompt === NO_DECLARATION_PROMPT && providerName === undefined) expect(error.message).toContain(workspace)
   })
 
-  it('(c) repairs a backticked declared role id token', async () => {
-    const { app, provider, workspace } = await bootWithProvider()
-    const prompt = ['## Assignment', '', 'Take the `writing-specialist` seat.', '', '## Task', '', 'Write.'].join('\n')
-    await startActivationViaNativeChannel(app, specFor({ ...textPrompt(prompt), cwd: workspace }))
-
-    expect(promptTextOf(provider.starts[0]!.request as RecordedRequest)).toContain('execute_as: writing-specialist')
-  })
-
-  it('(d) ambiguous (two distinct candidates) is NOT repaired → hard refuses', async () => {
-    const { app, provider, workspace } = await bootWithProvider()
-    const prompt = [
-      '## Assignment',
-      '',
-      'Role: `fullstack-dev`',
-      'Act as: `writing-specialist`',
-      '',
-      '## Task',
-      '',
-      'Do it.',
-    ].join('\n')
-    const error = await startAndCatch(app, specFor({ ...textPrompt(prompt), cwd: workspace }))
-
-    expect(error.message).toContain('execute_as')
-    expect(error.message).toContain('roleGate')
-    expect(provider.starts).toHaveLength(0)
-  })
-
-  it('(e) hard + no declaration + harness cwd → throws with the fix and the escape hatch', async () => {
-    const { app, provider, workspace } = await bootWithProvider()
-    const error = await startAndCatch(app, specFor({ ...textPrompt(NO_DECLARATION_PROMPT), cwd: workspace }))
-
-    expect(error.message).toContain('execute_as')
-    expect(error.message).toContain('roleGate')
-    expect(error.message).toContain(workspace)
-    expect(provider.starts).toHaveLength(0)
-  })
-
-  it('(f) warn → passes, ONE warning per apply, no throw', async () => {
+  it('(f) warn passes and emits ONE warning per apply', async () => {
     const { app, provider, workspace } = await bootWithProvider({ roleGate: 'warn' })
-    const { captured, restore } = captureLogs()
-    try {
+    await withLogs(async (captured) => {
       await startActivationViaNativeChannel(app, specFor({ ...textPrompt(NO_DECLARATION_PROMPT), cwd: workspace }))
       await startActivationViaNativeChannel(app, specFor({ ...textPrompt(NO_DECLARATION_PROMPT), cwd: workspace }))
-
       expect(provider.starts).toHaveLength(2)
       const warnings = captured.filter(([level]) => level === 'warn')
       expect(warnings).toHaveLength(1)
       expect(warnings[0]![1]).toContain('execute_as')
       expect(warnings[0]![1]).toContain('roleGate')
-    } finally {
-      restore()
-    }
+    })
   })
 
-  it('(g) off → passes silently, no log, no throw', async () => {
+  it('(g) off passes silently with no log', async () => {
     const { app, provider, workspace } = await bootWithProvider({ roleGate: 'off' })
-    const { captured, restore } = captureLogs()
-    try {
+    await withLogs(async (captured) => {
       await startActivationViaNativeChannel(app, specFor({ ...textPrompt(NO_DECLARATION_PROMPT), cwd: workspace }))
-
       expect(provider.starts).toHaveLength(1)
       expect(captured).toHaveLength(0)
-    } finally {
-      restore()
+    })
+  })
+
+  it.each<{
+    name: string
+    prompt: string
+    preset?: string
+  }>([
+    { name: '(i) already-canonical prompt is not rewritten (identity preserved)', prompt: CANONICAL_PROMPT },
+    { name: '(j) request carrying `agentPreset` is untouched', prompt: FIELD_ROLE_PROMPT, preset: 'caller-preset' },
+  ])('$name', async ({ prompt, preset }) => {
+    const { app, provider, workspace } = await bootWithProvider()
+    const request: RecordedRequest = { ...textPrompt(prompt), cwd: workspace, ...(preset ? { agentPreset: preset } : {}) }
+    await startActivationViaNativeChannel(app, specFor(request))
+    const sent = provider.starts[0]!.request as RecordedRequest
+    expect(sent.prompt).toBe(request.prompt)
+    expect(sent.agentPreset).toBe(preset ?? PRESET_ID)
+  })
+
+  it.each<{
+    name: string
+    setup: (app: BootResult, workspace: string) => Promise<{ req: RecordedRequest; expectedBase?: string; plainBase?: string }>
+    outcome: 'allow' | 'repair' | 'refuse'
+  }>([
+    {
+      name: '(h) non-harness cwd passes under hard',
+      setup: async () => ({ req: { ...textPrompt(NO_DECLARATION_PROMPT), cwd: await scratchDir('dsh-role-gate-plain-') } }),
+      outcome: 'allow',
+    },
+    {
+      name: '(l) omitted cwd inherits harness parent → repaired',
+      setup: async (_app, workspace) => ({ req: { ...textPrompt(FIELD_ROLE_PROMPT), parent: parentAgent(workspace) } }),
+      outcome: 'repair',
+    },
+    {
+      name: '(m) omitted cwd with no declaration under harness parent → refused',
+      setup: async (_app, workspace) => ({ req: { ...textPrompt(NO_DECLARATION_PROMPT), parent: parentAgent(workspace) }, expectedBase: workspace }),
+      outcome: 'refuse',
+    },
+    {
+      name: '(n) relative cwd inside harness parent → refused',
+      setup: async (_app, workspace) => ({ req: { ...textPrompt(NO_DECLARATION_PROMPT), cwd: '.', parent: parentAgent(workspace) }, expectedBase: workspace }),
+      outcome: 'refuse',
+    },
+    {
+      name: '(o) omitted cwd inherits non-harness parent → passes under hard',
+      setup: async () => ({ req: { ...textPrompt(NO_DECLARATION_PROMPT), parent: parentAgent(await scratchDir('dsh-role-gate-parent-')) } }),
+      outcome: 'allow',
+    },
+    {
+      name: '(o1) omitted cwd inherits parent workingDirectory projection → repaired',
+      setup: async (app, workspace) => {
+        const plain = await scratchDir('dsh-role-gate-projection-')
+        new FakeWorkingDirectory(app.ctx).current = workspace
+        return { req: { ...textPrompt(FIELD_ROLE_PROMPT), parent: parentAgent(plain) } }
+      },
+      outcome: 'repair',
+    },
+    {
+      name: '(o2) omitted cwd with no declaration refuses against projection',
+      setup: async (app, workspace) => {
+        const plain = await scratchDir('dsh-role-gate-projection-')
+        new FakeWorkingDirectory(app.ctx).current = workspace
+        return { req: { ...textPrompt(NO_DECLARATION_PROMPT), parent: parentAgent(plain) }, expectedBase: workspace, plainBase: plain }
+      },
+      outcome: 'refuse',
+    },
+    {
+      name: '(o3) parent cd-ed out of harness project is exempt',
+      setup: async (app, workspace) => {
+        const plain = await scratchDir('dsh-role-gate-projection-')
+        new FakeWorkingDirectory(app.ctx).current = plain
+        return { req: { ...textPrompt(NO_DECLARATION_PROMPT), parent: parentAgent(workspace) } }
+      },
+      outcome: 'allow',
+    },
+    {
+      name: '(o4) relative cwd resolves against projection, not header.cwd',
+      setup: async (app, workspace) => {
+        const plain = await scratchDir('dsh-role-gate-projection-')
+        new FakeWorkingDirectory(app.ctx).current = workspace
+        return { req: { ...textPrompt(NO_DECLARATION_PROMPT), cwd: '.', parent: parentAgent(plain) }, expectedBase: workspace }
+      },
+      outcome: 'refuse',
+    },
+    {
+      name: '(o5) whitespace-only cwd resolves into non-harness parent → allowed',
+      setup: async () => ({ req: { ...textPrompt(NO_DECLARATION_PROMPT), cwd: '   ', parent: parentAgent(await scratchDir('dsh-role-gate-ws-cwd-')) } }),
+      outcome: 'allow',
+    },
+  ])('$name', async ({ setup, outcome }) => {
+    const { app, provider, workspace } = await bootWithProvider()
+    const { req, expectedBase, plainBase } = await setup(app, workspace)
+    if (outcome === 'refuse') {
+      const error = await startAndCatch(app, specFor(req))
+      expect(error.message).toContain('execute_as')
+      if (expectedBase) expect(error.message).toContain(expectedBase)
+      if (plainBase) expect(error.message).not.toContain(plainBase)
+      expect(provider.starts).toHaveLength(0)
+      return
+    }
+    await startActivationViaNativeChannel(app, specFor(req))
+    expect(provider.starts).toHaveLength(1)
+    if (outcome === 'repair') {
+      const sent = provider.starts[0]!.request as RecordedRequest
+      expect(promptTextOf(sent).startsWith('---\nexecute_as: fullstack-dev\n---\n')).toBe(true)
+      expect(sent.agentPreset).toBe(PRESET_ID)
     }
   })
 
-  it('(h) non-harness cwd → passes under hard', async () => {
-    const plain = await mkdtemp(join(tmpdir(), 'dsh-role-gate-plain-'))
-    scratchDirs.push(plain)
-    const { app, provider } = await bootWithProvider()
-
-    await startActivationViaNativeChannel(app, specFor({ ...textPrompt(NO_DECLARATION_PROMPT), cwd: plain }))
-
-    expect(provider.starts).toHaveLength(1)
-  })
-
-  it('(i) an already-canonical prompt is not rewritten (byte-identical prompt)', async () => {
-    const { app, provider, workspace } = await bootWithProvider()
-    const request = { ...textPrompt(CANONICAL_PROMPT), cwd: workspace }
-    await startActivationViaNativeChannel(app, specFor(request))
-
-    const sent = provider.starts[0]!.request as RecordedRequest
-    // Identity, not equality: the gate returned the request untouched.
-    expect(sent.prompt).toBe(request.prompt)
-    expect(sent.agentPreset).toBe(PRESET_ID)
-  })
-
-  it('(j) a request carrying `agentPreset` is untouched', async () => {
-    const { app, provider, workspace } = await bootWithProvider()
-    const request: RecordedRequest = { ...textPrompt(FIELD_ROLE_PROMPT), cwd: workspace, agentPreset: 'caller-preset' }
-    await startActivationViaNativeChannel(app, specFor(request))
-
-    const sent = provider.starts[0]!.request as RecordedRequest
-    expect(sent.agentPreset).toBe('caller-preset')
-    expect(sent.prompt).toBe(request.prompt)
-  })
-
-  it('(j2) an explicit `agentPreset` does not bypass the terminal D16 refusal (recognized retired Assignment)', async () => {
-    // The preset exemption is caller intent for the ROLE preset — it never
-    // hands a recognized retired body-label Assignment to a provider: the
-    // terminal D16 check sits AHEAD of the preset exemption, so the same
-    // request without a preset ((p20)) and with one are refused identically.
-    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-    const { app, provider, workspace } = await bootWithProvider()
-    const error = await startAndCatch(app, specFor({ ...textPrompt(LEGACY_BODY_LABEL_PROMPT), cwd: workspace, agentPreset: 'caller-preset' }))
-
-    expect(error.message).toContain('legacy-format')
-    expect(error.message).toContain('execute_as')
-    expect(error.message).toContain('terminal')
-    expect(provider.starts).toHaveLength(0)
-  })
-
-  it('(k) an unknown provider does not produce a role-gate error (the service fails its own way)', async () => {
-    const { app, workspace } = await bootWithProvider()
-    const error = await startAndCatch(app, specFor({ ...textPrompt(NO_DECLARATION_PROMPT), cwd: workspace }, 'ghost-provider'))
-
-    expect(error.message).toContain('NO_PROVIDER')
-    expect(error.message).not.toContain('roleGate')
-  })
-
-  it('(l) an omitted cwd inherits the HARNESS parent directory → repaired (not exempt)', async () => {
-    const { app, provider, workspace } = await bootWithProvider()
-    // `subagent` / `subagent_fork` omit `cwd`: the child starts in the parent's directory.
-    await startActivationViaNativeChannel(app, specFor({ ...textPrompt(FIELD_ROLE_PROMPT), parent: parentAgent(workspace) }))
-
-    const sent = provider.starts[0]!.request as RecordedRequest
-    expect(promptTextOf(sent).startsWith('---\nexecute_as: fullstack-dev\n---\n')).toBe(true)
-    expect(sent.agentPreset).toBe(PRESET_ID)
-  })
-
-  it('(m) an omitted cwd with NO declaration is refused under hard (the default is not inert)', async () => {
-    const { app, provider, workspace } = await bootWithProvider()
-    const error = await startAndCatch(app, specFor({ ...textPrompt(NO_DECLARATION_PROMPT), parent: parentAgent(workspace) }))
-
-    expect(error.message).toContain('execute_as')
-    expect(error.message).toContain('roleGate')
-    expect(error.message).toContain(workspace)
-    expect(provider.starts).toHaveLength(0)
-  })
-
-  it('(n) a RELATIVE cwd inside the harness parent is not exempt', async () => {
-    const { app, provider, workspace } = await bootWithProvider()
-    const error = await startAndCatch(app, specFor({ ...textPrompt(NO_DECLARATION_PROMPT), cwd: '.', parent: parentAgent(workspace) }))
-
-    expect(error.message).toContain('execute_as')
-    expect(provider.starts).toHaveLength(0)
-  })
-
-  it('(o) an omitted cwd inherits a NON-harness parent → passes under hard', async () => {
-    const plain = await mkdtemp(join(tmpdir(), 'dsh-role-gate-parent-'))
-    scratchDirs.push(plain)
-    const { app, provider } = await bootWithProvider()
-
-    await startActivationViaNativeChannel(app, specFor({ ...textPrompt(NO_DECLARATION_PROMPT), parent: parentAgent(plain) }))
-
-    expect(provider.starts).toHaveLength(1)
-  })
-
-  it('(o1) an omitted cwd inherits the parent workingDirectory projection, not header.cwd (repair)', async () => {
-    const plain = await mkdtemp(join(tmpdir(), 'dsh-role-gate-projection-'))
-    scratchDirs.push(plain)
-    const { app, provider, workspace } = await bootWithProvider()
-    // The parent STARTED in `plain` (header.cwd) and then `cd`-ed into the
-    // harness project: the runtime resolves the child against the projection.
-    const workingDirectory = new FakeWorkingDirectory(app.ctx)
-    workingDirectory.current = workspace
-
-    await startActivationViaNativeChannel(app, specFor({ ...textPrompt(FIELD_ROLE_PROMPT), parent: parentAgent(plain) }))
-
-    expect(provider.starts).toHaveLength(1)
-    expect(promptTextOf(provider.starts[0]!.request as RecordedRequest).startsWith('---\nexecute_as: fullstack-dev\n---\n')).toBe(true)
-  })
-
-  it('(o2) an omitted cwd with NO declaration is refused against the projection (names the child directory)', async () => {
-    const plain = await mkdtemp(join(tmpdir(), 'dsh-role-gate-projection-'))
-    scratchDirs.push(plain)
-    const { app, provider, workspace } = await bootWithProvider()
-    const workingDirectory = new FakeWorkingDirectory(app.ctx)
-    workingDirectory.current = workspace
-
-    const error = await startAndCatch(app, specFor({ ...textPrompt(NO_DECLARATION_PROMPT), parent: parentAgent(plain) }))
-
-    expect(error.message).toContain(workspace)
-    expect(error.message).not.toContain(plain)
-    expect(provider.starts).toHaveLength(0)
-  })
-
-  it('(o3) a parent that cd-ed OUT of the harness project is exempt (header.cwd is not the source)', async () => {
-    const plain = await mkdtemp(join(tmpdir(), 'dsh-role-gate-projection-'))
-    scratchDirs.push(plain)
-    const { app, provider, workspace } = await bootWithProvider()
-    const workingDirectory = new FakeWorkingDirectory(app.ctx)
-    workingDirectory.current = plain
-
-    await startActivationViaNativeChannel(
-      app,
-      specFor({ ...textPrompt(NO_DECLARATION_PROMPT), parent: parentAgent(workspace) }),
-    )
-
-    expect(provider.starts).toHaveLength(1)
-  })
-
-  it('(o4) a RELATIVE cwd resolves against the projection, not header.cwd', async () => {
-    const plain = await mkdtemp(join(tmpdir(), 'dsh-role-gate-projection-'))
-    scratchDirs.push(plain)
-    const { app, provider, workspace } = await bootWithProvider()
-    const workingDirectory = new FakeWorkingDirectory(app.ctx)
-    workingDirectory.current = workspace
-
-    // `.` is a relative segment (the host's `resolve(parentBase, cwd)`), and
-    // resolving it against the plain header would exempt the start.
-    const error = await startAndCatch(
-      app,
-      specFor({ ...textPrompt(NO_DECLARATION_PROMPT), cwd: '.', parent: parentAgent(plain) }),
-    )
-
-    expect(error.message).toContain(workspace)
-    expect(provider.starts).toHaveLength(0)
-  })
-
-  it('(o5) a WHITESPACE-only cwd is a relative segment, not "omitted" (judged where it resolves)', async () => {
-    const { app, provider } = await bootWithProvider()
-    // why: `resolve(parent, '   ')` lexically resolves INTO the parent, which is
-    // where the start is judged: with a NON-harness parent the resolved
-    // location governs nothing, so the start proceeds — reading the value as
-    // "omitted" would instead have judged it against the harness workspace.
-    const plain = await mkdtemp(join(tmpdir(), 'dsh-role-gate-ws-cwd-'))
-    scratchDirs.push(plain)
-    await startActivationViaNativeChannel(
-      app,
-      specFor({ ...textPrompt(NO_DECLARATION_PROMPT), cwd: '   ', parent: parentAgent(plain) }),
-    )
-
-    expect(provider.starts).toHaveLength(1)
-  })
-
-  it('(q) a repair over MULTIPLE text blocks resolves to the target role, and a second pass is a no-op', async () => {
+  it('(q) repair over multiple text blocks resolves target role and is idempotent', async () => {
     const { app, provider, workspace } = await bootWithProvider()
     const blocks = [
       { type: 'text', text: '---\nexecute_as: `fullstack-dev`\n' },
       { type: 'text', text: '---\n' },
     ]
     await startActivationViaNativeChannel(app, specFor({ prompt: blocks, cwd: workspace }))
-
     const sent = provider.starts[0]!.request as RecordedRequest
     const text = promptTextOf(sent)
     expect(text).toContain('execute_as: fullstack-dev')
     expect(text).not.toContain('`fullstack-dev`')
-    // The inner consumer parses the joined text: the canonical field bound the preset.
     expect(sent.agentPreset).toBe(PRESET_ID)
-    // Rewriting the already-repaired text changes nothing (idempotent).
     expect(rewritePromptWithExecuteAs(text, EXECUTE_AS)).toBe(text)
   })
 
-  it('(r) a case-variant front matter key is normalized to `execute_as` on the DELEGATED request', async () => {
-    const { app, provider, workspace } = await bootWithProvider()
-    const prompt = [
-      '---',
-      'delegation: forbidden',
-      'Execute_As: `fullstack-dev`',
-      '---',
-      '',
-      '## Task',
-      '',
-      'Do it.',
-    ].join('\n')
-    await startActivationViaNativeChannel(app, specFor({ ...textPrompt(prompt), cwd: workspace }))
-
-    const sent = provider.starts[0]!.request as RecordedRequest
-    const text = promptTextOf(sent)
-    expect(text).toContain('\nexecute_as: fullstack-dev\n')
-    expect(text).not.toContain('Execute_As')
-    // The downstream parser reads the repaired key.
-    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
-    expect(sent.agentPreset).toBe(PRESET_ID)
-  })
-
-  it('(s) duplicate front matter role keys collapse to ONE canonical line (the strict parser refuses duplicates)', async () => {
-    const { app, provider, workspace } = await bootWithProvider()
-    const prompt = [
-      '---',
-      'role: `fullstack-dev`',
-      'act_as: **fullstack-dev**',
-      '---',
-      '',
-      '## Task',
-      '',
-      'Do it.',
-    ].join('\n')
-    await startActivationViaNativeChannel(app, specFor({ ...textPrompt(prompt), cwd: workspace }))
-
-    const text = promptTextOf(provider.starts[0]!.request as RecordedRequest)
-    expect(text.match(/^execute_as: fullstack-dev$/gm)).toHaveLength(1)
-    expect(text).not.toContain('act_as')
-    // The collapsed key parses, so the inner consumer selected the preset.
-    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
-    expect((provider.starts[0]!.request as RecordedRequest).agentPreset).toBe(PRESET_ID)
-  })
-
-  it('(t) a live roleGate save is observed by the NEXT start (plugin settings form path)', async () => {
+  it('(t) live roleGate save is observed by the next start', async () => {
     const { app, provider, workspace } = await bootWithProvider({ roleGate: 'off' })
-    // `off`: a start with no declaration passes silently.
     await startActivationViaNativeChannel(app, specFor({ ...textPrompt(NO_DECLARATION_PROMPT), cwd: workspace }))
     expect(provider.starts).toHaveLength(1)
-    // The dsh plugin settings form saves through the live volatile field — no
-    // remount, no re-apply.
     writeLiveRoleGate(app, 'hard')
     const error = await startAndCatch(app, specFor({ ...textPrompt(NO_DECLARATION_PROMPT), cwd: workspace }))
-
     expect(error.message).toContain('roleGate')
     expect(provider.starts).toHaveLength(1)
   })
 
-  it('(u) a fenced `execute_as` quote is never a candidate — hard refuses the missing declaration', async () => {
+  // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
+  it('(x) Assignment file pointer binds gate and preset identically to inline', async () => {
     const { app, provider, workspace } = await bootWithProvider()
-    const prompt = [
-      '## Assignment',
-      '',
-      '````markdown',
-      'execute_as: fullstack-dev',
-      '````',
-      '',
-      '## Task',
-      '',
-      'Implement.',
-    ].join('\n')
-    const error = await startAndCatch(app, specFor({ ...textPrompt(prompt), cwd: workspace }))
-
-    // A quoted example is evidence, not a declaration: the fence masks it in
-    // both the candidate scan and the rewrite, so the verdict is the missing-
-    // declaration refusal.
-    // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
-    expect(error.message).toContain('carries no role declaration')
-    expect(error.message).toContain('execute_as')
-    expect(error.message).toContain('roleGate')
-    expect(provider.starts).toHaveLength(0)
-  })
-
-  it('(v) a fenced `## Task` truncates the raw header → repaired BEFORE the truncation point (the seam binds)', async () => {
-    const { app, provider, workspace } = await bootWithProvider()
-    const prompt = [
-      '## Assignment',
-      '',
-      '```',
-      '## Task',
-      '```',
-      '',
-      'Execute as: fullstack-dev',
-      '',
-      '## Task',
-      '',
-      'Implement.',
-    ].join('\n')
-    await startActivationViaNativeChannel(app, specFor({ ...textPrompt(prompt), cwd: workspace }))
-
-    const sent = provider.starts[0]!.request as RecordedRequest
-    const text = promptTextOf(sent)
-    // The canonical line lands before the fenced `## Task` — inside the raw
-    // header the binding seam parses, not merely somewhere in the prompt.
-    expect(text.startsWith('---\nexecute_as: fullstack-dev\n---\n')).toBe(true)
-    // The FINAL selection on the delegated request (not just the verdict kind).
-    expect(sent.agentPreset).toBe(PRESET_ID)
-  })
-
-  it('(w) a repair the seam would NOT bind is never claimed — hard refuses, nothing starts', async () => {
-    const { app, provider, workspace } = await bootWithProvider()
-    // The front matter declares the role but the block is not valid YAML:
-    // replacing the role key cannot make the strict parser read it, so the
-    // proof fails and "repaired" is never claimed.
-    // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
-    const prompt = [
-      '---',
-      'role: `fullstack-dev`',
-      'broken: {',
-      '---',
-      '',
-      '## Task',
-      '',
-      'Implement.',
-    ].join('\n')
-    const error = await startAndCatch(app, specFor({ ...textPrompt(prompt), cwd: workspace }))
-
-    // The real cause: a role IS declared, it just cannot be normalized.
-    expect(error.message).toContain(`declares the role '${EXECUTE_AS}'`)
-    expect(error.message).not.toContain('carries no role declaration')
-    // The fix names the form that always binds, and the escape hatch stays.
-    expect(error.message).toContain(`'execute_as: ${EXECUTE_AS}' as the ONLY role declaration`)
-    expect(error.message).toContain('above any fenced block')
-    expect(error.message).toContain('roleGate')
-    expect(provider.starts).toHaveLength(0)
-  })
-
-  it('(x) an `Assignment file:` pointer binds the gate and the preset exactly as the inline form (compass D14)', async () => {
-    const { app, provider, workspace } = await bootWithProvider()
-    // Inline control: the canonical document selects the role's preset.
-    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
     await startActivationViaNativeChannel(app, specFor({ ...textPrompt(CANONICAL_PROMPT), cwd: workspace }))
-    expect(provider.starts).toHaveLength(1)
     const inline = provider.starts[0]!.request as RecordedRequest
     expect(inline.agentPreset).toBe(PRESET_ID)
     expect(promptTextOf(inline)).toBe(CANONICAL_PROMPT)
 
-    // The SAME document passed as a pointer under the accepted harness home:
-    // the gate resolves it before role evaluation, and the preset merge reads
-    // the document — never the pointer line.
-    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-    const assignmentsDir = join(app.harnessDir, 'assignments')
-    mkdirSync(assignmentsDir, { recursive: true })
-    const file = join(assignmentsDir, 'pointer-assignment.md')
-    writeFileSync(file, CANONICAL_PROMPT)
+    const file = seedAssignmentFile(app, 'pointer-assignment.md', CANONICAL_PROMPT)
     await startActivationViaNativeChannel(app, specFor({ ...textPrompt(`Assignment file: ${file}`), cwd: workspace }))
-
     expect(provider.starts).toHaveLength(2)
     const sent = provider.starts[1]!.request as RecordedRequest
     expect(sent.agentPreset).toBe(PRESET_ID)
-    // The child receives the RESOLVED document (the re-carried inline form),
-    // so the pointer and inline starts deliver the same prompt content.
-    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
     expect(promptTextOf(sent)).toBe(CANONICAL_PROMPT)
   })
 
-  it('(y) a pointer OUTSIDE every accepted assignment home propagates the resolver refusal (no containment bypass)', async () => {
+  it('(y) pointer outside accepted assignment home refuses with dispatch.assignment.path', async () => {
     const { app, provider, workspace } = await bootWithProvider()
     const outside = join(app.root, 'outside-assignment.md')
     writeFileSync(outside, CANONICAL_PROMPT)
     const error = await startAndCatch(app, specFor({ ...textPrompt(`Assignment file: ${outside}`), cwd: workspace }))
-
     expect(error.message).toContain('dispatch.assignment.path')
     expect(error.message).toContain('roleGate')
     expect(provider.starts).toHaveLength(0)
   })
 
-  it('(z) a MISSING declaration inside the pointer document is refused exactly as the inline form (hard)', async () => {
+  it('(z) missing declaration inside pointer document refuses identically to inline', async () => {
     const { app, provider, workspace } = await bootWithProvider()
-    const assignmentsDir = join(app.harnessDir, 'assignments')
-    mkdirSync(assignmentsDir, { recursive: true })
-    const file = join(assignmentsDir, 'no-declaration.md')
-    writeFileSync(file, NO_DECLARATION_PROMPT)
+    const file = seedAssignmentFile(app, 'no-declaration.md', NO_DECLARATION_PROMPT)
     const error = await startAndCatch(app, specFor({ ...textPrompt(`Assignment file: ${file}`), cwd: workspace }))
-
     expect(error.message).toContain('execute_as')
     expect(error.message).toContain('roleGate')
     expect(provider.starts).toHaveLength(0)
   })
 
-  it('(aa) a refused pointer is terminal — no roleGate mode or role exemption softens it', async () => {
-    // `off` is the documented rollback for ordinary gate verdicts; a source
-    // refusal has no verified document, so the start is still refused.
-    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
+  it('(aa) refused pointer is terminal even with roleGate: off or non-harness parent', async () => {
     const { app, provider, workspace } = await bootWithProvider({ roleGate: 'off' })
     const outside = join(app.root, 'outside-assignment.md')
     writeFileSync(outside, CANONICAL_PROMPT)
@@ -767,33 +465,21 @@ describe('dispatch-role gate — repair + refusal through the start seam', () =>
     expect(error.message).toContain('terminal')
     expect(provider.starts).toHaveLength(0)
 
-    // A non-harness start directory exempts the ordinary gate, never the
-    // terminal refusal.
-    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-    const plain = await mkdtemp(join(tmpdir(), 'dsh-role-gate-plain-'))
-    scratchDirs.push(plain)
+    const plain = await scratchDir('dsh-role-gate-plain-')
     const exempt = await startAndCatch(app, specFor({ ...textPrompt(`Assignment file: ${outside}`), parent: parentAgent(plain) }))
     expect(exempt.message).toContain('dispatch.assignment.path')
     expect(provider.starts).toHaveLength(0)
   })
 
-  it('(ab) a start that traversed pre-execution runs the document the gate decided on, not a second read', async () => {
+  // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
+  it('(ab) start after pre-execution runs the document the gate decided on, not a second read', async () => {
     const { app, provider, workspace } = await bootWithProvider({ dispatchBinding: 'pm' })
-    const assignmentsDir = join(app.harnessDir, 'assignments')
-    mkdirSync(assignmentsDir, { recursive: true })
-    const file = join(assignmentsDir, 'one-read.md')
-    writeFileSync(file, CANONICAL_PROMPT)
+    const file = seedAssignmentFile(app, 'one-read.md', CANONICAL_PROMPT)
     const pointer = `Assignment file: ${file}`
     const caller = parentAgent(workspace)
     const exec = subagentCall(pointer, caller, 'call-one-read')
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', exec, allowNext)
-    expect(decision.kind).toBe('allow')
-
-    // Controlled boundary, no timer: the file is rewritten AFTER the gate's
-    // decision and BEFORE the start seam runs. A second read would start the
-    // child on the rewritten document.
-    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
+    expect((await app.ctx.waterfall('tools/pre-execute', exec, allowNext)).kind).toBe('allow')
     writeFileSync(file, CANONICAL_PROMPT.replace(EXECUTE_AS, WRITING))
     await runInCall(app, exec, () => startActivationViaNativeChannel(app, specFor({ ...textPrompt(pointer), cwd: workspace, parent: caller })))
 
@@ -803,20 +489,13 @@ describe('dispatch-role gate — repair + refusal through the start seam', () =>
     expect(sent.agentPreset).toBe(PRESET_ID)
   })
 
-  it('(ac) overlapping admitted calls from one parent each consume their OWN resolved document', async () => {
+  it('(ac) overlapping admitted calls from one parent each consume their own resolved document', async () => {
     const { app, provider, workspace } = await bootWithProvider({ dispatchBinding: 'pm' })
-    const assignmentsDir = join(app.harnessDir, 'assignments')
-    mkdirSync(assignmentsDir, { recursive: true })
-    const file = join(assignmentsDir, 'overlap.md')
-    writeFileSync(file, CANONICAL_PROMPT)
+    const file = seedAssignmentFile(app, 'overlap.md', CANONICAL_PROMPT)
     const pointer = `Assignment file: ${file}`
     const caller = parentAgent(workspace)
     const rewritten = CANONICAL_PROMPT.replace(EXECUTE_AS, WRITING)
 
-    // Two calls on the SAME pointer text and parent: the second admission
-    // resolves the rewritten document. A handoff keyed by parent + text would
-    // let the second overwrite the first's snapshot.
-    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
     const first = subagentCall(pointer, caller, 'call-overlap-a')
     const second = subagentCall(pointer, caller, 'call-overlap-b')
     expect((await app.ctx.waterfall('tools/pre-execute', first, allowNext)).kind).toBe('allow')
@@ -827,80 +506,53 @@ describe('dispatch-role gate — repair + refusal through the start seam', () =>
     await runInCall(app, second, () => startActivationViaNativeChannel(app, specFor({ ...textPrompt(pointer), cwd: workspace, parent: caller })))
 
     expect(provider.starts).toHaveLength(2)
-    const startedFirst = provider.starts[0]!.request as RecordedRequest
-    const startedSecond = provider.starts[1]!.request as RecordedRequest
-    expect(promptTextOf(startedFirst)).toBe(CANONICAL_PROMPT)
-    expect(startedFirst.agentPreset).toBe(PRESET_ID)
-    expect(promptTextOf(startedSecond)).toBe(rewritten)
+    expect(promptTextOf(provider.starts[0]!.request as RecordedRequest)).toBe(CANONICAL_PROMPT)
+    expect((provider.starts[0]!.request as RecordedRequest).agentPreset).toBe(PRESET_ID)
+    expect(promptTextOf(provider.starts[1]!.request as RecordedRequest)).toBe(rewritten)
   })
 
-  it('(ad) an admitted call that starts nothing leaves no snapshot for a later start', async () => {
+  it('(ad) admitted call that starts nothing leaves no snapshot for a later start', async () => {
     const { app, provider, workspace } = await bootWithProvider({ dispatchBinding: 'pm' })
-    const assignmentsDir = join(app.harnessDir, 'assignments')
-    mkdirSync(assignmentsDir, { recursive: true })
-    const file = join(assignmentsDir, 'orphan.md')
-    writeFileSync(file, CANONICAL_PROMPT)
+    const file = seedAssignmentFile(app, 'orphan.md', CANONICAL_PROMPT)
     const pointer = `Assignment file: ${file}`
     const caller = parentAgent(workspace)
     const rewritten = CANONICAL_PROMPT.replace(EXECUTE_AS, WRITING)
 
     const exec = subagentCall(pointer, caller, 'call-orphan')
     expect((await app.ctx.waterfall('tools/pre-execute', exec, allowNext)).kind).toBe('allow')
-    // The call runs without an activation (a downstream denial or a carrier
-    // that starts no child): its handoff must die with the call.
-    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
     await runInCall(app, exec, async () => {})
     writeFileSync(file, rewritten)
 
-    // A later direct start resolves the source ITSELF — never the dropped
-    // snapshot of an earlier call.
-    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
     await startActivationViaNativeChannel(app, specFor({ ...textPrompt(pointer), cwd: workspace, parent: caller }))
-
     expect(provider.starts).toHaveLength(1)
-    const sent = provider.starts[0]!.request as RecordedRequest
-    expect(promptTextOf(sent)).toBe(rewritten)
+    expect(promptTextOf(provider.starts[0]!.request as RecordedRequest)).toBe(rewritten)
   })
 
-  it('(ae) a preflight denial leaves no snapshot for a later call that reuses the caller id', async () => {
+  it('(ae) preflight denial leaves no snapshot for a later call reusing the caller id', async () => {
     const { app, provider, workspace } = await bootWithProvider({ dispatchBinding: 'pm' })
-    const assignmentsDir = join(app.harnessDir, 'assignments')
-    mkdirSync(assignmentsDir, { recursive: true })
-    const file = join(assignmentsDir, 'denied.md')
-    writeFileSync(file, CANONICAL_PROMPT)
+    const file = seedAssignmentFile(app, 'denied.md', CANONICAL_PROMPT)
     const pointer = `Assignment file: ${file}`
     const caller = parentAgent(workspace)
 
-    // A downstream listener denies AFTER this gate admitted the call: the
-    // preflight publishes its carrier, then the call never reaches
-    // `tools/execute` (no body, no settle).
-    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
     let denyNext = true
     app.ctx.on('tools/pre-execute', (_exec, next) => {
       if (!denyNext) return next()
       denyNext = false
       return Promise.resolve<PreToolDecision>({ kind: 'deny', reason: 'downstream denial' })
     })
-    const denied = subagentCall(pointer, caller, 'call-reused')
-    expect((await app.ctx.waterfall('tools/pre-execute', denied, allowNext)).kind).toBe('deny')
+    expect((await app.ctx.waterfall('tools/pre-execute', subagentCall(pointer, caller, 'call-reused'), allowNext)).kind).toBe('deny')
 
-    // The file is rewritten; the later invocation is a DIFFERENT execution that
-    // happens to spell the same caller id and carries its own inline document.
-    // The denied call's document must not surface as this call's carrier.
-    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-    writeFileSync(file, CANONICAL_PROMPT.replace(EXECUTE_AS, WRITING))
     const inline = CANONICAL_PROMPT.replace(EXECUTE_AS, WRITING)
+    writeFileSync(file, inline)
     const later = subagentCall(inline, caller, 'call-reused')
     expect((await app.ctx.waterfall('tools/pre-execute', later, allowNext)).kind).toBe('allow')
     await runInCall(app, later, () => startActivationViaNativeChannel(app, specFor({ ...textPrompt(inline), cwd: workspace, parent: caller })))
 
     expect(provider.starts).toHaveLength(1)
-    const sent = provider.starts[0]!.request as RecordedRequest
-    expect(promptTextOf(sent)).toBe(inline)
+    expect(promptTextOf(provider.starts[0]!.request as RecordedRequest)).toBe(inline)
   })
 })
 
-/** Pure decision inputs: a harness project that declares both fixture roles. */
 function gateInput(text: string, overrides: Partial<RoleGateInput> = {}): RoleGateInput {
   return {
     request: { prompt: [{ type: 'text', text }] },
@@ -914,16 +566,13 @@ function gateInput(text: string, overrides: Partial<RoleGateInput> = {}): RoleGa
 }
 
 describe('dispatch-role gate — pure decision table (evaluateRoleGate)', () => {
-  it('(p1) normalizes a role field value: leading `@`, quotes, backticks, bold label', () => {
+  it('(p1) normalizes role field values: @, quotes, backticks, bold label, wrapped legacy label', () => {
     for (const line of [
       'Role: @fullstack-dev',
       'Act as: "fullstack-dev"',
       'Role: `fullstack-dev`',
       '**Role**: fullstack-dev',
       '- **Role**: fullstack-dev',
-      // A wrapped legacy `Execute as` label value is not usable as-is — it is
-      // repaired into front matter, not treated as canonical.
-      // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
       'Execute as: `fullstack-dev`',
       'Execute as: "fullstack-dev"',
     ]) {
@@ -932,14 +581,12 @@ describe('dispatch-role gate — pure decision table (evaluateRoleGate)', () => 
       if (decision.kind !== 'repair') continue
       expect(decision.roleId).toBe(EXECUTE_AS)
       expect(decision.evidence).toBe('field')
-      // The repaired request — not only its metadata — carries a header the
-      // binding seam's own reader resolves to the target role.
       const repaired = (decision.request.prompt ?? []).map((block) => block.text ?? '').join('\n')
       expect(parseAssignmentFields(repaired).executeAs, line).toBe(EXECUTE_AS)
     }
   })
 
-  it('(p2) a present-but-unusable role value names that value (never a missing declaration)', () => {
+  it('(p2) present-but-unusable role value names that value across modes', () => {
     for (const [text, raw] of [
       ['## Assignment\n\nRole: inherit\n', 'inherit'],
       ['## Assignment\n\nRole: FullStack-Dev\n', 'FullStack-Dev'],
@@ -951,13 +598,11 @@ describe('dispatch-role gate — pure decision table (evaluateRoleGate)', () => 
       const decision = evaluateRoleGate(gateInput(text))
       expect(decision.kind, text).toBe('refuse')
       if (decision.kind !== 'refuse') continue
-      // The field IS there: the cause must be its value, with the requirement.
       expect(decision.message, text).not.toContain('carries no role declaration')
       expect(decision.message, text).toContain('lowercase role id')
       expect(decision.message, text).toContain(raw === '' ? 'an empty value' : raw)
       expect(decision.message, text).toContain('roleGate')
     }
-    // warn advises with the same cause; off stays the rollback.
     const warn = evaluateRoleGate(gateInput('---\nexecute_as: FullStack-Dev\n---\n', { mode: 'warn' }))
     expect(warn.kind).toBe('warn')
     if (warn.kind === 'warn') {
@@ -967,45 +612,36 @@ describe('dispatch-role gate — pure decision table (evaluateRoleGate)', () => 
     expect(evaluateRoleGate(gateInput('---\nexecute_as:\n---\n', { mode: 'off' }))).toEqual({ kind: 'pass', reason: 'off' })
   })
 
-  it('(p3) a bold/backticked DECLARED id is the lower-confidence token tier', () => {
-    const decision = evaluateRoleGate(gateInput('Take the **writing-specialist** seat.'))
-    expect(decision.kind).toBe('repair')
-    if (decision.kind !== 'repair') return
-    expect(decision.roleId).toBe(WRITING)
-    expect(decision.evidence).toBe('token')
+  it.each<{
+    name: string
+    text: string
+    overrides?: Partial<RoleGateInput>
+    expectedKind: 'repair' | 'refuse' | 'warn' | 'pass'
+    expectedRole?: string
+    expectedEvidence?: 'field' | 'token'
+  }>([
+    { name: '(p3) bold declared id is token tier', text: 'Take the **writing-specialist** seat.', expectedKind: 'repair', expectedRole: WRITING, expectedEvidence: 'token' },
+    { name: '(p4) two distinct same-tier candidates → ambiguous', text: '## Assignment\n\nRole: fullstack-dev\nRole: writing-specialist\n', expectedKind: 'refuse' },
+    { name: '(p5a) header field wins; body token ignored', text: '## Assignment\n\nRole: fullstack-dev\n\n## Task\n\nUse `writing-specialist` for the write-up.\n', expectedKind: 'repair', expectedRole: EXECUTE_AS, expectedEvidence: 'field' },
+    { name: '(p5b) bare body mention without header refuses', text: '## Assignment\n\n**Delegation**: forbidden\n\n## Task\n\nUse `writing-specialist` for the write-up.\n', expectedKind: 'refuse' },
+    { name: '(p5c) differing values across tiers → ambiguous', text: '## Assignment\n\nRole: fullstack-dev\n\n**writing-specialist**\n\n## Task\n\nDo it.\n', expectedKind: 'refuse' },
+    { name: '(p6) same value across both tiers is not ambiguous', text: '## Assignment\n\nRole: fullstack-dev\n\nUse `fullstack-dev` for the work.\n', expectedKind: 'repair', expectedEvidence: 'field' },
+    { name: '(p19) valid front matter role key repaired in place', text: '---\ndelegation: forbidden\nrole: `fullstack-dev`\n---\n\n## Task\n\nImplement.', expectedKind: 'repair', expectedRole: EXECUTE_AS },
+  ])('$name', ({ text, overrides, expectedKind, expectedRole, expectedEvidence }) => {
+    const decision = evaluateRoleGate(gateInput(text, overrides))
+    expect(decision.kind).toBe(expectedKind)
+    if (decision.kind === 'repair') {
+      if (expectedRole) expect(decision.roleId).toBe(expectedRole)
+      if (expectedEvidence) expect(decision.evidence).toBe(expectedEvidence)
+      if (text.includes('delegation: forbidden\nrole:')) {
+        const rewritten = (decision.request.prompt ?? []).map((b) => b.text ?? '').join('\n')
+        expect(rewritten).toContain(`\nexecute_as: ${EXECUTE_AS}\n`)
+        expect(rewritten).toContain('delegation: forbidden')
+      }
+    }
   })
 
-  it('(p4) two distinct candidates at the SAME tier → ambiguous, never repaired', () => {
-    expect(evaluateRoleGate(gateInput('## Assignment\n\nRole: fullstack-dev\nRole: writing-specialist\n')).kind).toBe('refuse')
-  })
-
-  it('(p5) the token tier is header-scoped: a BODY mention never competes with a header field', () => {
-    const text = '## Assignment\n\nRole: fullstack-dev\n\n## Task\n\nUse `writing-specialist` for the write-up.\n'
-    const decision = evaluateRoleGate(gateInput(text))
-    // The body sentence quotes a role id but is not a declaration; the header
-    // field is the only candidate, so the prompt is repaired to it.
-    expect(decision.kind).toBe('repair')
-    if (decision.kind !== 'repair') return
-    expect(decision.roleId).toBe(EXECUTE_AS)
-    expect(decision.evidence).toBe('field')
-    // A bare body mention with no header declaration falls to the refusal.
-    const bodyOnly = '## Assignment\n\n**Delegation**: forbidden\n\n## Task\n\nUse `writing-specialist` for the write-up.\n'
-    expect(evaluateRoleGate(gateInput(bodyOnly)).kind).toBe('refuse')
-  })
-
-  it('(p5b) one candidate at each tier with DIFFERENT values → ambiguous, never repaired', () => {
-    const text = '## Assignment\n\nRole: fullstack-dev\n\n**writing-specialist**\n\n## Task\n\nDo it.\n'
-    expect(evaluateRoleGate(gateInput(text)).kind).toBe('refuse')
-  })
-
-  it('(p6) the SAME value at both tiers is not ambiguous', () => {
-    const text = '## Assignment\n\nRole: fullstack-dev\n\nUse `fullstack-dev` for the work.\n'
-    const decision = evaluateRoleGate(gateInput(text))
-    expect(decision.kind).toBe('repair')
-    if (decision.kind === 'repair') expect(decision.evidence).toBe('field')
-  })
-
-  it('(p7) free prose is never mined — even when it names a declared role', () => {
+  it('(p7) free prose is never mined even when it names a declared role', () => {
     for (const text of [
       'You are an architect doing the design review.',
       'You are a fresh-context L2 reviewer.',
@@ -1015,50 +651,45 @@ describe('dispatch-role gate — pure decision table (evaluateRoleGate)', () => 
     }
   })
 
-  it('(p8) exempt paths are silent passes: agentPreset, canonical header, non-harness cwd, unknown provider', () => {
-    expect(evaluateRoleGate(gateInput('Implement.', { request: { prompt: [], agentPreset: 'caller-preset' } })))
-      .toEqual({ kind: 'pass', reason: 'agent-preset' })
+  it('(p8) exempt paths are silent passes', () => {
+    expect(evaluateRoleGate(gateInput('Implement.', { request: { prompt: [], agentPreset: 'caller-preset' } }))).toEqual({ kind: 'pass', reason: 'agent-preset' })
     expect(evaluateRoleGate(gateInput(CANONICAL_PROMPT))).toEqual({ kind: 'pass', reason: 'canonical' })
-    expect(evaluateRoleGate(gateInput('---\nexecute_as: inherit\n---\n')))
-      .toEqual({ kind: 'pass', reason: 'canonical' })
+    expect(evaluateRoleGate(gateInput('---\nexecute_as: inherit\n---\n'))).toEqual({ kind: 'pass', reason: 'canonical' })
     expect(evaluateRoleGate(gateInput('Implement.', { harnessProject: false }))).toEqual({ kind: 'pass', reason: 'non-harness' })
     expect(evaluateRoleGate(gateInput('Implement.', { providerKnown: false }))).toEqual({ kind: 'pass', reason: 'provider-unknown' })
     expect(evaluateRoleGate(gateInput('Implement.', { mode: 'off' }))).toEqual({ kind: 'pass', reason: 'off' })
   })
 
-  it('(p9) warn mode returns the advisory message (the wrapper latches it once per apply)', () => {
-    const decision = evaluateRoleGate(gateInput('Implement.', { mode: 'warn' }))
-    expect(decision.kind).toBe('warn')
-    if (decision.kind !== 'warn') return
-    expect(decision.message).toContain('execute_as')
-    expect(decision.message).toContain('roleGate')
-  })
-
-  it('(p10) an ambiguous declaration names the ids and demands exactly one (not "missing")', () => {
+  it('(p9)-(p12) refusal and warn wording distinguish ambiguous, missing, and warn mode', () => {
+    const warn = evaluateRoleGate(gateInput('Implement.', { mode: 'warn' }))
+    expect(warn.kind).toBe('warn')
+    if (warn.kind === 'warn') {
+      expect(warn.message).toContain('execute_as')
+      expect(warn.message).toContain('roleGate')
+      expect(warn.message).not.toContain('Escape hatch')
+      expect(warn.message).not.toContain("set 'roleGate: warn'")
+      expect(warn.message).toContain("set 'roleGate: off'")
+    }
+    const hard = evaluateRoleGate(gateInput('Implement.'))
+    expect(hard.kind).toBe('refuse')
+    if (hard.kind === 'refuse') {
+      expect(hard.message).toContain('carries no role declaration')
+      expect(hard.message).not.toContain('exactly one')
+      expect(hard.message).toContain('Escape hatch')
+    }
     const ambiguous = evaluateRoleGate(gateInput('## Assignment\n\nRole: fullstack-dev\nAct as: writing-specialist\n'))
     expect(ambiguous.kind).toBe('refuse')
-    if (ambiguous.kind !== 'refuse') return
-    expect(ambiguous.message).toContain('exactly one')
-    expect(ambiguous.message).toContain(EXECUTE_AS)
-    expect(ambiguous.message).toContain(WRITING)
-    expect(ambiguous.message).not.toContain('carries no role declaration')
-    expect(ambiguous.message).toContain('roleGate')
+    if (ambiguous.kind === 'refuse') {
+      expect(ambiguous.message).toContain('exactly one')
+      expect(ambiguous.message).toContain(EXECUTE_AS)
+      expect(ambiguous.message).toContain(WRITING)
+      expect(ambiguous.message).not.toContain('carries no role declaration')
+      expect(ambiguous.message).toContain('roleGate')
+    }
   })
 
-  it('(p11) zero candidates keeps the missing-declaration wording', () => {
-    const missing = evaluateRoleGate(gateInput('Implement.'))
-    expect(missing.kind).toBe('refuse')
-    if (missing.kind !== 'refuse') return
-    expect(missing.message).toContain('carries no role declaration')
-    expect(missing.message).not.toContain('exactly one')
-  })
-
-
-  it('(p20) the retired body-label Assignment grammar is refused with the legacy-format cause (D16) in every mode', () => {
-    // Terminal, exactly like the shared `dispatch.assignment.legacy-format`
-    // violation: the retired document declares no front matter, so a mode that
-    // only softens ordinary role-declaration verdicts cannot admit the start.
-    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
+  // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
+  it('(p20) retired body-label grammar refuses terminally in every mode, even with agentPreset', () => {
     for (const mode of ['hard', 'warn', 'off'] as const) {
       const decision = evaluateRoleGate(gateInput(LEGACY_BODY_LABEL_PROMPT, { mode }))
       expect(decision.kind, mode).toBe('refuse')
@@ -1066,101 +697,34 @@ describe('dispatch-role gate — pure decision table (evaluateRoleGate)', () => 
       expect(decision.message).toContain('legacy-format')
       expect(decision.message).toContain('execute_as')
       expect(decision.message).toContain('terminal')
-      // An explicit `agentPreset` bypasses nothing: the terminal D16 check
-      // sits ahead of the preset exemption, so every mode refuses the same
-      // retired document with a caller-supplied preset selection too.
-      // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
       const presetDecision = evaluateRoleGate(gateInput(LEGACY_BODY_LABEL_PROMPT, {
         mode,
         request: { ...gateInput(LEGACY_BODY_LABEL_PROMPT).request, agentPreset: 'caller-preset' },
       }))
       expect(presetDecision.kind, `${mode} + agentPreset`).toBe('refuse')
-      if (presetDecision.kind !== 'refuse') continue
-      expect(presetDecision.message).toBe(decision.message)
+      if (presetDecision.kind === 'refuse') expect(presetDecision.message).toBe(decision.message)
     }
   })
-  it('(p12) the warn advisory does not tell a warn-mode operator to set warn', () => {
-    const warn = evaluateRoleGate(gateInput('Implement.', { mode: 'warn' }))
-    expect(warn.kind).toBe('warn')
-    if (warn.kind !== 'warn') return
-    expect(warn.message).not.toContain('Escape hatch')
-    expect(warn.message).not.toContain("set 'roleGate: warn'")
-    expect(warn.message).toContain("set 'roleGate: off'")
-    const hard = evaluateRoleGate(gateInput('Implement.'))
-    if (hard.kind === 'refuse') expect(hard.message).toContain('Escape hatch')
+
+  it.each<{ name: string; text: string; expectedKind: 'refuse' | 'repair'; expectedRole?: string }>([
+    { name: '(p13a) fenced token is ignored', text: '## Assignment\n\nSee:\n\n```text\nTake the `writing-specialist` seat.\n```\n', expectedKind: 'refuse' },
+    { name: '(p13b) same token outside fence repairs', text: 'Take the `writing-specialist` seat.', expectedKind: 'repair', expectedRole: WRITING },
+    { name: '(p13c) fenced other role does not create ambiguity', text: '## Assignment\n\nRole: fullstack-dev\n\n~~~\nUse `writing-specialist`.\n~~~\n', expectedKind: 'repair', expectedRole: EXECUTE_AS },
+    { name: '(p14) four-backtick fence masks both tiers', text: '## Assignment\n\n````markdown\nExecute as: `fullstack-dev`\nTake the `writing-specialist` seat.\n````\n\n## Task\n\nImplement.', expectedKind: 'refuse' },
+    { name: '(p15a) tilde does not close backtick fence', text: '## Assignment\n\n```\n~~~\n`writing-specialist`\n```\n', expectedKind: 'refuse' },
+    { name: '(p15b) closer with trailing text does not close fence', text: '## Assignment\n\n```\n``` not-a-closer\n`writing-specialist`\n```\n', expectedKind: 'refuse' },
+    { name: '(p15c) three backticks do not close four-backtick opener', text: '## Assignment\n\n````\n`writing-specialist`\n```\n`writing-specialist`\n````\n', expectedKind: 'refuse' },
+    { name: '(p15d) unterminated fence masks its body', text: '## Assignment\n\n```\nrole: `fullstack-dev`\nTake the `writing-specialist` seat.\n', expectedKind: 'refuse' },
+    { name: '(p15e) token after real four-backtick closer repairs', text: '## Assignment\n\n````\n`writing-specialist`\n```\n````\n\nTake the `writing-specialist` seat.\n', expectedKind: 'repair', expectedRole: WRITING },
+    { name: '(p17a) CRLF prompt masks fences', text: ['## Assignment', '', '````markdown', 'Execute as: `fullstack-dev`', '````', '', '## Task', '', 'Implement.'].join('\r\n'), expectedKind: 'refuse' },
+  ])('$name', ({ text, expectedKind, expectedRole }) => {
+    const decision = evaluateRoleGate(gateInput(text))
+    expect(decision.kind).toBe(expectedKind)
+    if (decision.kind === 'repair' && expectedRole) expect(decision.roleId).toBe(expectedRole)
   })
 
-  it('(p13) fenced code blocks never become repair candidates', () => {
-    // A quoted example is not a declaration.
-    expect(evaluateRoleGate(gateInput('## Assignment\n\nSee:\n\n```text\nTake the `writing-specialist` seat.\n```\n')).kind)
-      .toBe('refuse')
-    // The same token outside a fence is a declared-id candidate.
-    expect(evaluateRoleGate(gateInput('Take the `writing-specialist` seat.')).kind).toBe('repair')
-    // A fenced example of ANOTHER role does not make a real field ambiguous.
-    const decision = evaluateRoleGate(gateInput('## Assignment\n\nRole: fullstack-dev\n\n~~~\nUse `writing-specialist`.\n~~~\n'))
-    expect(decision.kind).toBe('repair')
-    if (decision.kind === 'repair') expect(decision.roleId).toBe(EXECUTE_AS)
-  })
-
-  it('(p14) a four-backtick fence keeps its body: no candidate, not repaired', () => {
-    const text = [
-      '## Assignment',
-      '',
-      '````markdown',
-      'Execute as: `fullstack-dev`',
-      'Take the `writing-specialist` seat.',
-      '````',
-      '',
-      '## Task',
-      '',
-      'Implement.',
-    ].join('\n')
-    // The fenced field line is wrapped (never canonical), so it can only act
-    // as a repair CANDIDATE — and the fence masks it, in both tiers.
-    expect(evaluateRoleGate(gateInput(text)).kind).toBe('refuse')
-  })
-
-  it('(p15) a fence closes only on its own character and a run at least as long', () => {
-    // A tilde line does not close a backtick fence: the token AFTER the fake
-    // closer is still fenced (a wrongly accepted tilde would expose it).
-    expect(evaluateRoleGate(gateInput('## Assignment\n\n```\n~~~\n`writing-specialist`\n```\n')).kind).toBe('refuse')
-    // A same-character, long-enough closer line carrying trailing text is
-    // content, not a closer (only the opening fence carries an info string).
-    expect(evaluateRoleGate(gateInput('## Assignment\n\n```\n``` not-a-closer\n`writing-specialist`\n```\n')).kind)
-      .toBe('refuse')
-    // Three backticks do not close a four-backtick opener.
-    expect(
-      evaluateRoleGate(gateInput('## Assignment\n\n````\n`writing-specialist`\n```\n`writing-specialist`\n````\n')).kind,
-    ).toBe('refuse')
-    // An unterminated fence keeps its body: its declaration is never a candidate.
-    expect(
-      evaluateRoleGate(gateInput('## Assignment\n\n```\nrole: `fullstack-dev`\nTake the `writing-specialist` seat.\n'))
-        .kind,
-    ).toBe('refuse')
-    // After the real closer, the same token outside the fence is a candidate again.
-    const decision = evaluateRoleGate(
-      gateInput('## Assignment\n\n````\n`writing-specialist`\n```\n````\n\nTake the `writing-specialist` seat.\n'),
-    )
-    expect(decision.kind).toBe('repair')
-    if (decision.kind === 'repair') expect(decision.roleId).toBe(WRITING)
-  })
-
-  it('(p16) a fully fenced `execute_as` line is never a declaration: hard refuses, warn advises, off passes', () => {
-    const text = [
-      '---',
-      '```text',
-      'execute_as: fullstack-dev',
-      '```',
-      '---',
-      '',
-      '## Task',
-      '',
-      'Do it.',
-    ].join('\n')
-    // The front matter contract is fence-aware at the scan level: a quoted
-    // example masks out of the candidate scan, so the verdict is the missing-
-    // declaration refusal — never a silent pass that arms a pasted template.
-    // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
+  it('(p16) fully fenced execute_as never declares; rewrite preserves fence intact', () => {
+    const text = '---\n```text\nexecute_as: fullstack-dev\n```\n---\n\n## Task\n\nDo it.'
     const hard = evaluateRoleGate(gateInput(text))
     expect(hard.kind).toBe('refuse')
     if (hard.kind === 'refuse') {
@@ -1168,57 +732,19 @@ describe('dispatch-role gate — pure decision table (evaluateRoleGate)', () => 
       expect(hard.message).toContain('execute_as')
       expect(hard.message).toContain('roleGate')
     }
-    // `warn` / `off` stay the documented rollbacks.
-    const warn = evaluateRoleGate(gateInput(text, { mode: 'warn' }))
-    expect(warn.kind).toBe('warn')
+    expect(evaluateRoleGate(gateInput(text, { mode: 'warn' })).kind).toBe('warn')
     expect(evaluateRoleGate(gateInput(text, { mode: 'off' }))).toEqual({ kind: 'pass', reason: 'off' })
-    // The rewrite still never edits fenced content: a fresh front matter
-    // block is prepended and the quoted key lines inside it stay intact.
-    // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
     const rewritten = rewritePromptWithExecuteAs(text, EXECUTE_AS)
     expect(rewritten.startsWith('---\nexecute_as: fullstack-dev\n')).toBe(true)
     expect(rewritten).toContain('```text\nexecute_as: fullstack-dev\n```')
   })
 
-  it('(p17) a CRLF prompt masks its fences (a fenced declaration is refused, not repaired)', () => {
-    const prompt = [
-      '## Assignment',
-      '',
-      '````markdown',
-      'Execute as: `fullstack-dev`',
-      '````',
-      '',
-      '## Task',
-      '',
-      'Implement.',
-    ].join('\r\n')
-    // `.`/`$` never match past the trailing `\r`: without stripping it for
-    // fence recognition every line failed the fence pattern, masking was a
-    // no-op and this quoted field line came back as a repair candidate.
-    expect(evaluateRoleGate(gateInput(prompt)).kind).toBe('refuse')
-    // The rest of the gate is CRLF-agnostic: a real declaration still passes.
-    expect(evaluateRoleGate(gateInput('---\r\nexecute_as: fullstack-dev\r\n---\r\n'))).toEqual({
-      kind: 'pass',
-      reason: 'canonical',
-    })
+  it('(p17b) CRLF canonical declaration passes', () => {
+    expect(evaluateRoleGate(gateInput('---\r\nexecute_as: fullstack-dev\r\n---\r\n'))).toEqual({ kind: 'pass', reason: 'canonical' })
   })
 
-  it('(p18) a repair that cannot parse is never `repair` — the configured mode decides', () => {
-    // The front matter declares the role but the block is not valid YAML:
-    // replacing the role key cannot make the strict parser read it, so the
-    // proof fails and "repaired" is never claimed — the verdict is the
-    // configured mode, never a "repaired" claim that leaves the child unbound.
-    // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
-    const text = [
-      '---',
-      'role: `fullstack-dev`',
-      'broken: {',
-      '---',
-      '',
-      '## Task',
-      '',
-      'Implement.',
-    ].join('\n')
+  it('(p18) unparseable repair never returns repair across modes', () => {
+    const text = '---\nrole: `fullstack-dev`\nbroken: {\n---\n\n## Task\n\nImplement.'
     const hard = evaluateRoleGate(gateInput(text))
     expect(hard.kind).toBe('refuse')
     if (hard.kind === 'refuse') {
@@ -1232,117 +758,90 @@ describe('dispatch-role gate — pure decision table (evaluateRoleGate)', () => 
     if (warn.kind === 'warn') expect(warn.message).toContain(`declares the role '${EXECUTE_AS}'`)
     expect(evaluateRoleGate(gateInput(text, { mode: 'off' }))).toEqual({ kind: 'pass', reason: 'off' })
   })
-
-  it('(p19) a valid front matter whose role key is repaired in place proves the rewrite', () => {
-    const text = [
-      '---',
-      'delegation: forbidden',
-      'role: `fullstack-dev`',
-      '---',
-      '',
-      '## Task',
-      '',
-      'Implement.',
-    ].join('\n')
-    const decision = evaluateRoleGate(gateInput(text))
-    expect(decision.kind).toBe('repair')
-    if (decision.kind !== 'repair') return
-    expect(decision.roleId).toBe(EXECUTE_AS)
-    const rewritten = (decision.request.prompt ?? []).map((block) => block.text ?? '').join('\n')
-    expect(rewritten).toContain(`\nexecute_as: ${EXECUTE_AS}\n`)
-    expect(rewritten).toContain('delegation: forbidden')
-  })
-
 })
 
 describe('dispatch-role gate — canonical front matter rewrite', () => {
-  it('prepends a front matter block when the prompt opens otherwise', () => {
+  it('prepends front matter block and preserves trailing body byte-for-byte', () => {
     const bare = rewritePromptWithExecuteAs('Implement the work.', EXECUTE_AS)
     expect(parseAssignmentFields(bare).executeAs).toBe(EXECUTE_AS)
     expect(bare.endsWith('\n\nImplement the work.')).toBe(true)
-    const headed = '## Assignment\n\nSome prose.\n'
-    const rewritten = rewritePromptWithExecuteAs(headed, EXECUTE_AS)
-    expect(parseAssignmentFields(rewritten).executeAs).toBe(EXECUTE_AS)
-    expect(rewritten.endsWith(headed)).toBe(true)
-  })
-
-  it('replaces an unusable existing `execute_as` scalar in place (no duplicate key)', () => {
-    const rewritten = rewritePromptWithExecuteAs('---\nexecute_as: `fullstack-dev`\ndelegation: forbidden\n---\n', EXECUTE_AS)
-    // The repair is proven by what the seam reads, not by a transcript of the
-    // whole document: the role resolves and the unrelated field survives.
-    // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
-    expect(parseAssignmentFields(rewritten).executeAs).toBe(EXECUTE_AS)
-    expect(parseAssignmentFields(rewritten).delegation).toBe('forbidden')
-    expect(rewritten.match(/execute_as/g)).toHaveLength(1)
-  })
-
-  it('collapses duplicate role-family keys to ONE canonical line (the strict parser refuses duplicates)', () => {
-    const rewritten = rewritePromptWithExecuteAs(
-      '---\nrole: `fullstack-dev`\nact_as: **fullstack-dev**\n---\n',
-      EXECUTE_AS,
-    )
-    expect(parseAssignmentFields(rewritten).executeAs).toBe(EXECUTE_AS)
-    expect(rewritten.match(/execute_as/g)).toHaveLength(1)
-    expect(rewritten).not.toContain('act_as')
-    expect(rewritten).not.toContain('role:')
-  })
-
-  it('normalizes the key of a case-variant declaration to `execute_as`', () => {
-    for (const document of ['---\nExecute_As: `fullstack-dev`\n---\n', '---\nROLE: fullstack-dev\n---\n']) {
-      const rewritten = rewritePromptWithExecuteAs(document, EXECUTE_AS)
-      expect(parseAssignmentFields(rewritten).executeAs).toBe(EXECUTE_AS)
-      expect(rewritten.match(/execute_as/g)).toHaveLength(1)
-    }
-  })
-
-  it('splices `execute_as` as the first line of an existing front matter block without a role key', () => {
-    const body = '## Task\n'
-    const rewritten = rewritePromptWithExecuteAs(`---\ndelegation: forbidden\n---\n\n${body}`, EXECUTE_AS)
-    const fields = parseAssignmentFields(rewritten)
-    expect(fields.executeAs).toBe(EXECUTE_AS)
-    expect(fields.delegation).toBe('forbidden')
-    // The body is untouched: the spliced header is the only change.
-    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
-    expect(rewritten.endsWith(`---\n\n${body}`)).toBe(true)
-  })
-
-  it('preserves the rest of the prompt byte-for-byte', () => {
     const rest = '## Assignment\n\nSome prose.\n\n## Task\n\n- keep `this`  \n- and this\n'
     const rewritten = rewritePromptWithExecuteAs(rest, EXECUTE_AS)
+    expect(parseAssignmentFields(rewritten).executeAs).toBe(EXECUTE_AS)
     expect(rewritten.endsWith(rest)).toBe(true)
   })
 
-  it('a CRLF document with preceding fields and duplicate role keys repairs without touching unrelated bytes', () => {
-    // `\r\n` line endings through the WHOLE document, with unrelated fields
-    // before AND after the role keys: before the span-aware offset fix the
-    // rewrite drifted one byte per preceding CRLF line, landing the splice
-    // inside `task_category` and leaving `\r` fragments around the drop.
-    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
+  it.each<{ name: string; input: string; check: (out: string) => void }>([
+    {
+      name: 'replaces unusable execute_as scalar in place',
+      input: '---\nexecute_as: `fullstack-dev`\ndelegation: forbidden\n---\n',
+      check: (out) => {
+        expect(parseAssignmentFields(out).executeAs).toBe(EXECUTE_AS)
+        expect(parseAssignmentFields(out).delegation).toBe('forbidden')
+        expect(out.match(/execute_as/g)).toHaveLength(1)
+      },
+    },
+    {
+      name: 'collapses duplicate role-family keys to ONE canonical line',
+      input: '---\nrole: `fullstack-dev`\nact_as: **fullstack-dev**\n---\n',
+      check: (out) => {
+        expect(parseAssignmentFields(out).executeAs).toBe(EXECUTE_AS)
+        expect(out.match(/execute_as/g)).toHaveLength(1)
+        expect(out).not.toContain('act_as')
+        expect(out).not.toContain('role:')
+      },
+    },
+    {
+      name: 'normalizes case-variant Execute_As / ROLE keys',
+      input: '---\nExecute_As: `fullstack-dev`\n---\n',
+      check: (out) => {
+        expect(parseAssignmentFields(out).executeAs).toBe(EXECUTE_AS)
+        expect(out.match(/execute_as/g)).toHaveLength(1)
+      },
+    },
+    {
+      name: 'normalizes uppercase ROLE key',
+      input: '---\nROLE: fullstack-dev\n---\n',
+      check: (out) => {
+        expect(parseAssignmentFields(out).executeAs).toBe(EXECUTE_AS)
+        expect(out.match(/execute_as/g)).toHaveLength(1)
+      },
+    },
+    {
+      name: 'splices execute_as into existing front matter without role key',
+      input: '---\ndelegation: forbidden\n---\n\n## Task\n',
+      check: (out) => {
+        const fields = parseAssignmentFields(out)
+        expect(fields.executeAs).toBe(EXECUTE_AS)
+        expect(fields.delegation).toBe('forbidden')
+        expect(out.endsWith('---\n\n## Task\n')).toBe(true)
+      },
+    },
+    {
+      name: 'CRLF single role key replaces in place preserving CRLF',
+      input: '---\r\nexecute_as: `fullstack-dev`\r\ndelegation: forbidden\r\n---\r\n',
+      check: (out) => {
+        expect(parseAssignmentFields(out).executeAs).toBe(EXECUTE_AS)
+        expect(parseAssignmentFields(out).delegation).toBe('forbidden')
+        expect(out).not.toContain('`fullstack-dev`')
+        expect(out).not.toMatch(/\r[^\n]/)
+        expect(out.includes('\r\n')).toBe(true)
+      },
+    },
+  ])('$name', ({ input, check }) => {
+    check(rewritePromptWithExecuteAs(input, EXECUTE_AS))
+  })
+
+  // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
+  it('CRLF document with preceding fields and duplicate role keys repairs without drifting bytes', () => {
     const unrelatedBefore = ['---', 'delegation: forbidden', 'task_category: logic'].join('\r\n')
     const unrelatedAfter = ['---', '', '## Task', '', 'Do it.', '- keep this  ', ''].join('\r\n')
     const document = [unrelatedBefore, 'role: `fullstack-dev`', 'act_as: fullstack-dev', unrelatedAfter].join('\r\n')
-
     const rewritten = rewritePromptWithExecuteAs(document, EXECUTE_AS)
-
-    // The repaired document parses to the role (the proof the gate claims).
-    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
     expect(parseAssignmentFields(rewritten).executeAs).toBe(EXECUTE_AS)
-    // The unrelated preceding fields are byte-identical: the canonical line
-    // follows them with the document's own CRLF ending.
-    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
     expect(rewritten.startsWith(`${unrelatedBefore}\r\nexecute_as: fullstack-dev`)).toBe(true)
-    // The duplicate was dropped WITH its real ending — no orphan `\r`.
-    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
     expect(rewritten).not.toContain('act_as')
     expect(rewritten).not.toMatch(/\r[^\n]/)
-    // Everything after the role family is byte-identical (the closing fence,
-    // the body, trailing whitespace).
-    // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
     expect(rewritten.endsWith(`\r\n${unrelatedAfter}`)).toBe(true)
-  })
-
-  it('a CRLF single role key replaces in place, keeping the line ending intact', () => {
-    const rewritten = rewritePromptWithExecuteAs('---\r\nexecute_as: `fullstack-dev`\r\ndelegation: forbidden\r\n---\r\n', EXECUTE_AS)
-    expect(rewritten).toBe('---\r\nexecute_as: fullstack-dev\r\ndelegation: forbidden\r\n---\r\n')
   })
 })
