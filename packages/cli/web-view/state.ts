@@ -409,23 +409,59 @@ export function resolveCollabTabAllowed(
   if (input.tab === "review") return true;
   if (input.tab !== "issues" && input.tab !== "milestones") return false;
   if (isCollabScopeLocked(input)) return false;
-  if (input.capabilities.collaboration === false) return false;
+  if (input.capabilities.collaboration !== true) return false;
   return input.tab === "issues"
-    ? input.capabilities.issues !== false
-    : input.capabilities.milestones !== false;
+    ? input.capabilities.issues === true
+    : input.capabilities.milestones === true;
 }
 
 export function resolveNavigationTabs(input: CollabGateInput): NavTab[] {
   const tabs: NavTab[] = ["review"];
   if (
     !isCollabScopeLocked(input) &&
-    input.capabilities.collaboration !== false &&
-    input.capabilities.issues !== false &&
-    input.capabilities.milestones !== false
+    input.capabilities.collaboration === true &&
+    input.capabilities.issues === true &&
+    input.capabilities.milestones === true
   ) {
     tabs.push("issues", "milestones");
   }
   return tabs;
+}
+
+export type PaneVisibility = {
+  proto: boolean;
+  markdown: boolean;
+  evidence: boolean;
+  history: boolean;
+  refusal: boolean;
+  issues: boolean;
+  milestones: boolean;
+};
+
+/** Exactly one top-level stage pane is visible for any navTab and review stageView pair. */
+export function resolvePaneVisibility(input: { navTab: string; stageView: string }): PaneVisibility {
+  const hiddenAll: PaneVisibility = {
+    proto: false,
+    markdown: false,
+    evidence: false,
+    history: false,
+    refusal: false,
+    issues: false,
+    milestones: false,
+  };
+  if (input.navTab === "issues") return { ...hiddenAll, issues: true };
+  if (input.navTab === "milestones") return { ...hiddenAll, milestones: true };
+  const key =
+    input.stageView === "markdown"
+      ? "markdown"
+      : input.stageView === "evidence"
+        ? "evidence"
+        : input.stageView === "history"
+          ? "history"
+          : input.stageView === "refusal"
+            ? "refusal"
+            : "proto";
+  return { ...hiddenAll, [key]: true };
 }
 
 export function shouldLazyLoadCollab(

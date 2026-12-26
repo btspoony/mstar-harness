@@ -176,6 +176,11 @@ export function syncProtoSlotsForPacket(
 }
 
 function ensureSlotIframe(slot: ProtoSlot): HTMLIFrameElement {
+  if (slot.iframe && !slot.iframe.isConnected) {
+    slot.iframe = null;
+    slot.currentSrc = null;
+    slot.relPath = null;
+  }
   if (slot.iframe && slot.iframe.isConnected) return slot.iframe;
   const box = $(slot.boxId);
   const pins = $(slot.pinsId);
@@ -255,6 +260,11 @@ function syncOneSlot(
       ? buildSandboxUrl(file.sandboxCapability, bundleRelative(packet, file.relPath))
       : null;
 
+  if (slot.iframe && !slot.iframe.isConnected) {
+    slot.iframe = null;
+    slot.currentSrc = null;
+    slot.relPath = null;
+  }
   slot.relPath = file?.relPath ?? null;
   const dot = $(slot.hudDotId);
   const badge = $(slot.hudBadgeId);
@@ -394,4 +404,14 @@ export function updateProtoScalesOnly(state: AppState): void {
 
 export function getProtoSlotMountCount(slot: "p1" | "p2"): number {
   return slots[slot].mountCount;
+}
+
+/** Reset persistent slot bookkeeping so isolated DOM harnesses start from clean module state. */
+export function resetProtoSlots(): void {
+  for (const key of ["p1", "p2"] as const) {
+    slots[key].iframe = null;
+    slots[key].currentSrc = null;
+    slots[key].relPath = null;
+    slots[key].mountCount = 0;
+  }
 }

@@ -12,6 +12,7 @@ import type {
   CollabMilestone,
   CollabMilestoneIssue,
   DecisionItem,
+  ProviderOnlyIssue,
 } from "./types";
 
 export type IssuesQueryParams = {
@@ -30,6 +31,7 @@ export type LoadIssuesOutcome =
       items: CollabIssue[];
       total: number;
       storeRevision?: number;
+      providerIssues: ProviderOnlyIssue[];
     }
   | { ok: true; available: false; items: []; total: 0 }
   | { ok: false; status: number; error?: string };
@@ -236,6 +238,9 @@ export async function loadIssues(params: IssuesQueryParams = {}): Promise<LoadIs
       items: body.items as CollabIssue[],
       total: typeof body.total === "number" ? body.total : body.items.length,
       ...(typeof body.storeRevision === "number" ? { storeRevision: body.storeRevision } : {}),
+      providerIssues: Array.isArray(body.providerIssues)
+        ? (body.providerIssues as ProviderOnlyIssue[])
+        : [],
     };
   } catch (error) {
     return { ok: false, status: 0, error: errorMessageOf(error) };

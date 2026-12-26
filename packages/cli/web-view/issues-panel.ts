@@ -1,7 +1,12 @@
 import { esc } from "./dom";
 import { dictionaries, type Locale } from "./locale";
 import type { IssueFilters } from "./state";
-import type { CollabIssue, CollabIssueDetail, CollabMilestone } from "./types";
+import type {
+  CollabIssue,
+  CollabIssueDetail,
+  CollabMilestone,
+  ProviderOnlyIssue,
+} from "./types";
 
 export const ISSUE_DISPOSITION_OPTIONS = [
   "all",
@@ -34,13 +39,15 @@ export type IssuesPanelOptions = {
   available?: boolean;
   loading?: boolean;
   milestones?: readonly CollabMilestone[];
+  providerIssues?: readonly ProviderOnlyIssue[];
 };
 
+/** List IssueSummary rows omit provider; unknown must never be relabeled as local. */
 export function issueProvider(issue: Pick<CollabIssue, "provider">): string {
-  return issue.provider?.trim() || "local";
+  return issue.provider?.trim() || "unknown";
 }
 
-/** Consistent local filter over loaded issues; disposition/severity also narrow the server fetch. */
+/** Local filter over list summary fields only (id, title, kind, issueRef); detail/occurrence text is not searched. */
 export function filterIssues<T extends CollabIssue>(
   items: readonly T[],
   filters: IssueFilters,
@@ -52,7 +59,22 @@ export function filterIssues<T extends CollabIssue>(
     if (filters.provider !== "all" && issueProvider(item) !== filters.provider) return false;
     if (filters.milestone !== "all" && (item.milestoneId ?? "") !== filters.milestone) return false;
     if (!q) return true;
-    return [item.id, item.title, item.kind ?? "", item.issueRef ?? "", item.impact ?? "", item.acceptance ?? ""]
+    return [item.id, item.title, item.kind ?? "", item.issueRef ?? ""]
+      .some((field) => field.toLowerCase().includes(q));
+  });
+}
+
+/** Provider-only rows lack local disposition, severity, and milestone; provider, milestone scope, and text still apply. */
+export function filterProviderOnlyIssues(
+  items: readonly ProviderOnlyIssue[],
+  filters: IssueFilters,
+): ProviderOnlyIssue[] {
+  const q = filters.query.trim().toLowerCase();
+  return items.filter((item) => {
+    if (filters.provider !== "all" && item.identity.provider !== filters.provider) return false;
+    if (filters.milestone !== "all") return false;
+    if (!q) return true;
+    return [item.identity.issueId, item.title, item.nativeStatus]
       .some((field) => field.toLowerCase().includes(q));
   });
 }
@@ -62,8 +84,9 @@ function quoteCliArg(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+/** CLI flags match mstar issue list; provider and milestone remain UI-only filters (labeled in the panel). */
 export function buildIssueListCommand(filters: Partial<IssueFilters> = {}): string {
-  const parts = ["mstar", "issue", "list"];
+  const parts: string[] = [];
   if (filters.disposition && filters.disposition !== "all") {
     parts.push("--disposition", filters.disposition);
   }
@@ -72,7 +95,13 @@ export function buildIssueListCommand(filters: Partial<IssueFilters> = {}): stri
   }
   const query = filters.query?.trim();
   if (query) parts.push("--query", query);
-  return parts.map(quoteCliArg).join(" ");
+  const flags = parts.map(quoteCliArg).join(" ");
+  const suffix = flags ? ` ${flags}` : "";
+  if (filters.disposition === "all") {
+    const dispositions = ISSUE_DISPOSITION_OPTIONS.filter((d) => d !== "all").join(" ");
+    return `for d in ${dispositions}; do mstar issue list --disposition "$d"${suffix}; done`;
+  }
+  return `mstar issue list${suffix}`;
 }
 
 export function buildIssueShowCommand(id: string): string {
@@ -96,10 +125,12 @@ export function renderIssuesPanel(options: IssuesPanelOptions): string {
   const dict = dictionaries[options.locale];
   const details = options.details ?? {};
   const filtered = filterIssues(options.items, options.filters);
+  const filteredProviderOnly = filterProviderOnlyIssues(options.providerIssues ?? [], options.filters);
 
   const providerSet = new Set<string>();
   for (const item of options.items) providerSet.add(issueProvider(item));
   for (const detail of Object.values(details)) providerSet.add(issueProvider(detail));
+  for (const item of options.providerIssues ?? []) providerSet.add(item.identity.provider);
   if (options.filters.provider !== "all") providerSet.add(options.filters.provider);
   const providerValues = ["all", ...Array.from(providerSet).sort()];
 
@@ -123,8 +154,9 @@ export function renderIssuesPanel(options: IssuesPanelOptions): string {
   ].join("");
 
   const listCmd = buildIssueListCommand(options.filters);
+  const matchedCount = filtered.length + filteredProviderOnly.length;
   const countText = dict.issuesMatchCount
-    .replace("{count}", String(filtered.length))
+    .replace("{count}", String(matchedCount))
     .replace("{total}", String(options.total));
 
   const filterBar = `<div class="collab-box collab-filters">
@@ -149,9 +181,23 @@ export function renderIssuesPanel(options: IssuesPanelOptions): string {
       <p class="collab-muted">${esc(dict.issuesUnavailableBody)}</p>
       <button type="button" class="btn btn-sm" data-retry-issues="1">${esc(dict.retryLoad)}</button>
     </div>`;
-  } else if (filtered.length === 0) {
+  } else if (matchedCount === 0) {
     body = `<div class="collab-box collab-muted" data-collab-state="empty">${esc(dict.noIssues)}</div>`;
   } else {
+    const providerOnlyCards = filteredProviderOnly
+      .map(
+        (item) => `<article class="collab-box issue-card provider-only-card" data-provider-only="${esc(item.identity.provider)}" data-provider-issue-id="${esc(item.identity.issueId)}">
+          <div class="issue-row">
+            <span class="mono collab-muted issue-id">${esc(item.identity.issueId)}</span>
+            <span class="issue-title">${esc(item.title)}</span>
+            <span class="issue-badges">
+              <span class="pill pill-neutral">${esc(item.nativeStatus)}</span>
+              <span class="pill pill-neutral">${esc(item.identity.provider)}</span>
+            </span>
+          </div>
+        </article>`,
+      )
+      .join("");
     body = filtered
       .map((item) => {
         const detail = details[item.id];
@@ -201,6 +247,7 @@ export function renderIssuesPanel(options: IssuesPanelOptions): string {
         </article>`;
       })
       .join("");
+    body = providerOnlyCards + body;
   }
 
   return `<div class="collab-panel" data-panel="issues">

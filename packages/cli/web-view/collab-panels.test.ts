@@ -15,8 +15,10 @@ import {
   linkedMilestoneIssues,
   renderMilestonesPanel,
 } from "./milestones-panel";
+import type { IssueSummary, ProviderOnlyIssue } from "../../engine/src/kernel/contracts";
+import { createCollabLoader } from "./collab-loader";
 import { createDefaultIssueFilters, type IssueFilters } from "./state";
-import type { CollabIssue, CollabIssueDetail, CollabMilestone, CollabMilestoneIssue } from "./types";
+import type { CollabIssue, CollabIssueDetail, CollabMilestone, CollabMilestoneIssue, WorkbenchAppState } from "./types";
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -80,18 +82,71 @@ describe("Issues read-only filters and CLI command generation", () => {
     expect(filterIssues(ISSUES, filtersOf({ disposition: "all", query: "  ALPHA " })).map((i) => i.id)).toEqual(["ISS-1"]);
     expect(filterIssues(ISSUES, filtersOf({ disposition: "all", query: "iss-4" })).map((i) => i.id)).toEqual(["ISS-4"]);
     expect(filterIssues(ISSUES, filtersOf({ disposition: "resolved", provider: "local" }))).toEqual([]);
-    expect(issueProvider(ISSUES[3]!)).toBe("local");
+    expect(issueProvider(ISSUES[3]!)).toBe("unknown");
   });
 
-  test("builds read-only mstar issue list and show commands with safe shell quoting", () => {
+  test("CLI list command matches mstar issue list semantics including all dispositions", () => {
     expect(buildIssueListCommand()).toBe("mstar issue list");
-    expect(buildIssueListCommand({ disposition: "all", severity: "all", query: "  " })).toBe("mstar issue list");
+    expect(buildIssueListCommand({ disposition: "open" })).toBe("mstar issue list --disposition open");
     expect(
       buildIssueListCommand({ disposition: "open", severity: "high", query: "cache miss" }),
     ).toBe("mstar issue list --disposition open --severity high --query 'cache miss'");
     expect(buildIssueListCommand({ query: "owner's note" })).toBe("mstar issue list --query 'owner'\\''s note'");
     expect(buildIssueShowCommand("ISS-1")).toBe("mstar issue show --id ISS-1");
     expect(buildIssueShowCommand("issue 7")).toBe("mstar issue show --id 'issue 7'");
+
+    const allCmd = buildIssueListCommand({ disposition: "all", severity: "high", provider: "github", milestone: "m-1" });
+    expect(allCmd).not.toContain("--provider");
+    expect(allCmd).not.toContain("--milestone");
+    const probe = Bun.spawnSync(["sh", "-c", `mstar() { printf '%s\\n' "CALL:mstar $*"; }; ${allCmd}`]);
+    expect(probe.exitCode).toBe(0);
+    const invocations = probe.stdout.toString().trim().split("\n");
+    const covered = invocations.map((line) => line.match(/--disposition (\S+)/)?.[1]).sort();
+    expect(covered).toEqual(["duplicate", "obsolete", "open", "resolved", "superseded", "waived"]);
+    for (const line of invocations) {
+      expect(line.startsWith("CALL:mstar issue list --disposition ")).toBe(true);
+      expect(line).toContain("--severity high");
+    }
+
+    expect(dictionaries.en.issueListCliLabel).toContain("UI only");
+    expect(dictionaries.zh.issueListCliLabel).toContain("界面生效");
+    const panel = renderIssuesPanel({
+      locale: "en",
+      items: ISSUES,
+      total: 4,
+      filters: filtersOf({ disposition: "all", provider: "github" }),
+    });
+    expect(panel).toContain(esc(dictionaries.en.issueListCliLabel));
+    expect(panel).not.toContain('data-copy-cmd="mstar issue list"');
+    expectReadOnlyMarkup(panel);
+  });
+
+  test("search placeholder and query contract cover list summary fields only, never content", () => {
+    expect(dictionaries.en.queryPlaceholder.toLowerCase()).toContain("title");
+    expect(dictionaries.en.queryPlaceholder.toLowerCase()).toContain("id");
+    expect(dictionaries.en.queryPlaceholder.toLowerCase()).not.toContain("content");
+    expect(dictionaries.zh.queryPlaceholder).toContain("标题");
+    expect(dictionaries.zh.queryPlaceholder).toContain("编号");
+    expect(dictionaries.zh.queryPlaceholder).not.toContain("内容");
+
+    const withDetailOnlyText: CollabIssue[] = [
+      {
+        id: "ISS-50", title: "Summary title", kind: "risk", issueRef: "GH-50",
+        severity: "low", disposition: "open",
+        impact: "occurrence-impact-only-token", acceptance: "acceptance-criteria-only-token",
+      },
+    ];
+    expect(filterIssues(withDetailOnlyText, filtersOf({ disposition: "all", query: "summary title" }))).toHaveLength(1);
+    expect(filterIssues(withDetailOnlyText, filtersOf({ disposition: "all", query: "gh-50" }))).toHaveLength(1);
+    expect(filterIssues(withDetailOnlyText, filtersOf({ disposition: "all", query: "risk" }))).toHaveLength(1);
+    expect(filterIssues(withDetailOnlyText, filtersOf({ disposition: "all", query: "occurrence-impact-only-token" }))).toEqual([]);
+    expect(filterIssues(withDetailOnlyText, filtersOf({ disposition: "all", query: "acceptance-criteria-only-token" }))).toEqual([]);
+
+    const html = renderIssuesPanel({
+      locale: "en", items: withDetailOnlyText, total: 1, filters: filtersOf({ query: "occurrence-impact-only-token" }),
+    });
+    expect(html).toContain(`placeholder="${esc(dictionaries.en.queryPlaceholder)}"`);
+    expect(html).toContain('data-collab-state="empty"');
   });
 });
 
@@ -168,6 +223,119 @@ describe("Issues panel HTML states and read-only boundary", () => {
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
     expect(html).not.toContain('onmouseover="x"');
     expectReadOnlyMarkup(html);
+  });
+
+  test("handles real IssueSummary rows without provider as unknown and renders provider-only rows read-only", async () => {
+    const realSummary: IssueSummary = {
+      id: "ISS-201",
+      title: "Summary without provider",
+      kind: "bug",
+      severity: "high",
+      disposition: "open",
+      registeredAt: null,
+      lastActivity: null,
+      revision: 1,
+      milestoneId: null,
+      issueRef: "GH-201",
+    };
+    expect("provider" in realSummary).toBe(false);
+    expect(issueProvider(realSummary)).toBe("unknown");
+    expect(filterIssues([realSummary], filtersOf({ disposition: "all", provider: "unknown" }))).toHaveLength(1);
+    expect(filterIssues([realSummary], filtersOf({ disposition: "all", provider: "local" }))).toHaveLength(0);
+    expect(filterIssues([realSummary], filtersOf({ disposition: "all", provider: "github" }))).toHaveLength(0);
+
+    const providerOnly: ProviderOnlyIssue[] = [
+      {
+        kind: "provider-only",
+        issueRef: null,
+        title: 'Remote <script>alert("p")</script> title',
+        nativeStatus: "In Progress",
+        providerUpdatedAt: "2026-12-26T00:00:00Z",
+        identity: { provider: "linear", workspaceId: "w", teamId: "t", projectId: "p", issueId: 'LIN"42' },
+      },
+      {
+        kind: "provider-only",
+        issueRef: null,
+        title: "Remote github issue",
+        nativeStatus: "open",
+        providerUpdatedAt: "2026-12-26T01:00:00Z",
+        identity: { provider: "github", owner: "o", repo: "r", repositoryId: "repo-1", issueId: "77" },
+      },
+    ];
+
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          available: true,
+          items: [realSummary],
+          total: 1,
+          storeRevision: 4,
+          providerIssues: providerOnly,
+        }),
+        { status: 200 },
+      )) as typeof fetch;
+    const outcome = await loadIssues({ disposition: "open", limit: 200 });
+    expect(outcome).toMatchObject({ ok: true, available: true });
+    if (!outcome.ok || !outcome.available) throw new Error("expected available issues outcome");
+    expect(outcome.providerIssues).toHaveLength(2);
+    expect(outcome.providerIssues[0]!.identity.issueId).toBe('LIN"42');
+
+    const loaderState = {
+      apiMode: true,
+      navTab: "issues",
+      issueFilters: filtersOf({ disposition: "open" }),
+      collabIssues: [],
+      providerIssues: [],
+      issuesLoaded: false,
+      issuesLoading: false,
+      issuesLoadedKey: null,
+      collabMilestones: [],
+      milestoneIssues: [],
+      unassignedIssues: 0,
+      milestonesLoaded: false,
+      milestonesLoading: false,
+      issuesTotal: 0,
+    } as unknown as WorkbenchAppState;
+    const gate = { scopeMode: "all", pathname: "/", capabilities: { collaboration: true, issues: true, milestones: true } };
+    const loader = createCollabLoader({ state: loaderState, getGateInput: () => gate });
+    await loader.ensureIssuesLoaded();
+    expect(loaderState.collabIssues.map((i) => i.id)).toEqual(["ISS-201"]);
+    expect(loaderState.providerIssues).toHaveLength(2);
+    expect(loaderState.issuesLoaded).toBe(true);
+    expect(issueProvider(loaderState.collabIssues[0]!)).toBe("unknown");
+
+    const html = renderIssuesPanel({
+      locale: "en",
+      items: loaderState.collabIssues,
+      providerIssues: loaderState.providerIssues,
+      total: loaderState.issuesTotal,
+      filters: filtersOf({ disposition: "all" }),
+    });
+    expect(html).toContain('value="unknown"');
+    expect(html).not.toContain('data-provider-only="local"');
+    expect(html).toContain('data-provider-only="linear"');
+    expect(html).toContain('data-provider-issue-id="LIN&quot;42"');
+    expect(html).toContain('data-provider-issue-id="77"');
+    expect(html).toContain("Remote &lt;script&gt;alert(&quot;p&quot;)&lt;/script&gt; title");
+    expect(html).not.toContain("<script>alert");
+    expect(html).toContain("Summary without provider");
+    const providerOnlySection = html.slice(html.indexOf('data-provider-only="linear"'), html.indexOf('data-issue-id='));
+    expect(providerOnlySection).not.toContain("<button");
+    expect(providerOnlySection).not.toContain("data-toggle-issue");
+    expect(providerOnlySection).toContain("In Progress");
+    expect(providerOnlySection).toContain("linear");
+    expectReadOnlyMarkup(html);
+
+    const linearFiltered = renderIssuesPanel({
+      locale: "en",
+      items: loaderState.collabIssues,
+      providerIssues: loaderState.providerIssues,
+      total: loaderState.issuesTotal,
+      filters: filtersOf({ disposition: "all", provider: "linear" }),
+    });
+    expect(linearFiltered).toContain("Remote &lt;script&gt;alert");
+    expect(linearFiltered).not.toContain("Remote github issue");
+    expect(linearFiltered).not.toContain('data-issue-id="ISS-201"');
   });
 });
 

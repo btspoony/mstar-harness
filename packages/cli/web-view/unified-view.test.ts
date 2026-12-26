@@ -1,25 +1,28 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { loadIssues, loadMilestones } from "./api";
 import { assertOffline } from "./build";
+import { createCollabLoader } from "./collab-loader";
 import { dictionaries } from "./locale";
 import { renderNavigationSeg } from "./navigation";
 import {
   getProtoSlotMountCount,
   renderProtoStage,
+  resetProtoSlots,
   shouldReuseIframeSlot,
   syncProtoSlotsForPacket,
 } from "./stage-proto";
 import {
+  createDefaultIssueFilters,
   parsePacketsResponse,
   planCollabTabSwitch,
   resolveCollabTabAllowed,
   resolveNavigationTabs,
+  resolvePaneVisibility,
   shouldLazyLoadCollab,
   type ViewCapabilities,
 } from "./state";
-import type { AppState, PacketItem } from "./types";
+import type { AppState, PacketItem, WorkbenchAppState } from "./types";
 
 const webViewDir = import.meta.dir;
 const ALL_CAPS: ViewCapabilities = { collaboration: true, issues: true, milestones: true };
@@ -71,6 +74,30 @@ describe("OD-004 navigation gating and lazy-load policy", () => {
     }
   });
 
+  test("exported collab gates fail closed when capabilities are empty or partial", () => {
+    for (const capabilities of [
+      {},
+      { collaboration: true },
+      { collaboration: true, issues: true },
+      { issues: true, milestones: true },
+      { collaboration: false, issues: true, milestones: true },
+    ]) {
+      expect(resolveNavigationTabs({ scopeMode: "all", locked: false, pathname: "/", capabilities })).toEqual(["review"]);
+    }
+    for (const capabilities of [{}, { collaboration: true }, { issues: true, milestones: true }]) {
+      expect(resolveCollabTabAllowed({ scopeMode: "all", pathname: "/", tab: "issues", capabilities })).toBe(false);
+      expect(resolveCollabTabAllowed({ scopeMode: "all", pathname: "/", tab: "milestones", capabilities })).toBe(false);
+    }
+    expect(
+      resolveCollabTabAllowed({
+        scopeMode: "all",
+        pathname: "/",
+        tab: "issues",
+        capabilities: { collaboration: true, issues: true },
+      }),
+    ).toBe(true);
+  });
+
   test("per-tab capabilities gate issues and milestones independently", () => {
     const onlyIssues = { collaboration: true, issues: true, milestones: false };
     expect(resolveCollabTabAllowed({ scopeMode: "all", pathname: "/", tab: "issues", capabilities: onlyIssues })).toBe(true);
@@ -88,47 +115,74 @@ describe("OD-004 navigation gating and lazy-load policy", () => {
     expect(shouldLazyLoadCollab("milestones", { milestonesLoaded: true })).toBe(false);
   });
 
-  test("OD-004 switches issue zero HTTP requests while allowed tabs lazy-load once across switches", async () => {
+  test("production tab-switch orchestration issues zero HTTP requests under OD-004 and lazy-loads once when allowed", async () => {
     const calls: Array<{ url: string; method: string }> = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      calls.push({ url: String(input), method: init?.method ?? "GET" });
-      return new Response(JSON.stringify({ available: false, items: [], total: 0 }), {
+      const url = String(input);
+      calls.push({ url, method: init?.method ?? "GET" });
+      const body = url.startsWith("/api/milestones")
+        ? { available: true, milestones: [], issues: [], unassignedIssues: 0 }
+        : { available: true, items: [], total: 0, storeRevision: 1 };
+      return new Response(JSON.stringify(body), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
     }) as typeof fetch;
 
+    const makeState = () =>
+      ({
+        apiMode: true,
+        navTab: "review",
+        issueFilters: createDefaultIssueFilters(),
+        collabIssues: [],
+        providerIssues: [],
+        issuesLoaded: false,
+        issuesLoading: false,
+        issuesLoadedKey: null,
+        collabMilestones: [],
+        milestoneIssues: [],
+        unassignedIssues: 0,
+        milestonesLoaded: false,
+        milestonesLoading: false,
+        issuesTotal: 0,
+      }) as unknown as WorkbenchAppState;
+
     const od004Scopes = [
       { scopeMode: "target", locked: false, pathname: "/", capabilities: { collaboration: true, issues: false, milestones: false } },
+      { scopeMode: "target", locked: false, pathname: "/", capabilities: ALL_CAPS },
       { scopeMode: "bundle", locked: false, pathname: "/", capabilities: NO_CAPS },
-      { scopeMode: "all", locked: true, pathname: "/p/notes/a/b.md", capabilities: ALL_CAPS },
+      { scopeMode: "bundle", locked: false, pathname: "/", capabilities: ALL_CAPS },
+      { scopeMode: "all", locked: true, pathname: "/", capabilities: ALL_CAPS },
       { scopeMode: "all", locked: false, pathname: "/p/notes/a/b.md", capabilities: ALL_CAPS },
+      { scopeMode: "all", locked: false, pathname: "/", capabilities: { ...ALL_CAPS, collaboration: false } },
+      { scopeMode: "all", locked: false, pathname: "/", capabilities: {} },
     ];
     for (const input of od004Scopes) {
-      for (const requested of ["issues", "milestones", "issues", "review"]) {
-        const plan = planCollabTabSwitch({ ...input, tab: requested });
-        expect(plan.tab).toBe("review");
-        if (plan.fetchIssues) await loadIssues();
-        if (plan.fetchMilestones) await loadMilestones();
+      const state = makeState();
+      const loader = createCollabLoader({ state, getGateInput: () => input });
+      for (const requested of ["issues", "milestones", "issues", "review", "issues"]) {
+        const next = await loader.switchTab(requested);
+        expect(next).toBe("review");
+        expect(state.navTab).toBe("review");
       }
     }
     expect(calls).toHaveLength(0);
 
     const open = { scopeMode: "all", locked: false, pathname: "/", capabilities: ALL_CAPS };
-    let cache = { issuesLoaded: false, milestonesLoaded: false };
-    for (const tab of ["issues", "issues", "milestones", "milestones", "review", "issues", "milestones"]) {
-      const plan = planCollabTabSwitch({ ...open, tab, ...cache });
-      if (plan.fetchIssues) {
-        await loadIssues({ limit: 200 });
-        cache = { ...cache, issuesLoaded: true };
-      }
-      if (plan.fetchMilestones) {
-        await loadMilestones();
-        cache = { ...cache, milestonesLoaded: true };
-      }
+    const openState = makeState();
+    const openLoader = createCollabLoader({ state: openState, getGateInput: () => open });
+    for (const tab of ["issues", "issues", "review", "issues"]) {
+      await openLoader.switchTab(tab);
+    }
+    expect(calls).toEqual([{ url: "/api/issues?disposition=open&limit=200", method: "GET" }]);
+    expect(openState.issuesLoaded).toBe(true);
+    expect(openState.collabIssues).toEqual([]);
+
+    for (const tab of ["milestones", "milestones", "review", "milestones", "issues"]) {
+      await openLoader.switchTab(tab);
     }
     expect(calls).toEqual([
-      { url: "/api/issues?limit=200", method: "GET" },
+      { url: "/api/issues?disposition=open&limit=200", method: "GET" },
       { url: "/api/milestones", method: "GET" },
     ]);
   });
@@ -166,6 +220,27 @@ describe("parsePacketsResponse scope and capabilities metadata", () => {
     if (legacy.kind !== "api") throw new Error("expected api outcome");
     expect(legacy.capabilities.collaboration).toBe(false);
     expect(resolveCollabTabAllowed({ scopeMode: "all", pathname: "/", capabilities: legacy.capabilities, tab: "issues" })).toBe(false);
+  });
+});
+
+describe("stage pane visibility across navTab and stageView", () => {
+  test("exactly one top-level pane is visible for every navTab x stageView combination", () => {
+    const navTabs = ["review", "issues", "milestones"];
+    const stageViews = ["proto", "markdown", "evidence", "history", "refusal"];
+    for (const navTab of navTabs) {
+      for (const stageView of stageViews) {
+        const visibility = resolvePaneVisibility({ navTab, stageView });
+        const visible = Object.entries(visibility)
+          .filter(([, isVisible]) => isVisible)
+          .map(([key]) => key);
+        expect(visible).toHaveLength(1);
+        const expectedKey = navTab !== "review" ? navTab : stageView;
+        expect(visible).toEqual([expectedKey]);
+        expect(visibility.proto).toBe(navTab === "review" && stageView === "proto");
+        expect(visibility.issues).toBe(navTab === "issues");
+        expect(visibility.milestones).toBe(navTab === "milestones");
+      }
+    }
   });
 });
 
@@ -276,6 +351,7 @@ function makeFakeNode(tagName: string, id = ""): FakeNode {
 
 describe("prototype iframe preservation across tab, theme, locale, and note switches", () => {
   test("pane visibility switching never remounts or reloads the prototype iframe", () => {
+    resetProtoSlots();
     const nodes = new Map<string, FakeNode>();
     const created: FakeNode[] = [];
     const get = (id: string) => {
@@ -341,23 +417,41 @@ describe("prototype iframe preservation across tab, theme, locale, and note swit
         state.theme = theme;
         state.locale = locale;
         state.draftNote.set("notes:demo::approve", `note for ${navTab}-${theme}-${locale}`);
-        get("proto-grid-surface").hidden = navTab !== "review";
         renderProtoStage(state, packet);
         expect(get("box-p2").querySelector("iframe.proto-iframe")).toBe(iframeBefore);
         expect(getProtoSlotMountCount("p2")).toBe(initialP2Mount);
         expect(getProtoSlotMountCount("p1")).toBe(initialP1Mount);
         expect(iframeBefore!.src).toBe(srcBefore);
       }
+
+      const attached = get("box-p2").querySelector("iframe.proto-iframe")!;
+      const beforeDetachMounts = getProtoSlotMountCount("p2");
+      get("box-p2").children = get("box-p2").children.filter((c) => c !== attached);
+      attached.parentElement = null;
+      attached.isConnected = false;
+      attached.src = "";
+
+      renderProtoStage(state, packet);
+      const remounted = get("box-p2").querySelector("iframe.proto-iframe");
+      expect(remounted).not.toBeNull();
+      expect(remounted).not.toBe(attached);
+      expect(remounted!.isConnected).toBe(true);
+      expect(remounted!.src.length).toBeGreaterThan(0);
+      expect(remounted!.src).toBe(srcBefore);
+      expect(getProtoSlotMountCount("p2")).toBeGreaterThan(beforeDetachMounts);
     } finally {
       for (const node of created) {
         if (node.tagName === "IFRAME") {
-          node.isConnected = false;
-          node.src = "";
           if (node.parentElement) {
             node.parentElement.children = node.parentElement.children.filter((c) => c !== node);
           }
+          node.parentElement = null;
+          node.isConnected = false;
+          node.src = "";
         }
       }
+      nodes.clear();
+      resetProtoSlots();
     }
   });
 });

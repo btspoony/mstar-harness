@@ -244,6 +244,7 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
 .collab-cli-row .btn { flex: none; }
 .collab-cli-caption { margin-top: var(--ms-space-2); }
 .issue-card { padding: 0; overflow: hidden; }
+.provider-only-card .issue-row:hover { background: transparent; }
 .issue-row {
   width: 100%;
   display: flex;

@@ -6,6 +6,7 @@ import type {
   ViewRoot,
 } from "../../engine/src/domains/view/types";
 import type { ClientPacket } from "../../commands/src/view/decisions";
+import type { ProviderOnlyIssue } from "../../engine/src/kernel/contracts";
 import type {
   DeeplinkRoute,
   IssueFilters,
@@ -17,6 +18,8 @@ import type {
   ViewScope,
 } from "./state";
 import type { Locale } from "./locale";
+
+export type { ProviderOnlyIssue };
 
 export type PacketItem = ClientPacket & {
   approvedCount?: number;
@@ -135,6 +138,7 @@ export type CollabViewState = {
   lockedScope: boolean;
   capabilities: ViewCapabilities;
   collabIssues: CollabIssue[];
+  providerIssues: ProviderOnlyIssue[];
   collabMilestones: CollabMilestone[];
   milestoneIssues: CollabMilestoneIssue[];
   unassignedIssues: number;

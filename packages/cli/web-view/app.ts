@@ -10,11 +10,10 @@ import {
   loadDecisions,
   loadDocument,
   loadIssueDetail,
-  loadIssues,
-  loadMilestones,
   postDecision,
   type SseController,
 } from "./api";
+import { createCollabLoader } from "./collab-loader";
 import {
   buildResolveMemoCommand,
   createSelfWriteWindow,
@@ -25,7 +24,7 @@ import {
   supersedeDecision,
 } from "./decisions";
 import { renderDecisionDock, placeDockShell } from "./decision-dock";
-import { ISSUE_DISPOSITION_OPTIONS, renderIssuesPanel } from "./issues-panel";
+import { renderIssuesPanel } from "./issues-panel";
 import {
   $,
   autoGrowTextarea,
@@ -77,13 +76,13 @@ import {
   nextPendingDecision,
   parseDeeplinkLocation,
   pickArtifactFirstFile,
-  planCollabTabSwitch,
   reconcileViewRefresh,
   removePin,
   resolveExpandSidebarForBundle,
   resolveInitialTheme,
   resolveCollabTabAllowed,
   resolveNavigationTabs,
+  resolvePaneVisibility,
   shouldShowBackToAll,
   stripTokenFromSearch,
   type NavTab,
@@ -92,7 +91,6 @@ import {
   type ProtoWidth,
 } from "./state";
 import type {
-  CollabIssue,
   DecisionItem,
   PacketItem,
   PopoverId,
@@ -190,6 +188,7 @@ const state: WorkbenchAppState = {
   lockedScope: false,
   capabilities: { collaboration: false, issues: false, milestones: false },
   collabIssues: [],
+  providerIssues: [],
   collabMilestones: [],
   milestoneIssues: [],
   unassignedIssues: 0,
@@ -218,12 +217,7 @@ let copyLinkTimer: ReturnType<typeof setTimeout> | undefined;
 let copyOrcheTimer: ReturnType<typeof setTimeout> | undefined;
 let curtainDragging = false;
 let lastFocusBeforeOverlay: HTMLElement | null = null;
-let issuesFetchSeq = 0;
-let loadingIssuesKey: string | null = null;
 let navSegHtmlCache = "";
-
-type CachedIssuePage = { items: CollabIssue[]; total: number };
-const issuesPageCache = new Map<string, CachedIssuePage>();
 
 function navGateInput() {
   return {
@@ -242,19 +236,6 @@ function isCollabTabAllowed(tab: "issues" | "milestones"): boolean {
   return resolveCollabTabAllowed({ ...navGateInput(), tab }) && allowedNavTabs().includes(tab);
 }
 
-function currentIssueServerParams(): {
-  disposition?: string;
-  severity?: string;
-  limit: number;
-} {
-  const filters = state.issueFilters;
-  return {
-    ...(filters.disposition !== "all" ? { disposition: filters.disposition } : {}),
-    ...(filters.severity !== "all" ? { severity: filters.severity } : {}),
-    limit: 200,
-  };
-}
-
 function renderIssuesPane(): void {
   const pane = $("pane-issues");
   const active = document.activeElement as HTMLInputElement | null;
@@ -265,6 +246,7 @@ function renderIssuesPane(): void {
   pane.innerHTML = renderIssuesPanel({
     locale: state.locale,
     items: state.collabIssues,
+    providerIssues: state.providerIssues,
     total: state.issuesTotal,
     filters: state.issueFilters,
     expandedIssueId: state.expandedIssueId,
@@ -299,97 +281,12 @@ function renderMilestonesPane(): void {
   });
 }
 
-function applyIssuePageToState(page: CachedIssuePage, available: boolean, key: string): void {
-  state.collabIssues = page.items;
-  state.issuesTotal = page.total;
-  state.issuesAvailable = available;
-  state.issuesLoaded = true;
-  state.issuesLoadedKey = key;
-}
-
-async function ensureIssuesLoaded(force = false): Promise<void> {
-  if (!isCollabTabAllowed("issues") || !state.apiMode) return;
-  const params = currentIssueServerParams();
-  const key = JSON.stringify(params);
-  if (!force) {
-    const cached = issuesPageCache.get(key);
-    if (cached && state.issuesLoadedKey !== key) {
-      applyIssuePageToState(cached, true, key);
-      if (state.navTab === "issues") renderIssuesPane();
-      return;
-    }
-    if (state.issuesLoaded && state.issuesLoadedKey === key) return;
-    if (state.issuesLoading && loadingIssuesKey === key) return;
-  }
-
-  const seq = ++issuesFetchSeq;
-  state.issuesLoading = true;
-  loadingIssuesKey = key;
-  if (state.navTab === "issues") renderIssuesPane();
-
-  let page: CachedIssuePage | null = null;
-  if (params.disposition === undefined) {
-    const results = await Promise.all(
-      ISSUE_DISPOSITION_OPTIONS.filter((d) => d !== "all").map((disposition) =>
-        loadIssues({ ...params, disposition }),
-      ),
-    );
-    if (results.every((r) => r.ok && r.available)) {
-      const byId = new Map<string, CollabIssue>();
-      let total = 0;
-      for (const r of results) {
-        if (!r.ok || !r.available) continue;
-        total += r.total;
-        for (const item of r.items) byId.set(item.id, item);
-      }
-      page = { items: Array.from(byId.values()), total };
-    }
-  } else {
-    const result = await loadIssues(params);
-    if (result.ok && result.available) {
-      page = { items: result.items, total: result.total };
-    }
-  }
-
-  if (seq !== issuesFetchSeq) return;
-  state.issuesLoading = false;
-  if (loadingIssuesKey === key) loadingIssuesKey = null;
-
-  if (page) {
-    issuesPageCache.set(key, page);
-    applyIssuePageToState(page, true, key);
-  } else {
-    state.collabIssues = [];
-    state.issuesTotal = 0;
-    state.issuesAvailable = false;
-    state.issuesLoaded = true;
-    state.issuesLoadedKey = key;
-  }
-  if (state.navTab === "issues") renderIssuesPane();
-}
-
-async function ensureMilestonesLoaded(force = false): Promise<void> {
-  if (!isCollabTabAllowed("milestones") || !state.apiMode) return;
-  if (!force && (state.milestonesLoaded || state.milestonesLoading)) return;
-  state.milestonesLoading = true;
-  if (state.navTab === "milestones") renderMilestonesPane();
-
-  const result = await loadMilestones();
-  state.milestonesLoading = false;
-  state.milestonesLoaded = true;
-  if (result.ok && result.available) {
-    state.milestonesAvailable = true;
-    state.collabMilestones = result.milestones;
-    state.milestoneIssues = result.issues;
-    state.unassignedIssues = result.unassignedIssues;
-  } else {
-    state.milestonesAvailable = false;
-    state.collabMilestones = [];
-    state.milestoneIssues = [];
-    state.unassignedIssues = 0;
-  }
-  if (state.navTab === "milestones") renderMilestonesPane();
-}
+const collabLoader = createCollabLoader({
+  state,
+  getGateInput: navGateInput,
+  renderIssues: renderIssuesPane,
+  renderMilestones: renderMilestonesPane,
+});
 
 async function ensureIssueDetailLoaded(id: string): Promise<void> {
   if (!id || state.issueDetail[id] || !isCollabTabAllowed("issues") || !state.apiMode) return;
@@ -410,18 +307,7 @@ async function ensureIssueDetailLoaded(id: string): Promise<void> {
 }
 
 function setNavTab(next: NavTab): void {
-  const plan = planCollabTabSwitch({
-    ...navGateInput(),
-    tab: next,
-    issuesLoaded: state.issuesLoaded,
-    milestonesLoaded: state.milestonesLoaded,
-    issuesLoading: state.issuesLoading,
-    milestonesLoading: state.milestonesLoading,
-  });
-  state.navTab = plan.tab;
-  renderAll();
-  if (plan.tab === "issues") void ensureIssuesLoaded();
-  if (plan.tab === "milestones") void ensureMilestonesLoaded();
+  void collabLoader.switchTab(next, () => renderAll());
 }
 
 function t(): Record<string, string> {
@@ -877,26 +763,25 @@ function renderStage(): void {
     state.stageView = "refusal";
   }
 
-  protoSurface.hidden = state.stageView !== "proto";
-  mdPane.hidden = state.stageView !== "markdown";
-  evPane.hidden = state.stageView !== "evidence";
-  histPane.hidden = state.stageView !== "history";
-  refusalPane.hidden = state.stageView !== "refusal";
+  const activeNavTab =
+    state.navTab !== "review" && isCollabTabAllowed(state.navTab) ? state.navTab : "review";
+  const visibility = resolvePaneVisibility({ navTab: activeNavTab, stageView: state.stageView });
+  protoSurface.hidden = !visibility.proto;
+  mdPane.hidden = !visibility.markdown;
+  evPane.hidden = !visibility.evidence;
+  histPane.hidden = !visibility.history;
+  refusalPane.hidden = !visibility.refusal;
   const issuesPane = $("pane-issues");
   const milestonesPane = $("pane-milestones");
+  issuesPane.hidden = !visibility.issues;
+  milestonesPane.hidden = !visibility.milestones;
 
-  if (state.navTab !== "review") {
-    const issuesActive = state.navTab === "issues" && isCollabTabAllowed("issues");
-    const milestonesActive = state.navTab === "milestones" && isCollabTabAllowed("milestones");
-    issuesPane.hidden = !issuesActive;
-    milestonesPane.hidden = !milestonesActive;
-    if (issuesActive) renderIssuesPane();
-    if (milestonesActive) renderMilestonesPane();
+  if (activeNavTab !== "review") {
+    if (visibility.issues) renderIssuesPane();
+    if (visibility.milestones) renderMilestonesPane();
     renderProtoStage(state, pkt);
     return;
   }
-  issuesPane.hidden = true;
-  milestonesPane.hidden = true;
 
   if (state.stageView === "refusal" && state.refusal) {
     renderRefusalPane(state.refusal);
@@ -1477,15 +1362,15 @@ function bindEvents(): void {
       state.issueFilters = createDefaultIssueFilters();
       state.expandedIssueId = null;
       renderIssuesPane();
-      void ensureIssuesLoaded();
+      void collabLoader.ensureIssuesLoaded();
       return;
     }
     if (closest("[data-retry-issues]")) {
-      void ensureIssuesLoaded(true);
+      void collabLoader.ensureIssuesLoaded(true);
       return;
     }
     if (closest("[data-retry-milestones]")) {
-      void ensureMilestonesLoaded(true);
+      void collabLoader.ensureMilestonesLoaded(true);
       return;
     }
     const milestoneIssuesBtn = closest("[data-milestone-issues]");
@@ -1887,7 +1772,7 @@ function bindEvents(): void {
       const key = el.dataset.issueFilter;
       state.issueFilters = { ...state.issueFilters, [key]: el.value };
       renderIssuesPane();
-      if (key === "disposition" || key === "severity") void ensureIssuesLoaded();
+      if (key === "disposition" || key === "severity") void collabLoader.ensureIssuesLoaded();
       return;
     }
     if (el.id === "split-doc-select") {
