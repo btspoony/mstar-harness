@@ -332,19 +332,23 @@ type UsageEnvelope = Extract<CommandEnvelope, { status: "usage" }>;
 
 function planCompleteHintEnvelope(argv: readonly string[], usage: UsageEnvelope): UsageEnvelope {
   const tokens = argv.slice(2).filter((token) => token !== "--");
-  if (tokens[0] !== "plan" || tokens[1] !== "complete") return usage;
+  const verb = tokens[1];
+  if (tokens[0] !== "plan" || verb !== "complete") return usage;
+  const invoked = ["mstar", tokens[0], verb].join(" ");
+  const suggestion = ["mstar", tokens[0], "done"].join(" ");
+  const suggestionHelp = `${suggestion} --help`;
   const existingDetails = usage.details !== undefined && typeof usage.details === "object" && !Array.isArray(usage.details)
     ? usage.details as Record<string, unknown>
     : {};
   return {
     ...usage,
-    message: "`mstar plan complete` is not a command; use `mstar plan done`.",
+    message: `\`${invoked}\` is not a command; use \`${suggestion}\`.`,
     details: {
       ...existingDetails,
-      helpRoute: "mstar plan done --help",
-      recovery: "Run `mstar plan done --help` for the required arguments and evidence file, then complete the plan with `mstar plan done`.",
+      helpRoute: suggestionHelp,
+      recovery: `Run \`${suggestionHelp}\` for the required arguments and evidence file, then complete the plan with \`${suggestion}\`.`,
     },
-    next: [["mstar", "plan", "done", "--help"]],
+    next: [["mstar", tokens[0], "done", "--help"]],
   };
 }
 

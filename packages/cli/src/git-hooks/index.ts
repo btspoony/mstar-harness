@@ -1,8 +1,23 @@
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  rmdirSync,
+  statSync,
+  writeFileSync,
+  type Stats,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { renderPreCommitScript, renderPrePushScript } from "./scripts";
+import { renderForwarderScript, renderPreCommitScript, renderPrePushScript } from "./scripts";
 
 export const MSTAR_HOOKS_REL = ".mstar/hooks";
 export const HOOK_NAMES = ["pre-commit", "pre-push"] as const;
@@ -13,6 +28,7 @@ export type GitHooksState = {
   previousHooksPath: string | null;
   previousHooksPathWasLocal: boolean;
   chainedHooksPath: string | null;
+  forwardedHooks: string[];
 };
 
 export type HookScriptStatus = {
@@ -27,6 +43,8 @@ export type GitHooksInstallResult = {
   hooksDir: string;
   previousHooksPath: string | null;
   chainedHooksPath: string | null;
+  forwardedHooks: string[];
+  worktrees: string[];
   scripts: string[];
 };
 
@@ -136,6 +154,54 @@ function expandHome(value: string): string {
   return value;
 }
 
+function lstatIfExists(filePath: string): Stats | null {
+  try {
+    return lstatSync(filePath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw error;
+  }
+}
+
+function symlinkRefusal(filePath: string, label: string): Error {
+  return new Error(`Refusing to use symlinked ${label}: ${filePath}. Recovery: remove the symlink and re-run 'mstar setup --hooks'.`);
+}
+
+function assertNotSymlink(filePath: string, label: string): void {
+  const stat = lstatIfExists(filePath);
+  if (stat?.isSymbolicLink()) throw symlinkRefusal(filePath, label);
+}
+
+function assertSafeHooksLayout(repoRoot: string): string {
+  const mstarDir = path.join(repoRoot, ".mstar");
+  const hooksDir = path.join(mstarDir, "hooks");
+  const mstarStat = lstatIfExists(mstarDir);
+  if (mstarStat !== null) {
+    if (mstarStat.isSymbolicLink()) throw symlinkRefusal(mstarDir, ".mstar directory");
+    if (!mstarStat.isDirectory()) {
+      throw new Error(`Cannot use mstar Git hooks: ${mstarDir} is not a directory. Recovery: move or remove that path, then re-run 'mstar setup --hooks'.`);
+    }
+  }
+  const hooksStat = lstatIfExists(hooksDir);
+  if (hooksStat !== null) {
+    if (hooksStat.isSymbolicLink()) throw symlinkRefusal(hooksDir, ".mstar/hooks directory");
+    if (!hooksStat.isDirectory()) {
+      throw new Error(`Cannot use mstar Git hooks: ${hooksDir} is not a directory. Recovery: move or remove that path, then re-run 'mstar setup --hooks'.`);
+    }
+  }
+  return hooksDir;
+}
+
+function assertSafeFileDestination(filePath: string, label: string): void {
+  const stat = lstatIfExists(filePath);
+  if (stat === null) return;
+  if (stat.isSymbolicLink()) throw symlinkRefusal(filePath, label);
+  if (!stat.isFile()) {
+    throw new Error(`Refusing to replace non-regular ${label}: ${filePath}. Recovery: move or remove that path, then re-run 'mstar setup --hooks'.`);
+  }
+}
+
 function isExecutableFile(filePath: string): boolean {
   try {
     if (!statSync(filePath).isFile()) return false;
@@ -147,8 +213,39 @@ function isExecutableFile(filePath: string): boolean {
 }
 
 function scriptStatus(filePath: string): HookScriptStatus {
-  const present = existsSync(filePath);
-  return { present, executable: present && isExecutableFile(filePath) };
+  const stat = lstatIfExists(filePath);
+  if (stat === null || !stat.isFile()) return { present: false, executable: false };
+  try {
+    accessSync(filePath, constants.X_OK);
+    return { present: true, executable: true };
+  } catch {
+    return { present: true, executable: false };
+  }
+}
+
+function listHookNames(dir: string): string[] {
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((name) => {
+      if (name.startsWith(".") || name.endsWith(".sample")) return false;
+      return isExecutableFile(path.join(dir, name));
+    })
+    .sort();
+}
+
+function resolveChainedDir(repoRoot: string, chainedHooksPath: string): string {
+  return path.isAbsolute(chainedHooksPath) ? chainedHooksPath : path.resolve(repoRoot, chainedHooksPath);
+}
+
+function listOtherHooks(repoRoot: string, chainedHooksPath: string | null): string[] {
+  if (chainedHooksPath === null) return [];
+  const dir = resolveChainedDir(repoRoot, chainedHooksPath);
+  return listHookNames(dir).filter((name) => name !== "pre-commit" && name !== "pre-push");
 }
 
 function detectDefaultHooksDir(repoRoot: string, env?: NodeJS.ProcessEnv): string | null {
@@ -157,38 +254,64 @@ function detectDefaultHooksDir(repoRoot: string, env?: NodeJS.ProcessEnv): strin
   const rel = result.stdout.trim();
   if (rel === "") return null;
   const abs = path.resolve(repoRoot, rel);
-  for (const hook of HOOK_NAMES) {
-    if (isExecutableFile(path.join(abs, hook))) return rel;
+  return listHookNames(abs).length > 0 ? abs : null;
+}
+
+function listWorktreeRoots(repoRoot: string, env?: NodeJS.ProcessEnv): string[] {
+  const result = runGit(repoRoot, ["worktree", "list", "--porcelain"], env);
+  const seen = new Set<string>();
+  const roots: string[] = [];
+  const add = (root: string) => {
+    const resolved = path.resolve(root);
+    let key = resolved;
+    try {
+      key = realpathSync(resolved);
+    } catch {}
+    if (seen.has(key)) return;
+    seen.add(key);
+    roots.push(resolved);
+  };
+  if (existsSync(repoRoot)) add(repoRoot);
+  if (result.status === 0) {
+    for (const line of result.stdout.split(/\r?\n/)) {
+      if (!line.startsWith("worktree ")) continue;
+      const root = line.slice("worktree ".length).trim();
+      if (root !== "" && existsSync(root)) add(root);
+    }
   }
-  return null;
+  if (roots.length === 0) roots.push(path.resolve(repoRoot));
+  return roots;
 }
 
 function readState(hooksDir: string): GitHooksState | null {
+  const statePath = path.join(hooksDir, STATE_FILE);
+  const stat = lstatIfExists(statePath);
+  if (stat === null || !stat.isFile()) return null;
   try {
-    const parsed = JSON.parse(readFileSync(path.join(hooksDir, STATE_FILE), "utf8")) as Partial<GitHooksState> | null;
+    const parsed = JSON.parse(readFileSync(statePath, "utf8")) as Partial<GitHooksState> | null;
     if (parsed === null || typeof parsed !== "object") return null;
+    const forwarded = Array.isArray(parsed.forwardedHooks)
+      ? parsed.forwardedHooks.filter((entry): entry is string => typeof entry === "string" && entry !== "")
+      : [];
     return {
       version: 1,
       previousHooksPath: typeof parsed.previousHooksPath === "string" ? parsed.previousHooksPath : null,
       previousHooksPathWasLocal: parsed.previousHooksPathWasLocal === true,
       chainedHooksPath: typeof parsed.chainedHooksPath === "string" ? parsed.chainedHooksPath : null,
+      forwardedHooks: forwarded,
     };
   } catch {
     return null;
   }
 }
 
-function writeHookScript(filePath: string, content: string): void {
-  writeFileSync(filePath, content, { encoding: "utf8", mode: 0o755 });
-  chmodSync(filePath, 0o755);
-}
-
 export function installGitHooks(repoRoot: string, options: GitHooksOptions = {}): GitHooksInstallResult {
   const env = options.env;
-  const hooksDir = path.join(repoRoot, MSTAR_HOOKS_REL);
+  const rootHooksDir = assertSafeHooksLayout(repoRoot);
+  assertNotSymlink(path.join(rootHooksDir, STATE_FILE), "hook state file");
   const localHooksPath = readConfigHooksPath(repoRoot, true, env);
   const effectiveHooksPath = localHooksPath ?? readConfigHooksPath(repoRoot, false, env);
-  let state = readState(hooksDir);
+  let state = readState(rootHooksDir);
   if (!(isMstarHooksPath(repoRoot, effectiveHooksPath) && state !== null)) {
     let previousHooksPath = effectiveHooksPath;
     if (previousHooksPath !== null && isMstarHooksPath(repoRoot, previousHooksPath)) previousHooksPath = null;
@@ -203,69 +326,174 @@ export function installGitHooks(repoRoot: string, options: GitHooksOptions = {})
       previousHooksPath,
       previousHooksPathWasLocal: previousHooksPath !== null && localHooksPath !== null,
       chainedHooksPath,
+      forwardedHooks: [],
     };
   }
   const dryRun = options.dryRun === true;
+  const worktrees = listWorktreeRoots(repoRoot, env);
   if (!dryRun) {
-    setLocalHooksPath(repoRoot, MSTAR_HOOKS_REL, env, "Could not install mstar Git hooks");
-    mkdirSync(hooksDir, { recursive: true });
-    writeHookScript(path.join(hooksDir, "pre-commit"), renderPreCommitScript({ chainedHooksPath: state.chainedHooksPath }));
-    writeHookScript(path.join(hooksDir, "pre-push"), renderPrePushScript({ chainedHooksPath: state.chainedHooksPath }));
-    writeFileSync(path.join(hooksDir, STATE_FILE), `${JSON.stringify(state, null, 2)}\n`, "utf8");
+    const backups: Array<{ filePath: string; existed: boolean; content?: Buffer; mode?: number }> = [];
+    const createdDirs: string[] = [];
+    const backup = (filePath: string) => {
+      if (backups.some((entry) => entry.filePath === filePath)) return;
+      const stat = lstatIfExists(filePath);
+      if (stat === null) backups.push({ filePath, existed: false });
+      else backups.push({ filePath, existed: true, content: readFileSync(filePath), mode: stat.mode & 0o777 });
+    };
+    const ensureDir = (dir: string) => {
+      const stat = lstatIfExists(dir);
+      if (stat === null) {
+        mkdirSync(dir);
+        createdDirs.push(dir);
+        return;
+      }
+      if (stat.isSymbolicLink()) throw symlinkRefusal(dir, "hook directory");
+      if (!stat.isDirectory()) throw new Error(`Cannot create hook directory ${dir}: path is not a directory.`);
+    };
+    const writeTracked = (filePath: string, content: string, mode: number, label: string) => {
+      assertSafeFileDestination(filePath, label);
+      backup(filePath);
+      writeFileSync(filePath, content, { encoding: "utf8", mode });
+      chmodSync(filePath, mode);
+    };
+    const removeTracked = (filePath: string, label: string) => {
+      assertSafeFileDestination(filePath, label);
+      if (lstatIfExists(filePath) === null) return;
+      backup(filePath);
+      rmSync(filePath, { force: true });
+    };
+    const rollback = () => {
+      for (const entry of [...backups].reverse()) {
+        try {
+          if (entry.existed) {
+            writeFileSync(entry.filePath, entry.content!);
+            if (entry.mode !== undefined) chmodSync(entry.filePath, entry.mode);
+          } else {
+            rmSync(entry.filePath, { force: true });
+          }
+        } catch {}
+      }
+      for (const dir of [...createdDirs].reverse()) {
+        try {
+          rmdirSync(dir);
+        } catch {}
+      }
+    };
+    try {
+      for (const worktreeRoot of worktrees) {
+        const hooksDir = assertSafeHooksLayout(worktreeRoot);
+        const oldState = readState(hooksDir);
+        const forwardedHooks = listOtherHooks(worktreeRoot, state.chainedHooksPath);
+        if (forwardedHooks.length > 0 && state.chainedHooksPath === null) {
+          throw new Error("Cannot forward previous hooks without a chained hooks directory.");
+        }
+        const worktreeState: GitHooksState = { ...state, forwardedHooks };
+        ensureDir(path.join(worktreeRoot, ".mstar"));
+        ensureDir(hooksDir);
+        for (const oldHook of oldState?.forwardedHooks ?? []) {
+          if ((HOOK_NAMES as readonly string[]).includes(oldHook) || forwardedHooks.includes(oldHook)) continue;
+          removeTracked(path.join(hooksDir, oldHook), "forwarded hook");
+        }
+        writeTracked(path.join(hooksDir, "pre-commit"), renderPreCommitScript({ chainedHooksPath: state.chainedHooksPath }), 0o755, "pre-commit hook");
+        writeTracked(path.join(hooksDir, "pre-push"), renderPrePushScript({ chainedHooksPath: state.chainedHooksPath }), 0o755, "pre-push hook");
+        for (const hookName of forwardedHooks) {
+          writeTracked(path.join(hooksDir, hookName), renderForwarderScript(hookName, state.chainedHooksPath!), 0o755, `forwarded ${hookName} hook`);
+        }
+        writeTracked(path.join(hooksDir, STATE_FILE), `${JSON.stringify(worktreeState, null, 2)}\n`, 0o644, "hook state file");
+      }
+      setLocalHooksPath(repoRoot, MSTAR_HOOKS_REL, env, "Could not install mstar Git hooks");
+    } catch (error) {
+      try {
+        if (localHooksPath !== null) {
+          setLocalHooksPath(repoRoot, localHooksPath, env, "Could not restore repo-local core.hooksPath");
+        } else {
+          unsetLocalHooksPath(repoRoot, env, "Could not restore repo-local core.hooksPath");
+        }
+      } catch {}
+      rollback();
+      throw error;
+    }
   }
   return {
     action: dryRun ? "would-install" : "installed",
     repoRoot,
     hooksPath: MSTAR_HOOKS_REL,
-    hooksDir,
+    hooksDir: rootHooksDir,
     previousHooksPath: state.previousHooksPath,
     chainedHooksPath: state.chainedHooksPath,
+    forwardedHooks: listOtherHooks(repoRoot, state.chainedHooksPath),
+    worktrees,
     scripts: [...HOOK_NAMES],
   };
 }
 
 export function uninstallGitHooks(repoRoot: string, options: GitHooksOptions = {}): GitHooksUninstallResult {
   const env = options.env;
-  const hooksDir = path.join(repoRoot, MSTAR_HOOKS_REL);
+  const rootHooksDir = assertSafeHooksLayout(repoRoot);
+  assertNotSymlink(path.join(rootHooksDir, STATE_FILE), "hook state file");
   const localHooksPath = readConfigHooksPath(repoRoot, true, env);
   const globalHooksPath = readGlobalHooksPath(repoRoot, env);
-  const state = readState(hooksDir);
-  const scriptsPresent = HOOK_NAMES.filter((name) => existsSync(path.join(hooksDir, name)));
-  const statePresent = existsSync(path.join(hooksDir, STATE_FILE));
+  const worktrees = listWorktreeRoots(repoRoot, env);
+  const rootState = readState(rootHooksDir);
+  const worktreeStates = new Map<string, GitHooksState | null>();
+  const scriptsPresent = new Set<string>();
+  let statePresent = false;
+  for (const worktreeRoot of worktrees) {
+    const hooksDir = assertSafeHooksLayout(worktreeRoot);
+    assertNotSymlink(path.join(hooksDir, STATE_FILE), "hook state file");
+    const state = readState(hooksDir);
+    worktreeStates.set(worktreeRoot, state);
+    const names = new Set<string>([...HOOK_NAMES, ...(state?.forwardedHooks ?? [])]);
+    for (const name of names) {
+      const filePath = path.join(hooksDir, name);
+      assertNotSymlink(filePath, `${name} hook`);
+      if (existsSync(filePath)) scriptsPresent.add(name);
+    }
+    if (existsSync(path.join(hooksDir, STATE_FILE))) statePresent = true;
+  }
   const mstarConfigured = isMstarHooksPath(repoRoot, localHooksPath);
-  if (!mstarConfigured && scriptsPresent.length === 0 && !statePresent) {
-    return { action: "unchanged", repoRoot, restoredHooksPath: state?.previousHooksPath ?? null, removedScripts: [] };
+  if (!mstarConfigured && scriptsPresent.size === 0 && !statePresent) {
+    return { action: "unchanged", repoRoot, restoredHooksPath: rootState?.previousHooksPath ?? null, removedScripts: [] };
   }
   if (globalHooksPath !== null && isMstarHooksPath(repoRoot, globalHooksPath)) {
     throw globalMstarHooksRefusal(globalHooksPath);
   }
   if (options.dryRun === true) {
-    return { action: "would-uninstall", repoRoot, restoredHooksPath: state?.previousHooksPath ?? null, removedScripts: [...scriptsPresent] };
+    return { action: "would-uninstall", repoRoot, restoredHooksPath: rootState?.previousHooksPath ?? null, removedScripts: [...scriptsPresent] };
   }
   if (mstarConfigured) {
-    if (state !== null && state.previousHooksPath !== null && state.previousHooksPathWasLocal) {
-      setLocalHooksPath(repoRoot, state.previousHooksPath, env, "Could not restore repo-local core.hooksPath");
+    if (rootState !== null && rootState.previousHooksPath !== null && rootState.previousHooksPathWasLocal) {
+      setLocalHooksPath(repoRoot, rootState.previousHooksPath, env, "Could not restore repo-local core.hooksPath");
     } else {
       unsetLocalHooksPath(repoRoot, env, "Could not unset repo-local core.hooksPath");
     }
   }
-  for (const name of [...HOOK_NAMES, STATE_FILE]) {
-    rmSync(path.join(hooksDir, name), { force: true });
+  for (const worktreeRoot of worktrees) {
+    const hooksDir = path.join(worktreeRoot, MSTAR_HOOKS_REL);
+    const state = worktreeStates.get(worktreeRoot);
+    const names = new Set<string>([...HOOK_NAMES, STATE_FILE, ...(state?.forwardedHooks ?? [])]);
+    for (const name of names) {
+      const filePath = path.join(hooksDir, name);
+      assertNotSymlink(filePath, `${name} hook`);
+      rmSync(filePath, { force: true });
+    }
+    try {
+      rmdirSync(hooksDir);
+    } catch {}
   }
-  try {
-    rmdirSync(hooksDir);
-  } catch {}
   return {
     action: "uninstalled",
     repoRoot,
-    restoredHooksPath: state?.previousHooksPath ?? null,
+    restoredHooksPath: rootState?.previousHooksPath ?? null,
     removedScripts: [...scriptsPresent],
   };
 }
 
 export function checkGitHooks(repoRoot: string, options: GitHooksCheckOptions = {}): GitHooksCheck {
   const env = options.env;
-  const hooksDir = path.join(repoRoot, MSTAR_HOOKS_REL);
+  const hooksDir = assertSafeHooksLayout(repoRoot);
+  assertNotSymlink(path.join(hooksDir, STATE_FILE), "hook state file");
+  for (const name of HOOK_NAMES) assertNotSymlink(path.join(hooksDir, name), `${name} hook`);
   const localHooksPath = readConfigHooksPath(repoRoot, true, env);
   const effectiveHooksPath = localHooksPath ?? readConfigHooksPath(repoRoot, false, env);
   const state = readState(hooksDir);

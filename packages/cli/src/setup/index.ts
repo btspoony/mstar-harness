@@ -1,7 +1,10 @@
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { HOST_PRESENCE_BINARIES } from "../adapters/host-presence";
 import { checkGitHooks, installGitHooks, resolveGitRoot, uninstallGitHooks, type GitHooksCheck } from "../git-hooks";
+import { SUPPORTED_TARGETS, type Target } from "../types";
 
 export type SetupLevel = "core" | "full";
 export type SetupCheckStatus = "pass" | "fail" | "missing";
@@ -45,8 +48,6 @@ export type SetupReport = {
   checks: SetupCheck[];
 };
 
-const SETUP_HOSTS = ["omp", "agy", "codex", "dsh"] as const;
-
 function resolveSetupCwd(explicit: string | undefined): string {
   if (explicit !== undefined && explicit.trim() !== "") return path.resolve(explicit);
   const pinned = process.env.MSTAR_CLI_PROJECT_ROOT;
@@ -70,48 +71,96 @@ function binaryOnPath(binary: string): boolean {
   return false;
 }
 
-function hostMarkers(host: (typeof SETUP_HOSTS)[number], repoRoot: string | null, home: string): string[] {
+function hostMarkers(host: Target, repoRoot: string | null, home: string): string[] {
   const markers: string[] = [];
-  if (repoRoot !== null) {
-    if (host === "omp") markers.push(path.join(repoRoot, ".omp"));
-    if (host === "agy") markers.push(path.join(repoRoot, ".agents", "agents"));
-    if (host === "codex") markers.push(path.join(repoRoot, ".codex"));
-    if (host === "dsh") markers.push(path.join(repoRoot, ".dsh"));
-  }
-  if (host === "omp") {
-    markers.push(path.join(home, ".omp"));
-    const xdgDataHome = process.env.XDG_DATA_HOME?.trim();
-    if (xdgDataHome) markers.push(path.join(xdgDataHome, "omp"));
-  } else if (host === "agy") {
-    markers.push(path.join(home, ".gemini", "config", "plugins", "morning-star-harness"));
-    markers.push(path.join(home, ".gemini", "config", "agents"));
-  } else if (host === "codex") {
-    markers.push(path.join(home, ".codex"));
-  } else if (host === "dsh") {
-    const dshHome = process.env.DSH_HOME?.trim();
-    markers.push(dshHome ? dshHome : path.join(home, ".dsh"));
+  const addProject = (...segments: string[]) => {
+    if (repoRoot !== null) markers.push(path.join(repoRoot, ...segments));
+  };
+  switch (host) {
+    case "opencode":
+      addProject("opencode.json");
+      markers.push(path.join(home, ".config", "opencode", "opencode.json"));
+      break;
+    case "cursor":
+      addProject(".cursor-plugin");
+      addProject(".cursor");
+      markers.push(path.join(home, ".cursor"));
+      break;
+    case "codex":
+      addProject(".codex");
+      markers.push(path.join(home, ".codex"));
+      break;
+    case "zcode":
+      addProject(".zcode");
+      markers.push(path.join(home, ".zcode"));
+      break;
+    case "omp":
+      addProject(".omp");
+      markers.push(path.join(home, ".omp"));
+      {
+        const xdgDataHome = process.env.XDG_DATA_HOME?.trim();
+        if (xdgDataHome) markers.push(path.join(xdgDataHome, "omp"));
+      }
+      break;
+    case "dsh":
+      addProject(".dsh");
+      {
+        const dshHome = process.env.DSH_HOME?.trim();
+        markers.push(dshHome ? dshHome : path.join(home, ".dsh"));
+      }
+      break;
+    case "kimi":
+      addProject(".kimi");
+      {
+        const kimiHome = process.env.KIMI_CODE_HOME?.trim();
+        markers.push(kimiHome ? kimiHome : path.join(home, ".kimi-code"));
+      }
+      break;
+    case "agy":
+      addProject(".agents", "agents");
+      markers.push(path.join(home, ".gemini", "config", "plugins", "morning-star-harness"));
+      markers.push(path.join(home, ".gemini", "config", "agents"));
+      break;
   }
   return markers;
 }
 
 function detectHosts(repoRoot: string | null, home: string): HostDetection[] {
-  return SETUP_HOSTS.map((host) => {
+  return SUPPORTED_TARGETS.map((host) => {
     const markers = hostMarkers(host, repoRoot, home);
-    const detected = markers.some((marker) => existsSync(marker)) || binaryOnPath(host);
+    const binary = HOST_PRESENCE_BINARIES[host];
+    const detected = markers.some((marker) => existsSync(marker)) || (binary !== undefined && binaryOnPath(binary));
     return { host, detected, markers };
   });
 }
 
-function gitignoreCoversMstar(content: string): boolean {
+function gitCheckIgnoreStatus(repoRoot: string, target: string): number | null {
+  const result = spawnSync("git", ["-C", repoRoot, "check-ignore", "-q", target], { encoding: "utf8" });
+  return result.status;
+}
+
+function gitignoreCoversMstar(repoRoot: string): boolean {
+  if (gitCheckIgnoreStatus(repoRoot, ".mstar/") !== 0) return false;
+  let content: string;
+  try {
+    content = readFileSync(path.join(repoRoot, ".gitignore"), "utf8");
+  } catch {
+    return false;
+  }
   for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
-    if (line === "" || line.startsWith("#") || line.startsWith("!")) continue;
-    const normalized = line.replace(/^\/+/, "").replace(/\/+$/, "");
-    if (normalized === ".mstar" || normalized === ".mstar/*" || normalized === ".mstar/**" || normalized === "**/.mstar") {
-      return true;
+    if (!line.startsWith("!")) continue;
+    let pattern = line.slice(1).trim();
+    if (pattern === "") continue;
+    pattern = pattern.replace(/^\/+/, "");
+    if (!(pattern === ".mstar" || pattern.startsWith(".mstar/") || pattern === "**/.mstar" || pattern.startsWith("**/.mstar/"))) {
+      continue;
     }
+    if (pattern.includes("*")) continue;
+    const probe = pattern.endsWith("/") ? pattern : `${pattern}/`;
+    if (gitCheckIgnoreStatus(repoRoot, probe) === 1) return false;
   }
-  return false;
+  return true;
 }
 
 function emptyHooksCheck(repoRoot: string): GitHooksCheck {
@@ -171,13 +220,10 @@ function buildChecks(input: {
     const gitignorePath = path.join(repoRoot, ".gitignore");
     if (!existsSync(gitignorePath)) {
       checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "missing", ".gitignore not found.", "Create `.gitignore` and add `.mstar/`."));
+    } else if (gitignoreCoversMstar(repoRoot)) {
+      checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "pass", ".gitignore effectively ignores .mstar/.", null));
     } else {
-      const content = readFileSync(gitignorePath, "utf8");
-      if (gitignoreCoversMstar(content)) {
-        checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "pass", ".gitignore covers .mstar/.", null));
-      } else {
-        checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "fail", ".gitignore does not cover .mstar/.", "Add `.mstar/` to `.gitignore` (for example: `printf '.mstar/\\n' >> .gitignore`)."));
-      }
+      checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "fail", ".gitignore does not effectively ignore .mstar/.", "Add `.mstar/` to `.gitignore` (for example: `printf '.mstar/\\n' >> .gitignore`)."));
     }
   }
 
@@ -197,9 +243,10 @@ function buildChecks(input: {
 
   if (level === "full") {
     const detected = hosts.filter((entry) => entry.detected).map((entry) => entry.host);
+    const supported = SUPPORTED_TARGETS.join(", ");
     checks.push(detected.length > 0
       ? check("host", "Supported host detected", "pass", `Detected hosts: ${detected.join(", ")}.`, null)
-      : check("host", "Supported host detected", "missing", "No supported host (omp, agy, codex, dsh) detected.", "Install one supported host (omp, agy, codex, or dsh) or run `mstar init --target <host>`."));
+      : check("host", "Supported host detected", "missing", `No supported host (${supported}) detected.`, `Install one supported host (${supported}) or run \`mstar init --target <host>\`.`));
   }
 
   return checks;
