@@ -538,8 +538,10 @@ function assertPrototypeRevisionMatches(
   sourceKey: "existing_prototype_revision" | "plan_prototype_revision",
   recordedRevision: string,
   requestedRevision: string | undefined,
+  options: { allowExistingUpdate?: boolean } = {},
 ): void {
   if (requestedRevision === undefined) return;
+  if (sourceKey === "existing_prototype_revision" && options.allowExistingUpdate === true) return;
   const conflicts =
     sourceKey === "existing_prototype_revision"
       ? isPinnedPrototypeRevision(recordedRevision)
@@ -831,14 +833,22 @@ function resolveVerificationLang(
   }).process;
 }
 
+const DIGEST_GOAL_CONTRACT_MAX_CHARS = 160;
+
+function summarizeGoalContractForDigest(manifest: VerificationManifest): string {
+  if (manifest.goal_contract === null || manifest.goal_contract.trim() === "") return "N/A";
+  const flattened = manifest.goal_contract.replace(/\s+/g, " ").trim();
+  if (flattened.length <= DIGEST_GOAL_CONTRACT_MAX_CHARS) return flattened;
+  const summary = `${flattened.slice(0, DIGEST_GOAL_CONTRACT_MAX_CHARS - 3).trimEnd()}...`;
+  const pointer = manifest.plan_path.trim() !== "" ? manifest.plan_path : "manifest.json goal_contract";
+  return `${summary} (full: ${pointer})`;
+}
+
 function renderDigest(manifest: VerificationManifest, lang: ProcessLanguage = "en"): string {
   const isZh = lang === "zh";
   const openCount = manifest.memos.filter((m) => m.status === "open").length;
   const pairedCount = countPairedAttempts(manifest);
-  const goalContractSummary =
-    manifest.goal_contract === null || manifest.goal_contract.trim() === ""
-      ? "N/A"
-      : manifest.goal_contract.replace(/\r?\n/g, " ").trim();
+  const goalContractSummary = summarizeGoalContractForDigest(manifest);
   const lines: string[] = [
     isZh
       ? `# \u9A8C\u8BC1\u6458\u8981\uFF1A${manifest.workflow_id}`
@@ -1021,11 +1031,17 @@ function inspectObservationFile(
   return { resolvedPath, content, warnings };
 }
 
+function nestedEvidencePlanId(harnessRoot: string, workflowId: string, evidenceRoot: string): string | null {
+  const topLevelEvidenceRoot = join(resolve(harnessRoot), "evidence", safeComponent(workflowId, "workflowId"));
+  return evidenceRoot === topLevelEvidenceRoot ? null : basename(evidenceRoot);
+}
+
 function formatMemoFile(
   manifest: VerificationManifest,
   memo: VerificationMemo,
   attempt: VerificationAttempt,
   lang: ProcessLanguage = "en",
+  nestedPlanId: string | null = null,
 ): string {
   const isZh = lang === "zh";
   const title = isZh
@@ -1035,7 +1051,7 @@ function formatMemoFile(
     : memo.verdict === "goal-or-assumption-break"
       ? `Owner Escalation Card ${memo.memo_id}`
       : `Steering Memo ${memo.memo_id}`;
-  const planHint = manifest.plan_id !== manifest.workflow_id ? ` --plan ${manifest.plan_id}` : "";
+  const planHint = nestedPlanId !== null ? ` --plan ${nestedPlanId}` : "";
   const lines = [
     "---",
     `memo_id: ${memo.memo_id}`,
@@ -1616,6 +1632,7 @@ export function initVerification(input: InitVerificationInput): InitVerification
           "existing_prototype_revision",
           existing.prototype_revision,
           prototypeRevision,
+          { allowExistingUpdate: true },
         );
         const nextPrototypeRevision =
           prototypeRevision !== undefined
@@ -1914,6 +1931,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
         "existing_prototype_revision",
         manifest.prototype_revision,
         prototypeRevision,
+        { allowExistingUpdate: manifest.plan_path.trim() === "" },
       );
     } else if (planState !== null) {
       const initialBase = resolveBaseState(null, validatedBase, isPaired);
@@ -2147,6 +2165,7 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
         "existing_prototype_revision",
         manifest.prototype_revision,
         prototypeRevision,
+        { allowExistingUpdate: manifest.plan_path.trim() === "" },
       );
       if (
         (prototypeRevision !== undefined || prototypeFile !== undefined) &&
@@ -2286,7 +2305,10 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
         created_at: now,
         resolved_at: null,
       };
-      writeFileAtomic(memoPath, formatMemoFile(manifest, memo, attempt, lang));
+      writeFileAtomic(
+        memoPath,
+        formatMemoFile(manifest, memo, attempt, lang, nestedEvidencePlanId(input.harnessRoot, input.workflowId, paths.evidenceRoot)),
+      );
       manifest.memos.push(memo);
       message = formatChannelMessage(manifest, memo, attempt, lang);
     }

@@ -1,0 +1,217 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  VerificationError,
+  buildVerificationPacket,
+  initVerification,
+  inspectVerification,
+  recordVerification,
+  resolveSteeringMemo,
+} from "../src/domains/workflow/verification.js";
+
+const TEMP_DIRS: string[] = [];
+let savedProcessLang: string | undefined;
+
+function makeTempDir(label: string): string {
+  const dir = mkdtempSync(join(tmpdir(), `mstar-verify-${label}-`));
+  TEMP_DIRS.push(dir);
+  return dir;
+}
+
+beforeEach(() => {
+  savedProcessLang = process.env.MSTAR_PROCESS_LANG;
+  process.env.MSTAR_PROCESS_LANG = "en";
+});
+
+afterEach(() => {
+  if (savedProcessLang === undefined) delete process.env.MSTAR_PROCESS_LANG;
+  else process.env.MSTAR_PROCESS_LANG = savedProcessLang;
+  while (TEMP_DIRS.length > 0) rmSync(TEMP_DIRS.pop()!, { recursive: true, force: true });
+});
+
+function writeText(filePath: string, content: string): string {
+  mkdirSync(join(filePath, ".."), { recursive: true });
+  writeFileSync(filePath, content, "utf8");
+  return filePath;
+}
+
+function readManifestFile(manifestPath: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+}
+
+describe("ad-hoc verification fixes (I-001582)", () => {
+  test("ad-hoc prototype updates sync prototype_revision across manifest and digest on init, packet, and record paths", () => {
+    const harness = makeTempDir("adhoc-proto-sync");
+    const protoA = writeText(join(harness, "proto", "a.html"), "<main>A</main>\n");
+    const protoB = writeText(join(harness, "proto", "b.html"), "<main>B</main>\n");
+
+    const initWf = "wf-adhoc-init-sync";
+    const first = initVerification({ harnessRoot: harness, workflowId: initWf, prototypeFile: protoA, prototypeRevision: "p1", cwd: harness });
+    expect(readManifestFile(first.manifest_path).prototype_revision).toBe("p1");
+    expect(readFileSync(first.digest_path, "utf8")).toContain("- prototype_revision: p1");
+
+    const updated = initVerification({ harnessRoot: harness, workflowId: initWf, prototypeRevision: "p3", cwd: harness });
+    expect(updated.manifest.prototype_revision).toBe("p3");
+    expect(readManifestFile(updated.manifest_path)).toMatchObject({ prototype_revision: "p3", prototype_file: protoA });
+    expect(readFileSync(updated.digest_path, "utf8")).toContain("- prototype_revision: p3");
+
+    const fileUpdated = initVerification({ harnessRoot: harness, workflowId: initWf, prototypeFile: protoB, prototypeRevision: "p3", cwd: harness });
+    expect(readManifestFile(fileUpdated.manifest_path)).toMatchObject({ prototype_revision: "p3", prototype_file: protoB });
+    expect(readFileSync(fileUpdated.digest_path, "utf8")).toContain("- prototype_revision: p3");
+
+    const fileOnly = initVerification({ harnessRoot: harness, workflowId: initWf, prototypeFile: protoA, cwd: harness });
+    expect(readManifestFile(fileOnly.manifest_path)).toMatchObject({ prototype_revision: "p3", prototype_file: protoA });
+    expect(readFileSync(fileOnly.digest_path, "utf8")).toContain("- prototype_revision: p3");
+
+    const packetWf = "wf-adhoc-packet-sync";
+    initVerification({ harnessRoot: harness, workflowId: packetWf, prototypeFile: protoA, prototypeRevision: "p1", cwd: harness });
+    const packet = buildVerificationPacket({ harnessRoot: harness, workflowId: packetWf, cp: "CP1", observationText: "clean", prototypeRevision: "p3" });
+    expect(packet.prototype_revision).toBe("p3");
+    const packetStatus = inspectVerification({ harnessRoot: harness, workflowId: packetWf });
+    expect(readManifestFile(packetStatus.manifest_path)).toMatchObject({ prototype_revision: "p3" });
+    expect(readFileSync(packetStatus.digest_path, "utf8")).toContain("- prototype_revision: p3");
+
+    const recordWf = "wf-adhoc-record-sync";
+    initVerification({ harnessRoot: harness, workflowId: recordWf, prototypeFile: protoA, prototypeRevision: "p1", cwd: harness });
+    recordVerification({ harnessRoot: harness, workflowId: recordWf, cp: "CP1", cpSha: "sha-r1", verdict: "on-track", prototypeFile: protoB, prototypeRevision: "p3", cwd: harness });
+    const recordStatus = inspectVerification({ harnessRoot: harness, workflowId: recordWf });
+    expect(readManifestFile(recordStatus.manifest_path)).toMatchObject({ prototype_revision: "p3", prototype_file: protoB });
+    expect(readFileSync(recordStatus.digest_path, "utf8")).toContain("- prototype_revision: p3");
+  });
+
+  test("digest bounds multi-line goal_contract while preserving the full contract in manifest.json", () => {
+    const harness = makeTempDir("digest-goal-bound");
+    const firstLine = "Goal summary line for digest.";
+    const tailMarker = "TAIL_SENTINEL_GOAL_CONTRACT";
+    const goalContract = `${firstLine}\n${"additional contract detail line\n".repeat(20)}\n${tailMarker}`;
+    const init = initVerification({ harnessRoot: harness, workflowId: "wf-goal-bound", goal: goalContract, cwd: harness });
+
+    expect(readManifestFile(init.manifest_path).goal_contract).toBe(goalContract.trim());
+    const digest = readFileSync(init.digest_path, "utf8");
+    const goalLine = digest.split("\n").find((line) => line.startsWith("- goal_contract: "));
+    expect(goalLine).toBeDefined();
+    expect(goalLine!.length).toBeLessThan(220);
+    expect(goalLine).toContain(firstLine);
+    expect(goalLine).not.toContain(tailMarker);
+
+    const repeated = initVerification({ harnessRoot: harness, workflowId: "wf-goal-bound", cwd: harness });
+    const repeatedLine = readFileSync(repeated.digest_path, "utf8").split("\n").find((line) => line.startsWith("- goal_contract: "));
+    expect(repeatedLine).toBe(goalLine);
+  });
+
+  test("top-level ad-hoc steering memo recovery commands omit --plan ad-hoc and resolve the memo", () => {
+    const harness = makeTempDir("adhoc-memo-hint");
+    const workflowId = "wf-adhoc-memo";
+    const drift = recordVerification({
+      harnessRoot: harness,
+      workflowId,
+      cp: "CP1",
+      cpSha: "sha-drift",
+      verdict: "impl-drift",
+      counterexample: "drift observed",
+      cwd: harness,
+    });
+    const memoContent = readFileSync(drift.memo!.memo_path, "utf8");
+    expect(memoContent).not.toContain("--plan ad-hoc");
+
+    const commandLines = memoContent
+      .split("\n")
+      .filter((line) => line.includes("mstar verify resolve-memo"))
+      .map((line) => /`([^`]+)`/.exec(line)?.[1] ?? "")
+      .filter((command) => command !== "");
+    expect(commandLines.length).toBeGreaterThan(0);
+    for (const command of commandLines) {
+      expect(command).not.toContain("--plan");
+    }
+
+    recordVerification({ harnessRoot: harness, workflowId, cp: "CP1", cpSha: "sha-fix", verdict: "on-track", summary: "fixed", cwd: harness });
+    const firstCommand = commandLines[0]!;
+    const tokens = firstCommand
+      .split(" ")
+      .map((token) => (token === "<workflow-id>" ? workflowId : token === "<memo-id>" ? drift.memo!.memo_id : token));
+    expect(tokens.slice(0, 3)).toEqual(["mstar", "verify", "resolve-memo"]);
+    expect(tokens).not.toContain("--plan");
+    const argValue = (flag: string): string | undefined => {
+      const idx = tokens.indexOf(flag);
+      return idx >= 0 ? tokens[idx + 1] : undefined;
+    };
+    const resolved = resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: argValue("--workflow")!,
+      memoId: argValue("--memo")!,
+      disposition: argValue("--disposition") as "fixed-and-reverified",
+      ...(argValue("--reason") === undefined ? {} : { reason: argValue("--reason")! }),
+    });
+    expect(resolved.memo).toMatchObject({ memo_id: drift.memo!.memo_id, status: "resolved", disposition: "fixed-and-reverified" });
+
+    const nested = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-nested-adhoc",
+      planId: "custom-adhoc",
+      cp: "CP1",
+      cpSha: "sha-nested",
+      verdict: "impl-drift",
+      counterexample: "nested drift",
+      cwd: harness,
+    });
+    expect(readFileSync(nested.memo!.memo_path, "utf8")).toContain("mstar verify resolve-memo --workflow <workflow-id> --plan custom-adhoc --memo <memo-id>");
+  });
+
+  test("explicit nested --plan ad-hoc steering memo emits --plan ad-hoc and resolves the memo", () => {
+    const harness = makeTempDir("nested-adhoc-memo");
+    const workflowId = "wf-nested-adhoc-explicit";
+    const planId = "ad-hoc";
+    const drift = recordVerification({
+      harnessRoot: harness,
+      workflowId,
+      planId,
+      cp: "CP1",
+      cpSha: "sha-n1",
+      verdict: "impl-drift",
+      counterexample: "nested ad-hoc drift",
+      cwd: harness,
+    });
+    expect(drift.memo!.memo_path).toBe(join(harness, "evidence", workflowId, planId, "steering", `${drift.memo!.memo_id}.md`));
+    const memoContent = readFileSync(drift.memo!.memo_path, "utf8");
+    expect(memoContent).toContain("mstar verify resolve-memo --workflow <workflow-id> --plan ad-hoc --memo <memo-id>");
+
+    recordVerification({ harnessRoot: harness, workflowId, planId, cp: "CP1", cpSha: "sha-n2", verdict: "on-track", summary: "fixed", cwd: harness });
+    const command = /`([^`]*mstar verify resolve-memo[^`]*)`/.exec(memoContent)?.[1] ?? "";
+    const tokens = command
+      .split(" ")
+      .map((token) => (token === "<workflow-id>" ? workflowId : token === "<memo-id>" ? drift.memo!.memo_id : token));
+    const argValue = (flag: string): string | undefined => {
+      const idx = tokens.indexOf(flag);
+      return idx >= 0 ? tokens[idx + 1] : undefined;
+    };
+    expect(argValue("--plan")).toBe("ad-hoc");
+    const resolved = resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: argValue("--workflow")!,
+      ...(argValue("--plan") === undefined ? {} : { planId: argValue("--plan")! }),
+      memoId: argValue("--memo")!,
+      disposition: "fixed-and-reverified",
+    });
+    expect(resolved.memo).toMatchObject({ memo_id: drift.memo!.memo_id, status: "resolved", disposition: "fixed-and-reverified" });
+    expect(readFileSync(drift.memo!.memo_path, "utf8")).toContain("status: resolved");
+  });
+
+  test("plan-backed manifest keeps pinned prototype_revision conflict guard", () => {
+    const harness = makeTempDir("plan-proto-guard");
+    const planPath = writeText(
+      join(harness, "plans", "p-guard.md"),
+      "---\nplan_id: p-guard\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r1\nprototype_revision: proto-2\n---\n\n## Goal Contract\n- G1: Guard\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
+    );
+    initVerification({ harnessRoot: harness, workflowId: "wf-plan-guard", planId: "p-guard", planFilePath: planPath, cwd: harness });
+    let caught: unknown = null;
+    try {
+      initVerification({ harnessRoot: harness, workflowId: "wf-plan-guard", planId: "p-guard", planFilePath: planPath, prototypeRevision: "proto-9", cwd: harness });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(VerificationError);
+    expect((caught as VerificationError).code).toBe("verify.manifest-conflict");
+  });
+});

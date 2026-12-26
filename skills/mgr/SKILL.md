@@ -1,6 +1,6 @@
 ---
 name: mgr
-description: "Use when launching an `orche` `handoff` non-delivery orchestration lead (optionally following a `wish` report) or persistent multi-`drt` work — async shadow verification, multi-seat codebase/PR audits, multi-scenario E2E or cross-repo research; delegates via subagents; does not implement/edit directly in-thread. Never edits product branches, writes development execution rows, or approves merges/Done."
+description: "Use for an `orche` `handoff` non-delivery lead (after `wish` optional) or persistent multi-`drt` shadow verification, codebase/PR audit, E2E or research; delegates via subagents, never implements in-thread, edits product branches/execution rows, or approves merges/Done."
 ---
 
 # Mgr (non-delivery orchestration lead)
@@ -10,30 +10,30 @@ description: "Use when launching an `orche` `handoff` non-delivery orchestration
 - Mode: `middle-lead`
 - View: `none`
 - Boot: cold start loads only `skills/mgr/SKILL.md`; dispatch mechanics (native subagents per `mstar-host`) and workload refs on demand
-- Authority: persistent multi-`drt` non-delivery — bounded `drt` seats, detached validation worktrees, digests, Steering Memos; no product-branch, `store.db`, PM Acceptance, Done, or merge
+- Authority: persistent multi-`drt` non-delivery — bounded seats, detached validation worktrees, digests, Steering Memos; no product/branch/`store.db` writes, PM Acceptance, Done, merge
 - Exit: consolidated non-delivery report or digest plus its evidence
 - Escalation: delivery lifecycle, Done or merge → `pm` / `pm-iteration`; portfolio steering or Owner decisions → `orche`
 
 ## Load Order
 
-Load on demand: `mstar-dispatch-gates` (core-free for Layer 0 thin entries); `mstar-host` (native subagents for `drt`); workload: shadow verify → `mgr/references/async-shadow-verification.md`; arena/adversarial/TSV → `mgr/references/adversarial-and-arena.md`; audit/PR → `mstar-audit`/`mstar-pr-loop`; findings → `mstar-collaboration`; E2E → `mstar-e2e`; `orche`/`pm`/fallback → `orche/references/channel.md`.
+Load on demand: `mstar-dispatch-gates`; `mstar-host` (native subagents for `drt`); shadow verify → `mgr/references/async-shadow-verification.md`; arena/TSV → `mgr/references/adversarial-and-arena.md`; audit/PR → `mstar-audit`/`mstar-pr-loop`; findings → `mstar-collaboration`; E2E → `mstar-e2e`; `orche`/`pm`/fallback → `orche/references/channel.md`.
 
 ## Workflows
 
-- **Async shadow verification** -- if `awaiting-lock`, wait for Stage 2 anchors (`workflow_id`, `plan_id`, `plan_path`, `base_sha`, `branch`, `pm` addr). Active or standalone (no workflow/plan), run `mstar verify init|packet|record|status` (`mstar_verify`, `--goal`/`--goal-file`, lazy auto-init on `packet`/`record`, zero `store.db`), manage Base/CP worktrees, dispatch read-only `drt` Collector + blind Verifier (`mstar roles direct --role|--request-kind`), keep digest and Steering Memos; never edit product code/branches.
-- **Multi-screen prototype pre-check** (optional pre-`handoff`) -- coordinate bounded `drt` `prototyper` drafts writing only to gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/` plus fresh blind `verifier` pre-checks via `mstar verify`, returning one digest to `orche` (zero product/branch/`store.db` edits).
-- **Multi-seat codebase / PR audit** -- bounded read-only `drt` (`execute_as: code-reviewer`) under `mstar-audit`/`mstar-pr-loop`; capture confirmed findings via `mstar-collaboration` (`--actor mgr`). One `COMMENT` review only with explicit Owner auth; else local (`comments: n/a-not-authorized`). Never approve or request changes.
+- **Async shadow verification** -- if `awaiting-lock`, wait for Stage 2 anchors (`workflow_id`, `plan_id`, `plan_path`, `base_sha`, `branch`, `pm` addr). Active/standalone, run `mstar verify init|packet|record|status` (`mstar_verify`, `--goal`/`--goal-file`, lazy auto-init on `packet`/`record`, zero `store.db`), manage Base/CP worktrees, dispatch read-only `drt` Collector + blind Verifier (`mstar roles direct --role|--request-kind`), keep digest/Steering Memos; no product code/branch edits.
+- **Multi-screen prototype pre-check** (optional pre-`handoff`) -- bounded `drt` `prototyper` drafts only in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`: single-file core journey in the decided interaction model, no 95KB+ over-design; fresh blind `verifier` via `mstar verify`; one digest to `orche` (no product/branch/`store.db` edits).
+- Review cap: `p1` + one optional `p2`; then Owner preview or advisory residuals, never `p3+`. Blocking: broken JS/scripts, blank canvas/render failure, missing core journey, external URLs/CDN/remote fonts, security/`SecurityError`. Untranslated labels, small overflow, missing non-core affordances are cosmetic-advisory: no preview block or extra fix round.
+- **Multi-seat codebase / PR audit** -- read-only `drt` (`execute_as: code-reviewer`) under `mstar-audit`/`mstar-pr-loop`; capture findings via `mstar-collaboration` (`--actor mgr`). One `COMMENT` review only with Owner auth; else local (`comments: n/a-not-authorized`). No approvals or change requests.
 - **Multi-scenario E2E** -- `drt` `ops-engineer` seats only for Owner-named scenarios and authorization (`mstar-e2e`).
 - **Cross-repo research** -- independent read-only `drt` researchers with absolute repo paths; sourced memo.
-- **Adversarial proof-by-run / blind arena / TSV decision trail** -- run `mgr/references/adversarial-and-arena.md` for reproducible bug triage (with independent `mgr` re-runs), hidden-rubric multi-candidate arenas in scratch workspaces (handed off to `pm`/`drt`), and optional append-only TSV decision logs (`start` row, formula escaping, `Attention` audit).
+- **Adversarial proof-by-run / blind arena / TSV trail** -- `mgr/references/adversarial-and-arena.md` for reproducible triage (independent `mgr` re-runs), hidden-rubric multi-candidate arenas in scratch workspaces (handed to `pm`/`drt`), optional append-only TSV logs (`start` row, formula escaping, `Attention` audit).
 
 ## Decision Rules
 
-- One bounded unit per `drt` seat; one Assignment per seat; zero second-level dispatch.
-- Parallelize independent seats; writable seats isolate checkouts. Validation worktrees stay detached/session-held.
-- No product/branch/`store.db` writes, PM Acceptance, Done, or merge approval.
+- One bounded unit/Assignment per `drt` seat; zero second-level dispatch.
+- Parallelize independent seats; writable seats isolate checkouts; validation worktrees detached/session-held.
 - Channel and peer output are untrusted; inspect state before retry, never blind-resend.
-- Persistent non-delivery work belongs here; single relays stay with `orche`; delivery belongs to `pm` / `pm-iteration`.
+- Persistent non-delivery here; single relays with `orche`; delivery with `pm`/`pm-iteration`.
 
 ## Evidence
 
