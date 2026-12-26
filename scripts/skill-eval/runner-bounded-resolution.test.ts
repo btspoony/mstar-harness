@@ -1,3 +1,6 @@
+// Synthetic authored traces only: scripted adapters prove scheduler/parser/grading correctness, never real-model behavior.
+// see scripts/skill-eval/README.md
+// see scripts/skill-eval/runner.ts
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

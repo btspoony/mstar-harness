@@ -142,6 +142,7 @@ describe("skill budgets", () => {
     ]);
   });
 
+  // see scripts/skill-budgets.ts — countLines counts logical lines, so a file with no trailing newline reports one more line than `wc -l`; AGENTS.md requires one trailing newline, so a wc-derived ceiling is only conservative, never permissive.
   test("a file with no trailing newline counts one line more than wc -l", () => {
     const result = check(
       { "skills/no-final-newline/SKILL.md": "line 1\nline 2\nline 3" },

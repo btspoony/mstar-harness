@@ -23,7 +23,11 @@ function writeTree(root: string, files: Record<string, string>): void {
 function withTempDir<T>(run: (dir: string) => T): T {
   const dir = mkdtempSync(join(tmpdir(), "rule-duplication-"));
   try {
-    return run(dir);
+    const result = run(dir);
+    if (result !== null && typeof result === "object" && "then" in result && typeof result.then === "function") {
+      throw new Error("withTempDir callback must be synchronous");
+    }
+    return result;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

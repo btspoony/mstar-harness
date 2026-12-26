@@ -134,7 +134,7 @@ describe("checkAdrTree — failure codes", () => {
   });
 });
 
-// see scripts/adr-check.test.ts — `implemented/` is the live bucket; a demoted
+// see scripts/adr-check.ts — `implemented/` is the live bucket; a demoted
 // record moves to `archived/` and the rule is single-file.
 describe("checkAdrTree — implemented-superseded", () => {
   test("adr.implemented-superseded: an implemented record carrying Superseded-by fails with the move in the message", () => {
@@ -147,7 +147,7 @@ describe("checkAdrTree — implemented-superseded", () => {
       "adr.implemented-superseded",
     );
     expect(failure.message).toContain(`${ADR_ROOT}/implemented/architecture/2026-01-14-demoted.md`);
-    // see scripts/adr-check.test.ts — recovery names the archived move, the
+    // see scripts/adr-check.ts — recovery names the archived move, the
     // premature-header removal, and tree-relative destinations.
     expect(failure.recovery).toContain("archived/architecture/2026-01-14-demoted.md");
     expect(failure.recovery).not.toContain("docs/adr/archived");

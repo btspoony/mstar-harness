@@ -246,9 +246,10 @@ const DEFAULT_PRESET_MEMBERS: Record<(typeof ROUTES)[number], string[]> = {
 };
 
 /**
- * Rule owners: Done ownership -> skills/pm/references/acceptance.md; PM entry -> skills/pm/SKILL.md; enforcement honesty -> skills/mstar-audit/SKILL.md.
+ * Rule owners: Done ownership -> skills/pm/references/acceptance.md; PM entry -> skills/pm/SKILL.md; enforcement honesty -> skills/mstar-roles/references/code-reviewer.md.
  * see skills/pm/references/acceptance.md
  * see skills/pm/SKILL.md
+ * see skills/mstar-roles/references/code-reviewer.md
  */
 describe("skill load closure", () => {
   const realGraph = buildGraph(ROLES_DIR);

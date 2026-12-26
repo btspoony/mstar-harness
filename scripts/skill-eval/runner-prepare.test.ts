@@ -1,3 +1,6 @@
+// Synthetic authored traces only: scripted adapters prove scheduler/parser/grading correctness, never real-model behavior.
+// see scripts/skill-eval/README.md
+// see scripts/skill-eval/manifest.ts
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
