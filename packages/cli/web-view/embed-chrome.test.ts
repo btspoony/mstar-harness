@@ -339,7 +339,7 @@ describe("renderEmbedChrome contract", () => {
         "Milestones",
       ]);
       expect(chromeSeg).not.toContain(dictionaries[locale].navReview);
-      // 11px font, 6px horizontal padding per tab, DSH badge, gaps and Pop-out button.
+      // see packages/cli/web-view/styles.css
       const textPx = labels.reduce((sum, label) => sum + [...label!].length * (locale === "zh" ? 11 : 6.5), 0);
       const estimatedPx = 12 + 24 + 12 + textPx + 3 * 14 + 8 + 54;
       expect(estimatedPx).toBeLessThan(360);

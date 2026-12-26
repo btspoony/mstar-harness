@@ -1289,9 +1289,7 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
   } catch (error) {
     try {
       bundle?.cleanup();
-    } catch {
-      // Cleanup is best-effort on startup failure; the original failure must win.
-    }
+    } catch {}
     throw error;
   }
 }

@@ -354,7 +354,7 @@ describe("loadBundleManifest and scope gating", () => {
       return new Response(JSON.stringify(makeManifest()), { status: 200 });
     }) as unknown as typeof fetch;
 
-    // Mirror boot(): initial unlocked state, URL lock applied synchronously, then packets set scope.
+    // see packages/cli/web-view/app.ts
     const lockedBoot = loaderState("all");
     applyBootScopeLock(lockedBoot, "/", "?scope=locked");
     lockedBoot.scope = { mode: "bundle" };
@@ -387,7 +387,6 @@ describe("loadBundleManifest and scope gating", () => {
       }),
     ).toBe("");
 
-    // Control: unlocked bundle boot loads once and shows the pane.
     const openBoot = loaderState("all");
     applyBootScopeLock(openBoot, "/", "");
     openBoot.scope = { mode: "bundle" };

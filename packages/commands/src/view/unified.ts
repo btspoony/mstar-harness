@@ -193,7 +193,7 @@ export function openArtifactBundle(bundlePath: string, deps: OpenArtifactBundleD
     mkdirSync(roots.notes, { recursive: true });
     mkdirSync(roots.iterations, { recursive: true });
     mkdirSync(roots.evidence, { recursive: true });
-    // Canonicalize so the engine's realpath-based root jail matches macOS /var vs /private/var paths.
+    // see packages/engine/src/domains/view/paths.ts
     roots.notes = realpathSync(roots.notes);
     roots.iterations = realpathSync(roots.iterations);
     roots.evidence = realpathSync(roots.evidence);
@@ -214,9 +214,7 @@ export function openArtifactBundle(bundlePath: string, deps: OpenArtifactBundleD
   } catch (error) {
     try {
       cleanup();
-    } catch {
-      // Cleanup is best-effort on refusal paths; the original failure must win.
-    }
+    } catch {}
     if (error !== null && typeof error === "object" && "code" in error && error.code === "view.bundle-refused") {
       throw error;
     }
