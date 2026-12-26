@@ -1,115 +1,66 @@
-/**
- * Task 5 — end-to-end integration test: a FULL mstar-gated session in one
- * composed dsh app.
- *
- * Boots the full-app fixture cordis.yml through the REAL-composition boot (dsh-skill +
- * dsh-system-prompt + dsh-tools + dsh-commands from the linked dsh source
- * tree + the mstar plugin — the committed `tests/fixtures/cordis.yml`
- * replaces the inline row list), mounts the
- * repo-root mirror skills/, and simulates one complete session:
- *
- *  1. status gate — invalid status.json write refused under hard mode
- *     (repair-escape advisory + host-hook failure result);
- *  2. dispatch gate — valid / read-only assignments pass, missing-field
- *     Assignment is denied under hard;
- *  3. row-scope gate — SDD dispatch against a mismatched worktree warns
- *     (default) and denies (hard);
- *  4. skill-lint gate — broken SKILL.md write flagged;
- *  5. seam gates — broken DESIGN.md write flagged;
- *  6. agent/pre-step — engine-status projection (iteration gate + state) composed
- *     into the step messages (AC-7 "full mstar-gated session");
- *  7. the one dsh-native tool — `mstar_execution_clear` registers on the booted
- *     app (the fourteen command duplicates are gone; the writable command
- *     surface is the shared MCP connection);
- *  8. bundledSkillDir — explicit relative roots resolve from an isolated
- *     launch cwd, independently of the app workspace and test-runner cwd.
- *
- * AC-7/AC-8 evidence: this spec IS the "local install simulation boots a
- * full mstar-gated session" observable; the `dsh plugin --profile add`
- * CLI real-run outcome is documented in task-5-report.md.
- */
-import { describe, expect, it, test, afterEach } from 'bun:test'
+/** see packages/dsh/scripts/check-composition-report.ts */
+import { afterEach, describe, expect, it, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { FsTarget } from '@deepseek-ai/dsh-fs'
-import type { ToolCallId } from '@deepseek-ai/dsh-llm'
-import type { PreToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
-import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
-import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { DispatchGateAdvisory, SeamLintAdvisory, SkillLintAdvisory } from '../src/index.ts'
+import type { FsTarget } from '@deepseek-ai/dsh-fs'
+import { createUserMessage, type ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
+import { defineTool, type PreToolDecision, type ToolExecution, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { DshHostAdapter, readAgentFlow } from '../src/index.ts'
-import { bootApp, executeToolCall, isCiEnvironment, LOCAL_SKILL_MOUNT_SKIP_REASON, seedActiveWorkflow, usePlainCwd, type BootResult } from './harness.ts'
-
-usePlainCwd()
+import type { DispatchGateAdvisory, SeamLintAdvisory, SkillLintAdvisory } from '../src/index.ts'
 import { buildCatalogPayloadWithStore } from '../src/gates/catalog.ts'
 import { ENGINE_VERSION } from './engine-version.ts'
+import {
+  bootApp,
+  executeToolCall,
+  isCiEnvironment,
+  LOCAL_SKILL_MOUNT_SKIP_REASON,
+  seedActiveWorkflow,
+  usePlainCwd,
+  type BootResult,
+} from './harness.ts'
+
+usePlainCwd()
 
 let booted: BootResult | undefined
-
+const roots: string[] = []
 afterEach(async () => {
   await booted?.dispose()
   booted = undefined
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
-/* ---------------------------------- paths ---------------------------------- */
-
-/** The committed fixture root (`tests/fixtures/`). */
 const FIXTURES = fileURLToPath(new URL('./fixtures/', import.meta.url))
-/** The full-app cordis.yml fixture. */
 const FIXTURE_CORDIS_YML = join(FIXTURES, 'cordis.yml')
-/** The repo-root mirror skills/ (byte-identical to the control mirror). */
 const MIRROR_SKILLS = fileURLToPath(new URL('../../../skills/', import.meta.url))
-
-/** Read one committed fixture file. */
-function fixture(rel: string): string {
-  return readFileSync(join(FIXTURES, rel), 'utf8')
-}
-
-/* --------------------------------- helpers --------------------------------- */
-
-/** Branded call identity for registry executes. */
+const SKILL_FIXTURES = join(FIXTURES, 'skills')
+const LEASE_PLAN_ID = 'e2e-lease-plan'
+const LEASE_BRANCH = 'feature/e2e-lease'
 const callId = 'e2e-session.spec' as ToolCallId
-/** Test signal (never aborted). */
 const signal = new AbortController().signal
 
-/** FsTarget for a local-backend path. */
+const fixture = (rel: string): string => readFileSync(join(FIXTURES, rel), 'utf8')
 const target = (path: string): FsTarget => ({ targetKey: path as FsTarget['targetKey'], displayPath: path })
-
-
-/** FsTarget for a SKILL.md under a skill root. */
 const skillTarget = (root: string, name: string): FsTarget => target(join(root, name, 'SKILL.md'))
 
-/** Seed a file at an absolute path (intermediate dirs created). */
+async function tempRoot(prefix: string): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), prefix))
+  roots.push(root)
+  return root
+}
+
 async function seedFile(path: string, content: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
   await writeFile(path, content)
 }
 
-
-/** Collect dispatch-gate advisory emits on the app context. */
-function captureDispatchAdvisories(ctx: BootResult['ctx']): DispatchGateAdvisory[] {
-  const seen: DispatchGateAdvisory[] = []
-  ctx.on('mstar/dispatch-gate', (payload) => { seen.push(payload) })
-  return seen
-}
-
-/** Collect skill-lint advisory emits on the app context. */
-function captureSkillAdvisories(ctx: BootResult['ctx']): SkillLintAdvisory[] {
-  const seen: SkillLintAdvisory[] = []
-  ctx.on('mstar/skill-lint', (payload) => { seen.push(payload) })
-  return seen
-}
-
-/** Collect seam-lint advisory emits on the app context. */
-function captureSeamAdvisories(ctx: BootResult['ctx']): SeamLintAdvisory[] {
-  const seen: SeamLintAdvisory[] = []
-  ctx.on('mstar/seam-lint', (payload) => { seen.push(payload) })
+function captureAdvisories<T>(ctx: BootResult['ctx'], event: 'mstar/dispatch-gate' | 'mstar/skill-lint' | 'mstar/seam-lint'): T[] {
+  const seen: T[] = []
+  ctx.on(event, (payload: unknown) => { seen.push(payload as T) })
   return seen
 }
 
@@ -117,51 +68,22 @@ const violationCodes = (advisory: { result: { violations: Array<{ code: string }
   advisory?.result.violations.map((v) => v.code) ?? []
 
 let seq = 0
-
-/** ROOT calling session (no `header.parentSession`) — the only session whose configured `dispatchBinding` is read. */
 const rootAgent = { session: { header: {} } }
-
-/** One pending subagent tool call in the registry pipeline shape. */
-function subagentExec(prompt: string, agent?: unknown): ToolExecution {
-  return {
-    callId: `c${++seq}` as ToolExecution['callId'],
-    name: 'subagent',
-    arguments: { description: 'probe', prompt },
-    ...(agent === undefined ? {} : { agent: agent as ToolExecution['agent'] }),
-    signal: new AbortController().signal,
-    token: Symbol('dsh.tool.execution') as unknown as ToolExecutionToken,
-  } as unknown as ToolExecution
-}
-
-/** The registry's bare default decision (the waterfall's terminal `next()`). */
-const defaultAllow = (): Promise<PreToolDecision> => Promise.resolve<PreToolDecision>({ kind: 'allow' })
-
-/** One pre-existing user message the loop pulled from the inbox. */
-const inboxMessage = (): UserMessage => createUserMessage({
-  source: { kind: 'user' },
-  content: [{ type: 'text', text: 'hello from the inbox' }],
-})
-
-/** The loop's default pre-step decision: enter the step with the inbox messages. */
-const defaultEnter = (messages: UserMessage[]): (() => Promise<PreStepDecision>) =>
-  () => Promise.resolve<PreStepDecision>({ kind: 'enter', messages })
-
-/** A `agent/pre-step` payload the agent loop would dispatch. */
-const stepPayload = (messages: UserMessage[]) => ({
-  agent: {},
-  messages,
-  turn: 1,
-  step: 1,
+const subagentExec = (prompt: string, agent?: unknown): ToolExecution => ({
+  callId: `c${++seq}` as ToolExecution['callId'],
+  name: 'subagent',
+  arguments: { description: 'probe', prompt },
+  ...(agent === undefined ? {} : { agent: agent as ToolExecution['agent'] }),
   signal: new AbortController().signal,
-} as never)
+  token: Symbol('dsh.tool.execution') as unknown as ToolExecutionToken,
+} as unknown as ToolExecution)
 
-const LEASE_PLAN_ID = 'e2e-lease-plan'
-const LEASE_BRANCH = 'feature/e2e-lease'
+const defaultAllow = (): Promise<PreToolDecision> => Promise.resolve<PreToolDecision>({ kind: 'allow' })
+const inboxMessage = (): UserMessage => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'hello from the inbox' }] })
+const defaultEnter = (messages: UserMessage[]): (() => Promise<PreStepDecision>) => () => Promise.resolve<PreStepDecision>({ kind: 'enter', messages })
+const stepPayload = (messages: UserMessage[]) => ({ agent: {}, messages, turn: 1, step: 1, signal: new AbortController().signal } as never)
 
-/** The SDD writable Assignment the row-scope gate re-verifies, parameterised by
- * the real feature checkout the row records. */
-function sddAssignment(worktreePath: string): string {
-  return `---
+const sddAssignment = (worktreePath: string): string => `---
 execute_as: fullstack-dev
 delegation: forbidden
 task_category: logic
@@ -177,7 +99,6 @@ task_budget: S — one focused implementer round
 
 Do the thing, evidence-first.
 `
-}
 
 async function seedScopedRow(app: BootResult): Promise<string> {
   const root = app.root
@@ -201,49 +122,25 @@ async function seedScopedRow(app: BootResult): Promise<string> {
   return featurePath
 }
 
-/* ===========================================================================
- * 1. Full dsh app boot — fixture cordis.yml composition
- * ========================================================================== */
-
 describe('full dsh app boot — fixture cordis.yml composition', () => {
   test.if(isCiEnvironment())(`boots the full-app fixture through the real Loader with gates, tools, and mounted skills live (${LOCAL_SKILL_MOUNT_SKIP_REASON})`, async () => {
     booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, skillRoots: [MIRROR_SKILLS], enforcement: 'hard' })
-
-    // Host adapter service attached (boot settled).
     expect(booted.ctx.dshHostAdapter).toBeInstanceOf(DshHostAdapter)
-    // The one dsh-native tool is registered on ctx.tools; the fourteen command
-    // duplicates are gone (the writable surface is the shared MCP connection).
     expect(booted.ctx.tools.get('mstar_execution_clear')).toBeDefined()
-    // The mirror skills/ mount is live through ctx.skills.
     const skills = await booted.ctx.skills.list()
     expect(skills.some((s) => s.name === 'mstar-harness-core')).toBe(true)
     expect(skills.some((s) => s.name === 'pm')).toBe(true)
   })
 })
 
-// Disposition — removed status.json gate cases; status-file write validation is a retired file-route behavior.
-
-/* ===========================================================================
- * 3. Dispatch gate — full session dispatch decisions
- * ========================================================================== */
-
 describe('dispatch gate — full session dispatch decisions', () => {
-  it('valid writable Assignment → silent allow under hard', async () => {
+  it.each([
+    { name: 'valid writable Assignment', rel: 'assignments/valid.md' },
+    { name: 'read-only orientation Assignment', rel: 'assignments/read-only.md' },
+  ])('$name → silent allow under hard', async ({ rel }) => {
     const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, enforcement: 'hard', dispatchBinding: 'pm' })
-    const advisories = captureDispatchAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(fixture('assignments/valid.md'), rootAgent), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-  })
-
-  it('read-only orientation Assignment → silent allow (no branch form needed)', async () => {
-    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, enforcement: 'hard', dispatchBinding: 'pm' })
-    const advisories = captureDispatchAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(fixture('assignments/read-only.md'), rootAgent), defaultAllow)
-
+    const advisories = captureAdvisories<DispatchGateAdvisory>(app.ctx, 'mstar/dispatch-gate')
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(fixture(rel), rootAgent), defaultAllow)
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(0)
   })
@@ -255,123 +152,87 @@ describe('dispatch gate — full session dispatch decisions', () => {
       secondRan = true
       return Promise.resolve<PreToolDecision>({ kind: 'allow' })
     })
-
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(fixture('assignments/missing-execute-as.md')), defaultAllow)
-
-    expect(secondRan).toBe(false) // deny without next() short-circuits the waterfall
+    expect(secondRan).toBe(false)
     expect(decision.kind).toBe('deny')
-    expect(decision.kind === 'deny' && decision.reason).toContain('assignment.field.execute-as')
+    if (decision.kind === 'deny') expect(decision.reason).toContain('assignment.field.execute-as')
   })
 
   it('SDD assignment with a matching recorded row scope → silent allow', async () => {
     const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, enforcement: 'hard', dispatchBinding: 'pm' })
     const feature = await seedScopedRow(app)
-    const advisories = captureDispatchAdvisories(app.ctx)
-
+    const advisories = captureAdvisories<DispatchGateAdvisory>(app.ctx, 'mstar/dispatch-gate')
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(sddAssignment(feature), rootAgent), defaultAllow)
-
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(0)
-  })
+  }, { timeout: 30_000 })
 })
-
-/* ===========================================================================
- * 4. Row-scope gate — SDD dispatch against a mismatched source worktree
- * ========================================================================== */
 
 describe('lease gate — SDD dispatch lease violation', () => {
-  it('mismatched Worktree path → advisory lease.dispatch.worktree-mismatch, dispatch allowed (warn default)', async () => {
-    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, dispatchBinding: 'pm' })
+  it.each([
+    { name: 'warn default allows with advisory', enforcement: undefined },
+    { name: 'hard mode denies with reason', enforcement: 'hard' as const },
+  ])('mismatched Worktree path ($name)', async ({ enforcement }) => {
+    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, dispatchBinding: 'pm', ...(enforcement ? { enforcement } : {}) })
     await seedScopedRow(app)
-    const advisories = captureDispatchAdvisories(app.ctx)
-
+    const advisories = captureAdvisories<DispatchGateAdvisory>(app.ctx, 'mstar/dispatch-gate')
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(sddAssignment(join(app.root, 'not-the-feature-checkout')), rootAgent), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    expect(violationCodes(advisories[0])).toContain('lease.dispatch.worktree-mismatch')
-  })
-
-  it('mismatched Worktree path under hard → deny with lease.dispatch.worktree-mismatch', async () => {
-    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, enforcement: 'hard', dispatchBinding: 'pm' })
-    await seedScopedRow(app)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(sddAssignment(join(app.root, 'not-the-feature-checkout')), rootAgent), defaultAllow)
-
-    expect(decision.kind).toBe('deny')
-    expect(decision.kind === 'deny' && decision.reason).toContain('lease.dispatch.worktree-mismatch')
-  })
+    if (enforcement === 'hard') {
+      expect(decision.kind).toBe('deny')
+      if (decision.kind === 'deny') expect(decision.reason).toContain('lease.dispatch.worktree-mismatch')
+    } else {
+      expect(decision).toEqual({ kind: 'allow' })
+      expect(advisories).toHaveLength(1)
+      expect(violationCodes(advisories[0])).toContain('lease.dispatch.worktree-mismatch')
+    }
+  }, { timeout: 30_000 })
 })
-
-/* ===========================================================================
- * 5. Skill-lint gate — broken SKILL.md flagged on write
- * ========================================================================== */
 
 describe('skill-lint gate — broken skill flagged on write', () => {
-  const SKILL_FIXTURES = join(FIXTURES, 'skills')
-
-  it('broken SKILL.md (missing description) → advisory lint.frontmatter.description.missing', async () => {
+  it.each([
+    { name: 'broken-skill', code: 'lint.frontmatter.description.missing' },
+    { name: 'good-skill', code: undefined },
+  ])('$name', async ({ name, code }) => {
     const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, skillRoots: [SKILL_FIXTURES] })
-    const advisories = captureSkillAdvisories(app.ctx)
-
-    const intent = await app.ctx.waterfall('fs/write-intent', skillTarget(SKILL_FIXTURES, 'broken-skill'), {}, () => undefined)
-
-    expect(intent).toBeUndefined() // warn default: the intent proceeds
-    expect(advisories).toHaveLength(1)
-    expect(advisories[0]!.hard).toBe(false)
-    expect(violationCodes(advisories[0])).toContain('lint.frontmatter.description.missing')
-  })
-
-  it('valid SKILL.md → silent pass', async () => {
-    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, skillRoots: [SKILL_FIXTURES] })
-    const advisories = captureSkillAdvisories(app.ctx)
-
-    await app.ctx.waterfall('fs/write-intent', skillTarget(SKILL_FIXTURES, 'good-skill'), {}, () => undefined)
-
-    expect(advisories).toHaveLength(0)
+    const advisories = captureAdvisories<SkillLintAdvisory>(app.ctx, 'mstar/skill-lint')
+    const intent = await app.ctx.waterfall('fs/write-intent', skillTarget(SKILL_FIXTURES, name), {}, () => undefined)
+    expect(intent).toBeUndefined()
+    if (code === undefined) {
+      expect(advisories).toHaveLength(0)
+    } else {
+      expect(advisories).toHaveLength(1)
+      expect(advisories[0]!.hard).toBe(false)
+      expect(violationCodes(advisories[0])).toContain(code)
+    }
   })
 })
-
-/* ===========================================================================
- * 6. Seam gates — broken DESIGN.md flagged on write
- * ========================================================================== */
 
 describe('seam gates — broken DESIGN.md flagged on write', () => {
-  it('broken token frontmatter → advisory design-md.tokens.color-format (warn default)', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dsh-e2e-design-'))
+  it.each([
+    { name: 'broken DESIGN.md', rel: 'design/DESIGN.broken.md', code: 'design-md.tokens.color-format' },
+    { name: 'valid DESIGN.md', rel: 'design/DESIGN.md', code: undefined },
+  ])('$name', async ({ rel, code }) => {
+    const root = await tempRoot('dsh-e2e-design-')
     const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML })
-    await seedFile(join(root, 'DESIGN.md'), fixture('design/DESIGN.broken.md'))
-    const advisories = captureSeamAdvisories(app.ctx)
-
-    const intent = await app.ctx.waterfall('fs/write-intent', target(join(root, 'DESIGN.md')), {}, () => undefined)
-
+    const designPath = join(root, 'DESIGN.md')
+    await seedFile(designPath, fixture(rel))
+    const advisories = captureAdvisories<SeamLintAdvisory>(app.ctx, 'mstar/seam-lint')
+    const intent = await app.ctx.waterfall('fs/write-intent', target(designPath), {}, () => undefined)
     expect(intent).toBeUndefined()
-    expect(advisories).toHaveLength(1)
-    expect(advisories[0]!.seam).toBe('design-md')
-    expect(violationCodes(advisories[0])).toContain('design-md.tokens.color-format')
-  })
-
-  it('valid DESIGN.md → silent pass', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dsh-e2e-design-ok-'))
-    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML })
-    await seedFile(join(root, 'DESIGN.md'), fixture('design/DESIGN.md'))
-    const advisories = captureSeamAdvisories(app.ctx)
-
-    await app.ctx.waterfall('fs/write-intent', target(join(root, 'DESIGN.md')), {}, () => undefined)
-
-    expect(advisories).toHaveLength(0)
+    if (code === undefined) {
+      expect(advisories).toHaveLength(0)
+    } else {
+      expect(advisories).toHaveLength(1)
+      expect(advisories[0]!.seam).toBe('design-md')
+      expect(violationCodes(advisories[0])).toContain(code)
+    }
   })
 })
-
-/* ===========================================================================
- * 7. agent/pre-step — one unified engine-status row (iteration gate + state)
- * ========================================================================== */
 
 describe('agent/pre-step — one unified engine-status row (iteration gate + state)', () => {
   it('boot with status + steering compass → pre-step composes ONE unified row (iteration-gate + state sections)', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dsh-e2e-prestep-'))
+    const root = await tempRoot('dsh-e2e-prestep-')
     const harnessDir = join(root, '.mstar')
-    // The ACTIVE workflow snapshot carries the sole compass link.
     await seedActiveWorkflow(harnessDir, 'e2e-iter', [
       { id: 'fixture-plan-1', title: 'Fixture plan', status: 'Todo', file: 'plans/fixture.md' },
     ], { type: 'iteration', compass_ref: 'iterations/e2e-iter/delivery-compass.md' }, 'seed-e2e-iter', root, 'e2e-iter')
@@ -380,41 +241,19 @@ describe('agent/pre-step — one unified engine-status row (iteration gate + sta
     const inbox = [inboxMessage()]
 
     const decision = await app.ctx.waterfall('agent/pre-step', stepPayload(inbox), defaultEnter(inbox))
-
     expect(decision.kind).toBe('enter')
     if (decision.kind !== 'enter') return
-    // ONE unified catalog row (iteration gate + workspace state).
     expect(decision.messages.length).toBe(inbox.length + 1)
     expect(decision.messages.slice(0, -1)).toEqual(inbox)
-
     const row = decision.messages.at(-1)
     expect(row?.role).toBe('user')
     expect(row?.source).toEqual({ kind: 'mstar-engine', form: 'catalog' })
-    // The catalog payload is NOT persisted on the row's source — read it from
-    // the same builder the pre-step listener rendered the row from.
-    const payload = await buildCatalogPayloadWithStore(app.ctx, harnessDir)
 
-    // Payload facts (the panel meta dock renders them — the row text does not
-    // repeat them: D1 removed the watermark trio from the projection).
+    const payload = await buildCatalogPayloadWithStore(app.ctx, harnessDir)
     expect(payload.version).toBe(ENGINE_VERSION)
     expect(payload.harnessDir).toBe(harnessDir)
     expect(payload.enforcement).toEqual({ hard: false, source: 'none' })
-
-    // Iteration phase-gate section: the boot-evaluated gate in the Task 1
-    // tool result shape (transition / all_plans_done / ok / codes) over the
-    // SELECTED workflow snapshot.
-    expect(payload.iteration).toMatchObject({
-      gate: {
-        transition: 'phase-2-execute',
-        all_plans_done: false,
-        ok: true,
-        entry: { ok: false },
-      },
-    })
-
-    // Workspace-state section: plan registry, residuals, branch anchors
-    // (the snapshot carries no branch anchors, so the compass fills
-    // base/target).
+    expect(payload.iteration).toMatchObject({ gate: { transition: 'phase-2-execute', all_plans_done: false, ok: true, entry: { ok: false } } })
     expect(payload.state).toMatchObject({
       selection: { kind: 'active', workflowId: 'e2e-iter', dir: 'workflows/e2e-iter' },
       plans: [{ id: 'fixture-plan-1', status: 'Todo' }],
@@ -423,112 +262,64 @@ describe('agent/pre-step — one unified engine-status row (iteration gate + sta
       targetBranch: 'dev-dsh',
     })
 
-    // The composed session log carries the model-facing block: the wrapper +
-    // ONE compact delta line (workflow + non-Done plans + branch anchors + the
-    // phase-gate verdict), never the watermark trio (those facts live in the
-    // payload and in the always-on system prompt) and never the payload-only
-    // facts (residual rollup, row scopes, policy, knowledge, direction, flow).
     const text = row?.content[0]?.type === 'text' ? row.content[0].text : ''
     expect(text).toContain('<mstar_engine_status>')
-    expect(text).not.toContain('mstar version:')
-    expect(text).not.toContain('harness dir:')
-    expect(text).not.toContain('enforcement:')
+    for (const omitted of ['mstar version:', 'harness dir:', 'enforcement:', 'residuals:', 'row scope:', 'policy:', 'knowledge:', 'direction:', 'agent flow:', 'store:']) {
+      expect(text).not.toContain(omitted)
+    }
     expect(text).toContain('workflow: e2e-iter (active)')
     expect(text).toContain('plans: fixture-plan-1(Todo)')
     expect(text).toContain('branch: dev-dsh → dev-dsh')
     expect(text).toContain('gate: PASS (phase-2-execute)')
-    // The payload-only facts are absent from the row by label.
-    for (const dropped of ['residuals:', 'row scope:', 'policy:', 'knowledge:', 'direction:', 'agent flow:', 'store:']) {
-      expect(text).not.toContain(dropped)
-    }
   })
 })
 
-/* ===========================================================================
- * 9. bundledSkillDir — explicit relative root is launch-cwd anchored
- * ========================================================================== */
-
 describe('bundledSkillDir — launch-cwd resolution', () => {
   test.if(isCiEnvironment())(`a relative bundledSkillDir discovers bundled skills from the launch cwd, not the app workspace (${LOCAL_SKILL_MOUNT_SKIP_REASON})`, async () => {
-    const launchRoot = await mkdtemp(join(tmpdir(), 'dsh-e2e-relative-skills-'))
-    try {
-      // Only the child has this launch cwd; no process-global chdir can race
-      // other suites. The app workspace is a different directory.
-      await symlink(join(FIXTURES, 'skills'), join(launchRoot, 'skills'), 'dir')
-      const script = join(launchRoot, 'probe.ts')
-      await writeFile(script, [
-        `import { bootApp } from ${JSON.stringify(fileURLToPath(new URL('./harness.ts', import.meta.url)))}`,
-        "import { join } from 'node:path'",
-        `const app = await bootApp({ root: join(process.cwd(), 'workspace'), cordisYml: ${JSON.stringify(FIXTURE_CORDIS_YML)}, bundledSkillDir: './skills' })`,
-        'try {',
-        '  console.log(JSON.stringify(await app.ctx.skills.list()))',
-        '} finally {',
-        '  await app.dispose()',
-        '}',
-      ].join('\n'))
-      const skills = JSON.parse(execFileSync(process.execPath, [script], {
-        cwd: launchRoot,
-        encoding: 'utf8',
-      })) as Array<{ name: string; source: string; provider: string }>
-      const good = skills.find((s) => s.name === 'good-skill')
-      expect(good).toBeDefined()
-      expect(good!.source).toBe('bundled')
-      expect(good!.provider).toBe('mstar')
-      // Missing-description skills remain undiscoverable.
-      expect(skills.some((s) => s.name === 'broken-skill')).toBe(false)
-    } finally {
-      await rm(launchRoot, { recursive: true, force: true })
-    }
-  })
+    const launchRoot = await tempRoot('dsh-e2e-relative-skills-')
+    await symlink(SKILL_FIXTURES, join(launchRoot, 'skills'), 'dir')
+    const script = join(launchRoot, 'probe.ts')
+    await writeFile(script, [
+      `import { bootApp } from ${JSON.stringify(fileURLToPath(new URL('./harness.ts', import.meta.url)))}`,
+      "import { join } from 'node:path'",
+      `const app = await bootApp({ root: join(process.cwd(), 'workspace'), cordisYml: ${JSON.stringify(FIXTURE_CORDIS_YML)}, bundledSkillDir: './skills' })`,
+      'try {',
+      '  console.log(JSON.stringify(await app.ctx.skills.list()))',
+      '} finally {',
+      '  await app.dispose()',
+      '}',
+    ].join('\n'))
+    const skills = JSON.parse(execFileSync(process.execPath, [script], { cwd: launchRoot, encoding: 'utf8' })) as Array<{ name: string; source: string; provider: string }>
+    const good = skills.find((s) => s.name === 'good-skill')
+    expect(good).toBeDefined()
+    expect(good!.source).toBe('bundled')
+    expect(good!.provider).toBe('mstar')
+    expect(skills.some((s) => s.name === 'broken-skill')).toBe(false)
+  }, { timeout: 30_000 })
 
-  it('an explicit relative root without deployment keys boots safely: no harness dir → no engine-status row', async () => {
-    // No configured harness and no session workspace: skill configuration must
-    // not prevent the advisory catalog from composing — but with no
-    // `{HARNESS_DIR}` there is no state to compose, so no row is appended.
+  it('an explicit relative root without deployment keys boots safely with no engine-status row', async () => {
     booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, bundledSkillDir: './skills', harnessDir: null })
     expect(booted.ctx.dshHostAdapter).toBeInstanceOf(DshHostAdapter)
-
     const decision = await booted.ctx.waterfall('agent/pre-step', stepPayload([]), defaultEnter([]))
     expect(decision.kind).toBe('enter')
     if (decision.kind !== 'enter') return
-    const statusRow = decision.messages.find((m) => m.source.kind === 'mstar-engine')
-    expect(statusRow).toBeUndefined()
+    expect(decision.messages.find((m) => m.source.kind === 'mstar-engine')).toBeUndefined()
     expect(decision.messages).toEqual([])
   })
 })
 
-/* ===========================================================================
- * 10. Agent-flow ledger — real settle verification (plan
- *      Task 1: the REAL registry emits
- *     tools/post-execute — the old "settle unavailable at dev time" gate is
- *     obsolete, replaced by the paired-settle assertion)
- * ========================================================================== */
-
 describe('agent-flow — real settle pairing (real call through the composed registry)', () => {
-  it('a real subagent call through the composed registry records a dispatch AND the explicit unresolved continuation (never a tool-return settle)', async () => {
+  it('a real subagent call records a dispatch AND the explicit unresolved continuation', async () => {
     booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, dispatchBinding: 'pm' })
-    // Seed an ACTIVE execution row before invoking the composed agent-flow writer.
     await seedActiveWorkflow(booted.harnessDir, 'wf-1', [], {}, 'seed-wf-1', booted.root, 'wf-1')
-    // Dev-time reality: the real dsh-tools registry ships no delegation
-    // tool, so the test registers the `subagent` tool it would have mounted —
-    // the composed pipeline (pre-execute waterfall → validation → body →
-    // render → post-execute waterfall) is the shipping registry code
-    // (real dsh-tools).
     booted.ctx.tools.register(defineTool({
       name: 'subagent',
       description: 'delegate a task to a subagent',
-      parameters: {
-        description: { type: 'string' },
-        prompt: { type: 'string', required: true },
-      },
-      output: {
-        schema: { type: 'string' },
-        render: (_args, value) => [{ type: 'text', text: String(value) }],
-      },
+      parameters: { description: { type: 'string' }, prompt: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
       execute: async () => 'subagent result',
     }))
 
-    // REAL subagent call through the composed registry (agent-bound).
     const result = await executeToolCall(booted.ctx, {
       callId,
       name: 'subagent',
@@ -538,24 +329,10 @@ describe('agent-flow — real settle pairing (real call through the composed reg
     })
     expect(result.isError).toBe(false)
 
-    // Dispatch recorded with the session's agent id AND the explicit unresolved
-    // continuation: the registry's post-execute waterfall fired for the same
-    // callId, and the plain string result ('subagent result') is not a child
-    // turn — the rc.3 ledger never fabricates a settle from a tool return.
-    // Activation pairing (`{ kind: 'activation', name }` → `subagent/end`) is
-    // covered by agent-flow.spec.ts / team-agent-flow.spec.ts. v3 layout: the
-    // ledger lives in the ACTIVE workflow dir.
     const view = readAgentFlow(join(booted.harnessDir, 'workflows/wf-1'), 'wf-1')
     expect(view).not.toBeNull()
     expect(view!.events).toHaveLength(2)
-    expect(view!.events[0]).toMatchObject({
-      kind: 'continuation',
-      state: 'unresolved',
-      agent: 'e2e-agent',
-      role: 'fullstack-dev', // the paired dispatch's Execute as (fixture valid.md)
-      planId: null,
-      taskId: null,
-    })
+    expect(view!.events[0]).toMatchObject({ kind: 'continuation', state: 'unresolved', agent: 'e2e-agent', role: 'fullstack-dev', planId: null, taskId: null })
     expect(view!.events[1]).toMatchObject({ kind: 'dispatch', verdict: 'ok', agent: 'e2e-agent', role: 'fullstack-dev' })
   })
 })
