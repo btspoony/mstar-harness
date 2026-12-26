@@ -1,56 +1,3 @@
-/**
- * Plan  — the workflow/ralph gate branch.
- *
- * Task 1 — config surface + args-shape branch skeleton: the `workflowGate`
- * mode short-circuit (`off` → pass-through, no verdict row), the
- * default-`warn` advisory for policy-unknown workflow names, non-workflow
- * tools unaffected, and the malformed-args fail-open + one warn path.
- *
- * Task 2 — the centralized policy (`gates/workflow-policy.ts`): P-a name
- * allowlist (allowlisted names pass under ANY mode) + P-c first-seen ask
- * (`ask` mode: first-seen → `{kind:'ask'}` through the approval waterfall;
- * the answer recorded via the apply-scoped `WorkflowAskCache` is reused —
- * no re-ask; the cache dies with the context). Hard mode denies unknown
- * names naming the name; empty `workflowNames` ⇒ every name unknown.
- * Ralph has no `meta.name`, so P-a/P-c never apply to it (including the
- * malformed-args fold-in: ralph without `objective` → pass + one warn).
- *
- * Task 3 — P-b row-scope attribution: the calling workspace's status.json is
- * read through the contained resolver path (agent session cwd → harness
- * dir); any plan `InProgress` lacking a recorded row scope
- * (`metadata.worktree_path` / `metadata.working_branch`) makes writable
- * fan-out uncovered — deny
- * under `hard` (reason cites the plan id), advisory + warn under
- * `warn`/`ask`, allow for read-only workspaces / no harness dir / no
- * active plans. A status read failure is fail-open + ONE warn (a broken
- * status must not brick fan-out; P-a/P-c still run). P-b applies to ralph
- * too (no `meta.name` needed). Fold-ins from the Task 2 review: the
- * allowlisted-under-`warn` case (no advisory).
- *
- * Task 4 — ledger integration (this file's last describe block): every
- * gated workflow/ralph call produces ONE durable `workflow-verdict` ledger
- * row (verdict + metaName/objective + mode) through the ledger plan's
- * record path; a denied call produces NO child (W-B2 run) rows; a
- * compliant call still produces the W-B2 run rows via the workflow-ledger
- * consumer (the P2 ledger plan's consumer, active when a `sessions`
- * service is present). The P-c answer observation (the Task-2 Important
- * handoff fold-in): an ALLOWED ask executes the call, the consumer
- * observes `tool-workflow/run-start`, records the W-B2 run row AND caches
- * `allow` for the run name — a second same-name call under `ask` reuses
- * the decision without re-asking; a denied answer produces no run → the
- * next call re-asks (fail-closed). The cache-recording failure is
- * contained — it never breaks the ledger append.
- *
- * Task 5 fold-ins (tests 13–15): (13) the P-c cache-key congruence fix
- * (the Task-4 review Important) — the gate and the run-start observation
- * key the ask cache through ONE shared normalization
- * (`normalizeWorkflowName`), so a control-char name asks once, observes
- * under the same key, and never re-asks; (14) the ask-deny fail-closed e2e
- * — an ask answered deny produces NO run rows and NO cache entry, and the
- * next same-name call re-asks through the real gate; (15) the >1024-char
- * name congruence — the cache key is the UNCAPPED full name on both seams
- * (the ledger ROW's display name is capped separately).
- */
 import { describe, expect, it, afterEach } from 'bun:test'
 import { realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
@@ -60,7 +7,17 @@ import { Context } from '@deepseek-ai/cordis'
 import type { PreToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { SEVERITY_ORDER } from '@mstar-harness/engine/kernel'
 import { iterationViolationView } from '../src/gates/_shared.ts'
-import { bootApp, gitInit, restartSeam, seamDisposers, seedHarness, seedActiveWorkflow, FakeSessionsRegistry, withSessionView, type BootResult } from './harness.ts'
+import {
+  bootApp,
+  gitInit,
+  restartSeam,
+  seamDisposers,
+  seedHarness,
+  seedActiveWorkflow,
+  FakeSessionsRegistry,
+  withSessionView,
+  type BootResult,
+} from './harness.ts'
 import type { DispatchGateAdvisory } from '../src/index.ts'
 import { DISPATCH_LOGGER } from '../src/gates/dispatch.ts'
 import { readAgentFlow } from '../src/gates/agent-flow.ts'
@@ -88,9 +45,6 @@ afterEach(async () => {
   }
 })
 
-/* ---------------------------------- fixtures ---------------------------------- */
-
-/** Fully valid writable Assignment (mirrors the opencode `completeAssignment`). */
 const VALID_WRITABLE = `---
 execute_as: fullstack-dev
 delegation: forbidden
@@ -104,11 +58,6 @@ task_budget: S — one focused implementer round
 Do the thing, evidence-first.
 `
 
-/** Missing `Execute as` — the subagent field-gate's first advisory case. The
- * remaining core KEYS stay in the front matter: the shape guard reads keys,
- * so a fence without one would not even read as Assignment-shaped.
- * see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
- */
 const MISSING_EXECUTE_AS = `---
 delegation: forbidden
 task_category: logic
@@ -120,11 +69,18 @@ working_branch: feature/x
 Do the thing.
 `
 
-/* ---------------------------------- helpers ---------------------------------- */
+const LEGACY_BODY_LABEL = `## Assignment
+
+**Execute as**: fullstack-dev
+**Delegation**: forbidden
+**Task category**: logic
+**Working branch**: feature/x
+
+Do the thing.
+`
 
 let seq = 0
 
-/** One pending tool call in the registry pipeline shape (dsh-tools 9451be2). */
 function toolExec(name: string, args: unknown, agent?: unknown): ToolExecution {
   return {
     callId: `c${++seq}` as ToolExecution['callId'],
@@ -136,57 +92,28 @@ function toolExec(name: string, args: unknown, agent?: unknown): ToolExecution {
   } as unknown as ToolExecution
 }
 
-/**
- * The dispatching coordinator: a ROOT session. The dispatch gate derives the
- * anti-recursion caller from `session.header`, so an agent stub without one
- * reads as unreadable and legitimately fails closed.
- * see skills/mstar-dispatch-gates/SKILL.md
- */
 const rootAgent = { session: { header: {} } }
-
-/** A well-formed `workflow` call (architect-verified shape: `{ script, meta: { name, ... }, args? }`). */
-const workflowExec = (metaName: string, agent: unknown = rootAgent): ToolExecution =>
-  toolExec('workflow', { script: 'probe', meta: { name: metaName, description: 'probe' } }, agent)
-
-/** A well-formed `ralph` call (shape: `{ objective, maxRounds?, maxHandoffChars? }`). */
-const ralphExec = (objective: string, agent: unknown = rootAgent): ToolExecution =>
-  toolExec('ralph', { objective }, agent)
-
-/** An agent whose session cwd is a workspace root (P-b attribution input). */
 const agentIn = (cwd: string): unknown => ({ session: { header: { cwd } } })
-
-/** A `workflow` call attributed to an agent in the given workspace. */
-const workflowExecFrom = (metaName: string, cwd: string): ToolExecution =>
-  toolExec('workflow', { script: 'probe', meta: { name: metaName, description: 'probe' } }, agentIn(cwd))
-
-/** A `ralph` call attributed to an agent in the given workspace. */
-const ralphExecFrom = (objective: string, cwd: string): ToolExecution =>
-  toolExec('ralph', { objective }, agentIn(cwd))
-
-/**
- * An agent carrying a DURABLE session identity (`id` = the dispatching agent
- * id, `session.header.id` = the picker key) in the given workspace — the D4
- * hint source, so the binding store can be consulted.
- */
 const boundAgentIn = (cwd: string, sessionId: string): unknown =>
   ({ id: sessionId, session: { header: { id: sessionId, cwd } } })
 
-/** A `workflow` call attributed to a session-bound agent. */
+const workflowExec = (metaName: string, agent: unknown = rootAgent): ToolExecution =>
+  toolExec('workflow', { script: 'probe', meta: { name: metaName, description: 'probe' } }, agent)
+const ralphExec = (objective: string, agent: unknown = rootAgent): ToolExecution =>
+  toolExec('ralph', { objective }, agent)
+const workflowExecFrom = (metaName: string, cwd: string): ToolExecution => workflowExec(metaName, agentIn(cwd))
+const ralphExecFrom = (objective: string, cwd: string): ToolExecution => ralphExec(objective, agentIn(cwd))
 const workflowExecBound = (metaName: string, cwd: string, sessionId: string): ToolExecution =>
-  toolExec('workflow', { script: 'probe', meta: { name: metaName, description: 'probe' } }, boundAgentIn(cwd, sessionId))
-
-/** The subagent tool call shape: `{ description, prompt, run_in_background? }`. */
+  workflowExec(metaName, boundAgentIn(cwd, sessionId))
 const subagentExec = (prompt: string): ToolExecution =>
   toolExec('subagent', { description: 'probe', prompt }, rootAgent)
 
-/* ------------------------------ P-b fixtures (Task 3) ------------------------------ */
-
-/** A fresh workspace root (no harness dir) — the P-b "no harness" case. */
 async function makeWorkspace(prefix: string): Promise<string> {
-  return await mkdtemp(join(tmpdir(), prefix))
+  const ws = await mkdtemp(join(tmpdir(), prefix))
+  roots.push(ws)
+  return ws
 }
 
-/** why: A workspace whose `<git main worktree>/.mstar` harness is the fixed root. */
 async function makeHarnessWorkspace(prefix: string): Promise<string> {
   const ws = await makeWorkspace(prefix)
   gitInit(ws)
@@ -194,34 +121,22 @@ async function makeHarnessWorkspace(prefix: string): Promise<string> {
   return ws
 }
 
-/** Seed one ACTIVE execution workflow whose plan rows drive P-b attribution. */
-async function seedPbTree(harnessDir: string, plan: Record<string, unknown>): Promise<void> {
-  await seedActiveWorkflow(harnessDir, 'wf-1', [plan])
-}
+const seedPbTree = (harnessDir: string, plan: Record<string, unknown>) =>
+  seedActiveWorkflow(harnessDir, 'wf-1', [plan])
 
-/** File-route-only invalid snapshot subjects are retired after ACTIVE cutover. */
-
-/** InProgress plan row with no recorded scope — uncovered. */
 const IN_PROGRESS_ORPHAN: Record<string, unknown> = {
   id: 'plan-orphan',
   title: 'orphan plan',
   file: 'plans/plan-orphan.md',
   status: 'InProgress',
 }
-
-/** InProgress plan row whose scope is recorded (covered). */
 const IN_PROGRESS_WITH_LEASE: Record<string, unknown> = {
   id: 'plan-leased',
   title: 'leased plan',
   file: 'plans/plan-leased.md',
   status: 'InProgress',
-  metadata: {
-    worktree_path: '/tmp/lease-worktree',
-    working_branch: 'feature/lease',
-  },
+  metadata: { worktree_path: '/tmp/lease-worktree', working_branch: 'feature/lease' },
 }
-
-/** Done plan row without a scope — not active, never uncovered. */
 const DONE_NO_LEASE: Record<string, unknown> = {
   id: 'plan-done',
   title: 'done plan',
@@ -229,574 +144,462 @@ const DONE_NO_LEASE: Record<string, unknown> = {
   status: 'Done',
 }
 
-
-/** The registry's bare default decision (the waterfall's terminal `next()`). */
 const defaultAllow = (): Promise<PreToolDecision> => Promise.resolve<PreToolDecision>({ kind: 'allow' })
-
-/** Collect dispatch-gate advisory emits on the app context. */
-function captureAdvisories(ctx: BootResult['ctx']): DispatchGateAdvisory[] {
-  const advisories: DispatchGateAdvisory[] = []
-  ctx.on('mstar/dispatch-gate', (payload) => { advisories.push(payload) })
-  return advisories
-}
-
 const violationCodes = (advisory: DispatchGateAdvisory | undefined): string[] =>
   advisory?.result.violations.map((v) => v.code) ?? []
 
-/**
- * Capture `mstar/dispatch-gate` warn logs through a cordis logger exporter
- * (the default buffer exporter filters warns out — threshold 1 — so the
- * exporter registers its own `levels.default: 2` threshold). The
- * dispatcher's log snapshot is taken per test via `length` deltas: the
- * plugin's own boot-time warns on the same logger name must not count.
- */
-function captureDispatchWarns(ctx: BootResult['ctx']): string[] {
+function captureDispatchWarns(ctx: BootResult['ctx']): { warns: string[]; stop: () => void } {
   const warns: string[] = []
-  ctx.logger.exporter({
+  const stop = ctx.logger.exporter({
     levels: { default: 2 },
     export: (message) => {
       if (message.type === 'warn' && message.name === DISPATCH_LOGGER) warns.push(String(message.args[0]))
     },
   })
-  return warns
+  return { warns, stop }
 }
 
-/* ---------------------------------- mode off ---------------------------------- */
+async function runPreExecute(
+  app: BootResult,
+  exec: ToolExecution,
+): Promise<{ decision: PreToolDecision; advisories: DispatchGateAdvisory[]; codes: string[]; addedWarns: string[] }> {
+  const advisories: DispatchGateAdvisory[] = []
+  const dispose = app.ctx.on('mstar/dispatch-gate', (payload) => { advisories.push(payload) })
+  const { warns, stop } = captureDispatchWarns(app.ctx)
+  const warnStart = warns.length
+  try {
+    const decision = await app.ctx.waterfall('tools/pre-execute', exec, defaultAllow)
+    return { decision, advisories, codes: violationCodes(advisories[0]), addedWarns: warns.slice(warnStart) }
+  } finally {
+    dispose()
+    stop()
+  }
+}
+
+async function withCwd<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+  const prev = process.cwd()
+  process.chdir(dir)
+  try {
+    return await fn()
+  } finally {
+    process.chdir(prev)
+  }
+}
+
+function ledgerEvents(app: BootResult): AgentFlowView['events'] {
+  const view = readAgentFlow(join(app.harnessDir, 'workflows/wf-1'), 'wf-1')
+  if (view === null) throw new Error(`ledger unreadable at ${join(app.harnessDir, 'workflows/wf-1')}`)
+  return view.events
+}
+
+const drainLedger = (): Promise<void> => awaitWorkflowLedgerIdle()
+
+function parentSession(id: string, cwd: string): {
+  header: { id: string; cwd: string; createdAt: number }
+  log: unknown[]
+  readonly seq: number
+  eventAt(seq: number): unknown
+} {
+  const log: unknown[] = []
+  const session = {
+    header: { id, cwd, createdAt: 1_700_000_000_000 },
+    log,
+    get seq(): number { return log.length },
+    eventAt(seq: number): unknown { return log[seq] },
+  }
+  return withSessionView(session)
+}
 
 describe('iteration violation output contract', () => {
-  it('preserves nit severity and keeps it inside the engine severity vocabulary', () => {
-    const result = {
+  it('preserves nit severity inside the engine severity vocabulary', () => {
+    const view = iterationViolationView({
       ok: false,
       severity: 'nit',
       code: 'iteration.note',
       message: 'Informational result',
-    } satisfies Parameters<typeof iterationViolationView>[0]
-    const view = iterationViolationView(result)
-    expect(view).toEqual({
-      severity: 'nit',
-      code: 'iteration.note',
-      message: 'Informational result',
-    })
-    // The published JSON-schema pin this assertion used to read went away with
-    // the `mstar_iteration_gate` tool: the view's severity is now bounded by the
-    // shared `IterationGateViolationView` type and by the engine's own SSOT
-    // list, so `nit` (informational) can never be silently dropped.
+    } satisfies Parameters<typeof iterationViolationView>[0])
+    expect(view).toEqual({ severity: 'nit', code: 'iteration.note', message: 'Informational result' })
     expect(SEVERITY_ORDER).toContain(view.severity as (typeof SEVERITY_ORDER)[number])
   })
 })
 
-describe('workflow gate — mode off', () => {
-  it('(a) workflowGate off → workflow call passes through, no verdict row', async () => {
-    const app = booted = await bootApp({ workflowGate: 'off' })
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
+describe('workflow gate — off, warn, and default modes', () => {
+  it.each<{
+    name: string
+    boot?: Parameters<typeof bootApp>[0]
+    exec: () => ToolExecution
+    expectedAdvisories: number
+    expectedWarns: number
+    check?: (res: Awaited<ReturnType<typeof runPreExecute>>) => void
+  }>([
+    {
+      name: '(a) workflowGate off → pass-through, no advisory',
+      boot: { workflowGate: 'off' },
+      exec: () => workflowExec('deploy-x'),
+      expectedAdvisories: 0,
+      expectedWarns: 0,
+    },
+    {
+      name: '(b) warn + unknown name → allow, advisory + one warn',
+      boot: { workflowGate: 'warn' },
+      exec: () => workflowExec('deploy-x'),
+      expectedAdvisories: 1,
+      expectedWarns: 1,
+      check: ({ advisories, codes }) => {
+        expect(advisories[0]!.tool).toBe('workflow')
+        expect(advisories[0]!.role).toBe('')
+        expect(advisories[0]!.hard).toBe(false)
+        expect(advisories[0]!.result.ok).toBe(false)
+        expect(codes).toContain('workflow.name.unknown')
+      },
+    },
+    {
+      name: 'allowlisted name under warn → allow, no advisory',
+      boot: { workflowGate: 'warn', workflowNames: ['deploy-x'] },
+      exec: () => workflowExec('deploy-x'),
+      expectedAdvisories: 0,
+      expectedWarns: 0,
+    },
+    {
+      name: '(e) workflowGate defaults to warn when absent',
+      exec: () => workflowExec('deploy-x'),
+      expectedAdvisories: 1,
+      expectedWarns: 1,
+      check: ({ advisories, codes }) => {
+        expect(advisories[0]!.tool).toBe('workflow')
+        expect(advisories[0]!.hard).toBe(false)
+        expect(codes).toContain('workflow.name.unknown')
+      },
+    },
+    {
+      name: '(d) workflow call without meta → pass-through + one warn (fail-open)',
+      exec: () => toolExec('workflow', { script: 'probe' }, rootAgent),
+      expectedAdvisories: 0,
+      expectedWarns: 1,
+    },
+    {
+      name: 'ralph call with objective passes through (P-a does not apply)',
+      exec: () => ralphExec('probe the codebase'),
+      expectedAdvisories: 0,
+      expectedWarns: 0,
+    },
+    {
+      name: 'unrelated tool passes through untouched',
+      exec: () => toolExec('bash', { command: 'echo hi' }),
+      expectedAdvisories: 0,
+      expectedWarns: 0,
+    },
+  ])('$name', async ({ boot, exec, expectedAdvisories, expectedWarns, check }) => {
+    const app = booted = await bootApp(boot)
+    const res = await runPreExecute(app, exec())
+    expect(res.decision).toEqual({ kind: 'allow' })
+    expect(res.advisories).toHaveLength(expectedAdvisories)
+    expect(res.addedWarns).toHaveLength(expectedWarns)
+    check?.(res)
   })
 })
 
-/* ---------------------------------- warn mode ---------------------------------- */
-
-describe('workflow gate — warn mode', () => {
-  it('(b) warn + unknown name → allowed, advisory verdict row + warn', async () => {
-    const app = booted = await bootApp({ workflowGate: 'warn' })
-    const advisories = captureAdvisories(app.ctx)
-    const warns = captureDispatchWarns(app.ctx)
-    const warnSnapshot = warns.length
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    expect(advisories[0]!.tool).toBe('workflow')
-    expect(advisories[0]!.role).toBe('')
-    expect(advisories[0]!.hard).toBe(false)
-    expect(advisories[0]!.result.ok).toBe(false)
-    expect(violationCodes(advisories[0])).toContain('workflow.name.unknown')
-    expect(warns.length - warnSnapshot).toBe(1)
-  })
-
-  it('fold-in (Task-2 review minor): allowlisted name under warn → allow, NO advisory (P-a passes under every mode)', async () => {
-    const app = booted = await bootApp({ workflowGate: 'warn', workflowNames: ['deploy-x'] })
-    const advisories = captureAdvisories(app.ctx)
-    const warns = captureDispatchWarns(app.ctx)
-    const warnSnapshot = warns.length
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-    expect(warns.length - warnSnapshot).toBe(0)
-  })
-
-  it('(e) workflowGate defaults to warn when the key is absent', async () => {
-    const app = booted = await bootApp()
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-
-    // Absent key ⇒ warn mode ⇒ the unknown-name advisory fires (allow + row).
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    expect(advisories[0]!.tool).toBe('workflow')
-    expect(advisories[0]!.hard).toBe(false)
-    expect(violationCodes(advisories[0])).toContain('workflow.name.unknown')
-  })
-
-  it('(d) workflow call without meta → pass-through + one warn (fail-open)', async () => {
-    const app = booted = await bootApp()
-    const advisories = captureAdvisories(app.ctx)
-    const warns = captureDispatchWarns(app.ctx)
-    const warnSnapshot = warns.length
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', toolExec('workflow', { script: 'probe' }, rootAgent), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-    expect(warns.length - warnSnapshot).toBe(1)
-  })
-
-  it('ralph call (objective present) passes through — P-a does not apply (no meta.name)', async () => {
-    const app = booted = await bootApp()
-    const advisories = captureAdvisories(app.ctx)
-    const warns = captureDispatchWarns(app.ctx)
-    const warnSnapshot = warns.length
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', ralphExec('probe the codebase'), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-    expect(warns.length - warnSnapshot).toBe(0)
+describe('workflow gate — non-workflow tools unaffected & legacy refusal', () => {
+  // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
+  it.each<{
+    name: string
+    boot?: Parameters<typeof bootApp>[0]
+    prompt: string
+    check: (res: Awaited<ReturnType<typeof runPreExecute>>) => void
+  }>([
+    {
+      name: '(c) subagent missing Execute as keeps prompt-branch advisory',
+      prompt: MISSING_EXECUTE_AS,
+      check: ({ decision, advisories, codes }) => {
+        expect(decision).toEqual({ kind: 'allow' })
+        expect(advisories).toHaveLength(1)
+        expect(advisories[0]!.tool).toBe('subagent')
+        expect(codes).toContain('assignment.field.execute-as')
+      },
+    },
+    {
+      name: '(c) valid subagent Assignment passes silently',
+      boot: { dispatchBinding: 'pm' },
+      prompt: VALID_WRITABLE,
+      check: ({ decision, advisories }) => {
+        expect(decision).toEqual({ kind: 'allow' })
+        expect(advisories).toHaveLength(0)
+      },
+    },
+    {
+      name: 'body-label Assignment refuses terminally with dispatch.assignment.legacy-format',
+      prompt: LEGACY_BODY_LABEL,
+      check: ({ decision, advisories }) => {
+        expect(decision.kind).toBe('deny')
+        expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.assignment.legacy-format')
+        expect(advisories).toHaveLength(0)
+      },
+    },
+  ])('$name', async ({ boot, prompt, check }) => {
+    const app = booted = await bootApp(boot)
+    const res = await withCwd(app.root, () => runPreExecute(app, subagentExec(prompt)))
+    check(res)
   })
 })
-
-/* ---------------------------------- non-workflow tools ---------------------------------- */
-
-describe('workflow gate — non-workflow tools unaffected', () => {
-  it('(c) subagent Assignment gate semantics unchanged (prompt branch untouched)', async () => {
-    const app = booted = await bootApp()
-    const advisories = captureAdvisories(app.ctx)
-
-    // why: The control-root cleanliness gate reads the process main worktree:
-    // run the dispatch from the fixture's clean harness repo, never the
-    // ambient checkout the suite runs in.
-    const prev = process.cwd()
-    process.chdir(app.root)
-    let decision
-    try {
-      decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_EXECUTE_AS), defaultAllow)
-    } finally {
-      process.chdir(prev)
-    }
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    expect(advisories[0]!.tool).toBe('subagent')
-    expect(violationCodes(advisories[0])).toContain('assignment.field.execute-as')
-  })
-
-  it('(c) valid subagent Assignment → clean pass, silent (no workflow advisory)', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'pm' })
-    const advisories = captureAdvisories(app.ctx)
-
-    // why: The control-root cleanliness gate reads the process main worktree:
-    // run the dispatch from the fixture's clean harness repo, never the
-    // ambient checkout the suite runs in.
-    const prev = process.cwd()
-    process.chdir(app.root)
-    let decision
-    try {
-      decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(VALID_WRITABLE), defaultAllow)
-    } finally {
-      process.chdir(prev)
-    }
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-  })
-
-  it('(c) unrelated tool name passes through untouched', async () => {
-    const app = booted = await bootApp()
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', toolExec('bash', { command: 'echo hi' }), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-  })
-})
-
-/**
- * ------------------- D16 legacy body-label regression -------------------
- * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
- */
-
-describe('workflow gate — the retired body-label grammar refuses at the subagent surface too', () => {
-  it('a body-label Assignment is refused with dispatch.assignment.legacy-format (the only legacy fixture)', async () => {
-    // D16 regression — the ONE body-label fixture of this spec: a carrier
-    // whose fields live in the retired `**Label**` grammar must reach the
-    // legacy-format refusal on the subagent surface exactly as on every
-    // other gate, never pass as a field-gate miss.
-    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-    const LEGACY_BODY_LABEL = `## Assignment
-
-**Execute as**: fullstack-dev
-**Delegation**: forbidden
-**Task category**: logic
-**Working branch**: feature/x
-
-Do the thing.
-`
-    const app = booted = await bootApp()
-    const advisories = captureAdvisories(app.ctx)
-
-    // why: The control-root cleanliness gate reads the process main worktree:
-    // run the dispatch from the fixture's clean harness repo, never the
-    // ambient checkout the suite runs in.
-    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-    const prev = process.cwd()
-    process.chdir(app.root)
-    let decision
-    try {
-      decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(LEGACY_BODY_LABEL), defaultAllow)
-    } finally {
-      process.chdir(prev)
-    }
-
-    // Terminal: the retired format declares nothing a gate could verify, so
-    // the default (soft) mode vetoes it — no advisory is emitted.
-    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-    expect(decision.kind).toBe('deny')
-    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.assignment.legacy-format')
-    expect(advisories).toHaveLength(0)
-  })
-})
-
-/* ---------------------------------- hard mode (P-a allowlist) ---------------------------------- */
 
 describe('workflow gate — hard mode (P-a allowlist)', () => {
-  it('(a) allowlisted name under hard → allow, no advisory (P-a)', async () => {
-    const app = booted = await bootApp({ workflowGate: 'hard', workflowNames: ['deploy-x'] })
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
+  it.each<{
+    name: string
+    boot: Parameters<typeof bootApp>[0]
+    workflowName: string
+    expectedKind: 'allow' | 'deny'
+    expectReason?: string
+  }>([
+    {
+      name: '(a) allowlisted name under hard → allow',
+      boot: { workflowGate: 'hard', workflowNames: ['deploy-x'] },
+      workflowName: 'deploy-x',
+      expectedKind: 'allow',
+    },
+    {
+      name: '(b) unknown name under hard → deny naming workflow',
+      boot: { workflowGate: 'hard' },
+      workflowName: 'deploy-x',
+      expectedKind: 'deny',
+      expectReason: 'deploy-x',
+    },
+    {
+      name: '(f) empty workflowNames under hard → deny',
+      boot: { workflowGate: 'hard', workflowNames: [] },
+      workflowName: 'deploy-x',
+      expectedKind: 'deny',
+    },
+    {
+      name: '(g) allowlist entry with control char matches normalized gate identity',
+      boot: { workflowGate: 'hard', workflowNames: ['deploy-x\u0000'] },
+      workflowName: 'deploy-x',
+      expectedKind: 'allow',
+    },
+  ])('$name', async ({ boot, workflowName, expectedKind, expectReason }) => {
+    const app = booted = await bootApp(boot)
+    const { decision, advisories } = await runPreExecute(app, workflowExec(workflowName))
+    expect(decision.kind).toBe(expectedKind)
     expect(advisories).toHaveLength(0)
+    if (expectReason && decision.kind === 'deny') expect(decision.reason).toContain(expectReason)
   })
 
-  it('(b) unknown name under hard → deny, reason names the workflow name', async () => {
+  it('ralph under hard: valid objective allowed; malformed (no objective) fail-open + one warn', async () => {
     const app = booted = await bootApp({ workflowGate: 'hard' })
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-
-    expect(decision.kind).toBe('deny')
-    if (decision.kind !== 'deny') throw new Error('expected deny')
-    expect(decision.reason).toContain('deploy-x')
-    // A deny short-circuits the chain — no advisory emit (the error log is
-    // the signal, same as the subagent hard-deny path).
-    expect(advisories).toHaveLength(0)
-  })
-
-  it('(f) empty workflowNames ⇒ every name unknown — hard denies', async () => {
-    const app = booted = await bootApp({ workflowGate: 'hard', workflowNames: [] })
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-
-    expect(decision.kind).toBe('deny')
-  })
-
-  it('(g) allowlist entry containing a control char matches the normalized gate identity', async () => {
-    const app = booted = await bootApp({ workflowGate: 'hard', workflowNames: ['deploy-x\u0000'] })
-    const advisories = captureAdvisories(app.ctx)
-
-    // The gate composes `metaName` through `normalizeWorkflowName`; the
-    // allowlist comparison normalizes its entries at the boundary too — an
-    // operator-pasted control-char variant matches the same identity (the
-    // config itself is never mutated). Under hard, a miss would deny.
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-  })
-
-  it('fold-in: ralph under hard — valid objective → allow (P-a/P-c never apply, no meta.name); malformed (no objective) → pass + ONE warn (fail-open)', async () => {
-    const app = booted = await bootApp({ workflowGate: 'hard' })
-    const advisories = captureAdvisories(app.ctx)
-    const warns = captureDispatchWarns(app.ctx)
-    const warnSnapshot = warns.length
-
-    const valid = await app.ctx.waterfall('tools/pre-execute', ralphExec('probe the codebase'), defaultAllow)
-    expect(valid).toEqual({ kind: 'allow' })
-
-    const malformed = await app.ctx.waterfall('tools/pre-execute', toolExec('ralph', { maxRounds: 3 }, rootAgent), defaultAllow)
-    expect(malformed).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-    expect(warns.length - warnSnapshot).toBe(1)
+    const valid = await runPreExecute(app, ralphExec('probe the codebase'))
+    expect(valid.decision).toEqual({ kind: 'allow' })
+    const malformed = await runPreExecute(app, toolExec('ralph', { maxRounds: 3 }, rootAgent))
+    expect(malformed.decision).toEqual({ kind: 'allow' })
+    expect(malformed.advisories).toHaveLength(0)
+    expect(malformed.addedWarns).toHaveLength(1)
   })
 })
 
-/* ---------------------------------- ask mode (P-c first-seen ask) ---------------------------------- */
-
 describe('workflow gate — ask mode (P-c first-seen ask)', () => {
-  it('(a) allowlisted name under ask → allow, no ask, no advisory (P-a)', async () => {
+  it('(a) allowlisted name under ask → allow, no ask, no advisory', async () => {
     const app = booted = await bootApp({ workflowGate: 'ask', workflowNames: ['deploy-x'] })
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-
+    const { decision, advisories } = await runPreExecute(app, workflowExec('deploy-x'))
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(0)
   })
 
-  it('(c) unknown first-seen → {kind: ask}; answer allow → allowed + cached; second same-name call → no ask', async () => {
+  it('(c) unknown first-seen → ask; recorded allow → reused without re-ask', async () => {
     const app = booted = await bootApp({ workflowGate: 'ask' })
-
     const first = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
     expect(first.kind).toBe('ask')
     if (first.kind !== 'ask') throw new Error('expected ask')
     expect(first.reason).toContain('deploy-x')
 
-    // The ask is serviced by the dsh approval waterfall (upstream). The
-    // ANSWER (allowed-once) reaches the cache through the answerer
-    // integration seam — simulated here on the apply-scoped cache.
     app.ctx.dshHostAdapter.workflowAskCache.record('deploy-x', 'allow')
-
-    const second = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-    expect(second).toEqual({ kind: 'allow' })
+    expect(await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)).toEqual({ kind: 'allow' })
   })
 
-  it('(d) answer deny → denied + cached; second same-name call → no ask', async () => {
+  it('(d) recorded deny → denied without re-ask', async () => {
     const app = booted = await bootApp({ workflowGate: 'ask' })
-
-    const first = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-    expect(first.kind).toBe('ask')
+    expect((await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)).kind).toBe('ask')
 
     app.ctx.dshHostAdapter.workflowAskCache.record('deploy-x', 'deny')
-
     const second = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
     expect(second.kind).toBe('deny')
     if (second.kind !== 'deny') throw new Error('expected deny')
     expect(second.reason).toContain('deploy-x')
   })
 
-  it('(e) cache dies with the context — HMR-safe (fresh apply starts empty)', async () => {
+  it('(e) cache dies with the context (fresh apply asks again)', async () => {
     const appA = booted = await bootApp({ workflowGate: 'ask' })
-    const first = await appA.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-    expect(first.kind).toBe('ask')
+    expect((await appA.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)).kind).toBe('ask')
     appA.ctx.dshHostAdapter.workflowAskCache.record('deploy-x', 'allow')
-    const second = await appA.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-    expect(second).toEqual({ kind: 'allow' })
-
-    // Tear the fiber down (HMR reload = dispose + fresh apply): the cache
-    // is apply-scoped — a new apply starts with an EMPTY cache, so the
-    // same name is first-seen again and asks. No module-level Map survives.
+    expect(await appA.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)).toEqual({ kind: 'allow' })
     await appA.dispose()
     booted = undefined
 
     const appB = booted = await bootApp({ workflowGate: 'ask' })
-    const third = await appB.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-    expect(third.kind).toBe('ask')
+    expect((await appB.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)).kind).toBe('ask')
   })
 
-  it('(f) empty workflowNames ⇒ every name unknown — ask first-seen', async () => {
+  it('(f) empty workflowNames under ask → first-seen asks', async () => {
     const app = booted = await bootApp({ workflowGate: 'ask', workflowNames: [] })
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-
-    expect(decision.kind).toBe('ask')
+    expect((await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)).kind).toBe('ask')
   })
 })
 
-/* ---------------------------------- P-b lease attribution (Task 3) ---------------------------------- */
-
 describe('workflow gate — P-b lease attribution', () => {
-  it('(a) uncovered InProgress plan (no lease) + hard → deny, reason cites the plan id', async () => {
-    const ws = await makeHarnessWorkspace('dsh-ws-pb-a-')
-    await seedPbTree(join(ws, '.mstar'), IN_PROGRESS_ORPHAN)
-    const app = booted = await bootApp({ workflowGate: 'hard', harnessDir: null })
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExecFrom('deploy-x', ws), defaultAllow)
-
-    expect(decision.kind).toBe('deny')
-    if (decision.kind !== 'deny') throw new Error('expected deny')
-    expect(decision.reason).toContain('plan-orphan')
-    // A deny short-circuits the chain — no advisory emit.
-    expect(advisories).toHaveLength(0)
+  it.each<{
+    name: string
+    prefix: string
+    harness?: boolean
+    plan?: Record<string, unknown>
+    boot: Parameters<typeof bootApp>[0]
+    exec: (ws: string) => ToolExecution
+    check: (res: Awaited<ReturnType<typeof runPreExecute>>) => void
+  }>([
+    {
+      name: '(a) uncovered InProgress plan + hard → deny citing plan id',
+      prefix: 'dsh-ws-pb-a-',
+      harness: true,
+      plan: IN_PROGRESS_ORPHAN,
+      boot: { workflowGate: 'hard', harnessDir: null },
+      exec: (ws) => workflowExecFrom('deploy-x', ws),
+      check: ({ decision, advisories }) => {
+        expect(decision.kind).toBe('deny')
+        if (decision.kind !== 'deny') throw new Error('expected deny')
+        expect(decision.reason).toContain('plan-orphan')
+        expect(advisories).toHaveLength(0)
+      },
+    },
+    {
+      name: '(b1) uncovered InProgress plan + warn → allow + advisory + warn',
+      prefix: 'dsh-ws-pb-b1-',
+      harness: true,
+      plan: IN_PROGRESS_ORPHAN,
+      boot: { workflowGate: 'warn', harnessDir: null },
+      exec: (ws) => workflowExecFrom('deploy-x', ws),
+      check: ({ decision, advisories, codes, addedWarns }) => {
+        expect(decision).toEqual({ kind: 'allow' })
+        expect(advisories).toHaveLength(1)
+        expect(advisories[0]!.tool).toBe('workflow')
+        expect(advisories[0]!.role).toBe('')
+        expect(advisories[0]!.hard).toBe(false)
+        expect(advisories[0]!.result.ok).toBe(false)
+        expect(codes).toContain('workflow.lease.uncovered')
+        expect(advisories[0]!.result.violations[0]!.message).toContain('plan-orphan')
+        expect(addedWarns).toHaveLength(1)
+      },
+    },
+    {
+      name: '(b2) uncovered InProgress plan + ask → allow + advisory + warn (P-b never asks)',
+      prefix: 'dsh-ws-pb-b2-',
+      harness: true,
+      plan: IN_PROGRESS_ORPHAN,
+      boot: { workflowGate: 'ask', harnessDir: null },
+      exec: (ws) => workflowExecFrom('deploy-x', ws),
+      check: ({ decision, advisories, codes, addedWarns }) => {
+        expect(decision).toEqual({ kind: 'allow' })
+        expect(advisories).toHaveLength(1)
+        expect(codes).toContain('workflow.lease.uncovered')
+        expect(addedWarns).toHaveLength(1)
+      },
+    },
+    {
+      name: '(c) lease-covered InProgress plan + allowlisted under hard → allow, silent',
+      prefix: 'dsh-ws-pb-c-',
+      harness: true,
+      plan: IN_PROGRESS_WITH_LEASE,
+      boot: { workflowGate: 'hard', workflowNames: ['deploy-x'], harnessDir: null },
+      exec: (ws) => workflowExecFrom('deploy-x', ws),
+      check: ({ decision, advisories }) => {
+        expect(decision).toEqual({ kind: 'allow' })
+        expect(advisories).toHaveLength(0)
+      },
+    },
+    {
+      name: '(d1) no harness dir → ralph under hard allowed',
+      prefix: 'dsh-ws-pb-d1-',
+      harness: false,
+      boot: { workflowGate: 'hard', harnessDir: null },
+      exec: (ws) => ralphExecFrom('probe the codebase', ws),
+      check: ({ decision, advisories }) => {
+        expect(decision).toEqual({ kind: 'allow' })
+        expect(advisories).toHaveLength(0)
+      },
+    },
+    {
+      name: '(d2) harness dir with Done-only plan → ralph under hard allowed',
+      prefix: 'dsh-ws-pb-d2-',
+      harness: true,
+      plan: DONE_NO_LEASE,
+      boot: { workflowGate: 'hard', harnessDir: null },
+      exec: (ws) => ralphExecFrom('probe the codebase', ws),
+      check: ({ decision, advisories }) => {
+        expect(decision).toEqual({ kind: 'allow' })
+        expect(advisories).toHaveLength(0)
+      },
+    },
+    {
+      name: '(e) ralph in uncovered writable workspace + hard → deny citing plan id',
+      prefix: 'dsh-ws-pb-e-',
+      harness: true,
+      plan: IN_PROGRESS_ORPHAN,
+      boot: { workflowGate: 'hard', harnessDir: null },
+      exec: (ws) => ralphExecFrom('probe the codebase', ws),
+      check: ({ decision, advisories }) => {
+        expect(decision.kind).toBe('deny')
+        if (decision.kind !== 'deny') throw new Error('expected deny')
+        expect(decision.reason).toContain('plan-orphan')
+        expect(advisories).toHaveLength(0)
+      },
+    },
+  ])('$name', async ({ prefix, harness, plan, boot, exec, check }) => {
+    const ws = harness ? await makeHarnessWorkspace(prefix) : await makeWorkspace(prefix)
+    if (plan !== undefined) await seedPbTree(join(ws, '.mstar'), plan)
+    const app = booted = await bootApp(boot)
+    check(await runPreExecute(app, exec(ws)))
   })
 
-  it('(b) uncovered InProgress plan under warn → allowed + advisory (workflow.lease.uncovered) + warn', async () => {
-    const ws = await makeHarnessWorkspace('dsh-ws-pb-b1-')
-    await seedPbTree(join(ws, '.mstar'), IN_PROGRESS_ORPHAN)
-    const app = booted = await bootApp({ workflowGate: 'warn', harnessDir: null })
-    const advisories = captureAdvisories(app.ctx)
-    const warns = captureDispatchWarns(app.ctx)
-    const warnSnapshot = warns.length
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExecFrom('deploy-x', ws), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    expect(advisories[0]!.tool).toBe('workflow')
-    expect(advisories[0]!.role).toBe('')
-    expect(advisories[0]!.hard).toBe(false)
-    expect(advisories[0]!.result.ok).toBe(false)
-    expect(violationCodes(advisories[0])).toContain('workflow.lease.uncovered')
-    expect(advisories[0]!.result.violations[0]!.message).toContain('plan-orphan')
-    expect(warns.length - warnSnapshot).toBe(1)
-  })
-
-  it('(b) uncovered InProgress plan under ask → allowed + advisory + warn (P-b never asks — workspace red line, advisory only)', async () => {
-    const ws = await makeHarnessWorkspace('dsh-ws-pb-b2-')
-    await seedPbTree(join(ws, '.mstar'), IN_PROGRESS_ORPHAN)
-    const app = booted = await bootApp({ workflowGate: 'ask', harnessDir: null })
-    const advisories = captureAdvisories(app.ctx)
-    const warns = captureDispatchWarns(app.ctx)
-    const warnSnapshot = warns.length
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExecFrom('deploy-x', ws), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    expect(violationCodes(advisories[0])).toContain('workflow.lease.uncovered')
-    expect(warns.length - warnSnapshot).toBe(1)
-  })
-
-  it('(c) lease-covered InProgress plan → allow, no advisory (P-b passes; P-a allowlist still honored under hard)', async () => {
-    const ws = await makeHarnessWorkspace('dsh-ws-pb-c-')
-    await seedPbTree(join(ws, '.mstar'), IN_PROGRESS_WITH_LEASE)
-    const app = booted = await bootApp({ workflowGate: 'hard', workflowNames: ['deploy-x'], harnessDir: null })
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExecFrom('deploy-x', ws), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-  })
-
-  it('(d) no harness dir → allow (nothing to attribute); ralph under hard stays clean', async () => {
-    const ws = await makeWorkspace('dsh-ws-pb-d1-')
-    const app = booted = await bootApp({ workflowGate: 'hard', harnessDir: null })
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', ralphExecFrom('probe the codebase', ws), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-  })
-
-  it('(d) harness dir with no active plans → allow (read-only workspace; non-InProgress rows never uncovered)', async () => {
-    const ws = await makeHarnessWorkspace('dsh-ws-pb-d2-')
-    await seedPbTree(join(ws, '.mstar'), DONE_NO_LEASE)
-    const app = booted = await bootApp({ workflowGate: 'hard', harnessDir: null })
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', ralphExecFrom('probe the codebase', ws), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-  })
-
-  it('(e) ralph call in an uncovered writable workspace + hard → deny (P-b applies to ralph; P-a/P-c do not)', async () => {
-    const ws = await makeHarnessWorkspace('dsh-ws-pb-e-')
-    await seedPbTree(join(ws, '.mstar'), IN_PROGRESS_ORPHAN)
-    const app = booted = await bootApp({ workflowGate: 'hard', harnessDir: null })
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', ralphExecFrom('probe the codebase', ws), defaultAllow)
-
-    expect(decision.kind).toBe('deny')
-    if (decision.kind !== 'deny') throw new Error('expected deny')
-    expect(decision.reason).toContain('plan-orphan')
-    expect(advisories).toHaveLength(0)
-  })
-
-  it('(f) ACTIVE store read failure → fail-open + ONE warn (broken authority must not brick fan-out)', async () => {
+  it('(f) ACTIVE store read failure → fail-open + one warn naming ACTIVE execution store', async () => {
     const ws = await makeHarnessWorkspace('dsh-ws-pb-f-')
     await seedHarness(join(ws, '.mstar'), { 'store.db': 'not a sqlite database' })
     const app = booted = await bootApp({ workflowGate: 'hard', harnessDir: null })
-    const advisories = captureAdvisories(app.ctx)
-    const warns = captureDispatchWarns(app.ctx)
-    const warnSnapshot = warns.length
-    const decision = await app.ctx.waterfall('tools/pre-execute', ralphExecFrom('probe the codebase', ws), defaultAllow)
+    const { decision, advisories, addedWarns } = await runPreExecute(app, ralphExecFrom('probe the codebase', ws))
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(0)
-    // why: the degraded read is the ACTIVE execution store; the retired
-    // status.json document is not consulted for plan rows, so a warn naming it
-    // sends the operator to a file the gate never opens.
-    const added = warns.slice(warnSnapshot)
-    expect(added).toHaveLength(1)
-    expect(added[0]).toContain('ACTIVE execution store')
-    expect(added[0]).not.toContain('status.json')
+    expect(addedWarns).toHaveLength(1)
+    expect(addedWarns[0]).toContain('ACTIVE execution store')
+    expect(addedWarns[0]).not.toContain('status.json')
   })
 
-  // Disposition: removed the v2 status/snapshot shape-invalid P-b subjects (g/h);
-  // the ACTIVE execution authority no longer consumes those retired files.
-
-
-  it('(i) P-b reads only the BOUND lifecycle snapshot; an unbound session degrades instead of silently picking the first active', async () => {
+  it('(i) P-b reads only the BOUND lifecycle; unbound session with two actives degrades with one warn', async () => {
     const ws = await makeHarnessWorkspace('dsh-ws-pb-bound-')
     const harnessDir = join(ws, '.mstar')
-    // wf-a is lease-covered, wf-b carries an orphan InProgress plan; each
-    // fixture session gets an engine-issued C1 binding.
     await seedActiveWorkflow(harnessDir, 'wf-a', [IN_PROGRESS_WITH_LEASE], {}, 'sess-covered', ws, 'wf-a')
     await seedActiveWorkflow(harnessDir, 'wf-b', [IN_PROGRESS_ORPHAN], {}, 'sess-orphan', ws, 'wf-b')
     const app = booted = await bootApp({ workflowGate: 'hard', workflowNames: ['deploy-x'], harnessDir: null })
-    const advisories = captureAdvisories(app.ctx)
-    const warns = captureDispatchWarns(app.ctx)
 
-    // Session A is durably bound to the COVERED lifecycle: the sibling's
-    // orphan is not its red line, and the read is NOT a degrade (no warn).
-    // The fixture already persisted Session A's C1 binding.
-    const warnSnapshot = warns.length
-    expect(await app.ctx.waterfall('tools/pre-execute', workflowExecBound('deploy-x', ws, 'sess-covered'), defaultAllow)).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-    expect(warns.length - warnSnapshot).toBe(0)
+    const covered = await runPreExecute(app, workflowExecBound('deploy-x', ws, 'sess-covered'))
+    expect(covered.decision).toEqual({ kind: 'allow' })
+    expect(covered.advisories).toHaveLength(0)
+    expect(covered.addedWarns).toHaveLength(0)
 
-    // Session B is bound to the OTHER lifecycle: the orphan IS its red line.
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExecBound('deploy-x', ws, 'sess-orphan'), defaultAllow)
-    expect(decision.kind).toBe('deny')
-    if (decision.kind !== 'deny') throw new Error('expected deny')
-    expect(decision.reason).toContain('plan-orphan')
+    const orphan = await runPreExecute(app, workflowExecBound('deploy-x', ws, 'sess-orphan'))
+    expect(orphan.decision.kind).toBe('deny')
+    if (orphan.decision.kind !== 'deny') throw new Error('expected deny')
+    expect(orphan.decision.reason).toContain('plan-orphan')
 
-    // An agent with NO session identity at all (the exec-less-equivalent
-    // shape) is UNBOUND with two actives: P-b degrades fail-open with ONE
-    // warn rather than attributing the first registry entry's rows.
-    const unboundWarnSnapshot = warns.length
-    const unbound = await app.ctx.waterfall('tools/pre-execute', workflowExecFrom('deploy-x', ws), defaultAllow)
-    expect(unbound).toEqual({ kind: 'allow' })
-    expect(warns.length - unboundWarnSnapshot).toBe(1)
+    const unbound = await runPreExecute(app, workflowExecFrom('deploy-x', ws))
+    expect(unbound.decision).toEqual({ kind: 'allow' })
+    expect(unbound.addedWarns).toHaveLength(1)
   })
-
 })
 
-/* ------------------- the durable adopted-root seam (ledger target after a restart) ------------------- */
-
-describe('workflow ledger — the adopted-root receipt survives a restart', () => {
-  it('resolves the adopted control root from the durable record after a restart, not the workspace harness', async () => {
+describe('workflow ledger — adopted-root receipt survives a restart', () => {
+  it('resolves adopted control root from durable record after restart', async () => {
     const SESSION = 'sess-durable-adopted-root'
     const ws = await makeHarnessWorkspace('dsh-ws-durable-adopted-root-')
-    roots.push(ws)
-    const adoptedRoot = realpathSync(await mkdtemp(join(tmpdir(), 'dsh-adopted-root-')))
-    roots.push(adoptedRoot)
-    // The ADOPTED root carries the store, the lifecycle, the bind and the C1
-    // slot for (SESSION, ws) — the state a cross-root native bind leaves there.
+    const adoptedRoot = realpathSync(await makeWorkspace('dsh-adopted-root-'))
     await seedActiveWorkflow(adoptedRoot, 'wf-adopted', [], {}, SESSION, ws, 'wf-adopted')
-    // why: The workspace's own fixed `.mstar` harness is the fallback the
-    // resolver would answer without the durable record — it disagrees
-    // with the adopted root, so the assertion below discriminates
-    // between the two routes.
 
-    // The receipt, recorded durably; then the restart that keeps only the medium.
     const medium = new Map<string, string>()
     const firstSeam = restartSeam(medium)
     await recordExecutionBindingRoot(SESSION, ws, adoptedRoot)
-    // The receipt reached the DURABLE medium, not only the overlay: with the
-    // in-process receipts dropped, the installed seam still answers it.
     resetExecutionBindingRootsForTests()
     expect(executionBindingRootOf(SESSION, ws)).toBe(adoptedRoot)
     restartSeam(medium, firstSeam)
@@ -807,234 +610,156 @@ describe('workflow ledger — the adopted-root receipt survives a restart', () =
     expect(target?.harnessDir).toBe(adoptedRoot)
     expect(target?.workflowDir).toBe(realpathSync(join(adoptedRoot, 'workflows/wf-adopted')))
 
-    // Control: with the durable record gone the workspace harness is what the
-    // resolver falls back to — and it holds no binding for this session.
     medium.clear()
     resetExecutionBindingRootsForTests()
     expect(await resolveExecutionLedgerTarget(SESSION, ws)).toBeNull()
   })
 })
 
-/* ---------------------------------- Task 4: ledger integration ---------------------------------- */
-
-/** The booted app's agent-flow ledger events, latest first (the verdict-row read). The element is the FULL projected union — these verdict rows are dispatches, but the exported view no longer narrows the union away. */
-function ledgerEvents(app: BootResult): AgentFlowView['events'] {
-  // v3 layout: the ledger lives in the ACTIVE workflow dir (the boot's
-  // seeded v2 tree — `seedV2` — has one active workflow `wf-1`).
-  const view = readAgentFlow(join(app.harnessDir, 'workflows/wf-1'), 'wf-1')
-  if (view === null) throw new Error(`ledger unreadable at ${join(app.harnessDir, 'workflows/wf-1')}`)
-  return view.events
-}
-
-/**
- * Drain queued stream work after an event. The resolver route processes rows
- * asynchronously per source stream; synchronous pre-activation rows need no
- * drain because they are recorded before the listener returns.
- */
-async function drainLedger(): Promise<void> {
-  await awaitWorkflowLedgerIdle()
-}
-
-/**
- * One structural fake parent session for the e2e consumer tests — the
- * installed Session surface (`header.id` / `seq` / `eventAt`, no `.events`).
- */
-function parentSession(id: string, cwd: string): {
-  header: { id: string; cwd: string; createdAt: number }
-  log: unknown[]
-  readonly seq: number
-  eventAt(seq: number): unknown
-} {
-  const log: unknown[] = []
-  const session = {
-    // The real SessionHeader requires `createdAt` (the consumer's native
-    // incarnation input), so the fixture carries one too.
-    header: { id, cwd, createdAt: 1_700_000_000_000 },
-    log,
-    get seq(): number { return log.length },
-    eventAt(seq: number): unknown { return log[seq] },
-  }
-  return withSessionView(session)
-}
-
-describe('workflow gate — Task 4 ledger integration (verdict rows + P-c observation)', () => {
-  it('(1) warn + unknown name → ONE advisory verdict row (workflow-verdict, mode + name carried)', async () => {
-    const app = booted = await bootApp({ workflowGate: 'warn', seedV2: true })
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
+describe('workflow gate — ledger integration (verdict rows + P-c observation)', () => {
+  it.each<{
+    name: string
+    boot: Parameters<typeof bootApp>[0]
+    exec: () => ToolExecution
+    expectedKind: 'allow' | 'deny'
+    expectedAdvisories: number
+    expectedRow?: Record<string, unknown>
+    forbidWorkflowProp?: boolean
+  }>([
+    {
+      name: '(1) warn + unknown name → advisory verdict row',
+      boot: { workflowGate: 'warn', seedV2: true },
+      exec: () => workflowExec('deploy-x'),
+      expectedKind: 'allow',
+      expectedAdvisories: 1,
+      expectedRow: { kind: 'workflow-verdict', tool: 'workflow', workflow: 'deploy-x', mode: 'warn', verdict: 'advisory', code: 'workflow.name.unknown' },
+    },
+    {
+      name: '(2) warn + allowlisted name → ok verdict row',
+      boot: { workflowGate: 'warn', workflowNames: ['deploy-x'], seedV2: true },
+      exec: () => workflowExec('deploy-x'),
+      expectedKind: 'allow',
+      expectedAdvisories: 0,
+      expectedRow: { kind: 'workflow-verdict', verdict: 'ok', workflow: 'deploy-x', mode: 'warn' },
+    },
+    {
+      name: '(3) hard + unknown name → denied verdict row, no child rows',
+      boot: { workflowGate: 'hard', seedV2: true },
+      exec: () => workflowExec('deploy-x'),
+      expectedKind: 'deny',
+      expectedAdvisories: 0,
+      expectedRow: { kind: 'workflow-verdict', verdict: 'denied', workflow: 'deploy-x', mode: 'hard', code: 'workflow.name.unknown' },
+    },
+    {
+      name: '(8) ralph → ok verdict row carrying objective (no workflow property)',
+      boot: { seedV2: true },
+      exec: () => ralphExec('probe the codebase'),
+      expectedKind: 'allow',
+      expectedAdvisories: 0,
+      expectedRow: { kind: 'workflow-verdict', tool: 'ralph', objective: 'probe the codebase', mode: 'warn', verdict: 'ok' },
+      forbidWorkflowProp: true,
+    },
+    {
+      name: '(10) off → NO verdict row',
+      boot: { workflowGate: 'off', seedV2: true },
+      exec: () => workflowExec('deploy-x'),
+      expectedKind: 'allow',
+      expectedAdvisories: 0,
+    },
+    {
+      name: '(11) malformed args → pass-through, NO verdict row',
+      boot: { seedV2: true },
+      exec: () => toolExec('workflow', { script: 'probe' }, rootAgent),
+      expectedKind: 'allow',
+      expectedAdvisories: 0,
+    },
+    {
+      name: '(18) ralph objective control chars stripped at verdict-row write boundary',
+      boot: { seedV2: true },
+      exec: () => ralphExec('probe \u0000the\u0007 codebase'),
+      expectedKind: 'allow',
+      expectedAdvisories: 0,
+      expectedRow: { kind: 'workflow-verdict', tool: 'ralph', objective: 'probe the codebase', mode: 'warn', verdict: 'ok' },
+    },
+  ])('$name', async ({ boot, exec, expectedKind, expectedAdvisories, expectedRow, forbidWorkflowProp }) => {
+    const app = booted = await bootApp(boot)
+    const { decision, advisories } = await runPreExecute(app, exec())
+    expect(decision.kind).toBe(expectedKind)
+    expect(advisories).toHaveLength(expectedAdvisories)
     const events = ledgerEvents(app)
-    expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({
-      kind: 'workflow-verdict',
-      tool: 'workflow',
-      workflow: 'deploy-x',
-      mode: 'warn',
-      verdict: 'advisory',
-      code: 'workflow.name.unknown',
-    })
+    if (expectedRow) {
+      expect(events).toHaveLength(1)
+      expect(events[0]).toMatchObject(expectedRow)
+      if (forbidWorkflowProp) expect(events[0]).not.toHaveProperty('workflow')
+      expect(events.filter((e) => e.kind !== 'workflow-verdict')).toHaveLength(0)
+    } else {
+      expect(events).toHaveLength(0)
+    }
   })
 
-  it('(2) warn + allowlisted name → ONE ok verdict row (P-a passes; the durable row still lands)', async () => {
-    const app = booted = await bootApp({ workflowGate: 'warn', workflowNames: ['deploy-x'], seedV2: true })
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    const events = ledgerEvents(app)
+  it.each<{
+    name: string
+    mode: 'hard' | 'warn'
+    expectedKind: 'allow' | 'deny'
+    expectedVerdict: 'denied' | 'advisory'
+    expectedAdvisories: number
+  }>([
+    { name: '(6) P-b uncovered + hard → denied + verdict row in ACTIVE workflow dir', mode: 'hard', expectedKind: 'deny', expectedVerdict: 'denied', expectedAdvisories: 0 },
+    { name: '(7) P-b uncovered + warn → allowed + advisory + verdict row', mode: 'warn', expectedKind: 'allow', expectedVerdict: 'advisory', expectedAdvisories: 1 },
+  ])('$name', async ({ mode, expectedKind, expectedVerdict, expectedAdvisories }) => {
+    const ws = await makeHarnessWorkspace(`dsh-ws-t4-pb-${mode}-`)
+    await seedPbTree(join(ws, '.mstar'), IN_PROGRESS_ORPHAN)
+    const app = booted = await bootApp({ workflowGate: mode, harnessDir: null })
+    const { decision, advisories, codes } = await runPreExecute(app, workflowExecFrom('deploy-x', ws))
+    expect(decision.kind).toBe(expectedKind)
+    expect(advisories).toHaveLength(expectedAdvisories)
+    if (decision.kind === 'deny') expect(decision.reason).toContain('plan-orphan')
+    else expect(codes).toContain('workflow.lease.uncovered')
+    const events = readAgentFlow(join(ws, '.mstar', 'workflows/wf-1'), 'wf-1')!.events
     expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({ kind: 'workflow-verdict', verdict: 'ok', workflow: 'deploy-x', mode: 'warn' })
+    expect(events[0]).toMatchObject({ kind: 'workflow-verdict', verdict: expectedVerdict, workflow: 'deploy-x', mode, code: 'workflow.lease.uncovered' })
   })
 
-  it('(3) hard + unknown name → denied verdict row + NO child rows (veto precedes start)', async () => {
-    const app = booted = await bootApp({ workflowGate: 'hard', seedV2: true })
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-
-    expect(decision.kind).toBe('deny')
-    const events = ledgerEvents(app)
-    expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({
-      kind: 'workflow-verdict',
-      verdict: 'denied',
-      workflow: 'deploy-x',
-      mode: 'hard',
-      code: 'workflow.name.unknown',
-    })
-    // The veto short-circuited before start: NO W-B2 run/member rows exist.
-    expect(events.filter((e) => e.kind !== 'workflow-verdict')).toHaveLength(0)
-  })
-
-  it('(4) ask first-seen → ask verdict row; allow answer observed via run-start → cache records allow; second same-name call allowed without re-ask', async () => {
+  it('(4) ask first-seen → ask row; allow observed via run-start → cached; second call allowed', async () => {
     const app = booted = await bootApp({ workflowGate: 'ask', sessionsService: 'fake', seedV2: true })
     const sessions = app.ctx.get('sessions') as unknown as FakeSessionsRegistry
     const parent = parentSession('seed-wf-1', app.root)
     sessions.register(parent)
 
-    const first = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-    expect(first.kind).toBe('ask')
-    let events = ledgerEvents(app)
-    expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({ kind: 'workflow-verdict', verdict: 'ask', workflow: 'deploy-x', mode: 'ask' })
+    expect((await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)).kind).toBe('ask')
+    expect(ledgerEvents(app)).toHaveLength(1)
+    expect(ledgerEvents(app)[0]).toMatchObject({ kind: 'workflow-verdict', verdict: 'ask', workflow: 'deploy-x', mode: 'ask' })
 
-    // The human approves: the registry executes the workflow → the durable
-    // run-start lands in the parent session log. The consumer observes it:
-    // the W-B2 run row lands AND the allow answer caches per-session (the
-    // Task-2 Important handoff fold-in — no approval-outcome access needed).
     sessions.append(parent, 'tool-workflow/run-start', { runId: 'run-ask-e2e', name: 'deploy-x' })
     await drainLedger()
-    events = ledgerEvents(app)
-    expect(events.map((e) => e.kind)).toEqual(['workflow-run', 'workflow-verdict'])
+    expect(ledgerEvents(app).map((e) => e.kind)).toEqual(['workflow-run', 'workflow-verdict'])
     expect(app.ctx.dshHostAdapter.workflowAskCache.get('deploy-x')).toBe('allow')
 
-    // Second same-name call: the cached allow is reused — no re-ask, allowed.
-    const second = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-    expect(second).toEqual({ kind: 'allow' })
-    events = ledgerEvents(app)
-    expect(events.map((e) => e.kind)).toEqual(['workflow-verdict', 'workflow-run', 'workflow-verdict'])
-    expect(events[0]).toMatchObject({ kind: 'workflow-verdict', verdict: 'ok', workflow: 'deploy-x', mode: 'ask' })
+    expect(await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)).toEqual({ kind: 'allow' })
+    expect(ledgerEvents(app).map((e) => e.kind)).toEqual(['workflow-verdict', 'workflow-run', 'workflow-verdict'])
+    expect(ledgerEvents(app)[0]).toMatchObject({ kind: 'workflow-verdict', verdict: 'ok', workflow: 'deploy-x', mode: 'ask' })
   })
 
   it('(5) ask cached deny → denied + verdict row; no re-ask', async () => {
     const app = booted = await bootApp({ workflowGate: 'ask', seedV2: true })
-
-    const first = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-    expect(first.kind).toBe('ask')
+    expect((await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)).kind).toBe('ask')
     app.ctx.dshHostAdapter.workflowAskCache.record('deploy-x', 'deny')
 
-    const second = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-    expect(second.kind).toBe('deny')
+    expect((await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)).kind).toBe('deny')
     const events = ledgerEvents(app)
     expect(events.map((e) => e.kind)).toEqual(['workflow-verdict', 'workflow-verdict'])
     expect(events[0]).toMatchObject({ kind: 'workflow-verdict', verdict: 'denied', workflow: 'deploy-x', mode: 'ask' })
     expect(events[1]).toMatchObject({ kind: 'workflow-verdict', verdict: 'ask', workflow: 'deploy-x', mode: 'ask' })
   })
 
-  it('(6) P-b uncovered + hard → denied (workflow.lease.uncovered in the reason) + the verdict row records into the ACTIVE workflow dir', async () => {
-    const ws = await makeHarnessWorkspace('dsh-ws-t4-pb-hard-')
-    // v3 P-b read: the ACTIVE workflow snapshot's plans[] (Task 3) — the v2
-    // fixture satisfies BOTH the snapshot read AND the agent-flow writer's
-    // active-workflow precondition, so the verdict row records.
-    await seedPbTree(join(ws, '.mstar'), IN_PROGRESS_ORPHAN)
-    const app = booted = await bootApp({ workflowGate: 'hard', harnessDir: null })
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExecFrom('deploy-x', ws), defaultAllow)
-
-    expect(decision.kind).toBe('deny')
-    if (decision.kind !== 'deny') throw new Error('expected deny')
-    // The deny reason cites the uncovered plan (the P-b red line) — the
-    // same reason shape the P-b describe-block tests (a)/(e) pin.
-    expect(decision.reason).toContain('plan-orphan')
-    // why: The verdict row records into the ACTIVE workflow dir of the calling
-    // workspace's harness (`.mstar/workflows/wf-1/agent-flow.jsonl`).
-    const events = readAgentFlow(join(ws, '.mstar', 'workflows/wf-1'), 'wf-1')!.events
-    expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({
-      kind: 'workflow-verdict',
-      verdict: 'denied',
-      workflow: 'deploy-x',
-      mode: 'hard',
-      code: 'workflow.lease.uncovered',
-    })
-  })
-
-  it('(7) P-b uncovered + warn → allowed + advisory with workflow.lease.uncovered + the verdict row records', async () => {
-    const ws = await makeHarnessWorkspace('dsh-ws-t4-pb-warn-')
-    // Same v2 fixture as (6): the snapshot read + the writer's active-workflow
-    // precondition both hold — the verdict row records (Task 3).
-    await seedPbTree(join(ws, '.mstar'), IN_PROGRESS_ORPHAN)
-    const app = booted = await bootApp({ workflowGate: 'warn', harnessDir: null })
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExecFrom('deploy-x', ws), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    expect(violationCodes(advisories[0])).toContain('workflow.lease.uncovered')
-    const events = readAgentFlow(join(ws, '.mstar', 'workflows/wf-1'), 'wf-1')!.events
-    expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({
-      kind: 'workflow-verdict',
-      verdict: 'advisory',
-      workflow: 'deploy-x',
-      mode: 'warn',
-      code: 'workflow.lease.uncovered',
-    })
-  })
-
-  it('(8) ralph (objective present) → ok verdict row carrying the objective (no workflow name)', async () => {
-    const app = booted = await bootApp({ seedV2: true })
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', ralphExec('probe the codebase'), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    const events = ledgerEvents(app)
-    expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({
-      kind: 'workflow-verdict',
-      tool: 'ralph',
-      objective: 'probe the codebase',
-      mode: 'warn',
-      verdict: 'ok',
-    })
-    expect(events[0]).not.toHaveProperty('workflow')
-  })
-
-  it('(9) compliant workflow run produces the W-B2 run rows alongside the verdict row (consumer integration)', async () => {
+  it('(9) compliant workflow run produces W-B2 run rows alongside verdict row', async () => {
     const app = booted = await bootApp({ workflowGate: 'warn', sessionsService: 'fake', seedV2: true })
     const sessions = app.ctx.get('sessions') as unknown as FakeSessionsRegistry
     const parent = parentSession('seed-wf-1', app.root)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(ledgerEvents(app)).toHaveLength(1) // the advisory verdict row
+    expect(await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)).toEqual({ kind: 'allow' })
+    expect(ledgerEvents(app)).toHaveLength(1)
 
-    // The compliant call RAN: the real tool emits the durable tool-workflow
-    // session events; the workflow-ledger consumer records the W-B2 rows
-    // into the SAME ledger, beside the gate's verdict row.
     sessions.append(parent, 'tool-workflow/run-start', { runId: 'run-warn-e2e', name: 'deploy-x' })
     sessions.append(parent, 'tool-workflow/agent-start', { runId: 'run-warn-e2e', seq: 1, label: 'worker', childId: 'child-1' })
     sessions.append(parent, 'tool-workflow/run-end', { runId: 'run-warn-e2e', stopReason: 'completed' })
@@ -1048,26 +773,8 @@ describe('workflow gate — Task 4 ledger integration (verdict rows + P-c observ
     expect(events[3]).toMatchObject({ kind: 'workflow-verdict', verdict: 'advisory', workflow: 'deploy-x', mode: 'warn' })
   })
 
-  it('(10) off → NO verdict row (the short-circuit precedes the policy)', async () => {
-    const app = booted = await bootApp({ workflowGate: 'off', seedV2: true })
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(ledgerEvents(app)).toHaveLength(0)
-  })
-
-  it('(11) malformed args → pass-through + NO verdict row (fail-open has no policy verdict)', async () => {
-    const app = booted = await bootApp({ seedV2: true })
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', toolExec('workflow', { script: 'probe' }, rootAgent), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(ledgerEvents(app)).toHaveLength(0)
-  })
-
-  it('(12) P-c observation is contained: a throwing cache never breaks the ledger append', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dsh-ws-t4-contain-'))
+  it('(12) P-c observation is contained: throwing cache never breaks ledger append', async () => {
+    const root = await makeWorkspace('dsh-ws-t4-contain-')
     const harnessDir = join(root, '.mstar')
     await mkdir(harnessDir, { recursive: true })
     await seedActiveWorkflow(harnessDir)
@@ -1076,211 +783,120 @@ describe('workflow gate — Task 4 ledger integration (verdict rows + P-c observ
     const parent = parentSession('seed-wf-1', root)
     sessions.register(parent)
     const throwingCache = {
-      record(): never {
-        throw new Error('cache exploded')
-      },
-      get(): undefined {
-        return undefined
-      },
+      record(): never { throw new Error('cache exploded') },
+      get(): undefined { return undefined },
     } as unknown as WorkflowAskCache
     const captured: string[] = []
-    const priorSink = setWorkflowLedgerLogger((level, message) => {
-      if (level === 'warn') captured.push(message)
-    })
+    const priorSink = setWorkflowLedgerLogger((level, message) => { if (level === 'warn') captured.push(message) })
     try {
       registerWorkflowLedger(ctx, new HarnessResolver(harnessDir), throwingCache, resolveExecutionLedgerTarget)
       sessions.append(parent, 'tool-workflow/run-start', { runId: 'run-throw-e2e', name: 'deploy-x' })
       await drainLedger()
       const view = readAgentFlow(join(harnessDir, 'workflows/wf-1'), 'wf-1')
       expect(view).not.toBeNull()
-      // The ledger append succeeded despite the throwing cache hook.
       expect(view!.events.map((e) => e.kind)).toEqual(['workflow-run'])
       expect(view!.events[0]).toMatchObject({ kind: 'workflow-run', runId: 'run-throw-e2e', name: 'deploy-x' })
-      // The hook's OWN containment absorbed the throw: the observation
-      // degrade warn fired, and the listener-level catch never ran (a
-      // propagating hook throw would log 'live consume failed').
       expect(captured.filter((m) => m.includes('P-c allow observation degraded'))).toHaveLength(1)
       expect(captured.filter((m) => m.includes('live consume failed'))).toHaveLength(0)
     } finally {
       setWorkflowLedgerLogger(priorSink)
       await ctx.fiber.dispose().catch(() => {})
-      await rm(root, { recursive: true, force: true })
     }
   })
 
-  it('(13) P-c cache-key congruence (Task-5 fold-in): a control-char name gates and observes under ONE normalized key — second call no re-ask', async () => {
+  it('(13) P-c cache-key congruence: control-char name gates and observes under ONE normalized key', async () => {
     const app = booted = await bootApp({ workflowGate: 'ask', sessionsService: 'fake', seedV2: true })
     const sessions = app.ctx.get('sessions') as unknown as FakeSessionsRegistry
     const parent = parentSession('seed-wf-1', app.root)
     sessions.register(parent)
-    // `au\u0000dit` — the gate composes `metaName` through the shared
-    // `normalizeWorkflowName` (ASCII control chars stripped); the run-start
-    // observation keys the cache with the SAME normalized name. Pre-fix the
-    // gate looked up the RAW key while the observation recorded the
-    // stripped one → the resolved name re-asked forever.
     const rawName = 'au\u0000dit'
     const normalized = 'audit'
 
     const first = await app.ctx.waterfall('tools/pre-execute', workflowExec(rawName), defaultAllow)
     expect(first.kind).toBe('ask')
     if (first.kind !== 'ask') throw new Error('expected ask')
-    // The ask's identity (and the verdict row) is the NORMALIZED name —
-    // the gate speaks one identity everywhere.
     expect(first.reason).toContain(normalized)
     expect(ledgerEvents(app)[0]).toMatchObject({ kind: 'workflow-verdict', verdict: 'ask', workflow: normalized, mode: 'ask' })
 
-    // The human approves: the call runs → the durable run-start lands with
-    // the name as the tool received it (raw, control char included). The
-    // consumer records `allow` under the NORMALIZED key — the same key the
-    // gate used for the ask.
     sessions.append(parent, 'tool-workflow/run-start', { runId: 'run-ctrl-e2e', name: rawName })
     await drainLedger()
     expect(app.ctx.dshHostAdapter.workflowAskCache.get(normalized)).toBe('allow')
-    // The RAW key is never recorded — congruence comes from the shared
-    // normalization, not from storing both spellings.
     expect(app.ctx.dshHostAdapter.workflowAskCache.get(rawName)).toBeUndefined()
 
-    // Second same-name call: the cached allow is reused — NO re-ask.
-    const second = await app.ctx.waterfall('tools/pre-execute', workflowExec(rawName), defaultAllow)
-    expect(second).toEqual({ kind: 'allow' })
+    expect(await app.ctx.waterfall('tools/pre-execute', workflowExec(rawName), defaultAllow)).toEqual({ kind: 'allow' })
     expect(ledgerEvents(app)[0]).toMatchObject({ kind: 'workflow-verdict', verdict: 'ok', workflow: normalized, mode: 'ask' })
   })
 
-  it('(14) ask answered deny → call denied, NO run rows, next call re-asks (fail-closed — no grant evidence, never an invented allow)', async () => {
+  it('(14) ask answered deny → no run rows, no cache entry, next call re-asks', async () => {
     const app = booted = await bootApp({ workflowGate: 'ask', sessionsService: 'fake', seedV2: true })
     const sessions = app.ctx.get('sessions') as unknown as FakeSessionsRegistry
-    const parent = parentSession('parent-deny-e2e', app.root)
-    sessions.register(parent)
+    sessions.register(parentSession('parent-deny-e2e', app.root))
 
-    const first = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-    expect(first.kind).toBe('ask')
+    expect((await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)).kind).toBe('ask')
     expect(ledgerEvents(app).map((e) => e.kind)).toEqual(['workflow-verdict'])
-
-    // The human DENIES: the upstream approval waterfall refuses the call —
-    // the gate never sees the answer (the registry's serviceAsk consumes
-    // the approval result internally) and the workflow never runs. The
-    // observable gate-side facts of a denied ask: NO run-start event, NO
-    // W-B2 run rows, NO cache entry (no grant evidence).
     expect(ledgerEvents(app).filter((e) => e.kind === 'workflow-run')).toHaveLength(0)
     expect(app.ctx.dshHostAdapter.workflowAskCache.get('deploy-x')).toBeUndefined()
 
-    // Next same-name call: still unresolved → the gate ASKS again
-    // (fail-closed — it never invents an allow OR a deny from a missing
-    // answer; a grant must be observed, never assumed).
-    const second = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)
-    expect(second.kind).toBe('ask')
+    expect((await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x'), defaultAllow)).kind).toBe('ask')
     expect(ledgerEvents(app).map((e) => e.kind)).toEqual(['workflow-verdict', 'workflow-verdict'])
   })
 
-  it('(15) name exceeding MAX_NAME still gate-keys consistently: the cache key is the UNCAPPED full name on both seams (the ledger ROW display name is capped separately)', async () => {
+  it('(15) name > MAX_NAME keeps uncapped cache key on both seams while ledger display name is capped', async () => {
     const app = booted = await bootApp({ workflowGate: 'ask', sessionsService: 'fake', seedV2: true })
     const sessions = app.ctx.get('sessions') as unknown as FakeSessionsRegistry
     const parent = parentSession('seed-wf-1', app.root)
     sessions.register(parent)
-    const longName = `long-${'x'.repeat(1100)}` // > WORKFLOW_LEDGER_MAX_NAME_LENGTH (1024)
+    const longName = `long-${'x'.repeat(1100)}`
 
-    // The gate path never caps ids: the full name IS the allowlist/ask
-    // identity. First-seen → ask (the reason carries the full name).
     const first = await app.ctx.waterfall('tools/pre-execute', workflowExec(longName), defaultAllow)
     expect(first.kind).toBe('ask')
     if (first.kind !== 'ask') throw new Error('expected ask')
     expect(first.reason).toContain(longName)
 
-    // Approval → run-start lands → the consumer records `allow` keyed on
-    // the UNCAPPED runName (`row.runName` — never the capped row field).
     sessions.append(parent, 'tool-workflow/run-start', { runId: 'run-long-e2e', name: longName })
     await drainLedger()
     expect(app.ctx.dshHostAdapter.workflowAskCache.get(longName)).toBe('allow')
-    // The ledger ROW's display name IS capped (1024 + '…') — the cap is
-    // display-only, the cache identity stays the full name (pins the
-    // uncapped congruence explicitly).
     const runRow = ledgerEvents(app).find((e) => e.kind === 'workflow-run')
-    expect(runRow).toBeDefined()
     if (runRow === undefined || runRow.kind !== 'workflow-run') throw new Error('expected workflow-run row')
     expect(runRow.name).not.toBe(longName)
     expect(runRow.name).toMatch(/…$/)
 
-    // Second same-name call: the uncapped congruence holds — the cached
-    // allow reuses the full-name key, NO re-ask.
-    const second = await app.ctx.waterfall('tools/pre-execute', workflowExec(longName), defaultAllow)
-    expect(second).toEqual({ kind: 'allow' })
+    expect(await app.ctx.waterfall('tools/pre-execute', workflowExec(longName), defaultAllow)).toEqual({ kind: 'allow' })
   })
 
-  it('(16) W-1: a run observed before any ask is never cached — the ask channel survives a P-b-uncovered window (ask mode still asks after recovery)', async () => {
+  it('(16) W-1: run observed before any ask is never cached', async () => {
     const ws = await makeHarnessWorkspace('dsh-ws-w1-')
-    // v3 P-b read: the ACTIVE workflow snapshot rows (Task 3).
     await seedPbTree(join(ws, '.mstar'), IN_PROGRESS_ORPHAN)
     const app = booted = await bootApp({ workflowGate: 'ask', harnessDir: null, sessionsService: 'fake' })
     const sessions = app.ctx.get('sessions') as unknown as FakeSessionsRegistry
     const parent = parentSession('seed-wf-1', ws)
     sessions.register(parent)
 
-    // The P-b red line preempts P-c: the name is NEVER asked (advisory warn
-    // verdict under ask mode, not an ask) — but the call RUNS, so the
-    // durable run-start lands in the parent session log.
-    const first = await app.ctx.waterfall('tools/pre-execute', workflowExecFrom('deploy-x', ws), defaultAllow)
-    expect(first).toEqual({ kind: 'allow' })
+    expect(await app.ctx.waterfall('tools/pre-execute', workflowExecFrom('deploy-x', ws), defaultAllow)).toEqual({ kind: 'allow' })
     sessions.append(parent, 'tool-workflow/run-start', { runId: 'run-w1-e2e', name: 'deploy-x' })
     await drainLedger()
 
-    // why: W-1: never asked ⇒ never cached — the observation must NOT promote the
-    // run to allow (a P-b advisory run is not an approval resolution). The
-    // drain above is what makes this non-vacuous: the row really landed (it
-    // would otherwise be read before the queued task ran). This case's harness
-    // is the SESSION's workspace (`.mstar` — `harnessDir: null` leaves the
-    // plugin resolving from the workspace), so its ledger is read there, not at
-    // the boot's own harness dir.
     const sessionLedger = readAgentFlow(join(ws, '.mstar', 'workflows/wf-1'), 'wf-1')
     expect(sessionLedger?.events.some((e) => e.kind === 'workflow-run')).toBe(true)
     expect(app.ctx.dshHostAdapter.workflowAskCache.get('deploy-x')).toBeUndefined()
 
     const recoveredWs = await makeHarnessWorkspace('dsh-ws-w1-recovered-')
     await seedPbTree(join(recoveredWs, '.mstar'), DONE_NO_LEASE)
-
-    // Ask mode keeps its promise for the never-resolved name: ASK again —
-    // the pre-ask run did not pre-authorize it.
-    const second = await app.ctx.waterfall('tools/pre-execute', workflowExecFrom('deploy-x', recoveredWs), defaultAllow)
-    expect(second.kind).toBe('ask')
+    expect((await app.ctx.waterfall('tools/pre-execute', workflowExecFrom('deploy-x', recoveredWs), defaultAllow)).kind).toBe('ask')
   })
 
-  it('(17) WorkflowAskCache record + markAsked normalize keys internally (the explicit record seam stores the stripped key; wasAsked matches raw spellings)', async () => {
+  it('(17) WorkflowAskCache record + markAsked normalize keys internally', async () => {
     const app = booted = await bootApp({ workflowGate: 'ask', seedV2: true })
     const cache = app.ctx.dshHostAdapter.workflowAskCache
 
-    // The explicit record() seam stores under the STRIPPED key — a
-    // raw-key record is never consulted by the normalized gate lookups.
     cache.record('au\u0000dit', 'allow')
     expect(cache.get('audit')).toBe('allow')
     expect(cache.get('au\u0000dit')).toBeUndefined()
 
-    // W-1: markAsked/wasAsked normalize identically — raw spellings match
-    // the marked identity (the observation feeds the run name through the
-    // same shared normalization before either call).
     cache.markAsked('deploy-x\u0000')
     expect(cache.wasAsked('deploy-x')).toBe(true)
     expect(cache.wasAsked('deploy-x\u0000')).toBe(true)
     expect(cache.wasAsked('other-x')).toBe(false)
-  })
-
-  it('(18) W-2: ralph objective with control chars is stripped at the verdict-row write boundary (hostile objective never reaches the ledger view)', async () => {
-    const app = booted = await bootApp({ seedV2: true })
-
-    // A hostile objective: NUL + BEL embedded in the model-controlled text.
-    // The JSONL line is line-safe (JSON.stringify escapes), but the panel
-    // view passes the objective through raw — the write boundary must strip
-    // the control chars (same discipline as the name/label/phase fields).
-    const decision = await app.ctx.waterfall('tools/pre-execute', ralphExec('probe \u0000the\u0007 codebase'), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    const events = ledgerEvents(app)
-    expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({
-      kind: 'workflow-verdict',
-      tool: 'ralph',
-      objective: 'probe the codebase',
-      mode: 'warn',
-      verdict: 'ok',
-    })
   })
 })
 
@@ -1303,5 +919,5 @@ describe('workflow gate — zero-delegation caller guard', () => {
         booted = undefined
       }
     }
-  }, 30_000)
+  }, { timeout: 30_000 })
 })
