@@ -187,6 +187,7 @@ function startRowServer(argv: readonly string[], cwd: string) {
       child.stdin.end()
       child.kill()
     },
+    stderr: (): string => stderr,
   }
 }
 

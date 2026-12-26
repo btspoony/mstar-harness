@@ -83,18 +83,22 @@ function captureStatusAdvisories(ctx: BootResult['ctx']): StatusGateAdvisory[] {
   return advisories
 }
 
-function cleanupSnapshot(planId: string, mode: 'zero-residual' | 'allow-residual' = 'zero-residual'): Record<string, unknown> {
-  return JSON.parse(v2SnapshotWithPlans(
+function cleanupSnapshotJson(planId: string, mode: 'zero-residual' | 'allow-residual' = 'zero-residual'): string {
+  return v2SnapshotWithPlans(
     'wf-store',
     [{ id: planId, title: 'Plan a', file: 'plans/plan-a.md', status: 'InProgress', metadata: { findings_cleanup: mode } }],
     { status: 'running' },
-  )) as Record<string, unknown>
+  )
+}
+
+function cleanupSnapshot(planId: string, mode: 'zero-residual' | 'allow-residual' = 'zero-residual'): Record<string, unknown> {
+  return JSON.parse(cleanupSnapshotJson(planId, mode)) as Record<string, unknown>
 }
 
 async function seedLegacyFiles(harnessDir: string, planId = 'plan-a'): Promise<void> {
   await seedHarness(harnessDir, {
     'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-    'workflows/wf-store/snapshot.json': JSON.stringify(cleanupSnapshot(planId)),
+    'workflows/wf-store/snapshot.json': cleanupSnapshotJson(planId),
   })
 }
 
@@ -257,7 +261,7 @@ describe('store cutover — refusals are disclosed and fail closed', () => {
     expect(state?.storeFacts).toMatchObject({ kind: 'unavailable', completeness: 'unavailable', asOf: null })
     expect(state?.storeFacts?.diagnostic).toContain(code)
     expect(state?.residualFindings).toBeNull()
-    if (code === 'collaboration.unreadable') expect(state?.knowledge).toBeNull()
+    expect(state?.knowledge).toBeNull()
 
     const gate = await validateStatusValue(cleanupSnapshot('plan-a'), 'snapshot', harnessDir)
     expect(gate.ok).toBe(false)
