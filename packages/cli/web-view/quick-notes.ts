@@ -26,7 +26,7 @@ export type QuickNotesInput = {
   apiMode: boolean;
   serverPending: ReadonlySet<string>;
 };
-export type QuickNotesPendingItem = {
+type QuickNotesPendingItem = {
   id: string;
   kind: ViewPendingDecision["kind"];
   title: string;
@@ -35,7 +35,7 @@ export type QuickNotesPendingItem = {
   options: ViewDecisionOption[];
   stale?: { from: string; to: string };
 };
-export type QuickNotesRecordedItem = {
+type QuickNotesRecordedItem = {
   id: string;
   kind: ViewPendingDecision["kind"] | "receipt";
   title: string;
@@ -47,7 +47,7 @@ export type QuickNotesRecordedItem = {
   receiptTargetRevision: string;
   timestamp: string;
 };
-export type QuickNotesBlocker =
+type QuickNotesBlocker =
   | {
       kind: "steering";
       id: string;
@@ -57,13 +57,13 @@ export type QuickNotesBlocker =
       stale?: { from: string; to: string };
     }
   | { kind: "evidence"; verdict: string; baseStatus?: string; baseReason?: string };
-export type QuickNotesNextAction = {
+type QuickNotesNextAction = {
   id: string;
   kind: ViewPendingDecision["kind"];
   title: string;
   targetRevision: string;
 };
-export type QuickNotesModel = {
+type QuickNotesModel = {
   pending: QuickNotesPendingItem[];
   recorded: QuickNotesRecordedItem[];
   blockers: QuickNotesBlocker[];

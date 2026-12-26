@@ -1,12 +1,12 @@
 type CaptureLike = { checkpoint: string; scenario: string; relPath: string; attempt?: string };
 
-export type ParsedEvidenceCapture = {
+type ParsedEvidenceCapture = {
   checkpoint: string;
   scenario: string;
   attempt?: string;
 };
 
-export type PairedCaptures<C extends CaptureLike> = {
+type PairedCaptures<C extends CaptureLike> = {
   scenario: string;
   base: C | null;
   baseAttempts: C[];
