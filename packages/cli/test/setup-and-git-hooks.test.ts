@@ -525,6 +525,50 @@ describe("mstar setup", () => {
     });
   });
 
+  test("--check reports readiness and hook status read-only with --ci exit semantics", () => {
+    withFixture((fixture) => {
+      prepareReadyRepo(fixture);
+      writeFileSync(join(fixture.home, "sentinel.txt"), "untouched\n");
+      const homeBefore = snapshotTree(fixture.home);
+
+      const help = cli(fixture, ["setup", "--help"]);
+      expect(help.status).toBe(0);
+      expect(help.stdout).toContain("--check");
+
+      const incomplete = cli(fixture, ["setup", "--check"]);
+      expect(incomplete.status).not.toBe(0);
+      const incompleteReport = parseReport(incomplete.stdout);
+      expect(incompleteReport.check).toBe(true);
+      expect(incompleteReport.ci).toBe(false);
+      expect(incompleteReport.readOnly).toBe(true);
+      expect(incompleteReport.ready).toBe(false);
+      expect(incompleteReport.hooks.action).toBe("none");
+      expect(incompleteReport.hooks.installed).toBe(false);
+      expect(checkById(incompleteReport, "git-hooks").status).toBe("missing");
+      expect(existsSync(join(fixture.repo, ".mstar", "hooks", "pre-commit"))).toBe(false);
+      expect(localHooksPath(fixture.repo, fixture.env)).toBeNull();
+      expect(snapshotTree(fixture.home)).toEqual(homeBefore);
+
+      const installed = cli(fixture, ["setup", "--hooks"]);
+      expect(installed.status).toBe(0);
+      const hooksDirBefore = snapshotTree(join(fixture.repo, ".mstar", "hooks"));
+      const configBefore = localHooksPath(fixture.repo, fixture.env);
+
+      const ready = cli(fixture, ["setup", "--check"]);
+      expect(ready.status).toBe(0);
+      const readyReport = parseReport(ready.stdout);
+      expect(readyReport.check).toBe(true);
+      expect(readyReport.ci).toBe(false);
+      expect(readyReport.ready).toBe(true);
+      expect(readyReport.hooks.action).toBe("none");
+      expect(readyReport.hooks.installed).toBe(true);
+      expect(checkById(readyReport, "git-hooks").status).toBe("pass");
+      expect(localHooksPath(fixture.repo, fixture.env)).toBe(configBefore);
+      expect(snapshotTree(join(fixture.repo, ".mstar", "hooks"))).toEqual(hooksDirBefore);
+      expect(snapshotTree(fixture.home)).toEqual(homeBefore);
+    });
+  });
+
   test("--ci exits non-zero and stays deterministic when readiness is incomplete", () => {
     withFixture((fixture) => {
       writeFileSync(join(fixture.home, "sentinel.txt"), "untouched\n");

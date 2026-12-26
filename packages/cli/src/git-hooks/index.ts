@@ -202,9 +202,7 @@ export function uninstallGitHooks(repoRoot: string, options: { dryRun?: boolean 
   }
   try {
     rmdirSync(hooksDir);
-  } catch {
-    // Non-empty user files in the hooks directory are preserved.
-  }
+  } catch {}
   return {
     action: "uninstalled",
     repoRoot,

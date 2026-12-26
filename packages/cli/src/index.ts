@@ -258,6 +258,7 @@ program
   .addOption(new Option("--level <level>", "Readiness level").choices(["core", "full"]).default("core"))
   .option("--hooks", "Install the repo-local Git hooks into .mstar/hooks")
   .option("--no-hooks", "Do not install or change Git hooks")
+  .option("--check", "Read-only readiness and hook status check: deterministic JSON output and non-zero exit when readiness is incomplete")
   .option("--ci", "Read-only CI readiness check: deterministic JSON output and non-zero exit when readiness is incomplete")
   .option("--dry-run", "Preview hook actions and readiness without writing hooks or git config")
   .option("--uninstall-hooks", "Remove .mstar/hooks scripts and restore the previous core.hooksPath")
@@ -265,6 +266,7 @@ program
     level: SetupLevel;
     hooks?: boolean;
     ci?: boolean;
+    check?: boolean;
     dryRun?: boolean;
     uninstallHooks?: boolean;
   }) => {
@@ -272,11 +274,12 @@ program
       level: options.level,
       hooks: options.hooks,
       ci: options.ci,
+      check: options.check,
       dryRun: options.dryRun,
       uninstallHooks: options.uninstallHooks,
     });
     console.log(JSON.stringify(report, null, 2));
-    if (options.ci && !report.ready) process.exitCode = 1;
+    if ((options.ci || options.check) && !report.ready) process.exitCode = 1;
   });
 
 program

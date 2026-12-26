@@ -11,6 +11,7 @@ export type SetupOptions = {
   level?: SetupLevel;
   hooks?: boolean;
   ci?: boolean;
+  check?: boolean;
   dryRun?: boolean;
   uninstallHooks?: boolean;
   cwd?: string;
@@ -34,6 +35,7 @@ export type SetupReport = {
   command: "setup";
   level: SetupLevel;
   ci: boolean;
+  check: boolean;
   dryRun: boolean;
   readOnly: boolean;
   ready: boolean;
@@ -205,14 +207,16 @@ function buildChecks(input: {
 export function runSetup(options: SetupOptions = {}): SetupReport {
   const level: SetupLevel = options.level ?? "core";
   const ci = options.ci === true;
+  const check = options.check === true;
+  const checkMode = ci || check;
   const dryRun = options.dryRun === true;
-  const readOnly = ci || dryRun;
+  const readOnly = checkMode || dryRun;
   const cwd = resolveSetupCwd(options.cwd);
   const repoRoot = resolveGitRoot(cwd);
   const hosts = detectHosts(repoRoot, os.homedir());
 
   let hooksAction: SetupHooksAction = "none";
-  if (!ci && repoRoot !== null) {
+  if (!checkMode && repoRoot !== null) {
     if (options.uninstallHooks === true) {
       hooksAction = uninstallGitHooks(repoRoot, { dryRun }).action;
     } else if (options.hooks !== false) {
@@ -226,6 +230,7 @@ export function runSetup(options: SetupOptions = {}): SetupReport {
     command: "setup",
     level,
     ci,
+    check,
     dryRun,
     readOnly,
     ready,
