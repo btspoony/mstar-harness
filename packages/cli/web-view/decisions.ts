@@ -161,7 +161,7 @@ export function systemDecisionLabels(
     : { kindLabel: "Steering disposition", primaryActionLabel: "Fix & Reverify", secondaryActionLabel: "Owner waive" };
 }
 
-export type DecisionResponseLists<T> = { pending: T[]; all: T[] };
+type DecisionResponseLists<T> = { pending: T[]; all: T[] };
 
 export function decisionListsFromResponse<
   T extends { id?: string; bundleId: string; decisionKey: string },
@@ -179,7 +179,7 @@ export function decisionListsFromResponse<
   return { pending, all };
 }
 
-export type SelfWriteWindow = {
+type SelfWriteWindow = {
   begin(now: number): void;
   finish(now: number, succeeded: boolean): void;
   shouldSuppress(now: number): boolean;
