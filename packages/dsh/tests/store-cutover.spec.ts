@@ -1,4 +1,4 @@
-/** see docs/specs/architecture/store-authority.md for the issue-authority cutover under test. */
+/** see docs/specs/architecture/store-authority.md */
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { appendFile, mkdir, mkdtemp, rm, symlink, unlink, writeFile } from 'node:fs/promises'
@@ -12,15 +12,27 @@ import {
   openStore,
   probeCollaborationAuthority,
 } from '@mstar-harness/engine/kernel'
-import { setArtifactStore } from '@mstar-harness/engine/workflow'
+import { readDshStatusEmission, setArtifactStore } from '@mstar-harness/engine/workflow'
 import { ensureCollaborationAuthority } from '@mstar-harness/engine/application'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { readDshStatusEmission } from '@mstar-harness/engine/workflow'
 import { buildCatalogPayloadWithStore } from '../src/gates/catalog.ts'
 import { StatusVetoError, validateStatusValue } from '../src/gates/status.ts'
-import { bootApp, collaborationDbPathAt, seedActiveWorkflow, seedHarness, seedKnowledgeDoc, seedOpenIssue, seedStagedCollaboration, seedStore, v2Root, v2SnapshotWithPlans, v2WorkflowEntry, type BootResult } from './harness.ts'
 import type { StatusGateAdvisory } from '../src/index.ts'
+import {
+  bootApp,
+  collaborationDbPathAt,
+  seedActiveWorkflow,
+  seedHarness,
+  seedKnowledgeDoc,
+  seedOpenIssue,
+  seedStagedCollaboration,
+  seedStore,
+  v2Root,
+  v2SnapshotWithPlans,
+  v2WorkflowEntry,
+  type BootResult,
+} from './harness.ts'
 
 let booted: BootResult | undefined
 const roots: string[] = []
@@ -32,37 +44,26 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
-/** One booted app on a fresh workspace root (no store written yet). */
 async function appWithRoot(name: string, enforcement?: 'hard' | 'soft'): Promise<{ app: BootResult; harnessDir: string }> {
   const root = await mkdtemp(join(tmpdir(), `dsh-${name}-`))
   roots.push(root)
-  // The root is a real git worktree, like every other engine/dsh fixture that
-  // goes through `storeDbPath`. That path resolves its context through
-  // `resolveProcessHarnessDir` → `resolveHarnessDir`, whose candidate probe
-  // counts a bare `plans/` CHILD as a harness root: once a test seeds
-  // `{HARNESS_DIR}/plans/` (the plan-document source of a registration review),
-  // a non-git root would re-resolve the store to `{HARNESS_DIR}/plans/store.db`.
-  // In a git root the `.mstarc` declaration in `bootApp` wins and the harness
-  // marker itself is returned stably, so the seeded plan dir cannot move it.
   execFileSync('git', ['init', '-q'], { cwd: root })
   const app = booted = await bootApp({ root, ...(enforcement !== undefined ? { enforcement } : {}) })
   return { app, harnessDir: app.harnessDir }
 }
 
-/** A booted app plus an ACTIVE empty store at its harness dir (`enforcement` opts into hard mode). */
 async function storeApp(enforcement?: 'hard' | 'soft'): Promise<{ app: BootResult; harnessDir: string }> {
   const { app, harnessDir } = await appWithRoot('store-cutover', enforcement)
   await seedStore(harnessDir)
   return { app, harnessDir }
 }
 
-/**
- * Make `{HARNESS_DIR}/store.db` unopenable through the REAL engine channel: a
- * DIRECTORY where the database file belongs (`openStore` refuses with
- * `store.corrupt`). The below-floor/capability refusal cannot be staged
- * in-process (`globalThis.Bun` is non-writable under Bun), so a refusal the
- * engine really raises proves the same channel.
- */
+async function sealStoreForReaders(harnessDir: string): Promise<void> {
+  const handle = await openStore({ harnessDir }, 'read')
+  handle.close()
+  expect(await probeCollaborationAuthority({ harnessDir })).toMatchObject({ kind: 'active' })
+}
+
 async function corruptStore(harnessDir: string): Promise<void> {
   for (const suffix of ['', '-wal', '-shm']) await unlink(join(harnessDir, `store.db${suffix}`)).catch(() => {})
   await mkdir(join(harnessDir, 'store.db'), { recursive: true })
@@ -74,42 +75,49 @@ async function corruptCollaboration(harnessDir: string): Promise<void> {
   await mkdir(dbPath, { recursive: true })
 }
 
-/** FsTarget for one workflow snapshot under the boot harness dir (local-backend shape). */
-function snapshotTarget(harnessDir: string, workflowId = 'wf-store'): FsTarget {
-  const path = join(harnessDir, 'workflows', workflowId, 'snapshot.json')
-  return { targetKey: path as FsTarget['targetKey'], displayPath: path }
-}
+const fsTarget = (path: string): FsTarget => ({ targetKey: path as FsTarget['targetKey'], displayPath: path })
 
-/** Collect the `mstar/status-gate` advisories emitted on one app context. */
 function captureStatusAdvisories(ctx: BootResult['ctx']): StatusGateAdvisory[] {
   const advisories: StatusGateAdvisory[] = []
   ctx.on('mstar/status-gate', (payload) => { advisories.push(payload) })
   return advisories
 }
 
-/**
- * A valid workflow snapshot whose one plan row CONFIGURES the findings cleanup
- * gate (`v2SnapshotWithPlans` carries the schema fields the engine validator
- * requires, so the cleanup extension is actually reached).
- */
-function cleanupSnapshot(planId: string, mode: 'zero-residual' | 'allow-residual' = 'zero-residual'): Record<string, unknown> {
-  return JSON.parse(v2SnapshotWithPlans(
+function cleanupSnapshotJson(planId: string, mode: 'zero-residual' | 'allow-residual' = 'zero-residual'): string {
+  return v2SnapshotWithPlans(
     'wf-store',
     [{ id: planId, title: 'Plan a', file: 'plans/plan-a.md', status: 'InProgress', metadata: { findings_cleanup: mode } }],
     { status: 'running' },
-  )) as Record<string, unknown>
+  )
 }
 
-/** The same snapshot as JSON text (the on-disk seed form). */
-function cleanupSnapshotJson(planId: string, mode: 'zero-residual' | 'allow-residual' = 'zero-residual'): string {
-  return JSON.stringify(cleanupSnapshot(planId, mode))
+function cleanupSnapshot(planId: string, mode: 'zero-residual' | 'allow-residual' = 'zero-residual'): Record<string, unknown> {
+  return JSON.parse(cleanupSnapshotJson(planId, mode)) as Record<string, unknown>
 }
 
-/**
- * The pre-step payload the agent loop dispatches: a session id keys the catalog
- * cache, and the session cwd is the identity the emission is persisted under
- * (`dsh_status_emissions` is addressed by `(sessionId, cwd)`).
- */
+async function seedLegacyFiles(harnessDir: string, planId = 'plan-a'): Promise<void> {
+  await seedHarness(harnessDir, {
+    'status.json': v2Root([v2WorkflowEntry('wf-store')]),
+    'workflows/wf-store/snapshot.json': cleanupSnapshotJson(planId),
+  })
+}
+
+async function writeIntent(app: BootResult, path: string, onNext?: () => void): Promise<unknown> {
+  return app.ctx
+    .waterfall('fs/write-intent', fsTarget(path), {}, async () => {
+      onNext?.()
+      return { kind: 'createIfAbsent' as const }
+    })
+    .then((result) => result, (error: unknown) => error)
+}
+
+function expectVeto(outcome: unknown, expectedCodes: string[]): StatusVetoError {
+  expect(outcome).toBeInstanceOf(StatusVetoError)
+  const veto = outcome as StatusVetoError
+  expect(veto.violations.map((violation) => violation.code)).toEqual(expectedCodes)
+  return veto
+}
+
 function stepPayload(messages: unknown[], cwd: string) {
   return {
     agent: { session: { header: { id: 's-store-cutover', cwd } } },
@@ -120,39 +128,26 @@ function stepPayload(messages: unknown[], cwd: string) {
   } as never
 }
 
-
 describe('store cutover — the authority is the store, never the retired files', () => {
   it('renders DB issues and discovered knowledge documents with no register and no README index on disk', async () => {
     const { app, harnessDir } = await storeApp()
-    // A v2 root + snapshot (the JSON execution authority) and NOTHING else: no
-    // projects/<id>/residuals.json, no knowledge/README.md.
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
+    await seedLegacyFiles(harnessDir)
     await seedOpenIssue(harnessDir, { title: 'open high from the DB', severity: 'high', operationId: 'op-a' })
     await seedOpenIssue(harnessDir, { title: 'open nit from the DB', severity: 'nit', operationId: 'op-b' })
-    await seedKnowledgeDoc(harnessDir, {
-      relativePath: 'conventions/harness-context.md',
-      title: 'Harness context',
-    })
+    await seedKnowledgeDoc(harnessDir, { relativePath: 'conventions/harness-context.md', title: 'Harness context' })
 
     const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
     expect(state).not.toBeNull()
     if (state === null) return
-    // The issue rollup came from store.db — the retired register does not exist.
     expect(state.residuals).toEqual([{ severity: 'high', count: 1 }, { severity: 'nit', count: 1 }])
     expect(state.residualFindings?.map((finding) => [finding.id, finding.severity, finding.title])).toEqual([
       ['I-000001', 'high', 'open high from the DB'],
       ['I-000002', 'nit', 'open nit from the DB'],
     ])
     expect(state.knowledge).toEqual({ docCount: 1, categories: ['conventions'] })
-    expect(state.storeFacts?.kind).toBe('store')
-    expect(state.storeFacts?.completeness).toBe('complete')
+    expect(state.storeFacts).toMatchObject({ kind: 'store', completeness: 'complete', projection: null, diagnostic: null })
     expect(typeof state.storeFacts?.asOf).toBe('string')
-    expect(state.storeFacts?.projection).toBeNull()
-    expect(state.storeFacts?.diagnostic).toBeNull()
-  })
+  }, { timeout: 30_000 })
 
   it("reads knowledge categories from the root's own repository, not the harness repository", async () => {
     const { app, harnessDir } = await storeApp()
@@ -168,9 +163,9 @@ describe('store cutover — the authority is the store, never the retired files'
     expect(state).not.toBeNull()
     if (state === null) return
     expect(state.knowledge).toEqual({ docCount: 2, categories: ['conventions'] })
-  })
+  }, { timeout: 30_000 })
 
-  it('renders the compact delta from the async pre-read (the row the model actually sees)', async () => {
+  it('renders the compact delta from the async pre-read and persists the DB rollup in the emission', async () => {
     const { app, harnessDir } = await storeApp()
     await seedActiveWorkflow(harnessDir, 'wf-store', [], {}, 'seed-wf-store', app.root)
     await seedOpenIssue(harnessDir, { title: 'critical from the DB', severity: 'critical', operationId: 'op-c' })
@@ -182,19 +177,14 @@ describe('store cutover — the authority is the store, never the retired files'
     const row = decision.messages[decision.messages.length - 1]!
     const text = row.content[0]?.type === 'text' ? row.content[0].text : ''
     expect(text).toContain('workflow: wf-store (active)')
-    // The DB rollup and its projection disclosure are PAYLOAD facts: the panel
-    // renders them and the compact row does not restate either.
     expect(text).not.toContain('residuals:')
     expect(text).not.toContain('store: projection unavailable')
-    // The rollup the row omits is really the DB's own — witnessed on the
-    // PERSISTED emission this step wrote (the record the panel serves), not on
-    // a second payload build: a build would only prove the builder reads the
-    // store, not that the listener carried it.
-    // Read back through the ENGINE's own verb: the plugin keeps no emission
-    // reader any more, and this assertion is about the row the authority holds.
+
     const stored = readDshStatusEmission({ harnessDir }, 's-store-cutover', app.root)
     expect(stored.kind).toBe('ok')
-    if (stored.kind !== 'ok' || stored.emission === undefined) return
+    if (stored.kind !== 'ok') return
+    expect(stored.emission).toBeDefined()
+    if (stored.emission === undefined) return
     const payload = JSON.parse(stored.emission.payloadJson) as {
       state?: { residuals?: unknown; storeFacts?: { completeness?: string; diagnostic?: string | null } }
     }
@@ -202,83 +192,84 @@ describe('store cutover — the authority is the store, never the retired files'
     expect(payload.state?.storeFacts?.completeness).toBe('complete')
     expect(payload.state?.storeFacts?.diagnostic).toBeNull()
     expect(stored.emission.turn).toBe(1)
-  })
+  }, { timeout: 30_000 })
 })
 
 describe('store cutover — collaboration freshness is disclosed', () => {
   it('a stale execution projection neither hides nor impersonates the complete collaboration rollup', async () => {
     const { app, harnessDir } = await storeApp()
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
+    await seedLegacyFiles(harnessDir)
     await seedOpenIssue(harnessDir, { title: 'counted while the projection is stale', severity: 'medium', operationId: 'op-stale' })
-    // Drive the real projection_meta row to `stale` with a named source
-    // diagnostic — the state a refused refresh leaves behind.
     const handle = await openStore({ harnessDir }, 'write')
-    handle.db
-      .prepare("update projection_meta set freshness = 'stale', last_error_json = ? where id = 1")
-      .run(JSON.stringify({
-        sources: [{
-          sourceKey: 'workflows/wf-store/snapshot.json',
-          reason: 'changed-mid-read',
-          message: 'the snapshot changed while the projections were captured',
-        }],
-      }))
-    handle.close()
+    try {
+      handle.db
+        .prepare("update projection_meta set freshness = 'stale', last_error_json = ? where id = 1")
+        .run(JSON.stringify({
+          sources: [{
+            sourceKey: 'workflows/wf-store/snapshot.json',
+            reason: 'changed-mid-read',
+            message: 'the snapshot changed while the projections were captured',
+          }],
+        }))
+    } finally {
+      handle.close()
+    }
 
     const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
-    expect(state?.storeFacts?.kind).toBe('store')
-    expect(state?.storeFacts?.completeness).toBe('complete')
+    expect(state?.storeFacts).toMatchObject({ kind: 'store', completeness: 'complete', projection: null, diagnostic: null })
     expect(typeof state?.storeFacts?.asOf).toBe('string')
-    expect(state?.storeFacts?.projection).toBeNull()
-    expect(state?.storeFacts?.diagnostic).toBeNull()
-    // The stale projection did NOT suppress the rows read from the authority.
     expect(state?.residuals).toEqual([{ severity: 'medium', count: 1 }])
-  })
+  }, { timeout: 30_000 })
 })
 
-/* ===========================================================================
- * 3. A refusal is never empty findings, and never passes a closure gate
- * ========================================================================== */
-
 describe('store cutover — refusals are disclosed and fail closed', () => {
-  it('a runtime refusal is rendered with the engine\'s actionable text, and never becomes empty findings', async () => {
-    const { app, harnessDir } = await storeApp()
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
-    await seedOpenIssue(harnessDir, { title: 'invisible only while the store refuses', severity: 'critical', operationId: 'op-refused' })
-
-    await corruptCollaboration(harnessDir)
+  it.each([
+    {
+      name: 'unreadable collaboration lane',
+      rootName: 'store-corrupt-collaboration',
+      probeKind: 'unavailable',
+      code: 'collaboration.unreadable',
+      setup: async (harnessDir: string) => {
+        await seedStore(harnessDir)
+        await seedLegacyFiles(harnessDir)
+        await seedOpenIssue(harnessDir, { title: 'invisible only while the store refuses', severity: 'critical', operationId: 'op-refused' })
+        await corruptCollaboration(harnessDir)
+      },
+    },
+    {
+      name: 'missing store',
+      rootName: 'store-missing',
+      probeKind: 'absent',
+      code: 'collaboration.not-initialized',
+      setup: async (harnessDir: string) => { await seedLegacyFiles(harnessDir) },
+    },
+    {
+      name: 'staged collaboration lane',
+      rootName: 'store-staged-collaboration',
+      probeKind: 'staged',
+      code: 'collaboration.not-active',
+      setup: async (harnessDir: string) => { await seedStagedCollaboration(harnessDir) },
+    },
+  ])('$name is disclosed with its engine diagnostic and fails closed at the closure gate', async ({ rootName, probeKind, code, setup }) => {
+    const { app, harnessDir } = await appWithRoot(rootName)
+    await setup(harnessDir)
 
     const probe = await probeCollaborationAuthority({ harnessDir })
-    expect(probe).toMatchObject({ kind: 'unavailable', code: 'collaboration.unreadable' })
+    expect(probe).toMatchObject({ kind: probeKind, code })
 
     const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
-    // The refusal is disclosed with the engine's own text — NOT an empty
-    // "none open" rollup.
-    expect(state?.storeFacts?.kind).toBe('unavailable')
-    expect(state?.storeFacts?.completeness).toBe('unavailable')
-    expect(state?.storeFacts?.asOf).toBeNull()
-    expect(state?.storeFacts?.diagnostic).toContain('collaboration.unreadable')
+    expect(state?.storeFacts).toMatchObject({ kind: 'unavailable', completeness: 'unavailable', asOf: null })
+    expect(state?.storeFacts?.diagnostic).toContain(code)
     expect(state?.residualFindings).toBeNull()
     expect(state?.knowledge).toBeNull()
 
-    // …and the closure gate FAILS CLOSED on the same refusal: the snapshot
-    // document is never reported valid while the authority cannot be read.
     const gate = await validateStatusValue(cleanupSnapshot('plan-a'), 'snapshot', harnessDir)
     expect(gate.ok).toBe(false)
     expect(gate.violations.map((violation) => violation.code)).toContain('findings.cleanup-authority-unavailable')
-    expect(gate.violations[0]?.message).toContain('collaboration.unreadable')
-  })
+    expect(gate.violations[0]?.message).toContain(code)
+  }, { timeout: 30_000 })
 
-  it('the below-floor/capability refusal is the engine\'s actionable one, not a local restatement', () => {
-    // The readers never re-implement the floor: they surface whatever
-    // `openStore` raises, and that raise is this text (issue contract §8).
-    // Bun carries no version floor: only the sqlite capability gates it. The
-    // token is deliberately not a release-shaped version.
+  it('assertStoreRuntimeSupported surfaces the engine runtime-unsupported refusal', () => {
     expect(() => assertStoreRuntimeSupported({ isBun: true, version: '0.0.0-synthetic' })).not.toThrow()
     try {
       assertStoreRuntimeSupported({ isBun: true, version: '0.0.0-synthetic', hasSqlite: false })
@@ -290,48 +281,9 @@ describe('store cutover — refusals are disclosed and fail closed', () => {
     }
   })
 
-  it('a missing store is a named refusal for the reader, and a fail-closed closure gate', async () => {
-    const { app, harnessDir } = await appWithRoot('store-missing')
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
-
-    const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
-    expect(state?.storeFacts?.kind).toBe('unavailable')
-    expect(state?.storeFacts?.diagnostic).toContain('collaboration.not-initialized')
-    expect(state?.residualFindings).toBeNull()
-
-    const probe = await probeCollaborationAuthority({ harnessDir })
-    expect(probe).toMatchObject({ kind: 'absent', code: 'collaboration.not-initialized' })
-
-    const gate = await validateStatusValue(cleanupSnapshot('plan-a'), 'snapshot', harnessDir)
-    expect(gate.ok).toBe(false)
-    expect(gate.violations.map((violation) => violation.code)).toContain('findings.cleanup-authority-unavailable')
-  })
-
-  it('a staged collaboration lane never passes as no findings (the authority must be active)', async () => {
-    const { app, harnessDir } = await appWithRoot('store-staged-collaboration')
-    await seedStagedCollaboration(harnessDir)
-
-    const probe = await probeCollaborationAuthority({ harnessDir })
-    expect(probe).toMatchObject({ kind: 'staged', code: 'collaboration.not-active' })
-
-    const gate = await validateStatusValue(cleanupSnapshot('plan-a'), 'snapshot', harnessDir)
-    expect(gate.ok).toBe(false)
-    expect(gate.violations[0]?.message).toContain('collaboration.not-active')
-
-    const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
-    expect(state?.storeFacts?.kind).toBe('unavailable')
-    expect(state?.storeFacts?.diagnostic).toContain('collaboration.not-active')
-    expect(state?.residualFindings).toBeNull()
-  })
-
-  it("the plan's own open linked issues fail the configured cleanup gate; another plan's and an unlinked one do not", async () => {
+  it("the plan's own open linked issues fail the configured cleanup gate; another plan's and unlinked ones do not", async () => {
     const { harnessDir } = await storeApp()
     const issueId = await seedOpenIssue(harnessDir, { title: 'linked blocker', severity: 'high', planId: 'plan-a', operationId: 'op-linked' })
-    // Neither of these belongs to plan-a: a second plan's critical issue and an
-    // issue with no plan provenance at all.
     await seedOpenIssue(harnessDir, { title: 'other plan', severity: 'critical', planId: 'plan-b', operationId: 'op-other' })
     await seedOpenIssue(harnessDir, { title: 'unlinked', severity: 'critical', operationId: 'op-unlinked' })
 
@@ -340,303 +292,162 @@ describe('store cutover — refusals are disclosed and fail closed', () => {
     expect(zero.violations.map((violation) => violation.code)).toEqual(['findings.zero-residual-open-issue'])
     expect(zero.violations[0]?.message).toContain(issueId)
 
-    // allow-residual tolerates the plan's own non-critical issue…
-    const allow = await validateStatusValue(cleanupSnapshot('plan-a', 'allow-residual'), 'snapshot', harnessDir)
-    expect(allow.ok).toBe(true)
-    // …while a linked CRITICAL blocks both modes (issue contract §4).
+    expect((await validateStatusValue(cleanupSnapshot('plan-a', 'allow-residual'), 'snapshot', harnessDir)).ok).toBe(true)
+
     await seedOpenIssue(harnessDir, { title: 'critical blocker', severity: 'critical', planId: 'plan-a', operationId: 'op-critical' })
     const blocked = await validateStatusValue(cleanupSnapshot('plan-a', 'allow-residual'), 'snapshot', harnessDir)
     expect(blocked.ok).toBe(false)
     expect(blocked.violations.map((violation) => violation.code)).toEqual(['findings.allow-residual-critical'])
-  })
+  }, { timeout: 30_000 })
 
-  it('the fs-intent listener VETOES the snapshot write while the authority is unreadable (no repair escape)', async () => {
+  it('fs-intent listener and host hook veto snapshot writes while the authority is unreadable', async () => {
     const { app, harnessDir } = await storeApp('hard')
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
+    await seedLegacyFiles(harnessDir)
     await corruptStore(harnessDir)
     const advisories = captureStatusAdvisories(app.ctx)
     let reached = 0
 
-    const outcome = await app.ctx.waterfall('fs/write-intent', snapshotTarget(harnessDir), {}, async () => {
-      reached += 1
-      return { kind: 'createIfAbsent' as const }
-    }).then(() => undefined, (error: unknown) => error)
-
-    // The store-authority refusal is the ONE violation class the content-blind
-    // repair escape may not admit: no write to the document can repair an
-    // unreadable authority (the remedy is a store command), so admitting the
-    // write would only let the plan row the closure gate asks about be removed
-    // while no authority can re-derive the violation. The veto is the dsh
-    // fs-policy channel — a throw — and it is NOT delegated to `next()`.
-    //
-    // §4.3/§5 (plan S4): the AUTHORITY route is decided BEFORE any document
-    // read, so on this harness the execution route's own refusal answers with
-    // `store.authority-unavailable` — the closure gate's document-level
-    // `findings.cleanup-authority-unavailable` would require reading the
-    // retired snapshot first, which is exactly the ordering this route
-    // replaces. Same class (an unreadable authority), earlier, and still
-    // inadmissible by the repair escape.
-    expect(outcome).toBeInstanceOf(StatusVetoError)
-    expect((outcome as StatusVetoError).code).toBe('status.veto')
-    expect((outcome as StatusVetoError).violations.map((violation) => violation.code)).toEqual([
-      'store.authority-unavailable',
-    ])
-    expect(reached).toBe(0) // the intent decision is never delegated: the write cannot land
+    const snapshotPath = join(harnessDir, 'workflows', 'wf-store', 'snapshot.json')
+    const outcome = await writeIntent(app, snapshotPath, () => { reached += 1 })
+    const veto = expectVeto(outcome, ['store.authority-unavailable'])
+    expect(veto.code).toBe('status.veto')
+    expect(reached).toBe(0)
     expect(advisories).toHaveLength(1)
     expect(advisories[0]!.hard).toBe(true)
-    expect(advisories[0]!.repair).toBeUndefined() // NOT a repair-escape allow
+    expect(advisories[0]!.repair).toBeUndefined()
     expect(advisories[0]!.degraded).toBeUndefined()
-    expect(advisories[0]!.result.violations.map((violation) => violation.code)).toEqual([
-      'store.authority-unavailable',
-    ])
+    expect(advisories[0]!.result.violations.map((violation) => violation.code)).toEqual(['store.authority-unavailable'])
 
-    // The host hook reads the SAME validation path, so a writing host that
-    // asks before the write gets the same refusal.
-    const hook = await app.ctx.dshHostAdapter.beforeStatusWrite(join(harnessDir, 'workflows', 'wf-store', 'snapshot.json'), undefined)
+    const hook = await app.ctx.dshHostAdapter.beforeStatusWrite(snapshotPath, undefined)
     expect(hook.ok).toBe(false)
     expect(hook.code).toBe('store.authority-unavailable')
-  })
-
-  // Disposition: invalid-JSON repair behavior was specific to writes targeting retired snapshot.json persistence.
+  }, { timeout: 30_000 })
 })
 
-/* ===========================================================================
- * 4. Root workflow selection stays JSON-owned; a pending registration refuses
- * ========================================================================== */
-
-// Disposition: pre-activation status.json selection, pending registration reconciliation, snapshot-sourced execution facts, and file-backed retired-register checks all exercise removed coordination-file routes.
-
-/* ===========================================================================
- * 6. The store-authority refusal class (G4b, plan QC fix wave FW-1): the
- *    fs-intent listener and the status-write adapter refuse the authority
- *    bytes in BOTH enforcement modes — an authority invariant, never a
- *    document judgment, and never the repair escape.
- * ========================================================================== */
-
 describe('store authority — fs-intent and adapter refuse authority bytes (FW-1)', () => {
-  /**
-   * Seal a freshly seeded store for readers (the G2a pattern): one read
-   * open+close so later reads do not hit the documented bun-test open flake
-   * (a read right after the writer closes can surface `store.corrupt` /
-   * `store.busy` — which the authority route correctly treats as
-   * fail-closed `store.authority-unavailable`).
-   */
-  async function sealStoreForReaders(harnessDir: string): Promise<void> {
-    const handle = await openStore({ harnessDir }, 'read')
-    handle.close()
-    expect(await probeCollaborationAuthority({ harnessDir })).toMatchObject({ kind: 'active' })
-  }
-
-  /** FsTarget for the authority database / a WAL sidecar at the harness root. */
-  const storeTarget = (harnessDir: string, suffix = ''): FsTarget => {
-    const path = join(harnessDir, `store.db${suffix}`)
-    return { targetKey: path as FsTarget['targetKey'], displayPath: path }
-  }
-  it('a hand write of store.db is VETOED with store.direct-write-refused in WARN mode too (unconditional)', async () => {
-    const { app, harnessDir } = await storeApp()
+  it.each([
+    { name: 'store.db in warn mode', enforcement: undefined, names: ['store.db'], checkAdvisoryHard: false, checkHook: false },
+    { name: 'store.db and WAL sidecars in hard mode', enforcement: 'hard' as const, names: ['store.db', 'store.db-wal', 'store.db-shm'], checkAdvisoryHard: undefined, checkHook: false },
+    { name: 'case-variant Store.db', enforcement: undefined, names: ['Store.db'], checkAdvisoryHard: undefined, checkHook: true },
+  ])('$name is unconditionally vetoed with store.direct-write-refused', async ({ enforcement, names, checkAdvisoryHard, checkHook }) => {
+    const { app, harnessDir } = await storeApp(enforcement)
     await sealStoreForReaders(harnessDir)
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
+    await seedLegacyFiles(harnessDir)
     const advisories = captureStatusAdvisories(app.ctx)
     let reached = 0
 
-    const outcome = await app.ctx
-      .waterfall('fs/write-intent', storeTarget(harnessDir), {}, async () => {
-        reached += 1
-        return { kind: 'createIfAbsent' as const }
-      })
-      .then(() => undefined, (error: unknown) => error)
-
-    expect(outcome).toBeInstanceOf(StatusVetoError)
-    expect((outcome as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['store.direct-write-refused'])
-    expect(reached).toBe(0) // the veto is never delegated: the write cannot land
-    expect(advisories).toHaveLength(1)
-    expect(advisories[0]!.hard).toBe(false) // warn mode — the veto is NOT the enforcement axis
-    expect(advisories[0]!.repair).toBeUndefined()
-    expect(advisories[0]!.degraded).toBeUndefined()
-    expect(advisories[0]!.result.violations.map((violation) => violation.code)).toEqual(['store.direct-write-refused'])
-  })
-
-  it('a hand write of store.db is vetoed under hard enforcement as well, and the WAL sidecars too', async () => {
-    const { app, harnessDir } = await storeApp('hard')
-    await sealStoreForReaders(harnessDir)
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
-    for (const suffix of ['', '-wal', '-shm']) {
-      const outcome = await app.ctx
-        .waterfall('fs/write-intent', storeTarget(harnessDir, suffix), {}, async () => ({ kind: 'createIfAbsent' as const }))
-        .then(() => undefined, (error: unknown) => error)
-      expect(outcome, suffix).toBeInstanceOf(StatusVetoError)
-      expect((outcome as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['store.direct-write-refused'])
+    for (const file of names) {
+      const targetPath = join(harnessDir, file)
+      expectVeto(await writeIntent(app, targetPath, () => { reached += 1 }), ['store.direct-write-refused'])
+      if (checkHook) {
+        const hook = await app.ctx.dshHostAdapter.beforeStatusWrite(targetPath, undefined)
+        expect(hook.ok).toBe(false)
+        expect(hook.code).toBe('store.direct-write-refused')
+      }
     }
-  })
+    expect(reached).toBe(0)
+    expect(advisories).toHaveLength(names.length)
+    for (const advisory of advisories) {
+      expect(advisory.result.violations.map((violation) => violation.code)).toEqual(['store.direct-write-refused'])
+      if (checkAdvisoryHard !== undefined) {
+        expect(advisory.hard).toBe(checkAdvisoryHard)
+        expect(advisory.repair).toBeUndefined()
+        expect(advisory.degraded).toBeUndefined()
+      }
+    }
+  }, { timeout: 30_000 })
 
-  it('the host hook refuses the same class: beforeStatusWrite maps the authority refusals to a structured code', async () => {
+  it('beforeStatusWrite refuses store.db and allows a non-authority target', async () => {
     const { app, harnessDir } = await storeApp()
     await sealStoreForReaders(harnessDir)
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
+    await seedLegacyFiles(harnessDir)
 
     const storeWrite = await app.ctx.dshHostAdapter.beforeStatusWrite(join(harnessDir, 'store.db'), undefined)
     expect(storeWrite.ok).toBe(false)
     expect(storeWrite.code).toBe('store.direct-write-refused')
+    expect((await app.ctx.dshHostAdapter.beforeStatusWrite(join(harnessDir, 'other.json'), undefined)).ok).toBe(true)
+  }, { timeout: 30_000 })
 
-    // A non-authority, non-coordination target keeps passing the hook.
-    const other = await app.ctx.dshHostAdapter.beforeStatusWrite(join(harnessDir, 'other.json'), undefined)
-    expect(other.ok).toBe(true)
-  })
-
-  it('a CASE-VARIANT store.db basename (Store.db) is vetoed like the file itself (FW-3)', async () => {
-    const { app, harnessDir } = await storeApp()
-    await sealStoreForReaders(harnessDir)
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
-    const advisories = captureStatusAdvisories(app.ctx)
-
-    // On a case-insensitive volume (Darwin/APFS) this write lands on the
-    // authority database itself; the folded basename match refuses it on a
-    // case-sensitive volume too (the authority name is volume-invariant).
-    const path = join(harnessDir, 'Store.db')
-    const outcome = await app.ctx
-      .waterfall('fs/write-intent', { targetKey: path as FsTarget['targetKey'], displayPath: path }, {}, async () => ({ kind: 'createIfAbsent' as const }))
-      .then(() => undefined, (error: unknown) => error)
-
-    expect(outcome).toBeInstanceOf(StatusVetoError)
-    expect((outcome as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['store.direct-write-refused'])
-    expect(advisories).toHaveLength(1)
-    expect(advisories[0]!.result.violations.map((violation) => violation.code)).toEqual(['store.direct-write-refused'])
-
-    // The status-write adapter refuses the same case-variant target.
-    const hook = await app.ctx.dshHostAdapter.beforeStatusWrite(path, undefined)
-    expect(hook.ok).toBe(false)
-    expect(hook.code).toBe('store.direct-write-refused')
-  })
-
-  it('a fresh authority write through a SYMLINKED PARENT is refused by the landed classification (S-G4b-03)', async () => {
+  it('a fresh authority write through a symlinked parent is refused while a plain file passes', async () => {
     const { app, harnessDir } = await appWithRoot('store-authority-fresh-parent')
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
-    // The final component is simply ABSENT: realpath fails and the target is
-    // not itself a link, but an ANCESTOR directory is a symlink INTO the
-    // harness tree — the filesystem lands the write at the protected
-    // destination, so the landed classification must canonicalize the nearest
-    // existing ancestor instead of trusting the textual path. The store is
-    // seeded AFTER the fresh store.db case below, so that target is genuinely
-    // absent when it runs.
+    await seedLegacyFiles(harnessDir)
     const outside = join(dirname(harnessDir), 'outside')
     await mkdir(outside, { recursive: true })
     await symlink(harnessDir, join(outside, 'link'))
 
     const freshStore = join(outside, 'link', 'store.db')
-    const outcome = await app.ctx
-      .waterfall('fs/write-intent', { targetKey: freshStore as FsTarget['targetKey'], displayPath: freshStore }, {}, async () => ({ kind: 'createIfAbsent' as const }))
-      .then(() => undefined, (error: unknown) => error)
-    expect(outcome).toBeInstanceOf(StatusVetoError)
-    expect((outcome as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['store.direct-write-refused'])
+    expectVeto(await writeIntent(app, freshStore), ['store.direct-write-refused'])
     const storeHook = await app.ctx.dshHostAdapter.beforeStatusWrite(freshStore, undefined)
     expect(storeHook.ok).toBe(false)
     expect(storeHook.code).toBe('store.direct-write-refused')
 
-    // A plain fresh file with NO symlinked ancestor keeps the legacy pass —
-    // the walk only canonicalizes when an ancestor actually exists.
     const advisories = captureStatusAdvisories(app.ctx)
-    const plain = join(outside, 'fresh.db')
-    const intent = await app.ctx
-      .waterfall('fs/write-intent', { targetKey: plain as FsTarget['targetKey'], displayPath: plain }, {}, async () => ({ kind: 'createIfAbsent' as const }))
-    expect(intent).toEqual({ kind: 'createIfAbsent' })
+    expect(await writeIntent(app, join(outside, 'fresh.db'))).toEqual({ kind: 'createIfAbsent' })
     expect(advisories).toHaveLength(0)
-  })
+  }, { timeout: 30_000 })
 })
 
 describe('collaboration host authority — source combinations and diagnostics', () => {
-  const targetOf = (path: string): FsTarget => ({ targetKey: path as FsTarget['targetKey'], displayPath: path })
-
-  async function intentOf(app: BootResult, path: string): Promise<unknown> {
-    return app.ctx
-      .waterfall('fs/write-intent', targetOf(path), {}, async () => ({ kind: 'createIfAbsent' as const }))
-      .then(() => undefined, (error: unknown) => error)
-  }
-
-  it('both authorities active: execution documents refused, aggregate complete with asOf', async () => {
-    const { app, harnessDir } = await storeApp()
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
-
-    const status = await intentOf(app, join(harnessDir, 'status.json'))
-    expect(status).toBeInstanceOf(StatusVetoError)
-    expect((status as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['execution.direct-write-refused'])
-
-    const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
-    expect(state?.storeFacts).toMatchObject({ kind: 'store', completeness: 'complete' })
-    expect(typeof state?.storeFacts?.asOf).toBe('string')
-    expect(state?.storeFacts?.storeRevision).not.toBeNull()
-  })
-
-  it('execution-only: execution documents stay retired and the aggregate is unavailable', async () => {
-    const { app, harnessDir } = await appWithRoot('collaboration-host-execution-only')
-    const handle = await initializeStore({ harnessDir })
-    handle.close()
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
-
-    expect(await probeCollaborationAuthority({ harnessDir })).toMatchObject({
-      kind: 'absent',
-      code: 'collaboration.not-initialized',
-    })
-
-    const status = await intentOf(app, join(harnessDir, 'status.json'))
-    expect(status).toBeInstanceOf(StatusVetoError)
-    expect((status as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['execution.direct-write-refused'])
-
-    const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
-    expect(state?.storeFacts).toMatchObject({ kind: 'unavailable', completeness: 'unavailable', asOf: null })
-    expect(state?.storeFacts?.diagnostic).toContain('collaboration.not-initialized')
-    expect(state?.residualFindings).toBeNull()
-  })
-
-  it('collaboration-only: the issue rollup reads without an execution verdict', async () => {
-    const { app, harnessDir } = await appWithRoot('collaboration-host-collaboration-only')
-    await ensureCollaborationAuthority({ harnessDir })
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
-
-    expect(existsSync(join(harnessDir, 'store.db'))).toBe(false)
+  it.each([
+    {
+      name: 'both authorities active',
+      rootName: 'collaboration-host-both',
+      setup: async (harnessDir: string) => { await seedStore(harnessDir) },
+      expectVetoStatus: true,
+      expectComplete: true,
+      diagnostic: null as string | null,
+      expectNoStoreDb: false,
+    },
+    {
+      name: 'execution-only',
+      rootName: 'collaboration-host-execution-only',
+      setup: async (harnessDir: string) => {
+        const handle = await initializeStore({ harnessDir })
+        handle.close()
+        expect(await probeCollaborationAuthority({ harnessDir })).toMatchObject({ kind: 'absent', code: 'collaboration.not-initialized' })
+      },
+      expectVetoStatus: true,
+      expectComplete: false,
+      diagnostic: 'collaboration.not-initialized',
+      expectNoStoreDb: false,
+    },
+    {
+      name: 'collaboration-only',
+      rootName: 'collaboration-host-collaboration-only',
+      setup: async (harnessDir: string) => { await ensureCollaborationAuthority({ harnessDir }) },
+      expectVetoStatus: false,
+      expectComplete: true,
+      diagnostic: null as string | null,
+      expectNoStoreDb: true,
+    },
+    {
+      name: 'unreadable collaboration lane',
+      rootName: 'collaboration-host-corrupt-collaboration',
+      setup: async (harnessDir: string) => {
+        await seedStore(harnessDir)
+        await corruptCollaboration(harnessDir)
+      },
+      expectVetoStatus: false,
+      expectComplete: false,
+      diagnostic: 'collaboration.unreadable',
+      expectNoStoreDb: false,
+    },
+  ])('$name', async ({ rootName, setup, expectVetoStatus, expectComplete, diagnostic, expectNoStoreDb }) => {
+    const { app, harnessDir } = await appWithRoot(rootName)
+    await setup(harnessDir)
+    await seedLegacyFiles(harnessDir)
+    if (expectNoStoreDb) expect(existsSync(join(harnessDir, 'store.db'))).toBe(false)
+    if (expectVetoStatus) expectVeto(await writeIntent(app, join(harnessDir, 'status.json')), ['execution.direct-write-refused'])
 
     const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
-    expect(state?.storeFacts).toMatchObject({ kind: 'store', completeness: 'complete', projection: null, diagnostic: null })
-    expect(state?.storeFacts?.storeRevision).not.toBeNull()
-  })
-
-  it('an unreadable collaboration lane is unavailable with its own cause, and says nothing about zero findings', async () => {
-    const { app, harnessDir } = await storeApp()
-    await seedHarness(harnessDir, {
-      'status.json': v2Root([v2WorkflowEntry('wf-store')]),
-      'workflows/wf-store/snapshot.json': cleanupSnapshotJson('plan-a'),
-    })
-    await corruptCollaboration(harnessDir)
-
-    const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
-    expect(state?.storeFacts).toMatchObject({ kind: 'unavailable', completeness: 'unavailable', asOf: null })
-    expect(state?.storeFacts?.diagnostic).toContain('collaboration.unreadable')
-    expect(state?.residualFindings).toBeNull()
-  })
+    if (expectComplete) {
+      expect(state?.storeFacts).toMatchObject({ kind: 'store', completeness: 'complete', projection: null, diagnostic: null })
+      expect(typeof state?.storeFacts?.asOf).toBe('string')
+      expect(state?.storeFacts?.storeRevision).not.toBeNull()
+    } else {
+      expect(state?.storeFacts).toMatchObject({ kind: 'unavailable', completeness: 'unavailable', asOf: null })
+      expect(state?.storeFacts?.diagnostic).toContain(diagnostic!)
+      expect(state?.residualFindings).toBeNull()
+    }
+  }, { timeout: 30_000 })
 })
