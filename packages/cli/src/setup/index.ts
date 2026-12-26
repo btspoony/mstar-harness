@@ -200,6 +200,7 @@ function collectIgnoreFiles(repoRoot: string, dir: string, out: Array<{ filePath
 type GitIgnoreCoverage = {
   covered: boolean;
   error: string | null;
+  uncovered: string | null;
 };
 
 function gitignoreCoverage(repoRoot: string): GitIgnoreCoverage {
@@ -245,11 +246,11 @@ function gitignoreCoverage(repoRoot: string): GitIgnoreCoverage {
     }
   }
   const batch = gitCheckIgnoredBatch(repoRoot, [...probes]);
-  if (!batch.ok) return { covered: false, error: batch.detail };
+  if (!batch.ok) return { covered: false, error: batch.detail, uncovered: null };
   for (const probe of probes) {
-    if (!batch.ignored.has(probe)) return { covered: false, error: null };
+    if (!batch.ignored.has(probe)) return { covered: false, error: null, uncovered: probe };
   }
-  return { covered: true, error: null };
+  return { covered: true, error: null, uncovered: null };
 }
 
 function emptyHooksCheck(repoRoot: string): GitHooksCheck {
@@ -316,7 +317,10 @@ function buildChecks(input: {
     } else if (!existsSync(gitignorePath)) {
       checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "missing", ".gitignore not found and .mstar/ is not ignored.", "Create `.gitignore` and add `.mstar/`."));
     } else {
-      checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "fail", "Git effective ignore rules do not cover .mstar/.", "Add `.mstar/` to `.gitignore` (for example: `printf '.mstar/\\n' >> .gitignore`)."));
+      const detail = gitignoreCoverageResult.uncovered === null
+        ? "Git effective ignore rules do not cover .mstar/."
+        : `Git effective ignore rules do not cover .mstar/ (uncovered probe: ${gitignoreCoverageResult.uncovered}).`;
+      checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "fail", detail, "Add `.mstar/` to `.gitignore` (for example: `printf '.mstar/\\n' >> .gitignore`)."));
     }
   }
 

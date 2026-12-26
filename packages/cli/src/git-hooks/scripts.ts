@@ -447,12 +447,18 @@ if [ "$MSTAR_GIT_HOOKS" != "off" ]; then
     manifest_working=$(tr -d '\\r\\n' < .mstar/locked-paths.json 2>/dev/null | manifest_entries || true)
   fi
   manifest_committed=$(git show HEAD:.mstar/locked-paths.json 2>/dev/null | tr -d '\\r\\n' | manifest_entries || true)
-  manifest_errors=$(printf '%s\\n%s\\n' "$manifest_working" "$manifest_committed" | awk -F '\\t' '$1 == "E" { print substr($0, 3) }')
-  if [ -n "$manifest_errors" ]; then
-    printf '%s\\n' "mstar pre-commit: refusing to commit: invalid .mstar/locked-paths.json manifest schema." >&2
-    printf '%s\\n' "$manifest_errors" >&2
-    printf '%s\\n' "Recovery: repair .mstar/locked-paths.json to the current schema (unlocked_records entries require non-empty path, reason, actor, and timestamp) or regenerate unlock records with 'mstar verify unlock-tests --paths <path> --reason \\"<why>\\"'; set MSTAR_GIT_HOOKS=off to skip mstar hook checks." >&2
+  manifest_working_errors=$(printf '%s\\n' "$manifest_working" | awk -F '\\t' '$1 == "E" { print substr($0, 3) }')
+  if [ -n "$manifest_working_errors" ]; then
+    printf '%s\\n' "mstar pre-commit: refusing to commit: invalid working-tree .mstar/locked-paths.json manifest schema." >&2
+    printf '%s\\n' "$manifest_working_errors" >&2
+    printf '%s\\n' "Recovery: repair the working-tree .mstar/locked-paths.json to the current schema (unlocked_records entries require non-empty path, reason, actor, and timestamp) or regenerate unlock records with 'mstar verify unlock-tests --paths <path> --reason \\"<why>\\"'; if only the committed HEAD manifest is legacy or malformed, commit a repaired working manifest or bypass this hook with MSTAR_GIT_HOOKS=off for the repair commit." >&2
     exit 1
+  fi
+  manifest_committed_invalid=""
+  manifest_committed_errors=$(printf '%s\\n' "$manifest_committed" | awk -F '\\t' '$1 == "E" { print substr($0, 3) }')
+  if [ -n "$manifest_committed_errors" ]; then
+    manifest_committed=""
+    manifest_committed_invalid=1
   fi
   manifest_paths_working=$(printf '%s\\n' "$manifest_working" | awk -F '\\t' '$1 == "P" { print substr($0, 3) }' | decode_manifest_lines)
   manifest_paths_committed=$(printf '%s\\n' "$manifest_committed" | awk -F '\\t' '$1 == "P" { print substr($0, 3) }' | decode_manifest_lines)
@@ -477,7 +483,7 @@ if [ "$MSTAR_GIT_HOOKS" != "off" ]; then
     printf '%s\\n' "$staged_paths" | {
       while IFS= read -r staged_path; do
         [ -n "$staged_path" ] || continue
-        if [ "$staged_path" = ".mstar/locked-paths.json" ]; then
+        if [ "$staged_path" = ".mstar/locked-paths.json" ] && [ -z "$manifest_committed_invalid" ]; then
           printf '%s\\n' "mstar pre-commit: refusing to commit: staged change to .mstar/locked-paths.json (tamper-lock manifest)." >&2
           printf '%s\\n' "Recovery: unstage it with 'git restore --staged .mstar/locked-paths.json', or set MSTAR_GIT_HOOKS=off to skip mstar hook checks." >&2
           exit 1
