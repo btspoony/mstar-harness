@@ -62,6 +62,11 @@ function filtersOf(patch: Partial<IssueFilters> = {}): IssueFilters {
   return { ...createDefaultIssueFilters(), ...patch };
 }
 
+function providerOptionValues(html: string): string[] {
+  const select = html.match(/<select[^>]*data-issue-filter="provider"[^>]*>([\s\S]*?)<\/select>/)?.[1] ?? "";
+  return Array.from(select.matchAll(/<option value="([^"]*)"/g), (match) => match[1] ?? "");
+}
+
 function expectReadOnlyMarkup(html: string): void {
   expect(html).not.toMatch(/<form\b/i);
   expect(html).not.toMatch(/<textarea\b/i);
@@ -152,6 +157,45 @@ describe("Issues read-only filters and CLI command generation", () => {
 });
 
 describe("Issues panel HTML states and read-only boundary", () => {
+  test("provider options always include local, github, and linear, add unknown only when present, and filter enriched local rows", () => {
+    const localOnly: CollabIssue[] = [
+      { id: "ISS-301", title: "Enriched local row", severity: "high", disposition: "open", provider: "local", milestoneId: null },
+    ];
+    const localHtml = renderIssuesPanel({
+      locale: "en",
+      items: localOnly,
+      total: 1,
+      filters: filtersOf({ disposition: "all" }),
+    });
+    expect(providerOptionValues(localHtml)).toEqual(["all", "github", "linear", "local"]);
+    expect(localHtml).not.toContain('value="unknown"');
+
+    const localFiltered = renderIssuesPanel({
+      locale: "en",
+      items: localOnly,
+      total: 1,
+      filters: filtersOf({ disposition: "all", provider: "local" }),
+    });
+    expect(providerOptionValues(localFiltered)).toEqual(["all", "github", "linear", "local"]);
+    expect(localFiltered).toContain('data-issue-id="ISS-301"');
+    expect(localFiltered).toContain('<span class="pill pill-neutral">local</span>');
+    expect(localFiltered).not.toContain("unknown");
+    expectReadOnlyMarkup(localFiltered);
+
+    const unknownRow: CollabIssue = { id: "ISS-302", title: "Unknown provider row", severity: "low", disposition: "open" };
+    const unknownHtml = renderIssuesPanel({
+      locale: "en",
+      items: [unknownRow],
+      total: 1,
+      filters: filtersOf({ disposition: "all", provider: "local" }),
+    });
+    expect(providerOptionValues(unknownHtml)).toEqual(["all", "github", "linear", "local", "unknown"]);
+    expect(unknownHtml).toContain('data-collab-state="empty"');
+    expect(unknownHtml).not.toContain('data-issue-id="ISS-302"');
+    expect(unknownHtml).not.toContain('<span class="pill pill-neutral">local</span>');
+    expectReadOnlyMarkup(unknownHtml);
+  });
+
   test("renders counts, filter controls, collapsed rows, and expanded detail with CLI copy", () => {
     const base = renderIssuesPanel({
       locale: "zh",

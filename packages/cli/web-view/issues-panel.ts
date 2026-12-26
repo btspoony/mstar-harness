@@ -27,6 +27,8 @@ export const ISSUE_SEVERITY_OPTIONS = [
   "nit",
 ] as const;
 
+export const ISSUE_PROVIDER_OPTIONS = ["local", "github", "linear"] as const;
+
 export type IssuesPanelOptions = {
   locale: Locale;
   items: readonly CollabIssue[];
@@ -55,7 +57,7 @@ export function issueFiltersForMilestone(milestoneId: string): IssueFilters {
   };
 }
 
-/** List IssueSummary rows omit provider; unknown must never be relabeled as local. */
+/** Rows without a known provider stay unknown; never relabel them as local. */
 export function issueProvider(issue: Pick<CollabIssue, "provider">): string {
   return issue.provider?.trim() || "unknown";
 }
@@ -140,11 +142,17 @@ export function renderIssuesPanel(options: IssuesPanelOptions): string {
   const filtered = filterIssues(options.items, options.filters);
   const filteredProviderOnly = filterProviderOnlyIssues(options.providerIssues ?? [], options.filters);
 
-  const providerSet = new Set<string>();
-  for (const item of options.items) providerSet.add(issueProvider(item));
-  for (const detail of Object.values(details)) providerSet.add(issueProvider(detail));
-  for (const item of options.providerIssues ?? []) providerSet.add(item.identity.provider);
-  if (options.filters.provider !== "all") providerSet.add(options.filters.provider);
+  const providerSet = new Set<string>(ISSUE_PROVIDER_OPTIONS);
+  let hasUnknownProvider = false;
+  const addProvider = (provider: string): void => {
+    if (provider === "unknown") hasUnknownProvider = true;
+    else providerSet.add(provider);
+  };
+  for (const item of options.items) addProvider(issueProvider(item));
+  for (const detail of Object.values(details)) addProvider(issueProvider(detail));
+  for (const item of options.providerIssues ?? []) addProvider(item.identity.provider);
+  if (options.filters.provider !== "all") addProvider(options.filters.provider);
+  if (hasUnknownProvider) providerSet.add("unknown");
   const providerValues = ["all", ...Array.from(providerSet).sort()];
 
   const milestoneMap = new Map<string, string>();

@@ -16,7 +16,7 @@ import {
   type StoreContext,
 } from "@mstar-harness/engine/kernel";
 import { type RunningView } from "../src/view/server.js";
-import { probeCollaboration } from "../src/view/unified.js";
+import { probeCollaboration, readCollabIssues } from "../src/view/unified.js";
 import {
   cookieFor,
   field,
@@ -296,11 +296,13 @@ describe("collaboration routes over a real isolated store", () => {
     expect(typeof field(allBody, "storeRevision")).toBe("number");
     const items = field(allBody, "items") as unknown[];
     expect(items).toHaveLength(3);
+    for (const item of items) expect(field(item, "provider")).toBe("local");
 
     const high = parseJson((await sessionRequest(session, { path: "/api/issues?severity=high" })).body);
     expect(field(high, "total")).toBe(1);
     const highItems = field(high, "items") as unknown[];
     expect(field(highItems[0], "severity")).toBe("high");
+    expect(field(highItems[0], "provider")).toBe("local");
 
     const open = parseJson((await sessionRequest(session, { path: "/api/issues?disposition=open" })).body);
     expect(field(open, "total")).toBe(3);
@@ -328,6 +330,8 @@ describe("collaboration routes over a real isolated store", () => {
     expect(field(issue, "id")).toBe(alphaId);
     expect(field(issue, "title")).toBe("Alpha regression");
     expect(field(issue, "severity")).toBe("high");
+    expect(field(issue, "provider")).toBe("local");
+    expect(field(alpha, "provider")).toBe(field(issue, "provider"));
 
     const milestonesRes = await sessionRequest(session, { path: "/api/milestones" });
     expect(milestonesRes.status).toBe(200);
@@ -339,6 +343,49 @@ describe("collaboration routes over a real isolated store", () => {
     expect(field(milestones[0], "effortSessions")).toBe(3);
     expect(field(milestonesBody, "issues")).toEqual([]);
     expect(field(milestonesBody, "unassignedIssues")).toBe(3);
+  });
+
+  test("enriches list providers with bounded detail reads and per-item unknown fallback", async () => {
+    const workspace = await collabFixture("provider-enrich");
+    for (let index = 4; index <= 12; index += 1) {
+      const id = `issue-extra-${index}`;
+      await captureIssue(workspace.context, fixtureIssue(id, "nit", `Extra regression ${index}`), {
+        actor: "pm",
+        operationId: `capture-${id}-provider-enrich`,
+      });
+    }
+    const probe = await readCollabIssues(workspace.harnessDir, {});
+    expect(probe.available).toBe(true);
+    if (!probe.available) throw new Error("expected available issues");
+    expect(probe.data.items).toHaveLength(12);
+    for (const item of probe.data.items) expect(item.provider).toBe("local");
+    const betaId = probe.data.items.find((item) => item.title === "Beta regression")?.id;
+    if (betaId === undefined) throw new Error("expected the Beta issue in the list");
+
+    let active = 0;
+    let maxActive = 0;
+    const seen: string[] = [];
+    const stub = async (_harnessDir: string, id: string): Promise<unknown> => {
+      seen.push(id);
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await Promise.resolve();
+      active -= 1;
+      if (id === betaId) throw new Error("detail read failed");
+      return { provider: "local" };
+    };
+
+    const result = await readCollabIssues(workspace.harnessDir, {}, stub);
+    expect(result.available).toBe(true);
+    if (!result.available) throw new Error("expected available issues");
+    expect(seen).toHaveLength(12);
+    expect(maxActive).toBeGreaterThan(1);
+    expect(maxActive).toBeLessThanOrEqual(8);
+    expect(result.data.total).toBe(12);
+    expect(typeof result.data.storeRevision).toBe("number");
+    const providers = Object.fromEntries(result.data.items.map((item) => [item.id, item.provider]));
+    expect(providers[betaId]).toBe("unknown");
+    expect(Object.values(providers).filter((provider) => provider === "local")).toHaveLength(11);
   });
 
   test("degrade to available:false without leaking paths when the store is corrupt", async () => {
