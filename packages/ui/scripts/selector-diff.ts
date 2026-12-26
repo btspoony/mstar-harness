@@ -20,7 +20,6 @@ import { loadPrototype } from "./prototype-baseline.ts";
 
 const PROTOTYPE = join(import.meta.dir, "..", "design-system", "prototype.html");
 
-/** Prototype-only selectors that are correct to omit, with the reason. */
 const NOT_APPLICABLE: ReadonlyArray<{ match: (selector: string) => boolean; why: string }> = [
   { match: (s) => s.startsWith(".proto-"), why: "the design document's own screen switcher" },
   { match: (s) => s.startsWith(".pane-stage") || s.startsWith(".pane-shell") || s === ".pane-ctl", why: "the design document's preview frame and its width picker" },
@@ -80,6 +79,7 @@ if (unexplained.length > 0) {
 // prototype has no rule for — the absence arms, the chart frame, the dsh pane body — so a
 // surplus is not by itself a defect. Stating the count keeps the asymmetry visible: this check
 // guards "the prototype has something we lack", and nothing guards the reverse.
+// See packages/ui/design-system/README.md.
 const surplus = [...ours].filter((selector) => !prototypeKeys.has(selector)).length;
 console.log(
   `every prototype-only selector is one this product should not have — ` +

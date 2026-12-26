@@ -3,6 +3,8 @@
  *
  * `snapshot.json` is what lets CI compare against the prototype's values: `check:snapshot`
  * re-derives them from the tracked prototype and fails when the fixture has drifted.
+ *
+ * See packages/ui/design-system/README.md.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,17 +25,11 @@ import { loadPrototype } from "../scripts/prototype-baseline.ts";
 const PROTOTYPE = join(import.meta.dir, "prototype.html");
 const SNAPSHOT = join(import.meta.dir, "snapshot.json");
 
-/** The values a screen's frame is built from, and the widths it reflows at. */
 type Snapshot = {
-  /** `.dash-main`'s padding — the gutter every screen sits inside. */
   screenPadding: string;
-  /** `.dash-main`'s max width. */
   screenMaxWidth: string;
-  /** `.app-header`'s padding — the only viewport-driven chrome. */
   headerPadding: string;
-  /** `.dash-main`'s padding below 860, where the chrome stacks. */
   narrowScreenPadding: string;
-  /** Every `@container` breakpoint the prototype reflows at, sorted. */
   containerBreakpoints: readonly string[];
 };
 
@@ -50,7 +46,6 @@ function extract(source: string): Snapshot {
 
   const main = rule(".dash-main");
   const header = rule(".app-header");
-  // The narrow block is the second `.dash-main` rule, inside the 860 media query.
   const narrow = [...clean.matchAll(/@media \(max-width: 860px\) \{([\s\S]*?)\n\}/g)]
     .map((m) => m[1])
     .join("\n");

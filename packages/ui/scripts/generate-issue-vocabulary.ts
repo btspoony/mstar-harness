@@ -23,7 +23,6 @@ import { ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_SEVERITIES, MILESTONE_STATUSES, 
 
 const OUT_PATH = path.resolve(import.meta.dir, "..", "src", "issue-vocabulary.generated.ts");
 
-/** One tuple as its TypeScript literal, in declaration order. */
 function tuple(values: readonly string[]): string {
   return `[${values.map((value) => JSON.stringify(value)).join(", ")}] as const`;
 }

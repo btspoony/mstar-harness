@@ -25,7 +25,6 @@ const root = join(import.meta.dir, "..", "..", "..");
 const generated = join(root, "packages", "commands", "src", "dashboard", "assets.generated.ts");
 const uiSrc = join(root, "packages", "ui", "src");
 
-/** Every file under `target` older than `cutoff`, as repository-relative paths. */
 function newerThan(target: string, cutoff: number, out: string[]): void {
   const info = statSync(target);
   if (info.isDirectory()) {
@@ -47,7 +46,7 @@ const stale: string[] = [];
 try {
   newerThan(uiSrc, generatedAt, stale);
 } catch {
-  // a checkout without the shared source tree has nothing to compare
+  // a checkout without the shared source tree has nothing to compare — see packages/ui/README.md
 }
 
 if (stale.length > 0) {
@@ -60,7 +59,7 @@ if (stale.length > 0) {
 // build that *failed* (an over-ceiling bundle, a type error) leaves that file older than the
 // generated assets. The dashboard then serves the previous bundle and every browser
 // measurement is of the previous change — the same failure this file's first hop was written
-// for, one step further along.
+// for, one step further along. See packages/ui/README.md.
 const cliDist = join(root, "packages", "cli", "dist", "mstar-harness.js");
 try {
   const distAt = statSync(cliDist).mtimeMs;
@@ -73,9 +72,7 @@ try {
   for (const source of sources) {
     try {
       newerThan(source, distAt, newer);
-    } catch {
-      // a source directory that does not exist in this checkout
-    }
+    } catch {}
   }
   if (newer.length > 0) {
     console.error(newer.slice(0, 5).map((path) => `  ${path} is newer than dist/mstar-harness.js`).join("\n"));
@@ -85,6 +82,7 @@ try {
 } catch {
   // A checkout that never built the CLI is exactly the state this check exists for: there is
   // no bundle to compare against, and any measurement would be of whatever `dist` holds.
+  // See packages/ui/README.md.
   const message = "stale-assets: no packages/cli/dist/mstar-harness.js — run `bun run --cwd packages/cli build`";
   if (process.env.STRICT_STALE === "1") {
     console.error(message);

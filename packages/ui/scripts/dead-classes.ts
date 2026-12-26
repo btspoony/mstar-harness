@@ -29,6 +29,7 @@ for (const file of files) {
       // A word boundary, not a substring. `.res-grid` is present in `.res-gridZZ` as a
       // prefix, so `includes` said a class was defined when the only rule carrying that
       // spelling was a different one — the same blind spot that let a renamed class pass.
+      // See packages/ui/scripts/mutation-check.sh.
       if (!new RegExp(`\\.${cls.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(sheets)) {
         dead.set(cls, file.replace(dir + "/", ""));
       }
@@ -39,6 +40,7 @@ for (const file of files) {
 // component ever names. This script's name promised it and only the first direction was
 // implemented — "dead classes" read as "classes with no stylesheet", which is the opposite
 // failure. Both are dead in their own way; a rule nothing selects is dead CSS.
+// See packages/ui/README.md.
 const defined = new Set<string>();
 for (const match of sheets.matchAll(/\.([A-Za-z][\w-]*)/g)) defined.add(match[1]);
 const namedInComponents = new Set<string>();
@@ -53,6 +55,7 @@ for (const file of files) {
 }
 // Classes a test asserts on, or a host passes through a constant, are not dead. The check
 // stays advisory for them: it prints what it cannot see named rather than failing.
+// See packages/ui/src/index.ts.
 const UNUSED_OK = new Set(["row", "ms-pane-body", "ms-pane-head", "ms-container", "app-icon-sun", "app-icon-moon"]);
 const unused = [...defined].filter((cls) => !namedInComponents.has(cls) && !UNUSED_OK.has(cls)).sort();
 const rows = [...dead].sort();
