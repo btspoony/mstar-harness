@@ -410,11 +410,13 @@ describe('workflow event native acceptance and scan bound', () => {
     expect(view?.events).toContainEqual(expect.objectContaining({ kind: 'workflow-agent', label: 'plain-member', childId: 'child-a' }))
     expect(view?.events).toContainEqual(expect.objectContaining({ kind: 'workflow-agent', seq: 2, childId: 'child-b' }))
     const longMember = view?.events.find((e) => e.kind === 'workflow-agent' && e.childId === 'child-b')
+    expect(longMember?.kind).toBe('workflow-agent')
     if (longMember?.kind === 'workflow-agent') {
       expect(longMember.label).toBe(`${'🧭'.repeat(511)}…`)
       expect(longMember.phase).toBe(`${'🧭'.repeat(511)}…`)
     }
     const longRun = view?.events.find((e) => e.kind === 'workflow-run' && e.runId === 'run-b')
+    expect(longRun?.kind).toBe('workflow-run')
     if (longRun?.kind === 'workflow-run') expect(longRun.name).toBe(`${'🧭'.repeat(1_023)}…`)
     expect(view?.summary.reduce((sum, b) => sum + b.count, 0)).toBe(6)
     expect(view?.summary.map((b) => b.outcome)).toEqual(expect.arrayContaining(['workflow-run', 'workflow-agent', 'workflow-run-end']))
