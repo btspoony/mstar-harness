@@ -53,15 +53,20 @@ function fixture(): string {
 }
 
 function writeJson(root: string, relative: string, value: unknown): void {
-  const file = path.join(root, relative);
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(value));
+  writeText(root, relative, JSON.stringify(value));
 }
 
 function writeText(root: string, relative: string, value: string): void {
   const file = path.join(root, relative);
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, value);
+}
+
+function writeAgents(root: string, format: "frontmatter" | "plain"): void {
+  for (const agent of ["fullstack-dev", "qc-specialist"]) {
+    const body = format === "frontmatter" ? `---\nname: ${agent}\ndescription: test\nmodel: test\n---\n` : `agent: ${agent}`;
+    writeText(root, `agents/${agent}.md`, body);
+  }
 }
 
 function writeOmpPluginTree(
@@ -98,18 +103,54 @@ function doctorContext(projectRoot: string) {
   };
 }
 
+async function withOpenCodeScope(fn: (home: string, projectRoot: string, runDoctor: (scope: "global" | "project") => Promise<unknown>) => Promise<void>) {
+  const home = fixture();
+  const projectRoot = fixture();
+  const homedir = spyOn(os, "homedir").mockReturnValue(home);
+  process.env.MSTAR_CLI_PROJECT_ROOT = projectRoot;
+  const definition = getLocalCommandDefinitions().find(({ id }) => id === "doctor");
+  expect(definition).toBeDefined();
+  if (!definition) {
+    homedir.mockRestore();
+    return;
+  }
+  try {
+    await fn(home, projectRoot, (scope) => definition.execute({ target: "opencode", scope }, doctorContext(projectRoot)));
+  } finally {
+    homedir.mockRestore();
+  }
+}
+
+function makeZcodeFixture(options: { marketplace?: boolean; agents?: boolean; manifest?: boolean } = {}) {
+  const root = fixture();
+  const pluginsRoot = path.join(root, "plugins");
+  const harnessRepoPath = path.join(root, "harness");
+  mkdirSync(harnessRepoPath, { recursive: true });
+  if (options.manifest !== false) writeJson(harnessRepoPath, ".zcode-plugin/plugin.json", { name: "morning-star-harness" });
+  if (options.agents !== false) writeAgents(harnessRepoPath, "plain");
+  writeJson(pluginsRoot, "known_marketplaces.json", {
+    marketplaces: [{ id: "mstar-local", source: { source: "github", repo: "btspoony/mstar-harness" } }],
+  });
+  if (options.marketplace !== false) {
+    writeJson(pluginsRoot, "marketplaces/mstar-local/marketplace.json", {
+      name: "mstar-local",
+      plugins: [{ name: "morning-star-harness", source: { source: "github", repo: "btspoony/mstar-harness" } }],
+    });
+  }
+  return { root, pluginsRoot, harnessRepoPath };
+}
+
 describe("host-health helpers", () => {
   test("shared semver comparison applies prerelease precedence", () => {
     const a = "0.0.0-synthetic-a";
     const a1 = "0.0.0-synthetic-a.1";
     const b = "0.0.0-synthetic-b";
-    const release = "0.0.0";
     expect(compareSemver(a, a1)).toBeLessThan(0);
     expect(compareSemver(a1, b)).toBeLessThan(0);
-    expect(compareSemver(release, a)).toBeGreaterThan(0);
+    expect(compareSemver("0.0.0", a)).toBeGreaterThan(0);
   });
 
-  test("shared manifest discovery selects the highest installed version and preserves note wording", () => {
+  test("shared manifest discovery selects highest installed version and preserves note wording", () => {
     const project = fixture();
     const global = fixture();
     const projectVersion = "0.0.0-synthetic-a";
@@ -118,8 +159,7 @@ describe("host-health helpers", () => {
     writeJson(global, "package.json", { version: globalVersion });
     expect(detectCursorPluginVersionForScope("project", { project, global })).toBe(projectVersion);
     expect(detectCursorPluginVersionForScope("global", { project, global })).toBe(globalVersion);
-    expect(formatPluginVersionDoctorNote("cursor", globalVersion, globalVersion))
-      .toBe(`Plugin/CLI versions aligned (${globalVersion}).`);
+    expect(formatPluginVersionDoctorNote("cursor", globalVersion, globalVersion)).toBe(`Plugin/CLI versions aligned (${globalVersion}).`);
     expect(formatPluginVersionDoctorNote("cursor", globalVersion, null)).toContain("No installed Morning Star plugin found");
   });
 
@@ -133,208 +173,110 @@ describe("host-health helpers", () => {
     expect(detectZcodePluginVersion(path.join(root, "missing"))).toBeNull();
   });
 
-  test("shared agent-plugin validation reads fixtures and reports schema violations", () => {
+  test("shared agent-plugin validation reports schema violations and preserves frontmatter fence rules", () => {
     const root = fixture();
-    writeJson(root, "plugin.json", {
-      "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-      name: "fixture-plugin",
-    });
+    writeJson(root, "plugin.json", { "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: "fixture-plugin" });
     expect(validateAgentPlugin(root)).toMatchObject({ ok: true, errors: [], warnings: [] });
+
+    writeText(root, "skills/demo/SKILL.md", "---\r\nname: demo\r\ndescription: demo skill\r\n---\r\n\r\nbody\r\n");
+    expect(validateAgentPlugin(root)).toMatchObject({ ok: true, warnings: [] });
+    for (const skillMd of ["---\nname: demo\ndescription: demo skill\n---", "---\n---\n"]) {
+      writeText(root, "skills/demo/SKILL.md", skillMd);
+      const result = validateAgentPlugin(root);
+      expect(result.ok).toBe(true);
+      expect(result.warnings).toContain(
+        "skills: demo/SKILL.md is missing YAML frontmatter (name and description are required; skill skipped)",
+      );
+    }
+
     writeJson(root, "plugin.json", { name: "Invalid--Name" });
     const invalid = validateAgentPlugin(root);
     expect(invalid.ok).toBe(false);
     expect(invalid.errors).toContain('plugin.json: "$schema" is required and must be the string https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
     expect(invalid.errors.some((error) => error.includes("violates Agent Plugins name rules"))).toBe(true);
   });
-
-  test("shared agent-plugin validation keeps its frontmatter fence rules", () => {
-    const root = fixture();
-    const validateSkillMd = (skillMd: string) => {
-      writeJson(root, "plugin.json", {
-        "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-        name: "fixture-plugin",
-      });
-      writeText(root, "skills/demo/SKILL.md", skillMd);
-      return validateAgentPlugin(root);
-    };
-
-    const crlf = validateSkillMd("---\r\nname: demo\r\ndescription: demo skill\r\n---\r\n\r\nbody\r\n");
-    expect(crlf.ok).toBe(true);
-    expect(crlf.warnings).toEqual([]);
-
-    for (const skillMd of ["---\nname: demo\ndescription: demo skill\n---", "---\n---\n"]) {
-      const result = validateSkillMd(skillMd);
-      expect(result.ok).toBe(true);
-      expect(result.warnings).toContain(
-        "skills: demo/SKILL.md is missing YAML frontmatter (name and description are required; skill skipped)",
-      );
-    }
-  });
 });
 
-describe("codex host health", () => {
-  test("discovers Codex diagnostics from a synthetic host root", () => {
+describe("codex, kimi, and cursor host health", () => {
+  test("codex reports legacy marketplace note, detects version, and reports unavailable CLI", () => {
     const root = fixture();
     const legacyPath = path.join(root, ".agents", "plugins", "marketplace.json");
-    writeJson(root, ".agents/plugins/marketplace.json", {
-      plugins: [{ name: "morning-star-harness" }],
-    });
-    const result = diagnoseCodexHost((args) => {
+    writeJson(root, ".agents/plugins/marketplace.json", { plugins: [{ name: "morning-star-harness" }] });
+    const installedVersion = "0.0.0-synthetic";
+    expect(diagnoseCodexHost((args) => {
       if (args[0] === "--version") return "codex 0.0.0-synthetic";
       if (args[1] === "marketplace") return JSON.stringify({ marketplaces: [{ name: "mstar-repo" }] });
       return JSON.stringify({ installed: [{ pluginId: "morning-star-harness@mstar-repo" }] });
-    }, legacyPath);
-    expect(result.errors).toEqual([]);
-    expect(result.notes).toEqual([
-      `Legacy personal marketplace entry found at ${legacyPath} — the morning-star-harness plugin now installs from the repo marketplace (btspoony/mstar-harness). Remove the entry, then install: codex plugin add morning-star-harness@mstar-repo`,
-    ]);
-    const installedVersion = "0.0.0-synthetic";
+    }, legacyPath)).toMatchObject({
+      errors: [],
+      notes: [
+        `Legacy personal marketplace entry found at ${legacyPath} — the morning-star-harness plugin now installs from the repo marketplace (btspoony/mstar-harness). Remove the entry, then install: codex plugin add morning-star-harness@mstar-repo`,
+      ],
+    });
     expect(detectCodexPluginVersion(() => JSON.stringify({
       installed: [{ pluginId: "morning-star-harness@mstar-repo", version: installedVersion }],
     }))).toBe(installedVersion);
-  });
 
-  test("reports unavailable Codex and missing legacy artifacts from a synthetic root", () => {
-    const root = fixture();
-    const missingPath = path.join(root, ".agents", "plugins", "marketplace.json");
-    const result = diagnoseCodexHost(() => {
-      throw new Error("codex unavailable");
-    }, missingPath);
-    expect(result.errors).toEqual([
-      "codex CLI not found on PATH. Install the Codex CLI (https://github.com/openai/codex), e.g. `npm install -g @openai/codex`, then re-run init.",
-    ]);
-    expect(result.notes).toEqual([]);
-    expect(isCodexAvailable(() => { throw new Error("codex unavailable"); })).toBe(false);
-    expect(() => parseCodexInstalledEntries("{ invalid json")).toThrow();
-    expect(parseCodexMarketplaceNames(JSON.stringify({ marketplaces: [{ name: "mstar-repo" }, {}, null] })))
-      .toEqual(["mstar-repo"]);
-    expect(legacyCodexMarketplaceNote(JSON.stringify({ plugins: [] }), missingPath)).toBeNull();
-  });
-});
-
-describe("kimi host health", () => {
-  test("discovers the Kimi managed root and installed plugin from a synthetic host root", () => {
-    const home = fixture();
-    const managedRoot = kimiManagedRoot(home);
-    const installedVersion = "0.0.0-synthetic";
-    writeJson(home, "plugins/managed/morning-star-harness/.kimi-plugin/plugin.json", { version: installedVersion });
-
-    expect(managedRoot).toBe(path.join(home, "plugins", "managed"));
-    expect(detectKimiPluginVersion(home)).toBe(installedVersion);
-    expect(diagnoseKimiHost(home)).toEqual({ location: managedRoot, errors: [], notes: [] });
-  });
-
-  test("reports a missing plugin artifact without failing diagnostics", () => {
-    const home = fixture();
-
-    expect(detectKimiPluginVersion(home)).toBeNull();
-    expect(diagnoseKimiHost(home)).toEqual({
-      location: kimiManagedRoot(home),
-      errors: [],
+    const unavailable = () => { throw new Error("codex unavailable"); };
+    const missingPath = path.join(fixture(), ".agents", "plugins", "marketplace.json");
+    expect(diagnoseCodexHost(unavailable, missingPath)).toMatchObject({
+      errors: ["codex CLI not found on PATH. Install the Codex CLI (https://github.com/openai/codex), e.g. `npm install -g @openai/codex`, then re-run init."],
       notes: [],
     });
+    expect(isCodexAvailable(unavailable)).toBe(false);
+    expect(() => parseCodexInstalledEntries("{ invalid json")).toThrow();
+    expect(parseCodexMarketplaceNames(JSON.stringify({ marketplaces: [{ name: "mstar-repo" }, {}, null] }))).toEqual(["mstar-repo"]);
+    expect(legacyCodexMarketplaceNote(JSON.stringify({ plugins: [] }), missingPath)).toBeNull();
   });
-});
 
-describe("cursor host health", () => {
-  test("discovers and validates a synthetic project plugin checkout", () => {
+  test("kimi discovers managed plugin and tolerates missing artifact", () => {
+    const home = fixture();
+    const emptyHome = fixture();
+    const installedVersion = "0.0.0-synthetic";
+    writeJson(home, "plugins/managed/morning-star-harness/.kimi-plugin/plugin.json", { version: installedVersion });
+    expect(kimiManagedRoot(home)).toBe(path.join(home, "plugins", "managed"));
+    expect(detectKimiPluginVersion(home)).toBe(installedVersion);
+    expect(diagnoseKimiHost(home)).toEqual({ location: kimiManagedRoot(home), errors: [], notes: [] });
+    expect(detectKimiPluginVersion(emptyHome)).toBeNull();
+    expect(diagnoseKimiHost(emptyHome)).toEqual({ location: kimiManagedRoot(emptyHome), errors: [], notes: [] });
+  });
+
+  test("cursor validates project plugin checkout and reports missing marker", () => {
     const projectRoot = fixture();
     const pluginRoot = projectInstallPath(projectRoot);
     mkdirSync(path.join(pluginRoot, ".git"), { recursive: true });
     writeJson(pluginRoot, ".cursor-plugin/plugin.json", { version: "0.0.0-synthetic" });
-    for (const agent of ["fullstack-dev", "qc-specialist"]) {
-      const file = path.join(pluginRoot, "agents", `${agent}.md`);
-      mkdirSync(path.dirname(file), { recursive: true });
-      writeFileSync(file, `---\nname: ${agent}\ndescription: test\nmodel: test\n---\n`);
-    }
+    writeAgents(pluginRoot, "frontmatter");
+    expect(globalInstallPath(projectRoot)).toBe(path.join(projectRoot, ".cursor", "plugins", "local", "morning-star-harness"));
+    expect(diagnoseCursorHost("project", { project: pluginRoot })).toEqual({ location: pluginRoot, errors: [] });
 
-    expect(globalInstallPath(projectRoot)).toBe(
-      path.join(projectRoot, ".cursor", "plugins", "local", "morning-star-harness"),
-    );
-    expect(diagnoseCursorHost("project", { project: pluginRoot })).toEqual({
-      location: pluginRoot,
-      errors: [],
-    });
-  });
-
-  test("reports a missing Cursor plugin marker from a synthetic root", () => {
-    const pluginRoot = fixture();
-    mkdirSync(path.join(pluginRoot, ".git"), { recursive: true });
-    for (const agent of ["fullstack-dev", "qc-specialist"]) {
-      const file = path.join(pluginRoot, "agents", `${agent}.md`);
-      mkdirSync(path.dirname(file), { recursive: true });
-      writeFileSync(file, `---\nname: ${agent}\ndescription: test\nmodel: test\n---\n`);
-    }
-
-    expect(diagnoseCursorHost("global", { global: pluginRoot }).errors).toEqual([
-      `Missing marker file: ${path.join(pluginRoot, ".cursor-plugin/plugin.json")}`,
+    const markerless = fixture();
+    mkdirSync(path.join(markerless, ".git"), { recursive: true });
+    writeAgents(markerless, "frontmatter");
+    expect(diagnoseCursorHost("global", { global: markerless }).errors).toEqual([
+      `Missing marker file: ${path.join(markerless, ".cursor-plugin/plugin.json")}`,
     ]);
   });
 });
 
 describe("doctor OpenCode scope", () => {
-  test("validates the OpenCode config root selected by project or global scope", async () => {
-    const home = fixture();
-    const projectRoot = fixture();
-    const homedir = spyOn(os, "homedir").mockReturnValue(home);
-    process.env.MSTAR_CLI_PROJECT_ROOT = projectRoot;
-    const config = {
-      plugins: ["@mstar-harness/opencode-v2@latest"],
-      mcp: {
-        servers: {
-          "morning-star": { type: "local", command: ["npx", "-y", "@mstar-harness/cli", "mcp"] },
-        },
-      },
-    };
-    writeJson(home, path.join(".config", "opencode", "opencode.json"), config);
-    writeJson(projectRoot, "opencode.json", config);
-    const definition = getLocalCommandDefinitions().find(({ id }) => id === "doctor");
-    expect(definition).toBeDefined();
-    if (!definition) return;
-    const context = doctorContext(projectRoot);
-    try {
-      const global = await definition.execute({ target: "opencode", scope: "global" }, context);
-      const project = await definition.execute({ target: "opencode", scope: "project" }, context);
-      expect(global).toMatchObject({
-        status: "ok",
-        data: { location: path.join(home, ".config", "opencode", "opencode.json") },
-      });
-      expect(project).toMatchObject({ status: "ok", data: { location: path.join(projectRoot, "opencode.json") } });
-    } finally {
-      homedir.mockRestore();
-    }
-  });
+  test("validates global/project config roots and checks project MCP row", async () => {
+    await withOpenCodeScope(async (home, projectRoot, runDoctor) => {
+      const config = {
+        plugins: ["@mstar-harness/opencode-v2@latest"],
+        mcp: { servers: { "morning-star": { type: "local", command: ["npx", "-y", "@mstar-harness/cli", "mcp"] } } },
+      };
+      writeJson(home, path.join(".config", "opencode", "opencode.json"), config);
+      writeJson(projectRoot, "opencode.json", config);
+      expect(await runDoctor("global")).toMatchObject({ status: "ok", data: { location: path.join(home, ".config", "opencode", "opencode.json") } });
+      expect(await runDoctor("project")).toMatchObject({ status: "ok", data: { location: path.join(projectRoot, "opencode.json") } });
 
-  test("checks the project OpenCode MCP row in the project config", async () => {
-    const home = fixture();
-    const projectRoot = fixture();
-    const homedir = spyOn(os, "homedir").mockReturnValue(home);
-    process.env.MSTAR_CLI_PROJECT_ROOT = projectRoot;
-    const projectConfigPath = "opencode.json";
-    const host = { plugins: ["@mstar-harness/opencode-v2@latest"] };
-    writeJson(home, path.join(".config", "opencode", "opencode.json"), {
-      mcp: { servers: { unrelated: { type: "local", command: ["other"] } } },
-    });
-    writeJson(projectRoot, projectConfigPath, {
-      ...host,
-      mcp: {
-        servers: {
-          "morning-star": { type: "local", command: ["npx", "-y", "@mstar-harness/cli", "mcp"] },
-        },
-      },
-    });
-    const definition = getLocalCommandDefinitions().find(({ id }) => id === "doctor");
-    expect(definition).toBeDefined();
-    if (!definition) return;
-    try {
-      const result = await definition.execute({ target: "opencode", scope: "project" }, doctorContext(projectRoot));
-      expect(result).toMatchObject({
+      writeJson(home, path.join(".config", "opencode", "opencode.json"), { mcp: { servers: { unrelated: { type: "local", command: ["other"] } } } });
+      expect(await runDoctor("project")).toMatchObject({
         status: "ok",
-        data: { mcpHealth: { status: "aligned", location: path.join(projectRoot, projectConfigPath) } },
+        data: { mcpHealth: { status: "aligned", location: path.join(projectRoot, "opencode.json") } },
       });
-    } finally {
-      homedir.mockRestore();
-    }
+    });
   });
 });
 
@@ -342,317 +284,166 @@ describe("omp host health", () => {
   test.each([["1.0.0", "2.0.0-alpha.0"], ["2.0.0-alpha.0", "1.0.0"]])("rejects plugin %s with CLI %s", (version, cliVersion) => {
     const root = fixture();
     writeOmpPluginTree(root);
-    const result = diagnoseOmpHost({ harnessRepoPath: root, scope: "global", ompAvailable: true, cliVersion,
+    const result = diagnoseOmpHost({
+      harnessRepoPath: root, scope: "global", ompAvailable: true, cliVersion,
       installedPlugins: [{ name: "@mstar-harness/omp", path: root, version }],
     });
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0]).toContain(`@mstar-harness/cli@${cliVersion} init --target omp`);
   });
 
-  test("validates the selected installed omp plugin tree", () => {
+  test("validates installed omp tree and reports missing plugin, identity extension, registration, and skills", () => {
     const harnessRepo = fixture();
-    const installedRoot = path.join(harnessRepo, "installed-omp");
-    writeOmpPluginTree(installedRoot);
-    expect(diagnoseOmpHost({
-      harnessRepoPath: harnessRepo,
-      scope: "global",
-      ompAvailable: true,
-      installedPlugins: [{ name: "@mstar-harness/omp", path: installedRoot, enabled: true }],
-      cliVersion: null,
-    })).toEqual({ location: installedRoot, errors: [] });
-  });
+    const run = (installedRoot: string | null, opts?: { identityExtension?: boolean; registerIdentityExtension?: boolean }, dropSkills: string[] = []) => {
+      if (installedRoot !== null) {
+        writeOmpPluginTree(installedRoot, opts);
+        for (const skill of dropSkills) rmSync(path.join(installedRoot, "skills", skill), { recursive: true, force: true });
+      }
+      return diagnoseOmpHost({
+        harnessRepoPath: harnessRepo, scope: "global", ompAvailable: true, cliVersion: null,
+        installedPlugins: installedRoot === null ? [] : [{ name: "@mstar-harness/omp", path: installedRoot, enabled: true }],
+      });
+    };
 
-  test("a missing plugin reports the supported install route, not a checkout dependency", () => {
-    const harnessRepo = fixture();
-    const result = diagnoseOmpHost({
-      harnessRepoPath: harnessRepo,
-      scope: "global",
-      ompAvailable: true,
-      installedPlugins: [],
-      cliVersion: null,
-    });
-    expect(result.errors).toHaveLength(1);
-    expect(result.errors[0]).toContain("init --target omp --scope global");
-  });
+    const validRoot = path.join(harnessRepo, "installed-valid");
+    expect(run(validRoot)).toEqual({ location: validRoot, errors: [] });
 
-  test("reports a missing session identity extension in the installed omp plugin", () => {
-    const harnessRepo = fixture();
-    const installedRoot = path.join(harnessRepo, "installed-omp");
-    writeOmpPluginTree(installedRoot, { identityExtension: false });
-    const result = diagnoseOmpHost({
-      harnessRepoPath: harnessRepo,
-      scope: "global",
-      ompAvailable: true,
-      installedPlugins: [{ name: "@mstar-harness/omp", path: installedRoot, enabled: true }],
-      cliVersion: null,
-    });
-    expect(result.errors).toContain(
-      `Missing omp MCP session identity injection extension: ${path.join(installedRoot, "extensions", "mcp-identity.js")}. Update @mstar-harness/omp and enable its mcp-identity extension; ACTIVE workflow registration requires the host to supply sessionId on each MCP call.`,
+    const missing = run(null);
+    expect(missing.errors).toHaveLength(1);
+    expect(missing.errors[0]).toContain("init --target omp --scope global");
+
+    const noExt = path.join(harnessRepo, "installed-no-ext");
+    expect(run(noExt, { identityExtension: false }).errors).toContain(
+      `Missing omp MCP session identity injection extension: ${path.join(noExt, "extensions", "mcp-identity.js")}. Update @mstar-harness/omp and enable its mcp-identity extension; ACTIVE workflow registration requires the host to supply sessionId on each MCP call.`,
     );
-  });
 
-  test("reports when the installed omp manifest omits identity extension registration", () => {
-    const harnessRepo = fixture();
-    const installedRoot = path.join(harnessRepo, "installed-omp");
-    writeOmpPluginTree(installedRoot, { registerIdentityExtension: false });
-    const result = diagnoseOmpHost({
-      harnessRepoPath: harnessRepo,
-      scope: "global",
-      ompAvailable: true,
-      installedPlugins: [{ name: "@mstar-harness/omp", path: installedRoot, enabled: true }],
-      cliVersion: null,
-    });
-    expect(result.errors).toContain(
-      `omp MCP session identity injection is not registered in ${path.join(installedRoot, "package.json")}. Update @mstar-harness/omp so its mcp-identity extension supplies sessionId for ACTIVE workflow registration.`,
+    const noReg = path.join(harnessRepo, "installed-no-reg");
+    expect(run(noReg, { registerIdentityExtension: false }).errors).toContain(
+      `omp MCP session identity injection is not registered in ${path.join(noReg, "package.json")}. Update @mstar-harness/omp so its mcp-identity extension supplies sessionId for ACTIVE workflow registration.`,
     );
-  });
 
-  test("reports missing orchestrator, manager, and delivery skills in the installed omp plugin", () => {
-    const harnessRepo = fixture();
-    const installedRoot = path.join(harnessRepo, "installed-omp");
-    writeOmpPluginTree(installedRoot);
-    for (const skill of ["orche", "mgr", "mstar-delivery"]) {
-      rmSync(path.join(installedRoot, "skills", skill), { recursive: true, force: true });
-    }
-    const result = diagnoseOmpHost({
-      harnessRepoPath: harnessRepo,
-      scope: "global",
-      ompAvailable: true,
-      installedPlugins: [{ name: "@mstar-harness/omp", path: installedRoot, enabled: true }],
-      cliVersion: null,
-    });
-    for (const skill of ["orche", "mgr", "mstar-delivery"]) {
-      expect(result.errors).toContain(`Missing skill: ${path.join(installedRoot, "skills", skill, "SKILL.md")}`);
-    }
+    const dropped = ["orche", "mgr", "mstar-delivery"];
+    const noSkills = path.join(harnessRepo, "installed-no-skills");
+    const skillErrors = run(noSkills, undefined, dropped).errors;
+    for (const skill of dropped) expect(skillErrors).toContain(`Missing skill: ${path.join(noSkills, "skills", skill, "SKILL.md")}`);
   });
 });
 
 const DSH_DUMP_BOTH = [
-  "# == @mstar-harness/dsh",
-  "- id: mstar",
-  "  name: '@mstar-harness/dsh'",
-  "  config: {}",
-  "# == dsh-llm-fallbacks",
-  "- id: llm-fallbacks",
-  "  name: dsh-llm-fallbacks",
-  "  config: {}",
-  "",
+  "# == @mstar-harness/dsh", "- id: mstar", "  name: '@mstar-harness/dsh'", "  config: {}",
+  "# == dsh-llm-fallbacks", "- id: llm-fallbacks", "  name: dsh-llm-fallbacks", "  config: {}", "",
 ].join("\n");
-
 const DSH_DUMP_FALLBACKS_DISABLED = [
-  "# == @mstar-harness/dsh",
-  "- id: mstar",
-  "  name: '@mstar-harness/dsh'",
-  "# == dsh-llm-fallbacks",
-  "- id: llm-fallbacks",
-  "  name: dsh-llm-fallbacks",
-  "  enabled: false",
-  "",
+  "# == @mstar-harness/dsh", "- id: mstar", "  name: '@mstar-harness/dsh'",
+  "# == dsh-llm-fallbacks", "- id: llm-fallbacks", "  name: dsh-llm-fallbacks", "  enabled: false", "",
 ].join("\n");
-
-function dshProbe(dump: string): (args: string[]) => string {
-  return (args) => {
-    if (args[0] === "--version") return "dsh 0.0.0-synthetic";
-    if (args.includes("--dump-config")) return dump;
-    throw new Error(`unexpected dsh args: ${args.join(" ")}`);
-  };
-}
+const dshProbe = (dump: string) => (args: string[]) => {
+  if (args[0] === "--version") return "dsh 0.0.0-synthetic";
+  if (args.includes("--dump-config")) return dump;
+  throw new Error(`unexpected dsh args: ${args.join(" ")}`);
+};
 
 describe("dsh host health", () => {
-  test("discovers dsh diagnostics from a synthetic host root", () => {
+  test("diagnoses mounted, disabled, missing, and unavailable dsh states", () => {
     const root = fixture();
-    writeJson(root, "profiles/web/node_modules/dsh-llm-fallbacks/package.json", {
-      version: dshFallbacksVersion(),
-    });
+    writeJson(root, "profiles/web/node_modules/dsh-llm-fallbacks/package.json", { version: dshFallbacksVersion() });
     const profileDir = resolveDshProfileDir(root);
     expect(profileDir).toBe(path.join(root, "profiles", "web"));
+    expect(diagnoseDshHost(dshProbe(DSH_DUMP_BOTH), { dshHome: root })).toEqual({
+      location: profileDir, errors: [], notes: ["@mstar-harness/dsh: mounted", `${dshFallbacksSpec()}: mounted`],
+    });
+    expect(diagnoseDshHost(dshProbe(DSH_DUMP_FALLBACKS_DISABLED), { dshHome: root })).toEqual({
+      location: profileDir,
+      errors: [`${dshFallbacksSpec()} is disabled. Enable it (e.g. remove the disable entry from cordis.patch.yml) and re-run doctor.`],
+      notes: ["@mstar-harness/dsh: mounted", `${dshFallbacksSpec()}: disabled`],
+    });
+    expect(parseDshLoaderEntries(DSH_DUMP_FALLBACKS_DISABLED)?.find((entry) => entry.name === "dsh-llm-fallbacks")?.enabled).toBe(false);
 
-    const mounted = diagnoseDshHost(dshProbe(DSH_DUMP_BOTH), { dshHome: root });
-    expect(mounted.location).toBe(profileDir);
-    expect(mounted.errors).toEqual([]);
-    expect(mounted.notes).toEqual([
-      "@mstar-harness/dsh: mounted",
-      `${dshFallbacksSpec()}: mounted`,
-    ]);
-
-    const disabled = diagnoseDshHost(dshProbe(DSH_DUMP_FALLBACKS_DISABLED), { dshHome: root });
-    expect(disabled.notes).toEqual([
-      "@mstar-harness/dsh: mounted",
-      `${dshFallbacksSpec()}: disabled`,
-    ]);
-    expect(disabled.errors).toEqual([
-      `${dshFallbacksSpec()} is disabled. Enable it (e.g. remove the disable entry from cordis.patch.yml) and re-run doctor.`,
-    ]);
-    expect(parseDshLoaderEntries(DSH_DUMP_FALLBACKS_DISABLED)?.find((entry) => entry.name === "dsh-llm-fallbacks")?.enabled)
-      .toBe(false);
-  });
-
-  test("reports a missing dsh artifact from a synthetic root", () => {
-    const root = fixture();
-    const profileDir = resolveDshProfileDir(root);
-    expect(readInstalledFallbacksVersion(profileDir)).toBeNull();
-
-    const missing = diagnoseDshHost(dshProbe(DSH_DUMP_BOTH), { dshHome: root });
-    expect(missing.location).toBe(profileDir);
-    expect(missing.notes).toEqual([
-      "@mstar-harness/dsh: mounted",
-      `${dshFallbacksSpec()}: drifted (installed unknown, pinned ${dshFallbacksVersion()})`,
-    ]);
-    expect(missing.errors).toEqual([
-      `${dshFallbacksSpec()} is drifted (profile has unknown, harness pins ${dshFallbacksVersion()}). Run: mstar init --target dsh`,
-    ]);
-
-    const unavailable = diagnoseDshHost(() => {
-      throw new Error("dsh unavailable");
-    }, { dshHome: root });
-    expect(unavailable.location).toBe(profileDir);
-    expect(unavailable.notes).toEqual([]);
-    expect(unavailable.errors).toEqual([
-      "dsh CLI not found on PATH. Install the DeepSeek Harness CLI (@deepseek-ai/dsh), e.g. `pnpm add -g @deepseek-ai/dsh` or `npm install -g @deepseek-ai/dsh`, then re-run init.",
-    ]);
-    expect(isDshAvailable(() => {
-      throw new Error("dsh unavailable");
-    })).toBe(false);
+    const emptyRoot = fixture();
+    const emptyProfile = resolveDshProfileDir(emptyRoot);
+    expect(readInstalledFallbacksVersion(emptyProfile)).toBeNull();
+    expect(diagnoseDshHost(dshProbe(DSH_DUMP_BOTH), { dshHome: emptyRoot })).toEqual({
+      location: emptyProfile,
+      errors: [`${dshFallbacksSpec()} is drifted (profile has unknown, harness pins ${dshFallbacksVersion()}). Run: mstar init --target dsh`],
+      notes: ["@mstar-harness/dsh: mounted", `${dshFallbacksSpec()}: drifted (installed unknown, pinned ${dshFallbacksVersion()})`],
+    });
+    const unavailable = () => { throw new Error("dsh unavailable"); };
+    expect(diagnoseDshHost(unavailable, { dshHome: emptyRoot })).toEqual({
+      location: emptyProfile,
+      errors: ["dsh CLI not found on PATH. Install the DeepSeek Harness CLI (@deepseek-ai/dsh), e.g. `pnpm add -g @deepseek-ai/dsh` or `npm install -g @deepseek-ai/dsh`, then re-run init."],
+      notes: [],
+    });
+    expect(isDshAvailable(unavailable)).toBe(false);
     expect(parseDshLoaderEntries("not a loader dump")).toBeNull();
   });
 });
 
 describe("zcode host health", () => {
-  test("discovers ZCode diagnostics from synthetic host roots", () => {
-    const root = fixture();
-    const pluginsRoot = path.join(root, "plugins");
-    const harnessRepoPath = path.join(root, "harness");
-    mkdirSync(path.join(harnessRepoPath, ".zcode-plugin"), { recursive: true });
-    writeJson(harnessRepoPath, ".zcode-plugin/plugin.json", { name: "morning-star-harness" });
-    writeJson(pluginsRoot, "known_marketplaces.json", {
-      marketplaces: [{ id: "mstar-local", source: { source: "github", repo: "btspoony/mstar-harness" } }],
-    });
-    writeJson(pluginsRoot, "marketplaces/mstar-local/marketplace.json", {
-      name: "mstar-local",
-      plugins: [{ name: "morning-star-harness", source: { source: "github", repo: "btspoony/mstar-harness" } }],
-    });
-    for (const agent of ["fullstack-dev", "qc-specialist"]) {
-      writeText(harnessRepoPath, `agents/${agent}.md`, `agent: ${agent}`);
-    }
-
-    expect(diagnoseZcodeHost("global", { pluginsRoot, harnessRepoPath })).toEqual({
-      location: path.join(pluginsRoot, "known_marketplaces.json"),
-      errors: [],
-    });
-  });
-
-  test("reports missing ZCode marketplace and agent artifacts", () => {
-    const root = fixture();
-    const pluginsRoot = path.join(root, "plugins");
-    const harnessRepoPath = path.join(root, "harness");
-    mkdirSync(path.join(harnessRepoPath, ".zcode-plugin"), { recursive: true });
-    writeJson(harnessRepoPath, ".zcode-plugin/plugin.json", { name: "morning-star-harness" });
-    writeJson(pluginsRoot, "known_marketplaces.json", {
-      marketplaces: [{ id: "mstar-local", source: { source: "github", repo: "btspoony/mstar-harness" } }],
+  test("validates ZCode marketplace, shared plugin markers, and symlink recovery", () => {
+    const valid = makeZcodeFixture();
+    expect(diagnoseZcodeHost("global", { pluginsRoot: valid.pluginsRoot, harnessRepoPath: valid.harnessRepoPath })).toEqual({
+      location: path.join(valid.pluginsRoot, "known_marketplaces.json"), errors: [],
     });
 
-    expect(diagnoseZcodeHost("global", { pluginsRoot, harnessRepoPath }).errors).toEqual([
-      `Missing plugin agents directory: ${path.join(harnessRepoPath, "agents")}`,
-      `Missing ZCode marketplace: ${path.join(pluginsRoot, "marketplaces", "mstar-local", "marketplace.json")}`,
+    const missing = makeZcodeFixture({ marketplace: false, agents: false });
+    expect(diagnoseZcodeHost("global", { pluginsRoot: missing.pluginsRoot, harnessRepoPath: missing.harnessRepoPath }).errors).toEqual([
+      `Missing plugin agents directory: ${path.join(missing.harnessRepoPath, "agents")}`,
+      `Missing ZCode marketplace: ${path.join(missing.pluginsRoot, "marketplaces", "mstar-local", "marketplace.json")}`,
     ]);
-  });
 
-  test("accepts a harness checkout that carries any one shared plugin marker", () => {
-    const root = fixture();
-    const pluginsRoot = path.join(root, "plugins");
-    const harnessRepoPath = path.join(root, "harness");
-    mkdirSync(path.join(harnessRepoPath, "agents"), { recursive: true });
-    for (const agent of ["fullstack-dev", "qc-specialist"]) {
-      writeText(harnessRepoPath, `agents/${agent}.md`, `agent: ${agent}`);
-    }
-    writeJson(pluginsRoot, "known_marketplaces.json", {
-      marketplaces: [{ id: "mstar-local", source: { source: "github", repo: "btspoony/mstar-harness" } }],
-    });
-    writeJson(pluginsRoot, "marketplaces/mstar-local/marketplace.json", {
-      name: "mstar-local",
-      plugins: [{ name: "morning-star-harness", source: { source: "github", repo: "btspoony/mstar-harness" } }],
-    });
-
+    const markers = makeZcodeFixture({ manifest: false });
     expect(HARNESS_MARKERS.length).toBeGreaterThan(0);
     for (const marker of HARNESS_MARKERS) {
-      const markerPath = path.join(harnessRepoPath, marker);
-      mkdirSync(path.dirname(markerPath), { recursive: true });
-      writeFileSync(markerPath, "{}");
-      expect(diagnoseZcodeHost("global", { pluginsRoot, harnessRepoPath }).errors).toEqual([]);
-      rmSync(markerPath);
+      writeText(markers.harnessRepoPath, marker, "{}");
+      expect(diagnoseZcodeHost("global", { pluginsRoot: markers.pluginsRoot, harnessRepoPath: markers.harnessRepoPath }).errors).toEqual([]);
+      rmSync(path.join(markers.harnessRepoPath, marker));
     }
+    const noMarkers = diagnoseZcodeHost("global", { pluginsRoot: markers.pluginsRoot, harnessRepoPath: markers.harnessRepoPath }).errors;
+    expect(noMarkers).toHaveLength(1);
+    for (const marker of HARNESS_MARKERS) expect(noMarkers[0]).toContain(marker);
 
-    const missing = diagnoseZcodeHost("global", { pluginsRoot, harnessRepoPath }).errors;
-    expect(missing).toHaveLength(1);
-    for (const marker of HARNESS_MARKERS) expect(missing[0]).toContain(marker);
-  });
-
-  test("reports --target zcode recovery when the project checkout path is a symlink", () => {
-    const root = fixture();
-    const pluginsRoot = path.join(root, "plugins");
-    const harnessRepoPath = path.join(root, "harness");
-    const projectRoot = path.join(root, "project");
-    const linkTarget = path.join(root, "elsewhere");
+    const linked = makeZcodeFixture();
+    const projectRoot = path.join(linked.root, "project");
+    const linkTarget = path.join(linked.root, "elsewhere");
     mkdirSync(linkTarget, { recursive: true });
     mkdirSync(path.join(projectRoot, ".zcode"), { recursive: true });
     symlinkSync(linkTarget, path.join(projectRoot, ".zcode", "plugin-checkout"));
-    mkdirSync(path.join(harnessRepoPath, ".zcode-plugin"), { recursive: true });
-    writeJson(harnessRepoPath, ".zcode-plugin/plugin.json", { name: "morning-star-harness" });
-    writeJson(pluginsRoot, "known_marketplaces.json", {
-      marketplaces: [{ id: "mstar-local", source: { source: "github", repo: "btspoony/mstar-harness" } }],
-    });
-    writeJson(pluginsRoot, "marketplaces/mstar-local/marketplace.json", {
-      name: "mstar-local",
-      plugins: [{ name: "morning-star-harness", source: { source: "github", repo: "btspoony/mstar-harness" } }],
-    });
-
-    const errors = diagnoseZcodeHost("project", { pluginsRoot, projectRoot, harnessRepoPath }).errors;
-    expect(errors.some((error) => error.includes("mstar init --target zcode") && !error.includes("--target cursor"))).toBe(true);
+    const linkErrors = diagnoseZcodeHost("project", { pluginsRoot: linked.pluginsRoot, projectRoot, harnessRepoPath: linked.harnessRepoPath }).errors;
+    expect(linkErrors.some((error) => error.includes("mstar init --target zcode") && !error.includes("--target cursor"))).toBe(true);
   });
 });
 
 describe("opencode-v2 plugin version detection and project command skill links", () => {
   test("detectOpencodePluginVersion reads @mstar-harness/opencode-v2 and ignores retired v1 package", () => {
     const packagesRoot = fixture();
-    writeJson(
-      packagesRoot,
-      path.join("@mstar-harness", "opencode@latest", "node_modules", "@mstar-harness", "opencode", "package.json"),
-      { version: "9.9.9" },
-    );
+    writeJson(packagesRoot, path.join("@mstar-harness", "opencode@latest", "node_modules", "@mstar-harness", "opencode", "package.json"), { version: "9.9.9" });
     expect(detectOpencodePluginVersion(packagesRoot)).toBeNull();
 
-    writeJson(
-      packagesRoot,
-      path.join("@mstar-harness", "opencode-v2@latest", "node_modules", "@mstar-harness", "opencode-v2", "package.json"),
-      { version: "6.1.0" },
-    );
+    writeJson(packagesRoot, path.join("@mstar-harness", "opencode-v2@latest", "node_modules", "@mstar-harness", "opencode-v2", "package.json"), { version: "6.1.0" });
     expect(detectOpencodePluginVersion(packagesRoot)).toBe("6.1.0");
     expect(formatPluginVersionDoctorNote("opencode", "6.2.0", "6.1.0")).toContain("@mstar-harness/opencode-v2");
     expect(formatPluginVersionDoctorNote("opencode", "6.2.0", null)).toContain("@mstar-harness/opencode-v2");
   });
 
-  test("validateProjectCommandSkillLinks accepts valid symlinks and rejects regular files, wrong targets, dangling links, and managed legacy links", () => {
+  test("validateProjectCommandSkillLinks accepts valid symlinks and rejects regular files, dangling links, and managed legacy links", () => {
     const root = fixture();
     const projectRoot = path.join(root, "project");
     const harnessRepoPath = path.join(root, "harness");
     for (const name of PROJECT_COMMAND_NAMES) {
-      const source = path.join(harnessRepoPath, "commands", `${name}.md`);
       writeText(harnessRepoPath, `commands/${name}.md`, `# ${name}`);
       const link = path.join(projectRoot, ".agents", "skills", name, "SKILL.md");
       mkdirSync(path.dirname(link), { recursive: true });
-      symlinkSync(source, link);
+      symlinkSync(path.join(harnessRepoPath, "commands", `${name}.md`), link);
     }
     const userLegacy = path.join(projectRoot, ".agents", "skills", LEGACY_PROJECT_COMMAND_NAMES[0], "SKILL.md");
     writeText(projectRoot, `.agents/skills/${LEGACY_PROJECT_COMMAND_NAMES[0]}/SKILL.md`, "user-owned file");
     expect(validateProjectCommandSkillLinks(projectRoot, harnessRepoPath, "codex")).toEqual([]);
 
-    const firstName = PROJECT_COMMAND_NAMES[0];
-    const firstLink = path.join(projectRoot, ".agents", "skills", firstName, "SKILL.md");
+    const firstLink = path.join(projectRoot, ".agents", "skills", PROJECT_COMMAND_NAMES[0], "SKILL.md");
     rmSync(firstLink);
-    writeText(projectRoot, `.agents/skills/${firstName}/SKILL.md`, "copied regular file");
+    writeText(projectRoot, `.agents/skills/${PROJECT_COMMAND_NAMES[0]}/SKILL.md`, "copied regular file");
 
-    const secondName = PROJECT_COMMAND_NAMES[1];
-    const secondLink = path.join(projectRoot, ".agents", "skills", secondName, "SKILL.md");
+    const secondLink = path.join(projectRoot, ".agents", "skills", PROJECT_COMMAND_NAMES[1], "SKILL.md");
     rmSync(secondLink);
     symlinkSync(path.join(root, "missing-target.md"), secondLink);
 

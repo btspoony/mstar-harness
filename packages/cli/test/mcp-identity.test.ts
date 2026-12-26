@@ -115,34 +115,52 @@ function writeAttestation(root: string, stoppedSessions: readonly string[] = ["s
   return file;
 }
 
+async function withMcpPair<T>(
+  definitions: readonly ReturnType<typeof getCommandDefinitions>[number][],
+  resolver: ResolveContext,
+  fn: (client: Client) => Promise<T>,
+  assembly: "register" | "server" = "register",
+): Promise<T> {
+  const server = assembly === "server"
+    ? createMcpServer(resolver, definitions)
+    : new McpServer({ name: "identity-test-server", version: "1.0.0" });
+  const client = new Client({ name: "identity-test-client", version: "1.0.0" });
+  const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
+  try {
+    if (assembly === "register") registerMcpCommands(server, definitions, resolver);
+    await server.connect(serverEnd);
+    await client.connect(clientEnd);
+    return await fn(client);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+}
+
+async function withHostSession<T>(value: string, fn: () => Promise<T>): Promise<T> {
+  const previous = process.env.MSTAR_HOST_SESSION_ID;
+  process.env.MSTAR_HOST_SESSION_ID = value;
+  try {
+    return await fn();
+  } finally {
+    if (previous === undefined) delete process.env.MSTAR_HOST_SESSION_ID;
+    else process.env.MSTAR_HOST_SESSION_ID = previous;
+  }
+}
+
 async function registeredMcpCall(
   commandId: string,
   payload: Record<string, unknown>,
   baseContext: InvocationContext,
   resolver: ResolveContext = () => baseContext,
-  /**
-   * `server` drives the production assembly (`createMcpServer` wrapping the
-   * resolver). `register` binds the resolver straight to `registerMcpCommands`,
-   * which bypasses that wrapper and is therefore only a unit seam.
-   */
   assembly: "register" | "server" = "register",
 ): Promise<CommandEnvelope> {
   const definition = getCommandDefinitions().find((entry) => entry.id === commandId);
   if (definition === undefined) throw new Error(`missing command: ${commandId}`);
-  const server = assembly === "server"
-    ? createMcpServer(resolver, [definition])
-    : new McpServer({ name: "identity-test-server", version: "1.0.0" });
-  const client = new Client({ name: "identity-test-client", version: "1.0.0" });
-  const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-  try {
-    if (assembly === "register") registerMcpCommands(server, [definition], resolver);
-    await server.connect(serverEnd);
-    await client.connect(clientEnd);
+  return withMcpPair([definition], resolver, async (client) => {
     const { tools } = await client.listTools();
     const tool = tools.find((entry) => entry.name === foldedTool(commandId).name);
     const published = (tool?.inputSchema.properties ?? {}) as Record<string, unknown>;
-    // Only an opted-in launcher publishes the per-call selector; the default
-    // connection has no caller identity and does not advertise one.
     if (resolver.callerIdentity === true) expect(published).toMatchObject({ sessionId: { type: "string" } });
     else expect(published).not.toHaveProperty("sessionId");
     expect(tool?.inputSchema.required ?? []).not.toContain("sessionId");
@@ -152,10 +170,7 @@ async function registeredMcpCall(
     const start = text.indexOf('{"version":1,');
     if (start < 0) throw new Error(`SDK refusal lost its safe command facts: ${text}`);
     return JSON.parse(text.slice(start)) as CommandEnvelope;
-  } finally {
-    await client.close();
-    await server.close();
-  }
+  }, assembly);
 }
 
 type PublishedTool = Readonly<{
@@ -168,30 +183,15 @@ type PublishedTool = Readonly<{
   }>;
 }>;
 
-/**
- * The `tools/list` entry the REGISTERED server publishes for one command. The
- * published contract is a launch-time fact, so reading it needs neither a call
- * nor an engine fixture: this is the surface a model reads before it decides
- * which parameters exist.
- */
 async function publishedMcpTool(commandId: string, resolver: ResolveContext): Promise<PublishedTool> {
   const definition = getCommandDefinitions().find((entry) => entry.id === commandId);
   if (definition === undefined) throw new Error(`missing command: ${commandId}`);
-  const server = new McpServer({ name: "metadata-test-server", version: "1.0.0" });
-  const client = new Client({ name: "metadata-test-client", version: "1.0.0" });
-  const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-  try {
-    registerMcpCommands(server, [definition], resolver);
-    await server.connect(serverEnd);
-    await client.connect(clientEnd);
+  return withMcpPair([definition], resolver, async (client) => {
     const { tools } = await client.listTools();
     const tool = tools.find((entry) => entry.name === foldedTool(commandId).name);
     if (tool === undefined) throw new Error(`unlisted tool: ${foldedTool(commandId).name}`);
     return tool as unknown as PublishedTool;
-  } finally {
-    await client.close();
-    await server.close();
-  }
+  });
 }
 
 async function runCli(args: string[], baseContext: InvocationContext): Promise<Record<string, unknown>> {
@@ -262,13 +262,8 @@ describe("MCP session identity", () => {
       expect.objectContaining({ path: "harness" }),
     );
   });
-  test("stdio resolver ignores the legacy environment identity when no parameter is supplied", async () => {
-    const previous = process.env.MSTAR_HOST_SESSION_ID;
-    process.env.MSTAR_HOST_SESSION_ID = "ambient-session";
-    try {
-      // The call NAMES its root, so the asserted usage refusal is provably the
-      // identity one: without it the unpinned harness requirement would answer
-      // with the same code and the same help route.
+  test("stdio resolver ignores the legacy environment identity when no parameter is supplied", () =>
+    withHostSession("ambient-session", async () => {
       const fixture = await initializedHarness();
       const result = await registeredMcpCall(
         "workflow.resume",
@@ -281,16 +276,11 @@ describe("MCP session identity", () => {
       expect((result.details?.diagnostics as Array<{ path?: string }> | undefined) ?? []).not.toContainEqual(
         expect.objectContaining({ path: "harness" }),
       );
-    } finally {
-      if (previous === undefined) delete process.env.MSTAR_HOST_SESSION_ID;
-      else process.env.MSTAR_HOST_SESSION_ID = previous;
-    }
-  });
+    }),
+  );
 
-  test("a per-call parameter overrides any environment identity", async () => {
-    const previous = process.env.MSTAR_HOST_SESSION_ID;
-    process.env.MSTAR_HOST_SESSION_ID = "../ambient-session";
-    try {
+  test("a per-call parameter overrides any environment identity", () =>
+    withHostSession("../ambient-session", async () => {
       const fixture = await initializedHarness();
       const result = await registeredMcpCall(
         "workflow.resume",
@@ -299,30 +289,18 @@ describe("MCP session identity", () => {
         createContextResolver({ trustCallerSessionId: true }),
       );
       expect(result).toMatchObject({ status: "refused", code: "coordination.workflow-not-found" });
-    } finally {
-      if (previous === undefined) delete process.env.MSTAR_HOST_SESSION_ID;
-      else process.env.MSTAR_HOST_SESSION_ID = previous;
-    }
-  });
+    }),
+  );
 
-  test("the default connection publishes no identity and refuses a caller-declared session id", async () => {
-    const previous = process.env.MSTAR_HOST_SESSION_ID;
-    process.env.MSTAR_HOST_SESSION_ID = "ambient-session";
-    try {
+  test("the default connection publishes no identity and refuses a caller-declared session id", () =>
+    withHostSession("ambient-session", async () => {
       const fixture = await initializedHarness();
       const resolver = createContextResolver();
-      // The shipped connection has no identity channel: the per-call selector is
-      // not published and no requirement advertises it. Neither ambient variable
-      // supplies an identity, and no retired launcher property is left behind.
       const tool = await publishedMcpTool("workflow.resume", resolver);
       expect(tool.inputSchema.properties ?? {}).not.toHaveProperty("sessionId");
       expect((tool.inputSchema["x-mstar-requirements"] ?? []).map((entry) => entry.name)).not.toContain("sessionId");
-      // No per-action selector index either: an injector reading one while the
-      // property is unpublished would add a key the tool does not declare.
       expect(tool.inputSchema).not.toHaveProperty("x-mstar-selectors");
 
-      // A call that puts one on the wire is refused by name, with the cause and
-      // the routes that really work; the claimed value is never echoed.
       const claimed = "ambient-session";
       const refused = await registeredMcpCall(
         "workflow.resume",
@@ -336,8 +314,6 @@ describe("MCP session identity", () => {
       expect(recovery).toContain("mstar workflow resume");
       expect(JSON.stringify(refused)).not.toContain(claimed);
 
-      // The operation a native tool DOES cover names it, with the identity
-      // source a caller can rely on.
       const bindRefused = await registeredMcpCall(
         "workflow.resume",
         { workflow: "wf-claimed", harness: fixture.harness, sessionId: claimed },
@@ -349,11 +325,8 @@ describe("MCP session identity", () => {
       expect(bindRecovery).toContain("mstar workflow resume");
       expect(bindRecovery).not.toContain("mstar_plan_bind");
       expect(JSON.stringify(bindRefused)).not.toContain(claimed);
-    } finally {
-      if (previous === undefined) delete process.env.MSTAR_HOST_SESSION_ID;
-      else process.env.MSTAR_HOST_SESSION_ID = previous;
-    }
-  });
+    }),
+  );
 
   test("a claimed identity, a rejected field and the missing inputs arrive in ONE refusal", async () => {
     const fixture = await initializedHarness();
@@ -507,51 +480,20 @@ describe("MCP session identity", () => {
  * publish no MCP tool or actions; discovery stays on the CLI and `mstar_schema`.
  */
 describe("MCP surface — CLI-only commands publish no store tool", () => {
-  /** Every tool the production assembly publishes, with its description. */
-  async function allPublishedTools(): Promise<Array<{ name: string; description?: string }>> {
-    const server = new McpServer({ name: "surface-test-server", version: "1.0.0" });
-    const client = new Client({ name: "surface-test-client", version: "1.0.0" });
-    const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-    try {
-      registerMcpCommands(server, getCommandDefinitions(), createContextResolver());
-      await server.connect(serverEnd);
-      await client.connect(clientEnd);
+  test("every `store.` command is absent from the published MCP surface", () =>
+    withMcpPair(getCommandDefinitions(), createContextResolver(), async (client) => {
+      const storeIds = getCommandDefinitions().map((definition) => definition.id).filter((id) => id.startsWith("store."));
+      expect(storeIds.length).toBeGreaterThan(0);
+
       const { tools } = await client.listTools();
-      return tools as Array<{ name: string; description?: string }>;
-    } finally {
-      await client.close();
-      await server.close();
-    }
-  }
+      expect(tools.find((tool) => tool.name === familyToolName("store"))).toBeUndefined();
+      expect(tools.map((tool) => tool.name)).not.toContain("mstar_store");
+      expect(tools.map((tool) => tool.name)).toContain(familyToolName("plan"));
+    }),
+  );
 
-  test("every `store.` command is absent from the published MCP surface", async () => {
-    // see packages/commands/src/cli-only.ts — enumerated from the command
-    // registry, so a new or misclassified store command cannot become
-    // MCP-readable and keep this test green.
-    const storeIds = getCommandDefinitions()
-      .map((definition) => definition.id)
-      .filter((id) => id.startsWith("store."));
-    expect(storeIds.length).toBeGreaterThan(0);
-
-    const tools = await allPublishedTools();
-    expect(tools.find((tool) => tool.name === familyToolName("store"))).toBeUndefined();
-    expect(tools.map((tool) => tool.name)).not.toContain("mstar_store");
-
-    // A runtime family still publishes, so the assertion above is not vacuous.
-    expect(tools.map((tool) => tool.name)).toContain(familyToolName("plan"));
-  });
-
-  test("mstar_schema reports those commands as CLI-only through the MCP surface", async () => {
-    // The tool is gone but the COMMAND still exists, so discovery must not send
-    // an agent toward an MCP route that cannot be invoked: the surviving schema
-    // tool answers with the transport fact on both the family and leaf paths.
-    const server = new McpServer({ name: "schema-surface-server", version: "1.0.0" });
-    const client = new Client({ name: "schema-surface-client", version: "1.0.0" });
-    const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-    try {
-      registerMcpCommands(server, getCommandDefinitions(), createContextResolver());
-      await server.connect(serverEnd);
-      await client.connect(clientEnd);
+  test("mstar_schema reports those commands as CLI-only through the MCP surface", () =>
+    withMcpPair(getCommandDefinitions(), createContextResolver(), async (client) => {
       const family = await client.callTool({ name: "mstar_schema", arguments: { family: "store" } });
       const members = (JSON.parse(String((family.content[0] as { text: string }).text)) as {
         data: { members: Array<{ id: string; transport?: string }> };
@@ -559,15 +501,9 @@ describe("MCP surface — CLI-only commands publish no store tool", () => {
       expect(members.length).toBeGreaterThan(0);
       expect(members.every((member) => member.transport === "cli")).toBe(true);
 
-      const leaf = await client.callTool({
-        name: "mstar_schema",
-        arguments: { command: "store.backup" },
-      });
+      const leaf = await client.callTool({ name: "mstar_schema", arguments: { command: "store.backup" } });
       expect((JSON.parse(String((leaf.content[0] as { text: string }).text)) as { data: { transport?: string } })
         .data.transport).toBe("cli");
-    } finally {
-      await client.close();
-      await server.close();
-    }
-  });
+    }),
+  );
 });

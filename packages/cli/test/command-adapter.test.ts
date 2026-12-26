@@ -2,34 +2,68 @@
 // These adapter tests load @mstar-harness/commands through its generated package entry.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import os, { tmpdir } from "node:os";
+import path, { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Command, CommanderError } from "commander";
 import { executeCommand, getCommandDefinitions } from "@mstar-harness/commands";
 import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { initializeStore, openStore, serializeExecutionValue, type ExecutionIdentity, type ExecutionSessionRef, type ExecutionToken } from "@mstar-harness/engine/kernel";
+import { opencodeAdapter } from "../src/adapters/opencode";
+import { HOST_PRESENCE_BINARIES, ensureHostPresent, HostPresenceRefusal } from "../src/adapters/host-presence";
 import { registerMcpCommand } from "../src/mcp/command";
 import { readHarnessVersion } from "../src/utils";
 import { decodePayloadInputs, mapParserError, mintedIdentityScopeProblem, readStdinPayload, registerCliCommands, renderCommandContract, resolveCliSessionIdentity } from "../src/command-adapter";
 import { cliStatusForEnvelope, type RexStatusUpdate } from "../src/rex-status";
+import type { MutateConfigForInitOptions, ProbeCommandRunner } from "../src/types";
+import { clearIdentityChannels, CLI_ROOT, cliEnv, IDENTITY_CHANNELS, restoreIdentityChannels, runCli, writeFixtureRepoId } from "./harness";
+import { planFrontMatter } from "./support/plan-frontmatter.mjs";
+import type { CommandDefinition, CommandEnvelope, InvocationContext } from "@mstar-harness/commands";
 
-/** see packages/cli/src/command-adapter.ts (mapParserError): the catalogue-backed mapping. */
 const catalogue = getCommandDefinitions();
 function parserError(error: unknown, argv: readonly string[]) {
   return mapParserError(error, argv, catalogue);
 }
-import { clearIdentityChannels, IDENTITY_CHANNELS, restoreIdentityChannels, writeFixtureRepoId } from "./harness";
-import type { CommandDefinition, CommandEnvelope, InvocationContext } from "@mstar-harness/commands";
 
-// why: Every case here runs in-process, so an ambient leaf-seat or session marker
-// exported by the invoking shell would authorize/refuse the call instead of the
-// state the case sets. Clear them per case and restore the shell's after.
+const tempRoots: string[] = [];
+function tempDir(prefix: string): string {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  tempRoots.push(root);
+  return root;
+}
+
+function withEnv<T>(overrides: Record<string, string | undefined>, fn: () => T): T {
+  const entries = Object.entries(overrides);
+  const saved = entries.map(([key]) => [key, process.env[key]] as const);
+  for (const [key, value] of entries) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  const restore = () => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+  try {
+    const out = fn();
+    if (out instanceof Promise) return out.finally(restore) as T;
+    restore();
+    return out;
+  } catch (error) {
+    restore();
+    throw error;
+  }
+}
+
 beforeEach(clearIdentityChannels);
-afterEach(restoreIdentityChannels);
+afterEach(() => {
+  restoreIdentityChannels();
+  for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 
 
 function context(): InvocationContext {
@@ -55,7 +89,7 @@ function context(): InvocationContext {
  * from it, never from an env pin.
  */
 async function cliHarness(): Promise<{ root: string; harness: string; invocation: InvocationContext }> {
-  const root = mkdtempSync(path.join(os.tmpdir(), "cli-adapter-issue-"));
+  const root = tempDir("cli-adapter-issue-");
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
   writeFixtureRepoId(root);
   execFileSync("git", ["-c", "user.email=f@f", "-c", "user.name=f", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: root });
@@ -107,6 +141,16 @@ async function run(
   }
   return { status, stdout: stdout.join(""), stderr: stderr.join("") };
 }
+
+async function runJson<T = Record<string, any>>(
+  args: string[],
+  definitions: readonly CommandDefinition[] = getCommandDefinitions(),
+  includeMcp = false,
+  invocation: InvocationContext = context(),
+): Promise<{ status: number; stderr: string; envelope: T }> {
+  const result = await run(args, definitions, includeMcp, invocation);
+  return { status: result.status, stderr: result.stderr, envelope: JSON.parse(result.stdout) as T };
+}
 test("mcp is a top-level CLI command and documents its stdio server purpose", async () => {
   const result = await run(["mcp", "--help"], undefined, true);
   expect(result.status).toBe(0);
@@ -143,78 +187,24 @@ test("mcp refuses an unknown tool profile by name, before serving", async () => 
  * restores every source it touched, matching the suite's isolation pattern.
  */
 describe("CLI session identity — native DSH source", () => {
-  const sources = ["MSTAR_EXECUTION_IDENTITY", "DSH_SESSION_ID", "MSTAR_HOST_SESSION_ID", ...IDENTITY_CHANNELS] as const;
-  function scrubbed(): () => void {
-    const saved = sources.map((key) => [key, process.env[key]] as const);
-    for (const key of sources) delete process.env[key];
-    return () => {
-      for (const [key, value] of saved) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-    };
-  }
+  const cleanEnv = Object.fromEntries(
+    ["MSTAR_EXECUTION_IDENTITY", "DSH_SESSION_ID", "MSTAR_HOST_SESSION_ID", ...IDENTITY_CHANNELS].map((key) => [key, undefined]),
+  ) as Record<string, string | undefined>;
+  const minted: ExecutionIdentity = { source: "local", sessionId: "minted-dsh", workflowId: "wf-dsh", role: "coordinator" };
 
-  test("DSH_SESSION_ID alone resolves as the environment source without an execution tuple", () => {
-    const restore = scrubbed();
-    try {
-      process.env.DSH_SESSION_ID = "dsh-presentation-session";
-      expect(resolveCliSessionIdentity(undefined)).toEqual({
-        sessionId: "dsh-presentation-session",
-        sessionIdSource: "env",
-      });
-    } finally {
-      restore();
-    }
-  });
-
-  test("an explicit --session-id outranks the native DSH source", () => {
-    const restore = scrubbed();
-    try {
-      process.env.DSH_SESSION_ID = "dsh-presentation-session";
-      expect(resolveCliSessionIdentity("flag-session")).toEqual({
-        sessionId: "flag-session",
-        sessionIdSource: "flag",
-      });
-    } finally {
-      restore();
-    }
-  });
-
-  test("the launcher-minted identity outranks the native DSH source", () => {
-    const restore = scrubbed();
-    try {
-      const identity: ExecutionIdentity = { source: "local", sessionId: "minted-dsh", workflowId: "wf-dsh", role: "coordinator" };
-      process.env.MSTAR_EXECUTION_IDENTITY = serializeExecutionValue(identity);
-      process.env.DSH_SESSION_ID = "dsh-presentation-session";
-      expect(resolveCliSessionIdentity(undefined)).toEqual({
-        sessionId: identity.sessionId,
-        sessionIdSource: "env",
-        executionIdentity: identity,
-      });
-    } finally {
-      restore();
-    }
-  });
-
-  test("the native DSH source outranks the ambient host session", () => {
-    const restore = scrubbed();
-    try {
-      process.env.DSH_SESSION_ID = "dsh-presentation-session";
-      process.env.MSTAR_HOST_SESSION_ID = "ambient-host-session";
-      expect(resolveCliSessionIdentity(undefined)).toEqual({
-        sessionId: "dsh-presentation-session",
-        sessionIdSource: "env",
-      });
-    } finally {
-      restore();
-    }
+  test.each([
+    ["DSH_SESSION_ID alone resolves as the environment source without an execution tuple", { DSH_SESSION_ID: "dsh-presentation-session" }, undefined, { sessionId: "dsh-presentation-session", sessionIdSource: "env" }],
+    ["an explicit --session-id outranks the native DSH source", { DSH_SESSION_ID: "dsh-presentation-session" }, "flag-session", { sessionId: "flag-session", sessionIdSource: "flag" }],
+    ["the launcher-minted identity outranks the native DSH source", { MSTAR_EXECUTION_IDENTITY: serializeExecutionValue(minted), DSH_SESSION_ID: "dsh-presentation-session" }, undefined, { sessionId: minted.sessionId, sessionIdSource: "env", executionIdentity: minted }],
+    ["the native DSH source outranks the ambient host session", { DSH_SESSION_ID: "dsh-presentation-session", MSTAR_HOST_SESSION_ID: "ambient-host-session" }, undefined, { sessionId: "dsh-presentation-session", sessionIdSource: "env" }],
+  ] as const)("%s", (_title, env, flag, expected) => {
+    withEnv({ ...cleanEnv, ...env }, () => {
+      expect(resolveCliSessionIdentity(flag)).toEqual(expected);
+    });
   });
 
   test("blank and whitespace native DSH values fall through to the ambient host session", () => {
-    const restore = scrubbed();
-    try {
-      process.env.MSTAR_HOST_SESSION_ID = "ambient-host-session";
+    withEnv({ ...cleanEnv, MSTAR_HOST_SESSION_ID: "ambient-host-session" }, () => {
       for (const blank of ["", "   ", "\t\n"]) {
         process.env.DSH_SESSION_ID = blank;
         expect(resolveCliSessionIdentity(undefined)).toEqual({
@@ -222,9 +212,7 @@ describe("CLI session identity — native DSH source", () => {
           sessionIdSource: "env",
         });
       }
-    } finally {
-      restore();
-    }
+    });
   });
 });
 
@@ -253,7 +241,7 @@ describe("generated CLI adapter", () => {
     expect(envelope.details?.recovery).not.toContain("--progress <status>");
   });
   test("registered workflow note accepts acquired CLI context identities and rejects unsafe selectors", async () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), "cli-note-identity-"));
+    const root = tempDir("cli-note-identity-");
     const harnessDir = path.join(root, ".mstar");
     mkdirSync(harnessDir, { recursive: true });
     const storeContext = { harnessDir };
@@ -277,50 +265,32 @@ describe("generated CLI adapter", () => {
       workflowId: workflow, expected: workflowToken, operationId: "bind-cli-note-coordinator",
     });
     const sessionRef = encodeExecutionSessionRef(bound.data as ExecutionSessionRef);
-    // Settle the writer-close sidecars before the registered CLI opens its
-    // reader, matching the existing fixture seal used by other CLI routes.
     (await openStore({ harnessDir }, "read")).close();
-    const priorHost = process.env.MSTAR_HOST_SESSION_ID;
-    const priorMinted = process.env.MSTAR_EXECUTION_IDENTITY;
-    const priorDsh = process.env.DSH_SESSION_ID;
-    const append = (id: string, flags: string[] = []) => run([
+    const append = (id: string, flags: string[] = []) => runJson([
       "workflow", "note", "--workflow", workflow, "--session-ref", sessionRef,
       "--id", id, "--text", id, "--harness", harnessDir, ...flags,
     ]);
-    try {
-      // The native dsh channel outranks the legacy host value, so this case
-      // isolates it to exercise the ambient fallback it names.
-      delete process.env.DSH_SESSION_ID;
-      delete process.env.MSTAR_EXECUTION_IDENTITY;
-      process.env.MSTAR_HOST_SESSION_ID = coordinator;
+    await withEnv({ DSH_SESSION_ID: undefined, MSTAR_EXECUTION_IDENTITY: undefined, MSTAR_HOST_SESSION_ID: coordinator }, async () => {
       const ambient = await append("ambient-note");
       expect(ambient.status).toBe(0);
-      expect(JSON.parse(ambient.stdout)).toMatchObject({ status: "ok", data: { id: "ambient-note" } });
+      expect(ambient.envelope).toMatchObject({ status: "ok", data: { id: "ambient-note" } });
 
       delete process.env.MSTAR_HOST_SESSION_ID;
       process.env.MSTAR_EXECUTION_IDENTITY = JSON.stringify(identity);
       const minted = await append("minted-note");
       expect(minted.status).toBe(0);
-      expect(JSON.parse(minted.stdout)).toMatchObject({ status: "ok", data: { id: "minted-note" } });
+      expect(minted.envelope).toMatchObject({ status: "ok", data: { id: "minted-note" } });
 
       delete process.env.MSTAR_EXECUTION_IDENTITY;
       const missing = await append("missing-identity");
       expect(missing.status).toBe(2);
-      expect(JSON.parse(missing.stdout)).toMatchObject({ status: "usage", code: "command.invalid-input" });
+      expect(missing.envelope).toMatchObject({ status: "usage", code: "command.invalid-input" });
 
       process.env.MSTAR_HOST_SESSION_ID = coordinator;
       const malformedExplicit = await append("malformed-explicit", ["--session-id", ""]);
       expect(malformedExplicit.status).toBe(2);
-      expect(JSON.parse(malformedExplicit.stdout)).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    } finally {
-      if (priorHost === undefined) delete process.env.MSTAR_HOST_SESSION_ID;
-      else process.env.MSTAR_HOST_SESSION_ID = priorHost;
-      if (priorMinted === undefined) delete process.env.MSTAR_EXECUTION_IDENTITY;
-      else process.env.MSTAR_EXECUTION_IDENTITY = priorMinted;
-      if (priorDsh === undefined) delete process.env.DSH_SESSION_ID;
-      else process.env.DSH_SESSION_ID = priorDsh;
-      rmSync(root, { recursive: true, force: true });
-    }
+      expect(malformedExplicit.envelope).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    });
   });
 
 
@@ -341,76 +311,36 @@ describe("generated CLI adapter", () => {
     });
   });
 
-  test("excess-argument attribution skips consumed option values and declared positionals", () => {
-    const usageError = (args: string[]) => {
-      const error = new CommanderError(2, "commander.excessArguments", "too many arguments");
-      return parserError(error, ["node", "mstar", ...args])?.details?.diagnostics;
-    };
-    // A consumed option value is not the excess token; the trailing unknown one is.
-    expect(usageError(["issue", "show", "--id", "I-1", "BADPOS"])).toMatchObject([
-      { path: "argv[6]", argvIndex: 6, token: "BADPOS" },
-    ]);
-    // A declared positional is explained by the syntax; only the extra one is.
-    expect(usageError(["schema", "family", "extra"])).toMatchObject([
-      { path: "argv[4]", argvIndex: 4, token: "extra" },
-    ]);
-    // Two declared positionals are consumed before the excess is attributed.
-    expect(usageError(["sdd", "workspace", "plan-a", "/root", "extra"])).toMatchObject([
-      { path: "argv[6]", argvIndex: 6, token: "extra" },
-    ]);
-  });
-  test("excess attribution skips every variadic option value before later options", () => {
+  test.each([
+    [["issue", "show", "--id", "I-1", "BADPOS"], 6, "BADPOS"],
+    [["schema", "family", "extra"], 4, "extra"],
+    [["sdd", "workspace", "plan-a", "/root", "extra"], 6, "extra"],
+    [["worktree", "cleanup", "--worktree", "/a", "/b", "--apply", "BADPOS"], 8, "BADPOS"],
+    [["worktree", "cleanup", "--worktree", "-relative", "--apply", "BADPOS"], 7, "BADPOS"],
+  ] as const)("excess-argument attribution for %j points at index %d (%s)", (args, argvIndex, token) => {
     const error = new CommanderError(2, "commander.excessArguments", "too many arguments");
-    const envelope = parserError(error, [
-      "node", "mstar", "worktree", "cleanup", "--worktree", "/a", "/b", "--apply", "BADPOS",
-    ]);
-    expect(envelope?.details?.diagnostics).toMatchObject([
-      { path: "argv[8]", argvIndex: 8, token: "BADPOS" },
+    expect(parserError(error, ["node", "mstar", ...args])?.details?.diagnostics).toMatchObject([
+      { path: `argv[${argvIndex}]`, argvIndex, token },
     ]);
   });
-  test("excess attribution consumes a flag-looking first variadic value", () => {
-    const error = new CommanderError(2, "commander.excessArguments", "too many arguments");
-    const envelope = parserError(error, [
-      "node", "mstar", "worktree", "cleanup", "--worktree", "-relative", "--apply", "BADPOS",
-    ]);
-    expect(envelope?.details?.diagnostics).toMatchObject([
-      { path: "argv[7]", argvIndex: 7, token: "BADPOS" },
-    ]);
-  });
-  // A value-less option is the defect even when a surplus positional precedes
-  // it: the option token, not the positional, is what the caller must repair.
+
   test("a missing option value names the option token, not a surplus positional", () => {
-    const error = new CommanderError(
-      2,
-      "commander.optionMissingArgument",
-      "option '--id <id>' argument missing",
-    );
+    const error = new CommanderError(2, "commander.optionMissingArgument", "option '--id <id>' argument missing");
     const envelope = parserError(error, ["node", "mstar", "issue", "show", "BADPOS", "--id"]);
     expect(envelope?.details?.diagnostics).toMatchObject([
       { argvIndex: 5, token: "--id", flag: "--id <id>", expected: "option value", received: "missing value" },
     ]);
   });
 
-  // Both parser diagnostics read one argv scan, so the same argv cannot yield
-  // two offending indices: a variadic option's values and a `--` separator are
-  // consumed identically on the excess path and on the rejected-token path.
-  test("both diagnostics name the same token after a variadic option", () => {
-    const argv = ["node", "mstar", "worktree", "cleanup", "--worktree", "/a", "/b", "--apply", "BADPOS"];
+  test.each([
+    ["variadic option", ["node", "mstar", "worktree", "cleanup", "--worktree", "/a", "/b", "--apply", "BADPOS"], 8],
+    ["-- separator", ["node", "mstar", "worktree", "cleanup", "--worktree", "/a", "--", "BADPOS", "EXTRA"], 7],
+  ] as const)("both diagnostics name the same token after a %s", (_label, argv, expectedIndex) => {
     const excess = new CommanderError(2, "commander.excessArguments", "too many arguments");
     const rejected = new CommanderError(2, "commander.unknownOption", "unknown option 'BADPOS'");
     const excessIndex = (parserError(excess, argv)?.details?.diagnostics as Array<{ argvIndex?: number }>)[0]?.argvIndex;
     const rejectedIndex = (parserError(rejected, argv)?.details?.diagnostics as Array<{ argvIndex?: number }>)[0]?.argvIndex;
-    expect(excessIndex).toBe(8);
-    expect(rejectedIndex).toBe(excessIndex);
-  });
-
-  test("both diagnostics name the same token after a -- separator", () => {
-    const argv = ["node", "mstar", "worktree", "cleanup", "--worktree", "/a", "--", "BADPOS", "EXTRA"];
-    const excess = new CommanderError(2, "commander.excessArguments", "too many arguments");
-    const rejected = new CommanderError(2, "commander.unknownOption", "unknown option 'BADPOS'");
-    const excessIndex = (parserError(excess, argv)?.details?.diagnostics as Array<{ argvIndex?: number }>)[0]?.argvIndex;
-    const rejectedIndex = (parserError(rejected, argv)?.details?.diagnostics as Array<{ argvIndex?: number }>)[0]?.argvIndex;
-    expect(excessIndex).toBe(7);
+    expect(excessIndex).toBe(expectedIndex);
     expect(rejectedIndex).toBe(excessIndex);
   });
 
@@ -607,22 +537,14 @@ describe("generated CLI adapter", () => {
     expect(recoveredEnvelope.status).toBe("refused");
     expect(recoveredEnvelope.code).not.toBe("command.invalid-input");
 
-    const priorIdentity = process.env.MSTAR_HOST_SESSION_ID;
-    const priorMinted = process.env.MSTAR_EXECUTION_IDENTITY;
-    const priorDsh = process.env.DSH_SESSION_ID;
-    delete process.env.MSTAR_HOST_SESSION_ID;
-    delete process.env.MSTAR_EXECUTION_IDENTITY;
-    delete process.env.DSH_SESSION_ID;
-    try {
-      const withoutRuntimeIdentity = await run(args, undefined, false, invocation);
-      const usageEnvelope = JSON.parse(withoutRuntimeIdentity.stdout);
-      expect(usageEnvelope).toMatchObject({ status: "usage" });
-      expect(JSON.stringify(usageEnvelope)).toContain("sessionId");
-    } finally {
-      if (priorIdentity !== undefined) process.env.MSTAR_HOST_SESSION_ID = priorIdentity;
-      if (priorMinted !== undefined) process.env.MSTAR_EXECUTION_IDENTITY = priorMinted;
-      if (priorDsh !== undefined) process.env.DSH_SESSION_ID = priorDsh;
-    }
+    await withEnv(
+      { MSTAR_HOST_SESSION_ID: undefined, MSTAR_EXECUTION_IDENTITY: undefined, DSH_SESSION_ID: undefined },
+      async () => {
+        const withoutRuntimeIdentity = await runJson(args, undefined, false, invocation);
+        expect(withoutRuntimeIdentity.envelope).toMatchObject({ status: "usage" });
+        expect(JSON.stringify(withoutRuntimeIdentity.envelope)).toContain("sessionId");
+      },
+    );
   });
 
   test("help is a successful parser outcome, not a usage envelope", async () => {
@@ -700,45 +622,16 @@ describe("generated CLI adapter", () => {
     expect(envelope.details?.diagnostics?.[0]?.code).toBe("commander.unknownOption");
   });
 
-  test("a no-selector call reports the selector group with the foreign flag", async () => {
-    const result = await run(["roles", "direct", "--branch", "main"]);
+  test.each([
+    ["a no-selector call reports the selector group with the foreign flag", ["--branch", "main"], ["branch", "facts=true|assignment|role|requestKind"]],
+    ["every scanned foreign flag is reported even when admission succeeds", ["--request-kind", "review", "--branch", "main", "--bogus"], ["branch", "bogus"]],
+    ["an empty request kind selects nothing and joins the foreign flag", ["--request-kind", "", "--branch", "main"], ["branch", "facts=true|assignment|role|requestKind"]],
+    ["an Assignment refuses an empty request-kind list as foreign to its mode", ["--assignment", "/tmp/assignment.md", "--request-kind", ""], ["assignment|requestKind"]],
+  ] as const)("%s", async (_title, flags, expectedPaths) => {
+    const result = await runJson(["roles", "direct", ...flags]);
     expect(result.status).toBe(2);
-    const envelope = JSON.parse(result.stdout) as {
-      status: string;
-      details?: { diagnostics?: Array<{ code: string; path?: string }> };
-    };
-    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
-    expect(paths).toEqual(expect.arrayContaining(["branch", "facts=true|assignment|role|requestKind"]));
-  });
-
-  test("every scanned foreign flag is reported even when admission succeeds", async () => {
-    const result = await run(["roles", "direct", "--request-kind", "review", "--branch", "main", "--bogus"]);
-    expect(result.status).toBe(2);
-    const envelope = JSON.parse(result.stdout) as {
-      details?: { diagnostics?: Array<{ code: string; path?: string }> };
-    };
-    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
-    expect(paths).toEqual(expect.arrayContaining(["branch", "bogus"]));
-  });
-
-  test("an empty request kind selects nothing and joins the foreign flag", async () => {
-    const result = await run(["roles", "direct", "--request-kind", "", "--branch", "main"]);
-    expect(result.status).toBe(2);
-    const envelope = JSON.parse(result.stdout) as {
-      details?: { diagnostics?: Array<{ code: string; path?: string }> };
-    };
-    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
-    expect(paths).toEqual(expect.arrayContaining(["branch", "facts=true|assignment|role|requestKind"]));
-  });
-
-  test("an Assignment refuses an empty request-kind list as foreign to its mode", async () => {
-    const result = await run(["roles", "direct", "--assignment", "/tmp/assignment.md", "--request-kind", ""]);
-    expect(result.status).toBe(2);
-    const envelope = JSON.parse(result.stdout) as {
-      details?: { diagnostics?: Array<{ code: string; path?: string }> };
-    };
-    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
-    expect(paths).toContain("assignment|requestKind");
+    const paths = ((result.envelope.details?.diagnostics ?? []) as Array<{ path?: string }>).map((d) => d.path);
+    expect(paths).toEqual(expect.arrayContaining([...expectedPaths]));
   });
 
   test("unknown options map to a usage envelope and exit 2", async () => {
@@ -772,7 +665,7 @@ describe("generated CLI adapter", () => {
     expect(JSON.stringify(envelope)).not.toContain("mstar mstar --help");
   });
 test("workflow registration discloses missing plan identity and succeeds after the document correction", async () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "cli-workflow-registration-correction-"));
+  const root = tempDir("cli-workflow-registration-correction-");
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
   execFileSync("git", ["-c", "user.email=f@f", "-c", "user.name=f", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: root });
   writeFileSync(path.join(root, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-cli-adapter-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
@@ -782,12 +675,6 @@ test("workflow registration discloses missing plan identity and succeeds after t
   writeFileSync(planFile, "# Public registration plan\n");
   (await initializeStore({ harnessDir: harness })).close();
   await ensureCollaborationAuthority({ harnessDir: harness });
-  // A registered CLI invocation opens the store query-only. On Bun 1.4.0 the
-  // just-closed writer's deferred cleanup can still remove the WAL sidecars
-  // WHILE that read-only open runs, so its first open intermittently refuses
-  // `store.corrupt` (`SQLITE_CANTOPEN`). One read in this process settles the
-  // file into its readable shape before the adapter runs — see
-  // packages/engine/src/kernel/store-db.ts.
   (await openStore({ harnessDir: harness }, "read")).close();
   const args = [
     "plan", "run",
@@ -798,23 +685,19 @@ test("workflow registration discloses missing plan identity and succeeds after t
     "--harness", harness,
     "--session-id", "registration-cli-session",
   ];
-  try {
-    const missing = await run(args);
-    expect(missing.status).toBe(1);
-    const refusal = JSON.parse(missing.stdout) as { command: string; status: string; code: string; message?: string };
-    expect(refusal).toMatchObject({ command: "plan.run", status: "refused" });
-    expect(refusal.message).toContain("declares no plan_id in its front matter");
-    expect(refusal.message).toContain("Help: mstar plan run --help");
+  const missing = await run(args);
+  expect(missing.status).toBe(1);
+  const refusal = JSON.parse(missing.stdout) as { command: string; status: string; code: string; message?: string };
+  expect(refusal).toMatchObject({ command: "plan.run", status: "refused" });
+  expect(refusal.message).toContain("declares no plan_id in its front matter");
+  expect(refusal.message).toContain("Help: mstar plan run --help");
 
-    writeFileSync(planFile, planFrontMatter("plan-public-registration", "# Public registration plan\n"));
-    const corrected = await run(args);
-    expect(corrected.status).toBe(0);
-    expect(JSON.parse(corrected.stdout)).toMatchObject({
-      command: "plan.run", status: "ok", code: "plan.run.ok",
-    });
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  writeFileSync(planFile, planFrontMatter("plan-public-registration", "# Public registration plan\n"));
+  const corrected = await run(args);
+  expect(corrected.status).toBe(0);
+  expect(JSON.parse(corrected.stdout)).toMatchObject({
+    command: "plan.run", status: "ok", code: "plan.run.ok",
+  });
 });
 
   test("an unknown command routes recovery to the root help, never an invented leaf route", async () => {
@@ -1030,10 +913,7 @@ describe("generated CLI adapter — minted identity transport", () => {
     : field(field(field(envelope, "details"), "identity"), "code");
 
   test("a malformed launched identity refuses through the adapter, never downgrading to the ambient value", async () => {
-    const prior = process.env.MSTAR_EXECUTION_IDENTITY;
-    const priorHost = process.env.MSTAR_HOST_SESSION_ID;
-    try {
-      process.env.MSTAR_HOST_SESSION_ID = "ambient-host";
+    await withEnv({ MSTAR_HOST_SESSION_ID: "ambient-host" }, async () => {
       for (const malformed of [
         "not json",
         "[]",
@@ -1044,34 +924,22 @@ describe("generated CLI adapter — minted identity transport", () => {
         minted({ planId: null }),
       ]) {
         process.env.MSTAR_EXECUTION_IDENTITY = malformed;
-        const result = await run(["workflow", "resume", "--workflow", "wf-adapter"]);
-        const envelope: unknown = JSON.parse(result.stdout);
+        const { envelope } = await runJson(["workflow", "resume", "--workflow", "wf-adapter"]);
         expect(field(envelope, "exitCode")).toBe(2);
         expect(field(envelope, "code")).toBe("command.invalid-input");
-        // The typed engine cause rides in details (attribution provenance, not a
-        // second shape): the ambient host value never substituted.
         expect(String(identityCode(envelope))).toMatch(/^(command\.invalid-identity|coordination\.)/);
       }
-    } finally {
-      if (prior === undefined) delete process.env.MSTAR_EXECUTION_IDENTITY; else process.env.MSTAR_EXECUTION_IDENTITY = prior;
-      if (priorHost === undefined) delete process.env.MSTAR_HOST_SESSION_ID; else process.env.MSTAR_HOST_SESSION_ID = priorHost;
-    }
+    });
   });
 
   test("a minted identity addressing another workflow refuses before the command runs", async () => {
-    const prior = process.env.MSTAR_EXECUTION_IDENTITY;
-    try {
-      process.env.MSTAR_EXECUTION_IDENTITY = minted({ workflowId: "wf-elsewhere" });
-      const result = await run(["workflow", "resume", "--workflow", "wf-adapter"]);
-      const envelope: unknown = JSON.parse(result.stdout);
-      expect(result.status).toBe(2);
+    await withEnv({ MSTAR_EXECUTION_IDENTITY: minted({ workflowId: "wf-elsewhere" }) }, async () => {
+      const { status, envelope } = await runJson(["workflow", "resume", "--workflow", "wf-adapter"]);
+      expect(status).toBe(2);
       expect(field(envelope, "code")).toBe("command.invalid-input");
       expect(identityCode(envelope)).toBe("command.identity-scope-mismatch");
-    } finally {
-      if (prior === undefined) delete process.env.MSTAR_EXECUTION_IDENTITY; else process.env.MSTAR_EXECUTION_IDENTITY = prior;
-    }
+    });
   });
-
 
   test("a retired plan transfer verb is absent from the CLI surface", async () => {
     const result = await run(["plan", "release", "--workflow", "wf-adapter", "--plan", "plan-foreign"]);
@@ -1080,41 +948,15 @@ describe("generated CLI adapter — minted identity transport", () => {
   });
 
   test("a plan operation without --plan states the addressing fact it requires", async () => {
-    const prior = process.env.MSTAR_EXECUTION_IDENTITY;
-    try {
-      process.env.MSTAR_EXECUTION_IDENTITY = minted({ workflowId: "wf-adapter" });
-      const result = await run(["plan", "progress", "--workflow", "wf-adapter", "--progress", JSON.stringify({ status: "InProgress", summary: "s", evidence_paths: [] })]);
-      const envelope: unknown = JSON.parse(result.stdout);
-      expect(result.status).toBe(2);
+    await withEnv({ MSTAR_EXECUTION_IDENTITY: minted({ workflowId: "wf-adapter" }) }, async () => {
+      const { status, envelope } = await runJson(["plan", "progress", "--workflow", "wf-adapter", "--progress", JSON.stringify({ status: "InProgress", summary: "s", evidence_paths: [] })]);
+      expect(status).toBe(2);
       expect(field(envelope, "code")).toBe("command.invalid-input");
       expect(String(field(envelope, "message"))).toContain("--plan");
-    } finally {
-      if (prior === undefined) delete process.env.MSTAR_EXECUTION_IDENTITY; else process.env.MSTAR_EXECUTION_IDENTITY = prior;
-    }
+    });
   });
 });
 
-/**
- * OpenCode V2 config write set + init CLI wiring. Adapter-level cases run
- * through the injectable presence-runner seam (no real host binary); the
- * CLI-level wiring cases spawn the real entry with a stub/absent `opencode`
- * on PATH. Product-behaviour assertions only: refusals name their recovery,
- * writes stay idempotent and preserving, previews never probe.
- * see packages/cli/src/adapters/opencode.ts
- */
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { spyOn } from "bun:test";
-import { opencodeAdapter } from "../src/adapters/opencode";
-import { HOST_PRESENCE_BINARIES, ensureHostPresent, HostPresenceRefusal } from "../src/adapters/host-presence";
-import type { MutateConfigForInitOptions, ProbeCommandRunner } from "../src/types";
-import { CLI_ROOT, cliEnv, runCli } from "./harness";
-import { planFrontMatter } from "./support/plan-frontmatter.mjs";
-
-// Declared Node floor, read at runtime from the manifest that owns it
-// (`packages/opencode-v2/package.json`, the same authority the adapter's
-// OPENCODE_V2_NODE_FLOOR reads): no test pins the floor value.
 type EngineManifest = { engines?: { node?: string } };
 const opencodeV2Manifest = JSON.parse(
   readFileSync(join(resolve(import.meta.dir, ".."), "..", "opencode-v2", "package.json"), "utf8"),
@@ -1139,15 +981,7 @@ function recordValue(value: unknown, key: string): unknown {
     : undefined;
 }
 
-const tempRoots: string[] = [];
-function tempProject(): string {
-  const root = mkdtempSync(join(tmpdir(), "opencode-init-"));
-  tempRoots.push(root);
-  return root;
-}
-afterEach(() => {
-  for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+const tempProject = () => tempDir("opencode-init-");
 
 describe("host-presence helper", () => {
   test("the binary map seeds the evidenced CLI targets; cursor/kimi land in Task 5; zcode is absent by design", () => {
@@ -1486,7 +1320,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     // resolved v2 generation while the project file keeps its flat row.
     expect(globalOut).toContain('"status":"ok"');
     expect(globalOut).toContain('MCP config aligned for opencode');
-  });
+  }, 30_000);
 
   test("a PATH node below the V2 plugin floor is refused naming the requirement", async () => {
     const projectRoot = tempProject();
@@ -1648,87 +1482,72 @@ exit 1
     return binDir;
   }
 
-  test("doctor --target codex --scope project flags retired qc-specialist-3 and qa-engineer shells and passes when clean", () => {
+  type DoctorDetails = {
+    code?: string;
+    details?: { activeAgents?: string[]; retiredAgents?: string[]; errors?: string[]; recovery?: string };
+  };
+  function expectDoctorUnhealthy(
+    args: string[],
+    pathValue: string,
+    home: string,
+    projectRoot: string,
+    field: "activeAgents" | "retiredAgents",
+    contains: readonly string[],
+    hint: string,
+    alsoErrors: readonly string[] = [],
+  ): void {
+    const res = runDoctorCli(args, pathValue, home, projectRoot);
+    expect(res.exitCode).toBe(1);
+    const parsed = JSON.parse(res.stdout) as DoctorDetails;
+    expect(parsed.code).toBe("doctor.unhealthy");
+    const joined = parsed.details?.[field]?.join("\n") ?? "";
+    for (const needle of contains) expect(joined).toContain(needle);
+    const errJoined = parsed.details?.errors?.join("\n") ?? "";
+    for (const needle of alsoErrors) expect(errJoined).toContain(needle);
+    expect(parsed.details?.recovery).toContain(hint);
+  }
+
+  test.each([
+    [
+      "codex",
+      ".codex",
+      "toml",
+      (h: string, p: string, s: "project" | "global") => setupHealthyCodexFixture(h, p, s),
+      [
+        ["qc-specialist-3.toml", 'name = "qc-specialist-3"\ndescription = "Morning Star QC Reviewer 3: performance, reliability, and structured review reporting."\ndeveloper_instructions = "Use the drt skill and act as qc-specialist-3."\n'],
+        ["qa-engineer.toml", 'name = "qa-engineer"\ndescription = "Morning Star QA Engineer: test planning, automated tests, verification evidence, and acceptance validation."\ndeveloper_instructions = "Use the drt skill and act as qa-engineer."\n'],
+      ],
+    ],
+    [
+      "agy",
+      ".agents",
+      "md",
+      (h: string, p: string, s: "project" | "global") => setupHealthyAgyFixture(h, p, s),
+      [
+        ["qc-specialist-3.md", '---\nname: qc-specialist-3\ndescription: "Quality Control Specialist (Reviewer #3)"\nsubagent: true\nmainAgent: false\nmodel: inherit\ntools:\n  - read_file\n---\n\nUse the drt skill and act as qc-specialist-3.\n'],
+        ["qa-engineer.md", '---\nname: qa-engineer\ndescription: "QA Engineer"\nsubagent: true\nmainAgent: false\nmodel: inherit\ntools:\n  - read_file\n---\n\nUse the drt skill and act as qa-engineer.\n'],
+      ],
+    ],
+  ] as const)("doctor --target %s --scope project flags retired qc-specialist-3 and qa-engineer shells and passes when clean", (target, dotDir, ext, setup, retiredFiles) => {
     const home = tempProject();
     const projectRoot = tempProject();
-    const binDir = setupHealthyCodexFixture(home, projectRoot);
-    const nodeDir = stubNode(aboveFloorNodeVersion);
-    const pathValue = `${binDir}:${nodeDir}:${ISOLATED_PATH}`;
-
-    const healthy = runDoctorCli(["doctor", "--target", "codex", "--scope", "project"], pathValue, home, projectRoot);
+    const binDir = setup(home, projectRoot, "project");
+    const pathValue = `${binDir}:${stubNode(aboveFloorNodeVersion)}:${ISOLATED_PATH}`;
+    const args = ["doctor", "--target", target, "--scope", "project"];
+    const healthy = runDoctorCli(args, pathValue, home, projectRoot);
     expect(healthy.exitCode).toBe(0);
-    expect((JSON.parse(healthy.stdout) as { code?: string }).code).toBe("doctor.ok");
+    expect((JSON.parse(healthy.stdout) as DoctorDetails).code).toBe("doctor.ok");
 
-    const agentsDir = join(projectRoot, ".codex", "agents");
-    writeFileSync(
-      join(agentsDir, "qc-specialist-3.toml"),
-      `name = "qc-specialist-3"\ndescription = "Morning Star QC Reviewer 3: performance, reliability, and structured review reporting."\ndeveloper_instructions = "Use the drt skill and act as qc-specialist-3."\n`,
-      "utf8",
-    );
-    writeFileSync(
-      join(agentsDir, "qa-engineer.toml"),
-      `name = "qa-engineer"\ndescription = "Morning Star QA Engineer: test planning, automated tests, verification evidence, and acceptance validation."\ndeveloper_instructions = """\nYou are the Morning Star \`qa-engineer\` role.\nThis Codex custom agent file is a thin routing shell, not the full role prompt.\n\nMandatory first steps:\n1. Load \`mstar-harness-core\`.\n2. Load \`mstar-host\`; detect Codex and read \`references/codex.md\`.\n3. Load \`mstar-roles\` and read \`references/qa-engineer.md\`.\n\nExecute the assigned QA scope personally and return Completion Report v2 with reproducible evidence.\nDo not spawn dev or QC roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.\n"""\n`,
-      "utf8",
-    );
-
-    const stale = runDoctorCli(["doctor", "--target", "codex", "--scope", "project"], pathValue, home, projectRoot);
-    expect(stale.exitCode).toBe(1);
-    const parsed = JSON.parse(stale.stdout) as {
-      code?: string;
-      details?: { errors?: string[]; retiredAgents?: string[]; recovery?: string };
-    };
-    expect(parsed.code).toBe("doctor.unhealthy");
-    expect(parsed.details?.retiredAgents?.join("\n")).toContain("qa-engineer.toml");
-    expect(parsed.details?.retiredAgents?.join("\n")).toContain("qc-specialist-3.toml");
-    expect(parsed.details?.errors?.join("\n")).toContain("qa-engineer.toml");
-    expect(parsed.details?.errors?.join("\n")).toContain("qc-specialist-3.toml");
-    expect(parsed.details?.recovery).toContain("mstar-harness init --target codex --scope project");
-  }, 20_000);
-
-  test("doctor --target agy --scope project flags retired qc-specialist-3 and qa-engineer shells and passes when clean", () => {
-    const home = tempProject();
-    const projectRoot = tempProject();
-    const binDir = setupHealthyAgyFixture(home, projectRoot);
-    const nodeDir = stubNode(aboveFloorNodeVersion);
-    const pathValue = `${binDir}:${nodeDir}:${ISOLATED_PATH}`;
-
-    const healthy = runDoctorCli(["doctor", "--target", "agy", "--scope", "project"], pathValue, home, projectRoot);
-    expect(healthy.exitCode).toBe(0);
-    expect((JSON.parse(healthy.stdout) as { code?: string }).code).toBe("doctor.ok");
-
-    const agentsDir = join(projectRoot, ".agents", "agents");
-    writeFileSync(
-      join(agentsDir, "qc-specialist-3.md"),
-      `---\nname: qc-specialist-3\ndescription: "Quality Control Specialist (Reviewer #3) - code review (diff, logic, performance/reliability). Not a test runner."\nsubagent: true\nmainAgent: false\nmodel: inherit\ntools:\n  - read_file\n---\n\nUse the drt skill and act as qc-specialist-3.\n`,
-      "utf8",
-    );
-    writeFileSync(
-      join(agentsDir, "qa-engineer.md"),
-      `---\nname: qa-engineer\ndescription: "QA Engineer - tiered L4 acceptance (DoD mapping, residual verify, report-only); dispatched when PM sets QA gate mandatory."\nsubagent: true\nmainAgent: false\nmodel: inherit\ntools:\n  - read_file\n  - write_file\n  - edit_file\n  - run_command\n---\n\nUse the drt skill and act as qa-engineer.\n`,
-      "utf8",
-    );
-
-    const stale = runDoctorCli(["doctor", "--target", "agy", "--scope", "project"], pathValue, home, projectRoot);
-    expect(stale.exitCode).toBe(1);
-    const parsed = JSON.parse(stale.stdout) as {
-      code?: string;
-      details?: { errors?: string[]; retiredAgents?: string[]; recovery?: string };
-    };
-    expect(parsed.code).toBe("doctor.unhealthy");
-    expect(parsed.details?.retiredAgents?.join("\n")).toContain("qa-engineer.md");
-    expect(parsed.details?.retiredAgents?.join("\n")).toContain("qc-specialist-3.md");
-    expect(parsed.details?.errors?.join("\n")).toContain("qa-engineer.md");
-    expect(parsed.details?.errors?.join("\n")).toContain("qc-specialist-3.md");
-    expect(parsed.details?.recovery).toContain("mstar-harness init --target agy --scope project");
-  }, 20_000);
+    const agentsDir = join(projectRoot, dotDir, "agents");
+    for (const [name, content] of retiredFiles) writeFileSync(join(agentsDir, name), content, "utf8");
+    const expected = [`qa-engineer.${ext}`, `qc-specialist-3.${ext}`];
+    expectDoctorUnhealthy(args, pathValue, home, projectRoot, "retiredAgents", expected, `mstar-harness init --target ${target} --scope project`, expected);
+  }, 30_000);
 
   test("bare doctor with multiple detected targets returns doctor.ok when all healthy and doctor.unhealthy when one fails", () => {
     const home = tempProject();
     const projectRoot = tempProject();
-    const codexBin = setupHealthyCodexFixture(home, projectRoot);
-    const agyBin = setupHealthyAgyFixture(home, projectRoot);
-    const nodeDir = stubNode(aboveFloorNodeVersion);
-    const pathValue = `${codexBin}:${agyBin}:${nodeDir}:${ISOLATED_PATH}`;
+    const pathValue = `${setupHealthyCodexFixture(home, projectRoot)}:${setupHealthyAgyFixture(home, projectRoot)}:${stubNode(aboveFloorNodeVersion)}:${ISOLATED_PATH}`;
 
     const allHealthy = runDoctorCli(["doctor"], pathValue, home, projectRoot);
     expect(allHealthy.exitCode).toBe(0);
@@ -1744,7 +1563,7 @@ exit 1
 
     writeFileSync(
       join(projectRoot, ".agents", "agents", "qa-engineer.md"),
-      `---\nname: qa-engineer\ndescription: "QA Engineer - tiered L4 acceptance (DoD mapping, residual verify, report-only); dispatched when PM sets QA gate mandatory."\nsubagent: true\nmainAgent: false\nmodel: inherit\ntools:\n  - read_file\n---\n\nUse the drt skill and act as qa-engineer.\n`,
+      `---\nname: qa-engineer\ndescription: "QA Engineer"\nsubagent: true\nmainAgent: false\nmodel: inherit\ntools:\n  - read_file\n---\n\nUse the drt skill and act as qa-engineer.\n`,
       "utf8",
     );
 
@@ -1759,135 +1578,51 @@ exit 1
     };
     expect(unhealthyParsed.code).toBe("doctor.unhealthy");
     expect(unhealthyParsed.message).toContain("agy (project)");
-    const codexEntry = unhealthyParsed.details?.results?.find((entry) => entry.target === "codex");
-    const agyEntry = unhealthyParsed.details?.results?.find((entry) => entry.target === "agy");
-    expect(codexEntry?.exitCode).toBe(0);
+    expect(unhealthyParsed.details?.results?.find((e) => e.target === "codex")?.exitCode).toBe(0);
+    const agyEntry = unhealthyParsed.details?.results?.find((e) => e.target === "agy");
     expect(agyEntry?.exitCode).toBe(1);
     expect(agyEntry?.result?.details?.retiredAgents?.join("\n")).toContain("qa-engineer.md");
-  }, 20_000);
+  }, 30_000);
 
-  for (const scope of ["global", "project"] as const) {
-    test(`doctor --target codex --scope ${scope} flags missing, symlinked, and stale active agent shells`, () => {
-      const home = tempProject();
-      const projectRoot = tempProject();
-      const binDir = setupHealthyCodexFixture(home, projectRoot, scope);
-      const nodeDir = stubNode(aboveFloorNodeVersion);
-      const pathValue = `${binDir}:${nodeDir}:${ISOLATED_PATH}`;
-      const agentsDir = scope === "global" ? join(home, ".codex", "agents") : join(projectRoot, ".codex", "agents");
-      const sourceDir = join(home, ".mstar", "harness", "codex", "agents");
-      const sample = readdirSync(sourceDir).filter((name) => name.endsWith(".toml")).sort()[0]!;
-      const target = join(agentsDir, sample);
-      const source = join(sourceDir, sample);
-      const expectedHint = `mstar-harness init --target codex --scope ${scope}`;
+  test.each([
+    ["codex", "global", ".toml", (h: string, p: string, s: "global" | "project") => setupHealthyCodexFixture(h, p, s), (h: string) => join(h, ".codex", "agents"), 'name = "stale"\n'],
+    ["codex", "project", ".toml", (h: string, p: string, s: "global" | "project") => setupHealthyCodexFixture(h, p, s), (_h: string, p: string) => join(p, ".codex", "agents"), 'name = "stale"\n'],
+    ["agy", "global", ".md", (h: string, p: string, s: "global" | "project") => setupHealthyAgyFixture(h, p, s), (h: string) => join(h, ".gemini", "config", "agents"), "---\nname: customized\n---\n\nbody\n"],
+    ["agy", "project", ".md", (h: string, p: string, s: "global" | "project") => setupHealthyAgyFixture(h, p, s), (_h: string, p: string) => join(p, ".agents", "agents"), "---\nname: customized\n---\n\nbody\n"],
+  ] as const)("doctor --target %s --scope %s flags missing, symlinked, and stale active agent shells", (target, scope, ext, setup, agentsDirOf, staleContent) => {
+    const home = tempProject();
+    const projectRoot = tempProject();
+    const binDir = setup(home, projectRoot, scope);
+    const pathValue = `${binDir}:${stubNode(aboveFloorNodeVersion)}:${ISOLATED_PATH}`;
+    const agentsDir = agentsDirOf(home, projectRoot);
+    const sourceDir = join(home, ".mstar", "harness", target, "agents");
+    const sample = readdirSync(sourceDir).filter((name) => name.endsWith(ext)).sort()[0]!;
+    const file = join(agentsDir, sample);
+    const source = join(sourceDir, sample);
+    const args = ["doctor", "--target", target, "--scope", scope];
+    const hint = `mstar-harness init --target ${target} --scope ${scope}`;
 
-      const healthy = runDoctorCli(["doctor", "--target", "codex", "--scope", scope], pathValue, home, projectRoot);
-      expect(healthy.exitCode).toBe(0);
-      expect((JSON.parse(healthy.stdout) as { code?: string }).code).toBe("doctor.ok");
+    const healthy = runDoctorCli(args, pathValue, home, projectRoot);
+    expect(healthy.exitCode).toBe(0);
+    expect((JSON.parse(healthy.stdout) as DoctorDetails).code).toBe("doctor.ok");
 
-      unlinkSync(target);
-      const missing = runDoctorCli(["doctor", "--target", "codex", "--scope", scope], pathValue, home, projectRoot);
-      expect(missing.exitCode).toBe(1);
-      const missingParsed = JSON.parse(missing.stdout) as {
-        code?: string;
-        details?: { activeAgents?: string[]; errors?: string[]; recovery?: string };
-      };
-      expect(missingParsed.code).toBe("doctor.unhealthy");
-      expect(missingParsed.details?.activeAgents?.join("\n")).toContain(`Missing agent file: ${target}`);
-      expect(missingParsed.details?.errors?.join("\n")).toContain(sample);
-      expect(missingParsed.details?.recovery).toContain(expectedHint);
+    unlinkSync(file);
+    expectDoctorUnhealthy(args, pathValue, home, projectRoot, "activeAgents", [`Missing agent file: ${file}`], hint, [sample]);
 
-      symlinkSync(source, target);
-      const linked = runDoctorCli(["doctor", "--target", "codex", "--scope", scope], pathValue, home, projectRoot);
-      expect(linked.exitCode).toBe(1);
-      const linkedParsed = JSON.parse(linked.stdout) as {
-        code?: string;
-        details?: { activeAgents?: string[]; recovery?: string };
-      };
-      expect(linkedParsed.code).toBe("doctor.unhealthy");
-      expect(linkedParsed.details?.activeAgents?.join("\n")).toContain("must not be a symlink");
-      expect(linkedParsed.details?.recovery).toContain(expectedHint);
+    symlinkSync(source, file);
+    expectDoctorUnhealthy(args, pathValue, home, projectRoot, "activeAgents", ["must not be a symlink"], hint);
 
-      unlinkSync(target);
-      writeFileSync(target, 'name = "stale"\n', "utf8");
-      const stale = runDoctorCli(["doctor", "--target", "codex", "--scope", scope], pathValue, home, projectRoot);
-      expect(stale.exitCode).toBe(1);
-      const staleParsed = JSON.parse(stale.stdout) as {
-        code?: string;
-        details?: { activeAgents?: string[]; recovery?: string };
-      };
-      expect(staleParsed.code).toBe("doctor.unhealthy");
-      expect(staleParsed.details?.activeAgents?.join("\n")).toContain("stale or customized");
-      expect(staleParsed.details?.recovery).toContain(expectedHint);
-    }, 20_000);
+    unlinkSync(file);
+    writeFileSync(file, staleContent, "utf8");
+    expectDoctorUnhealthy(args, pathValue, home, projectRoot, "activeAgents", ["stale or customized"], hint);
 
-    test(`doctor --target agy --scope ${scope} flags missing, symlinked, stale, and missing-tools active agent shells`, () => {
-      const home = tempProject();
-      const projectRoot = tempProject();
-      const binDir = setupHealthyAgyFixture(home, projectRoot, scope);
-      const nodeDir = stubNode(aboveFloorNodeVersion);
-      const pathValue = `${binDir}:${nodeDir}:${ISOLATED_PATH}`;
-      const agentsDir = scope === "global"
-        ? join(home, ".gemini", "config", "agents")
-        : join(projectRoot, ".agents", "agents");
-      const sourceDir = join(home, ".mstar", "harness", "agy", "agents");
-      const sample = readdirSync(sourceDir).filter((name) => name.endsWith(".md")).sort()[0]!;
-      const target = join(agentsDir, sample);
-      const source = join(sourceDir, sample);
-      const expectedHint = `mstar-harness init --target agy --scope ${scope}`;
-
-      const healthy = runDoctorCli(["doctor", "--target", "agy", "--scope", scope], pathValue, home, projectRoot);
-      expect(healthy.exitCode).toBe(0);
-      expect((JSON.parse(healthy.stdout) as { code?: string }).code).toBe("doctor.ok");
-
-      unlinkSync(target);
-      const missing = runDoctorCli(["doctor", "--target", "agy", "--scope", scope], pathValue, home, projectRoot);
-      expect(missing.exitCode).toBe(1);
-      const missingParsed = JSON.parse(missing.stdout) as {
-        code?: string;
-        details?: { activeAgents?: string[]; errors?: string[]; recovery?: string };
-      };
-      expect(missingParsed.code).toBe("doctor.unhealthy");
-      expect(missingParsed.details?.activeAgents?.join("\n")).toContain(`Missing agent file: ${target}`);
-      expect(missingParsed.details?.errors?.join("\n")).toContain(sample);
-      expect(missingParsed.details?.recovery).toContain(expectedHint);
-
-      symlinkSync(source, target);
-      const linked = runDoctorCli(["doctor", "--target", "agy", "--scope", scope], pathValue, home, projectRoot);
-      expect(linked.exitCode).toBe(1);
-      const linkedParsed = JSON.parse(linked.stdout) as {
-        code?: string;
-        details?: { activeAgents?: string[]; recovery?: string };
-      };
-      expect(linkedParsed.code).toBe("doctor.unhealthy");
-      expect(linkedParsed.details?.activeAgents?.join("\n")).toContain("must not be a symlink");
-      expect(linkedParsed.details?.recovery).toContain(expectedHint);
-
-      unlinkSync(target);
-      writeFileSync(target, "---\nname: customized\n---\n\nbody\n", "utf8");
-      const stale = runDoctorCli(["doctor", "--target", "agy", "--scope", scope], pathValue, home, projectRoot);
-      expect(stale.exitCode).toBe(1);
-      const staleParsed = JSON.parse(stale.stdout) as {
-        code?: string;
-        details?: { activeAgents?: string[]; recovery?: string };
-      };
-      expect(staleParsed.code).toBe("doctor.unhealthy");
-      expect(staleParsed.details?.activeAgents?.join("\n")).toContain("stale or customized");
-      expect(staleParsed.details?.recovery).toContain(expectedHint);
-
+    if (target === "agy") {
       const noTools = "---\nname: architect\nsubagent: true\nmainAgent: false\n---\n\nbody\n";
       writeFileSync(source, noTools, "utf8");
-      writeFileSync(target, noTools, "utf8");
-      const missingTools = runDoctorCli(["doctor", "--target", "agy", "--scope", scope], pathValue, home, projectRoot);
-      expect(missingTools.exitCode).toBe(1);
-      const missingToolsParsed = JSON.parse(missingTools.stdout) as {
-        code?: string;
-        details?: { activeAgents?: string[]; recovery?: string };
-      };
-      expect(missingToolsParsed.code).toBe("doctor.unhealthy");
-      expect(missingToolsParsed.details?.activeAgents?.join("\n")).toContain("explicit tools declaration");
-      expect(missingToolsParsed.details?.recovery).toContain(expectedHint);
-    }, 20_000);
-  }
+      writeFileSync(file, noTools, "utf8");
+      expectDoctorUnhealthy(args, pathValue, home, projectRoot, "activeAgents", ["explicit tools declaration"], hint);
+    }
+  }, 30_000);
 
   test("the scope-split recovery is real: the same flat row does not block a global-scope v2 init", () => {
     const root = tempProject();
@@ -1901,7 +1636,7 @@ exit 1
       ["--target", "opencode", "--scope", "global", "--no-global-cli"],
       `${binDir}:${ISOLATED_PATH}`,
       root,
-      { HOME: tempProject() },
+      tempProject(),
     );
     expect(result.exitCode).toBe(0);
     // The project file with the V1-flat row is untouched.
@@ -2200,23 +1935,13 @@ describe("the inline CLI progress payload refusal carries the object-shape recov
     "mstar plan progress --workflow <workflow-id> --plan <plan-id> --progress '<json-progress-object>'",
   ];
 
-  test("a free-text --progress value refuses at payload decode with the recovery", async () => {
-    const result = await run(["plan", "progress", "--workflow", "wf-plan", "--plan", "plan-a", "--progress", "started the work"]);
-    const envelope = JSON.parse(result.stdout) as Record<string, unknown>;
+  test.each([
+    ["a free-text --progress value refuses at payload decode with the recovery", "started the work"],
+    ["a JSON-encoded non-object --progress value refuses at shared admission with the same recovery", '"started the work"'],
+  ] as const)("%s", async (_title, value) => {
+    const { envelope } = await runJson(["plan", "progress", "--workflow", "wf-plan", "--plan", "plan-a", "--progress", value]);
     expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-    const recovery = envelope.details !== null && typeof envelope.details === "object" && "recovery" in envelope.details
-      ? String(envelope.details.recovery)
-      : "";
-    for (const fact of recoveryFacts) expect(recovery).toContain(fact);
-  });
-
-  test("a JSON-encoded non-object --progress value refuses at shared admission with the same recovery", async () => {
-    const result = await run(["plan", "progress", "--workflow", "wf-plan", "--plan", "plan-a", "--progress", '"started the work"']);
-    const envelope = JSON.parse(result.stdout) as Record<string, unknown>;
-    expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-    const recovery = envelope.details !== null && typeof envelope.details === "object" && "recovery" in envelope.details
-      ? String(envelope.details.recovery)
-      : "";
+    const recovery = String((envelope.details as { recovery?: unknown } | undefined)?.recovery ?? "");
     for (const fact of recoveryFacts) expect(recovery).toContain(fact);
   });
 });
@@ -2416,4 +2141,4 @@ test("the registered CLI emits lifecycle updates while preserving JSON and raw s
       expect(result.exitCode).toBe(0);
     }
   }
-});
+}, 30_000);

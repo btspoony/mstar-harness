@@ -53,12 +53,8 @@ async function setupRepo(): Promise<SmokeRepo> {
   rmSync(join(root, MSTAR_FIXTURE_DIR), { recursive: true, force: true });
   writeFileSync(join(root, ".gitignore"), ".mstar/\nlinked/\nintegration/\n");
   // Real git repo + linked worktree so l1PreDispatchCheck probes pass.
-  git(["init", "-q"], root);
-  git(["config", "user.email", "tools-smoke@example.com"], root);
-  git(["config", "user.name", "Tools Smoke"], root);
   writeFileSync(join(root, "base.txt"), "base\n");
-  git(["add", "-A"], root);
-  git(["commit", "-q", "-m", "base"], root);
+  initGitRepo(root);
   const linked = join(root, "linked");
   git(["worktree", "add", "-q", linked, "-b", "feature/plan-a"], root);
   // The dedicated integration checkout (worktree-write model): an
@@ -111,11 +107,7 @@ async function setupMstarRepo(): Promise<SmokeRepo> {
   rmSync(join(root, "plans"), { recursive: true, force: true });
   renameSync(join(root, MSTAR_FIXTURE_DIR), join(root, MSTAR_REL));
   writeFileSync(join(root, ".gitignore"), ".mstar/\nlinked/\nintegration/\n");
-  git(["init", "-q"], root);
-  git(["config", "user.email", "tools-smoke@example.com"], root);
-  git(["config", "user.name", "Tools Smoke"], root);
-  git(["add", "-A"], root);
-  git(["commit", "-q", "-m", "base"], root);
+  initGitRepo(root);
   await initializeStore({ harnessDir: join(root, MSTAR_REL) }).then((handle) => handle.close());
   return { root, linked: "", harness: join(root, MSTAR_REL), snapshotPath: "", mstar: join(root, MSTAR_REL) };
 }
@@ -191,11 +183,7 @@ async function setupDoubleHarnessRepo(): Promise<SmokeRepo> {
     ),
   );
   writeFileSync(join(root, ".gitignore"), ".mstar/\n");
-  git(["init", "-q"], root);
-  git(["config", "user.email", "tools-smoke@example.com"], root);
-  git(["config", "user.name", "Tools Smoke"], root);
-  git(["add", "-A"], root);
-  git(["commit", "-q", "-m", "base"], root);
+  initGitRepo(root);
   await initializeStore({ harnessDir: join(root, "inner", ".mstar") }).then((handle) => handle.close());
   await initializeStore({ harnessDir: fixed }).then((handle) => handle.close());
   return { root, linked: "", harness: fixed, snapshotPath: "", mstar: "" };
@@ -278,12 +266,7 @@ async function setupCustomLayoutRepo(): Promise<SmokeRepo> {
       2,
     ),
   );
-  git(["init", "-q"], root);
-  git(["config", "user.email", "tools-smoke@example.com"], root);
-  git(["config", "user.name", "Tools Smoke"], root);
-  git(["add", "-A"], root);
-  git(["commit", "-q", "-m", "base"], root);
-  // Real linked worktree so the L1 lease probes pass (mirrors setupRepo).
+  initGitRepo(root);
   const linked = join(root, "linked");
   git(["worktree", "add", "-q", linked, "-b", "feature/plan-a"], root);
   // Dedicated integration checkout (worktree-write model): the full L1
@@ -313,6 +296,38 @@ async function setupCustomLayoutRepo(): Promise<SmokeRepo> {
   writeFileSync(snapshotPath, JSON.stringify(snapshotDoc, null, 2));
   await initializeStore({ harnessDir: harness }).then((handle) => handle.close());
   return { root, linked, harness, snapshotPath: "", mstar: harness };
+}
+
+function initGitRepo(root: string): void {
+  git(["init", "-q"], root);
+  git(["config", "user.email", "tools-smoke@example.com"], root);
+  git(["config", "user.name", "Tools Smoke"], root);
+  git(["add", "-A"], root);
+  git(["commit", "-q", "-m", "base"], root);
+}
+
+function registerGateHandler(warnings: string[] = []): (event: unknown, ctx?: unknown) => Promise<unknown> {
+  let handler: ((event: unknown, ctx?: unknown) => Promise<unknown>) | undefined;
+  mstarGates({
+    on: (_event: string, fn: (event: unknown, ctx?: unknown) => Promise<unknown>) => {
+      handler = fn;
+    },
+    logger: { warn: (m: string) => warnings.push(m), error: () => undefined },
+  } as never);
+  if (handler === undefined) throw new Error("mstarGates did not register a tool_call handler");
+  return handler;
+}
+
+async function expectDirectWriteRefused(
+  handler: (event: unknown, ctx?: unknown) => Promise<unknown>,
+  targetPath: string,
+  content: string,
+  toolName: "write" | "edit" = "write",
+): Promise<void> {
+  const input = toolName === "edit" ? { path: targetPath } : { path: targetPath, content };
+  const result = (await handler({ toolName, input })) as { block?: boolean; reason?: string } | undefined;
+  expect(result?.block).toBe(true);
+  expect(result?.reason).toContain("execution.direct-write-refused");
 }
 
 function git(args: string[], cwd: string): string {
@@ -347,18 +362,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
     else process.env.MSTAR_SESSION_IDENTITY = prevSessionIdentity;
   });
 
-  /** Register the hook's tool_call handler with a warnings collector. */
-  const registerHandler = (warnings: string[]): ((event: unknown, ctx?: unknown) => Promise<unknown>) => {
-    let handler: ((event: unknown, ctx?: unknown) => Promise<unknown>) | undefined;
-    mstarGates({
-      on: (_event: string, fn: (event: unknown, ctx?: unknown) => Promise<unknown>) => {
-        handler = fn;
-      },
-      logger: { warn: (m: string) => warnings.push(m), error: () => undefined },
-    } as never);
-    if (handler === undefined) throw new Error("mstarGates did not register a tool_call handler");
-    return handler;
-  };
+  const registerHandler = registerGateHandler;
 
   /** why: Pin the repo-policy resolution for one call. The gate discovers the
    * control worktree from the SESSION cwd (`composeDispatchGate({ cwd })`
@@ -439,14 +443,18 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
     const warnings: string[] = [];
     const handler = registerHandler(warnings);
     const emptyHarness = mkdtempSync(join(tmpdir(), "tools-smoke-soft-"));
-    const res = await withRepoCwd(emptyHarness, () =>
-      handler({
-        toolName: "task",
-        input: { tasks: [{ name: "Soft", agent: "architect", task: MISSING_DELEGATION_SOFT }] },
-      }, mainCtx),
-    );
-    expect(res).toBeUndefined();
-    expect(warnings.some((w) => w.includes("assignment.field.delegation"))).toBe(true);
+    try {
+      const res = await withRepoCwd(emptyHarness, () =>
+        handler({
+          toolName: "task",
+          input: { tasks: [{ name: "Soft", agent: "architect", task: MISSING_DELEGATION_SOFT }] },
+        }, mainCtx),
+      );
+      expect(res).toBeUndefined();
+      expect(warnings.some((w) => w.includes("assignment.field.delegation"))).toBe(true);
+    } finally {
+      rmSync(emptyHarness, { recursive: true, force: true });
+    }
   });
 
   test("repo-level hard compass hardens a flag-less dispatch (Gate 1 / dsh resolveDispatchHard parity)", async () => {
@@ -480,71 +488,23 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
 describe("omp hook Gate 1 (S-d)", () => {
   test("hard enforcement: invalid snapshot write blocked, valid write passes", async () => {
     const root = repo!.root;
-    let handler: ((event: unknown) => Promise<unknown>) | undefined;
-    mstarGates({
-      on: (_event: string, fn: (event: unknown) => Promise<unknown>) => {
-        handler = fn;
-      },
-      logger: { warn: () => undefined, error: () => undefined },
-    } as never);
-    expect(handler).toBeDefined();
-
+    const handler = registerGateHandler();
     const snapshotPath = repo!.snapshotPath;
     const validDoc = JSON.parse(readFile(snapshotPath)) as Record<string, unknown>;
 
-    const blocked = await handler!({
-      toolName: "write",
-      input: { path: snapshotPath, content: JSON.stringify({ schema_version: 99 }) },
-    });
-    // The handler returns `{ block: true, reason }` or undefined — narrow
-    // the unknown result once into a named const.
-    const blockedResult = blocked as { block: boolean; reason: string } | undefined;
-    expect(blockedResult?.block).toBe(true);
-    expect(blockedResult?.reason).toContain("execution.direct-write-refused");
-
-    const passed = await handler!({
-      toolName: "write",
-      input: { path: snapshotPath, content: JSON.stringify(validDoc) },
-    });
-    const passedResult = passed as { block?: boolean; reason?: string } | undefined;
-    // ACTIVE disposition: even a schema-valid snapshot write refuses — the
-    // file route is retired entirely under an ACTIVE authority.
-    expect(passedResult?.block).toBe(true);
-    expect(passedResult?.reason).toContain("execution.direct-write-refused");
-
-    // Root status.json kind still validated with the static validator.
-    const rootPath = join(root, MSTAR_REL, "status.json");
-    const rootBlocked = await handler!({
-      toolName: "write",
-      input: { path: rootPath, content: JSON.stringify({ version: 1, plans: [] }) },
-    });
-    const rootBlockedResult = rootBlocked as { reason: string } | undefined;
-    expect(rootBlockedResult?.reason).toContain("execution.direct-write-refused");
+    await expectDirectWriteRefused(handler, snapshotPath, JSON.stringify({ schema_version: 99 }));
+    await expectDirectWriteRefused(handler, snapshotPath, JSON.stringify(validDoc));
+    await expectDirectWriteRefused(handler, join(root, MSTAR_REL, "status.json"), JSON.stringify({ version: 1, plans: [] }));
   });
 
   test("2MB size guard applies to the on-disk edit path (S-d)", async () => {
     const root = repo!.root;
-    let handler: ((event: unknown) => Promise<unknown>) | undefined;
-    mstarGates({
-      on: (_event: string, fn: (event: unknown) => Promise<unknown>) => {
-        handler = fn;
-      },
-      logger: { warn: () => undefined, error: () => undefined },
-    } as never);
-    expect(handler).toBeDefined();
-
+    const handler = registerGateHandler();
     const rootPath = join(root, MSTAR_REL, "status.json");
     const original = readFile(rootPath);
     try {
-      // Oversized invalid file: without the guard the edit path would read +
-      // parse it and block (hard compass); with the guard it passes silently
-      // on the pre-activation route. ACTIVE disposition: the retired route
-      // veto precedes the size guard, so the oversized edit refuses by route.
       writeFileSync(rootPath, "x".repeat(2 * 1024 * 1024 + 1));
-      const res = await handler!({ toolName: "edit", input: { path: rootPath } });
-      const resResult = res as { block?: boolean; reason?: string } | undefined;
-      expect(resResult?.block).toBe(true);
-      expect(resResult?.reason).toContain("execution.direct-write-refused");
+      await expectDirectWriteRefused(handler, rootPath, "", "edit");
     } finally {
       writeFileSync(rootPath, original);
     }
@@ -552,13 +512,6 @@ describe("omp hook Gate 1 (S-d)", () => {
 });
 
 describe("default .mstar root layout (W-REV-2)", () => {
-  // Regression: `harnessDocKindOfTarget` resolved the harness root via
-  // `resolveHarnessDir`'s rung-3 `plans/` probe — inside a default `.mstar`
-  // root the probe matched the NESTED `.mstar/plans` subdir and returned it
-  // as the root, so `status.json`, `workflows/<id>/snapshot.json` and
-  // `projects/<id>/residuals.json` all fell outside the canonical rel and
-  // were NOT gated (fail-open). The fixture `.mstar/` mirrors the default
-  // layout: `plans/` lives INSIDE the root.
   let mstarRepo: SmokeRepo | undefined;
 
   beforeAll(async () => {
@@ -571,62 +524,21 @@ describe("default .mstar root layout (W-REV-2)", () => {
 
   test("omp hook Gate 1: invalid .mstar workflow snapshot hard-rejected, valid passes", async () => {
     const root = mstarRepo!.root;
-    let handler: ((event: unknown) => Promise<unknown>) | undefined;
-    mstarGates({
-      on: (_event: string, fn: (event: unknown) => Promise<unknown>) => {
-        handler = fn;
-      },
-      logger: { warn: () => undefined, error: () => undefined },
-    } as never);
-    expect(handler).toBeDefined();
-
+    const handler = registerGateHandler();
     const snapshotPath = join(root, ".mstar", "workflows", "wf-default", "snapshot.json");
     const validDoc = JSON.parse(readFile(snapshotPath)) as Record<string, unknown>;
 
-    // The .mstar iteration compass hardens the repo — an invalid snapshot
-    // write must be blocked (the classification must reach the gate).
-    const blocked = await handler!({
-      toolName: "write",
-      input: { path: snapshotPath, content: JSON.stringify({ schema_version: 99 }) },
-    });
-    const blockedResult = blocked as { block: boolean; reason: string } | undefined;
-    expect(blockedResult?.block).toBe(true);
-    expect(blockedResult?.reason).toContain("execution.direct-write-refused");
+    await expectDirectWriteRefused(handler, snapshotPath, JSON.stringify({ schema_version: 99 }));
+    await expectDirectWriteRefused(handler, snapshotPath, JSON.stringify(validDoc));
+    await expectDirectWriteRefused(handler, join(root, ".mstar", "status.json"), JSON.stringify({ version: 1, plans: [] }));
 
-    const passed = await handler!({
-      toolName: "write",
-      input: { path: snapshotPath, content: JSON.stringify(validDoc) },
-    });
-    const passedResult = passed as { block?: boolean; reason?: string } | undefined;
-    // ACTIVE disposition: even a schema-valid snapshot write refuses — the
-    // file route is retired entirely under an ACTIVE authority.
-    expect(passedResult?.block).toBe(true);
-    expect(passedResult?.reason).toContain("execution.direct-write-refused");
-
-    // Root status.json kind still gated through the .mstar root.
-    const rootPath = join(root, ".mstar", "status.json");
-    const rootBlocked = await handler!({
-      toolName: "write",
-      input: { path: rootPath, content: JSON.stringify({ version: 1, plans: [] }) },
-    });
-    const rootBlockedResult = rootBlocked as { reason: string } | undefined;
-    expect(rootBlockedResult?.reason).toContain("execution.direct-write-refused");
-
-    // Non-canonical snapshot layout stays ungated (silent pass) even on the
-    // .mstar root — the fix must not over-gate.
     const stray = join(root, ".mstar", "workflows", "snapshot.json");
     writeFileSync(stray, JSON.stringify({ schema_version: 99 }));
-    const strayRes = await handler!({ toolName: "write", input: { path: stray, content: "{}" } });
-    expect(strayRes).toBeUndefined();
+    expect(await handler({ toolName: "write", input: { path: stray, content: "{}" } })).toBeUndefined();
   });
 });
 
 describe("nested harness never adopted (W-REV-3)", () => {
-  // why: Fixed-root contract: a checkout holds exactly ONE process root,
-  // `<checkout>/.mstar`. A nested `.mstar` (here under `inner/`) is never a
-  // root, so a doc inside it is not a coordination doc of this process and
-  // must stay ungated — while the SAME rel under the real root is gated. A
-  // regression that adopts the nested dir would gate (block) the first arm.
   let doubleRepo: SmokeRepo | undefined;
 
   beforeAll(async () => {
@@ -639,73 +551,25 @@ describe("nested harness never adopted (W-REV-3)", () => {
 
   test("omp hook Gate 1: a nested .mstar stays ungated while the fixed root is gated", async () => {
     const root = doubleRepo!.root;
-    let handler: ((event: unknown) => Promise<unknown>) | undefined;
-    mstarGates({
-      on: (_event: string, fn: (event: unknown) => Promise<unknown>) => {
-        handler = fn;
-      },
-      logger: { warn: () => undefined, error: () => undefined },
-    } as never);
-    expect(handler).toBeDefined();
+    const handler = registerGateHandler();
 
-    // why: Nested harness: not the process root, so nothing classifies it.
     const nestedSnapshot = join(root, "inner", ".mstar", "workflows", "wf-inner", "snapshot.json");
-    const nested = await handler!({
-      toolName: "write",
-      input: { path: nestedSnapshot, content: JSON.stringify({ schema_version: 99 }) },
-    });
-    expect(nested).toBeUndefined();
-    const nestedStatus = await handler!({
-      toolName: "write",
-      input: { path: join(root, "inner", ".mstar", "status.json"), content: JSON.stringify({ version: 1, plans: [] }) },
-    });
-    expect(nestedStatus).toBeUndefined();
+    expect(await handler({ toolName: "write", input: { path: nestedSnapshot, content: JSON.stringify({ schema_version: 99 }) } })).toBeUndefined();
+    expect(await handler({ toolName: "write", input: { path: join(root, "inner", ".mstar", "status.json"), content: JSON.stringify({ version: 1, plans: [] }) } })).toBeUndefined();
 
-    // why: The REAL root is gated: an invalid snapshot write refuses under the
-    // ACTIVE authority (the retired file route), as does root status.json.
     const realSnapshot = join(root, MSTAR_REL, "workflows", "wf-root", "snapshot.json");
     const validSnapshot = JSON.parse(readFile(realSnapshot)) as Record<string, unknown>;
-    const blocked = await handler!({
-      toolName: "write",
-      input: { path: realSnapshot, content: JSON.stringify({ schema_version: 99 }) },
-    });
-    const blockedResult = blocked as { block: boolean; reason: string } | undefined;
-    expect(blockedResult?.block).toBe(true);
-    expect(blockedResult?.reason).toContain("execution.direct-write-refused");
+    await expectDirectWriteRefused(handler, realSnapshot, JSON.stringify({ schema_version: 99 }));
+    await expectDirectWriteRefused(handler, realSnapshot, JSON.stringify(validSnapshot));
+    await expectDirectWriteRefused(handler, join(root, MSTAR_REL, "status.json"), JSON.stringify({ version: 1, plans: [] }));
 
-    const passed = await handler!({
-      toolName: "write",
-      input: { path: realSnapshot, content: JSON.stringify(validSnapshot) },
-    });
-    const passedResult = passed as { block?: boolean; reason?: string } | undefined;
-    // why: ACTIVE disposition: even a schema-valid snapshot write refuses.
-    expect(passedResult?.block).toBe(true);
-    expect(passedResult?.reason).toContain("execution.direct-write-refused");
-
-    const rootBlocked = await handler!({
-      toolName: "write",
-      input: { path: join(root, MSTAR_REL, "status.json"), content: JSON.stringify({ version: 1, plans: [] }) },
-    });
-    const rootBlockedResult = rootBlocked as { reason: string } | undefined;
-    expect(rootBlockedResult?.reason).toContain("execution.direct-write-refused");
-
-    // why: A non-canonical snapshot layout stays ungated even under the real root
-    // — the classification must not over-gate.
     const stray = join(root, MSTAR_REL, "workflows", "snapshot.json");
     writeFileSync(stray, JSON.stringify({ schema_version: 99 }));
-    const strayRes = await handler!({ toolName: "write", input: { path: stray, content: "{}" } });
-    expect(strayRes).toBeUndefined();
+    expect(await handler({ toolName: "write", input: { path: stray, content: "{}" } })).toBeUndefined();
   });
 });
 
 describe("custom workflow_dir/notes_dir layout (Phase-5 F1)", () => {
-  // Regression: `harnessDocKindOfTarget` classified snapshots by the
-  // hardcoded `workflows/` rel prefix and the marker probe checked the
-  // default names only — under a `.mstarc` custom layout every coordination
-  // doc fell outside the canonical set and was silently UNGATED (and the
-  // CLI/tools read/wrote different locations). The fix resolves
-  // `{WORKFLOW_DIR}` / `{NOTES_DIR}` through the engine resolvers in BOTH
-  // the probe and the classify. see packages/engine/src/domains/workflow/host-gate-paths.ts
   let customRepo: SmokeRepo | undefined;
 
   beforeAll(async () => {
@@ -718,43 +582,15 @@ describe("custom workflow_dir/notes_dir layout (Phase-5 F1)", () => {
 
   test("omp hook Gate 1: invalid custom-layout snapshot hard-blocked, valid passes", async () => {
     const root = customRepo!.root;
-    let handler: ((event: unknown) => Promise<unknown>) | undefined;
-    mstarGates({
-      on: (_event: string, fn: (event: unknown) => Promise<unknown>) => {
-        handler = fn;
-      },
-      logger: { warn: () => undefined, error: () => undefined },
-    } as never);
-    expect(handler).toBeDefined();
-
+    const handler = registerGateHandler();
     const snapshotPath = join(root, ".mstar", "cw-wf", "wf-custom", "snapshot.json");
     const validSnapshot = JSON.parse(readFile(snapshotPath)) as Record<string, unknown>;
 
-    // The custom-layout snapshot IS a gated coordination doc — an invalid
-    // write must be blocked (the classification must reach the gate).
-    const blocked = await handler!({
-      toolName: "write",
-      input: { path: snapshotPath, content: JSON.stringify({ schema_version: 99 }) },
-    });
-    const blockedResult = blocked as { block: boolean; reason: string } | undefined;
-    expect(blockedResult?.block).toBe(true);
-    expect(blockedResult?.reason).toContain("execution.direct-write-refused");
+    await expectDirectWriteRefused(handler, snapshotPath, JSON.stringify({ schema_version: 99 }));
+    await expectDirectWriteRefused(handler, snapshotPath, JSON.stringify(validSnapshot));
 
-    const passed = await handler!({
-      toolName: "write",
-      input: { path: snapshotPath, content: JSON.stringify(validSnapshot) },
-    });
-    const passedResult = passed as { block?: boolean; reason?: string } | undefined;
-    // ACTIVE disposition: even a schema-valid snapshot write refuses — the
-    // file route is retired entirely under an ACTIVE authority.
-    expect(passedResult?.block).toBe(true);
-    expect(passedResult?.reason).toContain("execution.direct-write-refused");
-
-    // Non-canonical custom-layout path (no <id> component) stays ungated —
-    // the fix must not over-gate.
     const stray = join(root, ".mstar", "cw-wf", "snapshot.json");
     writeFileSync(stray, JSON.stringify({ schema_version: 99 }));
-    const strayRes = await handler!({ toolName: "write", input: { path: stray, content: "{}" } });
-    expect(strayRes).toBeUndefined();
+    expect(await handler({ toolName: "write", input: { path: stray, content: "{}" } })).toBeUndefined();
   });
 });

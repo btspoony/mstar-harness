@@ -190,22 +190,28 @@ describe("folded MCP command families", () => {
   // per action; it must equal the CLI syntax exactly, because a field only one
   // transport publishes would be refused (or silently dropped) on the other,
   // and a field neither handler consumes would be invented.
-  test("owned support actions publish exactly their CLI fields to MCP", () => {
-    const owned = [
-      "sdd.workspace",
-      "sdd.task-brief",
-      "sdd.review-package",
-      "sdd.check-context",
-      "sdd.checkpoint",
-      "sdd.resume",
-      "sdd.exec",
-      "session.origin",
-      "roles.dispatch",
-      "roles.direct",
-      "audit.validate",
-    ];
+  test.each([
+    [
+      "owned support actions",
+      [
+        "sdd.workspace",
+        "sdd.task-brief",
+        "sdd.review-package",
+        "sdd.check-context",
+        "sdd.checkpoint",
+        "sdd.resume",
+        "sdd.exec",
+        "session.origin",
+        "roles.dispatch",
+        "roles.direct",
+        "audit.validate",
+      ],
+    ],
+    ["issue actions", definitions.filter((candidate) => candidate.id.startsWith("issue.")).map((candidate) => candidate.id)],
+    ["plan issue verbs", ["plan.issue-add", "plan.issue-close"]],
+  ] as const)("%s publish exactly their CLI fields to MCP", (_label, ids) => {
     const folded = foldFamilyTools(publishedMembers().map((entry) => entry.member));
-    for (const id of owned) {
+    for (const id of ids) {
       const definition = definitions.find((candidate) => candidate.id === id);
       if (definition === undefined) throw new Error(`missing command: ${id}`);
       const family = folded.find((candidate) => candidate.definitions.some((member) => member.id === id));
@@ -240,38 +246,6 @@ describe("folded MCP command families", () => {
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("issue actions publish exactly their CLI fields to MCP", () => {
-    const folded = foldFamilyTools(publishedMembers().map((entry) => entry.member));
-    for (const definition of definitions.filter((candidate) => candidate.id.startsWith("issue."))) {
-      const family = folded.find((candidate) => candidate.definitions.some((member) => member.id === definition.id));
-      if (family === undefined) throw new Error(`unfolded command: ${definition.id}`);
-      const accepted = family.acceptedFields.get(actionOf(definition.id));
-      if (accepted === undefined) throw new Error(`unpublished action: ${definition.id}`);
-      const syntax = [
-        ...definition.cli.arguments.map(({ key }) => key),
-        ...definition.cli.options.filter(({ context }) => context === undefined).map(({ key }) => key),
-      ].sort();
-      expect({ id: definition.id, accepted: [...accepted].sort() }).toEqual({ id: definition.id, accepted: syntax });
-    }
-  });
-
-  test("plan issue verbs publish exactly their CLI fields to MCP", () => {
-    const folded = foldFamilyTools(publishedMembers().map((entry) => entry.member));
-    for (const id of ["plan.issue-add", "plan.issue-close"]) {
-      const definition = definitions.find((candidate) => candidate.id === id);
-      if (definition === undefined) throw new Error(`missing command: ${id}`);
-      const family = folded.find((candidate) => candidate.definitions.some((member) => member.id === id));
-      if (family === undefined) throw new Error(`unfolded command: ${id}`);
-      const accepted = family.acceptedFields.get(actionOf(id));
-      if (accepted === undefined) throw new Error(`unpublished action: ${id}`);
-      const syntax = [
-        ...definition.cli.arguments.map(({ key }) => key),
-        ...definition.cli.options.filter(({ context }) => context === undefined).map(({ key }) => key),
-      ].sort();
-      expect({ id, accepted: [...accepted].sort() }).toEqual({ id, accepted: syntax });
     }
   });
 
