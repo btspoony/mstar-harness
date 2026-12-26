@@ -111,10 +111,11 @@ async function withMcpClient<T>(
   sandbox: Sandbox,
   extraArgs: readonly string[],
   run: (client: Client) => Promise<T>,
+  workspace = sandbox.repo,
 ): Promise<T> {
   const transport = new StdioClientTransport({
     command: NODE_BIN,
-    args: [CLI_BUNDLE, "mcp", "--workspace", sandbox.repo, ...extraArgs],
+    args: [CLI_BUNDLE, "mcp", "--workspace", workspace, ...extraArgs],
     cwd: sandbox.repo,
     env: cliEnv({ HOME: sandbox.home, USERPROFILE: sandbox.home }),
     stderr: "pipe",
@@ -415,6 +416,33 @@ describe("artifact CLI end to end", () => {
       expect(String(refused.details?.recovery).length).toBeGreaterThan(0);
       expect(Array.isArray(refused.details?.refusals)).toBe(true);
     });
+    expect(findStoreDb(sandbox.base)).toEqual([]);
+  });
+
+  test("mstar_artifact resolves relative paths against the declared MCP workspace, not the launch directory", { timeout: 30_000 }, async () => {
+    const sandbox = createSandbox("mstar-artifact-cli-workspace-");
+    const workspace = join(sandbox.base, "workspace");
+    mkdirSync(workspace, { recursive: true });
+    writeFiles(workspace, { "anchor/goal-contract.md": "# Goal\nShip it in the workspace.\n" });
+    await withMcpClient(sandbox, ["--profile", "full"], async (client) => {
+      const packed = mcpEnvelope(await client.callTool({
+        name: "mstar_artifact",
+        arguments: { action: "pack", out: "rel-bundle", anchor: "anchor" },
+      }));
+      if (packed.status !== "ok") throw new Error(`expected artifact.pack ok, got ${packed.status} ${packed.code}`);
+      const packedData = packed.data as { bundlePath: string };
+      expect(packedData.bundlePath).toBe(join(workspace, "rel-bundle"));
+      expect(existsSync(join(workspace, "rel-bundle", MANIFEST_FILE))).toBe(true);
+      expect(existsSync(join(sandbox.repo, "rel-bundle"))).toBe(false);
+
+      const verified = mcpEnvelope(await client.callTool({
+        name: "mstar_artifact",
+        arguments: { action: "verify", bundle: "rel-bundle" },
+      }));
+      expect(verified).toMatchObject({ command: "artifact.verify", status: "ok", code: "artifact.verify.ok" });
+      const verifiedData = verified.data as { bundlePath: string };
+      expect(verifiedData.bundlePath).toBe(join(workspace, "rel-bundle"));
+    }, workspace);
     expect(findStoreDb(sandbox.base)).toEqual([]);
   });
 });

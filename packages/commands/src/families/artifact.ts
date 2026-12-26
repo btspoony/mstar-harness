@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { resolve } from "node:path";
 import {
   ArtifactBundleError,
   packArtifactBundle,
@@ -110,15 +111,16 @@ async function executePack(raw: PackInput, context: InvocationContext): Promise<
     ],
   });
   if (launch !== undefined) return launch;
+  const cwd = context.cwd;
   try {
     const result = packArtifactBundle({
-      out: parsed.data.out,
+      out: resolve(cwd, parsed.data.out),
       role: parsed.data.role,
       sources: {
-        ...(parsed.data.anchor === undefined ? {} : { anchor: parsed.data.anchor }),
-        ...(parsed.data.evidence === undefined ? {} : { evidence: parsed.data.evidence }),
-        ...(parsed.data.decisions === undefined ? {} : { decisions: parsed.data.decisions }),
-        ...(parsed.data.tamperLock === undefined ? {} : { tamperLock: parsed.data.tamperLock }),
+        ...(parsed.data.anchor === undefined ? {} : { anchor: resolve(cwd, parsed.data.anchor) }),
+        ...(parsed.data.evidence === undefined ? {} : { evidence: parsed.data.evidence.map((entry) => resolve(cwd, entry)) }),
+        ...(parsed.data.decisions === undefined ? {} : { decisions: parsed.data.decisions.map((entry) => resolve(cwd, entry)) }),
+        ...(parsed.data.tamperLock === undefined ? {} : { tamperLock: parsed.data.tamperLock.map((entry) => resolve(cwd, entry)) }),
       },
       ...(parsed.data.sourceRepo === undefined ? {} : { sourceRepo: parsed.data.sourceRepo }),
       ...(parsed.data.sourceRef === undefined ? {} : { sourceRef: parsed.data.sourceRef }),
@@ -141,7 +143,7 @@ async function executeVerify(raw: VerifyInput, context: InvocationContext): Prom
     fields: [{ field: "bundle", subject: "the bundle path to verify", value: parsed.data.bundle }],
   });
   if (launch !== undefined) return launch;
-  const result = verifyArtifactBundle(parsed.data.bundle);
+  const result = verifyArtifactBundle(resolve(context.cwd, parsed.data.bundle));
   if (result.ok) {
     return {
       version: 1,
@@ -176,7 +178,7 @@ async function executeUnpack(raw: UnpackInput, context: InvocationContext): Prom
   });
   if (launch !== undefined) return launch;
   try {
-    const result = unpackArtifactBundle(parsed.data.bundle, parsed.data.out);
+    const result = unpackArtifactBundle(resolve(context.cwd, parsed.data.bundle), resolve(context.cwd, parsed.data.out));
     return { version: 1, command: UNPACK_ID, status: "ok", code: `${UNPACK_ID}.ok`, exitCode: 0, data: result };
   } catch (error) {
     if (error instanceof ArtifactBundleError) return bundleRefused(UNPACK_ID, error);

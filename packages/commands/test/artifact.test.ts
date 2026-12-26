@@ -217,6 +217,29 @@ describe("artifact command surface", () => {
     expect(refused.message).not.toContain("mstar status validate");
   });
 
+  test("relative artifact paths resolve against the invocation cwd, not process.cwd()", async () => {
+    const anchor = path.join(tempRoot, "anchor");
+    writeText(path.join(anchor, "goal-contract.md"), "# Goal contract\n");
+    const name = `artifact-rel-${path.basename(tempRoot)}`;
+    const context = invocation(tempRoot);
+
+    const packed = await executeCommand("artifact.pack", { out: name, anchor: "anchor" }, context);
+    const packedData = okData<{ bundlePath: string; manifestPath: string }>(packed);
+    expect(packedData.bundlePath).toBe(path.join(tempRoot, name));
+    expect(existsSync(packedData.manifestPath)).toBe(true);
+    expect(existsSync(path.join(process.cwd(), name))).toBe(false);
+
+    const verified = await executeCommand("artifact.verify", { bundle: name }, context);
+    const verifiedData = okData<{ bundlePath: string }>(verified);
+    expect(verifiedData.bundlePath).toBe(path.join(tempRoot, name));
+
+    const unpacked = await executeCommand("artifact.unpack", { bundle: name, out: `${name}-out` }, context);
+    const unpackedData = okData<{ root: string; manifestPath: string }>(unpacked);
+    expect(unpackedData.root).toBe(path.join(tempRoot, `${name}-out`));
+    expect(existsSync(unpackedData.manifestPath)).toBe(true);
+    expect(existsSync(path.join(process.cwd(), `${name}-out`))).toBe(false);
+  });
+
   test("admission refuses unknown artifact input fields", async () => {
     const context = invocation(tempRoot);
     const refused = await executeCommand("artifact.pack", {
