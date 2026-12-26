@@ -75,14 +75,44 @@ async function withIssueStore(prefix: string, fn: (dir: string) => Promise<void>
   });
 }
 
-describe("status command family", () => {
-  test("rejects malformed input and publishes no retired path option", async () => {
-    expect(statusDefinition("status.validate").cli.options.map((option) => option.key)).not.toContain("path");
-    const result = await statusDefinition("status.validate").execute({ harness: 42 }, context(process.cwd()));
-    expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-  });
+function writeGoalContract(harness: string, relativeDir = "notes/2026-12-25/pkt"): void {
+  mkdirSync(path.join(harness, relativeDir), { recursive: true });
+  writeFileSync(
+    path.join(harness, relativeDir, "goal-contract.md"),
+    "---\nrevision: r1\ndecisions:\n  - key: lock-1\n    title: Lock\n    prompt: Lock direction.\n    options:\n      - id: approve\n        label: Approve\n        recommended: true\n---\n# Goal\n",
+    "utf8",
+  );
+}
 
-  test("the retired file-close inputs are refused by name, without touching the planted snapshot", async () => {
+async function seedWorkflow(
+  harness: string,
+  opts: { id: string; sessionId: string; operationId: string; bind?: boolean; snapshot: Record<string, unknown> },
+) {
+  (await initializeStore({ harnessDir: harness })).close();
+  const identity: ExecutionIdentity = { source: "local", sessionId: opts.sessionId, workflowId: opts.id, role: "coordinator" };
+  const ctx = executionContextFor({ harnessDir: harness }, identity);
+  const initialized = await readExecutionState({ harnessDir: harness });
+  await createExecutionWorkflow(ctx, {
+    entry: { id: opts.id, type: "plan", started_at: String(opts.snapshot.started_at), dir: `workflows/${opts.id}` },
+    operationId: opts.operationId,
+    expected: initialized.token,
+    snapshot: opts.snapshot as never,
+  });
+  if (opts.bind) await bindExecutionSession(ctx, { workflowId: opts.id, operationId: `${opts.operationId}-bind` });
+}
+
+function seedVerification(harness: string, workflowId: string, opts: { planId?: string; goal: string; cp: string; verdict: "impl-drift" | "on-track"; summary: string; attemptId: string }) {
+  const scope = { harnessRoot: harness, workflowId, ...(opts.planId === undefined ? {} : { planId: opts.planId }) };
+  initVerification({ ...scope, goal: opts.goal });
+  recordVerification({ ...scope, cp: opts.cp, verdict: opts.verdict, summary: opts.summary, attemptId: opts.attemptId });
+}
+
+describe("status command family", () => {
+  test("rejects malformed input, omits retired path option, and refuses retired endedAt without mutation", async () => {
+    expect(statusDefinition("status.validate").cli.options.map((option) => option.key)).not.toContain("path");
+    expect(await statusDefinition("status.validate").execute({ harness: 42 }, context(process.cwd())))
+      .toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+
     await withTempDir("status-close-", async (dir) => {
       const workflowDir = path.join(dir, "workflows", "closed-flow");
       mkdirSync(workflowDir, { recursive: true });
@@ -97,30 +127,19 @@ describe("status command family", () => {
     });
   });
 
-  test("a store-less control root refuses the close with help/recovery and names the ACTIVE bootstrap", async () => {
+  test("store-less control root refuses close with help/recovery and names ACTIVE bootstrap", async () => {
     await withTempDir("status-close-sparse-", async (dir) => {
       const workflow = "wf-sparse";
       const workflowDir = path.join(dir, "workflows", workflow);
       mkdirSync(workflowDir, { recursive: true });
       writeFileSync(path.join(dir, "status.json"), JSON.stringify({
-        version: 2,
-        updated_at: "2026-08-19",
+        version: 2, updated_at: "2026-08-19",
         workflows: [{ id: workflow, type: "plan", started_at: "2026-08-01", dir: `workflows/${workflow}` }],
       }));
       writeFileSync(path.join(workflowDir, "snapshot.json"), JSON.stringify({
-        schema_version: 1,
-        id: workflow,
-        type: "plan",
-        status: "running",
-        started_at: "2026-08-01",
-        updated_at: "2026-08-19",
-        delivery_kind: "development",
-        branch: { work: "feature/plan-a", target: "main" },
-        delivery: {
-          compound: { outcome: "created" },
-          pr: { repo: "example/project", head: "feature/plan-a", target: "main" },
-          merge: { provider: "github", evidence: "PR merged" },
-        },
+        schema_version: 1, id: workflow, type: "plan", status: "running", started_at: "2026-08-01", updated_at: "2026-08-19",
+        delivery_kind: "development", branch: { work: "feature/plan-a", target: "main" },
+        delivery: { compound: { outcome: "created" }, pr: { repo: "example/project", head: "feature/plan-a", target: "main" }, merge: { provider: "github", evidence: "PR merged" } },
         plans: [{ id: "plan-a", title: "Plan A", file: "plans/plan-a.md", status: "Done" }],
       }));
       const result = await statusDefinition("workflow.close").execute({ workflow, harness: dir }, { ...context(dir), sessionId: "close-session" });
@@ -135,10 +154,10 @@ describe("status command family", () => {
     });
   });
 
-  test("a refused active workflow-close carries the engine's typed details and recovery sidecar", async () => {
+  test("refused active workflow-close carries engine typed details and recovery sidecar", async () => {
     await withTempDir("status-close-details-", async (dir) => {
       const store = await initializeStore({ harnessDir: dir });
-      const authority = { storeId: store.storeId, epoch: store.epoch };
+      const { epoch } = store;
       store.close();
       const writer = await openStore({ harnessDir: dir }, "write");
       try {
@@ -148,7 +167,7 @@ describe("status command family", () => {
         writer.db.prepare("insert into execution_registry(workflow_id, entry_json) values (?, ?)")
           .run("wf-close", JSON.stringify({ id: "wf-close", type: "plan", status: "running", started_at: at, dir: "workflows/wf-close" }));
         writer.db.prepare("insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) values (?, 'coordinator', ?, ?, 1, 'active', ?)")
-          .run("wf-close", "main-session", authority.epoch, at);
+          .run("wf-close", "main-session", epoch, at);
         writer.db.prepare("update store_meta set authority_epoch = authority_epoch + 1 where id = 1").run();
       } finally {
         writer.close();
@@ -163,26 +182,17 @@ describe("status command family", () => {
     });
   });
 
-  test("collaboration command evidence: tech-debt reports its rollup's scope, revision and snapshot time", async () => {
+  test("collaboration command evidence: tech-debt rollup and structured schema-unsupported refusal", async () => {
     await withIssueStore("status-tech-debt-evidence-", async (dir) => {
-      const result = await statusDefinition("issue.tech-debt").execute({ harness: dir }, context(dir));
-      expect(result).toMatchObject({ status: "ok", code: "issue.tech-debt.ok", data: { total_open: 0, by_severity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } });
-      if (result.status !== "ok") return;
-      const data = result.data as {
-        collaboration?: { scope?: { kind?: string; key?: string }; completeness?: string; asOf?: string; revision?: number };
-      };
-      expect(data.collaboration).toMatchObject({
-        scope: { kind: "repository", key: "open-issues:repository" },
-        completeness: "complete",
-        revision: 0,
-      });
-      expect(Number.isNaN(Date.parse(String(data.collaboration?.asOf)))).toBe(false);
-    });
-  });
+      const ok = await statusDefinition("issue.tech-debt").execute({ harness: dir }, context(dir));
+      expect(ok).toMatchObject({ status: "ok", code: "issue.tech-debt.ok", data: { total_open: 0, by_severity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } });
+      if (ok.status === "ok") {
+        const collaboration = (ok.data as { collaboration?: { scope?: { kind?: string; key?: string }; completeness?: string; asOf?: string; revision?: number } }).collaboration;
+        expect(collaboration).toMatchObject({ scope: { kind: "repository", key: "open-issues:repository" }, completeness: "complete", revision: 0 });
+        expect(Number.isNaN(Date.parse(String(collaboration?.asOf)))).toBe(false);
+      }
 
-  test("collaboration command evidence: a structured collaboration refusal keeps its engine details", async () => {
-    await withIssueStore("status-structured-refusal-", async (dir) => {
-      const unsupported = Math.max(...COLLABORATION_MIGRATIONS.map((migration) => migration.version)) + 1;
+      const unsupported = Math.max(...COLLABORATION_MIGRATIONS.map((m) => m.version)) + 1;
       const writer = new DatabaseSync(resolveCollaborationLocation({ harnessDir: dir }).dbPath);
       try {
         writer.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, 'fixture', '2026-11-21')").run(unsupported, "future-schema-1");
@@ -190,86 +200,73 @@ describe("status command family", () => {
       } finally {
         writer.close();
       }
-      const result = await statusDefinition("issue.tech-debt").execute({ harness: dir }, context(dir));
-      expect(result).toMatchObject({ status: "refused", code: "store.schema-unsupported" });
-      if (result.status !== "ok") {
-        expect(result.details).toMatchObject({
-          storeSchemaVersion: unsupported + 1,
-          supportedSchemaMax: unsupported - 1,
-          firstUnsupportedMigration: unsupported,
-        });
+      const refused = await statusDefinition("issue.tech-debt").execute({ harness: dir }, context(dir));
+      expect(refused).toMatchObject({ status: "refused", code: "store.schema-unsupported" });
+      if (refused.status !== "ok") {
+        expect(refused.details).toMatchObject({ storeSchemaVersion: unsupported + 1, supportedSchemaMax: unsupported - 1, firstUnsupportedMigration: unsupported });
       }
     });
   });
 
-  test("collaboration command evidence: an execution-only status view never queries collaboration", async () => {
+  test("execution-only status view never queries collaboration, and status.validate declares sessionId + navigation", async () => {
+    expect(statusDefinition("status.validate").cli.options.find((entry) => entry.context === "sessionId"))
+      .toMatchObject({ key: "sessionId", flags: "--session-id <value>", required: false });
     await withTempDir("status-execution-only-", async (dir) => {
       execFileSync("git", ["init", "-q"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
-      mkdirSync(path.join(dir, ".mstar"), { recursive: true });
-      (await initializeStore({ harnessDir: path.join(dir, ".mstar") })).close();
+      const harness = path.join(dir, ".mstar");
+      mkdirSync(harness, { recursive: true });
+      (await initializeStore({ harnessDir: harness })).close();
       const result = await statusDefinition("status.validate").execute({}, context(dir));
       expect(result.status).toBe("ok");
       if (result.status === "ok") expect(JSON.stringify(result.data)).not.toMatch(/"(?:token|workflowToken|planTokens)"/);
+
+      const navContext: InvocationContext = { ...context(dir), controlRoot: null };
+      const ok = await executeCommand("status.validate", { harness }, navContext);
+      expect(ok.status).toBe("ok");
+      assertClassifiedEnvelope(ok);
+      const refused = await executeCommand("status.validate", { harness: path.join(dir, "missing") }, navContext);
+      expect(refused.status).toBe("refused");
+      assertClassifiedEnvelope(refused);
     });
   });
 
-  // see packages/commands/src/session-redaction.ts: caller reports own ids while authority is redacted.
   test("the caller block reports this session's own identity and binding beside the redacted authority", async () => {
     await withTempDir("status-caller-", async (dir) => {
       execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
       const harness = path.join(dir, ".mstar");
       mkdirSync(harness, { recursive: true });
-      (await initializeStore({ harnessDir: harness })).close();
-      const identity = { source: "local" as const, sessionId: "caller-session", role: "coordinator" as const, workflowId: "wf-caller" };
-      const execution = executionContextFor({ harnessDir: harness }, identity);
-      const initialized = await readExecutionState({ harnessDir: harness });
-      await createExecutionWorkflow(execution, {
-        entry: { id: "wf-caller", type: "plan", started_at: "2026-12-01T00:00:00.000Z", dir: "workflows/wf-caller" },
+      await seedWorkflow(harness, {
+        id: "wf-caller", sessionId: "caller-session", operationId: "create-caller", bind: true,
         snapshot: {
           schema_version: 1, id: "wf-caller", type: "plan", status: "running",
           started_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z",
           plans: [{ id: "plan-caller", title: "Caller plan", file: "plans/plan-caller.md", status: "Todo" }],
-        } as never,
-        expected: initialized.token,
-        operationId: "create-caller",
+        },
       });
-      await bindExecutionSession(execution, { workflowId: "wf-caller", operationId: "bind-caller" });
-
       const callerOf = async (ctx: InvocationContext) => {
         const result = await statusDefinition("status.validate").execute({}, ctx);
         if (result.status !== "ok") throw new Error(`expected an ok envelope, got ${result.code}`);
-        return result.data as {
-          caller?: unknown;
-          authority?: { workflows?: Array<{ coordinator?: { sessionId?: string } | null }> };
-        };
+        return result.data as { caller?: unknown; authority?: { workflows?: Array<{ coordinator?: { sessionId?: string } | null }> } };
       };
-
       const bound = await callerOf({ ...context(dir), sessionId: "caller-session" });
       expect(bound.caller).toEqual({ sessionId: "caller-session", role: "coordinator", workflowId: "wf-caller", bound: true, holder: "caller-session" });
       expect(bound.authority?.workflows?.[0]?.coordinator?.sessionId).toBe("[redacted]");
 
-      const cases: Array<[InvocationContext, Record<string, unknown>]> = [
+      for (const [ctx, expected] of [
         [{ ...context(dir), sessionId: "caller-session", executionIdentity: { source: "local", sessionId: "caller-session", workflowId: "wf-other", role: "coordinator" } as ExecutionIdentity },
           { sessionId: "caller-session", role: "coordinator", workflowId: "wf-other", bound: true, holder: "caller-session" }],
         [{ ...context(dir), sessionId: "other-session", executionIdentity: { source: "host", sessionId: "other-session", workflowId: "wf-other", role: "coordinator" } as ExecutionIdentity },
           { sessionId: "other-session", role: "coordinator", workflowId: "wf-other", bound: false, holder: null }],
         [{ ...context(dir), sessionId: "other-session" },
           { sessionId: "other-session", role: "coordinator", workflowId: null, bound: false, holder: null }],
-        [context(dir),
-          { sessionId: null, role: null, workflowId: null, bound: false, holder: null }],
-      ];
-      for (const [ctx, expected] of cases) {
+        [context(dir), { sessionId: null, role: null, workflowId: null, bound: false, holder: null }],
+      ] as Array<[InvocationContext, Record<string, unknown>]>) {
         expect((await callerOf(ctx)).caller).toEqual(expected);
       }
     });
   });
 
-  test("status.validate declares the caller-identity selector the shipped transports resolve", () => {
-    const option = statusDefinition("status.validate").cli.options.find((entry) => entry.context === "sessionId");
-    expect(option).toMatchObject({ key: "sessionId", flags: "--session-id <value>", required: false });
-  });
-
-  test("retired status verbs return stable refusals without mutating harness files", async () => {
+  test("retired status verbs are absent and usage refusal carries factory metadata", async () => {
     await withTempDir("status-retired-", (dir) => {
       writeFileSync(path.join(dir, "sentinel"), "unchanged");
       const before = readdirSync(dir).sort();
@@ -279,9 +276,7 @@ describe("status command family", () => {
       expect(readdirSync(dir).sort()).toEqual(before);
       expect(readFileSync(path.join(dir, "sentinel"), "utf8")).toBe("unchanged");
     });
-  });
 
-  test("a status usage refusal carries the shared factory metadata", async () => {
     const result = await statusDefinition("workflow.close").execute({}, context(process.cwd()));
     expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     if (result.status !== "usage") throw new Error("expected usage envelope");
@@ -292,31 +287,23 @@ describe("status command family", () => {
     });
   });
 
-  test("the close recovery for a scratch write names TMPDIR instead of the control root", () => {
-    const scratch = workflowCloseRecovery("coordination.git-scratch-unavailable", { path: "/tmp/mstar-patchid-1", cause: "EACCES" });
-    expect(scratch).toContain("TMPDIR");
-    expect(scratch).not.toContain("control root");
-    const read = workflowCloseRecovery("coordination.git-unavailable", { command: "git status", cause: "ENOENT" });
-    expect(read).toContain("control root");
-    expect(read).not.toContain("TMPDIR");
-  });
-
-  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f
   test.each([
-    ["missing merge proof", { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", recovery: ["Fetch the target branch into the recorded checkout and retry the close."] },
+    ["scratch write", "coordination.git-scratch-unavailable", { path: "/tmp/mstar-patchid-1", cause: "EACCES" }, ["TMPDIR"], ["control root"]],
+    ["git unavailable", "coordination.git-unavailable", { command: "git status", cause: "ENOENT" }, ["control root"], ["TMPDIR"]],
+    ["missing merge proof", "coordination.invalid-transition", { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", recovery: ["Fetch the target branch into the recorded checkout and retry the close."] },
       ["Verify the target branch and recorded checkout", "mstar workflow close", "--outcome stopped"],
       ["mstar workflow evidence", "in landing order", "delivery-snapshot"]],
-    ["snapshot repair supported", { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: true },
+    ["snapshot repair supported", "coordination.invalid-transition", { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: true },
       ["mstar workflow delivery-snapshot"], ["--accept-rewritten"]],
-    ["snapshot rewrite supported", { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_rewrite_supported: true },
+    ["snapshot rewrite supported", "coordination.invalid-transition", { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_rewrite_supported: true },
       ["--accept-rewritten"], []],
-    ["standalone plan merge proof", { code: "PLAN_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: true, snapshot_rewrite_supported: true },
+    ["standalone plan merge proof", "coordination.invalid-transition", { code: "PLAN_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: true, snapshot_rewrite_supported: true },
       ["Verify the target branch and recorded checkout", "mstar workflow close", "--outcome stopped"],
       ["delivery-snapshot", "--accept-rewritten"]],
-    ["other invalid transition", { code: "PHASE5_ROW_NOT_DONE" },
+    ["other invalid transition", "coordination.invalid-transition", { code: "PHASE5_ROW_NOT_DONE" },
       ["Correct the reported workflow terminal problem"], ["mstar workflow evidence"]],
-  ] as const)("workflowCloseRecovery: %s", (_label, details, includes, excludes) => {
-    const text = workflowCloseRecovery("coordination.invalid-transition", details);
+  ] as const)("workflowCloseRecovery: %s", (_label, code, details, includes, excludes) => {
+    const text = workflowCloseRecovery(code, details);
     for (const part of includes) expect(text).toContain(part);
     for (const part of excludes) expect(text).not.toContain(part);
   });
@@ -336,33 +323,17 @@ describe("status command family", () => {
       const result = await statusDefinition("status.validate").execute({}, context(dir));
       expect(result).toMatchObject({ status: "refused", code: "store.schema-unsupported", exitCode: 1 });
       if (result.status !== "refused") throw new Error("expected the store refusal");
-      expect(result.details).toMatchObject({
-        storeSchemaVersion: supportedMax + 2,
-        supportedSchemaMax: supportedMax,
-        firstUnsupportedMigration: supportedMax + 1,
-      });
+      expect(result.details).toMatchObject({ storeSchemaVersion: supportedMax + 2, supportedSchemaMax: supportedMax, firstUnsupportedMigration: supportedMax + 1 });
       expect(result.message).toContain(`highest applied schema version is ${supportedMax + 2}`);
       expect(result.message).toContain(`first unsupported migration is ${supportedMax + 1}`);
 
       const after = new DatabaseSync(path.join(harnessDir, "store.db"), { readOnly: true });
-      const rows = after.prepare("select version from schema_version order by version").all();
-      after.close();
-      expect(rows.map((row) => Object.values(row)[0])).toEqual(Array.from({ length: supportedMax + 2 }, (_, index) => index + 1));
-    });
-  });
-
-  test("status.validate ok and refused outcomes carry navigation", async () => {
-    await withTempDir("nav-status-", async (root) => {
-      const harness = path.join(root, ".mstar");
-      mkdirSync(harness, { recursive: true });
-      (await initializeStore({ harnessDir: harness })).close();
-      const navContext: InvocationContext = { ...context(root), controlRoot: null };
-      const ok = await executeCommand("status.validate", { harness }, navContext);
-      expect(ok.status).toBe("ok");
-      assertClassifiedEnvelope(ok);
-      const refused = await executeCommand("status.validate", { harness: path.join(root, "missing") }, navContext);
-      expect(refused.status).toBe("refused");
-      assertClassifiedEnvelope(refused);
+      try {
+        expect(after.prepare("select version from schema_version order by version").all().map((row) => Object.values(row)[0]))
+          .toEqual(Array.from({ length: supportedMax + 2 }, (_, index) => index + 1));
+      } finally {
+        after.close();
+      }
     });
   });
 
@@ -370,97 +341,39 @@ describe("status command family", () => {
     await withTempDir("status-snapshot-active-", async (root) => {
       execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
       const harness = path.join(root, ".mstar");
-      mkdirSync(path.join(harness, "notes/2026-12-25/pkt"), { recursive: true });
-      writeFileSync(
-        path.join(harness, "notes/2026-12-25/pkt/goal-contract.md"),
-        "---\nrevision: r1\ndecisions:\n  - key: lock-1\n    title: Lock\n    prompt: Lock direction.\n    options:\n      - id: approve\n        label: Approve\n        recommended: true\n---\n# Goal\n",
-        "utf8",
-      );
-      initVerification({ harnessRoot: harness, workflowId: "wf-snap", goal: "Root verification goal" });
-      recordVerification({
-        harnessRoot: harness,
-        workflowId: "wf-snap",
-        cp: "cp-1",
-        verdict: "impl-drift",
-        summary: "Root probe drifted",
-        attemptId: "att-1",
-      });
-      initVerification({ harnessRoot: harness, workflowId: "wf-snap", planId: "plan-a", goal: "Plan A goal" });
-      recordVerification({
-        harnessRoot: harness,
-        workflowId: "wf-snap",
-        planId: "plan-a",
-        cp: "cp-2",
-        verdict: "on-track",
-        summary: "Plan A on track",
-        attemptId: "att-2",
-      });
+      writeGoalContract(harness);
+      seedVerification(harness, "wf-snap", { goal: "Root verification goal", cp: "cp-1", verdict: "impl-drift", summary: "Root probe drifted", attemptId: "att-1" });
+      seedVerification(harness, "wf-snap", { planId: "plan-a", goal: "Plan A goal", cp: "cp-2", verdict: "on-track", summary: "Plan A on track", attemptId: "att-2" });
       const rootInspect = inspectVerification({ harnessRoot: harness, workflowId: "wf-snap" });
       const planInspect = inspectVerification({ harnessRoot: harness, workflowId: "wf-snap", planId: "plan-a" });
       const expectedOpenMemos = new Set([...rootInspect.open_memos, ...planInspect.open_memos]).size;
       const expectedAttempts = rootInspect.attempts_count + planInspect.attempts_count;
       expect(expectedAttempts).toBe(2);
       expect(expectedOpenMemos).toBeGreaterThanOrEqual(1);
-      (await initializeStore({ harnessDir: harness })).close();
-      const identity: ExecutionIdentity = { source: "local", sessionId: "secret-coord-session", workflowId: "wf-snap", role: "coordinator" };
-      const ctx = executionContextFor({ harnessDir: harness }, identity);
-      const initialized = await readExecutionState({ harnessDir: harness });
-      await createExecutionWorkflow(ctx, {
-        entry: { id: "wf-snap", type: "plan", started_at: "2026-12-25T00:00:00.000Z", dir: "workflows/wf-snap" },
-        operationId: "op-snap-1",
-        expected: initialized.token,
+      await seedWorkflow(harness, {
+        id: "wf-snap", sessionId: "secret-coord-session", operationId: "op-snap-1", bind: true,
         snapshot: {
-          schema_version: 1,
-          id: "wf-snap",
-          type: "plan",
-          status: "running",
-          phase: "execute",
-          delivery_kind: "development",
-          started_at: "2026-12-25T00:00:00.000Z",
-          updated_at: "2026-12-25T00:00:00.000Z",
+          schema_version: 1, id: "wf-snap", type: "plan", status: "running", phase: "execute", delivery_kind: "development",
+          started_at: "2026-12-25T00:00:00.000Z", updated_at: "2026-12-25T00:00:00.000Z",
           branch: { base: "main", work: "feat/snap", target: "main" },
-          plans: [
-            {
-              id: "plan-a",
-              title: "Plan A",
-              file: "plans/plan-a.md",
-              status: "InProgress",
-              metadata: { worktree_path: "/tmp/wt-a", working_branch: "feat/snap" },
-            },
-          ],
-        } as never,
+          plans: [{ id: "plan-a", title: "Plan A", file: "plans/plan-a.md", status: "InProgress", metadata: { worktree_path: "/tmp/wt-a", working_branch: "feat/snap" } }],
+        },
       });
-      await bindExecutionSession(ctx, { workflowId: "wf-snap", operationId: "op-snap-bind" });
 
       const result = await executeCommand("status.snapshot", { harness }, context(root));
       expect(result.status).toBe("ok");
       const serialized = JSON.stringify(result);
-      expect(serialized).not.toContain("secret-coord-session");
-      expect(serialized).not.toContain("workflowToken");
-      expect(serialized).not.toContain("planTokens");
-      expect(serialized).not.toContain("terminalUnregistered");
-      expect(serialized).not.toContain("terminalAdoptions");
+      for (const secret of ["secret-coord-session", "workflowToken", "planTokens", "terminalUnregistered", "terminalAdoptions"]) {
+        expect(serialized).not.toContain(secret);
+      }
       const data = result.data as {
-        execution: {
-          available: boolean;
-          state: string;
-          workflows: Array<{
-            id: string;
-            phase: string | null;
-            deliveryKind: string | null;
-            branch: { base?: string; work?: string; target?: string } | null;
-            plans: Array<{ id: string | null; worktreePath: string | null; workingBranch: string | null; progress: unknown }>;
-            derived: { openMemos: number; attempts: number };
-          }>;
-        };
-        review: { bundles: Array<{ bundleId: string; root: string; deeplinkPath: string }>; pendingDecisions: Array<{ bundleId: string }> };
+        execution: { available: boolean; workflows: Array<Record<string, unknown>> };
+        review: { bundles: Array<{ bundleId: string }>; pendingDecisions: Array<{ bundleId: string }> };
       };
       expect(data.execution.available).toBe(true);
       expect(data.execution.workflows).toHaveLength(1);
       expect(data.execution.workflows[0]).toMatchObject({
-        id: "wf-snap",
-        phase: "execute",
-        deliveryKind: "development",
+        id: "wf-snap", phase: "execute", deliveryKind: "development",
         branch: { base: "main", work: "feat/snap", target: "main" },
         plans: [{ id: "plan-a", title: "Plan A", status: "InProgress", worktreePath: "/tmp/wt-a", workingBranch: "feat/snap", progress: null }],
         derived: { openMemos: expectedOpenMemos, attempts: expectedAttempts },
@@ -476,26 +389,16 @@ describe("status command family", () => {
     });
   });
 
-  test("status.snapshot gracefully degrades execution when store.db is missing or corrupt while keeping review intact", async () => {
+  test("status.snapshot degrades execution gracefully when store is missing, corrupt, or unsupported", async () => {
     await withTempDir("status-snapshot-degrade-", async (root) => {
       const harness = path.join(root, ".mstar");
-      mkdirSync(path.join(harness, "notes/2026-12-25/pkt"), { recursive: true });
-      writeFileSync(
-        path.join(harness, "notes/2026-12-25/pkt/goal-contract.md"),
-        "---\nrevision: r1\ndecisions:\n  - key: lock-1\n    title: Lock\n    prompt: Lock direction.\n    options:\n      - id: approve\n        label: Approve\n        recommended: true\n---\n# Goal\n",
-        "utf8",
-      );
+      writeGoalContract(harness);
 
       const absent = await executeCommand("status.snapshot", { harness }, context(root));
       expect(absent.status).toBe("ok");
-      const absentData = absent.data as {
-        execution: { available: boolean; code?: string; reason?: string; recovery?: string };
-        review: { bundles: Array<{ bundleId: string }>; pendingDecisions: Array<{ bundleId: string }> };
-      };
+      const absentData = absent.data as { execution: { available: boolean; code?: string; reason?: string; recovery?: string }; review: { bundles: Array<{ bundleId: string }>; pendingDecisions: Array<{ bundleId: string }> } };
       expect(absentData.execution.available).toBe(false);
-      expect(typeof absentData.execution.code).toBe("string");
-      expect(typeof absentData.execution.reason).toBe("string");
-      expect(typeof absentData.execution.recovery).toBe("string");
+      for (const key of ["code", "reason", "recovery"] as const) expect(typeof absentData.execution[key]).toBe("string");
       expect(absentData.review.bundles.map((b) => b.bundleId)).toEqual(["notes:2026-12-25/pkt"]);
       expect(absentData.review.pendingDecisions.length).toBeGreaterThan(0);
       expect(absentData.review.pendingDecisions.every((d) => d.bundleId === "notes:2026-12-25/pkt")).toBe(true);
@@ -503,10 +406,7 @@ describe("status command family", () => {
       writeFileSync(path.join(harness, "store.db"), "not-a-sqlite-database", "utf8");
       const corrupt = await executeCommand("status.snapshot", { harness }, context(root));
       expect(corrupt.status).toBe("ok");
-      const corruptData = corrupt.data as {
-        execution: { available: boolean; code?: string; recovery?: string };
-        review: { bundles: Array<{ bundleId: string }> };
-      };
+      const corruptData = corrupt.data as { execution: { available: boolean; code?: string; recovery?: string }; review: { bundles: Array<{ bundleId: string }> } };
       expect(corruptData.execution.available).toBe(false);
       expect(typeof corruptData.execution.code).toBe("string");
       expect(typeof corruptData.execution.recovery).toBe("string");
@@ -516,104 +416,7 @@ describe("status command family", () => {
       expect(missing).toMatchObject({ status: "refused", code: "status.harness-not-found", exitCode: 1 });
       assertClassifiedEnvelope(missing);
     });
-  });
 
-  test("status.snapshot isolates corrupt sibling manifests, scopes memo ids per directory, skips packets/, and catches harness resolution throws", async () => {
-    await withTempDir("status-snapshot-qc-fixes-", async (root) => {
-      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
-      const harness = path.join(root, ".mstar");
-      const wfId = "wf-iso";
-      const wfDir = path.join(harness, "evidence", wfId);
-
-      // see packages/commands/src/families/status.ts: workflow root and plan-a both produce independent memo-001 entries; count as 2 distinct open memos.
-      initVerification({ harnessRoot: harness, workflowId: wfId, goal: "Root goal" });
-      recordVerification({
-        harnessRoot: harness,
-        workflowId: wfId,
-        cp: "cp-1",
-        verdict: "impl-drift",
-        summary: "Root probe drifted",
-        attemptId: "att-root",
-      });
-      initVerification({ harnessRoot: harness, workflowId: wfId, planId: "plan-a", goal: "Plan A goal" });
-      recordVerification({
-        harnessRoot: harness,
-        workflowId: wfId,
-        planId: "plan-a",
-        cp: "cp-a",
-        verdict: "impl-drift",
-        summary: "Plan A probe drifted",
-        attemptId: "att-a",
-      });
-
-      // see packages/commands/src/families/status.ts: reserved packets/ directory must be skipped even when it contains steering/ or manifest.json.
-      mkdirSync(path.join(wfDir, "packets", "steering"), { recursive: true });
-      writeFileSync(
-        path.join(wfDir, "packets", "steering", "memo-pk.md"),
-        "---\nmemo_id: memo-pk\nstatus: open\n---\n# Decoy Packets Memo\n",
-        "utf8",
-      );
-
-      // see packages/commands/src/families/status.ts: corrupt sibling manifest must not suppress healthy plan-a or plan-b stats.
-      mkdirSync(path.join(wfDir, "plan-bad"), { recursive: true });
-      writeFileSync(path.join(wfDir, "plan-bad", "manifest.json"), "{corrupt-json", "utf8");
-
-      initVerification({ harnessRoot: harness, workflowId: wfId, planId: "plan-b", goal: "Plan B goal" });
-      recordVerification({
-        harnessRoot: harness,
-        workflowId: wfId,
-        planId: "plan-b",
-        cp: "cp-b",
-        verdict: "on-track",
-        summary: "Plan B healthy",
-        attemptId: "att-b",
-      });
-
-      const rootInspect = inspectVerification({ harnessRoot: harness, workflowId: wfId });
-      const planAInspect = inspectVerification({ harnessRoot: harness, workflowId: wfId, planId: "plan-a" });
-      expect(rootInspect.open_memos).toEqual(["memo-001"]);
-      expect(planAInspect.open_memos).toEqual(["memo-001"]);
-
-      (await initializeStore({ harnessDir: harness })).close();
-      const identity: ExecutionIdentity = { source: "local", sessionId: "iso-coord", workflowId: wfId, role: "coordinator" };
-      const ctx = executionContextFor({ harnessDir: harness }, identity);
-      const initialized = await readExecutionState({ harnessDir: harness });
-      await createExecutionWorkflow(ctx, {
-        entry: { id: wfId, type: "plan", started_at: "2026-12-25T00:00:00.000Z", dir: `workflows/${wfId}` },
-        operationId: "op-iso-1",
-        expected: initialized.token,
-        snapshot: {
-          schema_version: 1,
-          id: wfId,
-          type: "plan",
-          status: "running",
-          started_at: "2026-12-25T00:00:00.000Z",
-          updated_at: "2026-12-25T00:00:00.000Z",
-          plans: [],
-        } as never,
-      });
-
-      const result = await executeCommand("status.snapshot", { harness }, context(root));
-      expect(result.status).toBe("ok");
-      const data = result.data as {
-        execution: { workflows: Array<{ id: string; derived: { openMemos: number; attempts: number } }> };
-      };
-      expect(data.execution.workflows[0]?.derived).toEqual({ openMemos: 2, attempts: 3 });
-
-      // see packages/commands/src/families/status.ts: broken linked worktree .git marker makes resolveProcessHarnessDir throw; snapshot must convert it to a refusal.
-      const broken = path.join(root, "broken-worktree");
-      mkdirSync(broken, { recursive: true });
-      writeFileSync(path.join(broken, ".git"), "gitdir: /nonexistent-mstar-gitdir\n", "utf8");
-      const refused = await executeCommand("status.snapshot", {}, context(broken));
-      expect(refused).toMatchObject({ status: "refused", code: "coordination.not-in-git", exitCode: 1 });
-      if (refused.status === "refused") {
-        expect(String(refused.details?.recovery ?? "")).toContain("status snapshot");
-      }
-      assertClassifiedEnvelope(refused);
-    });
-  });
-
-  test("status.snapshot fallback recovery names status snapshot when store cannot be read", async () => {
     await withTempDir("status-snapshot-recovery-", async (root) => {
       const harness = path.join(root, ".mstar");
       mkdirSync(harness, { recursive: true });
@@ -632,6 +435,41 @@ describe("status command family", () => {
     });
   });
 
+  test("status.snapshot isolates corrupt sibling manifests, scopes memo ids per directory, skips packets/, and catches harness resolution throws", async () => {
+    await withTempDir("status-snapshot-qc-fixes-", async (root) => {
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
+      const harness = path.join(root, ".mstar");
+      const wfId = "wf-iso";
+      const wfDir = path.join(harness, "evidence", wfId);
+      seedVerification(harness, wfId, { goal: "Root goal", cp: "cp-1", verdict: "impl-drift", summary: "Root probe drifted", attemptId: "att-root" });
+      seedVerification(harness, wfId, { planId: "plan-a", goal: "Plan A goal", cp: "cp-a", verdict: "impl-drift", summary: "Plan A probe drifted", attemptId: "att-a" });
+      mkdirSync(path.join(wfDir, "packets", "steering"), { recursive: true });
+      writeFileSync(path.join(wfDir, "packets", "steering", "memo-pk.md"), "---\nmemo_id: memo-pk\nstatus: open\n---\n# Decoy Packets Memo\n", "utf8");
+      mkdirSync(path.join(wfDir, "plan-bad"), { recursive: true });
+      writeFileSync(path.join(wfDir, "plan-bad", "manifest.json"), "{corrupt-json", "utf8");
+      seedVerification(harness, wfId, { planId: "plan-b", goal: "Plan B goal", cp: "cp-b", verdict: "on-track", summary: "Plan B healthy", attemptId: "att-b" });
+
+      expect(inspectVerification({ harnessRoot: harness, workflowId: wfId }).open_memos).toEqual(["memo-001"]);
+      expect(inspectVerification({ harnessRoot: harness, workflowId: wfId, planId: "plan-a" }).open_memos).toEqual(["memo-001"]);
+      await seedWorkflow(harness, {
+        id: wfId, sessionId: "iso-coord", operationId: "op-iso-1",
+        snapshot: { schema_version: 1, id: wfId, type: "plan", status: "running", started_at: "2026-12-25T00:00:00.000Z", updated_at: "2026-12-25T00:00:00.000Z", plans: [] },
+      });
+      const result = await executeCommand("status.snapshot", { harness }, context(root));
+      expect(result.status).toBe("ok");
+      expect((result.data as { execution: { workflows: Array<{ derived: { openMemos: number; attempts: number } }> } }).execution.workflows[0]?.derived)
+        .toEqual({ openMemos: 2, attempts: 3 });
+
+      const broken = path.join(root, "broken-worktree");
+      mkdirSync(broken, { recursive: true });
+      writeFileSync(path.join(broken, ".git"), "gitdir: /nonexistent-mstar-gitdir\n", "utf8");
+      const refused = await executeCommand("status.snapshot", {}, context(broken));
+      expect(refused).toMatchObject({ status: "refused", code: "coordination.not-in-git", exitCode: 1 });
+      if (refused.status === "refused") expect(String(refused.details?.recovery ?? "")).toContain("status snapshot");
+      assertClassifiedEnvelope(refused);
+    });
+  });
+
   test("readActiveExecutionState skips closed terminal workflows that readExecutionState returns", async () => {
     await withTempDir("status-active-read-only-", async (root) => {
       const harness = path.join(root, ".mstar");
@@ -640,26 +478,12 @@ describe("status command family", () => {
       const writer = await openStore({ harnessDir: harness }, "write");
       try {
         const at = "2026-12-25T00:00:00.000Z";
-        writer.db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 2, null, ?, ?, ?)")
-          .run("wf-closed", JSON.stringify({ schema_version: 1, id: "wf-closed", type: "plan", status: "completed", started_at: at, updated_at: at, ended_at: at }), at, at);
-        writer.db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 3, null, ?, ?, ?)")
-          .run(
-            "wf-adopted",
-            JSON.stringify({
-              schema_version: 1,
-              id: "wf-adopted",
-              type: "plan",
-              status: "completed",
-              started_at: at,
-              updated_at: at,
-              lifecycle_adopted_at: at,
-              adopt_reason: "adopted fixture",
-              adoption_actor_session_id: "adopt-session",
-              adoption_operation_id: "adopt-op",
-            }),
-            at,
-            at,
-          );
+        const insert = writer.db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, ?, null, ?, ?, ?)");
+        insert.run("wf-closed", 2, JSON.stringify({ schema_version: 1, id: "wf-closed", type: "plan", status: "completed", started_at: at, updated_at: at, ended_at: at }), at, at);
+        insert.run("wf-adopted", 3, JSON.stringify({
+          schema_version: 1, id: "wf-adopted", type: "plan", status: "completed", started_at: at, updated_at: at,
+          lifecycle_adopted_at: at, adopt_reason: "adopted fixture", adoption_actor_session_id: "adopt-session", adoption_operation_id: "adopt-op",
+        }), at, at);
       } finally {
         writer.close();
       }
@@ -675,10 +499,9 @@ describe("status command family", () => {
       const snap = await executeCommand("status.snapshot", { harness }, context(root));
       expect(snap.status).toBe("ok");
       const serialized = JSON.stringify(snap);
-      expect(serialized).not.toContain("wf-closed");
-      expect(serialized).not.toContain("wf-adopted");
-      expect(serialized).not.toContain("terminalUnregistered");
-      expect(serialized).not.toContain("terminalAdoptions");
+      for (const secret of ["wf-closed", "wf-adopted", "terminalUnregistered", "terminalAdoptions"]) {
+        expect(serialized).not.toContain(secret);
+      }
     });
   });
 });

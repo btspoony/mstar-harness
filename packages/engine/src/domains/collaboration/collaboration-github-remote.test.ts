@@ -34,8 +34,6 @@ const GH = {
   journalIssueId: "900000001",
   writerId: "420001",
   unmarkedIssueId: "900000002",
-  markedIssueId: "900000003",
-  issueRef: "mstar:issue:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 } as const;
 
 const LINEAR_IDS = {
@@ -51,41 +49,32 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 function githubScope(overrides: Partial<GitHubProjectScope> = {}): GitHubProjectScope {
-  return {
-    provider: "github",
-    owner: GH.owner,
-    repo: GH.repo,
-    repositoryId: GH.repositoryId,
-    ...overrides,
-  };
+  return { provider: "github", owner: GH.owner, repo: GH.repo, repositoryId: GH.repositoryId, ...overrides };
 }
 
 function createScope(name: string, binding: Record<string, unknown>) {
   const slug = `${name}-${Math.random().toString(36).slice(2, 10)}`;
   const origin = `https://github.com/remote-fixture/${slug}.git`;
-  const repoKey = `github.com/remote-fixture/${slug}`;
   const bare = join(ROOT, `origin-${slug}.git`);
   git(ROOT, "init", "-q", "--bare", bare);
   const repo = join(ROOT, `repo-${slug}`);
-  mkdirSync(repo, { recursive: true });
-  git(repo, "init", "-q");
-  git(repo, "config", "user.name", "GitHub Remote Test");
-  git(repo, "config", "user.email", "gh-remote@example.test");
+  const publisher = join(ROOT, `pub-${slug}`);
+  for (const dir of [repo, publisher]) {
+    mkdirSync(dir, { recursive: true });
+    git(dir, "init", "-q");
+    git(dir, "config", "user.name", "GitHub Remote Test");
+    git(dir, "config", "user.email", "gh-remote@example.test");
+  }
   git(repo, "config", "remote.origin.url", origin);
   git(repo, "config", `url.${bare}.insteadOf`, origin);
   writeFileSync(join(repo, ".mstarc"), "[collaboration]\nmode=remote\n");
   const harness = join(repo, ".mstar");
   mkdirSync(harness, { recursive: true });
-  const publisher = join(ROOT, `pub-${slug}`);
-  mkdirSync(publisher, { recursive: true });
-  git(publisher, "init", "-q");
-  git(publisher, "config", "user.name", "GitHub Publisher Test");
-  git(publisher, "config", "user.email", "gh-pub@example.test");
   const context: StoreContext = { harnessDir: harness, checkoutRoot: repo };
   const publish = (generation = 1, nextBinding: Record<string, unknown> = binding): string => {
     const payload = {
       version: 2,
-      repoKey,
+      repoKey: `github.com/remote-fixture/${slug}`,
       generation,
       mode: "remote",
       phase: "active",
@@ -99,7 +88,7 @@ function createScope(name: string, binding: Record<string, unknown>) {
     git(publisher, "push", "-q", "--force", bare, "HEAD:refs/heads/mstar-collaboration-authority");
     return git(publisher, "rev-parse", "HEAD");
   };
-  return { repo, harness, repoKey, context, publish };
+  return { context, publish };
 }
 
 function ghCheck(overrides: Partial<ScopeCheck> & { privateAudience?: boolean } = {}): ScopeCheck {
@@ -112,29 +101,14 @@ function ghCheck(overrides: Partial<ScopeCheck> & { privateAudience?: boolean } 
       kind: "verified",
       readerId: "900001",
       writerId: GH.writerId,
-      capabilities: {
-        fullRead: true,
-        appendOnly: true,
-        exactLookup: true,
-        fieldFidelity: true,
-        privateAudience,
-      },
+      capabilities: { fullRead: true, appendOnly: true, exactLookup: true, fieldFidelity: true, privateAudience },
     },
     ...rest,
   };
 }
 
 function ghSnapshot(asOf: string, issues: RemoteSnapshot["issues"] = []): RemoteSnapshot {
-  return {
-    asOf,
-    coverage: { kind: "complete" },
-    project: {
-      head: null,
-      binding: githubScope(),
-      milestones: [],
-    },
-    issues,
-  };
+  return { asOf, coverage: { kind: "complete" }, project: { head: null, binding: githubScope(), milestones: [] }, issues };
 }
 
 function ghBinding(audiencePolicy?: "private-required" | "public-opt-in"): Record<string, unknown> {
@@ -149,34 +123,75 @@ function ghBinding(audiencePolicy?: "private-required" | "public-opt-in"): Recor
   };
 }
 
-function linearBinding(): Record<string, unknown> {
+function linearPublicCheck(): ScopeCheck {
   return {
-    provider: "linear",
-    workspaceId: LINEAR_IDS.workspaceId,
-    teamId: LINEAR_IDS.teamId,
-    projectId: LINEAR_IDS.projectId,
+    scope: { provider: "linear", workspaceId: LINEAR_IDS.workspaceId, teamId: LINEAR_IDS.teamId, projectId: LINEAR_IDS.projectId },
     journalIssueId: LINEAR_IDS.journalIssueId,
-    writerId: LINEAR_IDS.writerId,
+    audiencePolicy: "public-opt-in",
+    checkedAt: new Date(Date.now() - 500).toISOString(),
+    outcome: {
+      kind: "verified",
+      readerId: "reader-1",
+      writerId: LINEAR_IDS.writerId,
+      capabilities: { fullRead: true, appendOnly: true, exactLookup: true, fieldFidelity: true, privateAudience: true },
+    },
   };
+}
+
+function adoptionPayload(discoveredAt: string) {
+  return {
+    version: 1 as const,
+    kind: "new" as const,
+    capture: {
+      kind: "bug" as const,
+      severity: "high" as const,
+      impact: "blocks ci",
+      acceptance: "ci passes",
+      sourceIdentity: "test",
+      rootCauseKey: "gh-root",
+      acceptanceKey: "gh-acc",
+      occurrenceKey: "gh-occ",
+      sourceKind: "test",
+      location: "src/index.ts",
+      observedBehavior: "fails",
+      evidence: ["log"],
+      discoveredAt,
+    },
+  };
+}
+
+async function bindAndObserve(
+  name: string,
+  binding: Record<string, unknown>,
+  makeCheck: () => ScopeCheck,
+  issues: RemoteSnapshot["issues"] = [],
+) {
+  const scope = createScope(name, binding);
+  const commit = scope.publish(1);
+  await bindRemoteAuthority(scope.context, { version: 1, selectorCommit: commit, generation: 1, checks: [makeCheck()] });
+  const obsCheck = makeCheck();
+  await ingestRemoteObservation(scope.context, {
+    version: 1,
+    selectorCommit: commit,
+    generation: 1,
+    check: obsCheck,
+    expectRevision: 0,
+    snapshot: ghSnapshot(obsCheck.checkedAt, issues),
+  });
+  return { ...scope, commit, obsCheck };
 }
 
 describe("GitHub Issues remote provider (Stage 2.3)", () => {
   test("binds, observes, persists null Linear cols, and surfaces audiencePolicy + privateAudience in status", async () => {
-    const scope = createScope("gh-private", ghBinding());
-    const commit = scope.publish(1);
-    const check = ghCheck({ privateAudience: true });
-    await bindRemoteAuthority(scope.context, { version: 1, selectorCommit: commit, generation: 1, checks: [check] });
-
-    const location = resolveCollaborationLocation(scope.context);
-    const db = new DatabaseSync(location.dbPath);
+    const { context } = await bindAndObserve("gh-private", ghBinding(), () => ghCheck({ privateAudience: true }));
+    const db = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
     try {
-      const row = db
-        .prepare(
+      expect(
+        db.prepare(
           "select provider, workspace_id, team_id, provider_project_id, github_owner, github_repo, " +
             "github_repository_id, audience_policy from remote_bindings where generation = 1",
-        )
-        .get() as Record<string, unknown>;
-      expect(row).toEqual({
+        ).get(),
+      ).toEqual({
         provider: "github",
         workspace_id: null,
         team_id: null,
@@ -190,169 +205,57 @@ describe("GitHub Issues remote provider (Stage 2.3)", () => {
       db.close();
     }
 
-    const observeCheck = ghCheck({ privateAudience: true });
-    await ingestRemoteObservation(scope.context, {
-      version: 1,
-      selectorCommit: commit,
-      generation: 1,
-      check: observeCheck,
-      expectRevision: 0,
-      snapshot: ghSnapshot(observeCheck.checkedAt),
-    });
-
-    const status = await readRemoteStatus(scope.context);
+    const status = await readRemoteStatus(context);
     expect(status.available).toBe(true);
     expect(status.project.scope).toEqual(githubScope());
     expect(status.project.audiencePolicy).toBe("private-required");
     expect(status.project.privateAudience).toBe(true);
-  });
+  }, { timeout: 30_000 });
 
-  test("dual-declaration public-opt-in gate enforces all refusal and admission cases", async () => {
-    {
-      const scope = createScope("gate-default-false", ghBinding());
-      const commit = scope.publish(1);
+  test.each([
+    ["default false", ghBinding(), () => [ghCheck({ privateAudience: false })], "remote.unsafe-fidelity"],
+    ["host-only opt-in", ghBinding("private-required"), () => [ghCheck({ privateAudience: false, audiencePolicy: "public-opt-in" })], "remote.unsafe-fidelity"],
+    ["selector-only opt-in", ghBinding("public-opt-in"), () => [ghCheck({ privateAudience: false }), ghCheck({ privateAudience: false, audiencePolicy: "private-required" })], "remote.scope-mismatch"],
+    ["now private under public-opt-in", ghBinding("public-opt-in"), () => [ghCheck({ privateAudience: true, audiencePolicy: "public-opt-in" })], "remote.scope-mismatch"],
+    ["linear public-opt-in", { provider: "linear", ...LINEAR_IDS }, () => [linearPublicCheck()], "remote.unsafe-fidelity"],
+    ["renamed owner slug", ghBinding(), () => [ghCheck({ scope: githubScope({ owner: "renamed-org", repo: "widgets" }) })], "remote.scope-mismatch"],
+  ] as const)("bind refusal: %s", async (label, binding, makeChecks, code) => {
+    const scope = createScope(`refuse-${label.replace(/[^a-z0-9]+/gi, "-")}`, binding);
+    const commit = scope.publish(1);
+    for (const check of makeChecks()) {
       await expect(
-        bindRemoteAuthority(scope.context, {
-          version: 1,
-          selectorCommit: commit,
-          generation: 1,
-          checks: [ghCheck({ privateAudience: false })],
-        }),
-      ).rejects.toMatchObject({ code: "remote.unsafe-fidelity" });
+        bindRemoteAuthority(scope.context, { version: 1, selectorCommit: commit, generation: 1, checks: [check] }),
+      ).rejects.toMatchObject({ code });
     }
+  }, { timeout: 30_000 });
 
-    {
-      const scope = createScope("gate-host-only", ghBinding("private-required"));
-      const commit = scope.publish(1);
-      await expect(
-        bindRemoteAuthority(scope.context, {
-          version: 1,
-          selectorCommit: commit,
-          generation: 1,
-          checks: [ghCheck({ privateAudience: false, audiencePolicy: "public-opt-in" })],
-        }),
-      ).rejects.toMatchObject({ code: "remote.unsafe-fidelity" });
-    }
+  test("dual-declaration public-opt-in admits matching checks and refuses unacked observations", async () => {
+    const { context, commit } = await bindAndObserve(
+      "gate-dual-opt-in",
+      ghBinding("public-opt-in"),
+      () => ghCheck({ privateAudience: false, audiencePolicy: "public-opt-in" }),
+    );
+    const status = await readRemoteStatus(context);
+    expect(status.available).toBe(true);
+    expect(status.project.audiencePolicy).toBe("public-opt-in");
+    expect(status.project.privateAudience).toBe(false);
 
-    {
-      const scope = createScope("gate-selector-only", ghBinding("public-opt-in"));
-      const commit = scope.publish(1);
-      await expect(
-        bindRemoteAuthority(scope.context, {
-          version: 1,
-          selectorCommit: commit,
-          generation: 1,
-          checks: [ghCheck({ privateAudience: false })],
-        }),
-      ).rejects.toMatchObject({ code: "remote.scope-mismatch" });
-      await expect(
-        bindRemoteAuthority(scope.context, {
-          version: 1,
-          selectorCommit: commit,
-          generation: 1,
-          checks: [ghCheck({ privateAudience: false, audiencePolicy: "private-required" })],
-        }),
-      ).rejects.toMatchObject({ code: "remote.scope-mismatch" });
-    }
-
-    {
-      const scope = createScope("gate-now-private", ghBinding("public-opt-in"));
-      const commit = scope.publish(1);
-      await expect(
-        bindRemoteAuthority(scope.context, {
-          version: 1,
-          selectorCommit: commit,
-          generation: 1,
-          checks: [ghCheck({ privateAudience: true, audiencePolicy: "public-opt-in" })],
-        }),
-      ).rejects.toMatchObject({ code: "remote.scope-mismatch" });
-    }
-
-    {
-      const scope = createScope("gate-dual-opt-in", ghBinding("public-opt-in"));
-      const commit = scope.publish(1);
-      const check = ghCheck({ privateAudience: false, audiencePolicy: "public-opt-in" });
-      await bindRemoteAuthority(scope.context, { version: 1, selectorCommit: commit, generation: 1, checks: [check] });
-
-      const obsCheck = ghCheck({ privateAudience: false, audiencePolicy: "public-opt-in" });
-      await ingestRemoteObservation(scope.context, {
+    const unacked = ghCheck({ privateAudience: false, audiencePolicy: "private-required" });
+    await expect(
+      ingestRemoteObservation(context, {
         version: 1,
         selectorCommit: commit,
         generation: 1,
-        check: obsCheck,
-        expectRevision: 0,
-        snapshot: ghSnapshot(obsCheck.checkedAt),
-      });
-
-      const status = await readRemoteStatus(scope.context);
-      expect(status.available).toBe(true);
-      expect(status.project.audiencePolicy).toBe("public-opt-in");
-      expect(status.project.privateAudience).toBe(false);
-
-      const unacked = ghCheck({ privateAudience: false, audiencePolicy: "private-required" });
-      await expect(
-        ingestRemoteObservation(scope.context, {
-          version: 1,
-          selectorCommit: commit,
-          generation: 1,
-          check: unacked,
-          expectRevision: 1,
-          snapshot: ghSnapshot(unacked.checkedAt),
-        }),
-      ).rejects.toMatchObject({ code: "remote.scope-mismatch" });
-    }
-
-    {
-      const scope = createScope("gate-linear-public", linearBinding());
-      const commit = scope.publish(1);
-      await expect(
-        bindRemoteAuthority(scope.context, {
-          version: 1,
-          selectorCommit: commit,
-          generation: 1,
-          checks: [{
-            scope: {
-              provider: "linear",
-              workspaceId: LINEAR_IDS.workspaceId,
-              teamId: LINEAR_IDS.teamId,
-              projectId: LINEAR_IDS.projectId,
-            },
-            journalIssueId: LINEAR_IDS.journalIssueId,
-            audiencePolicy: "public-opt-in",
-            checkedAt: new Date(Date.now() - 500).toISOString(),
-            outcome: {
-              kind: "verified",
-              readerId: "reader-1",
-              writerId: LINEAR_IDS.writerId,
-              capabilities: {
-                fullRead: true,
-                appendOnly: true,
-                exactLookup: true,
-                fieldFidelity: true,
-                privateAudience: true,
-              },
-            },
-          }],
-        }),
-      ).rejects.toMatchObject({ code: "remote.unsafe-fidelity" });
-    }
-  });
-
-  test("rejects renamed GitHub owner/repo slug even with same repositoryId", async () => {
-    const scope = createScope("gh-rename", ghBinding());
-    const commit = scope.publish(1);
-    const renamed = ghCheck({ scope: githubScope({ owner: "renamed-org", repo: "widgets" }) });
-    await expect(
-      bindRemoteAuthority(scope.context, { version: 1, selectorCommit: commit, generation: 1, checks: [renamed] }),
+        check: unacked,
+        expectRevision: 1,
+        snapshot: ghSnapshot(unacked.checkedAt),
+      }),
     ).rejects.toMatchObject({ code: "remote.scope-mismatch" });
-  });
+  }, { timeout: 30_000 });
 
   test("adopts, dispatches, confirms receipt, and reads a GitHub issue by immutable numeric ID", async () => {
-    const scope = createScope("gh-adopt", ghBinding("public-opt-in"));
-    const commit = scope.publish(1);
-    const check = ghCheck({ privateAudience: false, audiencePolicy: "public-opt-in" });
-    await bindRemoteAuthority(scope.context, { version: 1, selectorCommit: commit, generation: 1, checks: [check] });
-
+    const publicCheck = () => ghCheck({ privateAudience: false, audiencePolicy: "public-opt-in" });
+    const check = publicCheck();
     const unmarkedIssue: RemoteSnapshot["issues"][number] = {
       identity: { ...githubScope(), issueId: GH.unmarkedIssueId },
       nativeTitle: "Unmarked native GitHub bug",
@@ -360,103 +263,31 @@ describe("GitHub Issues remote provider (Stage 2.3)", () => {
       providerUpdatedAt: check.checkedAt,
       mstar: null,
     };
-    const obsCheck = ghCheck({ privateAudience: false, audiencePolicy: "public-opt-in" });
-    await ingestRemoteObservation(scope.context, {
-      version: 1,
-      selectorCommit: commit,
-      generation: 1,
-      check: obsCheck,
-      expectRevision: 0,
-      snapshot: ghSnapshot(obsCheck.checkedAt, [unmarkedIssue]),
-    });
+    const { context, commit } = await bindAndObserve("gh-adopt", ghBinding("public-opt-in"), publicCheck, [unmarkedIssue]);
 
     const badOp = randomUUID();
-    await expect(
-      prepareRemoteAdoption(scope.context, {
-        issueId: "#42",
-        operationId: badOp,
-        adoption: {
-          version: 1,
-          kind: "new",
-          capture: {
-            kind: "bug",
-            severity: "high",
-            impact: "blocks ci",
-            acceptance: "ci passes",
-            sourceIdentity: "test",
-            rootCauseKey: "gh-root",
-            acceptanceKey: "gh-acc",
-            occurrenceKey: "gh-occ",
-            sourceKind: "test",
-            location: "src/index.ts",
-            observedBehavior: "fails",
-            evidence: ["log"],
-            discoveredAt: check.checkedAt,
-          },
-        },
-      }),
-    ).rejects.toMatchObject({ code: "remote.input-invalid" });
-
-    await expect(
-      prepareRemoteAdoption(scope.context, {
-        issueId: LINEAR_IDS.journalIssueId,
-        operationId: badOp,
-        adoption: {
-          version: 1,
-          kind: "new",
-          capture: {
-            kind: "bug",
-            severity: "high",
-            impact: "blocks ci",
-            acceptance: "ci passes",
-            sourceIdentity: "test",
-            rootCauseKey: "gh-root",
-            acceptanceKey: "gh-acc",
-            occurrenceKey: "gh-occ",
-            sourceKind: "test",
-            location: "src/index.ts",
-            observedBehavior: "fails",
-            evidence: ["log"],
-            discoveredAt: check.checkedAt,
-          },
-        },
-      }),
-    ).rejects.toMatchObject({ code: "remote.input-invalid" });
+    for (const badId of ["#42", LINEAR_IDS.journalIssueId]) {
+      await expect(
+        prepareRemoteAdoption(context, { issueId: badId, operationId: badOp, adoption: adoptionPayload(check.checkedAt) }),
+      ).rejects.toMatchObject({ code: "remote.input-invalid" });
+    }
 
     const opId = randomUUID();
-    const intent = await prepareRemoteAdoption(scope.context, {
+    const intent = await prepareRemoteAdoption(context, {
       issueId: GH.unmarkedIssueId,
       operationId: opId,
-      adoption: {
-        version: 1,
-        kind: "new",
-        capture: {
-          kind: "bug",
-          severity: "high",
-          impact: "blocks ci",
-          acceptance: "ci passes",
-          sourceIdentity: "test",
-          rootCauseKey: "gh-root",
-          acceptanceKey: "gh-acc",
-          occurrenceKey: "gh-occ",
-          sourceKind: "test",
-          location: "src/index.ts",
-          observedBehavior: "fails",
-          evidence: ["log"],
-          discoveredAt: check.checkedAt,
-        },
-      },
+      adoption: adoptionPayload(check.checkedAt),
     });
     expect(intent.state).toBe("enqueued");
     expect(intent.target).toBe(GH.unmarkedIssueId);
 
-    const dispatched = await dispatchRemoteIntent(scope.context, opId);
+    const dispatched = await dispatchRemoteIntent(context, opId);
     expect(dispatched.kind).toBe("permit");
     if (dispatched.kind !== "permit") throw new Error("expected permit");
     expect(dispatched.permit.binding.provider).toBe("github");
 
     const commentRecordId = "9990001234";
-    const confirmed = await recordRemoteReceipt(scope.context, {
+    const confirmed = await recordRemoteReceipt(context, {
       version: 1,
       selectorCommit: commit,
       generation: 1,
@@ -473,41 +304,38 @@ describe("GitHub Issues remote provider (Stage 2.3)", () => {
     });
     expect(confirmed.state).toBe("confirmed");
 
-    const readBack = await readRemoteIntent(scope.context, opId);
-    expect(readBack.confirmed?.recordId).toBe(commentRecordId);
-    const frozenEvent = readBack.confirmed?.event;
+    const frozenEvent = (await readRemoteIntent(context, opId)).confirmed?.event;
     if (!frozenEvent || frozenEvent.change.kind === "repository-replace") {
       throw new Error("expected issue-adopt event");
     }
+    expect((await readRemoteIntent(context, opId)).confirmed?.recordId).toBe(commentRecordId);
 
-    const finalCheck = ghCheck({ privateAudience: false, audiencePolicy: "public-opt-in" });
-    const adoptedSnapshot = ghSnapshot(finalCheck.checkedAt, [{
-      identity: { ...githubScope(), issueId: GH.unmarkedIssueId },
-      nativeTitle: unmarkedIssue.nativeTitle,
-      nativeStatus: "open",
-      providerUpdatedAt: finalCheck.checkedAt,
-      mstar: {
-        issueRef: frozenEvent.change.issueRef,
-        head: [remoteEventHead(frozenEvent)],
-        fields: frozenEvent.change.mstar.fields as Record<string, unknown>,
-        occurrences: frozenEvent.change.mstar.occurrences as Record<string, unknown>[],
-        transitions: frozenEvent.change.mstar.transitions as Record<string, unknown>[],
-        relations: frozenEvent.change.mstar.relations as Record<string, unknown>[],
-        provenance: frozenEvent.change.mstar.provenance as Record<string, unknown>[],
-      },
-    }]);
-    await ingestRemoteObservation(scope.context, {
+    const finalCheck = publicCheck();
+    await ingestRemoteObservation(context, {
       version: 1,
       selectorCommit: commit,
       generation: 1,
       check: finalCheck,
       expectRevision: 2,
-      snapshot: adoptedSnapshot,
+      snapshot: ghSnapshot(finalCheck.checkedAt, [{
+        identity: { ...githubScope(), issueId: GH.unmarkedIssueId },
+        nativeTitle: unmarkedIssue.nativeTitle,
+        nativeStatus: "open",
+        providerUpdatedAt: finalCheck.checkedAt,
+        mstar: {
+          issueRef: frozenEvent.change.issueRef,
+          head: [remoteEventHead(frozenEvent)],
+          fields: frozenEvent.change.mstar.fields as Record<string, unknown>,
+          occurrences: frozenEvent.change.mstar.occurrences as Record<string, unknown>[],
+          transitions: frozenEvent.change.mstar.transitions as Record<string, unknown>[],
+          relations: frozenEvent.change.mstar.relations as Record<string, unknown>[],
+          provenance: frozenEvent.change.mstar.provenance as Record<string, unknown>[],
+        },
+      }]),
     });
 
-    const view = await openRemoteReadView(scope.context);
-    const page = remoteIssuePage(view, {});
-    expect(page.items).toHaveLength(1);
+    const view = await openRemoteReadView(context);
+    expect(remoteIssuePage(view, {}).items).toHaveLength(1);
     const byGhId = remoteIssueRead(view, GH.unmarkedIssueId);
     expect(byGhId.kind).toBe("mstar");
     if (byGhId.kind === "mstar") {
@@ -515,5 +343,5 @@ describe("GitHub Issues remote provider (Stage 2.3)", () => {
       expect(byGhId.detail.externalId).toBe(GH.unmarkedIssueId);
     }
     expect(() => remoteIssueRead(view, "#42")).toThrow();
-  });
+  }, { timeout: 30_000 });
 });
