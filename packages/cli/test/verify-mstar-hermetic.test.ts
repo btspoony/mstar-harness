@@ -113,6 +113,23 @@ function runCli(
   return { exitCode: proc.status ?? 1, stdout, stderr, envelope };
 }
 
+function mustCli(
+  cwd: string,
+  home: string,
+  args: string[],
+  extraEnv?: Record<string, string | undefined>,
+): CliRun {
+  const res = runCli(cwd, home, args, extraEnv);
+  expect(res.exitCode, res.stderr || res.stdout).toBe(0);
+  return res;
+}
+
+function commitFiles(repo: string, home: string, files: Record<string, string>, message: string): void {
+  writeFiles(repo, files);
+  git(repo, ["add", "-A"], home);
+  git(repo, ["commit", "-q", "-m", message], home);
+}
+
 function runWriteGate(
   cwd: string,
   home: string,
@@ -270,11 +287,9 @@ describe("verify-mstar hermetic E2E journeys", () => {
       git(repo, ["add", "-A"], home);
       git(repo, ["commit", "-q", "-m", "init"], home);
 
-      const initHarness = runCli(repo, home, ["harness", "init", repo]);
-      expect(initHarness.exitCode, initHarness.stderr || initHarness.stdout).toBe(0);
+      mustCli(repo, home, ["harness", "init", repo]);
 
-      const initStore = runCli(repo, home, ["store", "init", "--harness", harness]);
-      expect(initStore.exitCode, initStore.stderr || initStore.stdout).toBe(0);
+      mustCli(repo, home, ["store", "init", "--harness", harness]);
       expect(existsSync(join(harness, "store.db"))).toBe(true);
 
       const planId = "hermetic-j1-plan";
@@ -283,7 +298,7 @@ describe("verify-mstar hermetic E2E journeys", () => {
         [`.mstar/plans/${planId}.md`]: planFrontMatter(planId, "# Hermetic Journey 1\n"),
       });
 
-      const planRun = runCli(repo, home, [
+      mustCli(repo, home, [
         "plan",
         "run",
         "--plan-file",
@@ -301,9 +316,8 @@ describe("verify-mstar hermetic E2E journeys", () => {
         "--harness",
         harness,
       ]);
-      expect(planRun.exitCode, planRun.stderr || planRun.stdout).toBe(0);
 
-      const lockRes = runCli(repo, home, [
+      mustCli(repo, home, [
         "verify",
         "lock-tests",
         "--paths",
@@ -313,7 +327,6 @@ describe("verify-mstar hermetic E2E journeys", () => {
         "--harness",
         harness,
       ]);
-      expect(lockRes.exitCode, lockRes.stderr || lockRes.stdout).toBe(0);
 
       const lockedTarget = join(repo, lockedRel);
       const writePayload = {
@@ -330,7 +343,7 @@ describe("verify-mstar hermetic E2E journeys", () => {
       expect(blockedGate.stdout).toBe("");
       expect(blockedGate.stderr).toContain("mstar verify unlock-tests");
 
-      const unlockRes = runCli(repo, home, [
+      mustCli(repo, home, [
         "verify",
         "unlock-tests",
         "--paths",
@@ -342,7 +355,6 @@ describe("verify-mstar hermetic E2E journeys", () => {
         "--harness",
         harness,
       ]);
-      expect(unlockRes.exitCode, unlockRes.stderr || unlockRes.stdout).toBe(0);
 
       const manifest = JSON.parse(readFileSync(join(harness, "locked-paths.json"), "utf8")) as {
         paths: string[];
@@ -362,7 +374,7 @@ describe("verify-mstar hermetic E2E journeys", () => {
       expect(allowedGate.exitCode, allowedGate.stderr).toBe(0);
 
       const proof = "Exits non-zero if the built CLI fails to print usage metadata";
-      const journeyRes = runCli(repo, home, [
+      const journeyRes = mustCli(repo, home, [
         "verify",
         "journey",
         "--workflow",
@@ -376,14 +388,13 @@ describe("verify-mstar hermetic E2E journeys", () => {
         "--harness",
         harness,
       ]);
-      expect(journeyRes.exitCode, journeyRes.stderr || journeyRes.stdout).toBe(0);
       expect(journeyRes.envelope?.data).toMatchObject({
         scenario: "cli-store-tamper-lock",
         outcome: "passed",
         ability_to_fail: proof,
       });
 
-      const statusRes = runCli(repo, home, [
+      const statusRes = mustCli(repo, home, [
         "verify",
         "status",
         "--workflow",
@@ -391,7 +402,6 @@ describe("verify-mstar hermetic E2E journeys", () => {
         "--harness",
         harness,
       ]);
-      expect(statusRes.exitCode, statusRes.stderr || statusRes.stdout).toBe(0);
       expect(statusRes.stdout).toContain("cli-store-tamper-lock");
       expect(statusRes.stdout).toContain(proof);
 
@@ -435,11 +445,7 @@ describe("verify-mstar hermetic E2E journeys", () => {
       const baseSha = git(repo, ["rev-parse", "HEAD"], home);
 
       git(repo, ["checkout", "-q", "-b", "bad-hygiene"], home);
-      writeFiles(repo, {
-        "packages/core/src/service.test.ts": 'vi.mock("./dep");\nexport const bad = 1;\n',
-      });
-      git(repo, ["add", "-A"], home);
-      git(repo, ["commit", "-q", "-m", "add hygiene violations"], home);
+      commitFiles(repo, home, { "packages/core/src/service.test.ts": 'vi.mock("./dep");\nexport const bad = 1;\n' }, "add hygiene violations");
 
       const hygieneFail = runCli(repo, home, ["lint", "--type", "test-hygiene", "--diff-base", baseSha]);
       expect(hygieneFail.exitCode).toBe(1);
@@ -449,88 +455,44 @@ describe("verify-mstar hermetic E2E journeys", () => {
 
       git(repo, ["checkout", "-q", "main"], home);
       git(repo, ["checkout", "-q", "-b", "clean-hygiene"], home);
-      writeFiles(repo, {
+      commitFiles(repo, home, {
         "packages/core/src/invariants/math.test.ts": "export const invariantOk = true;\n",
         "test/service.contract.test.ts": "export const contractOk = true;\n",
-      });
-      git(repo, ["add", "-A"], home);
-      git(repo, ["commit", "-q", "-m", "add clean contract and invariant tests"], home);
-
-      const hygienePass = runCli(repo, home, ["lint", "--type", "test-hygiene", "--diff-base", baseSha]);
-      expect(hygienePass.exitCode, hygienePass.stderr || hygienePass.stdout).toBe(0);
+      }, "add clean contract and invariant tests");
+      mustCli(repo, home, ["lint", "--type", "test-hygiene", "--diff-base", baseSha]);
 
       git(repo, ["checkout", "-q", "main"], home);
       git(repo, ["checkout", "-q", "-b", "locked-edit"], home);
-      writeFiles(repo, {
-        "test/locked.test.ts": "export const locked = 2;\n",
-      });
-      git(repo, ["add", "-A"], home);
-      git(repo, ["commit", "-q", "-m", "edit locked file"], home);
+      commitFiles(repo, home, { "test/locked.test.ts": "export const locked = 2;\n" }, "edit locked file");
 
       const lockedFail = runCli(repo, home, ["lint", "--type", "locked-paths", "--diff-base", baseSha]);
       expect(lockedFail.exitCode).toBe(1);
       expect(lockedFail.envelope?.code).toBe("lint.locked-paths.modified");
       expect(recoveryText(lockedFail.envelope)).toContain("mstar verify unlock-tests");
 
-      const unlock = runCli(repo, home, [
-        "verify",
-        "unlock-tests",
-        "--paths",
-        "test/locked.test.ts",
-        "--reason",
-        "approved contract revision",
-        "--actor",
-        "hermetic-owner",
-        "--harness",
-        harness,
+      mustCli(repo, home, [
+        "verify", "unlock-tests", "--paths", "test/locked.test.ts",
+        "--reason", "approved contract revision", "--actor", "hermetic-owner", "--harness", harness,
       ]);
-      expect(unlock.exitCode, unlock.stderr || unlock.stdout).toBe(0);
       git(repo, ["add", ".mstar/locked-paths.json"], home);
       git(repo, ["commit", "-q", "-m", "record unlock"], home);
-
-      const lockedPass = runCli(repo, home, ["lint", "--type", "locked-paths", "--diff-base", baseSha]);
-      expect(lockedPass.exitCode, lockedPass.stderr || lockedPass.stdout).toBe(0);
+      mustCli(repo, home, ["lint", "--type", "locked-paths", "--diff-base", baseSha]);
 
       git(repo, ["checkout", "-q", "main"], home);
       git(repo, ["checkout", "-q", "-b", "arch-edit"], home);
-      writeFiles(repo, {
-        "packages/a/src/index.ts": 'import { b } from "../../b/src/dep.js";\nexport const a = b;\n',
-      });
-      git(repo, ["add", "-A"], home);
-      git(repo, ["commit", "-q", "-m", "introduce forbidden import"], home);
+      for (const [specifier, message] of [
+        ["../../b/src/dep.js", "introduce forbidden import"],
+        ["@mstar-harness/commands", "introduce forbidden bare package import"],
+        ["@mstar-harness/commands/lazy", "introduce forbidden package subpath import"],
+      ] as const) {
+        commitFiles(repo, home, { "packages/a/src/index.ts": `import { x } from "${specifier}";\nexport const a = x;\n` }, message);
+        const archFail = runCli(repo, home, ["lint", "--type", "arch-boundary", "--diff-base", baseSha]);
+        expect(archFail.exitCode).toBe(1);
+        expect(archFail.envelope?.code).toBe("lint.arch-boundary.forbidden-import");
+      }
 
-      const archFail = runCli(repo, home, ["lint", "--type", "arch-boundary", "--diff-base", baseSha]);
-      expect(archFail.exitCode).toBe(1);
-      expect(archFail.envelope?.code).toBe("lint.arch-boundary.forbidden-import");
-
-      writeFiles(repo, {
-        "packages/a/src/index.ts": 'import { x } from "@mstar-harness/commands";\nexport const a = x;\n',
-      });
-      git(repo, ["add", "-A"], home);
-      git(repo, ["commit", "-q", "-m", "introduce forbidden bare package import"], home);
-
-      const archPkgBareFail = runCli(repo, home, ["lint", "--type", "arch-boundary", "--diff-base", baseSha]);
-      expect(archPkgBareFail.exitCode).toBe(1);
-      expect(archPkgBareFail.envelope?.code).toBe("lint.arch-boundary.forbidden-import");
-
-      writeFiles(repo, {
-        "packages/a/src/index.ts": 'import { x } from "@mstar-harness/commands/lazy";\nexport const a = x;\n',
-      });
-      git(repo, ["add", "-A"], home);
-      git(repo, ["commit", "-q", "-m", "introduce forbidden package subpath import"], home);
-
-      const archPkgSubpathFail = runCli(repo, home, ["lint", "--type", "arch-boundary", "--diff-base", baseSha]);
-      expect(archPkgSubpathFail.exitCode).toBe(1);
-      expect(archPkgSubpathFail.envelope?.code).toBe("lint.arch-boundary.forbidden-import");
-
-      writeFiles(repo, {
-        "packages/a/src/index.ts": "export const a = 3;\n",
-      });
-      git(repo, ["add", "-A"], home);
-      git(repo, ["commit", "-q", "-m", "remove forbidden import"], home);
-
-      const archPass = runCli(repo, home, ["lint", "--type", "arch-boundary", "--diff-base", baseSha]);
-      expect(archPass.exitCode, archPass.stderr || archPass.stdout).toBe(0);
+      commitFiles(repo, home, { "packages/a/src/index.ts": "export const a = 3;\n" }, "remove forbidden import");
+      mustCli(repo, home, ["lint", "--type", "arch-boundary", "--diff-base", baseSha]);
     },
     JOURNEY_TIMEOUT_MS,
   );
@@ -543,10 +505,8 @@ describe("verify-mstar hermetic E2E journeys", () => {
       writeFixtureRepoId(repo);
       git(repo, ["commit", "-q", "--allow-empty", "-m", "init"], home);
 
-      const initHarness = runCli(repo, home, ["harness", "init", repo]);
-      expect(initHarness.exitCode, initHarness.stderr || initHarness.stdout).toBe(0);
-      const initStore = runCli(repo, home, ["store", "init", "--harness", harness]);
-      expect(initStore.exitCode, initStore.stderr || initStore.stdout).toBe(0);
+      mustCli(repo, home, ["harness", "init", repo]);
+      mustCli(repo, home, ["store", "init", "--harness", harness]);
 
       for (const dir of ["notes", "iterations", "evidence"]) {
         mkdirSync(join(harness, dir), { recursive: true });

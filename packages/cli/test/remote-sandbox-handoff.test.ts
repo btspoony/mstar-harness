@@ -387,70 +387,65 @@ describe("remote handoff", () => {
     ]);
   }, 90_000);
 
-  test("remote handoff: a lost Git copy is named while the provider record survives", () => {
-    const fixture = host("git-loss");
+  test.each([
+    {
+      title: "remote handoff: a lost Git copy is named while the provider record survives",
+      name: "git-loss",
+      mutate: (s: HandoffSource) => {
+        fixtureGit(s.bare, ["update-ref", "-d", `refs/heads/${TRACKED_BRANCH}`]);
+        fixtureGit(s.bare, ["prune", "--expire=now"]);
+      },
+      expected: { provider: "present", git: "absent", missing: ["git"], recovered: ["provider"], recoverable: false, throwB: true },
+    },
+    {
+      title: "remote handoff: a deleted branch whose objects survive keeps Git survival unknown",
+      name: "git-dangling",
+      mutate: (s: HandoffSource) => {
+        fixtureGit(s.bare, ["update-ref", "-d", `refs/heads/${TRACKED_BRANCH}`]);
+      },
+      expected: { provider: "present", git: "unknown", missing: ["git"], recovered: ["provider"], recoverable: null, throwB: false },
+    },
+    {
+      title: "remote handoff: a result kept only on another ref is not a tracked-branch handoff",
+      name: "git-unrelated-ref",
+      mutate: (s: HandoffSource) => {
+        fixtureGit(s.bare, ["update-ref", "refs/heads/kept-result", s.commit]);
+        fixtureGit(s.bare, ["update-ref", "-d", `refs/heads/${TRACKED_BRANCH}`]);
+      },
+      expected: { provider: "present", git: "surviving", missing: ["git"], recovered: ["provider"], recoverable: true, throwB: true },
+    },
+    {
+      title: "remote handoff: losing both durable copies is irrecoverable",
+      name: "both-loss",
+      mutate: (s: HandoffSource) => {
+        s.fixture.discardEffects(OPERATION);
+        fixtureGit(s.bare, ["update-ref", "-d", `refs/heads/${TRACKED_BRANCH}`]);
+        fixtureGit(s.bare, ["prune", "--expire=now"]);
+      },
+      expected: { provider: "absent", git: "absent", missing: ["provider", "git"], recovered: [], recoverable: false, throwB: true },
+    },
+    {
+      title: "remote handoff: an unreachable Git source reports unknown survival, never a proven loss",
+      name: "git-unknown",
+      mutate: (s: HandoffSource) => {
+        rmSync(s.bare, { recursive: true, force: true });
+      },
+      expected: { provider: "present", git: "unknown", missing: ["git"], recovered: ["provider"], recoverable: null, throwB: false },
+    },
+  ] as const)("$title", { timeout: 90_000 }, ({ name, mutate, expected }) => {
+    const fixture = host(name);
     const source = handoffFromA(fixture);
-    fixtureGit(source.bare, ["update-ref", "-d", `refs/heads/${TRACKED_BRANCH}`]);
-    fixtureGit(source.bare, ["prune", "--expire=now"]);
-    expect(providerSource(fixture, source.record)).toBe("present");
-    expect(gitSource(source.bare, source.commit)).toBe("absent");
+    mutate(source);
+    expect(providerSource(fixture, source.record)).toBe(expected.provider);
+    expect(gitSource(source.bare, source.commit)).toBe(expected.git);
     expect(
       handoffReport({ provider: providerSource(fixture, source.record), git: gitSource(source.bare, source.commit) }),
-    ).toEqual({ code: "remote.handoff-unavailable", missing: ["git"], recovered: ["provider"], recoverable: false });
-    expect(() => fixture.sandbox("b")).toThrow();
-  }, 90_000);
-
-  test("remote handoff: a deleted branch whose objects survive keeps Git survival unknown", () => {
-    const fixture = host("git-dangling");
-    const source = handoffFromA(fixture);
-    fixtureGit(source.bare, ["update-ref", "-d", `refs/heads/${TRACKED_BRANCH}`]);
-    expect(gitSource(source.bare, source.commit)).toBe("unknown");
-    expect(providerSource(fixture, source.record)).toBe("present");
-    expect(
-      handoffReport({ provider: providerSource(fixture, source.record), git: gitSource(source.bare, source.commit) }),
-    ).toEqual({ code: "remote.handoff-unavailable", missing: ["git"], recovered: ["provider"], recoverable: null });
-  }, 90_000);
-
-  test("remote handoff: a result kept only on another ref is not a tracked-branch handoff", () => {
-    const fixture = host("git-unrelated-ref");
-    const source = handoffFromA(fixture);
-    fixtureGit(source.bare, ["update-ref", "refs/heads/kept-result", source.commit]);
-    fixtureGit(source.bare, ["update-ref", "-d", `refs/heads/${TRACKED_BRANCH}`]);
-    expect(providerSource(fixture, source.record)).toBe("present");
-    expect(gitSource(source.bare, source.commit)).toBe("surviving");
-    expect(
-      handoffReport({ provider: providerSource(fixture, source.record), git: gitSource(source.bare, source.commit) }),
-    ).toEqual({ code: "remote.handoff-unavailable", missing: ["git"], recovered: ["provider"], recoverable: true });
-    expect(() => fixture.sandbox("b")).toThrow();
-  }, 90_000);
-
-  test("remote handoff: losing both durable copies is irrecoverable", () => {
-    const fixture = host("both-loss");
-    const source = handoffFromA(fixture);
-    fixture.discardEffects(OPERATION);
-    fixtureGit(source.bare, ["update-ref", "-d", `refs/heads/${TRACKED_BRANCH}`]);
-    fixtureGit(source.bare, ["prune", "--expire=now"]);
-    const report = handoffReport({
-      provider: providerSource(fixture, source.record),
-      git: gitSource(source.bare, source.commit),
-    });
-    expect(report).toEqual({
+    ).toEqual({
       code: "remote.handoff-unavailable",
-      missing: ["provider", "git"],
-      recovered: [],
-      recoverable: false,
+      missing: [...expected.missing],
+      recovered: [...expected.recovered],
+      recoverable: expected.recoverable,
     });
-    expect(() => fixture.sandbox("b")).toThrow();
-  }, 90_000);
-
-  test("remote handoff: an unreachable Git source reports unknown survival, never a proven loss", () => {
-    const fixture = host("git-unknown");
-    const source = handoffFromA(fixture);
-    rmSync(source.bare, { recursive: true, force: true });
-    expect(providerSource(fixture, source.record)).toBe("present");
-    expect(gitSource(source.bare, source.commit)).toBe("unknown");
-    expect(
-      handoffReport({ provider: providerSource(fixture, source.record), git: gitSource(source.bare, source.commit) }),
-    ).toEqual({ code: "remote.handoff-unavailable", missing: ["git"], recovered: ["provider"], recoverable: null });
-  }, 90_000);
+    if (expected.throwB) expect(() => fixture.sandbox("b")).toThrow();
+  });
 });
