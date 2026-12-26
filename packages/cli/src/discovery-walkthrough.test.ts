@@ -37,7 +37,7 @@ import { GROUP_IDS as ITERATION_WORKFLOW_IDS } from "./navigation-fixtures/itera
 import { GROUP_IDS as STORE_COLLABORATION_IDS } from "./navigation-fixtures/store-collaboration.test.js";
 import { GROUP_IDS as SDD_REVIEW_PROCESS_IDS } from "./navigation-fixtures/sdd-review-process.test.js";
 import { GROUP_IDS as VIEW_IDS } from "./navigation-fixtures/view.test.js";
-import { GROUP_IDS as ARTIFACT_IDS } from "./navigation-fixtures/artifact.test.js";
+import { GROUP_IDS as ARTIFACT_IDS } from "./navigation-fixtures/artifact-fixtures.test.js";
 
 const WORKFLOW_ID = "p-walk";
 
