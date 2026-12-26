@@ -149,6 +149,7 @@ function makeBundleFixture(role: "owner-full" | "blind-verifier" = "owner-full")
   const evidence = join(root, "ev");
   writeTree(anchor, {
     "goal-contract.md": "# Goal\nShip the portable bundle.\n",
+    "screenshot.png": "png-bundle",
     "prototypes/p.html": "<!doctype html><html><body>proto</body></html>\n",
   });
   writeTree(evidence, { "base/check.txt": "base evidence\n" });
@@ -496,6 +497,36 @@ describe("artifact bundle mode", () => {
     expectNoStoreDb(fixture.root);
   });
 
+  test("serves bundle documents and image assets from canonicalized temporary roots", async () => {
+    const fixture = makeBundleFixture();
+    const harnessDir = makeHarness();
+    const session = await openViewSession(running, {
+      harnessDir,
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+      bundle: fixture.bundlePath,
+    });
+    const packets = packetsOf(await sessionRequest(session, { path: "/api/packets" }));
+    const bundleRel = String(field(packets[0], "relPath"));
+    expect(bundleRel.length).toBeGreaterThan(0);
+
+    const docRes = await sessionRequest(session, {
+      path: `/api/document?root=evidence&relPath=${encodeURIComponent(`${bundleRel}/anchor/goal-contract.md`)}`,
+    });
+    expect(docRes.status).toBe(200);
+    expect(field(parseJson(docRes.body), "document")).toBeDefined();
+    expect(docRes.body).toContain("Ship the portable bundle.");
+
+    const imageRes = await sessionRequest(session, {
+      path: `/view/evidence/${encodeURIComponent(bundleRel)}/anchor/screenshot.png`,
+    });
+    expect(imageRes.status).toBe(200);
+    expect(imageRes.body).toBe("png-bundle");
+
+    expectNoStoreDb(harnessDir);
+  });
+
   test("returns 404 view.not-found for /api/bundle outside bundle mode", async () => {
     const session = await openViewSession(running, { harnessDir: makeHarness(), port: 0, bind: "127.0.0.1", lang: "en" });
     const res = await sessionRequest(session, { path: "/api/bundle" });
@@ -839,5 +870,28 @@ describe("capabilities metadata", () => {
     expect(field(capabilities, "milestones")).toBe(false);
     expect(field(capabilities, "collaboration")).toBe(false);
     expectNoStoreDb(harnessDir);
+  });
+});
+
+describe("target deeplink member files", () => {
+  test("serves a member file path under --target and still refuses a foreign packet deeplink", async () => {
+    const harnessDir = makeHarness();
+    writeFile(harnessDir, "notes/2026-12-23/other/goal-contract.md", "# Other Packet\n");
+    const session = await openViewSession(running, {
+      harnessDir,
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+      target: "notes:2026-12-23/demo",
+      file: "goal-contract.md",
+    });
+
+    const member = await sessionRequest(session, { path: "/p/notes/2026-12-23/demo/goal-contract.md" });
+    expect(member.status).toBe(200);
+    expect(member.body).toContain('data-ms-locked="1"');
+
+    const foreign = await sessionRequest(session, { path: "/p/notes/2026-12-23/other" });
+    expect(foreign.status).toBe(403);
+    expect(field(field(parseJson(foreign.body), "refusal"), "code")).toBe("view.target-out-of-scope");
   });
 });

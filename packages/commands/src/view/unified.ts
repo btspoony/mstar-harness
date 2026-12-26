@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -193,6 +193,10 @@ export function openArtifactBundle(bundlePath: string, deps: OpenArtifactBundleD
     mkdirSync(roots.notes, { recursive: true });
     mkdirSync(roots.iterations, { recursive: true });
     mkdirSync(roots.evidence, { recursive: true });
+    // Canonicalize so the engine's realpath-based root jail matches macOS /var vs /private/var paths.
+    roots.notes = realpathSync(roots.notes);
+    roots.iterations = realpathSync(roots.iterations);
+    roots.evidence = realpathSync(roots.evidence);
     const unpacked = (deps.unpack ?? unpackArtifactBundle)(
       bundlePath,
       join(roots.evidence, bundleDirName(verified.manifest.bundleId)),

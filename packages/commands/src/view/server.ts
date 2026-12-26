@@ -877,7 +877,12 @@ function createViewHandler(
         sendRefusal(res, makeRefusal(403, "view.out-of-root", pathname, "deeplink path is invalid", "open a packet deeplink from the workbench URL"));
         return;
       }
-      if (targetLock && (parsedDeeplink.root !== targetLock.root || parsedDeeplink.relPath !== targetLock.relPath)) {
+      if (
+        targetLock &&
+        (parsedDeeplink.root !== targetLock.root ||
+          (parsedDeeplink.relPath !== targetLock.relPath &&
+            !isTargetMember(targetLock, parsedDeeplink.root, parsedDeeplink.relPath)))
+      ) {
         sendRefusal(res, targetOutOfScopeRefusal(pathname, "deeplink path is outside the active --target selection"));
         return;
       }
