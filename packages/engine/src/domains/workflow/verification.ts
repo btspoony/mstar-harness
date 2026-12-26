@@ -1031,11 +1031,17 @@ function inspectObservationFile(
   return { resolvedPath, content, warnings };
 }
 
+function nestedEvidencePlanId(harnessRoot: string, workflowId: string, evidenceRoot: string): string | null {
+  const topLevelEvidenceRoot = join(resolve(harnessRoot), "evidence", safeComponent(workflowId, "workflowId"));
+  return evidenceRoot === topLevelEvidenceRoot ? null : basename(evidenceRoot);
+}
+
 function formatMemoFile(
   manifest: VerificationManifest,
   memo: VerificationMemo,
   attempt: VerificationAttempt,
   lang: ProcessLanguage = "en",
+  nestedPlanId: string | null = null,
 ): string {
   const isZh = lang === "zh";
   const title = isZh
@@ -1045,10 +1051,7 @@ function formatMemoFile(
     : memo.verdict === "goal-or-assumption-break"
       ? `Owner Escalation Card ${memo.memo_id}`
       : `Steering Memo ${memo.memo_id}`;
-  const planHint =
-    manifest.plan_id !== manifest.workflow_id && manifest.plan_id !== "ad-hoc"
-      ? ` --plan ${manifest.plan_id}`
-      : "";
+  const planHint = nestedPlanId !== null ? ` --plan ${nestedPlanId}` : "";
   const lines = [
     "---",
     `memo_id: ${memo.memo_id}`,
@@ -2302,7 +2305,10 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
         created_at: now,
         resolved_at: null,
       };
-      writeFileAtomic(memoPath, formatMemoFile(manifest, memo, attempt, lang));
+      writeFileAtomic(
+        memoPath,
+        formatMemoFile(manifest, memo, attempt, lang, nestedEvidencePlanId(input.harnessRoot, input.workflowId, paths.evidenceRoot)),
+      );
       manifest.memos.push(memo);
       message = formatChannelMessage(manifest, memo, attempt, lang);
     }

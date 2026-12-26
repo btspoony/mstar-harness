@@ -159,6 +159,45 @@ describe("ad-hoc verification fixes (I-001582)", () => {
     expect(readFileSync(nested.memo!.memo_path, "utf8")).toContain("mstar verify resolve-memo --workflow <workflow-id> --plan custom-adhoc --memo <memo-id>");
   });
 
+  test("explicit nested --plan ad-hoc steering memo emits --plan ad-hoc and resolves the memo", () => {
+    const harness = makeTempDir("nested-adhoc-memo");
+    const workflowId = "wf-nested-adhoc-explicit";
+    const planId = "ad-hoc";
+    const drift = recordVerification({
+      harnessRoot: harness,
+      workflowId,
+      planId,
+      cp: "CP1",
+      cpSha: "sha-n1",
+      verdict: "impl-drift",
+      counterexample: "nested ad-hoc drift",
+      cwd: harness,
+    });
+    expect(drift.memo!.memo_path).toBe(join(harness, "evidence", workflowId, planId, "steering", `${drift.memo!.memo_id}.md`));
+    const memoContent = readFileSync(drift.memo!.memo_path, "utf8");
+    expect(memoContent).toContain("mstar verify resolve-memo --workflow <workflow-id> --plan ad-hoc --memo <memo-id>");
+
+    recordVerification({ harnessRoot: harness, workflowId, planId, cp: "CP1", cpSha: "sha-n2", verdict: "on-track", summary: "fixed", cwd: harness });
+    const command = /`([^`]*mstar verify resolve-memo[^`]*)`/.exec(memoContent)?.[1] ?? "";
+    const tokens = command
+      .split(" ")
+      .map((token) => (token === "<workflow-id>" ? workflowId : token === "<memo-id>" ? drift.memo!.memo_id : token));
+    const argValue = (flag: string): string | undefined => {
+      const idx = tokens.indexOf(flag);
+      return idx >= 0 ? tokens[idx + 1] : undefined;
+    };
+    expect(argValue("--plan")).toBe("ad-hoc");
+    const resolved = resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: argValue("--workflow")!,
+      ...(argValue("--plan") === undefined ? {} : { planId: argValue("--plan")! }),
+      memoId: argValue("--memo")!,
+      disposition: "fixed-and-reverified",
+    });
+    expect(resolved.memo).toMatchObject({ memo_id: drift.memo!.memo_id, status: "resolved", disposition: "fixed-and-reverified" });
+    expect(readFileSync(drift.memo!.memo_path, "utf8")).toContain("status: resolved");
+  });
+
   test("plan-backed manifest keeps pinned prototype_revision conflict guard", () => {
     const harness = makeTempDir("plan-proto-guard");
     const planPath = writeText(
