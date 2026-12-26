@@ -1,25 +1,13 @@
 /**
- * The dsh workflow-script pool bound is pinned by a BEHAVIOUR check
- * independent of the host core count: the shipped `mstar-audit-fanout` script
- * (`packages/dsh/workflows/mstar-audit-fanout.js`, documented in
- * `dsh-workflow-scripts.md` § 2) is EXECUTED in a sandbox that doubles its
- * globals:
- * `agent` records the in-flight child depth while awaiting one macrotask tick,
- * and `parallel` reproduces the real tool's semantics (all thunks concurrent
- * behind one barrier; a throwing thunk resolves to null instead of rejecting
- * the batch). The load-bearing assertion is the property the subagent pool cap
- * (`maxActiveSubagents`, default 8, hard reject) actually depends on: with
- * `args.categories` omitted (the default all-nine path) every category
- * completes AND the maximum observed in-flight depth stays <= 8 on any host. A
- * regression that launches every chunk concurrently while keeping the `CHUNK`
- * constant and the slice expressions now fails the depth assertion instead of
- * passing.
- *
- * A second case pins the security seat gate: the generated security prompt must
- * carry both list markers, and no other category's prompt may — the gate is
- * prompt content that reaches the child, not a comment beside the template.
- *
- * Run: `bun test scripts/dsh-workflow-script-bounds.test.ts` (repo root).
+ * The dsh workflow-script pool bound is pinned by a BEHAVIOUR check independent of the host
+ * core count: the shipped `mstar-audit-fanout` script is EXECUTED in a sandbox that doubles
+ * its globals (`agent` records in-flight depth across one macrotask tick; `parallel` runs all
+ * thunks concurrently behind one barrier and resolves a throwing thunk to null). With
+ * `args.categories` omitted every category completes AND the maximum observed in-flight depth
+ * stays <= 8 (the host `maxActiveSubagents` hard-reject cap) on any host. A second case pins
+ * the security seat gate: the generated security prompt carries both list markers and no
+ * other category's prompt does.
+ * see packages/dsh/workflows/mstar-audit-fanout.js
  */
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -93,15 +81,16 @@ function makeDoubles() {
  * targets, while staying behaviour-identical: the same strict-mode wrapper,
  * the same parameter-bound globals, the same awaited promise result.
  */
+function compileScript<T = unknown>(filename: string, body: string) {
+  return new vm.Script(
+    `(function (agent, parallel, phase, log, args) {\n"use strict";\nreturn (async () => {\n${body}\n})();\n})`,
+    { filename },
+  ).runInNewContext(Object.create(null)) as (...globals: unknown[]) => Promise<T>;
+}
+
 async function runFanoutScript(body: string, args: Record<string, unknown>) {
   const doubles = makeDoubles();
-  const compiled = new vm.Script(
-    `(function (agent, parallel, phase, log, args) {\n"use strict";\nreturn (async () => {\n${body}\n})();\n})`,
-    { filename: "dsh-workflow-script-bounds:fanout-body" },
-  );
-  const run = compiled.runInNewContext(Object.create(null)) as (
-    ...globals: unknown[]
-  ) => Promise<Array<{ category?: string } | null> | undefined>;
+  const run = compileScript<Array<{ category?: string } | null> | undefined>("dsh-workflow-script-bounds:fanout-body", body);
   const seats = await run(doubles.agent, doubles.parallel, doubles.phase, doubles.log, args);
   return { ...doubles, seats };
 }
@@ -215,17 +204,15 @@ describe("dsh workflow scripts emit Assignments in front matter", () => {
   for (const target of SEAT_SCRIPTS) {
     it(`${target.name} seat prompts are front-matter documents`, async () => {
       const prompts: string[] = [];
-      const runBody = (body: string) =>
-        new vm.Script(
-          `(function (agent, parallel, phase, log, args) {\n"use strict";\nreturn (async () => {\n${body}\n})();\n})`,
-          { filename: `dsh-workflow-seat-prompts:${target.name}` },
-        ).runInNewContext(Object.create(null)) as (...globals: unknown[]) => Promise<unknown>;
       const agent = (prompt: string) => {
         prompts.push(prompt);
         return Promise.resolve({ category: "bug", findings: [] });
       };
       const parallel = (thunks: Array<() => unknown>) => Promise.all(thunks.map((thunk) => Promise.resolve().then(thunk)));
-      const run = runBody(readFileSync(join(import.meta.dir, "..", "packages", "dsh", "workflows", `${target.name}.js`), "utf8"));
+      const run = compileScript(
+        `dsh-workflow-seat-prompts:${target.name}`,
+        readFileSync(join(import.meta.dir, "..", "packages", "dsh", "workflows", `${target.name}.js`), "utf8"),
+      );
       await run(agent, parallel, () => {}, () => {}, target.args);
 
       expect(prompts.length).toBe(target.roles.length);

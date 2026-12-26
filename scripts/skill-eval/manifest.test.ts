@@ -1,16 +1,13 @@
 /**
- * scripts/skill-eval/manifest.test.ts — evaluation profile and one-finding
- * ablation contract.
- *
- * Synthetic authored documents only: these cases prove validation, safe
- * defaults and named refusals, never a measured model result.
+ * Synthetic authored documents only: validation, safe defaults and named refusals — never a measured model result.
+ * see scripts/skill-eval/README.md
+ * see scripts/skill-eval/manifest.ts
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ABLATION_SCHEMA_VERSION,
-  computeCaseIntegrityHash,
   computeConfigHash,
   prepareManifest,
   validateAblationFile,
@@ -335,24 +332,16 @@ describe("prepare config evaluation", () => {
   });
 
   test("refuses a document whose baseline pin, model or usage basis contradicts the config", () => {
-    const baseline = baseDoc();
-    baseline.ablation.baseline = { sourceRef: "d".repeat(40) };
-    const baselineErrors = validateConfig({ ...declaredConfig(), evaluation: baseline }).errors;
-    expect(baselineErrors.some((error) => error.startsWith("evaluation.ablation.baseline.sourceRef") && error.includes("sourceRefs.baseline"))).toBe(true);
-
-    const modelErrors = validateConfig({ ...declaredConfig(), evaluation: baseDoc(), observedModel: "other-model" }).errors;
-    expect(modelErrors.some((error) => error.startsWith("evaluation.profile.model") && error.includes("observedModel"))).toBe(true);
-
-    const unrecordedErrors = validateConfig({
-      ...declaredConfig(),
-      evaluation: baseDoc(),
-      observedModel: null,
-      observedModelReason: "the event stream exposes no model identity",
-    }).errors;
-    expect(unrecordedErrors.some((error) => error.startsWith("evaluation.profile.model"))).toBe(true);
-
-    const basisErrors = validateConfig({ ...declaredConfig(), evaluation: baseDoc(), usageBasis: "cumulative" }).errors;
-    expect(basisErrors.some((error) => error.startsWith("evaluation.profile.usageBasis") && error.includes("usageBasis"))).toBe(true);
+    const cases = [
+      { evaluation: () => ({ ...baseDoc(), ablation: { ...baseDoc().ablation, baseline: { sourceRef: "d".repeat(40) } } }), overrides: {}, prefix: "evaluation.ablation.baseline.sourceRef", includes: "sourceRefs.baseline" },
+      { evaluation: baseDoc, overrides: { observedModel: "other-model" }, prefix: "evaluation.profile.model", includes: "observedModel" },
+      { evaluation: baseDoc, overrides: { observedModel: null, observedModelReason: "the event stream exposes no model identity" }, prefix: "evaluation.profile.model", includes: "observedModel" },
+      { evaluation: baseDoc, overrides: { usageBasis: "cumulative" }, prefix: "evaluation.profile.usageBasis", includes: "usageBasis" },
+    ];
+    for (const { evaluation, overrides, prefix, includes } of cases) {
+      const errors = validateConfig({ ...declaredConfig(), evaluation: evaluation(), ...overrides }).errors;
+      expect(errors.some((error) => error.startsWith(prefix) && error.includes(includes))).toBe(true);
+    }
   });
 
   test("names the omission recovery for an explicit null evaluation", () => {
@@ -378,7 +367,6 @@ describe("prepare evaluation seam", () => {
   };
   const devCaseIds = corpus.cases.filter((c) => c.split === "dev").map((c) => c.id);
   const heldOutCaseIds = corpus.cases.filter((c) => c.split === "heldout").map((c) => c.id);
-
   function memoryIo() {
     const files = new Map<string, string>();
     const io: Io = {
@@ -396,7 +384,6 @@ describe("prepare evaluation seam", () => {
     };
     return { files, io };
   }
-
   function evaluationDoc() {
     const doc = baseDoc();
     doc.cohort = [
@@ -406,13 +393,11 @@ describe("prepare evaluation seam", () => {
     doc.ablation.heldOutCaseIds = heldOutCaseIds;
     return doc;
   }
-
   function corpusWithToolBoundary(caseId: string, toolBoundary: unknown): string {
     const parsed = JSON.parse(readFileSync(CASES_PATH, "utf8")) as { cases: Record<string, unknown>[] };
     parsed.cases.find((c) => c.id === caseId)!.toolBoundary = toolBoundary;
     return JSON.stringify(parsed);
   }
-
   async function prepareWith(
     doc: Doc,
     configOverrides: Record<string, unknown> = {},
@@ -438,20 +423,19 @@ describe("prepare evaluation seam", () => {
 
   test("carries a declared toolBoundary into the prepared case and its integrity hash", async () => {
     const boundary = { allowedTools: ["mstar_schema"], forbiddenTools: ["mstar_issue"] };
-    const { result } = await prepareWith(evaluationDoc(), {}, corpusWithToolBoundary(devCaseIds[0]!, boundary));
-
-    expect(result.exit).toBe(0);
-    const prepared = result.manifest!.cases.find((c) => c.id === devCaseIds[0]!)!;
+    const withBoundary = await prepareWith(evaluationDoc(), {}, corpusWithToolBoundary(devCaseIds[0]!, boundary));
+    expect(withBoundary.result.exit).toBe(0);
+    const prepared = withBoundary.result.manifest!.cases.find((c) => c.id === devCaseIds[0]!)!;
     expect(prepared.toolBoundary).toEqual(boundary);
-    expect(computeCaseIntegrityHash(prepared)).toBe(prepared.integrityHash);
-    const mutated = { ...prepared, toolBoundary: { allowedTools: ["mstar_schema"], forbiddenTools: ["mstar_plan"] } };
-    expect(computeCaseIntegrityHash(mutated)).not.toBe(prepared.integrityHash);
+    const withoutBoundary = await prepareWith(evaluationDoc(), {}, corpusWithToolBoundary(devCaseIds[0]!, undefined));
+    expect(withoutBoundary.result.exit).toBe(0);
+    const plain = withoutBoundary.result.manifest!.cases.find((c) => c.id === devCaseIds[0]!)!;
+    expect(plain.integrityHash).not.toBe(prepared.integrityHash);
   });
 
   test("refuses a malformed case toolBoundary before writing a manifest", async () => {
     for (const bad of [{ allowedTools: "mstar_schema" }, { forbiddenTools: [""] }, {}, null]) {
       const { result, files } = await prepareWith(evaluationDoc(), {}, corpusWithToolBoundary(devCaseIds[0]!, bad));
-
       expect(result.exit).toBe(2);
       expect(result.errors.some((error) => error.includes("toolBoundary"))).toBe(true);
       expect(files.has(`${OUT_DIR}/manifest.json`)).toBe(false);
@@ -460,7 +444,6 @@ describe("prepare evaluation seam", () => {
 
   test("records the validated ablation document in the prepared manifest", async () => {
     const { result, files } = await prepareWith(evaluationDoc());
-
     expect(result.errors).toEqual([]);
     expect(result.exit).toBe(0);
     expect(result.manifest!.evaluation?.ablation.finding.id).toBe("f-1-duplicate-review");
@@ -471,7 +454,6 @@ describe("prepare evaluation seam", () => {
 
   test("refuses a contradictory document before writing a manifest", async () => {
     const { result, files } = await prepareWith(evaluationDoc(), { usageBasis: "cumulative" });
-
     expect(result.exit).toBe(2);
     expect(result.errors.some((error) => error.startsWith("evaluation.profile.usageBasis"))).toBe(true);
     expect(files.has(`${OUT_DIR}/manifest.json`)).toBe(false);
@@ -480,7 +462,6 @@ describe("prepare evaluation seam", () => {
   test("refuses a prepared manifest whose document contradicts its recorded facts", async () => {
     const { result } = await prepareWith(evaluationDoc());
     const contradictory = { ...result.manifest!, usageBasis: "cumulative" as const };
-
     expect(manifestIntegrityErrors(contradictory).some((error) => error.startsWith("evaluation.profile.usageBasis"))).toBe(true);
   });
 
@@ -505,7 +486,6 @@ describe("prepare evaluation seam", () => {
     const doc = evaluationDoc();
     doc.ablation.heldOutCaseIds = heldOutCaseIds.slice(0, 1);
     const { result, files } = await prepareWith(doc);
-
     expect(result.exit).toBe(2);
     expect(result.errors.some((error) => error.includes("must equal the corpus held-out split") && error.includes("missing"))).toBe(true);
     expect(files.has(`${OUT_DIR}/manifest.json`)).toBe(false);
@@ -515,7 +495,6 @@ describe("prepare evaluation seam", () => {
     const doc = evaluationDoc();
     doc.cohort[0] = { caseId: "case-not-in-the-corpus", kind: "long-work" };
     const { result, files } = await prepareWith(doc);
-
     expect(result.exit).toBe(2);
     expect(result.errors.some((error) => error.includes("case-not-in-the-corpus") && error.includes("not a case in the loaded corpus"))).toBe(true);
     expect(files.has(`${OUT_DIR}/manifest.json`)).toBe(false);

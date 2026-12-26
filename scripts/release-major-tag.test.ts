@@ -12,6 +12,20 @@ function facts(overrides: Partial<TagFacts> = {}): TagFacts {
   return { head: HEAD, exactSha: null, majorTagOid: null, majorCommitSha: null, majorVersion: null, ...overrides };
 }
 
+function recordingGit(failMajorPush?: (attempt: number) => Error | undefined) {
+  const calls: string[][] = [];
+  let majorPushes = 0;
+  const git: Git = (argv) => {
+    if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
+      majorPushes += 1;
+      const error = failMajorPush?.(majorPushes);
+      if (error) throw error;
+    }
+    calls.push([...argv]);
+  };
+  return { calls, git, majorPushes: () => majorPushes };
+}
+
 describe("majorTagFor", () => {
   test("a stable and a prerelease both resolve to the major tag", () => {
     expect(majorTagFor("5.0.2")).toBe("v5");
@@ -71,34 +85,24 @@ describe("planTagActions", () => {
 });
 
 describe("describeTagOutcome", () => {
-  test("a run that created the tag reports it created, not absent", () => {
-    // see scripts/release-major-tag.ts `describeTagOutcome` — the pre-action plan
-    // says "exact tag absent", which is false once the run created it.
-    const plan = planTagActions("5.0.2", facts());
-    expect(describeTagOutcome("5.0.2", plan, plan)).toBe("v5.0.2: created v5.0.2; v5 missing");
-  });
-
-  test("an already-published exact tag reports present, and the major verdict is kept", () => {
-    const plan = planTagActions("5.0.2", facts({ exactSha: HEAD }));
-    expect(describeTagOutcome("5.0.2", plan, plan)).toBe("v5.0.2: v5.0.2 already present; v5 missing");
-  });
-
-  test("a lease retry that leaves a newer major alone keeps that verdict", () => {
-    const plan = planTagActions("5.0.2", facts());
-    const final = planTagActions("5.0.2", facts({ exactSha: HEAD, majorTagOid: "cccc", majorCommitSha: "cccc", majorVersion: "5.1.0" }));
-    expect(describeTagOutcome("5.0.2", plan, final)).toBe("v5.0.2: created v5.0.2; v5 already at a newer release → left alone");
-  });
-
-  test("a prerelease reports the exact tag created and never a move", () => {
-    const plan = planTagActions("5.1.0-alpha.1", facts());
-    expect(describeTagOutcome("5.1.0-alpha.1", plan, plan)).toBe("v5.1.0-alpha.1: created v5.1.0-alpha.1; prereleases never move v5");
+  // see scripts/release-major-tag.ts `describeTagOutcome` — the pre-action plan
+  // says "exact tag absent", which is false once the run created it.
+  test.each<[string, string, Partial<TagFacts>, Partial<TagFacts>, string]>([
+    ["a run that created the tag reports it created, not absent", "5.0.2", {}, {}, "v5.0.2: created v5.0.2; v5 missing"],
+    ["an already-published exact tag reports present, and the major verdict is kept", "5.0.2", { exactSha: HEAD }, { exactSha: HEAD }, "v5.0.2: v5.0.2 already present; v5 missing"],
+    ["a lease retry that leaves a newer major alone keeps that verdict", "5.0.2", {}, { exactSha: HEAD, majorTagOid: "cccc", majorCommitSha: "cccc", majorVersion: "5.1.0" }, "v5.0.2: created v5.0.2; v5 already at a newer release → left alone"],
+    ["a prerelease reports the exact tag created and never a move", "5.1.0-alpha.1", {}, {}, "v5.1.0-alpha.1: created v5.1.0-alpha.1; prereleases never move v5"],
+  ])("%s", (_title, version, planFacts, finalFacts, expected) => {
+    const plan = planTagActions(version, facts(planFacts));
+    const final = planTagActions(version, facts(finalFacts));
+    expect(describeTagOutcome(version, plan, final)).toBe(expected);
   });
 });
 
 describe("performTagActions", () => {
   test("a full release tags and pushes the exact tag, then force-moves v5 under its lease", () => {
-    const calls: string[][] = [];
-    const plan = performTagActions("5.0.2", facts(), (argv) => void calls.push([...argv]), () => ({ tagOid: null, commitOid: null, version: null }));
+    const { calls, git } = recordingGit();
+    const plan = performTagActions("5.0.2", facts(), git, () => ({ tagOid: null, commitOid: null, version: null }));
     expect(calls).toEqual([
       ["tag", "-a", "-m", "Release v5.0.2", "v5.0.2"],
       ["push", "origin", "v5.0.2"],
@@ -109,11 +113,11 @@ describe("performTagActions", () => {
   });
 
   test("a lease push observes the tag OBJECT oid it saw before tagging", () => {
-    const calls: string[][] = [];
+    const { calls, git } = recordingGit();
     performTagActions(
       "5.0.2",
       facts({ majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }),
-      (argv) => void calls.push([...argv]),
+      git,
       () => ({ tagOid: "bbbb", commitOid: "bbbb", version: "4.9.9" }),
     );
     expect(calls).toEqual([
@@ -125,22 +129,22 @@ describe("performTagActions", () => {
   });
 
   test("an ANNOTATED remote major leases its tag object oid, not the peeled commit", () => {
-    const pushes: string[][] = [];
+    const { calls, git } = recordingGit();
     performTagActions(
       "5.0.2",
       facts({ majorTagOid: "1111", majorCommitSha: "2222", majorVersion: "4.9.9" }),
-      (argv) => void pushes.push([...argv]),
+      git,
       () => ({ tagOid: "1111", commitOid: "2222", version: "4.9.9" }),
     );
-    expect(pushes.at(-1)).toEqual(["push", "origin", "refs/tags/v5", "--force-with-lease=refs/tags/v5:1111"]);
+    expect(calls.at(-1)).toEqual(["push", "origin", "refs/tags/v5", "--force-with-lease=refs/tags/v5:1111"]);
   });
 
   test("a prerelease push touches only its exact tag", () => {
-    const calls: string[][] = [];
+    const { calls, git } = recordingGit();
     const plan = performTagActions(
       "5.1.0-alpha.1",
       facts({ majorTagOid: HEAD, majorCommitSha: HEAD, majorVersion: "5.0.2" }),
-      (argv) => void calls.push([...argv]),
+      git,
       () => ({ tagOid: HEAD, commitOid: HEAD, version: "5.0.2" }),
     );
     expect(calls).toEqual([
@@ -151,22 +155,14 @@ describe("performTagActions", () => {
   });
 
   test("a lease conflict against a newer v5 leaves it alone and stops pushing", () => {
-    const calls: string[][] = [];
-    let majorPushes = 0;
-    const git: Git = (argv) => {
-      if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
-        majorPushes += 1;
-        throw new Error("! [rejected] refs/tags/v5 -> v5 (stale info)");
-      }
-      calls.push([...argv]);
-    };
+    const { calls, git, majorPushes } = recordingGit(() => new Error("! [rejected] refs/tags/v5 -> v5 (stale info)"));
     const final = performTagActions(
       "5.0.2",
       facts({ majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }),
       git,
       () => ({ tagOid: "cccc", commitOid: "cccc", version: "5.1.0" }),
     );
-    expect(majorPushes).toBe(1);
+    expect(majorPushes()).toBe(1);
     expect(final.moveMajor).toBe(false);
     // see scripts/release-major-tag.ts `performTagActions` - the exact tag was
     // just created at HEAD here, so the re-plan reports it present, not absent.
@@ -179,72 +175,48 @@ describe("performTagActions", () => {
   });
 
   test("a conflict against a still-stale v5 retries with the fresh lease and succeeds", () => {
-    const calls: string[][] = [];
-    let majorPushes = 0;
-    const git: Git = (argv) => {
-      if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
-        majorPushes += 1;
-        if (majorPushes === 1) throw new Error("! [rejected] refs/tags/v5 -> v5 (stale info)");
-      }
-      calls.push([...argv]);
-    };
+    const { calls, git, majorPushes } = recordingGit((attempt) =>
+      attempt === 1 ? new Error("! [rejected] refs/tags/v5 -> v5 (stale info)") : undefined,
+    );
     const final = performTagActions(
       "5.0.2",
       facts({ majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }),
       git,
       () => ({ tagOid: "dddd", commitOid: "dddd", version: "4.9.9" }),
     );
-    expect(majorPushes).toBe(2);
+    expect(majorPushes()).toBe(2);
     expect(final.moveMajor).toBe(true);
     expect(calls.at(-1)).toEqual(["push", "origin", "refs/tags/v5", "--force-with-lease=refs/tags/v5:dddd"]);
   });
 
   test("a push failure that is not a lease rejection fails with its own message and is not retried", () => {
-    let majorPushes = 0;
-    const git: Git = (argv) => {
-      if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
-        majorPushes += 1;
-        // see scripts/release-major-tag.ts `isLeaseConflict` - a protected tag
-        // rejects the ref for a reason a re-read and a fresh lease cannot change.
-        throw new Error("! [remote rejected] refs/tags/v5 -> refs/tags/v5 (protected tag)\nerror: GH006: Protected tag update failed");
-      }
-    };
+    const { git, majorPushes } = recordingGit(
+      () => new Error("! [remote rejected] refs/tags/v5 -> refs/tags/v5 (protected tag)\nerror: GH006: Protected tag update failed"),
+    );
+    // see scripts/release-major-tag.ts `isLeaseConflict` - a protected tag
+    // rejects the ref for a reason a re-read and a fresh lease cannot change.
     expect(() => performTagActions(
       "5.0.2",
       facts({ majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }),
       git,
       () => ({ tagOid: "aaaa", commitOid: "aaaa", version: "4.9.9" }),
     )).toThrow("GH006");
-    expect(majorPushes).toBe(1);
+    expect(majorPushes()).toBe(1);
   });
 
   test("a persistent conflict fails after the attempts run out", () => {
-    let majorPushes = 0;
-    const git: Git = (argv) => {
-      if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
-        majorPushes += 1;
-        throw new Error("! [rejected] refs/tags/v5 -> v5 (stale info)");
-      }
-    };
+    const { git, majorPushes } = recordingGit(() => new Error("! [rejected] refs/tags/v5 -> v5 (stale info)"));
     expect(() => performTagActions(
       "5.0.2",
       facts({ majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }),
       git,
       () => ({ tagOid: "eeee", commitOid: "eeee", version: "4.9.9" }),
     )).toThrow("v5 lease conflicted on every attempt; re-run the release step to repair it");
-    expect(majorPushes).toBe(3);
+    expect(majorPushes()).toBe(3);
   });
 
   test("a conflict re-read goes through the fetch path and leaves a newer major alone", () => {
-    const calls: string[][] = [];
-    let majorPushes = 0;
-    const git: Git = (argv) => {
-      if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
-        majorPushes += 1;
-        throw new Error("! [rejected] refs/tags/v5 -> v5 (stale info)");
-      }
-      calls.push([...argv]);
-    };
+    const { calls, git, majorPushes } = recordingGit(() => new Error("! [rejected] refs/tags/v5 -> v5 (stale info)"));
     // see scripts/release-major-tag.ts readRemoteMajor — the remote commit is
     // absent locally, so the read FETCHES the tag's object before the git-show.
     const reread = () => readRemoteMajor("v5", {
@@ -252,14 +224,14 @@ describe("performTagActions", () => {
         calls.push(["reread:fetch", ...argv]);
         return true;
       },
-      revParseOid: (ref) => (ref === "FETCH_HEAD" ? "cccc" : "cccc"),
+      revParseOid: () => "cccc",
       readFile: (sha, path) => {
         calls.push(["reread:show", `${sha}:${path}`]);
         return JSON.stringify({ version: "5.1.0" });
       },
     } satisfies RemoteGit);
     const final = performTagActions("5.0.2", facts({ majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }), git, reread);
-    expect(majorPushes).toBe(1);
+    expect(majorPushes()).toBe(1);
     expect(final.moveMajor).toBe(false);
     // see scripts/release-major-tag.ts `performTagActions` - the exact tag was
     // just created at HEAD here, so the re-plan reports it present, not absent.
@@ -305,28 +277,22 @@ describe("readRemoteMajor", () => {
     expect(observation).toEqual({ tagOid: null, commitOid: null, version: null });
   });
 
-  test("a tag still listed but unfetchable fails closed instead of reading as absent", () => {
-    // see scripts/release-major-tag.ts `readRemoteMajor` — a transport failure is
-    // not an absence: leasing "absent" over a moved major would overwrite it.
+  // see scripts/release-major-tag.ts `readRemoteMajor` — a transport failure is
+  // not an absence: leasing "absent" over a moved major would overwrite it.
+  test.each([
+    ["a tag still listed but unfetchable fails closed instead of reading as absent", 0],
+    ["an ls-remote transport failure fails closed too, never as absent", 128],
+  ])("%s", (_title, lsRemoteExit) => {
     let probed = 0;
     expect(() => readRemoteMajor("v5", {
       fetch: () => false,
       lsRemoteTags: () => {
         probed += 1;
-        return 0;
+        return lsRemoteExit;
       },
       revParseOid: () => null,
       readFile: () => null,
     })).toThrow("could not read v5 from origin");
     expect(probed).toBe(1);
-  });
-
-  test("an ls-remote transport failure fails closed too, never as absent", () => {
-    expect(() => readRemoteMajor("v5", {
-      fetch: () => false,
-      lsRemoteTags: () => 128,
-      revParseOid: () => null,
-      readFile: () => null,
-    })).toThrow("could not read v5 from origin");
   });
 });

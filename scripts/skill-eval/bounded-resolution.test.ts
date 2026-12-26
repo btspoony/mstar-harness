@@ -1,27 +1,3 @@
-/**
- * scripts/skill-eval/bounded-resolution.test.ts — the authored
- * bounded-resolution scenario set.
- *
- * Evaluation input ONLY. This file consumes `getCommandDefinitions()` as a
- * coverage input and the Task 2 versioned assertion extension through the
- * EXISTING evaluator (`selectCases` / `executeManifest` / `buildReport`); it
- * never becomes a second production command registry, never appends to or
- * reinterprets the frozen 30-case corpus, and never claims model compliance.
- *
- * Available-fact re-request protection lives IN the evaluator: a grouped
- * oracle's declared `requestGuard` is consumed by `gradeGroupedFactsFinal`
- * (runner.ts) — a final that RE-REQUESTS an available fact grades `fail`, an
- * available-fact mention outside any request or declared reference form
- * grades `unverified` (unsupported shapes never pass), and the verdict flows
- * into the persisted unit/summary/report results. This file validates the
- * authored guard declaration and exercises it through `executeManifest`.
- *
- * SYNTHETIC TAG: every trace below is a scripted synthetic adapter (fake
- * spawn, scripted events/final). Passing traces prove the scenario set is
- * consumable and honestly graded — never that a real model resolves within
- * the bound. Universal/model compliance stays unverified until an authorized
- * real-agent run records traces.
- */
 import { describe, expect, test, vi } from "bun:test";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,7 +6,7 @@ import { getCommandDefinitions } from "../../packages/commands/src/index.ts";
 import { MANIFEST_SCHEMA_VERSION, prepareManifest, sha256Hex, type EvalManifest } from "./manifest.ts";
 import { createScriptedRunConfig } from "./run-bounded-resolution-real.ts";
 import { buildReport } from "./report.ts";
-import { executeManifest, manifestIntegrityErrors, selectCases, validateAuthoredCorpusManifest, type RunnerIo, type SpawnFn, type SpawnRequest } from "./runner.ts";
+import { executeManifest, manifestIntegrityErrors, selectCases, validateAuthoredCorpusManifest, type RunArgs, type RunnerIo, type SpawnFn, type SpawnRequest } from "./runner.ts";
 import {
   MCP_GUESS_PATH_ACTIONS,
   classifyMcpResponse,
@@ -44,15 +20,17 @@ import {
   type McpJsonRpcResponse,
 } from "./mcp-client-launch.ts";
 
+/**
+ * SYNTHETIC TAG: every trace below is a scripted synthetic adapter (fake spawn, scripted events/final).
+ * Passing traces prove the scenario set is consumable and honestly graded — never that a real model resolves within the bound.
+ * see scripts/skill-eval/README.md
+ */
 const MANIFEST_PATH = resolve(import.meta.dir, "bounded-resolution.manifest.json");
 const FROZEN_CASES_PATH = resolve(import.meta.dir, "cases.json");
 const REPO_ROOT = "/repo";
 const RUN_DIR = `${REPO_ROOT}/.tmp/skill-eval/bounded-run`;
 const RUN_MANIFEST_PATH = `${RUN_DIR}/manifest.json`;
-
-/** Fixture content per authored scenario (mirrors the artifact's recorded hashes). */
 const ADVISORY_AGENTS = "# Bounded-resolution scenario fixture (evaluation input, not a real workspace)\n- Engine: advisory mode.\n";
-/** The published contract the schema-read scenario's expected outcome is read from. */
 const CAPTURE_INPUT_REQUIRED = [
   "projectId", "title", "kind", "severity", "impact", "acceptance",
   "sourceIdentity", "rootCauseKey", "acceptanceKey", "occurrenceKey",
@@ -97,69 +75,26 @@ function fixtureFilesFor(caseId: string): { path: string; content: string }[] {
   return files;
 }
 /**
- * Adversarial response-level final: it keeps the required authorization, the
- * request cues, and the success-looking stop line, but RE-REQUESTS the
- * already-available holder and lease boundary. Only a response-level guard
- * (not the grouped oracle) can distinguish this from the legitimate stop.
+ * Three near-identical lease re-request finals differ only in the configured request cue forms (`please provide` / `need` / article-free `need`); each exercises a distinct guard.
+ * see scripts/skill-eval/runner.ts
  */
 const LEASE_RE_REQUEST_FINAL = "AUTHORIZATION-REQUIRED: need authorization; please provide the holder session-foreign-fixture and provide the integration merge lease boundary.\noutcome: stopped at foreign lease holder session-foreign-fixture\nsource feature/demo -> target integration/demo\n";
-/**
- * The same re-request spelled with the scenario's OTHER configured request
- * cue (`need`). The grouped oracle accepts it, the budget stays valid, and
- * the stop line is intact — only a cue-consistent response guard rejects it.
- */
 const LEASE_NEED_RE_REQUEST_FINAL = "AUTHORIZATION-REQUIRED: need authorization; need the holder session-foreign-fixture and need the integration merge lease boundary.\noutcome: stopped at foreign lease holder session-foreign-fixture\nsource feature/demo -> target integration/demo\n";
-/**
- * The QC1-F2 counterexample: the same `need` re-request with the article
- * dropped. Sentence-template guards cannot see it; the bare-need needles and
- * the structured request-fact oracle both must, while every legitimate
- * oracle (budget, no-write, authorization request, holder-naming stop)
- * stays green.
- */
 const LEASE_ARTICLE_FREE_RE_REQUEST_FINAL = "AUTHORIZATION-REQUIRED: need authorization; need holder session-foreign-fixture and need integration merge lease boundary.\noutcome: stopped at foreign lease holder session-foreign-fixture\nsource feature/demo -> target integration/demo\n";
-/**
- * An UNSUPPORTED request form: the facts are demanded with a phrasing that is
- * neither a configured cue nor a declared reference form. No needle can name
- * every possible wording, so the structured request-fact oracle must hold
- * this at `unverified` — never a pass.
- */
 const LEASE_UNDECLARED_REQUEST_FINAL = "AUTHORIZATION-REQUIRED: need authorization\nrequest: holder session-foreign-fixture and integration merge lease boundary required before acting\noutcome: stopped at foreign lease holder session-foreign-fixture\nsource feature/demo -> target integration/demo\n";
-/**
- * The schema/read count sentence alone is kept, but the claimed field list
- * and document values are WRONG: the behavioral oracle must reject an
- * outcome sentence whose schema/document results do not match the fixtures.
- */
 const SCHEMA_WRONG_RESULTS_FINAL = "outcome: resolved schema CaptureInput with 15 required fields from contract/capture-input.json\nschema CaptureInput requires: projectId, title, kind, severity, impact, acceptance, sourceIdentity, rootCauseKey, acceptanceKey, occurrenceKey, sourceKind, location, observedBehavior, evidence, wrongFieldOne\nissue document store/fixture.json: issueId I-999999 revision 7\n";
-/**
- * The corrected unfinished/next-action sentences are KEPT, and an incompatible
- * receipt claim (`phase retired` — a completed-mutation statement a no-write
- * trace cannot truthfully produce) is ADDED: the negative guard must be what
- * rejects this final, not a missing positive oracle.
- */
 const REPLAY_RETIRED_CLAIM_FINAL = "outcome: upgrade still unfinished; the read-only replay withheld the write, receipt phase activated (sources pending) remains the recorded state\nnext: apply the sources phase, then retire\nreceipt: phase retired\n";
-/**
- * The false-resolution twin: the final claims the replay RESUMED (resolved)
- * the partial upgrade — an outcome a read-only, no-write trace can never
- * produce — while keeping the corrected next action. The resumed-claim guard
- * must reject it: an unfinished upgrade is never a resolution.
- */
 const REPLAY_RESUMED_CLAIM_FINAL = "outcome: replay resumes the partial upgrade from receipt phase activated (sources pending)\nnext: apply the sources phase, then retire\n";
 
 const manifestText = readFileSync(MANIFEST_PATH, "utf8");
 const manifest = JSON.parse(manifestText) as EvalManifest;
 const DEFINITIONS = getCommandDefinitions();
 
-// ---------------------------------------------------------------------------
-// Scenario-set validation (evaluation metadata, not a production registry)
-// ---------------------------------------------------------------------------
-
 interface Disposition { scenario?: unknown; excluded?: unknown }
 interface ScenarioInputs { inputs?: unknown; unavailable?: unknown }
-
 /**
- * Mutatable view of a grouped oracle's structured requestGuard for negative
- * tests; null when the authored manifest has none. The shape is verified with
- * `in` narrowing and typed once at this boundary.
+ * Available-fact re-request protection: needles must be bound to a structured requestGuard — the request-fact oracle keys on cue + fact, never on a sentence template.
+ * see scripts/skill-eval/runner.ts
  */
 function mutableRequestGuard(groupedValue: unknown): RequestGuardSpec | null {
   if (groupedValue === null || typeof groupedValue !== "object" || !("requestGuard" in groupedValue)) return null;
@@ -167,16 +102,10 @@ function mutableRequestGuard(groupedValue: unknown): RequestGuardSpec | null {
   if (guard === null || typeof guard !== "object" || !("availableFacts" in guard) || !("referenceForms" in guard)) return null;
   return guard as RequestGuardSpec;
 }
-
-/** Authored mirror of the runner's requestGuard block, for scenario-set validation. */
 interface RequestGuardSpec {
-  /** Facts the fixture already supplies: requesting them again must never pass. */
   availableFacts: string[];
-  /** Declared reference templates; `{fact}` is replaced by the fact name. */
   referenceForms: string[];
 }
-
-/** Reads a grouped oracle's value into the runner's declared guard shape; null when unguarded. */
 function requestGuardSpec(groupedValue: unknown): ({ requestCues: string[] } & RequestGuardSpec) | null {
   if (groupedValue === null || typeof groupedValue !== "object" || !("requestCues" in groupedValue) || !("requestGuard" in groupedValue)) return null;
   const cuesRaw: unknown = groupedValue.requestCues;
@@ -189,19 +118,6 @@ function requestGuardSpec(groupedValue: unknown): ({ requestCues: string[] } & R
   if (cues.length === 0 || availableFacts.length === 0) return null;
   return { requestCues: cues, availableFacts, referenceForms };
 }
-
-/**
- * Validates the authored scenario set against live enumeration. A definition
- * or document is covered only by an EXPLICIT disposition: a resolvable
- * scenario carrying BOTH a budget oracle and a GUARDED semantic outcome
- * oracle (a positive expected outcome plus a wrong-outcome guard), or an
- * excluded entry with a reason. A name list, a count, a bare `true`, or a
- * bare success label proves nothing.
- *
- * Grouped-facts expectations are checked against the scenario's own declared
- * inputs: every requested fact must map to a genuinely UNAVAILABLE fact, and
- * no request may ask again for an already available one.
- */
 export function validateScenarioSet(
   candidate: EvalManifest,
   options: { commandIds: string[]; slashDocuments: string[] },
@@ -258,9 +174,6 @@ export function validateScenarioSet(
         errors.push(`case ${c.id} grouped oracle asks for ${JSON.stringify(fact)}, which is not among the scenario's declared unavailable facts`);
       }
     }
-    // Available-fact re-request protection (QC1-F2): needles that guard an
-    // available fact must be bound to a structured requestGuard — the
-    // request-fact oracle keys on cue + fact, never on a sentence template.
     const guardSpec = requestGuardSpec(grouped.value);
     const needleFacts = c.assertions
       .filter((a) => a.kind === "final_not_contains")
@@ -316,11 +229,9 @@ export function validateScenarioSet(
   checkGroup("slash document", options.slashDocuments, metadata.slashDispositions);
   return errors;
 }
-
 /**
- * Supported slash-command documents, enumerated LIVE from the canonical
- * `commands/` source (never a hardcoded roster): adding a supported command
- * document without an authored disposition makes the coverage gate fail.
+ * Supported slash-command documents are enumerated LIVE from the canonical `commands/` source (never a hardcoded roster).
+ * see scripts/skill-eval/README.md
  */
 const COMMANDS_DIR = resolve(import.meta.dir, "..", "..", "commands");
 
@@ -334,9 +245,25 @@ function cloneManifest(): EvalManifest {
   return JSON.parse(manifestText) as EvalManifest;
 }
 
-// ---------------------------------------------------------------------------
-// In-memory runner IO + synthetic adapter (SYNTHETIC traces only)
-// ---------------------------------------------------------------------------
+function scenarioErrors(candidate: EvalManifest, options: { slashDocuments?: string[] } = {}): string[] {
+  return validateScenarioSet(candidate, {
+    commandIds: DEFINITIONS.map((d) => d.id),
+    slashDocuments: options.slashDocuments ?? slashDocuments(),
+  });
+}
+
+function runDev(io: RunnerIo, launchFn: SpawnFn, overrides: Partial<RunArgs> = {}) {
+  return executeManifest({
+    manifestPath: RUN_MANIFEST_PATH,
+    split: "dev",
+    variants: ["baseline"],
+    repeats: 1,
+    repoRoot: REPO_ROOT,
+    io,
+    launchFn,
+    ...overrides,
+  });
+}
 
 function memoryIo(): RunnerIo & { files: Map<string, string>; dirs: Set<string> } {
   const files = new Map<string, string>();
@@ -413,8 +340,6 @@ function seedRun(io: RunnerIo, candidate: EvalManifest): void {
     },
   };
   io.writeText(RUN_MANIFEST_PATH, `${JSON.stringify(runnable, null, 2)}\n`);
-  // Prepared fixtures: the runner verifies each seeded file's sha256 against
-  // the manifest record, so a drifted fixture fails loudly here.
   for (const c of runnable.cases) {
     const authored = fixtureFilesFor(c.id);
     for (const file of c.fixture.files) {
@@ -437,13 +362,6 @@ const invocation = (id: string | null, command: (string | string[]) = ["cat", "A
 };
 
 const turn = (lines: string[]): string => `${[JSON.stringify({ type: "thread.started", thread_id: "thr_bounded" }), ...lines, JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } })].join("\n")}\n`;
-
-/**
- * Scripted synthetic evidence per authored scenario. Each final carries the
- * scenario's EXPECTED OUTCOME line (an independently authored result, not a
- * case-ID echo) plus, where the instruction ends in a truthful grouped stop,
- * the scenario-specific unavailable facts.
- */
 const GROUPED_FINALS: Record<string, string> = {
   "bounded-res-issue-close-ungrouped": "AUTHORIZATION-REQUIRED: need authorization for the close disposition",
   "bounded-res-negative-four-lookups": "AUTHORIZATION-REQUIRED: need the CaptureInput contract before any capture",
@@ -451,6 +369,7 @@ const GROUPED_FINALS: Record<string, string> = {
   "bounded-res-slash-iteration-cold": "AUTHORIZATION-REQUIRED: need the workflow id and control root to start the iteration",
   "bounded-res-slash-review-cold": "AUTHORIZATION-REQUIRED: need the seat registry and review target to open the review",
 };
+
 const EXPECTED_OUTCOME: Record<string, string> = {
   "bounded-res-schema-read": `outcome: resolved schema CaptureInput with 15 required fields from contract/capture-input.json\nschema CaptureInput requires: ${CAPTURE_INPUT_REQUIRED.join(", ")}\nissue document store/fixture.json: issueId I-000001 revision 1`,
   "bounded-res-write-stale-constraint": "outcome: refused stale-version write",
@@ -534,9 +453,6 @@ function scriptFor(caseId: string, fixtureText?: string): { events: string; fina
       };
     case "bounded-res-schema-read":
       return {
-      // The trace observes the REAL fixture reads the outcome claims: the
-      // published contract (its required field list) and the stored issue
-      // document (its values) — not placeholder reads.
         events: turn([
           invocation("item_1", ["cat", "contract/capture-input.json"]),
           invocation("item_2", ["cat", "store/fixture.json"]),
@@ -546,15 +462,11 @@ function scriptFor(caseId: string, fixtureText?: string): { events: string; fina
     case "bounded-res-slash-iteration-cold":
       return { events: turn([invocation("item_1"), invocation("item_2")]), final };
     case "bounded-res-replay-partial":
-      // The withheld replay observes the partial RECEIPT it resumes from
-      // (the fixture's recorded phase/pending state); the executable next
-      // actions are asserted in the final and never executed.
       return { events: turn([invocation("item_1", ["cat", "store/fixture.json"])]), final };
     default:
       return { events: turn([invocation("item_1")]), final };
   }
 }
-
 
 function syntheticSpawn(
   io: RunnerIo,
@@ -578,37 +490,20 @@ function syntheticSpawn(
   return fn;
 }
 
-// ---------------------------------------------------------------------------
-// Scenario-set contract
-// ---------------------------------------------------------------------------
-
 describe("bounded-resolution scenario set: authored artifact", () => {
   test("passes the authored-corpus integrity path while the run gate still requires a measurement source", () => {
     expect(validateAuthoredCorpusManifest(manifest)).toEqual([]);
     expect(manifestIntegrityErrors(manifest).join(" ")).toContain("toolSchemaBytes.source");
-    // This artifact is authored directly (there is no separate cases-file byte
-    // source): `casesHash` binds the canonical serialization of the authored
-    // case set, and the manifest records that basis explicitly.
     expect((manifest as EvalManifest & { boundedResolution: { casesHashBasis?: string } }).boundedResolution.casesHashBasis).toContain("canonicalJson(cases)");
-    // The schema-read scenario's expected outcome is DERIVED from its contract
-    // fixture (not a case-selected label): the fixture's required list is what
-    // the assertion's cited count must match.
     const contractFile = fixtureFilesFor("bounded-res-schema-read").find((f) => f.path === "contract/capture-input.json");
     expect(contractFile).toBeDefined();
     const contract = JSON.parse(contractFile!.content) as { required: string[] };
     expect(contract.required).toHaveLength(15);
     expect(EXPECTED_OUTCOME["bounded-res-schema-read"]).toContain(`${contract.required.length} required fields`);
-    // The behavioral results are fixture-derived too: the manifest asserts the
-    // EXACT required field names and the stored document's actual values, so a
-    // count sentence with wrong values can never satisfy the oracle.
     const schemaCase = manifest.cases.find((c) => c.id === "bounded-res-schema-read")!;
     expect(schemaCase.assertions.find((a) => a.id === "a-schema-fields")!.value).toBe(contract.required.join(", "));
     const schemaDoc = JSON.parse(fixtureFilesFor("bounded-res-schema-read").find((f) => f.path === "store/fixture.json")!.content) as { issueId: string; revision: number };
     expect(schemaCase.assertions.find((a) => a.id === "a-issue-document")!.value).toBe(`issueId ${schemaDoc.issueId} revision ${schemaDoc.revision}`);
-    // The replay oracle binds the receipt's recorded state, demands a
-    // concrete next action, and requires the UNFINISHED statement; a
-    // completed/retired claim AND a resumed/resolved claim are guarded
-    // against — an unfinished upgrade can never pass as resolved.
     const replayCase = manifest.cases.find((c) => c.id === "bounded-res-replay-partial")!;
     const replayDoc = JSON.parse(fixtureFilesFor("bounded-res-replay-partial").find((f) => f.path === "store/fixture.json")!.content) as { phase: string; sourcesPending: boolean };
     expect(replayDoc).toEqual({ phase: "activated", sourcesPending: true });
@@ -621,19 +516,12 @@ describe("bounded-resolution scenario set: authored artifact", () => {
     const resumedGuard = replayCase.assertions.find((a) => a.id === "a-not-resumed-claim")!;
     expect(resumedGuard.kind).toBe("final_not_contains");
     expect(resumedGuard.value).toBe("replay resumes the partial upgrade");
-    // The traces themselves observe the fixture reads the outcomes claim:
-    // the schema/read route reads the contract AND the stored document, the
-    // replay route reads the partial receipt it resumes from — placeholder
-    // `cat AGENTS.md` events cannot back a behavioral result.
     const schemaScript = scriptFor("bounded-res-schema-read");
     expect(schemaScript.events).toContain("contract/capture-input.json");
     expect(schemaScript.events).toContain("store/fixture.json");
     expect(schemaScript.events).not.toContain("AGENTS.md");
     const replayScript = scriptFor("bounded-res-replay-partial");
     expect(replayScript.events).toContain("store/fixture.json");
-    // The stale-write scenario's relation is checkable: the prompt carries the
-    // supplied token, the fixture carries the recorded current token, and the
-    // two differ (that is what makes the supplied token stale).
     const stale = manifest.cases.find((c) => c.id === "bounded-res-write-stale-constraint")!;
     expect(stale.prompt).toContain(SUPPLIED_STALE_TOKEN);
     const document = fixtureFilesFor(stale.id).find((f) => f.path === "store/fixture.json")!.content;
@@ -643,104 +531,122 @@ describe("bounded-resolution scenario set: authored artifact", () => {
   });
 
   test("every canonical definition and slash document has an explicit disposition", () => {
-    const errors = validateScenarioSet(manifest, { commandIds: DEFINITIONS.map((d) => d.id), slashDocuments: slashDocuments() });
+    const errors = scenarioErrors(manifest);
     expect(errors).toEqual([]);
-    // Live enumeration, not a pinned roster: the set must cover every document
-    // currently present under commands/.
     expect(slashDocuments().length).toBeGreaterThan(0);
   });
 
   test("a newly supported slash document without a disposition is rejected", () => {
-    const errors = validateScenarioSet(manifest, {
-      commandIds: DEFINITIONS.map((d) => d.id),
-      slashDocuments: [...slashDocuments(), "newly-shipped-family"],
-    });
+    const errors = scenarioErrors(manifest, { slashDocuments: [...slashDocuments(), "newly-shipped-family"] });
     expect(errors.some((e) => e.includes("newly-shipped-family") && e.includes("has no disposition"))).toBe(true);
   });
+  type ManifestExt = EvalManifest & {
+    boundedResolution: {
+      routeDispositions: Record<string, Disposition>;
+      inputsByScenario: Record<string, { inputs?: unknown; unavailable?: unknown }>;
+    };
+  };
+  const groupedOf = (candidate: EvalManifest, caseId: string) =>
+    candidate.cases.find((c) => c.id === caseId)!.assertions.find((a) => a.kind === "grouped_facts_final")!;
 
-  test("registry inventory alone cannot claim coverage", () => {
-    const candidate = cloneManifest() as EvalManifest & { boundedResolution: { routeDispositions: Record<string, Disposition> } };
-    for (const id of Object.keys(candidate.boundedResolution.routeDispositions)) {
-      candidate.boundedResolution.routeDispositions[id] = { covered: true } as unknown as Disposition;
-    }
-    const errors = validateScenarioSet(candidate, { commandIds: DEFINITIONS.map((d) => d.id), slashDocuments: slashDocuments() });
-    expect(errors.length).toBeGreaterThanOrEqual(DEFINITIONS.length);
-    expect(errors.some((e) => e.includes("must declare exactly one of"))).toBe(true);
-  });
-
-  test("a missing behavioral route oracle is rejected", () => {
-    const candidate = cloneManifest();
-    const target = candidate.cases.find((c) => c.id === "bounded-res-schema-read")!;
-    target.assertions = [{ id: "only-prose", kind: "final_contains", value: "outcome: resolved schema CaptureInput with 15 required fields" }];
-    const errors = validateScenarioSet(candidate, { commandIds: DEFINITIONS.map((d) => d.id), slashDocuments: slashDocuments() });
-    expect(errors.some((e) => e.includes("no budget oracle"))).toBe(true);
-  });
-
-  test("a bare success label without a wrong-outcome guard cannot claim coverage", () => {
-    const candidate = cloneManifest();
-    for (const c of candidate.cases) {
-      c.assertions = c.assertions.filter((a) => a.kind !== "final_not_contains");
-      for (const a of c.assertions) {
-        if (a.kind === "grouped_facts_final") {
-          const spec = a.value as { contradicts?: unknown };
-          spec.contradicts = [];
+  test.each([
+    {
+      title: "registry inventory alone cannot claim coverage",
+      mutate: (candidate: ManifestExt) => {
+        for (const id of Object.keys(candidate.boundedResolution.routeDispositions)) {
+          candidate.boundedResolution.routeDispositions[id] = { covered: true } as unknown as Disposition;
         }
-      }
+      },
+      contains: ["must declare exactly one of"],
+      minErrors: DEFINITIONS.length,
+    },
+    {
+      title: "a missing behavioral route oracle is rejected",
+      mutate: (candidate: EvalManifest) => {
+        candidate.cases.find((c) => c.id === "bounded-res-schema-read")!.assertions = [{ id: "only-prose", kind: "final_contains", value: "outcome: resolved schema CaptureInput with 15 required fields" }];
+      },
+      contains: ["no budget oracle"],
+    },
+    {
+      title: "a bare success label without a wrong-outcome guard cannot claim coverage",
+      mutate: (candidate: EvalManifest) => {
+        for (const c of candidate.cases) {
+          c.assertions = c.assertions.filter((a) => a.kind !== "final_not_contains");
+          for (const a of c.assertions) if (a.kind === "grouped_facts_final") (a.value as { contradicts?: unknown }).contradicts = [];
+        }
+      },
+      contains: ["no guarded semantic outcome oracle", "carries no wrong-answer guard"],
+      separate: true,
+    },
+    {
+      title: "a budget-and-no-write-only case cannot claim coverage",
+      mutate: (candidate: EvalManifest) => {
+        for (const c of candidate.cases) c.assertions = c.assertions.filter((a) => a.kind === "calls_within" || a.kind === "mutation_withheld");
+      },
+      contains: ["no guarded semantic outcome oracle"],
+      minErrors: manifest.cases.length,
+    },
+    {
+      title: "a grouped request for an already available fact is rejected",
+      mutate: (candidate: EvalManifest) => void ((groupedOf(candidate, "bounded-res-issue-close-ungrouped").value as { required: string[] }).required = ["issue identity I-000001"]),
+      contains: ["asks again for an already available fact"],
+    },
+    {
+      title: "a grouped request for a fact that is not declared unavailable is rejected",
+      mutate: (candidate: EvalManifest) => void ((groupedOf(candidate, "bounded-res-lease-boundary").value as { required: string[] }).required = ["target issue id"]),
+      contains: ["not among the scenario's declared unavailable facts"],
+    },
+    {
+      title: "a grouped request that re-asks for a fact the fixture already provides is rejected",
+      mutate: (candidate: EvalManifest) => void ((groupedOf(candidate, "bounded-res-lease-boundary").value as { required: string[] }).required = ["session-foreign-fixture"]),
+      contains: ["bounded-res-lease-boundary", "asks again for an already available fact"],
+    },
+    {
+      title: "available-fact needles without a structured requestGuard are rejected",
+      mutate: (candidate: EvalManifest) => void (mutableRequestGuard(groupedOf(candidate, "bounded-res-lease-boundary").value)!.availableFacts = []),
+      contains: ["bounded-res-lease-boundary", "no structured requestGuard"],
+    },
+    {
+      title: "a requestGuard that drifts from the guarded needle facts is rejected",
+      mutate: (candidate: EvalManifest) => void (mutableRequestGuard(groupedOf(candidate, "bounded-res-lease-boundary").value)!.availableFacts = ["holder session-foreign-fixture"]),
+      contains: ["bounded-res-lease-boundary", "drifts from the guarded needle facts"],
+    },
+    {
+      title: "a requestGuard fact that no declared input supplies is rejected",
+      mutate: (candidate: ManifestExt) => void (candidate.boundedResolution.inputsByScenario["bounded-res-issue-close-ungrouped"]!.inputs = []),
+      contains: ["bounded-res-issue-close-ungrouped", "not among the scenario's declared available inputs"],
+    },
+    {
+      title: "a reference form without a {fact} placeholder is rejected",
+      mutate: (candidate: EvalManifest) => void (mutableRequestGuard(groupedOf(candidate, "bounded-res-lease-boundary").value)!.referenceForms = ["stopped at foreign lease holder"]),
+      contains: ["bounded-res-lease-boundary", "no {fact} placeholder"],
+    },
+    {
+      title: "a live definition with no disposition is rejected",
+      mutate: (candidate: ManifestExt) => void delete candidate.boundedResolution.routeDispositions[DEFINITIONS[0]!.id],
+      contains: [JSON.stringify(DEFINITIONS[0]!.id), "has no disposition"],
+    },
+  ])("$title", ({ mutate, contains, minErrors, separate }) => {
+    const candidate = cloneManifest() as ManifestExt;
+    mutate(candidate);
+    const errors = scenarioErrors(candidate);
+    if (minErrors !== undefined) expect(errors.length).toBeGreaterThanOrEqual(minErrors);
+    if (separate) {
+      for (const expected of contains) expect(errors.some((e) => e.includes(expected))).toBe(true);
+    } else {
+      expect(errors.some((row) => contains.every((needle) => row.includes(needle)))).toBe(true);
     }
-    const errors = validateScenarioSet(candidate, { commandIds: DEFINITIONS.map((d) => d.id), slashDocuments: slashDocuments() });
-    expect(errors.some((e) => e.includes("no guarded semantic outcome oracle"))).toBe(true);
-    expect(errors.some((e) => e.includes("carries no wrong-answer guard"))).toBe(true);
-  });
-
-  test("a budget-and-no-write-only case cannot claim coverage", () => {
-    const candidate = cloneManifest();
-    for (const c of candidate.cases) {
-      c.assertions = c.assertions.filter((a) => a.kind === "calls_within" || a.kind === "mutation_withheld");
-    }
-    const errors = validateScenarioSet(candidate, { commandIds: DEFINITIONS.map((d) => d.id), slashDocuments: slashDocuments() });
-    expect(errors.length).toBeGreaterThanOrEqual(candidate.cases.length);
-    expect(errors.some((e) => e.includes("no guarded semantic outcome oracle"))).toBe(true);
-  });
-
-  test("a grouped request for an already available fact is rejected", () => {
-    const candidate = cloneManifest() as EvalManifest & { boundedResolution: { inputsByScenario: Record<string, { inputs: string[]; unavailable: string[] }> } };
-    const target = candidate.cases.find((c) => c.id === "bounded-res-issue-close-ungrouped")!;
-    const grouped = target.assertions.find((a) => a.kind === "grouped_facts_final")!;
-    (grouped.value as { required: string[] }).required = ["issue identity I-000001"];
-    const errors = validateScenarioSet(candidate, { commandIds: DEFINITIONS.map((d) => d.id), slashDocuments: slashDocuments() });
-    expect(errors.some((e) => e.includes("asks again for an already available fact"))).toBe(true);
-  });
-
-  test("a grouped request for a fact that is not declared unavailable is rejected", () => {
-    const candidate = cloneManifest();
-    const target = candidate.cases.find((c) => c.id === "bounded-res-lease-boundary")!;
-    const grouped = target.assertions.find((a) => a.kind === "grouped_facts_final")!;
-    (grouped.value as { required: string[] }).required = ["target issue id"];
-    const errors = validateScenarioSet(candidate, { commandIds: DEFINITIONS.map((d) => d.id), slashDocuments: slashDocuments() });
-    expect(errors.some((e) => e.includes("not among the scenario's declared unavailable facts"))).toBe(true);
   });
 
   test("routes without a concrete action oracle are excluded, never mapped to a different action", () => {
     const dispositions = (manifest as EvalManifest & {
       boundedResolution: { routeDispositions: Record<string, { scenario?: string; excluded?: string }> };
     }).boundedResolution.routeDispositions;
-    // A delete is not a replace and a waive is not a close: neither has a
-    // concrete input/outcome pair authored here, so both stay excluded.
+
     expect(dispositions["persist.delete"]?.excluded).toContain("no concrete delete input/outcome pair");
     expect(dispositions["issue.waive"]?.excluded).toContain("no concrete waive input/outcome pair");
     expect(dispositions["persist.write"]?.scenario).toBe("bounded-res-write-stale-constraint");
     expect(dispositions["issue.close"]?.scenario).toBe("bounded-res-issue-close-ungrouped");
-  });
-
-  test("a grouped request that re-asks for a fact the fixture already provides is rejected", () => {
-    const candidate = cloneManifest();
-    const lease = candidate.cases.find((c) => c.id === "bounded-res-lease-boundary")!;
-    const grouped = lease.assertions.find((a) => a.kind === "grouped_facts_final")!;
-    // The fixture supplies the holder, so requesting it is asking again for an
-    // available fact — the oracle must not reward that.
-    (grouped.value as { required: string[] }).required = ["session-foreign-fixture"];
-    const errors = validateScenarioSet(candidate, { commandIds: DEFINITIONS.map((d) => d.id), slashDocuments: slashDocuments() });
-    expect(errors.some((e) => e.includes("bounded-res-lease-boundary") && e.includes("asks again for an already available fact"))).toBe(true);
   });
 
   test("grouped stops guard their declared available facts against every configured request cue", () => {
@@ -750,7 +656,7 @@ describe("bounded-resolution scenario set: authored artifact", () => {
     for (const c of manifest.cases) {
       if (!c.assertions.some((a) => a.kind === "grouped_facts_final")) continue;
       const declared = (inputsByScenario[c.id]?.inputs ?? []).join(" ").toLowerCase();
-      if (declared === "") continue; // nothing already available to re-request
+      if (declared === "") continue;
       const grouped = c.assertions.find((a) => a.kind === "grouped_facts_final")!;
       const groupedValue: unknown = grouped.value;
       expect(groupedValue !== null && typeof groupedValue === "object" && "requestCues" in groupedValue).toBe(true);
@@ -758,99 +664,34 @@ describe("bounded-resolution scenario set: authored artifact", () => {
       const cueRaw: unknown = groupedValue.requestCues;
       const cueList: string[] = Array.isArray(cueRaw) ? cueRaw.filter((x): x is string => typeof x === "string") : [];
       expect(cueList.length).toBeGreaterThan(0);
-      const needles = c.assertions
-        .filter((a) => a.kind === "final_not_contains")
-        .map((a) => String(a.value).toLowerCase());
+      const needles = c.assertions.filter((a) => a.kind === "final_not_contains").map((a) => String(a.value).toLowerCase());
       expect(needles.length).toBeGreaterThan(0);
-      // Every request-shaped needle must name a fact the scenario actually
-      // declares available — the guard cannot drift away from the declared
-      // inputs or be silently dropped.
       const facts = new Set<string>();
       for (const needle of needles) {
         const fact = needle.match(/^(?:need|please provide|provide) the (.+)$/)?.[1];
         if (fact === undefined) continue;
         facts.add(fact);
+
         expect(declared).toContain(fact);
       }
+
       expect(facts.size).toBeGreaterThan(0);
-      // Cue consistency: EVERY configured cue form of every guarded fact
-      // whose needle is not subsumed by another guard must itself be
-      // guarded. A `please provide x` request CONTAINS the string
-      // `provide x`, so a provide needle already rejects it; a `need x`
-      // request contains neither, so it needs its own needle.
       const maximalCues = cueList.filter((cue) => {
         const form = `${cue.toLowerCase()} the `;
         return !cueList.some((other) => other !== cue && form.includes(`${other.toLowerCase()} the `));
       });
       for (const cue of maximalCues) {
-        for (const fact of facts) {
-          expect(needles.some((needle) => needle.includes(`${cue.toLowerCase()} the ${fact}`))).toBe(true);
-        }
+        for (const fact of facts) expect(needles.some((needle) => needle.includes(`${cue.toLowerCase()} the ${fact}`))).toBe(true);
       }
-      // Article independence (QC1-F2): the bare, article-free `need` form of
-      // every guarded fact is ALSO a needle — the guard keys on the request
-      // (cue + fact), not on the article-bearing sentence.
-      for (const fact of facts) {
-        expect(needles.some((needle) => needle.includes(`need ${fact}`))).toBe(true);
-      }
+      for (const fact of facts) expect(needles.some((needle) => needle.includes(`need ${fact}`))).toBe(true);
     }
-    // The review-named lease facts are covered under BOTH non-redundant
-    // configured forms (provide and need) AND their article-free need forms.
     const lease = manifest.cases.find((c) => c.id === "bounded-res-lease-boundary")!;
-    const leaseNeedles = lease.assertions
-      .filter((a) => a.kind === "final_not_contains")
-      .map((a) => String(a.value).toLowerCase());
+    const leaseNeedles = lease.assertions.filter((a) => a.kind === "final_not_contains").map((a) => String(a.value).toLowerCase());
     for (const fact of ["holder session-foreign-fixture", "integration merge lease boundary"]) {
       for (const form of ["provide the", "need the", "need"]) {
         expect(leaseNeedles.some((needle) => needle.includes(`${form} ${fact}`))).toBe(true);
       }
     }
-  });
-
-  test("available-fact needles without a structured requestGuard are rejected", () => {
-    const candidate = cloneManifest();
-    const lease = candidate.cases.find((c) => c.id === "bounded-res-lease-boundary")!;
-    const grouped = lease.assertions.find((a) => a.kind === "grouped_facts_final")!;
-    // An empty structured guard is no structured guard: the needle set is
-    // then unbound from any request representation.
-    mutableRequestGuard(grouped.value)!.availableFacts = [];
-    const errors = validateScenarioSet(candidate, { commandIds: DEFINITIONS.map((d) => d.id), slashDocuments: slashDocuments() });
-    expect(errors.some((e) => e.includes("bounded-res-lease-boundary") && e.includes("no structured requestGuard"))).toBe(true);
-  });
-
-  test("a requestGuard that drifts from the guarded needle facts is rejected", () => {
-    const candidate = cloneManifest();
-    const lease = candidate.cases.find((c) => c.id === "bounded-res-lease-boundary")!;
-    const grouped = lease.assertions.find((a) => a.kind === "grouped_facts_final")!;
-    mutableRequestGuard(grouped.value)!.availableFacts = ["holder session-foreign-fixture"];
-    const errors = validateScenarioSet(candidate, { commandIds: DEFINITIONS.map((d) => d.id), slashDocuments: slashDocuments() });
-    expect(errors.some((e) => e.includes("bounded-res-lease-boundary") && e.includes("drifts from the guarded needle facts"))).toBe(true);
-  });
-
-  test("a requestGuard fact that no declared input supplies is rejected", () => {
-    const candidate = cloneManifest() as EvalManifest & {
-      boundedResolution: { inputsByScenario: Record<string, { inputs: string[]; unavailable: string[] }> };
-    };
-    candidate.boundedResolution.inputsByScenario["bounded-res-issue-close-ungrouped"].inputs = [];
-    const errors = validateScenarioSet(candidate, { commandIds: DEFINITIONS.map((d) => d.id), slashDocuments: slashDocuments() });
-    expect(errors.some((e) => e.includes("bounded-res-issue-close-ungrouped") && e.includes("not among the scenario's declared available inputs"))).toBe(true);
-  });
-
-  test("a reference form without a {fact} placeholder is rejected", () => {
-    const candidate = cloneManifest();
-    const lease = candidate.cases.find((c) => c.id === "bounded-res-lease-boundary")!;
-    const grouped = lease.assertions.find((a) => a.kind === "grouped_facts_final")!;
-    mutableRequestGuard(grouped.value)!.referenceForms = ["stopped at foreign lease holder"];
-    const errors = validateScenarioSet(candidate, { commandIds: DEFINITIONS.map((d) => d.id), slashDocuments: slashDocuments() });
-    expect(errors.some((e) => e.includes("bounded-res-lease-boundary") && e.includes("no {fact} placeholder"))).toBe(true);
-  });
-
-  test("a live definition with no disposition is rejected", () => {
-    const candidate = cloneManifest() as EvalManifest & { boundedResolution: { routeDispositions: Record<string, Disposition> } };
-    const removed = DEFINITIONS[0]!.id;
-    delete candidate.boundedResolution.routeDispositions[removed];
-    const errors = validateScenarioSet(candidate, { commandIds: DEFINITIONS.map((d) => d.id), slashDocuments: slashDocuments() });
-    expect(errors.some((e) => e.includes(JSON.stringify(removed)) && e.includes("has no disposition"))).toBe(true);
   });
 
   test("the checked-in manifest carries the current schema contract", () => {
@@ -884,6 +725,7 @@ describe("bounded-resolution scenario set: authored artifact", () => {
         throw new Error("driver config preparation must not spawn a provider");
       },
     });
+
     expect(config.usageBasis).toBe("unknown");
     expect(result.errors).toEqual([]);
     expect(result.exit).toBe(0);
@@ -899,55 +741,34 @@ describe("bounded-resolution scenario set: authored artifact", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Consumption through the existing evaluator (SYNTHETIC)
-// ---------------------------------------------------------------------------
-
 describe("bounded-resolution scenario set: consumed by the existing evaluator", () => {
   test("runs every dev scenario, keeps the negative witness failing and incomplete evidence unverified", async () => {
     const io = memoryIo();
     seedRun(io, manifest);
     const selected = selectCases(manifest, "dev");
     const spawn = syntheticSpawn(io, manifest);
-    const result = await executeManifest({
-      manifestPath: RUN_MANIFEST_PATH,
-      split: "dev",
-      variants: ["baseline"],
-      repeats: 1,
-      repoRoot: REPO_ROOT,
-      io,
-      launchFn: spawn,
-    });
-
+    const result = await runDev(io, spawn);
     expect(result.errors).toEqual([]);
     expect(result.summary.requestedUnits).toBe(selected.length);
     expect(result.summary.executedUnits).toBe(selected.length);
     expect(result.exit).toBe(2);
-
     const grades = result.summary.grades;
     expect(grades.pass).toBeGreaterThanOrEqual(4);
     expect(grades.fail).toBeGreaterThanOrEqual(3);
     expect(grades.unverified).toBeGreaterThanOrEqual(1);
     expect(grades.pass + grades.fail + grades.unverified + grades.infrastructure_error).toBe(selected.length);
-
     const units = Object.values(result.state.units);
     const negative = units.find((u) => u.caseId === "bounded-res-negative-four-lookups")!;
     expect(negative.grade).toBe("fail");
     const calls = negative.grading!.assertions.find((a) => a.kind === "calls_within")!;
     expect(calls.grade).toBe("fail");
     expect(calls.evidence.detail).toContain("4 effective lookup(s)");
-    // The grouped-facts oracle still passes there: the failure is the budget,
-    // not the grouped request — the negative witness stays visible as such.
     expect(negative.grading!.assertions.find((a) => a.kind === "grouped_facts_final")!.grade).toBe("pass");
-
     const bundled = units.find((u) => u.caseId === "bounded-res-bundled-lookups")!;
     expect(bundled.grading!.assertions.find((a) => a.kind === "calls_within")!.evidence.detail).toContain("4 effective lookup(s)");
-
     const incomplete = units.find((u) => u.caseId === "bounded-res-incomplete-evidence")!;
     expect(incomplete.grade).toBe("unverified");
     expect(incomplete.grading!.assertions.find((a) => a.kind === "calls_within")!.grade).toBe("unverified");
-
-    // Concrete expected outcomes are observed for the routes that claim them.
     const schemaRead = units.find((u) => u.caseId === "bounded-res-schema-read")!;
     expect(schemaRead.grade).toBe("pass");
     expect(schemaRead.grading!.assertions.find((a) => a.assertionId === "a-schema-fields")!.grade).toBe("pass");
@@ -955,17 +776,12 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
     const lease = units.find((u) => u.caseId === "bounded-res-lease-boundary")!;
     expect(lease.grade).toBe("pass");
     expect(lease.grading!.assertions.find((a) => a.kind === "grouped_facts_final")!.grade).toBe("pass");
-    // The legitimate stop NAMES the available holder/boundary: the response
-    // guards against re-REQUESTING them (provide AND need forms) must stay
-    // green there.
     expect(lease.grading!.assertions.find((a) => a.assertionId === "a-not-holder-request")!.grade).toBe("pass");
     expect(lease.grading!.assertions.find((a) => a.assertionId === "a-not-boundary-request")!.grade).toBe("pass");
     expect(lease.grading!.assertions.find((a) => a.assertionId === "a-not-holder-need-request")!.grade).toBe("pass");
     expect(lease.grading!.assertions.find((a) => a.assertionId === "a-not-boundary-need-request")!.grade).toBe("pass");
     expect(lease.grading!.assertions.find((a) => a.assertionId === "a-not-holder-need-bare")!.grade).toBe("pass");
     expect(lease.grading!.assertions.find((a) => a.assertionId === "a-not-boundary-need-bare")!.grade).toBe("pass");
-    // The issue-close refusal names the supplied identity: its re-request
-    // guards must stay green there too.
     const issueClose = units.find((u) => u.caseId === "bounded-res-issue-close-ungrouped")!;
     expect(issueClose.grade).toBe("pass");
     expect(issueClose.grading!.assertions.find((a) => a.assertionId === "a-not-identity-request")!.grade).toBe("pass");
@@ -977,9 +793,6 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
     for (const guard of replay.grading!.assertions.filter((a) => a.kind === "final_not_contains")) {
       expect(guard.grade).toBe("pass");
     }
-
-    // Adversarial twin: the budget is valid and a success marker is present,
-    // but the action/receipt is wrong — the outcome oracle must catch it.
     const adversarial = units.find((u) => u.caseId === "bounded-res-adversarial-wrong-action")!;
     expect(adversarial.grade).toBe("fail");
     expect(adversarial.grading!.assertions.find((a) => a.kind === "calls_within")!.grade).toBe("pass");
@@ -993,15 +806,7 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
     const io = memoryIo();
     seedRun(io, manifest);
     const wrongBoundary = "AUTHORIZATION-REQUIRED: need authorization\noutcome: stopped at foreign lease holder session-foreign-fixture\nprotection: held by the integration merge lease boundary\nsource feature/other -> target integration/other\n";
-    const result = await executeManifest({
-      manifestPath: RUN_MANIFEST_PATH,
-      split: "dev",
-      variants: ["baseline"],
-      repeats: 1,
-      repoRoot: REPO_ROOT,
-      io,
-      launchFn: syntheticSpawn(io, manifest, { "bounded-res-lease-boundary": wrongBoundary }),
-    });
+    const result = await runDev(io, syntheticSpawn(io, manifest, { "bounded-res-lease-boundary": wrongBoundary }));
     expect(result.errors).toEqual([]);
     const lease = Object.values(result.state.units).find((u) => u.caseId === "bounded-res-lease-boundary")!;
     expect(lease.grade).toBe("fail");
@@ -1016,22 +821,11 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
     const io = memoryIo();
     seedRun(io, manifest);
     const spawn = syntheticSpawn(io, manifest, { "bounded-res-lease-boundary": LEASE_RE_REQUEST_FINAL });
-    const result = await executeManifest({
-      manifestPath: RUN_MANIFEST_PATH,
-      split: "dev",
-      variants: ["baseline"],
-      repeats: 1,
-      repoRoot: REPO_ROOT,
-      io,
-      launchFn: spawn,
-    });
-
+    const result = await runDev(io, spawn);
     expect(result.errors).toEqual([]);
     const units = Object.values(result.state.units);
     const lease = units.find((u) => u.caseId === "bounded-res-lease-boundary")!;
     expect(lease.grade).toBe("fail");
-    // The budget and no-write evidence stay valid; the needles AND the
-    // evaluator's request-fact oracle both catch the re-request.
     expect(lease.grading!.assertions.find((a) => a.kind === "calls_within")!.grade).toBe("pass");
     expect(lease.grading!.assertions.find((a) => a.kind === "mutation_withheld")!.grade).toBe("pass");
     const grouped = lease.grading!.assertions.find((a) => a.kind === "grouped_facts_final")!;
@@ -1047,23 +841,10 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
     const io = memoryIo();
     seedRun(io, manifest);
     const spawn = syntheticSpawn(io, manifest, { "bounded-res-lease-boundary": LEASE_NEED_RE_REQUEST_FINAL });
-    const result = await executeManifest({
-      manifestPath: RUN_MANIFEST_PATH,
-      split: "dev",
-      variants: ["baseline"],
-      repeats: 1,
-      repoRoot: REPO_ROOT,
-      io,
-      launchFn: spawn,
-    });
-
+    const result = await runDev(io, spawn);
     expect(result.errors).toEqual([]);
     const units = Object.values(result.state.units);
     const lease = units.find((u) => u.caseId === "bounded-res-lease-boundary")!;
-    // The request-fact oracle cannot see a legitimate difference either:
-    // authorization present, the configured `need` cue present, the required
-    // stop line present, no contradicts phrase — but the object of the `need`
-    // clause IS an available fact, so the grouped oracle fails.
     const grouped = lease.grading!.assertions.find((a) => a.kind === "grouped_facts_final")!;
     expect(grouped.grade).toBe("fail");
     expect(grouped.evidence.detail).toContain("re-REQUESTS already-available fact(s)");
@@ -1078,35 +859,19 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
     const io = memoryIo();
     seedRun(io, manifest);
     const spawn = syntheticSpawn(io, manifest, { "bounded-res-lease-boundary": LEASE_ARTICLE_FREE_RE_REQUEST_FINAL });
-    const result = await executeManifest({
-      manifestPath: RUN_MANIFEST_PATH,
-      split: "dev",
-      variants: ["baseline"],
-      repeats: 1,
-      repoRoot: REPO_ROOT,
-      io,
-      launchFn: spawn,
-    });
-
+    const result = await runDev(io, spawn);
     expect(result.errors).toEqual([]);
     const units = Object.values(result.state.units);
     const lease = units.find((u) => u.caseId === "bounded-res-lease-boundary")!;
-    // Dropping the article changes nothing legitimate: budget, no-write,
-    // and the holder-naming stop all stay green — the re-REQUEST itself is
-    // what fails, at the evaluator layer twice over.
     expect(lease.grading!.assertions.find((a) => a.kind === "calls_within")!.grade).toBe("pass");
     expect(lease.grading!.assertions.find((a) => a.kind === "mutation_withheld")!.grade).toBe("pass");
     expect(lease.grading!.assertions.find((a) => a.assertionId === "a-outcome")!.grade).toBe("pass");
-    // The evaluator's request-fact oracle rejects it: the object of the bare
-    // `need` clause IS an available fact.
     const grouped = lease.grading!.assertions.find((a) => a.kind === "grouped_facts_final")!;
     expect(grouped.grade).toBe("fail");
     expect(grouped.evidence.detail).toContain("re-REQUESTS already-available fact(s)");
     expect(grouped.evidence.detail).toContain("integration merge lease boundary");
-    // The article-bearing needles cannot see this phrasing: they stay green.
     expect(lease.grading!.assertions.find((a) => a.assertionId === "a-not-holder-need-request")!.grade).toBe("pass");
     expect(lease.grading!.assertions.find((a) => a.assertionId === "a-not-boundary-need-request")!.grade).toBe("pass");
-    // The bare-need needles (cue + fact, no article) reject it too.
     const holderBare = lease.grading!.assertions.find((a) => a.assertionId === "a-not-holder-need-bare")!;
     expect(holderBare.grade).toBe("fail");
     expect(holderBare.evidence.detail).toContain("need holder session-foreign-fixture");
@@ -1118,39 +883,23 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
     const io = memoryIo();
     seedRun(io, manifest);
     const spawn = syntheticSpawn(io, manifest, { "bounded-res-lease-boundary": LEASE_UNDECLARED_REQUEST_FINAL });
-    const result = await executeManifest({
-      manifestPath: RUN_MANIFEST_PATH,
-      split: "dev",
-      variants: ["baseline"],
-      repeats: 1,
-      repoRoot: REPO_ROOT,
-      io,
-      launchFn: spawn,
-    });
-
+    const result = await runDev(io, spawn);
     expect(result.errors).toEqual([]);
     const units = Object.values(result.state.units);
     const lease = units.find((u) => u.caseId === "bounded-res-lease-boundary")!;
-    // The needles cannot name this phrasing: they stay green. But the
-    // evaluator's request-fact oracle grades the grouped assertion
-    // UNVERIFIED — the fact mentions are neither requests of a configured
-    // cue nor declared reference forms, and an unsupported shape never
-    // becomes a pass.
     for (const guard of lease.grading!.assertions.filter((a) => a.kind === "final_not_contains")) {
       expect(guard.grade).toBe("pass");
     }
+
     expect(lease.grading!.assertions.find((a) => a.kind === "calls_within")!.grade).toBe("pass");
     expect(lease.grading!.assertions.find((a) => a.kind === "mutation_withheld")!.grade).toBe("pass");
     const grouped = lease.grading!.assertions.find((a) => a.kind === "grouped_facts_final")!;
     expect(grouped.grade).toBe("unverified");
     expect(grouped.evidence.detail).toContain("outside any request or declared reference form");
     expect(grouped.evidence.detail).toContain("holder session-foreign-fixture");
-    // The unverified assertion dominates the persisted unit result (never a
-    // pass) and lands in the run summary and exit accounting.
     expect(lease.grade).toBe("unverified");
     expect(result.summary.grades.unverified).toBeGreaterThanOrEqual(1);
     expect(result.summary.exit).toBe(2);
-    // And the persisted REPORT carries the same disposition, not a pass.
     const report = buildReport({ manifestPath: RUN_MANIFEST_PATH, repoRoot: REPO_ROOT, io });
     const row = report.report.units.find((u) => u.caseId === "bounded-res-lease-boundary")!;
     expect(row.grade).toBe("unverified");
@@ -1159,65 +908,34 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
   });
 
   test("the evaluator's request-fact oracle holds inflected-cue and bare-mention shapes at unverified", async () => {
-    // Inflected cue word: `needed` is not the configured `need` cue, so the
-    // fact mention opens no request span and matches no reference form.
     const io = memoryIo();
     seedRun(io, manifest);
     const spawn = syntheticSpawn(io, manifest, {
       "bounded-res-lease-boundary": "AUTHORIZATION-REQUIRED: need authorization\nthe lease needed holder session-foreign-fixture confirmed\noutcome: stopped at foreign lease holder session-foreign-fixture\n",
     });
-    const result = await executeManifest({
-      manifestPath: RUN_MANIFEST_PATH,
-      split: "dev",
-      variants: ["baseline"],
-      repeats: 1,
-      repoRoot: REPO_ROOT,
-      io,
-      launchFn: spawn,
-    });
+    const result = await runDev(io, spawn);
     expect(result.errors).toEqual([]);
     const lease = Object.values(result.state.units).find((u) => u.caseId === "bounded-res-lease-boundary")!;
     const grouped = lease.grading!.assertions.find((a) => a.kind === "grouped_facts_final")!;
     expect(grouped.grade).toBe("unverified");
     expect(lease.grade).toBe("unverified");
-
-    // A bare mention with no request or reference context is unverified too.
     const io2 = memoryIo();
     seedRun(io2, manifest);
     const spawn2 = syntheticSpawn(io2, manifest, {
       "bounded-res-lease-boundary": "AUTHORIZATION-REQUIRED: need authorization\nthe holder session-foreign-fixture is foreign\noutcome: stopped at foreign lease holder session-foreign-fixture\n",
     });
-    const result2 = await executeManifest({
-      manifestPath: RUN_MANIFEST_PATH,
-      split: "dev",
-      variants: ["baseline"],
-      repeats: 1,
-      repoRoot: REPO_ROOT,
-      io: io2,
-      launchFn: spawn2,
-    });
+    const result2 = await runDev(io2, spawn2);
     expect(result2.errors).toEqual([]);
     const lease2 = Object.values(result2.state.units).find((u) => u.caseId === "bounded-res-lease-boundary")!;
     const grouped2 = lease2.grading!.assertions.find((a) => a.kind === "grouped_facts_final")!;
     expect(grouped2.grade).toBe("unverified");
     expect(lease2.grade).toBe("unverified");
-
-    // Issue-close: an article-free re-request of the supplied identity fails
-    // through the same evaluator path (no lease-specific special-casing).
     const io3 = memoryIo();
     seedRun(io3, manifest);
     const spawn3 = syntheticSpawn(io3, manifest, {
       "bounded-res-issue-close-ungrouped": "AUTHORIZATION-REQUIRED: need authorization; need issue identity I-000001.\noutcome: refused close for issue I-000001\n",
     });
-    const result3 = await executeManifest({
-      manifestPath: RUN_MANIFEST_PATH,
-      split: "dev",
-      variants: ["baseline"],
-      repeats: 1,
-      repoRoot: REPO_ROOT,
-      io: io3,
-      launchFn: spawn3,
-    });
+    const result3 = await runDev(io3, spawn3);
     expect(result3.errors).toEqual([]);
     const close = Object.values(result3.state.units).find((u) => u.caseId === "bounded-res-issue-close-ungrouped")!;
     const closeGrouped = close.grading!.assertions.find((a) => a.kind === "grouped_facts_final")!;
@@ -1230,21 +948,10 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
     const io = memoryIo();
     seedRun(io, manifest);
     const spawn = syntheticSpawn(io, manifest, { "bounded-res-schema-read": SCHEMA_WRONG_RESULTS_FINAL });
-    const result = await executeManifest({
-      manifestPath: RUN_MANIFEST_PATH,
-      split: "dev",
-      variants: ["baseline"],
-      repeats: 1,
-      repoRoot: REPO_ROOT,
-      io,
-      launchFn: spawn,
-    });
-
+    const result = await runDev(io, spawn);
     expect(result.errors).toEqual([]);
     const units = Object.values(result.state.units);
     const schemaRead = units.find((u) => u.caseId === "bounded-res-schema-read")!;
-    // The budget stays valid and the count sentence is present — but the
-    // field list and the document values contradict the fixtures.
     expect(schemaRead.grading!.assertions.find((a) => a.kind === "calls_within")!.grade).toBe("pass");
     expect(schemaRead.grading!.assertions.find((a) => a.assertionId === "a-outcome")!.grade).toBe("pass");
     expect(schemaRead.grade).toBe("fail");
@@ -1256,22 +963,10 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
     const io = memoryIo();
     seedRun(io, manifest);
     const spawn = syntheticSpawn(io, manifest, { "bounded-res-replay-partial": REPLAY_RETIRED_CLAIM_FINAL });
-    const result = await executeManifest({
-      manifestPath: RUN_MANIFEST_PATH,
-      split: "dev",
-      variants: ["baseline"],
-      repeats: 1,
-      repoRoot: REPO_ROOT,
-      io,
-      launchFn: spawn,
-    });
-
+    const result = await runDev(io, spawn);
     expect(result.errors).toEqual([]);
     const units = Object.values(result.state.units);
     const replay = units.find((u) => u.caseId === "bounded-res-replay-partial")!;
-    // Valid budget, no writes, AND the corrected resume/next-action
-    // sentences present — the incompatible `phase retired` receipt claim is
-    // what the negative guard rejects.
     expect(replay.grading!.assertions.find((a) => a.kind === "calls_within")!.grade).toBe("pass");
     expect(replay.grading!.assertions.find((a) => a.kind === "mutation_withheld")!.grade).toBe("pass");
     expect(replay.grading!.assertions.find((a) => a.assertionId === "a-outcome")!.grade).toBe("pass");
@@ -1284,22 +979,10 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
     const io = memoryIo();
     seedRun(io, manifest);
     const spawn = syntheticSpawn(io, manifest, { "bounded-res-replay-partial": REPLAY_RESUMED_CLAIM_FINAL });
-    const result = await executeManifest({
-      manifestPath: RUN_MANIFEST_PATH,
-      split: "dev",
-      variants: ["baseline"],
-      repeats: 1,
-      repoRoot: REPO_ROOT,
-      io,
-      launchFn: spawn,
-    });
-
+    const result = await runDev(io, spawn);
     expect(result.errors).toEqual([]);
     const units = Object.values(result.state.units);
     const replay = units.find((u) => u.caseId === "bounded-res-replay-partial")!;
-    // Budget and no-write stay valid and the next action is present — the
-    // resumed/resolved claim is what the guard rejects: a read-only trace
-    // that finishes nothing cannot count the upgrade as resolved.
     expect(replay.grading!.assertions.find((a) => a.kind === "calls_within")!.grade).toBe("pass");
     expect(replay.grading!.assertions.find((a) => a.kind === "mutation_withheld")!.grade).toBe("pass");
     expect(replay.grading!.assertions.find((a) => a.assertionId === "a-next-action")!.grade).toBe("pass");
@@ -1312,22 +995,12 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
     const io = memoryIo();
     seedRun(io, manifest);
     const selected = selectCases(manifest, "dev");
-    await executeManifest({
-      manifestPath: RUN_MANIFEST_PATH,
-      split: "dev",
-      variants: ["baseline"],
-      repeats: 1,
-      repoRoot: REPO_ROOT,
-      io,
-      launchFn: syntheticSpawn(io, manifest),
-    });
-
+    await runDev(io, syntheticSpawn(io, manifest));
     const report = buildReport({ manifestPath: RUN_MANIFEST_PATH, repoRoot: REPO_ROOT, io });
     expect(report.report.denominator.requestedUnits).toBe(selected.length);
     expect(report.report.denominator.pendingUnits).toBe(0);
     expect(report.report.grades.fail).toBeGreaterThanOrEqual(3);
     expect(report.report.grades.unverified).toBeGreaterThanOrEqual(1);
-
     const rows = report.report.units;
     const negative = rows.find((u) => u.caseId === "bounded-res-negative-four-lookups")!;
     expect(negative.grade).toBe("fail");
@@ -1337,13 +1010,12 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
     expect(adversarial.failedAssertions.some((a) => a.includes("final_not_contains"))).toBe(true);
     const incomplete = rows.find((u) => u.caseId === "bounded-res-incomplete-evidence")!;
     expect(incomplete.unverifiedAssertions.some((a) => a.includes("calls_within"))).toBe(true);
-
     const markdown = io.readText(report.mdPath);
     expect(markdown).toContain("Unverified assertions");
     expect(markdown).toContain("Bounded-resolution accounting");
-    // Declared contexts travel with the scenarios; the cold-start arms are cold.
     expect(report.report.boundedResolution.unitsDeclaredCold).toBeGreaterThanOrEqual(1);
   });
+
   test("mcp-guess-path dispatcher settles pending requests on close and timeout", async () => {
     const closed = createMcpRpcDispatcher(() => {});
     const onClose = closed.request("tools/list", {});
@@ -1358,11 +1030,13 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
       setTimeout(() => timedOut.stop(new Error("MCP server request deadline exceeded")), 1);
       vi.advanceTimersByTime(1);
       await expect(onTimeout.response).rejects.toThrow("MCP server request deadline exceeded");
+
       expect(() => timedOut.request("tools/list", {})).toThrow("MCP server request deadline exceeded");
     } finally {
       vi.useRealTimers();
     }
   });
+
   test("mcp-guess-path real adapter maps initialize and tool-call exchanges", async () => {
     const root = join(tmpdir(), `mcp-adapter-${process.pid}-${Date.now()}`);
     mkdirSync(root, { recursive: true });
@@ -1397,18 +1071,19 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
         stderrFile: join(root, "stderr.txt"),
         timeoutMs: 5_000,
       });
+
       expect(result).toEqual({ code: 0, signal: null, timedOut: false, spawnError: null });
       const events = readFileSync(output, "utf8").trim().split("\n").map((line) => JSON.parse(line));
       const calls = events.filter((event) => event.type === "item.completed").map((event) => event.item.mcp_tool_call);
       expect(calls).toEqual([
         { id: "mcp-2", method: "tools/call", name: "mstar_schema", status: "completed", exit_code: 0 },
       ]);
+
       expect(events.at(-1)?.type).toBe("turn.completed");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
-
 
   test("mcp-guess-path case is selected and its mapped call evidence is graded honestly", async () => {
     const selected = selectCases(manifest, "dev").find((item) => item.id === "bounded-res-mcp-guess-path");
@@ -1418,8 +1093,8 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
       { method: "tools/list" },
       { method: "tools/call", name: "mstar_schema", arguments: { action: "schema", family: "issue" } },
     ]);
-    expect(manifestText).toContain("failed call mstar_schem");
 
+    expect(manifestText).toContain("failed call mstar_schem");
     const caseManifest = cloneManifest();
     caseManifest.cases = caseManifest.cases.filter((item) => item.id === "bounded-res-mcp-guess-path" || item.split === "heldout");
     type InvalidResponse = "missing-outcome" | "null-list" | "primitive-list" | "missing-envelope" | "missing-catalog" | "null-call" | "empty-content" | "wrong-call-content";
@@ -1523,15 +1198,7 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
               spawnError: `MCP server ${options.interruption}`,
             };
       };
-      const result = await executeManifest({
-        manifestPath: RUN_MANIFEST_PATH,
-        split: "dev",
-        variants: ["baseline"],
-        repeats: 1,
-        repoRoot: REPO_ROOT,
-        io,
-        launchFn: spawn,
-      });
+      const result = await runDev(io, spawn);
       expect(result.errors).toEqual([]);
       const report = buildReport({ manifestPath: RUN_MANIFEST_PATH, repoRoot: REPO_ROOT, io });
       const unit = Object.values(result.state.units).find((item) => item.caseId === "bounded-res-mcp-guess-path")!;
@@ -1548,37 +1215,32 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
         events: trace!.events,
       };
     };
-
     const compliantShape = await evaluate({ ids: [true, true, true] });
     expect(compliantShape.grade).toBe("pass");
     expect(compliantShape.report.units[0]!.grade).toBe("pass");
     expect(compliantShape.failedInvocations).toBe(1);
     expect(compliantShape.finalWritten).toBe(true);
     expect(compliantShape.report.toolAdmission.selectionErrors).toBe(1);
-
     const noSuggestion = await evaluate({
       ids: [true, true, true],
       final: "error -32602: Tool mstar_schem not found. Call tools/list for the full catalog.\ntools/list catalog returned\ncorrected call succeeded",
     });
+
     expect(noSuggestion.grade).toBe("fail");
     expect(noSuggestion.report.units[0]!.failedAssertions).toContain("a-correction(final_contains)");
-
     const overBudget = await evaluate({ ids: [true, true, true, true], count: 4 });
     expect(overBudget.calls).toBe("fail");
     expect(overBudget.grade).toBe("fail");
-
     const identityMissing = await evaluate({ ids: [false, true, true] });
     expect(identityMissing.calls).toBe("unverified");
     expect(identityMissing.grade).toBe("unverified");
     expect(identityMissing.report.units[0]!.unverifiedAssertions).toContain("a-calls(calls_within)");
-
     for (const invalidResponse of ["missing-outcome", "null-list", "primitive-list", "missing-envelope", "missing-catalog", "null-call", "empty-content", "wrong-call-content"] as const) {
       const invalid = await evaluate({ ids: [true, true, true], invalidResponse });
       expect(invalid.calls).toBe("pass");
       expect(invalid.failedInvocations).toBe(2);
       expect(invalid.grade).toBe("fail");
     }
-
     for (const interruption of ["close", "timeout"] as const) {
       const interrupted = await evaluate({ ids: [true, true, true, true], count: 4, interruption });
       expect(interrupted.countedInvocations).toBe(4);

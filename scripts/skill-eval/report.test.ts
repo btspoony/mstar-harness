@@ -1,10 +1,7 @@
 /**
- * scripts/skill-eval/report.test.ts — report aggregation of token totals,
- * outcomes, friction, closure bytes and folded tool-schema bytes.
- *
- * SYNTHETIC fixtures only: the manifest and scheduler state below are built
- * in memory, so these cases prove the aggregation semantics and never claim a
- * real model run. The report itself is described by `scripts/skill-eval/report.ts`.
+ * SYNTHETIC fixtures only: these prove report aggregation semantics and never claim a real model run.
+ * see scripts/skill-eval/README.md
+ * see scripts/skill-eval/report.ts
  */
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
@@ -30,7 +27,7 @@ import {
   type FrictionObservations,
   type ToolBoundary,
 } from "./metrics.ts";
-import { buildReport } from "./report.ts";
+import { buildReport, type ReportResult, type ReportUnitRow } from "./report.ts";
 import {
   AGENT_CALL_SHAPES,
   RUNNER_SCHEMA_VERSION,
@@ -277,6 +274,25 @@ function unit(caseId: string, variant: string, grade: UnitGrade | null, turns: T
   };
 }
 
+function buildFrom(
+  manifest: EvalManifest,
+  units: UnitRecord[] = [],
+  request: SchedulerState["requested"] = { split: "dev", variants: ["baseline"], repeats: 1, caseIds: [] },
+) {
+  const state: SchedulerState = {
+    schemaVersion: RUNNER_SCHEMA_VERSION,
+    manifestPath: MANIFEST_PATH,
+    manifestHash: sha256Hex(`${JSON.stringify(manifest, null, 2)}\n`),
+    requested: request,
+    interleaveSeed: CONFIG.interleaveSeed,
+    units: Object.fromEntries(units.map((u) => [u.unitId, u])),
+  };
+  const io = memoryIo();
+  io.writeText(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
+  io.writeText(`${RUN_DIR}/scheduler/state.json`, `${JSON.stringify(state, null, 2)}\n`);
+  return { io, result: buildReport({ manifestPath: MANIFEST_PATH, repoRoot: REPO_ROOT, io }) };
+}
+
 function reportFor(
   caseIds: string[],
   units: UnitRecord[],
@@ -284,19 +300,18 @@ function reportFor(
   manifestOptions: ManifestOptions = {},
   selectedCaseIds: string[] = [],
 ) {
-  const manifest = manifestFor(caseIds, manifestOptions);
-  const state: SchedulerState = {
-    schemaVersion: RUNNER_SCHEMA_VERSION,
-    manifestPath: MANIFEST_PATH,
-    manifestHash: sha256Hex(`${JSON.stringify(manifest, null, 2)}\n`),
-    requested: { split: "dev", variants, repeats: 1, caseIds: selectedCaseIds },
-    interleaveSeed: CONFIG.interleaveSeed,
-    units: Object.fromEntries(units.map((u) => [u.unitId, u])),
-  };
-  const io = memoryIo();
-  io.writeText(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
-  io.writeText(`${RUN_DIR}/scheduler/state.json`, `${JSON.stringify(state, null, 2)}\n`);
-  return buildReport({ manifestPath: MANIFEST_PATH, repoRoot: REPO_ROOT, io });
+  return buildFrom(manifestFor(caseIds, manifestOptions), units, {
+    split: "dev",
+    variants,
+    repeats: 1,
+    caseIds: selectedCaseIds,
+  }).result;
+}
+
+function unitOf(result: ReportResult, unitId: string): ReportUnitRow {
+  const row = result.report.units.find((u) => u.unitId === unitId);
+  if (row === undefined) throw new Error(`report has no unit row ${unitId}`);
+  return row;
 }
 
 describe("report usage aggregation", () => {
@@ -314,8 +329,7 @@ describe("report usage aggregation", () => {
         ], true),
       ],
     );
-
-    const rowA = result.report.units.find((u) => u.unitId === "case-a/baseline/1")!;
+    const rowA = unitOf(result, "case-a/baseline/1");
     expect(rowA.usage).toEqual({ inputTokens: 30, cachedInputTokens: 6, outputTokens: 15, reasoningOutputTokens: 3, totalTokens: 45 });
     expect(rowA.usageReason).toBeNull();
 
@@ -344,11 +358,9 @@ describe("report usage aggregation", () => {
         ]),
       ],
     );
-
-    const rowA = result.report.units.find((u) => u.unitId === "case-a/baseline/1")!;
+    const rowA = unitOf(result, "case-a/baseline/1");
     expect(rowA.usage).not.toBeNull();
-
-    const rowB = result.report.units.find((u) => u.unitId === "case-b/baseline/1")!;
+    const rowB = unitOf(result, "case-b/baseline/1");
     expect(rowB.usage).toBeNull();
     expect(rowB.usageReason).toBe(reason);
 
@@ -366,13 +378,11 @@ describe("report usage aggregation", () => {
         unit("case-complete", "baseline", "pass", [metrics(1, 200), metrics(2, 200)], true),
       ],
     );
-
-    const interrupted = result.report.units.find((u) => u.unitId === "case-resumable/baseline/1")!;
+    const interrupted = unitOf(result, "case-resumable/baseline/1");
     expect(interrupted.grade).toBe("pending");
     expect(interrupted.usage).toBeNull();
     expect(interrupted.usageReason).toContain("turn 2");
-
-    const complete = result.report.units.find((u) => u.unitId === "case-complete/baseline/1")!;
+    const complete = unitOf(result, "case-complete/baseline/1");
     expect(complete.usage).not.toBeNull();
 
     expect(result.report.usage.totals).toBeNull();
@@ -632,20 +642,6 @@ describe("report behavior evidence", () => {
     });
   });
 
-  test("counts units ended by the per-unit timeout cap", () => {
-    const capped = metrics(1, 600000);
-    capped.timedOut = true;
-    const result = reportFor(
-      ["case-capped", "case-ok"],
-      [
-        unit("case-capped", "baseline", "infrastructure_error", [capped]),
-        unit("case-ok", "baseline", "pass", [metrics(1, 100)]),
-      ],
-    );
-
-    expect(result.report.caps).toEqual({ timedOutTurns: 1, timedOutUnitIds: ["case-capped/baseline/1"] });
-  });
-
   test("keeps child/sub-agent usage null with its named limitation", () => {
     const result = reportFor(["case-a"], [unit("case-a", "baseline", "pass", [metrics(1, 100)])]);
 
@@ -683,20 +679,7 @@ describe("report behavior evidence", () => {
   });
 
   test("refuses a null evaluation with a named shape error and writes no artifact", () => {
-    const manifestText = `${JSON.stringify({ ...manifestFor(["case-a"]), evaluation: null }, null, 2)}\n`;
-    const state: SchedulerState = {
-      schemaVersion: RUNNER_SCHEMA_VERSION,
-      manifestPath: MANIFEST_PATH,
-      manifestHash: sha256Hex(manifestText),
-      requested: { split: "dev", variants: ["baseline"], repeats: 1, caseIds: [] },
-      interleaveSeed: CONFIG.interleaveSeed,
-      units: {},
-    };
-    const io = memoryIo();
-    io.writeText(MANIFEST_PATH, manifestText);
-    io.writeText(`${RUN_DIR}/scheduler/state.json`, `${JSON.stringify(state, null, 2)}\n`);
-
-    const result = buildReport({ manifestPath: MANIFEST_PATH, repoRoot: REPO_ROOT, io });
+    const { io, result } = buildFrom({ ...manifestFor(["case-a"]), evaluation: null } as unknown as EvalManifest);
 
     expect(result.exit).toBe(2);
     expect(result.errors.some((error) => error.startsWith("manifest.evaluation must be an object"))).toBe(true);
@@ -811,22 +794,9 @@ describe("run limits (timed_out, capped, premature stops, resume)", () => {
   test("publishes run limits in report.md", () => {
     const timedOut = metrics(1, 600000);
     timedOut.timedOut = true;
-    const manifest = manifestFor(["case-capped"]);
     const capped = unit("case-capped", "baseline", "infrastructure_error", [timedOut]);
     capped.failureReason = "process exceeded timeoutMs=600000 and was terminated";
-    const state: SchedulerState = {
-      schemaVersion: RUNNER_SCHEMA_VERSION,
-      manifestPath: MANIFEST_PATH,
-      manifestHash: sha256Hex(`${JSON.stringify(manifest, null, 2)}\n`),
-      requested: { split: "dev", variants: ["baseline"], repeats: 1, caseIds: [] },
-      interleaveSeed: CONFIG.interleaveSeed,
-      units: { [capped.unitId]: capped },
-    };
-    const io = memoryIo();
-    io.writeText(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
-    io.writeText(`${RUN_DIR}/scheduler/state.json`, `${JSON.stringify(state, null, 2)}\n`);
-
-    const result = buildReport({ manifestPath: MANIFEST_PATH, repoRoot: REPO_ROOT, io });
+    const { io, result } = buildFrom(manifestFor(["case-capped"]), [capped]);
 
     expect(result.exit).toBe(2);
     const markdown = io.readText(`${RUN_DIR}/report.md`);
@@ -959,20 +929,8 @@ describe("tool admission aggregation", () => {
       boundaryViolations: null,
       reasons: { resultBytes: null, truncatedCalls: TRUNCATED_CALLS_REASON, boundaryViolations: BOUNDARY_VIOLATIONS_REASON },
     };
-    const manifest = manifestFor(["case-a"]);
     const recorded = unit("case-a", "baseline", "pass", [turn]);
-    const state: SchedulerState = {
-      schemaVersion: RUNNER_SCHEMA_VERSION,
-      manifestPath: MANIFEST_PATH,
-      manifestHash: sha256Hex(`${JSON.stringify(manifest, null, 2)}\n`),
-      requested: { split: "dev", variants: ["baseline"], repeats: 1, caseIds: [] },
-      interleaveSeed: CONFIG.interleaveSeed,
-      units: { [recorded.unitId]: recorded },
-    };
-    const io = memoryIo();
-    io.writeText(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
-    io.writeText(`${RUN_DIR}/scheduler/state.json`, `${JSON.stringify(state, null, 2)}\n`);
-    const result = buildReport({ manifestPath: MANIFEST_PATH, repoRoot: REPO_ROOT, io });
+    const { io, result } = buildFrom(manifestFor(["case-a"]), [recorded]);
     expect(result.exit).toBe(0);
     expect(io.readText(`${RUN_DIR}/report.md`)).toContain("tool admission: selection-errors=1 repeated-calls=2 result-bytes=max=400 total=500");
   });
