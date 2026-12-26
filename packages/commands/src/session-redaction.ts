@@ -18,7 +18,6 @@
  */
 export const REDACTED_SESSION_ID = "[redacted]";
 
-/** Field names that carry one session id. */
 const SESSION_ID_FIELDS = new Set([
   "sessionId",
   "session_id",
@@ -26,12 +25,9 @@ const SESSION_ID_FIELDS = new Set([
   "completed_by",
   "actor_session_id",
   "prior_session_id",
-  // `IntegrationMergeLease.holder` is compared with the bound session id
-  // (`execution-coordination.ts`), so it is that coordinator's id, not a name.
   "holder",
 ]);
 
-/** Field names that carry a list of session ids. */
 const SESSION_ID_ARRAY_FIELDS = new Set(["stopped_session_ids"]);
 
 /** Rewrite every session-id field in `value`, leaving the rest of the shape intact. */

@@ -124,10 +124,6 @@ export async function executeCommand(id: string, input: unknown, context: Invoca
     return { version: 1, command: id, status: "error", code: "command.unknown", exitCode: 1, message: `unknown command: ${id}` };
   }
   const contract = commandSchemasById.get(definition.id)!;
-  // The declared payload contract is part of the input contract on BOTH
-  // transports, so the CLI entry validates the composed schema exactly as the
-  // MCP route does: one payload failure and one missing requirement are
-  // reported together, with the same nested per-field facts.
   const admitted = admitCommandInput(definition, input, contract, payloadComposedSchema(definition), undefined, context);
   if (!admitted.success) return admitted.envelope;
   return admitted.execute(context);

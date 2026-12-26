@@ -30,8 +30,6 @@ export const activationAttestationDocumentSchema = z.object({
     entryId: z.string(),
     kind: z.enum(Object.keys(CONSUMER_KINDS) as [string, ...string[]]),
     entrypoint: z.string(),
-    // A consumer is an installed entrypoint that opens the store, and Bun is this
-    // project's development toolchain: the contract has no Bun entry to gate.
     runtime: z.literal("node"),
     runtimeVersion: z.string(),
     version: z.string(),
