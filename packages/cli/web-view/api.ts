@@ -10,7 +10,7 @@ import type { DecisionItem } from "./types";
 
 export const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
 
-export function csrfToken(): string {
+function csrfToken(): string {
   if (typeof document === "undefined") return "";
   return (
     document.documentElement.dataset.csrf ??
@@ -19,7 +19,7 @@ export function csrfToken(): string {
   );
 }
 
-export async function fetchWithTimeout(
+async function fetchWithTimeout(
   url: string,
   init?: RequestInit,
   timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
@@ -43,7 +43,7 @@ export async function bootPackets(): Promise<BootPacketsOutcome> {
   }
 }
 
-export type LoadDecisionsOutcome =
+type LoadDecisionsOutcome =
   | {
       ok: true;
       pending: DecisionItem[];
@@ -82,7 +82,7 @@ export async function loadDecisions(): Promise<LoadDecisionsOutcome> {
   }
 }
 
-export type PostDecisionPayload = {
+type PostDecisionPayload = {
   bundleId: string;
   decisionKey: string;
   targetRevision: string;
@@ -92,7 +92,7 @@ export type PostDecisionPayload = {
   supersedesDecisionId?: string;
 };
 
-export type PostDecisionOutcome =
+type PostDecisionOutcome =
   | { ok: true; receipt: OwnerDecisionRecord; records?: OwnerDecisionRecord[] }
   | { ok: false; status: number; refusal?: ViewRefusal; error?: string };
 
@@ -133,7 +133,7 @@ export async function postDecision(payload: PostDecisionPayload): Promise<PostDe
   }
 }
 
-export type LoadDocumentOutcome =
+type LoadDocumentOutcome =
   | { ok: true; document: ViewRenderedDocument }
   | { ok: false; status: number; refusal?: ViewRefusal; error?: string };
 
@@ -160,7 +160,7 @@ export async function loadDocument(root: ViewRoot, relPath: string): Promise<Loa
   }
 }
 
-export type SseCallbacks = {
+type SseCallbacks = {
   onUpdate: () => void;
   onOwnerDecision: () => void;
   onOpen: () => void;
