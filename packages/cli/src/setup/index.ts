@@ -1,0 +1,237 @@
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { checkGitHooks, installGitHooks, resolveGitRoot, uninstallGitHooks, type GitHooksCheck } from "../git-hooks";
+
+export type SetupLevel = "core" | "full";
+export type SetupCheckStatus = "pass" | "fail" | "missing";
+export type SetupHooksAction = "installed" | "would-install" | "uninstalled" | "would-uninstall" | "unchanged" | "none";
+
+export type SetupOptions = {
+  level?: SetupLevel;
+  hooks?: boolean;
+  ci?: boolean;
+  dryRun?: boolean;
+  uninstallHooks?: boolean;
+  cwd?: string;
+};
+
+export type SetupCheck = {
+  id: string;
+  label: string;
+  status: SetupCheckStatus;
+  detail: string;
+  nextStep: string | null;
+};
+
+export type HostDetection = {
+  host: string;
+  detected: boolean;
+  markers: string[];
+};
+
+export type SetupReport = {
+  command: "setup";
+  level: SetupLevel;
+  ci: boolean;
+  dryRun: boolean;
+  readOnly: boolean;
+  ready: boolean;
+  repoRoot: string | null;
+  hosts: { detected: string[]; checks: HostDetection[] };
+  hooks: GitHooksCheck & { action: SetupHooksAction };
+  checks: SetupCheck[];
+};
+
+const SETUP_HOSTS = ["omp", "agy", "codex", "dsh"] as const;
+
+function resolveSetupCwd(explicit: string | undefined): string {
+  if (explicit !== undefined && explicit.trim() !== "") return path.resolve(explicit);
+  const pinned = process.env.MSTAR_CLI_PROJECT_ROOT;
+  if (pinned !== undefined && pinned.trim() !== "") return path.resolve(pinned);
+  return process.cwd();
+}
+
+function binaryOnPath(binary: string): boolean {
+  const rawPath = process.env.PATH ?? "";
+  for (const dir of rawPath.split(path.delimiter)) {
+    if (dir === "") continue;
+    const candidate = path.join(dir, binary);
+    try {
+      if (!statSync(candidate).isFile()) continue;
+      accessSync(candidate, constants.X_OK);
+      return true;
+    } catch {
+      continue;
+    }
+  }
+  return false;
+}
+
+function hostMarkers(host: (typeof SETUP_HOSTS)[number], repoRoot: string | null, home: string): string[] {
+  const markers: string[] = [];
+  if (repoRoot !== null) {
+    if (host === "omp") markers.push(path.join(repoRoot, ".omp"));
+    if (host === "agy") markers.push(path.join(repoRoot, ".agents", "agents"));
+    if (host === "codex") markers.push(path.join(repoRoot, ".codex"));
+    if (host === "dsh") markers.push(path.join(repoRoot, ".dsh"));
+  }
+  if (host === "omp") {
+    markers.push(path.join(home, ".omp"));
+    const xdgDataHome = process.env.XDG_DATA_HOME?.trim();
+    if (xdgDataHome) markers.push(path.join(xdgDataHome, "omp"));
+  } else if (host === "agy") {
+    markers.push(path.join(home, ".gemini", "config", "plugins", "morning-star-harness"));
+    markers.push(path.join(home, ".gemini", "config", "agents"));
+  } else if (host === "codex") {
+    markers.push(path.join(home, ".codex"));
+  } else if (host === "dsh") {
+    const dshHome = process.env.DSH_HOME?.trim();
+    markers.push(dshHome ? dshHome : path.join(home, ".dsh"));
+  }
+  return markers;
+}
+
+function detectHosts(repoRoot: string | null, home: string): HostDetection[] {
+  return SETUP_HOSTS.map((host) => {
+    const markers = hostMarkers(host, repoRoot, home);
+    const detected = markers.some((marker) => existsSync(marker)) || binaryOnPath(host);
+    return { host, detected, markers };
+  });
+}
+
+function gitignoreCoversMstar(content: string): boolean {
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line === "" || line.startsWith("#") || line.startsWith("!")) continue;
+    const normalized = line.replace(/^\/+/, "").replace(/\/+$/, "");
+    if (normalized === ".mstar" || normalized === ".mstar/*" || normalized === ".mstar/**" || normalized === "**/.mstar") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function emptyHooksCheck(repoRoot: string): GitHooksCheck {
+  return {
+    repoRoot,
+    installed: false,
+    hooksPath: null,
+    hooksPathTarget: null,
+    hooksDir: path.join(repoRoot, ".mstar", "hooks"),
+    preCommit: { present: false, executable: false },
+    prePush: { present: false, executable: false },
+    previousHooksPath: null,
+    chainedPreviousPath: null,
+  };
+}
+
+function check(id: string, label: string, status: SetupCheckStatus, detail: string, nextStep: string | null): SetupCheck {
+  return { id, label, status, detail, nextStep };
+}
+
+function buildChecks(input: {
+  repoRoot: string | null;
+  level: SetupLevel;
+  hosts: HostDetection[];
+  hooks: GitHooksCheck;
+}): SetupCheck[] {
+  const { repoRoot, level, hosts, hooks } = input;
+  const checks: SetupCheck[] = [];
+  checks.push(repoRoot === null
+    ? check("git-root", "Git repository root", "missing", "Not inside a git repository.", "Run `git init` in the project directory, then re-run `mstar setup`.")
+    : check("git-root", "Git repository root", "pass", `Git repository root: ${repoRoot}`, null));
+
+  if (repoRoot === null) {
+    checks.push(check("mstar-dir", ".mstar/ harness directory", "missing", "No git repository root detected.", "Initialize git first, then create `.mstar/` with `mkdir -p .mstar`."));
+    checks.push(check("mstarc", ".mstarc layout declaration", "missing", "No git repository root detected.", "Initialize git first, then create `.mstarc` for the harness layout."));
+    checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "missing", "No git repository root detected.", "Initialize git first, then create `.gitignore` with `.mstar/`."));
+  } else {
+    const mstarDir = path.join(repoRoot, ".mstar");
+    if (!existsSync(mstarDir)) {
+      checks.push(check("mstar-dir", ".mstar/ harness directory", "missing", ".mstar/ not found.", "Create `.mstar/` with `mkdir -p .mstar` or run `mstar setup --hooks` to install hooks."));
+    } else if (!statSync(mstarDir).isDirectory()) {
+      checks.push(check("mstar-dir", ".mstar/ harness directory", "fail", ".mstar exists but is not a directory.", "Replace the `.mstar` file with a directory, then re-run `mstar setup`."));
+    } else {
+      checks.push(check("mstar-dir", ".mstar/ harness directory", "pass", ".mstar/ present.", null));
+    }
+
+    const mstarcPath = path.join(repoRoot, ".mstarc");
+    if (!existsSync(mstarcPath)) {
+      checks.push(check("mstarc", ".mstarc layout declaration", "missing", ".mstarc not found.", "Create `.mstarc` declaring the harness layout (or run `mstar init --target <host> --scope project`)."));
+    } else if (!statSync(mstarcPath).isFile()) {
+      checks.push(check("mstarc", ".mstarc layout declaration", "fail", ".mstarc exists but is not a regular file.", "Replace `.mstarc` with a regular file declaring the harness layout."));
+    } else {
+      checks.push(check("mstarc", ".mstarc layout declaration", "pass", ".mstarc present.", null));
+    }
+
+    const gitignorePath = path.join(repoRoot, ".gitignore");
+    if (!existsSync(gitignorePath)) {
+      checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "missing", ".gitignore not found.", "Create `.gitignore` and add `.mstar/`."));
+    } else {
+      const content = readFileSync(gitignorePath, "utf8");
+      if (gitignoreCoversMstar(content)) {
+        checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "pass", ".gitignore covers .mstar/.", null));
+      } else {
+        checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "fail", ".gitignore does not cover .mstar/.", "Add `.mstar/` to `.gitignore` (for example: `printf '.mstar/\\n' >> .gitignore`)."));
+      }
+    }
+  }
+
+  if (repoRoot === null) {
+    checks.push(check("git-hooks", "Git hooks (.mstar/hooks)", "missing", "No git repository root detected.", "Initialize git first, then run `mstar setup --hooks`."));
+  } else if (hooks.installed) {
+    checks.push(check("git-hooks", "Git hooks (.mstar/hooks)", "pass", `pre-commit and pre-push installed at .mstar/hooks (core.hooksPath=${hooks.hooksPath}).`, null));
+  } else if (hooks.hooksPathTarget === ".mstar/hooks") {
+    const missingScripts = [
+      hooks.preCommit.present && hooks.preCommit.executable ? null : "pre-commit",
+      hooks.prePush.present && hooks.prePush.executable ? null : "pre-push",
+    ].filter((name): name is string => name !== null);
+    checks.push(check("git-hooks", "Git hooks (.mstar/hooks)", "fail", `core.hooksPath points to .mstar/hooks but these scripts are missing or not executable: ${missingScripts.join(", ")}.`, "Run `mstar setup --hooks` to regenerate executable hooks."));
+  } else {
+    checks.push(check("git-hooks", "Git hooks (.mstar/hooks)", "missing", `Git hooks are not installed (core.hooksPath=${hooks.hooksPath ?? "unset"}).`, "Run `mstar setup --hooks` to install pre-commit and pre-push hooks."));
+  }
+
+  if (level === "full") {
+    const detected = hosts.filter((entry) => entry.detected).map((entry) => entry.host);
+    checks.push(detected.length > 0
+      ? check("host", "Supported host detected", "pass", `Detected hosts: ${detected.join(", ")}.`, null)
+      : check("host", "Supported host detected", "missing", "No supported host (omp, agy, codex, dsh) detected.", "Install one supported host (omp, agy, codex, or dsh) or run `mstar init --target <host>`."));
+  }
+
+  return checks;
+}
+
+export function runSetup(options: SetupOptions = {}): SetupReport {
+  const level: SetupLevel = options.level ?? "core";
+  const ci = options.ci === true;
+  const dryRun = options.dryRun === true;
+  const readOnly = ci || dryRun;
+  const cwd = resolveSetupCwd(options.cwd);
+  const repoRoot = resolveGitRoot(cwd);
+  const hosts = detectHosts(repoRoot, os.homedir());
+
+  let hooksAction: SetupHooksAction = "none";
+  if (!ci && repoRoot !== null) {
+    if (options.uninstallHooks === true) {
+      hooksAction = uninstallGitHooks(repoRoot, { dryRun }).action;
+    } else if (options.hooks !== false) {
+      hooksAction = installGitHooks(repoRoot, { dryRun }).action;
+    }
+  }
+  const hooks = repoRoot === null ? emptyHooksCheck(cwd) : checkGitHooks(repoRoot);
+  const checks = buildChecks({ repoRoot, level, hosts, hooks });
+  const ready = checks.every((entry) => entry.status === "pass");
+  return {
+    command: "setup",
+    level,
+    ci,
+    dryRun,
+    readOnly,
+    ready,
+    repoRoot,
+    hosts: { detected: hosts.filter((entry) => entry.detected).map((entry) => entry.host), checks: hosts },
+    hooks: { action: hooksAction, ...hooks },
+    checks,
+  };
+}

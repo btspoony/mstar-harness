@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import type { CommandEnvelope } from "@mstar-harness/commands/lazy";
 import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import { Command, CommanderError, Option } from "commander";
 import path from "node:path";
@@ -18,6 +19,7 @@ import {
 import { SUPPORTED_TARGETS, type InitOptions } from "./types";
 import { parseCsv, readHarnessVersion, readJson, reportSurfaceVersions, writeJson } from "./utils";
 import { registerMcpCommand } from "./mcp/command";
+import { runSetup, type SetupLevel } from "./setup";
 
 const packageVersion = readHarnessVersion();
 const program = new Command();
@@ -251,6 +253,33 @@ program.addHelpText(
   "Skill: read mstar-use-cli before choosing or running a command.\nOne exact contract: mstar schema --command <id>.",
 );
 program
+  .command("setup")
+  .description("Repo-local readiness setup: detect hosts, harness files, and install host-agnostic Git hooks (prints a JSON readiness report)")
+  .addOption(new Option("--level <level>", "Readiness level").choices(["core", "full"]).default("core"))
+  .option("--hooks", "Install the repo-local Git hooks into .mstar/hooks")
+  .option("--no-hooks", "Do not install or change Git hooks")
+  .option("--ci", "Read-only CI readiness check: deterministic JSON output and non-zero exit when readiness is incomplete")
+  .option("--dry-run", "Preview hook actions and readiness without writing hooks or git config")
+  .option("--uninstall-hooks", "Remove .mstar/hooks scripts and restore the previous core.hooksPath")
+  .action(async (options: {
+    level: SetupLevel;
+    hooks?: boolean;
+    ci?: boolean;
+    dryRun?: boolean;
+    uninstallHooks?: boolean;
+  }) => {
+    const report = runSetup({
+      level: options.level,
+      hooks: options.hooks,
+      ci: options.ci,
+      dryRun: options.dryRun,
+      uninstallHooks: options.uninstallHooks,
+    });
+    console.log(JSON.stringify(report, null, 2));
+    if (options.ci && !report.ready) process.exitCode = 1;
+  });
+
+program
   .command("init")
   .description("Target-aware setup for agent bootstrap")
   .addOption(new Option("--target <target>", "Install target").choices([...SUPPORTED_TARGETS]).default("opencode"))
@@ -296,12 +325,33 @@ registerCliCommands(program, definitions, {
 });
 registerMcpCommand(program);
 
+type UsageEnvelope = Extract<CommandEnvelope, { status: "usage" }>;
+
+function planCompleteHintEnvelope(argv: readonly string[], usage: UsageEnvelope): UsageEnvelope {
+  const tokens = argv.slice(2).filter((token) => token !== "--");
+  if (tokens[0] !== "plan" || tokens[1] !== "complete") return usage;
+  const existingDetails = usage.details !== undefined && typeof usage.details === "object" && !Array.isArray(usage.details)
+    ? usage.details as Record<string, unknown>
+    : {};
+  return {
+    ...usage,
+    message: "`mstar plan complete` is not a command; use `mstar plan done`.",
+    details: {
+      ...existingDetails,
+      helpRoute: "mstar plan done --help",
+      recovery: "Run `mstar plan done --help` for the required arguments and evidence file, then complete the plan with `mstar plan done`.",
+    },
+    next: [["mstar", "plan", "done", "--help"]],
+  };
+}
+
 async function parseCli(argv: string[]): Promise<void> {
   await program.parseAsync(argv).catch((error: unknown) => {
     const usage = mapParserError(error, argv, definitions);
     if (usage !== null) {
-      console.log(JSON.stringify(usage));
-      process.exitCode = usage.exitCode;
+      const envelope = usage.status === "usage" ? planCompleteHintEnvelope(argv, usage) : usage;
+      console.log(JSON.stringify(envelope));
+      process.exitCode = envelope.exitCode;
       return;
     }
     if (error instanceof CommanderError) {
