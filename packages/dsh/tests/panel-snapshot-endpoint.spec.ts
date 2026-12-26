@@ -307,12 +307,24 @@ describe('panelSnapshot endpoint — store degradation is a value, not a throw',
 
 describe('panelSnapshot endpoint — install', () => {
   it('installs once per context and keeps the first service on a second apply', async () => {
-    const { app, endpoint } = await bootPanel({ harnessDir: null })
-    const secondResolver = { forWorkspace: () => { throw new Error('second resolver should not replace first service') } }
-    const options: PanelSnapshotEndpointOptions = { resolver: secondResolver, bootHarnessDir: null }
+    const { app } = await bootPanel({ harnessDir: null })
+    const workspace = await bareWorkspace()
+    liveSession(app, 's-install', workspace)
+    let secondResolverCalled = false
+    const options: PanelSnapshotEndpointOptions = {
+      resolver: {
+        forWorkspace: () => {
+          secondResolverCalled = true
+          throw new Error('second resolver should not replace first service')
+        },
+      },
+      bootHarnessDir: null,
+    }
     installPanelSnapshotEndpoint(app.ctx, options)
-    expect(typeof endpoint.panelSnapshot).toBe('function')
-    expect(await endpoint.panelSnapshot('s-missing', app.root)).toMatchObject({ kind: 'unavailable' })
+    const after = endpointOf(app)
+    expect(typeof after.panelSnapshot).toBe('function')
+    expect(await after.panelSnapshot('s-install', workspace)).toMatchObject({ kind: 'no-harness' })
+    expect(secondResolverCalled).toBe(false)
     expect(mstarPanelSnapshotInvocation()).toMatchObject({
       service: PANEL_SNAPSHOT_SERVICE,
       namespace: MSTAR_PANEL_SNAPSHOT_NAMESPACE,
