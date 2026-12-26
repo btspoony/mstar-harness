@@ -27,7 +27,7 @@ import {
   type ArtifactManifest,
   type ArtifactSection,
 } from "../src/domains/artifact/index.js";
-import { MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_UNCOMPRESSED_BYTES } from "../src/domains/artifact/tar.js";
+import { encodeTarGz, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_UNCOMPRESSED_BYTES } from "../src/domains/artifact/tar.js";
 
 const tempRoots: string[] = [];
 
@@ -100,7 +100,7 @@ function catchBundleError(run: () => unknown): ArtifactBundleError {
   throw new Error("expected ArtifactBundleError to be thrown");
 }
 
-function makeRawTarGz(entries: Array<{ path: string; data?: string; typeflag?: string }>): Buffer {
+function makeRawTarGz(entries: Array<{ path: string; data?: string; typeflag?: string }>, trailing?: Buffer): Buffer {
   const blocks: Buffer[] = [];
   for (const entry of entries) {
     const data = Buffer.from(entry.data ?? "", "utf8");
@@ -128,6 +128,7 @@ function makeRawTarGz(entries: Array<{ path: string; data?: string; typeflag?: s
     }
   }
   blocks.push(Buffer.alloc(1024));
+  if (trailing !== undefined) blocks.push(trailing);
   return gzipSync(Buffer.concat(blocks));
 }
 
@@ -311,6 +312,48 @@ describe("artifact bundle owner-full", () => {
     expect(stored).not.toContain(passwordValue);
     expect(verifyArtifactBundle(out).ok).toBe(true);
   });
+
+  test("redacts secrets in known text extensions with incidental NUL bytes and keeps binary files byte-identical", () => {
+    const fx = makeFixture();
+    const secret = `AKIA${"ABCDEFGHIJKLMNOP"}`;
+    const logBytes = Buffer.concat([Buffer.from(`aws_key=${secret}\n`, "utf8"), Buffer.from([0]), Buffer.from("tail\n", "utf8")]);
+    writeFileSync(join(fx.anchor, "trace.log"), logBytes);
+    const binary = Buffer.from([0, 1, 2, 3, 0xff, 0, 0x41]);
+    writeFileSync(join(fx.anchor, "payload.bin"), binary);
+    const out = join(fx.root, "nul-bundle");
+    packArtifactBundle({
+      out,
+      role: "owner-full",
+      sources: { anchor: fx.anchor },
+      now: "2026-12-27T00:00:00.000Z",
+    });
+    const storedLog = readFileSync(join(out, "anchor", "trace.log"), "utf8");
+    expect(storedLog).toContain("[REDACTED");
+    expect(storedLog).not.toContain(secret);
+    expect(readFileSync(join(out, "anchor", "payload.bin")).equals(binary)).toBe(true);
+    expect(verifyArtifactBundle(out).ok).toBe(true);
+  });
+
+  test("redacts secret-shaped sourceRepo and sourceRef in the manifest", () => {
+    const fx = makeFixture();
+    const token = `ghp_${"A".repeat(36)}`;
+    const out = join(fx.root, "repo-bundle");
+    const result = packArtifactBundle({
+      out,
+      role: "owner-full",
+      sources: { anchor: fx.anchor },
+      sourceRepo: `https://github.com/acme/demo?token=${token}`,
+      sourceRef: `refs/heads/${token}`,
+      now: "2026-12-27T00:00:00.000Z",
+    });
+    for (const value of [result.manifest.sourceRepo, result.manifest.sourceRef]) {
+      expect(value).toContain("[REDACTED");
+      expect(value).not.toContain(token);
+    }
+    const written = readFileSync(join(out, ARTIFACT_MANIFEST_FILE), "utf8");
+    expect(written).not.toContain(token);
+    expect(verifyArtifactBundle(out).ok).toBe(true);
+  });
 });
 
 describe("artifact bundle blind-verifier", () => {
@@ -368,6 +411,60 @@ describe("artifact bundle blind-verifier", () => {
         expect(entry.recovery.length).toBeGreaterThan(0);
       }
     }
+  });
+
+  test("blind-verifier strips duplicate decisions and anchor reports before unique renaming", () => {
+    const fx = makeFixture();
+    const decisionDirs = ["d1", "d2", "d3", "d4"].map((name) => join(fx.root, name));
+    writeTree(decisionDirs[0]!, { "pm-acceptance.md": "accept one\n" });
+    writeTree(decisionDirs[1]!, { "pm-acceptance.md": "accept two\n" });
+    writeTree(decisionDirs[2]!, { "task-1-report.md": "report one\n" });
+    writeTree(decisionDirs[3]!, { "task-1-report.md": "report two\n" });
+    writeTree(fx.anchor, { "pm-acceptance.md": "anchor acceptance\n", "task-1-report.md": "anchor report\n" });
+    const out = join(fx.root, "blind-renamed");
+    const result = packArtifactBundle({
+      out,
+      role: "blind-verifier",
+      sources: {
+        anchor: fx.anchor,
+        decisions: decisionDirs.map((dir, index) => join(dir, index < 2 ? "pm-acceptance.md" : "task-1-report.md")),
+      },
+      now: "2026-12-27T00:00:00.000Z",
+    });
+    const strippedPaths = result.manifest.strippedEntries.map((entry) => entry.path);
+    for (const path of [
+      "anchor/pm-acceptance.md",
+      "anchor/task-1-report.md",
+      "decisions/pm-acceptance.md",
+      "decisions/pm-acceptance-2.md",
+      "decisions/task-1-report.md",
+      "decisions/task-1-report-2.md",
+    ]) {
+      expect(strippedPaths).toContain(path);
+    }
+    expect(result.manifest.strippedEntries).toHaveLength(6);
+    const entryPaths = result.manifest.entries.map((entry) => entry.path);
+    expect(entryPaths).toEqual(["anchor/goal-contract.md", "anchor/prototypes/p.html"]);
+    for (const path of entryPaths) expect(path).not.toMatch(/pm-acceptance|task-1-report/);
+    expect(existsSync(join(out, "decisions"))).toBe(false);
+    expect(existsSync(join(out, "anchor", "pm-acceptance.md"))).toBe(false);
+    expect(existsSync(join(out, "anchor", "pm-acceptance-2.md"))).toBe(false);
+    expect(verifyArtifactBundle(out).ok).toBe(true);
+
+    const evA = join(fx.root, "ev-a", "ev");
+    const evB = join(fx.root, "ev-b", "ev");
+    writeTree(evA, { "a.ts": "export const a = 1;\n" });
+    writeTree(evB, { "note.md": "kept\n" });
+    const evOut = join(fx.root, "blind-evidence");
+    const evResult = packArtifactBundle({
+      out: evOut,
+      role: "blind-verifier",
+      sources: { evidence: [evA, evB] },
+      now: "2026-12-27T00:00:00.000Z",
+    });
+    expect(evResult.manifest.sections.evidence).toEqual(["evidence/ev/note.md"]);
+    expect(evResult.manifest.strippedEntries.map((entry) => entry.path)).toEqual(["evidence/ev/a.ts"]);
+    expect(verifyArtifactBundle(evOut).ok).toBe(true);
   });
 });
 
@@ -705,6 +802,44 @@ describe("artifact bundle fail-closed refusals", () => {
       expect(result.refusals[0]?.code).toBe("artifact.manifest-invalid");
       expect(result.refusals.some((entry) => entry.code === "artifact.symlink-refused")).toBe(true);
     }
+  });
+
+  test("verify and unpack refuse archives with non-zero data after the end-of-archive marker", () => {
+    const fx = makeFixture();
+    const archive = join(fx.root, "trailing.tar.gz");
+    const hidden = Buffer.alloc(512);
+    hidden.write("hidden payload", 0, "utf8");
+    writeFileSync(archive, makeRawTarGz([{ path: "anchor/goal-contract.md", data: "# Goal\n" }], hidden));
+    const verified = verifyArtifactBundle(archive);
+    expect(verified.ok).toBe(false);
+    if (!verified.ok) {
+      expect(verified.refusals[0]?.code).toBe("artifact.archive-unsafe");
+      expect(verified.refusals[0]?.message).toContain("non-zero data after the end-of-archive marker");
+      expect(verified.refusals[0]?.recovery.length).toBeGreaterThan(0);
+    }
+    const out = join(fx.root, "trailing-out");
+    const error = catchBundleError(() => unpackArtifactBundle(archive, out));
+    expect(error.code).toBe("artifact.bundle-refused");
+    expect(error.causeCode).toBe("archive-unsafe");
+    expect(existsSync(out)).toBe(false);
+  });
+
+  test("encodeTarGz refuses archives over the entry and uncompressed-size limits", () => {
+    const tooMany = Array.from({ length: MAX_ARCHIVE_ENTRIES + 1 }, (_, index) => ({
+      path: `f-${index}.txt`,
+      data: Buffer.alloc(0),
+    }));
+    const entryError = catchBundleError(() => encodeTarGz(tooMany));
+    expect(entryError.code).toBe("artifact.bundle-refused");
+    expect(entryError.causeCode).toBe("archive-limits");
+    expect(entryError.recovery.length).toBeGreaterThan(0);
+
+    const oversized = catchBundleError(() => encodeTarGz([
+      { path: "big.bin", data: Buffer.alloc(MAX_ARCHIVE_UNCOMPRESSED_BYTES - 1024) },
+    ]));
+    expect(oversized.code).toBe("artifact.bundle-refused");
+    expect(oversized.causeCode).toBe("archive-limits");
+    expect(oversized.recovery.length).toBeGreaterThan(0);
   });
 
   test("verify refuses archives beyond the decompression limits", () => {

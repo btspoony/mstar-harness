@@ -10,6 +10,7 @@ import {
 import { commandEnvelopeSchema, refusalEnvelope, refusalMessageBody, shellWord } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+import { launchDirectoryRefusal, type LaunchDirectoryField } from "./launch-workspace.js";
 
 const PACK_ID = "artifact.pack";
 const VERIFY_ID = "artifact.verify";
@@ -88,9 +89,27 @@ function bundleRefused(command: string, error: ArtifactBundleError): CommandEnve
   return withProducerRecovery(envelope, command, PACK_REFUSAL_RECOVERY, error.recovery);
 }
 
-async function executePack(raw: PackInput, _context: InvocationContext): Promise<CommandEnvelope> {
+function pathFields(field: string, paths: readonly string[] | undefined, subject: string): LaunchDirectoryField[] {
+  return (paths ?? []).map((value, index) => ({
+    field: `${field}[${index}]`,
+    subject: paths !== undefined && paths.length > 1 ? `${subject} #${index + 1}` : subject,
+    value,
+  }));
+}
+
+async function executePack(raw: PackInput, context: InvocationContext): Promise<CommandEnvelope> {
   const parsed = packInputSchema.safeParse(raw);
   if (!parsed.success) return invalidInput(PACK_ID, parsed.error, raw);
+  const launch = launchDirectoryRefusal(PACK_ID, context, {
+    fields: [
+      { field: "out", subject: "the output bundle path", value: parsed.data.out },
+      { field: "anchor", subject: "the anchor directory", value: parsed.data.anchor, optional: true },
+      ...pathFields("evidence", parsed.data.evidence, "an evidence directory"),
+      ...pathFields("decisions", parsed.data.decisions, "a decisions file"),
+      ...pathFields("tamperLock", parsed.data.tamperLock, "a tamper-lock file"),
+    ],
+  });
+  if (launch !== undefined) return launch;
   try {
     const result = packArtifactBundle({
       out: parsed.data.out,
@@ -115,9 +134,13 @@ function refusalSummary(refusals: readonly ArtifactRefusal[]): string {
   return refusals.map((one) => (one.path === undefined ? one.message : `${one.path}: ${one.message}`)).join("; ");
 }
 
-async function executeVerify(raw: VerifyInput, _context: InvocationContext): Promise<CommandEnvelope> {
+async function executeVerify(raw: VerifyInput, context: InvocationContext): Promise<CommandEnvelope> {
   const parsed = verifyInputSchema.safeParse(raw);
   if (!parsed.success) return invalidInput(VERIFY_ID, parsed.error, raw);
+  const launch = launchDirectoryRefusal(VERIFY_ID, context, {
+    fields: [{ field: "bundle", subject: "the bundle path to verify", value: parsed.data.bundle }],
+  });
+  if (launch !== undefined) return launch;
   const result = verifyArtifactBundle(parsed.data.bundle);
   if (result.ok) {
     return {
@@ -142,9 +165,16 @@ async function executeVerify(raw: VerifyInput, _context: InvocationContext): Pro
   return withProducerRecovery(envelope, VERIFY_ID, VERIFY_REFUSAL_RECOVERY, first.recovery);
 }
 
-async function executeUnpack(raw: UnpackInput, _context: InvocationContext): Promise<CommandEnvelope> {
+async function executeUnpack(raw: UnpackInput, context: InvocationContext): Promise<CommandEnvelope> {
   const parsed = unpackInputSchema.safeParse(raw);
   if (!parsed.success) return invalidInput(UNPACK_ID, parsed.error, raw);
+  const launch = launchDirectoryRefusal(UNPACK_ID, context, {
+    fields: [
+      { field: "bundle", subject: "the bundle path to unpack", value: parsed.data.bundle },
+      { field: "out", subject: "the output directory path", value: parsed.data.out },
+    ],
+  });
+  if (launch !== undefined) return launch;
   try {
     const result = unpackArtifactBundle(parsed.data.bundle, parsed.data.out);
     return { version: 1, command: UNPACK_ID, status: "ok", code: `${UNPACK_ID}.ok`, exitCode: 0, data: result };

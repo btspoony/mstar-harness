@@ -47,6 +47,25 @@ function uniqueName(base: string, used: Set<string>, keepExtension: boolean): st
   return name;
 }
 
+function uniquePath(path: string, used: Set<string>): string {
+  if (!used.has(path)) {
+    used.add(path);
+    return path;
+  }
+  const slash = path.lastIndexOf("/");
+  const dir = slash === -1 ? "" : path.slice(0, slash + 1);
+  const base = path.slice(slash + 1);
+  const ext = extname(base);
+  const stem = base.slice(0, base.length - ext.length);
+  for (let suffix = 2; ; suffix += 1) {
+    const next = `${dir}${stem}-${suffix}${ext}`;
+    if (!used.has(next)) {
+      used.add(next);
+      return next;
+    }
+  }
+}
+
 function writeNewFile(target: string, data: Buffer | string): void {
   try {
     writeFileSync(target, data, { flag: "wx" });
@@ -71,8 +90,11 @@ function requireSource(path: string, kind: "dir" | "file", display: string): voi
   if (kind === "file" && stat.nlink > 1) throw refuseHardlink(display);
 }
 
-function collectDirectory(rootDir: string, section: ArtifactSection, prefix: string, out: Candidate[]): void {
+type DirectoryEntry = Readonly<{ rel: string; sourcePath: string }>;
+
+function listDirectory(rootDir: string): DirectoryEntry[] {
   requireSource(rootDir, "dir", rootDir);
+  const entries: DirectoryEntry[] = [];
   const walk = (dirAbs: string, relDir: string): void => {
     for (const name of readdirSync(dirAbs).sort(comparePaths)) {
       const abs = join(dirAbs, name);
@@ -89,23 +111,19 @@ function collectDirectory(rootDir: string, section: ArtifactSection, prefix: str
         throw refuse("non-regular-refused", `input entry is not a regular file or directory: ${rel}`, "Remove the non-regular entry (FIFO, socket or device) from the input directory, then rerun `mstar artifact pack --out <path>`.");
       }
       if (stat.nlink > 1) throw refuseHardlink(rel);
-      const bundlePath = tryNormalizeBundlePath(`${prefix}/${rel}`);
-      if (bundlePath === null) {
-        throw refuse("path-escape", `input path escapes the bundle root: ${rel}`, "Keep input files inside their source directory, then rerun `mstar artifact pack --out <path>`.");
-      }
-      out.push({ path: bundlePath, section, sourcePath: abs });
+      entries.push({ rel, sourcePath: abs });
     }
   };
   walk(rootDir, "");
+  return entries;
 }
 
-function collectFile(filePath: string, section: ArtifactSection, prefix: string, name: string, out: Candidate[]): void {
-  requireSource(filePath, "file", filePath);
-  const bundlePath = tryNormalizeBundlePath(`${prefix}/${name}`);
+function normalizeBundlePath(raw: string, display: string): string {
+  const bundlePath = tryNormalizeBundlePath(raw);
   if (bundlePath === null) {
-    throw refuse("path-escape", `input path escapes the bundle root: ${filePath}`, "Keep input files inside their source directory, then rerun `mstar artifact pack --out <path>`.");
+    throw refuse("path-escape", `input path escapes the bundle root: ${display}`, "Keep input files inside their source directory, then rerun `mstar artifact pack --out <path>`.");
   }
-  out.push({ path: bundlePath, section, sourcePath: filePath });
+  return bundlePath;
 }
 
 /** Pack anchor, evidence, decisions, and tamper-lock inputs into a directory or .tar.gz bundle. */
@@ -123,21 +141,67 @@ export function packArtifactBundle(options: PackArtifactBundleOptions): PackArti
     throw refuse("no-sources", "at least one artifact source is required", "Pass at least one of --anchor, --evidence, --decisions, or --tamper-lock, then rerun `mstar artifact pack --out <path>`.");
   }
 
+  const blind = options.role === "blind-verifier";
   const candidates: Candidate[] = [];
-  if (sources.anchor !== undefined) collectDirectory(sources.anchor, "anchor", "anchor", candidates);
+  const strippedEntries: StrippedEntry[] = [];
+  const strippedPaths = new Set<string>();
+  const recordStripped = (path: string, section: ArtifactSection, reason: string): void => {
+    strippedEntries.push({ path: uniquePath(path, strippedPaths), section, reason });
+  };
+
+  if (sources.anchor !== undefined) {
+    for (const entry of listDirectory(sources.anchor)) {
+      const path = normalizeBundlePath(`anchor/${entry.rel}`, entry.rel);
+      const reason = blind ? blindStripReason(path) : null;
+      if (reason !== null) {
+        recordStripped(path, "anchor", reason);
+        continue;
+      }
+      candidates.push({ path, section: "anchor", sourcePath: entry.sourcePath });
+    }
+  }
   const evidenceNames = new Set<string>();
   for (const dir of sources.evidence ?? []) {
-    const name = uniqueName(basename(resolve(dir)), evidenceNames, false);
-    collectDirectory(dir, "evidence", `evidence/${name}`, candidates);
+    const rawDir = basename(resolve(dir));
+    const kept: DirectoryEntry[] = [];
+    for (const entry of listDirectory(dir)) {
+      const rawPath = normalizeBundlePath(`evidence/${rawDir}/${entry.rel}`, entry.rel);
+      const reason = blind ? blindStripReason(rawPath) : null;
+      if (reason !== null) {
+        recordStripped(rawPath, "evidence", reason);
+        continue;
+      }
+      kept.push(entry);
+    }
+    if (kept.length === 0) continue;
+    const name = uniqueName(rawDir, evidenceNames, false);
+    for (const entry of kept) {
+      candidates.push({
+        path: normalizeBundlePath(`evidence/${name}/${entry.rel}`, entry.rel),
+        section: "evidence",
+        sourcePath: entry.sourcePath,
+      });
+    }
   }
+  const collectNamedFile = (filePath: string, section: "decisions" | "tamperLock", used: Set<string>): void => {
+    requireSource(filePath, "file", filePath);
+    const base = basename(filePath);
+    const rawPath = normalizeBundlePath(`${section}/${base}`, filePath);
+    const reason = blind ? blindStripReason(rawPath) : null;
+    if (reason !== null) {
+      recordStripped(rawPath, section, reason);
+      return;
+    }
+    candidates.push({
+      path: normalizeBundlePath(`${section}/${uniqueName(base, used, true)}`, filePath),
+      section,
+      sourcePath: filePath,
+    });
+  };
   const decisionNames = new Set<string>();
-  for (const file of sources.decisions ?? []) {
-    collectFile(file, "decisions", "decisions", uniqueName(basename(file), decisionNames, true), candidates);
-  }
+  for (const file of sources.decisions ?? []) collectNamedFile(file, "decisions", decisionNames);
   const tamperLockNames = new Set<string>();
-  for (const file of sources.tamperLock ?? []) {
-    collectFile(file, "tamperLock", "tamperLock", uniqueName(basename(file), tamperLockNames, true), candidates);
-  }
+  for (const file of sources.tamperLock ?? []) collectNamedFile(file, "tamperLock", tamperLockNames);
 
   const archive = options.out.endsWith(".tar.gz");
   const bundlePath = resolve(options.out);
@@ -149,17 +213,11 @@ export function packArtifactBundle(options: PackArtifactBundleOptions): PackArti
   const seenPaths = new Set<string>();
   const stored = new Map<string, Buffer>();
   const entries: ArtifactEntry[] = [];
-  const strippedEntries: StrippedEntry[] = [];
   for (const candidate of candidates) {
     if (seenPaths.has(candidate.path)) {
       throw refuse("duplicate-path", `duplicate bundle path: ${candidate.path}`, "Rename conflicting inputs so bundle paths are unique, then rerun `mstar artifact pack --out <path>`.");
     }
     seenPaths.add(candidate.path);
-    const reason = options.role === "blind-verifier" ? blindStripReason(candidate.path) : null;
-    if (reason !== null) {
-      strippedEntries.push({ path: candidate.path, section: candidate.section, reason });
-      continue;
-    }
     const raw = readFileSync(candidate.sourcePath);
     const text = decodeTextFile(raw, candidate.path);
     const data = text === null ? raw : Buffer.from(redactSecrets(text, candidate.path).text, "utf8");
@@ -182,8 +240,8 @@ export function packArtifactBundle(options: PackArtifactBundleOptions): PackArti
     role: options.role,
     redacted: true,
     createdAt: options.now ?? new Date().toISOString(),
-    sourceRepo: options.sourceRepo ?? "",
-    sourceRef: options.sourceRef ?? "",
+    sourceRepo: redactSecrets(options.sourceRepo ?? "").text,
+    sourceRef: redactSecrets(options.sourceRef ?? "").text,
     sections,
     entries,
     strippedEntries,

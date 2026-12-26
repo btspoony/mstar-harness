@@ -112,13 +112,14 @@ export function blindStripReason(relPath: string): string | null {
   return null;
 }
 
-/** Decode a file as text when it has no NUL bytes and is valid UTF-8 (or a known text extension). */
+/** Decode a file as text when it is valid UTF-8 without NUL bytes, or always for a known text extension. */
 export function decodeTextFile(data: Buffer, relPath: string): string | null {
-  if (data.includes(0)) return null;
+  const knownText = TEXT_EXTENSIONS.has(extname(relPath).toLowerCase());
+  if (data.includes(0) && !knownText) return null;
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(data);
   } catch {
-    return TEXT_EXTENSIONS.has(extname(relPath).toLowerCase()) ? data.toString("utf8") : null;
+    return knownText ? data.toString("utf8") : null;
   }
 }
 

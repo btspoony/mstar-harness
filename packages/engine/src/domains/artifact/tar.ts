@@ -12,6 +12,8 @@ export type TarReadResult =
 
 const BLOCK_SIZE = 512;
 const ZERO_BLOCK = Buffer.alloc(BLOCK_SIZE);
+const ARCHIVE_LIMITS_RECOVERY =
+  "Remove or split input files so the bundle fits the archive entry and uncompressed-size limits, then rerun `mstar artifact pack --out <path>`.";
 
 /** Decompression caps: an archive over either limit is refused as archive-unsafe. */
 export const MAX_ARCHIVE_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
@@ -70,9 +72,17 @@ function buildHeader(path: string, size: number): Buffer {
 
 /** Encode regular-file entries into a gzip-compressed ustar archive. */
 export function encodeTarGz(files: readonly TarInputFile[]): Buffer {
+  if (files.length > MAX_ARCHIVE_ENTRIES) {
+    throw new ArtifactBundleError("archive-limits", `bundle exceeds the ${MAX_ARCHIVE_ENTRIES}-entry limit`, ARCHIVE_LIMITS_RECOVERY);
+  }
   const chunks: Buffer[] = [];
+  let uncompressedBytes = BLOCK_SIZE * 2;
   for (const file of files) {
     const data = Buffer.from(file.data);
+    uncompressedBytes += BLOCK_SIZE + Math.ceil(data.length / BLOCK_SIZE) * BLOCK_SIZE;
+    if (uncompressedBytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES) {
+      throw new ArtifactBundleError("archive-limits", `bundle exceeds the ${MAX_ARCHIVE_UNCOMPRESSED_BYTES}-byte uncompressed limit`, ARCHIVE_LIMITS_RECOVERY);
+    }
     chunks.push(buildHeader(file.path, data.length), data);
     const padding = (BLOCK_SIZE - (data.length % BLOCK_SIZE)) % BLOCK_SIZE;
     if (padding > 0) chunks.push(Buffer.alloc(padding));
@@ -128,7 +138,12 @@ export function decodeTarGz(archive: Buffer): TarReadResult {
   let offset = 0;
   while (offset < tar.length) {
     const block = tar.subarray(offset, offset + BLOCK_SIZE);
-    if (isZeroBlock(block)) break;
+    if (isZeroBlock(block)) {
+      for (let index = offset; index < tar.length; index += 1) {
+        if (tar[index] !== 0) return { ok: false, reason: "archive has non-zero data after the end-of-archive marker" };
+      }
+      break;
+    }
     if (files.length >= MAX_ARCHIVE_ENTRIES) {
       return { ok: false, reason: `archive exceeds the ${MAX_ARCHIVE_ENTRIES}-entry limit` };
     }

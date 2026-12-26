@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { getCommandDefinitions, getCommandSchemas, isCliOnlyCommand } from "@mstar-harness/commands";
+import { getCommandDefinitions, getCommandSchemas, isCliOnlyCommand, type CommandEnvelope } from "@mstar-harness/commands";
 import { ARTIFACT_SCHEMA_VERSION } from "@mstar-harness/engine/artifact";
 import { selectToolProfile } from "@mstar-harness/commands/lazy";
 import { foldFamilyTools, publishedTriple } from "../src/mcp/fold";
@@ -107,7 +107,11 @@ function writeManifest(bundleDir: string, manifest: Manifest): void {
   writeFileSync(join(bundleDir, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 }
 
-async function listMcpTools(sandbox: Sandbox, extraArgs: readonly string[] = []) {
+async function withMcpClient<T>(
+  sandbox: Sandbox,
+  extraArgs: readonly string[],
+  run: (client: Client) => Promise<T>,
+): Promise<T> {
   const transport = new StdioClientTransport({
     command: NODE_BIN,
     args: [CLI_BUNDLE, "mcp", "--workspace", sandbox.repo, ...extraArgs],
@@ -118,11 +122,22 @@ async function listMcpTools(sandbox: Sandbox, extraArgs: readonly string[] = [])
   const client = new Client({ name: "artifact-cli-test", version: "1.0.0" });
   try {
     await client.connect(transport);
-    const { tools } = await client.listTools();
-    return tools;
+    return await run(client);
   } finally {
     await client.close();
   }
+}
+
+async function listMcpTools(sandbox: Sandbox, extraArgs: readonly string[] = []) {
+  return withMcpClient(sandbox, extraArgs, async (client) => (await client.listTools()).tools);
+}
+
+function mcpEnvelope(result: { structuredContent?: unknown; content?: Array<{ type: string; text?: string }> }): CommandEnvelope {
+  if (result.structuredContent !== undefined) return result.structuredContent as CommandEnvelope;
+  const text = (result.content ?? []).filter((block) => block.type === "text").map((block) => block.text ?? "").join("\n");
+  const start = text.indexOf('{"version":1,');
+  if (start < 0) throw new Error(`MCP result carries no command envelope: ${text}`);
+  return JSON.parse(text.slice(start)) as CommandEnvelope;
 }
 
 describe("artifact CLI end to end", () => {
@@ -346,6 +361,38 @@ describe("artifact CLI end to end", () => {
     const withoutArtifact = project(all.filter((definition) => !definition.id.startsWith("artifact.")));
     expect(JSON.stringify(withArtifact)).toBe(JSON.stringify(withoutArtifact));
     expect(withArtifact.some((tool) => tool.toolName === "mstar_artifact")).toBe(false);
+    expect(findStoreDb(sandbox.base)).toEqual([]);
+  });
+
+  test("mstar_artifact packs and verifies over the full-profile MCP path and returns structured refusals", { timeout: 30_000 }, async () => {
+    const sandbox = createSandbox("mstar-artifact-cli-mcp-");
+    const anchor = makeAnchor(sandbox);
+    const out = join(sandbox.base, "mcp-bundle");
+    await withMcpClient(sandbox, ["--profile", "full"], async (client) => {
+      const packed = mcpEnvelope(await client.callTool({
+        name: "mstar_artifact",
+        arguments: { action: "pack", out, anchor },
+      }));
+      if (packed.status !== "ok") throw new Error(`expected artifact.pack ok, got ${packed.status} ${packed.code}`);
+      expect(packed).toMatchObject({ command: "artifact.pack", code: "artifact.pack.ok" });
+      const packedData = packed.data as { bundlePath: string };
+      expect(packedData.bundlePath).toBe(out);
+
+      const verified = mcpEnvelope(await client.callTool({
+        name: "mstar_artifact",
+        arguments: { action: "verify", bundle: out },
+      }));
+      expect(verified).toMatchObject({ command: "artifact.verify", status: "ok", code: "artifact.verify.ok" });
+
+      const refused = mcpEnvelope(await client.callTool({
+        name: "mstar_artifact",
+        arguments: { action: "verify", bundle: join(sandbox.base, "missing-bundle") },
+      }));
+      if (refused.status !== "refused") throw new Error(`expected artifact.verify refusal, got ${refused.status}`);
+      expect(refused).toMatchObject({ command: "artifact.verify", code: "artifact.manifest-invalid" });
+      expect(String(refused.details?.recovery).length).toBeGreaterThan(0);
+      expect(Array.isArray(refused.details?.refusals)).toBe(true);
+    });
     expect(findStoreDb(sandbox.base)).toEqual([]);
   });
 });
