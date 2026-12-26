@@ -1,4 +1,5 @@
-/** see scripts/drift-lint.ts */
+/** see scripts/drift-lint.ts — Guard 1–22 semantics.
+ * Guard 12 walks scripts/adr-check.ts; per-code semantics: see scripts/adr-check.test.ts */
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -100,7 +101,11 @@ function withTempDir<T>(
   const run = typeof runOrFiles === "function" ? runOrFiles : maybeRun!;
   try {
     writeTree(dir, files);
-    return run(dir);
+    const result = run(dir);
+    if (result !== null && typeof result === "object" && "then" in result && typeof result.then === "function") {
+      throw new Error("withTempDir callback must be synchronous — an async callback would outlive its temp directory");
+    }
+    return result;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -128,6 +133,9 @@ function runScript(
   }
 }
 
+/** The real shipped corpus as the guard sees it: every mstar-* SKILL.md under
+ * `skills/`, with the repo-relative `rel` the guard filters on.
+ * see scripts/drift-lint.ts Guard 5, checkRolesCorpus */
 const readRealCorpus = () =>
   readdirSync(SKILLS_ROOT, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && entry.name.startsWith("mstar-"))
@@ -167,6 +175,7 @@ const canonicalInventory = () => {
 };
 
 describe("checkBilingualPairing — README pairing logic (guard 2)", () => {
+
   test.each([
     ["both READMEs changed passes", ["README.md", "README_CN.md", "docs/commands.md"], []],
     ["neither README changed passes", ["docs/commands.md", "scripts/drift-lint.ts"], []],
@@ -174,6 +183,7 @@ describe("checkBilingualPairing — README pairing logic (guard 2)", () => {
   ] as Array<[name: string, changed: string[], expected: string[]]>)("%s", (_, changed, expected) =>
     expect(checkBilingualPairing(changed)).toEqual(expected),
   );
+
   test.each([
     ["only README.md changed fails naming the missing CN file", "README.md", "README.md changed but README_CN.md did not"],
     ["only README_CN.md changed fails naming the missing EN file", "README_CN.md", "README_CN.md changed but README.md did not"],
@@ -186,6 +196,7 @@ describe("checkBilingualPairing — README pairing logic (guard 2)", () => {
 describe("checkBilingualContentParity — README changed-set mirroring (S-f)", () => {
   const readme = (added: number, deleted: number) => ({ file: "README.md", added, deleted });
   const cn = (added: number, deleted: number) => ({ file: "README_CN.md", added, deleted });
+
   test.each([
     ["matching added/deleted counts on both READMEs passes", [readme(9, 5), cn(9, 5), { file: "scripts/drift-lint.ts", added: 40, deleted: 10 }], []],
     ["empty change set passes", [], []],
@@ -193,10 +204,12 @@ describe("checkBilingualContentParity — README changed-set mirroring (S-f)", (
     "%s",
     (_, input, expected) => expect(checkBilingualContentParity(input)).toEqual(expected),
   );
+
   test("either README absent from the change set passes (presence guard owns that case)", () => {
     expect(checkBilingualContentParity([readme(9, 5)])).toEqual([]);
     expect(checkBilingualContentParity([readme(0, 0), cn(0, 0)])).toEqual([]);
   });
+
   test.each([
     ["mismatched added counts fail naming both numbers", [readme(9, 5), cn(2, 5)], "README.md +9/-5 vs README_CN.md +2/-5"],
     ["mismatched deleted counts fail naming both numbers", [readme(9, 5), cn(9, 1)], "README.md +9/-5 vs README_CN.md +9/-1"],
@@ -210,21 +223,25 @@ describe("checkBilingualContentParity — README changed-set mirroring (S-f)", (
   );
 });
 describe("evaluateBilingualGuard — CI fail-loudly vs local skip", () => {
+
   test("null range + GITHUB_ACTIONS fails loudly with a fetch-depth hint", () => {
     const out = evaluateBilingualGuard(null, { ci: true });
     if (out.status !== "failed") throw new Error(`expected failed, got ${out.status}`);
     expect(out.failures.length).toBe(1);
     expect(out.failures[0]).toContain("fetch-depth: 0");
   });
+
   test("null range + non-CI skips silently", () => {
     const out = evaluateBilingualGuard(null, { ci: false });
     if (out.status !== "skipped") throw new Error(`expected skipped, got ${out.status}`);
   });
+
   test("empty range (direct-to-main push) skips by design even in CI", () => {
     const out = evaluateBilingualGuard([], { ci: true });
     if (out.status !== "skipped") throw new Error(`expected skipped, got ${out.status}`);
     expect(out.reason).toContain("empty range");
   });
+
   test("non-empty range runs the pairing check in CI", () => {
     const unpaired = evaluateBilingualGuard(["README.md"], { ci: true });
     if (unpaired.status !== "checked") throw new Error(`expected checked, got ${unpaired.status}`);
@@ -233,6 +250,7 @@ describe("evaluateBilingualGuard — CI fail-loudly vs local skip", () => {
     if (paired.status !== "checked") throw new Error(`expected checked, got ${paired.status}`);
     expect(paired.failures).toEqual([]);
   });
+
   test("GITHUB_ACTIONS env var injection flips the guard to fail-loudly", () => {
     const prev = process.env.GITHUB_ACTIONS;
     try {
@@ -251,12 +269,14 @@ describe("evaluateBilingualGuard — CI fail-loudly vs local skip", () => {
   });
 });
 describe("extractCategoryRowTokens — checks-and-lints `<category>` row (guard 1)", () => {
+
   test("real checks-and-lints.md <category> row yields exactly AUDIT_CATEGORIES", () => {
     const cliMd = readFileSync(join(import.meta.dir, "..", AUDIT_CATEGORY_DOC), "utf8");
     const row = cliMd.split(/\r?\n/).find((l) => /^\|\s*`<category>`\s*\|/.test(l));
     expect(row).toBeDefined();
     expect(extractCategoryRowTokens(row!)).toEqual([...AUDIT_CATEGORIES]);
   });
+
   test.each([
     ["fabricated token is kept for the membership check (extraction is faithful)", "| `<category>` | recon then focus: `bug`, `deps` | all nine |", ["bug", "deps"]],
     ["plan-field `Category` reference and `<category>` placeholder are filtered", "| `<category>` | plan `Category` field values: `bug` | all nine |", ["bug"]],
@@ -271,6 +291,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
     const bin = manifest.bin;
     return bin !== null && typeof bin === "object" ? Object.keys(bin) : [];
   };
+  /** see scripts/drift-lint.ts (EngineExportIndex) — the entries a case does not name export nothing. */
   const subpathIndex = (bySubpath: Record<string, string[]>) => ({
     union: new Set(Object.values(bySubpath).flat()),
     forSubpath: (subpath: string) => new Set(bySubpath[subpath] ?? []),
@@ -281,6 +302,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
     engineExports: EngineExportIndex = subpathIndex({}),
     binNames: string[] = declaredBins(),
   ) => ({ cliCommands: new Set(cliCommands), engineExports, binNames });
+
   test("both declared bin names pass — `mstar …` and `mstar-harness …` citations (load-bearing)", () => {
     const binNames = declaredBins();
     expect(binNames).toEqual(expect.arrayContaining(["mstar", "mstar-harness"]));
@@ -295,20 +317,24 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
     expect(cliCitationsChecked).toBe(2);
     expect(failures).toEqual([]);
   });
+
   test("undeclared binary prefix fails — `mstarr status validate` (load-bearing)", () => {
     const binNames = declaredBins();
     const { failures } = checkEngineCallouts([{ rel, text: callout("run `mstarr status validate <path>`") }], opts(undefined, undefined, binNames));
     expect(failures).toEqual([`${rel}:1 citation binary "mstarr" is not a declared CLI bin (${binNames.join(" | ")})`]);
   });
+
   test("unknown command path still fails under a declared bin", () => {
     const { failures } = checkEngineCallouts([{ rel, text: callout("run `mstar bogus validate <path>`") }], opts());
     expect(failures).toEqual([expect.stringContaining('callout references unknown CLI command "mstar bogus validate"')]);
   });
+
   test("prose outside Engine-check callouts is not scanned", () => {
     const { calloutsChecked, failures } = checkEngineCallouts([{ rel, text: "run `mstarr status validate` in prose" }], opts());
     expect(calloutsChecked).toBe(0);
     expect(failures).toEqual([]);
   });
+
   test("the collapsed marker is what Guard 1 scans (marker pin)", () => {
     const body = "run `mstar status validate <path>`";
     const collapsed = checkEngineCallouts([{ rel, text: callout(body) }], opts());
@@ -320,6 +346,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
     );
     expect(legacy.calloutsChecked).toBe(0);
   });
+
   test("named engine symbols in a collapsed callout are checked like imports", () => {
     const symbolOpts = opts(undefined, subpathIndex({ kernel: ["assertQcAlignment", "singleReviewSnapshot"] }));
     const known = checkEngineCallouts(
@@ -349,9 +376,13 @@ describe("engine named imports are validated against the entry they select", () 
   });
 
   test("an explicit import from the retired root specifier names nothing — even a name another entry exports", () => {
+    // see scripts/drift-lint.ts (EngineExportIndex) — the union serves only the
+    // bare-symbol callout form; a real import names a specifier.
     withTempDir(
       { "packages/engine/src/kernel/index.ts": "export const validateQcReport = 1;\n" },
       (root) => {
+        // see scripts/drift-lint.ts (ENGINE_SUBPATH_ENTRIES) — the entry lives at
+        // its published source path, so the real index resolves it.
         const built = buildEngineExportIndex(root);
         expect([...built.union]).toEqual(["validateQcReport"]);
         expect([...built.forSubpath("")]).toEqual([]);
@@ -384,6 +415,8 @@ describe("engine named imports are validated against the entry they select", () 
       (root) => {
         const built = buildEngineExportIndex(root);
         expect([...built.forSubpath("constructor")]).toEqual([]);
+        // see scripts/drift-lint.ts (buildEngineExportIndex) — the retired root
+        // specifier and an unknown one both answer empty for an import.
         expect([...built.forSubpath("")]).toEqual([]);
         expect(unknownEngineImports('import { whatever } from "@mstar-harness/engine/constructor";', built)).toEqual([
           { specifier: "@mstar-harness/engine/constructor", subpath: "constructor", name: "whatever" },
@@ -450,6 +483,7 @@ describe("engine named imports are validated against the entry they select", () 
 });
 
 describe("buildEngineExportNames — export inventory scope", () => {
+
   test("a named re-export contributes only its named exports; the target's internal helpers stay out", () => {
     withTempDir(
       {
@@ -485,6 +519,7 @@ describe("buildEngineExportNames — export inventory scope", () => {
 });
 
 describe("canonical CLI command inventory", () => {
+
   test("uses definition paths consumed by the adapter and resolves newly split command callouts", () => {
     const { cliCommands, failures } = buildCanonicalCommandInventory(REPO_ROOT);
     expect(failures).toEqual([]);
@@ -536,6 +571,7 @@ describe("checkCliCitationsInText — depth-aware nested command validation (Gre
 });
 
 describe("checkUseCliSkillCliCitations — mstar-use-cli skill scan (Task 3)", () => {
+
   test("fabricated command path in the use-cli skill fails", () => {
     const { failures } = checkUseCliSkillCliCitations(
       [{ rel: "skills/mstar-use-cli/SKILL.md", text: "run `mstar plan totally-fake-verb` here" }],
@@ -590,6 +626,8 @@ describe("checkUseCliSkillCliCitations — mstar-use-cli skill scan (Task 3)", (
 
 describe("drift-lint executable — use-cli scan wiring (Task 3 fix round)", () => {
   const SCRIPT = join(REPO_ROOT, "scripts/drift-lint.ts");
+  /** Guard 2 environment row when merge-base(origin/main, HEAD) cannot run under
+   * GITHUB_ACTIONS; tolerate only this row here. see scripts/drift-lint.ts */
   const README_BILINGUAL_ENV_VIOLATION =
     "README bilingual pairing guard: no git range in CI (merge-base failed or origin/main missing) — the drift-lint job must checkout with fetch-depth: 0 so the pairing check can run (PR runs are the enforcement surface)";
   const REQUIRED_INPUTS = [
@@ -635,7 +673,7 @@ describe("drift-lint executable — use-cli scan wiring (Task 3 fix round)", () 
       const { status } = runScript(SCRIPT, outer);
       expect(status).toBe(1);
     });
-  });
+  }, { timeout: 30_000 });
 
   test("temp fixture with fabricated CLI citation fails the executable guard (D3)", () => {
     withTempDir((dir) => {
@@ -650,7 +688,7 @@ describe("drift-lint executable — use-cli scan wiring (Task 3 fix round)", () 
       expect(status).toBe(1);
       expect(stderr).toMatch(/totally-fake-verb/);
     });
-  });
+  }, { timeout: 30_000 });
 
   test("temp fixture over a maxChars ceiling reports the Guard 9 over-chars row", () => {
     withTempDir((dir) => {
@@ -674,7 +712,7 @@ describe("drift-lint executable — use-cli scan wiring (Task 3 fix round)", () 
       expect(stderr).toContain("skills/chars/SKILL.md: 7 chars exceeds its 5-char ceiling");
       expect(stderr).toContain("raise maxChars in the same PR");
     });
-  });
+  }, { timeout: 30_000 });
 
   test("temp fixture over a maxLineChars ceiling reports the Guard 9 over-line-chars row", () => {
     withTempDir((dir) => {
@@ -699,7 +737,7 @@ describe("drift-lint executable — use-cli scan wiring (Task 3 fix round)", () 
       expect(stderr).toContain("601 chars exceeds its 600-char line ceiling");
       expect(stderr).toContain("blank-line-separated short paragraphs or list bullets");
     });
-  });
+  }, { timeout: 30_000 });
 });
 
 describe("checkCalloutDuplication — Guard 6 Engine-check callout dedup", () => {
@@ -785,6 +823,7 @@ describe("checkCalloutDuplication — Guard 6 Engine-check callout dedup", () =>
 });
 
 describe("readDeclaredBins — Guard 1 manifest read fail-loud (F-S2)", () => {
+
   test("missing / corrupt / bin-less manifests each return one explicit failure row, never a silent skip", () => {
     withTempDir((dir) => {
       writeTree(dir, { "corrupt.json": "{ not json", "empty-bin.json": JSON.stringify({ name: "x", bin: {} }) });
@@ -856,6 +895,9 @@ describe("checkFiveQuestionCorpus — Guard 5 five-question runtime smoke", () =
     );
 
   test("real corpus passes runtime-mode five-question lint (count derived from readdir)", () => {
+    // mstar-* skill dirs minus the two exempt (mstar-harness-core,
+    // mstar-skill-authoring), derived from readdir so a new aligned skill
+    // never forces a multi-site pin update. see scripts/drift-lint.ts
     const { checked, failures } = checkFiveQuestionCorpus(readRealCorpus());
     expect(checked).toBe(countMstarSkills() - 2);
     expect(failures).toEqual([]);
@@ -881,6 +923,7 @@ describe("checkFiveQuestionCorpus — Guard 5 five-question runtime smoke", () =
     const { failures } = checkFiveQuestionCorpus(dropHeading(corpus, rel, pattern));
     expect(failures.some((row) => row.includes(rel) && row.includes("five-question.evidence"))).toBe(true);
   });
+
   test("non-corpus files are ignored (references/, non-mstar, exempt pair)", () => {
     const { checked, failures } = checkFiveQuestionCorpus([
       { rel: "skills/mstar-roles/references/fullstack-dev-shared.md", text: "# no five questions here" },
@@ -891,6 +934,7 @@ describe("checkFiveQuestionCorpus — Guard 5 five-question runtime smoke", () =
     expect(checked).toBe(0);
     expect(failures).toEqual([]);
   });
+
   test("canonical fixture corpus: the classifier selects exactly the runtime rows (spec A4 parity)", () => {
     type FixtureRow = {
       id: string;
@@ -922,6 +966,7 @@ describe("checkFiveQuestionCorpus — Guard 5 five-question runtime smoke", () =
     expect(all.failures[0]).toContain("skills/mstar-topic-fixture/SKILL.md");
     expect(codeOf(all.failures[0])).toBe("skill-authoring.five-question.workflow");
   });
+
   test("red probe: intentionally mismatched classification fails the corpus; restore passes", () => {
     const corpus = readRealCorpus();
     const core = corpus.find((e) => e.rel === "skills/mstar-harness-core/SKILL.md");
@@ -931,10 +976,13 @@ describe("checkFiveQuestionCorpus — Guard 5 five-question runtime smoke", () =
     const mismatched = corpus.map((e) => (e.rel === "skills/mstar-audit/SKILL.md" ? { ...e, text: core!.text } : e));
     const red = checkFiveQuestionCorpus(mismatched);
     expect(red.checked).toBe(corpus.length - 2);
+    // Under injection every runtime question is uncovered: load-order, workflow,
+    // decision-rules, evidence, references all go red. see scripts/drift-lint.ts
     expect(red.failures).toHaveLength(5);
     expect(red.failures.every((row) => row.includes("skills/mstar-audit/SKILL.md"))).toBe(true);
     expect(checkFiveQuestionCorpus(corpus)).toEqual({ checked: corpus.length - 2, failures: [] });
   });
+
   test("red probe: removing a real heading (mstar-branch-worktree Load order) fails the corpus; restore passes", () => {
     const rel = "skills/mstar-branch-worktree/SKILL.md";
     const corpus = readRealCorpus();
@@ -966,17 +1014,22 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
       while (end < lines.length && !/^#{1,6}\s/.test(lines[end])) end++;
       return { ...entry, text: [...lines.slice(0, start), ...replacement, ...lines.slice(end)].join("\n") };
     });
+
   test("real corpus passes load-order lint, role mapping and capability declarations (count derived from readdir)", () => {
     const { skillsChecked, loadOrderViolations, mappingViolations, capabilityViolations, failures } = checkRolesCorpus(
       readRealCorpus(),
       ROLES_DIR,
     );
+    // mstar-* skill dirs minus mstar-harness-core (exempt inside lintLoadOrder),
+    // derived from readdir so a new properly-declared skill never forces a
+    // multi-site pin update. see scripts/drift-lint.ts
     expect(skillsChecked).toBe(countMstarSkills() - 1);
     expect(loadOrderViolations).toBe(0);
     expect(mappingViolations).toBe(0);
     expect(capabilityViolations).toBe(0);
     expect(failures).toEqual([]);
   });
+
   test.each([
     [
       "deleting a Load Order section (mstar-roles) fails the guard (roles.loadorder.section.missing)",
@@ -999,6 +1052,7 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
     );
     expect(failures.some((row) => row.includes(code) && row.includes("mstar-roles"))).toBe(true);
   });
+
   test("mapped reference file missing from the roles dir fails (roles.mapping.reference.missing)", () =>
     withTempDir(
       { "skills/mstar-roles/SKILL.md": readFileSync(join(ROLES_DIR, "SKILL.md"), "utf8") },
@@ -1009,6 +1063,7 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
         expect(failures.some((row) => row.includes("roles: mapping roles.mapping.reference.missing"))).toBe(true);
       },
     ));
+
   test("shipped task-pack corpus violation is reported and an inventory-less fixture is accepted", () => {
     withTempDir((root) => {
       const skillsRoot = join(root, "skills");
@@ -1026,6 +1081,7 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
       expect(isolated.failures.some((row) => row.includes("roles: task-pack "))).toBe(false);
     });
   });
+
   test("registered non-mstar pack is collected and its load-order violation is reported", () => {
     withTempDir((root) => {
       mkdirSync(join(root, "mstar-roles"), { recursive: true });
@@ -1047,6 +1103,7 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
       expect(failures.some((row) => row.includes("roles: load-order roles.loadorder.standalone.missing") && row.includes("orche"))).toBe(true);
     });
   });
+
   test("non-corpus files are ignored (references/, non-mstar)", () => {
     const { skillsChecked, failures } = checkRolesCorpus(
       [
@@ -1058,6 +1115,7 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
     expect(skillsChecked).toBe(0);
     expect(failures).toEqual([]);
   });
+
   test("Layer 0 thin entries are admitted to lintLoadOrder without false positives and catch unregistered pack claims", () => {
     withTempDir((root) => {
       const rolesDir = join(root, "mstar-roles");
@@ -1092,6 +1150,7 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
       ).toBe(true);
     });
   });
+
   test("unreadable SKILL.md becomes an explicit roles: read row, not a crash (guard-or-clear-error)", () => {
     withTempDir((dir) => {
       mkdirSync(join(dir, "mstar-foo", "SKILL.md"), { recursive: true });
@@ -1106,6 +1165,8 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
 
 describe("checkProvenanceScan — Guard 7 repo text-face provenance scan", () => {
   const SAMPLE_ID = "20991216-provenance-guard-sample";
+  /** Root ignores directory permission bits, so a chmod-0o000 probe cannot make
+   * readdir fail there — skip instead of flaking. see scripts/drift-lint.ts */
   const CHMOD_PROBE_UNRELIABLE = typeof process.getuid === "function" && process.getuid() === 0;
   const scan = (rel: string, text: string) => checkProvenanceScan([{ rel, text }]);
 
@@ -1293,20 +1354,14 @@ describe("checkProvenanceScan — Guard 7 repo text-face provenance scan", () =>
     });
   });
 
-  test.each([
-    ["readTrackedFiles keeps space-padded tracked filenames verbatim so the walk intersection still matches (F-D)", " docs.md", `plan ${SAMPLE_ID}\n`, true],
-    ["readTrackedFiles preserves filenames containing newlines via NUL-delimited Git output", "line\nbreak.md", "tracked content\n", false],
-  ] as Array<[name: string, filename: string, content: string, scanFace: boolean]>)("%s", (_, filename, content, scanFace) => {
+  test("readTrackedFiles keeps space-padded tracked filenames verbatim so the walk intersection still matches (F-D)", () => {
+    const filename = " docs.md";
     withTempDir((dir) => {
       execFileSync("git", ["init", "-q"], { cwd: dir });
-      writeFileSync(join(dir, filename), content);
+      writeFileSync(join(dir, filename), `plan ${SAMPLE_ID}\n`);
       execFileSync("git", ["add", "--", filename], { cwd: dir });
       const { tracked, failures } = readTrackedFiles(dir);
       expect(failures).toEqual([]);
-      if (!scanFace) {
-        expect(tracked).toEqual(new Set([filename]));
-        return;
-      }
       expect(tracked.has(filename)).toBe(true);
       const { entries, readFailures } = collectProvenanceScanFiles(dir, tracked);
       expect(readFailures).toEqual([]);
@@ -1314,6 +1369,18 @@ describe("checkProvenanceScan — Guard 7 repo text-face provenance scan", () =>
       const result = checkProvenanceScan(entries);
       expect(result.citationsFound).toBe(1);
       expect(result.failures[0]).toContain(`${filename}:1`);
+    });
+  });
+
+  test("readTrackedFiles preserves filenames containing newlines via NUL-delimited Git output", () => {
+    const filename = "line\nbreak.md";
+    withTempDir((dir) => {
+      execFileSync("git", ["init", "-q"], { cwd: dir });
+      writeFileSync(join(dir, filename), "tracked content\n");
+      execFileSync("git", ["add", "--", filename], { cwd: dir });
+      const { tracked, failures } = readTrackedFiles(dir);
+      expect(failures).toEqual([]);
+      expect(tracked).toEqual(new Set([filename]));
     });
   });
 
@@ -1335,6 +1402,7 @@ describe("checkProvenanceScan — Guard 7 repo text-face provenance scan", () =>
 });
 
 describe("Guard 12 — ADR format footer summary", () => {
+
   test("a real walk of a temp ADR tree yields the exact footer fragment", () => {
     withTempDir(
       {
@@ -1369,19 +1437,23 @@ describe("Guard 12 — ADR format footer summary", () => {
 });
 
 describe("checkSkillIndexCoverage — skill index ↔ skill directory coverage", () => {
+
   test("equal sets pass", () => {
     expect(checkSkillIndexCoverage({ shipped: ["a", "b"], indexed: ["a", "b"] })).toEqual({ failures: [] });
   });
+
   test("a shipped skill with no index row reports unindexed-skill once", () => {
     expect(checkSkillIndexCoverage({ shipped: ["a", "b"], indexed: ["a"] })).toEqual({
       failures: ["unindexed-skill: b"],
     });
   });
+
   test("an index row with no directory reports stale-index-row once", () => {
     expect(checkSkillIndexCoverage({ shipped: ["a"], indexed: ["a", "b"] })).toEqual({
       failures: ["stale-index-row: b"],
     });
   });
+
   test("a duplicated shipped name reports the mismatch once, not per occurrence", () => {
     expect(checkSkillIndexCoverage({ shipped: ["a", "a"], indexed: [] })).toEqual({
       failures: ["unindexed-skill: a"],
@@ -1427,6 +1499,7 @@ describe("readSkillIndexTable — core 专题 skill 索引 reader", () => {
 });
 
 describe("readSkillIndexCoverage — the shipped corpus agrees with the index", () => {
+
   test("the real tree is consistent in both directions", () => {
     const result = readSkillIndexCoverage(REPO_ROOT);
     expect(result.failures).toEqual([]);
@@ -1439,6 +1512,7 @@ describe("readSkillIndexCoverage — the shipped corpus agrees with the index", 
 
 describe("readGateSide — a corrupt gate file must not read as an empty collection", () => {
   const file = "scripts/lint-refusal-quality.allowlist.json";
+
   test("an absent file is a legitimate empty collection with no failure", () => {
     const result = readGateSide(file, "merge-base abc12345", () => {
       throw new Error("fatal: path does not exist");
@@ -1446,6 +1520,7 @@ describe("readGateSide — a corrupt gate file must not read as an empty collect
     expect(result.value).toBeNull();
     expect(result.failure).toBeNull();
   });
+
   test("a base-version file that is present but unparseable yields a failure naming the path and side", () => {
     const result = readGateSide(file, "merge-base abc12345", () => "[{ \"signature\": ");
     expect(result.value).toBeNull();
@@ -1453,12 +1528,14 @@ describe("readGateSide — a corrupt gate file must not read as an empty collect
     expect(result.failure).toContain("merge-base abc12345");
     expect(result.failure).toContain("unparseable as JSON");
   });
+
   test("a worktree-version file that is present but unparseable yields a failure naming the path and side", () => {
     const result = readGateSide(file, "worktree", () => "not json");
     expect(result.value).toBeNull();
     expect(result.failure).toContain(file);
     expect(result.failure).toContain("(worktree)");
   });
+
   test("a parseable file returns its value with no failure", () => {
     const result = readGateSide(file, "worktree", () => '[{"signature":"k:skills/a/SKILL.md:abc"}]');
     expect(result.failure).toBeNull();
@@ -1501,6 +1578,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
     expect(failures).toHaveLength(1);
     for (const needle of needles) expect(failures[0]).toContain(needle);
   };
+
   test("a manifest entry added with its own file changed passes", () =>
     expect(
       manifest(
@@ -1509,12 +1587,14 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
         ["skills/mstar-audit/references/new.md"],
       ),
     ).toEqual([]));
+
   test("a manifest entry added with its file unchanged fails naming the entry", () =>
     expectFailure(
       manifest([], [entry("skills/mstar-audit/references/new.md", 40)], ["skills/mstar-audit/SKILL.md"]),
       "Guard 14",
       "skills/mstar-audit/references/new.md",
     ));
+
   test("a raised manifest ceiling with its file changed passes", () =>
     expect(
       manifest(
@@ -1523,6 +1603,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
         ["skills/mstar-artifacts/SKILL.md"],
       ),
     ).toEqual([]));
+
   test("a raised manifest ceiling with its file unchanged fails", () =>
     expectFailure(
       manifest(
@@ -1532,8 +1613,10 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
       ),
       "raised ceiling 70→90",
     ));
+
   test("a removed manifest entry stands alone", () =>
     expect(manifest([entry("skills/mstar-artifacts/SKILL.md", 70)], [], [])).toEqual([]));
+
   test("an added entry is unpaid even when a sibling entry is removed", () =>
     expectFailure(
       manifest(
@@ -1543,6 +1626,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
       ),
       "skills/c/SKILL.md",
     ));
+
   test("a renamed target pays because both names are in the change set", () =>
     expect(
       manifest(
@@ -1551,6 +1635,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
         ["skills/{old => new}/SKILL.md", "skills/old/SKILL.md", "skills/new/SKILL.md"],
       ),
     ).toEqual([]));
+
   test("an allowlist entry added with its signature path changed passes", () =>
     expect(
       allowlist(
@@ -1560,6 +1645,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
         ["skills/mstar-audit/SKILL.md"],
       ),
     ).toEqual([]));
+
   test("an allowlist entry added with its signature path unchanged fails", () =>
     expectFailure(
       allowlist(
@@ -1571,6 +1657,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
       REFUSAL_ALLOWLIST,
       "skills/mstar-audit/SKILL.md is not in the same change set",
     ));
+
   test("a rule-duplication {file, normalizedHash} entry added with its file changed passes", () =>
     expect(
       allowlist(
@@ -1580,6 +1667,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
         ["skills/mstar-audit/SKILL.md"],
       ),
     ).toEqual([]));
+
   test("a rule-duplication {file, normalizedHash} entry added with its file unchanged fails naming the file", () =>
     expectFailure(
       allowlist(
@@ -1591,18 +1679,22 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
       RULE_ALLOWLIST,
       "skills/mstar-audit/SKILL.md is not in the same change set",
     ));
+
   test("a raised expectedCount with its source file unchanged fails", () =>
     expectFailure(
       allowlist(REFUSAL_ALLOWLIST, [sessionEntry(1)], [sessionEntry(2)], ["README.md"]),
       "raised expectedCount 1→2",
       "packages/commands/src/families/session.ts is not in the same change set",
     ));
+
   test("a raised expectedCount with its source file changed passes, and a lowered one stands alone", () => {
     expect(
       allowlist(REFUSAL_ALLOWLIST, [sessionEntry(1)], [sessionEntry(2)], ["packages/commands/src/families/session.ts"]),
     ).toEqual([]);
+
     expect(allowlist(REFUSAL_ALLOWLIST, [sessionEntry(2)], [sessionEntry(1)], [])).toEqual([]);
   });
+
   test("an implicit expectedCount of 1 does not register as a widening when made explicit", () => {
     const signature = "missing-recovery:packages/commands/src/families/session.ts:1fb700d536ac";
     expect(
@@ -1614,6 +1706,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
       ),
     ).toEqual([]);
   });
+
   test("a removed allowlist entry stands alone", () =>
     expect(
       allowlist(
@@ -1623,24 +1716,30 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
         [],
       ),
     ).toEqual([]));
+
   test("a widened entry with no signature and no file fails closed", () =>
     expectFailure(allowlist(RULE_ALLOWLIST, [], [{ justification: "no key at all" }], ["README.md"]), "fails closed", "no key at all"));
+
   test("a widened entry whose signature has no path segment fails closed", () =>
     expectFailure(
       allowlist(REFUSAL_ALLOWLIST, [], [{ signature: "no-colon-signature" }], ["README.md"]),
       "fails closed",
       "no-colon-signature",
     ));
+
   test("an unparseable gate file is a violation row, not an empty collection", () => {
     const row =
       "Guard 14 gate-surface self-approval: scripts/lint-refusal-quality.allowlist.json (worktree) is present but unparseable as JSON (Unexpected token)";
     expect(gate([], { failures: [row] })).toEqual([row]);
   });
+
   test("no git range skips locally and fails in CI", () => {
     const input = { allowlists: [], changedFiles: [], hasRange: false };
     expect(checkGateSurfaceChange({ ...input, ci: false })).toEqual([]);
+
     expectFailure(checkGateSurfaceChange({ ...input, ci: true }), "no git range in CI");
   });
+
   test("a formatting-only change with identical JSON semantics passes", () =>
     expect(
       gate(["scripts/rule-duplication.allowlist.json"], {
@@ -1654,8 +1753,10 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
         ],
       }),
     ).toEqual([]));
+
   test("a reordered allowlist entry with a raised expectedCount still fails (key order is not the contract)", () => {
     const signature = "missing-recovery:packages/commands/src/families/session.ts:1fb700d536ac";
+
     expectFailure(
       allowlist(
         REFUSAL_ALLOWLIST,
@@ -1666,6 +1767,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
       "raised expectedCount 1→3",
     );
   });
+
   test("one-time bootstrap of maxLineChars passes only within legacy bounds and rejects inflated or unexempted files", () => {
     const bootstrap = { maxLineCharsEnforcedInBase: false, bootstrapMaxLineCharsBounds: new Map([["skills/a/SKILL.md", 750]]) };
     expect(
@@ -1676,6 +1778,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
         bootstrap,
       ),
     ).toEqual([]);
+
     expectFailure(
       manifest(
         [entry("skills/a/SKILL.md", 40, { maxChars: 3000 })],
@@ -1685,6 +1788,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
       ),
       "exceeding legacy bound 750",
     );
+
     expectFailure(
       manifest(
         [entry("skills/clean/SKILL.md", 40, { maxChars: 3000 })],
@@ -1695,16 +1799,20 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
       "no legacy line > 600 chars",
     );
   });
+
   test("standalone maxLineChars addition fails closed by default even when base has zero maxLineChars entries", () => {
     const cleanBase = [entry("skills/clean/SKILL.md", 40, { maxChars: 3000 })];
     const cleanHead = [entry("skills/clean/SKILL.md", 40, { maxChars: 3000, maxLineChars: 650 })];
+
     expectFailure(
       manifest(cleanBase, cleanHead, [BUDGET_MANIFEST]),
       "added maxLineChars=650",
       "skills/clean/SKILL.md is not in the same change set",
     );
+
     expectFailure(manifest(cleanBase, cleanHead, [BUDGET_MANIFEST], { maxLineCharsEnforcedInBase: true }), "added maxLineChars=650");
   });
+
   test("standalone maxLineChars addition or raise fails closed once base manifest carries maxLineChars", () => {
     expectFailure(
       manifest(
@@ -1721,6 +1829,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
       "added maxLineChars=650",
       "skills/clean/SKILL.md is not in the same change set",
     );
+
     expectFailure(
       manifest(
         [entry("skills/legacy/SKILL.md", 40, { maxChars: 3000, maxLineChars: 750 })],
@@ -1731,6 +1840,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
       "skills/legacy/SKILL.md is not in the same change set",
     );
   });
+
   test("standalone maxChars raise or removal fails closed, while lowering maxChars/maxLineChars or removing optional maxLineChars stands alone", () => {
     expectFailure(
       manifest(
@@ -1741,6 +1851,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
       "raised maxChars 3000→3500",
       "skills/a/SKILL.md is not in the same change set",
     );
+
     expectFailure(
       manifest(
         [entry("skills/b/SKILL.md", 40, { maxChars: 3000 })],
@@ -1750,6 +1861,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
       "removed maxChars (was 3000)",
       "skills/b/SKILL.md is not in the same change set",
     );
+
     expect(
       manifest(
         [
@@ -1764,6 +1876,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
       ),
     ).toEqual([]);
   });
+
   test("raising maxChars or adding/raising maxLineChars with the exempted file changed passes", () =>
     expect(
       manifest(
@@ -1824,6 +1937,7 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
   };
 
   const expectPass = (files: Record<string, string>) => expect(failing(files)).toEqual([]);
+
   test("the shipped skills corpus passes", () => {
     const { files, referenceFiles } = readReferenceCorpus(REPO_ROOT);
     const result = checkReferenceCorpus({ files, referenceFiles });
@@ -1831,18 +1945,21 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
     expect(result.referenceFiles).toBeGreaterThan(0);
     expect(result.citationsChecked).toBeGreaterThanOrEqual(result.referenceFiles);
   });
+
   test("a reference file with no reference from its own skill fails, naming the file", () =>
     expectFailure(
       { ...alphaBase, "skills/mstar-alpha/references/orphan.md": "# orphan\n" },
       "skills/mstar-alpha/references/orphan.md",
       "no reference from its own skill",
     ));
+
   test("a second-tier reference reached from another reference in the same skill is legal", () =>
     expectPass({
       "skills/mstar-alpha/SKILL.md": "## References\n\n- `references/entry.md` - open when starting alpha.\n",
       "skills/mstar-alpha/references/entry.md": "# entry\n\nDeeper detail -> `references/second-tier.md`.\n",
       "skills/mstar-alpha/references/second-tier.md": "# second tier\n",
     }));
+
   test("a References row carrying a path without a trigger fails, naming the file and the row", () =>
     expectFailure(
       {
@@ -1852,6 +1969,7 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
       "skills/mstar-alpha/SKILL.md:3",
       "states no trigger",
     ));
+
   test("table rows pass when the trigger column is non-empty and fail when it is empty", () => {
     const table = (trigger: string) =>
       failing({
@@ -1864,11 +1982,13 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
     expect(failures[0]).toContain("skills/mstar-alpha/SKILL.md:5");
     expect(failures[0]).toContain("trigger column is empty");
   });
+
   test("a Chinese trigger column is recognized", () =>
     expectPass({
       "skills/mstar-alpha/SKILL.md": "## References\n\n| 何时 | 打开 |\n|------|------|\n| 落盘产物时 | `references/used.md` |\n",
       "skills/mstar-alpha/references/used.md": "# used\n",
     }));
+
   test("a bare cross-skill filename is caught, while same-skill filenames and generic report.md pass", () => {
     expectFailure(
       {
@@ -1880,6 +2000,7 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
       'cross-skill reference "beta-only.md" omits its owner',
       "mstar-beta/references/beta-only.md",
     );
+
     expectPass({
       "skills/mstar-alpha/SKILL.md":
         "## References\n\n- `references/used.md` - open when reading alpha.\n- `references/sub/nested.md` - open when reading nested.\n\nBody mentions `used.md`, `nested.md`, and `SKILL.md`.\n",
@@ -1888,6 +2009,7 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
       "skills/orche/SKILL.md": "## References\n\n- `references/report.md` - open when reporting.\n",
       "skills/orche/references/report.md": "# report\n",
     });
+
     expectFailure(
       gammaWith(
         {
@@ -1900,6 +2022,7 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
       ),
       "matches more than one reference file",
     );
+
     expectFailure(
       {
         "skills/mstar-alpha/SKILL.md": "## References\n\n- `references/report.md` - open when reporting.\n",
@@ -1909,7 +2032,9 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
       'cross-skill reference "references/report.md" omits its owner',
     );
   });
+
   test("a bare same-skill citation is legal", () => expectPass(withAlphaRef("Body -> `references/used.md`.")));
+
   test("a cross-skill citation without the owner in the path fails, naming both skills", () =>
     expectFailure(
       { ...withAlphaRef("- **`mstar-beta`** -> `references/beta.md` - open when beta applies."), ...betaBase },
@@ -1917,6 +2042,7 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
       '"references/beta.md"',
       "mstar-beta/references/beta.md",
     ));
+
   test("the owner in the path is what passes, not the owner named elsewhere on the line", () =>
     expectFailure(
       {
@@ -1928,8 +2054,10 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
       "cross-skill reference",
       "omits its owner",
     ));
+
   test("an owner-prefixed cross-skill citation is legal", () =>
     expectPass({ ...withAlphaRef("- `mstar-beta/references/beta.md` - open when beta applies."), ...betaBase }));
+
   test("a wrong owner in the path fails, naming the declared and real owner", () =>
     expectFailure(
       gammaWith(
@@ -1939,30 +2067,37 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
       'names owner "mstar-alpha"',
       'belongs to "mstar-beta"',
     ));
+
   test("colliding basenames resolve by longest suffix: the citing skill's own file wins bare", () =>
     expectPass(collisionBase));
+
   test("a colliding basename cited from a third skill is ambiguous and must name the owner", () =>
     expectFailure(
       gammaWith(collisionBase, "- `references/report-template.md` - open when writing gamma's report."),
       "skills/mstar-gamma/SKILL.md:5",
       "matches more than one reference file",
     ));
+
   test("naming the owner on a colliding basename resolves it for the third skill", () =>
     expectPass(gammaWith(collisionBase, "- `mstar-beta/references/report-template.md` - open when writing gamma's report.")));
+
   test("a placeholder References row still needs a trigger", () => {
     const withRow = (row: string) => failing(withAlphaRef(row));
     expect(withRow("- `references/<host>.md` - open when the active host applies.")).toEqual([]);
+
     const failures = withRow("- `references/<host>.md` - host adapters.");
     expect(failures).toHaveLength(1);
     expect(failures[0]).toContain("skills/mstar-alpha/SKILL.md:5");
     expect(failures[0]).toContain("states no trigger");
   });
+
   test("a table row whose only other cell is a placeholder path has no trigger", () =>
     expectFailure(
       { "skills/mstar-alpha/SKILL.md": "## References\n\n| Open | Notes |\n|------|-------|\n| `references/<host>.md` |  |\n" },
       "skills/mstar-alpha/SKILL.md:5",
       "trigger column is empty",
     ));
+
   test("nested references/_shared paths resolve, same-skill bare and cross-skill owner-prefixed", () =>
     expectPass({
       "skills/mstar-alpha/SKILL.md":
@@ -1973,12 +2108,14 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
         "## References\n\n- `mstar-alpha/references/_shared/core.md` - open when shared rules apply to beta.\n\n- `references/beta.md` - open when reading beta.\n",
       "skills/mstar-beta/references/beta.md": "# beta\n",
     }));
+
   test("a nested colliding child needs the owner prefix from another skill", () =>
     expectFailure(
       gammaWith(nestedCollisionBase, "- `references/qc-specialist/report-template.md` - open when writing gamma's QC report."),
       "skills/mstar-gamma/SKILL.md:5",
       "matches more than one reference file",
     ));
+
   test("naming the owner resolves a nested colliding child for another skill", () =>
     expectPass(
       gammaWith(
@@ -1986,8 +2123,10 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
         "- `mstar-alpha/references/qc-specialist/report-template.md` - open when writing gamma's QC report.",
       ),
     ));
+
   test("a path that names no reference file fails instead of passing silently", () =>
     expectFailure(withAlphaRef("-> `references/missing.md`"), '"references/missing.md"', "resolves to no reference file"));
+
   test("a placeholder inside the path is not truncated and misresolved as a citation", () =>
     expectPass({
       ...withAlphaRef(
@@ -2001,8 +2140,10 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
       "skills/mstar-beta/SKILL.md": "## References\n\n- `references/report-template.md` - open when writing beta's report.\n",
       "skills/mstar-beta/references/report-template.md": "# beta template\n",
     }));
+
   test("bold and italic emphasis around a path are not placeholders", () =>
     expectPass(withAlphaRef("**`references/used.md`** - bold, open when reading alpha.")));
+
   test("two tables in one References section each use their own header row", () =>
     expectFailure(
       {
@@ -2014,6 +2155,7 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
       "skills/mstar-alpha/SKILL.md:9",
       "trigger column is empty",
     ));
+
   test("two tables with their own non-empty trigger columns both pass", () =>
     expectPass({
       "skills/mstar-alpha/SKILL.md":
@@ -2021,6 +2163,7 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
       "skills/mstar-alpha/references/used.md": "# used\n",
       "skills/mstar-alpha/references/second.md": "# second\n",
     }));
+
   test("a subheading inside References groups rows without ending trigger checks", () => {
     const withGroup = (row: string) =>
       failing({
@@ -2029,13 +2172,16 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
         "skills/mstar-alpha/references/report-template.md": "# template\n",
       });
     expect(withGroup("| writing a report | `references/report-template.md` |")).toEqual([]);
+
     const failures = withGroup("|  | `references/report-template.md` |");
     expect(failures).toHaveLength(1);
     expect(failures[0]).toContain("skills/mstar-alpha/SKILL.md:9");
     expect(failures[0]).toContain("Guard 15 trigger-missing");
   });
+
   test("the next level-2 heading still ends trigger checks", () =>
     expectPass(withAlphaRef("## Notes\n\n| Open | Notes |\n|------|-------|\n| `references/used.md` |  |")));
+
   test("an unreadable skills tree returns a failure row, never an empty passing corpus", () => {
     withTempDir((dir) => {
       const read = readReferenceCorpus(dir);
@@ -2047,21 +2193,27 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
 });
 
 describe("findRetiredStageSpellings — Guard 16 retired stage names", () => {
+
   test("a compact stage name of 4, 5 or 6 fails in each spelling", () => {
     for (const line of ["Phase 4 PR delivery", "a phase-5-rollout step", "the phase6 habit"]) spellHit(line);
   });
+
   test("a stage run after phase(s) fails when it reaches 4, 5 or 6", () => {
     for (const line of ["Phase 2 → 3 → 4", "Phases 1–6", "Phase 2 through 6", "Phase 2–5"]) spellHit(line);
   });
+
   test("a retired section citation fails in both spellings", () => {
     for (const line of ["see §5.3", "per §6.1", "the policy 5.2 rule", "Section 6.0 covers it"]) spellHit(line);
   });
+
   test("a section citation inside a stage sentence is not read as a stage run", () => {
     spellClean("Phase 3 §3.4 owns the close");
     spellClean("Phase 1→2 is one step");
     spellClean("phase-1-lock and phase-2-execute stay");
   });
+
   test("bare §4 and §6 are not retired section citations", () => spellClean("§4 and §6 name other documents"));
+
   test("an engine probe passes in a code span or a fenced line and fails in prose", () => {
     for (const literal of RETIRED_STAGE_MACHINE_LITERALS) {
       spellClean(`run \`${literal}\` now`);
@@ -2069,25 +2221,35 @@ describe("findRetiredStageSpellings — Guard 16 retired stage names", () => {
       spellHit(`run ${literal} now`);
     }
   });
+
   test("a retired stage name in backticks is still a retired stage name", () => spellHit("the `Phase 4` step"));
+
   test("a stage run keeps its context across a code span", () => {
     spellHit("Phase 2 → 3 → `4`");
     spellHit("Phase 2 → `3` → 4");
   });
+
   test("a multi-digit number is not a stage number", () => {
     spellClean("Phase 14 shipped");
     spellClean("Phases 12 to 14");
   });
+
   test("a long number before a retired stage does not hide it", () => spellHit("Phase 123 to 4"));
+
   test("an HTML code element passes a probe like a backtick span", () => {
     spellClean(`run <code>${PROBE}</code> now`);
     spellHit("the <code>Phase 4</code> step");
   });
+
   test("a numeric character reference is decoded on the markdown path", () => spellHit("Phase &#52; step"));
+
   test("a retired stage name is not re-licensable inside a code span", () => {
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md —
+    // a retired stage name is rejected in a code span, and a longer identifier is not a probe either.
     for (const form of ["`phase-4-pr-delivery`", "`phase-4-pr-delivery-extra`", "phase-4-pr-delivery"]) spellHit(`run ${form} now`);
     spellClean("`PHASE6_DELIVERY_MISSING` is the code");
   });
+
   test("the phase probe needs its space, since the engine takes flag and value apart", () => {
     spellHit("run `--phase6` now");
     spellHit("run --phase6 now", true);
@@ -2100,11 +2262,13 @@ describe("findRetiredStageSpellings — Guard 16 retired stage names", () => {
 describe("checkRetiredStageNames — quoted fences and escaped prompts", () => {
   const svg = "assets/workflow.svg";
   const json = ".agents/skills/skills-routing-eval/a.json";
+
   test.each([
     ["a fenced probe inside a blockquote passes", "skills/x/a.md", ["> ```text", "> " + PROBE, "> ```"].join("\n")],
     ["a commented-out diagram label is not read", svg, "<!-- <text>Phase 4</text> -->"],
     ["a bullet under a phase line is not a stage run", "skills/x/b.md", "Phase 2\n- 4 items\n"],
   ] as Array<[name: string, rel: string, text: string]>)("%s", (_, rel, text) => expectCleanStage(rel, text));
+
   test.each([
     ["a stage number written as a json escape is decoded", json, '{"prompt":"Phase \\u0034"}'],
     ["svg inline markup does not break the rendered name", svg, "<text>Pha<tspan>se</tspan> 4</text>"],
@@ -2112,6 +2276,7 @@ describe("checkRetiredStageNames — quoted fences and escaped prompts", () => {
     ["a probe in a diagram label is prose", svg, "<text>" + PROBE + "</text>"],
     ["a backtick in a diagram label is a character, not a span", svg, "<text>`" + PROBE + "`</text>"],
   ] as Array<[name: string, rel: string, text: string]>)("%s", (_, rel, text) => expectAnyStageHit(rel, text));
+
   test.each([
     ["a label split by a multi-line inline tag still reports", svg, "<text>Pha<tspan\n  x=\"1\">se</tspan> 4</text>", undefined],
     ["a label split across a source line break renders joined", svg, "<text>Phase\n  4</text>", undefined],
@@ -2119,7 +2284,10 @@ describe("checkRetiredStageNames — quoted fences and escaped prompts", () => {
   ] as Array<[name: string, rel: string, text: string, needle?: string]>)("%s", (_, rel, text, needle) =>
     expectStageHit(rel, text, needle),
   );
+
   test("a backticked probe in a diagram source and in its rendered label both report", () => {
+    // see scripts/drift-lint.ts § 16 — paired fixture: the source label and the rendered label carry the
+    // same text, so either format drifting from the other fails here.
     const label = "`" + PROBE + "` gate";
     expectStageHit("assets/x.archify.json", JSON.stringify({ nodes: [{ id: "close", label }] }), `"${PROBE}"`);
     expectStageHit("assets/x.svg", `<svg><g id="node-close"><text>${label}</text></g></svg>`, `"${PROBE}"`);
@@ -2186,11 +2354,13 @@ describe("checkRetiredStageNames — a name split across a line break", () => {
   ] as Array<[name: string, rel: string, text: string]>)("%s", (_, rel, text) => {
     expectAnyStageHit(rel, text);
   });
+
   test("a split hit that needs a code span or an entity is still reported", () => {
     for (const text of ["Phase\n`4` begins\n", "Phase\n&#52; begins\n"]) {
       expectStageHit(md, text, "split across the line break");
     }
   });
+
   test("two sibling ordered lists are not one stage run, in either marker spelling", () => {
     for (const text of [
       "1. Read the heading named Phase\n4) Verify the result.\n",
@@ -2200,19 +2370,23 @@ describe("checkRetiredStageNames — a name split across a line break", () => {
       expectCleanStage(md, text);
     }
   });
+
   test("a quoted heading is not joined to the quoted paragraph below it", () => {
     for (const text of ["> ## Phase\n> 4 checks passed.\n", "> ## Phase 2\n> -4 °C is the minimum.\n"]) {
       expectCleanStage(md, text);
     }
   });
+
   test("a blank line or a new block opener breaks a quoted paragraph's lazy continuation", () => {
     for (const text of ["> Open the Phase\n\n4 delivery.\n", "> Open the Phase\n## 4 delivery.\n"]) {
       expectCleanStage(md, text);
     }
   });
+
   test("a mismatched backtick run is not a code span", () => {
     spellHit("Use ``--phase 6``` now.");
   });
+
   test("an element whose name extends a block name joins instead of splitting", () => {
     expectStageHit(
       html,
@@ -2225,6 +2399,7 @@ describe("checkRetiredStageNames — a name split across a line break", () => {
       '"Phase 4"',
     );
   });
+
   test("a wrapped code probe still exempts, and an unspaced one reports", () => {
     for (const text of [
       "<html><body><p>Run <code>--phase\n  6</code> now.</p></body></html>",
@@ -2235,11 +2410,13 @@ describe("checkRetiredStageNames — a name split across a line break", () => {
     }
     expectStageHit(html, "<html><body><p>Run <code>--phase6</code> now.</p></body></html>", '"phase6"');
   });
+
   test("a quoted `>` inside a code element's opening tag does not hide a stage split", () => {
     const text = 'Then Phase<code data-x="a>b">--phase\n6</code> 4 delivery.\n';
     expectStageHit("docs/x.md", text, ":2 ");
     expect(stageHits("docs/x.md", text)[0]).toContain('"Phase  4"');
   });
+
   test("an entity-escaped stage number in an archify source decodes once", () => {
     expectAnyStageHit("assets/x.archify.json", '{"label":"Phase &#52; close"}');
     expectCleanStage("assets/x.archify.json", '{"label":"Phase &amp;#52; close"}');
@@ -2247,6 +2424,7 @@ describe("checkRetiredStageNames — a name split across a line break", () => {
 });
 
 describe("checkRetiredStageNames — fence tracking", () => {
+
   test("a tilde line inside a backtick fence does not close it", () => {
     const text = ["```text", "~~~", PROBE2, "```", "prose " + PROBE2].join("\n");
     expectStageHit("skills/x/a.md", text, ":5");
@@ -2262,6 +2440,7 @@ describe("checkRetiredStageNames — fence tracking", () => {
 });
 
 describe("extractSvgText — labels, entities and nodes", () => {
+
   test("a single-quoted aria-label is read", () => {
     expect(extractSvgText("<g aria-label='Phase 4'></g>").join(" ")).toContain("Phase 4");
   });
@@ -2288,6 +2467,7 @@ describe("checkRetiredStageNames — Guard 16 corpus verdict", () => {
   const svg = "assets/x.svg";
   const html = "assets/x.html";
   const json = ".agents/skills/skills-routing-eval/a.json";
+
   test("markdown lines report their file and line, and a fence state carries", () => {
     const result = checkRetiredStageNames([
       { rel: "skills/x/SKILL.md", text: "clean\n\nPhase 4 was here\n" },
@@ -2298,11 +2478,13 @@ describe("checkRetiredStageNames — Guard 16 corpus verdict", () => {
     expect(result.hits[0]).toContain("skills/x/SKILL.md:3");
     expect(result.hits[0]).toContain("Phase 4");
   });
+
   test("diagram text is judged, and a clean diagram passes", () => {
     expectAnyStageHit("assets/workflow.svg", "<text>Phase 6 close</text>");
     expect(stageHits("assets/workflow.svg", "<text>Phase 6 close</text>")[0]).toContain("assets/workflow.svg");
     expectCleanStage("assets/workflow.svg", "<text>Phase 3 → close</text>");
   });
+
   test("a foreignObject label reports the row that holds it, not the element start", () =>
     expectStageHit(
       svg,
@@ -2318,11 +2500,13 @@ describe("checkRetiredStageNames — Guard 16 corpus verdict", () => {
       ].join("\n"),
       "assets/x.svg:5",
     ));
+
   test("a label split by a multi-line comment is still the word a reader sees", () => {
     for (const text of ["<text>Pha<!--\n-->se 4</text>", "<text>Pha<!--\n  note\n-->se 4</text>"]) {
       expectStageHit(svg, text, '"Phase 4"');
     }
   });
+
   test("a commented-out diagram label is invisible, in an element body and in embedded HTML", () => {
     for (const text of [
       "<text><!-- Phase 4 --></text>",
@@ -2332,6 +2516,7 @@ describe("checkRetiredStageNames — Guard 16 corpus verdict", () => {
       expectCleanStage(svg, text);
     }
   });
+
   test("a visible label beside a comment still reports", () => {
     for (const text of [
       '<svg><foreignObject><div><p><!-- note -->Phase 4</p></div></foreignObject></svg>',
@@ -2341,15 +2526,19 @@ describe("checkRetiredStageNames — Guard 16 corpus verdict", () => {
       expectStageHit(svg, text, '"Phase 4"');
     }
   });
+
   test("a break tag in embedded HTML keeps the space it renders", () => {
     for (const br of ["<br>", "<br/>", "<br />"]) {
       expectStageHit(svg, `<svg><foreignObject><div><p>section${br}5.1</p></div></foreignObject></svg>`, '"section 5.1"');
     }
   });
+
   test("a source line break inside embedded HTML keeps the space it renders", () =>
     expectStageHit(svg, "<svg><foreignObject><div><p>section\n5.1</p></div></foreignObject></svg>", '"section 5.1"'));
+
   test("a json case corpus is read as full text", () =>
     expectAnyStageHit(json, '{"prompt":"Phase 4 closes"}'));
+
   test("a single-quoted detail attribute is reader-visible text", () => {
     for (const text of [
       "<svg><g data-node-label='Phase 5'></g></svg>",
@@ -2359,8 +2548,10 @@ describe("checkRetiredStageNames — Guard 16 corpus verdict", () => {
       expectStageHit(svg, text, /"Phase [45]/);
     }
   });
+
   test("a single-quoted attribute value does not swallow the next node's label", () =>
     expectStageHit(svg, "<svg><g data-node-label='clean'></g><text>Phase 5</text></svg>", '"Phase 5"'));
+
   test("a separate-control element splits a run in page prose", () => {
     for (const text of [
       "<html><body><select><option>Phase</option><option>4 checks</option></select></body></html>",
@@ -2370,6 +2561,7 @@ describe("checkRetiredStageNames — Guard 16 corpus verdict", () => {
       expectCleanStage(html, text);
     }
   });
+
   test("a separate-control element splits a run in embedded HTML", () => {
     for (const text of [
       "<svg><foreignObject><option>Phase</option><option>4 checks</option></foreignObject></svg>",
@@ -2379,11 +2571,13 @@ describe("checkRetiredStageNames — Guard 16 corpus verdict", () => {
       expectCleanStage(svg, text);
     }
   });
+
   test("an inline element still joins its neighbours", () =>
     expectStageHit(html, "<html><body><p>Then Pha<span>se</span> 4 closes it.</p></body></html>", '"Phase 4"'));
 });
 
 describe("readRetiredStageCorpus — Guard 16 scope", () => {
+
   test("only tracked prompt-face text is read, and own-process skills are exempt", () => {
     withTempDir(
       {
@@ -2420,6 +2614,7 @@ describe("readRetiredStageCorpus — Guard 16 scope", () => {
 });
 
 describe("checkVerifyVerdictsParity — Guard 17 VERIFICATION_VERDICTS parity", () => {
+
   test("shipped verification skills and web-view locale list every VERIFICATION_VERDICTS and VERIFICATION_CADENCES token", () => {
     const result = checkVerifyVerdictsParity(REPO_ROOT);
     expect(result.filesChecked).toBe(VERIFY_VERDICT_PARITY_FILES.length);
@@ -2429,6 +2624,7 @@ describe("checkVerifyVerdictsParity — Guard 17 VERIFICATION_VERDICTS parity", 
     expect(VERIFY_CADENCE_PARITY_FILES).toContain("packages/cli/web-view/locale.ts");
     expect(result.failures).toEqual([]);
   });
+
   test("missing cadence token fails with actionable recovery", () => {
     const rel = "packages/cli/web-view/locale.ts";
     const omitted = VERIFICATION_CADENCES[VERIFICATION_CADENCES.length - 1];
@@ -2444,6 +2640,7 @@ describe("checkVerifyVerdictsParity — Guard 17 VERIFICATION_VERDICTS parity", 
       },
     );
   });
+
   test("missing file and missing verdict token each fail with actionable recovery", () => {
     const partial = VERIFY_VERDICT_PARITY_FILES[0];
     const missingFile = VERIFY_VERDICT_PARITY_FILES[1];
@@ -2459,6 +2656,7 @@ describe("checkVerifyVerdictsParity — Guard 17 VERIFICATION_VERDICTS parity", 
       expect(result.failures[1]).toContain("missing or unreadable");
     });
   });
+
   test("verdict tokens require token boundaries rather than substring matches", () => {
     const rel = "skills/example/verifier.md";
     withTempDir({ [rel]: `Verdicts: not-${VERIFICATION_VERDICTS.join(" ")}\n` }, (dir) => {
@@ -2470,6 +2668,7 @@ describe("checkVerifyVerdictsParity — Guard 17 VERIFICATION_VERDICTS parity", 
 });
 
 describe("checkOrcheCarrierParity — Guard 18 orche carrier parity", () => {
+
   test("shipped carriers.md matches README.md and README_CN.md tables", () => {
     const result = checkOrcheCarrierParity(REPO_ROOT);
     expect(result.declaredCarriers.length).toBeGreaterThan(0);
@@ -2477,6 +2676,7 @@ describe("checkOrcheCarrierParity — Guard 18 orche carrier parity", () => {
     expect(result.rowsChecked).toBeGreaterThan(0);
     expect(result.failures).toEqual([]);
   });
+
   test("parseDeclaredOrcheCarriers strips parentheticals and skips fenced headings", () => {
     const doc = [
       "# Carriers",
@@ -2489,6 +2689,7 @@ describe("checkOrcheCarrierParity — Guard 18 orche carrier parity", () => {
     ].join("\n");
     expect(parseDeclaredOrcheCarriers(doc)).toEqual(["herdr-core", "alpha", "beta"]);
   });
+
   test("phantom carrier row, missing carrier, and missing heading each fail clearly", () => {
     withTempDir(
       {
@@ -2571,6 +2772,7 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
       expect(readNativeHostToolNames(dir).failures[0]).toContain(TOOL_ADMISSION_MANIFEST);
     });
   });
+
   test("dsh bundle, workflows, and DETAIL docs are included in Guard 20 scans", () => {
     withTempDir((dir) => {
       writeRepo(dir, "");
@@ -2589,6 +2791,7 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
       expect(result.failures.some((row) => row.includes("packages/dsh/docs/DETAIL.zh.md:1"))).toBe(true);
     });
   });
+
   test("retired CLI, MCP, dotted command ids, and flags fail with file and line", () => {
     withTempDir((dir) => {
       writeRepo(
@@ -2616,6 +2819,7 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
       expect(result.failures.some((row) => row.includes("INSTALL.md:10"))).toBe(true);
     });
   });
+
   test("live references pass and only the INSTALL 5-series retired table is excluded", () => {
     withTempDir((dir) => {
       writeRepo(
@@ -2646,6 +2850,7 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
       expect(result.failures).toEqual([]);
     });
   });
+
   test("current guidance after the retired table is still scanned", () => {
     withTempDir((dir) => {
       writeRepo(
@@ -2662,6 +2867,7 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
       expect(checkRepo(dir).failures).toEqual([expect.stringContaining("INSTALL.md:6")]);
     });
   });
+
   test("quoted npx, prefixed MCP names, argument dotted ids, pipelines, and suffix negation are handled", () => {
     withTempDir((dir) => {
       writeRepo(
@@ -2692,6 +2898,7 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
       expect(result.failures.some((row) => row.includes("INSTALL.md:10") && row.includes("mstar report"))).toBe(true);
     });
   });
+
   test("bounded negation verbs are accepted without masking unrelated clauses", () => {
     withTempDir((dir) => {
       writeRepo(
@@ -2712,6 +2919,7 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
       expect(result.failures.some((row) => row.includes("INSTALL.md:5") && row.includes("--discard-legacy"))).toBe(true);
     });
   });
+
   test("unrelated negation words do not mask retired names or flags", () => {
     withTempDir((dir) => {
       writeRepo(
@@ -2730,6 +2938,7 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
       expect(result.failures.some((row) => row.includes("INSTALL.md:4"))).toBe(false);
     });
   });
+
   test("token-local negation does not mask other mentions and shell lines scan every command", () => {
     withTempDir((dir) => {
       writeRepo(
@@ -2751,6 +2960,7 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
 });
 
 describe("findBrokenReverseSpecCitations — Layer 0 and mstar-* skill paths", () => {
+
   test("catches missing Layer 0 skill paths, SKILL.md tokens, and references/ citations without false positives", () => {
     const header = [
       "/** Spec:",
@@ -2777,11 +2987,13 @@ describe("findBrokenReverseSpecCitations — Layer 0 and mstar-* skill paths", (
 });
 
 describe("checkProposedAdrCodeCitations — Guard 19 proposed ADR code citations", () => {
+
   test("shipped repository has no broken docs/adr/proposed citations in non-test source", () => {
     const result = checkProposedAdrCodeCitations(REPO_ROOT);
     expect(result.filesScanned).toBeGreaterThan(0);
     expect(result.failures).toEqual([]);
   });
+
   test("existing proposed ADR passes, missing citation fails, and test fixtures are ignored", () => {
     const realAdr = ["docs", "adr", "proposed", "real.md"].join("/");
     const missingAdr = ["docs", "adr", "proposed", "missing.md"].join("/");
@@ -2810,6 +3022,7 @@ describe("checkProposedAdrCodeCitations — Guard 19 proposed ADR code citations
 });
 
 describe("runParagraphAnchoringGuard — Guard 11 reuses Guard 8 sourceText map", () => {
+
   test("judges supplied sourceText without re-reading disk and falls back for missing entries", () => {
     const skillRel = "skills/sample/SKILL.md";
     const untrackedRel = "skills/sample/untracked.md";
@@ -2893,6 +3106,7 @@ describe("Guard 21 dispatch-matrix-parity", () => {
     expect(result.leafRoleCount).toBe(leafCount);
     expect(result.failures).toEqual([]);
   });
+
   test("fails when pm row falsely claims + mgr or mentions mgr without negating it", () => {
     expectFailures(
       failuresFor(validRows({ pm: `| \`pm\` / \`pm-iteration\` | \`${leafCount} canonical leaf roles\` + \`mgr\` | yes |` })),
@@ -2905,6 +3119,7 @@ describe("Guard 21 dispatch-matrix-parity", () => {
       "without negating it",
     );
   });
+
   test("fails when orchestr row omits mgr or negates mgr", () => {
     expectFailures(
       failuresFor(validRows({ orche: `| \`orche\` | \`${leafCount} canonical leaf roles\` | no |` })),
@@ -2917,6 +3132,7 @@ describe("Guard 21 dispatch-matrix-parity", () => {
       'must allow "+ `mgr`"',
     );
   });
+
   test("fails when orche row puts + mgr only inside parenthetical notes", () => {
     expectFailures(
       failuresFor(
@@ -2926,6 +3142,7 @@ describe("Guard 21 dispatch-matrix-parity", () => {
       'must allow "+ `mgr`"',
     );
   });
+
   test("fails when drt row claims leaf roles instead of none", () => {
     expectFailures(
       failuresFor(validRows({ drt: `| \`drt\` | \`${leafCount} canonical leaf roles\` | scoped unit only |` })),
@@ -2934,9 +3151,11 @@ describe("Guard 21 dispatch-matrix-parity", () => {
       "claims canonical leaf roles",
     );
   });
+
   test("fails when pm+orche row is missing", () => {
     expectFailures(failuresFor(validRows({ "pm+orche": null })), 'missing row for DISPATCH_MATRIX identity "pm+orche"');
   });
+
   test("fails when canonical leaf role count disagrees with CANONICAL_ROLE_IDS.length", () => {
     const wrongCount = leafCount + 1;
     expectFailures(
@@ -2945,9 +3164,11 @@ describe("Guard 21 dispatch-matrix-parity", () => {
       `CANONICAL_ROLE_IDS has ${leafCount} entries`,
     );
   });
+
   test("fails when matrix table documents an unexpected identity row", () => {
     expectFailures(failuresFor([...validRows(), "| `shadow-lead` | none | no |"]), 'unexpected row for identity "shadow-lead"');
   });
+
   test("fails when a row claims an explicit non-mgr non-canonical + target outside parenthetical notes", () => {
     expectFailures(
       failuresFor(
@@ -2962,6 +3183,7 @@ describe("Guard 21 dispatch-matrix-parity", () => {
       'claims "+ pm-iteration"',
     );
   });
+
   test("recognizes 'no mgr' and 'excluding mgr' as negations of mgr", () => {
     expect(
       checkRows(
@@ -2982,6 +3204,7 @@ describe("Guard 21 dispatch-matrix-parity", () => {
       'must allow "+ `mgr`"',
     );
   });
+
   test("fails when a row claims canonical leaf roles after DISPATCH_MATRIX narrows below all canonical roles", () => {
     const narrowedMatrix: Record<string, readonly string[]> = {
       ...DISPATCH_MATRIX,
@@ -2992,11 +3215,13 @@ describe("Guard 21 dispatch-matrix-parity", () => {
 });
 
 describe("Guard 22 terminology consistency", () => {
+
   test("passes against shipped repository files", () => {
     const result = checkTerminologyConsistency(REPO_ROOT);
     expect(result.filesScanned).toBeGreaterThan(0);
     expect(result.failures).toEqual([]);
   });
+
   test("flags retired terminology across skills and active docs", () => {
     withTempDir(
       {
@@ -3023,6 +3248,7 @@ describe("Guard 22 terminology consistency", () => {
       },
     );
   });
+
   test("exempts CONCEPTS.md Retired terms section while checking other sections", () => {
     withTempDir(
       {
@@ -3050,6 +3276,7 @@ describe("Guard 22 terminology consistency", () => {
       },
     );
   });
+
   test("ignores excluded historical paths", () => {
     const legacy = "middle-layer lead tracks Layer 2 issues and Closure: lead; Blocked to pm.";
     withTempDir(
@@ -3066,6 +3293,7 @@ describe("Guard 22 terminology consistency", () => {
       },
     );
   });
+
   test("passes on canonical replacements", () => {
     withTempDir(
       {

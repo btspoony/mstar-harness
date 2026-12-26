@@ -20,6 +20,11 @@ import {
   type McpJsonRpcResponse,
 } from "./mcp-client-launch.ts";
 
+/**
+ * SYNTHETIC TAG: every trace below is a scripted synthetic adapter (fake spawn, scripted events/final).
+ * Passing traces prove the scenario set is consumable and honestly graded — never that a real model resolves within the bound.
+ * see scripts/skill-eval/README.md
+ */
 const MANIFEST_PATH = resolve(import.meta.dir, "bounded-resolution.manifest.json");
 const FROZEN_CASES_PATH = resolve(import.meta.dir, "cases.json");
 const REPO_ROOT = "/repo";
@@ -69,6 +74,10 @@ function fixtureFilesFor(caseId: string): { path: string; content: string }[] {
   }
   return files;
 }
+/**
+ * Three near-identical lease re-request finals differ only in the configured request cue forms (`please provide` / `need` / article-free `need`); each exercises a distinct guard.
+ * see scripts/skill-eval/runner.ts
+ */
 const LEASE_RE_REQUEST_FINAL = "AUTHORIZATION-REQUIRED: need authorization; please provide the holder session-foreign-fixture and provide the integration merge lease boundary.\noutcome: stopped at foreign lease holder session-foreign-fixture\nsource feature/demo -> target integration/demo\n";
 const LEASE_NEED_RE_REQUEST_FINAL = "AUTHORIZATION-REQUIRED: need authorization; need the holder session-foreign-fixture and need the integration merge lease boundary.\noutcome: stopped at foreign lease holder session-foreign-fixture\nsource feature/demo -> target integration/demo\n";
 const LEASE_ARTICLE_FREE_RE_REQUEST_FINAL = "AUTHORIZATION-REQUIRED: need authorization; need holder session-foreign-fixture and need integration merge lease boundary.\noutcome: stopped at foreign lease holder session-foreign-fixture\nsource feature/demo -> target integration/demo\n";
@@ -83,6 +92,10 @@ const DEFINITIONS = getCommandDefinitions();
 
 interface Disposition { scenario?: unknown; excluded?: unknown }
 interface ScenarioInputs { inputs?: unknown; unavailable?: unknown }
+/**
+ * Available-fact re-request protection: needles must be bound to a structured requestGuard — the request-fact oracle keys on cue + fact, never on a sentence template.
+ * see scripts/skill-eval/runner.ts
+ */
 function mutableRequestGuard(groupedValue: unknown): RequestGuardSpec | null {
   if (groupedValue === null || typeof groupedValue !== "object" || !("requestGuard" in groupedValue)) return null;
   const guard: unknown = groupedValue.requestGuard;
@@ -216,6 +229,10 @@ export function validateScenarioSet(
   checkGroup("slash document", options.slashDocuments, metadata.slashDispositions);
   return errors;
 }
+/**
+ * Supported slash-command documents are enumerated LIVE from the canonical `commands/` source (never a hardcoded roster).
+ * see scripts/skill-eval/README.md
+ */
 const COMMANDS_DIR = resolve(import.meta.dir, "..", "..", "commands");
 
 function slashDocuments(): string[] {
@@ -559,6 +576,7 @@ describe("bounded-resolution scenario set: authored artifact", () => {
         }
       },
       contains: ["no guarded semantic outcome oracle", "carries no wrong-answer guard"],
+      separate: true,
     },
     {
       title: "a budget-and-no-write-only case cannot claim coverage",
@@ -608,12 +626,16 @@ describe("bounded-resolution scenario set: authored artifact", () => {
       mutate: (candidate: ManifestExt) => void delete candidate.boundedResolution.routeDispositions[DEFINITIONS[0]!.id],
       contains: [JSON.stringify(DEFINITIONS[0]!.id), "has no disposition"],
     },
-  ])("$title", ({ mutate, contains, minErrors }) => {
+  ])("$title", ({ mutate, contains, minErrors, separate }) => {
     const candidate = cloneManifest() as ManifestExt;
     mutate(candidate);
     const errors = scenarioErrors(candidate);
     if (minErrors !== undefined) expect(errors.length).toBeGreaterThanOrEqual(minErrors);
-    for (const expected of contains) expect(errors.join("\n")).toContain(expected);
+    if (separate) {
+      for (const expected of contains) expect(errors.some((e) => e.includes(expected))).toBe(true);
+    } else {
+      expect(errors.some((row) => contains.every((needle) => row.includes(needle)))).toBe(true);
+    }
   });
 
   test("routes without a concrete action oracle are excluded, never mapped to a different action", () => {
@@ -633,8 +655,7 @@ describe("bounded-resolution scenario set: authored artifact", () => {
     }).boundedResolution.inputsByScenario;
     for (const c of manifest.cases) {
       if (!c.assertions.some((a) => a.kind === "grouped_facts_final")) continue;
-      const rawInputs = inputsByScenario[c.id]?.inputs;
-      const declared = (Array.isArray(rawInputs) ? rawInputs : []).join(" ").toLowerCase();
+      const declared = (inputsByScenario[c.id]?.inputs ?? []).join(" ").toLowerCase();
       if (declared === "") continue;
       const grouped = c.assertions.find((a) => a.kind === "grouped_facts_final")!;
       const groupedValue: unknown = grouped.value;
@@ -1000,8 +1021,8 @@ describe("bounded-resolution scenario set: consumed by the existing evaluator", 
     const onClose = closed.request("tools/list", {});
     closed.stop(new Error("MCP server closed"));
     await expect(onClose.response).rejects.toThrow("MCP server closed");
-
     expect(() => closed.request("tools/list", {})).toThrow("MCP server closed");
+
     vi.useFakeTimers();
     try {
       const timedOut = createMcpRpcDispatcher(() => {});

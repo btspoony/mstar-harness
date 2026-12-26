@@ -699,6 +699,9 @@ bun test \
   scripts/skill-eval/metrics.test.ts \
   scripts/skill-eval/report.test.ts \
   scripts/skill-eval/runner.test.ts \
+  scripts/skill-eval/runner-prepare.test.ts \
+  scripts/skill-eval/runner-observations.test.ts \
+  scripts/skill-eval/runner-bounded-resolution.test.ts \
   packages/cli/test/mcp-fold.test.ts
 ```
 

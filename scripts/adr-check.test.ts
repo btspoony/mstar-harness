@@ -17,7 +17,11 @@ function withTree<T>(files: Record<string, string>, run: (repoRoot: string) => T
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, text);
     }
-    return run(dir);
+    const result = run(dir);
+    if (result !== null && typeof result === "object" && "then" in result && typeof result.then === "function") {
+      throw new Error("withTree callback must be synchronous — an async callback would outlive its temp directory");
+    }
+    return result;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -34,8 +38,12 @@ const IMPLEMENTED_SECTIONS = ["Problem", "Decision", "Alternatives considered", 
 const PROPOSED_SECTIONS = ["Problem", "Proposal", "Alternatives considered", "Acceptance criteria", "Risks"];
 const REJECTED_SECTIONS = ["Problem", "Proposal", "Alternatives considered"];
 
-function expectFailure(files: Record<string, string>, code: AdrFailureCode) {
-  const result = withTree(files, checkAdrTree);
+function expectFailure(
+  files: Record<string, string>,
+  code: AdrFailureCode,
+  run: (repoRoot: string) => ReturnType<typeof checkAdrTree> = checkAdrTree,
+) {
+  const result = withTree(files, run);
   expect(result.failures.map((f) => f.code)).toEqual([code]);
   return result.failures[0]!;
 }
@@ -126,6 +134,8 @@ describe("checkAdrTree — failure codes", () => {
   });
 });
 
+// see scripts/adr-check.test.ts — `implemented/` is the live bucket; a demoted
+// record moves to `archived/` and the rule is single-file.
 describe("checkAdrTree — implemented-superseded", () => {
   test("adr.implemented-superseded: an implemented record carrying Superseded-by fails with the move in the message", () => {
     const body = record("implemented", IMPLEMENTED_SECTIONS).replace(
@@ -137,6 +147,8 @@ describe("checkAdrTree — implemented-superseded", () => {
       "adr.implemented-superseded",
     );
     expect(failure.message).toContain(`${ADR_ROOT}/implemented/architecture/2026-01-14-demoted.md`);
+    // see scripts/adr-check.test.ts — recovery names the archived move, the
+    // premature-header removal, and tree-relative destinations.
     expect(failure.recovery).toContain("archived/architecture/2026-01-14-demoted.md");
     expect(failure.recovery).not.toContain("docs/adr/archived");
     expect(failure.recovery).toContain("Archived:");
@@ -256,8 +268,9 @@ describe("checkAdrTree — an unterminated fence", () => {
 
 describe("checkAdrTree — baseline row files", () => {
   test("adr.version-pin-baseline-missing-file: a row whose named file is gone fails and names its recovery", () => {
-    const result = withTree(
+    const failure = expectFailure(
       { "implemented/architecture/2026-01-01-example.md": record("implemented", IMPLEMENTED_SECTIONS) },
+      "adr.version-pin-baseline-missing-file",
       (root) => {
         mkdirSync(join(root, "scripts"), { recursive: true });
         writeFileSync(
@@ -267,9 +280,7 @@ describe("checkAdrTree — baseline row files", () => {
         return checkAdrTree(root);
       },
     );
-    expect(result.failures.map((f) => f.code)).toEqual(["adr.version-pin-baseline-missing-file"]);
-    const [failure] = result.failures;
-    expect(failure!.message).toContain("docs/gone.md");
-    expect(failure!.recovery).toContain("delete that row");
+    expect(failure.message).toContain("docs/gone.md");
+    expect(failure.recovery).toContain("delete that row");
   });
 });

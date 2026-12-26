@@ -106,7 +106,6 @@ describe("recovery executability", () => {
 });
 
 describe("recovery executability at the repository gate", () => {
-  const envelope = (fields: string) => refuse(fields);
   const failures = (source: string) => scanSource(source, COMMANDS);
   const expectFailure = (source: string, reason: RegExp) => {
     const findings = failures(source);
@@ -115,11 +114,11 @@ describe("recovery executability at the repository gate", () => {
   };
 
   test("rejects an unknown flag in envelope recovery text", () => {
-    expectFailure(envelope('recovery: "Run mstar status validate --bogus"'), /unsupported option --bogus/);
+    expectFailure(refuse('recovery: "Run mstar status validate --bogus"'), /unsupported option --bogus/);
   });
 
   test("rejects a value supplied to a boolean flag in envelope recovery text", () => {
-    expectFailure(envelope('recovery: "Run mstar issue move --discard true --id <id> --file <capture.json> --actor pm"'), /boolean flag --discard/);
+    expectFailure(refuse('recovery: "Run mstar issue move --discard true --id <id> --file <capture.json> --actor pm"'), /boolean flag --discard/);
   });
 
   test("rejects every malformed arm of a helper-produced recovery command", () => {
@@ -193,12 +192,12 @@ describe("recovery executability at the repository gate", () => {
 
   test("rejects a malformed empty-suffix concatenation arm", () => {
     // see scripts/lint-refusal-quality.ts (RECOVERY_EMPTY)
-    expectFailure(envelope('recovery: "Run mstar worktree register --workflow" + (condition ? "" : " wf")'), /option value for --workflow/);
+    expectFailure(refuse('recovery: "Run mstar worktree register --workflow" + (condition ? "" : " wf")'), /option value for --workflow/);
   });
 
   test("rejects a malformed empty/nullish concatenation arm", () => {
     // see scripts/lint-refusal-quality.ts (coalescing texts)
-    expectFailure(envelope('recovery: "Run mstar worktree register --workflow" + ((condition ? "" : undefined) ?? " wf")'), /option value for --workflow/);
+    expectFailure(refuse('recovery: "Run mstar worktree register --workflow" + ((condition ? "" : undefined) ?? " wf")'), /option value for --workflow/);
   });
 
   test("accounts for switch fallthrough and try/finally", () => {
@@ -254,25 +253,25 @@ describe("recovery executability at the repository gate", () => {
   test("bounds an oversized recovery-text expansion", () => {
     // see scripts/lint-refusal-quality.ts (concatenation texts)
     const prefix = (count: number) => Array.from({ length: count }, () => '(condition ? "Run " : "Run ") + ').join("");
-    expectClean(envelope(`recovery: ${prefix(5)}"mstar status validate"`));
-    expectClasses(envelope(`recovery: ${prefix(6)}"mstar status validate"`), ["missing-recovery"]);
+    expectClean(refuse(`recovery: ${prefix(5)}"mstar status validate"`));
+    expectClasses(refuse(`recovery: ${prefix(6)}"mstar status validate"`), ["missing-recovery"]);
   });
 
   test("rejects a recovery missing a required positional argument", () => {
-    expectFailure(envelope('recovery: "Run mstar plan findings-cleanup"'), /missing a required positional argument/);
+    expectFailure(refuse('recovery: "Run mstar plan findings-cleanup"'), /missing a required positional argument/);
   });
 
   test("rejects a required option left without a value by the `--` terminator", () => {
     // see scripts/lint-refusal-quality.ts (ARGV_CLASS)
-    expectFailure(envelope('recovery: "Run mstar worktree register --workflow --"'), /option value for --workflow/);
+    expectFailure(refuse('recovery: "Run mstar worktree register --workflow --"'), /option value for --workflow/);
   });
 
   test("rejects an empty attached value on a boolean flag", () => {
-    expectFailure(envelope('recovery: "Run mstar issue move --discard= --id <id> --file <capture.json> --actor pm"'), /boolean flag --discard/);
+    expectFailure(refuse('recovery: "Run mstar issue move --discard= --id <id> --file <capture.json> --actor pm"'), /boolean flag --discard/);
   });
 
   test("rejects an unknown flag after a dotted path value", () => {
-    expectFailure(envelope('recovery: "Run mstar plan done --workflow wf --plan p --file /tmp/evidence.json --bogus"'), /unsupported option --bogus/);
+    expectFailure(refuse('recovery: "Run mstar plan done --workflow wf --plan p --file /tmp/evidence.json --bogus"'), /unsupported option --bogus/);
   });
 });
 
@@ -788,12 +787,11 @@ describe("refusal quality scanner", () => {
   });
 
   test("distinguishes an empty string from a nullish recovery", () => {
-    const scanRecovery = (recovery: string) => recoveryScan(recovery);
-    expect(scanRecovery(`"" ?? "Run mstar status validate."`)).toEqual(["missing-recovery"]);
-    expect(scanRecovery(`"" || "Run mstar status validate."`)).toEqual([]);
-    expect(scanRecovery(`"   " ?? "Run mstar status validate."`)).toEqual(["missing-recovery"]);
-    expect(scanRecovery(`(flag ? "" : undefined) ?? "Run mstar status validate."`)).toEqual(["missing-recovery"]);
-    expect(scanRecovery(`(flag ? "" : "Run mstar status validate.") || "Start the iteration with mstar iteration run --compass <compass.md>."`)).toEqual([]);
+    expect(recoveryScan(`"" ?? "Run mstar status validate."`)).toEqual(["missing-recovery"]);
+    expect(recoveryScan(`"" || "Run mstar status validate."`)).toEqual([]);
+    expect(recoveryScan(`"   " ?? "Run mstar status validate."`)).toEqual(["missing-recovery"]);
+    expect(recoveryScan(`(flag ? "" : undefined) ?? "Run mstar status validate."`)).toEqual(["missing-recovery"]);
+    expect(recoveryScan(`(flag ? "" : "Run mstar status validate.") || "Start the iteration with mstar iteration run --compass <compass.md>."`)).toEqual([]);
   });
 
   test("keeps a helper's parameters out of the caller's wrapper bindings", () => {

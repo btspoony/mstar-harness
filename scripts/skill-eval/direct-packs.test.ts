@@ -1,3 +1,8 @@
+/**
+ * Static byte/file evidence over the shipped direct-entry corpus — never a token or model-routing claim.
+ * see scripts/skill-eval/README.md
+ * see packages/engine/src/domains/lint/task-packs.ts
+ */
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

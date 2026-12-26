@@ -32,7 +32,11 @@ function withFixture<T>(
   const root = mkdtempSync(join(tmpdir(), "skill-budgets-"));
   try {
     writeTree(root, { [SKILL_BUDGETS_MANIFEST]: `${JSON.stringify(manifest, null, 2)}\n`, ...files });
-    return run(root);
+    const result = run(root);
+    if (result !== null && typeof result === "object" && "then" in result && typeof result.then === "function") {
+      throw new Error("withFixture callback must be synchronous — an async callback would outlive its temp directory");
+    }
+    return result;
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

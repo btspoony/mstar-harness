@@ -1,4 +1,8 @@
-/** see skills/orche/SKILL.md */
+/**
+ * see skills/orche/SKILL.md § References — the `orche` pack's host-page selection:
+ * a unit selects exactly one host page, and the shipped pages are exactly the ones
+ * the card routes to. This is shipped-asset evidence, not model routing or live-host behavior.
+ */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, test } from "bun:test";

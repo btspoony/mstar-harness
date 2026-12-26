@@ -1,5 +1,12 @@
 /**
- * dsh workflow-script pool bound and seat-prompt contracts.
+ * The dsh workflow-script pool bound is pinned by a BEHAVIOUR check independent of the host
+ * core count: the shipped `mstar-audit-fanout` script is EXECUTED in a sandbox that doubles
+ * its globals (`agent` records in-flight depth across one macrotask tick; `parallel` runs all
+ * thunks concurrently behind one barrier and resolves a throwing thunk to null). With
+ * `args.categories` omitted every category completes AND the maximum observed in-flight depth
+ * stays <= 8 (the host `maxActiveSubagents` hard-reject cap) on any host. A second case pins
+ * the security seat gate: the generated security prompt carries both list markers and no
+ * other category's prompt does.
  * see packages/dsh/workflows/mstar-audit-fanout.js
  */
 import { describe, expect, it } from "bun:test";

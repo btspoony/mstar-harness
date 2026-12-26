@@ -169,7 +169,7 @@ describe("help reachability lint", () => {
 
   test("accepts Commander's built-in help flag in extracted grammar", () => {
     expect([...liveGrammar.flagsByVerb.values()].every((flags) => flags.has("--help"))).toBe(true);
-    expect(commandClasses(envelope("Run mstar status validate --help"), liveGrammar)).toEqual([]);
+    expect(engineClasses(envelope("Run mstar status validate --help"), liveGrammar)).toEqual([]);
   });
 
   test("rejects recovery missing a required positional argument", () => {
@@ -178,7 +178,7 @@ describe("help reachability lint", () => {
       flagsByVerb: new Map([["status findings-cleanup", new Set<string>()]]),
       positionalsByVerb: new Map([["status findings-cleanup", [{ key: "planId", required: true, variadic: false }]]]),
     };
-    expect(commandClasses(envelope("Run mstar status findings-cleanup"), positionalGrammar)).toEqual(["capability-unreachable"]);
+    expect(engineClasses(envelope("Run mstar status findings-cleanup"), positionalGrammar)).toEqual(["capability-unreachable"]);
   });
 
   test("counts required positionals after option values", () => {
@@ -188,7 +188,7 @@ describe("help reachability lint", () => {
       positionalsByVerb: new Map([["status findings-cleanup", [{ key: "planId", required: true, variadic: false }]]]),
       optionsByVerb: new Map([["status findings-cleanup", [{ flags: ["--harness"], required: false, takesValue: true }]]]),
     };
-    expect(commandClasses(envelope("Run mstar status findings-cleanup --harness /tmp plan-1"), positionalGrammar)).toEqual([]);
+    expect(engineClasses(envelope("Run mstar status findings-cleanup --harness /tmp plan-1"), positionalGrammar)).toEqual([]);
   });
 
   test("empty structured recovery is classified as unreachable", () => {
@@ -260,7 +260,7 @@ describe("help reachability lint", () => {
   test("bounds an oversized interpolation expansion", () => {
     const source = `const verbUsage = flag ? "worktree verify" : "worktree check";
       refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Blocked", recovery: \`\${verbUsage}\${verbUsage}\${verbUsage}\${verbUsage}\${verbUsage}\${verbUsage}\` });`;
-    expect(engineClasses(source)).toContain("capability-unreachable");
+    expect(commandClasses(source)).toContain("capability-unreachable");
   });
 
   test("fails closed for a parameter-shadowed named interpolation", () => {
@@ -274,8 +274,8 @@ describe("help reachability lint", () => {
   });
 
   test("fails closed on a self-referential named interpolation", () => {
-    expectEngineUnreachable(`const verbUsage = flag ? verbUsage : "worktree check";
-      refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Blocked", recovery: \`mstar \${verbUsage} --plan <plan-id>.\` });`);
+    expect(commandClasses(`const verbUsage = flag ? verbUsage : "worktree check";
+      refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Blocked", recovery: \`mstar \${verbUsage} --plan <plan-id>.\` });`)).toEqual(["capability-unreachable"]);
   });
 
   test("fails closed for a bare mutable recovery", () => {

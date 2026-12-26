@@ -480,17 +480,18 @@ describe("folded tool schema measurement", () => {
   });
 
   test("prepare measures the eval source root, not the write-containment repoRoot", async () => {
+    const commit = "a".repeat(40);
     const roots: string[] = [];
     const exec: ExecArgv = async (_file, args) => {
       const at = args.indexOf("-C");
       if (at >= 0) roots.push(args[at + 1]!);
-      return { stdout: Buffer.from(args.includes("rev-parse") ? `${"a".repeat(40)}\n` : "") };
+      return { stdout: Buffer.from(args.includes("rev-parse") ? `${commit}\n` : "") };
     };
     const result = await prepareManifest(prepareArgs(setupMemory(), { exec }, { exec, readMeasurementSource: undefined }));
     expect(result.exit).toBe(0);
     expect(EVAL_SOURCE_ROOT).not.toBe(REPO_ROOT);
     expect(roots).toEqual([EVAL_SOURCE_ROOT, EVAL_SOURCE_ROOT]);
-    expect(result.manifest!.toolSchemaBytes.source?.commit).toBe("a".repeat(40));
+    expect(result.manifest!.toolSchemaBytes.source?.commit).toBe(commit);
   });
 
   test("prepare refuses when the schema measurement source cannot be established", async () => {

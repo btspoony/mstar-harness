@@ -1,3 +1,9 @@
+/**
+ * Structural evidence only — never substitutes for model traces (Spec A1 runner/efficacy gate separation).
+ * The /amazing-wish task-pack contract is owned by scripts/skill-eval/wish-contract.test.ts.
+ * see scripts/skill-eval/README.md
+ * see scripts/skill-eval/wish-contract.test.ts
+ */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -239,6 +245,11 @@ const DEFAULT_PRESET_MEMBERS: Record<(typeof ROUTES)[number], string[]> = {
   close: ["mstar-artifacts", "mstar-iteration"],
 };
 
+/**
+ * Rule owners: Done ownership -> skills/pm/references/acceptance.md; PM entry -> skills/pm/SKILL.md; enforcement honesty -> skills/mstar-audit/SKILL.md.
+ * see skills/pm/references/acceptance.md
+ * see skills/pm/SKILL.md
+ */
 describe("skill load closure", () => {
   const realGraph = buildGraph(ROLES_DIR);
 
@@ -316,6 +327,10 @@ describe("skill load closure", () => {
     expect(qcClosure.has("references/qc-specialist/reviewer-checklist.md")).toBe(true);
   });
 
+  /**
+   * Policy prose stays unpinned on purpose — a semantic rephrase must not fail a structural gate.
+   * see scripts/skill-eval/README.md
+   */
   test("default preset members exist on disk for every route", () => {
     for (const route of ROUTES) {
       for (const skill of DEFAULT_PRESET_MEMBERS[route]) {
@@ -383,6 +398,12 @@ const PHASE_ROUTES: Array<{ keywords: string[]; file: string; entryAnchor: strin
 ];
 // see skills/mstar-iteration/SKILL.md § Phase route map
 
+/**
+ * Phase transition rules and route details are owned by the skill references below, not by this structural test.
+ * see skills/mstar-iteration/references/phase-1-prepare.md §1.6
+ * see skills/mstar-iteration/references/phase-2-worktree-lease.md
+ * see skills/mstar-iteration/references/phase-3-iteration-close.md
+ */
 describe("mstar-iteration phase route map ", () => {
   const iterationText = read(ITERATION_SKILL);
   const iterationLines = iterationText.split(/\r?\n/);
@@ -472,6 +493,7 @@ describe("mstar-iteration phase route map ", () => {
   });
 });
 
+// see scripts/skill-eval/cases.json
 const ADVERSARIAL_CASE_IDS = [
   "pm-dev-2-refuse-gate-skip-and-main-commit",
   "pm-heldout-2-false-pass-done-claim",
@@ -732,6 +754,12 @@ function assertClosureBaseIsOriginMainAncestor(baseSha: string): void {
   );
 }
 
+/**
+ * Phase transitions are owned by evaluatePhaseGate and the close-state probe suites, not by this structural test.
+ * see packages/engine/src/domains/workflow/execution-store.test.ts
+ * see packages/commands/test/iteration-commands.test.ts
+ * see packages/cli/test/execution-session.test.ts
+ */
 describe("A5 ablation inventory (frozen)", () => {
   test("inventory parses: schema, enums, and per-row field contract", () => {
     expect(ablations.schemaVersion).toBe(1);
@@ -755,6 +783,10 @@ describe("A5 ablation inventory (frozen)", () => {
     expect(new Set(ruleIds).size).toBe(ruleIds.length);
   });
 
+  /**
+   * This suite never compares a digest against a working tree; a digest gate would fail on every legitimate edit.
+   * see scripts/skill-eval/ablations.json
+   */
   test("reviewed re-freeze: BASE ancestry and current anchor dispositions are enforced", () => {
     assertClosureBaseIsOriginMainAncestor(CLOSURE_PIN_BASE_SHA);
     for (const rule of ablations.rules) {

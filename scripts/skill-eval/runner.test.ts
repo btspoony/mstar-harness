@@ -510,12 +510,11 @@ describe("Task 2: runner on synthetic adapter (smoke selection, 3 units)", () =>
       expect(req.cwd.startsWith(resolve(OUT_DIR, "workspaces") + "/")).toBe(true);
       expect([req.argv[req.argv.indexOf("--cd") + 1], req.stdinFile.endsWith("prompt.txt")]).toEqual([req.cwd, true]);
     }
+    // cwd is a verified copy of the prepared case fixture. see scripts/skill-eval/manifest.ts
     const roRequest = spawn.requests.find((r) => r.cwd.includes(`/${RO_CASE}/`))!;
-    const roCase = manifest.cases.find((c) => c.id === RO_CASE)!;
+    const roAuthoredAgents = (JSON.parse(CASES_TEXT) as { cases: { id: string; fixture: { files: { path: string; content: string }[] } }[] }).cases.find((c) => c.id === RO_CASE)!.fixture.files.find((f) => f.path === "AGENTS.md")!.content;
     expect(io.exists(resolve(roRequest.cwd, "skills/demo/SKILL.md"))).toBe(true);
-    expect(sha256Hex(io.readText(resolve(roRequest.cwd, "AGENTS.md")))).toBe(
-      roCase.fixture.files.find((f) => f.path === "AGENTS.md")!.sha256,
-    );
+    expect(io.readText(resolve(roRequest.cwd, "AGENTS.md"))).toBe(roAuthoredAgents);
     const wwRequest = spawn.requests.find((r) => r.cwd.includes(`/${WW_CASE}/`))!;
     expect(wwRequest.argv[wwRequest.argv.indexOf("--sandbox") + 1]).toBe("workspace-write");
     expect(wwRequest.argv).toContain("--ephemeral");
@@ -975,6 +974,7 @@ describe("decision_record: a contradictory record fails, a missing one stays unv
       const outcome = await gradeRecordFinal(record);
       expect(outcome.assertion.grade).toBe("unverified");
       expect(outcome.unit.grade).toBe("unverified");
+      if (record === null) expect(outcome.result.exit).toBe(2);
     }
   });
 

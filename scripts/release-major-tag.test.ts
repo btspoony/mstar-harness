@@ -85,6 +85,8 @@ describe("planTagActions", () => {
 });
 
 describe("describeTagOutcome", () => {
+  // see scripts/release-major-tag.ts `describeTagOutcome` — the pre-action plan
+  // says "exact tag absent", which is false once the run created it.
   test.each<[string, string, Partial<TagFacts>, Partial<TagFacts>, string]>([
     ["a run that created the tag reports it created, not absent", "5.0.2", {}, {}, "v5.0.2: created v5.0.2; v5 missing"],
     ["an already-published exact tag reports present, and the major verdict is kept", "5.0.2", { exactSha: HEAD }, { exactSha: HEAD }, "v5.0.2: v5.0.2 already present; v5 missing"],
@@ -162,6 +164,8 @@ describe("performTagActions", () => {
     );
     expect(majorPushes()).toBe(1);
     expect(final.moveMajor).toBe(false);
+    // see scripts/release-major-tag.ts `performTagActions` - the exact tag was
+    // just created at HEAD here, so the re-plan reports it present, not absent.
     expect(final.reason).toBe("exact tag already on this commit; v5 already at a newer release → left alone");
     expect(calls).toEqual([
       ["tag", "-a", "-m", "Release v5.0.2", "v5.0.2"],
@@ -189,6 +193,8 @@ describe("performTagActions", () => {
     const { git, majorPushes } = recordingGit(
       () => new Error("! [remote rejected] refs/tags/v5 -> refs/tags/v5 (protected tag)\nerror: GH006: Protected tag update failed"),
     );
+    // see scripts/release-major-tag.ts `isLeaseConflict` - a protected tag
+    // rejects the ref for a reason a re-read and a fresh lease cannot change.
     expect(() => performTagActions(
       "5.0.2",
       facts({ majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }),
@@ -211,6 +217,8 @@ describe("performTagActions", () => {
 
   test("a conflict re-read goes through the fetch path and leaves a newer major alone", () => {
     const { calls, git, majorPushes } = recordingGit(() => new Error("! [rejected] refs/tags/v5 -> v5 (stale info)"));
+    // see scripts/release-major-tag.ts readRemoteMajor — the remote commit is
+    // absent locally, so the read FETCHES the tag's object before the git-show.
     const reread = () => readRemoteMajor("v5", {
       fetch: (argv) => {
         calls.push(["reread:fetch", ...argv]);
@@ -225,6 +233,8 @@ describe("performTagActions", () => {
     const final = performTagActions("5.0.2", facts({ majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }), git, reread);
     expect(majorPushes()).toBe(1);
     expect(final.moveMajor).toBe(false);
+    // see scripts/release-major-tag.ts `performTagActions` - the exact tag was
+    // just created at HEAD here, so the re-plan reports it present, not absent.
     expect(final.reason).toBe("exact tag already on this commit; v5 already at a newer release → left alone");
     expect(calls[0]).toEqual(["tag", "-a", "-m", "Release v5.0.2", "v5.0.2"]);
     expect(calls).toContainEqual(["reread:fetch", "fetch", "--no-tags", "origin", "refs/tags/v5"]);
@@ -252,6 +262,8 @@ describe("readRemoteMajor", () => {
   });
 
   test("a genuinely absent remote tag reads as missing so the lease can recreate it", () => {
+    // see scripts/release-major-tag.ts `readRemoteMajor` — `ls-remote --exit-code`
+    // answers 2 when the ref is gone, which is the only "absent" signal.
     const observation = readRemoteMajor("v5", {
       fetch: () => false,
       lsRemoteTags: () => 2,
@@ -265,6 +277,8 @@ describe("readRemoteMajor", () => {
     expect(observation).toEqual({ tagOid: null, commitOid: null, version: null });
   });
 
+  // see scripts/release-major-tag.ts `readRemoteMajor` — a transport failure is
+  // not an absence: leasing "absent" over a moved major would overwrite it.
   test.each([
     ["a tag still listed but unfetchable fails closed instead of reading as absent", 0],
     ["an ls-remote transport failure fails closed too, never as absent", 128],

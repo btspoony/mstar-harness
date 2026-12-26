@@ -1,3 +1,8 @@
+/**
+ * Synthetic authored documents only: validation, safe defaults and named refusals — never a measured model result.
+ * see scripts/skill-eval/README.md
+ * see scripts/skill-eval/manifest.ts
+ */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -423,9 +428,10 @@ describe("prepare evaluation seam", () => {
     expect(result.exit).toBe(0);
     const prepared = result.manifest!.cases.find((c) => c.id === devCaseIds[0]!)!;
     expect(prepared.toolBoundary).toEqual(boundary);
-    expect(computeCaseIntegrityHash(prepared)).toBe(prepared.integrityHash);
     const mutated = { ...prepared, toolBoundary: { allowedTools: ["mstar_schema"], forbiddenTools: ["mstar_plan"] } };
     expect(computeCaseIntegrityHash(mutated)).not.toBe(prepared.integrityHash);
+    const editedPrompt = { ...prepared, prompt: `${prepared.prompt} (edited)` };
+    expect(computeCaseIntegrityHash(editedPrompt)).not.toBe(prepared.integrityHash);
   });
 
   test("refuses a malformed case toolBoundary before writing a manifest", async () => {

@@ -1,3 +1,8 @@
+/**
+ * SYNTHETIC report documents only: comparison identity and delta semantics — never a real model run.
+ * see scripts/skill-eval/README.md
+ * see scripts/skill-eval/compare.ts
+ */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -169,7 +174,6 @@ function expectMismatches(result: CompareResult, fields: string[]) {
   return result.mismatches;
 }
 /** Clone each recorded repeat into `repeats` fully recorded repeats per arm. see scripts/skill-eval/README.md */
-
 function withRecordedRepeats(report: EvalReport, repeats: number): EvalReport {
   const base = report.units.filter((row) => row.repeat === 1);
   report.units = [];

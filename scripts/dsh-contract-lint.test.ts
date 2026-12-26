@@ -97,6 +97,8 @@ describe("checkSeatBounding — seat front matter carries the bounding fields", 
       "budget: /1 round",
       "return_shape: verdict and findings",
     ]);
+    // Guard the assumption: the engine parser is what decides, not this test.
+    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
     const fields = parseAssignmentFields(
       ["---", `execute_as: ${seat}`, "budget: x", "return_shape: y", "---"].join("\n"),
     );
@@ -115,6 +117,8 @@ describe("checkSeatBounding — seat front matter carries the bounding fields", 
   test("F6: an audit round on a non-seat role is gated too, exactly as the engine does", () => {
     const audit = payload([`execute_as: ${nonSeat}`, "delegation: forbidden", "task_category: audit"]);
     expect(scan(audit).rows).toHaveLength(2);
+    // ... while the same role on a normal round needs no bounding fields.
+    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
     const normal = payload([`execute_as: ${nonSeat}`, "delegation: forbidden", "task_category: logic", "task_budget: one round"]);
     expect(scan(normal).rows).toEqual([]);
   });
@@ -194,6 +198,9 @@ describe("checkSeatBounding — seat front matter carries the bounding fields", 
   });
 
   test("F-1b: the seat-template document yielding no segment is its own row", () => {
+    // A declaration rename confined to that file drops declarations AND segments
+    // together, so the per-document comparison alone cannot see it.
+    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
     const docs: Doc[] = [
       { rel: SEAT_TEMPLATE_DOC, text: "# Templates\n\n## Brief\n\nno seat declared here\n" },
       { rel: "other.md", text: payload([`execute_as: ${nonSeat}`, "delegation: forbidden", "task_category: logic", "task_budget: one round"]) },
@@ -219,6 +226,9 @@ describe("checkSeatBounding — seat front matter carries the bounding fields", 
   });
 
   test("F-1: an inline declaration mention is prose, not a coverage hole", () => {
+    // The doc mentions the key mid-line and carries no segment; a sibling doc
+    // does, so neither the per-document nor the run-level floor may fire.
+    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
     const docs: Doc[] = [
       { rel: "inline.md", text: "# Doc\n\nThe `execute_as` key names the seat.\n" },
       { rel: "real.md", text: payload([`execute_as: ${nonSeat}`, "delegation: forbidden", "task_category: logic", "task_budget: one round"]) },

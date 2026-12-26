@@ -1,3 +1,8 @@
+/**
+ * SYNTHETIC fixtures only: these prove report aggregation semantics and never claim a real model run.
+ * see scripts/skill-eval/README.md
+ * see scripts/skill-eval/report.ts
+ */
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import {
