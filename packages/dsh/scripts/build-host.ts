@@ -26,7 +26,6 @@ import { join, relative, resolve, sep } from 'node:path'
 
 const PACKAGE_ROOT = resolve(import.meta.dir, '..')
 
-/** The two host entrypoints (unchanged from the inline build this replaced). */
 const ENTRIES = ['src/index.ts', 'src/invariant.ts'] as const
 
 // shortcut: the stamp covers reachable input content only — ENTRIES, EXTERNALS and bundler options are not inputs, and outputs are checked for existence but never content, so an externals edit without a rebuild still reads `current`. upgrade: a build-config fingerprint, when that must read `stale`.
@@ -47,9 +46,7 @@ export const STAMP_FILE = '.dist-inputs.json'
 export const HOST_BUILD_RECOVERY = 'bun run --cwd packages/dsh build'
 
 export interface InputStamp {
-  /** The bundle files this build wrote, relative to the package root. */
   outputs: string[]
-  /** Content fingerprint of every reachable input, keyed by the same relative path. */
   inputs: Record<string, string>
 }
 
@@ -122,10 +119,12 @@ export async function buildHost(root: string = PACKAGE_ROOT): Promise<void> {
     metafile: true,
   })
   // Bun throws on a failed bundle; this covers the documented `success: false` shape too.
+  // see packages/dsh/scripts/build-host.test.ts
   if (!result.success) throw new AggregateError(result.logs, 'host bundle build failed')
   // `metafile` types as a JSON string but arrives parsed; keys are build-root
   // relative (the invoking cwd) while the stamp is package-relative. realpath
   // keeps a symlinked root (/var vs /private/var) from producing `../..` keys.
+  // see packages/dsh/scripts/build-host.test.ts
   const buildRoot = realpathSync(root)
   const metafile = result.metafile as unknown as { inputs?: Record<string, unknown> } | undefined
   const reachable = Object.keys(metafile?.inputs ?? {})
@@ -135,7 +134,6 @@ export async function buildHost(root: string = PACKAGE_ROOT): Promise<void> {
 }
 
 if (import.meta.main) {
-  // A failed build throws, so the `build` script chain fails with the compile error.
   await buildHost()
 }
 

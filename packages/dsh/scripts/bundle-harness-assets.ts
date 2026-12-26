@@ -35,6 +35,7 @@ export function copyTree(label: string, from: string, to: string) {
 // undefined in non-bun runtimes, so direct execution there silently no-ops —
 // the script is wired as a bun script (`package.json` scripts), matching the
 // sibling seam.
+// see packages/dsh/scripts/build-client-bundle.ts
 if (import.meta.main) {
   copyTree("skills", sourceSkills, destSkills);
   copyTree("commands", sourceCommands, destCommands);

@@ -21,6 +21,8 @@
  * Build tool: `bun build` (zero new toolchain; the tsdown fallback in spec
  * §6.2 is not needed). `dist/client.js` is a build artifact (gitignored like
  * the rest of `dist/`).
+ *
+ * see docs/knowledge/architecture-patterns/dsh-client-plugin-mechanism.md
  */
 
 import { build } from 'bun'
@@ -29,7 +31,6 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { generateIssueVocabulary } from '../../ui/scripts/generate-issue-vocabulary.ts'
 
 const ID = '@mstar-harness/dsh'
-/** This package's root: every declared input resolves against it, never cwd. */
 const PACKAGE_ROOT = resolve(import.meta.dir, '..')
 const ENTRY = 'src/client/index.ts'
 const OUT_DIR = 'dist'
@@ -49,9 +50,8 @@ export const CLIENT_EXTERNALS: readonly string[] = [
   '@deepseek-ai/dsh-client-store',
 ]
 
-/** Wire/type layers with no shared runtime identity that may inline (snapshot tsdown.client.ts mirror). */
+/** Wire/type layers with no shared runtime identity that may inline (snapshot tsdown.client.ts mirror) — see docs/knowledge/architecture-patterns/dsh-client-plugin-mechanism.md. */
 const INLINE_SAFE = /^@deepseek-ai\/dsh-(session|llm|tools|brand)(\/|$)/
-/** Generated descriptor/codec contribution with no shared runtime identity. */
 const GENERATED_REMOTE = /^@deepseek-ai\/dsh-[a-z0-9]+(?:-[a-z0-9]+)*\/remote$/
 
 /**
@@ -89,7 +89,6 @@ export function cssEscapeIdentifier(value: string): string {
   const length = string.length
   const firstCodeUnit = string.charCodeAt(0)
 
-  // A lone `-` (U+002D) must be escaped — it is not a valid identifier alone.
   if (length === 1 && firstCodeUnit === 0x002d) {
     return `\\${string}`
   }
@@ -98,17 +97,12 @@ export function cssEscapeIdentifier(value: string): string {
   let result = ''
   while (++index < length) {
     const codeUnit = string.charCodeAt(index)
-    // NULL (U+0000) → replacement character (CSSOM contract; cannot round-trip).
     if (codeUnit === 0x0000) {
       result += '\uFFFD'
       continue
     }
 
     if (
-      // Control chars [\1-\1F] (U+0001–U+001F) / DEL (U+007F), a LEADING digit
-      // [0-9], or a second-char digit right after a leading `-`: escape as a
-      // code point (`\` + lowercase hex + space). The digit-leading case is
-      // exactly the bug this plan fixes (`.20fd0e45_root` → `.\32 0fd0e45_root`).
       (codeUnit >= 0x0001 && codeUnit <= 0x001f) ||
       codeUnit === 0x007f ||
       (index === 0 && codeUnit >= 0x0030 && codeUnit <= 0x0039) ||
@@ -119,8 +113,6 @@ export function cssEscapeIdentifier(value: string): string {
     }
 
     if (
-      // Everything CSSOM lets pass verbatim: ≥ U+0080, `-`, `_`, digits,
-      // letters — a letter-leading hash class stays byte-identical.
       codeUnit >= 0x0080 ||
       codeUnit === 0x002d ||
       codeUnit === 0x005f ||
@@ -132,7 +124,6 @@ export function cssEscapeIdentifier(value: string): string {
       continue
     }
 
-    // Anything else (e.g. `!`, `@`, `#`) → escape a character (`\` + char).
     result += `\\${string.charAt(index)}`
   }
   return result
@@ -208,9 +199,7 @@ export function assertCssModuleTransform(
 /**
  * Inline `<style data-plugin>` injection source for a css text blob: the tag
  * is created once per factory materialization (the loader removes plugin-owned
- * tags on unload). Used by the CSS-modules loader — the only css source the
- * client bundle carries (the react-flow plain-`.css` text loader was removed
- * with the graph library, spec panel-zones §2).
+ * tags on unload). See docs/knowledge/architecture-patterns/dsh-client-plugin-mechanism.md.
  */
 function styleInjectionContents(cssText: string, tagId: string): string {
   return [
@@ -242,11 +231,6 @@ export function transformCssModule(source: string): { classMap: Record<string, s
       const local = match.slice(1)
       const hashed = hashClass(local)
       classMap[local] = hashed
-      // Option A (plan Scope item 1): escape the css TEXT unconditionally —
-      // cssEscapeIdentifier is the identity for letter-leading names
-      // (`c87acfc7_sidebar`) and canonical-escapes digit-leading hashes
-      // (`20fd0e45_root` → `\32 0fd0e45_root`). The classMap value stays
-      // unescaped.
       return `.${cssEscapeIdentifier(hashed)}`
     })
   return { classMap, css }
@@ -264,9 +248,6 @@ export function transformCssModule(source: string): { classMap: Record<string, s
  */
 function cssModuleContents(fileId: string): { contents: string; loader: 'js' } {
   const { classMap, css } = transformCssModule(readFileSync(fileId, 'utf8'))
-  // Transform-layer regression assertion (plan Scope item 2): fails the build
-  // the moment a classMap value stops matching the css text or an unescaped
-  // digit-leading selector appears.
   assertCssModuleTransform(classMap, css, fileId)
   const tagId = `${ID}/${basename(fileId)}`
   const contents = [
@@ -310,6 +291,7 @@ export function clientBundleDefine(
     // The panel's overview states which package built it and at which version, for the
     // prototype's identity line. Passed in rather than read here: this function stays a
     // pure function of its inputs, and the caller owns the manifest read.
+    // see packages/dsh/src/client/panel/destinations.tsx
     __MSTAR_PACKAGE__: JSON.stringify(identity.packageName),
     __MSTAR_VERSION__: JSON.stringify(identity.version),
     'import.meta.env': JSON.stringify({
@@ -320,7 +302,6 @@ export function clientBundleDefine(
   }
 }
 
-/** Refuse an unknown mode loudly instead of guessing one. */
 function asClientBundleMode(raw: string, what: string): ClientBundleMode {
   if (!(CLIENT_BUNDLE_MODES as readonly string[]).includes(raw)) {
     throw new Error(`${what}: unknown mode ${JSON.stringify(raw)} — one of ${CLIENT_BUNDLE_MODES.join(' | ')}`)
@@ -346,6 +327,7 @@ export async function buildClientBundle(options: {
   // The panel's disposition filter consumes the UI's generated vocabulary, which
   // is projected from the engine tuple: regenerate before bundling so this host
   // can never inline a stale set of dispositions.
+  // see packages/ui/scripts/generate-issue-vocabulary.ts
   generateIssueVocabulary()
   const outdir = isAbsolute(options.outdir) ? options.outdir : resolve(PACKAGE_ROOT, options.outdir)
   const priorCwd = process.cwd()
@@ -357,8 +339,6 @@ export async function buildClientBundle(options: {
   }
 }
 
-/** One build with the process cwd already pinned to `PACKAGE_ROOT` (see the caller). */
-/** This package's own name and version, read from the manifest that owns them. */
 function packageIdentity(): { packageName: string; version: string } {
   const manifest = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8")) as {
     name: string
@@ -375,13 +355,11 @@ async function buildInPackageRoot(outdir: string, mode: ClientBundleMode): Promi
     target: 'browser',
     format: 'cjs',
     external: [...CLIENT_EXTERNALS],
-    // No plain `.css` loader: the only consumer was `@xyflow/react/dist/style.css`
-    // (react-flow, removed — spec panel-zones §2). `*.module.css` is unaffected:
-    // the css-modules plugin below wins for those paths.
     define: clientBundleDefine(mode, identity),
     // Closure-factory handoff (spec §6.2): `module`/`exports` are declared
     // inside the factory body because bun's cjs emission assigns module.exports
     // itself; the factory returns that surface to the loader.
+    // see docs/knowledge/architecture-patterns/dsh-client-plugin-mechanism.md
     banner: `window.__ModuleLoader__.load({ id: ${JSON.stringify(ID)}, factory: (require) => {\nvar module = { exports: {} }; var exports = module.exports;`,
     footer: 'return module.exports; } });',
     naming: { entry: OUT_FILE },
@@ -390,8 +368,8 @@ async function buildInPackageRoot(outdir: string, mode: ClientBundleMode): Promi
         name: 'dsh-client-bundle-purity',
         setup(build) {
           build.onResolve({ filter: /^@deepseek-ai\// }, (args) => {
-            if (CLIENT_EXTERNALS.includes(args.path)) return undefined // platform module: external wins
-            if (INLINE_SAFE.test(args.path) || GENERATED_REMOTE.test(args.path)) return undefined // wire contribution: inline is the point
+            if (CLIENT_EXTERNALS.includes(args.path)) return undefined
+            if (INLINE_SAFE.test(args.path) || GENERATED_REMOTE.test(args.path)) return undefined
             throw new Error(
               `client bundle purity: "${args.path}" is not a platform module (CLIENT_EXTERNALS), an inline-safe wire layer, or a generated /remote contribution — `
               + 'cross-plugin value imports are forbidden; collaborate through cordis services (type-only imports are erased and never reach this gate)',
@@ -414,6 +392,7 @@ async function buildInPackageRoot(outdir: string, mode: ClientBundleMode): Promi
         // with one mechanism instead of a second stylesheet path. The more
         // specific `\.module\.css$` plugin above still wins for module files;
         // the guard keeps that true even if loader order ever changes.
+        // see docs/knowledge/architecture-patterns/dsh-client-plugin-mechanism.md
         name: 'dsh-plain-css-inline',
         setup(build) {
           build.onLoad({ filter: /\.css$/ }, (args) => {
@@ -436,15 +415,6 @@ async function buildInPackageRoot(outdir: string, mode: ClientBundleMode): Promi
     throw new Error(`client bundle build: expected exactly one ${OUT_FILE} output, got ${result.outputs.map((o) => o.path).join(', ')}`)
   }
 
-  // Inline bundle-contract assertions (spec §3.2 #2 verify-only + the
-  // classic-script guard): the emitted text must NOT carry the removed
-  // react-flow library (negative assertion — proves the removal is complete
-  // end to end, spec panel-zones §2), must not value-import a `@deepseek-ai/*`
-  // module OUTSIDE the loader-table externals (purity gate — an external row
-  // such as the documented `@deepseek-ai/dsh-client-store` exemption emits a
-  // `require` the loader's module table resolves; see the header), and must
-  // contain NO `import.meta` / ESM statements — the web loader executes this
-  // file as a classic <script>, where either is a parse-time SyntaxError.
   const bundleText = readFileSync(result.outputs[0]!.path, 'utf8')
   if (/xyflow|reactflow/i.test(bundleText)) {
     throw new Error('client bundle contract: the emitted bundle still contains xyflow/reactflow markers — the react-flow removal is incomplete (check imports / comments / devDeps)')
@@ -456,15 +426,15 @@ async function buildInPackageRoot(outdir: string, mode: ClientBundleMode): Promi
   if (bundleText.includes('import.meta') || /(^|\n)\s*(import|export)\s/.test(bundleText)) {
     throw new Error('client bundle contract: emitted bundle contains import.meta / ESM statements — the classic-script loader would fail to parse it')
   }
-  // Artifact-layer regression assertion (plan Scope item 2): the emitted
-  // bundle must be free of unescaped digit-leading hash class selectors —
-  // catches any future path that injects css text bypassing the transform
-  // layer. Fails the build on regression.
+  // Artifact-layer regression assertion: catches any future path that injects
+  // css text bypassing the transform layer.
+  // see docs/knowledge/ui-bugs/mstar-panel-css-module-hash-selectors.md
   assertNoUnescapedDigitHashSelector(bundleText, 'emitted bundle')
 
   // Declarations for `exports["./client"].types` (spec §6.2): the tsc-emitted
   // client declarations live at dist/client/index.d.ts; ship a flat re-export so
   // the locked export path stays stable regardless of the internal layout.
+  // see packages/dsh/README.md
   writeFileSync(join(outdir, 'client.d.ts'), `export * from './client/index.js'\n`)
 
   return { path: result.outputs[0]!.path, kind: result.outputs[0]!.kind, bytes: Buffer.byteLength(bundleText) }
@@ -482,6 +452,7 @@ async function buildInPackageRoot(outdir: string, mode: ClientBundleMode): Promi
 // directly there silently no-ops (no build, no error). If the build ever moves
 // to tsdown or another runtime with direct execution, add a loud failure guard
 // (throw) instead of relying on `import.meta.main`.
+// see packages/dsh/package.json
 if (import.meta.main) {
   const argv = process.argv.slice(2)
   const flag = (name: string): string | undefined => {
@@ -494,8 +465,6 @@ if (import.meta.main) {
   try {
     const out = flag('out')
     const built = await buildClientBundle({
-      // A CLI `--out` is the caller's path (resolved against its cwd); the
-      // declared default is this package's own `dist`.
       outdir: out === undefined ? join(PACKAGE_ROOT, OUT_DIR) : resolve(out),
       mode: asClientBundleMode(flag('mode') ?? CLIENT_BUNDLE_MODE, 'build-client'),
     })
