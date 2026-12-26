@@ -43,6 +43,12 @@ const FACTS: CoordinatorIdentityFacts = {
   leaf: false,
 };
 
+const HOST_FACT_REFUSALS = [
+  [{ ...FACTS, sessionId: "" }, "identity-missing"],
+  [{ ...FACTS, leaf: true }, "leaf-session"],
+  [{ ...FACTS, harnessRoot: null }, "harness-not-found"],
+] as const;
+
 const STORE_ID = "3f2a1b0c-1111-4222-8333-444455556666";
 const OPERATION_ID = "op-1";
 /**
@@ -179,15 +185,10 @@ describe("prerequisite identity — coordinator identity adapter input", () => {
   });
 
   test("host facts gate the bind: no native id and a leaf session refuse before the engine", async () => {
-    const cases = [
-      { facts: { ...FACTS, sessionId: "" }, code: "identity-missing" },
-      { facts: { ...FACTS, leaf: true }, code: "leaf-session" },
-      { facts: { ...FACTS, harnessRoot: null }, code: "harness-not-found" },
-    ] as const;
-    for (const entry of cases) {
+    for (const [facts, code] of HOST_FACT_REFUSALS) {
       const engine = fakeAuthority();
-      const result = await bindCoordinatorIdentity({ operation: "bind", workflowId: "wf-a" }, entry.facts, engine.deps);
-      expect({ code: result.code, ok: result.ok }).toEqual({ code: entry.code, ok: false });
+      const result = await bindCoordinatorIdentity({ operation: "bind", workflowId: "wf-a" }, facts, engine.deps);
+      expect({ code: result.code, ok: result.ok }).toEqual({ code, ok: false });
       expect(engine.calls.bind).toHaveLength(0);
     }
   });
@@ -454,11 +455,7 @@ describe("prerequisite identity — the active coordinator forms call the DB ver
   });
 
   test("host facts gate the active forms before any authority IO", async () => {
-    for (const [facts, code] of [
-      [{ ...FACTS, sessionId: "" }, "identity-missing"],
-      [{ ...FACTS, leaf: true }, "leaf-session"],
-      [{ ...FACTS, harnessRoot: null }, "harness-not-found"],
-    ] as const) {
+    for (const [facts, code] of HOST_FACT_REFUSALS) {
       const engine = fakeAuthority();
       const bound = await bindCoordinatorIdentity(
         { operation: "bind", workflowId: "wf-a", expected: WORKFLOW_TOKEN, operationId: OPERATION_ID },
@@ -663,6 +660,18 @@ afterAll(() => {
   for (const root of activeRoots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
+async function liveAuthority(prefix: string, seed?: (db: { exec(sql: string): void }) => void) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  activeRoots.push(root);
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root, stdio: "ignore" });
+  const harnessRoot = join(root, ".mstar");
+  mkdirSync(harnessRoot, { recursive: true });
+  const store = await initializeStore({ harnessDir: harnessRoot });
+  seed?.(store.db);
+  store.close();
+  return { root, harnessRoot, facts: { ...FACTS, cwd: root, harnessRoot } };
+}
+
 describe("prerequisite identity — coordinator recovery under an ACTIVE execution authority", () => {
   test("a host tool that names its own session as the prior holder gets the engine's self-settlement refusal", async () => {
     // This is the transport the CLI's usage gate cannot cover: the omp tool
@@ -686,13 +695,7 @@ describe("prerequisite identity — coordinator recovery under an ACTIVE executi
   test("ACTIVE recover against a live empty authority surfaces the engine refusal, not a Prepare rewrite", async () => {
     // Single initializeStore activates the authority (never a second
     // initializeExecutionAuthority — it refuses execution.not-empty).
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "mstar-omp-coordinator-active-")));
-    activeRoots.push(root);
-    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root, stdio: "ignore" });
-    const harnessRoot = join(root, ".mstar");
-    mkdirSync(harnessRoot, { recursive: true });
-    const handle = await initializeStore({ harnessDir: harnessRoot });
-    handle.close();
+    const { facts } = await liveAuthority("mstar-omp-coordinator-active-");
 
     // Default deps: the real engine verbs. There is no workflow, so the
     // recovery cannot succeed — but the refusal must be the engine's own code
@@ -704,11 +707,7 @@ describe("prerequisite identity — coordinator recovery under an ACTIVE executi
         expected: undefined,
         operationId: "recover-active-empty",
       }),
-      {
-        ...FACTS,
-        cwd: root,
-        harnessRoot,
-      },
+      facts,
     );
     expect(result.ok).toBe(false);
     expect(result.isError).toBe(true);
@@ -723,14 +722,9 @@ describe("prerequisite identity — coordinator recovery under an ACTIVE executi
     // The ACTIVE recovery reaches the authority and that refusal must travel
     // through the SAME provenance-aware engine path — schema-version facts and
     // `loadedEntry`, not a bare code/message pair.
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "mstar-omp-coordinator-schema-")));
-    activeRoots.push(root);
-    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root, stdio: "ignore" });
-    const harnessRoot = join(root, ".mstar");
-    mkdirSync(harnessRoot, { recursive: true });
-    const store = await initializeStore({ harnessDir: harnessRoot });
-    store.db.exec("insert into schema_version values(999, 'future', 'future', 'now')");
-    store.close();
+    const { facts } = await liveAuthority("mstar-omp-coordinator-schema-", (db) => {
+      db.exec("insert into schema_version values(999, 'future', 'future', 'now')");
+    });
 
     const result = await recoverCoordinatorIdentity(
       recoverRequest({
@@ -738,11 +732,7 @@ describe("prerequisite identity — coordinator recovery under an ACTIVE executi
         expected: undefined,
         operationId: "recover-schema",
       }),
-      {
-        ...FACTS,
-        cwd: root,
-        harnessRoot,
-      },
+      facts,
     );
     expect({ ok: result.ok, code: result.code }).toEqual({ ok: false, code: "store.schema-unsupported" });
     expect(typeof result.details.storeSchemaVersion).toBe("number");

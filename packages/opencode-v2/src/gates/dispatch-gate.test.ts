@@ -44,6 +44,11 @@ afterEach(() => {
 type ExecuteBeforeEvent = ToolHooks["execute.before"];
 type GateCallback = (event: ExecuteBeforeEvent) => Effect.Effect<void, Tool.Error>;
 type GateLogger = (level: "info" | "warn" | "error", message: string) => void;
+type Fixture = {
+  kinds: string[];
+  invoke: (event: ExecuteBeforeEvent) => Promise<void>;
+  bodyCalls: () => number;
+};
 
 const validAssignment = (executeAs = "fullstack-dev", enforcement = ""): string => [
   "---",
@@ -71,7 +76,7 @@ function makeEvent(caller: string, target: string, prompt: unknown): ExecuteBefo
   };
 }
 
-async function fixture(logger?: GateLogger) {
+async function fixture(logger?: GateLogger): Promise<Fixture> {
   const kinds: string[] = [];
   let callback: GateCallback | undefined;
   const context = {
@@ -98,6 +103,14 @@ async function fixture(logger?: GateLogger) {
 
 function withEnforcement(text: string, enforcement: "hard"): string {
   return text.replace("---\n", `---\nenforcement: ${enforcement}\n`);
+}
+
+async function expectRefusal(harness: Fixture, event: ExecuteBeforeEvent, match: string | RegExp): Promise<void> {
+  await expect(harness.invoke(event)).rejects.toMatchObject({
+    _tag: "Tool.Error",
+    message: typeof match === "string" ? expect.stringContaining(match) : expect.stringMatching(match),
+  });
+  expect(harness.bodyCalls()).toBe(0);
 }
 
 describe("OpenCode V2 subagent dispatch gate", () => {
@@ -140,13 +153,11 @@ describe("OpenCode V2 subagent dispatch gate", () => {
     expect(warn.bodyCalls()).toBe(1);
     expect(logs.join("\n")).toContain("assignment.field.branch-missing");
 
-    const hard = await fixture();
-    const prompt = withEnforcement(missingBranch, "hard");
-    await expect(hard.invoke(makeEvent("orchestrator", "fullstack-dev", prompt))).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringContaining("assignment.field.branch-missing"),
-    });
-    expect(hard.bodyCalls()).toBe(0);
+    await expectRefusal(
+      await fixture(),
+      makeEvent("orchestrator", "fullstack-dev", withEnforcement(missingBranch, "hard")),
+      "assignment.field.branch-missing",
+    );
   });
 
   test("warn mode proceeds and hard mode refuses the protected default branch", async () => {
@@ -157,13 +168,11 @@ describe("OpenCode V2 subagent dispatch gate", () => {
     expect(warn.bodyCalls()).toBe(1);
     expect(logs.join("\n")).toContain("dispatch.default-branch.protected");
 
-    const hard = await fixture();
-    const prompt = withEnforcement(unsafeBranch, "hard");
-    await expect(hard.invoke(makeEvent("orchestrator", "fullstack-dev", prompt))).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringContaining("dispatch.default-branch.protected"),
-    });
-    expect(hard.bodyCalls()).toBe(0);
+    await expectRefusal(
+      await fixture(),
+      makeEvent("orchestrator", "fullstack-dev", withEnforcement(unsafeBranch, "hard")),
+      "dispatch.default-branch.protected",
+    );
   });
 
   test("uses event.agent as caller rather than input.agent target", async () => {
@@ -172,115 +181,95 @@ describe("OpenCode V2 subagent dispatch gate", () => {
     expect(harness.bodyCalls()).toBe(1);
   });
 
-  test("refuses target/Execute as mismatch before a self-dispatch bypass", async () => {
-    const harness = await fixture();
-    const prompt = withEnforcement(validAssignment("orchestrator"), "hard");
-    await expect(harness.invoke(makeEvent("fullstack-dev", "fullstack-dev", prompt))).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringMatching(/input\.agent.*fullstack-dev[\s\S]*Execute as.*orchestrator[\s\S]*align.*correct.*no subagent was spawned/i),
-    });
-    expect(harness.bodyCalls()).toBe(0);
-  });
-
-  test("refuses a writable target disguised as a read-only Execute as role", async () => {
-    const harness = await fixture();
-    const prompt = withEnforcement(validAssignment("explore"), "hard");
-    await expect(harness.invoke(makeEvent("orchestrator", "fullstack-dev", prompt))).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringMatching(/dispatch\.target-role-mismatch[\s\S]*"fullstack-dev"[\s\S]*"explore"[\s\S]*align.*correct/i),
-    });
-    expect(harness.bodyCalls()).toBe(0);
-  });
-
-  test("refuses a read-only target disguised as a writable Execute as role", async () => {
-    const harness = await fixture();
-    const prompt = withEnforcement(validAssignment("fullstack-dev"), "hard");
-    await expect(harness.invoke(makeEvent("orchestrator", "explore", prompt))).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringMatching(/dispatch\.target-role-mismatch[\s\S]*"explore"[\s\S]*"fullstack-dev"[\s\S]*align.*correct/i),
-    });
-    expect(harness.bodyCalls()).toBe(0);
+  test.each([
+    [
+      "refuses target/Execute as mismatch before a self-dispatch bypass",
+      "fullstack-dev",
+      "fullstack-dev",
+      "orchestrator",
+      /input\.agent.*fullstack-dev[\s\S]*Execute as.*orchestrator[\s\S]*align.*correct.*no subagent was spawned/i,
+    ],
+    [
+      "refuses a writable target disguised as a read-only Execute as role",
+      "orchestrator",
+      "fullstack-dev",
+      "explore",
+      /dispatch\.target-role-mismatch[\s\S]*"fullstack-dev"[\s\S]*"explore"[\s\S]*align.*correct/i,
+    ],
+    [
+      "refuses a read-only target disguised as a writable Execute as role",
+      "orchestrator",
+      "explore",
+      "fullstack-dev",
+      /dispatch\.target-role-mismatch[\s\S]*"explore"[\s\S]*"fullstack-dev"[\s\S]*align.*correct/i,
+    ],
+  ] as const)("%s", async (_name, caller, target, executeAs, pattern) => {
+    await expectRefusal(
+      await fixture(),
+      makeEvent(caller, target, withEnforcement(validAssignment(executeAs), "hard")),
+      pattern,
+    );
   });
 
   test("refuses a missing input.agent target before dispatch admission", async () => {
-    const harness = await fixture();
     const event = makeEvent("orchestrator", "fullstack-dev", validAssignment());
     event.input = { description: "dispatch", prompt: validAssignment() };
-    await expect(harness.invoke(event)).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringContaining("dispatch.target-role-missing"),
-    });
-    expect(harness.bodyCalls()).toBe(0);
+    await expectRefusal(await fixture(), event, "dispatch.target-role-missing");
   });
 
   test("hard mode refuses caller/target recursion with engine code and recovery", async () => {
-    const harness = await fixture();
-    const prompt = withEnforcement(validAssignment(), "hard");
-    await expect(harness.invoke(makeEvent("fullstack-dev", "fullstack-dev", prompt))).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringMatching(/dispatch\.anti-recursion\.zero-delegation[\s\S]*complete the work directly in this session/),
-    });
-    expect(harness.bodyCalls()).toBe(0);
+    await expectRefusal(
+      await fixture(),
+      makeEvent("fullstack-dev", "fullstack-dev", withEnforcement(validAssignment(), "hard")),
+      /dispatch\.anti-recursion\.zero-delegation[\s\S]*complete the work directly in this session/,
+    );
   });
 
   test("hard mode refuses an orchestrator self-dispatch and invalid orchestrator target", async () => {
-    const harness = await fixture();
-    const selfPrompt = withEnforcement(validAssignment("orche"), "hard");
-    await expect(harness.invoke(makeEvent("orchestrator", "orche", selfPrompt))).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringContaining("dispatch.anti-recursion.self-type"),
-    });
-    expect(harness.bodyCalls()).toBe(0);
-
-    const aliasTarget = withEnforcement(validAssignment("orchestrator"), "hard");
-    await expect(harness.invoke(makeEvent("orchestrator", "orchestrator", aliasTarget))).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringContaining("dispatch.target.invalid"),
-    });
-    expect(harness.bodyCalls()).toBe(0);
+    await expectRefusal(
+      await fixture(),
+      makeEvent("orchestrator", "orche", withEnforcement(validAssignment("orche"), "hard")),
+      "dispatch.anti-recursion.self-type",
+    );
+    await expectRefusal(
+      await fixture(),
+      makeEvent("orchestrator", "orchestrator", withEnforcement(validAssignment("orchestrator"), "hard")),
+      "dispatch.target.invalid",
+    );
   });
 
   test("empty caller is terminally refused in both soft and hard modes", async () => {
-    const warn = await fixture();
-    await expect(warn.invoke(makeEvent("", "fullstack-dev", validAssignment()))).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringContaining("dispatch.anti-recursion.empty-binding"),
-    });
-    expect(warn.bodyCalls()).toBe(0);
-
-    const hard = await fixture();
-    const prompt = withEnforcement(validAssignment(), "hard");
-    await expect(hard.invoke(makeEvent("", "fullstack-dev", prompt))).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringContaining("dispatch.anti-recursion.empty-binding"),
-    });
-    expect(hard.bodyCalls()).toBe(0);
+    await expectRefusal(
+      await fixture(),
+      makeEvent("", "fullstack-dev", validAssignment()),
+      "dispatch.anti-recursion.empty-binding",
+    );
+    await expectRefusal(
+      await fixture(),
+      makeEvent("", "fullstack-dev", withEnforcement(validAssignment(), "hard")),
+      "dispatch.anti-recursion.empty-binding",
+    );
 
     const prev = process.env.MSTAR_SESSION_IDENTITY;
     try {
       for (const identity of ["pm+orche", "orche", "pm", "mgr"]) {
         process.env.MSTAR_SESSION_IDENTITY = identity;
-        await expect(warn.invoke(makeEvent("", "fullstack-dev", validAssignment()))).rejects.toMatchObject({
-          _tag: "Tool.Error",
-          message: expect.stringContaining("dispatch.anti-recursion.empty-binding"),
-        });
+        await expectRefusal(
+          await fixture(),
+          makeEvent("", "fullstack-dev", validAssignment()),
+          "dispatch.anti-recursion.empty-binding",
+        );
       }
     } finally {
       if (prev === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
       else process.env.MSTAR_SESSION_IDENTITY = prev;
     }
-    expect(warn.bodyCalls()).toBe(0);
   });
 
   test("missing prompt refuses as typed schema drift instead of skipping validation", async () => {
-    const harness = await fixture();
     const event = makeEvent("orchestrator", "fullstack-dev", undefined);
     event.input = { agent: "fullstack-dev", description: "dispatch" };
-    await expect(harness.invoke(event)).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringContaining("input.prompt"),
-    });
-    expect(harness.bodyCalls()).toBe(0);
+    await expectRefusal(await fixture(), event, "input.prompt");
   });
 });
 

@@ -243,6 +243,20 @@ function expectVerifierEcho(result: Record<string, unknown> | undefined, pattern
   expect(result).not.toHaveProperty("reason");
 }
 
+async function armedHarness(options: {
+  resolveModel?: (spec: string) => StubModel | undefined;
+  current?: StubModel | null;
+  setModelResult?: boolean | Error;
+  beforeHarness?: (repo: { root: string; main: string; plans: string }) => void;
+} = {}): Promise<{ repo: { root: string; main: string; plans: string }; harness: Harness }> {
+  const { beforeHarness, ...harnessOptions } = options;
+  const repo = buildRepo();
+  beforeHarness?.(repo);
+  const harness = await createHarness({ cwd: repo.main, ...harnessOptions });
+  pluginSettings = { prepareSlow: true };
+  return { repo, harness };
+}
+
 describe("goal-verification verifier family hint", () => {
   test("different-family configured candidate returns note with unchanged model echo and never calls setModel", async () => {
     const harness = await createHarness({
@@ -367,9 +381,7 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("top-level prepare read arms @slow once and repeated activation does not re-arm", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    const { harness } = await armedHarness();
 
     await readPrepareSkill(harness);
     expect(harness.setModelCalls).toEqual([SLOW]);
@@ -381,18 +393,14 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("interactive /skill:mstar-prepare input arms the top-level session", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    const { harness } = await armedHarness();
 
     await inputPrepareSkill(harness, "/skill:mstar-prepare focus");
     expect(harness.setModelCalls).toEqual([SLOW]);
   });
 
   test("newly owner-confirmed plan restores the prior model once and clears pending", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness();
 
     await readPrepareSkill(harness);
     expect(harness.setModelCalls).toEqual([SLOW]);
@@ -408,10 +416,9 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("plan already owner-confirmed at arm time does not trigger until a new plan is confirmed", async () => {
-    const repo = buildRepo();
-    writePlan(repo.plans, "pre-confirmed.md", CONFIRMED_FIELDS);
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness({
+      beforeHarness: (repo) => writePlan(repo.plans, "pre-confirmed.md", CONFIRMED_FIELDS),
+    });
 
     await readPrepareSkill(harness);
     await emitTurnEnd(harness);
@@ -423,14 +430,16 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("mismatched revisions and unconfirmed Goal Contracts do not trigger handoff", async () => {
-    const repo = buildRepo();
-    const mismatched = writePlan(repo.plans, "plan.md", {
-      goal_contract_revision: "r2",
-      goal_contract_confirmed_revision: "r1",
-      goal_contract_confirmation: "owner-confirmed",
+    let mismatched = "";
+    const { harness } = await armedHarness({
+      beforeHarness: (repo) => {
+        mismatched = writePlan(repo.plans, "plan.md", {
+          goal_contract_revision: "r2",
+          goal_contract_confirmed_revision: "r1",
+          goal_contract_confirmation: "owner-confirmed",
+        });
+      },
     });
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
 
     await readPrepareSkill(harness);
     await emitTurnEnd(harness);
@@ -453,9 +462,7 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("manual model change cancels pending without restoring the prior model", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness();
 
     await readPrepareSkill(harness);
     harness.setCurrent(MANUAL);
@@ -469,9 +476,7 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("unresolved @slow is a silent no-op", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main, resolveModel: resolver([["@slow", undefined]]) });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness({ resolveModel: resolver([["@slow", undefined]]) });
 
     await readPrepareSkill(harness);
     writePlan(repo.plans, "confirmed.md", CONFIRMED_FIELDS);
@@ -482,9 +487,7 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("current model already at @slow does not arm", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main, current: SLOW });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness({ current: SLOW });
 
     await readPrepareSkill(harness);
     writePlan(repo.plans, "confirmed.md", CONFIRMED_FIELDS);
@@ -494,9 +497,7 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("subagent session does not arm", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness();
     const subCtx = harness.context({ kind: "sub" });
 
     await readPrepareSkill(harness, subCtx);
@@ -508,9 +509,7 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("failed setModel(@slow) records no pending handoff", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main, setModelResult: false });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness({ setModelResult: false });
 
     await readPrepareSkill(harness);
     expect(harness.setModelCalls).toEqual([SLOW]);
@@ -522,9 +521,7 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("throwing setModel(@slow) is a silent no-op", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main, setModelResult: new Error("no credentials") });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness({ setModelResult: new Error("no credentials") });
 
     await readPrepareSkill(harness);
     writePlan(repo.plans, "confirmed.md", CONFIRMED_FIELDS);
@@ -535,9 +532,7 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("failed restore clears pending regardless of the boolean result", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness();
 
     await readPrepareSkill(harness);
     writePlan(repo.plans, "confirmed.md", CONFIRMED_FIELDS);
@@ -552,9 +547,7 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("session mismatch clears pending without changing models", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness();
 
     await readPrepareSkill(harness);
     writePlan(repo.plans, "confirmed.md", CONFIRMED_FIELDS);
@@ -580,20 +573,22 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("newly owner-confirmed Layer 3 Anchor Bundle goal-contract.md restores the prior model once", async () => {
-    const repo = buildRepo();
-    const bundleDir = join(repo.main, ".mstar", "notes", "2026-12-21", "sample-anchor");
-    mkdirSync(bundleDir, { recursive: true });
-    const contractPath = join(bundleDir, "goal-contract.md");
-    writeFileSync(
-      contractPath,
-      planDocument({
-        goal_contract_revision: "r1",
-        goal_contract_confirmed_revision: "r1",
-        goal_contract_confirmation: "pending",
-      }),
-    );
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    let contractPath = "";
+    const { repo, harness } = await armedHarness({
+      beforeHarness: (repo) => {
+        const bundleDir = join(repo.main, ".mstar", "notes", "2026-12-21", "sample-anchor");
+        mkdirSync(bundleDir, { recursive: true });
+        contractPath = join(bundleDir, "goal-contract.md");
+        writeFileSync(
+          contractPath,
+          planDocument({
+            goal_contract_revision: "r1",
+            goal_contract_confirmed_revision: "r1",
+            goal_contract_confirmation: "pending",
+          }),
+        );
+      },
+    });
 
     await readPrepareSkill(harness);
     await emitTurnEnd(harness);
@@ -612,9 +607,7 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("documented body-only Anchor Bundle restores prior model", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness();
 
     await readPrepareSkill(harness);
     const bundleDir = join(repo.main, ".mstar", "notes", "2026-12-21", "body-only");
@@ -630,9 +623,7 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("generic frontmatter Anchor Bundle restores prior model", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness();
 
     await readPrepareSkill(harness);
     const bundleDir = join(repo.main, ".mstar", "notes", "2026-12-21", "generic-fm");
@@ -648,9 +639,7 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("Anchor Bundle frontmatter with mismatched confirmed_revision does not trigger", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness();
 
     await readPrepareSkill(harness);
     const bundleDir = join(repo.main, ".mstar", "notes", "2026-12-21", "mismatch-fm");
@@ -680,9 +669,7 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("negated, unconfirmed, or code-fenced Anchor Bundle drafts do not trigger restoration", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness();
 
     await readPrepareSkill(harness);
     const bundleDir = join(repo.main, ".mstar", "notes", "2026-12-21", "draft-anchor");
@@ -707,9 +694,7 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("contradictory frontmatter confirmation or stale cross-surface revision does not trigger", async () => {
-    const repo = buildRepo();
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness();
 
     await readPrepareSkill(harness);
     const bundleDir = join(repo.main, ".mstar", "notes", "2026-12-21", "contradictory-anchor");
@@ -780,15 +765,16 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("pre-existing owner-confirmed Anchor Bundle before armPrepare does not spuriously trigger", async () => {
-    const repo = buildRepo();
-    const preExisting = join(repo.main, ".mstar", "notes", "2026-12-20", "existing-anchor");
-    mkdirSync(preExisting, { recursive: true });
-    writeFileSync(
-      join(preExisting, "goal-contract.md"),
-      ["# Goal Contract (r1)", "", "**Confirmation**: owner-confirmed", ""].join("\n"),
-    );
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness({
+      beforeHarness: (repo) => {
+        const preExisting = join(repo.main, ".mstar", "notes", "2026-12-20", "existing-anchor");
+        mkdirSync(preExisting, { recursive: true });
+        writeFileSync(
+          join(preExisting, "goal-contract.md"),
+          ["# Goal Contract (r1)", "", "**Confirmation**: owner-confirmed", ""].join("\n"),
+        );
+      },
+    });
 
     await readPrepareSkill(harness);
     await emitTurnEnd(harness);
@@ -803,10 +789,9 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
   });
 
   test("missing plans dir does not block Anchor Bundle handoff", async () => {
-    const repo = buildRepo();
-    rmSync(repo.plans, { recursive: true, force: true });
-    const harness = await createHarness({ cwd: repo.main });
-    pluginSettings = { prepareSlow: true };
+    const { repo, harness } = await armedHarness({
+      beforeHarness: (repo) => rmSync(repo.plans, { recursive: true, force: true }),
+    });
 
     await readPrepareSkill(harness);
     const bundleDir = join(repo.main, ".mstar", "notes", "2026-12-21", "notes-only");

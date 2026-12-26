@@ -113,14 +113,16 @@ type Harness = Readonly<{
   validateCoordinator: (params: ToolParams) => { success: boolean; message?: string };
 }>;
 
-async function createHarness(options: {
+type HarnessOptions = {
   cwd: string;
   sessionDir: string;
   sessionManager?: SessionManager;
   mode?: HostMode;
   agent?: ExtensionAgentIdentity;
   getContextUsage?: ExtensionContextActions["getContextUsage"];
-}): Promise<Harness> {
+};
+
+async function createHarness(options: HarnessOptions): Promise<Harness> {
   const sessionManager = options.sessionManager ?? SessionManager.create(options.cwd, options.sessionDir);
 
   const runtime = new ExtensionRuntime();
@@ -225,14 +227,28 @@ function newSession(cwd: string): SessionManager {
   return SessionManager.create(cwd, scratchDir("omp-coordinator-sessions-"));
 }
 
+function leafSession(cwd: string): SessionManager {
+  const session = newSession(cwd);
+  session.appendSessionInit({ systemPrompt: ["task"], task: "scout", tools: ["bash"], agent: "scout" });
+  return session;
+}
+
+async function repoHarness(
+  repo: ControlRepo,
+  options: Omit<HarnessOptions, "cwd" | "sessionDir"> = {},
+): Promise<Harness> {
+  return createHarness({
+    cwd: repo.main,
+    sessionDir: scratchDir("unused-"),
+    ...options,
+    sessionManager: options.sessionManager ?? newSession(repo.main),
+  });
+}
+
 describe("prerequisite identity — managed coordinator bind transport", () => {
   test("a bare or namespaced shell coordinator bind is blocked before execution", async () => {
     const repo = buildControlRepo();
-    const harness = await createHarness({
-      cwd: repo.main,
-      sessionDir: scratchDir("unused-"),
-      sessionManager: newSession(repo.main),
-    });
+    const harness = await repoHarness(repo);
 
     const bindCommand = "mstar workflow resume --workflow fixture-iteration";
     for (const toolName of ["bash", "functions.bash"]) {
@@ -264,11 +280,7 @@ describe("prerequisite identity — managed coordinator bind transport", () => {
 describe("host session identity injection", () => {
   test("repeated bash revisions inject the host id once and preserve caller input", async () => {
     const repo = buildControlRepo();
-    const harness = await createHarness({
-      cwd: repo.main,
-      sessionDir: scratchDir("unused-"),
-      sessionManager: newSession(repo.main),
-    });
+    const harness = await repoHarness(repo);
     const sessionId = harness.sessionManager.getSessionId();
     const baseCommand = 'printf %s "$MSTAR_HOST_SESSION_ID"';
     let input: Record<string, unknown> = { command: baseCommand, timeout: 5 };
@@ -341,13 +353,7 @@ describe("host session identity injection", () => {
 
   test("a leaf (task) session exports the leaf marker once across re-fires", async () => {
     const repo = buildControlRepo();
-    const taskSession = newSession(repo.main);
-    taskSession.appendSessionInit({ systemPrompt: ["task"], task: "scout", tools: ["bash"], agent: "scout" });
-    const harness = await createHarness({
-      cwd: repo.main,
-      sessionDir: scratchDir("unused-"),
-      sessionManager: taskSession,
-    });
+    const harness = await repoHarness(repo, { sessionManager: leafSession(repo.main) });
     const sessionId = harness.sessionManager.getSessionId();
     const baseCommand = 'printf %s "$MSTAR_LEAF_SEAT"';
     let input: Record<string, unknown> = { command: baseCommand, timeout: 5 };
@@ -377,13 +383,7 @@ describe("host session identity injection", () => {
 
   test("a quoted or substituted value never suppresses the leaf prefix", async () => {
     const repo = buildControlRepo();
-    const taskSession = newSession(repo.main);
-    taskSession.appendSessionInit({ systemPrompt: ["task"], task: "scout", tools: ["bash"], agent: "scout" });
-    const harness = await createHarness({
-      cwd: repo.main,
-      sessionDir: scratchDir("unused-"),
-      sessionManager: taskSession,
-    });
+    const harness = await repoHarness(repo, { sessionManager: leafSession(repo.main) });
     const sessionId = harness.sessionManager.getSessionId();
     const prefix = `export MSTAR_HOST_SESSION_ID='${sessionId}'; export MSTAR_LEAF_SEAT=1; `;
     const prefixRun = Bun.spawnSync(["sh", "-c", `${prefix}printf %s "$MSTAR_LEAF_SEAT"`]);
@@ -425,13 +425,7 @@ describe("host session identity injection", () => {
 
   test("a comment or operator never suppresses the leaf prefix", async () => {
     const repo = buildControlRepo();
-    const taskSession = newSession(repo.main);
-    taskSession.appendSessionInit({ systemPrompt: ["task"], task: "scout", tools: ["bash"], agent: "scout" });
-    const harness = await createHarness({
-      cwd: repo.main,
-      sessionDir: scratchDir("unused-"),
-      sessionManager: taskSession,
-    });
+    const harness = await repoHarness(repo, { sessionManager: leafSession(repo.main) });
     const sessionPrefix = `export MSTAR_HOST_SESSION_ID='${harness.sessionManager.getSessionId()}'; `;
     const leafPrefix = "export MSTAR_LEAF_SEAT=1; ";
     for (const [command, expectedPrefix] of [
@@ -470,14 +464,7 @@ describe("host session identity injection", () => {
 
   test("a leaf (task) session exports the leaf marker; a coordinator session and a leading injected chain do not", async () => {
     const repo = buildControlRepo();
-
-    const taskSession = newSession(repo.main);
-    taskSession.appendSessionInit({ systemPrompt: ["task"], task: "scout", tools: ["bash"], agent: "scout" });
-    const leafHarness = await createHarness({
-      cwd: repo.main,
-      sessionDir: scratchDir("unused-"),
-      sessionManager: taskSession,
-    });
+    const leafHarness = await repoHarness(repo, { sessionManager: leafSession(repo.main) });
     const leafSessionId = leafHarness.sessionManager.getSessionId();
     const leafRevision = await leafHarness.emitToolCall({
       type: "tool_call",
@@ -512,11 +499,7 @@ describe("host session identity injection", () => {
       );
     }
 
-    const coordinatorHarness = await createHarness({
-      cwd: repo.main,
-      sessionDir: scratchDir("unused-"),
-      sessionManager: newSession(repo.main),
-    });
+    const coordinatorHarness = await repoHarness(repo);
     const plain = await coordinatorHarness.emitToolCall({
       type: "tool_call",
       toolCallId: "call-coordinator",
@@ -531,11 +514,7 @@ describe("host session identity injection", () => {
 
   test("a short-form bind through functions.bash is blocked, while its help form revises once", async () => {
     const repo = buildControlRepo();
-    const harness = await createHarness({
-      cwd: repo.main,
-      sessionDir: scratchDir("unused-"),
-      sessionManager: newSession(repo.main),
-    });
+    const harness = await repoHarness(repo);
     const refused = await harness.emitToolCall({
       type: "tool_call",
       toolCallId: "call-functions-bash-bind",
@@ -567,11 +546,7 @@ describe("host session identity injection", () => {
 
   test("caller-supplied session export is respected without revision", async () => {
     const repo = buildControlRepo();
-    const harness = await createHarness({
-      cwd: repo.main,
-      sessionDir: scratchDir("unused-"),
-      sessionManager: newSession(repo.main),
-    });
+    const harness = await repoHarness(repo);
     const command = "export MSTAR_HOST_SESSION_ID=caller-value; true";
     const input = { command };
 
@@ -607,12 +582,7 @@ const EXPECTED_CAPACITY = {
 describe("run capacity publication", () => {
   test("publishes the context-window reading after the identity prefix", async () => {
     const repo = buildControlRepo();
-    const harness = await createHarness({
-      cwd: repo.main,
-      sessionDir: scratchDir("unused-"),
-      sessionManager: newSession(repo.main),
-      getContextUsage: () => ({ tokens: 120000, contextWindow: 200000, percent: 60 }),
-    });
+    const harness = await repoHarness(repo, { getContextUsage: () => ({ tokens: 120000, contextWindow: 200000, percent: 60 }) });
     const sessionId = harness.sessionManager.getSessionId();
     const baseCommand = "true";
     const revision = await harness.emitToolCall({
@@ -647,12 +617,7 @@ describe("run capacity publication", () => {
       ["non-finite window", { tokens: 1000, contextWindow: Number.POSITIVE_INFINITY, percent: 0 }],
     ];
     for (const [label, reading] of readings) {
-      const harness = await createHarness({
-        cwd: repo.main,
-        sessionDir: scratchDir("unused-"),
-        sessionManager: newSession(repo.main),
-        getContextUsage: () => reading,
-      });
+      const harness = await repoHarness(repo, { getContextUsage: () => reading });
       const sessionId = harness.sessionManager.getSessionId();
       const baseCommand = "true";
       const revision = await harness.emitToolCall({
@@ -672,12 +637,7 @@ describe("run capacity publication", () => {
 
   test("an existing capacity export is left alone and not repeated", async () => {
     const repo = buildControlRepo();
-    const harness = await createHarness({
-      cwd: repo.main,
-      sessionDir: scratchDir("unused-"),
-      sessionManager: newSession(repo.main),
-      getContextUsage: () => ({ tokens: 120000, contextWindow: 200000, percent: 60 }),
-    });
+    const harness = await repoHarness(repo, { getContextUsage: () => ({ tokens: 120000, contextWindow: 200000, percent: 60 }) });
     const sessionId = harness.sessionManager.getSessionId();
     const callerValue = {
       limitId: "host-context-window",
@@ -706,12 +666,8 @@ describe("run capacity publication", () => {
 
   test("a leaf session keeps its marker order and a managed bind stays refused", async () => {
     const repo = buildControlRepo();
-    const taskSession = newSession(repo.main);
-    taskSession.appendSessionInit({ systemPrompt: ["task"], task: "scout", tools: ["bash"], agent: "scout" });
-    const harness = await createHarness({
-      cwd: repo.main,
-      sessionDir: scratchDir("unused-"),
-      sessionManager: taskSession,
+    const harness = await repoHarness(repo, {
+      sessionManager: leafSession(repo.main),
       getContextUsage: () => ({ tokens: 120000, contextWindow: 200000, percent: 60 }),
     });
     const sessionId = harness.sessionManager.getSessionId();
@@ -746,7 +702,7 @@ describe("run capacity publication", () => {
   }, 30_000);
 });
 
-async function seedBindableActiveWorkflow(
+async function seedActiveWorkflow(
   repo: ControlRepo,
   creatorSessionId: string,
   workflowId: string,
@@ -828,31 +784,11 @@ async function seedActiveHandoffAuthority(
   workflowId = "active-iteration",
 ): Promise<{ workflowId: string }> {
   const harness = repo.harness;
-  mkdirSync(join(harness, "plans"), { recursive: true });
-  setArtifactStore(createFsStore(harness));
-  const store = await initializeStore({ harnessDir: harness });
-  store.close();
-  await ensureCollaborationAuthority({ harnessDir: harness });
-  const initialized = await readExecutionState({ harnessDir: harness });
+  await seedActiveWorkflow(repo, coordinatorSessionId, workflowId);
   const context: ExecutionContext = {
     harnessDir: harness,
     caller: { sessionId: coordinatorSessionId, role: "coordinator", workflowId } satisfies ExecutionCaller,
   };
-  await createExecutionWorkflow(context, {
-    entry: { id: workflowId, type: "iteration", started_at: "2026-09-16T00:00:00Z", dir: `workflows/${workflowId}` },
-    snapshot: {
-      schema_version: 1,
-      id: workflowId,
-      type: "iteration",
-      status: "running",
-      phase: "phase-1-prepare",
-      started_at: "2026-09-16T00:00:00Z",
-      updated_at: "2026-09-16T00:00:00Z",
-      plans: [],
-    } as never,
-    expected: initialized.token,
-    operationId: `create-${workflowId}`,
-  });
   await bindExecutionSession(context, {
     workflowId,
     expected: (await readExecutionAuthority({ harnessDir: harness }, { workflowId })).token,
@@ -864,11 +800,10 @@ async function seedActiveHandoffAuthority(
 describe("native coordinator tool on the ACTIVE route", () => {
   test("the registered handler performs an ordinary minimal bind and keeps exactly one owner", async () => {
     const repo = buildControlRepo();
-    const session = newSession(repo.main);
-    const harness = await createHarness({ cwd: repo.main, sessionDir: scratchDir("unused-"), sessionManager: session });
+    const harness = await repoHarness(repo);
     const hostId = harness.sessionManager.getSessionId();
     const workflowId = "native-bind-iteration";
-    await seedBindableActiveWorkflow(repo, hostId, workflowId);
+    await seedActiveWorkflow(repo, hostId, workflowId);
 
     expect(harness.validateCoordinator({ operation: "bind", workflowId }).success).toBe(true);
     const bound = await harness.runCoordinatorTool({ operation: "bind", workflowId });
@@ -899,11 +834,10 @@ describe("native coordinator tool on the ACTIVE route", () => {
 
   test("a stale supplied CAS and a wrong-holder stop proof are refused through the registered handler without moving the owner", async () => {
     const repo = buildControlRepo();
-    const session = newSession(repo.main);
-    const harness = await createHarness({ cwd: repo.main, sessionDir: scratchDir("unused-"), sessionManager: session });
+    const harness = await repoHarness(repo);
     const hostId = harness.sessionManager.getSessionId();
     const workflowId = "native-stale-iteration";
-    const createdToken = await seedBindableActiveWorkflow(repo, hostId, workflowId);
+    const createdToken = await seedActiveWorkflow(repo, hostId, workflowId);
 
     expect((await harness.runCoordinatorTool({ operation: "bind", workflowId })).isError).toBe(false);
     const afterBind = await readExecutionAuthority({ harnessDir: repo.harness }, { workflowId });
@@ -948,8 +882,7 @@ describe("native coordinator tool on the ACTIVE route", () => {
 
   test("a malformed and a stop-evidence-free recovery reach the real engine refusal with the owner and header intact", async () => {
     const repo = buildControlRepo();
-    const session = newSession(repo.main);
-    const harness = await createHarness({ cwd: repo.main, sessionDir: scratchDir("unused-"), sessionManager: session });
+    const harness = await repoHarness(repo);
     const workflowId = "native-proof-iteration";
     const recordedOwner = "recorded-owner";
     await seedActiveHandoffAuthority(repo, recordedOwner, workflowId);
@@ -987,8 +920,7 @@ describe("native coordinator tool on the ACTIVE route", () => {
 
   test("an identical accepted recovery retry is the recorded replay and never a second commit", async () => {
     const repo = buildControlRepo();
-    const session = newSession(repo.main);
-    const harness = await createHarness({ cwd: repo.main, sessionDir: scratchDir("unused-"), sessionManager: session });
+    const harness = await repoHarness(repo);
     const hostId = harness.sessionManager.getSessionId();
     const workflowId = "native-replay-iteration";
     await seedActiveHandoffAuthority(repo, "recorded-owner", workflowId);
@@ -1023,11 +955,10 @@ describe("native coordinator tool on the ACTIVE route", () => {
 
   test("a supplied holder null and an absent holder reach the real engine distinctly", async () => {
     const repo = buildControlRepo();
-    const session = newSession(repo.main);
-    const harness = await createHarness({ cwd: repo.main, sessionDir: scratchDir("unused-"), sessionManager: session });
+    const harness = await repoHarness(repo);
     const hostId = harness.sessionManager.getSessionId();
     const workflowId = "native-unowned-iteration";
-    await seedBindableActiveWorkflow(repo, hostId, workflowId);
+    await seedActiveWorkflow(repo, hostId, workflowId);
 
     const operationsBefore = executionOperationCount(repo);
     const unowned = await harness.runCoordinatorTool({
@@ -1042,14 +973,10 @@ describe("native coordinator tool on the ACTIVE route", () => {
     expect(executionOperationCount(repo)).toBe(operationsBefore + 1);
 
     const secondRepo = buildControlRepo();
-    const secondHarness = await createHarness({
-      cwd: secondRepo.main,
-      sessionDir: scratchDir("unused-"),
-      sessionManager: newSession(secondRepo.main),
-    });
+    const secondHarness = await repoHarness(secondRepo);
     const secondHost = secondHarness.sessionManager.getSessionId();
     const absentWorkflow = "native-absent-iteration";
-    await seedBindableActiveWorkflow(secondRepo, secondHost, absentWorkflow);
+    await seedActiveWorkflow(secondRepo, secondHost, absentWorkflow);
     const secondOperations = executionOperationCount(secondRepo);
     const absent = await secondHarness.runCoordinatorTool({
       operation: "recover",
@@ -1066,11 +993,10 @@ describe("native coordinator tool on the ACTIVE route", () => {
 
   test("one malformed-holder call names the forbidden, missing and invalid fields together", async () => {
     const repo = buildControlRepo();
-    const session = newSession(repo.main);
-    const harness = await createHarness({ cwd: repo.main, sessionDir: scratchDir("unused-"), sessionManager: session });
+    const harness = await repoHarness(repo);
     const hostId = harness.sessionManager.getSessionId();
     const workflowId = "native-combined-iteration";
-    await seedBindableActiveWorkflow(repo, hostId, workflowId);
+    await seedActiveWorkflow(repo, hostId, workflowId);
     const operationsBefore = executionOperationCount(repo);
 
     const combined = await harness.runCoordinatorTool({
@@ -1092,11 +1018,10 @@ describe("native coordinator tool on the ACTIVE route", () => {
 
   test("show-recovery reads the ACTIVE authority through the registered handler", async () => {
     const repo = buildControlRepo();
-    const session = newSession(repo.main);
-    const harness = await createHarness({ cwd: repo.main, sessionDir: scratchDir("unused-"), sessionManager: session });
+    const harness = await repoHarness(repo);
     const hostId = harness.sessionManager.getSessionId();
     const workflowId = "native-show-iteration";
-    await seedBindableActiveWorkflow(repo, hostId, workflowId);
+    await seedActiveWorkflow(repo, hostId, workflowId);
     expect((await harness.runCoordinatorTool({ operation: "bind", workflowId })).isError).toBe(false);
 
     const shown = await harness.runCoordinatorTool({ operation: "show-recovery", workflowId });
@@ -1111,8 +1036,7 @@ describe("native coordinator tool on the ACTIVE route", () => {
 
   test("a minimal ACTIVE recovery replaces the recorded holder through the registered handler", async () => {
     const repo = buildControlRepo();
-    const session = newSession(repo.main);
-    const harness = await createHarness({ cwd: repo.main, sessionDir: scratchDir("unused-"), sessionManager: session });
+    const harness = await repoHarness(repo);
     const hostId = harness.sessionManager.getSessionId();
     const state = await seedActiveHandoffAuthority(repo, "recorded-owner", "native-recovery-iteration");
 
@@ -1148,11 +1072,7 @@ describe("native coordinator tool on the ACTIVE route", () => {
 
   test("a newer store schema surfaces the loaded build's own refusal and its running-module provenance", async () => {
     const repo = buildControlRepo();
-    const harness = await createHarness({
-      cwd: repo.main,
-      sessionDir: scratchDir("unused-"),
-      sessionManager: newSession(repo.main),
-    });
+    const harness = await repoHarness(repo);
     const store = await initializeStore({ harnessDir: repo.harness });
     store.db.exec("insert into schema_version values(999, 'future', 'future', 'now')");
     store.close();
@@ -1168,11 +1088,10 @@ describe("native coordinator tool on the ACTIVE route", () => {
 
   test("an identical bind retry with only an explicit operation id is the recorded replay (BUG-101)", async () => {
     const repo = buildControlRepo();
-    const session = newSession(repo.main);
-    const harness = await createHarness({ cwd: repo.main, sessionDir: scratchDir("unused-"), sessionManager: session });
+    const harness = await repoHarness(repo);
     const hostId = harness.sessionManager.getSessionId();
     const workflowId = "native-bind-replay-iteration";
-    await seedBindableActiveWorkflow(repo, hostId, workflowId);
+    await seedActiveWorkflow(repo, hostId, workflowId);
 
     const request = { operation: "bind", workflowId, operationId: "native-bind-replay-op-1" };
     const first = await harness.runCoordinatorTool(request);
@@ -1196,11 +1115,10 @@ describe("native coordinator tool on the ACTIVE route", () => {
 
   test("the registered handler refuses a caller-supplied sentinel as a changed request (BUG-201)", async () => {
     const repo = buildControlRepo();
-    const session = newSession(repo.main);
-    const harness = await createHarness({ cwd: repo.main, sessionDir: scratchDir("unused-"), sessionManager: session });
+    const harness = await repoHarness(repo);
     const hostId = harness.sessionManager.getSessionId();
     const workflowId = "native-bind-sentinel-iteration";
-    await seedBindableActiveWorkflow(repo, hostId, workflowId);
+    await seedActiveWorkflow(repo, hostId, workflowId);
 
     const operationId = "native-bind-sentinel-op-1";
     const first = await harness.runCoordinatorTool({ operation: "bind", workflowId, operationId });
@@ -1234,9 +1152,7 @@ describe("native coordinator tool on the ACTIVE route", () => {
     const repo = buildControlRepo();
     const cloneSession = newSession(repo.main);
     expect(cloneSession.getEntries().some((entry) => entry.type === "session_init")).toBe(false);
-    const harness = await createHarness({
-      cwd: repo.main,
-      sessionDir: scratchDir("unused-"),
+    const harness = await repoHarness(repo, {
       sessionManager: cloneSession,
       agent: { kind: "sub", id: "0-clone", name: "sub", depth: 0, parentId: "Main" },
     });

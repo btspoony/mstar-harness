@@ -6,31 +6,40 @@ import { describe, expect, test } from "bun:test";
 
 const hook = join(import.meta.dir, "git-guard.mjs");
 
-function runGuard(command, options = {}) {
+const GUARD_ENV_KEYS = [
+  "MSTAR_BRANCH_GUARD",
+  "MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT",
+  "MSTAR_ALLOW_DESTRUCTIVE_GIT",
+  "MSTAR_ALLOW_PR_MERGE",
+  "MSTAR_ALLOW_PUBLISH",
+];
+
+function initGuardRepo(cwd, options = {}, extraDeletes = []) {
   const { env = {}, gitInit = true, branch = "main", withCommit = false } = options;
+  if (gitInit) {
+    const init = spawnSync("git", ["init", "-b", branch], { cwd, encoding: "utf8" });
+    expect(init.status).toBe(0);
+    if (withCommit) {
+      const commit = spawnSync(
+        "git",
+        ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "init"],
+        { cwd, encoding: "utf8" },
+      );
+      expect(commit.status).toBe(0);
+    }
+  }
+  const cleanEnv = { ...process.env };
+  for (const key of [...GUARD_ENV_KEYS, ...extraDeletes]) delete cleanEnv[key];
+  return { ...cleanEnv, ...env };
+}
+
+function runGuard(command, options = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "mstar-git-guard-"));
   try {
-    if (gitInit) {
-      const init = spawnSync("git", ["init", "-b", branch], { cwd, encoding: "utf8" });
-      expect(init.status).toBe(0);
-      if (withCommit) {
-        const commit = spawnSync(
-          "git",
-          ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "init"],
-          { cwd, encoding: "utf8" },
-        );
-        expect(commit.status).toBe(0);
-      }
-    }
-    const cleanEnv = { ...process.env };
-    delete cleanEnv.MSTAR_BRANCH_GUARD;
-    delete cleanEnv.MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT;
-    delete cleanEnv.MSTAR_ALLOW_DESTRUCTIVE_GIT;
-    delete cleanEnv.MSTAR_ALLOW_PR_MERGE;
-    delete cleanEnv.MSTAR_ALLOW_PUBLISH;
+    const env = initGuardRepo(cwd, options);
     const result = spawnSync(process.execPath, [hook], {
       cwd,
-      env: { ...cleanEnv, ...env },
+      env,
       input: JSON.stringify({ tool_name: "Bash", cwd, tool_input: { command } }),
       encoding: "utf8",
     });
@@ -53,29 +62,9 @@ function parseHookStatuses(output) {
 }
 
 function runGuardStatus(command, options = {}) {
-  const { env = {}, gitInit = true, branch = "main", withCommit = false } = options;
   const cwd = mkdtempSync(join(tmpdir(), "mstar-git-guard-status-"));
   try {
-    if (gitInit) {
-      const init = spawnSync("git", ["init", "-b", branch], { cwd, encoding: "utf8" });
-      expect(init.status).toBe(0);
-      if (withCommit) {
-        const commit = spawnSync(
-          "git",
-          ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "init"],
-          { cwd, encoding: "utf8" },
-        );
-        expect(commit.status).toBe(0);
-      }
-    }
-    const cleanEnv = { ...process.env };
-    delete cleanEnv.MSTAR_BRANCH_GUARD;
-    delete cleanEnv.MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT;
-    delete cleanEnv.MSTAR_ALLOW_DESTRUCTIVE_GIT;
-    delete cleanEnv.MSTAR_ALLOW_PR_MERGE;
-    delete cleanEnv.MSTAR_ALLOW_PUBLISH;
-    delete cleanEnv.REX_BLOCK;
-    delete cleanEnv.MSTAR_REX_STATUS;
+    const env = initGuardRepo(cwd, options, ["REX_BLOCK", "MSTAR_REX_STATUS"]);
     const stdoutPath = join(cwd, "hook-stdout");
     const inputPath = `${stdoutPath}.stdin`;
     writeFileSync(inputPath, JSON.stringify({ tool_name: "Bash", cwd, tool_input: { command } }));
@@ -87,7 +76,6 @@ function runGuardStatus(command, options = {}) {
       {
         cwd,
         env: {
-          ...cleanEnv,
           ...env,
           MSTAR_HOOK_TEST_RUNTIME: process.execPath,
           MSTAR_HOOK_TEST_SCRIPT: hook,
@@ -220,70 +208,7 @@ describe("git-guard default branch commit", () => {
   });
 
   test("blocks cd, chained -C, work-tree, git-dir, inline/ambient GIT_*, and unresolvable write-target bypasses", () => {
-    const base = mkdtempSync(join(tmpdir(), "mstar-git-guard-bypass-"));
-    try {
-      const featureRepo = join(base, "feature");
-      const featureRepo2 = join(base, "feature-2");
-      const mainRepo = join(base, "main");
-      const spacedMain = join(base, "main dir");
-      const group = join(base, "group");
-      const nestedMain = join(group, "sub");
-      const nestedMainSub = join(nestedMain, "deep");
-      const nestedFeature = join(group, "feat-sub");
-      const nonGit = join(base, "not-a-repo");
-      const missing = join(base, "does-not-exist");
-
-      for (const dir of [featureRepo, featureRepo2, mainRepo, spacedMain, group, nestedMain, nestedFeature, nonGit]) {
-        mkdirSync(dir, { recursive: true });
-      }
-      mkdirSync(nestedMainSub, { recursive: true });
-
-      const initRepo = (dir, branch) => {
-        expect(spawnSync("git", ["init", "-b", branch], { cwd: dir }).status).toBe(0);
-        expect(
-          spawnSync(
-            "git",
-            ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "init"],
-            { cwd: dir },
-          ).status,
-        ).toBe(0);
-      };
-      initRepo(featureRepo, "feat/ok");
-      initRepo(featureRepo2, "feat/other");
-      initRepo(mainRepo, "main");
-      initRepo(spacedMain, "main");
-      initRepo(nestedMain, "main");
-      initRepo(nestedFeature, "feat/sub");
-
-      const invokeAt = (cwd, command, envOverrides = {}) => {
-        const cleanEnv = { ...process.env };
-        delete cleanEnv.MSTAR_BRANCH_GUARD;
-        delete cleanEnv.MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT;
-        delete cleanEnv.GIT_DIR;
-        delete cleanEnv.GIT_WORK_TREE;
-        delete cleanEnv.GIT_COMMON_DIR;
-        delete cleanEnv.GIT_INDEX_FILE;
-        const result = spawnSync(process.execPath, [hook], {
-          cwd,
-          env: { ...cleanEnv, ...envOverrides },
-          input: JSON.stringify({ tool_name: "Bash", cwd, tool_input: { command } }),
-          encoding: "utf8",
-        });
-        expect(result.status).toBe(0);
-        return result.stdout ? JSON.parse(result.stdout) : {};
-      };
-
-      const assertDeny3Key = (out, token) => {
-        expect(out.hookSpecificOutput?.hookEventName).toBe("PreToolUse");
-        expect(out.hookSpecificOutput?.permissionDecision).toBe("deny");
-        expect(Object.keys(out.hookSpecificOutput).sort()).toEqual([
-          "hookEventName",
-          "permissionDecision",
-          "permissionDecisionReason",
-        ]);
-        if (token) expect(out.hookSpecificOutput.permissionDecisionReason).toContain(token);
-      };
-
+    withBypassRepos(({ featureRepo, featureRepo2, mainRepo, group, nonGit, missing, invokeAt, assertDeny3Key }) => {
       assertDeny3Key(invokeAt(featureRepo, "cd ../main && git commit -m x"), "default protected branch");
       assertDeny3Key(invokeAt(featureRepo, "cd ../main; git commit -m x"), "default protected branch");
       assertDeny3Key(invokeAt(featureRepo, "cd ../main || git commit -m x"), "default protected branch");
@@ -371,10 +296,8 @@ describe("git-guard default branch commit", () => {
       expect(invokeAt(mainRepo, `GIT_DIR=${featureRepo}/.git git commit -m ok`)).toEqual({});
       expect(invokeAt(mainRepo, `git -C ${featureRepo} push origin feat/ok`)).toEqual({});
       expect(invokeAt(mainRepo, `cd ${featureRepo} && git push origin feat/ok`)).toEqual({});
-    } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
-  });
+    });
+  }, 30_000);
 
   function withBypassRepos(fn) {
     const base = mkdtempSync(join(tmpdir(), "mstar-git-guard-fixa-"));
@@ -382,18 +305,24 @@ describe("git-guard default branch commit", () => {
       const featureRepo = join(base, "feature");
       const featureRepo2 = join(base, "feature-2");
       const mainRepo = join(base, "main");
+      const spacedMain = join(base, "main dir");
       const group = join(base, "group");
       const nestedMain = join(group, "sub");
+      const nestedMainSub = join(nestedMain, "deep");
+      const nestedFeature = join(group, "feat-sub");
+      const nonGit = join(base, "not-a-repo");
       const missing = join(base, "does-not-exist");
 
-      for (const dir of [featureRepo, featureRepo2, mainRepo, group, nestedMain]) {
+      for (const dir of [featureRepo, featureRepo2, mainRepo, spacedMain, group, nestedMain, nestedMainSub, nestedFeature, nonGit]) {
         mkdirSync(dir, { recursive: true });
       }
       for (const [dir, branch] of [
         [featureRepo, "feat/ok"],
         [featureRepo2, "feat/other"],
         [mainRepo, "main"],
+        [spacedMain, "main"],
         [nestedMain, "main"],
+        [nestedFeature, "feat/sub"],
       ]) {
         expect(spawnSync("git", ["init", "-b", branch], { cwd: dir }).status).toBe(0);
         expect(
@@ -434,7 +363,7 @@ describe("git-guard default branch commit", () => {
         if (token) expect(out.hookSpecificOutput.permissionDecisionReason).toContain(token);
       };
 
-      fn({ featureRepo, featureRepo2, mainRepo, missing, invokeAt, assertDeny3Key });
+      fn({ featureRepo, featureRepo2, mainRepo, group, nonGit, missing, invokeAt, assertDeny3Key });
     } finally {
       rmSync(base, { recursive: true, force: true });
     }

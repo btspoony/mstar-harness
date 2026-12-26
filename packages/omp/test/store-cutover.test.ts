@@ -163,16 +163,28 @@ function runWrite(handler: ToolCallHandler, path: string, content?: string, tool
   return handler({ toolName, toolCallId: "call-1", input: content === undefined ? { path } : { path, content } });
 }
 
+async function harnessWith(
+  id: string,
+  enforcement: "hard" | "soft",
+  seed: (fixture: Fixture) => Promise<void> = async () => {},
+): Promise<{ fixture: Fixture; handler: ToolCallHandler }> {
+  const fixture = makeHarness(id, enforcement);
+  await seed(fixture);
+  return { fixture, handler: loadHandler() };
+}
+
+function expectBlocked(result: HookResult | undefined, fragment: string): void {
+  expect(result?.block).toBe(true);
+  expect(result?.reason).toContain(fragment);
+}
+
 describe("omp write gate — authority paths refuse, documents keep their validator (G4b)", () => {
   test("the authority database is never hand-writable (store.db / -wal / -shm, any mode)", async () => {
-    const fixture = makeHarness("store-file", "soft");
-    await seedActiveStore(fixture.harness);
-    const handler = loadHandler();
+    const { fixture, handler } = await harnessWith("store-file", "soft", (f) => seedActiveStore(f.harness));
 
     for (const target of [fixture.storeDb, `${fixture.storeDb}-wal`, `${fixture.storeDb}-shm`]) {
       const blocked = await runWrite(handler, target, "not a database");
-      expect(blocked?.block).toBe(true);
-      expect(blocked?.reason).toContain("store.direct-write-refused");
+      expectBlocked(blocked, "store.direct-write-refused");
       expect(blocked?.reason).toContain("mstar store init|upgrade");
       expect(blocked?.reason).not.toContain("store init|upgrade|migrate");
     }
@@ -181,22 +193,16 @@ describe("omp write gate — authority paths refuse, documents keep their valida
   });
 
   test("a CASE-VARIANT authority basename (Store.db) is refused like the file itself (FW-3)", async () => {
-    const fixture = makeHarness("store-case", "soft");
-    await seedActiveStore(fixture.harness);
-    const handler = loadHandler();
+    const { fixture, handler } = await harnessWith("store-case", "soft", (f) => seedActiveStore(f.harness));
 
     // On a case-insensitive volume (Darwin/APFS) this write lands on the
     // authority database itself; the folded basename match refuses it on a
     // case-sensitive volume too (the authority name is volume-invariant).
-    const blocked = await runWrite(handler, join(fixture.harness, "Store.db"), "not a database");
-    expect(blocked?.block).toBe(true);
-    expect(blocked?.reason).toContain("store.direct-write-refused");
+    expectBlocked(await runWrite(handler, join(fixture.harness, "Store.db"), "not a database"), "store.direct-write-refused");
   });
 
   test("a symlink alias that resolves into the harness IS the authority it points at (S-G4b-03)", async () => {
-    const fixture = makeHarness("alias", "hard");
-    await seedActiveStore(fixture.harness);
-    const handler = loadHandler();
+    const { fixture, handler } = await harnessWith("alias", "hard", (f) => seedActiveStore(f.harness));
     const aliases = join(fixture.root, "aliases");
     mkdirSync(aliases, { recursive: true });
 
@@ -204,17 +210,13 @@ describe("omp write gate — authority paths refuse, documents keep their valida
     // into it, so it is refused like the file itself. see packages/omp/src/hooks/pre/mstar-gates.ts
     const storeAlias = join(aliases, "cache.db");
     symlinkSync(fixture.storeDb, storeAlias);
-    const store = await runWrite(handler, storeAlias, "not a database");
-    expect(store?.block).toBe(true);
-    expect(store?.reason).toContain("store.direct-write-refused");
+    expectBlocked(await runWrite(handler, storeAlias, "not a database"), "store.direct-write-refused");
 
     // A DANGLING alias still names the authority file a write would create.
     const fresh = makeHarness("alias-dangling", "soft");
     const pending = join(fresh.root, "pending.db");
     symlinkSync(fresh.storeDb, pending);
-    const created = await runWrite(loadHandler(), pending, "not a database");
-    expect(created?.block).toBe(true);
-    expect(created?.reason).toContain("store.direct-write-refused");
+    expectBlocked(await runWrite(loadHandler(), pending, "not a database"), "store.direct-write-refused");
 
     // Nothing non-authority changed: an unrelated alias passes silently; the
     // canonical coordination document now refuses through the execution
@@ -232,16 +234,13 @@ describe("omp write gate — authority paths refuse, documents keep their valida
     // harness tree — the filesystem lands the write at the protected
     // destination, so the landed classification must canonicalize the nearest
     // existing ancestor instead of trusting the textual path.
-    const fixture = makeHarness("alias-fresh-parent", "soft");
+    const { fixture, handler } = await harnessWith("alias-fresh-parent", "soft");
     const outside = join(fixture.root, "outside");
     mkdirSync(outside, { recursive: true });
     symlinkSync(fixture.harness, join(outside, "link")); // directory symlink into the harness root
-    const handler = loadHandler();
 
     // store.db is still absent at this point (seeded below): the walk hits.
-    const store = await runWrite(handler, join(outside, "link", "store.db"), "not a database");
-    expect(store?.block).toBe(true);
-    expect(store?.reason).toContain("store.direct-write-refused");
+    expectBlocked(await runWrite(handler, join(outside, "link", "store.db"), "not a database"), "store.direct-write-refused");
 
     // A plain fresh file with NO symlinked ancestor keeps the silent pass —
     // the walk only canonicalizes when an ancestor actually exists.
@@ -249,13 +248,10 @@ describe("omp write gate — authority paths refuse, documents keep their valida
   });
 
   test("non-store targets stay silent while coordination documents fail closed under the absent authority", async () => {
-    const fixture = makeHarness("lazy", "hard");
-    const handler = loadHandler();
+    const { fixture, handler } = await harnessWith("lazy", "hard");
 
     expect(await runWrite(handler, join(fixture.root, "README.md"), "# notes")).toBeUndefined();
-    const status = await runWrite(handler, fixture.status, BAD_JSON);
-    expect(status?.block).toBe(true);
-    expect(status?.reason).toContain("store.authority-unavailable");
+    expectBlocked(await runWrite(handler, fixture.status, BAD_JSON), "store.authority-unavailable");
     expect(await runWrite(handler, join(fixture.harness, "workflows", "wf-a", "snapshot.json"), BAD_JSON)).toMatchObject(
       { block: true },
     );
@@ -268,34 +264,33 @@ describe("omp write gate — an ACTIVE execution-authority target refuses (S3)",
 
   test("the retired root status and workflow snapshots refuse in hard AND soft mode", async () => {
     for (const enforcement of ["hard", "soft"] as const) {
-      const fixture = makeHarness(`execution-${enforcement}`, enforcement);
-      await seedActiveExecutionStore(fixture.harness, fixture.status);
-      const handler = loadHandler();
+      const { fixture, handler } = await harnessWith(`execution-${enforcement}`, enforcement, (f) =>
+        seedActiveExecutionStore(f.harness, f.status),
+      );
 
       // Document-VALID bytes prove the refusal is the execution authority's
       // route, not a shape violation — and soft mode proves it is not the
       // compass-governed document axis.
       const status = await runWrite(handler, fixture.status, VALID_STATUS);
-      expect(status?.block).toBe(true);
-      expect(status?.reason).toContain("execution.direct-write-refused");
+      expectBlocked(status, "execution.direct-write-refused");
       expect(status?.reason).toContain("store.db");
       expect(status?.reason).not.toContain("status.invalid-json");
 
       const directDb = await runWrite(handler, fixture.storeDb, "not-sqlite");
-      expect(directDb?.block).toBe(true);
-      expect(directDb?.reason).toContain("mstar store init|upgrade");
+      expectBlocked(directDb, "mstar store init|upgrade");
       expect(directDb?.reason).not.toContain("store init|upgrade|migrate");
 
-      const snapshot = await runWrite(handler, SNAPSHOT_TARGET(fixture.harness), JSON.stringify({ schema_version: 1 }));
-      expect(snapshot?.block).toBe(true);
-      expect(snapshot?.reason).toContain("execution.direct-write-refused");
+      expectBlocked(
+        await runWrite(handler, SNAPSHOT_TARGET(fixture.harness), JSON.stringify({ schema_version: 1 })),
+        "execution.direct-write-refused",
+      );
     }
   });
 
   test("a symlink alias of a retired coordination document is refused like the document itself", async () => {
-    const fixture = makeHarness("execution-alias", "soft");
-    await seedActiveExecutionStore(fixture.harness, fixture.status);
-    const handler = loadHandler();
+    const { fixture, handler } = await harnessWith("execution-alias", "soft", (f) =>
+      seedActiveExecutionStore(f.harness, f.status),
+    );
     const aliases = join(fixture.root, "aliases");
     mkdirSync(aliases, { recursive: true });
 
@@ -305,8 +300,7 @@ describe("omp write gate — an ACTIVE execution-authority target refuses (S3)",
     const statusAlias = join(aliases, "carry-over.json");
     symlinkSync(fixture.status, statusAlias);
     const status = await runWrite(handler, statusAlias, VALID_STATUS);
-    expect(status?.block).toBe(true);
-    expect(status?.reason).toContain("execution.direct-write-refused");
+    expectBlocked(status, "execution.direct-write-refused");
     expect(status?.reason).not.toContain("status.invalid-json");
 
     // The same for a workflow snapshot reached through an alias.
@@ -315,19 +309,18 @@ describe("omp write gate — an ACTIVE execution-authority target refuses (S3)",
     writeFileSync(snapshotPath, JSON.stringify({ schema_version: 1 }));
     const snapshotAlias = join(aliases, "phase.json");
     symlinkSync(snapshotPath, snapshotAlias);
-    const snapshot = await runWrite(handler, snapshotAlias, JSON.stringify({ schema_version: 1 }));
-    expect(snapshot?.block).toBe(true);
-    expect(snapshot?.reason).toContain("execution.direct-write-refused");
+    expectBlocked(
+      await runWrite(handler, snapshotAlias, JSON.stringify({ schema_version: 1 })),
+      "execution.direct-write-refused",
+    );
   });
 
   test("the protected authority paths stay blocked in the same active workspace", async () => {
-    const fixture = makeHarness("execution-protected", "soft");
-    await seedActiveExecutionStore(fixture.harness, fixture.status);
-    const handler = loadHandler();
+    const { fixture, handler } = await harnessWith("execution-protected", "soft", (f) =>
+      seedActiveExecutionStore(f.harness, f.status),
+    );
 
-    const store = await runWrite(handler, fixture.storeDb, "not a database");
-    expect(store?.block).toBe(true);
-    expect(store?.reason).toContain("store.direct-write-refused");
+    expectBlocked(await runWrite(handler, fixture.storeDb, "not a database"), "store.direct-write-refused");
 
     // A non-authority document keeps its own validator: the execution refusal
     // covers the retired coordination documents, not every write.
@@ -336,13 +329,10 @@ describe("omp write gate — an ACTIVE execution-authority target refuses (S3)",
   });
 
   test("an unreadable execution authority refuses fail-closed, never a silent pass", async () => {
-    const fixture = makeHarness("execution-corrupt", "soft");
-    await corruptStore(fixture.harness);
-    const handler = loadHandler();
+    const { fixture, handler } = await harnessWith("execution-corrupt", "soft", (f) => corruptStore(f.harness));
 
     const blocked = await runWrite(handler, fixture.status, VALID_STATUS);
-    expect(blocked?.block).toBe(true);
-    expect(blocked?.reason).toContain("store.authority-unavailable");
+    expectBlocked(blocked, "store.authority-unavailable");
     expect(blocked?.reason).toContain("store.corrupt");
   });
 
@@ -377,10 +367,9 @@ describe("omp write gate — an ACTIVE execution-authority target refuses (S3)",
     await corruptStore(corrupt.harness);
 
     const failed = await runWrite(handler, corruptSource.status, VALID_STATUS);
-    expect(failed?.block).toBe(true);
+    expectBlocked(failed, "store.authority-unavailable");
     // Both the source harness and the landed alias root are probed; the source
     // has no store, so the unreadable-authority refusal is its own.
-    expect(failed?.reason).toContain("store.authority-unavailable");
     expect(failed?.reason).toMatch(/store\.not-initialized|store\.corrupt/);
   });
 
@@ -390,9 +379,9 @@ describe("omp write gate — an ACTIVE execution-authority target refuses (S3)",
   test("pre-activation coordination documents fail closed: missing and staged stores", async () => {
     const states = ["missing", "staged"] as const;
     for (const state of states) {
-      const fixture = makeHarness(`execution-${state}`, "hard");
-      if (state === "staged") await seedStagedStore(fixture.harness);
-      const handler = loadHandler();
+      const { fixture, handler } = await harnessWith(`execution-${state}`, "hard", async (f) => {
+        if (state === "staged") await seedStagedStore(f.harness);
+      });
 
       const blocked = await runWrite(handler, fixture.status, BAD_JSON);
       expect(blocked?.block).toBe(true);
