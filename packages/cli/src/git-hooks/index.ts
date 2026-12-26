@@ -223,6 +223,14 @@ function scriptStatus(filePath: string): HookScriptStatus {
   }
 }
 
+function listDirectoryEntries(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
 function listHookNames(dir: string): string[] {
   let entries: string[];
   try {
@@ -311,7 +319,21 @@ export function installGitHooks(repoRoot: string, options: GitHooksOptions = {})
   assertNotSymlink(path.join(rootHooksDir, STATE_FILE), "hook state file");
   const localHooksPath = readConfigHooksPath(repoRoot, true, env);
   const effectiveHooksPath = localHooksPath ?? readConfigHooksPath(repoRoot, false, env);
+  const worktrees = listWorktreeRoots(repoRoot, env);
   let state = readState(rootHooksDir);
+  if (isMstarHooksPath(repoRoot, effectiveHooksPath) && state === null) {
+    for (const worktreeRoot of worktrees) {
+      try {
+        const candidate = readState(assertSafeHooksLayout(worktreeRoot));
+        if (candidate !== null) {
+          state = candidate;
+          break;
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
   if (!(isMstarHooksPath(repoRoot, effectiveHooksPath) && state !== null)) {
     let previousHooksPath = effectiveHooksPath;
     if (previousHooksPath !== null && isMstarHooksPath(repoRoot, previousHooksPath)) previousHooksPath = null;
@@ -330,7 +352,6 @@ export function installGitHooks(repoRoot: string, options: GitHooksOptions = {})
     };
   }
   const dryRun = options.dryRun === true;
-  const worktrees = listWorktreeRoots(repoRoot, env);
   if (!dryRun) {
     const backups: Array<{ filePath: string; existed: boolean; content?: Buffer; mode?: number }> = [];
     const createdDirs: string[] = [];
@@ -435,21 +456,24 @@ export function uninstallGitHooks(repoRoot: string, options: GitHooksOptions = {
   const globalHooksPath = readGlobalHooksPath(repoRoot, env);
   const worktrees = listWorktreeRoots(repoRoot, env);
   const rootState = readState(rootHooksDir);
-  const worktreeStates = new Map<string, GitHooksState | null>();
   const scriptsPresent = new Set<string>();
   let statePresent = false;
   for (const worktreeRoot of worktrees) {
     const hooksDir = assertSafeHooksLayout(worktreeRoot);
     assertNotSymlink(path.join(hooksDir, STATE_FILE), "hook state file");
     const state = readState(hooksDir);
-    worktreeStates.set(worktreeRoot, state);
-    const names = new Set<string>([...HOOK_NAMES, ...(state?.forwardedHooks ?? [])]);
-    for (const name of names) {
+    for (const name of listDirectoryEntries(hooksDir)) {
       const filePath = path.join(hooksDir, name);
-      assertNotSymlink(filePath, `${name} hook`);
-      if (existsSync(filePath)) scriptsPresent.add(name);
+      if (name === STATE_FILE) {
+        if (existsSync(filePath)) statePresent = true;
+        continue;
+      }
+      if ((HOOK_NAMES as readonly string[]).includes(name) || (state?.forwardedHooks ?? []).includes(name)) {
+        assertNotSymlink(filePath, `${name} hook`);
+      }
+      const stat = lstatIfExists(filePath);
+      if (stat !== null && (stat.isFile() || stat.isSymbolicLink())) scriptsPresent.add(name);
     }
-    if (existsSync(path.join(hooksDir, STATE_FILE))) statePresent = true;
   }
   const mstarConfigured = isMstarHooksPath(repoRoot, localHooksPath);
   if (!mstarConfigured && scriptsPresent.size === 0 && !statePresent) {
@@ -470,12 +494,15 @@ export function uninstallGitHooks(repoRoot: string, options: GitHooksOptions = {
   }
   for (const worktreeRoot of worktrees) {
     const hooksDir = path.join(worktreeRoot, MSTAR_HOOKS_REL);
-    const state = worktreeStates.get(worktreeRoot);
-    const names = new Set<string>([...HOOK_NAMES, STATE_FILE, ...(state?.forwardedHooks ?? [])]);
-    for (const name of names) {
+    if (!existsSync(hooksDir)) continue;
+    for (const name of listDirectoryEntries(hooksDir)) {
       const filePath = path.join(hooksDir, name);
-      assertNotSymlink(filePath, `${name} hook`);
-      rmSync(filePath, { force: true });
+      if (name === STATE_FILE || (HOOK_NAMES as readonly string[]).includes(name)) {
+        assertNotSymlink(filePath, `${name} hook`);
+      }
+      const stat = lstatIfExists(filePath);
+      if (stat === null) continue;
+      if (stat.isFile() || stat.isSymbolicLink()) rmSync(filePath, { force: true });
     }
     try {
       rmdirSync(hooksDir);

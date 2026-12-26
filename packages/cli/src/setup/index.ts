@@ -1,4 +1,4 @@
-import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -44,7 +44,7 @@ export type SetupReport = {
   ready: boolean;
   repoRoot: string | null;
   hosts: { detected: string[]; checks: HostDetection[] };
-  hooks: GitHooksCheck & { action: SetupHooksAction };
+  hooks: GitHooksCheck & { action: SetupHooksAction; error?: string };
   checks: SetupCheck[];
 };
 
@@ -134,31 +134,86 @@ function detectHosts(repoRoot: string | null, home: string): HostDetection[] {
   });
 }
 
-function gitCheckIgnoreStatus(repoRoot: string, target: string): number | null {
-  const result = spawnSync("git", ["-C", repoRoot, "check-ignore", "-q", target], { encoding: "utf8" });
-  return result.status;
+function gitCheckIgnored(repoRoot: string, target: string): boolean | null {
+  const result = spawnSync("git", ["-C", repoRoot, "check-ignore", "--no-index", "-q", target], { encoding: "utf8" });
+  if (result.status === 0) return true;
+  if (result.status === 1) return false;
+  return null;
+}
+
+function collectRelativeFiles(repoRoot: string, dir: string, out: string[]): void {
+  let entries: Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) collectRelativeFiles(repoRoot, full, out);
+    else if (entry.isFile()) out.push(path.relative(repoRoot, full).split(path.sep).join("/"));
+  }
+}
+
+function collectIgnoreFiles(repoRoot: string, dir: string, out: Array<{ filePath: string; dirRel: string }>): void {
+  let entries: Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) collectIgnoreFiles(repoRoot, full, out);
+    else if (entry.isFile() && entry.name === ".gitignore") {
+      out.push({ filePath: full, dirRel: path.relative(repoRoot, dir).split(path.sep).join("/") });
+    }
+  }
 }
 
 function gitignoreCoversMstar(repoRoot: string): boolean {
-  if (gitCheckIgnoreStatus(repoRoot, ".mstar/") !== 0) return false;
-  let content: string;
-  try {
-    content = readFileSync(path.join(repoRoot, ".gitignore"), "utf8");
-  } catch {
-    return false;
+  if (gitCheckIgnored(repoRoot, ".mstar/") !== true) return false;
+  const mstarDir = path.join(repoRoot, ".mstar");
+  if (existsSync(mstarDir)) {
+    const files: string[] = [];
+    collectRelativeFiles(repoRoot, mstarDir, files);
+    for (const rel of files) {
+      if (gitCheckIgnored(repoRoot, rel) === false) return false;
+    }
   }
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line.startsWith("!")) continue;
-    let pattern = line.slice(1).trim();
-    if (pattern === "") continue;
-    pattern = pattern.replace(/^\/+/, "");
-    if (!(pattern === ".mstar" || pattern.startsWith(".mstar/") || pattern === "**/.mstar" || pattern.startsWith("**/.mstar/"))) {
+  const ignoreFiles: Array<{ filePath: string; dirRel: string }> = [];
+  const rootIgnore = path.join(repoRoot, ".gitignore");
+  if (existsSync(rootIgnore)) ignoreFiles.push({ filePath: rootIgnore, dirRel: "" });
+  if (existsSync(mstarDir)) collectIgnoreFiles(repoRoot, mstarDir, ignoreFiles);
+  for (const { filePath, dirRel } of ignoreFiles) {
+    let content: string;
+    try {
+      content = readFileSync(filePath, "utf8");
+    } catch {
       continue;
     }
-    if (pattern.includes("*")) continue;
-    const probe = pattern.endsWith("/") ? pattern : `${pattern}/`;
-    if (gitCheckIgnoreStatus(repoRoot, probe) === 1) return false;
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line.startsWith("!") || line.startsWith("!#")) continue;
+      let pattern = line.slice(1).trim();
+      if (pattern === "") continue;
+      pattern = pattern.replace(/^\/+/, "");
+      if (dirRel === "") {
+        const normalized = pattern.replace(/^\*\*\//, "");
+        if (!(normalized === ".mstar" || normalized.startsWith(".mstar/") || normalized.startsWith(".mstar*"))) continue;
+        pattern = normalized;
+      }
+      let probeRel = dirRel === "" ? pattern : `${dirRel}/${pattern}`;
+      if (probeRel.includes("*") || probeRel.includes("?") || probeRel.includes("[")) {
+        probeRel = probeRel
+          .replace(/\[[^\]]*\]/g, "x")
+          .replace(/\*\*/g, "probe")
+          .replace(/\*/g, "probe")
+          .replace(/\?/g, "x");
+      }
+      if (probeRel === ".mstar") probeRel = ".mstar/";
+      if (gitCheckIgnored(repoRoot, probeRel) === false) return false;
+    }
   }
   return true;
 }
@@ -187,8 +242,9 @@ function buildChecks(input: {
   level: SetupLevel;
   hosts: HostDetection[];
   hooks: GitHooksCheck;
+  hooksError: string | null;
 }): SetupCheck[] {
-  const { repoRoot, level, hosts, hooks } = input;
+  const { repoRoot, level, hosts, hooks, hooksError } = input;
   const checks: SetupCheck[] = [];
   checks.push(repoRoot === null
     ? check("git-root", "Git repository root", "missing", "Not inside a git repository.", "Run `git init` in the project directory, then re-run `mstar setup`.")
@@ -218,17 +274,19 @@ function buildChecks(input: {
     }
 
     const gitignorePath = path.join(repoRoot, ".gitignore");
-    if (!existsSync(gitignorePath)) {
-      checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "missing", ".gitignore not found.", "Create `.gitignore` and add `.mstar/`."));
-    } else if (gitignoreCoversMstar(repoRoot)) {
-      checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "pass", ".gitignore effectively ignores .mstar/.", null));
+    if (gitignoreCoversMstar(repoRoot)) {
+      checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "pass", "Git effective ignore rules cover .mstar/.", null));
+    } else if (!existsSync(gitignorePath)) {
+      checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "missing", ".gitignore not found and .mstar/ is not ignored.", "Create `.gitignore` and add `.mstar/`."));
     } else {
-      checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "fail", ".gitignore does not effectively ignore .mstar/.", "Add `.mstar/` to `.gitignore` (for example: `printf '.mstar/\\n' >> .gitignore`)."));
+      checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "fail", "Git effective ignore rules do not cover .mstar/.", "Add `.mstar/` to `.gitignore` (for example: `printf '.mstar/\\n' >> .gitignore`)."));
     }
   }
 
   if (repoRoot === null) {
     checks.push(check("git-hooks", "Git hooks (.mstar/hooks)", "missing", "No git repository root detected.", "Initialize git first, then run `mstar setup --hooks`."));
+  } else if (hooksError !== null) {
+    checks.push(check("git-hooks", "Git hooks (.mstar/hooks)", "fail", hooksError, "Remove the symlinked path under .mstar/hooks (or restore a regular .mstar/hooks directory), then re-run `mstar setup`."));
   } else if (hooks.installed) {
     checks.push(check("git-hooks", "Git hooks (.mstar/hooks)", "pass", `pre-commit and pre-push installed at .mstar/hooks (core.hooksPath=${hooks.hooksPath}, source=${hooks.hooksPathSource ?? "none"}).`, null));
   } else if (hooks.hooksPathTarget === ".mstar/hooks") {
@@ -263,16 +321,48 @@ export function runSetup(options: SetupOptions = {}): SetupReport {
   const repoRoot = resolveGitRoot(cwd);
   const hosts = detectHosts(repoRoot, os.homedir());
 
+  const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error);
   let hooksAction: SetupHooksAction = "none";
-  if (!checkMode && repoRoot !== null) {
-    if (options.uninstallHooks === true) {
-      hooksAction = uninstallGitHooks(repoRoot, { dryRun }).action;
-    } else if (options.hooks !== false) {
-      hooksAction = installGitHooks(repoRoot, { dryRun }).action;
+  let hooksError: string | null = null;
+  if (repoRoot !== null) {
+    if (!checkMode && options.uninstallHooks === true) {
+      if (!dryRun) {
+        hooksAction = uninstallGitHooks(repoRoot, { dryRun: false }).action;
+      } else {
+        try {
+          hooksAction = uninstallGitHooks(repoRoot, { dryRun: true }).action;
+        } catch (error) {
+          hooksError = errorText(error);
+        }
+      }
+    } else if (!checkMode && options.hooks !== false) {
+      if (!dryRun) {
+        hooksAction = installGitHooks(repoRoot, { dryRun: false }).action;
+      } else {
+        try {
+          hooksAction = installGitHooks(repoRoot, { dryRun: true }).action;
+        } catch (error) {
+          hooksError = errorText(error);
+        }
+      }
     }
   }
-  const hooks = repoRoot === null ? emptyHooksCheck(cwd) : checkGitHooks(repoRoot);
-  const checks = buildChecks({ repoRoot, level, hosts, hooks });
+  let hooks: GitHooksCheck;
+  if (repoRoot === null) {
+    hooks = emptyHooksCheck(cwd);
+  } else if (hooksError !== null) {
+    hooks = emptyHooksCheck(repoRoot);
+  } else if (readOnly || options.hooks === false) {
+    try {
+      hooks = checkGitHooks(repoRoot);
+    } catch (error) {
+      hooksError = errorText(error);
+      hooks = emptyHooksCheck(repoRoot);
+    }
+  } else {
+    hooks = checkGitHooks(repoRoot);
+  }
+  const checks = buildChecks({ repoRoot, level, hosts, hooks, hooksError });
   const ready = checks.every((entry) => entry.status === "pass");
   return {
     command: "setup",
@@ -284,7 +374,7 @@ export function runSetup(options: SetupOptions = {}): SetupReport {
     ready,
     repoRoot,
     hosts: { detected: hosts.filter((entry) => entry.detected).map((entry) => entry.host), checks: hosts },
-    hooks: { action: hooksAction, ...hooks },
+    hooks: { action: hooksAction, ...hooks, ...(hooksError === null ? {} : { error: hooksError }) },
     checks,
   };
 }

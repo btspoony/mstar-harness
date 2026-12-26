@@ -279,7 +279,7 @@ program
       uninstallHooks: options.uninstallHooks,
     });
     console.log(JSON.stringify(report, null, 2));
-    if ((options.ci || options.check) && !report.ready) process.exitCode = 1;
+    if (((options.ci || options.check) && !report.ready) || report.hooks.error !== undefined) process.exitCode = 1;
   });
 
 program

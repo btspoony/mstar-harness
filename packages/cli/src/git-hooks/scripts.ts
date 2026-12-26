@@ -57,89 +57,182 @@ const DEFAULT_BRANCH_FUNCTION = `default_branch() {
 
 const MANIFEST_ENTRIES_FUNCTION = `manifest_entries() {
   awk '
+    function skip_ws() {
+      while (pos <= n) {
+        c = substr(s, pos, 1)
+        if (c != " " && c != "\\t" && c != "\\r" && c != "\\n") break
+        pos++
+      }
+    }
+    function parse_string(    out, esc, ch) {
+      skip_ws()
+      if (substr(s, pos, 1) != "\\"") return ""
+      pos++
+      out = ""
+      esc = 0
+      while (pos <= n) {
+        ch = substr(s, pos, 1)
+        pos++
+        if (esc) {
+          if (ch == "n") out = out "\\n"
+          else if (ch == "t") out = out "\\t"
+          else if (ch == "r") out = out "\\r"
+          else out = out ch
+          esc = 0
+        } else if (ch == "\\\\") {
+          esc = 1
+        } else if (ch == "\\"") {
+          break
+        } else {
+          out = out ch
+        }
+      }
+      return out
+    }
+    function skip_value(    c, c2) {
+      skip_ws()
+      c = substr(s, pos, 1)
+      if (c == "\\"") { parse_string(); return }
+      if (c == "{") {
+        pos++
+        skip_ws()
+        if (substr(s, pos, 1) == "}") { pos++; return }
+        while (pos <= n) {
+          parse_string()
+          skip_ws()
+          if (substr(s, pos, 1) == ":") pos++
+          skip_value()
+          skip_ws()
+          c2 = substr(s, pos, 1)
+          if (c2 == ",") { pos++; continue }
+          if (c2 == "}") { pos++; break }
+          break
+        }
+        return
+      }
+      if (c == "[") {
+        pos++
+        skip_ws()
+        if (substr(s, pos, 1) == "]") { pos++; return }
+        while (pos <= n) {
+          skip_value()
+          skip_ws()
+          c2 = substr(s, pos, 1)
+          if (c2 == ",") { pos++; continue }
+          if (c2 == "]") { pos++; break }
+          break
+        }
+        return
+      }
+      while (pos <= n) {
+        c2 = substr(s, pos, 1)
+        if (c2 == "," || c2 == "]" || c2 == "}" || c2 == " " || c2 == "\\t" || c2 == "\\r" || c2 == "\\n") break
+        pos++
+      }
+    }
+    function parse_paths(    val, c) {
+      skip_ws()
+      if (substr(s, pos, 1) != "[") { skip_value(); return }
+      pos++
+      skip_ws()
+      if (substr(s, pos, 1) == "]") { pos++; return }
+      while (pos <= n) {
+        skip_ws()
+        if (substr(s, pos, 1) == "\\"") {
+          val = parse_string()
+          if (val ~ /[^ \\t\\r\\n]/) print "P\\t" val
+        } else {
+          skip_value()
+        }
+        skip_ws()
+        c = substr(s, pos, 1)
+        if (c == ",") { pos++; continue }
+        if (c == "]") { pos++; break }
+        break
+      }
+    }
+    function parse_unlock_records(    r_path, r_reason, r_actor, r_timestamp, has_path, has_reason, has_actor, has_timestamp, key, val, c) {
+      skip_ws()
+      if (substr(s, pos, 1) != "[") { skip_value(); return }
+      pos++
+      skip_ws()
+      if (substr(s, pos, 1) == "]") { pos++; return }
+      while (pos <= n) {
+        skip_ws()
+        if (substr(s, pos, 1) == "{") {
+          pos++
+          r_path = ""; r_reason = ""; r_actor = ""; r_timestamp = ""
+          has_path = 0; has_reason = 0; has_actor = 0; has_timestamp = 0
+          skip_ws()
+          if (substr(s, pos, 1) == "}") {
+            pos++
+          } else {
+            while (pos <= n) {
+              skip_ws()
+              key = parse_string()
+              skip_ws()
+              if (substr(s, pos, 1) == ":") pos++
+              skip_ws()
+              if (key == "path" || key == "reason" || key == "actor" || key == "timestamp") {
+                if (substr(s, pos, 1) == "\\"") {
+                  val = parse_string()
+                  if (key == "path") { r_path = val; has_path = 1 }
+                  else if (key == "reason") { r_reason = val; has_reason = 1 }
+                  else if (key == "actor") { r_actor = val; has_actor = 1 }
+                  else { r_timestamp = val; has_timestamp = 1 }
+                } else {
+                  skip_value()
+                  if (key == "path") has_path = 0
+                  else if (key == "reason") has_reason = 0
+                  else if (key == "actor") has_actor = 0
+                  else has_timestamp = 0
+                }
+              } else {
+                skip_value()
+              }
+              skip_ws()
+              c = substr(s, pos, 1)
+              if (c == ",") { pos++; continue }
+              if (c == "}") { pos++; break }
+              break
+            }
+          }
+          if (has_path && has_reason && has_actor && has_timestamp && r_path ~ /[^ \\t\\r\\n]/ && r_reason ~ /[^ \\t\\r\\n]/ && r_actor ~ /[^ \\t\\r\\n]/ && r_timestamp ~ /[^ \\t\\r\\n]/) {
+            print "U\\t" r_path "\\t" r_reason "\\t" r_actor "\\t" r_timestamp
+          }
+        } else {
+          skip_value()
+        }
+        skip_ws()
+        c = substr(s, pos, 1)
+        if (c == ",") { pos++; continue }
+        if (c == "]") { pos++; break }
+        break
+      }
+    }
     {
       s = $0
       n = length(s)
-      brace_depth = 0
-      bracket_depth = 0
-      root_key = ""
-      paths_active = 0
-      paths_depth = 0
-      unlocked_active = 0
-      unlocked_depth = 0
-      last_key = ""
-      i = 1
-      while (i <= n) {
-        c = substr(s, i, 1)
-        if (c == " " || c == "\\t" || c == "\\r" || c == "\\n") { i++; continue }
-        if (c == "\\"") {
-          j = i + 1
-          str = ""
-          esc = 0
-          closed = 0
-          while (j <= n) {
-            ch = substr(s, j, 1)
-            if (esc) {
-              if (ch == "n") str = str "\\n"
-              else if (ch == "t") str = str "\\t"
-              else if (ch == "r") str = str "\\r"
-              else str = str ch
-              esc = 0
-            } else if (ch == "\\\\") {
-              esc = 1
-            } else if (ch == "\\"") {
-              closed = 1
-              break
-            } else {
-              str = str ch
-            }
-            j++
-          }
-          if (!closed) break
-          k = j + 1
-          while (k <= n && (substr(s, k, 1) == " " || substr(s, k, 1) == "\\t")) k++
-          is_key = (k <= n && substr(s, k, 1) == ":")
-          if (is_key) {
-            if (brace_depth == 1 && bracket_depth == 0) root_key = str
-            last_key = str
-          } else {
-            if (paths_active && brace_depth == 1 && bracket_depth == paths_depth) {
-              print "P\\t" str
-            } else if (unlocked_active && brace_depth >= 1 && bracket_depth >= unlocked_depth) {
-              if (last_key == "" || last_key == "path") print "U\\t" str
-            }
-            last_key = ""
-          }
-          i = j + 1
-          continue
-        }
-        if (c == "{") {
-          brace_depth++
-          last_key = ""
-        } else if (c == "}") {
-          brace_depth--
-          last_key = ""
-        } else if (c == "[") {
-          bracket_depth++
-          last_key = ""
-          if (brace_depth == 1 && bracket_depth == 1) {
-            if (root_key == "paths") {
-              paths_active = 1
-              paths_depth = bracket_depth
-            } else if (root_key == "unlocked_records" || root_key == "unlocked") {
-              unlocked_active = 1
-              unlocked_depth = bracket_depth
-            }
-          }
-        } else if (c == "]") {
-          if (paths_active && bracket_depth == paths_depth) paths_active = 0
-          if (unlocked_active && bracket_depth == unlocked_depth) unlocked_active = 0
-          bracket_depth--
-          last_key = ""
-        } else if (c == ",") {
-          last_key = ""
-        }
-        i++
+      pos = 1
+      skip_ws()
+      if (substr(s, pos, 1) != "{") exit
+      pos++
+      skip_ws()
+      if (substr(s, pos, 1) == "}") exit
+      while (pos <= n) {
+        skip_ws()
+        key = parse_string()
+        skip_ws()
+        if (substr(s, pos, 1) == ":") pos++
+        skip_ws()
+        if (key == "paths") parse_paths()
+        else if (key == "unlocked_records") parse_unlock_records()
+        else skip_value()
+        skip_ws()
+        c = substr(s, pos, 1)
+        if (c == ",") { pos++; continue }
+        if (c == "}") break
+        break
       }
     }
   ' 2>/dev/null
@@ -221,9 +314,10 @@ matches_locked() {
   return 1
 }
 
-find_locked_match() {
+find_match_in() {
   lookup_staged=$1
-  printf '%s\\n' "$locked_list" | while IFS= read -r locked_entry; do
+  lookup_list=$2
+  printf '%s\\n' "$lookup_list" | while IFS= read -r locked_entry; do
     [ -n "$locked_entry" ] || continue
     if matches_locked "$lookup_staged" "$locked_entry"; then
       printf '%s\\n' "$locked_entry"
@@ -235,7 +329,8 @@ find_locked_match() {
 is_unlocked_path() {
   unlocked_staged=$1
   unlocked_entry=$2
-  printf '%s\\n' "$unlocked_list" | while IFS= read -r unlocked_raw; do
+  unlocked_source=$3
+  printf '%s\\n' "$unlocked_source" | while IFS= read -r unlocked_raw; do
     [ -n "$unlocked_raw" ] || continue
     unlocked_rel=$(repo_relative_entry "$unlocked_raw")
     while [ "\${unlocked_rel#./}" != "$unlocked_rel" ]; do unlocked_rel=\${unlocked_rel#./}; done
@@ -265,10 +360,11 @@ if [ "$MSTAR_GIT_HOOKS" != "off" ]; then
     manifest_working=$(tr -d '\\r\\n' < .mstar/locked-paths.json 2>/dev/null | manifest_entries || true)
   fi
   manifest_committed=$(git show HEAD:.mstar/locked-paths.json 2>/dev/null | tr -d '\\r\\n' | manifest_entries || true)
-  manifest_paths=$(printf '%s\\n%s\\n' "$manifest_working" "$manifest_committed" | awk -F '\\t' '$1 == "P" { print substr($0, 3) }')
-  unlocked_list=$(printf '%s\\n%s\\n' "$manifest_working" "$manifest_committed" | awk -F '\\t' '$1 == "U" { print substr($0, 3) }')
+  manifest_paths_working=$(printf '%s\\n' "$manifest_working" | awk -F '\\t' '$1 == "P" { print substr($0, 3) }')
+  manifest_paths_committed=$(printf '%s\\n' "$manifest_committed" | awk -F '\\t' '$1 == "P" { print substr($0, 3) }')
+  unlocked_working=$(printf '%s\\n' "$manifest_working" | awk -F '\\t' '$1 == "U" { print $2 }')
+  unlocked_committed=$(printf '%s\\n' "$manifest_committed" | awk -F '\\t' '$1 == "U" { print $2 }')
   locked_env=$(printf '%s' "$MSTAR_LOCKED_PATHS" | tr ', :' '\\n\\n\\n')
-  locked_list=$(printf '%s\\n%s\\n' "$manifest_paths" "$locked_env")
 
   staged_paths=$(git diff --cached --name-only --no-renames -z 2>/dev/null | tr '\\0' '\\n' || true)
   if [ -n "$staged_paths" ]; then
@@ -280,14 +376,37 @@ if [ "$MSTAR_GIT_HOOKS" != "off" ]; then
           printf '%s\\n' "Recovery: unstage it with 'git restore --staged .mstar/locked-paths.json', or set MSTAR_GIT_HOOKS=off to skip mstar hook checks." >&2
           exit 1
         fi
-        matched_entry=$(find_locked_match "$staged_path")
-        if [ -n "$matched_entry" ]; then
-          unlocked_hit=$(is_unlocked_path "$staged_path" "$matched_entry")
-          if [ -z "$unlocked_hit" ]; then
-            printf '%s\\n' "mstar pre-commit: refusing to commit: staged change to locked path '$staged_path' (matched '$matched_entry')." >&2
-            printf '%s\\n' "Recovery: unstage it with 'git restore --staged \\"$staged_path\\"', unlock it with 'mstar verify unlock-tests --paths \\"$staged_path\\" --reason \\"<why>\\"' when it is listed in .mstar/locked-paths.json, or remove it from MSTAR_LOCKED_PATHS; set MSTAR_GIT_HOOKS=off to skip mstar hook checks." >&2
-            exit 1
+        blocked=0
+        matched_entry=""
+        matched_env=$(find_match_in "$staged_path" "$locked_env")
+        if [ -n "$matched_env" ]; then
+          blocked=1
+          matched_entry=$matched_env
+        fi
+        if [ "$blocked" -eq 0 ]; then
+          matched_working=$(find_match_in "$staged_path" "$manifest_paths_working")
+          if [ -n "$matched_working" ]; then
+            unlocked_hit=$(is_unlocked_path "$staged_path" "$matched_working" "$unlocked_working")
+            if [ -z "$unlocked_hit" ]; then
+              blocked=1
+              matched_entry=$matched_working
+            fi
           fi
+        fi
+        if [ "$blocked" -eq 0 ]; then
+          matched_committed=$(find_match_in "$staged_path" "$manifest_paths_committed")
+          if [ -n "$matched_committed" ]; then
+            unlocked_hit=$(is_unlocked_path "$staged_path" "$matched_committed" "$unlocked_committed")
+            if [ -z "$unlocked_hit" ]; then
+              blocked=1
+              matched_entry=$matched_committed
+            fi
+          fi
+        fi
+        if [ "$blocked" -eq 1 ]; then
+          printf '%s\\n' "mstar pre-commit: refusing to commit: staged change to locked path '$staged_path' (matched '$matched_entry')." >&2
+          printf '%s\\n' "Recovery: unstage it with 'git restore --staged \\"$staged_path\\"', unlock it with 'mstar verify unlock-tests --paths \\"$staged_path\\" --reason \\"<why>\\"' when it is listed in .mstar/locked-paths.json, or remove it from MSTAR_LOCKED_PATHS; set MSTAR_GIT_HOOKS=off to skip mstar hook checks." >&2
+          exit 1
         fi
       done
     }
