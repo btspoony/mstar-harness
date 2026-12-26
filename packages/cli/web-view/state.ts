@@ -362,7 +362,111 @@ export function reconcileViewRefresh<
 
 export type ViewScope =
   | { mode: "all" }
-  | { mode: "target"; bundleId: string; file?: string };
+  | { mode: "target"; bundleId: string; file?: string }
+  | { mode: "bundle" };
+
+export type ViewCapabilities = {
+  collaboration: boolean;
+  issues: boolean;
+  milestones: boolean;
+};
+
+export type NavTab = "review" | "issues" | "milestones";
+
+export type IssueFilters = {
+  disposition: string;
+  severity: string;
+  provider: string;
+  milestone: string;
+  query: string;
+};
+
+export type CollabGateInput = {
+  scopeMode: ViewScope["mode"] | string;
+  pathname?: string;
+  locked?: boolean;
+  capabilities: Partial<ViewCapabilities>;
+};
+
+export function createDefaultIssueFilters(): IssueFilters {
+  return { disposition: "open", severity: "all", provider: "all", milestone: "all", query: "" };
+}
+
+/** OD-004: targeted, bundle, deeplink, or locked scopes never expose collaboration tabs. */
+export function isCollabScopeLocked(
+  input: Pick<CollabGateInput, "scopeMode" | "pathname" | "locked">,
+): boolean {
+  return (
+    input.scopeMode !== "all" ||
+    input.locked === true ||
+    (typeof input.pathname === "string" && input.pathname.startsWith("/p/"))
+  );
+}
+
+export function resolveCollabTabAllowed(
+  input: CollabGateInput & { tab: string },
+): boolean {
+  if (input.tab === "review") return true;
+  if (input.tab !== "issues" && input.tab !== "milestones") return false;
+  if (isCollabScopeLocked(input)) return false;
+  if (input.capabilities.collaboration === false) return false;
+  return input.tab === "issues"
+    ? input.capabilities.issues !== false
+    : input.capabilities.milestones !== false;
+}
+
+export function resolveNavigationTabs(input: CollabGateInput): NavTab[] {
+  const tabs: NavTab[] = ["review"];
+  if (
+    !isCollabScopeLocked(input) &&
+    input.capabilities.collaboration !== false &&
+    input.capabilities.issues !== false &&
+    input.capabilities.milestones !== false
+  ) {
+    tabs.push("issues", "milestones");
+  }
+  return tabs;
+}
+
+export function shouldLazyLoadCollab(
+  tab: string,
+  state: {
+    issuesLoaded?: boolean;
+    milestonesLoaded?: boolean;
+    issuesLoading?: boolean;
+    milestonesLoading?: boolean;
+    allowed?: boolean;
+  },
+): boolean {
+  if ((tab !== "issues" && tab !== "milestones") || state.allowed === false) return false;
+  const loaded = tab === "issues" ? state.issuesLoaded : state.milestonesLoaded;
+  const loading = tab === "issues" ? state.issuesLoading : state.milestonesLoading;
+  return !loaded && !loading;
+}
+
+export function planCollabTabSwitch(
+  input: CollabGateInput & {
+    tab: string;
+    issuesLoaded?: boolean;
+    milestonesLoaded?: boolean;
+    issuesLoading?: boolean;
+    milestonesLoading?: boolean;
+  },
+): { tab: NavTab; fetchIssues: boolean; fetchMilestones: boolean } {
+  const requested: NavTab =
+    input.tab === "issues" || input.tab === "milestones" ? input.tab : "review";
+  const allowed =
+    requested === "review" ||
+    (resolveCollabTabAllowed({ ...input, tab: requested }) &&
+      resolveNavigationTabs(input).includes(requested));
+  const nextTab: NavTab = allowed ? requested : "review";
+  return {
+    tab: nextTab,
+    fetchIssues: nextTab === "issues" && shouldLazyLoadCollab("issues", { ...input, allowed }),
+    fetchMilestones:
+      nextTab === "milestones" && shouldLazyLoadCollab("milestones", { ...input, allowed }),
+  };
+}
 
 export type DeeplinkRoute = {
   root: ViewRoot;
@@ -498,7 +602,7 @@ export function stripTokenFromSearch(pathname: string, search: string, hash = ""
 }
 
 export type BootPacketsOutcome =
-  | { kind: "api"; packets: ClientPacket[]; readOnly: boolean; scope: ViewScope }
+  | { kind: "api"; packets: ClientPacket[]; readOnly: boolean; scope: ViewScope; capabilities: ViewCapabilities }
   | { kind: "error"; refusal: ViewRefusal };
 
 function parseViewScope(raw: unknown): ViewScope {
@@ -509,8 +613,22 @@ function parseViewScope(raw: unknown): ViewScope {
         ? { mode: "target", bundleId: obj.bundleId, file: obj.file }
         : { mode: "target", bundleId: obj.bundleId };
     }
+    if (obj.mode === "bundle") return { mode: "bundle" };
   }
   return { mode: "all" };
+}
+
+function parseViewCapabilities(raw: unknown): ViewCapabilities {
+  const obj =
+    raw !== null && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+  const collaboration = obj.collaboration === true;
+  return {
+    collaboration,
+    issues: typeof obj.issues === "boolean" ? obj.issues : collaboration,
+    milestones: typeof obj.milestones === "boolean" ? obj.milestones : collaboration,
+  };
 }
 
 function refusalFromResponse(status: number, body: unknown, path: string): ViewRefusal {
@@ -560,6 +678,7 @@ export function parsePacketsResponse(status: number, ok: boolean, body: unknown)
     packets: packets as ClientPacket[],
     readOnly: typeof envelope?.readOnly === "boolean" ? envelope.readOnly : false,
     scope: parseViewScope(envelope?.scope),
+    capabilities: parseViewCapabilities(envelope?.capabilities),
   };
 }
 

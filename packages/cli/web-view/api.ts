@@ -6,7 +6,65 @@ import type {
 } from "../../engine/src/domains/view/types";
 import { decisionListsFromResponse } from "./decisions";
 import { bootFailureRefusal, parsePacketsResponse, type BootPacketsOutcome } from "./state";
-import type { DecisionItem } from "./types";
+import type {
+  CollabIssue,
+  CollabIssueDetail,
+  CollabMilestone,
+  CollabMilestoneIssue,
+  DecisionItem,
+} from "./types";
+
+export type IssuesQueryParams = {
+  disposition?: string;
+  kind?: string;
+  severity?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+};
+
+export type LoadIssuesOutcome =
+  | {
+      ok: true;
+      available: true;
+      items: CollabIssue[];
+      total: number;
+      storeRevision?: number;
+    }
+  | { ok: true; available: false; items: []; total: 0 }
+  | { ok: false; status: number; error?: string };
+
+export type LoadIssueDetailOutcome =
+  | { ok: true; available: true; issue: CollabIssueDetail }
+  | { ok: true; available: false }
+  | { ok: false; status: number; error?: string };
+
+export type LoadMilestonesOutcome =
+  | {
+      ok: true;
+      available: true;
+      milestones: CollabMilestone[];
+      issues: CollabMilestoneIssue[];
+      unassignedIssues: number;
+    }
+  | { ok: true; available: false; milestones: []; issues: []; unassignedIssues: 0 }
+  | { ok: false; status: number; error?: string };
+
+export function buildIssuesPath(params: IssuesQueryParams = {}): string {
+  const query = new URLSearchParams();
+  for (const key of ["disposition", "kind", "severity", "q"] as const) {
+    const value = params[key]?.trim();
+    if (value && !(key !== "q" && value === "all")) query.set(key, value);
+  }
+  for (const key of ["limit", "offset"] as const) {
+    const value = params[key];
+    if (typeof value === "number" && Number.isInteger(value) && value >= 0 && (key === "offset" || value >= 1)) {
+      query.set(key, String(value));
+    }
+  }
+  const search = query.toString();
+  return search ? `/api/issues?${search}` : "/api/issues";
+}
 
 export const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
 
@@ -157,6 +215,67 @@ export async function loadDocument(root: ViewRoot, relPath: string): Promise<Loa
       status: 0,
       error: error instanceof Error ? error.message : String(error),
     };
+  }
+}
+
+function errorMessageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function loadIssues(params: IssuesQueryParams = {}): Promise<LoadIssuesOutcome> {
+  try {
+    const res = await fetchWithTimeout(buildIssuesPath(params));
+    const body = await res.json().catch(() => null);
+    if (!res.ok) return { ok: false, status: res.status };
+    if (!body || body.available !== true || !Array.isArray(body.items)) {
+      return { ok: true, available: false, items: [], total: 0 };
+    }
+    return {
+      ok: true,
+      available: true,
+      items: body.items as CollabIssue[],
+      total: typeof body.total === "number" ? body.total : body.items.length,
+      ...(typeof body.storeRevision === "number" ? { storeRevision: body.storeRevision } : {}),
+    };
+  } catch (error) {
+    return { ok: false, status: 0, error: errorMessageOf(error) };
+  }
+}
+
+export async function loadIssueDetail(id: string): Promise<LoadIssueDetailOutcome> {
+  if (!id || id === "." || id === ".." || /[/\\\u0000]/.test(id)) {
+    return { ok: false, status: 400, error: "invalid issue id" };
+  }
+  try {
+    const res = await fetchWithTimeout(`/api/issues/${encodeURIComponent(id)}`);
+    const body = await res.json().catch(() => null);
+    if (!res.ok) return { ok: false, status: res.status };
+    if (!body || body.available !== true || !body.issue || typeof body.issue !== "object") {
+      return { ok: true, available: false };
+    }
+    return { ok: true, available: true, issue: body.issue as CollabIssueDetail };
+  } catch (error) {
+    return { ok: false, status: 0, error: errorMessageOf(error) };
+  }
+}
+
+export async function loadMilestones(): Promise<LoadMilestonesOutcome> {
+  try {
+    const res = await fetchWithTimeout("/api/milestones");
+    const body = await res.json().catch(() => null);
+    if (!res.ok) return { ok: false, status: res.status };
+    if (!body || body.available !== true || !Array.isArray(body.milestones)) {
+      return { ok: true, available: false, milestones: [], issues: [], unassignedIssues: 0 };
+    }
+    return {
+      ok: true,
+      available: true,
+      milestones: body.milestones as CollabMilestone[],
+      issues: Array.isArray(body.issues) ? (body.issues as CollabMilestoneIssue[]) : [],
+      unassignedIssues: typeof body.unassignedIssues === "number" ? body.unassignedIssues : 0,
+    };
+  } catch (error) {
+    return { ok: false, status: 0, error: errorMessageOf(error) };
   }
 }
 

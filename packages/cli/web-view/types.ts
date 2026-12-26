@@ -6,7 +6,16 @@ import type {
   ViewRoot,
 } from "../../engine/src/domains/view/types";
 import type { ClientPacket } from "../../commands/src/view/decisions";
-import type { DeeplinkRoute, PacketFilter, ProtoWidth, ReviewPin, ViewScope } from "./state";
+import type {
+  DeeplinkRoute,
+  IssueFilters,
+  NavTab,
+  PacketFilter,
+  ProtoWidth,
+  ReviewPin,
+  ViewCapabilities,
+  ViewScope,
+} from "./state";
 import type { Locale } from "./locale";
 
 export type PacketItem = ClientPacket & {
@@ -83,6 +92,67 @@ type PinDraft = {
 
 export type PopoverId = "sse" | "tools" | "shortcuts" | null;
 
+export type CollabIssue = {
+  id: string;
+  title: string;
+  kind?: string;
+  severity: string;
+  disposition: string;
+  milestoneId?: string | null;
+  provider?: string;
+  impact?: string;
+  acceptance?: string;
+  issueRef?: string;
+  nativeStatus?: string;
+};
+
+export type CollabIssueDetail = CollabIssue & {
+  impact: string;
+  acceptance: string;
+  provider: string;
+};
+
+export type CollabMilestone = {
+  milestoneId: string;
+  name: string;
+  status?: string;
+  effortSessions?: number | null;
+  totalIssues: number;
+  openIssues: number;
+  resolvedIssues: number;
+};
+
+export type CollabMilestoneIssue = {
+  id: string;
+  title: string;
+  milestoneId: string;
+  disposition?: string;
+};
+
+export type CollabViewState = {
+  navTab: NavTab;
+  embedMode: "sidebar" | "panel" | null;
+  lockedScope: boolean;
+  capabilities: ViewCapabilities;
+  collabIssues: CollabIssue[];
+  collabMilestones: CollabMilestone[];
+  milestoneIssues: CollabMilestoneIssue[];
+  unassignedIssues: number;
+  issueFilters: IssueFilters;
+  issuesLoaded: boolean;
+  issuesLoadedKey: string | null;
+  issuesLoading: boolean;
+  issuesAvailable: boolean | null;
+  issuesTotal: number;
+  milestonesLoaded: boolean;
+  milestonesLoading: boolean;
+  milestonesAvailable: boolean | null;
+  issueDetail: Record<string, CollabIssueDetail>;
+  expandedIssueId: string | null;
+  issueDetailLoadingId: string | null;
+  issueDetailFailedIds: Set<string>;
+};
+
 export type AppState = {
   locale: Locale;
   theme: "light" | "dark";
@@ -148,4 +218,6 @@ export type AppState = {
   copyLinkActive: boolean;
   copyOrcheActive: boolean;
   toastMessage: string | null;
-};
+} & Partial<CollabViewState>;
+
+export type WorkbenchAppState = AppState & CollabViewState;

@@ -9,6 +9,9 @@ import {
   connectEvents,
   loadDecisions,
   loadDocument,
+  loadIssueDetail,
+  loadIssues,
+  loadMilestones,
   postDecision,
   type SseController,
 } from "./api";
@@ -22,6 +25,7 @@ import {
   supersedeDecision,
 } from "./decisions";
 import { renderDecisionDock, placeDockShell } from "./decision-dock";
+import { ISSUE_DISPOSITION_OPTIONS, renderIssuesPanel } from "./issues-panel";
 import {
   $,
   autoGrowTextarea,
@@ -36,6 +40,8 @@ import {
   trapFocus,
 } from "./dom";
 import { dictionaries, formatCount, resolveSessionLocale, saveLocale, type Locale } from "./locale";
+import { renderNavigationSeg } from "./navigation";
+import { renderMilestonesPanel } from "./milestones-panel";
 import { applyDecisionRefresh, parseViewLinkHref } from "./prototype";
 import { renderSidebar } from "./sidebar";
 import { renderDocumentCardHtml, renderMarkdownPane } from "./stage-doc";
@@ -60,6 +66,7 @@ import {
   buildPendingInboxItems,
   clearPins,
   computeSpotlightState,
+  createDefaultIssueFilters,
   filterPackets,
   filterPinsForPacket,
   filterVisiblePacketFiles,
@@ -70,17 +77,29 @@ import {
   nextPendingDecision,
   parseDeeplinkLocation,
   pickArtifactFirstFile,
+  planCollabTabSwitch,
   reconcileViewRefresh,
   removePin,
   resolveExpandSidebarForBundle,
   resolveInitialTheme,
+  resolveCollabTabAllowed,
+  resolveNavigationTabs,
   shouldShowBackToAll,
   stripTokenFromSearch,
+  type NavTab,
   type PacketFilter,
   type ParsedDeeplinkLocation,
   type ProtoWidth,
 } from "./state";
-import type { AppState, DecisionItem, PacketItem, PopoverId, RootFilter, SplitMode } from "./types";
+import type {
+  CollabIssue,
+  DecisionItem,
+  PacketItem,
+  PopoverId,
+  RootFilter,
+  SplitMode,
+  WorkbenchAppState,
+} from "./types";
 
 const THEME_KEY = "mstar-view-theme";
 const AUTO_REFRESH_KEY = "mstar-view-auto-refresh";
@@ -104,7 +123,7 @@ for (const pin of initialPins) {
   }
 }
 
-const state: AppState = {
+const state: WorkbenchAppState = {
   locale: "en",
   theme: "light",
   packets: [],
@@ -166,6 +185,27 @@ const state: AppState = {
   scope: { mode: "all" },
   route: null,
   scopeLocked: false,
+  navTab: "review",
+  embedMode: null,
+  lockedScope: false,
+  capabilities: { collaboration: false, issues: false, milestones: false },
+  collabIssues: [],
+  collabMilestones: [],
+  milestoneIssues: [],
+  unassignedIssues: 0,
+  issueFilters: createDefaultIssueFilters(),
+  issuesLoaded: false,
+  issuesLoadedKey: null,
+  issuesLoading: false,
+  issuesAvailable: null,
+  issuesTotal: 0,
+  milestonesLoaded: false,
+  milestonesLoading: false,
+  milestonesAvailable: null,
+  issueDetail: {},
+  expandedIssueId: null,
+  issueDetailLoadingId: null,
+  issueDetailFailedIds: new Set(),
   copyLinkActive: false,
   copyOrcheActive: false,
   toastMessage: null,
@@ -178,6 +218,211 @@ let copyLinkTimer: ReturnType<typeof setTimeout> | undefined;
 let copyOrcheTimer: ReturnType<typeof setTimeout> | undefined;
 let curtainDragging = false;
 let lastFocusBeforeOverlay: HTMLElement | null = null;
+let issuesFetchSeq = 0;
+let loadingIssuesKey: string | null = null;
+let navSegHtmlCache = "";
+
+type CachedIssuePage = { items: CollabIssue[]; total: number };
+const issuesPageCache = new Map<string, CachedIssuePage>();
+
+function navGateInput() {
+  return {
+    scopeMode: state.scope.mode,
+    pathname: window.location.pathname,
+    locked: state.lockedScope || state.scopeLocked,
+    capabilities: state.capabilities,
+  };
+}
+
+function allowedNavTabs(): NavTab[] {
+  return resolveNavigationTabs(navGateInput());
+}
+
+function isCollabTabAllowed(tab: "issues" | "milestones"): boolean {
+  return resolveCollabTabAllowed({ ...navGateInput(), tab }) && allowedNavTabs().includes(tab);
+}
+
+function currentIssueServerParams(): {
+  disposition?: string;
+  severity?: string;
+  limit: number;
+} {
+  const filters = state.issueFilters;
+  return {
+    ...(filters.disposition !== "all" ? { disposition: filters.disposition } : {}),
+    ...(filters.severity !== "all" ? { severity: filters.severity } : {}),
+    limit: 200,
+  };
+}
+
+function renderIssuesPane(): void {
+  const pane = $("pane-issues");
+  const active = document.activeElement as HTMLInputElement | null;
+  const filterKey = active && pane.contains(active) ? active.dataset.issueFilter : undefined;
+  const selStart = filterKey === "query" ? active?.selectionStart ?? null : null;
+  const selEnd = filterKey === "query" ? active?.selectionEnd ?? null : null;
+
+  pane.innerHTML = renderIssuesPanel({
+    locale: state.locale,
+    items: state.collabIssues,
+    total: state.issuesTotal,
+    filters: state.issueFilters,
+    expandedIssueId: state.expandedIssueId,
+    details: state.issueDetail,
+    detailLoadingId: state.issueDetailLoadingId,
+    detailFailedIds: state.issueDetailFailedIds,
+    available: state.issuesAvailable !== false,
+    loading: state.issuesLoading,
+    milestones: state.collabMilestones,
+  });
+
+  if (filterKey) {
+    const next = pane.querySelector<HTMLElement>(`[data-issue-filter="${filterKey}"]`);
+    if (next) {
+      next.focus();
+      if (next.tagName === "INPUT" && selStart !== null && selEnd !== null) {
+        (next as HTMLInputElement).setSelectionRange(selStart, selEnd);
+      }
+    }
+  }
+}
+
+function renderMilestonesPane(): void {
+  $("pane-milestones").innerHTML = renderMilestonesPanel({
+    locale: state.locale,
+    milestones: state.collabMilestones,
+    issues: state.milestoneIssues,
+    unassignedIssues: state.unassignedIssues,
+    available: state.milestonesAvailable !== false,
+    loading: state.milestonesLoading,
+    issuesTabAllowed: isCollabTabAllowed("issues"),
+  });
+}
+
+function applyIssuePageToState(page: CachedIssuePage, available: boolean, key: string): void {
+  state.collabIssues = page.items;
+  state.issuesTotal = page.total;
+  state.issuesAvailable = available;
+  state.issuesLoaded = true;
+  state.issuesLoadedKey = key;
+}
+
+async function ensureIssuesLoaded(force = false): Promise<void> {
+  if (!isCollabTabAllowed("issues") || !state.apiMode) return;
+  const params = currentIssueServerParams();
+  const key = JSON.stringify(params);
+  if (!force) {
+    const cached = issuesPageCache.get(key);
+    if (cached && state.issuesLoadedKey !== key) {
+      applyIssuePageToState(cached, true, key);
+      if (state.navTab === "issues") renderIssuesPane();
+      return;
+    }
+    if (state.issuesLoaded && state.issuesLoadedKey === key) return;
+    if (state.issuesLoading && loadingIssuesKey === key) return;
+  }
+
+  const seq = ++issuesFetchSeq;
+  state.issuesLoading = true;
+  loadingIssuesKey = key;
+  if (state.navTab === "issues") renderIssuesPane();
+
+  let page: CachedIssuePage | null = null;
+  if (params.disposition === undefined) {
+    const results = await Promise.all(
+      ISSUE_DISPOSITION_OPTIONS.filter((d) => d !== "all").map((disposition) =>
+        loadIssues({ ...params, disposition }),
+      ),
+    );
+    if (results.every((r) => r.ok && r.available)) {
+      const byId = new Map<string, CollabIssue>();
+      let total = 0;
+      for (const r of results) {
+        if (!r.ok || !r.available) continue;
+        total += r.total;
+        for (const item of r.items) byId.set(item.id, item);
+      }
+      page = { items: Array.from(byId.values()), total };
+    }
+  } else {
+    const result = await loadIssues(params);
+    if (result.ok && result.available) {
+      page = { items: result.items, total: result.total };
+    }
+  }
+
+  if (seq !== issuesFetchSeq) return;
+  state.issuesLoading = false;
+  if (loadingIssuesKey === key) loadingIssuesKey = null;
+
+  if (page) {
+    issuesPageCache.set(key, page);
+    applyIssuePageToState(page, true, key);
+  } else {
+    state.collabIssues = [];
+    state.issuesTotal = 0;
+    state.issuesAvailable = false;
+    state.issuesLoaded = true;
+    state.issuesLoadedKey = key;
+  }
+  if (state.navTab === "issues") renderIssuesPane();
+}
+
+async function ensureMilestonesLoaded(force = false): Promise<void> {
+  if (!isCollabTabAllowed("milestones") || !state.apiMode) return;
+  if (!force && (state.milestonesLoaded || state.milestonesLoading)) return;
+  state.milestonesLoading = true;
+  if (state.navTab === "milestones") renderMilestonesPane();
+
+  const result = await loadMilestones();
+  state.milestonesLoading = false;
+  state.milestonesLoaded = true;
+  if (result.ok && result.available) {
+    state.milestonesAvailable = true;
+    state.collabMilestones = result.milestones;
+    state.milestoneIssues = result.issues;
+    state.unassignedIssues = result.unassignedIssues;
+  } else {
+    state.milestonesAvailable = false;
+    state.collabMilestones = [];
+    state.milestoneIssues = [];
+    state.unassignedIssues = 0;
+  }
+  if (state.navTab === "milestones") renderMilestonesPane();
+}
+
+async function ensureIssueDetailLoaded(id: string): Promise<void> {
+  if (!id || state.issueDetail[id] || !isCollabTabAllowed("issues") || !state.apiMode) return;
+  state.issueDetailLoadingId = id;
+  if (state.navTab === "issues") renderIssuesPane();
+  const result = await loadIssueDetail(id);
+  if (state.issueDetailLoadingId === id) state.issueDetailLoadingId = null;
+  if (result.ok && result.available) {
+    state.issueDetail = { ...state.issueDetail, [id]: result.issue };
+    state.collabIssues = state.collabIssues.map((item) =>
+      item.id === id ? { ...item, provider: result.issue.provider } : item,
+    );
+    state.issueDetailFailedIds.delete(id);
+  } else {
+    state.issueDetailFailedIds.add(id);
+  }
+  if (state.navTab === "issues") renderIssuesPane();
+}
+
+function setNavTab(next: NavTab): void {
+  const plan = planCollabTabSwitch({
+    ...navGateInput(),
+    tab: next,
+    issuesLoaded: state.issuesLoaded,
+    milestonesLoaded: state.milestonesLoaded,
+    issuesLoading: state.issuesLoading,
+    milestonesLoading: state.milestonesLoading,
+  });
+  state.navTab = plan.tab;
+  renderAll();
+  if (plan.tab === "issues") void ensureIssuesLoaded();
+  if (plan.tab === "milestones") void ensureMilestonesLoaded();
+}
 
 function t(): Record<string, string> {
   return dictionaries[state.locale];
@@ -469,13 +714,47 @@ function renderChrome(): void {
   wb.dataset.compactTop = String(state.compactTop);
   wb.dataset.sidebarOpen = String(state.sidebarOpen);
   wb.dataset.zen = String(state.zenMode);
+  const navTabs = allowedNavTabs();
+  if (!navTabs.includes(state.navTab)) state.navTab = "review";
+  wb.dataset.navTab = state.navTab;
+
+  const reviewActive = state.navTab === "review";
+  const navSlot = $("topbar-mode-seg-slot");
+  const segHtml = renderNavigationSeg({
+    tabs: navTabs,
+    active: state.navTab,
+    mobile: state.compactTop,
+    locale: state.locale,
+  });
+  if (segHtml !== navSegHtmlCache) {
+    navSlot.innerHTML = segHtml;
+    navSlot.querySelector(".topbar-mode-seg")?.setAttribute("aria-label", dict.navModeAria);
+    navSegHtmlCache = segHtml;
+  }
+
+  const collabNote = $("collab-inline-note");
+  const showCollabNote =
+    reviewActive &&
+    state.scope.mode === "all" &&
+    !state.lockedScope &&
+    !state.scopeLocked &&
+    !window.location.pathname.startsWith("/p/") &&
+    state.capabilities.collaboration === false;
+  collabNote.hidden = !showCollabNote;
+  collabNote.textContent = showCollabNote ? dict.collabUnavailableNote : "";
+  $("pane-issues").setAttribute("aria-label", dict.navIssues);
+  $("pane-milestones").setAttribute("aria-label", dict.navMilestones);
+  $("topbar-tools-slot").hidden = !reviewActive;
+  $("crumbs").hidden = !reviewActive;
+  $("sidebar").hidden = !reviewActive;
 
   const sidebarToggle = $("sidebar-toggle");
+  sidebarToggle.hidden = !reviewActive;
   sidebarToggle.innerHTML = iconSvg("sidebar");
   sidebarToggle.setAttribute("aria-label", dict.sidebarToggle);
   sidebarToggle.setAttribute("title", dict.sidebarToggle);
   sidebarToggle.setAttribute("aria-expanded", String(state.sidebarOpen && !state.zenMode));
-  $("sidebar-backdrop").hidden = !(state.dockMode === "bottom" && state.sidebarOpen && !state.zenMode);
+  $("sidebar-backdrop").hidden = !(reviewActive && state.dockMode === "bottom" && state.sidebarOpen && !state.zenMode);
 
   $("crumbs").setAttribute("aria-label", dict.breadcrumbAria);
   if (state.adhocDoc) {
@@ -603,6 +882,21 @@ function renderStage(): void {
   evPane.hidden = state.stageView !== "evidence";
   histPane.hidden = state.stageView !== "history";
   refusalPane.hidden = state.stageView !== "refusal";
+  const issuesPane = $("pane-issues");
+  const milestonesPane = $("pane-milestones");
+
+  if (state.navTab !== "review") {
+    const issuesActive = state.navTab === "issues" && isCollabTabAllowed("issues");
+    const milestonesActive = state.navTab === "milestones" && isCollabTabAllowed("milestones");
+    issuesPane.hidden = !issuesActive;
+    milestonesPane.hidden = !milestonesActive;
+    if (issuesActive) renderIssuesPane();
+    if (milestonesActive) renderMilestonesPane();
+    renderProtoStage(state, pkt);
+    return;
+  }
+  issuesPane.hidden = true;
+  milestonesPane.hidden = true;
 
   if (state.stageView === "refusal" && state.refusal) {
     renderRefusalPane(state.refusal);
@@ -737,6 +1031,7 @@ function selectPacket(bundleId: string): void {
   state.adhocDoc = null;
   const pkt = state.packets.find((p) => p.bundleId === bundleId);
   if (!pkt) return;
+  state.navTab = "review";
   state.activePacketId = pkt.bundleId;
   state.slotP1Rel = null;
   state.slotP2Rel = null;
@@ -764,6 +1059,7 @@ async function selectFile(bundleId: string, relPath: string): Promise<void> {
   state.adhocDoc = null;
   const pkt = state.packets.find((p) => p.bundleId === bundleId) ?? activePacket();
   if (!pkt) return;
+  state.navTab = "review";
   state.activePacketId = pkt.bundleId;
   state.activeFileRel = relPath;
   state.pinDraft = null;
@@ -943,6 +1239,7 @@ async function refreshFromServer(): Promise<void> {
     state.packets = pOutcome.packets;
     state.readOnly = pOutcome.readOnly;
     state.scope = pOutcome.scope;
+    state.capabilities = pOutcome.capabilities;
   } else if (inFocusedMode() && pOutcome.refusal.status === 404) {
     state.packets = [];
     state.refusal = pOutcome.refusal;
@@ -1163,6 +1460,44 @@ function bindEvents(): void {
       window.location.href = "/";
       return;
     }
+    const navBtn = closest("[data-nav-tab]");
+    if (navBtn) {
+      setNavTab(navBtn.dataset.navTab as NavTab);
+      return;
+    }
+    const issueToggle = closest("[data-toggle-issue]");
+    if (issueToggle) {
+      const id = issueToggle.dataset.toggleIssue!;
+      state.expandedIssueId = state.expandedIssueId === id ? null : id;
+      renderIssuesPane();
+      if (state.expandedIssueId) void ensureIssueDetailLoaded(id);
+      return;
+    }
+    if (closest("[data-reset-issue-filters]")) {
+      state.issueFilters = createDefaultIssueFilters();
+      state.expandedIssueId = null;
+      renderIssuesPane();
+      void ensureIssuesLoaded();
+      return;
+    }
+    if (closest("[data-retry-issues]")) {
+      void ensureIssuesLoaded(true);
+      return;
+    }
+    if (closest("[data-retry-milestones]")) {
+      void ensureMilestonesLoaded(true);
+      return;
+    }
+    const milestoneIssuesBtn = closest("[data-milestone-issues]");
+    if (milestoneIssuesBtn && isCollabTabAllowed("issues")) {
+      state.issueFilters = {
+        ...state.issueFilters,
+        milestone: milestoneIssuesBtn.dataset.milestoneIssues!,
+        provider: "all",
+      };
+      setNavTab("issues");
+      return;
+    }
     if (closest("#sse-btn")) {
       setPopover("sse");
       return;
@@ -1231,12 +1566,14 @@ function bindEvents(): void {
       return;
     }
     if (closest("#owner-decisions-btn")) {
+      state.navTab = "review";
       state.stageView = "history";
       if (state.dockMode === "bottom") state.sidebarOpen = false;
       renderAll();
       return;
     }
     if (closest("[data-open-evidence-compare]")) {
+      state.navTab = "review";
       state.stageView = "evidence";
       const pkt = activePacket();
       if (pkt?.files.some((f) => f.kind === "image" && f.relPath === state.activeFileRel)) {
@@ -1296,6 +1633,7 @@ function bindEvents(): void {
       if (pkt) {
         syncProtoSlotsForPacket(state, pkt, protoRevBtn.dataset.protoRev!);
         state.activeFileRel = protoRevBtn.dataset.protoRev!;
+        state.navTab = "review";
         state.stageView = "proto";
         renderAll();
       }
@@ -1521,7 +1859,10 @@ function bindEvents(): void {
 
   document.addEventListener("input", (event) => {
     const el = event.target as HTMLInputElement | HTMLTextAreaElement;
-    if (el.id === "search-input") {
+    if (el.dataset.issueFilter === "query") {
+      state.issueFilters = { ...state.issueFilters, query: el.value };
+      renderIssuesPane();
+    } else if (el.id === "search-input") {
       setPacketFilter({ search: el.value });
       renderSidebar(state, activePacket());
     } else if (el.dataset.dNote) {
@@ -1542,6 +1883,13 @@ function bindEvents(): void {
 
   document.addEventListener("change", (event) => {
     const el = event.target as HTMLInputElement | HTMLSelectElement;
+    if (el.dataset.issueFilter && el.dataset.issueFilter !== "query") {
+      const key = el.dataset.issueFilter;
+      state.issueFilters = { ...state.issueFilters, [key]: el.value };
+      renderIssuesPane();
+      if (key === "disposition" || key === "severity") void ensureIssuesLoaded();
+      return;
+    }
     if (el.id === "split-doc-select") {
       state.splitDocRel = el.value;
       void ensureSplitMarkdown(activePacket());
@@ -1687,14 +2035,14 @@ function bindEvents(): void {
     if (key === "n") {
       event.preventDefault();
       jumpNextPending();
-    } else if (key === "/" && !inFocusedMode()) {
+    } else if (key === "/" && !inFocusedMode() && state.navTab === "review") {
       event.preventDefault();
       if (state.dockMode === "bottom") {
         state.sidebarOpen = true;
         renderChrome();
       }
       ($("search-input") as HTMLInputElement).focus();
-    } else if ((key === "j" || key === "k") && !inFocusedMode()) {
+    } else if ((key === "j" || key === "k") && !inFocusedMode() && state.navTab === "review") {
       const inbox = buildPendingInboxItems(
         state.packets,
         state.decisions,
@@ -1792,6 +2140,9 @@ async function boot(): Promise<void> {
   state.autoRefresh = localStore.getItem(AUTO_REFRESH_KEY) === "1";
 
   const loc = window.location;
+  const dataset = document.documentElement.dataset;
+  state.embedMode = dataset.msEmbed === "sidebar" || dataset.msEmbed === "panel" ? dataset.msEmbed : null;
+  state.lockedScope = loc.pathname.startsWith("/p/") || dataset.msLocked === "1";
   const parsedLoc = parseDeeplinkLocation(loc.pathname, loc.search);
   if (window.history?.replaceState) {
     const cleaned = stripTokenFromSearch(loc.pathname, loc.search, loc.hash ?? "");
@@ -1819,6 +2170,7 @@ async function boot(): Promise<void> {
     state.apiMode = true;
     state.readOnly = pOutcome.readOnly;
     state.scope = pOutcome.scope;
+    state.capabilities = pOutcome.capabilities;
     const dOutcome = await loadDecisions();
     if (dOutcome.ok) {
       state.decisions = dOutcome.all;
