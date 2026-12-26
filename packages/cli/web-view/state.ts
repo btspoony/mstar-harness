@@ -16,7 +16,7 @@ import {
   sortPrototypesByRank,
 } from "../../engine/src/domains/view/helpers";
 import type { ClientPacket } from "../../commands/src/view/decisions";
-import { detectLocale, type KeyValueStorage, type Locale } from "./locale";
+import { detectLocale, saveLocale, type KeyValueStorage, type Locale } from "./locale";
 import { classifyDecisionActionTone, isDecisionDecided, selectActiveReceipt } from "./decisions";
 import { buildQuickNotes, type QuickNotesReceiptInput } from "./quick-notes";
 import type { PacketDecisionStats, PinAnchor } from "./types";
@@ -984,6 +984,28 @@ export type EmbedBootResolution = {
   persistLocale: boolean;
 };
 
+export const THEME_STORAGE_KEY = "mstar-view-theme";
+
+/** Persist theme to host storage unless running inside an embed host. */
+export function applyThemePreference(input: {
+  embedMode: "sidebar" | "panel" | null;
+  storage: KeyValueStorage;
+  theme: "light" | "dark";
+}): void {
+  if (input.embedMode !== null) return;
+  input.storage.setItem(THEME_STORAGE_KEY, input.theme);
+}
+
+/** Persist locale to host storage unless running inside an embed host. */
+export function applyLocalePreference(input: {
+  embedMode: "sidebar" | "panel" | null;
+  storage: KeyValueStorage;
+  locale: Locale;
+}): void {
+  if (input.embedMode !== null) return;
+  saveLocale(input.storage, input.locale);
+}
+
 /** Resolve embed/full boot flags and host-inherited theme/locale without mutating storage. */
 export function resolveEmbedBoot(input: EmbedBootInput): EmbedBootResolution {
   const params = new URLSearchParams(input.search);
@@ -994,15 +1016,16 @@ export function resolveEmbedBoot(input: EmbedBootInput): EmbedBootResolution {
       : null;
   const queryTheme = params.get("theme");
   const queryLang = params.get("lang");
-  const theme =
-    queryTheme === "light" || queryTheme === "dark"
-      ? queryTheme
-      : resolveInitialTheme(input.savedTheme, input.prefersDark);
+  const savedLocale =
+    input.savedLocale === "zh" || input.savedLocale === "en" ? input.savedLocale : null;
   if (embedMode !== null) {
     return {
       fullPage,
       embedMode,
-      theme,
+      theme:
+        queryTheme === "light" || queryTheme === "dark"
+          ? queryTheme
+          : resolveInitialTheme(input.savedTheme, input.prefersDark),
       locale:
         queryLang === "zh" || queryLang === "en"
           ? queryLang
@@ -1013,16 +1036,32 @@ export function resolveEmbedBoot(input: EmbedBootInput): EmbedBootResolution {
       persistLocale: false,
     };
   }
+  if (fullPage) {
+    return {
+      fullPage,
+      embedMode: null,
+      theme:
+        queryTheme === "light" || queryTheme === "dark"
+          ? queryTheme
+          : resolveInitialTheme(input.savedTheme, input.prefersDark),
+      locale:
+        queryLang === "zh" || queryLang === "en"
+          ? queryLang
+          : input.dataset.msLang === "zh" || input.dataset.msLang === "en"
+            ? input.dataset.msLang
+            : savedLocale ?? detectLocale(input.autoLocale),
+      persistTheme: true,
+      persistLocale: true,
+    };
+  }
   return {
     fullPage,
     embedMode: null,
-    theme,
+    theme: resolveInitialTheme(input.savedTheme, input.prefersDark),
     locale:
       input.dataset.msLang === "zh" || input.dataset.msLang === "en"
         ? input.dataset.msLang
-        : input.savedLocale === "zh" || input.savedLocale === "en"
-          ? input.savedLocale
-          : detectLocale(input.autoLocale),
+        : savedLocale ?? detectLocale(input.autoLocale),
     persistTheme: true,
     persistLocale: true,
   };

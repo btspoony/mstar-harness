@@ -38,7 +38,7 @@ import {
   splitPair,
   trapFocus,
 } from "./dom";
-import { LOCALE_STORAGE_KEY, dictionaries, formatCount, saveLocale, type Locale } from "./locale";
+import { LOCALE_STORAGE_KEY, dictionaries, formatCount, type Locale } from "./locale";
 import { renderEmbedChrome, renderNavigationSeg } from "./navigation";
 import { renderMilestonesPanel } from "./milestones-panel";
 import { applyDecisionRefresh, parseViewLinkHref } from "./prototype";
@@ -58,9 +58,12 @@ import {
 } from "./stage-proto";
 import {
   SIDEBAR_PAGE_SIZE,
+  THEME_STORAGE_KEY,
   addPin,
   adjacentFilteredPacket,
+  applyLocalePreference,
   applyPacketFilterChange,
+  applyThemePreference,
   buildCanonicalPacketPath,
   buildPendingInboxItems,
   clearPins,
@@ -99,7 +102,6 @@ import type {
   WorkbenchAppState,
 } from "./types";
 
-const THEME_KEY = "mstar-view-theme";
 const AUTO_REFRESH_KEY = "mstar-view-auto-refresh";
 const SELF_WRITE_WINDOW_MS = 2_000;
 const PINS_STORAGE_KEY = "mstar-view-pins";
@@ -1418,14 +1420,9 @@ function bindEvents(): void {
       jumpNextPending();
       return;
     }
-    if (closest("#theme-toggle-btn")) {
+    if (closest("#theme-toggle-btn") || closest("[data-embed-theme-toggle]")) {
       state.theme = state.theme === "dark" ? "light" : "dark";
-      if (state.embedMode === null) localStore.setItem(THEME_KEY, state.theme);
-      renderChrome();
-      return;
-    }
-    if (closest("[data-embed-theme-toggle]")) {
-      state.theme = state.theme === "dark" ? "light" : "dark";
+      applyThemePreference({ embedMode: state.embedMode, storage: localStore, theme: state.theme });
       renderChrome();
       return;
     }
@@ -1502,7 +1499,7 @@ function bindEvents(): void {
     if (localeBtn) {
       const next = localeBtn.dataset.setLocale as Locale;
       state.locale = next;
-      if (state.embedMode === null) saveLocale(localStore, next);
+      applyLocalePreference({ embedMode: state.embedMode, storage: localStore, locale: next });
       renderAll();
       return;
     }
@@ -2054,7 +2051,7 @@ async function boot(): Promise<void> {
   const embedBoot = resolveEmbedBoot({
     search: loc.search,
     dataset,
-    savedTheme: localStore.getItem(THEME_KEY),
+    savedTheme: localStore.getItem(THEME_STORAGE_KEY),
     savedLocale: localStore.getItem(LOCALE_STORAGE_KEY),
     prefersDark,
     autoLocale: navigator.language || "en",

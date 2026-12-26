@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { assertOffline } from "./build";
-import { LOCALE_STORAGE_KEY, dictionaries, saveLocale } from "./locale";
+import { LOCALE_STORAGE_KEY, dictionaries } from "./locale";
 import { buildEmbedPopOutHref, renderEmbedChrome } from "./navigation";
 import {
   getProtoSlotMountCount,
@@ -11,7 +11,13 @@ import {
   shouldReuseIframeSlot,
   syncProtoSlotsForPacket,
 } from "./stage-proto";
-import { resolveEmbedBoot, resolveNavigationTabs } from "./state";
+import {
+  THEME_STORAGE_KEY,
+  applyLocalePreference,
+  applyThemePreference,
+  resolveEmbedBoot,
+  resolveNavigationTabs,
+} from "./state";
 import type { AppState, PacketItem } from "./types";
 
 const webViewDir = import.meta.dir;
@@ -126,17 +132,74 @@ describe("resolveEmbedBoot host inheritance and full-page resolution", () => {
     expect(enFallback.locale).toBe("en");
   });
 
-  test("?full=1 forces full page without embedMode even when data-ms-embed is set", () => {
+  test("?full=1 forces full page without embedMode and query theme/lang win over dataset and saved values", () => {
     const full = resolveEmbedBoot({
       ...base,
       search: "?full=1&theme=light&lang=zh",
-      dataset: { msEmbed: "sidebar" },
+      dataset: { msEmbed: "sidebar", msLang: "en" },
+      savedTheme: "dark",
+      savedLocale: "en",
+      prefersDark: true,
     });
-    expect(full.fullPage).toBe(true);
-    expect(full.embedMode).toBeNull();
-    expect(full.persistTheme).toBe(true);
-    expect(full.persistLocale).toBe(true);
+    expect(full).toEqual({
+      fullPage: true,
+      embedMode: null,
+      theme: "light",
+      locale: "zh",
+      persistTheme: true,
+      persistLocale: true,
+    });
 
+    const fullDark = resolveEmbedBoot({
+      ...base,
+      search: "?full=1&theme=dark&lang=en",
+      dataset: { msEmbed: "panel", msLang: "zh" },
+      savedTheme: "light",
+      savedLocale: "zh",
+    });
+    expect(fullDark.theme).toBe("dark");
+    expect(fullDark.locale).toBe("en");
+
+    const fullFallback = resolveEmbedBoot({
+      ...base,
+      search: "?full=1&theme=invalid&lang=fr",
+      dataset: { msEmbed: "sidebar", msLang: "zh" },
+      savedTheme: "dark",
+    });
+    expect(fullFallback.theme).toBe("dark");
+    expect(fullFallback.locale).toBe("zh");
+  });
+
+  test("ordinary non-embed ignores query theme/lang and keeps saved/dataset/OS resolution", () => {
+    const nonEmbedQuery = resolveEmbedBoot({
+      ...base,
+      search: "?theme=dark&lang=zh",
+      dataset: { msLang: "en" },
+      savedTheme: "light",
+      savedLocale: "en",
+      prefersDark: false,
+    });
+    expect(nonEmbedQuery).toMatchObject({
+      fullPage: false,
+      embedMode: null,
+      theme: "light",
+      locale: "en",
+    });
+
+    const nonEmbedOs = resolveEmbedBoot({
+      ...base,
+      search: "?theme=light&lang=en",
+      dataset: {},
+      savedTheme: null,
+      savedLocale: "zh",
+      prefersDark: true,
+      autoLocale: "zh-CN",
+    });
+    expect(nonEmbedOs.theme).toBe("dark");
+    expect(nonEmbedOs.locale).toBe("zh");
+  });
+
+  test("non-embed without query keeps original saved/dataset/OS resolution", () => {
     const nonEmbed = resolveEmbedBoot({ ...base, search: "", dataset: {} });
     expect(nonEmbed).toEqual({
       fullPage: false,
@@ -160,22 +223,41 @@ describe("resolveEmbedBoot host inheritance and full-page resolution", () => {
     expect(nonEmbedOs.locale).toBe("zh");
   });
 
-  test("embed mode never persists theme or locale preference to localStorage", () => {
-    const storage = memoryStorage({ "mstar-view-theme": "light", [LOCALE_STORAGE_KEY]: "en" });
-    const boot = resolveEmbedBoot({
-      search: "?theme=dark&lang=zh",
-      dataset: { msEmbed: "sidebar" },
-      savedTheme: storage.getItem("mstar-view-theme"),
-      savedLocale: storage.getItem(LOCALE_STORAGE_KEY),
-      prefersDark: false,
-      autoLocale: "en-US",
+  test("production preference helpers never persist theme or locale in embed mode", () => {
+    for (const embedMode of ["sidebar", "panel"] as const) {
+      const storage = memoryStorage({
+        [THEME_STORAGE_KEY]: "light",
+        [LOCALE_STORAGE_KEY]: "en",
+      });
+      const boot = resolveEmbedBoot({
+        search: "?theme=dark&lang=zh",
+        dataset: { msEmbed: embedMode },
+        savedTheme: storage.getItem(THEME_STORAGE_KEY),
+        savedLocale: storage.getItem(LOCALE_STORAGE_KEY),
+        prefersDark: false,
+        autoLocale: "en-US",
+      });
+      applyThemePreference({ embedMode: boot.embedMode, storage, theme: boot.theme });
+      applyLocalePreference({ embedMode: boot.embedMode, storage, locale: boot.locale });
+      expect(storage.writes).toEqual([]);
+      expect(storage.getItem(THEME_STORAGE_KEY)).toBe("light");
+      expect(storage.getItem(LOCALE_STORAGE_KEY)).toBe("en");
+    }
+  });
+
+  test("production preference helpers persist theme and locale outside embed mode", () => {
+    const storage = memoryStorage({
+      [THEME_STORAGE_KEY]: "light",
+      [LOCALE_STORAGE_KEY]: "en",
     });
-    const savedLocale = storage.getItem(LOCALE_STORAGE_KEY)!;
-    if (boot.persistLocale) saveLocale(storage, boot.locale);
-    if (boot.persistTheme) storage.setItem("mstar-view-theme", boot.theme);
-    expect(storage.writes).toEqual([]);
-    expect(storage.getItem("mstar-view-theme")).toBe("light");
-    expect(storage.getItem(LOCALE_STORAGE_KEY)).toBe(savedLocale);
+    applyThemePreference({ embedMode: null, storage, theme: "dark" });
+    applyLocalePreference({ embedMode: null, storage, locale: "zh" });
+    expect(storage.writes).toEqual([
+      [THEME_STORAGE_KEY, "dark"],
+      [LOCALE_STORAGE_KEY, "zh"],
+    ]);
+    expect(storage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+    expect(storage.getItem(LOCALE_STORAGE_KEY)).toBe("zh");
   });
 });
 
