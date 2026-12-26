@@ -26,6 +26,9 @@ export const BUNDLE_SCOPE_CONFLICT_RECOVERY =
   "Run mstar view serve --bundle <path> to serve a portable artifact bundle, or run mstar view serve --target <selector> --file <subPath> to open one packet; use either --bundle or --target/--file, not both.";
 const BUNDLE_MANIFEST_MISMATCH_MESSAGE = "unpacked artifact bundle manifest does not match the verified bundle manifest";
 const BUNDLE_UNPACK_FAILED_MESSAGE = "artifact bundle could not be unpacked into the temporary view directory";
+const BUNDLE_CLEANUP_FAILED_MESSAGE = "artifact bundle temporary directory could not be removed";
+const BUNDLE_CLEANUP_RECOVERY =
+  "Check write permissions on the system temporary directory and remove any leftover mstar-view-bundle-* directory, then rerun mstar view serve --bundle <path>.";
 
 function refuseFrameAncestors(message: string): FrameAncestorsResult {
   return { ok: false, message, recovery: FRAME_ANCESTORS_RECOVERY };
@@ -77,6 +80,7 @@ export type OpenedArtifactBundle = {
 
 export type OpenArtifactBundleDeps = Readonly<{
   unpack?: typeof unpackArtifactBundle;
+  removeDir?: (path: string) => void;
 }>;
 
 function bundleRefusalError(message: string, causeCode: string, recovery: string): Error {
@@ -102,7 +106,10 @@ function unpackedManifestMatches(verified: ArtifactManifest, raw: unknown): bool
     manifest.schemaVersion !== verified.schemaVersion ||
     manifest.bundleId !== verified.bundleId ||
     manifest.role !== verified.role ||
-    manifest.redacted !== verified.redacted
+    manifest.redacted !== verified.redacted ||
+    manifest.createdAt !== verified.createdAt ||
+    manifest.sourceRepo !== verified.sourceRepo ||
+    manifest.sourceRef !== verified.sourceRef
   ) {
     return false;
   }
@@ -161,8 +168,14 @@ export function openArtifactBundle(bundlePath: string, deps: OpenArtifactBundleD
     throw bundleRefusalError(message, causeCode, recovery);
   }
   let tempRoot: string | undefined;
+  const removeDir = deps.removeDir ?? ((path: string) => rmSync(path, { recursive: true, force: true }));
   const cleanup = (): void => {
-    if (tempRoot !== undefined) rmSync(tempRoot, { recursive: true, force: true });
+    if (tempRoot === undefined) return;
+    try {
+      removeDir(tempRoot);
+    } catch {
+      throw bundleRefusalError(BUNDLE_CLEANUP_FAILED_MESSAGE, "cleanup-failed", BUNDLE_CLEANUP_RECOVERY);
+    }
   };
   try {
     tempRoot = mkdtempSync(join(tmpdir(), "mstar-view-bundle-"));
@@ -189,7 +202,11 @@ export function openArtifactBundle(bundlePath: string, deps: OpenArtifactBundleD
     }
     return { roots, manifest: verified.manifest, cleanup };
   } catch (error) {
-    cleanup();
+    try {
+      cleanup();
+    } catch {
+      // Cleanup is best-effort on refusal paths; the original failure must win.
+    }
     if (error !== null && typeof error === "object" && "code" in error && error.code === "view.bundle-refused") {
       throw error;
     }

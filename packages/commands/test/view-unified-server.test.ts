@@ -2,7 +2,6 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -543,6 +542,81 @@ describe("artifact bundle mode", () => {
     expect(existsSync(tempRoot)).toBe(false);
   });
 
+  test("refuses and cleans up when unpacked manifest metadata differs from the verified manifest", () => {
+    const mutations: Array<{ fieldName: "createdAt" | "sourceRepo" | "sourceRef"; value: string }> = [
+      { fieldName: "createdAt", value: "2026-12-28T00:00:00.000Z" },
+      { fieldName: "sourceRepo", value: "other/repo" },
+      { fieldName: "sourceRef", value: "deadbeef" },
+    ];
+    for (const { fieldName, value } of mutations) {
+      const fixture = makeBundleFixture();
+      let tempRoot = "";
+      const error = refusalError(() =>
+        openArtifactBundle(fixture.bundlePath, {
+          unpack(bundlePath, outDir) {
+            const result = unpackArtifactBundle(bundlePath, outDir);
+            tempRoot = dirname(dirname(result.root));
+            const manifest = JSON.parse(readFileSync(result.manifestPath, "utf8")) as ArtifactManifest;
+            expect(manifest[fieldName]).not.toBe(value);
+            writeFileSync(result.manifestPath, `${JSON.stringify({ ...manifest, [fieldName]: value }, null, 2)}\n`, "utf8");
+            return result;
+          },
+        }),
+      );
+      expect(field(error, "code")).toBe("view.bundle-refused");
+      expect(field(error, "causeCode")).toBe("manifest-mismatch");
+      expect(String(field(error, "recovery"))).toContain("mstar artifact verify");
+      expect(error.message).not.toContain(fixture.root);
+      expect(tempRoot.length).toBeGreaterThan(0);
+      expect(existsSync(tempRoot)).toBe(false);
+    }
+  });
+
+  test("preserves the normalized refusal when refusal-path cleanup also fails", () => {
+    const fixture = makeBundleFixture();
+    let tempRoot = "";
+    const error = refusalError(() =>
+      openArtifactBundle(fixture.bundlePath, {
+        unpack(_bundlePath, outDir) {
+          tempRoot = dirname(dirname(outDir));
+          throw Object.assign(new Error(`EACCES: permission denied, mkdir '${outDir}'`), { code: "EACCES" });
+        },
+        removeDir() {
+          throw Object.assign(new Error("EACCES: permission denied, rm"), { code: "EACCES" });
+        },
+      }),
+    );
+    try {
+      expect(field(error, "code")).toBe("view.bundle-refused");
+      expect(field(error, "causeCode")).toBe("unpack-failed");
+      expect(String(field(error, "recovery"))).toContain("mstar artifact verify");
+      expect(error.message).not.toContain(fixture.root);
+      expect(error.message).not.toContain(tempRoot);
+    } finally {
+      if (tempRoot.length > 0) rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("wraps a cleanup-only failure in a safe bundle refusal", () => {
+    const fixture = makeBundleFixture();
+    const opened = openArtifactBundle(fixture.bundlePath, {
+      removeDir() {
+        throw Object.assign(new Error("EACCES: permission denied, rm"), { code: "EACCES" });
+      },
+    });
+    const tempRoot = dirname(opened.roots.evidence);
+    try {
+      const error = refusalError(() => opened.cleanup());
+      expect(field(error, "code")).toBe("view.bundle-refused");
+      expect(field(error, "causeCode")).toBe("cleanup-failed");
+      expect(String(field(error, "recovery")).length).toBeGreaterThan(0);
+      expect(error.message).not.toContain(tempRoot);
+      expect(error.message).not.toContain(fixture.root);
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   test("normalizes non-artifact unpack failures with a safe message and cleanup", () => {
     const fixture = makeBundleFixture();
     let tempRoot = "";
@@ -565,20 +639,18 @@ describe("artifact bundle mode", () => {
 
   test("normalizes temporary directory creation failures into a bundle refusal", () => {
     const fixture = makeBundleFixture();
-    const lockedTmp = realpathSync(mkdtempSync(join(tmpdir(), "mstar-view-locked-tmp-")));
-    cleanup.push(lockedTmp);
+    const blockedTmp = join(fixture.root, "tmp-is-a-file");
+    writeFileSync(blockedTmp, "not a directory\n", "utf8");
     const saved = process.env.TMPDIR;
-    process.env.TMPDIR = lockedTmp;
-    chmodSync(lockedTmp, 0o555);
+    process.env.TMPDIR = blockedTmp;
     try {
       const error = refusalError(() => openArtifactBundle(fixture.bundlePath));
       expect(field(error, "code")).toBe("view.bundle-refused");
       expect(field(error, "causeCode")).toBe("unpack-failed");
       expect(String(field(error, "recovery"))).toContain("mstar artifact verify");
-      expect(error.message).not.toContain(lockedTmp);
+      expect(error.message).not.toContain(blockedTmp);
       expect(error.message).not.toContain(fixture.root);
     } finally {
-      chmodSync(lockedTmp, 0o755);
       if (saved === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = saved;
     }

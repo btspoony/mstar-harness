@@ -1096,33 +1096,41 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
     let closing: Promise<void> | undefined;
     const close = (): Promise<void> => {
       if (closing) return closing;
-      closing = new Promise<void>((resolveClose) => {
-        hub.close();
-        for (const client of sseClients) {
-          try {
-            client.end();
-          } catch {
-          }
+      const { promise, resolve: resolveClose, reject: rejectClose } = Promise.withResolvers<void>();
+      closing = promise;
+      hub.close();
+      for (const client of sseClients) {
+        try {
+          client.end();
+        } catch {
         }
-        sseClients.clear();
-        const force = setTimeout(() => {
-          server.closeAllConnections?.();
-          for (const socket of sockets) socket.destroy();
-        }, CLOSE_DRAIN_MS);
-        force.unref?.();
-        server.close(() => {
-          clearTimeout(force);
+      }
+      sseClients.clear();
+      const force = setTimeout(() => {
+        server.closeAllConnections?.();
+        for (const socket of sockets) socket.destroy();
+      }, CLOSE_DRAIN_MS);
+      force.unref?.();
+      server.close(() => {
+        clearTimeout(force);
+        try {
           bundle?.cleanup();
           resolveClose();
-        });
-        server.closeIdleConnections?.();
+        } catch (error) {
+          rejectClose(error);
+        }
       });
+      server.closeIdleConnections?.();
       return closing;
     };
 
     return { url, port: actualPort, close };
   } catch (error) {
-    bundle?.cleanup();
+    try {
+      bundle?.cleanup();
+    } catch {
+      // Cleanup is best-effort on startup failure; the original failure must win.
+    }
     throw error;
   }
 }
