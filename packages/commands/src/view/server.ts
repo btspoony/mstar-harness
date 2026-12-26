@@ -34,6 +34,10 @@ import {
   openArtifactBundle,
   parseFrameAncestors,
   probeCollaboration,
+  readCollabIssueDetail,
+  readCollabIssues,
+  readCollabMilestones,
+  validateCollabQuery,
   type OpenedArtifactBundle,
 } from "./unified.js";
 import {
@@ -76,6 +80,16 @@ const VIEW_ROOT_NAMES = new Set<ViewRoot>(["notes", "iterations", "evidence"]);
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const TARGET_OUT_OF_SCOPE_RECOVERY =
   "restart mstar view serve with --target for that bundle, or omit --target to browse all packets";
+const SCOPE_ISSUES_DISABLED_RECOVERY =
+  "restart mstar view serve without --target, --file, or --bundle to browse Issues and Milestones across all packets";
+const COLLAB_METHOD_RECOVERY =
+  "reload the workbench page; the Issues and Milestones panels are read-only and only accept GET";
+const COLLAB_ISSUES_QUERY_RECOVERY =
+  "request /api/issues with only disposition, kind, severity, q, limit (1-200), or offset, then reload the workbench page";
+const COLLAB_MILESTONES_QUERY_RECOVERY =
+  "request /api/milestones without query parameters, then reload the workbench page";
+const COLLAB_ISSUE_ID_RECOVERY =
+  "request /api/issues/<id> with a single issue id such as I-000001, then reload the workbench page";
 
 export { encodeViewRelPath };
 
@@ -559,6 +573,69 @@ async function handlePackets(ctx: RequestContext): Promise<void> {
   sendJson(res, 200, { packets: selected.packets, readOnly: ctx.readOnly, scope, capabilities });
 }
 
+type CollabRoute = "issues" | "issue-detail" | "milestones";
+
+function searchParamsRecord(searchParams: URLSearchParams): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {};
+  for (const [key, value] of searchParams) {
+    if (out[key] === undefined) out[key] = value;
+  }
+  return out;
+}
+
+function parseIssueDetailId(pathname: string): { ok: true; id: string } | { ok: false } {
+  const raw = pathname.slice("/api/issues/".length);
+  if (raw.length === 0) return { ok: false };
+  let id: string;
+  try {
+    id = decodeURIComponent(raw);
+  } catch {
+    return { ok: false };
+  }
+  if (id.length === 0 || id === "." || id === ".." || id.includes("/") || id.includes("\\") || CONTROL_CHAR_RE.test(id)) {
+    return { ok: false };
+  }
+  return { ok: true, id };
+}
+
+async function handleCollabRead(ctx: RequestContext, route: CollabRoute, id?: string): Promise<void> {
+  const { res, url } = ctx;
+  const params = searchParamsRecord(url.searchParams);
+  const invalid = validateCollabQuery(route, params, id);
+  if (invalid !== null) {
+    const recovery =
+      route === "issues"
+        ? COLLAB_ISSUES_QUERY_RECOVERY
+        : route === "milestones"
+          ? COLLAB_MILESTONES_QUERY_RECOVERY
+          : COLLAB_ISSUE_ID_RECOVERY;
+    sendRefusal(res, makeRefusal(400, "view.invalid-query", url.pathname, invalid, recovery));
+    return;
+  }
+  if (route === "issues") {
+    const result = await readCollabIssues(ctx.harnessDir, params);
+    sendJson(
+      res,
+      200,
+      result.available ? { available: true, ...result.data } : { available: false, items: [], total: 0 },
+    );
+    return;
+  }
+  if (route === "issue-detail") {
+    const result = await readCollabIssueDetail(ctx.harnessDir, id ?? "");
+    sendJson(res, 200, result.available ? { available: true, issue: result.data } : { available: false, issue: null });
+    return;
+  }
+  const result = await readCollabMilestones(ctx.harnessDir);
+  sendJson(
+    res,
+    200,
+    result.available
+      ? { available: true, ...result.data }
+      : { available: false, milestones: [], issues: [], unassignedIssues: 0 },
+  );
+}
+
 async function handlePostDecision(ctx: RequestContext): Promise<void> {
   const { req, res } = ctx;
   const capped = await readBodyCapped(req, MAX_BODY_BYTES);
@@ -931,6 +1008,58 @@ function createViewHandler(
           return;
         }
         sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET and POST are allowed for decisions", "reload the workbench page"));
+        return;
+      }
+      if (pathname === "/api/issues" || pathname.startsWith("/api/issues/") || pathname === "/api/milestones") {
+        if (method !== "GET") {
+          sendRefusal(
+            res,
+            makeRefusal(403, "view.method-not-allowed", pathname, "only GET is allowed for collaboration reads", COLLAB_METHOD_RECOVERY),
+          );
+          return;
+        }
+        if (ctx.targetLock !== undefined || ctx.bundleManifest !== undefined) {
+          sendRefusal(
+            res,
+            makeRefusal(
+              403,
+              "view.scope-issues-disabled",
+              pathname,
+              "target or bundle scope never loads Issues and Milestones",
+              SCOPE_ISSUES_DISABLED_RECOVERY,
+            ),
+          );
+          return;
+        }
+        if (pathname === "/api/issues") {
+          void handleCollabRead(ctx, "issues").catch(() => {
+            sendInternalError(res, pathname);
+          });
+          return;
+        }
+        if (pathname === "/api/milestones") {
+          void handleCollabRead(ctx, "milestones").catch(() => {
+            sendInternalError(res, pathname);
+          });
+          return;
+        }
+        const parsedId = parseIssueDetailId(pathname);
+        if (!parsedId.ok) {
+          sendRefusal(
+            res,
+            makeRefusal(
+              400,
+              "view.invalid-request",
+              pathname,
+              "issue id must be a single non-empty path segment",
+              COLLAB_ISSUE_ID_RECOVERY,
+            ),
+          );
+          return;
+        }
+        void handleCollabRead(ctx, "issue-detail", parsedId.id).catch(() => {
+          sendInternalError(res, pathname);
+        });
         return;
       }
       if (pathname === "/api/document") {

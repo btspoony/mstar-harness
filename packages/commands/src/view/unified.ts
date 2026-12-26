@@ -8,6 +8,12 @@ import {
   verifyArtifactBundle,
   type ArtifactManifest,
 } from "@mstar-harness/engine/artifact";
+import {
+  dashboardFailure,
+  dashboardFilters,
+  readDashboardView,
+  type DashboardViewData,
+} from "@mstar-harness/engine/application";
 import { resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
 import type { ViewRoots } from "@mstar-harness/engine/view";
 
@@ -235,4 +241,72 @@ export async function probeCollaboration(harnessDir: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export type CollabReadResult<T> =
+  | { available: true; data: T }
+  | { available: false; failure?: { code: string; message: string } };
+
+export type CollabIssuePage = DashboardViewData["issues"];
+export type CollabIssueDetail = DashboardViewData["issue-detail"];
+export type CollabMilestoneRead = DashboardViewData["milestones"];
+
+/**
+ * Validate raw query parameters against the engine's dashboard filter contract
+ * without touching the store. Returns the sanitized refusal message when the
+ * request is invalid.
+ */
+export function validateCollabQuery(
+  view: "issues" | "issue-detail" | "milestones",
+  params: Record<string, string | undefined> = {},
+  id?: string,
+): string | null {
+  try {
+    dashboardFilters(view, params, id);
+    return null;
+  } catch (error) {
+    return dashboardFailure(error).message;
+  }
+}
+
+async function readCollab<T>(
+  harnessDir: string,
+  read: () => Promise<T>,
+): Promise<CollabReadResult<T>> {
+  if (!(await probeCollaboration(harnessDir))) return { available: false };
+  try {
+    return { available: true, data: await read() };
+  } catch (error) {
+    return { available: false, failure: dashboardFailure(error) };
+  }
+}
+
+export function readCollabIssues(
+  harnessDir: string,
+  params: Record<string, string | undefined> = {},
+): Promise<CollabReadResult<CollabIssuePage>> {
+  return readCollab(
+    harnessDir,
+    async () =>
+      (await readDashboardView({ context: { harnessDir }, view: "issues", params })).data as CollabIssuePage,
+  );
+}
+
+export function readCollabIssueDetail(
+  harnessDir: string,
+  id: string,
+): Promise<CollabReadResult<CollabIssueDetail>> {
+  return readCollab(
+    harnessDir,
+    async () =>
+      (await readDashboardView({ context: { harnessDir }, view: "issue-detail", id })).data as CollabIssueDetail,
+  );
+}
+
+export function readCollabMilestones(harnessDir: string): Promise<CollabReadResult<CollabMilestoneRead>> {
+  return readCollab(
+    harnessDir,
+    async () =>
+      (await readDashboardView({ context: { harnessDir }, view: "milestones" })).data as CollabMilestoneRead,
+  );
 }
