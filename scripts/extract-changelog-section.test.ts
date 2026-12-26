@@ -110,7 +110,7 @@ describe("CLI", () => {
     return body(dir).finally(() => rmSync(dir, { recursive: true, force: true }));
   }
 
-  test("--max-bytes caps stdout, and each invalid cap names its cause and recovery", { timeout: 30_000 }, async () => {
+  test("--max-bytes caps stdout, and each invalid cap names its cause and recovery", async () => {
     const bullets = Array.from({ length: 400 }, (_value, index) => `- bullet ${index}`).join("\n");
 
     await withDir(`# Changelog\n\n## [9.9.9]\n\n${bullets}\n`, async (dir) => {
@@ -138,9 +138,9 @@ describe("CLI", () => {
         );
       }
     });
-  });
+  }, { timeout: 30_000 });
 
-  test("every refusal names its own cause and recovery", { timeout: 30_000 }, async () => {
+  test("every refusal names its own cause and recovery", async () => {
     const absent = "# Changelog\n\n## [1.0.0]\n\n- old bullet\n";
 
     // No version: refused before the cap check and before CHANGELOG.md is read.

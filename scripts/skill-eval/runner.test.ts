@@ -7,7 +7,6 @@ import {
   canonicalJson,
   computeConfigHash,
   prepareManifest,
-  sha256Hex,
   type DecisionRecordSpec,
   type EvalManifest,
   type ExecArgv,

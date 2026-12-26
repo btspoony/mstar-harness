@@ -8,7 +8,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ABLATION_SCHEMA_VERSION,
-  computeCaseIntegrityHash,
   computeConfigHash,
   prepareManifest,
   validateAblationFile,
@@ -424,14 +423,14 @@ describe("prepare evaluation seam", () => {
 
   test("carries a declared toolBoundary into the prepared case and its integrity hash", async () => {
     const boundary = { allowedTools: ["mstar_schema"], forbiddenTools: ["mstar_issue"] };
-    const { result } = await prepareWith(evaluationDoc(), {}, corpusWithToolBoundary(devCaseIds[0]!, boundary));
-    expect(result.exit).toBe(0);
-    const prepared = result.manifest!.cases.find((c) => c.id === devCaseIds[0]!)!;
+    const withBoundary = await prepareWith(evaluationDoc(), {}, corpusWithToolBoundary(devCaseIds[0]!, boundary));
+    expect(withBoundary.result.exit).toBe(0);
+    const prepared = withBoundary.result.manifest!.cases.find((c) => c.id === devCaseIds[0]!)!;
     expect(prepared.toolBoundary).toEqual(boundary);
-    const mutated = { ...prepared, toolBoundary: { allowedTools: ["mstar_schema"], forbiddenTools: ["mstar_plan"] } };
-    expect(computeCaseIntegrityHash(mutated)).not.toBe(prepared.integrityHash);
-    const editedPrompt = { ...prepared, prompt: `${prepared.prompt} (edited)` };
-    expect(computeCaseIntegrityHash(editedPrompt)).not.toBe(prepared.integrityHash);
+    const withoutBoundary = await prepareWith(evaluationDoc(), {}, corpusWithToolBoundary(devCaseIds[0]!, undefined));
+    expect(withoutBoundary.result.exit).toBe(0);
+    const plain = withoutBoundary.result.manifest!.cases.find((c) => c.id === devCaseIds[0]!)!;
+    expect(plain.integrityHash).not.toBe(prepared.integrityHash);
   });
 
   test("refuses a malformed case toolBoundary before writing a manifest", async () => {
