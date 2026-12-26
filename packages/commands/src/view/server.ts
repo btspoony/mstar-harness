@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import type { Socket } from "node:net";
+import type { ArtifactManifest } from "@mstar-harness/engine/artifact";
 import { resolveHarnessDir, resolveLanguagePreferences } from "@mstar-harness/engine/kernel";
 import {
   buildViewDeeplinkPath,
@@ -27,6 +28,7 @@ import {
 } from "./decisions.js";
 import { createViewEventHub, type ViewEventHub } from "./events.js";
 import { resolveBindAddress } from "./network.js";
+import { openArtifactBundle, parseFrameAncestors, probeCollaboration, type OpenedArtifactBundle } from "./unified.js";
 import {
   createSession,
   isAllowedHost,
@@ -48,6 +50,9 @@ export type StartViewOptions = {
   trustProxy?: boolean;
   target?: string;
   file?: string;
+  embed?: "sidebar" | "panel";
+  frameAncestors?: readonly string[];
+  bundle?: string;
   userHome?: string;
   env?: Record<string, string | undefined>;
 };
@@ -219,6 +224,10 @@ const WORKBENCH_CSP =
 const SANDBOX_CSP =
   "sandbox allow-scripts; default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'self'";
 
+function workbenchCsp(frameAncestors: string): string {
+  return WORKBENCH_CSP.replace("frame-ancestors 'none'", `frame-ancestors ${frameAncestors}`);
+}
+
 function cookieNameFor(port: number): string {
   return `mstar-view-session-${port}`;
 }
@@ -351,13 +360,19 @@ function decodeSegmentPath(raw: string): string | null {
   }
 }
 
-function htmlShell(session: ViewSession, lang: StartViewOptions["lang"]): string {
+function htmlShell(
+  session: ViewSession,
+  lang: StartViewOptions["lang"],
+  shell: { embed?: "sidebar" | "panel"; locked: boolean },
+): string {
   const mode = lang === "zh" || lang === "en" ? lang : "auto";
+  const embedAttr = shell.embed !== undefined ? ` data-ms-embed="${shell.embed}"` : "";
+  const lockedAttr = shell.locked ? ' data-ms-locked="1"' : "";
   let html = viewHtml.replace(/<html\b([^>]*)>/, (_whole, attrs: string) => {
     let nextAttrs = attrs;
     if (mode === "en") nextAttrs = attrs.replace(/lang="[^"]*"/, 'lang="en"');
     if (mode === "zh") nextAttrs = attrs.replace(/lang="[^"]*"/, 'lang="zh-CN"');
-    return `<html${nextAttrs} data-ms-lang="${mode}" data-csrf="${session.csrf}">`;
+    return `<html${nextAttrs} data-ms-lang="${mode}" data-csrf="${session.csrf}"${embedAttr}${lockedAttr}>`;
   });
   if (!html.includes('data-csrf="')) {
     html = html.replace("<head>", `<head><meta name="csrf-token" content="${session.csrf}" />`);
@@ -376,6 +391,10 @@ type RequestContext = {
   roots: ViewRoots;
   readOnly: boolean;
   lang: StartViewOptions["lang"];
+  harnessDir: string;
+  embed: StartViewOptions["embed"];
+  frameAncestors: string;
+  bundleManifest: ArtifactManifest | undefined;
   targetLock: TargetLock | undefined;
   catalog: PacketCatalogCache;
 };
@@ -502,6 +521,35 @@ function handleViewAsset(ctx: RequestContext): void {
     }),
   );
   res.end(bytes);
+}
+
+async function handlePackets(ctx: RequestContext): Promise<void> {
+  const { res } = ctx;
+  const selected = ctx.targetLock
+    ? selectLockedTarget(ctx, ctx.targetLock)
+    : selectViewTarget(ctx.catalog.get(), undefined);
+  if (!selected.ok) {
+    sendRefusal(res, selected.refusal);
+    return;
+  }
+  const bundleMode = ctx.bundleManifest !== undefined;
+  const scope = ctx.targetLock
+    ? {
+        mode: "target" as const,
+        bundleId: ctx.targetLock.bundleId,
+        ...(ctx.targetLock.initialFile !== undefined ? { file: ctx.targetLock.initialFile } : {}),
+      }
+    : bundleMode
+      ? { mode: "bundle" as const }
+      : { mode: "all" as const };
+  const collaboration = bundleMode ? false : await probeCollaboration(ctx.harnessDir);
+  const scoped = ctx.targetLock !== undefined || bundleMode;
+  const capabilities = {
+    collaboration,
+    issues: scoped ? false : collaboration,
+    milestones: scoped ? false : collaboration,
+  };
+  sendJson(res, 200, { packets: selected.packets, readOnly: ctx.readOnly, scope, capabilities });
 }
 
 async function handlePostDecision(ctx: RequestContext): Promise<void> {
@@ -643,6 +691,9 @@ function createViewHandler(
   hub: ViewEventHub,
   sseClients: Set<ServerResponse>,
   catalog: PacketCatalogCache,
+  harnessDir: string,
+  frameAncestors: string,
+  bundleManifest: ArtifactManifest | undefined,
 ): (req: IncomingMessage, res: ServerResponse) => void {
   const trustProxy = options.trustProxy === true;
   const cookieName = cookieNameFor(port);
@@ -670,6 +721,10 @@ function createViewHandler(
       roots,
       readOnly: options.readOnly === true,
       lang: options.lang ?? "auto",
+      harnessDir,
+      embed: options.embed,
+      frameAncestors,
+      bundleManifest,
       targetLock,
       catalog,
     };
@@ -717,7 +772,14 @@ function createViewHandler(
         res.end();
         return;
       }
-      sendText(res, 200, "text/html; charset=utf-8", htmlShell(session, ctx.lang), { "content-security-policy": WORKBENCH_CSP });
+      const full = url.searchParams.get("full") === "1";
+      sendText(
+        res,
+        200,
+        "text/html; charset=utf-8",
+        htmlShell(session, ctx.lang, { ...(full || ctx.embed === undefined ? {} : { embed: ctx.embed }), locked: false }),
+        { "content-security-policy": workbenchCsp(ctx.frameAncestors) },
+      );
       return;
     }
 
@@ -756,7 +818,14 @@ function createViewHandler(
         sendRefusal(res, makeRefusal(403, "view.auth-required", pathname, "a valid workbench session cookie is required", "open the exact URL printed at startup to start a session"));
         return;
       }
-      sendText(res, 200, "text/html; charset=utf-8", htmlShell(session, ctx.lang), { "content-security-policy": WORKBENCH_CSP });
+      const full = url.searchParams.get("full") === "1";
+      sendText(
+        res,
+        200,
+        "text/html; charset=utf-8",
+        htmlShell(session, ctx.lang, { ...(full || ctx.embed === undefined ? {} : { embed: ctx.embed }), locked: true }),
+        { "content-security-policy": workbenchCsp(ctx.frameAncestors) },
+      );
       return;
     }
 
@@ -803,21 +872,30 @@ function createViewHandler(
           sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET is allowed for the packet index", "reload the workbench page"));
           return;
         }
-        const selected = ctx.targetLock
-          ? selectLockedTarget(ctx, ctx.targetLock)
-          : selectViewTarget(ctx.catalog.get(), undefined);
-        if (!selected.ok) {
-          sendRefusal(res, selected.refusal);
+        void handlePackets(ctx).catch(() => {
+          sendInternalError(res, "/api/packets");
+        });
+        return;
+      }
+      if (pathname === "/api/bundle") {
+        if (method !== "GET") {
+          sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET is allowed for the bundle manifest", "reload the workbench page"));
           return;
         }
-        const scope = ctx.targetLock
-          ? {
-              mode: "target" as const,
-              bundleId: ctx.targetLock.bundleId,
-              ...(ctx.targetLock.initialFile !== undefined ? { file: ctx.targetLock.initialFile } : {}),
-            }
-          : { mode: "all" as const };
-        sendJson(res, 200, { packets: selected.packets, readOnly: ctx.readOnly, scope });
+        if (ctx.bundleManifest === undefined) {
+          sendRefusal(
+            res,
+            makeRefusal(
+              404,
+              "view.not-found",
+              pathname,
+              "no artifact bundle is loaded in this workbench",
+              "restart mstar view serve --bundle <path> to inspect an artifact bundle",
+            ),
+          );
+          return;
+        }
+        sendJson(res, 200, ctx.bundleManifest);
         return;
       }
       if (pathname === "/api/decisions") {
@@ -879,6 +957,21 @@ function createViewHandler(
   };
 }
 
+function resolveFrameAncestorsCsp(options: StartViewOptions): string {
+  if (options.frameAncestors !== undefined) {
+    const parsed = parseFrameAncestors(options.frameAncestors.join(","));
+    if (!parsed.ok) {
+      throw Object.assign(new Error(parsed.message), {
+        code: "command.invalid-input",
+        status: 400,
+        recovery: parsed.recovery,
+      });
+    }
+    return parsed.value;
+  }
+  return options.embed !== undefined ? "'self'" : "'none'";
+}
+
 /** Start the standalone review workbench HTTP server on the requested bind address. */
 export async function startView(options: StartViewOptions = {}): Promise<RunningView> {
   const harnessDir = options.harnessDir !== undefined ? resolve(options.harnessDir) : resolveHarnessDir(process.cwd());
@@ -894,116 +987,128 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
           ...(options.userHome !== undefined ? { userHome: options.userHome } : {}),
           ...(options.env !== undefined ? { env: options.env } : {}),
         }).process;
-  const roots = resolveViewRoots(harnessDir);
-  const bind = resolveBindAddress(options.bind, networkInterfaces());
-  if (!bind.ok) throw new Error(`${bind.reason}; ${bind.recovery}`);
-  const bindHost = bind.host;
-  const secret = randomBytes(32).toString("hex");
-  const initialCatalog = buildPacketCatalog(roots, secret);
-  const preflight = selectViewTarget(initialCatalog, options.target, {
-    roots,
-    ...(options.file !== undefined ? { file: options.file } : {}),
-  });
-  if (!preflight.ok) {
-    throw Object.assign(new Error(preflight.refusal.reason), {
-      code: preflight.refusal.code,
-      recovery: preflight.refusal.recovery,
-      status: preflight.refusal.status,
+  const frameAncestors = resolveFrameAncestorsCsp(options);
+  let bundle: OpenedArtifactBundle | undefined;
+  try {
+    bundle = options.bundle !== undefined ? openArtifactBundle(resolve(options.bundle)) : undefined;
+    const roots = bundle ? bundle.roots : resolveViewRoots(harnessDir);
+    const bind = resolveBindAddress(options.bind, networkInterfaces());
+    if (!bind.ok) throw new Error(`${bind.reason}; ${bind.recovery}`);
+    const bindHost = bind.host;
+    const secret = randomBytes(32).toString("hex");
+    const initialCatalog = buildPacketCatalog(roots, secret);
+    const preflight = selectViewTarget(initialCatalog, options.target, {
+      roots,
+      ...(options.file !== undefined ? { file: options.file } : {}),
     });
-  }
-  const hasTarget = (options.target?.trim() ?? "") !== "";
-  const lockedPacket = hasTarget ? preflight.packets[0] : undefined;
-  const targetLock: TargetLock | undefined = lockedPacket
-    ? {
-        bundleId: lockedPacket.bundleId,
-        root: lockedPacket.root,
-        relPath: lockedPacket.relPath,
-        standalone: lockedPacket.standalone === true,
-        ...(preflight.initialFile !== undefined ? { initialFile: preflight.initialFile } : {}),
-      }
-    : undefined;
-  const session = createSession();
-  const sseClients = new Set<ServerResponse>();
-  const sockets = new Set<Socket>();
-
-  let actualPort = options.port ?? 0;
-  let handler: ((req: IncomingMessage, res: ServerResponse) => void) | undefined;
-  const server = createServer((req, res) => handler?.(req, res));
-  server.on("connection", (socket) => {
-    sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
-  });
-
-  await new Promise<void>((resolveListen, rejectListen) => {
-    server.once("error", rejectListen);
-    server.listen(actualPort, bindHost, () => {
-      server.off("error", rejectListen);
-      const address = server.address() as AddressInfo | null;
-      actualPort = address?.port ?? actualPort;
-      resolveListen();
-    });
-  });
-
-  const hub = createViewEventHub(
-    roots,
-    targetLock ? { scope: { root: targetLock.root, relPath: targetLock.relPath } } : undefined,
-  );
-  const catalog = createPacketCatalogCache(roots, secret, initialCatalog);
-  hub.subscribe((payload) => {
-    if (payload.startsWith("event: update") || payload.startsWith("event: owner-decision")) {
-      catalog.invalidate();
-    }
-  });
-  handler = createViewHandler(
-    roots,
-    session,
-    bindHost,
-    actualPort,
-    { ...options, lang: effectiveLang },
-    targetLock,
-    hub,
-    sseClients,
-    catalog,
-  );
-
-  const urlHost = bindHost.includes(":") ? `[${bindHost}]` : bindHost;
-  let url: string;
-  if (targetLock) {
-    const params = new URLSearchParams();
-    if (targetLock.initialFile !== undefined) {
-      params.set("file", toQueryFileParam(targetLock, targetLock.initialFile));
-    }
-    params.set("token", session.token);
-    url = `http://${urlHost}:${actualPort}${canonicalTargetPath(targetLock)}?${params.toString()}`;
-  } else {
-    url = `http://${urlHost}:${actualPort}/?token=${session.token}`;
-  }
-
-  let closing: Promise<void> | undefined;
-  const close = (): Promise<void> => {
-    if (closing) return closing;
-    closing = new Promise<void>((resolveClose) => {
-      hub.close();
-      for (const client of sseClients) {
-        try {
-          client.end();
-        } catch {
-        }
-      }
-      sseClients.clear();
-      const force = setTimeout(() => {
-        server.closeAllConnections?.();
-        for (const socket of sockets) socket.destroy();
-      }, CLOSE_DRAIN_MS);
-      force.unref?.();
-      server.close(() => {
-        clearTimeout(force);
-        resolveClose();
+    if (!preflight.ok) {
+      throw Object.assign(new Error(preflight.refusal.reason), {
+        code: preflight.refusal.code,
+        recovery: preflight.refusal.recovery,
+        status: preflight.refusal.status,
       });
-      server.closeIdleConnections?.();
-    });
-    return closing;
-  };
+    }
+    const hasTarget = (options.target?.trim() ?? "") !== "";
+    const lockedPacket = hasTarget ? preflight.packets[0] : undefined;
+    const targetLock: TargetLock | undefined = lockedPacket
+      ? {
+          bundleId: lockedPacket.bundleId,
+          root: lockedPacket.root,
+          relPath: lockedPacket.relPath,
+          standalone: lockedPacket.standalone === true,
+          ...(preflight.initialFile !== undefined ? { initialFile: preflight.initialFile } : {}),
+        }
+      : undefined;
+    const session = createSession();
+    const sseClients = new Set<ServerResponse>();
+    const sockets = new Set<Socket>();
 
-  return { url, port: actualPort, close };
+    let actualPort = options.port ?? 0;
+    let handler: ((req: IncomingMessage, res: ServerResponse) => void) | undefined;
+    const server = createServer((req, res) => handler?.(req, res));
+    server.on("connection", (socket) => {
+      sockets.add(socket);
+      socket.on("close", () => sockets.delete(socket));
+    });
+
+    await new Promise<void>((resolveListen, rejectListen) => {
+      server.once("error", rejectListen);
+      server.listen(actualPort, bindHost, () => {
+        server.off("error", rejectListen);
+        const address = server.address() as AddressInfo | null;
+        actualPort = address?.port ?? actualPort;
+        resolveListen();
+      });
+    });
+
+    const hub = createViewEventHub(
+      roots,
+      targetLock ? { scope: { root: targetLock.root, relPath: targetLock.relPath } } : undefined,
+    );
+    const catalog = createPacketCatalogCache(roots, secret, initialCatalog);
+    hub.subscribe((payload) => {
+      if (payload.startsWith("event: update") || payload.startsWith("event: owner-decision")) {
+        catalog.invalidate();
+      }
+    });
+    handler = createViewHandler(
+      roots,
+      session,
+      bindHost,
+      actualPort,
+      { ...options, readOnly: bundle !== undefined ? true : options.readOnly === true, lang: effectiveLang },
+      targetLock,
+      hub,
+      sseClients,
+      catalog,
+      harnessDir,
+      frameAncestors,
+      bundle?.manifest,
+    );
+
+    const urlHost = bindHost.includes(":") ? `[${bindHost}]` : bindHost;
+    let url: string;
+    if (targetLock) {
+      const params = new URLSearchParams();
+      if (targetLock.initialFile !== undefined) {
+        params.set("file", toQueryFileParam(targetLock, targetLock.initialFile));
+      }
+      params.set("token", session.token);
+      url = `http://${urlHost}:${actualPort}${canonicalTargetPath(targetLock)}?${params.toString()}`;
+    } else {
+      url = `http://${urlHost}:${actualPort}/?token=${session.token}`;
+    }
+
+    let closing: Promise<void> | undefined;
+    const close = (): Promise<void> => {
+      if (closing) return closing;
+      closing = new Promise<void>((resolveClose) => {
+        hub.close();
+        for (const client of sseClients) {
+          try {
+            client.end();
+          } catch {
+          }
+        }
+        sseClients.clear();
+        const force = setTimeout(() => {
+          server.closeAllConnections?.();
+          for (const socket of sockets) socket.destroy();
+        }, CLOSE_DRAIN_MS);
+        force.unref?.();
+        server.close(() => {
+          clearTimeout(force);
+          bundle?.cleanup();
+          resolveClose();
+        });
+        server.closeIdleConnections?.();
+      });
+      return closing;
+    };
+
+    return { url, port: actualPort, close };
+  } catch (error) {
+    bundle?.cleanup();
+    throw error;
+  }
 }

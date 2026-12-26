@@ -63,6 +63,9 @@ export type StartViewRequest = Readonly<{
   trustProxy?: boolean;
   target?: string;
   file?: string;
+  embed?: "sidebar" | "panel";
+  frameAncestors?: readonly string[];
+  bundle?: string;
 }>;
 
 export type RunningViewHandle = Readonly<{ url: string; port: number; close(): Promise<void> }>;
