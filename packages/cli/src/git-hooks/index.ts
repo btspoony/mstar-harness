@@ -37,10 +37,13 @@ export type GitHooksUninstallResult = {
   removedScripts: string[];
 };
 
+export type HooksPathSource = "local" | "global" | null;
+
 export type GitHooksCheck = {
   repoRoot: string;
   installed: boolean;
   hooksPath: string | null;
+  hooksPathSource: HooksPathSource;
   hooksPathTarget: string | null;
   hooksDir: string;
   preCommit: HookScriptStatus;
@@ -49,24 +52,69 @@ export type GitHooksCheck = {
   chainedPreviousPath: string | null;
 };
 
-function runGit(repoRoot: string, args: string[]): { status: number; stdout: string; stderr: string } {
-  const result = spawnSync("git", ["-C", repoRoot, ...args], { encoding: "utf8" });
+export type GitHooksOptions = {
+  dryRun?: boolean;
+  env?: NodeJS.ProcessEnv;
+};
+
+export type GitHooksCheckOptions = {
+  env?: NodeJS.ProcessEnv;
+};
+
+function runGit(repoRoot: string, args: string[], env?: NodeJS.ProcessEnv): { status: number; stdout: string; stderr: string } {
+  const result = spawnSync("git", ["-C", repoRoot, ...args], {
+    encoding: "utf8",
+    ...(env === undefined ? {} : { env }),
+  });
   return { status: result.status ?? 1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
 
-export function resolveGitRoot(cwd: string): string | null {
-  const result = spawnSync("git", ["-C", cwd, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
+export function resolveGitRoot(cwd: string, env?: NodeJS.ProcessEnv): string | null {
+  const result = spawnSync("git", ["-C", cwd, "rev-parse", "--show-toplevel"], {
+    encoding: "utf8",
+    ...(env === undefined ? {} : { env }),
+  });
   if (result.status !== 0) return null;
   const root = (result.stdout ?? "").trim();
   return root === "" ? null : path.resolve(root);
 }
 
-function readConfigHooksPath(repoRoot: string, localOnly: boolean): string | null {
+function readConfigHooksPath(repoRoot: string, localOnly: boolean, env?: NodeJS.ProcessEnv): string | null {
   const args = localOnly ? ["config", "--local", "--get", "core.hooksPath"] : ["config", "--get", "core.hooksPath"];
-  const result = runGit(repoRoot, args);
+  const result = runGit(repoRoot, args, env);
   if (result.status !== 0) return null;
   const value = result.stdout.trim();
   return value === "" ? null : value;
+}
+
+function readGlobalHooksPath(repoRoot: string, env?: NodeJS.ProcessEnv): string | null {
+  const result = runGit(repoRoot, ["config", "--global", "--get", "core.hooksPath"], env);
+  if (result.status !== 0) return null;
+  const value = result.stdout.trim();
+  return value === "" ? null : value;
+}
+
+function setLocalHooksPath(repoRoot: string, value: string, env: NodeJS.ProcessEnv | undefined, step: string): void {
+  const result = runGit(repoRoot, ["config", "--local", "core.hooksPath", value], env);
+  if (result.status !== 0) {
+    const detail = result.stderr.trim() || `exit ${result.status}`;
+    throw new Error(`${step}: git config --local core.hooksPath failed (${detail}). Recovery: make the repository .git/config writable and run 'git config --local core.hooksPath ${value}' manually.`);
+  }
+}
+
+function unsetLocalHooksPath(repoRoot: string, env: NodeJS.ProcessEnv | undefined, step: string): void {
+  const result = runGit(repoRoot, ["config", "--local", "--unset", "core.hooksPath"], env);
+  if (result.status !== 0) {
+    const detail = result.stderr.trim() || `exit ${result.status}`;
+    throw new Error(`${step}: git config --local --unset core.hooksPath failed (${detail}). Recovery: make the repository .git/config writable and run 'git config --local --unset core.hooksPath' manually.`);
+  }
+}
+
+function globalMstarHooksRefusal(globalHooksPath: string): Error {
+  return new Error(
+    `Refusing to uninstall mstar Git hooks: global Git config sets core.hooksPath=${globalHooksPath}, which points at ${MSTAR_HOOKS_REL} for every repository and mstar setup does not modify global Git config. ` +
+      "Recovery: run 'git config --global --unset core.hooksPath' (or point it at your own hooks directory), then re-run 'mstar setup --uninstall-hooks'.",
+  );
 }
 
 function normalizeHooksPath(value: string): string {
@@ -103,8 +151,8 @@ function scriptStatus(filePath: string): HookScriptStatus {
   return { present, executable: present && isExecutableFile(filePath) };
 }
 
-function detectDefaultHooksDir(repoRoot: string): string | null {
-  const result = runGit(repoRoot, ["rev-parse", "--git-path", "hooks"]);
+function detectDefaultHooksDir(repoRoot: string, env?: NodeJS.ProcessEnv): string | null {
+  const result = runGit(repoRoot, ["rev-parse", "--git-path", "hooks"], env);
   if (result.status !== 0) return null;
   const rel = result.stdout.trim();
   if (rel === "") return null;
@@ -135,36 +183,35 @@ function writeHookScript(filePath: string, content: string): void {
   chmodSync(filePath, 0o755);
 }
 
-export function installGitHooks(repoRoot: string, options: { dryRun?: boolean } = {}): GitHooksInstallResult {
+export function installGitHooks(repoRoot: string, options: GitHooksOptions = {}): GitHooksInstallResult {
+  const env = options.env;
   const hooksDir = path.join(repoRoot, MSTAR_HOOKS_REL);
-  const localHooksPath = readConfigHooksPath(repoRoot, true);
-  const effectiveHooksPath = localHooksPath ?? readConfigHooksPath(repoRoot, false);
+  const localHooksPath = readConfigHooksPath(repoRoot, true, env);
+  const effectiveHooksPath = localHooksPath ?? readConfigHooksPath(repoRoot, false, env);
   let state = readState(hooksDir);
   if (!(isMstarHooksPath(repoRoot, effectiveHooksPath) && state !== null)) {
-    const previousHooksPath = effectiveHooksPath;
+    let previousHooksPath = effectiveHooksPath;
+    if (previousHooksPath !== null && isMstarHooksPath(repoRoot, previousHooksPath)) previousHooksPath = null;
     let chainedHooksPath: string | null = null;
-    if (previousHooksPath !== null && !isMstarHooksPath(repoRoot, previousHooksPath)) {
+    if (previousHooksPath !== null) {
       chainedHooksPath = expandHome(previousHooksPath);
-    } else if (previousHooksPath === null) {
-      chainedHooksPath = detectDefaultHooksDir(repoRoot);
+    } else if (effectiveHooksPath === null) {
+      chainedHooksPath = detectDefaultHooksDir(repoRoot, env);
     }
     state = {
       version: 1,
       previousHooksPath,
-      previousHooksPathWasLocal: localHooksPath !== null,
+      previousHooksPathWasLocal: previousHooksPath !== null && localHooksPath !== null,
       chainedHooksPath,
     };
   }
   const dryRun = options.dryRun === true;
   if (!dryRun) {
+    setLocalHooksPath(repoRoot, MSTAR_HOOKS_REL, env, "Could not install mstar Git hooks");
     mkdirSync(hooksDir, { recursive: true });
     writeHookScript(path.join(hooksDir, "pre-commit"), renderPreCommitScript({ chainedHooksPath: state.chainedHooksPath }));
     writeHookScript(path.join(hooksDir, "pre-push"), renderPrePushScript({ chainedHooksPath: state.chainedHooksPath }));
     writeFileSync(path.join(hooksDir, STATE_FILE), `${JSON.stringify(state, null, 2)}\n`, "utf8");
-    const configured = runGit(repoRoot, ["config", "--local", "core.hooksPath", MSTAR_HOOKS_REL]);
-    if (configured.status !== 0) {
-      throw new Error(`Could not set repo-local core.hooksPath: ${configured.stderr.trim()}`);
-    }
   }
   return {
     action: dryRun ? "would-install" : "installed",
@@ -177,9 +224,11 @@ export function installGitHooks(repoRoot: string, options: { dryRun?: boolean } 
   };
 }
 
-export function uninstallGitHooks(repoRoot: string, options: { dryRun?: boolean } = {}): GitHooksUninstallResult {
+export function uninstallGitHooks(repoRoot: string, options: GitHooksOptions = {}): GitHooksUninstallResult {
+  const env = options.env;
   const hooksDir = path.join(repoRoot, MSTAR_HOOKS_REL);
-  const localHooksPath = readConfigHooksPath(repoRoot, true);
+  const localHooksPath = readConfigHooksPath(repoRoot, true, env);
+  const globalHooksPath = readGlobalHooksPath(repoRoot, env);
   const state = readState(hooksDir);
   const scriptsPresent = HOOK_NAMES.filter((name) => existsSync(path.join(hooksDir, name)));
   const statePresent = existsSync(path.join(hooksDir, STATE_FILE));
@@ -187,14 +236,17 @@ export function uninstallGitHooks(repoRoot: string, options: { dryRun?: boolean 
   if (!mstarConfigured && scriptsPresent.length === 0 && !statePresent) {
     return { action: "unchanged", repoRoot, restoredHooksPath: state?.previousHooksPath ?? null, removedScripts: [] };
   }
+  if (globalHooksPath !== null && isMstarHooksPath(repoRoot, globalHooksPath)) {
+    throw globalMstarHooksRefusal(globalHooksPath);
+  }
   if (options.dryRun === true) {
     return { action: "would-uninstall", repoRoot, restoredHooksPath: state?.previousHooksPath ?? null, removedScripts: [...scriptsPresent] };
   }
   if (mstarConfigured) {
     if (state !== null && state.previousHooksPath !== null && state.previousHooksPathWasLocal) {
-      runGit(repoRoot, ["config", "--local", "core.hooksPath", state.previousHooksPath]);
+      setLocalHooksPath(repoRoot, state.previousHooksPath, env, "Could not restore repo-local core.hooksPath");
     } else {
-      runGit(repoRoot, ["config", "--local", "--unset", "core.hooksPath"]);
+      unsetLocalHooksPath(repoRoot, env, "Could not unset repo-local core.hooksPath");
     }
   }
   for (const name of [...HOOK_NAMES, STATE_FILE]) {
@@ -211,18 +263,21 @@ export function uninstallGitHooks(repoRoot: string, options: { dryRun?: boolean 
   };
 }
 
-export function checkGitHooks(repoRoot: string): GitHooksCheck {
+export function checkGitHooks(repoRoot: string, options: GitHooksCheckOptions = {}): GitHooksCheck {
+  const env = options.env;
   const hooksDir = path.join(repoRoot, MSTAR_HOOKS_REL);
-  const localHooksPath = readConfigHooksPath(repoRoot, true);
-  const effectiveHooksPath = localHooksPath ?? readConfigHooksPath(repoRoot, false);
+  const localHooksPath = readConfigHooksPath(repoRoot, true, env);
+  const effectiveHooksPath = localHooksPath ?? readConfigHooksPath(repoRoot, false, env);
   const state = readState(hooksDir);
   const preCommit = scriptStatus(path.join(hooksDir, "pre-commit"));
   const prePush = scriptStatus(path.join(hooksDir, "pre-push"));
   const hooksPathIsMstar = isMstarHooksPath(repoRoot, effectiveHooksPath);
+  const hooksPathSource: HooksPathSource = localHooksPath !== null ? "local" : effectiveHooksPath !== null ? "global" : null;
   return {
     repoRoot,
     installed: hooksPathIsMstar && preCommit.present && preCommit.executable && prePush.present && prePush.executable,
     hooksPath: effectiveHooksPath,
+    hooksPathSource,
     hooksPathTarget: hooksPathIsMstar ? MSTAR_HOOKS_REL : effectiveHooksPath,
     hooksDir,
     preCommit,

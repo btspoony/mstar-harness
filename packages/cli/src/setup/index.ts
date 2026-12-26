@@ -119,6 +119,7 @@ function emptyHooksCheck(repoRoot: string): GitHooksCheck {
     repoRoot,
     installed: false,
     hooksPath: null,
+    hooksPathSource: null,
     hooksPathTarget: null,
     hooksDir: path.join(repoRoot, ".mstar", "hooks"),
     preCommit: { present: false, executable: false },
@@ -183,7 +184,7 @@ function buildChecks(input: {
   if (repoRoot === null) {
     checks.push(check("git-hooks", "Git hooks (.mstar/hooks)", "missing", "No git repository root detected.", "Initialize git first, then run `mstar setup --hooks`."));
   } else if (hooks.installed) {
-    checks.push(check("git-hooks", "Git hooks (.mstar/hooks)", "pass", `pre-commit and pre-push installed at .mstar/hooks (core.hooksPath=${hooks.hooksPath}).`, null));
+    checks.push(check("git-hooks", "Git hooks (.mstar/hooks)", "pass", `pre-commit and pre-push installed at .mstar/hooks (core.hooksPath=${hooks.hooksPath}, source=${hooks.hooksPathSource ?? "none"}).`, null));
   } else if (hooks.hooksPathTarget === ".mstar/hooks") {
     const missingScripts = [
       hooks.preCommit.present && hooks.preCommit.executable ? null : "pre-commit",

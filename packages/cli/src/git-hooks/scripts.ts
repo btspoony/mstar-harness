@@ -53,13 +53,61 @@ export function renderPreCommitScript(options: HookScriptOptions): string {
 
 ${DEFAULT_BRANCH_FUNCTION}
 
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+repo_root_phys=$(cd -P "$repo_root" 2>/dev/null && pwd -P || printf '%s' "$repo_root")
+
+canonical_abs_path() {
+  abs_path=$1
+  abs_dir=$(dirname "$abs_path")
+  abs_base=$(basename "$abs_path")
+  if [ -d "$abs_dir" ]; then
+    phys_dir=$(cd -P "$abs_dir" 2>/dev/null && pwd -P)
+    if [ -n "$phys_dir" ]; then
+      printf '%s/%s\\n' "$phys_dir" "$abs_base"
+      return 0
+    fi
+  fi
+  printf '%s\\n' "$abs_path"
+}
+
+repo_relative_entry() {
+  raw_entry=$1
+  case "$raw_entry" in
+    /*)
+      abs_clean=$raw_entry
+      while [ "\${abs_clean%/}" != "$abs_clean" ] && [ "$abs_clean" != "/" ]; do abs_clean=\${abs_clean%/}; done
+      candidate=$(canonical_abs_path "$abs_clean")
+      raw_root=$(printf '%s' "$repo_root" | sed 's:/*$::')
+      phys_root=$(printf '%s' "$repo_root_phys" | sed 's:/*$::')
+      case "$candidate" in
+        "$raw_root") printf '%s\\n' "."; return 0 ;;
+        "$raw_root"/*) printf '%s\\n' "\${candidate#"$raw_root"/}"; return 0 ;;
+        "$phys_root") printf '%s\\n' "."; return 0 ;;
+        "$phys_root"/*) printf '%s\\n' "\${candidate#"$phys_root"/}"; return 0 ;;
+      esac
+      case "$abs_clean" in
+        "$raw_root") printf '%s\\n' "."; return 0 ;;
+        "$raw_root"/*) printf '%s\\n' "\${abs_clean#"$raw_root"/}"; return 0 ;;
+        "$phys_root") printf '%s\\n' "."; return 0 ;;
+        "$phys_root"/*) printf '%s\\n' "\${abs_clean#"$phys_root"/}"; return 0 ;;
+      esac
+      printf '%s\\n' ""
+      return 0
+      ;;
+  esac
+  printf '%s\\n' "$raw_entry"
+}
+
 matches_locked() {
   match_staged=$1
-  match_entry=$2
+  match_entry=$(repo_relative_entry "$2")
   while [ "\${match_staged#./}" != "$match_staged" ]; do match_staged=\${match_staged#./}; done
   while [ "\${match_entry#./}" != "$match_entry" ]; do match_entry=\${match_entry#./}; done
   while [ "\${match_entry%/}" != "$match_entry" ] && [ "$match_entry" != "/" ]; do match_entry=\${match_entry%/}; done
   [ -n "$match_entry" ] || return 1
+  if [ "$match_entry" = "." ]; then
+    return 0
+  fi
   [ "$match_staged" = "$match_entry" ] && return 0
   case "$match_staged" in "$match_entry"/*) return 0 ;; esac
   if [ -d "$match_entry" ]; then
@@ -127,7 +175,7 @@ if [ "$MSTAR_GIT_HOOKS" != "off" ]; then
   locked_env=$(printf '%s' "$MSTAR_LOCKED_PATHS" | tr ', ' '\\n\\n')
   locked_list=$(printf '%s\\n%s\\n' "$locked_manifest" "$locked_env")
 
-  staged_paths=$(git diff --cached --name-only 2>/dev/null || true)
+  staged_paths=$(git diff --cached --name-only --no-renames -z 2>/dev/null | tr '\\0' '\\n' || true)
   if [ -n "$staged_paths" ]; then
     printf '%s\\n' "$staged_paths" | {
       while IFS= read -r staged_path; do
