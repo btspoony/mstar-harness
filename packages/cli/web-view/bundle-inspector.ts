@@ -134,7 +134,7 @@ export function renderBundleInspector(
       const title = role === "owner-full" ? dict.bundleRoleOwnerLabel : dict.bundleRoleBlindLabel;
       const desc = role === "owner-full" ? dict.bundleRoleOwnerDesc : dict.bundleRoleBlindDesc;
       return `<div class="collab-box bundle-role-card${active ? " is-active" : ""}" data-role-card="${role}" data-active="${active}">
-        <div class="bundle-role-head"><strong class="mono">${role}</strong>${active ? `<span class="pill pill-accent">${esc(dict.bundleCurrentRole)}</span>` : ""}</div>
+        <div class="bundle-role-head"><strong class="mono">${role}</strong>${active ? `<span class="pill bundle-role-badge">${esc(dict.bundleCurrentRole)}</span>` : ""}</div>
         <div class="bundle-role-label">${esc(title)}</div>
         <p class="collab-muted">${esc(desc)}</p>
       </div>`;

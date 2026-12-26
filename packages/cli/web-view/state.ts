@@ -476,6 +476,22 @@ export function shouldLoadBundleManifest(input: {
   return input.bundleLoaded !== true && input.bundleLoading !== true;
 }
 
+export function isBundlePaneVisible(input: {
+  scopeMode: string;
+  navTab: string;
+  lockedScope?: boolean;
+  scopeLocked?: boolean;
+  pathname?: string;
+}): boolean {
+  return (
+    input.scopeMode === "bundle" &&
+    input.navTab === "review" &&
+    input.lockedScope !== true &&
+    input.scopeLocked !== true &&
+    !(input.pathname ?? "").startsWith("/p/")
+  );
+}
+
 export function shouldLazyLoadCollab(
   tab: string,
   state: {
@@ -587,6 +603,15 @@ export function parseDeeplinkLocation(pathname: string, search: string): ParsedD
   }
 
   return { route, file, decision, scopeLocked };
+}
+
+/** Applies URL scope lock at boot, before any bundle manifest load can run. */
+export function applyBootScopeLock(
+  state: { scopeLocked: boolean },
+  pathname: string,
+  search: string,
+): void {
+  state.scopeLocked = parseDeeplinkLocation(pathname, search).scopeLocked;
 }
 
 export type DeeplinkPacketResolution<P> = {

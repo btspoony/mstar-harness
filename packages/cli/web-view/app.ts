@@ -62,6 +62,7 @@ import {
   THEME_STORAGE_KEY,
   addPin,
   adjacentFilteredPacket,
+  applyBootScopeLock,
   applyLocalePreference,
   applyPacketFilterChange,
   applyThemePreference,
@@ -75,6 +76,7 @@ import {
   filterVisiblePacketFiles,
   formatOrcheSummary,
   isFocusedTargetMode,
+  isBundlePaneVisible,
   loadPins,
   matchPacketFile,
   nextPendingDecision,
@@ -294,12 +296,13 @@ let bundleHtmlCache = "";
 
 function renderBundlePane(): void {
   const pane = $("pane-bundle");
-  const visible =
-    state.scope.mode === "bundle" &&
-    state.navTab === "review" &&
-    !state.lockedScope &&
-    !state.scopeLocked &&
-    !window.location.pathname.startsWith("/p/");
+  const visible = isBundlePaneVisible({
+    scopeMode: state.scope.mode,
+    navTab: state.navTab,
+    lockedScope: state.lockedScope,
+    scopeLocked: state.scopeLocked,
+    pathname: window.location.pathname,
+  });
   pane.hidden = !visible;
   if (!visible) return;
   pane.setAttribute("aria-label", t().bundleTitle);
@@ -2018,7 +2021,6 @@ function bindEvents(): void {
 
 function applyInitialTargetResolution(parsedLoc: ParsedDeeplinkLocation): void {
   state.route = parsedLoc.route;
-  state.scopeLocked = parsedLoc.scopeLocked;
   state.focusedDecisionId = null;
 
   let targetPacket: PacketItem | undefined;
@@ -2109,6 +2111,7 @@ async function boot(): Promise<void> {
   state.autoRefresh = localStore.getItem(AUTO_REFRESH_KEY) === "1";
   state.lockedScope = loc.pathname.startsWith("/p/") || dataset.msLocked === "1";
   const parsedLoc = parseDeeplinkLocation(loc.pathname, loc.search);
+  applyBootScopeLock(state, loc.pathname, loc.search);
   if (window.history?.replaceState) {
     const cleaned = stripTokenFromSearch(loc.pathname, loc.search, loc.hash ?? "");
     if (cleaned !== null) window.history.replaceState(null, "", cleaned);

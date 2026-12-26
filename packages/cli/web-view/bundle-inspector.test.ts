@@ -13,7 +13,7 @@ import {
   type BundleLoaderState,
 } from "./bundle-inspector";
 import { dictionaries } from "./locale";
-import { shouldLoadBundleManifest } from "./state";
+import { applyBootScopeLock, isBundlePaneVisible, shouldLoadBundleManifest } from "./state";
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -294,6 +294,63 @@ describe("loadBundleManifest and scope gating", () => {
     expect(urls.some((u) => u.startsWith("/api/issues") || u.startsWith("/api/milestones"))).toBe(false);
   });
 
+  test("boot sequencing applies ?scope=locked before bundle manifest load in bundle mode", async () => {
+    const urls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return new Response(JSON.stringify(makeManifest()), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    // Mirror boot(): initial unlocked state, URL lock applied synchronously, then packets set scope.
+    const lockedBoot = loaderState("all");
+    applyBootScopeLock(lockedBoot, "/", "?scope=locked");
+    lockedBoot.scope = { mode: "bundle" };
+    const updates: string[] = [];
+    const loaded = await ensureBundleManifest({
+      state: lockedBoot,
+      pathname: "/",
+      onUpdate: () => updates.push("update"),
+    });
+    expect(lockedBoot.scopeLocked).toBe(true);
+    expect(loaded).toBe(false);
+    expect(urls.filter((u) => u.startsWith("/api/bundle"))).toEqual([]);
+    expect(updates).toEqual([]);
+    expect(lockedBoot.bundleLoading).toBe(false);
+    expect(lockedBoot.bundleManifest).toBeNull();
+    expect(
+      isBundlePaneVisible({
+        scopeMode: lockedBoot.scope.mode,
+        navTab: "review",
+        lockedScope: lockedBoot.lockedScope,
+        scopeLocked: lockedBoot.scopeLocked,
+        pathname: "/",
+      }),
+    ).toBe(false);
+    expect(
+      renderBundleInspector(makeManifest(), {
+        locale: "en",
+        scopeMode: lockedBoot.scope.mode,
+        locked: lockedBoot.lockedScope === true || lockedBoot.scopeLocked === true,
+      }),
+    ).toBe("");
+
+    // Control: unlocked bundle boot loads once and shows the pane.
+    const openBoot = loaderState("all");
+    applyBootScopeLock(openBoot, "/", "");
+    openBoot.scope = { mode: "bundle" };
+    expect(await ensureBundleManifest({ state: openBoot, pathname: "/" })).toBe(true);
+    expect(urls).toEqual(["/api/bundle"]);
+    expect(
+      isBundlePaneVisible({
+        scopeMode: openBoot.scope.mode,
+        navTab: "review",
+        lockedScope: openBoot.lockedScope,
+        scopeLocked: openBoot.scopeLocked,
+        pathname: "/",
+      }),
+    ).toBe(true);
+  });
+
   test("failed manifest load records bundleLoadError and allows explicit retry", async () => {
     let calls = 0;
     globalThis.fetch = (async () => {
@@ -378,13 +435,23 @@ describe("bundle locale keys and CSS token contrast", () => {
       }
       return out;
     };
+    const badgeRule = /\.bundle-role-badge\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    const badgeFg = /color:\s*var\((--ms-[a-z0-9-]+)\)/.exec(badgeRule)?.[1];
+    const badgeBg = /background:\s*var\((--ms-[a-z0-9-]+)\)/.exec(badgeRule)?.[1];
+    expect(badgeFg).toBeDefined();
+    expect(badgeBg).toBeDefined();
+    expect(renderBundleInspector(makeManifest(), { locale: "en", scopeMode: "bundle" })).toContain(
+      '<span class="pill bundle-role-badge">',
+    );
+
     for (const selector of [":root", '[data-ms-theme="dark"]']) {
-      const vars = { ...parseVars(tokensCss, selector), ...parseVars(css, selector) };
+      const vars = { ...parseVars(tokensCss, selector), ...parseVars(css.replace(/\/\*[\s\S]*?\*\//g, ""), selector) };
       for (const fg of ["--ms-text-primary", "--ms-text-secondary"]) {
         for (const bg of ["--ms-bg-surface", "--ms-bg-canvas", "--ms-bg-selected"]) {
           expect(contrastRatio(vars[fg]!, vars[bg]!)).toBeGreaterThanOrEqual(4.5);
         }
       }
+      expect(contrastRatio(vars[badgeFg!]!, vars[badgeBg!]!)).toBeGreaterThanOrEqual(4.5);
     }
   });
 });

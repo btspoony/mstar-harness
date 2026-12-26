@@ -955,6 +955,7 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
 .bundle-role-card { display: flex; flex-direction: column; gap: var(--ms-space-1); }
 .bundle-role-card.is-active { border-color: var(--ms-accent); background: var(--ms-bg-selected); }
 .bundle-role-head { display: flex; align-items: center; justify-content: space-between; gap: var(--ms-space-2); color: var(--ms-text-primary); }
+.bundle-role-badge { background: var(--ms-accent-soft); color: var(--ms-accent-on-selected); }
 .bundle-role-label { font-size: var(--ms-fs-12); font-weight: var(--ms-fw-medium); color: var(--ms-text-primary); }
 .bundle-stripped-banner {
   border: 1px solid var(--ms-purple);
