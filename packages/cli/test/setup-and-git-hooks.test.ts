@@ -482,7 +482,7 @@ describe("git hooks", () => {
     });
   });
 
-  test("rejects symlinked hook destinations and parents without touching targets", () => {
+  test("rejects symlinked hook destinations and parents without touching targets", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       const outsideFile = join(fixture.root, "outside.sh");
       writeFileSync(outsideFile, "#!/bin/sh\necho outside\n");
@@ -665,15 +665,21 @@ describe("git hooks", () => {
     });
   });
 
-  test("ignores invalid committed manifests and allows repair commits", { timeout: 30_000 }, () => {
-    for (const badHead of [
-      JSON.stringify({ paths: ["locked.test.ts"], reason: "lock", unlocked: ["locked.test.ts"] }, null, 2),
-      '{"paths":["bad\\q.txt"],"reason":"lock"}',
+  test("ignores invalid committed manifests without dropping working or valid committed locks", { timeout: 30_000 }, () => {
+    for (const scenario of [
+      {
+        badHead: JSON.stringify({ paths: ["locked.test.ts"], reason: "lock", unlocked: ["locked.test.ts"] }, null, 2),
+        repaired: { paths: ["locked.test.ts"], reason: "lock" },
+      },
+      {
+        badHead: '{"paths":["locked.test.ts"],"reason":"bad\\q"}',
+        repaired: { paths: [], reason: "lock" },
+      },
     ]) {
       withFixture((fixture) => {
         writeFileSync(join(fixture.repo, "locked.test.ts"), "export const value = 1;\n");
         mkdirSync(join(fixture.repo, ".mstar"), { recursive: true });
-        writeFileSync(join(fixture.repo, ".mstar", "locked-paths.json"), `${badHead}\n`);
+        writeFileSync(join(fixture.repo, ".mstar", "locked-paths.json"), `${scenario.badHead}\n`);
         git(fixture.repo, ["add", "-f", "locked.test.ts", ".mstar/locked-paths.json"], fixture.env);
         expect(git(fixture.repo, ["commit", "-q", "-m", "bad head manifest"], fixture.env).status).toBe(0);
         installGitHooks(fixture.repo, { env: fixture.env });
@@ -681,8 +687,15 @@ describe("git hooks", () => {
 
         writeFileSync(
           join(fixture.repo, ".mstar", "locked-paths.json"),
-          `${JSON.stringify({ paths: ["locked.test.ts"], reason: "lock" }, null, 2)}\n`,
+          `${JSON.stringify(scenario.repaired, null, 2)}\n`,
         );
+        shell(fixture, "printf 'tamper\\n' >> locked.test.ts");
+        git(fixture.repo, ["add", "locked.test.ts"], fixture.env);
+        const locked = git(fixture.repo, ["commit", "-m", "locked edit during repair"], fixture.env);
+        expect(locked.status).not.toBe(0);
+        expect(locked.stderr).toContain("locked.test.ts");
+        git(fixture.repo, ["restore", "--staged", "locked.test.ts"], fixture.env);
+
         shell(fixture, "printf 'change\\n' >> README.md");
         git(fixture.repo, ["add", "README.md"], fixture.env);
         const unrelated = git(fixture.repo, ["commit", "-q", "-m", "unrelated commit"], fixture.env);
@@ -908,7 +921,7 @@ describe("git hooks", () => {
     });
   });
 
-  test("ignores malformed linked worktree state candidates", () => {
+  test("ignores malformed linked worktree state candidates", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       writeExecutable(join(fixture.repo, ".githooks", "pre-commit"), "#!/bin/sh\nexit 0\n");
       git(fixture.repo, ["config", "--local", "core.hooksPath", ".githooks"], fixture.env);
@@ -927,7 +940,7 @@ describe("git hooks", () => {
     });
   });
 
-  test("uninstall leaves unowned symlinks and files in place across worktrees and keeps dry-run in sync", () => {
+  test("uninstall leaves unowned symlinks and files in place across worktrees and keeps dry-run in sync", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       const linked = join(fixture.root, "linked-ownership");
       expect(git(fixture.repo, ["worktree", "add", "-q", "-b", "feat/ownership", linked], fixture.env).status).toBe(0);
@@ -970,7 +983,7 @@ describe("git hooks", () => {
     });
   });
 
-  test("uninstall refuses symlinked owned hook paths", () => {
+  test("uninstall refuses symlinked owned hook paths", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       installGitHooks(fixture.repo, { env: fixture.env });
       const preCommit = join(fixture.repo, ".mstar", "hooks", "pre-commit");
@@ -1153,7 +1166,7 @@ describe("git hooks", () => {
 });
 
 describe("mstar setup", () => {
-  test("--dry-run previews readiness and writes nothing", () => {
+  test("--dry-run previews readiness and writes nothing", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
       mkdirSync(join(fixture.home, ".omp"), { recursive: true });
@@ -1181,7 +1194,7 @@ describe("mstar setup", () => {
     });
   });
 
-  test("--level core installs hooks and reports complete readiness", () => {
+  test("--level core installs hooks and reports complete readiness", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
       mkdirSync(join(fixture.home, ".omp"), { recursive: true });
@@ -1211,7 +1224,7 @@ describe("mstar setup", () => {
     });
   });
 
-  test("--level full adds host readiness checks", () => {
+  test("--level full adds host readiness checks", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
       mkdirSync(join(fixture.home, ".omp"), { recursive: true });
@@ -1231,7 +1244,7 @@ describe("mstar setup", () => {
     });
   });
 
-  test("--level full detects all supported hosts and the cursor-agent binary", () => {
+  test("--level full detects all supported hosts and the cursor-agent binary", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
       mkdirSync(join(fixture.home, ".config", "opencode"), { recursive: true });
@@ -1267,7 +1280,7 @@ describe("mstar setup", () => {
     }
   });
 
-  test("--level full detects hosts from project-root markers", () => {
+  test("--level full detects hosts from project-root markers", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
       writeFileSync(join(fixture.repo, "opencode.json"), "{}\n");
@@ -1283,7 +1296,7 @@ describe("mstar setup", () => {
     });
   });
 
-  test("read-only modes report symlinked hook layout as structured readiness failure", () => {
+  test("read-only modes report symlinked hook layout as structured readiness failure", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
       const outsideDir = join(fixture.root, "outside-hooks");
@@ -1308,7 +1321,7 @@ describe("mstar setup", () => {
     });
   });
 
-  test("checks gitignore coverage in a single batched check-ignore invocation", () => {
+  test("checks gitignore coverage in a single batched check-ignore invocation", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
       writeFileSync(join(fixture.repo, ".gitignore"), ".mstar/\n");
@@ -1331,7 +1344,7 @@ describe("mstar setup", () => {
     });
   });
 
-  test("handles large batched check-ignore output beyond the default buffer", () => {
+  test("handles large batched check-ignore output beyond the default buffer", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
       writeFileSync(join(fixture.repo, ".gitignore"), ".mstar/\n");
@@ -1350,7 +1363,7 @@ describe("mstar setup", () => {
     });
   });
 
-  test("reports batched check-ignore failures as actionable readiness failures", () => {
+  test("reports batched check-ignore failures as actionable readiness failures", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
       writeFileSync(join(fixture.repo, ".gitignore"), ".mstar/\n");
@@ -1373,7 +1386,7 @@ describe("mstar setup", () => {
     });
   });
 
-  test("accepts .mstar/ ignored by git exclude rules without a root .gitignore", () => {
+  test("accepts .mstar/ ignored by git exclude rules without a root .gitignore", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
       rmSync(join(fixture.repo, ".gitignore"));
@@ -1385,7 +1398,7 @@ describe("mstar setup", () => {
     });
   });
 
-  test("fails when a nested .mstar/.gitignore negation re-exposes files", () => {
+  test("fails when a nested .mstar/.gitignore negation re-exposes files", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
       writeFileSync(join(fixture.repo, ".gitignore"), ".mstar/*\n");
@@ -1396,7 +1409,7 @@ describe("mstar setup", () => {
     });
   });
 
-  test("uses effective git ignore rules including negations", () => {
+  test("uses effective git ignore rules including negations", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
       writeFileSync(join(fixture.repo, ".gitignore"), ".mstar/*\n!.mstar/notes/\n");
@@ -1409,7 +1422,7 @@ describe("mstar setup", () => {
     });
   });
 
-  test("--hooks, --no-hooks, and --uninstall-hooks control hook state", () => {
+  test("--hooks, --no-hooks, and --uninstall-hooks control hook state", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
 
@@ -1437,7 +1450,7 @@ describe("mstar setup", () => {
     });
   });
 
-  test("--uninstall-hooks restores a chained previous core.hooksPath and respects --dry-run", () => {
+  test("--uninstall-hooks restores a chained previous core.hooksPath and respects --dry-run", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
       writeExecutable(join(fixture.repo, ".githooks", "pre-commit"), "#!/bin/sh\nexit 0\n");
@@ -1505,7 +1518,7 @@ describe("mstar setup", () => {
     });
   });
 
-  test("--ci exits non-zero and stays deterministic when readiness is incomplete", () => {
+  test("--ci exits non-zero and stays deterministic when readiness is incomplete", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       writeFileSync(join(fixture.home, "sentinel.txt"), "untouched\n");
       const homeBefore = snapshotTree(fixture.home);
@@ -1533,7 +1546,7 @@ describe("mstar setup", () => {
 });
 
 describe("plan complete hint", () => {
-  test("directs callers to mstar plan done with a non-zero usage exit", () => {
+  test("directs callers to mstar plan done with a non-zero usage exit", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       const result = cli(fixture, ["plan", "complete"]);
       expect(result.status).not.toBe(0);

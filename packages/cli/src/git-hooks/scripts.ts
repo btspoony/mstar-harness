@@ -457,13 +457,15 @@ if [ "$MSTAR_GIT_HOOKS" != "off" ]; then
   manifest_committed_invalid=""
   manifest_committed_errors=$(printf '%s\\n' "$manifest_committed" | awk -F '\\t' '$1 == "E" { print substr($0, 3) }')
   if [ -n "$manifest_committed_errors" ]; then
-    manifest_committed=""
     manifest_committed_invalid=1
   fi
   manifest_paths_working=$(printf '%s\\n' "$manifest_working" | awk -F '\\t' '$1 == "P" { print substr($0, 3) }' | decode_manifest_lines)
   manifest_paths_committed=$(printf '%s\\n' "$manifest_committed" | awk -F '\\t' '$1 == "P" { print substr($0, 3) }' | decode_manifest_lines)
   unlocked_working=$(printf '%s\\n' "$manifest_working" | awk -F '\\t' '$1 == "U" { print $2 }' | decode_manifest_lines)
-  unlocked_committed=$(printf '%s\\n' "$manifest_committed" | awk -F '\\t' '$1 == "U" { print $2 }' | decode_manifest_lines)
+  unlocked_committed=""
+  if [ -z "$manifest_committed_invalid" ]; then
+    unlocked_committed=$(printf '%s\\n' "$manifest_committed" | awk -F '\\t' '$1 == "U" { print $2 }' | decode_manifest_lines)
+  fi
   manifest_locked_paths=$(printf '%s\\n%s\\n' "$manifest_paths_working" "$manifest_paths_committed")
   manifest_unlocked_list=$(printf '%s\\n%s\\n' "$unlocked_working" "$unlocked_committed")
   locked_env=$(printf '%s' "$MSTAR_LOCKED_PATHS" | tr ', :' '\\n\\n\\n')
