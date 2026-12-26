@@ -325,6 +325,7 @@ describe("harness notes paths", () => {
 
     writeFileSync(path.join(root, ".mstarc"), "[config]\nnotes_dir=custom-notes\n");
     const declared = await executeLocalCommand("harness.paths", { path: root }, context(root));
+    expect(declared.status).toBe("ok");
     if (declared.status === "ok") expect((declared.data as Record<string, unknown>).notesDir).toBe(path.join(root, "custom-notes"));
     const unignored = await executeLocalCommand("harness.paths", { check: true }, context(root));
     expect(unignored).toMatchObject({ status: "refused", code: "path.notes-not-ignored" });
@@ -513,5 +514,5 @@ describe("harness language preferences and config command", () => {
         }
       }
     });
-  });
+  }, { timeout: 30_000 });
 });

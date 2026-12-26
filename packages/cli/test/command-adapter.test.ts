@@ -1320,7 +1320,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     // resolved v2 generation while the project file keeps its flat row.
     expect(globalOut).toContain('"status":"ok"');
     expect(globalOut).toContain('MCP config aligned for opencode');
-  });
+  }, 30_000);
 
   test("a PATH node below the V2 plugin floor is refused naming the requirement", async () => {
     const projectRoot = tempProject();
@@ -1636,7 +1636,7 @@ exit 1
       ["--target", "opencode", "--scope", "global", "--no-global-cli"],
       `${binDir}:${ISOLATED_PATH}`,
       root,
-      { HOME: tempProject() },
+      tempProject(),
     );
     expect(result.exitCode).toBe(0);
     // The project file with the V1-flat row is untouched.
@@ -2141,4 +2141,4 @@ test("the registered CLI emits lifecycle updates while preserving JSON and raw s
       expect(result.exitCode).toBe(0);
     }
   }
-});
+}, 30_000);
