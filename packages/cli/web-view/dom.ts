@@ -1,4 +1,3 @@
-import type { ClientViewFile } from "../../commands/src/view/decisions";
 import type { KeyValueStore } from "./types";
 
 export const esc = (value: unknown): string =>
@@ -103,14 +102,6 @@ export function fileBasename(relPath: string): string {
   const normalized = relPath.replace(/\\/g, "/");
   const parts = normalized.split("/");
   return parts[parts.length - 1] || normalized;
-}
-
-function fileRevisionBadge(item: Pick<ClientViewFile, "relPath" | "revision">): string | null {
-  if (!item.revision) return null;
-  const match = /(?:^|[-_.\s])p(\d+)$/i.exec(item.revision);
-  if (match) return `p${Number(match[1])}`;
-  const stem = fileBasename(item.relPath).replace(/\.[^.]+$/, "");
-  return item.revision === stem ? null : item.revision;
 }
 
 export function splitPair(value: string): [string, string] {

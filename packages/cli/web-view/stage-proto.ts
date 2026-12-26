@@ -392,10 +392,6 @@ export function updateProtoScalesOnly(state: AppState): void {
   applySlotScale(slots.p2, state);
 }
 
-export function getProtoSlotRelPath(slot: "p1" | "p2"): string | null {
-  return slots[slot].relPath;
-}
-
 export function getProtoSlotMountCount(slot: "p1" | "p2"): number {
   return slots[slot].mountCount;
 }
