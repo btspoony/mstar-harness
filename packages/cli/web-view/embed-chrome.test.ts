@@ -16,6 +16,7 @@ import {
   applyLocalePreference,
   applyThemePreference,
   resolveEmbedBoot,
+  resolveNavTabClickTarget,
   resolveNavigationTabs,
 } from "./state";
 import type { AppState, PacketItem } from "./types";
@@ -492,6 +493,69 @@ describe("embed prototype iframe zero-reload preservation", () => {
       nodes.clear();
       resetProtoSlots();
     }
+  });
+});
+
+describe("embed chrome click delegation regression", () => {
+  type ClickEl = {
+    tag: string;
+    dataset: Record<string, string>;
+    parent: ClickEl | null;
+    closest: (selector: string) => { dataset: Record<string, string> } | null;
+  };
+  const el = (tag: string, dataset: Record<string, string> = {}, parent: ClickEl | null = null): ClickEl => {
+    const node: ClickEl = {
+      tag,
+      dataset,
+      parent,
+      closest(selector) {
+        let cur: ClickEl | null = node;
+        while (cur) {
+          if (selector === "button[data-nav-tab]" && cur.tag === "button" && cur.dataset.navTab !== undefined) {
+            return cur;
+          }
+          cur = cur.parent;
+        }
+        return null;
+      },
+    };
+    return node;
+  };
+
+  test("theme, locale and Pop-out clicks are not treated as nav tabs; embed nav buttons still are", () => {
+    const workbench = el("div", { activeNavTab: "review" });
+    const embedBar = el("div", {}, workbench);
+    const themeBtn = el("button", {}, embedBar);
+    const topThemeBtn = el("button", {}, workbench);
+    const localeBtn = el("button", { setLocale: "zh" }, embedBar);
+    const embedLocaleBtn = el("button", {}, embedBar);
+    const popOut = el("a", {}, embedBar);
+
+    for (const control of [themeBtn, topThemeBtn, localeBtn, embedLocaleBtn, popOut]) {
+      expect(resolveNavTabClickTarget(control)).toBeNull();
+    }
+
+    const issuesTab = el("button", { navTab: "issues" }, embedBar);
+    expect(resolveNavTabClickTarget(issuesTab)).toBe("issues");
+  });
+
+  test("rendered Pop-out href navigates to full=1 with inherited theme/lang and is outside button nav matching", () => {
+    const html = renderEmbedChrome({
+      mode: "panel",
+      tabs: ["review", "issues"],
+      active: "review",
+      theme: "dark",
+      locale: "zh",
+      pathname: "/p/notes/2026-12-27/demo",
+      search: "?theme=dark&lang=zh",
+    });
+    const href = /class="btn btn-sm embed-popout" href="([^"]+)"/.exec(html)?.[1]?.replace(/&amp;/g, "&");
+    expect(href).toBeDefined();
+    const url = new URL(href!, "http://localhost");
+    expect(url.searchParams.get("full")).toBe("1");
+    expect(url.searchParams.get("theme")).toBe("dark");
+    expect(url.searchParams.get("lang")).toBe("zh");
+    expect(url.pathname).toBe("/p/notes/2026-12-27/demo");
   });
 });
 

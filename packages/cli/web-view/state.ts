@@ -589,6 +589,43 @@ export function parseDeeplinkLocation(pathname: string, search: string): ParsedD
   return { route, file, decision, scopeLocked };
 }
 
+export type DeeplinkPacketResolution<P> = {
+  packet: P;
+  file: string | null;
+};
+
+/** Match `/p/...` route to an exact packet or its longest packet relPath prefix, deriving the trailing file. */
+export function resolveDeeplinkPacket<P extends { root: ViewRoot; relPath: string }>(
+  packets: readonly P[],
+  route: DeeplinkRoute,
+  queryFile: string | null = null,
+): DeeplinkPacketResolution<P> | null {
+  const exact = packets.find((p) => p.root === route.root && p.relPath === route.relPath);
+  if (exact) return { packet: exact, file: queryFile };
+  let best: P | undefined;
+  for (const p of packets) {
+    if (p.root !== route.root || !route.relPath.startsWith(`${p.relPath}/`)) continue;
+    if (!best || p.relPath.length > best.relPath.length) best = p;
+  }
+  if (!best) return null;
+  return {
+    packet: best,
+    file: queryFile ?? route.relPath.slice(best.relPath.length + 1),
+  };
+}
+
+type NavTabClickElement = {
+  dataset: { navTab?: string };
+};
+
+/** Resolve a click to a NavTab only when a `button[data-nav-tab]` ancestor matches. */
+export function resolveNavTabClickTarget(
+  target: { closest: (selector: string) => NavTabClickElement | null } | null | undefined,
+): NavTab | null {
+  const tab = target?.closest('button[data-nav-tab]')?.dataset.navTab;
+  return tab === "review" || tab === "issues" || tab === "milestones" ? tab : null;
+}
+
 /** Build a canonical token-free `/p/<root>/<encoded-relPath>` deeplink, optionally pinned to a file. */
 export function buildCanonicalPacketPath(
   packet: { root: ViewRoot; relPath: string },

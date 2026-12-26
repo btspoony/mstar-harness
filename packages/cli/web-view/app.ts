@@ -82,9 +82,11 @@ import {
   pickArtifactFirstFile,
   reconcileViewRefresh,
   removePin,
+  resolveDeeplinkPacket,
   resolveExpandSidebarForBundle,
   resolveCollabTabAllowed,
   resolveEmbedBoot,
+  resolveNavTabClickTarget,
   resolveNavigationTabs,
   resolvePaneVisibility,
   shouldShowBackToAll,
@@ -638,7 +640,7 @@ function renderChrome(): void {
   $("topbar").hidden = state.embedMode !== null;
   const navTabs = allowedNavTabs();
   if (!navTabs.includes(state.navTab)) state.navTab = "review";
-  wb.dataset.navTab = state.navTab;
+  wb.dataset.activeNavTab = state.navTab;
 
   const embedSlot = $("embed-chrome-slot");
   embedSlot.hidden = state.embedMode === null;
@@ -1398,9 +1400,9 @@ function bindEvents(): void {
       window.location.href = "/";
       return;
     }
-    const navBtn = closest("[data-nav-tab]");
-    if (navBtn) {
-      setNavTab(navBtn.dataset.navTab as NavTab);
+    const clickedNavTab = resolveNavTabClickTarget(target);
+    if (clickedNavTab) {
+      setNavTab(clickedNavTab);
       return;
     }
     const issueToggle = closest("[data-toggle-issue]");
@@ -2020,13 +2022,13 @@ function applyInitialTargetResolution(parsedLoc: ParsedDeeplinkLocation): void {
   state.focusedDecisionId = null;
 
   let targetPacket: PacketItem | undefined;
+  let routeFile: string | null = null;
   const scope = state.scope;
   if (scope.mode === "target") {
     targetPacket = state.packets.find((p) => p.bundleId === scope.bundleId) ?? state.packets[0];
   } else if (parsedLoc.route !== null) {
-    const expectedBundleId = `${parsedLoc.route.root}:${parsedLoc.route.relPath}`;
-    targetPacket = state.packets.find((p) => p.bundleId === expectedBundleId);
-    if (!targetPacket) {
+    const resolved = resolveDeeplinkPacket(state.packets, parsedLoc.route, parsedLoc.file);
+    if (!resolved) {
       const dict = t();
       state.activePacketId = "";
       state.activeFileRel = "";
@@ -2039,6 +2041,8 @@ function applyInitialTargetResolution(parsedLoc: ParsedDeeplinkLocation): void {
       };
       return;
     }
+    targetPacket = resolved.packet;
+    routeFile = resolved.file;
   } else {
     targetPacket = state.packets[0];
   }
@@ -2052,7 +2056,7 @@ function applyInitialTargetResolution(parsedLoc: ParsedDeeplinkLocation): void {
   state.activePacketId = targetPacket.bundleId;
   const scopeFile = state.scope.mode === "target" ? state.scope.file : undefined;
   const explicitFile =
-    matchPacketFile(targetPacket, parsedLoc.file) ?? matchPacketFile(targetPacket, scopeFile);
+    matchPacketFile(targetPacket, routeFile ?? parsedLoc.file) ?? matchPacketFile(targetPacket, scopeFile);
   const chosen = explicitFile ?? pickArtifactFirstFile(targetPacket);
   if (chosen) {
     state.activeFileRel = chosen.relPath;

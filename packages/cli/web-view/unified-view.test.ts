@@ -14,9 +14,13 @@ import {
 } from "./stage-proto";
 import {
   createDefaultIssueFilters,
+  matchPacketFile,
+  parseDeeplinkLocation,
   parsePacketsResponse,
   planCollabTabSwitch,
   resolveCollabTabAllowed,
+  resolveDeeplinkPacket,
+  resolveNavTabClickTarget,
   resolveNavigationTabs,
   resolvePaneVisibility,
   shouldLazyLoadCollab,
@@ -348,6 +352,124 @@ function makeFakeNode(tagName: string, id = ""): FakeNode {
   };
   return node;
 }
+
+type FakeClickNode = {
+  tag: string;
+  dataset: Record<string, string>;
+  parent: FakeClickNode | null;
+  closest: (selector: string) => { dataset: Record<string, string> } | null;
+};
+
+function makeClickNode(
+  tag: string,
+  dataset: Record<string, string> = {},
+  parent: FakeClickNode | null = null,
+): FakeClickNode {
+  const node: FakeClickNode = {
+    tag,
+    dataset,
+    parent,
+    closest(selector) {
+      let cur: FakeClickNode | null = node;
+      while (cur) {
+        if (selector === "button[data-nav-tab]" && cur.tag === "button" && cur.dataset.navTab !== undefined) {
+          return cur;
+        }
+        cur = cur.parent;
+      }
+      return null;
+    },
+  };
+  return node;
+}
+
+describe("workbench click delegation nav-tab targeting", () => {
+  test("nav button (and its inner span) resolves its tab, non-button data-nav-tab does not", () => {
+    const workbench = makeClickNode("div", { activeNavTab: "review" });
+    const navBtn = makeClickNode("button", { navTab: "issues" }, workbench);
+    const inner = makeClickNode("span", {}, navBtn);
+    expect(resolveNavTabClickTarget(navBtn)).toBe("issues");
+    expect(resolveNavTabClickTarget(inner)).toBe("issues");
+
+    const nonButton = makeClickNode("div", { navTab: "milestones" }, workbench);
+    expect(resolveNavTabClickTarget(nonButton)).toBeNull();
+  });
+
+  test("theme, locale, file-select and plain workbench descendants never resolve a nav tab", () => {
+    const workbench = makeClickNode("div", { activeNavTab: "review" });
+    const controls = [
+      makeClickNode("button", {}, workbench),
+      makeClickNode("span", {}, makeClickNode("button", {}, workbench)),
+      makeClickNode("button", { setLocale: "zh" }, workbench),
+      makeClickNode("button", { selectFile: "notes:demo|goal.md" }, workbench),
+      makeClickNode("div", {}, workbench),
+    ];
+    for (const control of controls) {
+      expect(resolveNavTabClickTarget(control)).toBeNull();
+    }
+  });
+});
+
+describe("resolveDeeplinkPacket /p/ path resolution", () => {
+  const packets = [
+    { root: "notes" as const, relPath: "2026-12-27/synthetic-packet", bundleId: "notes:2026-12-27/synthetic-packet" },
+    { root: "notes" as const, relPath: "2026-12-27/synthetic-packet/nested", bundleId: "notes:2026-12-27/synthetic-packet/nested" },
+    { root: "notes" as const, relPath: "2026-12-25/other-packet", bundleId: "notes:2026-12-25/other-packet" },
+    { root: "evidence" as const, relPath: "2026-12-27/synthetic-packet", bundleId: "evidence:2026-12-27/synthetic-packet" },
+  ];
+
+  test("exact packet relPath match returns packet without derived file", () => {
+    const loc = parseDeeplinkLocation("/p/notes/2026-12-27/synthetic-packet", "");
+    const res = resolveDeeplinkPacket(packets, loc.route!, loc.file);
+    expect(res?.packet.bundleId).toBe("notes:2026-12-27/synthetic-packet");
+    expect(res?.file).toBeNull();
+  });
+
+  test("prefix match derives trailing file and picks longest packet prefix", () => {
+    const loc = parseDeeplinkLocation("/p/notes/2026-12-27/synthetic-packet/goal-contract.md", "");
+    const res = resolveDeeplinkPacket(packets, loc.route!, loc.file);
+    expect(res?.packet.bundleId).toBe("notes:2026-12-27/synthetic-packet");
+    expect(res?.file).toBe("goal-contract.md");
+
+    const nestedLoc = parseDeeplinkLocation("/p/notes/2026-12-27/synthetic-packet/nested/spec.md", "");
+    const nested = resolveDeeplinkPacket(packets, nestedLoc.route!, nestedLoc.file);
+    expect(nested?.packet.bundleId).toBe("notes:2026-12-27/synthetic-packet/nested");
+    expect(nested?.file).toBe("spec.md");
+
+    const nestedFile = matchPacketFile(
+      { relPath: res!.packet.relPath, files: [{ relPath: "2026-12-27/synthetic-packet/goal-contract.md" }] },
+      res!.file,
+    );
+    expect(nestedFile?.relPath).toBe("2026-12-27/synthetic-packet/goal-contract.md");
+  });
+
+  test("query ?file= wins over path-derived file and scope stays locked to review tab", () => {
+    const loc = parseDeeplinkLocation(
+      "/p/notes/2026-12-27/synthetic-packet/goal-contract.md",
+      "?file=plan.md&scope=locked",
+    );
+    const res = resolveDeeplinkPacket(packets, loc.route!, loc.file);
+    expect(res?.file).toBe("plan.md");
+    expect(loc.scopeLocked).toBe(true);
+    expect(
+      resolveNavigationTabs({
+        scopeMode: "all",
+        locked: true,
+        pathname: "/p/notes/2026-12-27/synthetic-packet/goal-contract.md",
+        capabilities: ALL_CAPS,
+      }),
+    ).toEqual(["review"]);
+  });
+
+  test("returns null when neither exact nor packet prefix matches (wrong root or missing packet)", () => {
+    const missing = parseDeeplinkLocation("/p/notes/2026-12-28/other-packet/goal-contract.md", "");
+    expect(resolveDeeplinkPacket(packets, missing.route!, missing.file)).toBeNull();
+
+    const onlyNotes = packets.filter((p) => p.root === "notes");
+    const wrongRoot = parseDeeplinkLocation("/p/iterations/2026-12-27/synthetic-packet/goal-contract.md", "");
+    expect(resolveDeeplinkPacket(onlyNotes, wrongRoot.route!, wrongRoot.file)).toBeNull();
+  });
+});
 
 describe("prototype iframe preservation across tab, theme, locale, and note switches", () => {
   test("pane visibility switching never remounts or reloads the prototype iframe", () => {
