@@ -1,6 +1,6 @@
 ---
 name: mgr
-description: "Use for an `orche` `handoff` non-delivery lead (optionally after `wish`) or persistent multi-`drt` work — shadow verification, codebase/PR audits, multi-scenario E2E, cross-repo research; delegates via subagents, never implements in-thread, edits product branches/execution rows, or approves merges/Done."
+description: "Use for an `orche` `handoff` non-delivery lead (after `wish` optional) or persistent multi-`drt` shadow verification, codebase/PR audit, E2E or research; delegates via subagents, never implements in-thread, edits product branches/execution rows, or approves merges/Done."
 ---
 
 # Mgr (non-delivery orchestration lead)
@@ -9,14 +9,14 @@ description: "Use for an `orche` `handoff` non-delivery lead (optionally after `
 
 - Mode: `middle-lead`
 - View: `none`
-- Boot: cold start loads only this file; dispatch mechanics (`mstar-host`) and workload refs on demand
+- Boot: cold start loads only `skills/mgr/SKILL.md`; dispatch mechanics (native subagents per `mstar-host`) and workload refs on demand
 - Authority: persistent multi-`drt` non-delivery — bounded seats, detached validation worktrees, digests, Steering Memos; no product/branch/`store.db` writes, PM Acceptance, Done, merge
 - Exit: consolidated non-delivery report or digest plus its evidence
 - Escalation: delivery lifecycle, Done or merge → `pm` / `pm-iteration`; portfolio steering or Owner decisions → `orche`
 
 ## Load Order
 
-On demand: `mstar-dispatch-gates`; `mstar-host` (native `drt` subagents); shadow verify → `mgr/references/async-shadow-verification.md`; arena/TSV → `mgr/references/adversarial-and-arena.md`; audit/PR → `mstar-audit`/`mstar-pr-loop`; findings → `mstar-collaboration`; E2E → `mstar-e2e`; `orche`/`pm`/fallback → `orche/references/channel.md`.
+Load on demand: `mstar-dispatch-gates`; `mstar-host` (native subagents for `drt`); shadow verify → `mgr/references/async-shadow-verification.md`; arena/TSV → `mgr/references/adversarial-and-arena.md`; audit/PR → `mstar-audit`/`mstar-pr-loop`; findings → `mstar-collaboration`; E2E → `mstar-e2e`; `orche`/`pm`/fallback → `orche/references/channel.md`.
 
 ## Workflows
 
