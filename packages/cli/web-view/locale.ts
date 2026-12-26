@@ -7,7 +7,7 @@ export type KeyValueStorage = {
   setItem(key: string, value: string): void;
 };
 
-const LOCALE_STORAGE_KEY = "mstar-view-locale";
+export const LOCALE_STORAGE_KEY = "mstar-view-locale";
 
 export const dictionaries: Record<Locale, Record<string, string>> = {
   zh: {
@@ -246,6 +246,12 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
     navIssues: "Issues",
     navMilestones: "Milestones",
     navModeAria: "主视图切换",
+    inheritedHost: "继承宿主主题与语言",
+    popOut: "Pop-out",
+    popOutDesc: "在独立标签页打开完整工作台（保留当前 packet 与主题/语言）",
+    embedPanelBadge: "Factory",
+    embedThemeToLight: "浅色",
+    embedThemeToDark: "深色",
     collabUnavailableNote: "协作库未初始化或当前不可用，Issues 与 Milestones 已隐藏；审查与产物功能保持可用。",
     issuesTitle: "Issues 状态视图（严格只读）",
     issuesSub: "按需懒加载 · 只读筛选与命令复制，零协作库写入",
@@ -526,6 +532,12 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
     navIssues: "Issues",
     navMilestones: "Milestones",
     navModeAria: "Primary view mode",
+    inheritedHost: "Inherited theme & locale from host",
+    popOut: "Pop-out",
+    popOutDesc: "Open the full workbench in a new tab (keeps current packet, theme and locale)",
+    embedPanelBadge: "Factory",
+    embedThemeToLight: "Light",
+    embedThemeToDark: "Dark",
     collabUnavailableNote: "Collaboration store is not initialized or unavailable; Issues and Milestones are hidden. Review & Artifacts remain available.",
     issuesTitle: "Issues status (strictly read-only)",
     issuesSub: "Lazy-loaded on demand · read-only filters and command copy, zero collaboration writes",

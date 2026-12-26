@@ -16,7 +16,7 @@ import {
   sortPrototypesByRank,
 } from "../../engine/src/domains/view/helpers";
 import type { ClientPacket } from "../../commands/src/view/decisions";
-import type { KeyValueStorage } from "./locale";
+import { detectLocale, type KeyValueStorage, type Locale } from "./locale";
 import { classifyDecisionActionTone, isDecisionDecided, selectActiveReceipt } from "./decisions";
 import { buildQuickNotes, type QuickNotesReceiptInput } from "./quick-notes";
 import type { PacketDecisionStats, PinAnchor } from "./types";
@@ -964,6 +964,68 @@ export function resolveInitialTheme(
 ): "light" | "dark" {
   if (savedPref === "light" || savedPref === "dark") return savedPref;
   return prefersDark ? "dark" : "light";
+}
+
+export type EmbedBootInput = {
+  search: string;
+  dataset: { msEmbed?: string; msLang?: string };
+  savedTheme?: string | null;
+  savedLocale?: string | null;
+  prefersDark: boolean;
+  autoLocale: string;
+};
+
+export type EmbedBootResolution = {
+  fullPage: boolean;
+  embedMode: "sidebar" | "panel" | null;
+  theme: "light" | "dark";
+  locale: Locale;
+  persistTheme: boolean;
+  persistLocale: boolean;
+};
+
+/** Resolve embed/full boot flags and host-inherited theme/locale without mutating storage. */
+export function resolveEmbedBoot(input: EmbedBootInput): EmbedBootResolution {
+  const params = new URLSearchParams(input.search);
+  const fullPage = params.get("full") === "1";
+  const embedMode: "sidebar" | "panel" | null =
+    !fullPage && (input.dataset.msEmbed === "sidebar" || input.dataset.msEmbed === "panel")
+      ? input.dataset.msEmbed
+      : null;
+  const queryTheme = params.get("theme");
+  const queryLang = params.get("lang");
+  const theme =
+    queryTheme === "light" || queryTheme === "dark"
+      ? queryTheme
+      : resolveInitialTheme(input.savedTheme, input.prefersDark);
+  if (embedMode !== null) {
+    return {
+      fullPage,
+      embedMode,
+      theme,
+      locale:
+        queryLang === "zh" || queryLang === "en"
+          ? queryLang
+          : input.dataset.msLang === "zh" || input.dataset.msLang === "en"
+            ? input.dataset.msLang
+            : detectLocale(input.autoLocale),
+      persistTheme: false,
+      persistLocale: false,
+    };
+  }
+  return {
+    fullPage,
+    embedMode: null,
+    theme,
+    locale:
+      input.dataset.msLang === "zh" || input.dataset.msLang === "en"
+        ? input.dataset.msLang
+        : input.savedLocale === "zh" || input.savedLocale === "en"
+          ? input.savedLocale
+          : detectLocale(input.autoLocale),
+    persistTheme: true,
+    persistLocale: true,
+  };
 }
 
 /** Compute true CSS transform scale and HUD percentage readout for the prototype viewport. */

@@ -1,0 +1,494 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { assertOffline } from "./build";
+import { LOCALE_STORAGE_KEY, dictionaries, saveLocale } from "./locale";
+import { buildEmbedPopOutHref, renderEmbedChrome } from "./navigation";
+import {
+  getProtoSlotMountCount,
+  renderProtoStage,
+  resetProtoSlots,
+  shouldReuseIframeSlot,
+  syncProtoSlotsForPacket,
+} from "./stage-proto";
+import { resolveEmbedBoot, resolveNavigationTabs } from "./state";
+import type { AppState, PacketItem } from "./types";
+
+const webViewDir = import.meta.dir;
+const tokensPath = path.resolve(webViewDir, "../../ui/src/styles/tokens.css");
+const globalScope = globalThis as unknown as { document?: unknown };
+const originalDocument = globalScope.document;
+
+afterEach(() => {
+  if (originalDocument === undefined) delete globalScope.document;
+  else globalScope.document = originalDocument;
+  resetProtoSlots();
+});
+
+function memoryStorage(initial: Record<string, string> = {}) {
+  const values = new Map(Object.entries(initial));
+  const writes: Array<[string, string]> = [];
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      writes.push([key, value]);
+      values.set(key, value);
+    },
+    writes,
+  };
+}
+
+describe("resolveEmbedBoot host inheritance and full-page resolution", () => {
+  const base = {
+    dataset: {} as { msEmbed?: string; msLang?: string },
+    savedTheme: "light",
+    savedLocale: "en",
+    prefersDark: false,
+    autoLocale: "en-US",
+  };
+
+  test("embed sidebar and panel inherit query theme/lang ahead of saved, dataset and OS values", () => {
+    const storage = memoryStorage({ "mstar-view-theme": "light", [LOCALE_STORAGE_KEY]: "en" });
+    const sidebar = resolveEmbedBoot({
+      ...base,
+      search: "?theme=dark&lang=zh",
+      dataset: { msEmbed: "sidebar", msLang: "en" },
+      savedTheme: storage.getItem("mstar-view-theme"),
+      savedLocale: storage.getItem(LOCALE_STORAGE_KEY),
+      autoLocale: "en-US",
+    });
+    expect(sidebar).toEqual({
+      fullPage: false,
+      embedMode: "sidebar",
+      theme: "dark",
+      locale: "zh",
+      persistTheme: false,
+      persistLocale: false,
+    });
+
+    const panel = resolveEmbedBoot({
+      ...base,
+      search: "?theme=light&lang=en",
+      dataset: { msEmbed: "panel" },
+      savedTheme: "dark",
+      savedLocale: "zh",
+      prefersDark: true,
+      autoLocale: "zh-CN",
+    });
+    expect(panel.embedMode).toBe("panel");
+    expect(panel.theme).toBe("light");
+    expect(panel.locale).toBe("en");
+    expect(panel.persistTheme).toBe(false);
+    expect(panel.persistLocale).toBe(false);
+    expect(storage.writes).toEqual([]);
+  });
+
+  test("embed ignores invalid query values and falls back to dataset/saved/auto preferences without storage writes", () => {
+    const invalidQuery = resolveEmbedBoot({
+      ...base,
+      search: "?theme=neon&lang=fr",
+      dataset: { msEmbed: "sidebar", msLang: "zh" },
+      savedTheme: "dark",
+      savedLocale: "en",
+      autoLocale: "en-US",
+    });
+    expect(invalidQuery).toMatchObject({
+      embedMode: "sidebar",
+      theme: "dark",
+      locale: "zh",
+      persistTheme: false,
+      persistLocale: false,
+    });
+
+    const autoFallback = resolveEmbedBoot({
+      ...base,
+      search: "?theme=bogus&lang=xx",
+      dataset: { msEmbed: "panel" },
+      savedTheme: null,
+      savedLocale: "zh",
+      prefersDark: true,
+      autoLocale: "zh-CN",
+    });
+    expect(autoFallback.theme).toBe("dark");
+    expect(autoFallback.locale).toBe("zh");
+    expect(autoFallback.persistTheme).toBe(false);
+    expect(autoFallback.persistLocale).toBe(false);
+
+    const enFallback = resolveEmbedBoot({
+      ...base,
+      search: "",
+      dataset: { msEmbed: "panel" },
+      savedTheme: null,
+      savedLocale: "zh",
+      prefersDark: false,
+      autoLocale: "fr-FR",
+    });
+    expect(enFallback.locale).toBe("en");
+  });
+
+  test("?full=1 forces full page without embedMode even when data-ms-embed is set", () => {
+    const full = resolveEmbedBoot({
+      ...base,
+      search: "?full=1&theme=light&lang=zh",
+      dataset: { msEmbed: "sidebar" },
+    });
+    expect(full.fullPage).toBe(true);
+    expect(full.embedMode).toBeNull();
+    expect(full.persistTheme).toBe(true);
+    expect(full.persistLocale).toBe(true);
+
+    const nonEmbed = resolveEmbedBoot({ ...base, search: "", dataset: {} });
+    expect(nonEmbed).toEqual({
+      fullPage: false,
+      embedMode: null,
+      theme: "light",
+      locale: "en",
+      persistTheme: true,
+      persistLocale: true,
+    });
+
+    const nonEmbedOs = resolveEmbedBoot({
+      ...base,
+      search: "",
+      dataset: {},
+      savedTheme: null,
+      savedLocale: null,
+      prefersDark: true,
+      autoLocale: "zh-CN",
+    });
+    expect(nonEmbedOs.theme).toBe("dark");
+    expect(nonEmbedOs.locale).toBe("zh");
+  });
+
+  test("embed mode never persists theme or locale preference to localStorage", () => {
+    const storage = memoryStorage({ "mstar-view-theme": "light", [LOCALE_STORAGE_KEY]: "en" });
+    const boot = resolveEmbedBoot({
+      search: "?theme=dark&lang=zh",
+      dataset: { msEmbed: "sidebar" },
+      savedTheme: storage.getItem("mstar-view-theme"),
+      savedLocale: storage.getItem(LOCALE_STORAGE_KEY),
+      prefersDark: false,
+      autoLocale: "en-US",
+    });
+    const savedLocale = storage.getItem(LOCALE_STORAGE_KEY)!;
+    if (boot.persistLocale) saveLocale(storage, boot.locale);
+    if (boot.persistTheme) storage.setItem("mstar-view-theme", boot.theme);
+    expect(storage.writes).toEqual([]);
+    expect(storage.getItem("mstar-view-theme")).toBe("light");
+    expect(storage.getItem(LOCALE_STORAGE_KEY)).toBe(savedLocale);
+  });
+});
+
+describe("renderEmbedChrome contract", () => {
+  test("renders 32px bar, host badge, theme/locale readout and safe Pop-out link", () => {
+    const html = renderEmbedChrome({
+      mode: "sidebar",
+      tabs: ["review", "issues", "milestones"],
+      active: "review",
+      theme: "dark",
+      locale: "zh",
+      pathname: "/view",
+      search: "?packet=p1&token=secret123&theme=dark&lang=zh",
+    });
+    expect(html).toContain('class="embed-chrome"');
+    expect(html).toContain('data-embed="sidebar"');
+    expect(html).toContain('data-chrome-height="32"');
+    expect(html).toContain("DSH");
+    expect(html).toContain("dark · 中文");
+    expect(html).toContain(dictionaries.zh.inheritedHost);
+    expect(html).toContain(`data-nav-tab="review"`);
+    expect(html).toContain(`data-nav-tab="issues"`);
+    expect(html).toContain(`data-nav-tab="milestones"`);
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noopener"');
+
+    const hrefMatch = /class="btn btn-sm embed-popout" href="([^"]+)"/.exec(html);
+    expect(hrefMatch).not.toBeNull();
+    const href = hrefMatch![1]!.replace(/&amp;/g, "&");
+    const url = new URL(href, "http://localhost");
+    expect(url.pathname).toBe("/view");
+    expect(url.searchParams.get("packet")).toBe("p1");
+    expect(url.searchParams.get("theme")).toBe("dark");
+    expect(url.searchParams.get("lang")).toBe("zh");
+    expect(url.searchParams.get("full")).toBe("1");
+    expect(url.searchParams.get("token")).toBeNull();
+  });
+
+  test("panel mode shows Factory badge, English readout and follows supplied allowed tabs (OD-004 review only)", () => {
+    const lockedTabs = resolveNavigationTabs({
+      scopeMode: "target",
+      locked: true,
+      pathname: "/p/notes/demo/goal-contract.md",
+      capabilities: { collaboration: true, issues: true, milestones: true },
+    });
+    expect(lockedTabs).toEqual(["review"]);
+    const html = renderEmbedChrome({
+      mode: "panel",
+      tabs: lockedTabs,
+      active: "review",
+      theme: "light",
+      locale: "en",
+      pathname: "/p/notes/demo/goal-contract.md",
+      search: "?full=0",
+    });
+    expect(html).toContain('data-embed="panel"');
+    expect(html).toContain("Factory");
+    expect(html).toContain("light · EN");
+    expect(html).toContain('data-nav-tab="review"');
+    expect(html).not.toContain('data-nav-tab="issues"');
+    expect(html).not.toContain('data-nav-tab="milestones"');
+    expect(html).toContain(dictionaries.en.popOut);
+  });
+
+  test("buildEmbedPopOutHref replaces existing full param and renderEmbedChrome escapes attribute values", () => {
+    const href = buildEmbedPopOutHref("/p/notes/a", "?full=0&token=t1&file=x.md");
+    const url = new URL(href, "http://localhost");
+    expect(url.searchParams.get("full")).toBe("1");
+    expect(url.searchParams.getAll("full")).toEqual(["1"]);
+    expect(url.searchParams.get("file")).toBe("x.md");
+    expect(href).not.toContain("token=");
+
+    const escaped = renderEmbedChrome({
+      mode: "sidebar",
+      tabs: ["review"],
+      active: "review",
+      theme: "light",
+      locale: "en",
+      pathname: '/p/notes/a"<b>',
+      search: "?q=<script>",
+    });
+    expect(escaped).not.toContain("<b>");
+    expect(escaped).not.toContain("<script>");
+    expect(escaped).toContain("&quot;&lt;b&gt;");
+    expect(escaped).toContain("%3Cscript%3E");
+  });
+
+  test("index.html provides a dedicated embed chrome slot", () => {
+    const html = readFileSync(path.join(webViewDir, "index.html"), "utf8");
+    expect(html).toContain('id="embed-chrome-slot"');
+  });
+});
+
+type FakeNode = {
+  tagName: string;
+  attrs: Record<string, string>;
+  className: string;
+  title: string;
+  src: string;
+  innerHTML: string;
+  textContent: string;
+  clientWidth: number;
+  clientHeight: number;
+  isConnected: boolean;
+  dataset: Record<string, string>;
+  style: Record<string, string>;
+  children: FakeNode[];
+  parentElement: FakeNode | null;
+  classList: { toggle: (name: string, force?: boolean) => void; add: (name: string) => void; remove: (name: string) => void };
+  setAttribute: (name: string, value: string) => void;
+  getAttribute: (name: string) => string | null;
+  insertBefore: (node: FakeNode, ref: FakeNode | null) => FakeNode;
+  appendChild: (node: FakeNode) => FakeNode;
+  querySelector: (selector: string) => FakeNode | null;
+};
+
+function makeFakeNode(tagName: string): FakeNode {
+  const classes = new Set<string>();
+  const node: FakeNode = {
+    tagName: tagName.toUpperCase(), attrs: {}, className: "", title: "", src: "", innerHTML: "", textContent: "",
+    clientWidth: 1200, clientHeight: 720, isConnected: true, dataset: {}, style: {}, children: [], parentElement: null,
+    classList: {
+      toggle: (name, force) => {
+        const on = force ?? !classes.has(name);
+        if (on) classes.add(name);
+        else classes.delete(name);
+      },
+      add: (name) => { classes.add(name); },
+      remove: (name) => { classes.delete(name); },
+    },
+    setAttribute: (name, value) => { node.attrs[name] = value; },
+    getAttribute: (name) => node.attrs[name] ?? null,
+    insertBefore: (child, ref) => {
+      child.parentElement = node;
+      child.isConnected = true;
+      const idx = ref ? node.children.indexOf(ref) : -1;
+      if (idx === -1) node.children.push(child);
+      else node.children.splice(idx, 0, child);
+      return child;
+    },
+    appendChild: (child) => {
+      child.parentElement = node;
+      child.isConnected = true;
+      node.children.push(child);
+      return child;
+    },
+    querySelector: (selector) =>
+      selector === "iframe.proto-iframe"
+        ? node.children.find((c) => c.tagName === "IFRAME" && c.className === "proto-iframe") ?? null
+        : null,
+  };
+  return node;
+}
+
+describe("embed prototype iframe zero-reload preservation", () => {
+  test("mount count and iframe identity stay constant across tab, theme, locale and note switches", () => {
+    resetProtoSlots();
+    const nodes = new Map<string, FakeNode>();
+    const created: FakeNode[] = [];
+    const get = (id: string) => {
+      let node = nodes.get(id);
+      if (!node) { node = makeFakeNode("div"); nodes.set(id, node); }
+      return node;
+    };
+    globalScope.document = {
+      getElementById: get,
+      createElement: (tag: string) => {
+        const node = makeFakeNode(tag);
+        created.push(node);
+        return node;
+      },
+    };
+
+    const packet: PacketItem = {
+      root: "notes",
+      bundleId: "notes:embed",
+      title: "Embed Demo",
+      relPath: "2026-12-27/embed",
+      pendingCount: 0,
+      approvedCount: 0,
+      changesRequestedCount: 0,
+      files: [
+        { relPath: "2026-12-27/embed/prototypes/t4-preserve.html", kind: "prototype", revision: "p3", sandboxCapability: "cap-t4-preserve" },
+      ] as PacketItem["files"],
+    };
+    const state = {
+      locale: "zh", theme: "dark", stageView: "proto", splitMode: "single",
+      slotP1Rel: null, slotP2Rel: null, activeProtoSlot: "p2",
+      protoWidth: "fit", oneToOne: false, pinModeArmed: false, pins: [], pinAnchors: new Map(),
+      navTab: "review", draftNote: new Map(), embedMode: "sidebar",
+    } as unknown as AppState;
+
+    try {
+      syncProtoSlotsForPacket(state, packet, packet.files[0]!.relPath);
+      const iframe = makeFakeNode("iframe");
+      iframe.className = "proto-iframe";
+      iframe.src = "/sandbox/cap-t4-preserve/prototypes/t4-preserve.html";
+      get("box-p2").appendChild(iframe);
+      created.push(iframe);
+      renderProtoStage(state, packet);
+      const mountP2 = getProtoSlotMountCount("p2");
+      const mountP1 = getProtoSlotMountCount("p1");
+      expect(get("box-p2").querySelector("iframe.proto-iframe")).toBe(iframe);
+      expect(shouldReuseIframeSlot(iframe.src, iframe.src)).toBe(true);
+
+      const steps: Array<[AppState["navTab"], AppState["theme"], AppState["locale"]]> = [
+        ["issues", "dark", "en"],
+        ["milestones", "light", "zh"],
+        ["review", "light", "en"],
+        ["issues", "dark", "zh"],
+        ["review", "dark", "zh"],
+      ];
+      for (const [navTab, theme, locale] of steps) {
+        state.navTab = navTab;
+        state.theme = theme;
+        state.locale = locale;
+        state.draftNote.set("notes:embed::approve", `draft-${navTab}-${theme}-${locale}`);
+        renderProtoStage(state, packet);
+        expect(get("box-p2").querySelector("iframe.proto-iframe")).toBe(iframe);
+        expect(iframe.isConnected).toBe(true);
+        expect(getProtoSlotMountCount("p2")).toBe(mountP2);
+        expect(getProtoSlotMountCount("p1")).toBe(mountP1);
+      }
+    } finally {
+      for (const node of created) {
+        if (node.parentElement) {
+          node.parentElement.children = node.parentElement.children.filter((c) => c !== node);
+        }
+        node.parentElement = null;
+        node.isConnected = false;
+      }
+      nodes.clear();
+      resetProtoSlots();
+    }
+  });
+});
+
+describe("embed locale keys, offline purity and CSS tokens/contrast", () => {
+  test("new embed locale keys exist and are non-empty in both zh and en", () => {
+    const keys = ["inheritedHost", "popOut", "popOutDesc", "embedPanelBadge", "embedThemeToLight", "embedThemeToDark"] as const;
+    for (const key of keys) {
+      expect(dictionaries.zh[key]).toBeTruthy();
+      expect(dictionaries.en[key]).toBeTruthy();
+    }
+  });
+
+  test("assertOffline passes for index.html, styles.css and bundled app.js", async () => {
+    const html = readFileSync(path.join(webViewDir, "index.html"), "utf8");
+    const css = readFileSync(path.join(webViewDir, "styles.css"), "utf8");
+    const build = await Bun.build({
+      entrypoints: [path.join(webViewDir, "app.ts")],
+      target: "browser",
+      minify: true,
+      define: { "process.env.NODE_ENV": '"production"' },
+    });
+    expect(build.success).toBe(true);
+    const js = await build.outputs[0]!.text();
+    expect(() => {
+      assertOffline("index.html", html);
+      assertOffline("styles.css", css);
+      assertOffline("app.js", js);
+    }).not.toThrow();
+  });
+
+  function hexLuminance(hex: string): number {
+    const h = hex.trim().replace(/^#/, "");
+    const channels = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+    const lin = channels.map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * lin[0]! + 0.7152 * lin[1]! + 0.0722 * lin[2]!;
+  }
+  function contrastRatio(a: string, b: string): number {
+    const la = hexLuminance(a);
+    const lb = hexLuminance(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  }
+
+  test("embed CSS hides redundant topbar, keeps 32px nowrap bar and uses contrast-safe --ms tokens", () => {
+    const css = readFileSync(path.join(webViewDir, "styles.css"), "utf8");
+    const start = css.indexOf("/* Embed chrome:");
+    const end = css.indexOf("@media (prefers-reduced-motion: reduce)", start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const block = css.slice(start, end);
+    expect(block).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(block).toContain("var(--ms-");
+
+    const barBody = /\.embed-chrome\s*\{([^}]*)\}/.exec(block)?.[1] ?? "";
+    expect(barBody).toMatch(/height:\s*32px/);
+    expect(barBody).toMatch(/flex-wrap:\s*nowrap/);
+    expect(barBody).toMatch(/overflow:\s*hidden/);
+    const topbarRule = /\.workbench\[data-embed-mode\]\s+\.topbar\s*\{([^}]*)\}/.exec(block)?.[1] ?? "";
+    expect(topbarRule).toMatch(/display:\s*none/);
+
+    const tokensCss = readFileSync(tokensPath, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const parseVars = (source: string, selector: string) => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`(?:^|})\\s*${escaped}\\s*\\{([^}]*)\\}`, "g");
+      const out: Record<string, string> = {};
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(source)) !== null) {
+        for (const d of m[1]!.matchAll(/(--ms-[a-z0-9-]+)\s*:\s*([^;]+);/g)) out[d[1]!] = d[2]!.trim();
+      }
+      return out;
+    };
+
+    for (const selector of [":root", '[data-ms-theme="dark"]']) {
+      const vars = { ...parseVars(tokensCss, selector), ...parseVars(css, selector) };
+      for (const fg of ["--ms-text-primary", "--ms-text-secondary", "--ms-purple"]) {
+        expect(contrastRatio(vars[fg]!, vars["--ms-bg-surface"]!)).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(contrastRatio(vars["--ms-text-primary"]!, vars["--ms-bg-selected"]!)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(vars["--ms-text-primary"]!, vars["--ms-bg-hover"]!)).toBeGreaterThanOrEqual(4.5);
+      expect(vars["--ms-on-accent"]?.toLowerCase() === "#0c0e11" || selector === ":root").toBe(true);
+    }
+  });
+});

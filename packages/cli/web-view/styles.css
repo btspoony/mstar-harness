@@ -934,6 +934,38 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
   .topbar-mode-seg-slot .seg-btn { padding: 2px 6px; }
 }
 
+/* Embed chrome: 32px compact host bar, no wrapping or overflow */
+.embed-chrome-slot { flex: none; }
+.embed-chrome {
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  background: var(--ms-bg-surface);
+  color: var(--ms-text-primary);
+  border-bottom: var(--ms-hairline);
+  flex-wrap: nowrap;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.embed-host-badge { flex: none; font-size: var(--ms-fs-11); line-height: var(--ms-lh-11); font-weight: var(--ms-fw-semibold); color: var(--ms-purple); }
+.embed-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
+.embed-tab { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; border: 1px solid transparent; background: transparent; color: var(--ms-text-secondary); border-radius: var(--ms-radius-sm); padding: 1px 6px; min-height: 24px; font-size: var(--ms-fs-11); line-height: var(--ms-lh-11); white-space: nowrap; }
+.embed-tab:hover { background: var(--ms-bg-hover); color: var(--ms-text-primary); }
+.embed-tab.is-active, .embed-tab[aria-pressed="true"] { background: var(--ms-bg-selected); color: var(--ms-text-primary); border-color: var(--ms-border-strong); font-weight: var(--ms-fw-medium); }
+.embed-spacer { flex: 1 1 auto; min-width: 2px; }
+.embed-host-state { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--ms-fs-11); color: var(--ms-text-secondary); }
+.embed-btn { flex: none; min-height: 22px; padding: 0 5px; border: 1px solid var(--ms-border-strong); border-radius: var(--ms-radius-sm); background: var(--ms-bg-surface); color: var(--ms-text-primary); font-size: var(--ms-fs-11); line-height: var(--ms-lh-11); }
+.embed-btn:hover { background: var(--ms-bg-hover); }
+.embed-popout { flex: none; min-height: 22px; padding: 1px 7px; font-size: var(--ms-fs-11); line-height: var(--ms-lh-11); text-decoration: none; }
+.workbench[data-embed-mode] .topbar { display: none; }
+.workbench[data-embed-mode] .sheet-layer { z-index: 90; }
+.workbench[data-embed-mode] .sidebar { max-width: min(248px, 86%); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }

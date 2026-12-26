@@ -38,8 +38,8 @@ import {
   splitPair,
   trapFocus,
 } from "./dom";
-import { dictionaries, formatCount, resolveSessionLocale, saveLocale, type Locale } from "./locale";
-import { renderNavigationSeg } from "./navigation";
+import { LOCALE_STORAGE_KEY, dictionaries, formatCount, saveLocale, type Locale } from "./locale";
+import { renderEmbedChrome, renderNavigationSeg } from "./navigation";
 import { renderMilestonesPanel } from "./milestones-panel";
 import { applyDecisionRefresh, parseViewLinkHref } from "./prototype";
 import { renderSidebar } from "./sidebar";
@@ -79,8 +79,8 @@ import {
   reconcileViewRefresh,
   removePin,
   resolveExpandSidebarForBundle,
-  resolveInitialTheme,
   resolveCollabTabAllowed,
+  resolveEmbedBoot,
   resolveNavigationTabs,
   resolvePaneVisibility,
   shouldShowBackToAll,
@@ -600,9 +600,28 @@ function renderChrome(): void {
   wb.dataset.compactTop = String(state.compactTop);
   wb.dataset.sidebarOpen = String(state.sidebarOpen);
   wb.dataset.zen = String(state.zenMode);
+  if (state.embedMode) wb.dataset.embedMode = state.embedMode;
+  else delete wb.dataset.embedMode;
+  $("topbar").hidden = state.embedMode !== null;
   const navTabs = allowedNavTabs();
   if (!navTabs.includes(state.navTab)) state.navTab = "review";
   wb.dataset.navTab = state.navTab;
+
+  const embedSlot = $("embed-chrome-slot");
+  embedSlot.hidden = state.embedMode === null;
+  if (state.embedMode) {
+    embedSlot.innerHTML = renderEmbedChrome({
+      mode: state.embedMode,
+      tabs: navTabs,
+      active: state.navTab,
+      theme: state.theme,
+      locale: state.locale,
+      pathname: window.location.pathname,
+      search: window.location.search,
+    });
+  } else if (embedSlot.innerHTML !== "") {
+    embedSlot.innerHTML = "";
+  }
 
   const reviewActive = state.navTab === "review";
   const navSlot = $("topbar-mode-seg-slot");
@@ -1401,8 +1420,18 @@ function bindEvents(): void {
     }
     if (closest("#theme-toggle-btn")) {
       state.theme = state.theme === "dark" ? "light" : "dark";
-      localStore.setItem(THEME_KEY, state.theme);
+      if (state.embedMode === null) localStore.setItem(THEME_KEY, state.theme);
       renderChrome();
+      return;
+    }
+    if (closest("[data-embed-theme-toggle]")) {
+      state.theme = state.theme === "dark" ? "light" : "dark";
+      renderChrome();
+      return;
+    }
+    if (closest("[data-embed-locale-toggle]")) {
+      state.locale = state.locale === "zh" ? "en" : "zh";
+      renderAll();
       return;
     }
     if (closest("#dock-toggle-btn") || closest("#dock-rail")) {
@@ -1473,7 +1502,7 @@ function bindEvents(): void {
     if (localeBtn) {
       const next = localeBtn.dataset.setLocale as Locale;
       state.locale = next;
-      saveLocale(localStore, next);
+      if (state.embedMode === null) saveLocale(localStore, next);
       renderAll();
       return;
     }
@@ -2020,13 +2049,22 @@ async function boot(): Promise<void> {
     typeof window.matchMedia === "function"
       ? window.matchMedia("(prefers-color-scheme: dark)").matches
       : false;
-  state.locale = resolveSessionLocale(document.documentElement.dataset.msLang, localStore, navigator.language);
-  state.theme = resolveInitialTheme(localStore.getItem(THEME_KEY), prefersDark);
-  state.autoRefresh = localStore.getItem(AUTO_REFRESH_KEY) === "1";
-
   const loc = window.location;
   const dataset = document.documentElement.dataset;
-  state.embedMode = dataset.msEmbed === "sidebar" || dataset.msEmbed === "panel" ? dataset.msEmbed : null;
+  const embedBoot = resolveEmbedBoot({
+    search: loc.search,
+    dataset,
+    savedTheme: localStore.getItem(THEME_KEY),
+    savedLocale: localStore.getItem(LOCALE_STORAGE_KEY),
+    prefersDark,
+    autoLocale: navigator.language || "en",
+  });
+  state.locale = embedBoot.locale;
+  state.theme = embedBoot.theme;
+  state.embedMode = embedBoot.embedMode;
+  document.documentElement.dataset.msTheme = state.theme;
+  document.documentElement.lang = state.locale === "zh" ? "zh-CN" : "en";
+  state.autoRefresh = localStore.getItem(AUTO_REFRESH_KEY) === "1";
   state.lockedScope = loc.pathname.startsWith("/p/") || dataset.msLocked === "1";
   const parsedLoc = parseDeeplinkLocation(loc.pathname, loc.search);
   if (window.history?.replaceState) {
