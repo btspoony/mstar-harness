@@ -363,7 +363,7 @@ export function reconcileViewRefresh<
 export type ViewScope =
   | { mode: "all" }
   | { mode: "target"; bundleId: string; file?: string }
-  | { mode: "bundle" };
+  | { mode: "bundle"; bundleName?: string };
 
 export type ViewCapabilities = {
   collaboration: boolean;
@@ -723,7 +723,11 @@ function parseViewScope(raw: unknown): ViewScope {
         ? { mode: "target", bundleId: obj.bundleId, file: obj.file }
         : { mode: "target", bundleId: obj.bundleId };
     }
-    if (obj.mode === "bundle") return { mode: "bundle" };
+    if (obj.mode === "bundle") {
+      return typeof obj.bundleName === "string" && obj.bundleName.trim() !== ""
+        ? { mode: "bundle", bundleName: obj.bundleName }
+        : { mode: "bundle" };
+    }
   }
   return { mode: "all" };
 }

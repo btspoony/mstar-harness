@@ -7,6 +7,7 @@ import {
   buildIssueListCommand,
   buildIssueShowCommand,
   filterIssues,
+  issueFiltersForMilestone,
   issueProvider,
   renderIssuesPanel,
 } from "./issues-panel";
@@ -388,6 +389,182 @@ describe("Milestones read-only progress and linked-issue navigation", () => {
       expect(html).toContain(marker);
       expectReadOnlyMarkup(html);
     }
+  });
+});
+
+describe("collaboration loader pagination, partial failures, and milestone jump", () => {
+  const gate = {
+    scopeMode: "all",
+    pathname: "/",
+    capabilities: { collaboration: true, issues: true, milestones: true },
+  };
+
+  function loaderState(filters: IssueFilters): WorkbenchAppState {
+    return {
+      apiMode: true,
+      navTab: "issues",
+      issueFilters: filters,
+      collabIssues: [],
+      providerIssues: [],
+      issuesLoaded: false,
+      issuesLoading: false,
+      issuesLoadedKey: null,
+      issuesAvailable: null,
+      issuesPartial: false,
+      issuesTruncated: false,
+      issuesTotal: 0,
+      collabMilestones: MILESTONES,
+      milestoneIssues: MILESTONE_ISSUES,
+      unassignedIssues: 0,
+      milestonesLoaded: true,
+      milestonesLoading: false,
+      milestonesAvailable: true,
+    } as unknown as WorkbenchAppState;
+  }
+
+  test("paginates single disposition >200 rows and follows all-disposition pages up to the 1000-row cap with truncation notice", async () => {
+    const pool: CollabIssue[] = [
+      ...Array.from({ length: 450 }, (_, i) => ({
+        id: `OPEN-${i}`,
+        title: `Open issue ${i}`,
+        severity: "medium",
+        disposition: "open",
+        milestoneId: null,
+      })),
+      ...Array.from({ length: 1200 }, (_, i) => ({
+        id: `RES-${i}`,
+        title: `Resolved issue ${i}`,
+        severity: "low",
+        disposition: "resolved",
+        milestoneId: null,
+      })),
+    ];
+    const calls: Array<{ disposition?: string; offset?: number; limit?: number }> = [];
+    const fetchMock = async (params: { disposition?: string; offset?: number; limit?: number } = {}) => {
+      calls.push(params);
+      const matching = pool.filter((item) => !params.disposition || item.disposition === params.disposition);
+      const offset = params.offset ?? 0;
+      const limit = params.limit ?? 200;
+      return {
+        ok: true as const,
+        available: true as const,
+        items: matching.slice(offset, offset + limit),
+        total: matching.length,
+        providerIssues: [],
+      };
+    };
+
+    const singleState = loaderState(filtersOf({ disposition: "open" }));
+    const singleLoader = createCollabLoader({ state: singleState, getGateInput: () => gate, loadIssues: fetchMock });
+    await singleLoader.ensureIssuesLoaded();
+    expect(calls.filter((c) => c.disposition === "open").map((c) => c.offset)).toEqual([0, 200, 400]);
+    expect(singleState.collabIssues).toHaveLength(450);
+    expect(singleState.issuesTotal).toBe(450);
+    expect(singleState.issuesTruncated).toBe(false);
+    expect(singleState.issuesPartial).toBe(false);
+
+    calls.length = 0;
+    const allState = loaderState(filtersOf({ disposition: "all" }));
+    const allLoader = createCollabLoader({ state: allState, getGateInput: () => gate, loadIssues: fetchMock });
+    await allLoader.ensureIssuesLoaded();
+    expect(calls.filter((c) => c.disposition === "open").map((c) => c.offset)).toEqual([0, 200, 400]);
+    expect(calls.filter((c) => c.disposition === "resolved").map((c) => c.offset)).toEqual([0, 200, 400, 600, 800]);
+    expect(allState.collabIssues).toHaveLength(1450);
+    expect(allState.issuesTotal).toBe(1650);
+    expect(allState.issuesTruncated).toBe(true);
+    expect(allState.issuesAvailable).toBe(true);
+
+    for (const locale of ["zh", "en"] as const) {
+      const html = renderIssuesPanel({
+        locale,
+        items: allState.collabIssues,
+        total: allState.issuesTotal,
+        filters: allState.issueFilters,
+        available: allState.issuesAvailable !== false,
+        partial: allState.issuesPartial,
+        truncated: allState.issuesTruncated,
+      });
+      expect(html).toContain('data-collab-warning="truncated"');
+      expect(html).toContain(dictionaries[locale].issuesTruncatedNote);
+      expect(html).not.toContain('data-collab-warning="partial"');
+      expect(html).not.toContain('data-collab-state="unavailable"');
+      expectReadOnlyMarkup(html);
+    }
+  });
+
+  test("keeps successful rows with retry warning on partial/network failures and reserves unavailable for total/store failure", async () => {
+    let failBranches = true;
+    const pool = ISSUES.filter((item) => item.disposition !== "waived");
+    const state = loaderState(filtersOf({ disposition: "all" }));
+    const fetchMock = async (params: { disposition?: string } = {}) => {
+      if (failBranches && params.disposition === "duplicate") throw new Error("socket reset");
+      if (failBranches && params.disposition === "waived") return { ok: false as const, status: 503 };
+      const matching = pool.filter((item) => !params.disposition || item.disposition === params.disposition);
+      return { ok: true as const, available: true as const, items: matching, total: matching.length, providerIssues: [] };
+    };
+    const loader = createCollabLoader({ state, getGateInput: () => gate, loadIssues: fetchMock });
+    await loader.ensureIssuesLoaded();
+
+    expect(state.issuesAvailable).toBe(true);
+    expect(state.issuesPartial).toBe(true);
+    expect(state.collabIssues.map((i) => i.id).sort()).toEqual(pool.map((i) => i.id).sort());
+    const partialHtml = renderIssuesPanel({
+      locale: "en",
+      items: state.collabIssues,
+      total: state.issuesTotal,
+      filters: state.issueFilters,
+      available: state.issuesAvailable !== false,
+      partial: state.issuesPartial,
+    });
+    expect(partialHtml).toContain('data-collab-warning="partial"');
+    expect(partialHtml).toContain("data-retry-issues");
+    expect(partialHtml).toContain("ISS-2");
+    expect(partialHtml).not.toContain('data-collab-state="unavailable"');
+    expectReadOnlyMarkup(partialHtml);
+
+    failBranches = false;
+    await loader.ensureIssuesLoaded(true);
+    expect(state.issuesPartial).toBe(false);
+    expect(state.issuesAvailable).toBe(true);
+
+    const unavailableState = loaderState(filtersOf({ disposition: "all" }));
+    const unavailableLoader = createCollabLoader({
+      state: unavailableState,
+      getGateInput: () => gate,
+      loadIssues: async () => ({ ok: true as const, available: false as const, items: [], total: 0 as const }),
+    });
+    await unavailableLoader.ensureIssuesLoaded();
+    expect(unavailableState.issuesAvailable).toBe(false);
+    expect(unavailableState.issuesPartial).toBe(false);
+    expect(unavailableState.collabIssues).toEqual([]);
+  });
+
+  test("milestone linked-issues jump resets query/severity/disposition and shows the full linked count", async () => {
+    const prior = filtersOf({ disposition: "resolved", severity: "high", query: "no-such-issue-text", provider: "github" });
+    const state = loaderState(prior);
+    const fetchMock = async (params: { disposition?: string } = {}) => {
+      const matching = ISSUES.filter((item) => !params.disposition || item.disposition === params.disposition);
+      return { ok: true as const, available: true as const, items: matching, total: matching.length, providerIssues: [] };
+    };
+    const loader = createCollabLoader({ state, getGateInput: () => gate, loadIssues: fetchMock });
+    await loader.ensureIssuesLoaded();
+    expect(filterIssues(state.collabIssues, state.issueFilters).map((i) => i.id)).toEqual([]);
+
+    state.issueFilters = issueFiltersForMilestone("m-1");
+    expect(state.issueFilters).toEqual({
+      disposition: "all",
+      severity: "all",
+      provider: "all",
+      milestone: "m-1",
+      query: "",
+    });
+    await loader.switchTab("issues");
+
+    const visible = filterIssues(state.collabIssues, state.issueFilters);
+    const linkedIds = linkedMilestoneIssues("m-1", MILESTONE_ISSUES).map((i) => i.id);
+    expect(visible.map((i) => i.id).sort()).toEqual(linkedIds.slice().sort());
+    expect(visible).toHaveLength(linkedIds.length);
+    expect(state.issuesAvailable).toBe(true);
   });
 });
 

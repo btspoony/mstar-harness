@@ -148,6 +148,8 @@ export type CollabViewState = {
   issuesLoadedKey: string | null;
   issuesLoading: boolean;
   issuesAvailable: boolean | null;
+  issuesPartial?: boolean;
+  issuesTruncated?: boolean;
   issuesTotal: number;
   milestonesLoaded: boolean;
   milestonesLoading: boolean;

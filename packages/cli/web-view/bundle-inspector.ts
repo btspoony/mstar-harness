@@ -23,6 +23,28 @@ export type BundleInspectorOptions = {
   bundlePath?: string;
 };
 
+export function bundleInspectorOptionsFromState(
+  state: {
+    scope: { mode: string; bundleName?: string };
+    lockedScope?: boolean;
+    scopeLocked?: boolean;
+    bundleLoading?: boolean;
+    bundleLoadError?: string | null;
+  },
+  locale: Locale,
+): BundleInspectorOptions {
+  return {
+    locale,
+    scopeMode: state.scope.mode,
+    locked: state.lockedScope === true || state.scopeLocked === true,
+    loading: state.bundleLoading === true,
+    error: state.bundleLoadError ?? null,
+    ...(state.scope.mode === "bundle" && state.scope.bundleName
+      ? { bundlePath: state.scope.bundleName }
+      : {}),
+  };
+}
+
 export function formatBundleSize(size: number): string {
   const bytes = Number.isFinite(size) && size > 0 ? Math.floor(size) : 0;
   if (bytes < 1024) return `${bytes} B`;
@@ -193,6 +215,7 @@ export function renderBundleInspector(
       (item) => `<div class="bundle-file-row bundle-stripped-row">
         <code class="bundle-path">${esc(item.path)}</code>
         <span class="pill pill-neutral">${esc(item.section)}</span>
+        <span class="pill pill-warning bundle-stripped-marker">${esc(dict.strippedMarker)}</span>
         <span class="bundle-reason">${esc(item.reason)}</span>
       </div>`,
     )
@@ -205,7 +228,8 @@ export function renderBundleInspector(
       </div>`
     : `${manifest.strippedEntries.length > 0 ? `<div class="collab-box bundle-stripped-box"><div class="bundle-section-head"><h3 class="bundle-subhead">${esc(dict.bundleStrippedTitle)}</h3><span class="pill pill-neutral mono">${manifest.strippedEntries.length}</span></div>${strippedRows}</div>` : ""}<p class="collab-note bundle-owner-note" data-role-note="owner-full">${esc(dict.bundleOwnerCutNote)}</p>`;
 
-  const bundlePath = options.bundlePath ?? `${manifest.bundleId}.mstar-bundle`;
+  const hasBundlePath = typeof options.bundlePath === "string" && options.bundlePath.trim() !== "";
+  const bundlePath = hasBundlePath ? options.bundlePath! : "<bundle-path>";
   const commands = [buildBundleVerifyCommand(bundlePath), buildBundleServeCommand(bundlePath)];
   const cliHtml = commands
     .map(
@@ -213,6 +237,9 @@ export function renderBundleInspector(
         `<div class="collab-cli-row"><code>${esc(cmd)}</code><button type="button" class="btn btn-sm" data-copy-cmd="${esc(cmd)}">${esc(dict.copyCommand)}</button></div>`,
     )
     .join("");
+  const placeholderNote = hasBundlePath
+    ? ""
+    : `<p class="collab-note" data-bundle-cli-placeholder="1">${esc(dict.bundlePathPlaceholderNote)}</p>`;
 
   const body = `
     <div class="bundle-meta-box collab-box"><dl class="bundle-kv">${metaHtml}</dl></div>
@@ -224,6 +251,7 @@ export function renderBundleInspector(
     <div class="bundle-cli-block">
       <h3 class="bundle-subhead">${esc(dict.bundleCliTitle)}</h3>
       <p class="collab-muted">${esc(dict.bundleCliSub)}</p>
+      ${placeholderNote}
       ${cliHtml}
     </div>`;
 

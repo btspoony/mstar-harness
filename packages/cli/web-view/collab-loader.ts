@@ -1,5 +1,5 @@
 import type { ProviderOnlyIssue } from "../../engine/src/kernel/contracts";
-import { loadIssues, loadMilestones } from "./api";
+import { loadIssues, loadMilestones, type LoadIssuesOutcome } from "./api";
 import { ISSUE_DISPOSITION_OPTIONS } from "./issues-panel";
 import {
   planCollabTabSwitch,
@@ -19,10 +19,24 @@ export type CollabLoaderDeps = {
   loadMilestones?: typeof loadMilestones;
 };
 
+const ISSUE_PAGE_LIMIT = 200;
+const ISSUE_MAX_PAGES = 5;
+
 type CachedIssuePage = {
   items: CollabIssue[];
   providerIssues: ProviderOnlyIssue[];
   total: number;
+  partial: boolean;
+  truncated: boolean;
+};
+
+type BranchResult = {
+  sawAvailable: boolean;
+  complete: boolean;
+  items: CollabIssue[];
+  providerIssues: ProviderOnlyIssue[];
+  total: number;
+  truncated: boolean;
 };
 
 /** Owns OD-004-gated lazy loading for collaboration tabs; shared by app.ts and orchestration tests. */
@@ -52,8 +66,46 @@ export function createCollabLoader(deps: CollabLoaderDeps) {
     return {
       ...(filters.disposition !== "all" ? { disposition: filters.disposition } : {}),
       ...(filters.severity !== "all" ? { severity: filters.severity } : {}),
-      limit: 200,
+      limit: ISSUE_PAGE_LIMIT,
     };
+  }
+
+  async function loadDispositionBranch(params: {
+    disposition: string;
+    severity?: string;
+    limit: number;
+  }): Promise<BranchResult> {
+    const items: CollabIssue[] = [];
+    const providerByKey = new Map<string, ProviderOnlyIssue>();
+    let total = 0;
+    let sawAvailable = false;
+
+    for (let pageIndex = 0; pageIndex < ISSUE_MAX_PAGES; pageIndex++) {
+      let result: LoadIssuesOutcome;
+      try {
+        result = await fetchIssues({ ...params, offset: items.length });
+      } catch {
+        return { sawAvailable, complete: false, items, providerIssues: Array.from(providerByKey.values()), total: total || items.length, truncated: false };
+      }
+      if (!result.ok) {
+        return { sawAvailable, complete: false, items, providerIssues: Array.from(providerByKey.values()), total: total || items.length, truncated: false };
+      }
+      if (!result.available) {
+        return { sawAvailable, complete: false, items, providerIssues: Array.from(providerByKey.values()), total: total || items.length, truncated: false };
+      }
+
+      sawAvailable = true;
+      total = result.total;
+      for (const item of result.items) items.push(item);
+      for (const item of result.providerIssues) {
+        providerByKey.set(`${item.identity.provider}:${item.identity.issueId}`, item);
+      }
+      if (result.items.length === 0 || items.length >= result.total) {
+        return { sawAvailable: true, complete: true, items, providerIssues: Array.from(providerByKey.values()), total, truncated: false };
+      }
+    }
+
+    return { sawAvailable: true, complete: true, items, providerIssues: Array.from(providerByKey.values()), total, truncated: items.length < total };
   }
 
   function applyIssuePageToState(page: CachedIssuePage, available: boolean, key: string): void {
@@ -61,6 +113,8 @@ export function createCollabLoader(deps: CollabLoaderDeps) {
     state.providerIssues = page.providerIssues;
     state.issuesTotal = page.total;
     state.issuesAvailable = available;
+    state.issuesPartial = available && page.partial;
+    state.issuesTruncated = available && page.truncated;
     state.issuesLoaded = true;
     state.issuesLoadedKey = key;
   }
@@ -85,36 +139,34 @@ export function createCollabLoader(deps: CollabLoaderDeps) {
     loadingIssuesKey = key;
     if (state.navTab === "issues") deps.renderIssues?.();
 
+    const dispositions =
+      params.disposition === undefined
+        ? ISSUE_DISPOSITION_OPTIONS.filter((d) => d !== "all")
+        : [params.disposition];
+    const branches = await Promise.all(
+      dispositions.map((disposition) => loadDispositionBranch({ ...params, disposition })),
+    );
+    const availableBranches = branches.filter((b) => b.sawAvailable);
+
     let page: CachedIssuePage | null = null;
-    if (params.disposition === undefined) {
-      const results = await Promise.all(
-        ISSUE_DISPOSITION_OPTIONS.filter((d) => d !== "all").map((disposition) =>
-          fetchIssues({ ...params, disposition }),
-        ),
-      );
-      if (results.every((r) => r.ok && r.available)) {
-        const byId = new Map<string, CollabIssue>();
-        const providerByKey = new Map<string, ProviderOnlyIssue>();
-        let total = 0;
-        for (const r of results) {
-          if (!r.ok || !r.available) continue;
-          total += r.total;
-          for (const item of r.items) byId.set(item.id, item);
-          for (const item of r.providerIssues) {
-            providerByKey.set(`${item.identity.provider}:${item.identity.issueId}`, item);
-          }
+    if (availableBranches.length > 0) {
+      const byId = new Map<string, CollabIssue>();
+      const providerByKey = new Map<string, ProviderOnlyIssue>();
+      let total = 0;
+      for (const branch of availableBranches) {
+        total += branch.total;
+        for (const item of branch.items) byId.set(item.id, item);
+        for (const item of branch.providerIssues) {
+          providerByKey.set(`${item.identity.provider}:${item.identity.issueId}`, item);
         }
-        page = {
-          items: Array.from(byId.values()),
-          providerIssues: Array.from(providerByKey.values()),
-          total,
-        };
       }
-    } else {
-      const result = await fetchIssues(params);
-      if (result.ok && result.available) {
-        page = { items: result.items, providerIssues: result.providerIssues, total: result.total };
-      }
+      page = {
+        items: Array.from(byId.values()),
+        providerIssues: Array.from(providerByKey.values()),
+        total,
+        partial: branches.some((b) => !b.complete),
+        truncated: availableBranches.some((b) => b.truncated),
+      };
     }
 
     if (seq !== issuesFetchSeq) return;
@@ -129,6 +181,8 @@ export function createCollabLoader(deps: CollabLoaderDeps) {
       state.providerIssues = [];
       state.issuesTotal = 0;
       state.issuesAvailable = false;
+      state.issuesPartial = false;
+      state.issuesTruncated = false;
       state.issuesLoaded = true;
       state.issuesLoadedKey = key;
     }

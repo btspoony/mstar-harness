@@ -71,6 +71,22 @@ export function buildIssuesPath(params: IssuesQueryParams = {}): string {
 
 export const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
 
+function isScopeLockedRequest(): boolean {
+  if (typeof window !== "undefined" && window.location) {
+    if (window.location.pathname.startsWith("/p/")) return true;
+    if (new URLSearchParams(window.location.search).get("scope") === "locked") return true;
+  }
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement?.dataset.msLocked === "1"
+  );
+}
+
+function withScopeLockParam(path: string): string {
+  if (!isScopeLockedRequest()) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}scope=locked`;
+}
+
 function csrfToken(): string {
   if (typeof document === "undefined") return "";
   return (
@@ -96,7 +112,7 @@ async function fetchWithTimeout(
 
 export async function bootPackets(): Promise<BootPacketsOutcome> {
   try {
-    const res = await fetchWithTimeout("/api/packets");
+    const res = await fetchWithTimeout(withScopeLockParam("/api/packets"));
     const body = await res.json().catch(() => null);
     return parsePacketsResponse(res.status, res.ok, body);
   } catch (error) {
@@ -227,7 +243,7 @@ function errorMessageOf(error: unknown): string {
 
 export async function loadIssues(params: IssuesQueryParams = {}): Promise<LoadIssuesOutcome> {
   try {
-    const res = await fetchWithTimeout(buildIssuesPath(params));
+    const res = await fetchWithTimeout(withScopeLockParam(buildIssuesPath(params)));
     const body = await res.json().catch(() => null);
     if (!res.ok) return { ok: false, status: res.status };
     if (!body || body.available !== true || !Array.isArray(body.items)) {
@@ -253,7 +269,7 @@ export async function loadIssueDetail(id: string): Promise<LoadIssueDetailOutcom
     return { ok: false, status: 400, error: "invalid issue id" };
   }
   try {
-    const res = await fetchWithTimeout(`/api/issues/${encodeURIComponent(id)}`);
+    const res = await fetchWithTimeout(withScopeLockParam(`/api/issues/${encodeURIComponent(id)}`));
     const body = await res.json().catch(() => null);
     if (!res.ok) return { ok: false, status: res.status };
     if (!body || body.available !== true || !body.issue || typeof body.issue !== "object") {
@@ -271,7 +287,7 @@ export type LoadBundleManifestOutcome =
 
 export async function loadBundleManifest(): Promise<LoadBundleManifestOutcome> {
   try {
-    const res = await fetchWithTimeout("/api/bundle");
+    const res = await fetchWithTimeout(withScopeLockParam("/api/bundle"));
     const body = await res.json().catch(() => null);
     if (!res.ok) {
       const refusalCode =
@@ -299,7 +315,7 @@ export async function loadBundleManifest(): Promise<LoadBundleManifestOutcome> {
 
 export async function loadMilestones(): Promise<LoadMilestonesOutcome> {
   try {
-    const res = await fetchWithTimeout("/api/milestones");
+    const res = await fetchWithTimeout(withScopeLockParam("/api/milestones"));
     const body = await res.json().catch(() => null);
     if (!res.ok) return { ok: false, status: res.status };
     if (!body || body.available !== true || !Array.isArray(body.milestones)) {

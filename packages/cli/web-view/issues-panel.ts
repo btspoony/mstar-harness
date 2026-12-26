@@ -38,9 +38,22 @@ export type IssuesPanelOptions = {
   detailFailedIds?: ReadonlySet<string>;
   available?: boolean;
   loading?: boolean;
+  partial?: boolean;
+  truncated?: boolean;
   milestones?: readonly CollabMilestone[];
   providerIssues?: readonly ProviderOnlyIssue[];
 };
+
+/** Filters matching the full linked-issue set of one milestone across dispositions and severities. */
+export function issueFiltersForMilestone(milestoneId: string): IssueFilters {
+  return {
+    disposition: "all",
+    severity: "all",
+    provider: "all",
+    milestone: milestoneId,
+    query: "",
+  };
+}
 
 /** List IssueSummary rows omit provider; unknown must never be relabeled as local. */
 export function issueProvider(issue: Pick<CollabIssue, "provider">): string {
@@ -250,6 +263,11 @@ export function renderIssuesPanel(options: IssuesPanelOptions): string {
     body = providerOnlyCards + body;
   }
 
+  const warningNotes =
+    options.available === false
+      ? ""
+      : `${options.partial ? `<div class="collab-box collab-meta-row" data-collab-warning="partial" role="status"><span class="collab-muted">${esc(dict.issuesPartialNote)}</span><button type="button" class="btn btn-sm" data-retry-issues="1">${esc(dict.retryLoad)}</button></div>` : ""}${options.truncated ? `<p class="collab-note" data-collab-warning="truncated">${esc(dict.issuesTruncatedNote)}</p>` : ""}`;
+
   return `<div class="collab-panel" data-panel="issues">
     <div class="collab-head">
       <div><h2 class="collab-title">${esc(dict.issuesTitle)}</h2><p class="collab-muted">${esc(dict.issuesSub)}</p></div>
@@ -257,6 +275,7 @@ export function renderIssuesPanel(options: IssuesPanelOptions): string {
     </div>
     ${filterBar}
     <p class="collab-note">${esc(dict.readonlyBoundaryNote)}</p>
+    ${warningNotes}
     ${body}
   </div>`;
 }

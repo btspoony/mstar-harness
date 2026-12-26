@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { bootPackets, loadBundleManifest, loadIssueDetail, loadIssues, loadMilestones } from "./api";
 import { assertOffline } from "./build";
 import { createCollabLoader } from "./collab-loader";
 import { dictionaries } from "./locale";
@@ -32,13 +33,17 @@ const webViewDir = import.meta.dir;
 const ALL_CAPS: ViewCapabilities = { collaboration: true, issues: true, milestones: true };
 const NO_CAPS: ViewCapabilities = { collaboration: false, issues: false, milestones: false };
 
+const globalScope = globalThis as unknown as { window?: unknown; document?: unknown };
 const originalFetch = globalThis.fetch;
-const originalDocument = (globalThis as { document?: unknown }).document;
+const originalDocument = globalScope.document;
+const originalWindow = globalScope.window;
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
-  if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
-  else (globalThis as { document?: unknown }).document = originalDocument;
+  if (originalDocument === undefined) delete globalScope.document;
+  else globalScope.document = originalDocument;
+  if (originalWindow === undefined) delete globalScope.window;
+  else globalScope.window = originalWindow;
 });
 
 describe("OD-004 navigation gating and lazy-load policy", () => {
@@ -178,7 +183,7 @@ describe("OD-004 navigation gating and lazy-load policy", () => {
     for (const tab of ["issues", "issues", "review", "issues"]) {
       await openLoader.switchTab(tab);
     }
-    expect(calls).toEqual([{ url: "/api/issues?disposition=open&limit=200", method: "GET" }]);
+    expect(calls).toEqual([{ url: "/api/issues?disposition=open&limit=200&offset=0", method: "GET" }]);
     expect(openState.issuesLoaded).toBe(true);
     expect(openState.collabIssues).toEqual([]);
 
@@ -186,13 +191,102 @@ describe("OD-004 navigation gating and lazy-load policy", () => {
       await openLoader.switchTab(tab);
     }
     expect(calls).toEqual([
-      { url: "/api/issues?disposition=open&limit=200", method: "GET" },
+      { url: "/api/issues?disposition=open&limit=200&offset=0", method: "GET" },
       { url: "/api/milestones", method: "GET" },
     ]);
   });
 });
 
 describe("parsePacketsResponse scope and capabilities metadata", () => {
+  test("parses optional bundleName for bundle scope", () => {
+    const named = parsePacketsResponse(200, true, {
+      packets: [],
+      readOnly: true,
+      scope: { mode: "bundle", bundleName: "release-candidate.tar.gz" },
+      capabilities: NO_CAPS,
+    });
+    expect(named.kind).toBe("api");
+    if (named.kind !== "api") throw new Error("expected api outcome");
+    expect(named.scope).toEqual({ mode: "bundle", bundleName: "release-candidate.tar.gz" });
+
+    const unnamed = parsePacketsResponse(200, true, {
+      packets: [],
+      scope: { mode: "bundle", bundleName: "" },
+      capabilities: NO_CAPS,
+    });
+    expect(unnamed.kind).toBe("api");
+    if (unnamed.kind !== "api") throw new Error("expected api outcome");
+    expect(unnamed.scope).toEqual({ mode: "bundle" });
+  });
+
+  test("bootPackets requests scope=locked on /p/, ?scope=locked, and data-ms-locked pages only, with zero collab UI requests", async () => {
+    const urls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      urls.push(url);
+      const body = url.startsWith("/api/packets")
+        ? { packets: [], readOnly: true, scope: { mode: "all" }, capabilities: { collaboration: true, issues: false, milestones: false } }
+        : { available: false };
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as typeof fetch;
+
+    const lockedLocations = [
+      { pathname: "/p/notes/2026-12-27/demo/goal-contract.md", search: "" },
+      { pathname: "/", search: "?scope=locked" },
+      { pathname: "/embed", search: "?scope=locked&embed=panel" },
+    ];
+    for (const location of lockedLocations) {
+      globalScope.window = { location };
+      delete globalScope.document;
+      urls.length = 0;
+      const outcome = await bootPackets();
+      expect(outcome.kind).toBe("api");
+      expect(urls).toEqual(["/api/packets?scope=locked"]);
+      expect(urls.some((u) => u.startsWith("/api/issues") || u.startsWith("/api/milestones"))).toBe(false);
+
+      const state = {
+        apiMode: true,
+        navTab: "review",
+        issueFilters: createDefaultIssueFilters(),
+        issuesLoaded: false,
+        issuesLoading: false,
+        issuesLoadedKey: null,
+      } as unknown as WorkbenchAppState;
+      const gate = { scopeMode: "all", pathname: location.pathname, locked: true, capabilities: ALL_CAPS };
+      const loader = createCollabLoader({ state, getGateInput: () => gate });
+      await loader.switchTab("issues");
+      await loader.switchTab("milestones");
+      expect(urls).toEqual(["/api/packets?scope=locked"]);
+    }
+
+    delete globalScope.window;
+    globalScope.document = {
+      documentElement: { dataset: { msLocked: "1" } },
+    };
+    urls.length = 0;
+    await bootPackets();
+    expect(urls).toEqual(["/api/packets?scope=locked"]);
+
+    delete globalScope.document;
+    globalScope.window = { location: { pathname: "/", search: "" } };
+    urls.length = 0;
+    await bootPackets();
+    expect(urls).toEqual(["/api/packets"]);
+
+    globalScope.window = { location: { pathname: "/p/notes/a.md", search: "" } };
+    urls.length = 0;
+    await loadIssues({ disposition: "open" });
+    await loadIssueDetail("ISS-1");
+    await loadMilestones();
+    await loadBundleManifest();
+    expect(urls).toEqual([
+      "/api/issues?disposition=open&scope=locked",
+      "/api/issues/ISS-1?scope=locked",
+      "/api/milestones?scope=locked",
+      "/api/bundle?scope=locked",
+    ]);
+  });
+
   test("parses bundle scope mode and explicit capabilities", () => {
     const result = parsePacketsResponse(200, true, {
       packets: [],

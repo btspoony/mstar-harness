@@ -13,7 +13,7 @@ import {
   postDecision,
   type SseController,
 } from "./api";
-import { ensureBundleManifest, renderBundleInspector } from "./bundle-inspector";
+import { bundleInspectorOptionsFromState, ensureBundleManifest, renderBundleInspector } from "./bundle-inspector";
 import { createCollabLoader } from "./collab-loader";
 import {
   buildResolveMemoCommand,
@@ -25,7 +25,7 @@ import {
   supersedeDecision,
 } from "./decisions";
 import { renderDecisionDock, placeDockShell } from "./decision-dock";
-import { renderIssuesPanel } from "./issues-panel";
+import { issueFiltersForMilestone, renderIssuesPanel } from "./issues-panel";
 import {
   $,
   autoGrowTextarea,
@@ -204,6 +204,8 @@ const state: WorkbenchAppState = {
   issuesLoadedKey: null,
   issuesLoading: false,
   issuesAvailable: null,
+  issuesPartial: false,
+  issuesTruncated: false,
   issuesTotal: 0,
   milestonesLoaded: false,
   milestonesLoading: false,
@@ -266,6 +268,8 @@ function renderIssuesPane(): void {
     detailFailedIds: state.issueDetailFailedIds,
     available: state.issuesAvailable !== false,
     loading: state.issuesLoading,
+    partial: state.issuesPartial,
+    truncated: state.issuesTruncated,
     milestones: state.collabMilestones,
   });
 
@@ -306,13 +310,10 @@ function renderBundlePane(): void {
   pane.hidden = !visible;
   if (!visible) return;
   pane.setAttribute("aria-label", t().bundleTitle);
-  const html = renderBundleInspector(state.bundleManifest, {
-    locale: state.locale,
-    scopeMode: state.scope.mode,
-    locked: state.lockedScope || state.scopeLocked,
-    loading: state.bundleLoading,
-    error: state.bundleLoadError,
-  });
+  const html = renderBundleInspector(
+    state.bundleManifest,
+    bundleInspectorOptionsFromState(state, state.locale),
+  );
   if (html !== bundleHtmlCache) {
     pane.innerHTML = html;
     bundleHtmlCache = html;
@@ -1442,11 +1443,7 @@ function bindEvents(): void {
     }
     const milestoneIssuesBtn = closest("[data-milestone-issues]");
     if (milestoneIssuesBtn && isCollabTabAllowed("issues")) {
-      state.issueFilters = {
-        ...state.issueFilters,
-        milestone: milestoneIssuesBtn.dataset.milestoneIssues!,
-        provider: "all",
-      };
+      state.issueFilters = issueFiltersForMilestone(milestoneIssuesBtn.dataset.milestoneIssues!);
       setNavTab("issues");
       return;
     }

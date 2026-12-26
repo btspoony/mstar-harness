@@ -7,13 +7,15 @@ import { assertOffline } from "./build";
 import {
   buildBundleServeCommand,
   buildBundleVerifyCommand,
+  bundleInspectorOptionsFromState,
   ensureBundleManifest,
   formatBundleSize,
   renderBundleInspector,
   type BundleLoaderState,
 } from "./bundle-inspector";
 import { dictionaries } from "./locale";
-import { applyBootScopeLock, isBundlePaneVisible, shouldLoadBundleManifest } from "./state";
+import { esc } from "./dom";
+import { applyBootScopeLock, isBundlePaneVisible, parsePacketsResponse, shouldLoadBundleManifest } from "./state";
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -121,20 +123,36 @@ describe("renderBundleInspector manifest fields and role differences", () => {
     }
   });
 
-  test("blind-verifier shows Stripped for blindness banner and every stripped entry reason", () => {
+  test("blind-verifier shows Stripped for blindness banner and per-row marker plus reason on every stripped entry", () => {
     const blind = makeBlindManifest();
-    const html = renderBundleInspector(blind, { locale: "en", scopeMode: "bundle" });
-    expect(html).toContain('data-testid="stripped-for-blindness"');
-    expect(html).toContain("Stripped for blindness");
-    for (const item of blind.strippedEntries) {
-      expect(html).toContain(item.path);
-      expect(html).toContain(item.reason);
+    for (const locale of ["en", "zh"] as const) {
+      const html = renderBundleInspector(blind, { locale, scopeMode: "bundle" });
+      expect(html).toContain('data-testid="stripped-for-blindness"');
+      expect(html).toContain("Stripped for blindness");
+      const rows = html.match(/<div class="bundle-file-row bundle-stripped-row">[\s\S]*?<\/div>/g) ?? [];
+      expect(rows).toHaveLength(blind.strippedEntries.length);
+      for (const item of blind.strippedEntries) {
+        const row = rows.find((r) => r.includes(item.path));
+        expect(row).toBeDefined();
+        expect(row).toContain("Stripped for blindness");
+        expect(row).toContain(item.reason);
+      }
+      expect(html).toContain('data-role-card="blind-verifier" data-active="true"');
+      expect(html).toContain('data-role-card="owner-full" data-active="false"');
+      expect(html).not.toContain('data-role-note="owner-full"');
+      expectReadOnlyMarkup(html);
     }
-    expect(html).toContain('data-role-card="blind-verifier" data-active="true"');
-    expect(html).toContain('data-role-card="owner-full" data-active="false"');
-    expect(html).not.toContain('data-role-note="owner-full"');
-    expect(html).toContain("bundle-stripped-row");
-    expectReadOnlyMarkup(html);
+
+    const ownerWithStripped = makeManifest({ strippedEntries: makeBlindManifest().strippedEntries });
+    const ownerHtml = renderBundleInspector(ownerWithStripped, { locale: "en", scopeMode: "bundle" });
+    expect(ownerHtml).not.toContain('data-testid="stripped-for-blindness"');
+    const ownerRows = ownerHtml.match(/<div class="bundle-file-row bundle-stripped-row">[\s\S]*?<\/div>/g) ?? [];
+    expect(ownerRows).toHaveLength(ownerWithStripped.strippedEntries.length);
+    for (const item of ownerWithStripped.strippedEntries) {
+      const row = ownerRows.find((r) => r.includes(item.path));
+      expect(row).toContain("Stripped for blindness");
+      expect(row).toContain(item.reason);
+    }
   });
 
   test("owner-full shows full entries and blind-cut note without fabricating stripped entries or banner", () => {
@@ -184,12 +202,47 @@ describe("bundle CLI copy snippets and XSS escaping", () => {
     expect(html).toContain(`data-copy-cmd="${verifyCmd}"`);
     expect(html).toContain(`data-copy-cmd="${serveCmd}"`);
 
-    const defaultHtml = renderBundleInspector(makeManifest(), { locale: "en", scopeMode: "bundle" });
-    expect(defaultHtml).toContain("mstar artifact verify ");
-    expect(defaultHtml).toContain("mstar view serve --bundle ");
+    const manifest = makeManifest();
+    const defaultHtml = renderBundleInspector(manifest, { locale: "en", scopeMode: "bundle" });
+    expect(defaultHtml).toContain(esc(buildBundleVerifyCommand("<bundle-path>")));
+    expect(defaultHtml).toContain(esc(buildBundleServeCommand("<bundle-path>")));
     expect(defaultHtml).toContain('data-copy-cmd="mstar artifact verify ');
+    expect(defaultHtml).toContain('data-bundle-cli-placeholder="1"');
+    expect(defaultHtml).toContain(esc(dictionaries.en.bundlePathPlaceholderNote));
+    expect(defaultHtml).not.toContain(`${manifest.bundleId}.mstar-bundle`);
     expect(buildBundleServeCommand("plain.mstar-bundle")).toBe("mstar view serve --bundle plain.mstar-bundle");
     expect(buildBundleVerifyCommand("a'b")).toBe("mstar artifact verify 'a'\\''b'");
+  });
+
+  test("app default inspector options pass server scope bundleName to CLI snippets, falling back honestly when absent", () => {
+    const boot = parsePacketsResponse(200, true, {
+      packets: [],
+      readOnly: true,
+      scope: { mode: "bundle", bundleName: "packs/my candidate.mstar-bundle" },
+      capabilities: { collaboration: false, issues: false, milestones: false },
+    });
+    if (boot.kind !== "api") throw new Error("expected api boot outcome");
+    const appState = { scope: boot.scope, bundleLoading: false, bundleLoadError: null };
+    const manifest = makeManifest();
+    const html = renderBundleInspector(manifest, bundleInspectorOptionsFromState(appState, "en"));
+    expect(html).toContain(buildBundleVerifyCommand("packs/my candidate.mstar-bundle"));
+    expect(html).toContain(buildBundleServeCommand("packs/my candidate.mstar-bundle"));
+    expect(html).not.toContain('data-bundle-cli-placeholder="1"');
+    expect(html).not.toContain(`${manifest.bundleId}.mstar-bundle`);
+
+    const fallbackBoot = parsePacketsResponse(200, true, {
+      packets: [],
+      scope: { mode: "bundle" },
+      capabilities: { collaboration: false, issues: false, milestones: false },
+    });
+    if (fallbackBoot.kind !== "api") throw new Error("expected api boot outcome");
+    const fallbackHtml = renderBundleInspector(
+      manifest,
+      bundleInspectorOptionsFromState({ scope: fallbackBoot.scope }, "zh"),
+    );
+    expect(fallbackHtml).toContain(esc(buildBundleVerifyCommand("<bundle-path>")));
+    expect(fallbackHtml).toContain(esc(dictionaries.zh.bundlePathPlaceholderNote));
+    expect(fallbackHtml).not.toContain(`${manifest.bundleId}.mstar-bundle`);
   });
 
   test("escapes hostile server manifest strings in text and data-copy-cmd attributes", () => {
