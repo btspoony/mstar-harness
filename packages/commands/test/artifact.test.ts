@@ -218,23 +218,25 @@ describe("artifact command surface", () => {
   });
 
   test("relative artifact paths resolve against the invocation cwd, not process.cwd()", async () => {
-    const anchor = path.join(tempRoot, "anchor");
+    writeText(path.join(tempRoot, "package.json"), '{"name":"fixture","private":true}\n');
+    const cwd = path.join(tempRoot, "nested");
+    const anchor = path.join(cwd, "anchor");
     writeText(path.join(anchor, "goal-contract.md"), "# Goal contract\n");
     const name = `artifact-rel-${path.basename(tempRoot)}`;
-    const context = invocation(tempRoot);
+    const context = invocation(cwd);
 
     const packed = await executeCommand("artifact.pack", { out: name, anchor: "anchor" }, context);
     const packedData = okData<{ bundlePath: string; manifestPath: string }>(packed);
-    expect(packedData.bundlePath).toBe(path.join(tempRoot, name));
+    expect(packedData.bundlePath).toBe(path.join(cwd, name));
     expect(existsSync(packedData.manifestPath)).toBe(true);
 
     const verified = await executeCommand("artifact.verify", { bundle: name }, context);
     const verifiedData = okData<{ bundlePath: string }>(verified);
-    expect(verifiedData.bundlePath).toBe(path.join(tempRoot, name));
+    expect(verifiedData.bundlePath).toBe(path.join(cwd, name));
 
     const unpacked = await executeCommand("artifact.unpack", { bundle: name, out: `${name}-out` }, context);
     const unpackedData = okData<{ root: string; manifestPath: string }>(unpacked);
-    expect(unpackedData.root).toBe(path.join(tempRoot, `${name}-out`));
+    expect(unpackedData.root).toBe(path.join(cwd, `${name}-out`));
     expect(existsSync(unpackedData.manifestPath)).toBe(true);
   });
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { resolve } from "node:path";
 import {
   ArtifactBundleError,
   packArtifactBundle,
@@ -8,7 +9,6 @@ import {
   type ArtifactRole,
 } from "@mstar-harness/engine/artifact";
 import { commandEnvelopeSchema, refusalEnvelope, refusalMessageBody, shellWord } from "../envelope.js";
-import { resolveCliPath } from "../host-health.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { launchDirectoryRefusal, type LaunchDirectoryField } from "./launch-workspace.js";
@@ -114,13 +114,13 @@ async function executePack(raw: PackInput, context: InvocationContext): Promise<
   const cwd = context.cwd;
   try {
     const result = packArtifactBundle({
-      out: resolveCliPath(parsed.data.out, cwd),
+      out: resolve(cwd, parsed.data.out),
       role: parsed.data.role,
       sources: {
-        ...(parsed.data.anchor === undefined ? {} : { anchor: resolveCliPath(parsed.data.anchor, cwd) }),
-        ...(parsed.data.evidence === undefined ? {} : { evidence: parsed.data.evidence.map((entry) => resolveCliPath(entry, cwd)) }),
-        ...(parsed.data.decisions === undefined ? {} : { decisions: parsed.data.decisions.map((entry) => resolveCliPath(entry, cwd)) }),
-        ...(parsed.data.tamperLock === undefined ? {} : { tamperLock: parsed.data.tamperLock.map((entry) => resolveCliPath(entry, cwd)) }),
+        ...(parsed.data.anchor === undefined ? {} : { anchor: resolve(cwd, parsed.data.anchor) }),
+        ...(parsed.data.evidence === undefined ? {} : { evidence: parsed.data.evidence.map((entry) => resolve(cwd, entry)) }),
+        ...(parsed.data.decisions === undefined ? {} : { decisions: parsed.data.decisions.map((entry) => resolve(cwd, entry)) }),
+        ...(parsed.data.tamperLock === undefined ? {} : { tamperLock: parsed.data.tamperLock.map((entry) => resolve(cwd, entry)) }),
       },
       ...(parsed.data.sourceRepo === undefined ? {} : { sourceRepo: parsed.data.sourceRepo }),
       ...(parsed.data.sourceRef === undefined ? {} : { sourceRef: parsed.data.sourceRef }),
@@ -143,7 +143,7 @@ async function executeVerify(raw: VerifyInput, context: InvocationContext): Prom
     fields: [{ field: "bundle", subject: "the bundle path to verify", value: parsed.data.bundle }],
   });
   if (launch !== undefined) return launch;
-  const result = verifyArtifactBundle(resolveCliPath(parsed.data.bundle, context.cwd));
+  const result = verifyArtifactBundle(resolve(context.cwd, parsed.data.bundle));
   if (result.ok) {
     return {
       version: 1,
@@ -178,7 +178,7 @@ async function executeUnpack(raw: UnpackInput, context: InvocationContext): Prom
   });
   if (launch !== undefined) return launch;
   try {
-    const result = unpackArtifactBundle(resolveCliPath(parsed.data.bundle, context.cwd), resolveCliPath(parsed.data.out, context.cwd));
+    const result = unpackArtifactBundle(resolve(context.cwd, parsed.data.bundle), resolve(context.cwd, parsed.data.out));
     return { version: 1, command: UNPACK_ID, status: "ok", code: `${UNPACK_ID}.ok`, exitCode: 0, data: result };
   } catch (error) {
     if (error instanceof ArtifactBundleError) return bundleRefused(UNPACK_ID, error);
