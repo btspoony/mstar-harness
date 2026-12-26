@@ -262,8 +262,18 @@ describe("resolveEmbedBoot host inheritance and full-page resolution", () => {
   });
 });
 
+function splitEmbedMarkup(html: string): { chromeSeg: string; hostStripSeg: string } {
+  const marker = '</div><div class="embed-host-strip" data-host-strip="1">';
+  const idx = html.indexOf(marker);
+  expect(idx).toBeGreaterThan(0);
+  return {
+    chromeSeg: html.slice(0, idx + 6),
+    hostStripSeg: `<div class="embed-host-strip" data-host-strip="1">${html.slice(idx + marker.length)}`,
+  };
+}
+
 describe("renderEmbedChrome contract", () => {
-  test("renders 32px bar, host badge, theme/locale readout and safe Pop-out link", () => {
+  test("renders 32px chrome with tabs and Pop-out only, plus separate 28px host strip with readout and toggles", () => {
     const html = renderEmbedChrome({
       mode: "sidebar",
       tabs: ["review", "issues", "milestones"],
@@ -273,19 +283,32 @@ describe("renderEmbedChrome contract", () => {
       pathname: "/view",
       search: "?packet=p1&token=secret123&theme=dark&lang=zh",
     });
-    expect(html).toContain('class="embed-chrome"');
-    expect(html).toContain('data-embed="sidebar"');
-    expect(html).toContain('data-chrome-height="32"');
-    expect(html).toContain("DSH");
-    expect(html).toContain("dark · 中文");
+    const { chromeSeg, hostStripSeg } = splitEmbedMarkup(html);
+    expect(chromeSeg).toContain('class="embed-chrome"');
+    expect(chromeSeg).toContain('data-embed="sidebar"');
+    expect(chromeSeg).toContain('data-chrome-height="32"');
+    expect(chromeSeg).toContain("DSH");
+    expect(chromeSeg).toContain('data-nav-tab="review"');
+    expect(chromeSeg).toContain('data-nav-tab="issues"');
+    expect(chromeSeg).toContain('data-nav-tab="milestones"');
+    expect(chromeSeg).toContain('class="btn btn-sm embed-popout"');
+    expect(chromeSeg).not.toContain("dark · 中文");
+    expect(chromeSeg).not.toContain("data-embed-theme-toggle");
+    expect(chromeSeg).not.toContain("data-embed-locale-toggle");
+    expect(chromeSeg).not.toContain("embed-host-state");
+
+    expect(hostStripSeg).toContain("dark · 中文");
+    expect(hostStripSeg).toContain('data-embed-theme-toggle="1"');
+    expect(hostStripSeg).toContain('data-embed-locale-toggle="1"');
+    expect(hostStripSeg).toContain(dictionaries.zh.embedThemeToLight);
+    expect(hostStripSeg).not.toContain('class="embed-tab');
+    expect(hostStripSeg).not.toContain("embed-popout");
+
     expect(html).toContain(dictionaries.zh.inheritedHost);
-    expect(html).toContain(`data-nav-tab="review"`);
-    expect(html).toContain(`data-nav-tab="issues"`);
-    expect(html).toContain(`data-nav-tab="milestones"`);
     expect(html).toContain('target="_blank"');
     expect(html).toContain('rel="noopener"');
 
-    const hrefMatch = /class="btn btn-sm embed-popout" href="([^"]+)"/.exec(html);
+    const hrefMatch = /class="btn btn-sm embed-popout" href="([^"]+)"/.exec(chromeSeg);
     expect(hrefMatch).not.toBeNull();
     const href = hrefMatch![1]!.replace(/&amp;/g, "&");
     const url = new URL(href, "http://localhost");
@@ -297,7 +320,33 @@ describe("renderEmbedChrome contract", () => {
     expect(url.searchParams.get("token")).toBeNull();
   });
 
-  test("panel mode shows Factory badge, English readout and follows supplied allowed tabs (OD-004 review only)", () => {
+  test("sidebar uses short review label in zh and en so tab text budget fits 360px", () => {
+    for (const locale of ["zh", "en"] as const) {
+      const html = renderEmbedChrome({
+        mode: "sidebar",
+        tabs: ["review", "issues", "milestones"],
+        active: "review",
+        theme: "dark",
+        locale,
+        pathname: "/",
+        search: "",
+      });
+      const { chromeSeg } = splitEmbedMarkup(html);
+      const labels = [...chromeSeg.matchAll(/class="embed-tab[^"]*"[^>]*>([^<]+)<\/button>/g)].map((m) => m[1]);
+      expect(labels).toEqual([
+        dictionaries[locale].navReviewShort,
+        "Issues",
+        "Milestones",
+      ]);
+      expect(chromeSeg).not.toContain(dictionaries[locale].navReview);
+      // 11px font, 6px horizontal padding per tab, DSH badge, gaps and Pop-out button.
+      const textPx = labels.reduce((sum, label) => sum + [...label!].length * (locale === "zh" ? 11 : 6.5), 0);
+      const estimatedPx = 12 + 24 + 12 + textPx + 3 * 14 + 8 + 54;
+      expect(estimatedPx).toBeLessThan(360);
+    }
+  });
+
+  test("panel mode shows Factory badge, English readout in host strip and follows supplied allowed tabs (OD-004 review only)", () => {
     const lockedTabs = resolveNavigationTabs({
       scopeMode: "target",
       locked: true,
@@ -314,13 +363,14 @@ describe("renderEmbedChrome contract", () => {
       pathname: "/p/notes/demo/goal-contract.md",
       search: "?full=0",
     });
-    expect(html).toContain('data-embed="panel"');
-    expect(html).toContain("Factory");
-    expect(html).toContain("light · EN");
-    expect(html).toContain('data-nav-tab="review"');
-    expect(html).not.toContain('data-nav-tab="issues"');
-    expect(html).not.toContain('data-nav-tab="milestones"');
-    expect(html).toContain(dictionaries.en.popOut);
+    const { chromeSeg, hostStripSeg } = splitEmbedMarkup(html);
+    expect(chromeSeg).toContain('data-embed="panel"');
+    expect(chromeSeg).toContain("Factory");
+    expect(chromeSeg).toContain('data-nav-tab="review"');
+    expect(chromeSeg).not.toContain('data-nav-tab="issues"');
+    expect(chromeSeg).not.toContain('data-nav-tab="milestones"');
+    expect(chromeSeg).toContain(dictionaries.en.popOut);
+    expect(hostStripSeg).toContain("light · EN");
   });
 
   test("buildEmbedPopOutHref replaces existing full param and renderEmbedChrome escapes attribute values", () => {
@@ -612,6 +662,17 @@ describe("embed locale keys, offline purity and CSS tokens/contrast", () => {
     expect(barBody).toMatch(/height:\s*32px/);
     expect(barBody).toMatch(/flex-wrap:\s*nowrap/);
     expect(barBody).toMatch(/overflow:\s*hidden/);
+    const tabBody = /\.embed-tab\s*\{([^}]*)\}/.exec(block)?.[1] ?? "";
+    expect(tabBody).toMatch(/flex:\s*0 0 auto/);
+    expect(tabBody).toMatch(/overflow:\s*visible/);
+    expect(tabBody).toMatch(/text-overflow:\s*clip/);
+    expect(tabBody).not.toMatch(/text-overflow:\s*ellipsis/);
+    const tabsBody = /\.embed-tabs\s*\{([^}]*)\}/.exec(block)?.[1] ?? "";
+    expect(tabsBody).toMatch(/flex:\s*0 0 auto/);
+    expect(tabsBody).toMatch(/overflow:\s*visible/);
+    const stripBody = /\.embed-host-strip\s*\{([^}]*)\}/.exec(block)?.[1] ?? "";
+    expect(stripBody).toMatch(/height:\s*28px/);
+    expect(stripBody).toMatch(/flex-wrap:\s*nowrap/);
     const topbarRule = /\.workbench\[data-embed-mode\]\s+\.topbar\s*\{([^}]*)\}/.exec(block)?.[1] ?? "";
     expect(topbarRule).toMatch(/display:\s*none/);
 

@@ -429,6 +429,7 @@ export function resolveNavigationTabs(input: CollabGateInput): NavTab[] {
 }
 
 export type PaneVisibility = {
+  bundle: boolean;
   proto: boolean;
   markdown: boolean;
   evidence: boolean;
@@ -438,9 +439,14 @@ export type PaneVisibility = {
   milestones: boolean;
 };
 
-/** Exactly one top-level stage pane is visible for any navTab and review stageView pair. */
-export function resolvePaneVisibility(input: { navTab: string; stageView: string }): PaneVisibility {
+/** Exactly one top-level stage pane is visible for any navTab, stageView and bundle-primary pair. */
+export function resolvePaneVisibility(input: {
+  navTab: string;
+  stageView: string;
+  bundleInspectorPrimary?: boolean;
+}): PaneVisibility {
   const hiddenAll: PaneVisibility = {
+    bundle: false,
     proto: false,
     markdown: false,
     evidence: false,
@@ -451,6 +457,7 @@ export function resolvePaneVisibility(input: { navTab: string; stageView: string
   };
   if (input.navTab === "issues") return { ...hiddenAll, issues: true };
   if (input.navTab === "milestones") return { ...hiddenAll, milestones: true };
+  if (input.bundleInspectorPrimary) return { ...hiddenAll, bundle: true };
   const key =
     input.stageView === "markdown"
       ? "markdown"
@@ -482,12 +489,14 @@ export function isBundlePaneVisible(input: {
   lockedScope?: boolean;
   scopeLocked?: boolean;
   pathname?: string;
+  bundleFileSelected?: boolean;
 }): boolean {
   return (
     input.scopeMode === "bundle" &&
     input.navTab === "review" &&
     input.lockedScope !== true &&
     input.scopeLocked !== true &&
+    input.bundleFileSelected !== true &&
     !(input.pathname ?? "").startsWith("/p/")
   );
 }

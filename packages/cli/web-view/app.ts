@@ -297,16 +297,10 @@ function renderMilestonesPane(): void {
 }
 
 let bundleHtmlCache = "";
+let bundleFileExplicitlySelected = false;
 
-function renderBundlePane(): void {
+function renderBundlePane(visible: boolean): void {
   const pane = $("pane-bundle");
-  const visible = isBundlePaneVisible({
-    scopeMode: state.scope.mode,
-    navTab: state.navTab,
-    lockedScope: state.lockedScope,
-    scopeLocked: state.scopeLocked,
-    pathname: window.location.pathname,
-  });
   pane.hidden = !visible;
   if (!visible) return;
   pane.setAttribute("aria-label", t().bundleTitle);
@@ -346,6 +340,7 @@ async function ensureIssueDetailLoaded(id: string): Promise<void> {
 }
 
 function setNavTab(next: NavTab): void {
+  if (next === "review") bundleFileExplicitlySelected = false;
   void collabLoader.switchTab(next, () => renderAll());
 }
 
@@ -821,10 +816,22 @@ function renderStage(): void {
     state.stageView = "refusal";
   }
 
-  renderBundlePane();
   const activeNavTab =
     state.navTab !== "review" && isCollabTabAllowed(state.navTab) ? state.navTab : "review";
-  const visibility = resolvePaneVisibility({ navTab: activeNavTab, stageView: state.stageView });
+  const bundlePrimary = !state.refusal && isBundlePaneVisible({
+    scopeMode: state.scope.mode,
+    navTab: activeNavTab,
+    lockedScope: state.lockedScope,
+    scopeLocked: state.scopeLocked,
+    pathname: window.location.pathname,
+    bundleFileSelected: bundleFileExplicitlySelected,
+  });
+  const visibility = resolvePaneVisibility({
+    navTab: activeNavTab,
+    stageView: state.stageView,
+    bundleInspectorPrimary: bundlePrimary,
+  });
+  renderBundlePane(visibility.bundle);
   protoSurface.hidden = !visibility.proto;
   mdPane.hidden = !visibility.markdown;
   evPane.hidden = !visibility.evidence;
@@ -834,6 +841,13 @@ function renderStage(): void {
   const milestonesPane = $("pane-milestones");
   issuesPane.hidden = !visibility.issues;
   milestonesPane.hidden = !visibility.milestones;
+  if (visibility.bundle) $("stage").dataset.bundlePrimary = "1";
+  else delete $("stage").dataset.bundlePrimary;
+
+  if (visibility.bundle) {
+    renderProtoStage(state, pkt);
+    return;
+  }
 
   if (activeNavTab !== "review") {
     if (visibility.issues) renderIssuesPane();
@@ -971,6 +985,7 @@ function setPacketFilter(patch: Partial<PacketFilter>): void {
 }
 
 function selectPacket(bundleId: string): void {
+  bundleFileExplicitlySelected = true;
   state.refusal = null;
   state.adhocDoc = null;
   const pkt = state.packets.find((p) => p.bundleId === bundleId);
@@ -1004,6 +1019,7 @@ async function selectFile(bundleId: string, relPath: string): Promise<void> {
   const pkt = state.packets.find((p) => p.bundleId === bundleId) ?? activePacket();
   if (!pkt) return;
   state.navTab = "review";
+  bundleFileExplicitlySelected = true;
   state.activePacketId = pkt.bundleId;
   state.activeFileRel = relPath;
   state.pinDraft = null;

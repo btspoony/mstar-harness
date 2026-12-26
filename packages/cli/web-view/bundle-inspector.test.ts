@@ -404,6 +404,16 @@ describe("loadBundleManifest and scope gating", () => {
     ).toBe(true);
   });
 
+  test("bundle pane is primary by default and yields to an explicitly selected sidebar file", () => {
+    const base = { scopeMode: "bundle", navTab: "review", pathname: "/" };
+    expect(isBundlePaneVisible(base)).toBe(true);
+    expect(isBundlePaneVisible({ ...base, bundleFileSelected: true })).toBe(false);
+    expect(isBundlePaneVisible({ ...base, bundleFileSelected: false })).toBe(true);
+    expect(isBundlePaneVisible({ ...base, navTab: "issues" })).toBe(false);
+    expect(isBundlePaneVisible({ ...base, pathname: "/p/notes/x" })).toBe(false);
+    expect(isBundlePaneVisible({ ...base, scopeMode: "all" })).toBe(false);
+  });
+
   test("failed manifest load records bundleLoadError and allows explicit retry", async () => {
     let calls = 0;
     globalThis.fetch = (async () => {
@@ -466,6 +476,33 @@ describe("bundle locale keys and CSS token contrast", () => {
     const lb = hexLuminance(b);
     return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
   }
+
+  test("bundle inspector CSS uses normal flow without bounded inner scroll caps", () => {
+    const css = readFileSync(path.join(webViewDir, "styles.css"), "utf8");
+    const start = css.indexOf("/* Bundle inspector:");
+    const end = css.indexOf("/* Embed chrome:", start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const block = css.slice(start, end);
+    expect(block).not.toContain("max-height: 52%");
+
+    const paneRule = /\.bundle-pane\s*\{([^}]*)\}/.exec(block)?.[1] ?? "";
+    expect(paneRule).toMatch(/max-height:\s*none/);
+    expect(paneRule).toMatch(/overflow:\s*visible/);
+    expect(paneRule).toMatch(/flex:\s*0 0 auto/);
+    expect(paneRule).not.toMatch(/overflow-y:\s*auto/);
+
+    const stageRule = /\.stage\[data-bundle-primary="1"\]\s*\{([^}]*)\}/.exec(block)?.[1] ?? "";
+    expect(stageRule).toMatch(/overflow-y:\s*auto/);
+
+    const blindHtml = renderBundleInspector(makeBlindManifest(), { locale: "en", scopeMode: "bundle" });
+    expect(blindHtml).toContain("Stripped for blindness");
+    expect(blindHtml).toContain(dictionaries.en.bundleSectionsTitle);
+    expect(blindHtml).toContain(dictionaries.en.bundleEntriesTitle);
+    expect(blindHtml).toContain(dictionaries.en.bundleStrippedTitle);
+    expect(blindHtml).not.toContain("overflow-y: auto");
+    expect(blindHtml).not.toContain("max-height");
+  });
 
   test("bundle CSS uses only --ms tokens and keeps >= 4.5 text contrast in light and dark themes", () => {
     const css = readFileSync(path.join(webViewDir, "styles.css"), "utf8");

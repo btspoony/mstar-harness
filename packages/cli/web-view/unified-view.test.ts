@@ -15,6 +15,7 @@ import {
 } from "./stage-proto";
 import {
   createDefaultIssueFilters,
+  isBundlePaneVisible,
   matchPacketFile,
   parseDeeplinkLocation,
   parsePacketsResponse,
@@ -337,8 +338,47 @@ describe("stage pane visibility across navTab and stageView", () => {
         expect(visibility.proto).toBe(navTab === "review" && stageView === "proto");
         expect(visibility.issues).toBe(navTab === "issues");
         expect(visibility.milestones).toBe(navTab === "milestones");
+        expect(visibility.bundle).toBe(false);
       }
     }
+  });
+
+  test("bundle-mode Review shows only the bundle inspector pane across initial stageView values", () => {
+    for (const stageView of ["proto", "markdown", "evidence", "history"]) {
+      const inspectorPrimary = isBundlePaneVisible({
+        scopeMode: "bundle",
+        navTab: "review",
+        pathname: "/",
+      });
+      const visibility = resolvePaneVisibility({
+        navTab: "review",
+        stageView,
+        bundleInspectorPrimary: inspectorPrimary,
+      });
+      const visible = Object.entries(visibility)
+        .filter(([, isVisible]) => isVisible)
+        .map(([key]) => key);
+      expect(visible).toEqual(["bundle"]);
+      expect(visibility.markdown).toBe(false);
+      expect(visibility.proto).toBe(false);
+      expect(visibility.evidence).toBe(false);
+      expect(visibility.history).toBe(false);
+    }
+
+    const afterFileSelect = isBundlePaneVisible({
+      scopeMode: "bundle",
+      navTab: "review",
+      pathname: "/",
+      bundleFileSelected: true,
+    });
+    expect(afterFileSelect).toBe(false);
+    const fileView = resolvePaneVisibility({
+      navTab: "review",
+      stageView: "markdown",
+      bundleInspectorPrimary: afterFileSelect,
+    });
+    expect(fileView.markdown).toBe(true);
+    expect(fileView.bundle).toBe(false);
   });
 });
 
