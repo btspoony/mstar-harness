@@ -1,3 +1,4 @@
+import type { ArtifactManifest } from "../../engine/src/domains/artifact/types";
 import type {
   OwnerDecisionRecord,
   ViewRefusal,
@@ -259,6 +260,38 @@ export async function loadIssueDetail(id: string): Promise<LoadIssueDetailOutcom
       return { ok: true, available: false };
     }
     return { ok: true, available: true, issue: body.issue as CollabIssueDetail };
+  } catch (error) {
+    return { ok: false, status: 0, error: errorMessageOf(error) };
+  }
+}
+
+export type LoadBundleManifestOutcome =
+  | { ok: true; manifest: ArtifactManifest }
+  | { ok: false; status: number; error?: string };
+
+export async function loadBundleManifest(): Promise<LoadBundleManifestOutcome> {
+  try {
+    const res = await fetchWithTimeout("/api/bundle");
+    const body = await res.json().catch(() => null);
+    if (!res.ok) {
+      const refusalCode =
+        body?.refusal && typeof body.refusal.code === "string" ? body.refusal.code : undefined;
+      const message = typeof body?.error === "string" ? body.error : refusalCode;
+      return { ok: false, status: res.status, ...(message ? { error: message } : {}) };
+    }
+    if (
+      !body ||
+      typeof body !== "object" ||
+      typeof body.bundleId !== "string" ||
+      (body.role !== "owner-full" && body.role !== "blind-verifier") ||
+      !body.sections ||
+      typeof body.sections !== "object" ||
+      !Array.isArray(body.entries) ||
+      !Array.isArray(body.strippedEntries)
+    ) {
+      return { ok: false, status: res.status, error: "invalid bundle manifest" };
+    }
+    return { ok: true, manifest: body as ArtifactManifest };
   } catch (error) {
     return { ok: false, status: 0, error: errorMessageOf(error) };
   }

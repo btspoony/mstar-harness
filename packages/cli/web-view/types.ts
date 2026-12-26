@@ -17,6 +17,7 @@ import type {
   ViewCapabilities,
   ViewScope,
 } from "./state";
+import type { ArtifactManifest } from "../../engine/src/domains/artifact/types";
 import type { Locale } from "./locale";
 
 export type { ProviderOnlyIssue };
@@ -155,6 +156,10 @@ export type CollabViewState = {
   expandedIssueId: string | null;
   issueDetailLoadingId: string | null;
   issueDetailFailedIds: Set<string>;
+  bundleManifest: ArtifactManifest | null;
+  bundleLoaded: boolean;
+  bundleLoading: boolean;
+  bundleLoadError: string | null;
 };
 
 export type AppState = {

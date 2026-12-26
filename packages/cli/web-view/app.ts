@@ -13,6 +13,7 @@ import {
   postDecision,
   type SseController,
 } from "./api";
+import { ensureBundleManifest, renderBundleInspector } from "./bundle-inspector";
 import { createCollabLoader } from "./collab-loader";
 import {
   buildResolveMemoCommand,
@@ -207,6 +208,10 @@ const state: WorkbenchAppState = {
   expandedIssueId: null,
   issueDetailLoadingId: null,
   issueDetailFailedIds: new Set(),
+  bundleManifest: null,
+  bundleLoaded: false,
+  bundleLoading: false,
+  bundleLoadError: null,
   copyLinkActive: false,
   copyOrcheActive: false,
   toastMessage: null,
@@ -281,6 +286,32 @@ function renderMilestonesPane(): void {
     loading: state.milestonesLoading,
     issuesTabAllowed: isCollabTabAllowed("issues"),
   });
+}
+
+let bundleHtmlCache = "";
+
+function renderBundlePane(): void {
+  const pane = $("pane-bundle");
+  const visible =
+    state.scope.mode === "bundle" &&
+    state.navTab === "review" &&
+    !state.lockedScope &&
+    !state.scopeLocked &&
+    !window.location.pathname.startsWith("/p/");
+  pane.hidden = !visible;
+  if (!visible) return;
+  pane.setAttribute("aria-label", t().bundleTitle);
+  const html = renderBundleInspector(state.bundleManifest, {
+    locale: state.locale,
+    scopeMode: state.scope.mode,
+    locked: state.lockedScope || state.scopeLocked,
+    loading: state.bundleLoading,
+    error: state.bundleLoadError,
+  });
+  if (html !== bundleHtmlCache) {
+    pane.innerHTML = html;
+    bundleHtmlCache = html;
+  }
 }
 
 const collabLoader = createCollabLoader({
@@ -784,6 +815,7 @@ function renderStage(): void {
     state.stageView = "refusal";
   }
 
+  renderBundlePane();
   const activeNavTab =
     state.navTab !== "review" && isCollabTabAllowed(state.navTab) ? state.navTab : "review";
   const visibility = resolvePaneVisibility({ navTab: activeNavTab, stageView: state.stageView });
@@ -1392,6 +1424,15 @@ function bindEvents(): void {
     }
     if (closest("[data-retry-milestones]")) {
       void collabLoader.ensureMilestonesLoaded(true);
+      return;
+    }
+    if (closest("[data-retry-bundle]")) {
+      void ensureBundleManifest({
+        state,
+        pathname: window.location.pathname,
+        force: true,
+        onUpdate: renderBundlePane,
+      });
       return;
     }
     const milestoneIssuesBtn = closest("[data-milestone-issues]");
@@ -2091,6 +2132,11 @@ async function boot(): Promise<void> {
     state.readOnly = pOutcome.readOnly;
     state.scope = pOutcome.scope;
     state.capabilities = pOutcome.capabilities;
+    void ensureBundleManifest({
+      state,
+      pathname: window.location.pathname,
+      onUpdate: renderBundlePane,
+    });
     const dOutcome = await loadDecisions();
     if (dOutcome.ok) {
       state.decisions = dOutcome.all;

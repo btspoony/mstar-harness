@@ -464,6 +464,18 @@ export function resolvePaneVisibility(input: { navTab: string; stageView: string
   return { ...hiddenAll, [key]: true };
 }
 
+export function shouldLoadBundleManifest(input: {
+  scopeMode: ViewScope["mode"] | string;
+  locked?: boolean;
+  pathname?: string;
+  bundleLoaded?: boolean;
+  bundleLoading?: boolean;
+}): boolean {
+  if (input.scopeMode !== "bundle" || input.locked === true) return false;
+  if (typeof input.pathname === "string" && input.pathname.startsWith("/p/")) return false;
+  return input.bundleLoaded !== true && input.bundleLoading !== true;
+}
+
 export function shouldLazyLoadCollab(
   tab: string,
   state: {

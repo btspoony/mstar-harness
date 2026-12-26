@@ -934,6 +934,53 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
   .topbar-mode-seg-slot .seg-btn { padding: 2px 6px; }
 }
 
+/* Bundle inspector: read-only manifest summary above unpacked artifact preview */
+.bundle-pane {
+  flex: 0 1 auto;
+  max-height: 52%;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--ms-bg-canvas);
+  color: var(--ms-text-primary);
+  border-bottom: 1px solid var(--ms-border-strong);
+}
+.bundle-panel { gap: var(--ms-space-3); }
+.bundle-meta-box { padding: var(--ms-space-2) var(--ms-space-3); }
+.bundle-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--ms-space-2) var(--ms-space-4); margin: 0; }
+.bundle-meta-item { min-width: 0; }
+.bundle-meta-item dt { font-size: var(--ms-fs-11); color: var(--ms-text-secondary); }
+.bundle-meta-item dd.mono { margin: 2px 0 0; color: var(--ms-text-primary); overflow-wrap: anywhere; font-size: var(--ms-fs-12); }
+.bundle-role-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--ms-space-3); }
+.bundle-role-card { display: flex; flex-direction: column; gap: var(--ms-space-1); }
+.bundle-role-card.is-active { border-color: var(--ms-accent); background: var(--ms-bg-selected); }
+.bundle-role-head { display: flex; align-items: center; justify-content: space-between; gap: var(--ms-space-2); color: var(--ms-text-primary); }
+.bundle-role-label { font-size: var(--ms-fs-12); font-weight: var(--ms-fw-medium); color: var(--ms-text-primary); }
+.bundle-stripped-banner {
+  border: 1px solid var(--ms-purple);
+  background: var(--ms-purple-soft);
+  color: var(--ms-text-primary);
+  border-radius: var(--ms-radius-md);
+  padding: var(--ms-space-3);
+  font-size: var(--ms-fs-13);
+}
+.bundle-banner-detail { margin-top: var(--ms-space-1); color: var(--ms-text-primary); font-size: var(--ms-fs-12); }
+.bundle-block { display: flex; flex-direction: column; gap: var(--ms-space-2); }
+.bundle-subhead { margin: 0; font-size: var(--ms-fs-13); line-height: var(--ms-lh-13); font-weight: var(--ms-fw-semibold); color: var(--ms-text-primary); }
+.bundle-section-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--ms-space-2); }
+.bundle-section-card { display: flex; flex-direction: column; gap: var(--ms-space-2); min-width: 0; }
+.bundle-section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--ms-space-2); flex-wrap: wrap; color: var(--ms-text-primary); }
+.bundle-path-list { margin: 0; padding-left: var(--ms-space-4); color: var(--ms-text-primary); display: flex; flex-direction: column; gap: 2px; max-height: 160px; overflow-y: auto; }
+.bundle-path-list li { overflow-wrap: anywhere; }
+.bundle-list-box, .bundle-stripped-box { display: flex; flex-direction: column; gap: var(--ms-space-1); }
+.bundle-file-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--ms-space-2); padding: var(--ms-space-2) 0; border-bottom: var(--ms-hairline); }
+.bundle-file-row:last-child { border-bottom: 0; }
+.bundle-path { flex: 1 1 220px; min-width: 0; color: var(--ms-text-primary); overflow-wrap: anywhere; white-space: normal; }
+.bundle-size { flex: none; }
+.bundle-sha { flex: 0 1 160px; min-width: 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bundle-reason { flex: 1 1 200px; min-width: 0; font-size: var(--ms-fs-12); color: var(--ms-text-primary); overflow-wrap: anywhere; }
+.bundle-cli-block { display: flex; flex-direction: column; gap: var(--ms-space-1); }
+
 /* Embed chrome: 32px compact host bar, no wrapping or overflow */
 .embed-chrome-slot { flex: none; }
 .embed-chrome {
