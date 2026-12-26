@@ -12,12 +12,14 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
+const STATUS_JSON = JSON.stringify({ version: 2, updated_at: "2026-10-10", workflows: [] });
+
 function harness(enforcement: "hard" | "soft" = "hard") {
   const root = mkdtempSync(join(tmpdir(), "opencode-v2-write-gate-"));
   roots.push(root);
   const harnessDir = join(root, ".mstar");
   mkdirSync(join(harnessDir, "workflows", "wf-1"), { recursive: true });
-  writeFileSync(join(harnessDir, "status.json"), JSON.stringify({ version: 2, updated_at: "2026-10-10", workflows: [] }));
+  writeFileSync(join(harnessDir, "status.json"), STATUS_JSON);
   writeFileSync(join(root, ".mstarc"), `[config]\nenforcement=${enforcement}\n`);
   return { root, harnessDir };
 }
@@ -72,25 +74,41 @@ function expectPreservedStatus(path: string) {
   });
 }
 
+function executionApi(): WriteGateEngineApi {
+  return {
+    ...Engine,
+    resolveExecutionReadRoute: async () => "execution",
+  } as WriteGateEngineApi;
+}
+
+async function expectToolError(promise: Promise<unknown>, fragment: string): Promise<void> {
+  await expect(promise).rejects.toMatchObject({
+    _tag: "Tool.Error",
+    message: expect.stringContaining(fragment),
+  });
+}
+
+async function expectProtectedSidecarsRefused(names: string[], marker: string): Promise<void> {
+  for (const mode of ["hard", "soft"] as const) {
+    const { harnessDir } = harness(mode);
+    for (const name of names) {
+      const target = join(harnessDir, name);
+      writeFileSync(target, `${name} ${marker}`);
+      const body = makeBody(() => writeFileSync(target, "unauthorized"));
+      await expectAuthorityRefusal(
+        body.run(event("write", { filePath: target, content: "unauthorized" })),
+        "store.direct-write-refused",
+      );
+      expect(body.calls()).toBe(0);
+      expect(readFileSync(target, "utf8")).toContain(marker);
+      expect(readFileSync(target, "utf8")).not.toContain("unauthorized");
+    }
+  }
+}
+
 describe("OpenCode V2 structured-write gate", () => {
   test("refuses store.db and WAL/SHM sidecar writes in both enforcement modes", async () => {
-    for (const mode of ["hard", "soft"] as const) {
-      const { harnessDir } = harness(mode);
-      for (const name of ["store.db", "store.db-wal", "store.db-shm"]) {
-        const target = join(harnessDir, name);
-        const original = `${name} protected bytes`;
-        writeFileSync(target, original);
-        const body = makeBody(() => writeFileSync(target, "unauthorized"));
-
-        await expectAuthorityRefusal(
-          body.run(event("write", { filePath: target, content: "unauthorized" })),
-          "store.direct-write-refused",
-        );
-        expect(body.calls()).toBe(0);
-        expect(readFileSync(target, "utf8")).toContain("protected bytes");
-        expect(readFileSync(target, "utf8")).not.toContain("unauthorized");
-      }
-    }
+    await expectProtectedSidecarsRefused(["store.db", "store.db-wal", "store.db-shm"], "protected bytes");
   });
   test("resolves a dangling symlink to a protected sidecar while allowing benign paths", async () => {
     const { root, harnessDir } = harness();
@@ -156,22 +174,7 @@ describe("OpenCode V2 structured-write gate", () => {
 
 
   test("classifies case-variant store sidecars in both modes", async () => {
-    for (const mode of ["hard", "soft"] as const) {
-      const { harnessDir } = harness(mode);
-      for (const name of ["Store.db", "Store.db-wal", "Store.db-shm"]) {
-        const target = join(harnessDir, name);
-        const original = `${name} case-folded bytes`;
-        writeFileSync(target, original);
-        const body = makeBody(() => writeFileSync(target, "unauthorized"));
-        await expectAuthorityRefusal(
-          body.run(event("write", { filePath: target, content: "unauthorized" })),
-          "store.direct-write-refused",
-        );
-        expect(body.calls()).toBe(0);
-        expect(readFileSync(target, "utf8")).toContain("case-folded bytes");
-        expect(readFileSync(target, "utf8")).not.toContain("unauthorized");
-      }
-    }
+    await expectProtectedSidecarsRefused(["Store.db", "Store.db-wal", "Store.db-shm"], "case-folded bytes");
   });
 
   test("a non-document request that lands on an execution document still faces the execution gate", async () => {
@@ -179,14 +182,11 @@ describe("OpenCode V2 structured-write gate", () => {
     const statusPath = join(harnessDir, "status.json");
     const alias = join(root, "requested-content.json");
     symlinkSync(statusPath, alias);
-    const executionApi = {
-      ...Engine,
-      resolveExecutionReadRoute: async () => "execution",
-    } as WriteGateEngineApi;
+    const api = executionApi();
 
     const blocked = makeBody(() => writeFileSync(statusPath, "unauthorized"));
     await expectAuthorityRefusal(
-      blocked.run(event("write", { filePath: alias, content: "unauthorized" }), executionApi),
+      blocked.run(event("write", { filePath: alias, content: "unauthorized" }), api),
       "execution.direct-write-refused",
     );
     expect(blocked.calls()).toBe(0);
@@ -197,15 +197,12 @@ describe("OpenCode V2 structured-write gate", () => {
     const notesAlias = join(root, "notes-alias.md");
     symlinkSync(notes, notesAlias);
     const allowed = makeBody(() => writeFileSync(notesAlias, "# changed\n"));
-    await allowed.run(event("write", { filePath: notesAlias, content: "# changed\n" }), executionApi);
+    await allowed.run(event("write", { filePath: notesAlias, content: "# changed\n" }), api);
     expect(allowed.calls()).toBe(1);
   });
 
   test("refuses ACTIVE status and snapshot writes in both enforcement modes", async () => {
-    const activeApi = {
-      ...Engine,
-      resolveExecutionReadRoute: async () => "execution",
-    } as WriteGateEngineApi;
+    const activeApi = executionApi();
 
     for (const mode of ["hard", "soft"] as const) {
       const { harnessDir } = harness(mode);
@@ -214,8 +211,7 @@ describe("OpenCode V2 structured-write gate", () => {
         join(harnessDir, "workflows", "wf-1", "snapshot.json"),
       ];
       for (const target of targets) {
-        const original = `protected bytes ${target}`;
-        writeFileSync(target, original);
+        writeFileSync(target, `protected bytes ${target}`);
         const body = makeBody(() => writeFileSync(target, "unauthorized"));
         await expectAuthorityRefusal(
           body.run(event("write", { filePath: target, content: "unauthorized" }), activeApi),
@@ -247,12 +243,10 @@ describe("OpenCode V2 structured-write gate", () => {
       const hard = harness("hard");
       const hardPath = join(hard.harnessDir, "status.json");
       const hardBody = makeBody(() => writeFileSync(hardPath, invalid));
-      await expect(
+      await expectToolError(
         hardBody.run(event("write", { filePath: hardPath, content: invalid }), preActivationApi),
-      ).rejects.toMatchObject({
-        _tag: "Tool.Error",
-        message: expect.stringContaining("[status.invalid-json]"),
-      });
+        "[status.invalid-json]",
+      );
       expect(hardBody.calls()).toBe(0);
       expectPreservedStatus(hardPath);
 
@@ -277,10 +271,7 @@ describe("OpenCode V2 structured-write gate", () => {
     const hardPath = join(hard.harnessDir, "status.json");
     const invalid = "not-json";
     const hardBody = makeBody(() => writeFileSync(hardPath, invalid));
-    await expect(hardBody.run(event("write", { filePath: hardPath, content: invalid }))).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringContaining("[status.invalid-json]"),
-    });
+    await expectToolError(hardBody.run(event("write", { filePath: hardPath, content: invalid })), "[status.invalid-json]");
     expect(hardBody.calls()).toBe(0);
     expectPreservedStatus(hardPath);
 
@@ -306,8 +297,7 @@ describe("OpenCode V2 structured-write gate", () => {
   test("post-state synthesis rejects an edit that corrupts an otherwise valid document", async () => {
     const { harnessDir } = harness("hard");
     const path = join(harnessDir, "status.json");
-    const current = JSON.stringify({ version: 2, updated_at: "2026-10-10", workflows: [] });
-    writeFileSync(path, current);
+    writeFileSync(path, STATUS_JSON);
     const body = makeBody();
 
     await expect(body.run(event("edit", { path, oldString: "\"version\":2", newString: "not-json", replaceAll: true }))).rejects.toBeInstanceOf(Tool.Error);
@@ -318,44 +308,36 @@ describe("OpenCode V2 structured-write gate", () => {
   test("edit replacement strings preserve substitution tokens literally in post-state", async () => {
     const { harnessDir } = harness("hard");
     const path = join(harnessDir, "status.json");
-    const current = JSON.stringify({ version: 2, updated_at: "2026-10-10", workflows: [] });
-    writeFileSync(path, current);
+    writeFileSync(path, STATUS_JSON);
 
     // A `$&` interpreted as a substitution token would leave the document
     // valid and pass; the rejection proves the literal reached the validator.
     // see docs/knowledge/architecture-patterns/host-gate-post-state-validation.md
-    await expect(
+    await expectToolError(
       run(event("edit", { path, oldString: "\"version\":2", newString: "$&", replaceAll: false })),
-    ).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringContaining("[status.invalid-json]"),
-    });
+      "[status.invalid-json]",
+    );
     expectPreservedStatus(path);
-
   });
 
   test("omitted replaceAll defaults to a unique-match edit and validates synthesized post-state", async () => {
     const { harnessDir } = harness("hard");
     const path = join(harnessDir, "status.json");
-    const current = JSON.stringify({ version: 2, updated_at: "2026-10-10", workflows: [] });
-    writeFileSync(path, current);
+    writeFileSync(path, STATUS_JSON);
     const body = makeBody();
 
-    await expect(
+    await expectToolError(
       body.run(event("edit", { path, oldString: "\"version\":2", newString: "not-json" })),
-    ).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringContaining("[status.invalid-json]"),
-    });
+      "[status.invalid-json]",
+    );
     expect(body.calls()).toBe(0);
     expectPreservedStatus(path);
   });
 
   test("non-composable edits validate the existing document and benign writes pass", async () => {
     const { harnessDir, root } = harness("hard");
-    const valid = JSON.stringify({ version: 2, updated_at: "2026-10-10", workflows: [] });
     const statusPath = join(harnessDir, "status.json");
-    writeFileSync(statusPath, valid);
+    writeFileSync(statusPath, STATUS_JSON);
     await expect(run(event("edit", { filePath: statusPath, oldString: "missing", newString: "replacement", replaceAll: false }))).resolves.toBeUndefined();
 
     const benign = join(root, "notes.txt");
@@ -367,30 +349,17 @@ describe("OpenCode V2 structured-write gate", () => {
   test("uses the V2 filePath field for write and edit targets, retaining path as a legacy fallback", async () => {
     const { harnessDir } = harness("hard");
     const filePath = join(harnessDir, "status.json");
-    const activeApi = {
-      ...Engine,
-      resolveExecutionReadRoute: async () => "execution",
-    } as WriteGateEngineApi;
+    const activeApi = executionApi();
 
-    await expect(run(event("write", { filePath, content: "unauthorized" }), activeApi)).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringContaining("[execution.direct-write-refused]"),
-    });
-    await expect(run(event("edit", { filePath, oldString: "a", newString: "b" }), activeApi)).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringContaining("[execution.direct-write-refused]"),
-    });
-    await expect(run(event("write", { path: filePath, content: "legacy" }), activeApi)).rejects.toMatchObject({
-      _tag: "Tool.Error",
-      message: expect.stringContaining("[execution.direct-write-refused]"),
-    });
+    await expectToolError(run(event("write", { filePath, content: "unauthorized" }), activeApi), "[execution.direct-write-refused]");
+    await expectToolError(run(event("edit", { filePath, oldString: "a", newString: "b" }), activeApi), "[execution.direct-write-refused]");
+    await expectToolError(run(event("write", { path: filePath, content: "legacy" }), activeApi), "[execution.direct-write-refused]");
   });
 
   test("normal write/edit and missing-path behavior follow the gate contract", async () => {
     const { harnessDir, root } = harness("hard");
     const path = join(harnessDir, "status.json");
-    const valid = JSON.stringify({ version: 2, updated_at: "2026-10-10", workflows: [] });
-    await expect(run(event("write", { filePath: path, content: valid }))).resolves.toBeUndefined();
+    await expect(run(event("write", { filePath: path, content: STATUS_JSON }))).resolves.toBeUndefined();
     await expect(run(event("edit", { filePath: path, oldString: "missing", newString: "replacement", replaceAll: false }))).resolves.toBeUndefined();
     await expect(run(event("write", { filePath: join(root, "ordinary.txt"), content: "ok" }))).resolves.toBeUndefined();
 

@@ -92,6 +92,39 @@ function writeCompass(harness: string, enforcement: "hard" | "soft"): void {
   writeFileSync(join(harness, "iterations", "iter-parity", "delivery-compass.md"), compass(enforcement));
 }
 
+const MAIN_CTX = { agent: { kind: "main", id: "Main", name: "main", depth: 0 } };
+
+function createGate2(defaultCtx?: unknown): { handler: (event: unknown, ctx?: unknown) => Promise<unknown>; warnings: string[] } {
+  const warnings: string[] = [];
+  let handler: ((event: unknown, ctx?: unknown) => Promise<unknown>) | undefined;
+  mstarGates({
+    on: (_event: string, fn: (event: unknown, ctx?: unknown) => Promise<unknown>) => {
+      handler = fn;
+    },
+    logger: { warn: (m: string) => warnings.push(m), error: () => undefined },
+  } as never);
+  if (handler === undefined) throw new Error("handler was not registered");
+  return { handler: (event: unknown, ctx: unknown = defaultCtx) => handler!(event, ctx), warnings };
+}
+
+function expectBlockedResult(result: unknown, ...fragments: string[]): void {
+  const blocked = result as { block?: boolean; reason?: string } | undefined;
+  expect(blocked?.block).toBe(true);
+  for (const fragment of fragments) expect(blocked?.reason).toContain(fragment);
+}
+
+function initGate2Tree(prefix: string, rootName: string, dirs: string[]): { root: string; harness: string } {
+  const base = mkdtempSync(join(tmpdir(), prefix));
+  const root = join(base, rootName);
+  mkdirSync(root, { recursive: true });
+  const harness = join(root, ".mstar");
+  for (const dir of dirs) mkdirSync(join(harness, dir), { recursive: true });
+  writeFileSync(join(harness, "status.json"), VALID_STATUS);
+  writeCompass(harness, "soft");
+  gitInit(root);
+  return { root, harness };
+}
+
 function buildTree(base: string, id: string): { root: string; harness: string } {
   const root = mkdtempSync(join(base, `${id}-`));
   return { root, harness: join(root, ".mstar") };
@@ -414,14 +447,7 @@ describe("omp Gate-2 — D14/D16 assignment source (pointer parity and legacy re
   let harness = "";
   let previousCwd = "";
   beforeAll(() => {
-    const base = mkdtempSync(join(tmpdir(), "omp-gate2-"));
-    root = join(base, "gate2");
-    mkdirSync(root, { recursive: true });
-    harness = join(root, ".mstar");
-    mkdirSync(join(harness, "workflows"), { recursive: true });
-    writeFileSync(join(harness, "status.json"), VALID_STATUS);
-    writeCompass(harness, "soft");
-    gitInit(root);
+    ({ root, harness } = initGate2Tree("omp-gate2-", "gate2", ["workflows"]));
     previousCwd = process.cwd();
     process.chdir(root);
   });
@@ -430,20 +456,7 @@ describe("omp Gate-2 — D14/D16 assignment source (pointer parity and legacy re
     rmSync(root, { recursive: true, force: true });
   });
 
-  const mainCtx = { agent: { kind: "main", id: "Main", name: "main", depth: 0 } };
-
-  function gate2(): { handler: (event: unknown, ctx?: unknown) => Promise<unknown>; warnings: string[] } {
-    const warnings: string[] = [];
-    let handler: ((event: unknown, ctx?: unknown) => Promise<unknown>) | undefined;
-    mstarGates({
-      on: (_event: string, fn: (event: unknown, ctx?: unknown) => Promise<unknown>) => {
-        handler = fn;
-      },
-      logger: { warn: (m: string) => warnings.push(m), error: () => undefined },
-    } as never);
-    if (handler === undefined) throw new Error("handler was not registered");
-    return { handler: (event: unknown, ctx: unknown = mainCtx) => handler!(event, ctx), warnings };
-  }
+  const gate2 = () => createGate2(MAIN_CTX);
 
   function dispatchEvent(task: string): unknown {
     return {
@@ -477,29 +490,23 @@ task_budget: XS — one implementer round
 No branch form here.
 `;
     const inline = gate2();
-    const inlineResult = (await inline.handler(dispatchEvent(violating))) as { block: boolean; reason: string } | undefined;
-    expect(inlineResult?.block).toBe(true);
-    expect(inlineResult?.reason).toContain("assignment.field.branch-missing");
+    expectBlockedResult(await inline.handler(dispatchEvent(violating)), "assignment.field.branch-missing");
 
     mkdirSync(join(harness, "assignments"), { recursive: true });
     const file = join(harness, "assignments", "hard-pointer-target.md");
     writeFileSync(file, violating);
     const pointer = gate2();
-    const pointerResult = (await pointer.handler(dispatchEvent(`Assignment file: ${file}`))) as { block: boolean; reason: string } | undefined;
-    expect(pointerResult?.block).toBe(true);
-    expect(pointerResult?.reason).toContain("assignment.field.branch-missing");
+    expectBlockedResult(await pointer.handler(dispatchEvent(`Assignment file: ${file}`)), "assignment.field.branch-missing");
   });
 
   test("an out-of-home pointer blocks fail-closed even under SOFT enforcement — tool body not reached", async () => {
     const gate = gate2();
     const outside = join(root, "outside-assignment.md");
     writeFileSync(outside, VALID_WRITABLE);
-    const result = (await gate.handler(dispatchEvent(`Assignment file: ${outside}`))) as { block: boolean; reason: string } | undefined;
- // Critical source-resolution refusal: hard independent of document/repo
- // enforcement — the hook blocks even on the soft compass.
- // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-    expect(result?.block).toBe(true);
-    expect(result?.reason).toContain("dispatch.assignment.path");
+    // Critical source-resolution refusal: hard independent of document/repo
+    // enforcement — the hook blocks even on the soft compass.
+    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
+    expectBlockedResult(await gate.handler(dispatchEvent(`Assignment file: ${outside}`)), "dispatch.assignment.path");
   });
 
   test("a null control harness root blocks fail-closed — tool body not reached", async () => {
@@ -511,9 +518,7 @@ No branch form here.
     process.chdir(bare);
     try {
       const gate = gate2();
-      const result = (await gate.handler(dispatchEvent(`Assignment file: ${join(bare, "a.md")}`))) as { block: boolean; reason: string } | undefined;
-      expect(result?.block).toBe(true);
-      expect(result?.reason).toContain("dispatch.assignment.path");
+      expectBlockedResult(await gate.handler(dispatchEvent(`Assignment file: ${join(bare, "a.md")}`)), "dispatch.assignment.path");
     } finally {
       process.chdir(root);
       rmSync(bare, { recursive: true, force: true });
@@ -538,17 +543,13 @@ No branch form here.
     // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
     const unshapedHard = "---\nenforcement: hard\nexecute_as: fullstack-dev\n---\n\nMissing the rest.\n";
     const inline = gate2();
-    const inlineResult = (await inline.handler(dispatchEvent(unshapedHard))) as { block: boolean; reason: string } | undefined;
-    expect(inlineResult?.block).toBe(true);
-    expect(inlineResult?.reason).toContain("assignment.field.task-category");
+    expectBlockedResult(await inline.handler(dispatchEvent(unshapedHard)), "assignment.field.task-category");
 
     mkdirSync(join(harness, "assignments"), { recursive: true });
     const file = join(harness, "assignments", "hard-parity.md");
     writeFileSync(file, unshapedHard);
     const pointer = gate2();
-    const pointerResult = (await pointer.handler(dispatchEvent(`Assignment file: ${file}`))) as { block: boolean; reason: string } | undefined;
-    expect(pointerResult?.block).toBe(true);
-    expect(pointerResult?.reason).toContain("assignment.field.task-category");
+    expectBlockedResult(await pointer.handler(dispatchEvent(`Assignment file: ${file}`)), "assignment.field.task-category");
   });
 
   test("a body-label prompt is vetoed in the soft tree with both recoveries (the refusal is terminal)", async () => {
@@ -556,11 +557,8 @@ No branch form here.
     // Soft compass: no repo hard flag, no document enforcement — yet the
     // retired format has no verified declaration, so the dispatch is blocked.
     // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-    const result = (await gate.handler(dispatchEvent(LEGACY_BODY_LABEL))) as { block: boolean; reason: string } | undefined;
-    expect(result?.block).toBe(true);
-    expect(result?.reason).toContain("dispatch.assignment.legacy-format");
-    expect(result?.reason).toContain("front-matter document");
-    expect(result?.reason).toContain("Assignment file:");
+    const result = (await gate.handler(dispatchEvent(LEGACY_BODY_LABEL))) as { block?: boolean; reason?: string } | undefined;
+    expectBlockedResult(result, "dispatch.assignment.legacy-format", "front-matter document", "Assignment file:");
     expect(result?.reason).not.toContain("document.frontmatter.absent");
   });
 
@@ -570,9 +568,7 @@ No branch form here.
     writeCompass(harness, "hard");
     try {
       const gate = gate2();
-      const result = (await gate.handler(dispatchEvent(LEGACY_BODY_LABEL))) as { block: boolean; reason: string } | undefined;
-      expect(result?.block).toBe(true);
-      expect(result?.reason).toContain("dispatch.assignment.legacy-format");
+      expectBlockedResult(await gate.handler(dispatchEvent(LEGACY_BODY_LABEL)), "dispatch.assignment.legacy-format");
     } finally {
       writeCompass(harness, "soft");
     }
@@ -584,14 +580,7 @@ describe("omp Gate-2 — target-role parity, subagent anti-recursion, and ctx.cw
   let harness = "";
   let previousCwd = "";
   beforeAll(() => {
-    const base = mkdtempSync(join(tmpdir(), "omp-gate2-parity-"));
-    root = join(base, "repo");
-    mkdirSync(root, { recursive: true });
-    harness = join(root, ".mstar");
-    mkdirSync(join(harness, "assignments"), { recursive: true });
-    writeFileSync(join(harness, "status.json"), VALID_STATUS);
-    writeCompass(harness, "soft");
-    gitInit(root);
+    ({ root, harness } = initGate2Tree("omp-gate2-parity-", "repo", ["assignments"]));
     previousCwd = process.cwd();
     process.chdir(root);
   });
@@ -600,29 +589,15 @@ describe("omp Gate-2 — target-role parity, subagent anti-recursion, and ctx.cw
     rmSync(join(root, ".."), { recursive: true, force: true });
   });
 
-  function gate2(): { handler: (event: unknown, ctx?: unknown) => Promise<unknown>; warnings: string[] } {
-    const warnings: string[] = [];
-    let handler: ((event: unknown, ctx?: unknown) => Promise<unknown>) | undefined;
-    mstarGates({
-      on: (_event: string, fn: (event: unknown, ctx?: unknown) => Promise<unknown>) => {
-        handler = fn;
-      },
-      logger: { warn: (m: string) => warnings.push(m), error: () => undefined },
-    } as never);
-    if (handler === undefined) throw new Error("handler was not registered");
-    return { handler, warnings };
-  }
+  const gate2 = () => createGate2();
 
   test("refuses normalized target-role mismatch even under soft enforcement", async () => {
     const gate = gate2();
-    const mismatch = (await gate.handler({
+    const mismatch = await gate.handler({
       toolName: "task",
       input: { name: "impl", agent: "@QC-Specialist", task: VALID_WRITABLE },
-    })) as { block: boolean; reason: string } | undefined;
-    expect(mismatch?.block).toBe(true);
-    expect(mismatch?.reason).toContain("dispatch.target-role-mismatch");
-    expect(mismatch?.reason).toContain("@QC-Specialist");
-    expect(mismatch?.reason).toContain("fullstack-dev");
+    });
+    expectBlockedResult(mismatch, "dispatch.target-role-mismatch", "@QC-Specialist", "fullstack-dev");
   });
 
   test("admits matching normalized target role and execute_as", async () => {
@@ -657,31 +632,21 @@ describe("omp Gate-2 — target-role parity, subagent anti-recursion, and ctx.cw
     const hardWritable = VALID_WRITABLE.replace("---\n", "---\nenforcement: hard\n");
     const gate = gate2();
 
-    const selfRecurse = (await gate.handler(
-      {
-        toolName: "task",
-        input: { name: "impl", agent: "fullstack-dev", task: hardWritable },
-      },
-      {
+    const subagentEvent = { toolName: "task", input: { name: "impl", agent: "fullstack-dev", task: hardWritable } };
+    expectBlockedResult(
+      await gate.handler(subagentEvent, {
         cwd: root,
         agent: { kind: "sub", id: "0-fullstack-dev", name: "fullstack-dev", depth: 1, parentId: "Main" },
-      },
-    )) as { block: boolean; reason: string } | undefined;
-    expect(selfRecurse?.block).toBe(true);
-    expect(selfRecurse?.reason).toContain("dispatch.anti-recursion.zero-delegation");
-
-    const cloneRecurse = (await gate.handler(
-      {
-        toolName: "task",
-        input: { name: "impl", agent: "fullstack-dev", task: hardWritable },
-      },
-      {
+      }),
+      "dispatch.anti-recursion.zero-delegation",
+    );
+    expectBlockedResult(
+      await gate.handler(subagentEvent, {
         cwd: root,
         agent: { kind: "sub", id: "0-clone", name: "sub", depth: 0, parentId: "Main" },
-      },
-    )) as { block: boolean; reason: string } | undefined;
-    expect(cloneRecurse?.block).toBe(true);
-    expect(cloneRecurse?.reason).toContain("dispatch.anti-recursion.empty-binding");
+      }),
+      "dispatch.anti-recursion.empty-binding",
+    );
   });
 
   test("forwards ctx.cwd to resolveHarnessDir instead of relying on process.cwd()", async () => {
@@ -715,14 +680,7 @@ describe("omp Gate-2 — dispatch-matrix parity", () => {
   let harness = "";
   let previousCwd = "";
   beforeAll(() => {
-    const base = mkdtempSync(join(tmpdir(), "omp-gate2-matrix-"));
-    root = join(base, "repo");
-    mkdirSync(root, { recursive: true });
-    harness = join(root, ".mstar");
-    mkdirSync(join(harness, "assignments"), { recursive: true });
-    writeFileSync(join(harness, "status.json"), VALID_STATUS);
-    writeCompass(harness, "soft");
-    gitInit(root);
+    ({ root, harness } = initGate2Tree("omp-gate2-matrix-", "repo", ["assignments"]));
     previousCwd = process.cwd();
     process.chdir(root);
   });
@@ -758,18 +716,7 @@ describe("omp Gate-2 — dispatch-matrix parity", () => {
     }
   };
 
-  function gate2(): { handler: (event: unknown, ctx?: unknown) => Promise<unknown>; warnings: string[] } {
-    const warnings: string[] = [];
-    let handler: ((event: unknown, ctx?: unknown) => Promise<unknown>) | undefined;
-    mstarGates({
-      on: (_event: string, fn: (event: unknown, ctx?: unknown) => Promise<unknown>) => {
-        handler = fn;
-      },
-      logger: { warn: (m: string) => warnings.push(m), error: () => undefined },
-    } as never);
-    if (handler === undefined) throw new Error("handler was not registered");
-    return { handler, warnings };
-  }
+  const gate2 = () => createGate2();
 
   test("admits allowed DISPATCH_MATRIX pairs including main default and pm+orche", async () => {
     const cases: Array<[string, string | undefined, string, string]> = [
@@ -807,12 +754,13 @@ describe("omp Gate-2 — dispatch-matrix parity", () => {
           writeCompass(harness, mode);
           try {
             const gate = gate2();
-            const result = (await gate.handler(
-              { toolName: "task", input: { name: "t", agent: "verifier", task: "just search src/" } },
-              { cwd: root, agent: { ...agent, id: "a", depth: agent.kind === "sub" ? 1 : 0 } },
-            )) as { block: boolean; reason: string } | undefined;
-            expect(result?.block).toBe(true);
-            expect(result?.reason).toContain(expectedCode);
+            expectBlockedResult(
+              await gate.handler(
+                { toolName: "task", input: { name: "t", agent: "verifier", task: "just search src/" } },
+                { cwd: root, agent: { ...agent, id: "a", depth: agent.kind === "sub" ? 1 : 0 } },
+              ),
+              expectedCode,
+            );
           } finally {
             writeCompass(harness, "soft");
           }
@@ -841,12 +789,13 @@ describe("omp Gate-2 — dispatch-matrix parity", () => {
         try {
           for (const name of blockedSubNames) {
             const gate = gate2();
-            const result = (await gate.handler(
-              { toolName: "task", input: { name: "t", agent: "mgr", task: makeAssignment("mgr") } },
-              { cwd: root, agent: { kind: "sub", id: "sub-1", name, depth: 1, parentId: "Main" } },
-            )) as { block: boolean; reason: string } | undefined;
-            expect(result?.block).toBe(true);
-            expect(result?.reason).toContain("dispatch.anti-recursion.empty-binding");
+            expectBlockedResult(
+              await gate.handler(
+                { toolName: "task", input: { name: "t", agent: "mgr", task: makeAssignment("mgr") } },
+                { cwd: root, agent: { kind: "sub", id: "sub-1", name, depth: 1, parentId: "Main" } },
+              ),
+              "dispatch.anti-recursion.empty-binding",
+            );
           }
 
           for (const ctx of [
@@ -855,12 +804,10 @@ describe("omp Gate-2 — dispatch-matrix parity", () => {
             { cwd: root, agent: { kind: "unknown", id: "x", name: "pm+orche", depth: 0 } },
           ]) {
             const gate = gate2();
-            const result = (await gate.handler(
-              { toolName: "task", input: { name: "t", agent: "mgr", task: makeAssignment("mgr") } },
-              ctx,
-            )) as { block: boolean; reason: string } | undefined;
-            expect(result?.block).toBe(true);
-            expect(result?.reason).toContain("dispatch.anti-recursion.empty-binding");
+            expectBlockedResult(
+              await gate.handler({ toolName: "task", input: { name: "t", agent: "mgr", task: makeAssignment("mgr") } }, ctx),
+              "dispatch.anti-recursion.empty-binding",
+            );
           }
         } finally {
           writeCompass(harness, "soft");
@@ -884,22 +831,24 @@ describe("omp Gate-2 — dispatch-matrix parity", () => {
       try {
         for (const [caller, target] of cases) {
           const gate = gate2();
-          const result = (await gate.handler(
-            { toolName: "task", input: { name: "t", agent: target, task: makeAssignment(target) } },
-            { cwd: root, agent: { kind: "main", id: "Main", name: caller, depth: 0 } },
-          )) as { block: boolean; reason: string } | undefined;
-          expect(result?.block).toBe(true);
-          expect(result?.reason).toContain("dispatch.target.invalid");
+          expectBlockedResult(
+            await gate.handler(
+              { toolName: "task", input: { name: "t", agent: target, task: makeAssignment(target) } },
+              { cwd: root, agent: { kind: "main", id: "Main", name: caller, depth: 0 } },
+            ),
+            "dispatch.target.invalid",
+          );
         }
         const gate = gate2();
-        const pmToMgr = (await gate.handler(
-          { toolName: "task", input: { name: "t", agent: "mgr", task: makeAssignment("mgr") } },
-          { cwd: root, agent: { kind: "main", id: "Main", name: "pm", depth: 0 } },
-        )) as { block: boolean; reason: string } | undefined;
-        expect(pmToMgr?.block).toBe(true);
-        expect(pmToMgr?.reason).toContain("dispatch.target.mgr-unauthorized");
-        expect(pmToMgr?.reason).toContain("pm+orche");
-        expect(pmToMgr?.reason).toContain("orche");
+        expectBlockedResult(
+          await gate.handler(
+            { toolName: "task", input: { name: "t", agent: "mgr", task: makeAssignment("mgr") } },
+            { cwd: root, agent: { kind: "main", id: "Main", name: "pm", depth: 0 } },
+          ),
+          "dispatch.target.mgr-unauthorized",
+          "pm+orche",
+          "orche",
+        );
       } finally {
         writeCompass(harness, "soft");
       }
@@ -920,13 +869,14 @@ describe("omp Gate-2 — dispatch-matrix parity", () => {
     writeCompass(harness, "hard");
     try {
       const hard = gate2();
-      const blocked = (await hard.handler(
-        { toolName: "task", input: { name: "t", agent: "fullstack-dev", task: makeAssignment("fullstack-dev") } },
-        { cwd: root, agent: { kind: "main", id: "Main", name: "rogue-caller", depth: 0 } },
-      )) as { block: boolean; reason: string } | undefined;
-      expect(blocked?.block).toBe(true);
-      expect(blocked?.reason).toContain("dispatch.caller.unknown");
-      expect(blocked?.reason).toContain("fix:");
+      expectBlockedResult(
+        await hard.handler(
+          { toolName: "task", input: { name: "t", agent: "fullstack-dev", task: makeAssignment("fullstack-dev") } },
+          { cwd: root, agent: { kind: "main", id: "Main", name: "rogue-caller", depth: 0 } },
+        ),
+        "dispatch.caller.unknown",
+        "fix:",
+      );
     } finally {
       writeCompass(harness, "soft");
     }
@@ -935,12 +885,13 @@ describe("omp Gate-2 — dispatch-matrix parity", () => {
   test("main (pm) -> mgr plain prompt is terminally refused even in soft mode", async () => {
     await withEnv(undefined, async () => {
       const soft = gate2();
-      const blocked = (await soft.handler(
-        { toolName: "task", input: { name: "t", agent: "mgr", task: "just search src/" } },
-        { cwd: root, agent: { kind: "main", id: "Main", name: "main", depth: 0 } },
-      )) as { block: boolean; reason: string } | undefined;
-      expect(blocked?.block).toBe(true);
-      expect(blocked?.reason).toContain("dispatch.target.mgr-unauthorized");
+      expectBlockedResult(
+        await soft.handler(
+          { toolName: "task", input: { name: "t", agent: "mgr", task: "just search src/" } },
+          { cwd: root, agent: { kind: "main", id: "Main", name: "main", depth: 0 } },
+        ),
+        "dispatch.target.mgr-unauthorized",
+      );
     });
   });
 
@@ -948,12 +899,13 @@ describe("omp Gate-2 — dispatch-matrix parity", () => {
     writeCompass(harness, "hard");
     try {
       const hard = gate2();
-      const blocked = (await hard.handler(
-        { toolName: "task", input: { name: "t", agent: "fullstack-dev", task: "just search src/" } },
-        { cwd: root, agent: { kind: "main", id: "Main", name: "unknown-agent", depth: 0 } },
-      )) as { block: boolean; reason: string } | undefined;
-      expect(blocked?.block).toBe(true);
-      expect(blocked?.reason).toContain("dispatch.caller.unknown");
+      expectBlockedResult(
+        await hard.handler(
+          { toolName: "task", input: { name: "t", agent: "fullstack-dev", task: "just search src/" } },
+          { cwd: root, agent: { kind: "main", id: "Main", name: "unknown-agent", depth: 0 } },
+        ),
+        "dispatch.caller.unknown",
+      );
     } finally {
       writeCompass(harness, "soft");
     }

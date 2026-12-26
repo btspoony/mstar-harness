@@ -184,91 +184,65 @@ describe("OpenCode V2 native entry registration", () => {
     expect(fixture.defaultCalls).toEqual(["orchestrator"]);
   });
 
-  test("respects an explicit project default_agent instead of overriding it", async () => {
-    const fixture = makeContext();
-    fs.writeFileSync(
-      path.join(fixture.projectDir, "opencode.json"),
-      JSON.stringify({ default_agent: "build" }),
-      "utf8",
-    );
-    await runSetup(fixture.context);
-    expect(fixture.defaultCalls).toEqual([]);
-  });
+  const explicitConfigCases: Array<[string, (projectDir: string) => { projectDir?: string }]> = [
+    ["respects an explicit project default_agent instead of overriding it", (projectDir) => {
+      fs.writeFileSync(path.join(projectDir, "opencode.json"), JSON.stringify({ default_agent: "build" }), "utf8");
+      return {};
+    }],
+    ["respects an explicit global default_agent instead of overriding it", () => {
+      const globalDir = path.join(isolatedConfigHome, "opencode");
+      fs.mkdirSync(globalDir, { recursive: true });
+      fs.writeFileSync(path.join(globalDir, "opencode.json"), JSON.stringify({ default_agent: "build" }), "utf8");
+      return {};
+    }],
+    ["respects JSONC comments and trailing commas in project opencode.jsonc", (projectDir) => {
+      fs.writeFileSync(
+        path.join(projectDir, "opencode.jsonc"),
+        `{
+          // explicit default agent
+          "default_agent": "build", /* block comment */
+        }`,
+        "utf8",
+      );
+      return {};
+    }],
+    ["respects an explicit default_agent in .opencode/opencode.json", (projectDir) => {
+      const projectConfigDir = path.join(projectDir, ".opencode");
+      fs.mkdirSync(projectConfigDir, { recursive: true });
+      fs.writeFileSync(path.join(projectConfigDir, "opencode.json"), JSON.stringify({ default_agent: "build" }), "utf8");
+      return {};
+    }],
+    ["respects an explicit default_agent in an ancestor directory config", () => {
+      const outerDir = makeTmpDir("opencode-v2-entry-ancestor-");
+      const projectDir = path.join(outerDir, "nested", "project");
+      fs.mkdirSync(projectDir, { recursive: true });
+      fs.writeFileSync(path.join(outerDir, "opencode.json"), JSON.stringify({ default_agent: "build" }), "utf8");
+      return { projectDir };
+    }],
+    ["respects an explicit global default_agent in opencode.jsonc", () => {
+      const globalDir = path.join(isolatedConfigHome, "opencode");
+      fs.mkdirSync(globalDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(globalDir, "opencode.jsonc"),
+        `{
+          "default_agent": "build", // trailing comma next
+        }`,
+        "utf8",
+      );
+      return {};
+    }],
+    ["respects an explicit default_agent in OPENCODE_CONFIG", () => {
+      const configFile = path.join(makeTmpDir("opencode-v2-entry-env-"), "custom-config.jsonc");
+      fs.writeFileSync(configFile, `{ "default_agent": "build", }`, "utf8");
+      process.env.OPENCODE_CONFIG = configFile;
+      return {};
+    }],
+  ];
 
-  test("respects an explicit global default_agent instead of overriding it", async () => {
-    const globalDir = path.join(isolatedConfigHome, "opencode");
-    fs.mkdirSync(globalDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(globalDir, "opencode.json"),
-      JSON.stringify({ default_agent: "build" }),
-      "utf8",
-    );
-    const fixture = makeContext();
-    await runSetup(fixture.context);
-    expect(fixture.defaultCalls).toEqual([]);
-  });
-
-  test("respects JSONC comments and trailing commas in project opencode.jsonc", async () => {
-    const fixture = makeContext();
-    fs.writeFileSync(
-      path.join(fixture.projectDir, "opencode.jsonc"),
-      `{
-        // explicit default agent
-        "default_agent": "build", /* block comment */
-      }`,
-      "utf8",
-    );
-    await runSetup(fixture.context);
-    expect(fixture.defaultCalls).toEqual([]);
-  });
-
-  test("respects an explicit default_agent in .opencode/opencode.json", async () => {
-    const fixture = makeContext();
-    const projectConfigDir = path.join(fixture.projectDir, ".opencode");
-    fs.mkdirSync(projectConfigDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(projectConfigDir, "opencode.json"),
-      JSON.stringify({ default_agent: "build" }),
-      "utf8",
-    );
-    await runSetup(fixture.context);
-    expect(fixture.defaultCalls).toEqual([]);
-  });
-
-  test("respects an explicit default_agent in an ancestor directory config", async () => {
-    const outerDir = makeTmpDir("opencode-v2-entry-ancestor-");
-    const projectDir = path.join(outerDir, "nested", "project");
-    fs.mkdirSync(projectDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(outerDir, "opencode.json"),
-      JSON.stringify({ default_agent: "build" }),
-      "utf8",
-    );
-    const fixture = makeContext({}, { projectDir });
-    await runSetup(fixture.context);
-    expect(fixture.defaultCalls).toEqual([]);
-  });
-
-  test("respects an explicit global default_agent in opencode.jsonc", async () => {
-    const globalDir = path.join(isolatedConfigHome, "opencode");
-    fs.mkdirSync(globalDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(globalDir, "opencode.jsonc"),
-      `{
-        "default_agent": "build", // trailing comma next
-      }`,
-      "utf8",
-    );
-    const fixture = makeContext();
-    await runSetup(fixture.context);
-    expect(fixture.defaultCalls).toEqual([]);
-  });
-
-  test("respects an explicit default_agent in OPENCODE_CONFIG", async () => {
-    const configFile = path.join(makeTmpDir("opencode-v2-entry-env-"), "custom-config.jsonc");
-    fs.writeFileSync(configFile, `{ "default_agent": "build", }`, "utf8");
-    process.env.OPENCODE_CONFIG = configFile;
-    const fixture = makeContext();
+  test.each(explicitConfigCases)("%s", async (_name, prepare) => {
+    const projectDir = makeTmpDir("opencode-v2-entry-project-");
+    const prepared = prepare(projectDir);
+    const fixture = makeContext({}, { projectDir: prepared.projectDir ?? projectDir });
     await runSetup(fixture.context);
     expect(fixture.defaultCalls).toEqual([]);
   });

@@ -76,6 +76,20 @@ function runBundle(payload: unknown, options: { env?: Record<string, string>; cw
   return runStopHook("node", HOOK_BUNDLE, payload, options);
 }
 
+const AUTONOMOUS = { env: { MSTAR_AUTONOMOUS_STOP: "1" } };
+
+function expectSilent(run: RunResult): void {
+  expect(run.exitCode).toBe(0);
+  expect(run.stdout).toBe("");
+  expect(run.stderr).toBe("");
+}
+
+function expectFailure(run: RunResult, attempt: number): void {
+  expect(run.exitCode).toBe(2);
+  expect(run.stdout).toBe("");
+  expect(run.stderr).toContain(`attempt ${attempt}/3`);
+}
+
 function parseHookStatuses(output: string): Array<Record<string, string>> {
   return Array.from(output.matchAll(/\x1b\]7501;([^\x1b]*)\x1b\\/g), ([, body]) => {
     const fields: Record<string, string> = {};
@@ -143,7 +157,7 @@ afterAll(() => {
   for (const { root, sessionId } of activeCounters.splice(0)) {
     if (existsSync(root)) {
       setCheckScript(root, "exit 0");
-      runSource({ cwd: root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
+      runSource({ cwd: root, session_id: sessionId }, AUTONOMOUS);
     }
   }
   for (const root of tempRoots.splice(0)) {
@@ -155,10 +169,7 @@ describe("mstar-verify-stop - autonomous-only activation and kill-switch", () =>
   test("local interactive default exits 0 silently without executing scripts/check.sh", () => {
     const sentinel = ".check-ran";
     const { root } = makeTempGitRepo("vstop-local", `touch "${sentinel}"\necho "should not run" >&2\nexit 1`);
-    const run = runSource({ cwd: root, session_id: "sess-local" });
-    expect(run.exitCode).toBe(0);
-    expect(run.stdout).toBe("");
-    expect(run.stderr).toBe("");
+    expectSilent(runSource({ cwd: root, session_id: "sess-local" }));
     expect(existsSync(join(root, sentinel))).toBe(false);
   });
 
@@ -168,13 +179,12 @@ describe("mstar-verify-stop - autonomous-only activation and kill-switch", () =>
     writeFileSync(join(root, ".mstar-autonomous-stop"), "", "utf8");
 
     for (const offValue of ["0", "off"]) {
-      const run = runSource(
-        { cwd: root, session_id: `sess-kill-${offValue}` },
-        { env: { CLAUDE_CODE_REMOTE: "true", MSTAR_AUTONOMOUS_STOP: offValue } },
+      expectSilent(
+        runSource(
+          { cwd: root, session_id: `sess-kill-${offValue}` },
+          { env: { CLAUDE_CODE_REMOTE: "true", MSTAR_AUTONOMOUS_STOP: offValue } },
+        ),
       );
-      expect(run.exitCode).toBe(0);
-      expect(run.stdout).toBe("");
-      expect(run.stderr).toBe("");
       expect(existsSync(join(root, sentinel))).toBe(false);
     }
   });
@@ -194,7 +204,7 @@ describe("mstar-verify-stop - autonomous-only activation and kill-switch", () =>
     const { root } = makeTempGitRepo("vstop-env", 'echo "env trigger failed" >&2\nexit 1');
     const sessionId = "sess-env";
     trackCounter(root, sessionId);
-    const run = runSource({ cwd: root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
+    const run = runSource({ cwd: root, session_id: sessionId }, AUTONOMOUS);
     expect(run.exitCode).toBe(2);
     expect(run.stdout).toBe("");
     expect(run.stderr).toContain("env trigger failed");
@@ -207,10 +217,7 @@ describe("mstar-verify-stop - autonomous-only activation and kill-switch", () =>
     const markerPath = join(root, ".mstar-autonomous-stop");
     mkdirSync(markerPath);
 
-    const dirMarkerRun = runSource({ cwd: nested, session_id: "sess-marker-dir" });
-    expect(dirMarkerRun.exitCode).toBe(0);
-    expect(dirMarkerRun.stdout).toBe("");
-    expect(dirMarkerRun.stderr).toBe("");
+    expectSilent(runSource({ cwd: nested, session_id: "sess-marker-dir" }));
 
     rmSync(markerPath, { recursive: true, force: true });
     writeFileSync(markerPath, "enabled\n", "utf8");
@@ -225,10 +232,7 @@ describe("mstar-verify-stop - autonomous-only activation and kill-switch", () =>
 
   test("consumer repo without scripts/check.sh exits 0 silently even when active", () => {
     const { root } = makeTempGitRepo("vstop-no-check");
-    const run = runSource({ cwd: root, session_id: "sess-no-check" }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
-    expect(run.exitCode).toBe(0);
-    expect(run.stdout).toBe("");
-    expect(run.stderr).toBe("");
+    expectSilent(runSource({ cwd: root, session_id: "sess-no-check" }, AUTONOMOUS));
   });
 });
 
@@ -249,12 +253,10 @@ describe("mstar-verify-stop - tries, truncation, pass reset, and circuit breaker
     for (let attempt = 1; attempt <= 3; attempt++) {
       const run = runSource(
         { cwd: root, session_id: sessionId, stop_hook_active: attempt > 1 },
-        { env: { MSTAR_AUTONOMOUS_STOP: "1" } },
+        AUTONOMOUS,
       );
-      expect(run.exitCode).toBe(2);
-      expect(run.stdout).toBe("");
+      expectFailure(run, attempt);
       expect(run.stderr).toContain("[Morning Star verify-stop]");
-      expect(run.stderr).toContain(`attempt ${attempt}/3`);
       expect(run.stderr).toContain("TAIL_MARKER_LINE_150");
       expect(run.stderr).not.toContain("HEAD_MARKER_LINE_001");
       const lineCount = run.stderr.replace(/\n$/, "").split("\n").length;
@@ -264,7 +266,7 @@ describe("mstar-verify-stop - tries, truncation, pass reset, and circuit breaker
 
     const try4 = runSource(
       { cwd: root, session_id: sessionId, stop_hook_active: true },
-      { env: { MSTAR_AUTONOMOUS_STOP: "1" } },
+      AUTONOMOUS,
     );
     expect(try4.exitCode).toBe(0);
     expect(try4.stderr).toBe("");
@@ -278,7 +280,7 @@ describe("mstar-verify-stop - tries, truncation, pass reset, and circuit breaker
 
     const postBreaker = runSource(
       { cwd: root, session_id: sessionId },
-      { env: { MSTAR_AUTONOMOUS_STOP: "1" } },
+      AUTONOMOUS,
     );
     expect(postBreaker.exitCode).toBe(2);
     expect(postBreaker.stderr).toContain("attempt 1/3");
@@ -293,7 +295,7 @@ describe("mstar-verify-stop - tries, truncation, pass reset, and circuit breaker
     const sessionId = "sess-bytes";
     trackCounter(root, sessionId);
 
-    const run = runSource({ cwd: root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
+    const run = runSource({ cwd: root, session_id: sessionId }, AUTONOMOUS);
     expect(run.exitCode).toBe(2);
     expect(run.stdout).toBe("");
     expect(run.stderr).toContain("END_TAIL_TOKEN");
@@ -307,20 +309,15 @@ describe("mstar-verify-stop - tries, truncation, pass reset, and circuit breaker
     const sessionId = "sess-reset";
     trackCounter(root, sessionId);
 
-    expect(runSource({ cwd: root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } }).exitCode).toBe(2);
-    expect(runSource({ cwd: root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } }).exitCode).toBe(2);
+    expect(runSource({ cwd: root, session_id: sessionId }, AUTONOMOUS).exitCode).toBe(2);
+    expect(runSource({ cwd: root, session_id: sessionId }, AUTONOMOUS).exitCode).toBe(2);
 
     setCheckScript(root, 'echo "all checks green"\nexit 0');
-    const passRun = runSource({ cwd: root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
-    expect(passRun.exitCode).toBe(0);
-    expect(passRun.stdout).toBe("");
-    expect(passRun.stderr).toBe("");
+    expectSilent(runSource({ cwd: root, session_id: sessionId }, AUTONOMOUS));
 
     setCheckScript(root, 'echo "new failure" >&2\nexit 1');
     for (let attempt = 1; attempt <= 3; attempt++) {
-      const retry = runSource({ cwd: root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
-      expect(retry.exitCode).toBe(2);
-      expect(retry.stderr).toContain(`attempt ${attempt}/3`);
+      expectFailure(runSource({ cwd: root, session_id: sessionId }, AUTONOMOUS), attempt);
     }
   });
 });
@@ -334,20 +331,16 @@ describe("mstar-verify-stop - per-worktree and per-session isolation", () => {
     trackCounter(repoB.root, sessionId);
 
     for (let i = 1; i <= 3; i++) {
-      expect(runSource({ cwd: repoA.root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } }).exitCode).toBe(2);
+      expect(runSource({ cwd: repoA.root, session_id: sessionId }, AUTONOMOUS).exitCode).toBe(2);
     }
 
-    const repoBTry1 = runSource({ cwd: repoB.root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
-    expect(repoBTry1.exitCode).toBe(2);
-    expect(repoBTry1.stderr).toContain("attempt 1/3");
+    expectFailure(runSource({ cwd: repoB.root, session_id: sessionId }, AUTONOMOUS), 1);
 
-    const repoATry4 = runSource({ cwd: repoA.root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
+    const repoATry4 = runSource({ cwd: repoA.root, session_id: sessionId }, AUTONOMOUS);
     expect(repoATry4.exitCode).toBe(0);
     expect(JSON.parse(repoATry4.stdout.trim()).systemMessage).toContain("Circuit breaker tripped");
 
-    const repoBTry2 = runSource({ cwd: repoB.root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
-    expect(repoBTry2.exitCode).toBe(2);
-    expect(repoBTry2.stderr).toContain("attempt 2/3");
+    expectFailure(runSource({ cwd: repoB.root, session_id: sessionId }, AUTONOMOUS), 2);
   });
 
   test("separate session_ids in the same checkout do not share try counters", () => {
@@ -356,20 +349,16 @@ describe("mstar-verify-stop - per-worktree and per-session isolation", () => {
     trackCounter(root, "sess-beta");
 
     for (let i = 1; i <= 3; i++) {
-      expect(runSource({ cwd: root, session_id: "sess-alpha" }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } }).exitCode).toBe(2);
+      expect(runSource({ cwd: root, session_id: "sess-alpha" }, AUTONOMOUS).exitCode).toBe(2);
     }
 
-    const betaTry1 = runSource({ cwd: root, session_id: "sess-beta" }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
-    expect(betaTry1.exitCode).toBe(2);
-    expect(betaTry1.stderr).toContain("attempt 1/3");
+    expectFailure(runSource({ cwd: root, session_id: "sess-beta" }, AUTONOMOUS), 1);
 
-    const alphaTry4 = runSource({ cwd: root, session_id: "sess-alpha" }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
+    const alphaTry4 = runSource({ cwd: root, session_id: "sess-alpha" }, AUTONOMOUS);
     expect(alphaTry4.exitCode).toBe(0);
     expect(JSON.parse(alphaTry4.stdout.trim()).systemMessage).toContain("Circuit breaker tripped");
 
-    const betaTry2 = runSource({ cwd: root, session_id: "sess-beta" }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
-    expect(betaTry2.exitCode).toBe(2);
-    expect(betaTry2.stderr).toContain("attempt 2/3");
+    expectFailure(runSource({ cwd: root, session_id: "sess-beta" }, AUTONOMOUS), 2);
   });
 
   test("scopes try-counter directory per UID with 0o700 permissions on POSIX", () => {
@@ -393,15 +382,8 @@ describe("mstar-verify-stop - invalid/empty stdin and built node bundle smoke", 
   test("tolerates empty and malformed stdin gracefully", () => {
     const { root } = makeTempGitRepo("vstop-stdin", "exit 0");
     for (const badInput of ["", "{ not json"]) {
-      const inactive = runSource(badInput, { cwd: root });
-      expect(inactive.exitCode).toBe(0);
-      expect(inactive.stdout).toBe("");
-      expect(inactive.stderr).toBe("");
-
-      const activePass = runSource(badInput, { cwd: root, env: { MSTAR_AUTONOMOUS_STOP: "1" } });
-      expect(activePass.exitCode).toBe(0);
-      expect(activePass.stdout).toBe("");
-      expect(activePass.stderr).toBe("");
+      expectSilent(runSource(badInput, { cwd: root }));
+      expectSilent(runSource(badInput, { cwd: root, env: { MSTAR_AUTONOMOUS_STOP: "1" } }));
     }
   });
 
@@ -410,29 +392,21 @@ describe("mstar-verify-stop - invalid/empty stdin and built node bundle smoke", 
     const sessionId = "sess-bundle";
     trackCounter(root, sessionId);
 
-    const local = runBundle({ cwd: root, session_id: sessionId });
-    expect(local.exitCode).toBe(0);
-    expect(local.stdout).toBe("");
-    expect(local.stderr).toBe("");
+    expectSilent(runBundle({ cwd: root, session_id: sessionId }));
 
     for (let attempt = 1; attempt <= 3; attempt++) {
-      const failRun = runBundle({ cwd: root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
-      expect(failRun.exitCode).toBe(2);
-      expect(failRun.stdout).toBe("");
-      expect(failRun.stderr).toContain(`attempt ${attempt}/3`);
+      const failRun = runBundle({ cwd: root, session_id: sessionId }, AUTONOMOUS);
+      expectFailure(failRun, attempt);
       expect(failRun.stderr).toContain("bundle check failed");
     }
 
-    const breaker = runBundle({ cwd: root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
+    const breaker = runBundle({ cwd: root, session_id: sessionId }, AUTONOMOUS);
     expect(breaker.exitCode).toBe(0);
     expect(breaker.stderr).toBe("");
     expect(JSON.parse(breaker.stdout.trim()).systemMessage).toContain("Circuit breaker tripped after 3 failed attempts");
 
     setCheckScript(root, "exit 0");
-    const pass = runBundle({ cwd: root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
-    expect(pass.exitCode).toBe(0);
-    expect(pass.stdout).toBe("");
-    expect(pass.stderr).toBe("");
+    expectSilent(runBundle({ cwd: root, session_id: sessionId }, AUTONOMOUS));
   });
 });
 
@@ -494,7 +468,7 @@ describe("mstar-verify-stop - Rex status transitions", () => {
       const sessionId = `sess-status-breaker-${runtimeName}`;
       trackCounter(root, sessionId);
       for (let attempt = 1; attempt <= 3; attempt++) {
-        const failed = run({ cwd: root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
+        const failed = run({ cwd: root, session_id: sessionId }, AUTONOMOUS);
         expect(failed.exitCode).toBe(2);
         expect(failed.stdout).toBe("");
         expect(failed.stderr).toContain(`attempt ${attempt}/3`);

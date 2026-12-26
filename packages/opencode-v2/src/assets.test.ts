@@ -59,6 +59,12 @@ permission:
 Read-only body.
 `;
 
+function orchestratorFixture() {
+  const agents = loadAgentsFromDir(agentsDirWith(ORCHESTRATOR_PRIMARY_SEAT));
+  const base = agents["orchestrator"];
+  return { base, projected: projectAgentDefinition(base) };
+}
+
 describe("frontmatter parsing", () => {
   test("extracts frontmatter and body", () => {
     const { frontmatter, body } = extractFrontmatterAndBody(ORCHESTRATOR_PRIMARY_SEAT);
@@ -103,7 +109,7 @@ describe("agent projection (frontmatter -> V2 agent info)", () => {
   test("orchestrator primary seat: stem id, display name, instructions preserved, empty prompt omits system", () => {
     const agents = loadAgentsFromDir(agentsDirWith(ORCHESTRATOR_PRIMARY_SEAT));
     expect(Object.keys(agents)).toEqual(["orchestrator"]);
-    const projected = projectAgentDefinition(agents["orchestrator"]);
+    const { projected } = orchestratorFixture();
 
     expect(projected.name).toBe("Orchestrator");
     expect(projected.mode).toBe("primary");
@@ -124,8 +130,7 @@ describe("agent projection (frontmatter -> V2 agent info)", () => {
   });
 
   test("projected orchestrator satisfies the pinned V2 Agent.Info schema", () => {
-    const agents = loadAgentsFromDir(agentsDirWith(ORCHESTRATOR_PRIMARY_SEAT));
-    const projected = projectAgentDefinition(agents["orchestrator"]);
+    const { projected } = orchestratorFixture();
 
     // see https://github.com/anomalyco/opencode/blob/v2.5.1/packages/schema/src/agent.ts — Agent.Info.make validates the projection with @opencode/schema's pinned effect instance.
     const decoded = Agent.Info.make({
@@ -167,8 +172,7 @@ describe("agent projection (frontmatter -> V2 agent info)", () => {
   });
 
   test("description and other non-legacy keys are preserved", () => {
-    const agents = loadAgentsFromDir(agentsDirWith(ORCHESTRATOR_PRIMARY_SEAT));
-    const projected = projectAgentDefinition(agents["orchestrator"]);
+    const { projected } = orchestratorFixture();
     expect(projected.description).toBe(
       "Morning Star orchestrator - wish framing, anchor bundles, cross-session launch/patrol across pm, mgr, and drt.",
     );
@@ -177,16 +181,14 @@ describe("agent projection (frontmatter -> V2 agent info)", () => {
   });
 
   test("mode outside the V2 enum is dropped, known modes pass through", () => {
-    const agents = loadAgentsFromDir(agentsDirWith(ORCHESTRATOR_PRIMARY_SEAT));
-    const base = agents["orchestrator"];
+    const { base } = orchestratorFixture();
     expect(projectAgentDefinition({ ...base, mode: "all" }).mode).toBe("all");
     expect(projectAgentDefinition({ ...base, mode: "primary" }).mode).toBe("primary");
     expect(projectAgentDefinition({ ...base, mode: "bogus" }).mode).toBeUndefined();
   });
 
   test("invalid permission effect fails closed with the offending field named", () => {
-    const agents = loadAgentsFromDir(agentsDirWith(ORCHESTRATOR_PRIMARY_SEAT));
-    const base = agents["orchestrator"];
+    const { base } = orchestratorFixture();
     expect(() =>
       projectAgentDefinition({
         ...base,
@@ -249,34 +251,19 @@ describe("bundled loaders resolve from the packed layout", () => {
     const commandsDir = path.join(packedLayout(), "harness-commands");
     const entry = (name: string, body: string) =>
       `---\nname: ${name}\ndescription: ${name}\n---\n# ${name}\n\n## Entry\n\n${body}`;
-    writeFileUnder(commandsDir, "amazing-audit.md", entry("amazing-audit", "- Mode: `direct · read-only`; View: `code-reviewer`; Exit: report.\n"));
-    writeFileUnder(
-      commandsDir,
-      "codebase-skills-improve.md",
-      entry("codebase-skills-improve", "- Mode: `direct · writable`; View: `prompt-engineer`; Exit: AC evidence report.\n"),
-    );
-    writeFileUnder(
-      commandsDir,
-      "amazing-e2e-check.md",
-      entry("amazing-e2e-check", "- Mode: `direct · verification`; View: `ops-engineer`; Exit: evidence report.\n"),
-    );
-    writeFileUnder(commandsDir, "amazing-wish.md", entry("amazing-wish", "- Mode: `direct · read-only`; View: `none`; Exit: report.\n"));
-    writeFileUnder(commandsDir, "orche.md", entry("orche", "- Mode: `orchestration`; View: none; Exit: communication report.\n"));
-    writeFileUnder(
-      commandsDir,
-      "codebase-comment-cleanup.md",
-      entry("codebase-comment-cleanup", "- Mode: `direct · writable`; View: `fullstack-dev`; Exit: cleanup report.\n"),
-    );
-    writeFileUnder(commandsDir, "lead-probe.md", entry("lead-probe", "- Work mode: `lead`\n- View: `none`\n"));
+    const cases: Array<[string, string, string | undefined]> = [
+      ["amazing-audit", "- Mode: `direct · read-only`; View: `code-reviewer`; Exit: report.\n", "code-reviewer"],
+      ["codebase-skills-improve", "- Mode: `direct · writable`; View: `prompt-engineer`; Exit: AC evidence report.\n", "prompt-engineer"],
+      ["amazing-e2e-check", "- Mode: `direct · verification`; View: `ops-engineer`; Exit: evidence report.\n", "ops-engineer"],
+      ["amazing-wish", "- Mode: `direct · read-only`; View: `none`; Exit: report.\n", undefined],
+      ["orche", "- Mode: `orchestration`; View: none; Exit: communication report.\n", undefined],
+      ["codebase-comment-cleanup", "- Mode: `direct · writable`; View: `fullstack-dev`; Exit: cleanup report.\n", "fullstack-dev"],
+      ["lead-probe", "- Work mode: `lead`\n- View: `none`\n", undefined],
+    ];
+    for (const [name, body] of cases) writeFileUnder(commandsDir, `${name}.md`, entry(name, body));
 
     const commands = loadCommandsFromDir(commandsDir);
-    expect(commands["amazing-audit"].agent).toBe("code-reviewer");
-    expect(commands["codebase-skills-improve"].agent).toBe("prompt-engineer");
-    expect(commands["amazing-e2e-check"].agent).toBe("ops-engineer");
-    expect(commands["amazing-wish"].agent).toBeUndefined();
-    expect(commands["orche"].agent).toBeUndefined();
-    expect(commands["codebase-comment-cleanup"].agent).toBe("fullstack-dev");
-    expect(commands["lead-probe"].agent).toBeUndefined();
+    for (const [name, , agent] of cases) expect(commands[name].agent).toBe(agent);
   });
 
   test("missing directory is explicit: loaders return empty, not an error", () => {
