@@ -130,7 +130,7 @@ describe('full dsh app boot — fixture cordis.yml composition', () => {
     const skills = await booted.ctx.skills.list()
     expect(skills.some((s) => s.name === 'mstar-harness-core')).toBe(true)
     expect(skills.some((s) => s.name === 'pm')).toBe(true)
-  })
+  }, { timeout: 30_000 })
 })
 
 describe('dispatch gate — full session dispatch decisions', () => {

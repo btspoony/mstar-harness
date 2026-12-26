@@ -308,9 +308,12 @@ describe('panelSnapshot endpoint — store degradation is a value, not a throw',
 describe('panelSnapshot endpoint — install', () => {
   it('installs once per context and keeps the first service on a second apply', async () => {
     const { app, endpoint } = await bootPanel({ harnessDir: null })
-    const options: PanelSnapshotEndpointOptions = { resolver: { forWorkspace: () => null }, bootHarnessDir: null }
+    const secondResolver = { forWorkspace: () => null }
+    const options: PanelSnapshotEndpointOptions = { resolver: secondResolver, bootHarnessDir: null }
     installPanelSnapshotEndpoint(app.ctx, options)
-    expect(typeof endpoint.panelSnapshot).toBe('function')
+    const after = (app.ctx as unknown as { get(name: string): (typeof endpoint & { resolver?: unknown }) | undefined }).get(PANEL_SNAPSHOT_SERVICE)
+    expect(typeof after?.panelSnapshot).toBe('function')
+    expect(after?.resolver).not.toBe(secondResolver)
     expect(mstarPanelSnapshotInvocation()).toMatchObject({
       service: PANEL_SNAPSHOT_SERVICE,
       namespace: MSTAR_PANEL_SNAPSHOT_NAMESPACE,

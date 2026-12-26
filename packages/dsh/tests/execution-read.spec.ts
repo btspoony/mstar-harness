@@ -195,7 +195,9 @@ describe('execution-dsh-read — the DSh source reads the authority, never the r
 
     const unbound = await readExecutionWorkflowSource({ harnessDir })
     expect(unbound.kind).toBe('error')
-    if (unbound.kind !== 'error' || unbound.selection.kind !== 'error') return
+    if (unbound.kind !== 'error') return
+    expect(unbound.selection.kind).toBe('error')
+    if (unbound.selection.kind !== 'error') return
     expect(unbound.selection.code).toBe('workflow.selection.unbound-multi-active')
     expect(unbound.selection.activeWorkflowIds).toEqual(['wf-alpha', 'wf-beta'])
 
@@ -215,7 +217,9 @@ describe('execution-dsh-read — the DSh source reads the authority, never the r
 
     const absent = await readExecutionWorkflowSource({ harnessDir }, { planId: 'plan-absent' })
     expect(absent.kind).toBe('error')
-    if (absent.kind !== 'error' || absent.selection.kind !== 'error') return
+    if (absent.kind !== 'error') return
+    expect(absent.selection.kind).toBe('error')
+    if (absent.selection.kind !== 'error') return
     expect(absent.selection.code).toBe('workflow.selection.unbound-multi-active')
 
     expectActive(await readExecutionWorkflowSource({ harnessDir }, { cwd: join(worktree, 'src'), planId: 'plan-beta' }), 'wf-alpha')

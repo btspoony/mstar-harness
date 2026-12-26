@@ -178,7 +178,9 @@ describe('store cutover — the authority is the store, never the retired files'
 
     const stored = readDshStatusEmission({ harnessDir }, 's-store-cutover', app.root)
     expect(stored.kind).toBe('ok')
-    if (stored.kind !== 'ok' || stored.emission === undefined) return
+    if (stored.kind !== 'ok') return
+    expect(stored.emission).toBeDefined()
+    if (stored.emission === undefined) return
     const payload = JSON.parse(stored.emission.payloadJson) as {
       state?: { residuals?: unknown; storeFacts?: { completeness?: string; diagnostic?: string | null } }
     }
