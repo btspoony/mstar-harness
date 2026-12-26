@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { redactSecrets } from "../../kernel/redaction.js";
 import {
   ARTIFACT_MANIFEST_FILE,
@@ -17,6 +17,7 @@ import {
   blindStripReason,
   comparePaths,
   decodeTextFile,
+  isEexistError,
   lstatOrNull,
   outputConflict,
   tryNormalizeBundlePath,
@@ -26,9 +27,35 @@ import { encodeTarGz } from "./tar.js";
 type Candidate = Readonly<{ path: string; section: ArtifactSection; sourcePath: string }>;
 
 const PACK_RECOVERY = "rerun `mstar artifact pack --out <path>` with valid inputs";
+const OUT_EXISTS_RECOVERY = "Choose a new output path or remove the existing output, then rerun `mstar artifact pack --out <path>`.";
+const ROLE_SET = new Set<string>(["owner-full", "blind-verifier"]);
 
 function refuse(causeCode: string, message: string, recovery = PACK_RECOVERY): ArtifactBundleError {
   return new ArtifactBundleError(causeCode, message, recovery);
+}
+
+function refuseHardlink(display: string): ArtifactBundleError {
+  return refuse("hardlink-refused", `input hardlink is refused: ${display}`, "Replace the hardlink with an independent regular file, then rerun `mstar artifact pack --out <path>`.");
+}
+
+function uniqueName(base: string, used: Set<string>, keepExtension: boolean): string {
+  const ext = keepExtension ? extname(base) : "";
+  const stem = base.slice(0, base.length - ext.length);
+  let name = base;
+  for (let suffix = 2; used.has(name); suffix += 1) name = `${stem}-${suffix}${ext}`;
+  used.add(name);
+  return name;
+}
+
+function writeNewFile(target: string, data: Buffer | string): void {
+  try {
+    writeFileSync(target, data, { flag: "wx" });
+  } catch (error) {
+    if (isEexistError(error)) {
+      throw refuse("out-exists", "refusing to overwrite existing output: output file already exists", OUT_EXISTS_RECOVERY);
+    }
+    throw error;
+  }
 }
 
 function requireSource(path: string, kind: "dir" | "file", display: string): void {
@@ -41,6 +68,7 @@ function requireSource(path: string, kind: "dir" | "file", display: string): voi
   if (!matches) {
     throw refuse("input-invalid", `expected a ${kind === "dir" ? "directory" : "regular file"}: ${display}`, "Pass a directory for anchor/evidence and a regular file for decisions/tamper-lock, then rerun `mstar artifact pack --out <path>`.");
   }
+  if (kind === "file" && stat.nlink > 1) throw refuseHardlink(display);
 }
 
 function collectDirectory(rootDir: string, section: ArtifactSection, prefix: string, out: Candidate[]): void {
@@ -57,7 +85,10 @@ function collectDirectory(rootDir: string, section: ArtifactSection, prefix: str
         walk(abs, rel);
         continue;
       }
-      if (!stat.isFile()) continue;
+      if (!stat.isFile()) {
+        throw refuse("non-regular-refused", `input entry is not a regular file or directory: ${rel}`, "Remove the non-regular entry (FIFO, socket or device) from the input directory, then rerun `mstar artifact pack --out <path>`.");
+      }
+      if (stat.nlink > 1) throw refuseHardlink(rel);
       const bundlePath = tryNormalizeBundlePath(`${prefix}/${rel}`);
       if (bundlePath === null) {
         throw refuse("path-escape", `input path escapes the bundle root: ${rel}`, "Keep input files inside their source directory, then rerun `mstar artifact pack --out <path>`.");
@@ -68,9 +99,9 @@ function collectDirectory(rootDir: string, section: ArtifactSection, prefix: str
   walk(rootDir, "");
 }
 
-function collectFile(filePath: string, section: ArtifactSection, prefix: string, out: Candidate[]): void {
+function collectFile(filePath: string, section: ArtifactSection, prefix: string, name: string, out: Candidate[]): void {
   requireSource(filePath, "file", filePath);
-  const bundlePath = tryNormalizeBundlePath(`${prefix}/${basename(filePath)}`);
+  const bundlePath = tryNormalizeBundlePath(`${prefix}/${name}`);
   if (bundlePath === null) {
     throw refuse("path-escape", `input path escapes the bundle root: ${filePath}`, "Keep input files inside their source directory, then rerun `mstar artifact pack --out <path>`.");
   }
@@ -79,6 +110,9 @@ function collectFile(filePath: string, section: ArtifactSection, prefix: string,
 
 /** Pack anchor, evidence, decisions, and tamper-lock inputs into a directory or .tar.gz bundle. */
 export function packArtifactBundle(options: PackArtifactBundleOptions): PackArtifactBundleResult {
+  if (!ROLE_SET.has(options.role)) {
+    throw refuse("input-invalid", `invalid artifact role: ${String(options.role)}`, "Pass --role owner-full or --role blind-verifier, then rerun `mstar artifact pack --out <path>`.");
+  }
   const { sources } = options;
   const hasSources =
     sources.anchor !== undefined ||
@@ -91,17 +125,25 @@ export function packArtifactBundle(options: PackArtifactBundleOptions): PackArti
 
   const candidates: Candidate[] = [];
   if (sources.anchor !== undefined) collectDirectory(sources.anchor, "anchor", "anchor", candidates);
+  const evidenceNames = new Set<string>();
   for (const dir of sources.evidence ?? []) {
-    collectDirectory(dir, "evidence", `evidence/${basename(resolve(dir))}`, candidates);
+    const name = uniqueName(basename(resolve(dir)), evidenceNames, false);
+    collectDirectory(dir, "evidence", `evidence/${name}`, candidates);
   }
-  for (const file of sources.decisions ?? []) collectFile(file, "decisions", "decisions", candidates);
-  for (const file of sources.tamperLock ?? []) collectFile(file, "tamperLock", "tamperLock", candidates);
+  const decisionNames = new Set<string>();
+  for (const file of sources.decisions ?? []) {
+    collectFile(file, "decisions", "decisions", uniqueName(basename(file), decisionNames, true), candidates);
+  }
+  const tamperLockNames = new Set<string>();
+  for (const file of sources.tamperLock ?? []) {
+    collectFile(file, "tamperLock", "tamperLock", uniqueName(basename(file), tamperLockNames, true), candidates);
+  }
 
   const archive = options.out.endsWith(".tar.gz");
   const bundlePath = resolve(options.out);
   const conflict = outputConflict(bundlePath, archive);
   if (conflict !== null) {
-    throw refuse("out-exists", `refusing to overwrite existing output: ${conflict}`, "Choose a new output path or remove the existing output, then rerun `mstar artifact pack --out <path>`.");
+    throw refuse("out-exists", `refusing to overwrite existing output: ${conflict}`, OUT_EXISTS_RECOVERY);
   }
 
   const seenPaths = new Set<string>();
@@ -155,7 +197,14 @@ export function packArtifactBundle(options: PackArtifactBundleOptions): PackArti
     ];
     const gzipped = encodeTarGz(files);
     mkdirSync(dirname(bundlePath), { recursive: true });
-    writeFileSync(bundlePath, gzipped);
+    try {
+      writeFileSync(bundlePath, gzipped, { flag: "wx" });
+    } catch (error) {
+      if (isEexistError(error)) {
+        throw refuse("out-exists", "refusing to overwrite existing output: output archive already exists", OUT_EXISTS_RECOVERY);
+      }
+      throw error;
+    }
     return { bundlePath, manifestPath: `${bundlePath}#${ARTIFACT_MANIFEST_FILE}`, archive: true, manifest };
   }
 
@@ -163,9 +212,9 @@ export function packArtifactBundle(options: PackArtifactBundleOptions): PackArti
   for (const [path, data] of stored) {
     const target = join(bundlePath, ...path.split("/"));
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, data);
+    writeNewFile(target, data);
   }
   const manifestPath = join(bundlePath, ARTIFACT_MANIFEST_FILE);
-  writeFileSync(manifestPath, manifestJson);
+  writeNewFile(manifestPath, manifestJson);
   return { bundlePath, manifestPath, archive: false, manifest };
 }

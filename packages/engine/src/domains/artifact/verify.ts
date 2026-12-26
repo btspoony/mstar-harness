@@ -20,6 +20,7 @@ import { decodeTarGz } from "./tar.js";
 const ROLES = new Set<ArtifactRole>(["owner-full", "blind-verifier"]);
 const SECTION_SET = new Set<ArtifactSection>(ARTIFACT_SECTIONS);
 const SHA256_RE = /^[0-9a-f]{64}$/;
+const ISO_INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -38,6 +39,8 @@ function recoveryFor(code: ArtifactRefusalCode): string {
       return "Remove the unlisted file from the bundle or repack with `mstar artifact pack --out <bundle>`, then rerun `mstar artifact verify <bundle>`.";
     case "artifact.symlink-refused":
       return "Replace the symlink with a regular file or repack with `mstar artifact pack --out <bundle>`, then rerun `mstar artifact verify <bundle>`.";
+    case "artifact.hardlink-refused":
+      return "Replace the hardlink with an independent regular file or repack with `mstar artifact pack --out <bundle>`, then rerun `mstar artifact verify <bundle>`.";
     case "artifact.path-escape":
       return "Remove the escaping path from the manifest and repack with `mstar artifact pack --out <bundle>`, then rerun `mstar artifact verify <bundle>`.";
     case "artifact.blind-contaminated":
@@ -54,6 +57,8 @@ function refusal(code: ArtifactRefusalCode, message: string, path?: string): Art
 export type LoadedBundle = Readonly<{
   files: Map<string, Buffer>;
   symlinkPaths: readonly string[];
+  hardlinkPaths: readonly string[];
+  nonRegularPaths: readonly string[];
 }>;
 
 export type BundleLoadResult =
@@ -88,13 +93,15 @@ export function loadBundle(bundlePath: string): BundleLoadResult {
     }
     const files = new Map<string, Buffer>();
     for (const file of decoded.files) files.set(file.path, file.data);
-    return { ok: true, loaded: { files, symlinkPaths: [] } };
+    return { ok: true, loaded: { files, symlinkPaths: [], hardlinkPaths: [], nonRegularPaths: [] } };
   }
   if (!stat.isDirectory()) {
     return { ok: false, refusal: refusal("artifact.manifest-invalid", "bundle path is not a directory or .tar.gz archive") };
   }
   const files = new Map<string, Buffer>();
   const symlinkPaths: string[] = [];
+  const hardlinkPaths: string[] = [];
+  const nonRegularPaths: string[] = [];
   const walk = (dirAbs: string, relDir: string): void => {
     for (const name of readdirSync(dirAbs).sort(comparePaths)) {
       const abs = join(dirAbs, name);
@@ -108,7 +115,12 @@ export function loadBundle(bundlePath: string): BundleLoadResult {
         walk(abs, rel);
         continue;
       }
-      if (childStat.isFile()) files.set(rel, readFileSync(abs));
+      if (childStat.isFile()) {
+        if (childStat.nlink > 1) hardlinkPaths.push(rel);
+        else files.set(rel, readFileSync(abs));
+        continue;
+      }
+      nonRegularPaths.push(rel);
     }
   };
   try {
@@ -116,7 +128,7 @@ export function loadBundle(bundlePath: string): BundleLoadResult {
   } catch (error) {
     return { ok: false, refusal: refusal("artifact.manifest-invalid", `bundle directory is not readable: ${errorMessage(error)}`) };
   }
-  return { ok: true, loaded: { files, symlinkPaths } };
+  return { ok: true, loaded: { files, symlinkPaths, hardlinkPaths, nonRegularPaths } };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -137,7 +149,9 @@ function validateManifest(raw: unknown): ManifestValidation {
   if (typeof raw.bundleId !== "string" || raw.bundleId.length === 0) return invalid("manifest bundleId must be a non-empty string");
   if (typeof raw.role !== "string" || !ROLES.has(raw.role as ArtifactRole)) return invalid("manifest role must be owner-full or blind-verifier");
   if (raw.redacted !== true) return invalid("manifest redacted must be true");
-  if (typeof raw.createdAt !== "string" || raw.createdAt.length === 0) return invalid("manifest createdAt must be an ISO-8601 string");
+  if (typeof raw.createdAt !== "string" || !ISO_INSTANT_RE.test(raw.createdAt) || Number.isNaN(Date.parse(raw.createdAt))) {
+    return invalid("manifest createdAt must be an ISO-8601 instant");
+  }
   if (typeof raw.sourceRepo !== "string") return invalid("manifest sourceRepo must be a string");
   if (typeof raw.sourceRef !== "string") return invalid("manifest sourceRef must be a string");
   if (!isRecord(raw.sections)) return invalid("manifest sections must be an object");
@@ -147,6 +161,7 @@ function validateManifest(raw: unknown): ManifestValidation {
   const refusals: ArtifactRefusal[] = [];
   const entries: ArtifactEntry[] = [];
   const seenPaths = new Set<string>();
+  let previousEntryPath: string | undefined;
   for (const [index, item] of raw.entries.entries()) {
     if (!isRecord(item)) return invalid(`manifest entry ${index} must be an object`);
     if (typeof item.path !== "string") return invalid(`manifest entry ${index} path must be a string`);
@@ -168,11 +183,17 @@ function validateManifest(raw: unknown): ManifestValidation {
     }
     if (seenPaths.has(item.path)) return invalid(`manifest entry path is duplicated: ${item.path}`, item.path);
     seenPaths.add(item.path);
+    if (previousEntryPath !== undefined && comparePaths(previousEntryPath, item.path) >= 0) {
+      return invalid(`manifest entries must be in strictly ascending path order: ${item.path}`, item.path);
+    }
+    previousEntryPath = item.path;
     entries.push({ path: item.path, section: item.section as ArtifactSection, size: item.size, sha256: item.sha256 });
   }
   if (refusals.length > 0) return { ok: false, refusals };
 
   const strippedEntries: StrippedEntry[] = [];
+  const seenStripped = new Set<string>();
+  let previousStrippedPath: string | undefined;
   for (const [index, item] of raw.strippedEntries.entries()) {
     if (!isRecord(item)) return invalid(`manifest strippedEntries[${index}] must be an object`);
     if (typeof item.path !== "string") return invalid(`manifest strippedEntries[${index}] path must be a string`);
@@ -188,6 +209,12 @@ function validateManifest(raw: unknown): ManifestValidation {
     if (typeof item.reason !== "string" || item.reason.length === 0) {
       return invalid(`manifest strippedEntries[${index}] reason must be a non-empty string`, item.path);
     }
+    if (seenStripped.has(item.path)) return invalid(`manifest strippedEntries path is duplicated: ${item.path}`, item.path);
+    seenStripped.add(item.path);
+    if (previousStrippedPath !== undefined && comparePaths(previousStrippedPath, item.path) >= 0) {
+      return invalid(`manifest strippedEntries must be in strictly ascending path order: ${item.path}`, item.path);
+    }
+    previousStrippedPath = item.path;
     strippedEntries.push({ path: item.path, section: item.section as ArtifactSection, reason: item.reason });
   }
   if (refusals.length > 0) return { ok: false, refusals };
@@ -229,31 +256,38 @@ function validateManifest(raw: unknown): ManifestValidation {
 /** Verify already-loaded bundle files against their manifest, collecting every refusal. */
 export function verifyLoadedBundle(bundlePath: string, loaded: LoadedBundle): VerifyArtifactBundleResult {
   const refusals: ArtifactRefusal[] = [];
-  const symlinkSet = new Set(loaded.symlinkPaths);
-  for (const symlinkPath of loaded.symlinkPaths) {
-    refusals.push(refusal("artifact.symlink-refused", `bundle contains a symlink: ${symlinkPath}`, symlinkPath));
-  }
+  // Structural entry refusals are appended after manifest and listed-entry validation
+  // so the primary refusal code follows the contract order.
+  // see docs/adr/implemented/architecture/2026-12-27-portable-artifact-bundle.md
+  const structuralRefusals: ArtifactRefusal[] = [
+    ...loaded.symlinkPaths.map((path) => refusal("artifact.symlink-refused", `bundle contains a symlink: ${path}`, path)),
+    ...loaded.hardlinkPaths.map((path) => refusal("artifact.hardlink-refused", `bundle contains a hardlink: ${path}`, path)),
+    ...loaded.nonRegularPaths.map((path) =>
+      refusal("artifact.archive-unsafe", `bundle contains a non-regular entry: ${path}`, path),
+    ),
+  ];
+  const skippedPaths = new Set([...loaded.symlinkPaths, ...loaded.hardlinkPaths, ...loaded.nonRegularPaths]);
   const manifestBuffer = loaded.files.get(ARTIFACT_MANIFEST_FILE);
   if (manifestBuffer === undefined) {
     refusals.push(refusal("artifact.manifest-invalid", `bundle is missing ${ARTIFACT_MANIFEST_FILE}`));
-    return { ok: false, bundlePath, refusals };
+    return { ok: false, bundlePath, refusals: [...refusals, ...structuralRefusals] };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(manifestBuffer.toString("utf8"));
   } catch {
     refusals.push(refusal("artifact.manifest-invalid", `${ARTIFACT_MANIFEST_FILE} is not valid JSON`));
-    return { ok: false, bundlePath, refusals };
+    return { ok: false, bundlePath, refusals: [...refusals, ...structuralRefusals] };
   }
   const validation = validateManifest(parsed);
   if (!validation.ok) {
-    return { ok: false, bundlePath, refusals: [...refusals, ...validation.refusals] };
+    return { ok: false, bundlePath, refusals: [...refusals, ...validation.refusals, ...structuralRefusals] };
   }
   const manifest = validation.manifest;
   const listedPaths = new Set<string>();
   for (const entry of manifest.entries) {
     listedPaths.add(entry.path);
-    if (symlinkSet.has(entry.path)) continue;
+    if (skippedPaths.has(entry.path)) continue;
     const data = loaded.files.get(entry.path);
     if (data === undefined) {
       refusals.push(refusal("artifact.hash-mismatch", `listed entry is missing from the bundle: ${entry.path}`, entry.path));
@@ -288,6 +322,7 @@ export function verifyLoadedBundle(bundlePath: string, loaded: LoadedBundle): Ve
       }
     }
   }
+  refusals.push(...structuralRefusals);
   if (refusals.length > 0) return { ok: false, bundlePath, refusals };
   return { ok: true, bundlePath, manifest };
 }

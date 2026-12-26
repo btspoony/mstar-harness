@@ -6,7 +6,7 @@ import {
   type ArtifactRefusal,
   type UnpackArtifactBundleResult,
 } from "./types.js";
-import { comparePaths, isContainedPath, outputConflict } from "./paths.js";
+import { comparePaths, isContainedPath, isEexistError, outputConflict } from "./paths.js";
 import { loadBundle, verifyLoadedBundle } from "./verify.js";
 
 function causeCodeFor(refusal: ArtifactRefusal): string {
@@ -15,12 +15,29 @@ function causeCodeFor(refusal: ArtifactRefusal): string {
       return "archive-unsafe";
     case "artifact.symlink-refused":
       return "symlink-refused";
+    case "artifact.hardlink-refused":
+      return "hardlink-refused";
     case "artifact.path-escape":
       return "path-escape";
     case "artifact.manifest-invalid":
       return "manifest-invalid";
     default:
       return "verify-failed";
+  }
+}
+
+function writeUnpacked(target: string, data: Buffer): void {
+  try {
+    writeFileSync(target, data, { flag: "wx" });
+  } catch (error) {
+    if (isEexistError(error)) {
+      throw new ArtifactBundleError(
+        "out-exists",
+        "refusing to unpack into an existing output: output file already exists",
+        "Choose a new output directory or empty the existing directory, then rerun `mstar artifact unpack <bundle> --out <dir>`.",
+      );
+    }
+    throw error;
   }
 }
 
@@ -56,7 +73,7 @@ export function unpackArtifactBundle(bundlePath: string, outDir: string): Unpack
       );
     }
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, load.loaded.files.get(path)!);
+    writeUnpacked(target, load.loaded.files.get(path)!);
     if (path !== ARTIFACT_MANIFEST_FILE) files.push(target);
   }
   return {

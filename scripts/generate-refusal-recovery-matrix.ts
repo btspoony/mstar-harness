@@ -511,7 +511,11 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       const carrier = cli(args, state.root);
       return {
         carrier, seen: carrier.code === "artifact.bundle-refused",
-        facts: { "<harness>": state.harness, "<path>": out },
+        facts: { "<path>": out },
+        // The terminal action publishes no automatic argv; the operator resolves the
+        // named conflict themselves. The fixture simulates that fix (removing the
+        // occupied output) and reruns pack to prove the condition clears.
+        // see docs/specs/architecture/agent-navigation.md
         cleared: () => {
           rmSync(out, { recursive: true, force: true });
           return cli(args, state.root).status === "ok";

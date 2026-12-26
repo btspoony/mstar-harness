@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -25,6 +27,7 @@ import {
   type ArtifactManifest,
   type ArtifactSection,
 } from "../src/domains/artifact/index.js";
+import { MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_UNCOMPRESSED_BYTES } from "../src/domains/artifact/tar.js";
 
 const tempRoots: string[] = [];
 
@@ -126,6 +129,13 @@ function makeRawTarGz(entries: Array<{ path: string; data?: string; typeflag?: s
   }
   blocks.push(Buffer.alloc(1024));
   return gzipSync(Buffer.concat(blocks));
+}
+
+function mutateManifest(bundleDir: string, mutate: (manifest: Record<string, unknown>) => void): void {
+  const manifestPath = join(bundleDir, ARTIFACT_MANIFEST_FILE);
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+  mutate(manifest);
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 }
 
 function contaminateBundle(bundleDir: string, relPath: string, content: string, section: ArtifactSection): void {
@@ -244,6 +254,42 @@ describe("artifact bundle owner-full", () => {
     expect(existsSync(unpacked.manifestPath)).toBe(true);
     expect(readFileSync(join(unpackDir, "anchor", "goal-contract.md"), "utf8")).toContain("portable bundle");
     expectNoStoreDb(fx.root);
+  });
+
+  test("packs repeatable inputs with colliding basenames under unique bundle paths", () => {
+    const fx = makeFixture();
+    const secondDecisionsDir = join(fx.root, "decisions-b");
+    writeTree(secondDecisionsDir, { "owner-decisions.md": "# Decisions\nOD-005\n" });
+    const secondTamperDir = join(fx.root, "tamperLock-b");
+    writeTree(secondTamperDir, { "locked-paths.json": JSON.stringify({ locked: ["b"] }) });
+    const secondEvidence = join(fx.root, "ev-b", "ev");
+    writeTree(secondEvidence, { "base/check.txt": "second evidence\n" });
+    const out = join(fx.root, "multi-bundle");
+    const result = packArtifactBundle({
+      out,
+      role: "owner-full",
+      sources: {
+        evidence: [fx.evidence, secondEvidence],
+        decisions: [fx.decisions, join(secondDecisionsDir, "owner-decisions.md")],
+        tamperLock: [fx.tamperLock, join(secondTamperDir, "locked-paths.json")],
+      },
+      now: "2026-12-27T00:00:00.000Z",
+    });
+    expect(result.manifest.sections.decisions).toEqual([
+      "decisions/owner-decisions-2.md",
+      "decisions/owner-decisions.md",
+    ]);
+    expect(result.manifest.sections.tamperLock).toEqual([
+      "tamperLock/locked-paths-2.json",
+      "tamperLock/locked-paths.json",
+    ]);
+    expect(result.manifest.sections.evidence).toEqual([
+      "evidence/ev-2/base/check.txt",
+      "evidence/ev/base/check.txt",
+    ]);
+    expect(verifyArtifactBundle(out).ok).toBe(true);
+    expect(readFileSync(join(out, "decisions", "owner-decisions-2.md"), "utf8")).toContain("OD-005");
+    expect(readFileSync(join(out, "tamperLock", "locked-paths-2.json"), "utf8")).toContain("\"b\"");
   });
 
   test("redacts secret-shaped text with kernel redactSecrets", () => {
@@ -465,21 +511,24 @@ describe("artifact bundle fail-closed refusals", () => {
 
     const nonEmpty = join(fx.root, "existing-dir");
     mkdirSync(nonEmpty, { recursive: true });
-    writeFileSync(join(nonEmpty, "keep.txt"), "keep\n", "utf8");
+    const sentinelPath = join(nonEmpty, "keep.txt");
+    writeFileSync(sentinelPath, "keep\n", "utf8");
+    const sentinelBefore = readFileSync(sentinelPath);
     const outExists = catchBundleError(() =>
       packArtifactBundle({ out: nonEmpty, role: "owner-full", sources: { anchor: fx.anchor } }),
     );
     expect(outExists.causeCode).toBe("out-exists");
     expect(outExists.recovery.length).toBeGreaterThan(0);
-    expect(readFileSync(join(nonEmpty, "keep.txt"), "utf8")).toBe("keep\n");
+    expect(readFileSync(sentinelPath).equals(sentinelBefore)).toBe(true);
 
     const existingArchive = join(fx.root, "existing.tar.gz");
     writeFileSync(existingArchive, "keep", "utf8");
+    const archiveBefore = readFileSync(existingArchive);
     const archiveExists = catchBundleError(() =>
       packArtifactBundle({ out: existingArchive, role: "owner-full", sources: { anchor: fx.anchor } }),
     );
     expect(archiveExists.causeCode).toBe("out-exists");
-    expect(readFileSync(existingArchive, "utf8")).toBe("keep");
+    expect(readFileSync(existingArchive).equals(archiveBefore)).toBe(true);
 
     const symlinkSource = join(fx.root, "symlink-anchor");
     cpSync(fx.anchor, symlinkSource, { recursive: true });
@@ -503,5 +552,176 @@ describe("artifact bundle fail-closed refusals", () => {
     const unpackExists = catchBundleError(() => unpackArtifactBundle(validOut, occupied));
     expect(unpackExists.causeCode).toBe("out-exists");
     expect(unpackExists.recovery.length).toBeGreaterThan(0);
+  });
+
+  test("packs refuse invalid roles, hardlinked inputs, and non-regular entries", () => {
+    const fx = makeFixture();
+    const badRole = catchBundleError(() =>
+      packArtifactBundle({ out: join(fx.root, "bad-role"), role: "bogus" as never, sources: { anchor: fx.anchor } }),
+    );
+    expect(badRole.code).toBe("artifact.bundle-refused");
+    expect(badRole.causeCode).toBe("input-invalid");
+    expect(badRole.recovery.length).toBeGreaterThan(0);
+
+    const hardlinkAnchor = join(fx.root, "hardlink-anchor");
+    writeTree(hardlinkAnchor, { "a.md": "linked\n" });
+    linkSync(join(hardlinkAnchor, "a.md"), join(hardlinkAnchor, "b.md"));
+    const hardlinkPack = catchBundleError(() =>
+      packArtifactBundle({ out: join(fx.root, "hardlink-out"), role: "owner-full", sources: { anchor: hardlinkAnchor } }),
+    );
+    expect(hardlinkPack.causeCode).toBe("hardlink-refused");
+    expect(hardlinkPack.recovery.length).toBeGreaterThan(0);
+
+    const fifoAnchor = join(fx.root, "fifo-anchor");
+    writeTree(fifoAnchor, { "a.md": "plain\n" });
+    execFileSync("mkfifo", [join(fifoAnchor, "pipe")]);
+    const fifoPack = catchBundleError(() =>
+      packArtifactBundle({ out: join(fx.root, "fifo-out"), role: "owner-full", sources: { anchor: fifoAnchor } }),
+    );
+    expect(fifoPack.causeCode).toBe("non-regular-refused");
+    expect(fifoPack.recovery.length).toBeGreaterThan(0);
+  });
+
+  test("pack refuses archive paths that cannot be represented in ustar", () => {
+    const fx = makeFixture();
+    const longAnchor = join(fx.root, "long-anchor");
+    const segment = "s".repeat(60);
+    writeTree(join(longAnchor, segment, segment, segment, segment), { "leaf.md": "deep\n" });
+    const archiveOut = join(fx.root, "long.tar.gz");
+    const error = catchBundleError(() =>
+      packArtifactBundle({ out: archiveOut, role: "owner-full", sources: { anchor: longAnchor } }),
+    );
+    expect(error.code).toBe("artifact.bundle-refused");
+    expect(error.causeCode).toBe("archive-path-unsupported");
+    expect(error.recovery.length).toBeGreaterThan(0);
+    expect(existsSync(archiveOut)).toBe(false);
+  });
+
+  test("verify refuses an invalid createdAt and unsorted or duplicated manifest entries", () => {
+    const fx = makeFixture();
+    const out = join(fx.root, "bundle");
+    packArtifactBundle({ out, role: "owner-full", sources: { anchor: fx.anchor }, now: "2026-12-27T00:00:00.000Z" });
+
+    const badDate = join(fx.root, "bad-date");
+    cpSync(out, badDate, { recursive: true });
+    mutateManifest(badDate, (manifest) => {
+      manifest.createdAt = "not-a-date";
+    });
+    const badDateResult = verifyArtifactBundle(badDate);
+    expect(badDateResult.ok).toBe(false);
+    if (!badDateResult.ok) expect(badDateResult.refusals[0]?.code).toBe("artifact.manifest-invalid");
+
+    const unsorted = join(fx.root, "unsorted");
+    cpSync(out, unsorted, { recursive: true });
+    mutateManifest(unsorted, (manifest) => {
+      (manifest.entries as unknown[]).reverse();
+    });
+    const unsortedResult = verifyArtifactBundle(unsorted);
+    expect(unsortedResult.ok).toBe(false);
+    if (!unsortedResult.ok) expect(unsortedResult.refusals[0]?.code).toBe("artifact.manifest-invalid");
+
+    writeTree(fx.anchor, { "x.diff": "diff\n", "y.patch": "patch\n" });
+    const blindOut = join(fx.root, "blind-bundle");
+    packArtifactBundle({
+      out: blindOut,
+      role: "blind-verifier",
+      sources: { anchor: fx.anchor },
+      now: "2026-12-27T00:00:00.000Z",
+    });
+    const dupStripped = join(fx.root, "dup-stripped");
+    cpSync(blindOut, dupStripped, { recursive: true });
+    mutateManifest(dupStripped, (manifest) => {
+      const stripped = manifest.strippedEntries as Array<Record<string, unknown>>;
+      stripped.splice(1, 0, { ...stripped[0]! });
+    });
+    const dupResult = verifyArtifactBundle(dupStripped);
+    expect(dupResult.ok).toBe(false);
+    if (!dupResult.ok) expect(dupResult.refusals[0]?.code).toBe("artifact.manifest-invalid");
+
+    const unsortedStripped = join(fx.root, "unsorted-stripped");
+    cpSync(blindOut, unsortedStripped, { recursive: true });
+    mutateManifest(unsortedStripped, (manifest) => {
+      (manifest.strippedEntries as unknown[]).reverse();
+    });
+    const unsortedStrippedResult = verifyArtifactBundle(unsortedStripped);
+    expect(unsortedStrippedResult.ok).toBe(false);
+    if (!unsortedStrippedResult.ok) expect(unsortedStrippedResult.refusals[0]?.code).toBe("artifact.manifest-invalid");
+  });
+
+  test("verify and unpack refuse directory hardlinks and non-regular entries", () => {
+    const fx = makeFixture();
+    const out = join(fx.root, "bundle");
+    packArtifactBundle({
+      out,
+      role: "owner-full",
+      sources: { anchor: fx.anchor },
+      now: "2026-12-27T00:00:00.000Z",
+    });
+    const hardlinked = join(fx.root, "hardlinked");
+    cpSync(out, hardlinked, { recursive: true });
+    const goalPath = join(hardlinked, "anchor", "goal-contract.md");
+    const twinPath = join(fx.root, "goal-twin.md");
+    writeFileSync(twinPath, readFileSync(goalPath));
+    rmSync(goalPath);
+    linkSync(twinPath, goalPath);
+    const hardlinkResult = verifyArtifactBundle(hardlinked);
+    expect(hardlinkResult.ok).toBe(false);
+    if (!hardlinkResult.ok) {
+      expect(hardlinkResult.refusals[0]?.code).toBe("artifact.hardlink-refused");
+      expect(hardlinkResult.refusals[0]?.recovery.length).toBeGreaterThan(0);
+    }
+    const hardlinkOut = join(fx.root, "hardlink-unpack");
+    const hardlinkError = catchBundleError(() => unpackArtifactBundle(hardlinked, hardlinkOut));
+    expect(hardlinkError.causeCode).toBe("hardlink-refused");
+    expect(existsSync(hardlinkOut)).toBe(false);
+
+    const fifoBundle = join(fx.root, "fifo-bundle");
+    cpSync(out, fifoBundle, { recursive: true });
+    execFileSync("mkfifo", [join(fifoBundle, "anchor", "pipe")]);
+    const fifoResult = verifyArtifactBundle(fifoBundle);
+    expect(fifoResult.ok).toBe(false);
+    if (!fifoResult.ok) {
+      expect(
+        fifoResult.refusals.some((entry) => entry.code === "artifact.archive-unsafe" && entry.path === "anchor/pipe"),
+      ).toBe(true);
+    }
+  });
+
+  test("verify reports manifest refusals before symlink refusals", () => {
+    const fx = makeFixture();
+    const out = join(fx.root, "bundle");
+    packArtifactBundle({ out, role: "owner-full", sources: { anchor: fx.anchor }, now: "2026-12-27T00:00:00.000Z" });
+    const mixed = join(fx.root, "mixed");
+    cpSync(out, mixed, { recursive: true });
+    const outside = join(fx.root, "outside.md");
+    writeFileSync(outside, "outside\n");
+    symlinkSync(outside, join(mixed, "anchor", "link.md"));
+    mutateManifest(mixed, (manifest) => {
+      manifest.schemaVersion = "mstar-artifact/0";
+    });
+    const result = verifyArtifactBundle(mixed);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.refusals[0]?.code).toBe("artifact.manifest-invalid");
+      expect(result.refusals.some((entry) => entry.code === "artifact.symlink-refused")).toBe(true);
+    }
+  });
+
+  test("verify refuses archives beyond the decompression limits", () => {
+    const fx = makeFixture();
+    const bigArchive = join(fx.root, "bomb.tar.gz");
+    writeFileSync(bigArchive, gzipSync(Buffer.alloc(MAX_ARCHIVE_UNCOMPRESSED_BYTES + 1024)));
+    const bigResult = verifyArtifactBundle(bigArchive);
+    expect(bigResult.ok).toBe(false);
+    if (!bigResult.ok) {
+      expect(bigResult.refusals[0]?.code).toBe("artifact.archive-unsafe");
+      expect(bigResult.refusals[0]?.message).toContain("limit");
+    }
+    const manyArchive = join(fx.root, "many.tar.gz");
+    const entries = Array.from({ length: MAX_ARCHIVE_ENTRIES + 1 }, (_, index) => ({ path: `f-${index}.txt` }));
+    writeFileSync(manyArchive, makeRawTarGz(entries));
+    const manyResult = verifyArtifactBundle(manyArchive);
+    expect(manyResult.ok).toBe(false);
+    if (!manyResult.ok) expect(manyResult.refusals[0]?.code).toBe("artifact.archive-unsafe");
   });
 });

@@ -162,7 +162,7 @@ export function getArtifactCommandDefinitions(): readonly CommandDefinition[] {
         path: ["artifact", "pack"],
         arguments: [],
         options: [
-          { key: "out", flags: "--out <path>", required: true, help: "Output bundle directory or .tar.gz archive path; must not already exist." },
+          { key: "out", flags: "--out <path>", required: true, help: "Output bundle directory or .tar.gz archive path; an existing archive or non-empty directory is refused (an existing empty directory is allowed)." },
           { key: "role", flags: "--role <role>", required: false, defaultValue: "owner-full", help: "Bundle role, owner-full or blind-verifier: owner-full keeps every input; blind-verifier mechanically strips diffs, source files and QC reports; defaults to owner-full." },
           { key: "anchor", flags: "--anchor <dir>", required: false, help: "Anchor bundle directory packed under the anchor section." },
           { key: "evidence", flags: "--evidence <dir>", required: false, variadic: true, help: "Repeatable evidence directory packed under the evidence section, prefixed by its directory name." },
@@ -197,7 +197,7 @@ export function getArtifactCommandDefinitions(): readonly CommandDefinition[] {
         path: ["artifact", "unpack"],
         arguments: [{ key: "bundle", required: true, variadic: false }],
         options: [
-          { key: "out", flags: "--out <dir>", required: true, help: "Fresh output directory for the unpacked bundle; must not already exist or be non-empty." },
+          { key: "out", flags: "--out <dir>", required: true, help: "Output directory for the unpacked bundle; an existing non-empty or non-directory output is refused (an existing empty directory is allowed)." },
         ],
       },
       input: unpackInputSchema,

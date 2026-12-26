@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { ARTIFACT_SCHEMA_VERSION } from "@mstar-harness/engine/artifact";
 import { executeCommand, getCommandDefinitions, getCommandSchemas, owningSkillFor } from "../src/index.js";
 import { getArtifactCommandDefinitions } from "../src/families/artifact.js";
 import { isCliOnlyCommand } from "../src/cli-only.js";
@@ -116,7 +117,7 @@ describe("artifact command surface", () => {
     }>(packed);
     expect(packedData.archive).toBe(false);
     expect(existsSync(packedData.manifestPath)).toBe(true);
-    expect(packedData.manifest.schemaVersion).toBe("mstar-artifact/1");
+    expect(packedData.manifest.schemaVersion).toBe(ARTIFACT_SCHEMA_VERSION);
     expect(packedData.manifest.role).toBe("owner-full");
     expect(packedData.manifest.redacted).toBe(true);
     expect(packedData.manifest.sourceRepo).toBe("example/repo");
@@ -130,7 +131,7 @@ describe("artifact command surface", () => {
     const verifiedData = okData<{ bundlePath: string; manifest: { bundleId: string; schemaVersion: string } }>(verified);
     expect(verifiedData.bundlePath).toBe(bundle);
     expect(verifiedData.manifest.bundleId).toBe(packedData.manifest.bundleId);
-    expect(verifiedData.manifest.schemaVersion).toBe("mstar-artifact/1");
+    expect(verifiedData.manifest.schemaVersion).toBe(ARTIFACT_SCHEMA_VERSION);
 
     const unpackDir = path.join(tempRoot, "unpacked");
     const unpacked = await executeCommand("artifact.unpack", { bundle, out: unpackDir }, context);
@@ -146,7 +147,8 @@ describe("artifact command surface", () => {
     const anchor = path.join(tempRoot, "anchor");
     writeText(path.join(anchor, "goal-contract.md"), "# Goal contract\n");
     const occupied = path.join(tempRoot, "occupied");
-    writeText(path.join(occupied, "sentinel.txt"), "keep\n");
+    const sentinelPath = writeText(path.join(occupied, "sentinel.txt"), "keep\n");
+    const sentinelBefore = readFileSync(sentinelPath);
     const context = invocation(tempRoot);
 
     const refused = await executeCommand("artifact.pack", { out: occupied, anchor }, context);
@@ -159,7 +161,10 @@ describe("artifact command surface", () => {
     expect(refused.details?.recovery).toBe(refused.recovery);
     expect(refused.message).toContain("refusing to overwrite");
     expect(refused.message).toContain(String(refused.recovery));
-    expect(readFileSync(path.join(occupied, "sentinel.txt"), "utf8")).toBe("keep\n");
+    expect(refused.next).toBeUndefined();
+    expect(refused.message).not.toContain("Next:");
+    expect(refused.message).not.toContain("mstar status validate");
+    expect(readFileSync(sentinelPath).equals(sentinelBefore)).toBe(true);
 
     const bundle = path.join(tempRoot, "bundle");
     const packed = await executeCommand("artifact.pack", { out: bundle, anchor }, context);
@@ -173,6 +178,9 @@ describe("artifact command surface", () => {
     expect(typeof unpackRefused.recovery).toBe("string");
     expect(unpackRefused.details?.recovery).toBe(unpackRefused.recovery);
     expect(unpackRefused.message).toContain(String(unpackRefused.recovery));
+    expect(unpackRefused.next).toBeUndefined();
+    expect(unpackRefused.message).not.toContain("Next:");
+    expect(unpackRefused.message).not.toContain("mstar status validate");
   });
 
   test("verify maps a tampered bundle to its refusal code and details.refusals", async () => {
@@ -201,6 +209,9 @@ describe("artifact command surface", () => {
       expect(one.recovery.length).toBeGreaterThan(0);
     }
     expect(refused.message).toContain(refusals[0]!.message);
+    expect(refused.next).toBeUndefined();
+    expect(refused.message).not.toContain("Next:");
+    expect(refused.message).not.toContain("mstar status validate");
   });
 
   test("admission refuses unknown artifact input fields", async () => {

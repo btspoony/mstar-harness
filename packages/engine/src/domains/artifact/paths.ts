@@ -74,6 +74,11 @@ export function tryNormalizeBundlePath(raw: string): string | null {
   return segments.length === 0 ? null : segments.join("/");
 }
 
+/** Whether an error is a failed exclusive-create conflict. */
+export function isEexistError(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | null)?.code === "EEXIST";
+}
+
 export function lstatOrNull(path: string): Stats | null {
   try {
     return lstatSync(path);

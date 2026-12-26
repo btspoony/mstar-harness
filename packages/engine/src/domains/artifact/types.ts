@@ -60,6 +60,7 @@ export type ArtifactRefusalCode =
   | "artifact.size-mismatch"
   | "artifact.unlisted-file"
   | "artifact.symlink-refused"
+  | "artifact.hardlink-refused"
   | "artifact.path-escape"
   | "artifact.blind-contaminated"
   | "artifact.archive-unsafe";

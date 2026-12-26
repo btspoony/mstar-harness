@@ -18,6 +18,7 @@ import { dirname, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { getCommandDefinitions, getCommandSchemas, isCliOnlyCommand } from "@mstar-harness/commands";
+import { ARTIFACT_SCHEMA_VERSION } from "@mstar-harness/engine/artifact";
 import { selectToolProfile } from "@mstar-harness/commands/lazy";
 import { foldFamilyTools, publishedTriple } from "../src/mcp/fold";
 import { cliEnv } from "./harness";
@@ -157,7 +158,7 @@ describe("artifact CLI end to end", () => {
       expect(packData.bundlePath).toBe(scenario.out);
       expect(packData.archive).toBe(scenario.archive);
       expect(packData.manifest).toMatchObject({
-        schemaVersion: "mstar-artifact/1",
+        schemaVersion: ARTIFACT_SCHEMA_VERSION,
         role: "owner-full",
         redacted: true,
         sourceRepo: "acme/demo",
@@ -181,7 +182,7 @@ describe("artifact CLI end to end", () => {
       const verifyData = verified.data as { bundlePath: string; manifest: Manifest };
       expect(verifyData.bundlePath).toBe(scenario.out);
       expect(verifyData.manifest.bundleId).toBe(packData.manifest.bundleId);
-      expect(verifyData.manifest.schemaVersion).toBe("mstar-artifact/1");
+      expect(verifyData.manifest.schemaVersion).toBe(packData.manifest.schemaVersion);
 
       const unpacked = cliEnvelope(
         runCli(sandbox, ["artifact", "unpack", scenario.out, "--out", scenario.unpack]),
@@ -198,9 +199,11 @@ describe("artifact CLI end to end", () => {
       expect(unpackData.manifestPath).toBe(join(scenario.unpack, MANIFEST_FILE));
       expect(unpackData.sections.anchor).toEqual(packData.manifest.sections.anchor);
       expect(unpackData.files).toContain(join(scenario.unpack, "anchor", "goal-contract.md"));
-      expect(readFileSync(join(scenario.unpack, "anchor", "goal-contract.md"), "utf8")).toBe(
-        "# Goal\nShip the portable bundle.\n",
-      );
+      expect(
+        readFileSync(join(scenario.unpack, "anchor", "goal-contract.md")).equals(
+          readFileSync(join(anchor, "goal-contract.md")),
+        ),
+      ).toBe(true);
       expect(readFileSync(join(scenario.unpack, "anchor", "prototypes", "p.html"), "utf8")).toContain("prototype");
     }
     expect(findStoreDb(sandbox.base)).toEqual([]);

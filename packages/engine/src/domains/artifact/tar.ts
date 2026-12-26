@@ -1,5 +1,6 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import { tryNormalizeBundlePath } from "./paths.js";
+import { ArtifactBundleError } from "./types.js";
 
 export type TarInputFile = Readonly<{ path: string; data: Uint8Array }>;
 
@@ -11,6 +12,10 @@ export type TarReadResult =
 
 const BLOCK_SIZE = 512;
 const ZERO_BLOCK = Buffer.alloc(BLOCK_SIZE);
+
+/** Decompression caps: an archive over either limit is refused as archive-unsafe. */
+export const MAX_ARCHIVE_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
+export const MAX_ARCHIVE_ENTRIES = 4096;
 
 function splitUstarName(path: string): { name: string; prefix: string } | null {
   if (Buffer.byteLength(path, "utf8") <= 100) return { name: path, prefix: "" };
@@ -34,7 +39,13 @@ function writeOctal(buffer: Buffer, offset: number, length: number, value: numbe
 
 function buildHeader(path: string, size: number): Buffer {
   const split = splitUstarName(path);
-  if (split === null) throw new Error(`tar path is too long for ustar: ${path}`);
+  if (split === null) {
+    throw new ArtifactBundleError(
+      "archive-path-unsupported",
+      `bundle path cannot be represented in a ustar archive header: ${path}`,
+      "Shorten or rename the long input path so every bundle path fits a ustar header, then rerun `mstar artifact pack --out <path>`.",
+    );
+  }
   const header = Buffer.alloc(BLOCK_SIZE);
   header.write(split.name, 0, 100, "utf8");
   writeOctal(header, 100, 8, 0o644);
@@ -102,8 +113,11 @@ function headerChecksum(block: Buffer): number {
 export function decodeTarGz(archive: Buffer): TarReadResult {
   let tar: Buffer;
   try {
-    tar = gunzipSync(archive);
-  } catch {
+    tar = gunzipSync(archive, { maxOutputLength: MAX_ARCHIVE_UNCOMPRESSED_BYTES });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === "ERR_BUFFER_TOO_LARGE") {
+      return { ok: false, reason: `archive exceeds the ${MAX_ARCHIVE_UNCOMPRESSED_BYTES}-byte uncompressed limit` };
+    }
     return { ok: false, reason: "archive is not valid gzip data" };
   }
   if (tar.length === 0 || tar.length % BLOCK_SIZE !== 0) {
@@ -115,6 +129,9 @@ export function decodeTarGz(archive: Buffer): TarReadResult {
   while (offset < tar.length) {
     const block = tar.subarray(offset, offset + BLOCK_SIZE);
     if (isZeroBlock(block)) break;
+    if (files.length >= MAX_ARCHIVE_ENTRIES) {
+      return { ok: false, reason: `archive exceeds the ${MAX_ARCHIVE_ENTRIES}-entry limit` };
+    }
     const expected = parseOctal(block, 148, 8);
     if (expected === null || expected !== headerChecksum(block)) {
       return { ok: false, reason: "tar header checksum mismatch" };
