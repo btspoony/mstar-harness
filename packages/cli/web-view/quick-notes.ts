@@ -3,7 +3,7 @@ import type {
   ViewEvidenceSummary,
   ViewPendingDecision,
 } from "../../engine/src/domains/view/types";
-import { classifyDecisionActionTone, isDecisionDecided, isReceiptStale, selectActiveReceipt } from "./decisions";
+import { isDecisionDecided, isReceiptStale, selectActiveReceipt } from "./decisions";
 
 export type QuickNotesDecisionInput = ViewPendingDecision & { id: string };
 export type QuickNotesReceiptInput = {
@@ -164,24 +164,4 @@ export function buildQuickNotes(input: QuickNotesInput): QuickNotesModel {
   }
 
   return { pending, recorded, blockers, nextActions };
-}
-
-/** Count pending, changes-requested, and approved items honestly from a built QuickNotesModel. */
-export function buildQuickNotesSummaryCounts(model: QuickNotesModel): {
-  pending: number;
-  changesRequested: number;
-  approved: number;
-} {
-  let changesRequested = 0;
-  let approved = 0;
-  for (const item of model.recorded) {
-    const tone = classifyDecisionActionTone(item.action);
-    if (tone === "changes_requested") changesRequested += 1;
-    else if (tone === "approved") approved += 1;
-  }
-  return {
-    pending: model.pending.length,
-    changesRequested,
-    approved,
-  };
 }
