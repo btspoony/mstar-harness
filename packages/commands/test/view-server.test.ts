@@ -17,7 +17,7 @@ import {
   type RawResponse,
   type ViewSession,
   writeFile,
-} from "./view-test-support.js";
+} from "./view.test-support.js";
 
 const cleanup: string[] = [];
 const running: RunningView[] = [];

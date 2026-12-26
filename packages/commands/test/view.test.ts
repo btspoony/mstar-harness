@@ -8,7 +8,7 @@ import type { CommandDefinition, CommandEffects, CommandEnvelope, InvocationCont
 import { getViewCommandDefinitions } from "../src/families/view.js";
 import { selectExactViewBundle, type PacketCatalog } from "../src/view/decisions.js";
 import { assertFamilyInventory, assertWrapperOutcome } from "./navigation-family.test-support.js";
-import { makeHarnessDir, sleep, writeFile } from "./view-test-support.js";
+import { makeHarnessDir, sleep, writeFile } from "./view.test-support.js";
 
 function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("expected object value");

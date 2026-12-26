@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { resolveViewRoots } from "@mstar-harness/engine/view";
 import { createViewEventHub, matchesScope } from "../src/view/events";
 import { startView, type RunningView } from "../src/view/server";
-import { cookieFor, makeHarnessDir, openSse, request, sleep, writeFile } from "./view-test-support.js";
+import { cookieFor, makeHarnessDir, openSse, request, sleep, writeFile } from "./view.test-support.js";
 
 const cleanup: string[] = [];
 const running: RunningView[] = [];

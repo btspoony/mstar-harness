@@ -160,6 +160,7 @@ function startBuiltDashboard(bundle: string, cwd: string, env: NodeJS.ProcessEnv
   const timer = setTimeout(() => reject(new Error(`dashboard startup timed out; output: ${output}`)), 10_000);
   const fail = (error: Error) => {
     clearTimeout(timer);
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     reject(error);
   };
   child.stdout.on("data", (chunk: Buffer) => {
@@ -910,8 +911,7 @@ describe("inlined-artifact serving (built CLI, no source asset directory)", () =
       await seedIssue(context, "artifact", "high");
 
       const { child, ready } = startBuiltDashboard(packaged, dir, { ...process.env, HOME: TEST_HOME });
-      const url = await ready;
-      expect(new URL(url).searchParams.get("token")).toMatch(/^[0-9a-f-]{36}$/);
+      let url: string | undefined;
 
       // This test just ran `bun run build`, which regenerates the inlined assets
       // module. Comparing against the module this file imported at load time would
@@ -923,6 +923,8 @@ describe("inlined-artifact serving (built CLI, no source asset directory)", () =
       )) as typeof import("../../commands/src/dashboard/assets.generated");
 
       try {
+        url = await ready;
+        expect(new URL(url).searchParams.get("token")).toMatch(/^[0-9a-f-]{36}$/);
         const shell = await raw(url);
         expect(shell.status).toBe(200);
         expect(withoutHarnessDirectory(shell.body)).toBe(generated.dashboardHtml);
@@ -938,9 +940,10 @@ describe("inlined-artifact serving (built CLI, no source asset directory)", () =
       } finally {
         // SIGTERM closes the server once and the CLI exits with the signal's own
         // status (128+15), never the start receipt's 0.
-        expect(await stopChild(child)).toBe("143");
-        await expect(raw(url)).rejects.toThrow();
+        const exit = await stopChild(child);
         rmSync(packaging, { recursive: true, force: true });
+        expect(exit).toBe("143");
+        if (url !== undefined) await expect(raw(url)).rejects.toThrow();
       }
     },
     { timeout: 120_000 },
