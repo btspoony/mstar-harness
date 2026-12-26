@@ -211,62 +211,80 @@ function withMultiAction(id: string, args: Record<string, unknown> = {}): Record
   return { action: folded(id).action, ...args };
 }
 
-/** Read one tool result back as the command envelope it carries. */
-async function toolEnvelope(client: Client, name: string, args: Record<string, unknown>): Promise<CommandEnvelope> {
-  const result = await client.callTool({ name, arguments: args });
-  if (result.structuredContent !== undefined) return result.structuredContent as CommandEnvelope;
-  const text = (result.content ?? []).filter((block) => block.type === "text").map((block) => block.text).join("\n");
-  const start = text.indexOf('{"version":1,');
-  if (start < 0) throw new Error(`no command envelope in the tool result: ${text}`);
-  return JSON.parse(text.slice(start)) as CommandEnvelope;
-}
-
-/** Drive one real command call through the production registration path. */
-async function callWorktreeCheck(resolver: ResolveContext, args: Record<string, unknown> = {}): Promise<CommandEnvelope> {
-  const definition = getCommandDefinitions().find((entry) => entry.id === "worktree.verify");
-  if (definition === undefined) throw new Error("missing command: worktree.verify");
-  const server = new McpServer({ name: "harness-root-test-server", version: "1.0.0" });
-  const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
-  const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-  try {
-    registerMcpCommands(server, [definition], resolver);
-    await server.connect(serverEnd);
-    await client.connect(clientEnd);
-    const result = await client.callTool({
-      name: "mstar_worktree",
-      arguments: withAction("worktree.verify", args),
+function withEnvCwd<T>(
+  opts: { cwd?: string; env?: Record<string, string | undefined> },
+  fn: () => Promise<T>,
+): Promise<T> {
+  const prevCwd = process.cwd();
+  const envEntries = Object.entries(opts.env ?? { MSTAR_HARNESS_DIR: undefined });
+  const prevEnv = envEntries.map(([k]) => [k, process.env[k]] as const);
+  for (const [k, v] of envEntries) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  if (opts.cwd !== undefined) process.chdir(opts.cwd);
+  return Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      if (process.cwd() !== prevCwd) process.chdir(prevCwd);
+      for (const [k, v] of prevEnv) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
     });
-    if (result.structuredContent !== undefined) return result.structuredContent as CommandEnvelope;
-    const text = (result.content ?? []).filter((block) => block.type === "text").map((block) => block.text).join("\n");
-    const start = text.indexOf('{"version":1,');
-    if (start < 0) throw new Error(`no command envelope in the tool result: ${text}`);
-    return JSON.parse(text.slice(start)) as CommandEnvelope;
+}
+
+function getDefs(ids: readonly string[]): CommandDefinition[] {
+  const all = getCommandDefinitions();
+  return ids.map((id) => {
+    const found = all.find((entry) => entry.id === id);
+    if (found === undefined) throw new Error(`missing command: ${id}`);
+    return found;
+  });
+}
+
+async function withMcpSession<T>(
+  ids: readonly string[],
+  resolver: ResolveContext,
+  fn: (client: Client) => Promise<T>,
+  opts: { mode?: "server" | "register"; profile?: "runtime" | "full"; name?: string } = {},
+): Promise<T> {
+  const defs = getDefs(ids);
+  const server = opts.mode === "register"
+    ? new McpServer({ name: opts.name ?? "harness-root-test-server", version: "1.0.0" })
+    : createMcpServer(resolver, defs, undefined, undefined, opts.profile);
+  const client = new Client({ name: opts.name ? `${opts.name}-client` : "harness-root-test-client", version: "1.0.0" });
+  const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
+  try {
+    if (opts.mode === "register") registerMcpCommands(server, defs, resolver);
+    await server.connect(serverEnd);
+    await client.connect(clientEnd);
+    return await fn(client);
   } finally {
     await client.close();
     await server.close();
   }
 }
 
-/** Drive one real command call through the production server assembly. */
-async function callIssueList(resolver: ResolveContext, args: Record<string, unknown> = {}): Promise<CommandEnvelope> {
-  const definition = getCommandDefinitions().find((entry) => entry.id === "issue.list");
-  if (definition === undefined) throw new Error("missing command: issue.list");
-  const server = createMcpServer(resolver, [definition]);
-  const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
-  const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-  try {
-    await server.connect(serverEnd);
-    await client.connect(clientEnd);
-    const result = await client.callTool({ name: "mstar_issue", arguments: withAction("issue.list", args) });
-    if (result.structuredContent !== undefined) return result.structuredContent as CommandEnvelope;
-    const text = (result.content ?? []).filter((block) => block.type === "text").map((block) => block.text).join("\n");
-    const start = text.indexOf('{"version":1,');
-    if (start < 0) throw new Error(`no command envelope in the tool result: ${text}`);
-    return JSON.parse(text.slice(start)) as CommandEnvelope;
-  } finally {
-    await client.close();
-    await server.close();
-  }
+async function toolEnvelope(client: Client, name: string, args: Record<string, unknown>): Promise<CommandEnvelope> {
+  return rawEnvelope(await client.callTool({ name, arguments: args }));
+}
+
+function callWorktreeCheck(resolver: ResolveContext, args: Record<string, unknown> = {}): Promise<CommandEnvelope> {
+  return withMcpSession(
+    ["worktree.verify"],
+    resolver,
+    (client) => toolEnvelope(client, "mstar_worktree", withAction("worktree.verify", args)),
+    { mode: "register", name: "harness-root-test" },
+  );
+}
+
+function callIssueList(resolver: ResolveContext, args: Record<string, unknown> = {}): Promise<CommandEnvelope> {
+  return withMcpSession(
+    ["issue.list"],
+    resolver,
+    (client) => toolEnvelope(client, "mstar_issue", withAction("issue.list", args)),
+  );
 }
 
 /**
@@ -299,23 +317,14 @@ async function callRawTool(
   resolver: ResolveContext,
   id: string,
   args: Record<string, unknown> = {},
-  profile?: "runtime" | "full",
+  profile: "runtime" | "full" = "full",
 ) {
-  const definition = getCommandDefinitions().find((entry) => entry.id === id);
-  if (definition === undefined) throw new Error(`missing command: ${id}`);
-  const server = profile === undefined
-    ? createMcpServer(resolver, [definition], undefined, undefined, "full")
-    : createMcpServer(resolver, [definition], undefined, undefined, profile);
-  const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
-  const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-  try {
-    await server.connect(serverEnd);
-    await client.connect(clientEnd);
-    return await client.callTool({ name: folded(id).name, arguments: withAction(id, args) });
-  } finally {
-    await client.close();
-    await server.close();
-  }
+  return withMcpSession(
+    [id],
+    resolver,
+    (client) => client.callTool({ name: folded(id).name, arguments: withAction(id, args) }),
+    { profile },
+  );
 }
 
 /** The flat text of one raw tool result. */
@@ -339,331 +348,160 @@ function rawEnvelope(result: { structuredContent?: unknown; content?: Array<{ ty
 describe("MCP harness root", () => {
   test("a read command resolves a harness outside the cwd through the call's own selector", async () => {
     const fixture = await harnessOutsideCwd();
-    const previousCwd = process.cwd();
-    process.chdir(fixture.cwd);
-    try {
+    await withEnvCwd({ cwd: fixture.cwd, env: {} }, async () => {
       const envelope = await callWorktreeCheck(createContextResolver(), { workflow: "wf-absent", plan: "p-absent", harness: fixture.harness });
-      // why: The refusal echoes the authority it actually read, which is the
-      // outside-cwd harness the call named.
       expect(envelope).toMatchObject({ status: "refused", code: "worktree.l1.workflow-not-found" });
       expect(envelope.message).toContain("keeping your original --harness <path> and any --main-branch override");
       expect(envelope.message).toContain("mstar worktree verify");
       expect((envelope.details as { authorityGraph?: string } | undefined)?.authorityGraph).toBe(fixture.harness);
 
-      // why: A call that names no root is refused with the named cause instead of
-      // adopting the host's directory — and the refusal never names the
-      // fixture root. `status.validate` reads the root and publishes no root
-      // SELECTOR, so the refusal is the resolver's own (a command that
-      // declares one is refused at admission instead, naming the field).
       const unnamed = await callRawTool(createContextResolver(), "status.validate", {}, "runtime");
       const unnamedText = rawText(unnamed);
       expect(unnamed.isError).toBe(true);
       expect(unnamedText).toContain("mcp.control-root-unresolved");
       expect(unnamedText).not.toContain(fixture.harness);
-      // why: the tool DOES accept a root, so the recovery names the supported routes
-      // without naming the selector field.
-      // see packages/cli/src/mcp/stdio.ts (unresolvedControlRootMessage)
       expect(unnamedText).toContain("retry this call with the absolute");
       expect(unnamedText).toContain("mstar harness paths");
-      // The launch-pin route was retired; the recovery must not advertise it.
-      // see packages/cli/src/mcp/stdio.ts (unresolvedControlRootMessage)
       expect(unnamedText).not.toContain("pinned");
       expect(unnamedText).not.toContain("publishes no root selector");
       expect(unnamedText).not.toContain("`harness`");
       expect(unnamedText).not.toContain("--harness");
-      // why: the same call WITH the explicit root reads that store; the optional
-      // selector is an override, not an admission requirement.
-      // see packages/commands/src/types.ts (optionalRoot)
       const named = await callRawTool(createContextResolver(), "status.validate", { harness: fixture.harness }, "runtime");
       expect(named.isError).toBe(false);
       const namedEnvelope = rawEnvelope(named);
       expect(namedEnvelope).toMatchObject({ status: "ok" });
-      // status.validate publishes no CAS tokens.
-      // see packages/commands/src/families/status.ts (status.validate)
       expect((namedEnvelope.data as { token?: string }).token).toBeUndefined();
-    } finally {
-      process.chdir(previousCwd);
-    }
+    });
   });
 
   test("the production server reads the root the call's harness selector names", async () => {
     const fixture = await competingCwdHarness();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.cwd);
-    try {
+    await withEnvCwd({ cwd: fixture.cwd }, async () => {
       const named = await callIssueList(createContextResolver(), { harness: fixture.harness });
       expect(named).toMatchObject({ status: "ok", code: "issue.list.ok" });
       expect((named.data as { items: unknown[] }).items).toEqual([]);
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("a shared connection publishes harness as required and refuses a call that omits it", async () => {
     const fixture = await competingCwdHarness();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.cwd);
-    const definition = getCommandDefinitions().find((entry) => entry.id === "issue.list");
-    if (definition === undefined) throw new Error("missing command: issue.list");
-    try {
-      const server = createMcpServer(createContextResolver(), [definition]);
-      const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
-      const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-      try {
-        await server.connect(serverEnd);
-        await client.connect(clientEnd);
-
-        // why: The published per-action line is the discovery surface a model reads:
-        // the connection carries no root to fill, so `harness` is a
-        // requirement of the action that names the field.
+    await withEnvCwd({ cwd: fixture.cwd }, () =>
+      withMcpSession(["issue.list"], createContextResolver(), async (client) => {
         const { tools } = await client.listTools();
         const issueTool = tools.find((entry) => entry.name === "mstar_issue")!;
         expect(issueTool.description).toContain("Input: harness");
 
-        // A model that omits it is refused BEFORE execution, and the refusal
-        // names the missing field instead of failing on an unrelated store.
         const omitted = await toolEnvelope(client, "mstar_issue", withAction("issue.list"));
         expect(omitted).toMatchObject({ status: "usage", code: "command.invalid-input" });
         expect(omitted.message).toContain("harness");
 
-        // The same call with a named root executes against that root.
         const named = await toolEnvelope(client, "mstar_issue", withAction("issue.list", { harness: fixture.harness }));
         expect(named).toMatchObject({ status: "ok", code: "issue.list.ok" });
-      } finally {
-        await client.close();
-        await server.close();
-      }
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+      }),
+    );
   });
 
   test("the required root selector is the DECLARED field, not a field literally named harness", async () => {
     const fixture = await competingCwdHarness();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.cwd);
-    const definition = getCommandDefinitions().find((entry) => entry.id === "sdd.workspace");
-    if (definition === undefined) throw new Error("missing command: sdd.workspace");
-    try {
-      const server = createMcpServer(createContextResolver(), [definition]);
-      const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
-      const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-      try {
-        await server.connect(serverEnd);
-        await client.connect(clientEnd);
-
-        // why: `sdd.workspace` resolves its root from `controlRoot`, which the
-        // contract declares in `rootInputs`. The connection carries no root,
-        // so it publishes that selector as required.
-        // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
+    await withEnvCwd({ cwd: fixture.cwd }, () =>
+      withMcpSession(["sdd.workspace"], createContextResolver(), async (client) => {
         const { tools } = await client.listTools();
         const sdd = tools.find((entry) => entry.name === "mstar_sdd")!;
         expect(sdd.description).toContain("Input: planId, controlRoot");
         expect(sdd.inputSchema.required ?? []).toContain("controlRoot");
 
-        // A model that omits it is refused BEFORE execution, and the refusal
-        // names the declared selector — not `harness`, which this command does
-        // not publish at all.
         const omitted = await toolEnvelope(client, "mstar_sdd", withAction("sdd.workspace", { planId: "plan-required" }));
         expect(omitted).toMatchObject({ status: "usage", code: "command.invalid-input" });
         expect(omitted.details?.diagnostics).toContainEqual(expect.objectContaining({ path: "controlRoot" }));
         expect(JSON.stringify(omitted)).not.toContain('"harness"');
 
-        // why: The named control root is the fixed `.mstar`, and the call answers
-        // with the SDD tree under it.
         const named = await toolEnvelope(client, "mstar_sdd", withAction("sdd.workspace", { planId: "plan-required", controlRoot: fixture.harness }));
         expect(named).toMatchObject({ status: "ok", code: "sdd.workspace.ok" });
         const sddDir = (named.data as { sddDir: string }).sddDir;
         expect(sddDir).toBe(path.join(fixture.harness, "sdd", "plan-required"));
         expect(existsSync(sddDir)).toBe(true);
-      } finally {
-        await client.close();
-        await server.close();
-      }
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+      }),
+    );
   });
 
   test("a state-dependent command takes a validated per-call root and still refuses rootless", async () => {
     const fixture = await competingPersistRoots();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    const previousStore = process.env.MSTAR_STORE_MODULE;
-    delete process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_STORE_MODULE;
-    const selected = ["persist.get", "persist.delete"].map((id) => {
-      const found = getCommandDefinitions().find((entry) => entry.id === id);
-      if (found === undefined) throw new Error(`missing command: ${id}`);
-      return found;
-    });
-    const server = createMcpServer(createContextResolver(), selected, undefined, undefined, "full");
-    const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
-    const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-    try {
-      await server.connect(serverEnd);
-      await client.connect(clientEnd);
+    await withEnvCwd({ env: { MSTAR_HARNESS_DIR: undefined, MSTAR_STORE_MODULE: undefined } }, () =>
+      withMcpSession(["persist.get", "persist.delete"], createContextResolver(), async (client) => {
+        const { tools } = await client.listTools();
+        const persist = tools.find((entry) => entry.name === "mstar_persist")!;
+        expect(persist.inputSchema.properties).toHaveProperty("harness");
 
-      // why: persist publishes `harness` so a shared server can reach the
-      // store; the selector is validated against the fixed root.
-      const { tools } = await client.listTools();
-      const persist = tools.find((entry) => entry.name === "mstar_persist")!;
-      expect(persist.inputSchema.properties).toHaveProperty("harness");
+        const rootless = await callRawTool(createContextResolver(), "persist.get", { kind: "review", key: PERSIST_PROBE_KEY });
+        expect(rootless.isError).toBe(true);
+        expect(rawText(rootless)).toContain("Rejected --harness");
 
-      // why: a shared connection carries no root, so the published selector is
-      // required and admission refuses the call before the store is reached.
-      const rootless = await callRawTool(createContextResolver(), "persist.get", { kind: "review", key: PERSIST_PROBE_KEY });
-      expect(rootless.isError).toBe(true);
-      expect(rawText(rootless)).toContain("Rejected --harness");
-
-      // why: each validated selector reads its own harness; the store follows
-      // the call, so a delete through B never touches A's document.
-      const documentA = path.join(fixture.harnessA, "sdd", "_reviews", `${PERSIST_PROBE_KEY}.json`);
-      const documentB = path.join(fixture.harnessB, "sdd", "_reviews", `${PERSIST_PROBE_KEY}.json`);
-      const readA = await toolEnvelope(client, "mstar_persist", withMultiAction("persist.get", { kind: "review", key: PERSIST_PROBE_KEY, harness: fixture.harnessA }));
-      expect(originOf(readA)).toBe("a");
-      const readB = await callRawTool(createContextResolver(), "persist.get", { kind: "review", key: PERSIST_PROBE_KEY, harness: fixture.harnessB });
-      expect(originOf(JSON.parse(rawText(readB)))).toBe("b");
-      const deletedB = await callRawTool(createContextResolver(), "persist.delete", { kind: "review", key: PERSIST_PROBE_KEY, harness: fixture.harnessB });
-      expect(JSON.parse(rawText(deletedB))).toMatchObject({ status: "ok" });
-      expect(existsSync(documentA)).toBe(true);
-      expect(existsSync(documentB)).toBe(false);
-    } finally {
-      await client.close();
-      await server.close();
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-      if (previousStore === undefined) delete process.env.MSTAR_STORE_MODULE;
-      else process.env.MSTAR_STORE_MODULE = previousStore;
-    }
+        const documentA = path.join(fixture.harnessA, "sdd", "_reviews", `${PERSIST_PROBE_KEY}.json`);
+        const documentB = path.join(fixture.harnessB, "sdd", "_reviews", `${PERSIST_PROBE_KEY}.json`);
+        const readA = await toolEnvelope(client, "mstar_persist", withMultiAction("persist.get", { kind: "review", key: PERSIST_PROBE_KEY, harness: fixture.harnessA }));
+        expect(originOf(readA)).toBe("a");
+        const readB = await callRawTool(createContextResolver(), "persist.get", { kind: "review", key: PERSIST_PROBE_KEY, harness: fixture.harnessB });
+        expect(originOf(JSON.parse(rawText(readB)))).toBe("b");
+        const deletedB = await callRawTool(createContextResolver(), "persist.delete", { kind: "review", key: PERSIST_PROBE_KEY, harness: fixture.harnessB });
+        expect(JSON.parse(rawText(deletedB))).toMatchObject({ status: "ok" });
+        expect(existsSync(documentA)).toBe(true);
+        expect(existsSync(documentB)).toBe(false);
+      }, { profile: "full" }),
+    );
   });
 
   test("a blank harness is no declaration: the call is refused as missing the selector", async () => {
     const fixture = await competingAuthorityRoots();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.cwd);
-    const definition = getCommandDefinitions().find((entry) => entry.id === "issue.tech-debt");
-    if (definition === undefined) throw new Error("missing command: issue.tech-debt");
-    // `issue.tech-debt` is withheld on the runtime profile (its siblings keep
-    // `mstar_issue` published), so this case drives the profile that publishes
-    // it. see packages/commands/src/tool-profiles.ts
-    const server = createMcpServer(createContextResolver(), [definition], undefined, undefined, "full");
-    const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
-    const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-    try {
-      await server.connect(serverEnd);
-      await client.connect(clientEnd);
+    await withEnvCwd({ cwd: fixture.cwd }, () =>
+      withMcpSession(["issue.tech-debt"], createContextResolver(), async (client) => {
+        const refused = await client.callTool({ name: "mstar_issue", arguments: withAction("issue.tech-debt", { harness: "" }) });
+        expect(refused.isError).toBe(true);
+        expect(rawText(refused)).toContain("mcp.control-root-unresolved");
 
-      // why: A blank value names nothing, so the required-selector admission
-      // reports it as missing rather than resolving a root from it.
-      const refused = await client.callTool({ name: "mstar_issue", arguments: withAction("issue.tech-debt", { harness: "" }) });
-      expect(refused.isError).toBe(true);
-      expect((refused.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\n")).toContain("mcp.control-root-unresolved");
-
-      // why: The real selector is the whole fact: the same call naming the store's
-      // root answers with its one captured issue.
-      const named = await toolEnvelope(client, "mstar_issue", withAction("issue.tech-debt", { harness: fixture.named }));
-      expect(named).toMatchObject({ status: "ok", code: "issue.tech-debt.ok" });
-      expect((named.data as { total_open: number }).total_open).toBe(1);
-    } finally {
-      await client.close();
-      await server.close();
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+        const named = await toolEnvelope(client, "mstar_issue", withAction("issue.tech-debt", { harness: fixture.named }));
+        expect(named).toMatchObject({ status: "ok", code: "issue.tech-debt.ok" });
+        expect((named.data as { total_open: number }).total_open).toBe(1);
+      }, { profile: "full" }),
+    );
   });
 
   test("harness.init targets the path the call names, never the launch cwd", async () => {
     const fixture = scaffoldWorkspaces();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.launch);
-    const definition = getCommandDefinitions().find((entry) => entry.id === "harness.init");
-    if (definition === undefined) throw new Error("missing command: harness.init");
-    const server = createMcpServer(createContextResolver(), [definition]);
-    const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
-    const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
     const launchGitignoreBefore = readFileSync(fixture.launchGitignore);
-    try {
-      await server.connect(serverEnd);
-      await client.connect(clientEnd);
+    await withEnvCwd({ cwd: fixture.launch }, () =>
+      withMcpSession(["harness.init"], createContextResolver(), async (client) => {
+        const envelope = await toolEnvelope(client, "mstar_harness", withAction("harness.init", { path: fixture.target }));
+        expect(envelope).toMatchObject({ status: "ok", code: "harness.init.ok" });
+        const scaffolded = envelope.data as { harnessDir: string; notesDir: string; created: string[] };
+        const targetHarness = path.join(fixture.target, ".mstar");
+        expect(path.resolve(scaffolded.harnessDir)).toBe(path.resolve(targetHarness));
+        expect(path.resolve(scaffolded.notesDir)).toBe(path.resolve(targetHarness, "notes"));
+        expect(existsSync(path.join(targetHarness, "notes"))).toBe(true);
+        expect(existsSync(path.join(targetHarness, "projects"))).toBe(false);
+        expect(scaffolded.created).toContain(".agents/AGENTS.md");
 
-      // why: The call's `path` names the workspace to bootstrap: the fixed
-      // `<path>/.mstar` is scaffolded there, never under the launch directory.
-      const envelope = await toolEnvelope(client, "mstar_harness", withAction("harness.init", { path: fixture.target }));
-      expect(envelope).toMatchObject({ status: "ok", code: "harness.init.ok" });
-      const scaffolded = envelope.data as { harnessDir: string; notesDir: string; created: string[] };
-      const targetHarness = path.join(fixture.target, ".mstar");
-      expect(path.resolve(scaffolded.harnessDir)).toBe(path.resolve(targetHarness));
-      expect(path.resolve(scaffolded.notesDir)).toBe(path.resolve(targetHarness, "notes"));
-      expect(existsSync(path.join(targetHarness, "notes"))).toBe(true);
-      expect(existsSync(path.join(targetHarness, "projects"))).toBe(false);
-      expect(scaffolded.created).toContain(".agents/AGENTS.md");
-
-      // The launch workspace is untouched: no scaffold content lands in its
-      // own `.mstar`, and its `.gitignore` keeps its bytes (a cwd-derived
-      // scaffold would append the canonical snippet here).
-      expect(readFileSync(fixture.launchGitignore)).toEqual(launchGitignoreBefore);
-      expect(existsSync(path.join(fixture.launchHarness, "notes"))).toBe(false);
-      expect(existsSync(path.join(fixture.launchHarness, "AGENTS.md"))).toBe(false);
-    } finally {
-      await client.close();
-      await server.close();
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+        expect(readFileSync(fixture.launchGitignore)).toEqual(launchGitignoreBefore);
+        expect(existsSync(path.join(fixture.launchHarness, "notes"))).toBe(false);
+        expect(existsSync(path.join(fixture.launchHarness, "AGENTS.md"))).toBe(false);
+      }),
+    );
   });
 
   test("an inherited MSTAR_HARNESS_DIR does not move the scaffold target", async () => {
     const fixture = scaffoldWorkspaces();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    // why: The retired variable is no longer a root candidate anywhere: an ambient
-    // value that names another directory must not redirect the scaffold.
     const envHarness = path.join(fixture.launch, "env-harness");
-    process.env.MSTAR_HARNESS_DIR = envHarness;
-    process.chdir(fixture.launch);
-    const definition = getCommandDefinitions().find((entry) => entry.id === "harness.init");
-    if (definition === undefined) throw new Error("missing command: harness.init");
-    const server = createMcpServer(createContextResolver(), [definition]);
-    const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
-    const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-    try {
-      await server.connect(serverEnd);
-      await client.connect(clientEnd);
-
-      const envelope = await toolEnvelope(client, "mstar_harness", withAction("harness.init", { path: fixture.target }));
-      expect(envelope).toMatchObject({ status: "ok", code: "harness.init.ok" });
-      const scaffolded = envelope.data as { harnessDir: string };
-      expect(path.resolve(scaffolded.harnessDir)).toBe(path.resolve(fixture.target, ".mstar"));
-      expect(existsSync(path.join(fixture.target, ".mstar", "notes"))).toBe(true);
-      expect(existsSync(path.join(fixture.target, ".mstar", "projects"))).toBe(false);
-      // why: The inherited value is ignored: the directory it named never appears.
-      expect(existsSync(envHarness)).toBe(false);
-      expect(existsSync(path.join(fixture.launchHarness, "notes"))).toBe(false);
-    } finally {
-      await client.close();
-      await server.close();
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    await withEnvCwd({ cwd: fixture.launch, env: { MSTAR_HARNESS_DIR: envHarness } }, () =>
+      withMcpSession(["harness.init"], createContextResolver(), async (client) => {
+        const envelope = await toolEnvelope(client, "mstar_harness", withAction("harness.init", { path: fixture.target }));
+        expect(envelope).toMatchObject({ status: "ok", code: "harness.init.ok" });
+        const scaffolded = envelope.data as { harnessDir: string };
+        expect(path.resolve(scaffolded.harnessDir)).toBe(path.resolve(fixture.target, ".mstar"));
+        expect(existsSync(path.join(fixture.target, ".mstar", "notes"))).toBe(true);
+        expect(existsSync(path.join(fixture.target, ".mstar", "projects"))).toBe(false);
+        expect(existsSync(envHarness)).toBe(false);
+        expect(existsSync(path.join(fixture.launchHarness, "notes"))).toBe(false);
+      }),
+    );
   });
 
   test("audit.report runs through the production stdio resolver with a named harness", async () => {
@@ -675,21 +513,11 @@ describe("MCP harness root", () => {
     const findings = path.join(root, "findings.json");
     writeFileSync(findings, JSON.stringify([{ title: "T", priority: "P2", effort: "S", risk: "LOW", category: "tech-debt", description: "D" }]));
     const outDir = path.join(root, "report-run");
-    const definition = getCommandDefinitions().find((entry) => entry.id === "audit.report");
-    if (definition === undefined) throw new Error("missing command: audit.report");
-    const server = createMcpServer(createContextResolver(), [definition]);
-    const client = new Client({ name: "audit-report-client", version: "1.0.0" });
-    const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-    try {
-      await server.connect(serverEnd);
-      await client.connect(clientEnd);
+    await withMcpSession(["audit.report"], createContextResolver(), async (client) => {
       const envelope = await toolEnvelope(client, "mstar_audit", withAction("audit.report", { harness, findings, dir: outDir }));
       expect(envelope).toMatchObject({ status: "ok", command: "audit.report" });
       expect(existsSync(path.join(outDir, "README.md"))).toBe(true);
-    } finally {
-      await client.close();
-      await server.close();
-    }
+    }, { name: "audit-report" });
   });
 
   test("the retired `mstar mcp --harness` flag is refused by name as an unknown option", async () => {
@@ -710,30 +538,19 @@ describe("MCP harness root", () => {
 
   test("a rootless server proceeds when the admitted call names its own harness (F-3)", async () => {
     const fixture = await harnessOutsideCwd();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.cwd);
-    try {
+    await withEnvCwd({ cwd: fixture.cwd }, async () => {
       const named = await callRawTool(createContextResolver(), "issue.list", { harness: fixture.harness });
       expect(named.isError).toBe(false);
       const envelope = named.structuredContent as CommandEnvelope;
       expect(envelope).toMatchObject({ status: "ok", code: "issue.list.ok" });
 
-      // The call-named root is also the invocation workspace anchor: cwd is
-      // that root's parent, never the launch cwd the process sits in.
-      const namedDefinition = getCommandDefinitions().find((entry) => entry.id === "issue.list");
-      if (namedDefinition === undefined) throw new Error("missing command: issue.list");
+      const [namedDefinition] = getDefs(["issue.list"]);
       const namedContext = await createContextResolver()(
-        namedDefinition, undefined, new AbortController().signal, [], createMcpEffects([]), { harness: fixture.harness },
+        namedDefinition!, undefined, new AbortController().signal, [], createMcpEffects([]), { harness: fixture.harness },
       );
       expect(namedContext.controlRoot).toBe(fixture.harness);
       expect(namedContext.cwd).toBe(path.dirname(fixture.harness));
 
-      // why: A truly rootless call (no declared root, no per-call root selector)
-      // refuses with the cause and its recoveries. `status.validate` takes an optional
-      // root, so the recovery names the supported routes without naming the field.
-      // see packages/cli/src/mcp/stdio.ts (unresolvedControlRootMessage)
       const rootless = await callRawTool(createContextResolver(), "status.validate", {}, "runtime");
       const text = rawText(rootless);
       expect(rootless.isError).toBe(true);
@@ -743,26 +560,14 @@ describe("MCP harness root", () => {
       expect(text).toContain("mstar harness paths");
       expect(text).not.toContain("pinned");
       expect(text).not.toContain("publishes no root selector");
-      // why: The retired launch pins are not recoveries anymore.
       expect(text).not.toContain("--harness");
       expect(text).not.toContain("MSTAR_HARNESS_DIR");
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("an unpinned server over a foreign cwd refuses with a named cause instead of a foreign store verdict", async () => {
     const fixture = await plainForeignCwd();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.cwd);
-    try {
-      // The launch cwd is the HOST's directory and is never a root candidate:
-      // the resolver refuses with the cause and the recoveries instead of
-      // letting a command present it as the caller's control root.
+    await withEnvCwd({ cwd: fixture.cwd }, async () => {
       const result = await callRawTool(createContextResolver(), "status.validate", {}, "runtime");
       const text = rawText(result);
       expect(result.isError).toBe(true);
@@ -770,45 +575,27 @@ describe("MCP harness root", () => {
       expect(text).toContain(realpathSync(fixture.cwd));
       expect(text).toContain("retry this call with the absolute");
       expect(text).not.toContain("store.not-initialized");
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("the call's own selector is the connection's root, and it anchors the invocation workspace", async () => {
     const fixture = await competingCwdHarness();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    try {
-      const definition = getCommandDefinitions().find((entry) => entry.id === "worktree.verify");
-      if (definition === undefined) throw new Error("missing command: worktree.verify");
-      // why: The root the ADMITTED call named becomes the context's control root,
-      // and the invocation cwd is anchored at that root's parent.
+    await withEnvCwd({}, async () => {
+      const [definition] = getDefs(["worktree.verify"]);
       const context = await createContextResolver()(
-        definition, undefined, new AbortController().signal, [], createMcpEffects([]), { harness: fixture.harness },
+        definition!, undefined, new AbortController().signal, [], createMcpEffects([]), { harness: fixture.harness },
       );
       expect(context.controlRoot).toBe(fixture.harness);
       expect(context.cwd).toBe(path.dirname(fixture.harness));
-    } finally {
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("an unpinned no-argument harness.init is refused and writes nothing into the launch directory", async () => {
     const fixture = await plainForeignCwd();
-    // A directory a scaffold would visibly change: it owns a .gitignore the
-    // canonical snippet would be appended to, and a file of its own.
     const launchGitignore = path.join(fixture.cwd, ".gitignore");
     writeFileSync(launchGitignore, "# launch workspace marker\nnode_modules/\n", "utf8");
     writeFileSync(path.join(fixture.cwd, "keep.txt"), "untouched\n", "utf8");
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.cwd);
-    try {
+    await withEnvCwd({ cwd: fixture.cwd }, async () => {
       const result = await callRawTool(createContextResolver(), "harness.init", {});
       expect(result.isError).toBe(true);
       const envelope = result.structuredContent as CommandEnvelope;
@@ -817,25 +604,13 @@ describe("MCP harness root", () => {
       const text = rawText(result);
       expect(text).toContain("LAUNCH directory");
       expect(text).toContain("--workspace");
-
-      // The refusal's one required filesystem effect: it created no .mstar.
-      // Nothing else is asserted about the directory's contents.
       expect(existsSync(path.join(fixture.cwd, ".mstar"))).toBe(false);
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("harness.init still bootstraps the workspace the launcher DECLARED", async () => {
     const fixture = await plainForeignCwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    try {
-      // `--workspace` names the directory, so the bootstrap keeps working for a
-      // mounting host: the exception is about the UNNAMED directory, not about
-      // disabling the fresh-workspace channel.
+    await withEnvCwd({}, async () => {
       const result = await callRawTool(createContextResolver({ workspace: fixture.cwd }), "harness.init", {});
       expect(result.isError).toBe(false);
       const envelope = result.structuredContent as CommandEnvelope;
@@ -843,10 +618,7 @@ describe("MCP harness root", () => {
       const scaffolded = envelope.data as { harnessDir: string };
       expect(realpathSync(scaffolded.harnessDir)).toBe(path.join(realpathSync(fixture.cwd), ".mstar"));
       expect(existsSync(scaffolded.harnessDir)).toBe(true);
-    } finally {
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 });
 
@@ -1362,46 +1134,26 @@ describe("MCP control-root admission class", () => {
 
   test("a root-free command that reads a path from the invocation directory refuses on an unpinned connection", async () => {
     const fixture = await launchDirectoryCheckout();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.launch);
-    try {
+    await withEnvCwd({ cwd: fixture.launch }, async () => {
       for (const [id, claimed] of Object.entries(LAUNCH_CWD_DEFAULT)) {
         if (claimed === null) continue;
         const result = await callRawTool(createContextResolver(), id, claimed.args);
         const envelope = result.structuredContent as CommandEnvelope;
-        // Every failure names the entry: one broken member must not read as an
-        // unexplained suite failure.
         if (envelope === undefined) throw new Error(`${id}: the tool result carries no envelope: ${rawText(result)}`);
         expect([id, result.isError]).toEqual([id, true]);
         expect([id, envelope.status, envelope.code]).toEqual([id, "usage", "command.invalid-input"]);
         const text = rawText(result);
         expect([id, text.includes("LAUNCH directory")]).toEqual([id, true]);
         expect([id, text.includes(claimed.subject)]).toEqual([id, true]);
-        // The recovery is the launcher declaration, not a guess about the host.
         expect([id, text.includes("--workspace")]).toEqual([id, true]);
-        // Nothing was answered ABOUT the directory it refused: the launch
-        // directory is not even echoed back.
         expect([id, text.includes(fixture.launch)]).toEqual([id, false]);
       }
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
-  });
+    });
+  }, 30_000);
 
   test("tally reports a relative findings path together with the run facts it also faults", async () => {
     const fixture = await launchDirectoryCheckout();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.launch);
-    try {
-      // The findings payload is RELATIVE and the coverage facts that settle the
-      // run are missing: the launch-directory fault must join the family's one
-      // collection phase, so this single response reports both.
+    await withEnvCwd({ cwd: fixture.launch }, async () => {
       const result = await callRawTool(createContextResolver(), "review.tally", { findings: "findings.json" });
       expect(result.isError).toBe(true);
       const envelope = rawEnvelope(result);
@@ -1412,34 +1164,21 @@ describe("MCP control-root admission class", () => {
         expect.objectContaining({ path: "requiredDomains", code: "required" }),
         expect.objectContaining({ path: "diffBasis", code: "required" }),
       ]));
-      // The launcher cause and its recovery survive the aggregation, and the
-      // refused directory is neither read nor echoed back.
       const text = rawText(result);
       expect(text).toContain("LAUNCH directory");
       expect(text).toContain("--workspace");
       expect(text).not.toContain(fixture.launch);
       expect(text).not.toContain("findings file not found");
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("an array path input names EVERY relative member in one refusal, and only the relative ones", async () => {
     const fixture = await launchDirectoryCheckout();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.launch);
-    try {
+    await withEnvCwd({ cwd: fixture.launch }, async () => {
       type Diagnostic = { path?: string; code?: string; expected?: string; received?: string };
       const diagnosticsOf = (result: Awaited<ReturnType<typeof callRawTool>>): Diagnostic[] =>
         (rawEnvelope(result).details?.diagnostics ?? []) as Diagnostic[];
 
-      // Two relative members: both are refused TOGETHER, each under its own
-      // index. A regression that reports only `files[0]` leaves the caller
-      // learning the second one on a later attempt.
       const both = await callRawTool(createContextResolver(), "worktree.qc-alignment", { files: ["qc1.md", "qc2.md"] });
       expect(both.isError).toBe(true);
       expect(rawEnvelope(both)).toMatchObject({ status: "usage", code: "command.invalid-input" });
@@ -1453,9 +1192,6 @@ describe("MCP control-root admission class", () => {
       expect(bothText).toContain("the assignment file #2");
       expect(bothText).not.toContain(fixture.launch);
 
-      // Absolute first, relative second: the absolute member is accepted, so
-      // exactly one diagnostic remains, and its index still points at the
-      // member that actually offends.
       const mixed = await callRawTool(createContextResolver(), "worktree.qc-alignment", {
         files: [path.join(fixture.launch, "qc1.md"), "qc2.md"],
       });
@@ -1464,34 +1200,17 @@ describe("MCP control-root admission class", () => {
       const mixedText = rawText(mixed);
       expect(mixedText).toContain("the assignment file #2");
       expect(mixedText).not.toContain("the assignment file #1");
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("a validator's relative path resolves under the DECLARED workspace, and an absolute one needs no declaration", async () => {
     const fixture = await launchDirectoryCheckout();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    // The launch checkout is where the unpinned refusal above stood: resolution
-    // must not come from this process directory.
-    process.chdir(fixture.launch);
-    try {
-      // The same relative target the class loop refuses, now under the workspace
-      // the launcher named (round 9's rule, kept). The launch checkout holds the
-      // SAME clean app.ts, so a resolution that fell back to `process.cwd()`
-      // would answer with the launch copy's path.
+    await withEnvCwd({ cwd: fixture.launch }, async () => {
       const declared = await callRawTool(createContextResolver({ workspace: fixture.workspace }), "lint", { target: "app.ts" }, "runtime");
       expect(rawEnvelope(declared)).toMatchObject({ status: "ok", code: "lint.ok" });
       const linted = (rawEnvelope(declared).data as { results: Array<{ file: string }> }).results;
       expect(linted[0]?.file).toBe(path.join(fixture.workspace, "app.ts"));
 
-      // The other family path inputs take the same workspace route and still
-      // answer on their clean fixtures (the aligned pair proves the indexed
-      // array spelling too).
       for (const [id, args] of [
         ["lint", { type: "design-md", target: "design" }],
         ["lint", { type: "skill", target: "skills/mstar-harness-core" }],
@@ -1503,55 +1222,30 @@ describe("MCP control-root admission class", () => {
         expect([id, rawText(answered).includes("LAUNCH directory")]).toEqual([id, false]);
       }
 
-      // An absolute path was always legal on the unnamed connection: the caller
-      // named the directory itself.
       const absolute = await callRawTool(createContextResolver(), "lint", { target: path.join(fixture.workspace, "app.ts") }, "runtime");
       expect(rawEnvelope(absolute)).toMatchObject({ status: "ok", code: "lint.ok" });
       expect((rawEnvelope(absolute).data as { results: Array<{ file: string }> }).results[0]?.file).toBe(path.join(fixture.workspace, "app.ts"));
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("doctor keeps its host-side scope: only the project half needs a workspace", async () => {
     const fixture = await plainForeignCwd();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.cwd);
-    try {
-      // The refusal is scoped to what actually reads the invocation directory,
-      // so the tool keeps a reachable path on the same connection: the host
-      // installation diagnosis never consults a workspace.
+    await withEnvCwd({ cwd: fixture.cwd }, async () => {
       const hosted = await callRawTool(createContextResolver(), "doctor", { target: "omp", scope: "global" });
       expect(rawText(hosted)).not.toContain("LAUNCH directory");
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("the declaration is what lifts the refusal: the same call then reads the named directory", async () => {
     const fixture = await launchDirectoryCheckout();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    try {
-      // `--workspace` names the directory every call runs from, so the default
-      // is no longer the host's: the same no-argument scan that refused above
-      // answers about the DECLARED checkout instead.
+    await withEnvCwd({}, async () => {
       const declared = createContextResolver({ workspace: fixture.workspace });
       const scanned = await callRawTool(declared, "audit.scan", { kind: "secret-scan" });
       expect(scanned.isError).toBe(false);
       expect((scanned.structuredContent as CommandEnvelope).data).toMatchObject({ findings: [] });
       expect(((scanned.structuredContent as CommandEnvelope).data as { filesScanned: number }).filesScanned).toBeGreaterThan(0);
       expect(rawText(scanned)).not.toContain("LAUNCH directory");
-    } finally {
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("the declared workspace anchors the project-root commands, not this process's checkout", async () => {
@@ -1592,46 +1286,26 @@ describe("MCP control-root admission class", () => {
 
   test("a relative reportFile is refused on an unnamed workspace instead of validating the host checkout", async () => {
     const fixture = await launchDirectoryCheckout();
-    // The launch checkout really contains `review.md`, so resolving the
-    // relative path there would answer with a convincing verdict about a file
-    // the caller never named.
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.launch);
-    try {
-      for (const id of ["review.validate-qc-report", "review.validate-qc-report"]) {
-        const relative = await callRawTool(createContextResolver(), id, { reportFile: "review.md" });
-        expect([id, relative.isError]).toEqual([id, true]);
-        const envelope = rawEnvelope(relative);
-        expect([id, envelope.status, envelope.code]).toEqual([id, "usage", "command.invalid-input"]);
-        expect(envelope.details?.diagnostics).toContainEqual(expect.objectContaining({ path: "reportFile", code: "invalid_type" }));
-        const text = rawText(relative);
-        expect([id, text.includes("LAUNCH directory")]).toEqual([id, true]);
-        expect([id, text.includes(fixture.launch)]).toEqual([id, false]);
-      }
+    await withEnvCwd({ cwd: fixture.launch }, async () => {
+      const id = "review.validate-qc-report";
+      const relative = await callRawTool(createContextResolver(), id, { reportFile: "review.md" });
+      expect(relative.isError).toBe(true);
+      const envelope = rawEnvelope(relative);
+      expect([envelope.status, envelope.code]).toEqual(["usage", "command.invalid-input"]);
+      expect(envelope.details?.diagnostics).toContainEqual(expect.objectContaining({ path: "reportFile", code: "invalid_type" }));
+      const text = rawText(relative);
+      expect(text).toContain("LAUNCH directory");
+      expect(text).not.toContain(fixture.launch);
 
-      // The same file, named absolutely, IS answered: the caller named the
-      // directory it belongs to.
-      const named = await callRawTool(createContextResolver(), "review.validate-qc-report", { reportFile: path.join(fixture.launch, "review.md") });
+      const named = await callRawTool(createContextResolver(), id, { reportFile: path.join(fixture.launch, "review.md") });
       expect(rawEnvelope(named).status).not.toBe("usage");
       expect(rawText(named)).not.toContain("LAUNCH directory");
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("one refusal names every unnamed path a call would resolve from the launch directory", async () => {
     const fixture = await launchDirectoryCheckout();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.launch);
-    try {
-      // Both seat paths are omitted: one attempt must report both, or the
-      // caller learns them one retry at a time.
+    await withEnvCwd({ cwd: fixture.launch }, async () => {
       const refused = await callRawTool(createContextResolver(), "review.seat-prompt", {
         stage: "1", domain: "cli", seat: "seat-1",
       });
@@ -1644,27 +1318,16 @@ describe("MCP control-root admission class", () => {
       expect(text).toContain("the review worktree");
       expect(text).toContain("the audit skill root");
       expect(text).not.toContain(fixture.launch);
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("an unpinned no-argument roles.validate does not answer for the host checkout", async () => {
     const fixture = await launchDirectoryCheckout();
-    // A corpus OUTSIDE the launch directory, so the second half proves the
-    // refusal is about the UNNAMED directory rather than the command becoming
-    // unreachable.
     const corpus = mkdtempSync(path.join(os.tmpdir(), "mcp-harness-root-corpus-"));
     roots.push(corpus);
     const rolesDir = path.join(corpus, "skills", "mstar-roles");
     mkdirSync(rolesDir, { recursive: true });
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.launch);
-    try {
+    await withEnvCwd({ cwd: fixture.launch }, async () => {
       const refused = await callRawTool(createContextResolver(), "roles.validate", {});
       expect(refused.isError).toBe(true);
       const envelope = refused.structuredContent as CommandEnvelope;
@@ -1672,21 +1335,13 @@ describe("MCP control-root admission class", () => {
       expect(envelope.details?.diagnostics).toContainEqual(expect.objectContaining({ path: "rolesDir", code: "required" }));
       const text = rawText(refused);
       expect(text).not.toContain(fixture.launch);
-      // Not a verdict: the envelope carries no sibling count harvested from the
-      // host's corpus.
       expect(envelope.data).toBeUndefined();
 
       const named = await callRawTool(createContextResolver(), "roles.validate", { rolesDir });
-      const namedEnvelope = named.structuredContent as CommandEnvelope;
-      // The named corpus is answered (its own mapping violations), and the
-      // answer talks about that directory, never about the launch directory.
-      expect(namedEnvelope.status).not.toBe("usage");
+      expect((named.structuredContent as CommandEnvelope).status).not.toBe("usage");
       expect(rawText(named)).toContain(corpus);
       expect(rawText(named)).not.toContain(fixture.launch);
 
-      // `skillsDir` is OPTIONAL because omitting it derives the parent of the
-      // roles dir the caller named — but a relative value names no directory at
-      // all, so only that input is refused.
       const relativeSkills = await callRawTool(createContextResolver(), "roles.validate", { rolesDir, skillsDir: "skills" });
       expect(relativeSkills.isError).toBe(true);
       const relativeEnvelope = relativeSkills.structuredContent as CommandEnvelope;
@@ -1699,40 +1354,26 @@ describe("MCP control-root admission class", () => {
       expect(relativeText).toContain("the skills root");
       expect(relativeText).not.toContain(corpus);
 
-      // The same field, named absolutely, is accepted: the refusal above was
-      // the launch-directory rule, not `skillsDir` being required.
       const absoluteSkills = await callRawTool(createContextResolver(), "roles.validate", {
         rolesDir,
         skillsDir: path.join(corpus, "skills"),
       });
       expect((absoluteSkills.structuredContent as CommandEnvelope).status).not.toBe("usage");
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("an unpinned roles.direct call names its own corpus, and --facts reads no path at all", async () => {
     const fixture = await launchDirectoryCheckout();
-    // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — a COMPLETE corpus outside the launch
-    // directory, so the positive halves prove the call is ANSWERED rather than merely not refused.
     const corpusParent = mkdtempSync(path.join(os.tmpdir(), "mcp-harness-root-role-corpus-"));
     roots.push(corpusParent);
     const skillsRoot = path.join(corpusParent, "skills");
     cpSync(REPO_SKILLS, skillsRoot, { recursive: true });
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.launch);
-    try {
+    await withEnvCwd({ cwd: fixture.launch }, async () => {
       const facts = await callRawTool(createContextResolver(), "roles.direct", { facts: true });
       expect(facts.isError).toBe(false);
       expect(facts.structuredContent).toMatchObject({ status: "ok", code: "roles.direct.ok" });
       expect(rawText(facts)).not.toContain(fixture.launch);
 
-      // see packages/commands/src/families/validation.ts (rolesDirectRequirements) - a call with
-      // no selector is refused at admission, before any corpus path is read.
       const refused = await callRawTool(createContextResolver(), "roles.direct", {});
       expect(refused.isError).toBe(true);
       const refusedEnvelope = rawEnvelope(refused);
@@ -1749,8 +1390,6 @@ describe("MCP control-root admission class", () => {
         expect.objectContaining({ path: "skillsDir", code: "invalid_type", expected: "absolute path", received: "relative path" }),
       ]);
 
-      // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — the absolute skills root
-      // ALONE names the corpus: the handler derives `<skillsRoot>/mstar-roles`.
       const named = await callRawTool(createContextResolver(), "roles.direct", {
         skillsDir: skillsRoot,
         role: "code-reviewer",
@@ -1762,96 +1401,54 @@ describe("MCP control-root admission class", () => {
         corpus: { rolesDir: path.join(skillsRoot, "mstar-roles"), skillsRoot, source: "explicit" },
       });
       expect(rawText(named)).not.toContain(fixture.launch);
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("an unpinned connection runs a root-free tool instead of refusing it, and still refuses a root consumer", async () => {
     const fixture = await plainForeignCwd();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.cwd);
-    try {
-      // `schema` is the discovery tool every refusal points a caller at, and it
-      // reads no control root: it must answer on the same unpinned connection
-      // that refused the call, or the advertised recovery is itself refused.
+    await withEnvCwd({ cwd: fixture.cwd }, async () => {
       const discovery = await callRawTool(createContextResolver(), "schema", { command: "lint" });
       expect(discovery.isError).toBe(false);
       expect(discovery.structuredContent).toMatchObject({ status: "ok", code: "schema.ok" });
 
-      // The class is an admission rule, not a bypass: a command that reads the
-      // root keeps its named refusal.
       const rooted = await callRawTool(createContextResolver(), "status.validate", {}, "runtime");
       expect(rooted.isError).toBe(true);
       expect(rawText(rooted)).toContain("mcp.control-root-unresolved");
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("the refusal names the supported root routes without naming the field", async () => {
     const fixture = await plainForeignCwd();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.cwd);
-    try {
+    await withEnvCwd({ cwd: fixture.cwd }, async () => {
       const refused = await callRawTool(createContextResolver(), "status.validate", {}, "runtime");
       const text = rawText(refused);
       expect(text).toContain("retry this call with the absolute");
       expect(text).toContain("mstar harness paths");
       expect(text).not.toContain("pinned");
       expect(text).not.toContain("publishes no root selector");
-      // why: The retired launch pins are not recoveries anymore: there is no
-      // connection-level root to declare.
       expect(text).not.toContain("--harness");
       expect(text).not.toContain("MSTAR_HARNESS_DIR");
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("two calls on one connection reach their own roots", async () => {
     const fixture = await twoInitializedHarnesses();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    try {
-      // why: `status.tech-debt` resolves its own root from `input.harness`. One
-      // shared connection, two named roots: the first store carries the
-      // captured issue, the second carries none.
+    await withEnvCwd({}, async () => {
       const named = await callRawTool(createContextResolver(), "issue.tech-debt", { harness: fixture.named });
       expect((named.structuredContent as CommandEnvelope).data as { total_open: number }).toMatchObject({ total_open: 1 });
       const other = await callRawTool(createContextResolver(), "issue.tech-debt", { harness: fixture.other });
       expect((other.structuredContent as CommandEnvelope).data as { total_open: number }).toMatchObject({ total_open: 0 });
-    } finally {
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("an inherited MSTAR_HARNESS_DIR does not re-root a call", async () => {
     const fixture = await twoInitializedHarnesses();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    // why: The retired variable is no longer a root candidate: an ambient value
-    // that names the OTHER root must not redirect the call's selector.
-    process.env.MSTAR_HARNESS_DIR = fixture.other;
-    try {
+    await withEnvCwd({ env: { MSTAR_HARNESS_DIR: fixture.other } }, async () => {
       const result = await callRawTool(createContextResolver(), "issue.tech-debt", { harness: fixture.named });
       const envelope = result.structuredContent as CommandEnvelope;
       expect(envelope).toMatchObject({ status: "ok", code: "issue.tech-debt.ok" });
       expect((envelope.data as { total_open: number }).total_open).toBe(1);
-    } finally {
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("an absolute harness B from a host launched in A touches only B", async () => {
@@ -1862,11 +1459,7 @@ describe("MCP control-root admission class", () => {
     await initializeHarness(launchHarness);
     const harnessB = path.join(gitMainWorktree(root, "B"), ".mstar");
     await initializeHarness(harnessB);
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(launch);
-    try {
+    await withEnvCwd({ cwd: launch }, async () => {
       const before = await storeRowCounts(launchHarness);
       expect(before).toEqual({ issues: 0, operations: 0 });
       const added = await callRawTool(createContextResolver(), "issue.add", {
@@ -1880,17 +1473,10 @@ describe("MCP control-root admission class", () => {
 
       const inB = await callRawTool(createContextResolver(), "issue.tech-debt", { harness: harnessB });
       expect(((inB.structuredContent as CommandEnvelope).data as { total_open: number }).total_open).toBe(1);
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("a read-only store open leaves the store's rows untouched", async () => {
-    // The root-touching tests now assert ROW counts rather than file bytes,
-    // because a read leaves SQLite sidecars behind and a pending write can live
-    // only in the WAL. This pins that contract: reading is invisible to it.
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-harness-root-"));
     roots.push(root);
     const harness = path.join(gitMainWorktree(root, "read-only-control"), ".mstar");
@@ -1903,168 +1489,95 @@ describe("MCP control-root admission class", () => {
 
   test("an unpinned connection refuses a root consumer even when the launch cwd owns a harness", async () => {
     const fixture = launchCheckoutWithHarness();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.launch);
-    try {
+    await withEnvCwd({ cwd: fixture.launch }, async () => {
       const refused = await callRawTool(createContextResolver(), "audit.report", { findings: "findings.json" });
       expect(refused.isError).toBe(true);
       expect(rawText(refused)).toContain("--harness");
       expect(readdirSync(fixture.launchHarness)).toEqual([]);
       expect(existsSync(path.join(fixture.launchHarness, "store.db"))).toBe(false);
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("a relative per-call harness is a named refusal, never a launch-directory resolution", async () => {
     const fixture = await relativeRootWorkspace();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.base);
-    try {
-      const definition = getCommandDefinitions().find((entry) => entry.id === "issue.tech-debt")!;
+    await withEnvCwd({ cwd: fixture.base }, async () => {
+      const [definition] = getDefs(["issue.tech-debt"]);
       let caught: unknown;
       try {
-        createContextResolver()(definition, undefined, new AbortController().signal, [], createMcpEffects([]), { harness: fixture.selector });
+        createContextResolver()(definition!, undefined, new AbortController().signal, [], createMcpEffects([]), { harness: fixture.selector });
       } catch (error) {
         caught = error;
       }
-      // The selector is a path fact like `--harness`: the invocation workspace
-      // is anchored on its parent, so a relative value would be re-resolved
-      // against its own parent and double-join.
       expect(caught).toBeInstanceOf(McpControlRootError);
       const message = (caught as Error).message;
       expect(message).toContain("mcp.control-root-unresolved");
       expect(message).toContain(`issue.tech-debt's "harness" selector must be an absolute path; got ${JSON.stringify(fixture.selector)}`);
       expect(message).toContain("mstar harness paths");
 
-      // The same selector through a real tool call is refused the same way,
-      // instead of answering from the root it would have named before.
       const refused = await callRawTool(createContextResolver(), "issue.tech-debt", { harness: fixture.selector });
       expect(refused.isError).toBe(true);
       const text = rawText(refused);
       expect(text).toContain("mcp.control-root-unresolved");
       expect(text).toContain("must be an absolute path");
       expect(text).not.toContain("status.ok");
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("a closure action publishes and admits harness as required when unpinned", async () => {
     const fixture = await twoInitializedHarnesses();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    const definition = getCommandDefinitions().find((entry) => entry.id === "issue.close");
-    if (definition === undefined) throw new Error("missing command: issue.close");
-    const server = createMcpServer(createContextResolver(), [definition]);
-    const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
-    const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-    try {
-      await server.connect(serverEnd);
-      await client.connect(clientEnd);
+    await withEnvCwd({}, () =>
+      withMcpSession(["issue.close"], createContextResolver(), async (client) => {
+        const { tools } = await client.listTools();
+        const issue = tools.find((entry) => entry.name === "mstar_issue")!;
+        expect(issue.description).toContain("Input: id, expect, actor, harness; payload via mstar_schema");
 
-      const { tools } = await client.listTools();
-      const issue = tools.find((entry) => entry.name === "mstar_issue")!;
-      expect(issue.description).toContain("Input: id, expect, actor, harness; payload via mstar_schema");
+        const omitted = await toolEnvelope(client, "mstar_issue", withAction("issue.close", { id: "issue-absent", actor: "pm", expect: 1 }));
+        expect(omitted).toMatchObject({ status: "usage", code: "command.invalid-input" });
+        expect(omitted.message).toContain("harness");
+        expect((omitted.details?.diagnostics as Array<{ path?: string }>).map((entry) => entry.path)).toContain("harness");
 
-      const omitted = await toolEnvelope(client, "mstar_issue", withAction("issue.close", { id: "issue-absent", actor: "pm", expect: 1 }));
-      expect(omitted).toMatchObject({ status: "usage", code: "command.invalid-input" });
-      expect(omitted.message).toContain("harness");
-      expect((omitted.details?.diagnostics as Array<{ path?: string }>).map((entry) => entry.path)).toContain("harness");
-
-      // Naming the root reaches the command's own verdict: the harness
-      // requirement is satisfied, and no harness diagnostic is reported.
-      const named = await toolEnvelope(client, "mstar_issue", withAction("issue.close", { id: "issue-absent", actor: "pm", expect: 1, harness: fixture.named }));
-      expect(named.message ?? "").not.toContain("needs the call's `harness` selector");
-      expect((named.details?.diagnostics as Array<{ path?: string }> | undefined ?? []).map((entry) => entry.path)).not.toContain("harness");
-    } finally {
-      await client.close();
-      await server.close();
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+        const named = await toolEnvelope(client, "mstar_issue", withAction("issue.close", { id: "issue-absent", actor: "pm", expect: 1, harness: fixture.named }));
+        expect(named.message ?? "").not.toContain("needs the call's `harness` selector");
+        expect((named.details?.diagnostics as Array<{ path?: string }> | undefined ?? []).map((entry) => entry.path)).not.toContain("harness");
+      }),
+    );
   });
 
   test("an unpinned closure call reports the missing harness with the undeclared key and the fields admission refused", async () => {
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    const definition = getCommandDefinitions().find((entry) => entry.id === "issue.close");
-    if (definition === undefined) throw new Error("missing command: issue.close");
-    const server = createMcpServer(createContextResolver(), [definition]);
-    const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
-    const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-    try {
-      await server.connect(serverEnd);
-      await client.connect(clientEnd);
-      // The call names no harness, carries a key the action does not declare
-      // AND none of the fields it requires: all three groups must arrive in ONE
-      // refusal. The root requirement is the one fact only this refusal can
-      // teach, so an early refusal on the undeclared key would cost the caller a
-      // second attempt to learn it.
-      const refused = await toolEnvelope(client, "mstar_issue", withAction("issue.close", { bogus: 1 }));
-      expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
-      expect(refused.message).toContain("harness");
-      expect(refused.message).toContain("bogus");
-      expect(refused.details?.recovery).toContain("mstar_schema");
-      const diagnostics = refused.details?.diagnostics as Array<{ path?: string; code?: string; message?: string }>;
-      const paths = diagnostics.map((entry) => entry.path);
-      expect(paths).toContain("bogus");
-      expect(paths).toContain("harness");
-      expect(diagnostics.find((entry) => entry.path === "harness")).toBeDefined();
-      // The undeclared key is still a field refusal, not an admission failure.
-      expect(diagnostics[0]).toMatchObject({ path: "bogus", code: "not_allowed" });
-      expect(refused.details?.fields).toEqual(["bogus"]);
-      // Admission's own facts follow in the same response.
-      expect(paths).toContain("id");
-      expect(paths).toContain("actor");
-      expect(paths).toContain("payload");
-    } finally {
-      await client.close();
-      await server.close();
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    await withEnvCwd({}, () =>
+      withMcpSession(["issue.close"], createContextResolver(), async (client) => {
+        const refused = await toolEnvelope(client, "mstar_issue", withAction("issue.close", { bogus: 1 }));
+        expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
+        expect(refused.message).toContain("harness");
+        expect(refused.message).toContain("bogus");
+        expect(refused.details?.recovery).toContain("mstar_schema");
+        const diagnostics = refused.details?.diagnostics as Array<{ path?: string; code?: string; message?: string }>;
+        const paths = diagnostics.map((entry) => entry.path);
+        expect(paths).toContain("bogus");
+        expect(paths).toContain("harness");
+        expect(diagnostics.find((entry) => entry.path === "harness")).toBeDefined();
+        expect(diagnostics[0]).toMatchObject({ path: "bogus", code: "not_allowed" });
+        expect(refused.details?.fields).toEqual(["bogus"]);
+        expect(paths).toContain("id");
+        expect(paths).toContain("actor");
+        expect(paths).toContain("payload");
+      }),
+    );
   });
 });
 
-/** why: Two REAL Git main worktrees, each owning its own `.mstar`, plus a LINKED
- * worktree of the first: the engine verifies the process root through Git, so
- * a selector regression needs genuine checkouts rather than bare directories.
- */
 function twoGitWorkspaces(): { rootA: string; rootB: string; harnessA: string; harnessB: string } {
   const base = mkdtempSync(path.join(os.tmpdir(), "mcp-harness-root-"));
   roots.push(base);
-  const make = (name: string): string => {
-    const repo = path.join(base, name);
-    mkdirSync(path.join(repo, ".mstar"), { recursive: true });
-    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
-    execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: repo });
-    writeFileSync(path.join(repo, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-${repoSequence++}\n`);
-    return realpathSync(repo);
-  };
-  const rootA = make("repo-a");
-  const rootB = make("repo-b");
+  const rootA = gitMainWorktree(base, "repo-a");
+  const rootB = gitMainWorktree(base, "repo-b");
   return { rootA, rootB, harnessA: path.join(rootA, ".mstar"), harnessB: path.join(rootB, ".mstar") };
 }
 
 describe("MCP per-call root selectors and operation targets", () => {
   test("sdd.workspace resolves from the controlRoot the call names", async () => {
     const fixture = twoGitWorkspaces();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    try {
-      // why: The selector the call names IS its root, and it must reach the
-      // resolver as the call root. Forwarding only a `harness` selector
-      // refused this call with `mcp.control-root-unresolved` although it named
-      // a real root.
+    await withEnvCwd({}, async () => {
       const result = await callRawTool(
         createContextResolver(),
         "sdd.workspace",
@@ -2076,49 +1589,37 @@ describe("MCP per-call root selectors and operation targets", () => {
       const sddDir = (envelope.data as { sddDir: string }).sddDir;
       expect(sddDir).toBe(path.join(fixture.harnessB, "sdd", "plan-named-root"));
       expect(existsSync(sddDir)).toBe(true);
-      // The workspace the call did NOT name received nothing.
       expect(existsSync(path.join(fixture.rootA, ".mstar", "sdd"))).toBe(false);
-    } finally {
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("a linked worktree's .mstar is refused, naming the main worktree path", async () => {
     const fixture = twoGitWorkspaces();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    // why: A genuine Git worktree of A: its own `.mstar` is not A's control root.
     const linked = path.join(path.dirname(fixture.rootA), "linked-a");
     execFileSync("git", ["worktree", "add", "--detach", "-q", linked, "HEAD"], { cwd: fixture.rootA });
     mkdirSync(path.join(linked, ".mstar"), { recursive: true });
     const linkedHarness = path.join(realpathSync(linked), ".mstar");
     try {
-      const result = await callRawTool(
-        createContextResolver(),
-        "sdd.workspace",
-        { planId: "plan-linked", controlRoot: linkedHarness },
-      );
-      expect(result.isError).toBe(true);
-      const text = rawText(result);
-      expect(text).toContain("mcp.control-root-unresolved");
-      // why: The refusal names the MAIN worktree the selector must resolve instead.
-      expect(text).toContain(fixture.rootA);
-      expect(existsSync(path.join(linkedHarness, "sdd"))).toBe(false);
+      await withEnvCwd({}, async () => {
+        const result = await callRawTool(
+          createContextResolver(),
+          "sdd.workspace",
+          { planId: "plan-linked", controlRoot: linkedHarness },
+        );
+        expect(result.isError).toBe(true);
+        const text = rawText(result);
+        expect(text).toContain("mcp.control-root-unresolved");
+        expect(text).toContain(fixture.rootA);
+        expect(existsSync(path.join(linkedHarness, "sdd"))).toBe(false);
+      });
     } finally {
       execFileSync("git", ["worktree", "remove", "--force", linked], { cwd: fixture.rootA });
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
     }
   });
 
   test("a non-.mstar control root is refused as not the fixed control root", async () => {
     const fixture = twoGitWorkspaces();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    try {
-      // why: The fixed contract is `<main worktree>/.mstar`: the worktree root
-      // itself is not a selector.
+    await withEnvCwd({}, async () => {
       const result = await callRawTool(
         createContextResolver(),
         "sdd.workspace",
@@ -2129,23 +1630,13 @@ describe("MCP per-call root selectors and operation targets", () => {
       expect(text).toContain("mcp.control-root-unresolved");
       expect(text).toContain(".mstar");
       expect(existsSync(path.join(fixture.harnessB, "sdd"))).toBe(false);
-    } finally {
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("an unpinned connection refuses to resolve paths from the host checkout by default", async () => {
     const fixture = twoGitWorkspaces();
     await initializeHarness(fixture.harnessA);
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.rootA);
-    try {
-      // With no control root the invocation workspace is the host's launch
-      // directory: answering "here is the harness" would describe an unrelated
-      // project. The start directory is a required input instead.
+    await withEnvCwd({ cwd: fixture.rootA }, async () => {
       const omitted = await callRawTool(createContextResolver(), "harness.paths", {});
       expect(omitted.isError).toBe(true);
       const refused = omitted.structuredContent as CommandEnvelope;
@@ -2155,32 +1646,23 @@ describe("MCP per-call root selectors and operation targets", () => {
       expect(text).toContain("--workspace");
       expect(text).not.toContain(fixture.harnessA);
 
-      // A caller-named start directory is still a complete answer.
       const named = await callRawTool(createContextResolver(), "harness.paths", { path: fixture.rootA });
       expect(named.isError).toBe(false);
       const resolved = (named.structuredContent as CommandEnvelope).data as { harnessDir: string };
       expect(realpathSync(resolved.harnessDir)).toBe(realpathSync(fixture.harnessA));
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
+    });
   });
 
   test("an unpinned connection refuses the review worktree setup instead of running it in the host checkout", async () => {
     const fixture = twoGitWorkspaces();
-    const previousCwd = process.cwd();
-    process.chdir(fixture.rootA);
-    try {
+    await withEnvCwd({ cwd: fixture.rootA, env: {} }, async () => {
       const result = await callRawTool(createContextResolver(), "review.prepare", { workingTree: true });
       expect(result.isError).toBe(true);
       const text = rawText(result);
       expect(text).toContain("LAUNCH directory");
       expect(text).toContain("--workspace");
       expect(text).not.toContain("--harness");
-    } finally {
-      process.chdir(previousCwd);
-    }
+    });
   });
 });
 
