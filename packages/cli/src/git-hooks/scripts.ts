@@ -57,56 +57,124 @@ const DEFAULT_BRANCH_FUNCTION = `default_branch() {
 
 const MANIFEST_ENTRIES_FUNCTION = `manifest_entries() {
   awk '
+    function fail(message) {
+      failed = 1
+      parse_error = message
+    }
     function skip_ws() {
-      while (pos <= n) {
+      while (pos <= n && !failed) {
         c = substr(s, pos, 1)
         if (c != " " && c != "\\t" && c != "\\r" && c != "\\n") break
         pos++
       }
     }
-    function parse_string(    out, esc, ch) {
+    function octal_byte(value) {
+      return sprintf("\\\\0%03o", value)
+    }
+    function encode_codepoint(cp) {
+      if (cp < 0) { fail("negative unicode escape"); return "" }
+      if (cp == 0) { fail("NUL is not supported in manifest paths"); return "" }
+      if (cp == 92 || cp < 32 || cp == 127) return octal_byte(cp)
+      if (cp < 128) return sprintf("%c", cp)
+      if (cp < 2048) return octal_byte(192 + int(cp / 64)) octal_byte(128 + cp % 64)
+      if (cp < 65536) return octal_byte(224 + int(cp / 4096)) octal_byte(128 + int(cp / 64) % 64) octal_byte(128 + cp % 64)
+      if (cp <= 1114111) return octal_byte(240 + int(cp / 262144)) octal_byte(128 + int(cp / 4096) % 64) octal_byte(128 + int(cp / 64) % 64) octal_byte(128 + cp % 64)
+      fail("unicode code point out of range")
+      return ""
+    }
+    function hex_value(ch) {
+      if (ch >= "0" && ch <= "9") return ch + 0
+      if (ch >= "a" && ch <= "f") return index("abcdef", ch) + 9
+      if (ch >= "A" && ch <= "F") return index("ABCDEF", ch) + 9
+      return -1
+    }
+    function read_hex4(    k, ch, digit, value) {
+      value = 0
+      for (k = 0; k < 4; k++) {
+        if (pos + k > n) { fail("truncated unicode escape"); return -1 }
+        ch = substr(s, pos + k, 1)
+        digit = hex_value(ch)
+        if (digit < 0) { fail("invalid unicode escape"); return -1 }
+        value = value * 16 + digit
+      }
+      pos += 4
+      return value
+    }
+    function parse_string(    out, ch, cp, low) {
+      string_nonempty = 0
       skip_ws()
-      if (substr(s, pos, 1) != "\\"") return ""
+      if (failed) return ""
+      if (substr(s, pos, 1) != "\\"") { fail("expected JSON string"); return "" }
       pos++
       out = ""
-      esc = 0
-      while (pos <= n) {
+      while (pos <= n && !failed) {
         ch = substr(s, pos, 1)
         pos++
-        if (esc) {
-          if (ch == "n") out = out "\\n"
-          else if (ch == "t") out = out "\\t"
-          else if (ch == "r") out = out "\\r"
-          else out = out ch
-          esc = 0
-        } else if (ch == "\\\\") {
-          esc = 1
-        } else if (ch == "\\"") {
-          break
-        } else {
+        if (ch == "\\"") return out
+        if (ch != "\\\\") {
           out = out ch
+          if (ch != " " && ch != "\\t" && ch != "\\n" && ch != "\\r" && ch != "\\f" && ch != "\\v") string_nonempty = 1
+          continue
         }
+        if (pos > n) { fail("unterminated escape sequence"); return "" }
+        ch = substr(s, pos, 1)
+        pos++
+        if (ch == "n") cp = 10
+        else if (ch == "t") cp = 9
+        else if (ch == "r") cp = 13
+        else if (ch == "b") cp = 8
+        else if (ch == "f") cp = 12
+        else if (ch == "/") cp = 47
+        else if (ch == "\\"") cp = 34
+        else if (ch == "\\\\") cp = 92
+        else if (ch == "u") {
+          cp = read_hex4()
+          if (failed) return ""
+          if (cp >= 55296 && cp <= 56319) {
+            if (substr(s, pos, 2) != "\\\\u") { fail("unpaired unicode surrogate"); return "" }
+            pos += 2
+            low = read_hex4()
+            if (failed) return ""
+            if (low < 56320 || low > 57343) { fail("invalid unicode surrogate pair"); return "" }
+            cp = 65536 + (cp - 55296) * 1024 + (low - 56320)
+          } else if (cp >= 56320 && cp <= 57343) {
+            fail("unpaired unicode surrogate")
+            return ""
+          }
+        } else {
+          fail("unsupported JSON escape sequence")
+          return ""
+        }
+        if (cp != 32 && cp != 9 && cp != 10 && cp != 13 && cp != 12 && cp != 11) string_nonempty = 1
+        out = out encode_codepoint(cp)
+        if (failed) return ""
       }
-      return out
+      if (!failed) fail("unterminated JSON string")
+      return ""
     }
     function skip_value(    c, c2) {
       skip_ws()
+      if (failed) return
       c = substr(s, pos, 1)
       if (c == "\\"") { parse_string(); return }
       if (c == "{") {
         pos++
         skip_ws()
         if (substr(s, pos, 1) == "}") { pos++; return }
-        while (pos <= n) {
+        while (pos <= n && !failed) {
           parse_string()
+          if (failed) return
           skip_ws()
-          if (substr(s, pos, 1) == ":") pos++
+          if (substr(s, pos, 1) != ":") { fail("expected colon in manifest object"); return }
+          pos++
           skip_value()
+          if (failed) return
           skip_ws()
           c2 = substr(s, pos, 1)
           if (c2 == ",") { pos++; continue }
           if (c2 == "}") { pos++; break }
-          break
+          fail("unexpected character in manifest object")
+          return
         }
         return
       }
@@ -114,13 +182,15 @@ const MANIFEST_ENTRIES_FUNCTION = `manifest_entries() {
         pos++
         skip_ws()
         if (substr(s, pos, 1) == "]") { pos++; return }
-        while (pos <= n) {
+        while (pos <= n && !failed) {
           skip_value()
+          if (failed) return
           skip_ws()
           c2 = substr(s, pos, 1)
           if (c2 == ",") { pos++; continue }
           if (c2 == "]") { pos++; break }
-          break
+          fail("unexpected character in manifest array")
+          return
         }
         return
       }
@@ -132,108 +202,128 @@ const MANIFEST_ENTRIES_FUNCTION = `manifest_entries() {
     }
     function parse_paths(    val, c) {
       skip_ws()
-      if (substr(s, pos, 1) != "[") { skip_value(); return }
+      if (substr(s, pos, 1) != "[") { fail("manifest field paths must be an array"); return }
       pos++
       skip_ws()
       if (substr(s, pos, 1) == "]") { pos++; return }
-      while (pos <= n) {
+      while (pos <= n && !failed) {
         skip_ws()
-        if (substr(s, pos, 1) == "\\"") {
-          val = parse_string()
-          if (val ~ /[^ \\t\\r\\n]/) print "P\\t" val
-        } else {
-          skip_value()
-        }
+        if (substr(s, pos, 1) != "\\"") { fail("every entry in paths must be a non-empty string"); return }
+        val = parse_string()
+        if (failed) return
+        if (!string_nonempty) { fail("every entry in paths must be a non-empty string"); return }
+        print "P\\t" val
         skip_ws()
         c = substr(s, pos, 1)
         if (c == ",") { pos++; continue }
         if (c == "]") { pos++; break }
-        break
+        fail("unexpected character in paths array")
+        return
       }
     }
     function parse_unlock_records(    r_path, r_reason, r_actor, r_timestamp, has_path, has_reason, has_actor, has_timestamp, key, val, c) {
       skip_ws()
-      if (substr(s, pos, 1) != "[") { skip_value(); return }
+      if (substr(s, pos, 1) != "[") { fail("manifest field unlocked_records must be an array"); return }
       pos++
       skip_ws()
       if (substr(s, pos, 1) == "]") { pos++; return }
-      while (pos <= n) {
+      while (pos <= n && !failed) {
         skip_ws()
-        if (substr(s, pos, 1) == "{") {
+        if (substr(s, pos, 1) != "{") { fail("every entry in unlocked_records must be an object"); return }
+        pos++
+        r_path = ""; r_reason = ""; r_actor = ""; r_timestamp = ""
+        has_path = 0; has_reason = 0; has_actor = 0; has_timestamp = 0
+        skip_ws()
+        if (substr(s, pos, 1) == "}") {
           pos++
-          r_path = ""; r_reason = ""; r_actor = ""; r_timestamp = ""
-          has_path = 0; has_reason = 0; has_actor = 0; has_timestamp = 0
-          skip_ws()
-          if (substr(s, pos, 1) == "}") {
+        } else {
+          while (pos <= n && !failed) {
+            skip_ws()
+            key = parse_string()
+            if (failed) return
+            skip_ws()
+            if (substr(s, pos, 1) != ":") { fail("expected colon in unlock record"); return }
             pos++
-          } else {
-            while (pos <= n) {
-              skip_ws()
-              key = parse_string()
-              skip_ws()
-              if (substr(s, pos, 1) == ":") pos++
-              skip_ws()
-              if (key == "path" || key == "reason" || key == "actor" || key == "timestamp") {
-                if (substr(s, pos, 1) == "\\"") {
-                  val = parse_string()
-                  if (key == "path") { r_path = val; has_path = 1 }
-                  else if (key == "reason") { r_reason = val; has_reason = 1 }
-                  else if (key == "actor") { r_actor = val; has_actor = 1 }
-                  else { r_timestamp = val; has_timestamp = 1 }
-                } else {
-                  skip_value()
-                  if (key == "path") has_path = 0
-                  else if (key == "reason") has_reason = 0
-                  else if (key == "actor") has_actor = 0
-                  else has_timestamp = 0
-                }
+            skip_ws()
+            if (key == "path" || key == "reason" || key == "actor" || key == "timestamp") {
+              if (substr(s, pos, 1) == "\\"") {
+                val = parse_string()
+                if (failed) return
+                if (key == "path") { r_path = val; has_path = string_nonempty }
+                else if (key == "reason") { r_reason = val; has_reason = string_nonempty }
+                else if (key == "actor") { r_actor = val; has_actor = string_nonempty }
+                else { r_timestamp = val; has_timestamp = string_nonempty }
               } else {
                 skip_value()
+                if (failed) return
+                if (key == "path") has_path = 0
+                else if (key == "reason") has_reason = 0
+                else if (key == "actor") has_actor = 0
+                else has_timestamp = 0
               }
-              skip_ws()
-              c = substr(s, pos, 1)
-              if (c == ",") { pos++; continue }
-              if (c == "}") { pos++; break }
-              break
+            } else {
+              skip_value()
+              if (failed) return
             }
+            skip_ws()
+            c = substr(s, pos, 1)
+            if (c == ",") { pos++; continue }
+            if (c == "}") { pos++; break }
+            fail("unexpected character in unlock record")
+            return
           }
-          if (has_path && has_reason && has_actor && has_timestamp && r_path ~ /[^ \\t\\r\\n]/ && r_reason ~ /[^ \\t\\r\\n]/ && r_actor ~ /[^ \\t\\r\\n]/ && r_timestamp ~ /[^ \\t\\r\\n]/) {
-            print "U\\t" r_path "\\t" r_reason "\\t" r_actor "\\t" r_timestamp
-          }
-        } else {
-          skip_value()
+        }
+        if (failed) return
+        if (has_path && has_reason && has_actor && has_timestamp) {
+          print "U\\t" r_path "\\t" r_reason "\\t" r_actor "\\t" r_timestamp
         }
         skip_ws()
         c = substr(s, pos, 1)
         if (c == ",") { pos++; continue }
         if (c == "]") { pos++; break }
-        break
+        fail("unexpected character in unlocked_records array")
+        return
       }
     }
     {
       s = $0
       n = length(s)
       pos = 1
+      failed = 0
+      parse_error = ""
       skip_ws()
-      if (substr(s, pos, 1) != "{") exit
-      pos++
-      skip_ws()
-      if (substr(s, pos, 1) == "}") exit
-      while (pos <= n) {
+      if (pos > n) exit
+      if (substr(s, pos, 1) != "{") fail("manifest root must be a JSON object")
+      if (!failed) {
+        pos++
         skip_ws()
-        key = parse_string()
-        skip_ws()
-        if (substr(s, pos, 1) == ":") pos++
-        skip_ws()
-        if (key == "paths") parse_paths()
-        else if (key == "unlocked_records") parse_unlock_records()
-        else skip_value()
-        skip_ws()
-        c = substr(s, pos, 1)
-        if (c == ",") { pos++; continue }
-        if (c == "}") break
-        break
+        if (substr(s, pos, 1) == "}") {
+          pos++
+        } else {
+          while (pos <= n && !failed) {
+            skip_ws()
+            key = parse_string()
+            if (failed) break
+            skip_ws()
+            if (substr(s, pos, 1) != ":") { fail("expected colon in manifest object"); break }
+            pos++
+            skip_ws()
+            if (key == "paths") parse_paths()
+            else if (key == "unlocked_records") parse_unlock_records()
+            else if (key == "unlocked") {
+              fail("legacy field unlocked is not part of the manifest schema; use unlocked_records written by mstar verify unlock-tests")
+            } else skip_value()
+            if (failed) break
+            skip_ws()
+            c = substr(s, pos, 1)
+            if (c == ",") { pos++; continue }
+            if (c == "}") { pos++; break }
+            fail("unexpected character in manifest object")
+            break
+          }
+        }
       }
+      if (failed) print "E\\t" parse_error
     }
   ' 2>/dev/null
 }`;
@@ -344,7 +434,34 @@ is_unlocked_path() {
   done
 }
 
+decode_manifest_lines() {
+  while IFS= read -r encoded_line; do
+    [ -n "$encoded_line" ] || continue
+    printf '%b\\n' "$encoded_line"
+  done
+}
+
 if [ "$MSTAR_GIT_HOOKS" != "off" ]; then
+  manifest_working=""
+  if [ -f .mstar/locked-paths.json ]; then
+    manifest_working=$(tr -d '\\r\\n' < .mstar/locked-paths.json 2>/dev/null | manifest_entries || true)
+  fi
+  manifest_committed=$(git show HEAD:.mstar/locked-paths.json 2>/dev/null | tr -d '\\r\\n' | manifest_entries || true)
+  manifest_errors=$(printf '%s\\n%s\\n' "$manifest_working" "$manifest_committed" | awk -F '\\t' '$1 == "E" { print substr($0, 3) }')
+  if [ -n "$manifest_errors" ]; then
+    printf '%s\\n' "mstar pre-commit: refusing to commit: invalid .mstar/locked-paths.json manifest schema." >&2
+    printf '%s\\n' "$manifest_errors" >&2
+    printf '%s\\n' "Recovery: repair .mstar/locked-paths.json to the current schema (unlocked_records entries require non-empty path, reason, actor, and timestamp) or regenerate unlock records with 'mstar verify unlock-tests --paths <path> --reason \\"<why>\\"'; set MSTAR_GIT_HOOKS=off to skip mstar hook checks." >&2
+    exit 1
+  fi
+  manifest_paths_working=$(printf '%s\\n' "$manifest_working" | awk -F '\\t' '$1 == "P" { print substr($0, 3) }' | decode_manifest_lines)
+  manifest_paths_committed=$(printf '%s\\n' "$manifest_committed" | awk -F '\\t' '$1 == "P" { print substr($0, 3) }' | decode_manifest_lines)
+  unlocked_working=$(printf '%s\\n' "$manifest_working" | awk -F '\\t' '$1 == "U" { print $2 }' | decode_manifest_lines)
+  unlocked_committed=$(printf '%s\\n' "$manifest_committed" | awk -F '\\t' '$1 == "U" { print $2 }' | decode_manifest_lines)
+  manifest_locked_paths=$(printf '%s\\n%s\\n' "$manifest_paths_working" "$manifest_paths_committed")
+  manifest_unlocked_list=$(printf '%s\\n%s\\n' "$unlocked_working" "$unlocked_committed")
+  locked_env=$(printf '%s' "$MSTAR_LOCKED_PATHS" | tr ', :' '\\n\\n\\n')
+
   branch_default=$(default_branch)
   current_branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)
   if [ -n "$current_branch" ] && [ "$current_branch" = "$branch_default" ]; then
@@ -354,19 +471,6 @@ if [ "$MSTAR_GIT_HOOKS" != "off" ]; then
       exit 1
     fi
   fi
-
-  manifest_working=""
-  if [ -f .mstar/locked-paths.json ]; then
-    manifest_working=$(tr -d '\\r\\n' < .mstar/locked-paths.json 2>/dev/null | manifest_entries || true)
-  fi
-  manifest_committed=$(git show HEAD:.mstar/locked-paths.json 2>/dev/null | tr -d '\\r\\n' | manifest_entries || true)
-  manifest_paths_working=$(printf '%s\\n' "$manifest_working" | awk -F '\\t' '$1 == "P" { print substr($0, 3) }')
-  manifest_paths_committed=$(printf '%s\\n' "$manifest_committed" | awk -F '\\t' '$1 == "P" { print substr($0, 3) }')
-  unlocked_working=$(printf '%s\\n' "$manifest_working" | awk -F '\\t' '$1 == "U" { print $2 }')
-  unlocked_committed=$(printf '%s\\n' "$manifest_committed" | awk -F '\\t' '$1 == "U" { print $2 }')
-  manifest_locked_paths=$(printf '%s\\n%s\\n' "$manifest_paths_working" "$manifest_paths_committed")
-  manifest_unlocked_list=$(printf '%s\\n%s\\n' "$unlocked_working" "$unlocked_committed")
-  locked_env=$(printf '%s' "$MSTAR_LOCKED_PATHS" | tr ', :' '\\n\\n\\n')
 
   staged_paths=$(git diff --cached --name-only --no-renames -z 2>/dev/null | tr '\\0' '\\n' || true)
   if [ -n "$staged_paths" ]; then
