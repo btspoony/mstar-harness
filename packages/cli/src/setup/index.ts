@@ -134,19 +134,37 @@ function detectHosts(repoRoot: string | null, home: string): HostDetection[] {
   });
 }
 
-function gitCheckIgnoredBatch(repoRoot: string, targets: readonly string[]): Set<string> | null {
-  if (targets.length === 0) return new Set();
+type GitIgnoreBatchResult =
+  | { ok: true; ignored: Set<string> }
+  | { ok: false; detail: string };
+
+function gitCheckIgnoredBatch(repoRoot: string, targets: readonly string[]): GitIgnoreBatchResult {
+  if (targets.length === 0) return { ok: true, ignored: new Set() };
   const input = targets.map((target) => `${target}\0`).join("");
   const result = spawnSync("git", ["-C", repoRoot, "check-ignore", "--no-index", "-z", "--stdin"], {
     encoding: "utf8",
     input,
+    maxBuffer: 64 * 1024 * 1024,
   });
-  if (result.status !== 0 && result.status !== 1) return null;
+  if (result.error !== undefined) {
+    const errorCode = (result.error as NodeJS.ErrnoException).code;
+    const detail = errorCode === "ENOBUFS"
+      ? "git check-ignore output exceeded the 64 MiB buffer while checking .mstar/ coverage"
+      : `git check-ignore could not run: ${result.error.message}`;
+    return { ok: false, detail };
+  }
+  if (result.status !== 0 && result.status !== 1) {
+    const stderr = (result.stderr ?? "").trim();
+    return {
+      ok: false,
+      detail: `git check-ignore exited with status ${result.status ?? "unknown"}${stderr === "" ? "" : `: ${stderr}`}`,
+    };
+  }
   const ignored = new Set<string>();
   for (const entry of (result.stdout ?? "").split("\0")) {
     if (entry !== "") ignored.add(entry);
   }
-  return ignored;
+  return { ok: true, ignored };
 }
 
 function collectRelativeFiles(repoRoot: string, dir: string, out: string[]): void {
@@ -179,7 +197,12 @@ function collectIgnoreFiles(repoRoot: string, dir: string, out: Array<{ filePath
   }
 }
 
-function gitignoreCoversMstar(repoRoot: string): boolean {
+type GitIgnoreCoverage = {
+  covered: boolean;
+  error: string | null;
+};
+
+function gitignoreCoverage(repoRoot: string): GitIgnoreCoverage {
   const probes = new Set<string>([".mstar/"]);
   const mstarDir = path.join(repoRoot, ".mstar");
   if (existsSync(mstarDir)) {
@@ -221,12 +244,12 @@ function gitignoreCoversMstar(repoRoot: string): boolean {
       probes.add(probeRel);
     }
   }
-  const ignored = gitCheckIgnoredBatch(repoRoot, [...probes]);
-  if (ignored === null) return false;
+  const batch = gitCheckIgnoredBatch(repoRoot, [...probes]);
+  if (!batch.ok) return { covered: false, error: batch.detail };
   for (const probe of probes) {
-    if (!ignored.has(probe)) return false;
+    if (!batch.ignored.has(probe)) return { covered: false, error: null };
   }
-  return true;
+  return { covered: true, error: null };
 }
 
 function emptyHooksCheck(repoRoot: string): GitHooksCheck {
@@ -285,8 +308,11 @@ function buildChecks(input: {
     }
 
     const gitignorePath = path.join(repoRoot, ".gitignore");
-    if (gitignoreCoversMstar(repoRoot)) {
+    const gitignoreCoverageResult = gitignoreCoverage(repoRoot);
+    if (gitignoreCoverageResult.covered) {
       checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "pass", "Git effective ignore rules cover .mstar/.", null));
+    } else if (gitignoreCoverageResult.error !== null) {
+      checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "fail", gitignoreCoverageResult.error, "Ensure `git check-ignore` works in this repository (or reduce .mstar/ probe output), then re-run `mstar setup --check`."));
     } else if (!existsSync(gitignorePath)) {
       checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "missing", ".gitignore not found and .mstar/ is not ignored.", "Create `.gitignore` and add `.mstar/`."));
     } else {

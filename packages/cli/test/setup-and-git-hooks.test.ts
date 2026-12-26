@@ -305,7 +305,7 @@ describe("git hooks", () => {
       git(fixture.repo, ["add", "-f", "scripts/check.sh", "manifest-locked.txt", ".mstar/locked-paths.json"], fixture.env);
       expect(git(fixture.repo, ["commit", "-q", "-m", "absolute lock fixtures"], fixture.env).status).toBe(0);
 
-      expect(cli(fixture, ["setup", "--hooks"]).status).toBe(0);
+      installGitHooks(fixture.repo, { env: fixture.env });
       expect(git(fixture.repo, ["switch", "-q", "-c", "feat/abs-locks"], fixture.env).status).toBe(0);
 
       shell(fixture, "printf 'tamper\\n' >> scripts/check.sh");
@@ -339,7 +339,7 @@ describe("git hooks", () => {
       git(fixture.repo, ["add", "-f", "locked.test.ts", "other.txt", ".mstar/locked-paths.json"], fixture.env);
       expect(git(fixture.repo, ["commit", "-q", "-m", "rename fixtures"], fixture.env).status).toBe(0);
 
-      expect(cli(fixture, ["setup", "--hooks"]).status).toBe(0);
+      installGitHooks(fixture.repo, { env: fixture.env });
       expect(git(fixture.repo, ["switch", "-q", "-c", "feat/rename"], fixture.env).status).toBe(0);
       expect(git(fixture.repo, ["mv", "locked.test.ts", "renamed.test.ts"], fixture.env).status).toBe(0);
       const blocked = git(fixture.repo, ["commit", "-m", "rename locked out"], fixture.env);
@@ -569,7 +569,7 @@ describe("git hooks", () => {
       );
       git(fixture.repo, ["add", "-f", "locked.test.ts", ".mstar/locked-paths.json"], fixture.env);
       expect(git(fixture.repo, ["commit", "-q", "-m", "reordered manifest"], fixture.env).status).toBe(0);
-      expect(cli(fixture, ["setup", "--hooks"]).status).toBe(0);
+      installGitHooks(fixture.repo, { env: fixture.env });
       expect(git(fixture.repo, ["switch", "-q", "-c", "feat/reordered"], fixture.env).status).toBe(0);
       shell(fixture, "printf 'tamper\\n' >> locked.test.ts");
       git(fixture.repo, ["add", "locked.test.ts"], fixture.env);
@@ -589,7 +589,7 @@ describe("git hooks", () => {
       );
       git(fixture.repo, ["add", "-f", "locked.test.ts", ".mstar/locked-paths.json"], fixture.env);
       expect(git(fixture.repo, ["commit", "-q", "-m", "lock fixtures"], fixture.env).status).toBe(0);
-      expect(cli(fixture, ["setup", "--hooks"]).status).toBe(0);
+      installGitHooks(fixture.repo, { env: fixture.env });
       expect(git(fixture.repo, ["switch", "-q", "-c", "feat/manifest-bypass"], fixture.env).status).toBe(0);
       shell(fixture, "printf 'tamper\\n' >> locked.test.ts");
       git(fixture.repo, ["add", "locked.test.ts"], fixture.env);
@@ -624,7 +624,7 @@ describe("git hooks", () => {
       );
       git(fixture.repo, ["add", "-f", "locked.test.ts", ".mstar/locked-paths.json"], fixture.env);
       expect(git(fixture.repo, ["commit", "-q", "-m", "valid unlock fixture"], fixture.env).status).toBe(0);
-      expect(cli(fixture, ["setup", "--hooks"]).status).toBe(0);
+      installGitHooks(fixture.repo, { env: fixture.env });
       expect(git(fixture.repo, ["switch", "-q", "-c", "feat/unlock-valid"], fixture.env).status).toBe(0);
       shell(fixture, "printf 'tamper\\n' >> locked.test.ts");
       git(fixture.repo, ["add", "locked.test.ts"], fixture.env);
@@ -650,7 +650,7 @@ describe("git hooks", () => {
         writeFileSync(join(fixture.repo, ".mstar", "locked-paths.json"), `${JSON.stringify(badManifest, null, 2)}\n`);
         git(fixture.repo, ["add", "-f", "locked.test.ts", ".mstar/locked-paths.json"], fixture.env);
         expect(git(fixture.repo, ["commit", "-q", "-m", "invalid unlock fixture"], fixture.env).status).toBe(0);
-        expect(cli(fixture, ["setup", "--hooks"]).status).toBe(0);
+        installGitHooks(fixture.repo, { env: fixture.env });
         expect(git(fixture.repo, ["switch", "-q", "-c", "feat/unlock-invalid"], fixture.env).status).toBe(0);
         shell(fixture, "printf 'tamper\\n' >> locked.test.ts");
         git(fixture.repo, ["add", "locked.test.ts"], fixture.env);
@@ -675,7 +675,7 @@ describe("git hooks", () => {
       );
       git(fixture.repo, ["add", "-f", "locked.test.ts", ".mstar/locked-paths.json"], fixture.env);
       expect(git(fixture.repo, ["commit", "-q", "-m", "env unlock fixture"], fixture.env).status).toBe(0);
-      expect(cli(fixture, ["setup", "--hooks"]).status).toBe(0);
+      installGitHooks(fixture.repo, { env: fixture.env });
       expect(git(fixture.repo, ["switch", "-q", "-c", "feat/env-unlock"], fixture.env).status).toBe(0);
       shell(fixture, "printf 'tamper\\n' >> locked.test.ts");
       git(fixture.repo, ["add", "locked.test.ts"], fixture.env);
@@ -697,7 +697,7 @@ describe("git hooks", () => {
       );
       git(fixture.repo, ["add", "-f", "locked.test.ts", ".mstar/locked-paths.json"], fixture.env);
       expect(git(fixture.repo, ["commit", "-q", "-m", "committed lock fixture"], fixture.env).status).toBe(0);
-      expect(cli(fixture, ["setup", "--hooks"]).status).toBe(0);
+      installGitHooks(fixture.repo, { env: fixture.env });
       expect(git(fixture.repo, ["switch", "-q", "-c", "feat/working-unlock"], fixture.env).status).toBe(0);
       shell(fixture, "printf 'tamper\\n' >> locked.test.ts");
       git(fixture.repo, ["add", "locked.test.ts"], fixture.env);
@@ -764,7 +764,7 @@ describe("git hooks", () => {
       expect(runCommand("git", ["init", "--bare", "-q", remote], { cwd: fixture.root, env: fixture.env }).status).toBe(0);
       expect(git(fixture.repo, ["remote", "add", "origin", remote], fixture.env).status).toBe(0);
       expect(git(fixture.repo, ["push", "-q", "-u", "origin", "main"], fixture.env).status).toBe(0);
-      expect(cli(fixture, ["setup", "--hooks"]).status).toBe(0);
+      installGitHooks(fixture.repo, { env: fixture.env });
       expect(git(fixture.repo, ["branch", "feat/other"], fixture.env).status).toBe(0);
 
       expect(git(fixture.repo, ["push", "-q", "origin", "feat/other"], fixture.env).status).toBe(0);
@@ -794,7 +794,7 @@ describe("git hooks", () => {
 
   test("blocks commits on the default branch with reason and escape", () => {
     withFixture((fixture) => {
-      expect(cli(fixture, ["setup", "--hooks"]).status).toBe(0);
+      installGitHooks(fixture.repo, { env: fixture.env });
       shell(fixture, "printf 'change\\n' >> README.md");
       git(fixture.repo, ["add", "README.md"], fixture.env);
       const blocked = git(fixture.repo, ["commit", "-m", "blocked on main"], fixture.env);
@@ -827,7 +827,7 @@ describe("git hooks", () => {
       git(fixture.repo, ["add", "-f", "locked.test.ts", ".mstar/locked-paths.json"], fixture.env);
       expect(git(fixture.repo, ["commit", "-q", "-m", "lock fixtures"], fixture.env).status).toBe(0);
 
-      expect(cli(fixture, ["setup", "--hooks"]).status).toBe(0);
+      installGitHooks(fixture.repo, { env: fixture.env });
       expect(git(fixture.repo, ["switch", "-q", "-c", "feat/locks"], fixture.env).status).toBe(0);
 
       shell(fixture, "printf 'export const value = 2;\\n' > locked.test.ts");
@@ -880,7 +880,7 @@ describe("git hooks", () => {
       expect(git(fixture.repo, ["remote", "add", "origin", remote], fixture.env).status).toBe(0);
       expect(git(fixture.repo, ["push", "-q", "-u", "origin", "main"], fixture.env).status).toBe(0);
 
-      expect(cli(fixture, ["setup", "--hooks"]).status).toBe(0);
+      installGitHooks(fixture.repo, { env: fixture.env });
       shell(fixture, "printf 'push change\\n' >> README.md");
       git(fixture.repo, ["add", "README.md"], fixture.env);
       expect(git(fixture.repo, ["commit", "-q", "-m", "next"], fixture.env, { MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT: "1" }).status).toBe(0);
@@ -914,7 +914,7 @@ describe("git hooks", () => {
 
   test("MSTAR_GIT_HOOKS=off skips all mstar hook checks", () => {
     withFixture((fixture) => {
-      expect(cli(fixture, ["setup", "--hooks"]).status).toBe(0);
+      installGitHooks(fixture.repo, { env: fixture.env });
       shell(fixture, "printf 'change\\n' >> README.md");
       git(fixture.repo, ["add", "README.md"], fixture.env);
       const skipped = git(fixture.repo, ["commit", "-q", "-m", "skip on main"], fixture.env, { MSTAR_GIT_HOOKS: "off" });
@@ -1102,6 +1102,48 @@ describe("mstar setup", () => {
     });
   });
 
+  test("handles large batched check-ignore output beyond the default buffer", () => {
+    withFixture((fixture) => {
+      prepareReadyRepo(fixture);
+      writeFileSync(join(fixture.repo, ".gitignore"), ".mstar/\n");
+      writeFileSync(join(fixture.repo, ".mstar", "a.txt"), "a\n");
+      const realGit = runCommand("which", ["git"], { cwd: fixture.repo, env: fixture.env }).stdout.trim();
+      const fakeBin = join(fixture.root, "fake-bin-large");
+      mkdirSync(fakeBin, { recursive: true });
+      writeExecutable(
+        join(fakeBin, "git"),
+        `#!/bin/sh\ncase "$*" in\n  *"check-ignore"*)\n    tr '\\0' '\\n' | tr '\\n' '\\0'\n    printf '\\0'\n    head -c 1200000 /dev/zero | tr '\\0' 'x'\n    exit 0\n    ;;\nesac\nexec ${JSON.stringify(realGit)} "$@"\n`,
+      );
+      const env = withEnv(fixture.env, { PATH: `${fakeBin}:${fixture.env.PATH ?? ""}` });
+      const result = runCommand("node", [CLI_DIST, "setup", "--check"], { cwd: fixture.repo, env });
+      const report = parseReport(result.stdout);
+      expect(checkById(report, "gitignore-mstar").status).toBe("pass");
+    });
+  });
+
+  test("reports batched check-ignore failures as actionable readiness failures", () => {
+    withFixture((fixture) => {
+      prepareReadyRepo(fixture);
+      writeFileSync(join(fixture.repo, ".gitignore"), ".mstar/\n");
+      const realGit = runCommand("which", ["git"], { cwd: fixture.repo, env: fixture.env }).stdout.trim();
+      const fakeBin = join(fixture.root, "fake-bin-error");
+      mkdirSync(fakeBin, { recursive: true });
+      writeExecutable(
+        join(fakeBin, "git"),
+        `#!/bin/sh\ncase "$*" in\n  *"check-ignore"*)\n    echo "fatal: simulated check-ignore failure" >&2\n    exit 2\n    ;;\nesac\nexec ${JSON.stringify(realGit)} "$@"\n`,
+      );
+      const env = withEnv(fixture.env, { PATH: `${fakeBin}:${fixture.env.PATH ?? ""}` });
+      const result = runCommand("node", [CLI_DIST, "setup", "--check"], { cwd: fixture.repo, env });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).not.toContain("Setup failed:");
+      const report = parseReport(result.stdout);
+      const gitignoreCheck = checkById(report, "gitignore-mstar");
+      expect(gitignoreCheck.status).toBe("fail");
+      expect(gitignoreCheck.detail).toContain("check-ignore");
+      expect(gitignoreCheck.nextStep).toBeTruthy();
+    });
+  });
+
   test("accepts .mstar/ ignored by git exclude rules without a root .gitignore", () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
@@ -1214,8 +1256,7 @@ describe("mstar setup", () => {
       expect(localHooksPath(fixture.repo, fixture.env)).toBeNull();
       expect(snapshotTree(fixture.home)).toEqual(homeBefore);
 
-      const installed = cli(fixture, ["setup", "--hooks"]);
-      expect(installed.status).toBe(0);
+      installGitHooks(fixture.repo, { env: fixture.env });
       const hooksDirBefore = snapshotTree(join(fixture.repo, ".mstar", "hooks"));
       const configBefore = localHooksPath(fixture.repo, fixture.env);
 
