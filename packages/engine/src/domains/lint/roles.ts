@@ -215,7 +215,6 @@ export function validateRoleMapping(rolesDir: string, options: RoleMappingOption
 
   const referenceById = new Map(mapping.map((m) => [m.agentId, m.reference]));
 
- // 1) Every mapped agent id resolves to references/<role>.md on disk.
   for (const { agentId, reference } of mapping) {
     if (!existsSync(join(rolesDir, reference))) {
       violations.push(
@@ -229,7 +228,6 @@ export function validateRoleMapping(rolesDir: string, options: RoleMappingOption
     }
   }
 
- // 2) Shared families point at ONE shared reference file.
   for (const { family, memberIds } of families) {
     const absent = memberIds.filter((id) => !referenceById.has(id));
     for (const id of absent) {
@@ -257,7 +255,6 @@ export function validateRoleMapping(rolesDir: string, options: RoleMappingOption
     }
   }
 
- // 3) Parameter rows reference mapped roles, exactly once per role.
   const tableByRole = new Map<string, string>();
   const checkParamRoles = (rows: readonly { roleId: string }[], table: string): void => {
     for (const row of rows) {
@@ -289,7 +286,6 @@ export function validateRoleMapping(rolesDir: string, options: RoleMappingOption
   checkParamRoles(devTrack, "dev track");
   checkParamRoles(qcReviewers, "QC reviewer");
 
- // 4) Dev track values.
   for (const row of devTrack) {
     if (row.track !== "primary" && row.track !== "parallel_secondary") {
       violations.push(
@@ -359,8 +355,6 @@ export function validateRoleMapping(rolesDir: string, options: RoleMappingOption
   return { ok: violations.length === 0, violations };
 }
 
-/** Heading of a Load Order / First action section ("## Load Order
- * (Required)", "## Load order（必读顺序）", "## First action"). */
 const LOAD_ORDER_HEADING_RE = /^#{1,6}\s+[^\r\n]*\b(?:load[\s-]*order|first\s+action)\b[^\r\n]*$/i;
 
 /** Required bootstrap assertions of the `mstar-roles` hub Load Order
@@ -511,12 +505,6 @@ export function lintLoadOrder(skillTexts: Record<string, string>, registeredPack
       continue;
     }
     if (isTopic && name === "mstar-roles") {
- // The one hub-bootstrap exception (Spec A2): the hub OWNS load
- // selection, so it does not declare core-first; it must declare the
- // identity→preset decision matrix and keep the conditional core
- // conflict-authority pointer. The exemption is keyed on the skill
- // name — any other topic claiming this bootstrap style still fails
- // the core-first check below (broad exemptions are rejected).
       const lower = section.toLowerCase();
       const missing = HUB_BOOTSTRAP_ASSERTIONS.filter((a) => !lower.includes(a.marker.toLowerCase()));
       if (missing.length > 0) {
