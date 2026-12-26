@@ -35,9 +35,9 @@ export type ClientPacket = Omit<ViewPacket, "files" | "bundleDir"> & {
   files: ClientViewFile[];
 };
 
-export type ClientDecision = ViewPendingDecision & { id: string };
+type ClientDecision = ViewPendingDecision & { id: string };
 
-export type ViewBundleSummary = {
+type ViewBundleSummary = {
   bundleId: string;
   root: ViewRoot;
   relPath: string;
@@ -63,7 +63,7 @@ export type PacketCatalog = {
   allDecisions: ClientDecision[];
 };
 
-export type ViewTargetSelection =
+type ViewTargetSelection =
   | {
       ok: true;
       packets: ClientPacket[];
@@ -73,12 +73,12 @@ export type ViewTargetSelection =
     }
   | { ok: false; refusal: DecisionRefusal };
 
-export type SelectViewTargetOptions = {
+type SelectViewTargetOptions = {
   roots?: ViewRoots;
   file?: string;
 };
 
-export type DecisionInput = {
+type DecisionInput = {
   bundleId: string;
   decisionKey: string;
   targetRevision: string;
@@ -88,7 +88,7 @@ export type DecisionInput = {
   supersedesDecisionId?: string;
 };
 
-export type DecisionRefusal = {
+type DecisionRefusal = {
   status: number;
   code: string;
   path: string;
@@ -96,7 +96,7 @@ export type DecisionRefusal = {
   recovery: string;
 };
 
-export type DecisionAppendResult =
+type DecisionAppendResult =
   | { ok: true; receipt: OwnerDecisionRecord; records: OwnerDecisionRecord[] }
   | { ok: false; refusal: DecisionRefusal };
 

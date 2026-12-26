@@ -15,7 +15,7 @@ export type SecurityRoots = { notes: string; iterations: string; evidence: strin
 
 export type ViewSession = { token: string; csrf: string };
 
-export type HostCheck = { host: string; port: number; trustProxy?: boolean; proxyHost?: string };
+type HostCheck = { host: string; port: number; trustProxy?: boolean; proxyHost?: string };
 
 export type SandboxCapability = {
   capability: string;
@@ -24,9 +24,9 @@ export type SandboxCapability = {
   prototypeDir: string;
 };
 
-export type SandboxRoute = { roots: SecurityRoots; capabilities: readonly SandboxCapability[] };
+type SandboxRoute = { roots: SecurityRoots; capabilities: readonly SandboxCapability[] };
 
-export type SandboxResolution =
+type SandboxResolution =
   | { ok: true; root: ViewRoot; relPath: string; absolutePath: string }
   | { ok: false; refusal: ViewRefusal };
 

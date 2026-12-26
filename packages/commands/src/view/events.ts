@@ -28,8 +28,8 @@ export type ViewEventHub = {
   close(): void;
 };
 
-export type ViewEventScope = { root: ViewRoot; relPath: string };
-export type ViewEventHubOptions = { scope?: ViewEventScope };
+type ViewEventScope = { root: ViewRoot; relPath: string };
+type ViewEventHubOptions = { scope?: ViewEventScope };
 
 export function matchesScope(filename: string | null, scope: ViewEventScope | undefined): boolean {
   if (!scope) return true;
