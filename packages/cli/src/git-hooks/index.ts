@@ -231,6 +231,10 @@ function listDirectoryEntries(dir: string): string[] {
   }
 }
 
+function isPlainHookName(name: string): boolean {
+  return /^[A-Za-z0-9._-]+$/.test(name) && name !== "." && name !== "..";
+}
+
 function listHookNames(dir: string): string[] {
   let entries: string[];
   try {
@@ -240,6 +244,7 @@ function listHookNames(dir: string): string[] {
   }
   return entries
     .filter((name) => {
+      if (!isPlainHookName(name)) return false;
       if (name.startsWith(".") || name.endsWith(".sample")) return false;
       return isExecutableFile(path.join(dir, name));
     })
@@ -301,7 +306,10 @@ function readState(hooksDir: string): GitHooksState | null {
     const previousHooksPath = parsed.previousHooksPath;
     if (!(previousHooksPath === null || typeof previousHooksPath === "string")) return null;
     const forwardedRaw = parsed.forwardedHooks;
-    if (!Array.isArray(forwardedRaw) || forwardedRaw.some((entry) => typeof entry !== "string" || entry === "")) return null;
+    if (!Array.isArray(forwardedRaw)) return null;
+    const forwardedHooks = forwardedRaw.filter(
+      (entry): entry is string => typeof entry === "string" && isPlainHookName(entry),
+    );
     const chained = parsed.chainedHooksPath;
     if (chained !== undefined && chained !== null && typeof chained !== "string") return null;
     const wasLocal = parsed.previousHooksPathWasLocal;
@@ -311,7 +319,7 @@ function readState(hooksDir: string): GitHooksState | null {
       previousHooksPath,
       previousHooksPathWasLocal: wasLocal === true,
       chainedHooksPath: typeof chained === "string" ? chained : null,
-      forwardedHooks: [...forwardedRaw],
+      forwardedHooks,
     };
   } catch {
     return null;
@@ -351,9 +359,12 @@ function isGeneratedForwarderFile(filePath: string): boolean {
 }
 
 function ownedHookNames(hooksDir: string, state: GitHooksState | null): Set<string> {
-  const owned = new Set<string>([STATE_FILE, ...HOOK_NAMES, ...(state?.forwardedHooks ?? [])]);
+  const owned = new Set<string>([STATE_FILE, ...HOOK_NAMES]);
+  for (const name of state?.forwardedHooks ?? []) {
+    if (isPlainHookName(name)) owned.add(name);
+  }
   for (const name of listDirectoryEntries(hooksDir)) {
-    if (owned.has(name)) continue;
+    if (!isPlainHookName(name) || owned.has(name)) continue;
     if (isGeneratedForwarderFile(path.join(hooksDir, name))) owned.add(name);
   }
   return owned;
@@ -461,6 +472,7 @@ export function installGitHooks(repoRoot: string, options: GitHooksOptions = {})
         ensureDir(path.join(worktreeRoot, ".mstar"));
         ensureDir(hooksDir);
         for (const oldHook of oldState?.forwardedHooks ?? []) {
+          if (!isPlainHookName(oldHook)) continue;
           if ((HOOK_NAMES as readonly string[]).includes(oldHook) || forwardedHooks.includes(oldHook)) continue;
           removeTracked(path.join(hooksDir, oldHook), "forwarded hook");
         }
@@ -547,6 +559,7 @@ export function uninstallGitHooks(repoRoot: string, options: GitHooksOptions = {
     if (!existsSync(hooksDir)) continue;
     const owned = ownedByWorktree.get(worktreeRoot) ?? new Set<string>();
     for (const name of owned) {
+      if (!isPlainHookName(name)) continue;
       const filePath = path.join(hooksDir, name);
       assertNotSymlink(filePath, `${name} hook`);
       const stat = lstatIfExists(filePath);

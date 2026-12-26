@@ -418,7 +418,9 @@ find_match_in() {
 
 is_unlocked_path() {
   unlocked_staged=$1
-  unlocked_entry=$2
+  unlocked_entry=$(repo_relative_entry "$2")
+  while [ "\${unlocked_entry#./}" != "$unlocked_entry" ]; do unlocked_entry=\${unlocked_entry#./}; done
+  while [ "\${unlocked_entry%/}" != "$unlocked_entry" ] && [ "$unlocked_entry" != "/" ]; do unlocked_entry=\${unlocked_entry%/}; done
   unlocked_source=$3
   printf '%s\\n' "$unlocked_source" | while IFS= read -r unlocked_raw; do
     [ -n "$unlocked_raw" ] || continue
@@ -426,11 +428,22 @@ is_unlocked_path() {
     while [ "\${unlocked_rel#./}" != "$unlocked_rel" ]; do unlocked_rel=\${unlocked_rel#./}; done
     while [ "\${unlocked_rel%/}" != "$unlocked_rel" ] && [ "$unlocked_rel" != "/" ]; do unlocked_rel=\${unlocked_rel%/}; done
     [ -n "$unlocked_rel" ] || continue
+    allowed=0
     if [ "$unlocked_rel" = "$unlocked_staged" ] || [ "$unlocked_rel" = "$unlocked_entry" ]; then
+      allowed=1
+    else
+      case "$unlocked_rel" in
+        "$unlocked_entry"/*)
+          case "$unlocked_staged" in
+            "$unlocked_rel"/*) allowed=1 ;;
+          esac
+          ;;
+      esac
+    fi
+    if [ "$allowed" -eq 1 ]; then
       printf '%s\\n' yes
       break
     fi
-    case "$unlocked_staged" in "$unlocked_rel"/*) printf '%s\\n' yes; break ;; esac
   done
 }
 
