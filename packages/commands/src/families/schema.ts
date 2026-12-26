@@ -8,7 +8,7 @@ import { isMaintenanceTool } from "../tool-profiles.js";
 import { withNavigation, type NavigationScope } from "./navigation.js";
 import type { CommandDefinition, CommandEffect, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
 
-export type PayloadSchemaField = { name: string } & PayloadFieldSchema;
+type PayloadSchemaField = { name: string } & PayloadFieldSchema;
 export type PayloadSchemaQuery = {
   type: string;
   fields: PayloadSchemaField[];
@@ -78,7 +78,7 @@ function schemaScope(context: InvocationContext): NavigationScope {
   };
 }
 
-export type CommandSchemaSelector = Readonly<{
+type CommandSchemaSelector = Readonly<{
   command?: string;
   family?: string;
   type?: string;

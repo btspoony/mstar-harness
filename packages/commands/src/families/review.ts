@@ -22,7 +22,7 @@ const PROCESS_ACTIONS = [
   { action: "cleanup", verb: "worktree-cleanup" },
 ] as const satisfies readonly { action: string; verb: Verb }[];
 
-export type ReviewAction = "run" | "prepare" | (typeof PROCESS_ACTIONS)[number]["action"];
+type ReviewAction = "run" | "prepare" | (typeof PROCESS_ACTIONS)[number]["action"];
 
 export const idFor = (action: ReviewAction) => `review.${action}`;
 
