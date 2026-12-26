@@ -113,6 +113,7 @@ function diagnosticSummary(diagnostics: readonly RefusalDiagnostic[]) {
       ? `Rejected ${boundedFact(diagnostic.path)}: expected ${boundedFact(diagnostic.expected)}; received ${boundedFact(diagnostic.received)}`
       : boundedFact(diagnostic.message);
     // Reserve space for the counts/recovery pointer before adding any entry.
+    // see packages/commands/test/input-diagnostics.test.ts
     if (length + line.length + 1 > SUMMARY_LIMIT - 120) break;
     lines.push(line);
     length += line.length + 1;
@@ -124,7 +125,6 @@ function diagnosticSummary(diagnostics: readonly RefusalDiagnostic[]) {
 }
 
 
-/** The one layout owner for the recovery lines a refused message ends with. */
 function refusalSuffix(helpRoute: string, recovery: string | undefined, next?: string[][]): string {
   const lines = `\nHelp: ${helpRoute}${recovery === undefined ? "" : `\nRecovery: ${recovery}`}`;
   if (next === undefined || next.length === 0) return lines;

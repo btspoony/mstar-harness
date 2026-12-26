@@ -17,13 +17,6 @@ export type PayloadDescriptor = Readonly<{
   jsonSchema?: Readonly<Record<string, unknown>>;
 }>;
 
-export type CommandRequirementOwnership = "caller" | "derivable" | "unknown";
-
-export type CommandTokenKind = "root" | "workflow" | "plan" | "revision" | "none";
-
-export type CommandRequirementRoute = "cli" | "mcp";
-
-export type CommandRequirementAlternative = Readonly<{ name: string; whenTrue?: boolean }>;
 /**
  * One verified route-specific ownership fact for an input field, recorded by a
  * consumer that has checked how `route` obtains the value: `caller` fields are
@@ -32,6 +25,13 @@ export type CommandRequirementAlternative = Readonly<{ name: string; whenTrue?: 
  * schema's own `required` array remains the enforcement fact, `unknown` makes
  * no requiredness or omission claim, and an absent entry means unknown.
  */
+export type CommandRequirementOwnership = "caller" | "derivable" | "unknown";
+
+export type CommandTokenKind = "root" | "workflow" | "plan" | "revision" | "none";
+
+export type CommandRequirementRoute = "cli" | "mcp";
+
+export type CommandRequirementAlternative = Readonly<{ name: string; whenTrue?: boolean }>;
 export type CommandRequirementCardinality = "exactly-one" | "at-least-one" | "at-most-one";
 export type CommandRequirementPrimitive = string | boolean | number;
 
@@ -97,6 +97,7 @@ export interface CommandEffects {
    * and `plugin list` subprocesses). `null` = not installed / not detectable;
    * an unset hook degrades to the same `null`, so the doctor note builder is
    * the single place that formats every outcome.
+   * see packages/cli/src/plugin-version-alignment.ts (detectInstalledPluginVersion)
    */
   detectPluginVersion?(request: { target: string; scope: string }): string | null;
 }
@@ -105,12 +106,9 @@ export interface InvocationContext {
   readonly cwd: string;
   readonly controlRoot: string | null;
   /**
-   * The explicit `mstar mcp --harness <absolute path>` pin, when the server was
-   * mounted with one. `controlRoot` is the admission default for commands that
-   * declare a per-call `harness`; this field carries the same pin as the exact
-   * harness dir so a command that owns root placement (e.g. `harness.scaffold`)
-   * can target it verbatim instead of re-discovering a root from `cwd`.
-   * Unpinned MCP servers and the CLI probe never set it.
+   * Superseded connection pin: `mstar mcp --harness` and `MSTAR_HARNESS_DIR`
+   * were retired on 2026-11-20, and no transport sets this field.
+   * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
    */
   readonly harnessPin?: string;
   /**
@@ -119,7 +117,8 @@ export interface InvocationContext {
    * nothing about the caller's. Absent everywhere else, including the CLI,
    * whose `cwd` is the directory the caller ran the command from. A command
    * that would default a path input from it, or take the checkout itself as its
-   * subject, refuses instead (`launch-workspace.ts`).
+   * subject, refuses instead.
+   * see packages/commands/src/families/launch-workspace.ts
    */
   readonly launchDirectory?: true;
   readonly host?: string;
@@ -130,10 +129,11 @@ export interface InvocationContext {
    * `MSTAR_EXECUTION_IDENTITY` (`session.run` and the managed host gates write
    * it), already validated as one §3.1 tuple. It is an attribution/scope fact
    * only: the engine's own live-binding and owner checks still decide, and the
-   * tuple's declared `workflowId`/`role`/`planId` constrain which request the
-   * identity may address — it is never itself a credential and never authorizes
-   * a scope other than the one it declares. Absent on the flag and ambient
-   * environment routes, whose identity carries no scope transport.
+   * tuple's declared `workflowId`/`role` constrain which request the identity
+   * may address — it is never itself a credential and never authorizes a scope
+   * other than the one it declares. Absent on the flag and ambient session-id
+   * routes, whose identity carries no scope transport.
+   * see packages/engine/src/kernel/session-identity.ts
    */
   readonly executionIdentity?: ExecutionIdentity;
   /**
@@ -143,6 +143,7 @@ export interface InvocationContext {
    * fail-closed fact only — it can only cause a `coordination.leaf-seat`
    * refusal, never grant anything — and an env channel's inherent limit stands:
    * a leaf that strips the marker from its own environment is not distinguishable.
+   * see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity)
    */
   readonly leafSeat?: true;
   readonly versions: SurfaceVersions;

@@ -11,6 +11,7 @@
  * redacted scalar — never a submitted value verbatim. Central admission and any
  * family that decodes its own input consume this same implementation instead of
  * hand-rolling a second, lossy normalization.
+ * see packages/commands/test/input-diagnostics.test.ts
  */
 import { redactSecrets } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
@@ -41,6 +42,7 @@ export function safeReceivedValue(value: unknown): string {
  * Sanitize both messages and paths against secret-shaped strings anywhere in
  * the submitted input, including object keys quoted by strict-object issues.
  * Numeric/boolean scalars cannot contain secrets and need no redactor pass.
+ * see packages/commands/test/input-diagnostics.test.ts
  */
 function issueMessageSanitizer(input: unknown): (message: string) => string {
   const replacements: Record<string, string> = {};
