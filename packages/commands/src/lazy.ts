@@ -79,6 +79,7 @@ export const commandFamilyLoaders = {
   },
   dashboard: async () => wrapDefinitions((await import("./families/dashboard.js")).getDashboardCommandDefinitions()),
   view: async () => wrapDefinitions((await import("./families/view.js")).getViewCommandDefinitions()),
+  artifact: async () => wrapDefinitions((await import("./families/artifact.js")).getArtifactCommandDefinitions()),
 } as const;
 
 export type CommandFamily = keyof typeof commandFamilyLoaders;
@@ -110,6 +111,7 @@ export const commandFamilyTokens: Readonly<Record<CommandFamily, readonly string
   local: ["doctor", "harness", "host"],
   dashboard: ["dashboard"],
   view: ["view"],
+  artifact: ["artifact"],
 };
 
 /** Every family that declares the invoked top-level token; empty for a token no family claims. */

@@ -587,6 +587,24 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     recovery: { registrationId: "view.harness-unavailable" },
     testSelector: "packages/commands/test/view.test.ts::view.decide refuses without a harness root and enforces exact bundle boundaries",
   },
+  {
+    id: "artifact.pack",
+    risk: "destructive-or-privileged",
+    owner: "pm",
+    trigger: "packs anchor, evidence, owner-decision and tamper-lock inputs into a new portable artifact bundle",
+    protectedRisk: "an existing bundle directory or archive overwritten, or a symlink or escaping input path admitted into the portable bundle",
+    recovery: { registrationId: "artifact.bundle-refused" },
+    testSelector: "packages/commands/test/artifact.test.ts::pack and unpack refuse existing output with artifact.bundle-refused and recovery",
+  },
+  {
+    id: "artifact.unpack",
+    risk: "destructive-or-privileged",
+    owner: "pm",
+    trigger: "unpacks a verified portable artifact bundle into a fresh output directory",
+    protectedRisk: "an existing non-empty output directory overwritten, or an archive path escaping the output root written to disk",
+    recovery: { registrationId: "artifact.bundle-refused" },
+    testSelector: "packages/commands/test/artifact.test.ts::pack and unpack refuse existing output with artifact.bundle-refused and recovery",
+  },
 ];
 
 /**
@@ -645,6 +663,7 @@ const READS: readonly string[] = [
   "harness.report",
   "view.decisions",
   "view.list",
+  "artifact.verify",
   "schema",
 ];
 

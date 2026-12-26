@@ -43,6 +43,9 @@ export const MAINTENANCE_TOOL_PROFILE: readonly string[] = [
   "issue-sync.ingest",
   "roles.validate",
   "host.plugin",
+  "artifact.pack",
+  "artifact.verify",
+  "artifact.unpack",
 ];
 
 /**

@@ -499,6 +499,30 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  "artifact.bundle-refused": {
+    "artifact-bundle": async (state) => {
+      const anchor = join(state.scratch, "artifact-anchor");
+      mkdirSync(anchor, { recursive: true });
+      writeFileSync(join(anchor, "goal-contract.md"), "# Goal contract\n\nmatrix fixture\n");
+      const out = join(state.root, "artifact-out");
+      mkdirSync(out, { recursive: true });
+      writeFileSync(join(out, "existing.txt"), "occupied\n");
+      const args = ["artifact", "pack", "--out", out, "--role", "owner-full", "--anchor", anchor];
+      const carrier = cli(args, state.root);
+      return {
+        carrier, seen: carrier.code === "artifact.bundle-refused",
+        facts: { "<path>": out },
+        // The terminal action publishes no automatic argv; the operator resolves the
+        // named conflict themselves. The fixture simulates that fix (removing the
+        // occupied output) and reruns pack to prove the condition clears.
+        // see docs/specs/architecture/agent-navigation.md
+        cleared: () => {
+          rmSync(out, { recursive: true, force: true });
+          return cli(args, state.root).status === "ok";
+        },
+      };
+    },
+  },
   "path.harness-not-found": {
     "harness-dir": async (state) => {
       const carrier = cli(["harness", "paths", state.scratch], state.root);

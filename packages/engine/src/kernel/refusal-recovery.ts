@@ -93,6 +93,7 @@ export const RECOVERY_INTENTS = [
   "collab.cutover-conflict",
   "collab.cutover-required",
   "store.restore-without-authority",
+  "artifact.bundle-retry",
 ] as const;
 
 export type RecoveryIntent = (typeof RECOVERY_INTENTS)[number];
@@ -273,6 +274,9 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // not to initialize or migrate it again.
   // see packages/commands/src/families/store.ts (store init)
   sharedGuard("store.already-exists", "packages/commands/src/families/store.ts", "store-exists", "input.correct"),
+  // A bundle refusal names an input conflict the caller resolves; no automatic argv applies to every cause.
+  // see packages/commands/src/families/artifact.ts (bundleRefused)
+  sharedGuard("artifact.bundle-refused", "packages/commands/src/families/artifact.ts", "artifact-bundle", "artifact.bundle-retry"),
   // Path resolution from outside any harness names the directory it searched;
   // the repair is the same resolution pointed at the harness checkout.
   // see packages/commands/src/families/local.ts (resolveHarnessPaths)

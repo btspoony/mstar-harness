@@ -260,6 +260,13 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // backup first: `store backup` needs that authority, so its own retry is the same
   // refusal. The lawful step is to re-establish the lane from its recorded backup.
   // see packages/engine/src/application/store-activation.ts (backupRepositoryStores)
+  // An artifact refusal names an input conflict the caller fixes directly; no
+  // automatic argv fits every cause, so the repair stays caller-decided.
+  // see packages/commands/src/families/artifact.ts (bundleRefused)
+  "artifact.bundle-retry": () => ({
+    action: { kind: "terminal", reason: "caller-decides" },
+    prose: "Fix the named input conflict, then rerun the refused artifact command.",
+  }),
   "store.restore-without-authority": () => ({
     action: { kind: "terminal", reason: "collaboration-authority-absent" },
     prose: "No collaboration authority exists in this checkout, so no backup can be taken and the refused restore cannot be retried as-is. Restore the recorded repository backup with mstar store collaboration restore --harness <abs> --backup <abs-manifest> --operator <name> --attestation <abs-json> from the release that published it, or initialize a fresh lane with mstar store upgrade --operator <name> --harness <abs> when the recorded backup is intentionally abandoned.",

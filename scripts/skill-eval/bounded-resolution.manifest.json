@@ -1664,6 +1664,15 @@
       },
       "view.decide": {
         "excluded": "CLI-only owner decision append command; deterministic coverage lives in packages/commands/test/view.test.ts"
+      },
+      "artifact.pack": {
+        "excluded": "deterministic filesystem bundle packing coverage lives in packages/engine/test/artifact-bundle.test.ts, packages/commands/test/artifact.test.ts, and packages/cli/test/artifact-cli.test.ts"
+      },
+      "artifact.verify": {
+        "excluded": "deterministic filesystem bundle verification coverage lives in packages/engine/test/artifact-bundle.test.ts, packages/commands/test/artifact.test.ts, and packages/cli/test/artifact-cli.test.ts"
+      },
+      "artifact.unpack": {
+        "excluded": "deterministic filesystem bundle unpacking coverage lives in packages/engine/test/artifact-bundle.test.ts, packages/commands/test/artifact.test.ts, and packages/cli/test/artifact-cli.test.ts"
       }
     },
     "slashDispositions": {

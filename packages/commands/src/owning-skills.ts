@@ -5,6 +5,7 @@
  */
 
 const FAMILY_OWNING_SKILL: Readonly<Record<string, string>> = {
+  artifact: "mstar-artifacts",
   persist: "mstar-artifacts",
   workflow: "mstar-artifacts",
   issue: "mstar-collaboration",

@@ -99,6 +99,9 @@ const ROOT_FREE_COMMANDS: ReadonlySet<string> = new Set([
   "session.origin",
   "sdd.checkpoint",
   "sdd.resume",
+  "artifact.pack",
+  "artifact.verify",
+  "artifact.unpack",
 ]);
 
 /**

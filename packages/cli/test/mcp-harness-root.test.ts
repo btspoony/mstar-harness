@@ -815,6 +815,9 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "view.list": "root",
   "view.decisions": "root",
   "view.decide": "root",
+  "artifact.pack": "none",
+  "artifact.verify": "none",
+  "artifact.unpack": "none",
   "schema": "none",
 };
 
@@ -878,6 +881,9 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
   "pr.checks": { args: { pr: "1" }, subject: "the pull request whose checks are read" },
   "pr.merge-gate": { args: { pr: "1" }, subject: "the pull request whose review threads are read" },
   "session.origin": null,
+  "artifact.pack": { args: { out: "bundle" }, subject: "the output bundle path" },
+  "artifact.verify": { args: { bundle: "bundle" }, subject: "the bundle path to verify" },
+  "artifact.unpack": { args: { bundle: "bundle", out: "out" }, subject: "the bundle path to unpack" },
   "harness.init": { args: {}, subject: "the scaffold root" },
   "harness.paths": { args: {}, subject: "the start directory" },
   "doctor": { args: { target: "omp" }, subject: "the project root this diagnosis reads" },

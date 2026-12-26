@@ -38,6 +38,10 @@
       "types": "./dist/domains/view/index.d.ts",
       "default": "./dist/domains/view/index.js"
     },
+    "./artifact": {
+      "types": "./dist/domains/artifact/index.d.ts",
+      "default": "./dist/domains/artifact/index.js"
+    },
     "./application": {
       "types": "./dist/application/index.d.ts",
       "default": "./dist/application/index.js"
