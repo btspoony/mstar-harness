@@ -157,7 +157,6 @@ function startBuiltDashboard(bundle: string, cwd: string, env: NodeJS.ProcessEnv
   const { promise: ready, resolve, reject } = Promise.withResolvers<string>();
   let buffer = "";
   let output = "";
-  // why: the startup deadline guards an external child process, so fake timers cannot drive it.
   const timer = setTimeout(() => reject(new Error(`dashboard startup timed out; output: ${output}`)), 10_000);
   const fail = (error: Error) => {
     clearTimeout(timer);
@@ -204,7 +203,6 @@ async function stopChild(child: ChildProcess): Promise<string | null> {
   }
   child.kill("SIGTERM");
   const { promise, resolve } = Promise.withResolvers<string | null>();
-  // why: the shutdown deadline guards an external child process, so fake timers cannot drive it.
   const timer = setTimeout(() => resolve("timeout"), 10_000);
   child.once("exit", (code) => {
     clearTimeout(timer);

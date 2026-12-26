@@ -198,7 +198,7 @@ describe("DataTable — the collapse rule", () => {
     );
 
   test("secondary columns are marked in the header and the body alike", () => {
-    expect(tableHtml().match(/data-ms-col="secondary"/g)?.length).toBe(4); // 2 columns × (th + td)
+    expect(tableHtml().match(/data-ms-col="secondary"/g)?.length).toBe(4);
   });
 
   test("the collapsed row keeps the primary cell and grows a meta line from the same data", () => {
@@ -210,7 +210,7 @@ describe("DataTable — the collapse rule", () => {
   test("the second line lives in the record's first cell, as the prototype draws it", () => {
     const html = tableHtml({ meta: (row) => row.project });
     expect(html).toContain('class="row-meta"');
-    expect(html.match(/<tr/g)?.length).toBe(rows.length + 1); // one row per record + header
+    expect(html.match(/<tr/g)?.length).toBe(rows.length + 1);
     expect(html).not.toContain("data-ms-row-meta-row");
     expect(html).not.toContain("colspan");
   });

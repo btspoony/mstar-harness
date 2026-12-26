@@ -54,7 +54,6 @@ describe("the two dictionaries declare the same key set", () => {
   });
 
   test("every template function produces copy, not an empty string", () => {
-    // Called with representative arguments; the narrowest shared signature.
     const probes: Array<[string, () => string]> = [
       ["overview.milestonesSummary", () => en.overview.milestonesSummary(3, 4)],
       ["issues.resultSummary", () => en.issues.resultSummary(26)],
@@ -97,7 +96,6 @@ describe("enum values, ids, paths and timestamps stay literal", () => {
   ];
 
   test("no dictionary value is exactly an enum literal", () => {
-    // Board tally labels are the exception: the prototype prints `9 open 4 resolved`.
     const counterLabels = ["milestones.countLabels.open", "milestones.countLabels.resolved"];
     for (const { tree } of LOCALIZED) {
       expect(offendersIn(tree, (key, value) => LITERALS.includes(value.trim()) && !counterLabels.includes(key))).toEqual([]);
@@ -149,8 +147,6 @@ describe("no key exists for a fact IA §8 marks not-rendered", () => {
     "external", "provider-link", "roadmap",
   ];
 
-  // Kept §8 facts whose key name shares a removed-surface word (count, labels,
-  // source/provenance/relation fields the prototype draws, and the row revision).
   const issueDetailKeys = (keys: readonly string[]): string[] => keys.map((key) => `issueDetail.${key}`);
   const KEPT_DESPITE_THE_WORD = new Set([
     ...issueDetailKeys(["fields.occurrences", "occurrenceCount"]),
@@ -172,7 +168,6 @@ describe("no key exists for a fact IA §8 marks not-rendered", () => {
 
   test("no key name in either dictionary names a removed surface", () => {
     for (const { tree } of LOCALIZED) {
-      // Matched per key segment so `workflows` is not a `flow` match.
       expect(offendersIn(tree, (key) =>
         !KEPT_DESPITE_THE_WORD.has(key) &&
         key.toLowerCase().split(".").some((segment) =>
@@ -182,7 +177,6 @@ describe("no key exists for a fact IA §8 marks not-rendered", () => {
   });
 
   test("the copy itself never promises a surface that does not exist", () => {
-    // D26: no checklist-step phrasing the read model cannot answer.
     for (const { locale, tree } of LOCALIZED) {
       const forbidden = locale === "en" ? [/first uncompleted/i, /next step/i] : [/未完成的第/];
       expect(offendersIn(tree, (_key, value) => forbidden.some((pattern) => pattern.test(value)))).toEqual([]);

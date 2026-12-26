@@ -146,7 +146,6 @@ describe("tokens.css — light/dark role parity", () => {
 describe("tokens.css — declaration is consumed or claimed", () => {
   test("every declared token is consumed by package CSS or claimed by a later task", () => {
     const declared = names(lightTokens);
-    // The token sheet counts as a consumer of composed tokens.
     const consumers = packageCssFiles().map(read).join("\n");
     const claimed = Object.keys(CONSUMED_BY_LATER_TASK);
     const unconsumed = declared.filter(
@@ -219,8 +218,6 @@ function toneValues(selector: string): Record<string, string> {
   return tones;
 }
 
-// Prototype pairs below the 3 L* floor keep their floor, and may never get worse.
-// Keys are unordered tone pairs because rank direction differs by scheme.
 const KNOWN_CROWDED: Record<string, Record<string, number>> = {
   light: { "danger|purple": 2.76, "success|warning": 0.66 },
   dark: { "danger|purple": 1.01, "purple|success": 2.19, "success|warning": 2.64 },
@@ -382,7 +379,6 @@ describe("DESIGN.md and tokens.css are one document", () => {
 
   test("DESIGN.md documents the container layout constants the CSS uses", () => {
     const md = read(DESIGN_PATH);
-    // Container queries cannot read custom properties, so the floors are shared constants.
     const constants = /\/\* Layout constants[\s\S]*?\*\//.exec(tokensCss);
     expect(constants).not.toBeNull();
     for (const px of ["900", "620", "480", "300", "220"]) {

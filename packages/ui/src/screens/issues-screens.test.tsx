@@ -217,7 +217,6 @@ describe("Issues — the list facts of §8.2", () => {
     for (const marker of ["51–100 of 120", "Previous", "Next"]) expect(html).toContain(marker);
   });
 
-  // Counted per button, not as a total: the filter bar's "clear" is disabled too.
   test.each([
     { name: "first page", total: 120, offset: 0, range: "1–50 of 120", prev: true, next: false },
     { name: "middle page", total: 120, offset: 50, range: "51–100 of 120", prev: false, next: false },
@@ -417,7 +416,6 @@ describe("IssueDetail — NEGATIVE: what §8.1 removed", () => {
 });
 
 describe("IssueDetail — the record read: null is absent, a failed read is unavailable", () => {
-  // A null payload is absent; a failed read has no generation and states its cause.
   test.each([
     { name: "null record", record: null, generation: 7 as number | null, failed: false, present: ['data-ms-absence="absent"'], absent: ['data-ms-absence="unavailable"'] },
     { name: "failed read", record: detail(), generation: 7 as number | null, failed: true, present: ['data-ms-absence="unavailable"', "this issue could not be read"], absent: [] as string[] },
