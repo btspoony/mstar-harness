@@ -42,3 +42,4 @@ export const activationAttestationDocumentSchema = z.object({
     state: z.enum(Object.keys(SESSION_STATES) as [string, ...string[]]),
   }).strict()),
 }).strict().describe(activationAttestationDocumentConstraints.map(({ path, rule }) => `${path}: ${rule}`).join(" "));
+
