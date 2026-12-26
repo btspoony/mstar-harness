@@ -1,7 +1,6 @@
-/** see packages/dsh/tests/panel-milestone-write.spec.ts - The milestone write channel (the dashboard alignment change, Task 4, contract C1): the four write invocations — add, update, assign/unassign and remove — ride the panel's own typert service, call the engine verbs with the observed store revision, and answer `{ ok, receipt }` or the engine's own refusal verbatim. Removal's emptiness rule is the engine's (`milestone.not-empty`), so the attempt is made and the refusal passed through. No test pins this workspace's revision: every expected revision is read through the panel's own `overview` view first (contract C2). */
+/** see packages/dsh/src/panel/panel-snapshot-endpoint.ts */
 
 import { afterEach, describe, expect, it } from 'bun:test'
-import { rm } from 'node:fs/promises'
 import { bootApp, seedOpenIssue, seedStore, type BootResult } from './harness.ts'
 import { stubGateway } from './gateway-stub.ts'
 import {
@@ -9,15 +8,22 @@ import {
   type MstarPanelSnapshotConnection,
 } from '../src/client/panel/panel-snapshot-client.ts'
 import type { ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection/client'
-import { assignableWalkOffset, assignableWalkStep, createMilestoneWrites, initialAssignableWalk, writeOperationIds } from '../src/client/panel/panel-shell.tsx'
+import {
+  assignableWalkOffset,
+  assignableWalkStep,
+  createMilestoneWrites,
+  initialAssignableWalk,
+  writeOperationIds,
+} from '../src/client/panel/panel-shell.tsx'
+import { OnceReader } from '../src/client/panel/once-reader.ts'
 import { withCollaborationWrite } from '@mstar-harness/engine/kernel'
 import { createMilestoneDraftStore, milestoneDraftTargetKey } from '@mstar-harness/ui'
 import {
   PANEL_SNAPSHOT_SERVICE,
   mstarMilestoneAddInvocation,
-  mstarMilestoneUpdateInvocation,
   mstarMilestoneAssignInvocation,
   mstarMilestoneRemoveInvocation,
+  mstarMilestoneUpdateInvocation,
   type MilestoneWriteResult,
 } from '../src/panel/panel-snapshot-endpoint.ts'
 import {
@@ -34,12 +40,10 @@ import {
 } from '../src/engine-status-wire.ts'
 
 let booted: BootResult | undefined
-const roots: string[] = []
 
 afterEach(async () => {
   await booted?.dispose()
   booted = undefined
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
 interface WriteEndpoint {
@@ -78,20 +82,18 @@ interface WriteEndpoint {
   ): Promise<{ kind: string; envelope?: { storeRevision: number; data: unknown } }>
 }
 
+interface RollupMilestone {
+  milestoneId: string
+  name: string
+  status: string
+  ordinal: number
+  effortSessions: number | null
+}
+
 function endpointOf(app: BootResult): WriteEndpoint {
   const service = app.ctx.get(PANEL_SNAPSHOT_SERVICE) as WriteEndpoint | undefined
   if (service === undefined) throw new Error('panel-snapshot service not registered')
   return service
-}
-
-/**
- * Attach one issue to a milestone directly in the store, so the removal suite
- * holds a non-empty milestone without depending on the assign CHANNEL.
- */
-async function assignDirectly(harnessDir: string, milestoneId: string | null, issueId: string): Promise<void> {
-  await withCollaborationWrite({ harnessDir }, ({ db }) => {
-    db.prepare('update issues set milestone_id=? where id=?').run(milestoneId, issueId)
-  })
 }
 
 function liveSession(app: BootResult, id: string, cwd: string): void {
@@ -100,24 +102,17 @@ function liveSession(app: BootResult, id: string, cwd: string): void {
   sessions.register({ id, header: { cwd }, seq: 0 })
 }
 
-/** The observed store revision, read the way the panel reads it (contract C2). */
-async function observedRevision(endpoint: WriteEndpoint, sessionId: string, cwd: string): Promise<number> {
+async function assignDirectly(harnessDir: string, milestoneId: string | null, issueId: string): Promise<void> {
+  await withCollaborationWrite({ harnessDir }, ({ db }) => {
+    db.prepare('update issues set milestone_id=? where id=?').run(milestoneId, issueId)
+  })
+}
+
+async function overviewOf(endpoint: WriteEndpoint, sessionId: string, cwd: string) {
   const read = await endpoint.dashboardView(sessionId, cwd, 'overview')
+  expect(read.kind).toBe('ok')
   if (read.kind !== 'ok' || read.envelope === undefined) throw new Error('overview read failed in fixture')
-  return read.envelope.storeRevision
-}
-
-interface RollupMilestone {
-  milestoneId: string
-  name: string
-  status: string
-  effortSessions: number | null
-}
-
-async function milestoneRollup(endpoint: WriteEndpoint, sessionId: string, cwd: string): Promise<RollupMilestone[]> {
-  const read = await endpoint.dashboardView(sessionId, cwd, 'overview')
-  if (read.envelope === undefined) throw new Error('overview read failed in fixture')
-  return (read.envelope.data as { milestones: { data: { milestones: RollupMilestone[] } } }).milestones.data.milestones
+  return read.envelope
 }
 
 function serviceConnection(service: WriteEndpoint): MstarPanelSnapshotConnection {
@@ -148,62 +143,113 @@ function serviceConnection(service: WriteEndpoint): MstarPanelSnapshotConnection
   }
 }
 
-describe('milestone write descriptors', () => {
-  it('registers one invocation per verb on the panel service and namespace', () => {
-    for (const [descriptor, method, endpoint] of [
-      [mstarMilestoneAddInvocation(), MSTAR_MILESTONE_ADD_METHOD, MILESTONE_ADD_ENDPOINT],
-      [mstarMilestoneUpdateInvocation(), MSTAR_MILESTONE_UPDATE_METHOD, MILESTONE_UPDATE_ENDPOINT],
-      [mstarMilestoneAssignInvocation(), MSTAR_MILESTONE_ASSIGN_METHOD, MILESTONE_ASSIGN_ENDPOINT],
-      [mstarMilestoneRemoveInvocation(), MSTAR_MILESTONE_REMOVE_METHOD, MILESTONE_REMOVE_ENDPOINT],
-    ] as const) {
-      expect(descriptor).toMatchObject({
-        service: PANEL_SNAPSHOT_SERVICE,
-        namespace: MSTAR_PANEL_SNAPSHOT_NAMESPACE,
-        method,
-        invocation: { kind: 'direct' },
-        result: { mode: 'src-json' },
-      })
-      expect(`${descriptor.namespace}/${descriptor.method}`).toBe(endpoint)
+async function bootWithStore(sessionId: string) {
+  const app = (booted = await bootApp({ sessionsService: 'fake', harnessDir: null }))
+  await seedStore(app.harnessDir)
+  liveSession(app, sessionId, app.root)
+  const endpoint = endpointOf(app)
+  const rev = async () => (await overviewOf(endpoint, sessionId, app.root)).storeRevision
+  const rollup = async () =>
+    ((await overviewOf(endpoint, sessionId, app.root)).data as { milestones: { data: { milestones: RollupMilestone[] } } })
+      .milestones.data.milestones
+  const add = async (
+    input: { name: string; effortSessions: number | null; ordinal: number },
+    operationId: string,
+    expectedStoreRevision?: number,
+  ) =>
+    endpoint.milestoneAdd(sessionId, app.root, input, {
+      operationId,
+      expectedStoreRevision: expectedStoreRevision ?? (await rev()),
+    })
+  const seedMilestone = async (name: string, effortSessions: number | null, ordinal = 0, operationId = 'op-seed') => {
+    const created = await add({ name, effortSessions, ordinal }, operationId)
+    expect(created.ok).toBe(true)
+    if (!created.ok) throw new Error('unreachable')
+    return created.receipt as { milestoneId: string; changed: boolean; storeRevision: number }
+  }
+  const channelAt = (
+    expectedStoreRevision: number,
+    opts: { onAccepted?: (target: string) => void; onReload?: () => void } = {},
+  ) => {
+    const states: { busy: boolean; refusal: string | null }[] = []
+    const reloads: number[] = []
+    const channel = createMilestoneWrites({
+      client: new MstarPanelSnapshotClient(serviceConnection(endpoint)),
+      sessionId,
+      cwd: app.root,
+      expectedStoreRevision,
+      reload: () => {
+        reloads.push(1)
+        opts.onReload?.()
+      },
+      onState: (state) => states.push(state),
+      ids: writeOperationIds<{ expectedStoreRevision: number }>(),
+      ...(opts.onAccepted === undefined ? {} : { onAccepted: opts.onAccepted }),
+    })
+    return {
+      channel,
+      reloads,
+      settle: async () => {
+        for (let i = 0; i < 100 && states[states.length - 1]?.busy !== false; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        }
+        expect(states[states.length - 1]?.busy).toBe(false)
+      },
     }
+  }
+  return { app, endpoint, rev, rollup, add, seedMilestone, channelAt }
+}
+
+const deterministicIds = () => {
+  let next = 0
+  return () => `op-${++next}`
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+describe('milestone write descriptors', () => {
+  it.each([
+    ['add', mstarMilestoneAddInvocation(), MSTAR_MILESTONE_ADD_METHOD, MILESTONE_ADD_ENDPOINT],
+    ['update', mstarMilestoneUpdateInvocation(), MSTAR_MILESTONE_UPDATE_METHOD, MILESTONE_UPDATE_ENDPOINT],
+    ['assign', mstarMilestoneAssignInvocation(), MSTAR_MILESTONE_ASSIGN_METHOD, MILESTONE_ASSIGN_ENDPOINT],
+    ['remove', mstarMilestoneRemoveInvocation(), MSTAR_MILESTONE_REMOVE_METHOD, MILESTONE_REMOVE_ENDPOINT],
+  ] as const)('registers %s on the panel service and namespace', (_verb, descriptor, method, endpoint) => {
+    expect(descriptor).toMatchObject({
+      service: PANEL_SNAPSHOT_SERVICE,
+      namespace: MSTAR_PANEL_SNAPSHOT_NAMESPACE,
+      method,
+      invocation: { kind: 'direct' },
+      result: { mode: 'src-json' },
+    })
+    expect(`${descriptor.namespace}/${descriptor.method}`).toBe(endpoint)
   })
 })
 
 describe('the C1 retry policy — one id AND request per logical write', () => {
-  const deterministic = () => {
-    let next = 0
-    return () => `op-${++next}`
-  }
-  const request = (expectedStoreRevision: number) => ({ expectedStoreRevision })
+  const req = (expectedStoreRevision: number) => ({ expectedStoreRevision })
 
-  it('reuses the id and the ORIGINAL request for the same write, mints both for a different one', () => {
-    const ids = writeOperationIds<{ expectedStoreRevision: number }>(deterministic())
-    const first = ids.for('add:Milestone::0', request(7))
-    // An ambiguous retry of the SAME logical write: same id, and — the part the
-    // engine hashes — the same expectedStoreRevision.
-    expect(ids.for('add:Milestone::0', request(9))).toEqual(first)
-    expect(ids.for('add:Milestone::0', request(9)).request.expectedStoreRevision).toBe(7)
-    expect(ids.for('add:Other::1', request(7)).operationId).not.toBe(first.operationId)
+  it('reuses the id and original request for the same write, mints both for a different one', () => {
+    const ids = writeOperationIds<{ expectedStoreRevision: number }>(deterministicIds())
+    const first = ids.for('add:Milestone::0', req(7))
+    expect(ids.for('add:Milestone::0', req(9))).toEqual(first)
+    expect(ids.for('add:Milestone::0', req(9)).request.expectedStoreRevision).toBe(7)
+    expect(ids.for('add:Other::1', req(7)).operationId).not.toBe(first.operationId)
   })
 
   it('a terminal answer settles the write, so the next attempt is a new intent', () => {
-    const ids = writeOperationIds<{ expectedStoreRevision: number }>(deterministic())
-    const first = ids.for('remove:m-1', request(7))
+    const ids = writeOperationIds<{ expectedStoreRevision: number }>(deterministicIds())
+    const first = ids.for('remove:m-1', req(7))
     ids.settled()
-    // A refusal the store made (not a transport failure) ends the logical write:
-    // retrying it later must be a new request, not a replay of a judged one.
-    expect(ids.for('remove:m-1', request(9))).not.toEqual(first)
+    expect(ids.for('remove:m-1', req(9))).not.toEqual(first)
   })
 })
 
 describe('the write CHANNEL retries a transport-ambiguous write with the SAME operationId', () => {
   it('reuses the id across the ambiguous retry; a different write gets a fresh one', async () => {
-    // First milestoneAdd answers like the 5s deadline abort (transport-error, the
-    // engine may or may not have committed); the retry of the same logical write
-    // succeeds. The stub records every request payload.
     let milestoneAddCalls = 0
     const gateway = stubGateway()
     gateway.replyWith((_sessionId, _cwd, payload) => {
-      const request = (payload as { args: { input: { name: string }; endpoint?: unknown } }).args
+      const request = (payload as { args: { input: { name: string } } }).args
       if (request.input.name === 'Milestone one') {
         milestoneAddCalls += 1
         return milestoneAddCalls === 1
@@ -212,87 +258,61 @@ describe('the write CHANNEL retries a transport-ambiguous write with the SAME op
       }
       return { ok: true, value: { ok: true, receipt: { milestoneId: 'm-2', changed: true, storeRevision: 10 } } }
     })
-    const client = new MstarPanelSnapshotClient(gateway.connection)
     let minted = 0
-    const ids = writeOperationIds<{ expectedStoreRevision: number }>(() => `op-logical-${++minted}`)
     const refusals: Array<string | null> = []
     const reloads: number[] = []
     const channel = createMilestoneWrites({
-      client,
+      client: new MstarPanelSnapshotClient(gateway.connection),
       sessionId: 's-1',
       cwd: '/proj',
       expectedStoreRevision: 7,
       reload: () => reloads.push(reloads.length + 1),
       onState: (state) => refusals.push(state.refusal),
-      ids,
+      ids: writeOperationIds<{ expectedStoreRevision: number }>(() => `op-logical-${++minted}`),
     })
 
-    // The ambiguous attempt, then the user's retry of the SAME logical write.
     channel.create({ name: 'Milestone one', effortSessions: null, ordinal: 0 })
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await tick()
     channel.create({ name: 'Milestone one', effortSessions: null, ordinal: 0 })
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await tick()
 
     const adds = gateway.calls.filter((call) => call.endpoint === MILESTONE_ADD_ENDPOINT)
     expect(adds).toHaveLength(2)
-    const firstId = (adds[0]!.payload as { args: { mutation: { operationId: string } } }).args.mutation.operationId
-    const retryId = (adds[1]!.payload as { args: { mutation: { operationId: string } } }).args.mutation.operationId
-    // THE contract: the ambiguous retry carries the SAME operationId AND the same
-    // expectedStoreRevision, so the engine replays its recorded receipt (a new
-    // revision would hash differently and answer store.operation-conflict).
-    expect(firstId).toBe('op-logical-1')
-    expect(retryId).toBe(firstId)
-    const revisions = adds.map(
-      (call) => (call.payload as { args: { mutation: { expectedStoreRevision: number } } }).args.mutation.expectedStoreRevision,
-    )
-    expect(revisions).toEqual([7, 7])
-    // And the ambiguous failure did NOT reload the read: refreshing the revision is
-    // what would make the retry a different request (Greptile 4).
+    const idOf = (i: number) =>
+      (adds[i]!.payload as { args: { mutation: { operationId: string } } }).args.mutation.operationId
+    const revOf = (call: (typeof adds)[number]) =>
+      (call.payload as { args: { mutation: { expectedStoreRevision: number } } }).args.mutation.expectedStoreRevision
+    expect(idOf(0)).toBe('op-logical-1')
+    expect(idOf(1)).toBe(idOf(0))
+    expect(adds.map(revOf)).toEqual([7, 7])
     expect(reloads).toHaveLength(1)
-    // The transport failure surfaced as the refusal, and the successful retry cleared it.
     const stated = refusals.filter((value): value is string => value !== null)
     expect(stated).toHaveLength(1)
     expect(stated[0]).toContain('timeout')
 
-    // A DIFFERENT logical write is a new intent: fresh id, because the previous
-    // write settled on success.
     channel.create({ name: 'Another milestone', effortSessions: null, ordinal: 1 })
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await tick()
     const thirdId = (
       gateway.calls.filter((call) => call.endpoint === MILESTONE_ADD_ENDPOINT)[2]!.payload as {
         args: { mutation: { operationId: string } }
       }
     ).args.mutation.operationId
-    expect(thirdId).not.toBe(firstId)
+    expect(thirdId).not.toBe(idOf(0))
   })
 })
 
 describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revision', () => {
   it('creates a milestone, then refuses a stale-revision update verbatim', async () => {
-    const app = (booted = await bootApp({ sessionsService: 'fake', harnessDir: null }))
-    await seedStore(app.harnessDir)
-    liveSession(app, 'ses_ms', app.root)
-    const endpoint = endpointOf(app)
-
-    const before = await observedRevision(endpoint, 'ses_ms', app.root)
-    const created = await endpoint.milestoneAdd(
-      'ses_ms',
-      app.root,
-      { name: 'Milestone one', effortSessions: 12, ordinal: 0 },
-      { operationId: 'op-create-1', expectedStoreRevision: before },
-    )
-    expect(created.ok).toBe(true)
-    if (!created.ok) return
-    const receipt = created.receipt as { milestoneId: string; changed: boolean; storeRevision: number }
+    const fx = await bootWithStore('ses_ms')
+    const before = await fx.rev()
+    const receipt = await fx.seedMilestone('Milestone one', 12, 0, 'op-create-1')
     expect(receipt.milestoneId).toBeTruthy()
     expect(receipt.changed).toBe(true)
     expect(receipt.storeRevision).toBe(before + 1)
 
-    // The observed revision moved under the caller: the engine's own refusal,
-    // verbatim — code and message pass through, nothing is reworded.
-    const stale = await endpoint.milestoneUpdate(
+    const stale = await fx.endpoint.milestoneUpdate(
       'ses_ms',
-      app.root,
+      fx.app.root,
       receipt.milestoneId,
       { name: 'Renamed' },
       { operationId: 'op-update-stale', expectedStoreRevision: before },
@@ -303,249 +323,121 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
     expect(stale.message).toContain('revision')
   })
 
-  it('carries the effort count: a create, an edit and a clear each round-trip to the store', async () => {
-    const app = (booted = await bootApp({ sessionsService: 'fake', harnessDir: null }))
-    await seedStore(app.harnessDir)
-    liveSession(app, 'ses_ms2', app.root)
-    const endpoint = endpointOf(app)
-    const milestonesOf = () => milestoneRollup(endpoint, 'ses_ms2', app.root)
+  it.each([
+    {
+      label: 'create, edit name+status+count, clear',
+      sessionId: 'ses_ms2',
+      initial: { name: 'Rename me', effortSessions: 12 as number | null },
+      patch: { name: 'Renamed', effortSessions: 20, status: 'active' },
+      afterPatch: { name: 'Renamed', status: 'active', effortSessions: 20 },
+      afterClear: { name: 'Renamed', status: 'active', effortSessions: null },
+    },
+    {
+      label: 'create null, set count, clear',
+      sessionId: 'ses_eff',
+      initial: { name: 'Estimated', effortSessions: null as number | null },
+      patch: { effortSessions: 12 },
+      afterPatch: { name: 'Estimated', effortSessions: 12 },
+      afterClear: { name: 'Estimated', effortSessions: null },
+    },
+  ])('effort count round-trip ($label)', { timeout: 30_000 }, async (row) => {
+    const fx = await bootWithStore(row.sessionId)
+    const created = await fx.seedMilestone(row.initial.name, row.initial.effortSessions, 0, `op-c-${row.sessionId}`)
+    expect((await fx.rollup())[0]).toMatchObject(row.initial)
 
-    const created = await endpoint.milestoneAdd(
-      'ses_ms2',
-      app.root,
-      { name: 'Rename me', effortSessions: 12, ordinal: 0 },
-      { operationId: 'op-create-2', expectedStoreRevision: await observedRevision(endpoint, 'ses_ms2', app.root) },
-    )
-    expect(created.ok).toBe(true)
-    if (!created.ok) return
-    const milestoneId = (created.receipt as { milestoneId: string }).milestoneId
-    expect((await milestonesOf())[0]).toMatchObject({ name: 'Rename me', effortSessions: 12 })
-
-    const updated = await endpoint.milestoneUpdate(
-      'ses_ms2',
-      app.root,
-      milestoneId,
-      { name: 'Renamed', effortSessions: 20, status: 'active' },
-      { operationId: 'op-update-2', expectedStoreRevision: await observedRevision(endpoint, 'ses_ms2', app.root) },
-    )
+    const updated = await fx.endpoint.milestoneUpdate(row.sessionId, fx.app.root, created.milestoneId, row.patch, {
+      operationId: `op-u-${row.sessionId}`,
+      expectedStoreRevision: await fx.rev(),
+    })
     expect(updated.ok).toBe(true)
     if (!updated.ok) return
     expect((updated.receipt as { changed: boolean }).changed).toBe(true)
-    const edited = await milestonesOf()
-    expect(edited).toHaveLength(1)
-    expect(edited[0]).toMatchObject({ name: 'Renamed', status: 'active', effortSessions: 20 })
+    expect(await fx.rollup()).toHaveLength(1)
+    expect((await fx.rollup())[0]).toMatchObject(row.afterPatch)
 
-    const cleared = await endpoint.milestoneUpdate(
-      'ses_ms2',
-      app.root,
-      milestoneId,
+    const cleared = await fx.endpoint.milestoneUpdate(
+      row.sessionId,
+      fx.app.root,
+      created.milestoneId,
       { effortSessions: null },
-      { operationId: 'op-update-clear', expectedStoreRevision: await observedRevision(endpoint, 'ses_ms2', app.root) },
+      { operationId: `op-x-${row.sessionId}`, expectedStoreRevision: await fx.rev() },
     )
     expect(cleared.ok).toBe(true)
-    expect((await milestonesOf())[0]).toMatchObject({ name: 'Renamed', status: 'active', effortSessions: null })
+    expect((await fx.rollup())[0]).toMatchObject(row.afterClear)
   })
 
   it('carries a count and an explicit clear from the CHANNEL to the store', async () => {
-    const app = (booted = await bootApp({ sessionsService: 'fake', harnessDir: null }))
-    await seedStore(app.harnessDir)
-    liveSession(app, 'ses_ms_chain', app.root)
-    const endpoint = endpointOf(app)
-
-    const channelAt = (expectedStoreRevision: number) => {
-      const states: { busy: boolean; refusal: string | null }[] = []
-      const channel = createMilestoneWrites({
-        client: new MstarPanelSnapshotClient(serviceConnection(endpoint)),
-        sessionId: 'ses_ms_chain',
-        cwd: app.root,
-        expectedStoreRevision,
-        reload: () => {},
-        onState: (state) => states.push(state),
-        ids: writeOperationIds<{ expectedStoreRevision: number }>(),
-      })
-      return {
-        channel,
-        settle: async () => {
-          for (let i = 0; i < 100 && states[states.length - 1]?.busy !== false; i++) {
-            await new Promise((resolve) => setTimeout(resolve, 0))
-          }
-          expect(states[states.length - 1]?.busy).toBe(false)
-        },
-        refusal: () => channel.refusal,
-      }
-    }
-    const revision = () => observedRevision(endpoint, 'ses_ms_chain', app.root)
-
-    const create = channelAt(await revision())
+    const fx = await bootWithStore('ses_ms_chain')
+    const create = fx.channelAt(await fx.rev())
     create.channel.create({ name: 'Chained', effortSessions: 12, ordinal: 0 })
     await create.settle()
-    expect(create.refusal()).toBeNull()
-    const created = await milestoneRollup(endpoint, 'ses_ms_chain', app.root)
+    expect(create.channel.refusal).toBeNull()
+    const created = await fx.rollup()
     expect(created).toMatchObject([{ name: 'Chained', effortSessions: 12 }])
 
-    const clear = channelAt(await revision())
+    const clear = fx.channelAt(await fx.rev())
     clear.channel.update(created[0]!.milestoneId, { effortSessions: null })
     await clear.settle()
-    expect(clear.refusal()).toBeNull()
-    expect(await milestoneRollup(endpoint, 'ses_ms_chain', app.root)).toMatchObject([
-      { name: 'Chained', effortSessions: null },
-    ])
+    expect(clear.channel.refusal).toBeNull()
+    expect(await fx.rollup()).toMatchObject([{ name: 'Chained', effortSessions: null }])
   })
 
-  it('sets and clears the effort count through the endpoint, and the overview read shows each value', async () => {
-    const app = (booted = await bootApp({ sessionsService: 'fake', harnessDir: null }))
-    await seedStore(app.harnessDir)
-    liveSession(app, 'ses_eff', app.root)
-    const endpoint = endpointOf(app)
-
-    const created = await endpoint.milestoneAdd(
-      'ses_eff',
-      app.root,
-      { name: 'Estimated', effortSessions: null, ordinal: 0 },
-      { operationId: 'op-effort-create', expectedStoreRevision: await observedRevision(endpoint, 'ses_eff', app.root) },
-    )
-    expect(created.ok).toBe(true)
-    if (!created.ok) return
-    const milestoneId = (created.receipt as { milestoneId: string }).milestoneId
-
-    const set = await endpoint.milestoneUpdate(
-      'ses_eff',
-      app.root,
-      milestoneId,
-      { effortSessions: 12 },
-      { operationId: 'op-effort-set', expectedStoreRevision: await observedRevision(endpoint, 'ses_eff', app.root) },
-    )
-    expect(set.ok).toBe(true)
-    const setRead = await endpoint.dashboardView('ses_eff', app.root, 'overview')
-    const afterSet = (setRead.envelope?.data as { milestones: { data: { milestones: Array<{ effortSessions: number | null }> } } })
-      .milestones.data.milestones
-    expect(afterSet).toHaveLength(1)
-    expect(afterSet[0]!.effortSessions).toBe(12)
-
-    const cleared = await endpoint.milestoneUpdate(
-      'ses_eff',
-      app.root,
-      milestoneId,
-      { effortSessions: null },
-      { operationId: 'op-effort-clear', expectedStoreRevision: await observedRevision(endpoint, 'ses_eff', app.root) },
-    )
-    expect(cleared.ok).toBe(true)
-    const clearRead = await endpoint.dashboardView('ses_eff', app.root, 'overview')
-    const afterClear = (clearRead.envelope?.data as { milestones: { data: { milestones: Array<{ effortSessions: number | null }> } } })
-      .milestones.data.milestones
-    expect(afterClear).toHaveLength(1)
-    expect(afterClear[0]!.effortSessions).toBeNull()
-  })
-
-  it('removes an EMPTY milestone, and a non-empty one is refused verbatim', async () => {
-    const app = (booted = await bootApp({ sessionsService: 'fake', harnessDir: null }))
-    await seedStore(app.harnessDir)
-    liveSession(app, 'ses_rm', app.root)
-    const endpoint = endpointOf(app)
-    const issueId = await seedOpenIssue(app.harnessDir, {
+  it('removes an EMPTY milestone, and refuses a non-empty or stale one verbatim', async () => {
+    const fx = await bootWithStore('ses_rm')
+    const issueId = await seedOpenIssue(fx.app.harnessDir, {
       title: 'Sticky issue',
       severity: 'low',
       operationId: 'op-rm-seed',
     })
+    const { milestoneId } = await fx.seedMilestone('Doomed', null, 0, 'op-rm-create')
 
-    const created = await endpoint.milestoneAdd(
-      'ses_rm',
-      app.root,
-      { name: 'Doomed', effortSessions: null, ordinal: 0 },
-      { operationId: 'op-rm-create', expectedStoreRevision: await observedRevision(endpoint, 'ses_rm', app.root) },
-    )
-    expect(created.ok).toBe(true)
-    if (!created.ok) return
-    const milestoneId = (created.receipt as { milestoneId: string }).milestoneId
+    await assignDirectly(fx.app.harnessDir, milestoneId, issueId)
+    const nonEmpty = await fx.endpoint.milestoneRemove('ses_rm', fx.app.root, milestoneId, {
+      operationId: 'op-rm-nonempty',
+      expectedStoreRevision: await fx.rev(),
+    })
+    expect(nonEmpty.ok).toBe(false)
+    if (nonEmpty.ok) return
+    expect(nonEmpty.code).toBe('milestone.not-empty')
+    expect(nonEmpty.message.length).toBeGreaterThan(0)
 
-    // Non-empty: the engine refuses, and the channel passes code + message through.
-    await assignDirectly(app.harnessDir, milestoneId, issueId)
-
-    const nonEmpty = await endpoint.milestoneRemove(
-      'ses_rm',
-      app.root,
-      milestoneId,
-      { operationId: 'op-rm-nonempty', expectedStoreRevision: await observedRevision(endpoint, 'ses_rm', app.root) },
-    )
-    expect(nonEmpty).toMatchObject({ ok: false, code: 'milestone.not-empty' })
-    expect(nonEmpty.ok === false && nonEmpty.message.length).toBeGreaterThan(0)
-
-    // A revision that moved under the caller is the engine's own CAS refusal.
-    const stale = await endpoint.milestoneRemove(
-      'ses_rm',
-      app.root,
-      milestoneId,
-      { operationId: 'op-rm-stale', expectedStoreRevision: 0 },
-    )
+    const stale = await fx.endpoint.milestoneRemove('ses_rm', fx.app.root, milestoneId, {
+      operationId: 'op-rm-stale',
+      expectedStoreRevision: 0,
+    })
     expect(stale).toMatchObject({ ok: false, code: 'milestone.revision-conflict' })
 
-    // Empty the milestone again, then the removal succeeds on the fresh revision.
-    await assignDirectly(app.harnessDir, null, issueId)
-    const removed = await endpoint.milestoneRemove(
-      'ses_rm',
-      app.root,
-      milestoneId,
-      { operationId: 'op-rm-go', expectedStoreRevision: await observedRevision(endpoint, 'ses_rm', app.root) },
-    )
+    await assignDirectly(fx.app.harnessDir, null, issueId)
+    const removed = await fx.endpoint.milestoneRemove('ses_rm', fx.app.root, milestoneId, {
+      operationId: 'op-rm-go',
+      expectedStoreRevision: await fx.rev(),
+    })
     expect(removed.ok).toBe(true)
     if (!removed.ok) return
     expect((removed.receipt as { changed: boolean }).changed).toBe(true)
-    const read = await endpoint.dashboardView('ses_rm', app.root, 'overview')
-    const milestones = (read.envelope?.data as { milestones: { data: { milestones: unknown[] } } }).milestones.data.milestones
-    expect(milestones).toHaveLength(0)
+    expect(await fx.rollup()).toHaveLength(0)
   })
 
-  it('honours the ordinal the caller supplies, so a second create is not silently ordinal 0', async () => {
-    const app = (booted = await bootApp({ sessionsService: 'fake', harnessDir: null }))
-    await seedStore(app.harnessDir)
-    liveSession(app, 'ses_ms4', app.root)
-    const endpoint = endpointOf(app)
-
-    const first = await endpoint.milestoneAdd(
-      'ses_ms4',
-      app.root,
-      { name: 'First', effortSessions: null, ordinal: 0 },
-      { operationId: 'op-ordinal-1', expectedStoreRevision: await observedRevision(endpoint, 'ses_ms4', app.root) },
-    )
-    expect(first.ok).toBe(true)
-    // The screen's second create carries the current list length, not a constant:
-    // dropping it made every milestone land at ordinal 0 and the board order
-    // collapse to insertion order.
-    const second = await endpoint.milestoneAdd(
-      'ses_ms4',
-      app.root,
-      { name: 'Second', effortSessions: null, ordinal: 1 },
-      { operationId: 'op-ordinal-2', expectedStoreRevision: await observedRevision(endpoint, 'ses_ms4', app.root) },
-    )
-    expect(second.ok).toBe(true)
-
-    const read = await endpoint.dashboardView('ses_ms4', app.root, 'overview')
-    const milestones = (read.envelope?.data as { milestones: { data: { milestones: Array<{ name: string; ordinal: number }> } } })
-      .milestones.data.milestones
-    expect(milestones.map((row) => [row.name, row.ordinal])).toEqual([
+  it('honours caller-supplied ordinals on sequential creates', async () => {
+    const fx = await bootWithStore('ses_ms4')
+    await fx.seedMilestone('First', null, 0, 'op-ordinal-1')
+    await fx.seedMilestone('Second', null, 1, 'op-ordinal-2')
+    expect((await fx.rollup()).map((row) => [row.name, row.ordinal])).toEqual([
       ['First', 0],
       ['Second', 1],
     ])
   })
 
-  it('replays an identical retry by operationId instead of writing twice', async () => {
-    const app = (booted = await bootApp({ sessionsService: 'fake', harnessDir: null }))
-    await seedStore(app.harnessDir)
-    liveSession(app, 'ses_ms3', app.root)
-    const endpoint = endpointOf(app)
-    const revision = await observedRevision(endpoint, 'ses_ms3', app.root)
-    const mutation = { operationId: 'op-replay-1', expectedStoreRevision: revision }
-    const first = await endpoint.milestoneAdd('ses_ms3', app.root, { name: 'Once', effortSessions: null, ordinal: 0 }, mutation)
-    const second = await endpoint.milestoneAdd('ses_ms3', app.root, { name: 'Once', effortSessions: null, ordinal: 0 }, mutation)
+  it('replays an identical retry by operationId and refuses a conflicting payload', async () => {
+    const fx = await bootWithStore('ses_ms3')
+    const mutation = { operationId: 'op-replay-1', expectedStoreRevision: await fx.rev() }
+    const first = await fx.add({ name: 'Once', effortSessions: null, ordinal: 0 }, mutation.operationId, mutation.expectedStoreRevision)
+    const second = await fx.add({ name: 'Once', effortSessions: null, ordinal: 0 }, mutation.operationId, mutation.expectedStoreRevision)
     expect(first.ok).toBe(true)
     expect(second).toEqual(first)
-    // The retry replayed the recorded receipt: the store holds ONE milestone, which
-    // is the whole point of reusing the id across an ambiguous attempt (C1).
-    const read = await endpoint.dashboardView('ses_ms3', app.root, 'overview')
-    const held = (read.envelope?.data as { milestones: { data: { milestones: unknown[] } } }).milestones.data.milestones
-    expect(held).toHaveLength(1)
-    // And a DIFFERENT request reusing the id is refused, per the engine's rule.
-    const conflict = await endpoint.milestoneAdd('ses_ms3', app.root, { name: 'Other', effortSessions: null, ordinal: 1 }, mutation)
+    expect(await fx.rollup()).toHaveLength(1)
+
+    const conflict = await fx.add({ name: 'Other', effortSessions: null, ordinal: 1 }, mutation.operationId, mutation.expectedStoreRevision)
     expect(conflict.ok).toBe(false)
     if (conflict.ok) return
     expect(conflict.code).toBe('store.operation-conflict')
@@ -553,7 +445,7 @@ describe('milestoneAdd / milestoneUpdate — engine verbs with the observed revi
 })
 
 describe('the client surface — one request per write, arguments intact', () => {
-  it('sends the ordinal and the observed revision it was given, on the write endpoint', async () => {
+  it('sends ordinal and observed revision intact on the write endpoint', async () => {
     const gateway = stubGateway({ ok: true, value: { ok: true, receipt: { milestoneId: 'm-1', changed: true } } })
     const client = new MstarPanelSnapshotClient(gateway.connection)
     const result = await client.milestoneAdd({
@@ -577,114 +469,78 @@ describe('the client surface — one request per write, arguments intact', () =>
   })
 
   it('passes an engine refusal through as the closed union, message intact', async () => {
-    const gateway = stubGateway({
-      ok: true,
-      value: { ok: false, code: 'milestone.revision-conflict', message: '[milestone.revision-conflict] Store revision changed since it was observed.' },
-    })
-    const client = new MstarPanelSnapshotClient(gateway.connection)
-    const result = await client.milestoneUpdate({
+    const refusal = {
+      ok: false as const,
+      code: 'milestone.revision-conflict',
+      message: '[milestone.revision-conflict] Store revision changed since it was observed.',
+    }
+    const gateway = stubGateway({ ok: true, value: refusal })
+    const result = await new MstarPanelSnapshotClient(gateway.connection).milestoneUpdate({
       sessionId: 's-1',
       cwd: '/proj',
       milestoneId: 'm-1',
       patch: { name: 'Renamed' },
       mutation: { operationId: 'op-client-2', expectedStoreRevision: 7 },
     })
-    expect(result).toEqual({
-      ok: false,
-      code: 'milestone.revision-conflict',
-      message: '[milestone.revision-conflict] Store revision changed since it was observed.',
-    })
+    expect(result).toEqual(refusal)
     expect(gateway.calls[0]!.endpoint).toBe(MILESTONE_UPDATE_ENDPOINT)
   })
 
-  it("keeps a `gateway/*` envelope code from the transport, and degrades every other envelope code", async () => {
-    const gateway = stubGateway(
-      { ok: false, error: { code: 'gateway/timeout', message: 'gateway closed' } },
-      { ok: false, error: { message: 'gateway closed' } },
-      { ok: false, error: { code: 'milestone.invalid-input', message: '[milestone.invalid-input] name must not be empty.' } },
-    )
-    const client = new MstarPanelSnapshotClient(gateway.connection)
-    const transport = await client.milestoneAdd({
+  it.each([
+    {
+      label: 'preserves gateway/* code',
+      error: { code: 'gateway/timeout', message: 'gateway closed' },
+      expected: { ok: false, code: 'gateway/timeout', message: 'gateway closed' },
+    },
+    {
+      label: 'degrades missing code to transport-error',
+      error: { message: 'gateway closed' },
+      expected: { ok: false, code: 'transport-error', message: 'gateway closed' },
+    },
+    {
+      label: 'degrades foreign engine code on envelope to transport-error',
+      error: { code: 'milestone.invalid-input', message: '[milestone.invalid-input] name must not be empty.' },
+      expected: { ok: false, code: 'transport-error', message: '[milestone.invalid-input] name must not be empty.' },
+    },
+  ])('transport envelope mapping: $label', async ({ error, expected }) => {
+    const gateway = stubGateway({ ok: false, error })
+    const result = await new MstarPanelSnapshotClient(gateway.connection).milestoneAdd({
       sessionId: 's-1',
       cwd: '/proj',
-      input: { name: '', effortSessions: null, ordinal: 0 },
-      mutation: { operationId: 'op-client-3', expectedStoreRevision: 7 },
+      input: { name: 'Probe', effortSessions: null, ordinal: 0 },
+      mutation: { operationId: 'op-client-env', expectedStoreRevision: 7 },
     })
-    expect(transport).toEqual({ ok: false, code: 'gateway/timeout', message: 'gateway closed' })
-    const noCode = await client.milestoneAdd({
-      sessionId: 's-1',
-      cwd: '/proj',
-      input: { name: 'Third', effortSessions: null, ordinal: 2 },
-      mutation: { operationId: 'op-client-4', expectedStoreRevision: 7 },
-    })
-    expect(noCode).toEqual({ ok: false, code: 'transport-error', message: 'gateway closed' })
-    // An engine-domain code that arrives on the envelope is not the transport's
-    // verdict: the write stays ambiguous so the retry channel keeps its id.
-    const foreign = await client.milestoneAdd({
-      sessionId: 's-1',
-      cwd: '/proj',
-      input: { name: 'Fourth', effortSessions: null, ordinal: 3 },
-      mutation: { operationId: 'op-client-5', expectedStoreRevision: 7 },
-    })
-    expect(foreign).toEqual({
-      ok: false,
-      code: 'transport-error',
-      message: '[milestone.invalid-input] name must not be empty.',
-    })
+    expect(result).toEqual(expected)
   })
 })
 
 describe('milestoneAssign — the requested seat authorizes the write, not a session binding', () => {
   it('assigns with no coordinator binding, and refuses a leaf actor verbatim', async () => {
-    const app = (booted = await bootApp({ sessionsService: 'fake', harnessDir: null }))
-    await seedStore(app.harnessDir)
-    liveSession(app, 'ses_assign', app.root)
-    const endpoint = endpointOf(app)
-    const issueId = await seedOpenIssue(app.harnessDir, {
+    const fx = await bootWithStore('ses_assign')
+    const issueId = await seedOpenIssue(fx.app.harnessDir, {
       title: 'Unassigned fixture issue',
       severity: 'low',
       operationId: 'op-assign-seed',
     })
-    const created = await endpoint.milestoneAdd(
-      'ses_assign',
-      app.root,
-      { name: 'Assign me', effortSessions: null, ordinal: 0 },
-      { operationId: 'op-assign-create', expectedStoreRevision: await observedRevision(endpoint, 'ses_assign', app.root) },
-    )
-    expect(created.ok).toBe(true)
-    if (!created.ok) return
-    const milestoneId = (created.receipt as { milestoneId: string }).milestoneId
+    const { milestoneId } = await fx.seedMilestone('Assign me', null, 0, 'op-assign-create')
 
-    // This workspace holds no coordinator execution session at all: the seat
-    // named on the request is the authorization, so the assignment goes through.
-    const assigned = await endpoint.milestoneAssign(
+    const assigned = await fx.endpoint.milestoneAssign(
       'ses_assign',
-      app.root,
+      fx.app.root,
       issueId,
       { milestoneId, reason: 'fixture assign' },
-      {
-        operationId: 'op-assign-1',
-        actor: 'pm',
-        expectedRevision: 1,
-        expectedStoreRevision: await observedRevision(endpoint, 'ses_assign', app.root),
-      },
+      { operationId: 'op-assign-1', actor: 'pm', expectedRevision: 1, expectedStoreRevision: await fx.rev() },
     )
     expect(assigned.ok).toBe(true)
     if (!assigned.ok) return
     expect(assigned.receipt).toMatchObject({ issueId, revision: 2 })
 
-    // A leaf actor holds no capture seat: the engine's own refusal passes through.
-    const refusedSeat = await endpoint.milestoneAssign(
+    const refusedSeat = await fx.endpoint.milestoneAssign(
       'ses_assign',
-      app.root,
+      fx.app.root,
       issueId,
       { milestoneId: null, reason: 'leaf attempt' },
-      {
-        operationId: 'op-assign-leaf',
-        actor: 'fullstack-dev',
-        expectedRevision: 2,
-        expectedStoreRevision: await observedRevision(endpoint, 'ses_assign', app.root),
-      },
+      { operationId: 'op-assign-leaf', actor: 'fullstack-dev', expectedRevision: 2, expectedStoreRevision: await fx.rev() },
     )
     expect(refusedSeat.ok).toBe(false)
     if (refusedSeat.ok) return
@@ -695,113 +551,63 @@ describe('milestoneAssign — the requested seat authorizes the write, not a ses
   it('refuses a session whose target does not resolve, before the verb runs', async () => {
     const app = (booted = await bootApp({ sessionsService: 'fake', harnessDir: null }))
     await seedStore(app.harnessDir)
-    const endpoint = endpointOf(app)
-    const result = await endpoint.milestoneAssign(
+    const result = await endpointOf(app).milestoneAssign(
       'ses_unknown',
       app.root,
       'I-000001',
       { milestoneId: null, reason: 'no target' },
       { operationId: 'op-assign-no-target', actor: 'pm', expectedRevision: 1, expectedStoreRevision: 0 },
     )
-    expect(result).toMatchObject({ ok: false, code: 'store.not-active' })
-    expect(result.ok === false && result.message.length).toBeGreaterThan(0)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe('store.not-active')
+    expect(result.message.length).toBeGreaterThan(0)
   })
 })
 
-
-describe('a refused write never reloads the read — the operator\'s draft survives', () => {
-  // see packages/dsh/tests/panel-milestone-write.spec.ts - // invariant: a reload re-keys the OnceReader, the destination renders the loading arm and the
-  // mounted forms
-  // (and the operator's typed draft) are destroyed. A refused write wrote
-  // nothing, so there is nothing to reload: only an ACCEPTED write refreshes
-  // the overview read. These specs drive the production channel against the REAL
-  // engine (the validation is the engine's own) and count the reload callback.
-
-  async function harness(sessionId: string) {
-    const app = (booted = await bootApp({ sessionsService: 'fake', harnessDir: null }))
-    await seedStore(app.harnessDir)
-    liveSession(app, sessionId, app.root)
-    const endpoint = endpointOf(app)
-    return { app, endpoint }
-  }
-
-  function channelFor(endpoint: WriteEndpoint, sessionId: string, cwd: string, revision: number) {
-    const states: { busy: boolean; refusal: string | null }[] = []
-    const reloads: number[] = []
-    const channel = createMilestoneWrites({
-      client: new MstarPanelSnapshotClient(serviceConnection(endpoint)),
-      sessionId,
-      cwd,
-      expectedStoreRevision: revision,
-      reload: () => reloads.push(1),
-      onState: (state) => states.push(state),
-      ids: writeOperationIds<{ expectedStoreRevision: number }>(),
-    })
-    return {
-      channel,
-      reloads,
-      settle: async () => {
-        for (let i = 0; i < 100 && states[states.length - 1]?.busy !== false; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 0))
-        }
-        expect(states[states.length - 1]?.busy).toBe(false)
-      },
-    }
-  }
-
-  it('a refused CREATE (effort count 0) does not reload, and the refusal text reaches the channel verbatim', async () => {
-    const { app, endpoint } = await harness('ses_draft_create')
-    const seat = channelFor(endpoint, 'ses_draft_create', app.root, await observedRevision(endpoint, 'ses_draft_create', app.root))
-
-    seat.channel.create({ name: 'Typed draft name', effortSessions: 0, ordinal: 0 })
+describe("a refused write never reloads the read — the operator's draft survives", () => {
+  it.each([
+    {
+      label: 'CREATE (effort count 0)',
+      sessionId: 'ses_draft_create',
+      seed: false,
+      run: (channel: ReturnType<typeof createMilestoneWrites>) =>
+        channel.create({ name: 'Typed draft name', effortSessions: 0, ordinal: 0 }),
+      expectedRows: [],
+    },
+    {
+      label: 'UPDATE (effort count -1)',
+      sessionId: 'ses_draft_update',
+      seed: true,
+      run: (channel: ReturnType<typeof createMilestoneWrites>, id: string) =>
+        channel.update(id, { name: 'Renamed draft', effortSessions: -1 }),
+      expectedRows: [{ name: 'Existing', effortSessions: 12 }],
+    },
+  ])('a refused $label does not reload and surfaces the refusal verbatim', { timeout: 30_000 }, async (row) => {
+    const fx = await bootWithStore(row.sessionId)
+    const milestoneId = row.seed ? (await fx.seedMilestone('Existing', 12, 0, 'op-draft-seed')).milestoneId : ''
+    const seat = fx.channelAt(await fx.rev())
+    row.run(seat.channel, milestoneId)
     await seat.settle()
 
-    expect(seat.channel.refusal).toBeTruthy()
     expect(seat.channel.refusal).toContain('milestone.invalid-input')
     expect(seat.reloads).toHaveLength(0)
-    expect(await milestoneRollup(endpoint, 'ses_draft_create', app.root)).toHaveLength(0)
-  })
-
-  it('a refused UPDATE (effort count -1) does not reload either', async () => {
-    const { app, endpoint } = await harness('ses_draft_update')
-    const created = await endpoint.milestoneAdd(
-      'ses_draft_update',
-      app.root,
-      { name: 'Existing', effortSessions: 12, ordinal: 0 },
-      { operationId: 'op-draft-seed', expectedStoreRevision: await observedRevision(endpoint, 'ses_draft_update', app.root) },
-    )
-    expect(created.ok).toBe(true)
-    if (!created.ok) return
-    const milestoneId = (created.receipt as { milestoneId: string }).milestoneId
-
-    const seat = channelFor(endpoint, 'ses_draft_update', app.root, await observedRevision(endpoint, 'ses_draft_update', app.root))
-    seat.channel.update(milestoneId, { name: 'Renamed draft', effortSessions: -1 })
-    await seat.settle()
-
-    expect(seat.channel.refusal).toBeTruthy()
-    expect(seat.channel.refusal).toContain('milestone.invalid-input')
-    expect(seat.reloads).toHaveLength(0)
-    expect(await milestoneRollup(endpoint, 'ses_draft_update', app.root)).toMatchObject([
-      { name: 'Existing', effortSessions: 12 },
-    ])
+    expect(await fx.rollup()).toMatchObject(row.expectedRows)
   })
 
   it('an ACCEPTED write still reloads the overview read', async () => {
-    const { app, endpoint } = await harness('ses_draft_accept')
-    const seat = channelFor(endpoint, 'ses_draft_accept', app.root, await observedRevision(endpoint, 'ses_draft_accept', app.root))
-
+    const fx = await bootWithStore('ses_draft_accept')
+    const seat = fx.channelAt(await fx.rev())
     seat.channel.create({ name: 'Accepted', effortSessions: 12, ordinal: 0 })
     await seat.settle()
 
     expect(seat.channel.refusal).toBeNull()
     expect(seat.reloads).toHaveLength(1)
-    expect(await milestoneRollup(endpoint, 'ses_draft_accept', app.root)).toMatchObject([{ name: 'Accepted' }])
+    expect(await fx.rollup()).toMatchObject([{ name: 'Accepted' }])
   })
 
   it('the reader itself is unchanged: a new identity (navigation) still enters loading', async () => {
-    const { OnceReader } = require('../src/client/panel/once-reader.ts') as typeof import('../src/client/panel/once-reader.ts')
-    const gateway = stubGateway()
-    const client = new MstarPanelSnapshotClient(gateway.connection)
+    const client = new MstarPanelSnapshotClient(stubGateway().connection)
     const reader = new OnceReader<{ kind: string }>()
     reader.begin('view-one', client, async () => ({ kind: 'ok' }))
     expect(reader.getSnapshot().kind).toBe('loading')
@@ -812,110 +618,52 @@ describe('a refused write never reloads the read — the operator\'s draft survi
   })
 })
 
-
 describe('a revision conflict refreshes the read, the draft survives, and the retry lands', () => {
-
-  async function harness(sessionId: string) {
-    const app = (booted = await bootApp({ sessionsService: 'fake', harnessDir: null }))
-    await seedStore(app.harnessDir)
-    liveSession(app, sessionId, app.root)
-    const endpoint = endpointOf(app)
-    return { app, endpoint }
-  }
-
-  function channelFor(endpoint: WriteEndpoint, sessionId: string, cwd: string, revision: number, seats: { onAccepted?: (target: string) => void } = {}) {
-    const states: { busy: boolean; refusal: string | null }[] = []
-    const reloads: number[] = []
-    const channel = createMilestoneWrites({
-      client: new MstarPanelSnapshotClient(serviceConnection(endpoint)),
-      sessionId,
-      cwd,
-      expectedStoreRevision: revision,
-      reload: () => reloads.push(1),
-      onState: (state) => states.push(state),
-      ids: writeOperationIds<{ expectedStoreRevision: number }>(),
-      ...(seats.onAccepted === undefined ? {} : { onAccepted: seats.onAccepted }),
-    })
-    return {
-      channel,
-      reloads,
-      settle: async () => {
-        for (let i = 0; i < 100 && states[states.length - 1]?.busy !== false; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 0))
-        }
-        expect(states[states.length - 1]?.busy).toBe(false)
-      },
-    }
-  }
-
   it('a revision-conflict refusal DOES refresh the read, and the resubmission on the fresh revision lands', async () => {
-    const { app, endpoint } = await harness('ses_conflict')
-    const revision = () => observedRevision(endpoint, 'ses_conflict', app.root)
+    const fx = await bootWithStore('ses_conflict')
+    const armed = await fx.rev()
+    const seat = fx.channelAt(armed)
 
-    const armed = await revision()
-    const seat = channelFor(endpoint, 'ses_conflict', app.root, armed)
-
-    const other = await endpoint.milestoneAdd(
-      'ses_conflict',
-      app.root,
-      { name: 'Someone else wrote', effortSessions: null, ordinal: 0 },
-      { operationId: 'op-other-writer', expectedStoreRevision: armed },
-    )
+    const other = await fx.add({ name: 'Someone else wrote', effortSessions: null, ordinal: 0 }, 'op-other-writer', armed)
     expect(other.ok).toBe(true)
 
     seat.channel.create({ name: 'Typed draft name', effortSessions: 4, ordinal: 1 })
     await seat.settle()
-    expect(seat.channel.refusal).toBeTruthy()
     expect(seat.channel.refusal).toContain('milestone.revision-conflict')
     expect(seat.reloads).toHaveLength(1)
 
-    const rearmed = channelFor(endpoint, 'ses_conflict', app.root, await revision())
+    const rearmed = fx.channelAt(await fx.rev())
     rearmed.channel.create({ name: 'Typed draft name', effortSessions: 4, ordinal: 1 })
     await rearmed.settle()
     expect(rearmed.channel.refusal).toBeNull()
     expect(rearmed.reloads).toHaveLength(1)
-    expect(await milestoneRollup(endpoint, 'ses_conflict', app.root)).toMatchObject([
+    expect(await fx.rollup()).toMatchObject([
       { name: 'Someone else wrote' },
       { name: 'Typed draft name', effortSessions: 4 },
     ])
   })
 
-  it('an accepted write clears its draft target; a refused one keeps it', async () => {
-    const { app, endpoint } = await harness('ses_accept_clear')
+  it('an accepted create clears its draft target; a refused one keeps it', async () => {
+    const fx = await bootWithStore('ses_accept_clear')
     const cleared: string[] = []
-    const seat = channelFor(endpoint, 'ses_accept_clear', app.root, await observedRevision(endpoint, 'ses_accept_clear', app.root), {
-      onAccepted: (target) => cleared.push(target),
-    })
-    seat.channel.create({ name: 'Refused draft', effortSessions: 0, ordinal: 0 })
-    await seat.settle()
-    expect(seat.channel.refusal).toContain('milestone.invalid-input')
+    const refusedSeat = fx.channelAt(await fx.rev(), { onAccepted: (target) => cleared.push(target) })
+    refusedSeat.channel.create({ name: 'Refused draft', effortSessions: 0, ordinal: 0 })
+    await refusedSeat.settle()
+    expect(refusedSeat.channel.refusal).toContain('milestone.invalid-input')
     expect(cleared).toHaveLength(0)
 
-    const accepted = channelFor(endpoint, 'ses_accept_clear', app.root, await observedRevision(endpoint, 'ses_accept_clear', app.root), {
-      onAccepted: (target) => cleared.push(target),
-    })
-    accepted.channel.create({ name: 'Accepted draft', effortSessions: 2, ordinal: 0 })
-    await accepted.settle()
-    expect(accepted.channel.refusal).toBeNull()
+    const acceptedSeat = fx.channelAt(await fx.rev(), { onAccepted: (target) => cleared.push(target) })
+    acceptedSeat.channel.create({ name: 'Accepted draft', effortSessions: 2, ordinal: 0 })
+    await acceptedSeat.settle()
+    expect(acceptedSeat.channel.refusal).toBeNull()
     expect(cleared).toEqual(['create'])
   })
 
   it('an accepted UPDATE clears the milestone-keyed entry, not the create one', async () => {
-    const { app, endpoint } = await harness('ses_update_clear')
-    const created = await endpoint.milestoneAdd(
-      'ses_update_clear',
-      app.root,
-      { name: 'Edited target', effortSessions: 3, ordinal: 0 },
-      { operationId: 'op-update-target-seed', expectedStoreRevision: await observedRevision(endpoint, 'ses_update_clear', app.root) },
-    )
-    expect(created.ok).toBe(true)
-    if (!created.ok) return
-    const milestoneId = (created.receipt as { milestoneId: string }).milestoneId
-
+    const fx = await bootWithStore('ses_update_clear')
+    const { milestoneId } = await fx.seedMilestone('Edited target', 3, 0, 'op-update-target-seed')
     const cleared: string[] = []
-    const seat = channelFor(endpoint, 'ses_update_clear', app.root, await observedRevision(endpoint, 'ses_update_clear', app.root), {
-      onAccepted: (target) => cleared.push(target),
-    })
+    const seat = fx.channelAt(await fx.rev(), { onAccepted: (target) => cleared.push(target) })
     seat.channel.update(milestoneId, { name: 'Renamed' })
     await seat.settle()
     expect(seat.channel.refusal).toBeNull()
@@ -929,9 +677,9 @@ describe('a revision conflict refreshes the read, the draft survives, and the re
     drafts.write(key, { name: 'Typed in the repository', effort: '3' })
     expect(drafts.read('create')).toEqual({ name: 'Typed in the repository', effort: '3' })
 
-    const { app, endpoint } = await harness('ses_draft_isolation')
+    const fx = await bootWithStore('ses_draft_isolation')
     const cleared: string[] = []
-    const seat = channelFor(endpoint, 'ses_draft_isolation', app.root, await observedRevision(endpoint, 'ses_draft_isolation', app.root), {
+    const seat = fx.channelAt(await fx.rev(), {
       onAccepted: (target) => {
         cleared.push(target)
         drafts.clear(target)
@@ -945,9 +693,7 @@ describe('a revision conflict refreshes the read, the draft survives, and the re
   })
 })
 
-
 describe('the assign walk — fail-closed at any page, restarted by a write', () => {
-  /** see packages/dsh/tests/panel-milestone-write.spec.ts - One page of the walk, as the engine's issue view answers it. */
   const page = (offset: number, count: number, total: number) => ({
     data: {
       items: Array.from({ length: count }, (_, index) => ({
@@ -967,10 +713,8 @@ describe('the assign walk — fail-closed at any page, restarted by a write', ()
     const first = assignableWalkStep(initialAssignableWalk(), { kind: 'ok', envelope: page(0, 200, 400) })
     expect(first).toMatchObject({ kind: 'walking' })
     expect(assignableWalkOffset(first)).toBe(200)
-    // see packages/dsh/tests/panel-milestone-write.spec.ts - // Page 2 is refused: the store's own reason becomes the picker's failure arm.
     const failed = assignableWalkStep(first, { kind: 'unavailable', reason: '[store.not-active] the store is staged' })
     expect(failed).toEqual({ kind: 'failed', reason: '[store.not-active] the store is staged' })
-    // see packages/dsh/tests/panel-milestone-write.spec.ts - // A late retry does not reopen a failed walk; the host's restart does.
     expect(assignableWalkStep(failed, { kind: 'ok', envelope: page(200, 200, 400) })).toEqual(failed)
   })
 
@@ -979,39 +723,20 @@ describe('the assign walk — fail-closed at any page, restarted by a write', ()
       kind: 'failed',
       reason: 'boom',
     })
-    const done = assignableWalkStep(initialAssignableWalk(), { kind: 'ok', envelope: page(0, 12, 12) })
-    expect(done).toMatchObject({ kind: 'complete' })
-    // see packages/dsh/tests/panel-milestone-write.spec.ts - // A pending read is still a walk in progress.
+    expect(assignableWalkStep(initialAssignableWalk(), { kind: 'ok', envelope: page(0, 12, 12) })).toMatchObject({
+      kind: 'complete',
+    })
     expect(assignableWalkStep(initialAssignableWalk(), { kind: 'loading' })).toEqual({ kind: 'walking', pages: [] })
   })
 
-  it('an accepted write re-issues the WHOLE walk, not only the page it was reading', async () => {
-    const app = (booted = await bootApp({ sessionsService: 'fake', harnessDir: null }))
-    await seedStore(app.harnessDir)
-    liveSession(app, 'ses_walk_restart', app.root)
-    const endpoint = endpointOf(app)
-    const revisions: number[] = []
-    // see packages/dsh/tests/panel-milestone-write.spec.ts - // note: The reload restarts the walk at offset 0. Record each restart in an array rather than
-    // assigning a `let` from inside the closure, so the assertion reads a value the compiler can
-    // widen (a closure-only assignment narrows a `let` to its initializer's literal type).
+  it('an accepted write re-issues the WHOLE walk from offset 0', async () => {
+    const fx = await bootWithStore('ses_walk_restart')
     const restartOffsets: number[] = []
-    const channel = createMilestoneWrites({
-      client: new MstarPanelSnapshotClient(serviceConnection(endpoint)),
-      sessionId: 'ses_walk_restart',
-      cwd: app.root,
-      expectedStoreRevision: await observedRevision(endpoint, 'ses_walk_restart', app.root),
-      // see packages/dsh/tests/panel-milestone-write.spec.ts - // What the seat's reload does for the walk: restart from page 0.
-      reload: () => { restartOffsets.push(0); revisions.push(revisions.length + 1) },
-      onState: () => {},
-      ids: writeOperationIds<{ expectedStoreRevision: number }>(),
-    })
-    channel.create({ name: 'Walk restart', effortSessions: null, ordinal: 0 })
-    for (let i = 0; i < 100 && channel.busy; i++) await new Promise((resolve) => setTimeout(resolve, 0))
-    // see packages/dsh/tests/panel-milestone-write.spec.ts - // The accepted write reloaded once, and that reload restarts the walk at offset 0.
+    const seat = fx.channelAt(await fx.rev(), { onReload: () => restartOffsets.push(0) })
+    seat.channel.create({ name: 'Walk restart', effortSessions: null, ordinal: 0 })
+    await seat.settle()
     expect(restartOffsets).toEqual([0])
-    expect(revisions).toHaveLength(1)
-    // see packages/dsh/tests/panel-milestone-write.spec.ts - // The restart is a NEW walk whose offset is zero again — the accumulated pages
-    // are not carried across the write's observation.
+    expect(seat.reloads).toHaveLength(1)
     expect(assignableWalkOffset(initialAssignableWalk())).toBe(0)
   })
 })

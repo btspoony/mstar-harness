@@ -1,3 +1,4 @@
+/** see packages/dsh/src/client/panel/panel-shell.tsx */
 import { describe, expect, it } from 'bun:test'
 import { Context } from '@deepseek-ai/cordis'
 import { createElement } from 'react'
@@ -27,36 +28,31 @@ const { LocaleRuntime: LocaleRuntimeCtor } = clientExports('@deepseek-ai/dsh-cli
   Pick<LocaleClientExports, 'LocaleRuntime'>
 
 const PROJECTION = { generation: 1, freshness: 'current', builtAt: null, checkedAt: '2026-10-25T10:00:00.000Z', diagnostics: [] }
+const EMPTY_BOARD = { milestones: [], issues: [], unassignedIssues: 0 }
+const EMPTY_ISSUES = { items: [], total: 0, storeRevision: 1 }
+const NOOP_WRITES = { busy: false, refusal: null, create: () => {}, update: () => {}, assign: () => {}, remove: () => {} }
+const okEnvelope = (data: unknown) => ({ kind: 'ok', envelope: { data, projection: PROJECTION } })
 
 function destinationRead(id: (typeof PANEL_DESTINATIONS)[number]): unknown {
-  const envelope = (data: unknown) => ({ kind: 'ok', envelope: { data, projection: PROJECTION } })
-  switch (id) {
-    case 'overview':
-      return envelope({
-        residuals: { state: 'read', data: { open: 0, bySeverity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } },
-        milestones: { state: 'read', data: { milestones: [], issues: [], unassignedIssues: 0 } },
-        issueFlow: { state: 'read', data: { buckets: [], unknownCaptureDates: 0, unknownClosureDates: 0, currentOpen: 0, incompleteHistory: false } },
-      })
-    case 'issues':
-      return envelope({ items: [], total: 0, storeRevision: 1 })
-    case 'milestones':
-      return envelope({ milestones: [], issues: [], unassignedIssues: 0 })
-  }
+  if (id === 'issues') return okEnvelope(EMPTY_ISSUES)
+  if (id === 'milestones') return okEnvelope(EMPTY_BOARD)
+  return okEnvelope({
+    residuals: { state: 'read', data: { open: 0, bySeverity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } },
+    milestones: { state: 'read', data: EMPTY_BOARD },
+    issueFlow: { state: 'read', data: { buckets: [], unknownCaptureDates: 0, unknownClosureDates: 0, currentOpen: 0, incompleteHistory: false } },
+  })
 }
 
-function shell(
-  destination: (typeof PANEL_DESTINATIONS)[number] = 'overview',
-  locale: 'en' | 'zh' = 'en',
-): string {
-  return renderToStaticMarkup(
-    createElement(PanelShell, {
-      destination,
-      locale,
-      navLabel: 'Morning Star Workflow',
-      onSelect: () => {},
-      body: destinationRead(destination) as never,
-    }),
-  )
+function renderShell(overrides: Record<string, unknown> = {}): string {
+  const destination = (overrides.destination ?? 'overview') as (typeof PANEL_DESTINATIONS)[number]
+  return renderToStaticMarkup(createElement(PanelShell, {
+    destination,
+    locale: 'en',
+    navLabel: 'Morning Star Workflow',
+    onSelect: () => {},
+    body: destinationRead(destination),
+    ...overrides,
+  } as never))
 }
 
 function currentItem(markup: string): string | null {
@@ -75,9 +71,7 @@ function localeRuntime(active = 'en'): LocaleRuntime {
 
 async function settledSeat(render: () => string): Promise<string> {
   let markup = ''
-  for (let pass = 0; pass < 4; pass += 1) {
-    markup = await settleRender(render)
-  }
+  for (let pass = 0; pass < 4; pass += 1) markup = await settleRender(render)
   return markup
 }
 
@@ -85,7 +79,7 @@ describe('panel store — overview default and collaboration destinations only',
   it('accepts only overview, issues, and milestones', () => {
     expect(PANEL_DESTINATIONS).toEqual(['overview', 'issues', 'milestones'])
     expect(SHELL_DESTINATIONS).toEqual(['overview', 'issues', 'milestones'])
-    for (const id of ['overview', 'issues', 'milestones']) expect(isPanelDestination(id)).toBe(true)
+    for (const id of PANEL_DESTINATIONS) expect(isPanelDestination(id)).toBe(true)
     for (const retired of ['focus', 'runtime', 'workflows', 'iterations', 'workflow-detail', 'iteration-detail']) {
       expect(isPanelDestination(retired)).toBe(false)
     }
@@ -104,7 +98,7 @@ describe('panel store — overview default and collaboration destinations only',
 })
 
 describe('sidebar shell — overview is the landing view and only three destinations exist', () => {
-  const markup = shell()
+  const markup = renderShell()
 
   it('renders the Overview screen without any execution projection warning', () => {
     expect(markup).toContain('data-ms-screen="overview"')
@@ -119,11 +113,10 @@ describe('sidebar shell — overview is the landing view and only three destinat
   })
 
   it('marks the active destination current and renders its shared screen', () => {
-    expect(currentItem(shell('overview'))).toBe('overview')
-    expect(currentItem(shell('issues'))).toBe('issues')
-    expect(currentItem(shell('milestones'))).toBe('milestones')
     for (const id of PANEL_DESTINATIONS) {
-      expect(shell(id)).toContain(`data-ms-screen="${id}"`)
+      const html = renderShell({ destination: id })
+      expect(currentItem(html)).toBe(id)
+      expect(html).toContain(`data-ms-screen="${id}"`)
     }
   })
 
@@ -145,21 +138,16 @@ describe('sidebar shell — overview is the landing view and only three destinat
 
 describe('sidebar shell — locale bridge', () => {
   it('maps host locale ids onto the product locales', () => {
-    expect(productLocale('zh-CN')).toBe('zh')
-    expect(productLocale('zh')).toBe('zh')
-    expect(productLocale('en-US')).toBe('en')
-    expect(productLocale('de-DE')).toBe('en')
+    expect(['zh-CN', 'zh', 'en-US', 'de-DE'].map(productLocale)).toEqual(['zh', 'zh', 'en', 'en'])
   })
 
   it('renders Chinese copy and Chinese nav labels when the host is Chinese', () => {
-    const markup = shell('overview', 'zh')
-    expect(markup).toContain(uiZh.overview.pageTitle)
-    expect(markup).toContain(uiZh.issues.pageTitle)
-    expect(markup).toContain(uiZh.milestones.pageTitle)
+    const markup = renderShell({ destination: 'overview', locale: 'zh' })
+    for (const id of PANEL_DESTINATIONS) expect(markup).toContain(uiZh[id].pageTitle)
     expect(markup).not.toContain(`>${uiEn.overview.pageTitle}<`)
   })
 
-  it('the seat renders its waiting state until a read answers (effects do not run under SSR)', () => {
+  it('the seat renders its waiting state until a read answers (SSR)', () => {
     const locale = localeRuntime('zh')
     const markup = renderToStaticMarkup(createElement(PanelView, {
       sessionId: SESSION,
@@ -188,25 +176,15 @@ describe('sidebar shell — locale bridge', () => {
 })
 
 describe('issue detail route and milestone write channel', () => {
-  const envelope = (data: unknown) => ({ kind: 'ok', envelope: { data, projection: PROJECTION } })
-  const render = (detail: unknown, extra: Record<string, unknown> = {}) =>
-    renderToStaticMarkup(createElement(PanelShell, {
-      destination: 'issues',
-      locale: 'en',
-      navLabel: 'Morning Star Workflow',
-      onSelect: () => {},
-      body: envelope({ items: [], total: 0, storeRevision: 1 }) as never,
-      detail,
-      onOpen: () => {},
-      onBack: () => {},
-      ...extra,
-    } as never))
+  const renderIssues = (detail: unknown, extra: Record<string, unknown> = {}) =>
+    renderShell({ destination: 'issues', body: okEnvelope(EMPTY_ISSUES), detail, onOpen: () => {}, onBack: () => {}, ...extra })
 
   it('splits absent from unavailable on issue detail', () => {
-    const absent = render({ view: 'issue-detail', id: 'I-404', state: envelope(null) })
+    const absent = renderIssues({ view: 'issue-detail', id: 'I-404', state: okEnvelope(null) })
     expect(absent).toContain('data-ms-screen="issue-detail"')
     expect(absent).toContain('data-ms-absence="absent"')
-    const unavailable = render({
+
+    const unavailable = renderIssues({
       view: 'issue-detail',
       id: 'I-404',
       state: { kind: 'unavailable', reason: 'store.not-active: staged' },
@@ -219,80 +197,66 @@ describe('issue detail route and milestone write channel', () => {
     const detail = {
       view: 'issue-detail',
       id: 'I-1',
-      state: envelope({ id: 'I-1', title: 'a record', acceptance: 'x', impact: 'y', milestoneId: null, kind: 'bug', severity: 'low', disposition: 'open', owner: null, registeredAt: null, closedAt: null, occurrenceCount: 0, occurrences: [], closureNote: null }),
+      state: okEnvelope({
+        id: 'I-1', title: 'a record', acceptance: 'x', impact: 'y', milestoneId: null, kind: 'bug',
+        severity: 'low', disposition: 'open', owner: null, registeredAt: null, closedAt: null,
+        occurrenceCount: 0, occurrences: [], closureNote: null,
+      }),
     }
-    const open = render(detail)
+    const open = renderIssues(detail)
     expect(open).toContain('data-ms-screen="issue-detail"')
     expect(open).not.toContain('data-ms-screen="issues"')
-    const back = render(null)
+    const back = renderIssues(null)
     expect(back).toContain('data-ms-screen="issues"')
     expect(back).not.toContain('data-ms-screen="issue-detail"')
   })
 
   it('milestones destination mounts the repository milestone board and forwards writes', () => {
-    const milestones = { milestones: [], issues: [], unassignedIssues: 0 }
-    const writes = { busy: false, refusal: null, create: () => {}, update: () => {}, assign: () => {}, remove: () => {} }
-    const withWrites = render(null, {
-      destination: 'milestones',
-      body: envelope(milestones),
-      writes,
-      assignableIssues: [],
+    const withWrites = renderIssues(null, {
+      destination: 'milestones', body: okEnvelope(EMPTY_BOARD), writes: NOOP_WRITES, assignableIssues: [],
     })
     expect(withWrites).toContain('data-ms-screen="milestones"')
     expect(withWrites).toContain(uiEn.milestones.milestonesHeading)
     expect(withWrites).toContain('data-ms-milestone-create=""')
 
-    const refused = render(null, {
+    const refused = renderIssues(null, {
       destination: 'milestones',
-      body: envelope(milestones),
-      writes: { ...writes, refusal: '[milestone.not-empty] Milestone still holds issues.' },
+      body: okEnvelope(EMPTY_BOARD),
+      writes: { ...NOOP_WRITES, refusal: '[milestone.not-empty] Milestone still holds issues.' },
       assignableIssues: [],
     })
     expect(refused).toContain('data-ms-write-refusal=""')
     expect(refused).toContain('[milestone.not-empty] Milestone still holds issues.')
 
-    const readOnly = render(null, { destination: 'milestones', body: envelope(milestones) })
+    const readOnly = renderIssues(null, { destination: 'milestones', body: okEnvelope(EMPTY_BOARD) })
     expect(readOnly).not.toContain('data-ms-milestone-create')
   })
 })
 
 describe('the dsh assign picker — pending reads show loading, only a refusal is failed', () => {
-  const envelope = (data: unknown) => ({ kind: 'ok', envelope: { data, projection: PROJECTION } })
   const BOARD = {
-    milestones: [
-      {
-        milestoneId: 'm-1', name: 'Release', effortSessions: null, status: 'planned', ordinal: 0,
-        revision: 1, createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z',
-        totalIssues: 0, openIssues: 0, resolvedIssues: 0, otherRetiredIssues: 0,
-      },
-    ],
+    milestones: [{
+      milestoneId: 'm-1', name: 'Release', effortSessions: null, status: 'planned', ordinal: 0,
+      revision: 1, createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z',
+      totalIssues: 0, openIssues: 0, resolvedIssues: 0, otherRetiredIssues: 0,
+    }],
     issues: [],
     unassignedIssues: 0,
   }
-  const writes = { busy: false, refusal: null, create: () => {}, update: () => {}, assign: () => {}, remove: () => {} }
-  const render = (assignableIssues: unknown) =>
-    renderToStaticMarkup(createElement(PanelShell, {
-      destination: 'milestones',
-      locale: 'en',
-      navLabel: 'Morning Star Workflow',
-      onSelect: () => {},
-      body: envelope(BOARD) as never,
-      detail: null,
-      onOpen: () => {},
-      onBack: () => {},
-      writes,
-      assignableIssues,
-      onRetryAssignable: () => {},
-    } as never))
+  const renderPicker = (assignableIssues: unknown) =>
+    renderShell({
+      destination: 'milestones', body: okEnvelope(BOARD), detail: null,
+      onOpen: () => {}, onBack: () => {}, writes: NOOP_WRITES, assignableIssues, onRetryAssignable: () => {},
+    })
 
   it('a pending picker read renders as loading, not as a refusal', () => {
-    const markup = render({ kind: 'loading' })
+    const markup = renderPicker({ kind: 'loading' })
     expect(markup).toContain('data-ms-assign-loading=""')
     expect(markup).not.toContain('data-ms-assign-error=""')
   })
 
   it('a refused read states the reason and offers the retry', () => {
-    const markup = render({ kind: 'failed', reason: 'the project issues read did not answer' })
+    const markup = renderPicker({ kind: 'failed', reason: 'the project issues read did not answer' })
     expect(markup).toContain('data-ms-assign-error=""')
     expect(markup).toContain('the project issues read did not answer')
     expect(markup).toContain('data-ms-assign-retry=""')
@@ -307,14 +271,14 @@ describe('the dsh assign picker — pending reads show loading, only a refusal i
         collaboration: { completeness: 'partial' as const, code: 'test.partial-catalog' },
       },
     }
-    const ungated = assignableWalkStep(initialAssignableWalk(), gapped)
-    expect(ungated).toMatchObject({ kind: 'complete', pages: [] })
-    expect(render([])).not.toContain('data-ms-assign-error')
+    expect(assignableWalkStep(initialAssignableWalk(), gapped)).toMatchObject({ kind: 'complete', pages: [] })
+    expect(renderPicker([])).not.toContain('data-ms-assign-error')
 
     const gated = assignableWalkStep(initialAssignableWalk(), refusalState(gapped as never))
+    expect(gated.kind).toBe('failed')
     if (gated.kind !== 'failed') throw new Error(`expected a failed walk, got ${gated.kind}`)
     expect(gated.reason).toBe(requiredCollaborationRefusal(gapped.envelope as never) as string)
-    const markup = render({ kind: 'failed', reason: gated.reason })
+    const markup = renderPicker({ kind: 'failed', reason: gated.reason })
     expect(markup).toContain('data-ms-assign-error=""')
     expect(markup).toContain('test.partial-catalog')
     expect(markup).toContain('data-ms-assign-retry=""')
