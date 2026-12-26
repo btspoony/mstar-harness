@@ -134,11 +134,19 @@ function detectHosts(repoRoot: string | null, home: string): HostDetection[] {
   });
 }
 
-function gitCheckIgnored(repoRoot: string, target: string): boolean | null {
-  const result = spawnSync("git", ["-C", repoRoot, "check-ignore", "--no-index", "-q", target], { encoding: "utf8" });
-  if (result.status === 0) return true;
-  if (result.status === 1) return false;
-  return null;
+function gitCheckIgnoredBatch(repoRoot: string, targets: readonly string[]): Set<string> | null {
+  if (targets.length === 0) return new Set();
+  const input = targets.map((target) => `${target}\0`).join("");
+  const result = spawnSync("git", ["-C", repoRoot, "check-ignore", "--no-index", "-z", "--stdin"], {
+    encoding: "utf8",
+    input,
+  });
+  if (result.status !== 0 && result.status !== 1) return null;
+  const ignored = new Set<string>();
+  for (const entry of (result.stdout ?? "").split("\0")) {
+    if (entry !== "") ignored.add(entry);
+  }
+  return ignored;
 }
 
 function collectRelativeFiles(repoRoot: string, dir: string, out: string[]): void {
@@ -172,14 +180,12 @@ function collectIgnoreFiles(repoRoot: string, dir: string, out: Array<{ filePath
 }
 
 function gitignoreCoversMstar(repoRoot: string): boolean {
-  if (gitCheckIgnored(repoRoot, ".mstar/") !== true) return false;
+  const probes = new Set<string>([".mstar/"]);
   const mstarDir = path.join(repoRoot, ".mstar");
   if (existsSync(mstarDir)) {
     const files: string[] = [];
     collectRelativeFiles(repoRoot, mstarDir, files);
-    for (const rel of files) {
-      if (gitCheckIgnored(repoRoot, rel) === false) return false;
-    }
+    for (const rel of files) probes.add(rel);
   }
   const ignoreFiles: Array<{ filePath: string; dirRel: string }> = [];
   const rootIgnore = path.join(repoRoot, ".gitignore");
@@ -212,8 +218,13 @@ function gitignoreCoversMstar(repoRoot: string): boolean {
           .replace(/\?/g, "x");
       }
       if (probeRel === ".mstar") probeRel = ".mstar/";
-      if (gitCheckIgnored(repoRoot, probeRel) === false) return false;
+      probes.add(probeRel);
     }
+  }
+  const ignored = gitCheckIgnoredBatch(repoRoot, [...probes]);
+  if (ignored === null) return false;
+  for (const probe of probes) {
+    if (!ignored.has(probe)) return false;
   }
   return true;
 }

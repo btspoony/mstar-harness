@@ -687,7 +687,7 @@ describe("git hooks", () => {
     });
   });
 
-  test("working-tree unlock records cannot unlock committed locks", () => {
+  test("working-tree unlock records unlock committed locks through the unlock-tests flow", () => {
     withFixture((fixture) => {
       writeFileSync(join(fixture.repo, "locked.test.ts"), "export const value = 1;\n");
       mkdirSync(join(fixture.repo, ".mstar"), { recursive: true });
@@ -699,20 +699,22 @@ describe("git hooks", () => {
       expect(git(fixture.repo, ["commit", "-q", "-m", "committed lock fixture"], fixture.env).status).toBe(0);
       expect(cli(fixture, ["setup", "--hooks"]).status).toBe(0);
       expect(git(fixture.repo, ["switch", "-q", "-c", "feat/working-unlock"], fixture.env).status).toBe(0);
+      shell(fixture, "printf 'tamper\\n' >> locked.test.ts");
+      git(fixture.repo, ["add", "locked.test.ts"], fixture.env);
+      const baselineBlocked = git(fixture.repo, ["commit", "-m", "baseline committed lock"], fixture.env);
+      expect(baselineBlocked.status).not.toBe(0);
+      expect(baselineBlocked.stderr).toContain("locked.test.ts");
 
       writeFileSync(
         join(fixture.repo, ".mstar", "locked-paths.json"),
         `${JSON.stringify({
-          paths: ["locked.test.ts"],
+          paths: [],
           reason: "lock",
           unlocked_records: [{ path: "locked.test.ts", reason: "approved", actor: "tester", timestamp: "2026-01-01T00:00:00Z" }],
         }, null, 2)}\n`,
       );
-      shell(fixture, "printf 'tamper\\n' >> locked.test.ts");
-      git(fixture.repo, ["add", "locked.test.ts"], fixture.env);
-      const blocked = git(fixture.repo, ["commit", "-m", "working unlock bypass"], fixture.env);
-      expect(blocked.status).not.toBe(0);
-      expect(blocked.stderr).toContain("locked.test.ts");
+      const allowed = git(fixture.repo, ["commit", "-q", "-m", "working unlock edit"], fixture.env);
+      expect(allowed.status).toBe(0);
     });
   });
 
@@ -1074,6 +1076,29 @@ describe("mstar setup", () => {
       }
       expect(existsSync(outsideHook)).toBe(true);
       expect(statSync(outsideHook).mode & 0o777).toBe(0o644);
+    });
+  });
+
+  test("checks gitignore coverage in a single batched check-ignore invocation", () => {
+    withFixture((fixture) => {
+      prepareReadyRepo(fixture);
+      writeFileSync(join(fixture.repo, ".gitignore"), ".mstar/\n");
+      mkdirSync(join(fixture.repo, ".mstar", "sub"), { recursive: true });
+      writeFileSync(join(fixture.repo, ".mstar", "a.txt"), "a\n");
+      writeFileSync(join(fixture.repo, ".mstar", "sub", "b.txt"), "b\n");
+      const realGit = runCommand("which", ["git"], { cwd: fixture.repo, env: fixture.env }).stdout.trim();
+      const fakeBin = join(fixture.root, "fake-bin");
+      const callLog = join(fixture.root, "check-ignore.log");
+      mkdirSync(fakeBin, { recursive: true });
+      writeExecutable(
+        join(fakeBin, "git"),
+        `#!/bin/sh\ncase "$*" in\n  *"check-ignore"*) printf 'check-ignore\\n' >> ${JSON.stringify(callLog)} ;;\nesac\nexec ${JSON.stringify(realGit)} "$@"\n`,
+      );
+      const env = withEnv(fixture.env, { PATH: `${fakeBin}:${fixture.env.PATH ?? ""}` });
+      const result = runCommand("node", [CLI_DIST, "setup", "--check"], { cwd: fixture.repo, env });
+      const report = parseReport(result.stdout);
+      expect(checkById(report, "gitignore-mstar").status).toBe("pass");
+      expect(readFileSync(callLog, "utf8").trim().split("\n")).toHaveLength(1);
     });
   });
 

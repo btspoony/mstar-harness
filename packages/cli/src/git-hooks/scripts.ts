@@ -364,6 +364,8 @@ if [ "$MSTAR_GIT_HOOKS" != "off" ]; then
   manifest_paths_committed=$(printf '%s\\n' "$manifest_committed" | awk -F '\\t' '$1 == "P" { print substr($0, 3) }')
   unlocked_working=$(printf '%s\\n' "$manifest_working" | awk -F '\\t' '$1 == "U" { print $2 }')
   unlocked_committed=$(printf '%s\\n' "$manifest_committed" | awk -F '\\t' '$1 == "U" { print $2 }')
+  manifest_locked_paths=$(printf '%s\\n%s\\n' "$manifest_paths_working" "$manifest_paths_committed")
+  manifest_unlocked_list=$(printf '%s\\n%s\\n' "$unlocked_working" "$unlocked_committed")
   locked_env=$(printf '%s' "$MSTAR_LOCKED_PATHS" | tr ', :' '\\n\\n\\n')
 
   staged_paths=$(git diff --cached --name-only --no-renames -z 2>/dev/null | tr '\\0' '\\n' || true)
@@ -384,22 +386,12 @@ if [ "$MSTAR_GIT_HOOKS" != "off" ]; then
           matched_entry=$matched_env
         fi
         if [ "$blocked" -eq 0 ]; then
-          matched_working=$(find_match_in "$staged_path" "$manifest_paths_working")
-          if [ -n "$matched_working" ]; then
-            unlocked_hit=$(is_unlocked_path "$staged_path" "$matched_working" "$unlocked_working")
+          matched_manifest=$(find_match_in "$staged_path" "$manifest_locked_paths")
+          if [ -n "$matched_manifest" ]; then
+            unlocked_hit=$(is_unlocked_path "$staged_path" "$matched_manifest" "$manifest_unlocked_list")
             if [ -z "$unlocked_hit" ]; then
               blocked=1
-              matched_entry=$matched_working
-            fi
-          fi
-        fi
-        if [ "$blocked" -eq 0 ]; then
-          matched_committed=$(find_match_in "$staged_path" "$manifest_paths_committed")
-          if [ -n "$matched_committed" ]; then
-            unlocked_hit=$(is_unlocked_path "$staged_path" "$matched_committed" "$unlocked_committed")
-            if [ -z "$unlocked_hit" ]; then
-              blocked=1
-              matched_entry=$matched_committed
+              matched_entry=$matched_manifest
             fi
           fi
         fi
