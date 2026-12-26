@@ -1,13 +1,14 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  ARTIFACT_SECTIONS,
   ArtifactBundleError,
   unpackArtifactBundle,
   verifyArtifactBundle,
   type ArtifactManifest,
 } from "@mstar-harness/engine/artifact";
-import { readDashboardView } from "@mstar-harness/engine/application";
+import { resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
 import type { ViewRoots } from "@mstar-harness/engine/view";
 
 export type FrameAncestorsResult =
@@ -20,6 +21,11 @@ const ORIGIN_PATTERN =
   /^https?:\/\/(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*)(?::(\d{1,5}))?$/;
 const BUNDLE_REPACK_RECOVERY =
   "Run mstar artifact verify <bundle> to inspect the bundle refusal, repack it with mstar artifact pack --out <bundle>, then rerun mstar view serve --bundle <path>.";
+export const BUNDLE_SCOPE_CONFLICT_MESSAGE = "view serve accepts either --bundle <path> or --target/--file, not both";
+export const BUNDLE_SCOPE_CONFLICT_RECOVERY =
+  "Run mstar view serve --bundle <path> to serve a portable artifact bundle, or run mstar view serve --target <selector> --file <subPath> to open one packet; use either --bundle or --target/--file, not both.";
+const BUNDLE_MANIFEST_MISMATCH_MESSAGE = "unpacked artifact bundle manifest does not match the verified bundle manifest";
+const BUNDLE_UNPACK_FAILED_MESSAGE = "artifact bundle could not be unpacked into the temporary view directory";
 
 function refuseFrameAncestors(message: string): FrameAncestorsResult {
   return { ok: false, message, recovery: FRAME_ANCESTORS_RECOVERY };
@@ -69,6 +75,10 @@ export type OpenedArtifactBundle = {
   cleanup(): void;
 };
 
+export type OpenArtifactBundleDeps = Readonly<{
+  unpack?: typeof unpackArtifactBundle;
+}>;
+
 function bundleRefusalError(message: string, causeCode: string, recovery: string): Error {
   return Object.assign(new Error(message), {
     name: "ViewBundleRefusalError",
@@ -85,12 +95,63 @@ function bundleDirName(bundleId: string): string {
   return sanitized.length > 0 && sanitized !== "." && sanitized !== ".." ? sanitized : "bundle";
 }
 
+function unpackedManifestMatches(verified: ArtifactManifest, raw: unknown): boolean {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const manifest = raw as Record<string, unknown>;
+  if (
+    manifest.schemaVersion !== verified.schemaVersion ||
+    manifest.bundleId !== verified.bundleId ||
+    manifest.role !== verified.role ||
+    manifest.redacted !== verified.redacted
+  ) {
+    return false;
+  }
+  if (manifest.sections === null || typeof manifest.sections !== "object") return false;
+  const sections = manifest.sections as Record<string, unknown>;
+  for (const section of ARTIFACT_SECTIONS) {
+    const listed = sections[section];
+    if (!Array.isArray(listed) || JSON.stringify(listed) !== JSON.stringify(verified.sections[section])) return false;
+  }
+  if (!Array.isArray(manifest.entries) || manifest.entries.length !== verified.entries.length) return false;
+  for (const [index, entry] of verified.entries.entries()) {
+    const candidate = manifest.entries[index] as Record<string, unknown> | null | undefined;
+    if (
+      candidate === null ||
+      candidate === undefined ||
+      typeof candidate !== "object" ||
+      candidate.path !== entry.path ||
+      candidate.section !== entry.section ||
+      candidate.size !== entry.size ||
+      candidate.sha256 !== entry.sha256
+    ) {
+      return false;
+    }
+  }
+  if (!Array.isArray(manifest.strippedEntries) || manifest.strippedEntries.length !== verified.strippedEntries.length) {
+    return false;
+  }
+  for (const [index, entry] of verified.strippedEntries.entries()) {
+    const candidate = manifest.strippedEntries[index] as Record<string, unknown> | null | undefined;
+    if (
+      candidate === null ||
+      candidate === undefined ||
+      typeof candidate !== "object" ||
+      candidate.path !== entry.path ||
+      candidate.section !== entry.section ||
+      candidate.reason !== entry.reason
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Verify an artifact bundle fail-closed, then unpack it into a private temporary
  * directory exposed as view roots. The caller owns `cleanup()` and must call it on
  * server close or startup failure.
  */
-export function openArtifactBundle(bundlePath: string): OpenedArtifactBundle {
+export function openArtifactBundle(bundlePath: string, deps: OpenArtifactBundleDeps = {}): OpenedArtifactBundle {
   const verified = verifyArtifactBundle(bundlePath);
   if (!verified.ok) {
     const first = verified.refusals[0];
@@ -99,11 +160,12 @@ export function openArtifactBundle(bundlePath: string): OpenedArtifactBundle {
     const causeCode = first?.code ?? "artifact.manifest-invalid";
     throw bundleRefusalError(message, causeCode, recovery);
   }
-  const tempRoot = mkdtempSync(join(tmpdir(), "mstar-view-bundle-"));
+  let tempRoot: string | undefined;
   const cleanup = (): void => {
-    rmSync(tempRoot, { recursive: true, force: true });
+    if (tempRoot !== undefined) rmSync(tempRoot, { recursive: true, force: true });
   };
   try {
+    tempRoot = mkdtempSync(join(tmpdir(), "mstar-view-bundle-"));
     const roots: ViewRoots = {
       notes: join(tempRoot, "notes"),
       iterations: join(tempRoot, "iterations"),
@@ -112,25 +174,47 @@ export function openArtifactBundle(bundlePath: string): OpenedArtifactBundle {
     mkdirSync(roots.notes, { recursive: true });
     mkdirSync(roots.iterations, { recursive: true });
     mkdirSync(roots.evidence, { recursive: true });
-    unpackArtifactBundle(bundlePath, join(roots.evidence, bundleDirName(verified.manifest.bundleId)));
+    const unpacked = (deps.unpack ?? unpackArtifactBundle)(
+      bundlePath,
+      join(roots.evidence, bundleDirName(verified.manifest.bundleId)),
+    );
+    let unpackedManifest: unknown;
+    try {
+      unpackedManifest = JSON.parse(readFileSync(unpacked.manifestPath, "utf8"));
+    } catch {
+      throw bundleRefusalError(BUNDLE_UNPACK_FAILED_MESSAGE, "unpack-failed", BUNDLE_REPACK_RECOVERY);
+    }
+    if (!unpackedManifestMatches(verified.manifest, unpackedManifest)) {
+      throw bundleRefusalError(BUNDLE_MANIFEST_MISMATCH_MESSAGE, "manifest-mismatch", BUNDLE_REPACK_RECOVERY);
+    }
     return { roots, manifest: verified.manifest, cleanup };
   } catch (error) {
     cleanup();
-    if (error instanceof ArtifactBundleError) {
-      throw bundleRefusalError(error.message, error.causeCode, error.recovery);
+    if (error !== null && typeof error === "object" && "code" in error && error.code === "view.bundle-refused") {
+      throw error;
     }
-    throw error;
+    if (error instanceof ArtifactBundleError) {
+      throw bundleRefusalError(
+        `artifact bundle could not be unpacked (${error.causeCode})`,
+        error.causeCode,
+        error.recovery,
+      );
+    }
+    throw bundleRefusalError(BUNDLE_UNPACK_FAILED_MESSAGE, "unpack-failed", BUNDLE_REPACK_RECOVERY);
   }
 }
 
 /**
- * Report whether the collaboration store can serve a read without creating or
- * writing store files. Any refusal or error degrades to unavailable.
+ * Report whether the collaboration store exists and holds a non-empty database
+ * without opening SQLite or writing any file. Any refusal or error degrades to
+ * unavailable.
  */
 export async function probeCollaboration(harnessDir: string): Promise<boolean> {
   try {
-    await readDashboardView({ context: { harnessDir }, view: "milestones" });
-    return true;
+    const location = resolveCollaborationLocation({ harnessDir });
+    if (!existsSync(location.dbPath)) return false;
+    const stats = statSync(location.dbPath);
+    return stats.isFile() && stats.size > 0;
   } catch {
     return false;
   }

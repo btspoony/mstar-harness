@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,16 +11,22 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
+import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   ARTIFACT_MANIFEST_FILE,
   packArtifactBundle,
+  unpackArtifactBundle,
   type ArtifactManifest,
   type ArtifactSection,
 } from "@mstar-harness/engine/artifact";
+import { resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
+import { executeCommand } from "../src/definitions.js";
+import type { CommandEffects, InvocationContext } from "../src/types.js";
 import { startView, type RunningView, type StartViewOptions } from "../src/view/server.js";
 import { openArtifactBundle, parseFrameAncestors, probeCollaboration } from "../src/view/unified.js";
 import {
@@ -106,8 +114,27 @@ function expectNoStoreDb(root: string): void {
   }
 }
 
-function bundleTempDirs(): string[] {
-  return readdirSync(tmpdir()).filter((name) => name.startsWith("mstar-view-bundle-"));
+async function withPrivateTmp<T>(run: (dir: string) => Promise<T> | T): Promise<T> {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "mstar-view-private-tmp-")));
+  cleanup.push(dir);
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = dir;
+  try {
+    return await run(dir);
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = saved;
+  }
+}
+
+function invocationContext(effects: CommandEffects): InvocationContext {
+  return {
+    cwd: process.cwd(),
+    controlRoot: null,
+    versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+    signal: new AbortController().signal,
+    effects,
+  };
 }
 
 type BundleFixture = {
@@ -171,6 +198,44 @@ async function startViewError(options: StartViewOptions): Promise<Error & Record
   }
   running.push(started);
   throw new Error("expected startView to refuse");
+}
+
+function refusalError(run: () => unknown): Error & Record<string, unknown> {
+  try {
+    run();
+  } catch (error) {
+    if (error instanceof Error) return error as Error & Record<string, unknown>;
+    throw error;
+  }
+  throw new Error("expected the operation to refuse");
+}
+
+function makeProbeWorkspace(): { harnessDir: string; homeDir: string; dbPath: string } {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "mstar-view-probe-")));
+  cleanup.push(dir);
+  const remote = "https://github.com/acme/view-probe.git";
+  const git = (args: string[]): void => {
+    execFileSync("git", args, { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
+  };
+  git(["init", "-q"]);
+  git(["remote", "add", "origin", remote]);
+  git(["config", `url.${dir}.insteadOf`, remote]);
+  writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n", "utf8");
+  const harnessDir = join(dir, ".mstar");
+  mkdirSync(harnessDir, { recursive: true });
+  const homeDir = join(dir, "home");
+  mkdirSync(homeDir, { recursive: true });
+  const dbPath = resolveCollaborationLocation({ harnessDir }, { userHome: homeDir }).dbPath;
+  return { harnessDir, homeDir, dbPath };
+}
+
+function writeWalShapedDb(dbPath: string): void {
+  mkdirSync(dirname(dbPath), { recursive: true });
+  const bytes = Buffer.alloc(4096);
+  bytes.write("SQLite format 3\u0000", 0, "latin1");
+  bytes[18] = 2;
+  bytes[19] = 2;
+  writeFileSync(dbPath, bytes);
 }
 
 describe("frame-ancestors parsing", () => {
@@ -331,57 +396,103 @@ describe("embed shell and frame-ancestors CSP", () => {
   });
 });
 
+describe("bundle scope conflicts", () => {
+  test("startView refuses --bundle combined with --target or --file before listening", async () => {
+    const fixture = makeBundleFixture();
+    const harnessDir = makeHarness();
+    await withPrivateTmp(async (privateTmp) => {
+      for (const extra of [{ target: "notes:2026-12-23/demo" }, { file: "goal-contract.md" }]) {
+        const error = await startViewError({
+          harnessDir,
+          port: 0,
+          bind: "127.0.0.1",
+          lang: "en",
+          bundle: fixture.bundlePath,
+          ...extra,
+        });
+        expect(field(error, "code")).toBe("command.invalid-input");
+        expect(error.message).toContain("--bundle");
+        expect(error.message).toContain("--target");
+        const recovery = String(field(error, "recovery"));
+        expect(recovery).toContain("--bundle");
+        expect(recovery).toContain("--target");
+        expect(recovery).toContain("not both");
+      }
+      expect(readdirSync(privateTmp)).toEqual([]);
+    });
+  });
+
+  test("view serve command refuses --bundle combined with --target or --file", async () => {
+    const effects = {
+      async startView() {
+        throw new Error("must not start");
+      },
+    } as unknown as CommandEffects;
+    const context = invocationContext(effects);
+    for (const extra of [{ target: "notes:2026-12-23/demo" }, { file: "goal-contract.md" }]) {
+      const envelope = await executeCommand("view.serve", { bundle: "/tmp/example-bundle", lang: "en", ...extra }, context);
+      expect(envelope.status).toBe("usage");
+      expect(envelope.code).toBe("command.invalid-input");
+      expect(String(field(envelope, "message"))).toContain("--bundle");
+      const recovery = String(field(envelope, "recovery"));
+      expect(recovery).toContain("--bundle");
+      expect(recovery).toContain("--target");
+      expect(recovery).toContain("not both");
+    }
+  });
+});
+
 describe("artifact bundle mode", () => {
   test("serves a verified bundle read-only, exposes its manifest, and removes the temp unpack dir on close", async () => {
     const fixture = makeBundleFixture();
     const harnessDir = makeHarness();
-    const before = new Set(bundleTempDirs());
-    const session = await openViewSession(running, {
-      harnessDir,
-      port: 0,
-      bind: "127.0.0.1",
-      lang: "en",
-      bundle: fixture.bundlePath,
+    await withPrivateTmp(async (privateTmp) => {
+      const session = await openViewSession(running, {
+        harnessDir,
+        port: 0,
+        bind: "127.0.0.1",
+        lang: "en",
+        bundle: fixture.bundlePath,
+      });
+      expect(readdirSync(privateTmp)).toHaveLength(1);
+
+      const manifestRes = await sessionRequest(session, { path: "/api/bundle" });
+      expect(manifestRes.status).toBe(200);
+      const manifest = parseJson(manifestRes.body);
+      expect(manifest).toEqual(fixture.manifest);
+
+      const anonymous = await request(session.port, {
+        path: "/api/bundle",
+        headers: { host: `127.0.0.1:${session.port}` },
+      });
+      expect(anonymous.status).toBe(403);
+
+      const packetsRes = await sessionRequest(session, { path: "/api/packets" });
+      expect(packetsRes.status).toBe(200);
+      const packetsBody = parseJson(packetsRes.body);
+      expect(field(packetsBody, "readOnly")).toBe(true);
+      expect(field(packetsBody, "scope")).toEqual({ mode: "bundle" });
+      expect(field(packetsBody, "capabilities")).toEqual({ collaboration: false, issues: false, milestones: false });
+      const packets = packetsOf(packetsRes);
+      expect(packets).toHaveLength(1);
+      expect(field(packets[0], "root")).toBe("evidence");
+      expect(String(field(packets[0], "bundleId"))).toContain(fixture.manifest.bundleId);
+
+      const post = await postDecision(session, {
+        bundleId: field(packets[0], "bundleId"),
+        decisionKey: "lock-one",
+        targetRevision: "r1",
+        action: "approve",
+      });
+      expect(post.status).toBe(403);
+      const postRefusal = field(parseJson(post.body), "refusal");
+      expect(field(postRefusal, "code")).toBe("view.read-only");
+      expect(existsSync(join(harnessDir, "notes/2026-12-23/demo/owner-decisions.md"))).toBe(false);
+
+      await session.view.close();
+      await session.view.close();
+      expect(readdirSync(privateTmp)).toEqual([]);
     });
-    const created = bundleTempDirs().filter((name) => !before.has(name));
-    expect(created.length).toBe(1);
-
-    const manifestRes = await sessionRequest(session, { path: "/api/bundle" });
-    expect(manifestRes.status).toBe(200);
-    const manifest = parseJson(manifestRes.body);
-    expect(manifest).toEqual(fixture.manifest);
-
-    const anonymous = await request(session.port, {
-      path: "/api/bundle",
-      headers: { host: `127.0.0.1:${session.port}` },
-    });
-    expect(anonymous.status).toBe(403);
-
-    const packetsRes = await sessionRequest(session, { path: "/api/packets" });
-    expect(packetsRes.status).toBe(200);
-    const packetsBody = parseJson(packetsRes.body);
-    expect(field(packetsBody, "readOnly")).toBe(true);
-    expect(field(packetsBody, "scope")).toEqual({ mode: "bundle" });
-    expect(field(packetsBody, "capabilities")).toEqual({ collaboration: false, issues: false, milestones: false });
-    const packets = packetsOf(packetsRes);
-    expect(packets).toHaveLength(1);
-    expect(field(packets[0], "root")).toBe("evidence");
-    expect(String(field(packets[0], "bundleId"))).toContain(fixture.manifest.bundleId);
-
-    const post = await postDecision(session, {
-      bundleId: field(packets[0], "bundleId"),
-      decisionKey: "lock-one",
-      targetRevision: "r1",
-      action: "approve",
-    });
-    expect(post.status).toBe(403);
-    const postRefusal = field(parseJson(post.body), "refusal");
-    expect(field(postRefusal, "code")).toBe("view.read-only");
-    expect(existsSync(join(harnessDir, "notes/2026-12-23/demo/owner-decisions.md"))).toBe(false);
-
-    await session.view.close();
-    await session.view.close();
-    for (const name of created) expect(existsSync(join(tmpdir(), name))).toBe(false);
     expectNoStoreDb(harnessDir);
     expectNoStoreDb(fixture.root);
   });
@@ -398,6 +509,7 @@ describe("artifact bundle mode", () => {
   test("openArtifactBundle unpacks into temporary roots and cleanup is idempotent", () => {
     const fixture = makeBundleFixture();
     const opened = openArtifactBundle(fixture.bundlePath);
+    const tempRoot = dirname(opened.roots.evidence);
     expect(existsSync(opened.roots.evidence)).toBe(true);
     expect(existsSync(join(opened.roots.notes))).toBe(true);
     expect(existsSync(join(opened.roots.iterations))).toBe(true);
@@ -405,58 +517,177 @@ describe("artifact bundle mode", () => {
     opened.cleanup();
     opened.cleanup();
     expect(existsSync(opened.roots.evidence)).toBe(false);
+    expect(existsSync(tempRoot)).toBe(false);
   });
 
-  test("refuses tampered, unlisted, symlinked, and blind-contaminated bundles fail-closed", async () => {
+  test("refuses and cleans up when the unpacked manifest differs from the verified manifest", () => {
+    const fixture = makeBundleFixture();
+    let tempRoot = "";
+    const error = refusalError(() =>
+      openArtifactBundle(fixture.bundlePath, {
+        unpack(bundlePath, outDir) {
+          const result = unpackArtifactBundle(bundlePath, outDir);
+          tempRoot = dirname(dirname(result.root));
+          const manifest = JSON.parse(readFileSync(result.manifestPath, "utf8")) as ArtifactManifest;
+          const role = manifest.role === "owner-full" ? "blind-verifier" : "owner-full";
+          writeFileSync(result.manifestPath, `${JSON.stringify({ ...manifest, role }, null, 2)}\n`, "utf8");
+          return result;
+        },
+      }),
+    );
+    expect(field(error, "code")).toBe("view.bundle-refused");
+    expect(field(error, "causeCode")).toBe("manifest-mismatch");
+    expect(String(field(error, "recovery"))).toContain("mstar artifact verify");
+    expect(error.message).not.toContain(fixture.root);
+    expect(tempRoot.length).toBeGreaterThan(0);
+    expect(existsSync(tempRoot)).toBe(false);
+  });
+
+  test("normalizes non-artifact unpack failures with a safe message and cleanup", () => {
+    const fixture = makeBundleFixture();
+    let tempRoot = "";
+    const error = refusalError(() =>
+      openArtifactBundle(fixture.bundlePath, {
+        unpack(_bundlePath, outDir) {
+          tempRoot = dirname(dirname(outDir));
+          throw Object.assign(new Error(`EACCES: permission denied, mkdir '${outDir}'`), { code: "EACCES" });
+        },
+      }),
+    );
+    expect(field(error, "code")).toBe("view.bundle-refused");
+    expect(field(error, "causeCode")).toBe("unpack-failed");
+    expect(String(field(error, "recovery"))).toContain("mstar artifact verify");
+    expect(error.message).not.toContain(fixture.root);
+    expect(error.message).not.toContain(tempRoot);
+    expect(tempRoot.length).toBeGreaterThan(0);
+    expect(existsSync(tempRoot)).toBe(false);
+  });
+
+  test("normalizes temporary directory creation failures into a bundle refusal", () => {
+    const fixture = makeBundleFixture();
+    const lockedTmp = realpathSync(mkdtempSync(join(tmpdir(), "mstar-view-locked-tmp-")));
+    cleanup.push(lockedTmp);
+    const saved = process.env.TMPDIR;
+    process.env.TMPDIR = lockedTmp;
+    chmodSync(lockedTmp, 0o555);
+    try {
+      const error = refusalError(() => openArtifactBundle(fixture.bundlePath));
+      expect(field(error, "code")).toBe("view.bundle-refused");
+      expect(field(error, "causeCode")).toBe("unpack-failed");
+      expect(String(field(error, "recovery"))).toContain("mstar artifact verify");
+      expect(error.message).not.toContain(lockedTmp);
+      expect(error.message).not.toContain(fixture.root);
+    } finally {
+      chmodSync(lockedTmp, 0o755);
+      if (saved === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = saved;
+    }
+  });
+
+  test("refuses tampered, unlisted, symlinked, path-escaping, and blind-contaminated bundles with exact causes", async () => {
     const harnessDir = makeHarness();
-    const variants: Array<{ name: string; role?: "blind-verifier"; prepare: (fixture: BundleFixture) => void }> = [
+    const variants: Array<{
+      name: string;
+      role?: "blind-verifier";
+      expectedCause: string;
+      prepare: (fixture: BundleFixture) => void;
+    }> = [
       {
         name: "tampered",
+        expectedCause: "artifact.hash-mismatch",
         prepare: (fixture) => {
-          writeFileSync(join(fixture.bundlePath, "anchor", "goal-contract.md"), "# Goal\nTampered content.\n", "utf8");
+          const target = join(fixture.bundlePath, "anchor", "goal-contract.md");
+          const bytes = Buffer.from(readFileSync(target));
+          bytes[0] = bytes[0] === 0x23 ? 0x24 : 0x23;
+          writeFileSync(target, bytes);
         },
       },
       {
         name: "unlisted",
+        expectedCause: "artifact.unlisted-file",
         prepare: (fixture) => {
           writeFileSync(join(fixture.bundlePath, "anchor", "extra.md"), "# Extra\n", "utf8");
         },
       },
       {
         name: "symlink",
+        expectedCause: "artifact.symlink-refused",
         prepare: (fixture) => {
-          symlinkSync(join(fixture.bundlePath, "anchor", "goal-contract.md"), join(fixture.bundlePath, "anchor", "link.md"));
+          const decoy = join(fixture.root, "decoy.md");
+          writeFileSync(decoy, "# Decoy\n", "utf8");
+          const target = join(fixture.bundlePath, "anchor", "goal-contract.md");
+          unlinkSync(target);
+          symlinkSync(decoy, target);
+        },
+      },
+      {
+        name: "path-escape",
+        expectedCause: "artifact.path-escape",
+        prepare: (fixture) => {
+          const manifestPath = join(fixture.bundlePath, ARTIFACT_MANIFEST_FILE);
+          const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as ArtifactManifest;
+          const entries = [
+            ...manifest.entries,
+            { path: "../escape.md", section: "anchor", size: 0, sha256: "0".repeat(64) },
+          ];
+          writeFileSync(manifestPath, `${JSON.stringify({ ...manifest, entries }, null, 2)}\n`, "utf8");
         },
       },
       {
         name: "blind-contaminated",
         role: "blind-verifier",
+        expectedCause: "artifact.blind-contaminated",
         prepare: (fixture) => {
           contaminateBundle(fixture.bundlePath, "anchor/src/a.ts", "export const answer = 42;\n", "anchor");
         },
       },
     ];
-    for (const variant of variants) {
+    const prepared = variants.map((variant) => {
       const fixture = makeBundleFixture(variant.role ?? "owner-full");
       variant.prepare(fixture);
-      const before = new Set(bundleTempDirs());
-      const error = await startViewError({
-        harnessDir,
-        port: 0,
-        bind: "127.0.0.1",
-        lang: "en",
-        bundle: fixture.bundlePath,
-      });
-      expect(field(error, "code")).toBe("view.bundle-refused");
-      expect(error.message.length).toBeGreaterThan(0);
-      expect(String(field(error, "causeCode")).length).toBeGreaterThan(0);
-      const recovery = String(field(error, "recovery"));
-      expect(recovery.length).toBeGreaterThan(0);
-      expect(recovery).toContain("mstar artifact verify");
-      const leaked = bundleTempDirs().filter((name) => !before.has(name));
-      expect(leaked).toEqual([]);
-    }
+      return { variant, fixture };
+    });
+    await withPrivateTmp(async (privateTmp) => {
+      for (const { variant, fixture } of prepared) {
+        const error = await startViewError({
+          harnessDir,
+          port: 0,
+          bind: "127.0.0.1",
+          lang: "en",
+          bundle: fixture.bundlePath,
+        });
+        expect(field(error, "code")).toBe("view.bundle-refused");
+        expect(field(error, "causeCode")).toBe(variant.expectedCause);
+        expect(error.message.length).toBeGreaterThan(0);
+        const recovery = String(field(error, "recovery"));
+        expect(recovery.length).toBeGreaterThan(0);
+        expect(recovery).toContain("mstar artifact verify");
+        expect(readdirSync(privateTmp)).toEqual([]);
+      }
+    });
     expectNoStoreDb(harnessDir);
+  });
+
+  test("view serve publishes the cause-specific bundle recovery at top level", async () => {
+    const harnessDir = makeHarness();
+    const effects = {
+      async startView() {
+        throw Object.assign(new Error("bundle contains a symlink: anchor/link.md"), {
+          code: "view.bundle-refused",
+          causeCode: "artifact.symlink-refused",
+          details: { causeCode: "artifact.symlink-refused" },
+          recovery:
+            "Replace the symlink with a regular file or repack with `mstar artifact pack --out <bundle>`, then rerun `mstar artifact verify <bundle>`.",
+        });
+      },
+    } as unknown as CommandEffects;
+    const envelope = await executeCommand(
+      "view.serve",
+      { harness: harnessDir, bundle: "/tmp/example-bundle", lang: "en" },
+      invocationContext(effects),
+    );
+    expect(envelope.code).toBe("view.bundle-refused");
+    expect(String(field(envelope, "recovery"))).toContain("Replace the symlink");
   });
 });
 
@@ -473,6 +704,44 @@ describe("capabilities metadata", () => {
     expect(field(body, "scope")).toEqual({ mode: "all" });
     expect(field(body, "capabilities")).toEqual({ collaboration: false, issues: false, milestones: false });
     expectNoStoreDb(harnessDir);
+  });
+
+  test("probeCollaboration reports an existing WAL-shaped database without creating sidecars", async () => {
+    const workspace = makeProbeWorkspace();
+    writeWalShapedDb(workspace.dbPath);
+    const homeSpy = spyOn(nodeOs, "homedir").mockImplementation(() => workspace.homeDir);
+    try {
+      expect(await probeCollaboration(workspace.harnessDir)).toBe(true);
+      expect(readdirSync(dirname(workspace.dbPath))).toEqual(["collaboration.db"]);
+
+      const session = await openViewSession(running, {
+        harnessDir: workspace.harnessDir,
+        port: 0,
+        bind: "127.0.0.1",
+        lang: "en",
+      });
+      const res = await sessionRequest(session, { path: "/api/packets" });
+      expect(res.status).toBe(200);
+      expect(field(parseJson(res.body), "capabilities")).toEqual({ collaboration: true, issues: true, milestones: true });
+      expect(readdirSync(dirname(workspace.dbPath))).toEqual(["collaboration.db"]);
+    } finally {
+      homeSpy.mockRestore();
+    }
+  });
+
+  test("probeCollaboration degrades to unavailable for missing or empty databases without creating files", async () => {
+    const workspace = makeProbeWorkspace();
+    const homeSpy = spyOn(nodeOs, "homedir").mockImplementation(() => workspace.homeDir);
+    try {
+      expect(await probeCollaboration(workspace.harnessDir)).toBe(false);
+      expect(existsSync(workspace.dbPath)).toBe(false);
+      mkdirSync(dirname(workspace.dbPath), { recursive: true });
+      writeFileSync(workspace.dbPath, "");
+      expect(await probeCollaboration(workspace.harnessDir)).toBe(false);
+      expect(readdirSync(dirname(workspace.dbPath))).toEqual(["collaboration.db"]);
+    } finally {
+      homeSpy.mockRestore();
+    }
   });
 
   test("disables issues and milestones under --target while keeping target scope metadata", async () => {

@@ -21,7 +21,11 @@ import {
   selectExactViewBundle,
   selectViewTarget,
 } from "../view/decisions.js";
-import { parseFrameAncestors } from "../view/unified.js";
+import {
+  BUNDLE_SCOPE_CONFLICT_MESSAGE,
+  BUNDLE_SCOPE_CONFLICT_RECOVERY,
+  parseFrameAncestors,
+} from "../view/unified.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { callHarness } from "./root-selector.js";
 
@@ -223,17 +227,18 @@ function bundleFailure(command: string, error: unknown): CommandEnvelope<never> 
     error !== null && typeof error === "object" && "recovery" in error && typeof error.recovery === "string" && error.recovery.trim().length > 0
       ? error.recovery.trim()
       : undefined;
-  const recovery =
+  const fallbackRecovery =
     "Run mstar artifact verify <bundle> to inspect the bundle refusal, repack it with mstar artifact pack --out <bundle>, then rerun mstar view serve --bundle <path>.";
-  return refusalEnvelope({
+  const envelope = refusalEnvelope({
     command,
     status: "refused",
     code: "view.bundle-refused",
     exitCode: 1,
     message,
     details: { operation: command, ...(details ?? {}), ...(errorRecovery !== undefined ? { hint: errorRecovery } : {}) },
-    recovery,
+    recovery: fallbackRecovery,
   });
+  return { ...envelope, recovery: errorRecovery ?? fallbackRecovery } as CommandEnvelope<never>;
 }
 
 function resolveHarnessFor(command: string, harness: string | undefined, context: InvocationContext):
@@ -269,6 +274,17 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
   if (context.signal.aborted) return cancelled(SERVE_ID);
   const parsed = serveInputSchema.safeParse(input);
   if (!parsed.success) return invalidInput(SERVE_ID, parsed.error, input);
+  if (parsed.data.bundle !== undefined && (parsed.data.target !== undefined || parsed.data.file !== undefined)) {
+    const envelope = refusalEnvelope({
+      command: SERVE_ID,
+      status: "usage",
+      code: "command.invalid-input",
+      exitCode: 2,
+      message: BUNDLE_SCOPE_CONFLICT_MESSAGE,
+      recovery: BUNDLE_SCOPE_CONFLICT_RECOVERY,
+    });
+    return { ...envelope, recovery: BUNDLE_SCOPE_CONFLICT_RECOVERY } as CommandEnvelope<never>;
+  }
   const root = resolveHarnessFor(SERVE_ID, parsed.data.harness, context);
   if (!root.ok) return root.envelope;
 

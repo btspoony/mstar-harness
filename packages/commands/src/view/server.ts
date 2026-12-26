@@ -28,7 +28,14 @@ import {
 } from "./decisions.js";
 import { createViewEventHub, type ViewEventHub } from "./events.js";
 import { resolveBindAddress } from "./network.js";
-import { openArtifactBundle, parseFrameAncestors, probeCollaboration, type OpenedArtifactBundle } from "./unified.js";
+import {
+  BUNDLE_SCOPE_CONFLICT_MESSAGE,
+  BUNDLE_SCOPE_CONFLICT_RECOVERY,
+  openArtifactBundle,
+  parseFrameAncestors,
+  probeCollaboration,
+  type OpenedArtifactBundle,
+} from "./unified.js";
 import {
   createSession,
   isAllowedHost,
@@ -977,6 +984,13 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
   const harnessDir = options.harnessDir !== undefined ? resolve(options.harnessDir) : resolveHarnessDir(process.cwd());
   if (!harnessDir) {
     throw new Error("harness dir not found; pass --harness <path> or run from a repository with .mstar");
+  }
+  if (options.bundle !== undefined && (options.target !== undefined || options.file !== undefined)) {
+    throw Object.assign(new Error(BUNDLE_SCOPE_CONFLICT_MESSAGE), {
+      code: "command.invalid-input",
+      status: 400,
+      recovery: BUNDLE_SCOPE_CONFLICT_RECOVERY,
+    });
   }
   const effectiveLang: "auto" | "zh" | "en" =
     options.lang === "zh" || options.lang === "en"
