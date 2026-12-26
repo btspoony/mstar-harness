@@ -265,6 +265,7 @@ export function verifyLoadedBundle(bundlePath: string, loaded: LoadedBundle): Ve
       );
     }
     const digest = createHash("sha256").update(data).digest("hex");
+    // hash-gate: authorized — A bundled file whose bytes no longer hash to the manifest-recorded digest was altered after packing; refusing the mismatch is the bundle's integrity contract.
     if (digest !== entry.sha256) {
       refusals.push(refusal("artifact.hash-mismatch", `SHA-256 mismatch for ${entry.path}`, entry.path));
     }

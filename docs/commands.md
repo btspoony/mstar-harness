@@ -134,6 +134,18 @@ mstar-harness status snapshot --pending
 
 Design rationale and consequences: [Review workbench ADR](adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md).
 
+## Portable artifact bundles (`mstar artifact`)
+
+The `artifact` family (`mstar-harness artifact`, MCP `mstar_artifact`) packs anchor, evidence, owner-decision and tamper-lock inputs into an immutable, redacted, SHA-256 verified portable bundle (`mstar-artifact/1`) in directory or `.tar.gz` form without touching `store.db` or the network. It is published only on the maintenance MCP profile (`mstar mcp --profile full`); the default runtime profile withholds `mstar_artifact`, and `mstar schema --family artifact` lists the members with `profile: "full"`. Owning skill: `mstar-artifacts`.
+
+| Verb | Purpose | Options |
+|---|---|---|
+| `mstar-harness artifact pack` | Pack inputs into a new bundle directory or `.tar.gz` archive (`effects: write`). `--role blind-verifier` mechanically strips diffs, patches, source files and QC conclusions into `strippedEntries[]`. | `--out <path>`, `--role <owner-full\|blind-verifier>` (default `owner-full`), `--anchor <dir>`, `--evidence <dir>` (repeatable), `--decisions <file>` (repeatable), `--tamper-lock <file>` (repeatable), `--source-repo <text>`, `--source-ref <text>` |
+| `mstar-harness artifact verify` | Verify a bundle fail-closed: manifest schema, sizes, hashes, unlisted files, symlinks, path escapes and blind-verifier contamination (`effects: read`). | `<bundle>` |
+| `mstar-harness artifact unpack` | Verify and safely unpack a bundle into a fresh output directory, refusing tar-slip, symlinks and escaping entries (`effects: write`). | `<bundle>`, `--out <dir>` |
+
+Command help is the flag authority: `mstar-harness schema --family artifact` or `mstar-harness schema --command artifact.pack`, `artifact.verify`, `artifact.unpack`. Design rationale and consequences: [Portable artifact bundle ADR](adr/implemented/architecture/2026-12-27-portable-artifact-bundle.md).
+
 ## Process Language Configuration (`mstar harness config`)
 
 The two-lane language contract keeps Git-tracked repository artifacts (`tracked`) separate from local process artifacts and workbench chrome (`process`). Inspect effective settings with `mstar-harness harness config` or `mstar-harness harness paths` (which prints `data.language`: `{ tracked, process, sources, files }`).

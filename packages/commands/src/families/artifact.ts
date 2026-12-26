@@ -54,10 +54,6 @@ function invalidInput(command: string, error: z.ZodError, input: unknown): Comma
   });
 }
 
-/**
- * Replace the generic registry sentence with the engine's cause-specific
- * recovery, keeping the shared Help/Recovery/Next suffix layout intact.
- */
 function withProducerRecovery(
   envelope: CommandEnvelope<never>,
   command: string,
