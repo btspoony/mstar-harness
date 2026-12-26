@@ -85,16 +85,21 @@ const overviewCopy: OverviewCopy = {
   severityLabels: { critical: "Critical", high: "High", medium: "Medium", low: "Low", nit: "Nit" },
 };
 
-const overview = (
-  over: Partial<OverviewDTO> = {},
-  options?: { compact?: boolean; checkedAt?: string; identity?: { packageName: string; version: string; harnessDir?: string } },
-): string =>
+type OverviewOptions = {
+  compact?: boolean;
+  checkedAt?: string;
+  copy?: OverviewCopy;
+  phase?: "loading" | "loaded";
+  identity?: { packageName: string; version: string; harnessDir?: string };
+};
+
+const overview = (over: Partial<OverviewDTO> = {}, options: OverviewOptions = {}): string =>
   renderToStaticMarkup(
     <Overview
-      model={overviewModel(overviewRead(over), { checkedAt: options?.checkedAt ?? checkedAt })}
-      copy={overviewCopy}
-      compact={options?.compact}
-      identity={options?.identity}
+      model={overviewModel(overviewRead(over), { checkedAt: options.checkedAt ?? checkedAt, phase: options.phase })}
+      copy={options.copy ?? overviewCopy}
+      compact={options.compact}
+      identity={options.identity}
     />,
   );
 
@@ -110,11 +115,13 @@ describe("Overview — collaboration panels", () => {
   });
 
   test("NEGATIVE: no projects panel or project scope renders", () => {
-    expect(html).not.toContain("ms-overview-projects");
-    expect(html).not.toContain("data-ms-overview-project");
-    expect(html).not.toContain("rm-project-row");
-    expect(html).not.toContain("All projects");
-    expect(html).not.toContain(">Projects</h2>");
+    for (const marker of [
+      "ms-overview-projects",
+      "data-ms-overview-project",
+      "rm-project-row",
+      "All projects",
+      ">Projects</h2>",
+    ]) expect(html).not.toContain(marker);
   });
 
   test("five severity rows, zeros included, with the prototype's grouping meta", () => {
@@ -163,10 +170,11 @@ describe("Overview — collaboration panels", () => {
     expect(bare).not.toContain("data-ms-projection");
     expect(bare).not.toContain("data-ms-notice");
 
-    const identified = overview({}, { checkedAt: "", identity: { packageName: "@mstar-harness/ui", version: "0.0.0-test" } });
+    const identity = { packageName: "@mstar-harness/ui", version: "0.0.0-test" };
+    const identified = overview({}, { checkedAt: "", identity });
     expect(identified).toContain("identity-line");
-    expect(identified).toContain("@mstar-harness/ui");
-    expect(identified).toContain("v0.0.0-test");
+    expect(identified).toContain(identity.packageName);
+    expect(identified).toContain(`v${identity.version}`);
     expect(identified).not.toContain("data-ms-projection");
     expect(identified).not.toContain("data-ms-read-at");
   });
@@ -174,12 +182,7 @@ describe("Overview — collaboration panels", () => {
 
 describe("Overview — the loading phase, and the literal severity", () => {
   test("a pending read renders no absence arm, and does not crash", () => {
-    const html = renderToStaticMarkup(
-      <Overview
-        model={overviewModel(overviewRead(), { checkedAt, phase: "loading" })}
-        copy={overviewCopy}
-      />,
-    );
+    const html = overview({}, { phase: "loading" });
     expect(html).toContain('data-ms-screen="overview"');
     expect(html).not.toContain("data-ms-absence=");
   });
@@ -254,9 +257,7 @@ describe("Overview — NEGATIVE: removed surfaces stay absent", () => {
   });
 
   test("nothing session-scoped leaked in (no binding, no picker, no enforcement)", () => {
-    expect(html).not.toContain("data-ms-binding");
-    expect(html).not.toContain("data-ms-picker");
-    expect(html).not.toContain("data-ms-enforcement");
+    for (const marker of ["data-ms-binding", "data-ms-picker", "data-ms-enforcement"]) expect(html).not.toContain(marker);
   });
 });
 
@@ -265,15 +266,7 @@ describe("Overview — the absence arms, and the short-container order", () => {
     for (const locale of ["en", "zh"] as const) {
       const dictionary = copyFor(locale);
       const copy: OverviewCopy = { ...overviewCopy, ...dictionary.overview, absence: dictionary.state };
-      const html = renderToStaticMarkup(
-        <Overview
-          copy={copy}
-          model={overviewModel(
-            overviewRead({ residuals: { state: "unavailable", reason: "store read failed" } }),
-            { checkedAt },
-          )}
-        />,
-      );
+      const html = overview({ residuals: { state: "unavailable", reason: "store read failed" } }, { copy });
       expect(html).toContain("store read failed");
     }
   });

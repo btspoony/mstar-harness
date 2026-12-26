@@ -11,6 +11,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { ReactNode } from "react";
 
 import { Badge } from "./Badge.tsx";
 import { Collapsible } from "./Collapsible.tsx";
@@ -28,11 +29,11 @@ import { Row } from "./Row.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 import { TruncatedText } from "./TruncatedText.tsx";
 
-// The product's component styles are the prototype's own sheet, generated into
-// `styles/product.css`; there are no per-component modules left to read.
-const componentSheet = (): string =>
-  readFileSync(join(import.meta.dir, "..", "styles", "product.css"), "utf8");
-const stylesheet = (name: string): string => readFileSync(join(import.meta.dir, "..", "styles", `${name}.css`), "utf8");
+const stylesheet = (name: string): string =>
+  readFileSync(join(import.meta.dir, "..", "styles", `${name}.css`), "utf8");
+const productCss = stylesheet("product");
+const baseCss = stylesheet("base");
+const TONES = ["danger", "warning", "success", "neutral", "purple"] as const;
 
 /**
  * Flatten a stylesheet's at-rule blocks for analysis.
@@ -97,7 +98,9 @@ function renderedSpans(html: string): Record<string, string>[] {
 }
 
 /** The wrapper (tone, no dot marker) and the dot (carries the marker), by what they carry. */
-function statusElements(html: string): { wrapper: { classes: string[]; attrs: Record<string, string> }; dot: { classes: string[]; attrs: Record<string, string> } } {
+type SpanShape = { classes: string[]; attrs: Record<string, string> };
+
+function statusElements(html: string): { wrapper: SpanShape; dot: SpanShape } {
   const spans = renderedSpans(html);
   const wrapper = spans.find((span) => span["data-ms-tone"] !== undefined && span["data-ms-dot"] === undefined);
   const dot = spans.find((span) => span["data-ms-dot"] !== undefined);
@@ -122,6 +125,15 @@ function matches(element: { classes: readonly string[]; attrs: Record<string, st
 
 const render = (node: Parameters<typeof renderToStaticMarkup>[0]): string => renderToStaticMarkup(node);
 
+const expectRulesPaintDotOnly = (rules: PaintRule[], backgroundOnly: boolean): void => {
+  const active = rules.filter((rule) => !backgroundOnly || /background/.test(rule.paint));
+  for (const tone of TONES) {
+    const { wrapper, dot } = statusElements(render(<StatusDot label={tone} tone={tone} />));
+    expect(active.filter((rule) => matches(wrapper, rule))).toEqual([]);
+    expect(active.filter((rule) => matches(dot, rule)).length).toBeGreaterThan(0);
+  }
+};
+
 describe("StatusDot — the label is the signal, colour is secondary", () => {
   test("the literal enum label is rendered as text beside the dot", () => {
     const html = render(<StatusDot label="InProgress" tone="neutral" />);
@@ -143,41 +155,18 @@ describe("StatusDot — the label is the signal, colour is secondary", () => {
   });
 
   test("the tone paints the dot and nothing else: the label is never a colour block", () => {
-    // The defect this pins: the tone rules were bare attribute selectors, and the
-    // wrapper carries the same attribute, so every rule matched both elements and
-    // filled the whole label instead of the 6px dot beside it.
-    const rules = paintRules(componentSheet());
+    const rules = paintRules(productCss);
     const { wrapper, dot } = statusElements(render(<StatusDot label="high" tone="danger" emphasis />));
-
-    const paintingWrapper = rules.filter((rule) => matches(wrapper, rule) && /background/.test(rule.paint));
-    expect(paintingWrapper.map((rule) => rule.selector)).toEqual([]);
-
-    // Not vacuously true: the same attribute does paint the dot.
-    const paintingDot = rules.filter((rule) => matches(dot, rule) && /background/.test(rule.paint));
-    expect(paintingDot.length).toBeGreaterThan(0);
+    expect(rules.filter((rule) => matches(wrapper, rule) && /background/.test(rule.paint)).map((rule) => rule.selector)).toEqual([]);
+    expect(rules.filter((rule) => matches(dot, rule) && /background/.test(rule.paint)).length).toBeGreaterThan(0);
   });
 
   test("the forced-colors shape rules draw the dot, never the label", () => {
-    // The same defect one level out: in forced-colors mode these rules give each tone
-    // a SHAPE — the dot's second channel. Bare attribute selectors matched the wrapper
-    // too, so the whole label got a solid fill, a dot-shaped border, and for `purple`
-    // a 45° rotation of the text. A plain-CSS sheet cannot name the CSS-module class,
-    // so the dot carries its own contract attribute.
-    const rules = paintRules(unwrapAtRules(stylesheet("base")));
-    for (const tone of ["danger", "warning", "success", "neutral", "purple"] as const) {
-      const { wrapper, dot } = statusElements(render(<StatusDot label={tone} tone={tone} />));
-      expect(rules.filter((rule) => matches(wrapper, rule))).toEqual([]);
-      expect(rules.filter((rule) => matches(dot, rule)).length).toBeGreaterThan(0);
-    }
+    expectRulesPaintDotOnly(paintRules(unwrapAtRules(baseCss)), false);
   });
 
   test("every tone's fill is on the dot, not on the wrapper", () => {
-    const rules = paintRules(componentSheet());
-    for (const tone of ["danger", "warning", "success", "neutral", "purple"] as const) {
-      const { wrapper, dot } = statusElements(render(<StatusDot label={tone} tone={tone} />));
-      expect(rules.filter((rule) => matches(wrapper, rule) && /background/.test(rule.paint))).toEqual([]);
-      expect(rules.filter((rule) => matches(dot, rule) && /background/.test(rule.paint)).length).toBeGreaterThan(0);
-    }
+    expectRulesPaintDotOnly(paintRules(productCss), true);
   });
 });
 
@@ -190,148 +179,105 @@ describe("DataTable — the collapse rule", () => {
     { key: "project", header: "Project", render: (row) => row.project, secondary: true },
     { key: "severity", header: "Severity", render: (row) => row.severity, secondary: true },
   ];
-
-  test("secondary columns are marked in the header and the body alike", () => {
-    const html = render(
+  const tableHtml = (options: {
+    rows?: RowT[];
+    meta?: (row: RowT) => string;
+    activate?: boolean;
+    emptyBody?: ReactNode;
+  } = {}): string =>
+    render(
       <DataTable
         caption="Issues"
         columns={columns}
-        rows={rows}
         rowKey={(row) => row.id}
-        meta={(row) => `${row.project} · ${row.severity}`}
+        rows={options.rows ?? rows}
+        meta={options.meta ?? ((row) => `${row.project} · ${row.severity}`)}
+        {...(options.activate ? { onRowActivate: () => {} } : {})}
+        {...(options.emptyBody !== undefined ? { emptyBody: options.emptyBody } : {})}
       />,
     );
-    expect(html.match(/data-ms-col="secondary"/g)?.length).toBe(4); // 2 columns × (th + td)
+
+  test("secondary columns are marked in the header and the body alike", () => {
+    expect(tableHtml().match(/data-ms-col="secondary"/g)?.length).toBe(4);
   });
 
   test("the collapsed row keeps the primary cell and grows a meta line from the same data", () => {
-    const html = render(
-      <DataTable
-        caption="Issues"
-        columns={columns}
-        rows={rows}
-        rowKey={(row) => row.id}
-        meta={(row) => `${row.project} · ${row.severity}`}
-      />,
-    );
+    const html = tableHtml();
     expect(html).toContain('data-ms-row-meta=""');
     expect(html).toContain("engine · critical");
   });
 
   test("the second line lives in the record's first cell, as the prototype draws it", () => {
-    // The prototype keeps the collapsed facts in `.row-meta` inside the record's own
-    // cell; it never adds a spanning second row. A row of its own announced every
-    // record twice to a screen reader, which is why the implementation follows the
-    // prototype's markup instead.
-    const html = render(
-      <DataTable
-        caption="Issues"
-        columns={columns}
-        rows={rows}
-        rowKey={(row) => row.id}
-        meta={(row) => row.project}
-      />,
-    );
+    const html = tableHtml({ meta: (row) => row.project });
     expect(html).toContain('class="row-meta"');
-    // One <tr> per record: no spanning companion row.
-    expect(html.match(/<tr/g)?.length).toBe(rows.length + 1); // + the header row
+    expect(html.match(/<tr/g)?.length).toBe(rows.length + 1);
     expect(html).not.toContain("data-ms-row-meta-row");
     expect(html).not.toContain("colspan");
   });
 
   test("activation stays one target and one tab stop per record", () => {
-    // The facts are painted inside the record's own cell, so a tap anywhere on the row
-    // navigates. Keyboard keeps exactly one stop per record.
-    const html = render(
-      <DataTable
-        caption="Issues"
-        columns={columns}
-        rows={rows}
-        rowKey={(row) => row.id}
-        meta={(row) => row.project}
-        onRowActivate={() => {}}
-      />,
-    );
+    const html = tableHtml({ meta: (row) => row.project, activate: true });
     expect(html.match(/tabindex="0"/g)?.length).toBe(rows.length);
     expect(html).not.toContain("data-ms-row-meta-activate");
   });
 
   test("the collapse is a container query at the declared floor, not a viewport query", () => {
-    const css = componentSheet();
-    // UNNAMED: a bundler rewrites a named query's prelude into a per-module hash,
-    // which never matches the one container declaration — a named query is dead.
-    expect(css).not.toContain("@container pane");
-    expect(css).toContain("@container (max-width: 619px)");
-    // The prototype's mechanism: `data-narrow-cols` hides the columns past the second,
-    // and the collapsed facts arrive in `.row-meta`.
-    expect(css).toContain("[data-narrow-cols");
-    // and the table must emit it, or the positional rule has nothing to match
-    const html = render(
-      <DataTable caption="Issues" columns={columns} rows={rows} rowKey={(row) => row.id} meta={(row) => row.project} />,
-    );
+    expect(productCss).not.toContain("@container pane");
+    for (const marker of ["@container (max-width: 619px)", "[data-narrow-cols", "nth-child(n+3)", ".row-meta"]) {
+      expect(productCss).toContain(marker);
+    }
+    const html = tableHtml();
     expect(html).toContain('data-narrow-cols="2"');
     expect(html).toContain('class="row-meta"');
-    expect(css).toContain("nth-child(n+3)");
-    expect(css).toContain(".row-meta");
   });
 
   test("the narrow mechanism is the prototype's, not a per-column attribute", () => {
-    // The prototype hides columns by position (`data-narrow-cols` + `:nth-child`), on
-    // both the header and the body, so a header can never disagree with its cells.
-    const css = componentSheet();
-    expect(css).toContain("[data-narrow-cols");
-    expect(css).toContain(":nth-child(n+3)");
-    expect(css).toContain(".row-meta");
+    for (const selector of ["[data-narrow-cols", ":nth-child(n+3)", ".row-meta"]) expect(productCss).toContain(selector);
   });
+
   test("the pane's head band carries the prototype's nav inset", () => {
-    // `prototype.html`: `.dsh-page-head .app-nav { padding: 0 12px }` on a surface
-    // band with a closing hairline. Both seats mount this class, so the dsh pane's nav
-    // is inset from the pane's edges instead of touching them.
-    expect(stylesheet("base")).toMatch(/\.ms-pane-head\s*\{[^}]*padding-inline: 12px;/);
+    expect(baseCss).toMatch(/\.ms-pane-head\s*\{[^}]*padding-inline: 12px;/);
   });
 
   test("the navigation is styled by the band both hosts mount it in, narrow rules included", () => {
-    // The dsh pane mounts the shared nav in its head band, above `.ms-container`; a
-    // container-scoped rule never reaches it. The band is therefore the nav's whole
-    // authority: the row, the buttons, the active underline and the narrow behaviour.
-    const base = stylesheet("base");
-    expect(base).toMatch(/\.ms-pane-head \.app-nav\s*\{[^}]*display: flex;/);
-    expect(base).toMatch(/\.ms-pane-head \.nav-btn\s*\{[^}]*height: var\(--ms-header-h\);/);
-    expect(base).toMatch(/\.ms-pane-head \.nav-btn\[aria-current="page"\]\s*\{[^}]*box-shadow: inset 0 -2px 0 0 var\(--ms-accent\);/);
-    expect(base).toMatch(/@container \(max-width: 479px\) \{\s*\.ms-pane-head \.app-nav \{[^}]*flex-wrap: wrap;/);
-    expect(base).toMatch(/\.ms-pane-head \.nav-btn \{[^}]*height: 28px;/);
+    const patterns = [
+      /\.ms-pane-head \.app-nav\s*\{[^}]*display: flex;/,
+      /\.ms-pane-head \.nav-btn\s*\{[^}]*height: var\(--ms-header-h\);/,
+      /\.ms-pane-head \.nav-btn\[aria-current="page"\]\s*\{[^}]*box-shadow: inset 0 -2px 0 0 var\(--ms-accent\);/,
+      /@container \(max-width: 479px\) \{\s*\.ms-pane-head \.app-nav \{[^}]*flex-wrap: wrap;/,
+      /\.ms-pane-head \.nav-btn \{[^}]*height: 28px;/,
+    ];
+    for (const pattern of patterns) expect(baseCss).toMatch(pattern);
   });
 
   test("an empty body renders the caller's absence node inside the table", () => {
-    const html = render(
-      <DataTable
-        caption="Issues"
-        columns={columns}
-        rows={[]}
-        rowKey={(row) => row.id}
-        emptyBody={<EmptyState arm="empty" labelWord="empty" heading="Issues" body="nothing here" />}
-      />,
-    );
+    const html = tableHtml({
+      rows: [],
+      emptyBody: <EmptyState arm="empty" labelWord="empty" heading="Issues" body="nothing here" />,
+    });
     expect(html).toContain('data-ms-absence="empty"');
   });
 });
 
 describe("Pager — the bounds are computed, never offered", () => {
-  test("the first page has no previous", () => {
-    expect(hasPrevious(0)).toBe(false);
-    expect(hasPrevious(50)).toBe(true);
+  test.each([[0, false], [50, true]] as const)("hasPrevious(%i) is %s", (offset, expected) => {
+    expect(hasPrevious(offset)).toBe(expected);
   });
 
-  test("a full last page offers no next", () => {
-    expect(hasNext(0, 50, 26)).toBe(false);
-    expect(hasNext(0, 50, 51)).toBe(true);
-    expect(hasNext(50, 50, 100)).toBe(false);
+  test.each([
+    [0, 50, 26, false],
+    [0, 50, 51, true],
+    [50, 50, 100, false],
+  ] as const)("hasNext(%i, %i, %i) is %s", (offset, pageSize, total, expected) => {
+    expect(hasNext(offset, pageSize, total)).toBe(expected);
   });
 
-  test("the range is 1-based and clamped to the total", () => {
-    expect(pageRange(0, 50, 26)).toEqual({ from: 1, to: 26 });
-    expect(pageRange(50, 50, 120)).toEqual({ from: 51, to: 100 });
-    expect(pageRange(0, 50, 0)).toEqual({ from: 0, to: 0 });
+  test.each([
+    [0, 50, 26, { from: 1, to: 26 }],
+    [50, 50, 120, { from: 51, to: 100 }],
+    [0, 50, 0, { from: 0, to: 0 }],
+  ] as const)("pageRange(%i, %i, %i) clamps to its 1-based window", (offset, pageSize, total, expected) => {
+    expect(pageRange(offset, pageSize, total)).toEqual(expected);
   });
 
   test("the disabled state is in the markup, not only in behaviour", () => {
@@ -353,40 +299,26 @@ describe("Pager — the bounds are computed, never offered", () => {
 
 describe("EmptyState — four arms, four structures, one label word each", () => {
   const arms = ["not-applicable", "absent", "empty", "unavailable"] as const;
+  const renderArm = (arm: (typeof arms)[number]): string =>
+    render(<EmptyState arm={arm} labelWord={arm} heading="Roadmap" body="a sentence" reason="why" pointer="see X" hint="create one" />);
 
   test("each arm renders its own structural hook", () => {
     for (const arm of arms) {
-      const html = render(
-        <EmptyState arm={arm} labelWord={arm} heading="Roadmap" body="a sentence" reason="why" pointer="see X" hint="create one" />,
-      );
+      const html = renderArm(arm);
       expect(html).toContain(`data-ms-absence="${arm}"`);
       expect(html).toContain(`>${arm}<`); // the label word is text, not colour
     }
   });
 
   test("the four arms are structurally distinct, not four copies of one line", () => {
-    const html = Object.fromEntries(
-      arms.map((arm) => [
-        arm,
-        render(
-          <EmptyState arm={arm} labelWord={arm} heading="Roadmap" body="a sentence" reason="why" pointer="see X" hint="create one" />,
-        ),
-      ]),
-    );
-    // unavailable carries the read's own reason and nothing else extra
+    const html = Object.fromEntries(arms.map((arm) => [arm, renderArm(arm)]));
     expect(html.unavailable).toContain('data-ms-reason=""');
     expect(html.unavailable).not.toContain('data-ms-pointer=""');
-    // absent carries a pointer to where the concept does exist
     expect(html.absent).toContain('data-ms-pointer=""');
     expect(html.absent).not.toContain('data-ms-reason=""');
-    // empty carries the point-of-entry hint
     expect(html.empty).toContain('data-ms-hint=""');
     expect(html.empty).not.toContain('data-ms-pointer=""');
-    // not-applicable carries neither: the subject is undetermined, so there is
-    // nowhere to point and nothing to create
-    expect(html["not-applicable"]).not.toContain('data-ms-pointer=""');
-    expect(html["not-applicable"]).not.toContain('data-ms-hint=""');
-    expect(html["not-applicable"]).not.toContain('data-ms-reason=""');
+    for (const attr of ["pointer", "hint", "reason"]) expect(html["not-applicable"]).not.toContain(`data-ms-${attr}=""`);
     expect(new Set(Object.values(html)).size).toBe(4);
   });
 
@@ -395,34 +327,36 @@ describe("EmptyState — four arms, four structures, one label word each", () =>
     expect(html).toContain("Milestones");
   });
 
-  test("filtered-empty and store-empty are different copy families", () => {
-    expect(listEmptyFamily(true)).toEqual({ arm: "empty", family: "state.empty.filtered" });
-    expect(listEmptyFamily(false)).toEqual({ arm: "empty", family: "state.empty.store" });
+  test.each([
+    [true, "state.empty.filtered"],
+    [false, "state.empty.store"],
+  ] as const)("listEmptyFamily(%s) selects its copy family", (filtered, family) => {
+    expect(listEmptyFamily(filtered)).toEqual({ arm: "empty", family });
   });
 });
 
 describe("TruncatedText — the one truncation affordance (D24)", () => {
-  const html = render(<TruncatedText text="a very long stored value that clips" />);
+  const text = "a very long stored value that clips";
+  const html = render(<TruncatedText text={text} />);
 
   test("the FULL text is the element's content, so selection and find still work", () => {
-    expect(html).toContain("a very long stored value that clips");
+    expect(html).toContain(text);
   });
 
   test("it is focusable, and carries the same string in data-ms-full and title", () => {
     expect(html).toContain('tabindex="0"');
-    expect(html).toContain('data-ms-full="a very long stored value that clips"');
-    expect(html).toContain('title="a very long stored value that clips"');
+    expect(html).toContain(`data-ms-full="${text}"`);
+    expect(html).toContain(`title="${text}"`);
   });
 
   test("truncation is the prototype's one class", () => {
-    // The prototype truncates with `.trunc`; there is no second mechanism to keep in
-    // sync, and the full value stays available as the element's title.
-    const css = componentSheet();
-    expect(css).toMatch(/\.trunc\s*\{[^}]*text-overflow: ellipsis;/);
-    const html = render(<TruncatedText text="a very long stored value that clips" />);
+    expect(productCss).toMatch(/\.trunc\s*\{[^}]*text-overflow: ellipsis;/);
     expect(html).toContain('class="trunc"');
-    expect(html).toContain('title="a very long stored value that clips"');
+    expect(html).toContain(`title="${text}"`);
   });
+});
+
+describe("Notice — the read failure banner", () => {
   test("the read's own reason is carried verbatim", () => {
     const html = render(<Notice reason="no such table: projection_workflows" lead="Could not read workflows" />);
     expect(html).toContain("no such table: projection_workflows");
@@ -431,8 +365,7 @@ describe("TruncatedText — the one truncation affordance (D24)", () => {
   });
 
   test("it is not an EmptyState: no absence arm is rendered", () => {
-    const html = render(<Notice reason="failed" />);
-    expect(html).not.toContain("data-ms-absence");
+    expect(render(<Notice reason="failed" />)).not.toContain("data-ms-absence");
   });
 });
 
@@ -440,10 +373,7 @@ describe("Nav — the active state is text plus a marker", () => {
   test("only the active destination carries aria-current", () => {
     const html = render(
       <Nav
-        items={[
-          { id: "overview", label: "Overview" },
-          { id: "issues", label: "Issues" },
-        ]}
+        items={[{ id: "overview", label: "Overview" }, { id: "issues", label: "Issues" }]}
         activeId="issues"
         onSelect={() => {}}
         label="Destinations"
@@ -458,15 +388,16 @@ describe("Nav — the active state is text plus a marker", () => {
     expect(html).toContain('aria-label="Destinations"');
     expect(html).not.toContain("aria-current");
   });
-
 });
 
 describe("ProgressBar — a measured fraction, never a series", () => {
-  test("the percentage is clamped", () => {
-    expect(progressPercent(3, 6)).toBe(50);
-    expect(progressPercent(9, 6)).toBe(100);
-    expect(progressPercent(-1, 6)).toBe(0);
-    expect(progressPercent(0, 0)).toBe(0);
+  test.each([
+    [3, 6, 50],
+    [9, 6, 100],
+    [-1, 6, 0],
+    [0, 0, 0],
+  ] as const)("progressPercent(%i, %i) is %i", (done, total, expected) => {
+    expect(progressPercent(done, total)).toBe(expected);
   });
 
   test("a screen reader gets the same numbers as the bar", () => {
@@ -481,79 +412,67 @@ describe("ProgressBar — a measured fraction, never a series", () => {
   });
 
   test("a complete bar carries the prototype's completed tone", () => {
-    // `prototype.html`: the completed fill is `.bar.is-done > i`; the attribute-only
-    // success rule died with the component module, so the class is the painting contract.
     expect(render(<ProgressBar done={4} total={4} />)).toContain('class="bar is-done"');
     expect(render(<ProgressBar done={3} total={6} />)).toContain('class="bar"');
-    expect(stylesheet("product")).toContain(".bar.is-done > i");
+    expect(productCss).toContain(".bar.is-done > i");
   });
 });
 
 describe("the remaining primitives keep their contract", () => {
-  test("Field renders a label/value pair", () => {
-    const html = render(<Field label="Project" mono>engine</Field>);
-    expect(html).toContain("<dt");
-    expect(html).toContain("Project");
-    expect(html).toContain("engine");
+  type MarkupCase = { name: string; node: ReactNode; present: string[]; absent?: string[] };
+  const cases: MarkupCase[] = [
+    { name: "Field renders a label/value pair", node: <Field label="Project" mono>engine</Field>, present: ["<dt", "Project", "engine"] },
+    {
+      name: "FieldGroup is a definition list with caller columns",
+      node: <FieldGroup title="Identity" columns={1}><Field label="Kind">project</Field></FieldGroup>,
+      present: ["<dl", 'class="fields one"', "Identity"],
+    },
+    {
+      name: "Row is keyboard-operable when it activates",
+      node: <Row primary="20261025-x" trailing="3/6" onActivate={() => {}} />,
+      present: ['role="button"', 'tabindex="0"', "3/6"],
+    },
+    {
+      name: "Row without activation is plain content",
+      node: <Row primary="20261025-x" />,
+      present: [],
+      absent: ['role="button"', "tabindex"],
+    },
+    {
+      name: "Badge renders its child and tone",
+      node: <Badge tone="warning">catalog-missing</Badge>,
+      present: ["catalog-missing", 'data-ms-badge-tone="warning"'],
+    },
+    {
+      name: "Collapsible is a native disclosure",
+      node: <Collapsible summary="Direction"><p>text</p></Collapsible>,
+      present: ["<details", "<summary", "Direction"],
+    },
+    {
+      name: "LiveRegion is a polite status region",
+      node: <LiveRegion message="26 results" />,
+      present: ['role="status"', 'aria-live="polite"', "26 results"],
+    },
+  ];
+  test.each(cases)("$name", ({ node, present, absent = [] }) => {
+    const html = render(node);
+    for (const marker of present) expect(html).toContain(marker);
+    for (const marker of absent) expect(html).not.toContain(marker);
   });
 
-  test("FieldGroup is a definition list whose columns are the caller's", () => {
-    const html = render(
-      <FieldGroup title="Identity" columns={1}>
-        <Field label="Kind">project</Field>
-      </FieldGroup>,
-    );
-    expect(html).toContain("<dl");
-    expect(html).toContain('class="fields one"');
-    expect(html).toContain("Identity");
-  });
-
-  test("Row exposes its slots and is keyboard-operable when it activates", () => {
-    const html = render(<Row primary="20261025-x" trailing="3/6" onActivate={() => {}} />);
-    expect(html).toContain('role="button"');
-    expect(html).toContain('tabindex="0"');
-    expect(html).toContain("3/6");
-  });
-
-  test("Row without an activation is plain content, not a fake button", () => {
-    const html = render(<Row primary="20261025-x" />);
-    expect(html).not.toContain('role="button"');
-    expect(html).not.toContain("tabindex");
-  });
-
-  test("Badge renders its child and an optional tone", () => {
-    const html = render(<Badge tone="warning">catalog-missing</Badge>);
-    expect(html).toContain("catalog-missing");
-    expect(html).toContain('data-ms-badge-tone="warning"');
-  });
-
-  test("Collapsible is a native disclosure", () => {
-    const html = render(
-      <Collapsible summary="Direction">
-        <p>text</p>
-      </Collapsible>,
-    );
-    expect(html).toContain("<details");
-    expect(html).toContain("<summary");
-    expect(html).toContain("Direction");
-  });
-
-  test("LiveRegion is a polite status region", () => {
-    const html = render(<LiveRegion message="26 results" />);
-    expect(html).toContain('role="status"');
-    expect(html).toContain('aria-live="polite"');
-    expect(html).toContain("26 results");
-  });
+  const filterBarBase = {
+    onFieldChange: () => {},
+    onClearFilter: () => {},
+    onClearAll: () => {},
+    clearLabel: "Clear filters",
+  };
 
   test("FilterBar disables clear while nothing is applied", () => {
     const html = render(
       <FilterBar
+        {...filterBarBase}
         fields={[{ key: "severity", label: "Severity", value: "", options: [{ value: "", label: "Any" }] }]}
-        onFieldChange={() => {}}
         applied={[]}
-        onClearFilter={() => {}}
-        onClearAll={() => {}}
-        clearLabel="Clear filters"
         resultSummary="26 results"
       />,
     );
@@ -564,15 +483,9 @@ describe("the remaining primitives keep their contract", () => {
   test("FilterBar shows one chip per applied filter", () => {
     const html = render(
       <FilterBar
+        {...filterBarBase}
         fields={[]}
-        onFieldChange={() => {}}
-        applied={[
-          { key: "severity", text: "severity: high" },
-          { key: "project", text: "project: engine" },
-        ]}
-        onClearFilter={() => {}}
-        onClearAll={() => {}}
-        clearLabel="Clear filters"
+        applied={[{ key: "severity", text: "severity: high" }, { key: "project", text: "project: engine" }]}
         resultSummary="5 results"
       />,
     );
@@ -584,28 +497,17 @@ describe("the remaining primitives keep their contract", () => {
 
 describe("the component layer obeys the token rules", () => {
   test("no component sheet hard-codes a colour", () => {
-    const offenders: string[] = [];
-    for (const css of [componentSheet()]) {
-      const name = "product.css";
-      if (/#[0-9a-f]{3,8}\b/i.test(css)) offenders.push(name);
-    }
-    expect(offenders).toEqual([]);
+    expect(productCss).not.toMatch(/#[0-9a-f]{3,8}\b/i);
   });
 
   test("no component sheet selects a scheme from the viewport", () => {
-    expect(componentSheet()).not.toContain("prefers-color-scheme");
+    expect(productCss).not.toContain("prefers-color-scheme");
   });
 
   test("product layout reflow is always an UNNAMED container query", () => {
-    // A named query cannot survive the bundler, and a viewport media query would
-    // reflow by the window rather than by the pane the product is given. The product
-    // now ships one generated sheet, so the rule is checked on it once.
-    const css = componentSheet();
-    expect(css).not.toContain("@container pane");
-    expect(css).toContain("@container (max-width: 619px)");
-    // Media queries may exist for the host's window chrome only; the product's
-    // reflow is the container's.
-    for (const block of css.match(/@media[^{]+\{/g) ?? []) {
+    expect(productCss).not.toContain("@container pane");
+    expect(productCss).toContain("@container (max-width: 619px)");
+    for (const block of productCss.match(/@media[^{]+\{/g) ?? []) {
       expect(block).not.toContain("max-width: 6");
     }
   });

@@ -8,7 +8,7 @@
  * inlined-artifact proof (the built CLI artifact serves its assets from the
  * generated module with no source asset directory in its packaging context).
  */
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import * as nodeOs from "node:os";
@@ -138,6 +138,82 @@ function raw(
 async function start(dir: string, options: { port?: number } = {}): Promise<RunningDashboard> {
   return remember(await startDashboard({ harnessDir: join(dir, ".mstar"), port: options.port }));
 }
+
+async function withServer<T>(dir: string, run: (server: RunningDashboard) => Promise<T>): Promise<T> {
+  const server = await start(dir);
+  try {
+    return await run(server);
+  } finally {
+    await server.close();
+  }
+}
+
+function startBuiltDashboard(bundle: string, cwd: string, env: NodeJS.ProcessEnv) {
+  const child = spawn("bun", [bundle, "dashboard", "--port", "0"], {
+    cwd,
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const { promise: ready, resolve, reject } = Promise.withResolvers<string>();
+  let buffer = "";
+  let output = "";
+  let timer: ReturnType<typeof setTimeout>;
+  const fail = (error: Error) => {
+    clearTimeout(timer);
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    reject(error);
+  };
+  timer = setTimeout(() => fail(new Error(`dashboard startup timed out; output: ${output}`)), 10_000);
+  child.stdout.on("data", (chunk: Buffer) => {
+    buffer += chunk.toString("utf8");
+    let newline = buffer.indexOf("\n");
+    while (newline >= 0) {
+      const line = buffer.slice(0, newline);
+      buffer = buffer.slice(newline + 1);
+      newline = buffer.indexOf("\n");
+      try {
+        const envelope = JSON.parse(line) as {
+          command?: string;
+          status?: string;
+          message?: string;
+          data?: { url?: string };
+        };
+        if (envelope.command !== "dashboard") continue;
+        if (envelope.status !== "ok" || typeof envelope.data?.url !== "string") {
+          fail(new Error(`dashboard failed: ${envelope.message ?? "no URL returned"}`));
+          return;
+        }
+        clearTimeout(timer);
+        resolve(envelope.data.url);
+        return;
+      } catch {
+        output += `${line}\n`;
+      }
+    }
+  });
+  child.stderr.on("data", (chunk: Buffer) => {
+    output += chunk.toString("utf8");
+  });
+  child.once("error", fail);
+  child.once("exit", (code) => fail(new Error(`dashboard exited early (${code}); output: ${output}`)));
+  return { child, ready };
+}
+
+async function stopChild(child: ChildProcess): Promise<string | null> {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return child.signalCode !== null ? "signal" : String(child.exitCode);
+  }
+  child.kill("SIGTERM");
+  const { promise, resolve } = Promise.withResolvers<string | null>();
+  const timer = setTimeout(() => resolve("timeout"), 10_000);
+  child.once("exit", (code) => {
+    clearTimeout(timer);
+    resolve(code === null ? "signal" : String(code));
+  });
+  const exit = await promise;
+  if (exit === "timeout") child.kill("SIGKILL");
+  return exit;
+}
 describe("static shell and inlined assets", () => {
   let server: RunningDashboard;
   beforeAll(async () => {
@@ -151,8 +227,7 @@ describe("static shell and inlined assets", () => {
     // The shell is the generated document plus the one attribute the server injects: the
     // harness root the browser entry reads off `<html>`. Everything else must be untouched,
     // which is what this asserts by putting the attribute back before comparing.
-    const withDirectory = res.body.replace(/<html data-harness-dir="[^"]*" /, "<html ");
-    expect(withDirectory).toBe(dashboardHtml);
+    expect(withoutHarnessDirectory(res.body)).toBe(dashboardHtml);
     expect(res.body).toMatch(/<html data-harness-dir="[^"]+" /);
     expect(res.headers["set-cookie"]?.[0]).toContain("HttpOnly");
     expect(res.headers["content-security-policy"]).toBe(CSP);
@@ -313,16 +388,13 @@ describe("API over a real store", () => {
     // missing, a GET reaches the store (503) while HEAD never does (405).
     const dir = mkdtempSync(join(ROOT, "no-store-"));
     mkdirSync(join(dir, ".mstar"), { recursive: true });
-    const noStore = remember(await startDashboard({ harnessDir: join(dir, ".mstar") }));
-    try {
+    await withServer(dir, async (noStore) => {
       const get = await raw(new URL("/api/issues", noStore.url).href);
       expect(get.status).toBe(503);
       const headNoStore = await raw(new URL("/api/issues", noStore.url).href, { method: "HEAD" });
       expect(headNoStore.status).toBe(405);
       expect(headNoStore.body).toBe("");
-    } finally {
-      await noStore.close();
-    }
+    });
   });
 
   test("POST to a read route is refused: writes belong to the one milestone route", async () => {
@@ -379,28 +451,18 @@ describe("API over a real store", () => {
   });
 
   test("a refusal never echoes an authorization credential from the request path", async () => {
-    for (const [scheme, secret] of [
-      ["Bearer", "sk-live-bearer"],
-      ["Basic", "dXNlcjpwYXNz"],
-      ["Token", "tok-live-123"],
-      ["bearer", "sk-live-mixed-case"],
-      ["bAsIc", "dXNlcjpwYXNzMixlZA=="],
-      ["toKeN", "tok-live-mixed"],
-    ] as const) {
-      const id = `x%20Authorization:%20${scheme}%20${secret}`;
-      const res = await raw(new URL(`/api/issues/${id}`, server.url).href);
-      expect(res.status).toBe(404);
-      const body = JSON.parse(res.body) as { error: { code: string; message: string } };
-      expect(body.error.code).toBe("issue.not-found");
-      expect(body.error.message).not.toContain(secret);
-      expect(body.error.message).toContain("{REDACTED}");
-    }
-    for (const [scheme, secret] of [
-      ["bearer", "sk-live-bare"],
-      ["toKeN", "tok-live-bare"],
-    ] as const) {
-      const id = `x%20refused%20${scheme}%20${secret}`;
-      const res = await raw(new URL(`/api/issues/${id}`, server.url).href);
+    const cases = [
+      ["x%20Authorization:%20", "Bearer", "sk-live-bearer"],
+      ["x%20Authorization:%20", "Basic", "dXNlcjpwYXNz"],
+      ["x%20Authorization:%20", "Token", "tok-live-123"],
+      ["x%20Authorization:%20", "bearer", "sk-live-mixed-case"],
+      ["x%20Authorization:%20", "bAsIc", "dXNlcjpwYXNzMixlZA=="],
+      ["x%20Authorization:%20", "toKeN", "tok-live-mixed"],
+      ["x%20refused%20", "bearer", "sk-live-bare"],
+      ["x%20refused%20", "toKeN", "tok-live-bare"],
+    ] as const;
+    for (const [prefix, scheme, secret] of cases) {
+      const res = await raw(new URL(`/api/issues/${prefix}${scheme}%20${secret}`, server.url).href);
       expect(res.status).toBe(404);
       const body = JSON.parse(res.body) as { error: { code: string; message: string } };
       expect(body.error.code).toBe("issue.not-found");
@@ -441,8 +503,7 @@ describe("dashboard collaboration disclosure", () => {
   test("a missing collaboration authority is a 503, never a 404 or an empty list", async () => {
     const { dir, context } = await workspace("collaboration-missing-");
     unlinkSync(resolveCollaborationLocation(context).dbPath);
-    const server = await start(dir);
-    try {
+    await withServer(dir, async (server) => {
       const res = await raw(new URL("/api/issues", server.url).href);
       expect(res.status).toBe(503);
       const body = JSON.parse(res.body) as { error: { code: string; message: string } };
@@ -451,9 +512,7 @@ describe("dashboard collaboration disclosure", () => {
       expect(body.error.message).not.toContain(dir);
       expect(body.error.message).not.toContain(TEST_HOME);
       expect(body.error.message).not.toMatch(/\.db\b/);
-    } finally {
-      await server.close();
-    }
+    });
   });
 
   test("collaboration reads answer without an execution store", async () => {
@@ -461,15 +520,12 @@ describe("dashboard collaboration disclosure", () => {
     for (const name of ["store.db", "store.db-wal", "store.db-shm"]) {
       rmSync(join(dir, ".mstar", name), { force: true });
     }
-    const server = await start(dir);
-    try {
+    await withServer(dir, async (server) => {
       for (const pathname of ["/api/overview", "/api/issues", "/api/issue-flow", "/api/milestones"]) {
         const res = await raw(new URL(pathname, server.url).href);
         expect([pathname, res.status]).toEqual([pathname, 200]);
       }
-    } finally {
-      await server.close();
-    }
+    });
   });
 });
 
@@ -485,16 +541,13 @@ describe("the milestone write route", () => {
   }
 
   async function post(dir: string, body: Record<string, unknown>) {
-    const server = await start(dir);
-    try {
-      return await raw(new URL("/api/milestones", server.url).href, {
+    return withServer(dir, (server) =>
+      raw(new URL("/api/milestones", server.url).href, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
-      });
-    } finally {
-      await server.close();
-    }
+      }),
+    );
   }
 
   test("creates and updates a milestone under the observed revision, refusing a stale one", async () => {
@@ -544,8 +597,7 @@ describe("the milestone write route", () => {
     symlinkSync(join(dir, "docs"), join(dir, "docs", "knowledge"));
     const revision = await observedRevision(context);
 
-    const server = await start(dir);
-    try {
+    await withServer(dir, async (server) => {
       const created = await raw(new URL("/api/milestones", server.url).href, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -557,9 +609,7 @@ describe("the milestone write route", () => {
         }),
       });
       expect(created.status).toBe(200);
-    } finally {
-      await server.close();
-    }
+    });
   });
 
   test("assigns an issue to a milestone and retires it under the observed revision", async () => {
@@ -620,8 +670,7 @@ describe("the milestone write route", () => {
       expectedStoreRevision: revision,
     });
     const milestone = (JSON.parse(created.body) as { data: { milestoneId: string; storeRevision: number } }).data;
-    const server = await start(dir);
-    try {
+    await withServer(dir, async (server) => {
       const before = await raw(new URL("/api/overview", server.url).href);
       expect(before.status).toBe(200);
       const beforeMilestones = (JSON.parse(before.body) as { data: { milestones: { data: { milestones: Array<{ milestoneId: string }> } } } })
@@ -642,9 +691,7 @@ describe("the milestone write route", () => {
       const afterMilestones = (JSON.parse(after.body) as { data: { milestones: { data: { milestones: Array<{ milestoneId: string }> } } } })
         .data.milestones.data.milestones;
       expect(afterMilestones).toHaveLength(0);
-    } finally {
-      await server.close();
-    }
+    });
   });
 
   test("a conflict re-read re-arms the write and the operator's draft survives it", async () => {
@@ -702,15 +749,12 @@ describe("the milestone write route", () => {
     );
     // see packages/engine/src/application/store-read.ts - nothing about the milestone body may depend on the execution authority.
     rmSync(join(dir, ".mstar", "store.db"), { force: true });
-    const server = await start(dir);
-    try {
+    await withServer(dir, async (server) => {
       const read = await raw(new URL("/api/milestones", server.url).href);
       expect(read.status).toBe(200);
       const body = JSON.parse(read.body) as { data: { milestones: Array<{ name: string }> } };
       expect(body.data.milestones.map((row) => row.name)).toEqual(["Ships alone"]);
-    } finally {
-      await server.close();
-    }
+    });
   });
 
   test("a slow upload does not hold the queue unrelated reads share", async () => {
@@ -751,8 +795,7 @@ describe("the milestone write route", () => {
 
   test("milestone reads answer GET while every API write is refused", async () => {
     const { dir, context } = await workspace("milestone-write-get-");
-    const server = await start(dir);
-    try {
+    await withServer(dir, async (server) => {
       // see packages/engine/src/application/store-read.ts - GET on the milestone path is the read half and needs no execution store.
       const read = await raw(new URL("/api/milestones", server.url).href);
       const body = JSON.parse(read.body) as { data?: { milestones?: unknown[] } };
@@ -761,23 +804,18 @@ describe("the milestone write route", () => {
         const res = await raw(new URL(path, server.url).href, { method: "POST" });
         expect([path, res.status]).toEqual([path, 405]);
       }
-    } finally {
-      await server.close();
-    }
+    });
   });
 });
 
 describe("the retired roadmap route", () => {
   test("answers an unrouted /api/roadmap with the not-found envelope", async () => {
     const { dir } = await workspace("roadmap-route-retired-");
-    const server = await start(dir);
-    try {
+    await withServer(dir, async (server) => {
       const response = await raw(new URL("/api/roadmap?project=any", server.url).href);
       expect(response.status).toBe(404);
       expect((JSON.parse(response.body) as { error: { code: string } }).error.code).toBe("not-found");
-    } finally {
-      await server.close();
-    }
+    });
   });
 });
 
@@ -791,8 +829,7 @@ describe("boundary and lifecycle", () => {
     } finally {
       lane.close();
     }
-    const server = await start(dir);
-    try {
+    await withServer(dir, async (server) => {
       const res = await raw(new URL("/api/issues", server.url).href);
       expect(res.status).toBe(503);
       const body = JSON.parse(res.body) as { error: { code: string; message: string } };
@@ -800,36 +837,28 @@ describe("boundary and lifecycle", () => {
       expect(body.error.message).not.toContain(dir);
       expect(body.error.message).not.toContain(TEST_HOME);
       expect(body.error.message).not.toMatch(/\.db\b/);
-    } finally {
-      await server.close();
-    }
+    });
   });
 
   test("the served URL carries only the launch token with no project selector", async () => {
     const { dir } = await workspace("unscoped-");
-    const server = await start(dir);
-    try {
+    await withServer(dir, async (server) => {
       expect(new URL(server.url).searchParams.get("project")).toBeNull();
       expect(new URL(server.url).searchParams.get("token")).toMatch(/^[0-9a-f-]{36}$/);
-    } finally {
-      await server.close();
-    }
+    });
   });
 
   test("the repository issue list answers without any project selector", async () => {
     const { dir, context } = await workspace("repository-issues-");
     await seedIssue(context, "repository-scoped", "high");
-    const server = await start(dir);
-    try {
+    await withServer(dir, async (server) => {
       const shell = await raw(server.url);
       expect(shell.status).toBe(200);
       expect(withoutHarnessDirectory(shell.body)).toBe(dashboardHtml);
       const res = await raw(new URL("/api/issues", server.url).href);
       expect(res.status).toBe(200);
       expect((JSON.parse(res.body) as { data: { total: number } }).data.total).toBe(1);
-    } finally {
-      await server.close();
-    }
+    });
   });
 
   test("a port conflict refuses with an actionable message and leaves the other server running", async () => {
@@ -882,44 +911,8 @@ describe("inlined-artifact serving (built CLI, no source asset directory)", () =
       const { dir, context } = await workspace("artifact-");
       await seedIssue(context, "artifact", "high");
 
-      const child = spawn("bun", [packaged, "dashboard", "--port", "0"], {
-        cwd: dir,
-        env: { ...process.env, HOME: TEST_HOME },
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      const url = await new Promise<string>((resolve, reject) => {
-        let buffer = "";
-        let output = "";
-        child.stdout.on("data", (chunk: Buffer) => {
-          const text = chunk.toString("utf8");
-          buffer += text;
-          output += text;
-          let newline = buffer.indexOf("\n");
-          while (newline >= 0) {
-            const line = buffer.slice(0, newline);
-            buffer = buffer.slice(newline + 1);
-            newline = buffer.indexOf("\n");
-            try {
-              const envelope = JSON.parse(line) as { command?: string; status?: string; message?: string; data?: { url?: string } };
-              if (envelope.command !== "dashboard") continue;
-              if (envelope.status !== "ok") {
-                reject(new Error(`dashboard failed: ${envelope.message ?? "unknown command failure"}`));
-                return;
-              }
-              if (typeof envelope.data?.url === "string") {
-                resolve(envelope.data.url);
-                return;
-              }
-            } catch {
-              // Ignore non-envelope output; early exit below reports the captured stream.
-            }
-          }
-        });
-        child.once("exit", (code) => {
-          reject(new Error(`dashboard exited early (${code}); output:\n${output}`));
-        });
-      });
-      expect(new URL(url).searchParams.get("token")).toMatch(/^[0-9a-f-]{36}$/);
+      const { child, ready } = startBuiltDashboard(packaged, dir, { ...process.env, HOME: TEST_HOME });
+      let url: string | undefined;
 
       // This test just ran `bun run build`, which regenerates the inlined assets
       // module. Comparing against the module this file imported at load time would
@@ -931,6 +924,8 @@ describe("inlined-artifact serving (built CLI, no source asset directory)", () =
       )) as typeof import("../../commands/src/dashboard/assets.generated");
 
       try {
+        url = await ready;
+        expect(new URL(url).searchParams.get("token")).toMatch(/^[0-9a-f-]{36}$/);
         const shell = await raw(url);
         expect(shell.status).toBe(200);
         expect(withoutHarnessDirectory(shell.body)).toBe(generated.dashboardHtml);
@@ -944,19 +939,14 @@ describe("inlined-artifact serving (built CLI, no source asset directory)", () =
         expect(issues.status).toBe(200);
         expect((JSON.parse(issues.body) as { data: { total: number } }).data.total).toBe(1);
       } finally {
-        child.kill("SIGTERM");
-        const exited = await new Promise<string | null>((resolve) => {
-          const timer = setTimeout(() => resolve("timeout"), 10_000);
-          child.once("exit", (code) => {
-            clearTimeout(timer);
-            resolve(code === null ? "signal" : String(code));
-          });
-        });
         // SIGTERM closes the server once and the CLI exits with the signal's own
         // status (128+15), never the start receipt's 0.
-        expect(exited).toBe("143");
-        await expect(raw(url)).rejects.toThrow();
+        const exit = await stopChild(child);
         rmSync(packaging, { recursive: true, force: true });
+        if (url !== undefined) {
+          expect(exit).toBe("143");
+          await expect(raw(url)).rejects.toThrow();
+        }
       }
     },
     { timeout: 120_000 },
@@ -984,42 +974,10 @@ describe("hostile invocation-cwd dotenv", () => {
     const cliDir = join(import.meta.dir, "..");
     const bundle = join(cliDir, "dist", "mstar-harness.js");
     expect(existsSync(bundle)).toBe(true);
-    const child = spawn("bun", [bundle, "dashboard", "--port", "0"], {
-      cwd: dir, env, stdio: ["ignore", "pipe", "pipe"],
-    });
+    const { child, ready } = startBuiltDashboard(bundle, dir, env);
     let dashboardUrl: string | undefined;
     try {
-      dashboardUrl = await new Promise<string>((resolve, reject) => {
-        let buffer = "";
-        let output = "";
-        const timer = setTimeout(() => reject(new Error(`dashboard startup timed out; output: ${output}`)), 10_000);
-        child.stdout.on("data", (chunk: Buffer) => {
-          buffer += chunk.toString("utf8");
-          let newline = buffer.indexOf("\n");
-          while (newline >= 0) {
-            const line = buffer.slice(0, newline);
-            buffer = buffer.slice(newline + 1);
-            newline = buffer.indexOf("\n");
-            try {
-              const envelope = JSON.parse(line) as { command?: string; status?: string; data?: { url?: string }; message?: string };
-              if (envelope.command !== "dashboard") continue;
-              if (envelope.status !== "ok" || typeof envelope.data?.url !== "string") {
-                clearTimeout(timer);
-                reject(new Error(`dashboard failed: ${envelope.message ?? "no URL returned"}`));
-                return;
-              }
-              clearTimeout(timer);
-              resolve(envelope.data.url);
-              return;
-            } catch {
-              output += `${line}\n`;
-            }
-          }
-        });
-        child.stderr.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
-        child.once("error", (error) => { clearTimeout(timer); reject(error); });
-        child.once("exit", (code) => { clearTimeout(timer); reject(new Error(`dashboard exited early (${code}); output: ${output}`)); });
-      });
+      dashboardUrl = await ready;
       const apiUrl = new URL("/api/issues", dashboardUrl);
       apiUrl.searchParams.set("token", new URL(dashboardUrl).searchParams.get("token")!);
       const response = await fetch(apiUrl, { signal: AbortSignal.timeout(10_000) });
@@ -1027,12 +985,7 @@ describe("hostile invocation-cwd dotenv", () => {
       const envelope = await response.json() as { data: { items: Array<{ title: string }> } };
       expect(envelope.data.items.map((item) => item.title)).toEqual(["hostile-dotenv-issue"]);
     } finally {
-      child.kill("SIGTERM");
-      const exit = await new Promise<string | null>((resolve) => {
-        const timer = setTimeout(() => resolve("timeout"), 10_000);
-        child.once("exit", (code) => { clearTimeout(timer); resolve(code === null ? "signal" : String(code)); });
-      });
-      if (exit === "timeout") child.kill("SIGKILL");
+      await stopChild(child);
     }
   }, { timeout: 60_000 });
 });

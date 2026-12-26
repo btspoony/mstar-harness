@@ -103,15 +103,10 @@ function createDomStub() {
         attrs,
         classes,
         classList: {
-          add: (name) => {
-            classes.add(name);
-          },
-          remove: (name) => {
-            classes.delete(name);
-          },
+          add: (name) => void classes.add(name),
+          remove: (name) => void classes.delete(name),
           toggle: (name, force) => {
-            const on = force ?? !classes.has(name);
-            if (on) classes.add(name);
+            if (force ?? !classes.has(name)) classes.add(name);
             else classes.delete(name);
           },
           contains: (name) => classes.has(name),
@@ -347,49 +342,34 @@ describe("evidence.ts Base vs CP capture pairing", () => {
   });
 
   test("parses canonical attempt-based, nested, and legacy capture paths and rejects non-captures", () => {
-    expect(parseEvidenceCapturePath("base/base-xxx/captures/desktop-zh.png")).toEqual({
-      checkpoint: "Base",
-      scenario: "desktop-zh",
-      attempt: "base-xxx",
-    });
-    expect(parseEvidenceCapturePath("cp-1/att-002/captures/desktop-zh.png")).toEqual({
-      checkpoint: "CP1",
-      scenario: "desktop-zh",
-      attempt: "att-002",
-    });
-    expect(parseEvidenceCapturePath("cp-2/cp2-892cf10-a2/screenshots/desktop-zh.png")).toEqual({
-      checkpoint: "CP2",
-      scenario: "desktop-zh",
-      attempt: "cp2-892cf10-a2",
-    });
-    expect(parseEvidenceCapturePath("captures/base/cta-390.png")).toEqual({
-      checkpoint: "Base",
-      scenario: "cta-390",
-    });
-    expect(parseEvidenceCapturePath("cp-1/att-001/captures/mobile/zh.png")).toEqual({
-      checkpoint: "CP1",
-      scenario: "mobile/zh",
-      attempt: "att-001",
-    });
-    expect(parseEvidenceCapturePath("base-desktop.png")).toEqual({
-      checkpoint: "Base",
-      scenario: "desktop",
-    });
-    expect(parseEvidenceCapturePath("cp1-desktop.png")).toEqual({
-      checkpoint: "CP1",
-      scenario: "desktop",
-    });
-    expect(parseEvidenceCapturePath("base/cta-390.png")).toEqual({
-      checkpoint: "Base",
-      scenario: "cta-390",
-    });
-    expect(parseEvidenceCapturePath("cp1/cta-390.png")).toEqual({
-      checkpoint: "CP1",
-      scenario: "cta-390",
-    });
-    expect(parseEvidenceCapturePath("notes/diagram.png")).toBeNull();
-    expect(parseEvidenceCapturePath("captures/logo.png")).toBeNull();
-    expect(parseEvidenceCapturePath("att-001/captures/desktop-zh.png")).toBeNull();
+    const parsed: Array<[string, { checkpoint: string; scenario: string; attempt?: string }]> = [
+      ["base/base-xxx/captures/desktop-zh.png", { checkpoint: "Base", scenario: "desktop-zh", attempt: "base-xxx" }],
+      ["cp-1/att-002/captures/desktop-zh.png", { checkpoint: "CP1", scenario: "desktop-zh", attempt: "att-002" }],
+      ["cp-2/cp2-892cf10-a2/screenshots/desktop-zh.png", { checkpoint: "CP2", scenario: "desktop-zh", attempt: "cp2-892cf10-a2" }],
+      ["captures/base/cta-390.png", { checkpoint: "Base", scenario: "cta-390" }],
+      ["cp-1/att-001/captures/mobile/zh.png", { checkpoint: "CP1", scenario: "mobile/zh", attempt: "att-001" }],
+      ["base-desktop.png", { checkpoint: "Base", scenario: "desktop" }],
+      ["cp1-desktop.png", { checkpoint: "CP1", scenario: "desktop" }],
+      ["base/cta-390.png", { checkpoint: "Base", scenario: "cta-390" }],
+      ["cp1/cta-390.png", { checkpoint: "CP1", scenario: "cta-390" }],
+      ["cp-1/att-001/captures/base-form/desktop.png", { checkpoint: "CP1", scenario: "base-form/desktop", attempt: "att-001" }],
+      ["cp-1/base-view/desktop.png", { checkpoint: "CP1", scenario: "base-view/desktop" }],
+      ["cp-1/att-fixed/captures/desktop.png", { checkpoint: "CP1", scenario: "desktop", attempt: "att-fixed" }],
+      ["cp-1/rerun-v2/screenshots/desktop.png", { checkpoint: "CP1", scenario: "desktop", attempt: "rerun-v2" }],
+    ];
+    for (const [relPath, expected] of parsed) {
+      expect(parseEvidenceCapturePath(relPath)).toEqual(expected);
+    }
+    for (const relPath of [
+      "notes/diagram.png",
+      "captures/logo.png",
+      "att-001/captures/desktop-zh.png",
+      "base/../secret.png",
+      "cp-1/att-001/../base/desktop.png",
+      "base/",
+    ]) {
+      expect(parseEvidenceCapturePath(relPath)).toBeNull();
+    }
   });
 
   test("sorts attempts numerically, defaults to latest, and honors selectedAttempts overrides", () => {
@@ -429,28 +409,6 @@ describe("evidence.ts Base vs CP capture pairing", () => {
     expect(mapOverride.checkpoints[0]!.capture?.attempt).toBe("att-001");
     expect(mapOverride.base?.attempt).toBe("base-002");
 
-    expect(parseEvidenceCapturePath("base/../secret.png")).toBeNull();
-    expect(parseEvidenceCapturePath("cp-1/att-001/../base/desktop.png")).toBeNull();
-    expect(parseEvidenceCapturePath("base/")).toBeNull();
-    expect(parseEvidenceCapturePath("cp-1/att-001/captures/base-form/desktop.png")).toEqual({
-      checkpoint: "CP1",
-      scenario: "base-form/desktop",
-      attempt: "att-001",
-    });
-    expect(parseEvidenceCapturePath("cp-1/base-view/desktop.png")).toEqual({
-      checkpoint: "CP1",
-      scenario: "base-view/desktop",
-    });
-    expect(parseEvidenceCapturePath("cp-1/att-fixed/captures/desktop.png")).toEqual({
-      checkpoint: "CP1",
-      scenario: "desktop",
-      attempt: "att-fixed",
-    });
-    expect(parseEvidenceCapturePath("cp-1/rerun-v2/screenshots/desktop.png")).toEqual({
-      checkpoint: "CP1",
-      scenario: "desktop",
-      attempt: "rerun-v2",
-    });
     const historicalCaps = [
       { checkpoint: "Base", scenario: "desktop", relPath: "base/desktop.png" },
       { checkpoint: "Base", scenario: "desktop", relPath: "captures/base/desktop.png" },
@@ -771,19 +729,7 @@ describe("decisions.ts staleness, superseding, and system label localization", (
     expect(updated.active.map((record) => record.decisionId)).toEqual(["dec-2"]);
   });
 
-  test("publishes lock kind and action labels in both locales", () => {
-    for (const locale of ["zh", "en"] as const satisfies readonly Locale[]) {
-      const labels = systemDecisionLabels(locale, "lock");
-      expect(labels.kindLabel.trim().length).toBeGreaterThan(0);
-      expect(labels.primaryActionLabel.trim().length).toBeGreaterThan(0);
-      expect(labels.secondaryActionLabel.trim().length).toBeGreaterThan(0);
-    }
-    expect(systemDecisionLabels("zh", "lock").primaryActionLabel).toBe("锁定方向");
-    expect(systemDecisionLabels("en", "lock").primaryActionLabel).toBe("Lock Direction");
-    expect(systemDecisionLabels("en", "lock").secondaryActionLabel).toBe("Request Revision");
-  });
-
-  test("localizes system-generated approval/steering labels while keeping authored text verbatim", () => {
+  test("localizes system-generated approval/steering/lock labels while keeping authored text verbatim", () => {
     for (const kind of ["approval", "steering", "lock"] as const) {
       const zhLabels = systemDecisionLabels("zh", kind);
       const enLabels = systemDecisionLabels("en", kind);
@@ -796,6 +742,9 @@ describe("decisions.ts staleness, superseding, and system label localization", (
       expect(zhLabels.primaryActionLabel).not.toBe(enLabels.primaryActionLabel);
       expect(zhLabels.secondaryActionLabel).not.toBe(enLabels.secondaryActionLabel);
     }
+    expect(systemDecisionLabels("zh", "lock").primaryActionLabel).toBe("锁定方向");
+    expect(systemDecisionLabels("en", "lock").primaryActionLabel).toBe("Lock Direction");
+    expect(systemDecisionLabels("en", "lock").secondaryActionLabel).toBe("Request Revision");
 
     const authored: ViewPendingDecision & { rationale: string } = {
       bundleId: "checkout",
@@ -1102,53 +1051,48 @@ describe("sidebar.ts focused target mode, escape hatch, and deeplink policy", ()
     expect(shouldShowBackToAll({ mode: "all" }, route, true)).toBe(false);
     expect(shouldShowBackToAll({ mode: "target", bundleId: beta.bundleId }, route, false)).toBe(false);
 
-    withDocumentStub((get) => {
-      renderSidebar(
-        makeAppState({
-          locale: "zh",
-          packets: [alpha, beta],
-          activePacketId: alpha.bundleId,
-          activeFileRel: alpha.files[1]!.relPath,
-          scope: { mode: "all" },
-          route,
-          scopeLocked: false,
-        }),
-        alpha,
-      );
-      expect(get("back-all-btn").hidden).toBe(false);
-      expect(get("back-all-btn").textContent).toBe("← 返回全部");
-      expect(get("sb-inbox-section").hidden).toBe(true);
-      expect(get("sb-packet-name").textContent).toBe("Alpha Plan");
-      expect(get("file-tree-container").innerHTML).toContain('<details class="packet-process-files"');
-      expect(get("file-tree-container").innerHTML).not.toContain("Beta Evidence");
+    const renderWith = (overrides: Partial<AppState>, active: PacketItem = alpha) => {
+      let els: { back: StubEl; inbox: StubEl; name: StubEl; tree: StubEl } | undefined;
+      withDocumentStub((get) => {
+        renderSidebar(makeAppState({ locale: "zh", packets: [alpha, beta], ...overrides }), active);
+        els = {
+          back: get("back-all-btn"),
+          inbox: get("sb-inbox-section"),
+          name: get("sb-packet-name"),
+          tree: get("file-tree-container"),
+        };
+      });
+      return els!;
+    };
 
-      renderSidebar(
-        makeAppState({
-          locale: "zh",
-          packets: [alpha, beta],
-          activePacketId: alpha.bundleId,
-          scope: { mode: "all" },
-          route,
-          scopeLocked: true,
-        }),
-        alpha,
-      );
-      expect(get("back-all-btn").hidden).toBe(true);
-
-      renderSidebar(
-        makeAppState({
-          locale: "zh",
-          packets: [alpha, beta],
-          activePacketId: beta.bundleId,
-          scope: { mode: "target", bundleId: beta.bundleId, file: "ev-beta/steering/SM-001.md" },
-          route: { root: "evidence", relPath: beta.relPath },
-          scopeLocked: false,
-        }),
-        beta,
-      );
-      expect(get("back-all-btn").hidden).toBe(true);
-      expect(get("sb-packet-name").textContent).toBe("Beta Evidence");
+    const unlocked = renderWith({
+      activePacketId: alpha.bundleId,
+      activeFileRel: alpha.files[1]!.relPath,
+      scope: { mode: "all" },
+      route,
+      scopeLocked: false,
     });
+    expect(unlocked.back.hidden).toBe(false);
+    expect(unlocked.back.textContent).toBe("← 返回全部");
+    expect(unlocked.inbox.hidden).toBe(true);
+    expect(unlocked.name.textContent).toBe("Alpha Plan");
+    expect(unlocked.tree.innerHTML).toContain('<details class="packet-process-files"');
+    expect(unlocked.tree.innerHTML).not.toContain("Beta Evidence");
+
+    const locked = renderWith({ activePacketId: alpha.bundleId, scope: { mode: "all" }, route, scopeLocked: true });
+    expect(locked.back.hidden).toBe(true);
+
+    const targeted = renderWith(
+      {
+        activePacketId: beta.bundleId,
+        scope: { mode: "target", bundleId: beta.bundleId, file: "ev-beta/steering/SM-001.md" },
+        route: { root: "evidence", relPath: beta.relPath },
+        scopeLocked: false,
+      },
+      beta,
+    );
+    expect(targeted.back.hidden).toBe(true);
+    expect(targeted.name.textContent).toBe("Beta Evidence");
   });
 
   test("emits token-free canonical deeplinks and preserves non-token query params", () => {
@@ -1300,6 +1244,22 @@ describe("quick-notes.ts, formatOrcheSummary, and decision-dock.ts pin composer"
   });
 
   test("steering stale parity: buildQuickNotes and renderDecisionDock agree on r1+p1 -> r1+p2 and offline non-monotonic r2 -> r1", () => {
+    const renderDockHtml = (overrides: Partial<AppState>) => {
+      let html = "";
+      withDocumentStub((get) => {
+        renderDecisionDock(
+          makeAppState({
+            locale: "en",
+            packets: [samplePacket],
+            activePacketId: samplePacket.bundleId,
+            ...overrides,
+          }),
+          samplePacket,
+        );
+        html = get("dock-cards").innerHTML;
+      });
+      return html;
+    };
     const steering = choiceDecision({
       id: `${samplePacket.bundleId}::steer-stale`,
       decisionKey: "steer-stale",
@@ -1331,22 +1291,14 @@ describe("quick-notes.ts, formatOrcheSummary, and decision-dock.ts pin composer"
       to: "r1+p2",
     });
 
-    withDocumentStub((get) => {
-      renderDecisionDock(
-        makeAppState({
-          locale: "en",
-          packets: [samplePacket],
-          activePacketId: samplePacket.bundleId,
-          decisions: [steering],
-          receipts: [receipt("r1+p1")],
-          serverPending: new Set([steering.id]),
-        }),
-        samplePacket,
-      );
-      expect(get("dock-cards").innerHTML).toContain('class="d-stale-banner"');
-      expect(get("dock-cards").innerHTML).toContain("r1+p1");
-      expect(get("dock-cards").innerHTML).toContain("r1+p2");
+    const staleDock = renderDockHtml({
+      decisions: [steering],
+      receipts: [receipt("r1+p1")],
+      serverPending: new Set([steering.id]),
     });
+    expect(staleDock).toContain('class="d-stale-banner"');
+    expect(staleDock).toContain("r1+p1");
+    expect(staleDock).toContain("r1+p2");
 
     const nonMono = { ...steering, targetRevision: "r1" };
     const nonMonoModel = buildQuickNotes({
@@ -1358,21 +1310,13 @@ describe("quick-notes.ts, formatOrcheSummary, and decision-dock.ts pin composer"
     });
     expect(nonMonoModel.blockers).toHaveLength(1);
     expect(nonMonoModel.blockers[0]?.kind === "steering" ? nonMonoModel.blockers[0].stale : "unexpected").toBeUndefined();
-    withDocumentStub((get) => {
-      renderDecisionDock(
-        makeAppState({
-          locale: "en",
-          packets: [samplePacket],
-          activePacketId: samplePacket.bundleId,
-          decisions: [nonMono],
-          receipts: [receipt("r2")],
-          apiMode: false,
-          editing: new Set([nonMono.id]),
-        }),
-        samplePacket,
-      );
-      expect(get("dock-cards").innerHTML).not.toContain('class="d-stale-banner"');
+    const freshDock = renderDockHtml({
+      decisions: [nonMono],
+      receipts: [receipt("r2")],
+      apiMode: false,
+      editing: new Set([nonMono.id]),
     });
+    expect(freshDock).not.toContain('class="d-stale-banner"');
   });
 
   test("preserves authored bilingual text verbatim in decision dock and renders pin composer when draft is open", () => {

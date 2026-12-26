@@ -248,6 +248,56 @@ function makeAppState(overrides: Partial<AppState> = {}): AppState {
   };
 }
 
+function makeDecisionItem(bundleId: string, key: string): DecisionItem {
+  return {
+    id: `${bundleId}::${key}`,
+    bundleId,
+    decisionKey: key,
+    targetRevision: "r1",
+    kind: "approval",
+    title: `Decision ${key}`,
+    prompt: "Prompt",
+    options: [],
+  };
+}
+
+function makeActiveReceipt(decision: DecisionItem, action: string): Receipt {
+  return {
+    id: "OD-001",
+    recordId: `rec-${decision.decisionKey}`,
+    decisionId: decision.id,
+    bundleId: decision.bundleId,
+    targetRevision: decision.targetRevision,
+    action,
+    note: "",
+    timestamp: "2026-12-25T00:00:00Z",
+    status: "active",
+  };
+}
+
+function withFakeDocument(run: (get: (id: string) => FakeNode) => void): void {
+  const nodes = new Map<string, FakeNode>();
+  const get = (id: string) => {
+    let node = nodes.get(id);
+    if (!node) {
+      node = makeFakeNode("div", id);
+      nodes.set(id, node);
+    }
+    return node;
+  };
+  const originalDocument = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = {
+    getElementById: get,
+    createElement: (tag: string) => makeFakeNode(tag),
+  };
+  try {
+    run(get);
+  } finally {
+    if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = originalDocument;
+  }
+}
+
 describe("I-001555: browser bundle & sandbox hygiene", () => {
   test("bundled browser app excludes test globals, fixture generators, and allow-same-origin", async () => {
     const build = await Bun.build({
@@ -347,22 +397,7 @@ describe("persistent zero-reload prototype iframe slots", () => {
       ],
     };
 
-    const nodes = new Map<string, FakeNode>();
-    const get = (id: string) => {
-      let node = nodes.get(id);
-      if (!node) {
-        node = makeFakeNode("div", id);
-        nodes.set(id, node);
-      }
-      return node;
-    };
-    const originalDocument = (globalThis as { document?: unknown }).document;
-    (globalThis as { document?: unknown }).document = {
-      getElementById: get,
-      createElement: (tag: string) => makeFakeNode(tag),
-    };
-
-    try {
+    withFakeDocument((get) => {
       const state = makeAppState({ packets: [packet], activePacketId: packet.bundleId });
       syncProtoSlotsForPacket(state, packet);
 
@@ -398,10 +433,7 @@ describe("persistent zero-reload prototype iframe slots", () => {
       expect(get("proto-grid-surface").dataset.layout).toBe("compare");
       expect(get("box-p2").querySelector("iframe.proto-iframe")).toBe(initialP2Iframe);
       expect(getProtoSlotMountCount("p2")).toBe(initialP2Mounts);
-    } finally {
-      if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
-      else (globalThis as { document?: unknown }).document = originalDocument;
-    }
+    });
   });
 });
 
@@ -417,57 +449,35 @@ describe("honest 3-state semantics, inbox ordering, and orche summary", () => {
   });
 
   test("computePacketDecisionStats prioritizes pending > changes_requested > approved > none and respects V1 counts", () => {
-    const decision = (bundleId: string, key: string): DecisionItem => ({
-      id: `${bundleId}::${key}`,
-      bundleId,
-      decisionKey: key,
-      targetRevision: "r1",
-      kind: "approval",
-      title: `Decision ${key}`,
-      prompt: "Prompt",
-      options: [],
-    });
-    const receipt = (d: DecisionItem, action: string): Receipt => ({
-      id: "OD-001",
-      recordId: `rec-${d.decisionKey}`,
-      decisionId: d.id,
-      bundleId: d.bundleId,
-      targetRevision: d.targetRevision,
-      action,
-      note: "",
-      timestamp: "2026-12-25T00:00:00Z",
-      status: "active",
-    });
-
-    const dChanges = decision("notes:b1", "approve");
+    const dChanges = makeDecisionItem("notes:b1", "approve");
     expect(
       computePacketDecisionStats(
         { bundleId: "notes:b1" },
         [dChanges],
-        [receipt(dChanges, "request-changes")],
+        [makeActiveReceipt(dChanges, "request-changes")],
         false,
         new Set(),
       ),
     ).toMatchObject({ state: "changes_requested", changesRequested: 1, approved: 0, pending: 0 });
 
-    const dRevision = decision("notes:b2", "lock");
+    const dRevision = makeDecisionItem("notes:b2", "lock");
     expect(
       computePacketDecisionStats(
         { bundleId: "notes:b2" },
         [dRevision],
-        [receipt(dRevision, "request-revision")],
+        [makeActiveReceipt(dRevision, "request-revision")],
         false,
         new Set(),
       ),
     ).toMatchObject({ state: "changes_requested", changesRequested: 1, approved: 0, pending: 0 });
 
-    const dApproved = decision("notes:b3", "ok");
-    const dOpen = decision("notes:b3", "open");
+    const dApproved = makeDecisionItem("notes:b3", "ok");
+    const dOpen = makeDecisionItem("notes:b3", "open");
     expect(
       computePacketDecisionStats(
         { bundleId: "notes:b3" },
         [dApproved, dOpen],
-        [receipt(dApproved, "approve")],
+        [makeActiveReceipt(dApproved, "approve")],
         false,
         new Set(),
       ),
@@ -487,7 +497,7 @@ describe("honest 3-state semantics, inbox ordering, and orche summary", () => {
       computePacketDecisionStats({ bundleId: "notes:empty" }, [], [], false, new Set()).state,
     ).toBe("none");
 
-    const v1Decisions = [decision("notes:v1-dec", "a"), decision("notes:v1-dec", "b")];
+    const v1Decisions = [makeDecisionItem("notes:v1-dec", "a"), makeDecisionItem("notes:v1-dec", "b")];
     expect(
       computePacketDecisionStats(
         { bundleId: "notes:v1-dec", pendingCount: 0, approvedCount: 1, changesRequestedCount: 1 },
@@ -500,30 +510,8 @@ describe("honest 3-state semantics, inbox ordering, and orche summary", () => {
   });
 
   test("computeSpotlightState covers all 4 branches without green leaks", () => {
-    const decision = (bundleId: string, key: string): DecisionItem => ({
-      id: `${bundleId}::${key}`,
-      bundleId,
-      decisionKey: key,
-      targetRevision: "r1",
-      kind: "approval",
-      title: `Decision ${key}`,
-      prompt: "Prompt",
-      options: [],
-    });
-    const receipt = (d: DecisionItem, action: string): Receipt => ({
-      id: "OD-001",
-      recordId: `rec-${d.decisionKey}`,
-      decisionId: d.id,
-      bundleId: d.bundleId,
-      targetRevision: d.targetRevision,
-      action,
-      note: "",
-      timestamp: "2026-12-25T00:00:00Z",
-      status: "active",
-    });
-
-    const d1 = decision("notes:s", "d1");
-    const d2 = decision("notes:s", "d2");
+    const d1 = makeDecisionItem("notes:s", "d1");
+    const d2 = makeDecisionItem("notes:s", "d2");
 
     expect(computeSpotlightState([], [], false, new Set())).toMatchObject({
       pending: 0,
@@ -537,7 +525,7 @@ describe("honest 3-state semantics, inbox ordering, and orche summary", () => {
     });
 
     expect(
-      computeSpotlightState([d1, d2], [receipt(d1, "approve"), receipt(d2, "request-changes")], false, new Set()),
+      computeSpotlightState([d1, d2], [makeActiveReceipt(d1, "approve"), makeActiveReceipt(d2, "request-changes")], false, new Set()),
     ).toMatchObject({
       pending: 0,
       changesRequested: 1,
@@ -552,7 +540,7 @@ describe("honest 3-state semantics, inbox ordering, and orche summary", () => {
     });
 
     expect(
-      computeSpotlightState([d1, d2], [receipt(d1, "request-changes")], false, new Set()),
+      computeSpotlightState([d1, d2], [makeActiveReceipt(d1, "request-changes")], false, new Set()),
     ).toMatchObject({
       pending: 1,
       changesRequested: 1,
@@ -567,7 +555,7 @@ describe("honest 3-state semantics, inbox ordering, and orche summary", () => {
     });
 
     expect(
-      computeSpotlightState([d1, d2], [receipt(d1, "approve"), receipt(d2, "approve")], false, new Set()),
+      computeSpotlightState([d1, d2], [makeActiveReceipt(d1, "approve"), makeActiveReceipt(d2, "approve")], false, new Set()),
     ).toMatchObject({
       pending: 0,
       changesRequested: 0,
@@ -756,18 +744,7 @@ describe("OD-002: artifact-first landing & defensive owner-decisions filtering",
       ],
     };
 
-    const nodes = new Map<string, FakeNode>();
-    const get = (id: string) => {
-      let node = nodes.get(id);
-      if (!node) {
-        node = makeFakeNode("div", id);
-        nodes.set(id, node);
-      }
-      return node;
-    };
-    const originalDocument = (globalThis as { document?: unknown }).document;
-    (globalThis as { document?: unknown }).document = { getElementById: get };
-    try {
+    withFakeDocument((get) => {
       const state = makeAppState({ packets: [packet], activePacketId: packet.bundleId });
       renderSplitDocPane(state, packet);
       const optionsHtml = get("split-doc-select").innerHTML;
@@ -776,10 +753,7 @@ describe("OD-002: artifact-first landing & defensive owner-decisions filtering",
       expect(optionsHtml).toContain("split-filter/goal-contract.md");
       expect(optionsHtml).toContain("split-filter/notes.md");
       expect(state.splitDocRel).toBe("split-filter/goal-contract.md");
-    } finally {
-      if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
-      else (globalThis as { document?: unknown }).document = originalDocument;
-    }
+    });
   });
 });
 

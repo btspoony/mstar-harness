@@ -51,29 +51,26 @@ import {
 import type { ClientPacket } from "./state";
 import type { AppState } from "./types";
 
+type SidebarStubEl = {
+  id: string;
+  innerHTML: string;
+  textContent: string;
+  value: string;
+  placeholder: string;
+  hidden: boolean;
+  className: string;
+  classList: {
+    add: (name: string) => void;
+    remove: (name: string) => void;
+    toggle: (name: string, force?: boolean) => void;
+    contains: (name: string) => boolean;
+  };
+  setAttribute: (name: string, value: string) => void;
+  getAttribute: (name: string) => string | null;
+};
+
 function makeSidebarDomStub() {
-  const elements = new Map<
-    string,
-    {
-      id: string;
-      innerHTML: string;
-      textContent: string;
-      value: string;
-      placeholder: string;
-      hidden: boolean;
-      className: string;
-      attrs: Record<string, string>;
-      classes: Set<string>;
-      classList: {
-        add: (name: string) => void;
-        remove: (name: string) => void;
-        toggle: (name: string, force?: boolean) => void;
-        contains: (name: string) => boolean;
-      };
-      setAttribute: (name: string, value: string) => void;
-      getAttribute: (name: string) => string | null;
-    }
-  >();
+  const elements = new Map<string, SidebarStubEl>();
   const get = (id: string) => {
     let el = elements.get(id);
     if (!el) {
@@ -87,18 +84,11 @@ function makeSidebarDomStub() {
         placeholder: "",
         hidden: false,
         className: "",
-        attrs,
-        classes,
         classList: {
-          add: (name) => {
-            classes.add(name);
-          },
-          remove: (name) => {
-            classes.delete(name);
-          },
+          add: (name) => void classes.add(name),
+          remove: (name) => void classes.delete(name),
           toggle: (name, force) => {
-            const on = force ?? !classes.has(name);
-            if (on) classes.add(name);
+            if (force ?? !classes.has(name)) classes.add(name);
             else classes.delete(name);
           },
           contains: (name) => classes.has(name),
@@ -113,7 +103,6 @@ function makeSidebarDomStub() {
     return el;
   };
   return {
-    elements,
     get,
     documentStub: {
       activeElement: null,

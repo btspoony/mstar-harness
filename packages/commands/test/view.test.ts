@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendOwnerDecision } from "@mstar-harness/engine/view";
@@ -8,10 +8,23 @@ import type { CommandDefinition, CommandEffects, CommandEnvelope, InvocationCont
 import { getViewCommandDefinitions } from "../src/families/view.js";
 import { selectExactViewBundle, type PacketCatalog } from "../src/view/decisions.js";
 import { assertFamilyInventory, assertWrapperOutcome } from "./navigation-family.test-support.js";
+import { makeHarnessDir, sleep, writeFile } from "./view.test-support.js";
 
 function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("expected object value");
   return value as Record<string, unknown>;
+}
+
+function dataOf(value: unknown): Record<string, unknown> {
+  return record(Reflect.get(value, "data"));
+}
+
+function receiptOf(value: unknown): Record<string, unknown> {
+  return record(dataOf(value).receipt);
+}
+
+function ids(value: unknown, key: string): unknown[] {
+  return (value as Array<Record<string, unknown>>).map((entry) => entry[key]);
 }
 
 const cleanup: string[] = [];
@@ -42,11 +55,7 @@ afterEach(() => {
 });
 
 function harnessRoot(): string {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), "mstar-view-family-")));
-  cleanup.push(base);
-  const harness = join(base, ".mstar");
-  mkdirSync(harness, { recursive: true });
-  return harness;
+  return makeHarnessDir("mstar-view-family-", cleanup);
 }
 
 function emptyDir(): string {
@@ -55,31 +64,42 @@ function emptyDir(): string {
   return dir;
 }
 
-function decisionHarness(): string {
-  const harness = harnessRoot();
-  for (const dir of ["notes/2026-12-23/alpha", "notes/2026-12-23/beta", "iterations", "evidence"]) {
-    mkdirSync(join(harness, dir), { recursive: true });
-  }
-  for (const [bundle, title] of [["alpha", "Deciding Shared Review"], ["beta", "Shared Review Plan"]] as const) {
-    writeFileSync(
-      join(harness, `notes/2026-12-23/${bundle}/goal-contract.md`),
-      `---
+function contractFile(key: string, title: string, prompt: string, body: string): string {
+  return `---
 revision: r1
 decisions:
-  - key: ${bundle}-choice
-    title: ${bundle} choice
-    prompt: Pick ${bundle}.
+  - key: ${key}
+    title: ${title}
+    prompt: ${prompt}
     options:
       - id: A
         label: Option A
         recommended: true
 ---
-# ${title}
-`,
-      "utf8",
+# ${body}
+`;
+}
+
+function decisionHarness(): string {
+  const harness = harnessRoot();
+  for (const [bundle, title] of [["alpha", "Deciding Shared Review"], ["beta", "Shared Review Plan"]] as const) {
+    writeFile(
+      harness,
+      `notes/2026-12-23/${bundle}/goal-contract.md`,
+      contractFile(`${bundle}-choice`, `${bundle} choice`, `Pick ${bundle}.`, title),
     );
   }
   return harness;
+}
+
+function decisionRecord(
+  bundleDir: string,
+  bundleId: string,
+  decisionKey: string,
+  action: string,
+  extra: { selectedOption?: string } = {},
+) {
+  return appendOwnerDecision(bundleDir, { bundleId, decisionKey, targetRevision: "r1", action, ...extra });
 }
 
 type FakeViewEffects = CommandEffects & {
@@ -159,16 +179,20 @@ describe("view family definitions", () => {
       ["bind", "file", "harness", "lang", "open", "port", "qr", "readOnly", "target", "trustProxy"].sort(),
     );
     const flags = Object.fromEntries(serve.cli.options.map((option) => [option.key, option.flags]));
-    expect(flags.bind).toContain("--bind");
-    expect(flags.port).toContain("--port");
-    expect(flags.target).toContain("--target");
-    expect(flags.file).toContain("--file");
-    expect(flags.lang).toContain("--lang");
-    expect(flags.open).toContain("--open");
-    expect(flags.qr).toContain("--qr");
-    expect(flags.readOnly).toContain("--read-only");
-    expect(flags.trustProxy).toContain("--trust-proxy");
-    expect(flags.harness).toContain("--harness");
+    for (const [key, flag] of [
+      ["bind", "--bind"],
+      ["port", "--port"],
+      ["target", "--target"],
+      ["file", "--file"],
+      ["lang", "--lang"],
+      ["open", "--open"],
+      ["qr", "--qr"],
+      ["readOnly", "--read-only"],
+      ["trustProxy", "--trust-proxy"],
+      ["harness", "--harness"],
+    ] as const) {
+      expect(flags[key]).toContain(flag);
+    }
 
     const defaults = record(serve.input.parse({}));
     expect(defaults).toMatchObject({
@@ -199,12 +223,16 @@ describe("view family definitions", () => {
     const decisions = definition("view.decisions");
     expect(decisions.cli.options.map((option) => option.key).sort()).toEqual(["bundle", "harness", "pending", "since", "timeout", "wait"]);
     const flags = Object.fromEntries(decisions.cli.options.map((option) => [option.key, option.flags]));
-    expect(flags.pending).toContain("--pending");
-    expect(flags.bundle).toContain("--bundle");
-    expect(flags.wait).toContain("--wait");
-    expect(flags.timeout).toContain("--timeout");
-    expect(flags.since).toContain("--since");
-    expect(flags.harness).toContain("--harness");
+    for (const [key, flag] of [
+      ["pending", "--pending"],
+      ["bundle", "--bundle"],
+      ["wait", "--wait"],
+      ["timeout", "--timeout"],
+      ["since", "--since"],
+      ["harness", "--harness"],
+    ] as const) {
+      expect(flags[key]).toContain(flag);
+    }
 
     const defaults = record(decisions.input.parse({}));
     expect(defaults.pending).toBe(false);
@@ -309,9 +337,11 @@ describe("view serve service handle", () => {
     const harness = harnessRoot();
     const fake = effects();
     const context = invocation(process.cwd(), fake);
+    const serve = (args: Record<string, unknown> = {}, ctx = context) =>
+      executeCommand("view.serve", { harness, ...args }, ctx);
 
-    const first = await executeCommand("view.serve", { harness }, context);
-    const second = await executeCommand("view.serve", { harness }, context);
+    const first = await serve();
+    const second = await serve();
     expect(first).toMatchObject({
       version: 1,
       command: "view.serve",
@@ -330,48 +360,31 @@ describe("view serve service handle", () => {
     expect(fake.stderr).toEqual([]);
     expect(fake.browsers).toEqual([]);
 
-    const lan = await executeCommand("view.serve", { harness, bind: "lan" }, context);
+    const lan = await serve({ bind: "lan" });
     expect(lan.status).toBe("ok");
     expect(fake.starts).toHaveLength(2);
 
-    const readOnly = await executeCommand("view.serve", { harness, readOnly: true }, context);
+    const readOnly = await serve({ readOnly: true });
     expect(readOnly.status).toBe("ok");
     expect(fake.starts).toHaveLength(3);
     expect(fake.starts[2]).toMatchObject({ harnessDir: harness, readOnly: true });
 
-    const targeted = await executeCommand(
-      "view.serve",
-      { harness, target: "notes:2026-12-23/alpha", file: "goal-contract.md", lang: "en", trustProxy: true },
-      context,
-    );
+    const targetedArgs = { target: "notes:2026-12-23/alpha", file: "goal-contract.md", lang: "en", trustProxy: true };
+    const targeted = await serve(targetedArgs);
     expect(targeted.status).toBe("ok");
     expect(fake.starts).toHaveLength(4);
-    expect(fake.starts[3]).toMatchObject({
-      harnessDir: harness,
-      target: "notes:2026-12-23/alpha",
-      file: "goal-contract.md",
-      lang: "en",
-      trustProxy: true,
-    });
+    expect(fake.starts[3]).toMatchObject({ harnessDir: harness, ...targetedArgs });
 
-    const reused = await executeCommand(
-      "view.serve",
-      { harness, target: "notes:2026-12-23/alpha", file: "goal-contract.md", lang: "en", trustProxy: true },
-      context,
-    );
+    const reused = await serve(targetedArgs);
     expect(reused.status).toBe("ok");
     expect(fake.starts).toHaveLength(4);
 
-    const differentFile = await executeCommand(
-      "view.serve",
-      { harness, target: "notes:2026-12-23/alpha", file: "prototypes/p2.html", lang: "en", trustProxy: true },
-      context,
-    );
+    const differentFile = await serve({ ...targetedArgs, file: "prototypes/p2.html" });
     expect(differentFile.status).toBe("ok");
     expect(fake.starts).toHaveLength(5);
 
     const other = effects();
-    const fresh = await executeCommand("view.serve", { harness }, invocation(process.cwd(), other));
+    const fresh = await serve({}, invocation(process.cwd(), other));
     expect(fresh.status).toBe("ok");
     expect(other.starts).toHaveLength(1);
   });
@@ -385,13 +398,14 @@ describe("view serve service handle", () => {
       throw Object.assign(new Error("no browser available"), { code: "capability.browser.unavailable" });
     });
     const context = invocation(process.cwd(), fake);
+    const serve = (args: Record<string, unknown> = {}) => executeCommand("view.serve", { harness, ...args }, context);
 
-    const first = await executeCommand("view.serve", { harness }, context);
+    const first = await serve();
     expect(first.status).toBe("ok");
     expect(fake.starts).toHaveLength(1);
     expect(fake.closed).toEqual([]);
 
-    const failedOpen = await executeCommand("view.serve", { harness, open: true }, context);
+    const failedOpen = await serve({ open: true });
     expect(openAttempts).toBe(1);
     expect(failedOpen).toMatchObject({
       version: 1,
@@ -403,7 +417,7 @@ describe("view serve service handle", () => {
     expect(fake.starts).toHaveLength(1);
     expect(fake.closed).toEqual([]);
 
-    const reused = await executeCommand("view.serve", { harness }, context);
+    const reused = await serve();
     expect(reused.status).toBe("ok");
     expect(fake.starts).toHaveLength(1);
     expect(fake.closed).toEqual([]);
@@ -474,28 +488,12 @@ describe("view target recovery", () => {
     const harness = decisionHarness();
     const storePath = join(harness, "store.db");
     writeFileSync(storePath, "sentinel-store", "utf8");
-    writeFileSync(join(harness, "notes/2026-12-23/standalone.md"), "# Standalone\n", "utf8");
-    mkdirSync(join(harness, "evidence/run-1"), { recursive: true });
-    writeFileSync(
-      join(harness, "evidence/run-1/manifest.json"),
-      JSON.stringify({ verdict: "pass", checkpoints: ["cp-1"] }),
-      "utf8",
-    );
-    writeFileSync(join(harness, "evidence/run-1/report.md"), "# Report\n", "utf8");
+    writeFile(harness, "notes/2026-12-23/standalone.md", "# Standalone\n");
+    writeFile(harness, "evidence/run-1/manifest.json", JSON.stringify({ verdict: "pass", checkpoints: ["cp-1"] }));
+    writeFile(harness, "evidence/run-1/report.md", "# Report\n");
     const alphaDir = join(harness, "notes/2026-12-23/alpha");
-    appendOwnerDecision(alphaDir, {
-      bundleId: "notes:2026-12-23/alpha",
-      decisionKey: "alpha-choice",
-      targetRevision: "r1",
-      action: "select",
-      selectedOption: "A",
-    });
-    appendOwnerDecision(alphaDir, {
-      bundleId: "notes:2026-12-23/alpha",
-      decisionKey: "approve",
-      targetRevision: "r1",
-      action: "request-changes",
-    });
+    decisionRecord(alphaDir, "notes:2026-12-23/alpha", "alpha-choice", "select", { selectedOption: "A" });
+    decisionRecord(alphaDir, "notes:2026-12-23/alpha", "approve", "request-changes");
 
     const context = invocation(process.cwd(), effects());
     const all = await executeCommand("view.list", { harness }, context);
@@ -555,19 +553,8 @@ describe("view target recovery", () => {
     const alphaDir = join(harness, "notes/2026-12-23/alpha");
     const context = invocation(process.cwd(), effects());
 
-    const first = appendOwnerDecision(alphaDir, {
-      bundleId: "notes:2026-12-23/alpha",
-      decisionKey: "alpha-choice",
-      targetRevision: "r1",
-      action: "select",
-      selectedOption: "A",
-    });
-    const second = appendOwnerDecision(alphaDir, {
-      bundleId: "notes:2026-12-23/alpha",
-      decisionKey: "approve",
-      targetRevision: "r1",
-      action: "approve",
-    });
+    const first = decisionRecord(alphaDir, "notes:2026-12-23/alpha", "alpha-choice", "select", { selectedOption: "A" });
+    const second = decisionRecord(alphaDir, "notes:2026-12-23/alpha", "approve", "approve");
 
     const missingBundle = await executeCommand(
       "view.decisions",
@@ -587,9 +574,9 @@ describe("view target recovery", () => {
       context,
     );
     expect(immediate.status).toBe("ok");
-    const immediateData = record(Reflect.get(immediate, "data"));
+    const immediateData = dataOf(immediate);
     expect(immediateData.waited).toBe(false);
-    expect((immediateData.newRecords as Array<Record<string, unknown>>).map((r) => r.receiptId)).toEqual([second.receiptId]);
+    expect(ids(immediateData.newRecords, "receiptId")).toEqual([second.receiptId]);
 
     const immediatePending = await executeCommand(
       "view.decisions",
@@ -597,9 +584,9 @@ describe("view target recovery", () => {
       context,
     );
     expect(immediatePending.status).toBe("ok");
-    const immediatePendingData = record(Reflect.get(immediatePending, "data"));
+    const immediatePendingData = dataOf(immediatePending);
     expect(immediatePendingData.records).toEqual([]);
-    expect((immediatePendingData.newRecords as Array<Record<string, unknown>>).map((r) => r.receiptId)).toEqual([second.receiptId]);
+    expect(ids(immediatePendingData.newRecords, "receiptId")).toEqual([second.receiptId]);
 
     const betaDir = join(harness, "notes/2026-12-23/beta");
     const waitPromise = executeCommand(
@@ -607,42 +594,29 @@ describe("view target recovery", () => {
       { harness, bundle: "notes:2026-12-23/beta", wait: true, timeout: 5 },
       context,
     );
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    const appended = appendOwnerDecision(betaDir, {
-      bundleId: "notes:2026-12-23/beta",
-      decisionKey: "beta-choice",
-      targetRevision: "r1",
-      action: "select",
-      selectedOption: "A",
-    });
+    await sleep(120);
+    const appended = decisionRecord(betaDir, "notes:2026-12-23/beta", "beta-choice", "select", { selectedOption: "A" });
     const woken = await waitPromise;
     expect(woken.status).toBe("ok");
-    const wokenData = record(Reflect.get(woken, "data"));
+    const wokenData = dataOf(woken);
     expect(wokenData.waited).toBe(true);
-    expect((wokenData.newRecords as Array<Record<string, unknown>>).map((r) => r.decisionId)).toEqual([appended.decisionId]);
-    const remaining = wokenData.decisions as Array<Record<string, unknown>>;
-    expect(remaining.some((decision) => decision.decisionKey === "beta-choice")).toBe(false);
+    expect(ids(wokenData.newRecords, "decisionId")).toEqual([appended.decisionId]);
+    expect(ids(wokenData.decisions, "decisionKey")).not.toContain("beta-choice");
 
     const newBundleWait = executeCommand(
       "view.decisions",
       { harness, wait: true, timeout: 5 },
       context,
     );
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await sleep(120);
     const gammaDir = join(harness, "notes/2026-12-23/gamma");
-    mkdirSync(gammaDir, { recursive: true });
-    writeFileSync(join(gammaDir, "goal-contract.md"), "---\nrevision: r1\n---\n# Gamma\n", "utf8");
-    const gammaReceipt = appendOwnerDecision(gammaDir, {
-      bundleId: "notes:2026-12-23/gamma",
-      decisionKey: "approve",
-      targetRevision: "r1",
-      action: "approve",
-    });
+    writeFile(harness, "notes/2026-12-23/gamma/goal-contract.md", "---\nrevision: r1\n---\n# Gamma\n");
+    const gammaReceipt = decisionRecord(gammaDir, "notes:2026-12-23/gamma", "approve", "approve");
     const gammaWoken = await newBundleWait;
     expect(gammaWoken.status).toBe("ok");
-    const gammaData = record(Reflect.get(gammaWoken, "data"));
+    const gammaData = dataOf(gammaWoken);
     expect(gammaData.waited).toBe(true);
-    expect((gammaData.newRecords as Array<Record<string, unknown>>).map((r) => r.decisionId)).toEqual([gammaReceipt.decisionId]);
+    expect(ids(gammaData.newRecords, "decisionId")).toEqual([gammaReceipt.decisionId]);
 
     const timedOut = await executeCommand(
       "view.decisions",
@@ -683,7 +657,7 @@ describe("view target recovery", () => {
       { harness, bundle: "notes:2026-12-23/beta", wait: true, timeout: 5 },
       context,
     );
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await sleep(120);
     symlinkSync(external, join(betaDir, "owner-decisions.md"));
     const result = await waitPromise;
     expect(result).toMatchObject({
@@ -715,18 +689,12 @@ describe("view target recovery", () => {
 
   test("view decisions returns durable receipt ids while decisions stays pending-only", async () => {
     const harness = decisionHarness();
-    const seeded = appendOwnerDecision(join(harness, "notes/2026-12-23/alpha"), {
-      bundleId: "notes:2026-12-23/alpha",
-      decisionKey: "alpha-choice",
-      targetRevision: "r1",
-      action: "select",
-      selectedOption: "A",
-    });
+    const seeded = decisionRecord(join(harness, "notes/2026-12-23/alpha"), "notes:2026-12-23/alpha", "alpha-choice", "select", { selectedOption: "A" });
     expect(seeded.receiptId).toBe("OD-001");
     const context = invocation(process.cwd(), effects());
     const full = await executeCommand("view.decisions", { harness }, context);
     expect(full.status).toBe("ok");
-    const data = record(Reflect.get(full, "data"));
+    const data = dataOf(full);
     const records = data.records as Array<Record<string, unknown>>;
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({
@@ -735,60 +703,39 @@ describe("view target recovery", () => {
       bundleId: "notes:2026-12-23/alpha",
     });
     expect(Object.hasOwn(data, "allDecisions")).toBe(false);
-    const decisions = data.decisions as Array<Record<string, unknown>>;
-    expect(decisions.some((decision) => decision.decisionKey === "alpha-choice")).toBe(false);
-    expect(decisions.some((decision) => decision.decisionKey === "beta-choice")).toBe(true);
+    expect(ids(data.decisions, "decisionKey")).not.toContain("alpha-choice");
+    expect(ids(data.decisions, "decisionKey")).toContain("beta-choice");
 
     const pending = await executeCommand("view.decisions", { harness, pending: true }, context);
-    expect(record(Reflect.get(pending, "data")).records).toEqual([]);
+    expect(dataOf(pending).records).toEqual([]);
   });
 
   test("view decisions excludes iteration packets and stays pending-only under --pending", async () => {
     const harness = decisionHarness();
-    mkdirSync(join(harness, "iterations/iter-1"), { recursive: true });
-    writeFileSync(
-      join(harness, "iterations/iter-1/direction-lock.md"),
-      `---
-revision: r1
-decisions:
-  - key: iter-1-choice
-    title: Iteration Choice
-    prompt: Pick an iteration option.
-    options:
-      - id: A
-        label: Option A
-        recommended: true
----
-# Iteration Lock
-`,
-      "utf8",
+    writeFile(
+      harness,
+      "iterations/iter-1/direction-lock.md",
+      contractFile("iter-1-choice", "Iteration Choice", "Pick an iteration option.", "Iteration Lock"),
     );
-    appendOwnerDecision(join(harness, "iterations/iter-1"), {
-      bundleId: "iterations:iter-1",
-      decisionKey: "iter-1-choice",
-      targetRevision: "r1",
-      action: "select",
-      selectedOption: "A",
-    });
+    decisionRecord(join(harness, "iterations/iter-1"), "iterations:iter-1", "iter-1-choice", "select", { selectedOption: "A" });
     const context = invocation(process.cwd(), effects());
     const full = await executeCommand("view.decisions", { harness }, context);
     expect(full.status).toBe("ok");
-    const data = record(Reflect.get(full, "data"));
+    const data = dataOf(full);
     const decisions = data.decisions as Array<Record<string, unknown>>;
     expect(decisions.every((decision) => decision.bundleId !== "iterations:iter-1")).toBe(true);
     expect(decisions.some((decision) => decision.decisionKey === "iter-1-choice")).toBe(false);
     expect(data.records).toEqual([]);
 
     const pending = await executeCommand("view.decisions", { harness, pending: true }, context);
-    expect(record(Reflect.get(pending, "data")).records).toEqual([]);
+    expect(dataOf(pending).records).toEqual([]);
   });
 });
 
 describe("view serve language preference resolution", () => {
   test("passes resolved global config language and separates listener keys when config changes", async () => {
     const harness = harnessRoot();
-    mkdirSync(join(isolatedHome, ".mstar"), { recursive: true });
-    writeFileSync(join(isolatedHome, ".mstar", "config.ini"), "[language]\nprocess=zh\n", "utf8");
+    writeFile(isolatedHome, ".mstar/config.ini", "[language]\nprocess=zh\n");
     const fake = effects();
     const context = invocation(process.cwd(), fake);
 
@@ -801,7 +748,7 @@ describe("view serve language preference resolution", () => {
     expect(reused.status).toBe("ok");
     expect(fake.starts).toHaveLength(1);
 
-    writeFileSync(join(harness, "config.ini"), "[language]\nprocess=en\n", "utf8");
+    writeFile(harness, "config.ini", "[language]\nprocess=en\n");
     const switched = await executeCommand("view.serve", { harness, lang: "auto" }, context);
     expect(switched.status).toBe("ok");
     expect(fake.starts).toHaveLength(2);
@@ -823,11 +770,15 @@ describe("view serve language preference resolution", () => {
       exitCode: 1,
     });
     const recovery = String(record(refused.details).recovery ?? Reflect.get(refused, "recovery") ?? "");
-    expect(recovery).toContain("MSTAR_PROCESS_LANG");
-    expect(recovery).toContain("config.ini");
-    expect(recovery).toContain(".mstarc");
-    expect(recovery).toContain("mstar view serve --lang");
-    expect(recovery).toContain("mstar harness config --process-lang");
+    for (const token of [
+      "MSTAR_PROCESS_LANG",
+      "config.ini",
+      ".mstarc",
+      "mstar view serve --lang",
+      "mstar harness config --process-lang",
+    ]) {
+      expect(recovery).toContain(token);
+    }
     expect(fake.starts).toHaveLength(0);
 
     const explicit = await executeCommand("view.serve", { harness, lang: "en" }, context);
@@ -887,33 +838,29 @@ describe("view decide CLI-only command", () => {
 
     const harness = decisionHarness();
     const context = invocation(process.cwd(), fake);
-    writeFileSync(join(harness, "notes/2026-12-23/standalone.md"), "# Standalone\n", "utf8");
-    mkdirSync(join(harness, "evidence/2026-12-23/alpha"), { recursive: true });
-    writeFileSync(
-      join(harness, "evidence/2026-12-23/alpha/goal-contract.md"),
-      "---\nrevision: r1\ndecisions:\n  - key: ev-choice\n    title: ev choice\n    prompt: Pick ev.\n    options:\n      - id: A\n        label: Option A\n        recommended: true\n---\n# Evidence Alpha\n",
-      "utf8",
+    writeFile(harness, "notes/2026-12-23/standalone.md", "# Standalone\n");
+    writeFile(
+      harness,
+      "evidence/2026-12-23/alpha/goal-contract.md",
+      contractFile("ev-choice", "ev choice", "Pick ev.", "Evidence Alpha"),
     );
-    mkdirSync(join(harness, "iterations/iter-1"), { recursive: true });
-    writeFileSync(
-      join(harness, "iterations/iter-1/direction-lock.md"),
-      "---\nrevision: r1\ndecisions:\n  - key: iter-choice\n    title: iter choice\n    prompt: Pick iter.\n    options:\n      - id: A\n        label: Option A\n        recommended: true\n---\n# Iteration\n",
-      "utf8",
+    writeFile(
+      harness,
+      "iterations/iter-1/direction-lock.md",
+      contractFile("iter-choice", "iter choice", "Pick iter.", "Iteration"),
     );
 
-    const fuzzy = await executeCommand(
-      "view.decide",
-      { harness, bundle: "Deciding Shared Review", key: "alpha-choice", revision: "r1", action: "select", option: "A" },
-      context,
-    );
-    expect(fuzzy).toMatchObject({ status: "refused", code: "view.target-not-found", exitCode: 1 });
-
-    const filePathSelector = await executeCommand(
-      "view.decide",
-      { harness, bundle: "notes/2026-12-23/alpha/goal-contract.md", key: "alpha-choice", revision: "r1", action: "select", option: "A" },
-      context,
-    );
-    expect(filePathSelector).toMatchObject({ status: "refused", code: "view.target-not-found", exitCode: 1 });
+    for (const [label, args, code] of [
+      ["fuzzy title", { bundle: "Deciding Shared Review", key: "alpha-choice", revision: "r1", action: "select", option: "A" }, "view.target-not-found"],
+      ["file path selector", { bundle: "notes:2026-12-23/alpha/goal-contract.md", key: "alpha-choice", revision: "r1", action: "select", option: "A" }, "view.target-not-found"],
+      ["iteration packet", { bundle: "iterations:iter-1", key: "iter-choice", revision: "r1", action: "select", option: "A" }, "view.iterations-read-only"],
+      ["standalone note", { bundle: "notes:2026-12-23/standalone.md", key: "approve", revision: "r1", action: "approve" }, "view.standalone-browse-only"],
+      ["stale revision", { bundle: "notes:2026-12-23/alpha", key: "alpha-choice", revision: "r9", action: "select", option: "A" }, "view.stale-decision"],
+      ["invalid option", { bundle: "notes:2026-12-23/alpha", key: "alpha-choice", revision: "r1", action: "select", option: "NOPE" }, "view.invalid-action"],
+    ] as const) {
+      const refused = await executeCommand("view.decide", { harness, ...args }, context);
+      expect(refused, label).toMatchObject({ status: "refused", code, exitCode: 1 });
+    }
 
     const ambiguousCatalog: PacketCatalog = {
       packets: [
@@ -948,33 +895,6 @@ describe("view decide CLI-only command", () => {
       refusal: { status: 409, code: "view.target-ambiguous" },
     });
 
-    const iterationRefused = await executeCommand(
-      "view.decide",
-      { harness, bundle: "iterations:iter-1", key: "iter-choice", revision: "r1", action: "select", option: "A" },
-      context,
-    );
-    expect(iterationRefused).toMatchObject({ status: "refused", code: "view.iterations-read-only", exitCode: 1 });
-
-    const standaloneRefused = await executeCommand(
-      "view.decide",
-      { harness, bundle: "notes:2026-12-23/standalone.md", key: "approve", revision: "r1", action: "approve" },
-      context,
-    );
-    expect(standaloneRefused).toMatchObject({ status: "refused", code: "view.standalone-browse-only", exitCode: 1 });
-
-    const staleRefused = await executeCommand(
-      "view.decide",
-      { harness, bundle: "notes:2026-12-23/alpha", key: "alpha-choice", revision: "r9", action: "select", option: "A" },
-      context,
-    );
-    expect(staleRefused).toMatchObject({ status: "refused", code: "view.stale-decision", exitCode: 1 });
-
-    const invalidAction = await executeCommand(
-      "view.decide",
-      { harness, bundle: "notes:2026-12-23/alpha", key: "alpha-choice", revision: "r1", action: "select", option: "NOPE" },
-      context,
-    );
-    expect(invalidAction).toMatchObject({ status: "refused", code: "view.invalid-action", exitCode: 1 });
 
     const first = await executeCommand(
       "view.decide",
@@ -982,29 +902,16 @@ describe("view decide CLI-only command", () => {
       context,
     );
     expect(first.status).toBe("ok");
-    const firstReceipt = record(record(Reflect.get(first, "data")).receipt);
+    const firstReceipt = receiptOf(first);
 
-    const badSupersedes = await executeCommand(
-      "view.decide",
-      {
-        harness,
-        bundle: "notes:2026-12-23/alpha",
-        key: "alpha-choice",
-        revision: "r1",
-        action: "select",
-        option: "A",
-        supersedes: "dec-does-not-exist",
-      },
-      context,
-    );
-    expect(badSupersedes).toMatchObject({ status: "refused", code: "view.unknown-supersedes", exitCode: 1 });
-
-    const missingSupersedes = await executeCommand(
-      "view.decide",
-      { harness, bundle: "notes:2026-12-23/alpha", key: "alpha-choice", revision: "r1", action: "select", option: "A" },
-      context,
-    );
-    expect(missingSupersedes).toMatchObject({ status: "refused", code: "view.unknown-supersedes", exitCode: 1 });
+    for (const extra of [{ supersedes: "dec-does-not-exist" }, {}] as const) {
+      const refused = await executeCommand(
+        "view.decide",
+        { harness, bundle: "notes:2026-12-23/alpha", key: "alpha-choice", revision: "r1", action: "select", option: "A", ...extra },
+        context,
+      );
+      expect(refused).toMatchObject({ status: "refused", code: "view.unknown-supersedes", exitCode: 1 });
+    }
     expect(typeof firstReceipt.decisionId).toBe("string");
   });
 
@@ -1012,19 +919,9 @@ describe("view decide CLI-only command", () => {
     const harness = decisionHarness();
     const context = invocation(process.cwd(), effects());
 
-    const byId = await executeCommand(
-      "view.decide",
-      {
-        harness,
-        bundle: "notes:2026-12-23/alpha",
-        key: "alpha-choice",
-        revision: "r1",
-        action: "select",
-        option: "A",
-        note: "looks good",
-      },
-      context,
-    );
+    const decide = (args: Record<string, unknown>) => executeCommand("view.decide", { harness, ...args }, context);
+
+    const byId = await decide({ bundle: "notes:2026-12-23/alpha", key: "alpha-choice", revision: "r1", action: "select", option: "A", note: "looks good" });
     expect(byId).toMatchObject({
       version: 1,
       command: "view.decide",
@@ -1032,8 +929,8 @@ describe("view decide CLI-only command", () => {
       code: "view.decided",
       exitCode: 0,
     });
-    const byIdData = record(Reflect.get(byId, "data"));
-    const firstReceipt = record(byIdData.receipt);
+    const byIdData = dataOf(byId);
+    const firstReceipt = receiptOf(byId);
     expect(firstReceipt).toMatchObject({
       receiptId: "OD-001",
       bundleId: "notes:2026-12-23/alpha",
@@ -1046,58 +943,32 @@ describe("view decide CLI-only command", () => {
     expect(String(firstReceipt.decisionId)).toMatch(/^dec-/);
     expect(byIdData.recordsCount).toBe(1);
 
-    const superseded = await executeCommand(
-      "view.decide",
-      {
-        harness,
-        bundle: "notes:2026-12-23/alpha",
-        key: "alpha-choice",
-        revision: "r1",
-        action: "select",
-        option: "A",
-        note: "confirmed",
-        supersedes: String(firstReceipt.decisionId),
-      },
-      context,
-    );
-    expect(superseded).toMatchObject({ status: "ok", code: "view.decided", exitCode: 0 });
-    const supersededData = record(Reflect.get(superseded, "data"));
-    const secondReceipt = record(supersededData.receipt);
-    expect(secondReceipt).toMatchObject({
-      receiptId: "OD-002",
-      supersedes: firstReceipt.decisionId,
+    const superseded = await decide({
+      bundle: "notes:2026-12-23/alpha",
+      key: "alpha-choice",
+      revision: "r1",
+      action: "select",
+      option: "A",
+      note: "confirmed",
+      supersedes: String(firstReceipt.decisionId),
     });
+    expect(superseded).toMatchObject({ status: "ok", code: "view.decided", exitCode: 0 });
+    const supersededData = dataOf(superseded);
+    const secondReceipt = receiptOf(superseded);
+    expect(secondReceipt).toMatchObject({ receiptId: "OD-002", supersedes: firstReceipt.decisionId });
     expect(supersededData.recordsCount).toBe(2);
 
-    const waitPromise = executeCommand(
-      "view.decisions",
-      { harness, bundle: "notes:2026-12-23/beta", wait: true, timeout: 5 },
-      context,
-    );
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    const byRelPath = await executeCommand(
-      "view.decide",
-      {
-        harness,
-        bundle: "2026-12-23/beta",
-        key: "approve",
-        revision: "r1",
-        action: "approve",
-      },
-      context,
-    );
+    const waitPromise = executeCommand("view.decisions", { harness, bundle: "notes/2026-12-23/beta", wait: true, timeout: 5 }, context);
+    await sleep(120);
+    const byRelPath = await decide({ bundle: "2026-12-23/beta", key: "approve", revision: "r1", action: "approve" });
     expect(byRelPath).toMatchObject({ status: "ok", code: "view.decided", exitCode: 0 });
-    const betaReceipt = record(record(Reflect.get(byRelPath, "data")).receipt);
-    expect(betaReceipt).toMatchObject({
-      receiptId: "OD-001",
-      bundleId: "notes:2026-12-23/beta",
-      action: "approve",
-    });
+    const betaReceipt = receiptOf(byRelPath);
+    expect(betaReceipt).toMatchObject({ receiptId: "OD-001", bundleId: "notes:2026-12-23/beta", action: "approve" });
 
     const woken = await waitPromise;
     expect(woken.status).toBe("ok");
-    const wokenData = record(Reflect.get(woken, "data"));
+    const wokenData = dataOf(woken);
     expect(wokenData.waited).toBe(true);
-    expect((wokenData.newRecords as Array<Record<string, unknown>>).map((r) => r.decisionId)).toEqual([betaReceipt.decisionId]);
+    expect(ids(wokenData.newRecords, "decisionId")).toEqual([betaReceipt.decisionId]);
   });
 });
