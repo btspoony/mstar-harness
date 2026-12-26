@@ -218,7 +218,7 @@ describe("collaboration routes without a store", () => {
 
     const detail = await sessionRequest(session, { path: "/api/issues/I-000001" });
     expect(detail.status).toBe(200);
-    expect(parseJson(detail.body)).toEqual({ available: false, issue: null });
+    expect(parseJson(detail.body)).toEqual({ available: false });
 
     const milestones = await sessionRequest(session, { path: "/api/milestones" });
     expect(milestones.status).toBe(200);
@@ -253,6 +253,8 @@ describe("collaboration routes without a store", () => {
     const session = await openViewSession(running, { harnessDir, port: 0, bind: "127.0.0.1", lang: "en" });
     for (const [path, expectedRecovery] of [
       ["/api/issues?unknown=1", "/api/issues"],
+      ["/api/issues?constructor=1", "/api/issues"],
+      ["/api/issues?__proto__=1", "/api/issues"],
       ["/api/issues?severity=invented", "/api/issues"],
       ["/api/issues?limit=201", "/api/issues"],
       ["/api/milestones?project=proj-a", "/api/milestones"],
@@ -356,7 +358,7 @@ describe("collaboration routes over a real isolated store", () => {
 
     const detail = await sessionRequest(session, { path: "/api/issues/I-000001" });
     expect(detail.status).toBe(200);
-    expect(parseJson(detail.body)).toEqual({ available: false, issue: null });
+    expect(parseJson(detail.body)).toEqual({ available: false });
 
     const milestones = await sessionRequest(session, { path: "/api/milestones" });
     expect(milestones.status).toBe(200);

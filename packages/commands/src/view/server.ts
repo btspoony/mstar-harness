@@ -576,9 +576,9 @@ async function handlePackets(ctx: RequestContext): Promise<void> {
 type CollabRoute = "issues" | "issue-detail" | "milestones";
 
 function searchParamsRecord(searchParams: URLSearchParams): Record<string, string | undefined> {
-  const out: Record<string, string | undefined> = {};
+  const out: Record<string, string | undefined> = Object.create(null);
   for (const [key, value] of searchParams) {
-    if (out[key] === undefined) out[key] = value;
+    if (!Object.hasOwn(out, key)) out[key] = value;
   }
   return out;
 }
@@ -623,7 +623,7 @@ async function handleCollabRead(ctx: RequestContext, route: CollabRoute, id?: st
   }
   if (route === "issue-detail") {
     const result = await readCollabIssueDetail(ctx.harnessDir, id ?? "");
-    sendJson(res, 200, result.available ? { available: true, issue: result.data } : { available: false, issue: null });
+    sendJson(res, 200, result.available ? { available: true, issue: result.data } : { available: false });
     return;
   }
   const result = await readCollabMilestones(ctx.harnessDir);
