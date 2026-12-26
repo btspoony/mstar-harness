@@ -48,7 +48,7 @@ export type RootFilter = PacketFilter["root"];
 
 export type DecisionTone = "approved" | "changes_requested" | "pending";
 
-export type PacketDecisionState = "pending" | "changes_requested" | "approved" | "none";
+type PacketDecisionState = "pending" | "changes_requested" | "approved" | "none";
 
 export type PacketDecisionStats = {
   total: number;
@@ -62,9 +62,9 @@ export type SplitMode = "single" | "doc-proto" | "compare";
 
 export type SplitLayout = "single-p1" | "single-p2" | "doc-p1" | "doc-p2" | "compare";
 
-export type DockMode = "wide" | "bottom";
+type DockMode = "wide" | "bottom";
 
-export type StageViewMode = "proto" | "markdown" | "evidence" | "history" | "refusal";
+type StageViewMode = "proto" | "markdown" | "evidence" | "history" | "refusal";
 
 export type PinAnchor = {
   id: string;
@@ -73,7 +73,7 @@ export type PinAnchor = {
   slot: "p1" | "p2";
 };
 
-export type PinDraft = {
+type PinDraft = {
   target: string;
   xPct?: number;
   yPct?: number;

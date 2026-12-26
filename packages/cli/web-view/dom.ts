@@ -8,7 +8,7 @@ export const esc = (value: unknown): string =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 
-export function createMemoryFallback(): KeyValueStore {
+function createMemoryFallback(): KeyValueStore {
   const map = new Map<string, string>();
   return {
     getItem: (key: string) => map.get(key) ?? null,
@@ -105,7 +105,7 @@ export function fileBasename(relPath: string): string {
   return parts[parts.length - 1] || normalized;
 }
 
-export function fileRevisionBadge(item: Pick<ClientViewFile, "relPath" | "revision">): string | null {
+function fileRevisionBadge(item: Pick<ClientViewFile, "relPath" | "revision">): string | null {
   if (!item.revision) return null;
   const match = /(?:^|[-_.\s])p(\d+)$/i.exec(item.revision);
   if (match) return `p${Number(match[1])}`;
@@ -133,7 +133,7 @@ export function isSafeImageSource(src: string): boolean {
   );
 }
 
-export type IconName =
+type IconName =
   | "sidebar"
   | "sun"
   | "moon"
