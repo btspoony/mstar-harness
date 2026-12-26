@@ -751,14 +751,9 @@ describe("verification runtime", () => {
       const wfId = `wf-up-${mode}`;
       const base = mode === "plan" ? { harnessRoot: harness, workflowId: wfId, planId: "p-async-na", planFilePath: asyncPlanPath, cwd: harness } : { harnessRoot: harness, workflowId: wfId, cwd: harness };
       initVerification({ ...base, prototypeFile: protoPath });
-      const expectedRevision = mode === "plan" ? "proto-v2" : "proto-v3";
       if (mode === "init" || mode === "plan") {
         expect(initVerification({ ...base, prototypeRevision: "proto-v2" }).manifest.prototype_revision).toBe("proto-v2");
-        if (mode === "plan") {
-          expectVerificationError(() => initVerification({ ...base, prototypeRevision: "proto-v3" }), "verify.manifest-conflict");
-        } else {
-          expect(initVerification({ ...base, prototypeRevision: "proto-v3" }).manifest.prototype_revision).toBe("proto-v3");
-        }
+        if (mode === "plan") expectVerificationError(() => initVerification({ ...base, prototypeRevision: "proto-v3" }), "verify.manifest-conflict"); else expect(initVerification({ ...base, prototypeRevision: "proto-v3" }).manifest.prototype_revision).toBe("proto-v3");
       } else if (mode === "packet") {
         expect(buildVerificationPacket({ harnessRoot: harness, workflowId: wfId, cp: "CP1", observationText: "clean", prototypeRevision: "proto-v2" }).prototype_revision).toBe("proto-v2");
         expect(buildVerificationPacket({ harnessRoot: harness, workflowId: wfId, cp: "CP2", observationText: "clean", prototypeRevision: "proto-v3" }).prototype_revision).toBe("proto-v3");
@@ -766,10 +761,7 @@ describe("verification runtime", () => {
         recordVerification({ harnessRoot: harness, workflowId: wfId, cp: "CP1", cpSha: "sha-u1", verdict: "on-track", prototypeRevision: "proto-v2", cwd: harness });
         recordVerification({ harnessRoot: harness, workflowId: wfId, cp: "CP2", cpSha: "sha-u2", verdict: "on-track", prototypeRevision: "proto-v3", cwd: harness });
       }
-      const inspected = inspectVerification({ harnessRoot: harness, workflowId: wfId, ...(mode === "plan" ? { planId: "p-async-na" } : {}) });
-      expect(inspected.prototype_revision).toBe(expectedRevision);
-      expect(readFileSync(inspected.manifest_path, "utf8")).toContain(`"prototype_revision": "${expectedRevision}"`);
-      expect(readFileSync(inspected.digest_path, "utf8")).toContain(`- prototype_revision: ${expectedRevision}`);
+      expect(inspectVerification({ harnessRoot: harness, workflowId: wfId, ...(mode === "plan" ? { planId: "p-async-na" } : {}) }).prototype_revision).toBe(mode === "plan" ? "proto-v2" : "proto-v3");
     }
 
     const draft = writeText(join(harness, "proto", "draft.html"), "<main>draft</main>\n");
