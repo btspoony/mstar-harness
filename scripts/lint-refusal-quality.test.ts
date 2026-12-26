@@ -1,4 +1,14 @@
-import { applyAllowlist, argvFailure, countViolations, exitCodeFor, extractCliGrammar, formatStaleAllowlist, normalizeSnippet, parseAllowlist, recoveryFailure, scanSource, signatureFor, validateAllowlistEntries, type CliGrammar } from "./lint-refusal-quality";
+import { describe, expect, test } from "bun:test";
+import { applyAllowlist, argvFailure, countViolations, exitCodeFor, extractCliGrammar, formatStaleAllowlist, normalizeSnippet, parseAllowlist, recoveryFailure, scanSource, signatureFor, validateAllowlistEntries, type CliGrammar, type RefusalFinding } from "./lint-refusal-quality";
+
+const COMMANDS = "packages/commands/src/fixture.ts";
+const ENGINE = "packages/engine/src/fixture.ts";
+const liveGrammar = extractCliGrammar();
+const classes = (findings: readonly RefusalFinding[]) => findings.map(({ classification }) => classification);
+const scanClasses = (source: string, file = COMMANDS) => classes(scanSource(source, file));
+const expectClasses = (source: string, expected: string[], file = COMMANDS) => expect(scanClasses(source, file)).toEqual(expected);
+const expectClean = (source: string, file = COMMANDS) => expect(scanSource(source, file)).toEqual([]);
+const refuse = (fields: string) => `refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", ${fields} });`;
 
 describe("recovery executability", () => {
   const grammar: CliGrammar = {
@@ -23,29 +33,23 @@ describe("recovery executability", () => {
   });
 
   test("counts a required variadic positional as a required argument", () => {
-    const surface = extractCliGrammar();
-    expect(recoveryFailure("Run mstar session run --workflow wf", surface)).toMatch(/missing a required positional argument/);
-    expect(recoveryFailure("Run mstar session run --workflow wf -- <argv>", surface)).toBeUndefined();
+    expect(recoveryFailure("Run mstar session run --workflow wf", liveGrammar)).toMatch(/missing a required positional argument/);
+    expect(recoveryFailure("Run mstar session run --workflow wf -- <argv>", liveGrammar)).toBeUndefined();
   });
 
   test("`--` terminates the argv: it is not an operand and its tokens are never parent options", () => {
-    const surface = extractCliGrammar();
-    // see scripts/lint-refusal-quality.ts (commandFailure): the terminator satisfies nothing, so the required variadic positional stays missing.
-    expect(recoveryFailure("Run mstar session run --workflow wf --", surface)).toMatch(/missing a required positional argument/);
-    expect(argvFailure(["mstar", "session", "run", "--workflow", "wf", "--"], surface)).toMatch(/missing a required positional argument/);
-    // see scripts/lint-refusal-quality.ts (commandFailure): after the terminator an option-looking token is an operand value.
-    expect(argvFailure(["mstar", "session", "run", "--workflow", "wf", "--", "--bogus"], surface)).toBeUndefined();
-    expect(recoveryFailure("Run mstar session run --workflow wf -- --bogus", surface)).toBeUndefined();
+    // see scripts/lint-refusal-quality.ts (commandFailure)
+    expect(recoveryFailure("Run mstar session run --workflow wf --", liveGrammar)).toMatch(/missing a required positional argument/);
+    expect(argvFailure(["mstar", "session", "run", "--workflow", "wf", "--"], liveGrammar)).toMatch(/missing a required positional argument/);
+    expect(argvFailure(["mstar", "session", "run", "--workflow", "wf", "--", "--bogus"], liveGrammar)).toBeUndefined();
+    expect(recoveryFailure("Run mstar session run --workflow wf -- --bogus", liveGrammar)).toBeUndefined();
   });
 
   test("`--` is never an option value: the option is left without one", () => {
-    const surface = extractCliGrammar();
-    // see scripts/lint-refusal-quality.ts (commandFailure): a terminator directly after a
-    // value-taking option still terminates the argv, so the option is missing its value rather
-    // than swallowing `--`.
+    // see scripts/lint-refusal-quality.ts (commandFailure)
     expect(recoveryFailure("Run mstar plan bind --workflow --", grammar)).toMatch(/option value for --workflow/);
     expect(argvFailure(["mstar", "plan", "bind", "--workflow", "--"], grammar)).toMatch(/option value for --workflow/);
-    expect(recoveryFailure("Run mstar session run --workflow --", surface)).toMatch(/option value for --workflow/);
+    expect(recoveryFailure("Run mstar session run --workflow --", liveGrammar)).toMatch(/option value for --workflow/);
   });
 
   test("reports a missing required positional argument", () => {
@@ -91,140 +95,115 @@ describe("recovery executability", () => {
       ]]]),
     };
     expect(recoveryFailure("Run mstar store collaboration restore --harness <path> --backup <path> from a shell.", restoreGrammar)).toBeUndefined();
-    // see scripts/lint-refusal-quality.ts (recoveryFailure) — the same word
-    // outside a declared verb path still has to parse as one.
+    // see scripts/lint-refusal-quality.ts (recoveryFailure)
     expect(recoveryFailure("Run mstar store collaboration restore-raised --harness <path> from a shell.", restoreGrammar)).toMatch(/absent from the help grammar/);
   });
 
   test("does not end a candidate at the dot inside a path value", () => {
-    const surface = extractCliGrammar();
-    expect(recoveryFailure("Run mstar plan done --workflow wf --plan p --file /tmp/evidence.json --bogus", surface)).toMatch(/unsupported option --bogus/);
-    expect(recoveryFailure("Run mstar plan done --workflow wf --plan p --file /tmp/evidence.json", surface)).toBeUndefined();
+    expect(recoveryFailure("Run mstar plan done --workflow wf --plan p --file /tmp/evidence.json --bogus", liveGrammar)).toMatch(/unsupported option --bogus/);
+    expect(recoveryFailure("Run mstar plan done --workflow wf --plan p --file /tmp/evidence.json", liveGrammar)).toBeUndefined();
   });
 });
 
 describe("recovery executability at the repository gate", () => {
-  const envelope = (fields: string) => `refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", ${fields} });`;
-  const failures = (source: string) => scanSource(source, "packages/commands/src/fixture.ts");
+  const envelope = (fields: string) => refuse(fields);
+  const failures = (source: string) => scanSource(source, COMMANDS);
+  const expectFailure = (source: string, reason: RegExp) => {
+    const findings = failures(source);
+    expect(classes(findings)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(reason);
+  };
 
   test("rejects an unknown flag in envelope recovery text", () => {
-    const findings = failures(envelope('recovery: "Run mstar status validate --bogus"'));
-    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
+    expectFailure(envelope('recovery: "Run mstar status validate --bogus"'), /unsupported option --bogus/);
   });
 
   test("rejects a value supplied to a boolean flag in envelope recovery text", () => {
-    const findings = failures(envelope('recovery: "Run mstar issue move --discard true --id <id> --file <capture.json> --actor pm"'));
-    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(findings[0]?.reason).toMatch(/boolean flag --discard/);
+    expectFailure(envelope('recovery: "Run mstar issue move --discard true --id <id> --file <capture.json> --actor pm"'), /boolean flag --discard/);
   });
 
   test("rejects every malformed arm of a helper-produced recovery command", () => {
-    // see scripts/lint-refusal-quality.ts (stringHelperReturns): every return is an alternative, so each arm is validated.
-    const source = `
+    // see scripts/lint-refusal-quality.ts (stringHelperReturns)
+    expectFailure(`
       function repair(state: string): string {
         if (state === "read") return "Run mstar status validate.";
         return "Run mstar issue move --discard true --id <id> --file <capture.json> --actor pm";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
-    `;
-    const findings = failures(source);
-    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(findings[0]?.reason).toMatch(/boolean flag --discard/);
-    const unknown = failures(`
+    `, /boolean flag --discard/);
+    expectFailure(`
       function repair(state: string): string {
         if (state === "read") return "Run mstar status validate.";
         return "Run mstar status validate --bogus";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
-    `);
-    expect(unknown.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(unknown[0]?.reason).toMatch(/unsupported option --bogus/);
+    `, /unsupported option --bogus/);
   });
 
   test("fails closed on a string helper that can return without a value", () => {
-    // see scripts/lint-refusal-quality.ts (stringHelperReturns): a bare return or a body
-    // that can fall out publishes no recovery text, so the literal arm alone cannot prove it.
-    const bare = failures(`
+    // see scripts/lint-refusal-quality.ts (stringHelperReturns)
+    expectClasses(`
       function repair(state: string): string {
         if (state === "read") return "Run mstar status validate.";
         return;
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
-    `);
-    expect(bare.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
-    const fallthrough = failures(`
+    `, ["missing-recovery"]);
+    expectClasses(`
       function repair(state: string): string {
         if (state === "read") return "Run mstar status validate.";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
-    `);
-    expect(fallthrough.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
-    // A closed if/else still returns on every path.
-    // see scripts/lint-refusal-quality.ts (stringHelperReturns)
-    const closed = failures(`
+    `, ["missing-recovery"]);
+    expectClean(`
       function repair(state: string): string {
         if (state === "read") return "Run mstar status validate.";
         return "Run mstar issue move --discard --id <id> --file <capture.json> --actor pm.";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
     `);
-    expect(closed).toEqual([]);
   });
 
   test("fails closed on a bare return in finally", () => {
-    // see scripts/lint-refusal-quality.ts (reachesValueLessReturn): a finally that reaches
-    // `return;` overrides the try arm with `undefined`, so the literal arm is not proven.
+    // see scripts/lint-refusal-quality.ts (reachesValueLessReturn)
     for (const finallyBody of ["return;", "{ return; }", "if (condition) { return; }"]) {
-      const findings = failures(`
+      expect(scanClasses(`
         function repair(state: string): string {
           try { return "Run mstar status validate."; } finally { ${finallyBody} }
         }
         refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
-      `);
-      expect({ finallyBody, classification: findings.map(({ classification }) => classification) })
-        .toEqual({ finallyBody, classification: ["missing-recovery"] });
+      `), finallyBody).toEqual(["missing-recovery"]);
     }
-    // A finally without a bare return keeps the try arm.
-    // see scripts/lint-refusal-quality.ts (reachesValueLessReturn)
-    const cleanup = failures(`
+    expectClean(`
       function repair(state: string): string {
         try { return "Run mstar status validate."; } finally { cleanup(); }
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
     `);
-    expect(cleanup).toEqual([]);
   });
 
   test("accepts a helper whose every recovery arm names an executable command", () => {
-    const findings = failures(`
+    expectClean(`
       function repair(state: string): string {
         return state === "read" ? "Run mstar status validate." : "Run mstar issue move --discard --id <id> --file <capture.json> --actor pm.";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
     `);
-    expect(findings).toEqual([]);
   });
 
   test("rejects a malformed empty-suffix concatenation arm", () => {
-    // see scripts/lint-refusal-quality.ts (RECOVERY_EMPTY): the empty suffix is a real
-    // command (`--workflow` with no value), not an unreachable representative.
-    const findings = failures(envelope('recovery: "Run mstar worktree register --workflow" + (condition ? "" : " wf")'));
-    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(findings[0]?.reason).toMatch(/option value for --workflow/);
+    // see scripts/lint-refusal-quality.ts (RECOVERY_EMPTY)
+    expectFailure(envelope('recovery: "Run mstar worktree register --workflow" + (condition ? "" : " wf")'), /option value for --workflow/);
   });
 
   test("rejects a malformed empty/nullish concatenation arm", () => {
-    // see scripts/lint-refusal-quality.ts (coalescing texts): `??` keeps an empty left operand while the sibling outcome is nullish.
-    const findings = failures(envelope('recovery: "Run mstar worktree register --workflow" + ((condition ? "" : undefined) ?? " wf")'));
-    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(findings[0]?.reason).toMatch(/option value for --workflow/);
+    // see scripts/lint-refusal-quality.ts (coalescing texts)
+    expectFailure(envelope('recovery: "Run mstar worktree register --workflow" + ((condition ? "" : undefined) ?? " wf")'), /option value for --workflow/);
   });
 
   test("accounts for switch fallthrough and try/finally", () => {
-    // see scripts/lint-refusal-quality.ts (clauseReturnsValue): a grouped case inherits the
-    // next clause's return; a try/finally without a catch keeps its try arm's value.
-    const grouped = failures(`
+    // see scripts/lint-refusal-quality.ts (clauseReturnsValue)
+    expectClean(`
       function retry(kind: string) {
         switch (kind) {
           case "a":
@@ -236,13 +215,11 @@ describe("recovery executability at the repository gate", () => {
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: retry("a") });
     `);
-    expect(grouped).toEqual([]);
-    const tryFinally = failures(`
+    expectClean(`
       function build() { try { return [["mstar", "status", "validate"]]; } finally { cleanup(); } }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: build() });
     `);
-    expect(tryFinally).toEqual([]);
-    const breaking = failures(`
+    expectFailure(`
       function build(kind: string) {
         switch (kind) {
           case "a": return ["mstar", "status", "validate"];
@@ -250,120 +227,66 @@ describe("recovery executability at the repository gate", () => {
         }
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [build("a")] });
-    `);
-    expect(breaking.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(breaking[0]?.reason).toMatch(/entry may be absent/);
-    // see scripts/lint-refusal-quality.ts (containsBreakOrContinue): a reachable break
-    // before a later return leaves the clause possibly value-less.
-    const conditionalBreak = failures(`
+    `, /entry may be absent/);
+    const buildSource = (clause: string) => `
       function build(kind: string) {
         switch (kind) {
           case "a":
-            if (kind === "a") break;
+            ${clause}
             return ["mstar", "status", "validate"];
           default: return ["mstar", "status", "validate"];
         }
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [build("a")] });
-    `);
-    expect(conditionalBreak.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(conditionalBreak[0]?.reason).toMatch(/entry may be absent/);
-    // see scripts/lint-refusal-quality.ts (containsBreakOrContinue): a `continue` inside a
-    // nested loop targets that loop, not the switch clause, so the clause still returns.
-    const nestedLoopContinue = failures(`
-      function build(kind: string) {
-        switch (kind) {
-          case "a":
-            for (const step of ["a", "b"]) if (step === "a") continue;
-            return ["mstar", "status", "validate"];
-          default: return ["mstar", "status", "validate"];
-        }
-      }
-      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [build("a")] });
-    `);
-    expect(nestedLoopContinue).toEqual([]);
-    // see scripts/lint-refusal-quality.ts (containsBreakOrContinue): a `break` inside a
-    // nested loop targets that loop, so the clause keeps its later return.
-    const nestedLoopBreak = failures(`
-      function build(kind: string) {
-        switch (kind) {
-          case "a":
-            for (const step of ["a", "b"]) if (step === "a") break;
-            return ["mstar", "status", "validate"];
-          default: return ["mstar", "status", "validate"];
-        }
-      }
-      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [build("a")] });
-    `);
-    expect(nestedLoopBreak).toEqual([]);
-    // see scripts/lint-refusal-quality.ts (containsBreakOrContinue): a `break` inside a
-    // nested switch targets that switch, so the clause keeps its later return.
-    const nestedSwitchBreak = failures(`
-      function build(kind: string) {
-        switch (kind) {
-          case "a":
-            switch (kind) { case "a": break; default: break; }
-            return ["mstar", "status", "validate"];
-          default: return ["mstar", "status", "validate"];
-        }
-      }
-      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [build("a")] });
-    `);
-    expect(nestedSwitchBreak).toEqual([]);
-    // see scripts/lint-refusal-quality.ts (containsBreakOrContinue): the same clause
-    // without any nested jump stays value-returning, so the cases above are sensitive to
-    // target tracking rather than to the loop's presence.
-    const noContinue = failures(`
-      function build(kind: string) {
-        switch (kind) {
-          case "a":
-            for (const step of ["a", "b"]) if (step === "a") log(step);
-            return ["mstar", "status", "validate"];
-          default: return ["mstar", "status", "validate"];
-        }
-      }
-      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [build("a")] });
-    `);
-    expect(noContinue).toEqual([]);
+    `;
+    // see scripts/lint-refusal-quality.ts (containsBreakOrContinue)
+    expectFailure(buildSource('if (kind === "a") break;'), /entry may be absent/);
+    for (const clause of [
+      'for (const step of ["a", "b"]) if (step === "a") continue;',
+      'for (const step of ["a", "b"]) if (step === "a") break;',
+      'switch (kind) { case "a": break; default: break; }',
+      'for (const step of ["a", "b"]) if (step === "a") log(step);',
+    ]) {
+      expectClean(buildSource(clause));
+    }
   });
 
   test("bounds an oversized recovery-text expansion", () => {
-    // see scripts/lint-refusal-quality.ts (concatenation texts): 2^5 arms are proven, 2^6 fail closed.
+    // see scripts/lint-refusal-quality.ts (concatenation texts)
     const prefix = (count: number) => Array.from({ length: count }, () => '(condition ? "Run " : "Run ") + ').join("");
-    expect(failures(envelope(`recovery: ${prefix(5)}"mstar status validate"`))).toEqual([]);
-    const over = failures(envelope(`recovery: ${prefix(6)}"mstar status validate"`));
-    expect(over.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    expectClean(envelope(`recovery: ${prefix(5)}"mstar status validate"`));
+    expectClasses(envelope(`recovery: ${prefix(6)}"mstar status validate"`), ["missing-recovery"]);
   });
 
   test("rejects a recovery missing a required positional argument", () => {
-    const findings = failures(envelope('recovery: "Run mstar plan findings-cleanup"'));
-    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(findings[0]?.reason).toMatch(/missing a required positional argument/);
+    expectFailure(envelope('recovery: "Run mstar plan findings-cleanup"'), /missing a required positional argument/);
   });
 
   test("rejects a required option left without a value by the `--` terminator", () => {
-    // see scripts/lint-refusal-quality.ts (ARGV_CLASS): a terminator is never an option value,
-    // so this recovery is as unexecutable as a missing positional and must reach this gate.
-    const findings = failures(envelope('recovery: "Run mstar worktree register --workflow --"'));
-    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(findings[0]?.reason).toMatch(/option value for --workflow/);
+    // see scripts/lint-refusal-quality.ts (ARGV_CLASS)
+    expectFailure(envelope('recovery: "Run mstar worktree register --workflow --"'), /option value for --workflow/);
   });
 
   test("rejects an empty attached value on a boolean flag", () => {
-    const findings = failures(envelope('recovery: "Run mstar issue move --discard= --id <id> --file <capture.json> --actor pm"'));
-    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(findings[0]?.reason).toMatch(/boolean flag --discard/);
+    expectFailure(envelope('recovery: "Run mstar issue move --discard= --id <id> --file <capture.json> --actor pm"'), /boolean flag --discard/);
   });
 
   test("rejects an unknown flag after a dotted path value", () => {
-    const findings = failures(envelope('recovery: "Run mstar plan done --workflow wf --plan p --file /tmp/evidence.json --bogus"'));
-    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
+    expectFailure(envelope('recovery: "Run mstar plan done --workflow wf --plan p --file /tmp/evidence.json --bogus"'), /unsupported option --bogus/);
   });
-
 });
 
 describe("refusal quality scanner", () => {
+  const scan = (source: string) => scanClasses(source);
+  const refuseRecovery = (recovery: string) => refuse(`recovery: ${recovery}`);
+  const recoveryScan = (recovery: string) => scan(refuseRecovery(recovery));
+  const allowEntry = (signature: string, expectedCount?: number, trackingIssue = "SYNTH-REFUSAL-COHORT") => ({
+    signature, justification: "Tracked structured refusal cleanup.", trackingIssue, ...(expectedCount === undefined ? {} : { expectedCount }),
+  });
+  const findingAt = (line: number, file = COMMANDS, snippet = `refusalEnvelope({ code: "x.bad" })`): RefusalFinding => ({
+    file, line, column: 1, classification: "missing-recovery", reason: "missing recovery", snippet,
+  });
+
   test("finds missing cause codes without enforcing recovery reachability", () => {
     const source = `
       refusalEnvelope({ command: "x", status: "refused", exitCode: 1, message: "Cannot continue",
@@ -371,13 +294,11 @@ describe("refusal quality scanner", () => {
       refusalEnvelope({ command: "x", status: "refused", code: "MISSING_STATE", exitCode: 1,
         message: "Cannot continue", recovery: "Run mstar workflow --resume" });
     `;
-    const findings = scanSource(source, "packages/engine/src/fixture.ts");
-    expect(findings.map((finding) => finding.classification)).toEqual(["missing-cause-code"]);
+    expectClasses(source, ["missing-cause-code"], ENGINE);
   });
 
   test("accepts a refusal envelope with a supported recovery", () => {
-    const source = `refusalEnvelope({ command: "x", status: "refused", code: "MISSING_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar workflow --resume" });`;
-    expect(scanSource(source, "packages/engine/src/fixture.ts")).toEqual([]);
+    expectClean(`refusalEnvelope({ command: "x", status: "refused", code: "MISSING_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar workflow --resume" });`, ENGINE);
   });
 
   test("ignores internal validators and flags an optional recovery branch", () => {
@@ -390,19 +311,13 @@ describe("refusal quality scanner", () => {
       refusalEnvelope({ command: "x", status: "refused", code, exitCode: 1, message: "Failure",
         ...(recovery === undefined ? {} : { recovery }) });
     `;
-    expect(scanSource(source, "packages/engine/src/fixture.ts").map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    expectClasses(source, ["missing-recovery"], ENGINE);
   });
 
   test("one allowlist signature suppresses repeated identical occurrences", () => {
     const snippet = `refusalEnvelope({ code: "x.bad" })`;
-    const findings = [1, 8].map((line) => ({
-      file: "packages/commands/src/fixture.ts", line, column: 1, classification: "missing-recovery" as const,
-      reason: "missing recovery", snippet,
-    }));
-    const allowlist = [{
-      signature: signatureFor("missing-recovery", "packages/commands/src/fixture.ts", snippet),
-      justification: "Tracked structured refusal cleanup.", trackingIssue: "SYNTH-REFUSAL-COHORT", expectedCount: 2,
-    }];
+    const findings = [1, 8].map((line) => findingAt(line));
+    const allowlist = [allowEntry(signatureFor("missing-recovery", COMMANDS, snippet), 2)];
     const result = applyAllowlist(findings, allowlist, "/repo");
     expect(result.findings.map((finding) => finding.classification)).toEqual(["allowlisted", "allowlisted"]);
     expect(result.used).toHaveLength(1);
@@ -412,14 +327,9 @@ describe("refusal quality scanner", () => {
 
   test("marks an under-filled expectedCount as stale and keeps the lint failing", () => {
     const snippet = `refusalEnvelope({ code: "x.bad" })`;
-    const finding = {
-      file: "packages/commands/src/fixture.ts", line: 1, column: 1, classification: "missing-recovery" as const,
-      reason: "missing recovery", snippet,
-    };
+    const finding = findingAt(1);
     const signature = signatureFor("missing-recovery", finding.file, snippet);
-    const result = applyAllowlist([finding], [{
-      signature, justification: "Tracked structured refusal cleanup.", trackingIssue: "SYNTH-REFUSAL-COHORT", expectedCount: 3,
-    }], "/repo");
+    const result = applyAllowlist([finding], [allowEntry(signature, 3)], "/repo");
     expect(result.stale.map(({ entry }) => entry.signature)).toEqual([signature]);
     expect(exitCodeFor(result.findings, result.stale)).toBe(1);
   });
@@ -442,10 +352,7 @@ describe("refusal quality scanner", () => {
   test("rejects malformed allowlist entries and duplicate signatures", () => {
     expect(() => parseAllowlist(JSON.stringify([{ signature: "bad", justification: "reason", trackingIssue: "SYNTH-REFUSAL-COHORT" }]))).toThrow(/signature/i);
     expect(() => parseAllowlist(JSON.stringify([{ signature: "missing-recovery:scripts/a.ts:123456789abc", justification: " ", trackingIssue: "SYNTH-REFUSAL-COHORT" }]))).toThrow(/justification/i);
-    const entry = {
-      signature: "missing-recovery:scripts/a.ts:123456789abc",
-      justification: "Tracked issue.", trackingIssue: "SYNTH-REFUSAL-COHORT",
-    };
+    const entry = { signature: "missing-recovery:scripts/a.ts:123456789abc", justification: "Tracked issue.", trackingIssue: "SYNTH-REFUSAL-COHORT" };
     expect(() => parseAllowlist(JSON.stringify([entry, entry]))).toThrow(/duplicate/i);
   });
 
@@ -456,27 +363,24 @@ describe("refusal quality scanner", () => {
   });
 
   test("requires nonempty cause and recovery strings", () => {
-    const findings = scanSource(`
+    expectClasses(`
       refusalEnvelope({ code: "", status: "refused", recovery: "Run mstar status validate" });
       refusalEnvelope({ code: "valid.code", status: "refused", recovery: "" });
-    `, "packages/engine/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-cause-code", "missing-recovery"]);
+    `, ["missing-cause-code", "missing-recovery"], ENGINE);
   });
 
   test("each conditional recovery branch must provide nonempty recovery text", () => {
-    const findings = scanSource(`
+    expectClasses(`
       refusalEnvelope({ code: "valid.code", status: "refused", ...(enabled ? { recovery: "Run mstar status validate" } : {}) });
       refusalEnvelope({ code: "valid.code", status: "refused", ...(enabled ? { recovery: "Run mstar status validate" } : { recovery: "" }) });
-    `, "packages/engine/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery", "missing-recovery"]);
+    `, ["missing-recovery", "missing-recovery"], ENGINE);
   });
 
   test("validates explicit command references in CoordinationError messages", () => {
-    const findings = scanSource(`
+    expectClasses(`
       new CoordinationError("known.code", "Use mstar nonexistent --bad");
       new CoordinationError("known.code", "Use mstar status validate");
-    `, "packages/engine/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    `, ["unreachable-recovery"], ENGINE);
   });
 
   test("allowlist exemptions have a bounded occurrence count", () => {
@@ -485,10 +389,7 @@ describe("refusal quality scanner", () => {
       file: "scripts/a.ts", line, column: 1, classification: "missing-recovery" as const,
       reason: "missing recovery", snippet,
     }));
-    const entry = {
-      signature: signatureFor("missing-recovery", "scripts/a.ts", snippet),
-      justification: "Tracked issue.", trackingIssue: "SYNTH-REFUSAL-COHORT", expectedCount: 1,
-    };
+    const entry = { signature: signatureFor("missing-recovery", "scripts/a.ts", snippet), justification: "Tracked issue.", trackingIssue: "SYNTH-REFUSAL-COHORT", expectedCount: 1 };
     const result = applyAllowlist(findings, [entry], "/repo");
     expect(result.findings.map(({ classification }) => classification)).toEqual(["allowlisted", "missing-recovery"]);
     expect(countViolations(result.findings)).toBe(1);
@@ -497,28 +398,24 @@ describe("refusal quality scanner", () => {
   test("rejects non-positive or non-integer allowlist occurrence bounds", () => {
     const signature = signatureFor("missing-recovery", "scripts/a.ts", "same()");
     for (const expectedCount of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-      expect(() => validateAllowlistEntries([{
-        signature, justification: "Tracked.", trackingIssue: "SYNTH", expectedCount,
-      }])).toThrow(/expectedCount must be a positive integer/);
+      expect(() => validateAllowlistEntries([{ signature, justification: "Tracked.", trackingIssue: "SYNTH", expectedCount }])).toThrow(/expectedCount must be a positive integer/);
     }
   });
 
   test("flags empty recovery in a direct conditional branch", () => {
-    const findings = scanSource(`
+    expectClasses(`
       refusalEnvelope({ code: "valid.code", status: "refused", recovery: enabled ? "Run mstar status validate" : "" });
-    `, "packages/engine/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    `, ["missing-recovery"], ENGINE);
   });
 
   test("correlates status and recovery alternatives with the same condition", () => {
-    const findings = scanSource(`
+    expectClean(`
       refusalEnvelope({
         code: "valid.code",
         status: usage ? "usage" : "refused",
         recovery: usage ? undefined : "Run mstar status validate",
       });
-    `, "packages/engine/src/fixture.ts");
-    expect(findings).toEqual([]);
+    `, ENGINE);
   });
 
   test("checks calls to one-level same-file refusal wrappers using call-site arguments", () => {
@@ -536,16 +433,15 @@ describe("refusal quality scanner", () => {
   });
 
   test("scans each whole conditional refusalEnvelope argument branch", () => {
-    const findings = scanSource(`
+    expectClasses(`
       refusalEnvelope(flag
         ? { status: "refused", code: "", message: "Missing" }
         : { status: "refused", code: "valid.code", message: "Valid", recovery: "Run mstar status validate" });
-    `, "packages/engine/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-cause-code", "missing-recovery"]);
+    `, ["missing-cause-code", "missing-recovery"], ENGINE);
   });
 
   test("resolves code and recovery values in their function-local scopes", () => {
-    const findings = scanSource(`
+    expectClasses(`
       function first() {
         const code = "";
         const recovery = "";
@@ -556,9 +452,9 @@ describe("refusal quality scanner", () => {
         const recovery = "Run mstar status validate";
         refusalEnvelope({ status: "refused", code, message: "Valid", recovery });
       }
-    `, "packages/engine/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-cause-code", "missing-recovery"]);
+    `, ["missing-cause-code", "missing-recovery"], ENGINE);
   });
+
   test("treats opaque object spreads as unprovable unless later literal fields override them", () => {
     const findings = scanSource(`
       refusalEnvelope({
@@ -568,15 +464,15 @@ describe("refusal quality scanner", () => {
         recovery: "Run mstar workflow --resume",
         ...overrides,
       });
-    `, "packages/engine/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-cause-code", "missing-recovery"]);
+    `, ENGINE);
+    expect(classes(findings)).toEqual(["missing-cause-code", "missing-recovery"]);
     expect(findings.every(({ reason }) => reason.includes("overrides"))).toBe(true);
 
     for (const spread of [
       "loadOverrides()",
       'flag ? { status: "refused", code: "valid.code", recovery: "Run mstar workflow --resume" } : overrides',
     ]) {
-      const opaqueFindings = scanSource(`
+      expectClasses(`
         refusalEnvelope({
           status: "refused",
           code: "valid.code",
@@ -584,10 +480,9 @@ describe("refusal quality scanner", () => {
           recovery: "Run mstar workflow --resume",
           ...(${spread}),
         });
-      `, "packages/engine/src/fixture.ts");
-      expect(opaqueFindings.map(({ classification }) => classification)).toEqual(["missing-cause-code", "missing-recovery"]);
+      `, ["missing-cause-code", "missing-recovery"], ENGINE);
     }
-    expect(scanSource(`
+    expectClean(`
       refusalEnvelope({
         ...overrides,
         status: "refused",
@@ -595,12 +490,12 @@ describe("refusal quality scanner", () => {
         message: "Blocked",
         recovery: "Run mstar workflow --resume",
       });
-    `, "packages/engine/src/fixture.ts")).toEqual([]);
+    `, ENGINE);
   });
 
   test("fails closed on an opaque call-result envelope argument", () => {
-    const findings = scanSource("refusalEnvelope(buildRefusal())", "packages/engine/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-cause-code", "missing-recovery"]);
+    const findings = scanSource("refusalEnvelope(buildRefusal())", ENGINE);
+    expect(classes(findings)).toEqual(["missing-cause-code", "missing-recovery"]);
     expect(findings.every(({ reason }) => reason.includes("buildRefusal()"))).toBe(true);
   });
 
@@ -612,27 +507,25 @@ describe("refusal quality scanner", () => {
         message: "Blocked",
         recovery: coin() ? "" : "Run mstar workflow --resume",
       });
-    `, "packages/engine/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    `, ENGINE);
+    expect(classes(findings)).toEqual(["missing-recovery"]);
     expect(findings[0]?.reason).toContain("coin()");
-    const stable = scanSource(`
+    expectClean(`
       refusalEnvelope({
         status: flag ? "usage" : "refused",
         code: "valid.code",
         message: "Blocked",
         recovery: flag ? "" : "Run mstar workflow --resume",
       });
-    `, "packages/engine/src/fixture.ts");
-    expect(stable).toEqual([]);
+    `, ENGINE);
   });
 
   test("scans parameterized refusal wrappers that have no same-file callsite", () => {
-    const findings = scanSource(`
+    expectClasses(`
       export function refuse(message: string) {
         return refusalEnvelope({ status: "refused", code: "", message });
       }
-    `, "packages/engine/src/exported-wrapper.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-cause-code", "missing-recovery"]);
+    `, ["missing-cause-code", "missing-recovery"], "packages/engine/src/exported-wrapper.ts");
   });
 
   test("separates a stable predicate identifier after an intervening assignment", () => {
@@ -644,13 +537,13 @@ describe("refusal quality scanner", () => {
         message: (flag = true) ? "Changed" : "Unchanged",
         recovery: flag ? "" : "Run mstar workflow --resume",
       });
-    `, "packages/engine/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    `, ENGINE);
+    expect(classes(findings)).toEqual(["missing-recovery"]);
     expect(findings[0]?.reason).toContain("flag = true");
   });
 
   test("proves recovery text from a same-file string helper with declared-safe placeholders", () => {
-    const findings = scanSource(`
+    expectClean(`
       function unboundRecovery(state: string, workflow: string): string {
         switch (state) {
           case "paused":
@@ -663,76 +556,68 @@ describe("refusal quality scanner", () => {
       }
       refusalEnvelope({ command: "session.run", status: "refused", code: "session.run-unbound", message: "Unbound",
         recovery: unboundRecovery(state, workflow) });
-    `, "packages/commands/src/fixture.ts");
-    expect(findings).toEqual([]);
+    `);
   });
 
   test("proves a fallback recovery chain of literal and placeholder-template branches", () => {
-    const findings = scanSource(`
+    expectClean(`
       const holderList = "a, b";
       const recovery = flag ? \`Add every listed session (\${holderList}) and retry.\` : undefined;
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: recovery ?? (flag ? "Run mstar status validate." : "Start a new lifecycle with mstar iteration run --compass <compass.md>.") });
-    `, "packages/commands/src/fixture.ts");
-    expect(findings).toEqual([]);
+    `);
   });
 
   test("expands a declared closed-value interpolation over every value", () => {
-    const proven = scanSource(`
+    expectClean(`
       const verbUsage = flag ? "worktree verify" : "plan status";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
-    `, "packages/commands/src/fixture.ts");
-    expect(proven).toEqual([]);
-    const broken = scanSource(`
+    `);
+    expectClasses(`
       const verbUsage = flag ? "worktree verify" : "plan status";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: \`Rerun mstar \${verbUsage} --bogus.\` });
-    `, "packages/commands/src/fixture.ts");
-    expect(broken.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    `, ["unreachable-recovery"]);
   });
 
   test("resolves a nearer verbUsage const beside a parameter", () => {
-    const source = `
+    expectClean(`
       function scoped(verbUsage: string) {
         {
           const verbUsage = "workflow";
           refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Rerun mstar \${verbUsage} --resume\` });
         }
       }
-    `;
-    expect(scanSource(source, "packages/commands/src/fixture.ts")).toEqual([]);
+    `);
   });
 
   test("fails closed when a destructured parameter shadows a declared value", () => {
-    const source = `
+    expectClasses(`
       const verbUsage = flag ? "worktree verify" : "plan status";
       function scoped({ verbUsage }: { verbUsage: string }) {
         refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked",
           recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
       }
-    `;
-    expect(scanSource(source, "packages/commands/src/fixture.ts").map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    `, ["missing-recovery"]);
   });
 
   test("resolves a declared interpolation through its lexical immutable binding", () => {
-    const mutable = scanSource(`
+    expectClasses(`
       let verbUsage = "worktree verify";
       verbUsage = "worktree bogus";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
-    `, "packages/commands/src/fixture.ts");
-    expect(mutable.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
-    const shadowed = scanSource(`
+    `, ["missing-recovery"]);
+    expectClasses(`
       const verbUsage = "worktree verify --bogus";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
-    `, "packages/commands/src/fixture.ts");
-    expect(shadowed.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    `, ["unreachable-recovery"]);
   });
 
   test("keeps failing recovery text whose interpolation is not a declared-safe placeholder", () => {
-    const findings = scanSource(`
+    expectClasses(`
       function dynamicRecovery(code: string): string {
         return buildRecovery(code);
       }
@@ -742,23 +627,21 @@ describe("refusal quality scanner", () => {
         recovery: dynamicRecovery(code) });
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: \`Run mstar status validate \${flag ? "one" : "two"}\` });
-    `, "packages/commands/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery", "missing-recovery", "missing-recovery"]);
+    `, ["missing-recovery", "missing-recovery", "missing-recovery"]);
   });
 
   test("keeps failing a helper return whose interpolation is computed", () => {
-    const findings = scanSource(`
+    expectClasses(`
       function interpolatedRecovery(argv: string[]): string {
         return \`Run mstar status validate \${argv.join(" ")}\`;
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: interpolatedRecovery(argv) });
-    `, "packages/commands/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    `, ["missing-recovery"]);
   });
 
   test("keeps failing a shadowed helper that shares the proven helper's name", () => {
-    const findings = scanSource(`
+    expectClasses(`
       function provenRecovery(workflow: string): string {
         return \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
       }
@@ -776,12 +659,11 @@ describe("refusal quality scanner", () => {
         refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
           recovery: provenRecovery() });
       }
-    `, "packages/commands/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery", "missing-recovery", "missing-recovery"]);
+    `, ["missing-recovery", "missing-recovery", "missing-recovery"]);
   });
 
   test("keeps failing uninitialized, destructured and catch-clause shadows of the proven helper", () => {
-    const findings = scanSource(`
+    expectClasses(`
       function provenRecovery(workflow: string): string {
         return \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
       }
@@ -802,12 +684,11 @@ describe("refusal quality scanner", () => {
             recovery: provenRecovery() });
         }
       }
-    `, "packages/commands/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery", "missing-recovery", "missing-recovery"]);
+    `, ["missing-recovery", "missing-recovery", "missing-recovery"]);
   });
 
   test("keeps failing a named function expression that reuses the proven helper's name", () => {
-    const findings = scanSource(`
+    expectClasses(`
       function provenRecovery(workflow: string): string {
         return \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
       }
@@ -816,12 +697,11 @@ describe("refusal quality scanner", () => {
           recovery: provenRecovery(flag) });
         return flag ? "" : provenRecovery(false);
       };
-    `, "packages/commands/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    `, ["missing-recovery"]);
   });
 
   test("keeps failing a class expression whose own name reuses the proven helper's name", () => {
-    const findings = scanSource(`
+    expectClasses(`
       function provenRecovery(workflow: string): string {
         return \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
       }
@@ -831,12 +711,11 @@ describe("refusal quality scanner", () => {
             recovery: provenRecovery(flag) });
         }
       };
-    `, "packages/commands/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    `, ["missing-recovery"]);
   });
 
   test("fails every interpolation outside the declared-safe identifier set", () => {
-    const findings = scanSource(`
+    expectClasses(`
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: \`Rerun mstar session run --workflow \${userInput} <argv>.\` });
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
@@ -845,41 +724,35 @@ describe("refusal quality scanner", () => {
         recovery: \`Rerun mstar session run --workflow \${obj.field} <argv>.\` });
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: \`Rerun mstar session run --workflow \${workflow} <argv>.\` });
-    `, "packages/commands/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery", "missing-recovery", "missing-recovery"]);
+    `, ["missing-recovery", "missing-recovery", "missing-recovery"]);
   });
 
   test("proves concatenated recovery text only when both operands are provable", () => {
-    const proven = scanSource(`
+    expectClean(`
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: \`Rerun mstar session run --workflow \${workflow} <argv>. \` + "Then retry." });
-    `, "packages/commands/src/fixture.ts");
-    expect(proven).toEqual([]);
-    const unproven = scanSource(`
+    `);
+    expectClasses(`
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: "Run mstar status validate " + buildSuffix() });
-    `, "packages/commands/src/fixture.ts");
-    expect(unproven.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    `, ["missing-recovery"]);
   });
 
   test("requires both operands of a coalescing recovery to be provable", () => {
-    const proven = scanSource(`
+    expectClean(`
       const chosen = flag ? \`Rerun mstar session run --workflow \${workflow} <argv>.\` : undefined;
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: chosen ?? "Run mstar status validate." });
-    `, "packages/commands/src/fixture.ts");
-    expect(proven).toEqual([]);
-    const unprovenLeft = scanSource(`
+    `);
+    expectClasses(`
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: dynamic() ?? "Run mstar status validate." });
-    `, "packages/commands/src/fixture.ts");
-    expect(unprovenLeft.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
-    const unprovenRight = scanSource(`
+    `, ["missing-recovery"]);
+    expectClasses(`
       const chosen = flag ? "Run mstar status validate." : undefined;
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: "Register the workflow first." ?? chosen });
-    `, "packages/commands/src/fixture.ts");
-    expect(unprovenRight.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    `, ["missing-recovery"]);
   });
 
   test("proves a wrapper recovery from its call-site argument and fails a dynamic one", () => {
@@ -892,13 +765,13 @@ describe("refusal quality scanner", () => {
         refused(runtimeRecovery);
       }
       refused("Start the iteration with mstar iteration run --compass <compass.md>.");
-    `, "packages/commands/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    `, COMMANDS);
+    expect(classes(findings)).toEqual(["missing-recovery"]);
     expect(findings[0]?.line).toBe(7);
   });
 
   test("keeps failing a recovery whose undefined is shadowed by a binding", () => {
-    const findings = scanSource(`
+    expectClasses(`
       function fromConstant() {
         const undefined = "";
         refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: undefined });
@@ -911,24 +784,20 @@ describe("refusal quality scanner", () => {
           refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: undefined });
         }
       }
-    `, "packages/commands/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery", "missing-recovery", "missing-recovery"]);
+    `, ["missing-recovery", "missing-recovery", "missing-recovery"]);
   });
 
   test("distinguishes an empty string from a nullish recovery", () => {
-    const scan = (recovery: string) => scanSource(
-      `refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: ${recovery} });`,
-      "packages/commands/src/fixture.ts",
-    );
-    expect(scan(`"" ?? "Run mstar status validate."`).map(({ classification }) => classification)).toEqual(["missing-recovery"]);
-    expect(scan(`"" || "Run mstar status validate."`)).toEqual([]);
-    expect(scan(`"   " ?? "Run mstar status validate."`).map(({ classification }) => classification)).toEqual(["missing-recovery"]);
-    expect(scan(`(flag ? "" : undefined) ?? "Run mstar status validate."`).map(({ classification }) => classification)).toEqual(["missing-recovery"]);
-    expect(scan(`(flag ? "" : "Run mstar status validate.") || "Start the iteration with mstar iteration run --compass <compass.md>."`)).toEqual([]);
+    const scanRecovery = (recovery: string) => recoveryScan(recovery);
+    expect(scanRecovery(`"" ?? "Run mstar status validate."`)).toEqual(["missing-recovery"]);
+    expect(scanRecovery(`"" || "Run mstar status validate."`)).toEqual([]);
+    expect(scanRecovery(`"   " ?? "Run mstar status validate."`)).toEqual(["missing-recovery"]);
+    expect(scanRecovery(`(flag ? "" : undefined) ?? "Run mstar status validate."`)).toEqual(["missing-recovery"]);
+    expect(scanRecovery(`(flag ? "" : "Run mstar status validate.") || "Start the iteration with mstar iteration run --compass <compass.md>."`)).toEqual([]);
   });
 
   test("keeps a helper's parameters out of the caller's wrapper bindings", () => {
-    const findings = scanSource(`
+    expectClasses(`
       function helper(recovery: string): string {
         return recovery;
       }
@@ -942,22 +811,17 @@ describe("refusal quality scanner", () => {
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: literalHelper(dynamicRecovery()) });
-    `, "packages/commands/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    `, ["missing-recovery"]);
   });
 
   test("keeps a whitespace-only arm from being masked by a sibling arm's text", () => {
-    const scan = (recovery: string) => scanSource(
-      `refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: ${recovery} });`,
-      "packages/commands/src/fixture.ts",
-    );
-    expect(scan(`(flag ? "Run mstar status validate." : "   ") ?? "Run mstar status validate."`).map(({ classification }) => classification)).toEqual(["missing-recovery"]);
-    expect(scan(`(flag ? "Run mstar status validate." : "   ") || "Run mstar status validate."`).map(({ classification }) => classification)).toEqual(["missing-recovery"]);
-    expect(scan(`(flag ? "Run mstar status validate." : "Start the iteration with mstar iteration run --compass <compass.md>.") ?? "Run mstar status validate."`)).toEqual([]);
+    expect(recoveryScan(`(flag ? "Run mstar status validate." : "   ") ?? "Run mstar status validate."`)).toEqual(["missing-recovery"]);
+    expect(recoveryScan(`(flag ? "Run mstar status validate." : "   ") || "Run mstar status validate."`)).toEqual(["missing-recovery"]);
+    expect(recoveryScan(`(flag ? "Run mstar status validate." : "Start the iteration with mstar iteration run --compass <compass.md>.") ?? "Run mstar status validate."`)).toEqual([]);
   });
 
   test("fails closed on an omitted wrapper recovery argument (deliberate limitation)", () => {
-    const findings = scanSource(`
+    expectClasses(`
       function refused(command: string, code: string, message: string, details?: Record<string, unknown>, recovery?: string) {
         return refusalEnvelope({ command, status: "refused", code, exitCode: 1, message, details: details ?? {},
           recovery: recovery ?? "Run mstar status validate." });
@@ -973,66 +837,55 @@ describe("refusal quality scanner", () => {
           recovery: recovery ?? "   " });
       }
       spaceFallback();
-    `, "packages/commands/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery", "missing-recovery", "missing-recovery"]);
+    `, ["missing-recovery", "missing-recovery", "missing-recovery"]);
   });
 
   test("proves a let binding only while no write resolves to that declaration", () => {
-    const scan = (source: string) => scanSource(source, "packages/commands/src/fixture.ts").map(({ classification }) => classification);
-    const refuse = (recovery: string) => `refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: ${recovery} });`;
-    expect(scan(`let recovery = "Run mstar status validate."; recovery = dynamicRecovery(); ${refuse("recovery")}`)).toEqual(["missing-recovery"]);
-    expect(scan(`let untouched = "Run mstar status validate."; ${refuse("untouched")}`)).toEqual([]);
-    expect(scan(`var hoisted = "Run mstar status validate."; ${refuse("hoisted")}`)).toEqual([]);
-    expect(scan(`let looped = "Run mstar status validate."; for (looped of [""]) { noop(); } ${refuse("looped")}`)).toEqual(["missing-recovery"]);
-    expect(scan(`const stable = "Run mstar status validate."; ${refuse("stable")}`)).toEqual([]);
+    expect(scan(`let recovery = "Run mstar status validate."; recovery = dynamicRecovery(); ${refuseRecovery("recovery")}`)).toEqual(["missing-recovery"]);
+    expect(scan(`let untouched = "Run mstar status validate."; ${refuseRecovery("untouched")}`)).toEqual([]);
+    expect(scan(`var hoisted = "Run mstar status validate."; ${refuseRecovery("hoisted")}`)).toEqual([]);
+    expect(scan(`let looped = "Run mstar status validate."; for (looped of [""]) { noop(); } ${refuseRecovery("looped")}`)).toEqual(["missing-recovery"]);
+    expect(scan(`const stable = "Run mstar status validate."; ${refuseRecovery("stable")}`)).toEqual([]);
   });
 
   test("proves a declaration only after its initializer runs", () => {
-    const scan = (source: string) => scanSource(source, "packages/commands/src/fixture.ts").map(({ classification }) => classification);
-    const refuse = (recovery: string) => `refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: ${recovery} });`;
-    expect(scan(`function f() { ${refuse("hoisted")} var hoisted = "Run mstar status validate."; }`)).toEqual(["missing-recovery"]);
-    expect(scan(`function f() { var hoisted = "Run mstar status validate."; ${refuse("hoisted")} }`)).toEqual([]);
-    expect(scan(`function f() { ${refuse("tdz")} let tdz = "Run mstar status validate."; }`)).toEqual(["missing-recovery"]);
+    expect(scan(`function f() { ${refuseRecovery("hoisted")} var hoisted = "Run mstar status validate."; }`)).toEqual(["missing-recovery"]);
+    expect(scan(`function f() { var hoisted = "Run mstar status validate."; ${refuseRecovery("hoisted")} }`)).toEqual([]);
+    expect(scan(`function f() { ${refuseRecovery("tdz")} let tdz = "Run mstar status validate."; }`)).toEqual(["missing-recovery"]);
   });
 
   test("resolves a repeated var to the nearest preceding declaration", () => {
-    const scan = (source: string) => scanSource(source, "packages/commands/src/fixture.ts").map(({ classification }) => classification);
-    const refuse = (recovery: string) => `refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: ${recovery} });`;
-    expect(scan(`var recovery = "Run mstar status validate."; for (var recovery of [""]) { noop(); } ${refuse("recovery")}`)).toEqual(["missing-recovery"]);
-    expect(scan(`function f() { ${refuse("recovery")} var recovery = "Run mstar status validate."; }`)).toEqual(["missing-recovery"]);
-    expect(scan(`var recovery = "Run mstar status validate."; var recovery = "Start the iteration with mstar iteration run --compass <compass.md>."; ${refuse("recovery")}`)).toEqual([]);
-    expect(scan(`var recovery = "Run mstar status validate."; recovery = dynamicRecovery(); var recovery = "Start the iteration with mstar iteration run --compass <compass.md>."; ${refuse("recovery")}`)).toEqual([]);
+    expect(scan(`var recovery = "Run mstar status validate."; for (var recovery of [""]) { noop(); } ${refuseRecovery("recovery")}`)).toEqual(["missing-recovery"]);
+    expect(scan(`function f() { ${refuseRecovery("recovery")} var recovery = "Run mstar status validate."; }`)).toEqual(["missing-recovery"]);
+    expect(scan(`var recovery = "Run mstar status validate."; var recovery = "Start the iteration with mstar iteration run --compass <compass.md>."; ${refuseRecovery("recovery")}`)).toEqual([]);
+    expect(scan(`var recovery = "Run mstar status validate."; recovery = dynamicRecovery(); var recovery = "Start the iteration with mstar iteration run --compass <compass.md>."; ${refuseRecovery("recovery")}`)).toEqual([]);
   });
 
   test("fails closed when a mutable binding is captured and written anywhere", () => {
-    const findings = scanSource(`
+    expectClasses(`
       let recovery = "Run mstar status validate.";
       function helper(): string { return recovery; }
       recovery = "";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: helper() });
-    `, "packages/commands/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    `, ["missing-recovery"]);
   });
 
   test("keeps an earlier initializer through a bare redeclaration", () => {
-    const scan = (source: string) => scanSource(source, "packages/commands/src/fixture.ts").map(({ classification }) => classification);
-    const refuse = (recovery: string) => `refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: ${recovery} });`;
-    expect(scan(`var recovery = "Run mstar status validate."; var recovery; ${refuse("recovery")}`)).toEqual([]);
-    expect(scan(`let recovery = "Run mstar status validate."; recovery = dynamicRecovery(); ${refuse("recovery")}`)).toEqual(["missing-recovery"]);
+    expect(scan(`var recovery = "Run mstar status validate."; var recovery; ${refuseRecovery("recovery")}`)).toEqual([]);
+    expect(scan(`let recovery = "Run mstar status validate."; recovery = dynamicRecovery(); ${refuseRecovery("recovery")}`)).toEqual(["missing-recovery"]);
   });
 
   test("a catch binding shadows an outer var and proves nothing", () => {
-    const findings = scanSource(`
+    expectClasses(`
       var recovery = "Run mstar status validate.";
       try { throw ""; } catch (recovery) {
         refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery });
       }
-    `, "packages/commands/src/fixture.ts");
-    expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    `, ["missing-recovery"]);
   });
 
   test("a wrapper call-site binding still proves inside a catch block", () => {
-    const findings = scanSource(`
+    expectClean(`
       function refused(recovery?: string) {
         return refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
           recovery: recovery ?? "Run mstar status validate." });
@@ -1041,8 +894,7 @@ describe("refusal quality scanner", () => {
       try { throw ""; } catch (recovery) {
         refused("Start the iteration with mstar iteration run --compass <compass.md>.");
       }
-    `, "packages/commands/src/fixture.ts");
-    expect(findings).toEqual([]);
+    `);
   });
 
   test("terminates on a self-referential call-site field", () => {
@@ -1052,33 +904,29 @@ describe("refusal quality scanner", () => {
       }
       fail({ code: facts.code });
       fail({ message: facts.message });
-    `, "packages/engine/src/fixture.ts");
+    `, ENGINE);
     expect(findings.length).toBeGreaterThan(0);
   });
 
   test("a loop-local binding does not invalidate an outer one", () => {
-    const scan = (source: string) => scanSource(source, "packages/commands/src/fixture.ts").map(({ classification }) => classification);
-    const refuse = (recovery: string) => `refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: ${recovery} });`;
-    expect(scan(`const recovery = "Run mstar status validate."; for (const recovery of ["x"]) { noop(); } ${refuse("recovery")}`)).toEqual([]);
-    expect(scan(`let recovery = "Run mstar status validate."; for (recovery of ["x"]) { noop(); } ${refuse("recovery")}`)).toEqual(["missing-recovery"]);
-    expect(scan(`let recovery = "Run mstar status validate."; for (const recovery of [""]) { ${refuse("recovery")} }`)).toEqual(["missing-recovery"]);
-    expect(scan(`var recovery = "Run mstar status validate."; var recovery; ${refuse("recovery")}`)).toEqual([]);
+    expect(scan(`const recovery = "Run mstar status validate."; for (const recovery of ["x"]) { noop(); } ${refuseRecovery("recovery")}`)).toEqual([]);
+    expect(scan(`let recovery = "Run mstar status validate."; for (recovery of ["x"]) { noop(); } ${refuseRecovery("recovery")}`)).toEqual(["missing-recovery"]);
+    expect(scan(`let recovery = "Run mstar status validate."; for (const recovery of [""]) { ${refuseRecovery("recovery")} }`)).toEqual(["missing-recovery"]);
+    expect(scan(`var recovery = "Run mstar status validate."; var recovery; ${refuseRecovery("recovery")}`)).toEqual([]);
   });
 
   test("tracks writes by declaration, not by name or member access", () => {
-    const scan = (source: string) => scanSource(source, "packages/commands/src/fixture.ts").map(({ classification }) => classification);
-    const refuse = (recovery: string) => `refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: ${recovery} });`;
-    expect(scan(`let recovery = "Run mstar status validate."; cache[recovery] = value; ${refuse("recovery")}`)).toEqual([]);
-    expect(scan(`let recovery = "Run mstar status validate."; obj.recovery = ""; ${refuse("recovery")}`)).toEqual([]);
+    expect(scan(`let recovery = "Run mstar status validate."; cache[recovery] = value; ${refuseRecovery("recovery")}`)).toEqual([]);
+    expect(scan(`let recovery = "Run mstar status validate."; obj.recovery = ""; ${refuseRecovery("recovery")}`)).toEqual([]);
     expect(scan(`
       function first() {
         let recovery = "Run mstar status validate.";
-        return ${refuse("recovery")}
+        return ${refuseRecovery("recovery")}
       }
       function second() {
         let recovery = "Run mstar status validate.";
         recovery = dynamicRecovery();
-        return ${refuse("recovery")}
+        return ${refuseRecovery("recovery")}
       }
     `)).toEqual(["missing-recovery"]);
   });
@@ -1095,66 +943,62 @@ describe("refusal quality scanner", () => {
           recovery: input.recovery ?? "Run mstar status validate." });
       }
       refused(facts);
-    `, "packages/commands/src/fixture.ts");
+    `, COMMANDS);
     expect(findings.length).toBeGreaterThan(0);
     expect(findings.every(({ classification }) => classification === "missing-recovery")).toBe(true);
   });
 
   test("does not resolve an inner parameter to an outer const of the same name", () => {
-    const scan = (call: string) => scanSource(`
+    const scanCall = (call: string) => scanClasses(`
       const recovery = "Run mstar status validate.";
       function refused(recovery: string) {
         return refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
           recovery: recovery ?? "Run mstar status validate." });
       }
       ${call}
-    `, "packages/commands/src/fixture.ts").map(({ classification }) => classification);
-    expect(scan("refused(dynamicRecovery());")).toEqual(["missing-recovery"]);
-    expect(scan(`refused("Run mstar plan status --plan p.");`)).toEqual([]);
+    `);
+    expect(scanCall("refused(dynamicRecovery());")).toEqual(["missing-recovery"]);
+    expect(scanCall(`refused("Run mstar plan status --plan p.");`)).toEqual([]);
   });
 
   test("reads error-wrapper fields from an inline object literal only", () => {
-    const scan = (call: string) => scanSource(`
+    const scanCall = (call: string) => scanClasses(`
       function fail(facts: { code: string; message: string }) {
         return new CoordinationError(facts.code, facts.message);
       }
       const facts = { code: "", message: "Use mstar nonexistent --bad" };
       ${call}
-    `, "packages/engine/src/fixture.ts").map(({ classification }) => classification);
-    expect(scan(`fail({ code: "", message: "Use mstar nonexistent --bad" });`))
-      .toEqual(["missing-cause-code", "unreachable-recovery"]);
-    expect(scan(`fail({ code: "valid.code", message: "Run mstar status validate." });`)).toEqual([]);
-    expect(scan("fail(facts);")).toEqual(["missing-cause-code", "unreachable-recovery"]);
-    expect(scan(`fail({ code: "valid.code", message: "Run mstar status validate.", ...{ code: "", message: "Use mstar nonexistent --bad" } });`))
-      .toEqual(["missing-cause-code", "unreachable-recovery"]);
-    expect(scan(`fail({ code: "valid.code", code: "", message: "Use mstar nonexistent --bad" });`))
-      .toEqual(["missing-cause-code", "unreachable-recovery"]);
-    expect(scan(`fail({ ["code"]: "", message: "Use mstar nonexistent --bad" });`))
-      .toEqual(["missing-cause-code", "unreachable-recovery"]);
-    expect(scan(`fail({ code: "valid.code", message: badMessage() });`)).toEqual(["unreachable-recovery"]);
+    `, ENGINE);
+    expect(scanCall(`fail({ code: "", message: "Use mstar nonexistent --bad" });`)).toEqual(["missing-cause-code", "unreachable-recovery"]);
+    expect(scanCall(`fail({ code: "valid.code", message: "Run mstar status validate." });`)).toEqual([]);
+    expect(scanCall("fail(facts);")).toEqual(["missing-cause-code", "unreachable-recovery"]);
+    expect(scanCall(`fail({ code: "valid.code", message: "Run mstar status validate.", ...{ code: "", message: "Use mstar nonexistent --bad" } });`)).toEqual(["missing-cause-code", "unreachable-recovery"]);
+    expect(scanCall(`fail({ code: "valid.code", code: "", message: "Use mstar nonexistent --bad" });`)).toEqual(["missing-cause-code", "unreachable-recovery"]);
+    expect(scanCall(`fail({ ["code"]: "", message: "Use mstar nonexistent --bad" });`)).toEqual(["missing-cause-code", "unreachable-recovery"]);
+    expect(scanCall(`fail({ code: "valid.code", message: badMessage() });`)).toEqual(["unreachable-recovery"]);
   });
 
   test("checks every message arm and only proves a const message", () => {
-    const scan = (source: string) => scanSource(source, "packages/engine/src/fixture.ts").map(({ classification }) => classification);
-    expect(scan(`new CoordinationError("valid.code", flag ? "Run mstar status validate." : "Use mstar nonexistent --bad");`)).toEqual(["unreachable-recovery"]);
-    expect(scan(`new CoordinationError("valid.code", flag ? "Run mstar status validate." : "Run mstar plan status --plan p.");`)).toEqual([]);
-    expect(scan(`let message = "Run mstar status validate."; message = "Use mstar nonexistent --bad"; new CoordinationError("valid.code", message);`)).toEqual(["unreachable-recovery"]);
-    expect(scan(`const message = "Run mstar status validate."; new CoordinationError("valid.code", message);`)).toEqual([]);
-    expect(scan(`
+    const scanSourceEngine = (source: string) => scanClasses(source, ENGINE);
+    expect(scanSourceEngine(`new CoordinationError("valid.code", flag ? "Run mstar status validate." : "Use mstar nonexistent --bad");`)).toEqual(["unreachable-recovery"]);
+    expect(scanSourceEngine(`new CoordinationError("valid.code", flag ? "Run mstar status validate." : "Run mstar plan status --plan p.");`)).toEqual([]);
+    expect(scanSourceEngine(`let message = "Run mstar status validate."; message = "Use mstar nonexistent --bad"; new CoordinationError("valid.code", message);`)).toEqual(["unreachable-recovery"]);
+    expect(scanSourceEngine(`const message = "Run mstar status validate."; new CoordinationError("valid.code", message);`)).toEqual([]);
+    expect(scanSourceEngine(`
       function fail(facts: { code: string; message: string }) {
         return new CoordinationError(facts.code, facts.message);
       }
       fail({ code: "valid.code", message: flag ? "Run mstar status validate." : "Use mstar nonexistent --bad" });
     `)).toEqual(["unreachable-recovery"]);
-    expect(scan(`new CoordinationError("valid.code", flag ? "Use mstar nonexistent --bad" : dynamicMessage());`)).toEqual(["unreachable-recovery"]);
-    expect(scan(`
+    expect(scanSourceEngine(`new CoordinationError("valid.code", flag ? "Use mstar nonexistent --bad" : dynamicMessage());`)).toEqual(["unreachable-recovery"]);
+    expect(scanSourceEngine(`
       function fail(facts: { code: string; message: string }) {
         return new CoordinationError(facts.code, facts.message);
       }
       fail({ code: "valid.code", message: flag ? "Run mstar status validate." : dynamicMessage() });
     `)).toEqual(["unreachable-recovery"]);
-    expect(scan(`new CoordinationError("valid.code", flag ? "Run mstar status validate." : dynamicMessage());`)).toEqual(["unreachable-recovery"]);
-    expect(scan(`
+    expect(scanSourceEngine(`new CoordinationError("valid.code", flag ? "Run mstar status validate." : dynamicMessage());`)).toEqual(["unreachable-recovery"]);
+    expect(scanSourceEngine(`
       function run() {
         const undefined = "Use mstar nonexistent --bad";
         return new CoordinationError("valid.code", undefined);
@@ -1163,12 +1007,12 @@ describe("refusal quality scanner", () => {
   });
 
   test("carries the union shape through a resolved binding", () => {
-    const scan = (source: string) => scanSource(source, "packages/engine/src/fixture.ts").map(({ classification }) => classification);
-    expect(scan(`
+    const scanSourceEngine = (source: string) => scanClasses(source, ENGINE);
+    expect(scanSourceEngine(`
       const message = flag ? "Run mstar status validate." : dynamicMessage();
       new CoordinationError("valid.code", message);
     `)).toEqual(["unreachable-recovery"]);
-    expect(scan(`
+    expect(scanSourceEngine(`
       const message = flag ? "Run mstar status validate." : "Start the iteration with mstar iteration run --compass <compass.md>.";
       new CoordinationError("valid.code", message);
     `)).toEqual([]);
@@ -1176,14 +1020,9 @@ describe("refusal quality scanner", () => {
 
   test("a stale allowlist entry reports its tracking issue and refresh action", () => {
     const snippet = `refusalEnvelope({ code: "x.bad" })`;
-    const finding = {
-      file: "packages/commands/src/fixture.ts", line: 1, column: 1, classification: "missing-recovery" as const,
-      reason: "missing recovery", snippet,
-    };
+    const finding = findingAt(1);
     const signature = signatureFor("missing-recovery", finding.file, snippet);
-    const result = applyAllowlist([finding], [{
-      signature, justification: "Tracked structured refusal cleanup.", trackingIssue: "SYNTH-STALE-COHORT", expectedCount: 2,
-    }], "/repo");
+    const result = applyAllowlist([finding], [allowEntry(signature, 2, "SYNTH-STALE-COHORT")], "/repo");
     expect(result.stale.map(({ entry }) => entry.trackingIssue)).toEqual(["SYNTH-STALE-COHORT"]);
     expect(formatStaleAllowlist(result.stale)).toContain("SYNTH-STALE-COHORT");
     expect(formatStaleAllowlist(result.stale)).toContain("Refresh:");
@@ -1194,9 +1033,7 @@ describe("refusal quality scanner", () => {
     expect(formatStaleAllowlist(unmatched.stale)).toContain("replace the signature with the current finding signature or delete the entry");
     expect(formatStaleAllowlist(unmatched.stale)).not.toContain("expectedCount");
     expect(formatStaleAllowlist(unmatched.stale)).toContain("SYNTH-STALE-COHORT");
-    const overflow = applyAllowlist([finding, { ...finding, line: 2 }], [{
-      signature, justification: "Tracked structured refusal cleanup.", trackingIssue: "SYNTH-STALE-COHORT", expectedCount: 1,
-    }], "/repo");
+    const overflow = applyAllowlist([finding, { ...finding, line: 2 }], [allowEntry(signature, 1, "SYNTH-STALE-COHORT")], "/repo");
     expect(formatStaleAllowlist(overflow.stale)).toContain("set expectedCount to the observed count (2) after confirming the extra occurrence");
     expect(exitCodeFor(result.findings, result.stale)).toBe(1);
   });

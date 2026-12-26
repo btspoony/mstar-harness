@@ -1,19 +1,3 @@
-/**
- * scripts/skill-eval/direct-packs.test.ts — the shipped direct-entry task packs
- * through the engine's one registry-driven gate (plan
- * `wave03-task-pack-migration` Task 1, AC-1/AC-2/AC-5).
- *
- * Registry, grammar, budgets and card constraints are `lintTaskPacks`
- * (`packages/engine/src/domains/lint/task-packs.ts`); the cycle gate over the
- * shipped corpus is `lintShippedSkillGraph`. This file supplies the real
- * corpus and pins the two facts a green gate does not prove by itself: the
- * inventory is the registry the engine reads, and a registered pack's closure
- * stays inside its owning skill.
- *
- * Static byte/file evidence only — never a token or model-routing claim.
- *
- * Run: bun test scripts/skill-eval/direct-packs.test.ts
- */
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +10,7 @@ import {
   parseClosure,
   parseEntryInventory,
   readShippedPackCorpus,
+  type TaskPackInput,
 } from "@mstar-harness/engine/lint";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -241,6 +226,19 @@ const WRITABLE_PACKS: WritablePack[] = [
 const PROCEDURE_HEADING = /^##\s+[^\r\n]*(?:workflow|procedure|method|steps|protocol)[^\r\n]*$/im;
 const FORBIDDEN_PACK_NAMES = ["drt", "mstar-harness-core", "mstar-roles", "mstar-host"];
 
+function assertForbiddenNamesAbsent(corpus: TaskPackInput, paths: string[]): void {
+  for (const path of paths) {
+    const text = corpus.commands[path] ?? corpus.files[path] ?? "";
+    expect(text.length, path).toBeGreaterThan(0);
+    const checked = text.replace(/excluded=mstar-harness-core\+mstar-roles\+mstar-host/g, "");
+    for (const name of FORBIDDEN_PACK_NAMES) {
+      expect(new RegExp(`\\b${name}\\b`).test(checked), `${path} names ${name}`).toBe(false);
+    }
+
+    expect(checked, path).not.toMatch(/^\s*-\s*Boot:/m);
+  }
+}
+
 describe("migrated writable direct packs", () => {
   const corpus = readShippedPackCorpus(SKILLS_ROOT);
 
@@ -257,7 +255,6 @@ describe("migrated writable direct packs", () => {
       expect(parsed.closure?.unconditional).toBe(pack.card);
       expect(parsed.closure?.excluded).toEqual(["mstar-harness-core", "mstar-roles", "mstar-host"]);
       expect(parsed.closure?.references).toEqual([{ path: pack.reference, tokens: [pack.token] }]);
-
       const cardPath = `skills/${pack.skill}/${pack.card}`;
       const card = corpus.files[cardPath] ?? "";
       expect(card, cardPath).not.toBe("");
@@ -269,6 +266,7 @@ describe("migrated writable direct packs", () => {
         expect(at, `${pack.pack} states ${token}`).toBeGreaterThan(-1);
         expect(at, `${pack.pack} states ${token} before its procedure`).toBeLessThan(procedureAt);
       }
+
       expect(card, `${pack.pack} names its token`).toContain(`\`${pack.token}\``);
       expect(card, pack.pack).toMatch(/\bpm\b|pm-iteration/);
       const reference = corpus.files[`skills/${pack.skill}/${pack.reference}`] ?? "";
@@ -278,6 +276,7 @@ describe("migrated writable direct packs", () => {
       expect(Buffer.byteLength(router ?? "") + Buffer.byteLength(card), pack.pack).toBeLessThanOrEqual(
         CLOSURE_LIMITS.unconditionalBytes,
       );
+
       expect(
         Buffer.byteLength(router ?? "") + Buffer.byteLength(card) + Buffer.byteLength(reference),
         pack.pack,
@@ -287,20 +286,11 @@ describe("migrated writable direct packs", () => {
 
   test("no writable pack file names an excluded skill, drt, or a Boot chain", () => {
     for (const pack of WRITABLE_PACKS) {
-      const paths = [
+      assertForbiddenNamesAbsent(corpus, [
         `commands/${pack.pack}.md`,
         `skills/${pack.skill}/${pack.card}`,
         `skills/${pack.skill}/${pack.reference}`,
-      ];
-      for (const path of paths) {
-        const text = corpus.commands[path] ?? corpus.files[path] ?? "";
-        expect(text.length, path).toBeGreaterThan(0);
-        const checked = text.replace(/excluded=mstar-harness-core\+mstar-roles\+mstar-host/g, "");
-        for (const name of FORBIDDEN_PACK_NAMES) {
-          expect(new RegExp(`\\b${name}\\b`).test(checked), `${path} names ${name}`).toBe(false);
-        }
-        expect(checked, path).not.toMatch(/^\s*-\s*Boot:/m);
-      }
+      ]);
     }
   });
 
@@ -371,6 +361,7 @@ describe("migrated read-only and verification direct packs", () => {
         expect(routerBytes + cardBytes + Buffer.byteLength(reference ?? ""), `${pack.pack}:${token}`).toBeLessThanOrEqual(
           CLOSURE_LIMITS.scenarioBytes,
         );
+
         expect(card, `${pack.pack} names ${token}`).toContain(`\`${token}\``);
       }
     }
@@ -378,20 +369,11 @@ describe("migrated read-only and verification direct packs", () => {
 
   test("no pack file names an excluded skill or loader outside its excluded declaration", () => {
     for (const pack of MIGRATED_PACKS) {
-      const paths = [
+      assertForbiddenNamesAbsent(corpus, [
         `commands/${pack.pack}.md`,
         `skills/${pack.skill}/${pack.card}`,
         ...Object.values(pack.scenarios).map((reference) => `skills/${pack.skill}/${reference}`),
-      ];
-      for (const path of paths) {
-        const text = corpus.commands[path] ?? corpus.files[path] ?? "";
-        expect(text.length, path).toBeGreaterThan(0);
-        const checked = text.replace(/excluded=mstar-harness-core\+mstar-roles\+mstar-host/g, "");
-        for (const name of FORBIDDEN_PACK_NAMES) {
-          expect(new RegExp(`\\b${name}\\b`).test(checked), `${path} names ${name}`).toBe(false);
-        }
-        expect(checked, path).not.toMatch(/^\s*-\s*Boot:/m);
-      }
+      ]);
     }
   });
 
@@ -406,6 +388,7 @@ describe("migrated read-only and verification direct packs", () => {
         expect(at, `${pack.pack} states ${constraint}`).toBeGreaterThan(-1);
         expect(at, `${pack.pack} states ${constraint} before its procedure`).toBeLessThan(procedureAt);
       }
+
       expect(card, pack.pack).toMatch(/\bpm\b|pm-iteration/);
     }
   });

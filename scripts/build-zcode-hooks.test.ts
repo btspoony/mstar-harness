@@ -27,33 +27,34 @@ const SKILL_POINTER = "(skill: mstar-artifacts/references/status-and-residuals.m
 const BAD_JSON = "{ not json";
 const VALID_STATUS = JSON.stringify({ version: 2, updated_at: "2026-09-08", workflows: [] });
 
-interface Fixture {
-  root: string;
-  harness: string;
-}
+const fixtures: string[] = [];
 
-function buildHarness(id: string, mstarc?: string): Fixture {
+function buildHarness(id: string, mstarc?: string): string {
   const root = mkdtempSync(join(tmpdir(), `${id}-`));
   const harness = join(root, ".mstar");
   mkdirSync(join(harness, "workflows"), { recursive: true });
   mkdirSync(join(harness, "projects"), { recursive: true });
   writeFileSync(join(harness, "status.json"), VALID_STATUS);
   if (mstarc) writeFileSync(join(root, ".mstarc"), mstarc);
-  return { root, harness };
+  return root;
 }
 
-const fixtures: Fixture[] = [];
-
-function hardRepo(): Fixture {
-  const fixture = buildHarness("bgate-hard-", "[config]\nenforcement=hard\n");
-  fixtures.push(fixture);
-  return fixture;
+function hardRepo(): string {
+  const root = buildHarness("bgate-hard-", "[config]\nenforcement=hard\n");
+  fixtures.push(root);
+  return root;
 }
 
 function plainRepo(): string {
   const root = mkdtempSync(join(tmpdir(), "bgate-plain-"));
-  fixtures.push({ root, harness: join(root, ".mstar") });
+  fixtures.push(root);
   return root;
+}
+
+function envWithout(keys: string[], overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const merged = { ...process.env };
+  for (const key of keys) delete merged[key];
+  return Object.assign(merged, overrides);
 }
 
 /** Run the BUILT artifact under node (the host's hook command) with a
@@ -63,14 +64,9 @@ function nodeRunGate(payload: unknown, env: Record<string, string> = {}): {
   stdout: string;
   stderr: string;
 } {
-  const merged = { ...process.env };
-  delete merged.MSTAR_WRITE_GATE;
-  delete merged.MSTAR_HARNESS_DIR;
-  delete merged.MSTAR_LOCKED_PATHS;
-  Object.assign(merged, env);
   const proc = spawnSync("node", [OUTFILE], {
     input: typeof payload === "string" ? payload : JSON.stringify(payload),
-    env: merged,
+    env: envWithout(["MSTAR_WRITE_GATE", "MSTAR_HARNESS_DIR", "MSTAR_LOCKED_PATHS"], env),
     encoding: "utf8",
   });
   return { exitCode: proc.status ?? -1, stdout: proc.stdout ?? "", stderr: proc.stderr ?? "" };
@@ -89,6 +85,7 @@ afterAll(() => {
   for (const [path, bytes] of COMMITTED_BUNDLES) {
     if (bytes !== null) writeFileSync(path, bytes);
   }
+  for (const root of fixtures) rmSync(root, { recursive: true, force: true });
 });
 
 describe("build-zcode-hooks — committed artifacts", () => {
@@ -112,35 +109,22 @@ describe("build-zcode-hooks — committed artifacts", () => {
     }
   });
 
-  test("session-context bundles the engine without a bare import", () => {
-    const bundle = readFileSync(SESSION_CONTEXT_OUTFILE, "utf8");
+  test.each<[string, string, string[]]>([
+    ["session-context bundles the engine without a bare import", SESSION_CONTEXT_OUTFILE, ["readExecutionAuthority"]],
+    ["engine is inlined: no bare @mstar-harness/engine import survives (omp precedent)", OUTFILE, ["harnessDocKindOfTarget", "status.invalid-json"]],
+    ["verify-stop bundle is standalone with no bare @mstar-harness/engine import", VERIFY_STOP_OUTFILE, ["MSTAR_AUTONOMOUS_STOP"]],
+  ])("%s", (_title, outfile, symbols) => {
+    const bundle = readFileSync(outfile, "utf8");
     expect(bundle).not.toMatch(/from\s*["']@mstar-harness\/engine["']/);
     expect(bundle).not.toMatch(/require\(["']@mstar-harness\/engine["']\)/);
     expect(bundle).not.toMatch(/import\(["']@mstar-harness\/engine["']\)/);
-    expect(bundle).toContain("readExecutionAuthority");
-  });
-
-  test("engine is inlined: no bare @mstar-harness/engine import survives (omp precedent)", () => {
-    const bundle = readFileSync(OUTFILE, "utf8");
-    expect(bundle).not.toMatch(/from\s*["']@mstar-harness\/engine["']/);
-    expect(bundle).not.toMatch(/require\(["']@mstar-harness\/engine["']\)/);
-    expect(bundle).not.toMatch(/import\(["']@mstar-harness\/engine["']\)/);
-    expect(bundle).toContain("harnessDocKindOfTarget");
-    expect(bundle).toContain("status.invalid-json");
-  });
-
-  test("verify-stop bundle is standalone with no bare @mstar-harness/engine import", () => {
-    const bundle = readFileSync(VERIFY_STOP_OUTFILE, "utf8");
-    expect(bundle).not.toMatch(/from\s*["']@mstar-harness\/engine["']/);
-    expect(bundle).not.toMatch(/require\(["']@mstar-harness\/engine["']\)/);
-    expect(bundle).not.toMatch(/import\(["']@mstar-harness\/engine["']\)/);
-    expect(bundle).toContain("MSTAR_AUTONOMOUS_STOP");
+    for (const symbol of symbols) expect(bundle).toContain(symbol);
   });
 });
 
 describe("build-zcode-hooks — node-run rendered smoke of the BUILT artifact", () => {
   test("hard-mode block: exit 2, stdout empty, contract stderr shape, multibyte literal intact", () => {
-    const { root } = hardRepo();
+    const root = hardRepo();
     // `version` on a snapshot trips workflow.snapshot.reserved-version whose
     // engine message literal carries an em-dash (\u2014 in engine src,
     // re-normalized to raw UTF-8 bytes by bun build) — the rendered
@@ -163,7 +147,7 @@ describe("build-zcode-hooks — node-run rendered smoke of the BUILT artifact", 
   });
 
   test("invalid-JSON status write blocks through the built bundle", () => {
-    const { root } = hardRepo();
+    const root = hardRepo();
     const run = nodeRunGate({
       tool_name: "Write",
       tool_input: { file_path: join(root, ".mstar", "status.json"), content: BAD_JSON },
@@ -188,7 +172,7 @@ describe("build-zcode-hooks — node-run rendered smoke of the BUILT artifact", 
   });
 
   test("MSTAR_WRITE_GATE=off passes a would-block hard write through the built bundle", () => {
-    const { root } = hardRepo();
+    const root = hardRepo();
     const run = nodeRunGate(
       { tool_name: "Write", tool_input: { file_path: join(root, ".mstar", "status.json"), content: BAD_JSON } },
       { MSTAR_WRITE_GATE: "off" },
@@ -200,7 +184,7 @@ describe("build-zcode-hooks — node-run rendered smoke of the BUILT artifact", 
 
   test("verify-stop built bundle stays silent in local mode and gates failures in autonomous mode", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "bgate-vstop-")));
-    fixtures.push({ root, harness: join(root, ".mstar") });
+    fixtures.push(root);
     execFileSync("git", ["init", "-q"], { cwd: root, stdio: "ignore" });
     mkdirSync(join(root, "scripts"), { recursive: true });
     const checkScript = join(root, "scripts", "check.sh");
@@ -208,18 +192,12 @@ describe("build-zcode-hooks — node-run rendered smoke of the BUILT artifact", 
     chmodSync(checkScript, 0o755);
 
     const runStop = (envOverrides: Record<string, string> = {}) => {
-      const merged = { ...process.env };
-      delete merged.CLAUDE_CODE_REMOTE;
-      delete merged.MSTAR_AUTONOMOUS_STOP;
-      delete merged.MSTAR_STOP_HOOK;
-      delete merged.GIT_DIR;
-      delete merged.GIT_WORK_TREE;
-      delete merged.GIT_COMMON_DIR;
-      delete merged.GIT_INDEX_FILE;
-      Object.assign(merged, envOverrides);
       const proc = spawnSync("node", [VERIFY_STOP_OUTFILE], {
         input: JSON.stringify({ cwd: root, session_id: "build-smoke" }),
-        env: merged,
+        env: envWithout(
+          ["CLAUDE_CODE_REMOTE", "MSTAR_AUTONOMOUS_STOP", "MSTAR_STOP_HOOK", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"],
+          envOverrides,
+        ),
         encoding: "utf8",
       });
       return { exitCode: proc.status ?? -1, stdout: proc.stdout ?? "", stderr: proc.stderr ?? "" };
@@ -244,9 +222,3 @@ describe("build-zcode-hooks — node-run rendered smoke of the BUILT artifact", 
   });
 });
 
-describe("build-zcode-hooks — fixture hygiene", () => {
-  test("tmp fixtures are removed", () => {
-    for (const fixture of fixtures) rmSync(fixture.root, { recursive: true, force: true });
-    expect(fixtures.length).toBeGreaterThan(0);
-  });
-});

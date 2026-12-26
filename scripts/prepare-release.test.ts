@@ -36,6 +36,17 @@ import {
   workspaceVersionsFromLockfile,
 } from "./release-surfaces.ts";
 
+const lockfile = (at: (path: string) => string, range: string) => `{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": { "name": "root", "dependencies": { "@mstar-harness/engine": ${JSON.stringify(range)} } },
+${[...RELEASED_WORKSPACES, "packages/private-fixture"].map((path) => `    "${path}": { "name": "@mstar-harness/${path.split("/").pop()}", "version": ${JSON.stringify(at(path))} },`).join("\n")}
+  },
+}
+`;
+const atVersion = (version: string) => (path: string) => (path === "packages/private-fixture" ? "0.0.0" : version);
+
 describe("validateFragmentPackages (release packages enum)", () => {
   test("cli, root (comma+space, mixed case 'CLI, Root') is valid and normalized lowercase", () => {
     const frag = parseFragment("mixed-case.md", `---
@@ -104,11 +115,6 @@ describe("syncRootDependencySpecs (hosted root manifest)", () => {
     const out = syncRootDependencySpecs(manifest("workspace:*"), "3.5.0");
     expect(out).toContain('"@mstar-harness/engine": "^3.5.0"');
     expect(out).toContain('"devDependencies": {\n    "@mstar-harness/commands": "workspace:*"\n  }');
-  });
-
-  test("leaves the internal commands devDependency workspace link untouched", () => {
-    const out = syncRootDependencySpecs(manifest("^3.4.0"), "3.5.0");
-    expect(out).toContain('"@mstar-harness/commands": "workspace:*"');
     expect(out).not.toContain('"@mstar-harness/commands": "^3.5.0"');
   });
 
@@ -154,13 +160,7 @@ describe("workspaceVersionsFromLockfile (lockfile workspace facts)", () => {
   });
 
   test("root range drift: match, mismatch, missing name, and an absent section", () => {
-    const lock = `{
-  "workspaces": {
-    "": { "name": "root", "dependencies": { "@mstar-harness/engine": "^1.0.2" } },
-    "packages/cli": { "version": "1.0.2" },
-  },
-}
-`;
+    const lock = lockfile(atVersion("1.0.2"), "^1.0.2");
     expect(lockfileRootRangeDrift(lock, { "@mstar-harness/engine": "^1.0.2" })).toEqual([]);
     expect(lockfileRootRangeDrift(lock, { "@mstar-harness/engine": "^1.0.1" })).toEqual([
       { name: "@mstar-harness/engine", expected: "^1.0.1", recorded: "^1.0.2" },
@@ -174,14 +174,7 @@ describe("workspaceVersionsFromLockfile (lockfile workspace facts)", () => {
   });
 
   test("drift lists only bumped workspaces whose recorded version differs", () => {
-    const lock = `{
-  "workspaces": {
-    "packages/engine": { "version": "1.0.1" },
-    "packages/cli": { "version": "1.0.2" },
-    "packages/private-fixture": { "version": "0.0.0" },
-  },
-}
-`;
+    const lock = lockfile((path) => (path === "packages/cli" ? "1.0.2" : path === "packages/private-fixture" ? "0.0.0" : "1.0.1"), "^1.0.2");
     const drift = lockfileWorkspaceDrift(lock, "1.0.2").map((d) => d.path);
     // Every released surface except the one recorded at the release version, and
     // never the private workspace that no release bumps.
@@ -192,17 +185,6 @@ describe("workspaceVersionsFromLockfile (lockfile workspace facts)", () => {
   });
 
   test("the release gate names every branch without reading files", () => {
-    const lock = (at: (path: string) => string, range: string) => `{
-  "workspaces": {
-    "": { "name": "root", "dependencies": { "@mstar-harness/engine": ${JSON.stringify(range)} } },
-${[...RELEASED_WORKSPACES, "packages/private-fixture"]
-  .map((path) => `    "${path}": { "version": ${JSON.stringify(at(path))} },`)
-  .join("\n")}
-  },
-}
-`;
-    const all = (version: string) => (path: string) => (path === "packages/private-fixture" ? "0.0.0" : version);
-
     expect(lockfileReleaseGate(undefined, "1.0.2", "v1.0.2")).toEqual({
       status: "skipped",
       lines: ["OK lockfile: none (skipped)"],
@@ -218,14 +200,14 @@ ${[...RELEASED_WORKSPACES, "packages/private-fixture"]
       ],
       recovery: expect.stringContaining("bun install --lockfile-only --force"),
     });
-    expect(lockfileReleaseGate(lock(all("1.0.2"), "^1.0.2"), "1.0.2", "v1.0.2")).toEqual({
+    expect(lockfileReleaseGate(lockfile(atVersion("1.0.2"), "^1.0.2"), "1.0.2", "v1.0.2")).toEqual({
       status: "ok",
       lines: [
         `OK lockfile: bun.lock (${RELEASED_WORKSPACES.length} released workspaces at 1.0.2, root ranges @mstar-harness/engine ^1.0.2)`,
       ],
     });
 
-    const workspaceDrift = lockfileReleaseGate(lock(all("1.0.1"), "^1.0.2"), "1.0.2", "v1.0.2");
+    const workspaceDrift = lockfileReleaseGate(lockfile(atVersion("1.0.1"), "^1.0.2"), "1.0.2", "v1.0.2");
     expect(workspaceDrift.status).toBe("drift");
     expect(workspaceDrift.lines).toHaveLength(RELEASED_WORKSPACES.length);
     expect(workspaceDrift.lines).toContain(
@@ -233,7 +215,7 @@ ${[...RELEASED_WORKSPACES, "packages/private-fixture"]
     );
     expect(workspaceDrift.lines.join("\n")).not.toContain("packages/private-fixture");
 
-    const rangeDrift = lockfileReleaseGate(lock(all("1.0.2"), "^1.0.1"), "1.0.2", "v1.0.2");
+    const rangeDrift = lockfileReleaseGate(lockfile(atVersion("1.0.2"), "^1.0.1"), "1.0.2", "v1.0.2");
     expect(rangeDrift).toEqual({
       status: "drift",
       lines: ["MISMATCH bun.lock root range (@mstar-harness/engine): expected ^1.0.2, lockfile has ^1.0.1"],
@@ -243,34 +225,29 @@ ${[...RELEASED_WORKSPACES, "packages/private-fixture"]
 });
 
 describe("syncLockfile (workspace versions)", () => {
-  /**
-   * One lockfile member per released workspace plus the never-bumped private, and a
-   * root `""` entry carrying the shipped engine range. `at(path)` returns the version
-   * to record; `range` returns the root range.
-   */
-  const lockfile = (at: (path: string) => string, range: string) =>
-    `{\n  "lockfileVersion": 2,\n  "configVersion": 1,\n  "workspaces": {\n    "": {\n      "name": "root",\n      "dependencies": {\n        "@mstar-harness/engine": ${JSON.stringify(range)},\n      },\n    },\n${[
-      ...RELEASED_WORKSPACES,
-      "packages/private-fixture",
-    ]
-      .map(
-        (path) =>
-          `    "${path}": {\n      "name": "@mstar-harness/${path.split("/").pop()}",\n      "version": ${JSON.stringify(at(path))},\n    },\n`,
-      )
-      .join("")}  },\n}\n`;
-  const atVersion = (version: string) => (path: string) => (path === "packages/private-fixture" ? "0.0.0" : version);
   /** Injected runner: no spawn, no network — it only decides what the sync sees. */
   const runner =
     (outcome: Partial<{ exitCode: number | null; signalCode: string | null; stdout: string; stderr: string }>) =>
     () => ({ exitCode: 0, signalCode: null, stdout: "", stderr: "", ...outcome });
   const dir = () => mkdtempSync(join(tmpdir(), "mstar-lockfile-"));
-
-  test("reports synced once every bumped workspace records the release version", async () => {
+  const withLockfile = async (
+    initial: string | undefined,
+    body: (tmp: string, lockPath: string) => Promise<void>,
+  ): Promise<void> => {
     const tmp = dir();
     try {
-      writeFileSync(join(tmp, "bun.lock"), lockfile(atVersion("1.0.1"), "^1.0.1"));
+      const lockPath = join(tmp, "bun.lock");
+      if (initial !== undefined) writeFileSync(lockPath, initial);
+      await body(tmp, lockPath);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  };
+
+  test("reports synced once every bumped workspace records the release version", async () => {
+    await withLockfile(lockfile(atVersion("1.0.1"), "^1.0.1"), async (tmp, lockPath) => {
       const result = await syncLockfile("1.0.2", tmp, () => {
-        writeFileSync(join(tmp, "bun.lock"), lockfile(atVersion("1.0.2"), "^1.0.2"));
+        writeFileSync(lockPath, lockfile(atVersion("1.0.2"), "^1.0.2"));
         return runner({})();
       });
       expect(result).toEqual({
@@ -279,72 +256,53 @@ describe("syncLockfile (workspace versions)", () => {
           `${RELEASED_WORKSPACES.length} released workspaces at 1.0.2, root ranges @mstar-harness/engine ^1.0.2`,
         ),
       });
-      const written = readFileSync(join(tmp, "bun.lock"), "utf8");
+      const written = readFileSync(lockPath, "utf8");
       expect(
         workspaceVersionsFromLockfile(written).every((e) => e.version === "1.0.2" || e.path === "packages/private-fixture"),
       ).toBe(true);
       expect(lockfileRootRangeDrift(written, { "@mstar-harness/engine": "^1.0.2" })).toEqual([]);
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
+    });
   });
 
   test("rejects when one bumped workspace still records the old version", async () => {
-    const tmp = dir();
-    try {
-      writeFileSync(join(tmp, "bun.lock"), lockfile(atVersion("1.0.1"), "^1.0.1"));
+    await withLockfile(lockfile(atVersion("1.0.1"), "^1.0.1"), async (tmp, lockPath) => {
       const stale = (path: string) => (path === "packages/engine" ? "1.0.1" : "1.0.2");
       await expect(
         syncLockfile("1.0.2", tmp, () => {
-          writeFileSync(join(tmp, "bun.lock"), lockfile(stale, "^1.0.2"));
+          writeFileSync(lockPath, lockfile(stale, "^1.0.2"));
           return runner({})();
         }),
       ).rejects.toThrow(/still records packages\/engine version 1\.0\.1: bun declined/);
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
+    });
   });
 
   test("rejects when bun exits 0 but nothing moved", async () => {
-    const tmp = dir();
-    try {
-      writeFileSync(join(tmp, "bun.lock"), lockfile(atVersion("1.0.1"), "^1.0.1"));
+    await withLockfile(lockfile(atVersion("1.0.1"), "^1.0.1"), async (tmp) => {
       await expect(syncLockfile("1.0.2", tmp, runner({}))).rejects.toThrow(/oven-sh\/bun#18906/);
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
+    });
   });
 
   test("rejects with the captured output when bun install exits non-zero", async () => {
-    const tmp = dir();
-    try {
-      writeFileSync(join(tmp, "bun.lock"), lockfile(atVersion("1.0.1"), "^1.0.1"));
+    await withLockfile(lockfile(atVersion("1.0.1"), "^1.0.1"), async (tmp) => {
       await expect(syncLockfile("1.0.2", tmp, runner({ exitCode: 3, stderr: "boom" }))).rejects.toThrow(
         /bun install --lockfile-only failed:\nboom/,
       );
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
+    });
   });
 
   test("names a signal kill that is not the configured timeout", async () => {
-    const tmp = dir();
-    try {
-      writeFileSync(join(tmp, "bun.lock"), lockfile(atVersion("1.0.1"), "^1.0.1"));
+    await withLockfile(lockfile(atVersion("1.0.1"), "^1.0.1"), async (tmp) => {
       await expect(syncLockfile("1.0.2", tmp, runner({ exitCode: null, signalCode: "SIGKILL" }))).rejects.toThrow(
         /failed \(did not exit normally: SIGKILL\):/,
       );
       await expect(syncLockfile("1.0.2", tmp, runner({ exitCode: null, signalCode: "SIGTERM" }))).rejects.toThrow(
         new RegExp(`failed \\(timed out after ${LOCKFILE_SYNC_TIMEOUT_MS}ms\\):`),
       );
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
+    });
   });
 
   test("skips a repo without a lockfile instead of creating one", async () => {
-    const tmp = dir();
-    try {
+    await withLockfile(undefined, async (tmp, lockPath) => {
       let spawned = false;
       const result = await syncLockfile("1.0.1", tmp, () => {
         spawned = true;
@@ -353,10 +311,8 @@ describe("syncLockfile (workspace versions)", () => {
       expect(result.status).toBe("skipped");
       expect(result.message).toContain("skipped");
       expect(spawned).toBe(false);
-      expect(existsSync(join(tmp, "bun.lock"))).toBe(false);
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
+      expect(existsSync(lockPath)).toBe(false);
+    });
   });
 
   /**
@@ -492,21 +448,20 @@ describe("bumpVersion (auto-bump, prerelease graduation)", () => {
 });
 
 describe("marketplace manifest surfaces (nested version locator)", () => {
+  const root = new URL("../", import.meta.url);
+  const rootVersion: string = JSON.parse(readFileSync(new URL("package.json", root), "utf8")).version;
+
   test("Qoder manifest participates in release version alignment", () => {
-    const root = new URL("../", import.meta.url);
     const manifest = JSON.parse(readFileSync(new URL(".qoder-plugin/plugin.json", root), "utf8"));
-    const version = JSON.parse(readFileSync(new URL("package.json", root), "utf8")).version;
-    expect(manifest.version).toBe(version);
+    expect(manifest.version).toBe(rootVersion);
     expect(VERSION_SURFACES.some((surface) => surface.path === ".qoder-plugin/plugin.json")).toBe(true);
     for (const component of [manifest.hooks, manifest.mcpServers]) {
       expect(existsSync(new URL(component, root))).toBe(true);
     }
   });
   test("Devin native manifest participates in release version alignment", () => {
-    const root = new URL("../", import.meta.url);
     const manifest = JSON.parse(readFileSync(new URL(".devin-plugin/plugin.json", root), "utf8"));
-    const version = JSON.parse(readFileSync(new URL("package.json", root), "utf8")).version;
-    expect(manifest.version).toBe(version);
+    expect(manifest.version).toBe(rootVersion);
     expect(VERSION_SURFACES.some((surface) => surface.path === ".devin-plugin/plugin.json")).toBe(true);
     expect(manifest.skills).toBe(JSON.parse(readFileSync(new URL(".kimi-plugin/plugin.json", root), "utf8")).skills);
     expect(manifest.mcpServers["morning-star"].args).toContain("mcp");

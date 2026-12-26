@@ -1,10 +1,3 @@
-/**
- * scripts/skill-eval/compare.test.ts — same-configuration run-directory comparison.
- *
- * SYNTHETIC report documents only: every fixture below is an in-memory
- * report.json, so these cases prove comparison identity and delta semantics
- * and never claim a real model run.
- */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -164,14 +157,19 @@ function runCompare(baseline: EvalReport, candidate: EvalReport) {
   });
 }
 
+function ok(result: CompareResult): Extract<CompareResult, { ok: true }> {
+  if (!result.ok) throw new Error(`expected a comparable result, got ${result.reason === "refusal" ? result.refusal : result.mismatches.map((m) => m.field).join(", ")}`);
+  return result;
+}
+
 function expectMismatches(result: CompareResult, fields: string[]) {
   if (result.ok) throw new Error("expected a mismatch result, got a match");
   if (result.reason === "refusal") throw new Error(`expected a mismatch result, got a refusal: ${result.refusal}`);
   expect(result.mismatches.map((m) => m.field)).toEqual(fields);
   return result.mismatches;
 }
-
 /** Clone each recorded repeat into `repeats` fully recorded repeats per arm. see scripts/skill-eval/README.md */
+
 function withRecordedRepeats(report: EvalReport, repeats: number): EvalReport {
   const base = report.units.filter((row) => row.repeat === 1);
   report.units = [];
@@ -214,7 +212,6 @@ describe("comparison identity", () => {
     { field: "request.variants", mutate: (r) => void (r.request.variants = ["baseline"]) },
     { field: "requestedUnitIds", mutate: (r) => void (r.units[0]!.unitId = "case-z/baseline/1") },
   ];
-
   for (const { field, mutate, digest } of drifts) {
     test(`refuses a mismatched ${field}`, () => {
       const candidate = structuredClone(reportFor());
@@ -242,9 +239,7 @@ describe("comparison identity", () => {
     candidate.manifestHash = "other-manifest-hash";
     candidate.manifest.requestedModelReason = "other requested reason";
     candidate.manifest.observedModelReason = "other observed reason";
-    const result = runCompare(reportFor(), candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(reportFor(), candidate));
     expect(result.metrics.totalTokens.delta).toBe(0);
   });
 
@@ -252,6 +247,7 @@ describe("comparison identity", () => {
     const candidate = structuredClone(reportFor());
     candidate.units.reverse();
     candidate.request.variants.reverse();
+
     expect(runCompare(reportFor(), candidate).ok).toBe(true);
   });
 });
@@ -260,7 +256,6 @@ describe("effective cohort identity", () => {
   function authoredManifest(): EvalManifest {
     return JSON.parse(readFileSync(join(import.meta.dir, "bounded-resolution.manifest.json"), "utf8")) as EvalManifest;
   }
-
   function reportFromDerived(
     authored: EvalManifest,
     fixtures: Readonly<Record<string, Readonly<Record<string, string>>>> = DERIVED_FIXTURES,
@@ -274,7 +269,6 @@ describe("effective cohort identity", () => {
     }).casesHash;
     return report;
   }
-
   function authoredWithEditedPrompt(): EvalManifest {
     const edited = authoredManifest();
     edited.cases.find((c) => c.id === DERIVED_CASE_ID)!.prompt += " (edited)";
@@ -315,11 +309,7 @@ describe("metric deltas", () => {
     candidate.toolSchemaBytes = { bytes: 2048, basis: "mcp-folded-family-tools" };
     candidate.latencyP75Ms = 800;
     candidate.grades = { pass: 3, fail: 0, unverified: 1, infrastructure_error: 0, pending: 0 };
-
-    const result = runCompare(reportFor(), candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-
+    const result = ok(runCompare(reportFor(), candidate));
     expect(result.metrics.totalTokens).toEqual({ baseline: 150, candidate: 300, delta: 150, ratio: 2, reason: null });
     expect(result.metrics.inputTokens).toEqual({ baseline: 100, candidate: 200, delta: 100, ratio: 2, reason: null });
     expect(result.metrics.cachedInputTokens).toEqual({ baseline: 20, candidate: 30, delta: 10, ratio: 1.5, reason: null });
@@ -336,7 +326,6 @@ describe("metric deltas", () => {
     expect(result.metrics.closureBytes).toEqual({ baseline: 320, candidate: 330, delta: 10, ratio: 1.03125, reason: null });
     expect(result.metrics.toolSchemaBytes).toEqual({ baseline: 4096, candidate: 2048, delta: -2048, ratio: 0.5, reason: null });
     expect(result.metrics.latencyP75Ms).toEqual({ baseline: 1000, candidate: 800, delta: -200, ratio: 0.8, reason: null });
-
     expect(result.grades.pass).toEqual({ baseline: 2, candidate: 3, delta: 1, ratio: 1.5, reason: null });
     expect(result.grades.fail).toEqual({ baseline: 1, candidate: 0, delta: -1, ratio: 0, reason: null });
     expect(result.grades.unverified).toEqual({ baseline: 1, candidate: 1, delta: 0, ratio: 1, reason: null });
@@ -351,10 +340,7 @@ describe("metric deltas", () => {
     baseline.closureBytes = { byVariant: { baseline: 120, candidate: 200, minimal: 0 } };
     const candidate = structuredClone(baseline);
     candidate.closureBytes = { byVariant: { baseline: 9000, candidate: 12000, minimal: 0 } };
-
-    const result = runCompare(baseline, candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(baseline, candidate));
     expect(result.metrics.closureBytes.baseline).toBe(0);
     expect(result.metrics.closureBytes.candidate).toBe(0);
     expect(result.metrics.closureBytes.delta).toBe(0);
@@ -363,9 +349,7 @@ describe("metric deltas", () => {
   test("keeps a missing requested closure measurement distinct from zero", () => {
     const baseline = reportFor();
     baseline.closureBytes = { byVariant: { baseline: 120 } };
-    const result = runCompare(baseline, reportFor());
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(baseline, reportFor()));
     expect(result.metrics.closureBytes.baseline).toBeNull();
     expect(result.metrics.closureBytes.delta).toBeNull();
     expect(result.metrics.closureBytes.reason).toContain("candidate");
@@ -381,14 +365,9 @@ describe("metric deltas", () => {
     baseline.outcomes = { success: 0, refusal: 0, unknown: 0 };
     baseline.closureBytes = { byVariant: {} };
     baseline.units = [];
-
     const candidate = structuredClone(baseline);
     candidate.usage.totalReason = "candidate usage is incomplete";
-
-    const result = runCompare(baseline, candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-
+    const result = ok(runCompare(baseline, candidate));
     expect(result.metrics.totalTokens.baseline).toBeNull();
     expect(result.metrics.totalTokens.candidate).toBeNull();
     expect(result.metrics.totalTokens.delta).toBeNull();
@@ -406,9 +385,7 @@ describe("metric deltas", () => {
     const candidate = structuredClone(reportFor());
     candidate.usage.totals = null;
     candidate.usage.totalReason = "candidate usage is incomplete";
-    const result = runCompare(reportFor(), candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(reportFor(), candidate));
     expect(result.metrics.totalTokens.baseline).toBe(150);
     expect(result.metrics.totalTokens.candidate).toBeNull();
     expect(result.metrics.totalTokens.delta).toBeNull();
@@ -426,9 +403,7 @@ describe("metric deltas", () => {
     };
     baseline.grades = { pass: 0, fail: 0, unverified: 0, infrastructure_error: 0, pending: 0 };
     const candidate = structuredClone(reportFor());
-    const result = runCompare(baseline, candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(baseline, candidate));
     expect(result.metrics.totalTokens).toEqual({ baseline: 0, candidate: 150, delta: 150, ratio: null, reason: "ratio is null because the baseline value is zero" });
     expect(result.grades.pass.baseline).toBe(0);
     expect(result.grades.pass.ratio).toBeNull();
@@ -440,10 +415,11 @@ describe("report reading", () => {
   test("refuses a unit row without a delegation object or with a malformed call count", () => {
     const missing = reportFor();
     delete (missing.units[0] as Partial<ReportUnitRow>).delegation;
-    expect(() => runCompare(missing, reportFor())).toThrow(/delegation/);
 
+    expect(() => runCompare(missing, reportFor())).toThrow(/delegation/);
     const malformed = reportFor();
     malformed.units[0]!.delegation = { reviewCalls: "two", subagentCalls: 0, reason: null } as unknown as ReportUnitRow["delegation"];
+
     expect(() => runCompare(malformed, reportFor())).toThrow(/reviewCalls/);
   });
 
@@ -476,6 +452,7 @@ describe("report reading", () => {
   test("refuses a report whose request carries no case selection identity", () => {
     const baseline = reportFor();
     delete (baseline.request as Partial<EvalReport["request"]>).caseIds;
+
     expect(() => runCompare(baseline, reportFor())).toThrow(/request\.caseIds is not a string array/);
   });
 
@@ -521,6 +498,7 @@ describe("report reading", () => {
     for (const { label, mutate, expected } of cases) {
       const baseline = reportFor();
       mutate(baseline);
+
       expect(() => runCompare(baseline, reportFor()), label).toThrow(expected);
     }
   });
@@ -529,6 +507,7 @@ describe("report reading", () => {
     for (const field of ["caseId", "caseSplit", "repeat"] as const) {
       const baseline = reportFor();
       delete (baseline.units[0] as Partial<ReportUnitRow>)[field];
+
       expect(() => runCompare(baseline, reportFor())).toThrow(new RegExp(`units contains a row without .* ${field}$`));
     }
   });
@@ -559,15 +538,12 @@ describe("finding and sampling disclosure", () => {
     const baseline = declaredReport();
     const candidate = structuredClone(baseline);
     candidate.manifest.evaluation = { ...candidate.manifest.evaluation!, findingId: "f-2-other" };
-
     const result = runCompare(baseline, candidate);
     expectMismatches(result, ["manifest.evaluation.findingId"]);
   });
 
   test("discloses insufficient sampling for one repeat per arm", () => {
-    const result = runCompare(declaredReport(), declaredReport());
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(declaredReport(), declaredReport()));
     expect(result.sampling.baselineRepeats).toBe(1);
     expect(result.sampling.baselineRequestedRepeats).toBe(1);
     expect(result.sampling.sufficient).toBe(false);
@@ -576,9 +552,7 @@ describe("finding and sampling disclosure", () => {
   });
 
   test("treats three recorded repeats per arm as sufficient", () => {
-    const result = runCompare(withRecordedRepeats(declaredReport(), 3), withRecordedRepeats(declaredReport(), 3));
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(withRecordedRepeats(declaredReport(), 3), withRecordedRepeats(declaredReport(), 3)));
     expect(result.sampling.baselineRepeats).toBe(3);
     expect(result.sampling.candidateRepeats).toBe(3);
     expect(result.sampling.sufficient).toBe(true);
@@ -597,10 +571,7 @@ describe("finding and sampling disclosure", () => {
       recordedUnits: kept,
       pendingUnits: candidate.units.length - kept,
     };
-
-    const result = runCompare(baseline, candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(baseline, candidate));
     expect(result.sampling.baselineRepeats).toBe(3);
     expect(result.sampling.candidateRepeats).toBe(1);
     expect(result.sampling.candidateRequestedRepeats).toBe(3);
@@ -613,10 +584,7 @@ describe("finding and sampling disclosure", () => {
     const candidate = withRecordedRepeats(declaredReport(), 3);
     baseline.request.repeats = 4;
     candidate.request.repeats = 4;
-
-    const result = runCompare(baseline, candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(baseline, candidate));
     expect(result.sampling.baselineRepeats).toBe(3);
     expect(result.sampling.candidateRepeats).toBe(3);
     expect(result.sampling.baselineRequestedRepeats).toBe(4);
@@ -630,7 +598,6 @@ describe("held-out boundary", () => {
     const baseline = declaredReport();
     baseline.manifest.evaluation = { ...baseline.manifest.evaluation!, heldOutCaseIds: ["case-a"] };
     const candidate = structuredClone(baseline);
-
     const result = runCompare(baseline, candidate);
     expect(result.ok).toBe(false);
     if (result.ok || result.reason !== "refusal") return;
@@ -642,26 +609,19 @@ describe("held-out boundary", () => {
     const baseline = declaredReport();
     baseline.manifest.evaluation = { ...baseline.manifest.evaluation!, heldOutCaseIds: ["case-a", "case-b"] };
     const candidate = structuredClone(baseline);
-
-    const result = runCompare(baseline, candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(baseline, candidate));
     expect(result.heldOut.boundary).toBe("heldout");
     expect(result.heldOut.leakedCaseIds).toEqual([]);
   });
 
   test("classifies a cohort-only run as tuning", () => {
-    const result = runCompare(declaredReport(), declaredReport());
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(declaredReport(), declaredReport()));
     expect(result.heldOut.boundary).toBe("tuning");
     expect(result.heldOut.limitation).toBeNull();
   });
 
   test("discloses an undeclared boundary when no ablation document is recorded", () => {
-    const result = runCompare(reportFor(), reportFor());
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(reportFor(), reportFor()));
     expect(result.heldOut.boundary).toBe("undeclared");
     expect(result.heldOut.limitation).toContain("cannot be verified");
   });
@@ -675,10 +635,7 @@ describe("observed and static evidence", () => {
     const candidate = structuredClone(baseline);
     candidate.units[0]!.delegation = { reviewCalls: 3, subagentCalls: 4, reason: null };
     candidate.units[1]!.delegation = { reviewCalls: 1, subagentCalls: 2, reason: null };
-
-    const result = runCompare(baseline, candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(baseline, candidate));
     expect(result.metrics.reviewCalls).toEqual({ baseline: 1, candidate: 4, delta: 3, ratio: 4, reason: null });
     expect(result.metrics.subagentCalls).toEqual({ baseline: 3, candidate: 6, delta: 3, ratio: 2, reason: null });
     expect(result.evidence.reviewCalls).toBe("observed");
@@ -696,10 +653,7 @@ describe("observed and static evidence", () => {
       boundaryViolations: 2,
       reasons: { resultBytes: null, truncatedCalls: null, boundaryViolations: null },
     };
-
-    const result = runCompare(baseline, candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(baseline, candidate));
     expect(result.metrics.selectionErrors).toEqual({ baseline: 1, candidate: 3, delta: 2, ratio: 3, reason: null });
     expect(result.metrics.repeatedCalls).toEqual({ baseline: 2, candidate: 1, delta: -1, ratio: 0.5, reason: null });
     expect(result.metrics.maxResultBytes).toEqual({ baseline: 1000, candidate: 2000, delta: 1000, ratio: 2, reason: null });
@@ -734,6 +688,7 @@ describe("observed and static evidence", () => {
     for (const { mutate, expected } of cases) {
       const baseline = reportFor();
       mutate(baseline);
+
       expect(() => runCompare(baseline, reportFor())).toThrow(expected);
     }
   });
@@ -743,10 +698,7 @@ describe("observed and static evidence", () => {
     baseline.units[0]!.delegation = { reviewCalls: null, subagentCalls: null, reason: "baseline shape undeclared" };
     const candidate = structuredClone(baseline);
     candidate.units[0]!.delegation = { reviewCalls: null, subagentCalls: null, reason: "candidate shape undeclared" };
-
-    const result = runCompare(baseline, candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(baseline, candidate));
     expect(result.metrics.reviewCalls.delta).toBeNull();
     expect(result.metrics.reviewCalls.reason).toContain("baseline shape undeclared");
     expect(result.metrics.reviewCalls.reason).toContain("candidate shape undeclared");
@@ -754,9 +706,7 @@ describe("observed and static evidence", () => {
   });
 
   test("labels static surface bytes separately from observed behavior", () => {
-    const result = runCompare(reportFor(), reportFor());
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(reportFor(), reportFor()));
     expect(result.evidence.closureBytes).toBe("static");
     expect(result.evidence.toolSchemaBytes).toBe("static");
     expect(result.evidence.totalTokens).toBe("observed");
@@ -779,10 +729,7 @@ describe("observed and static evidence", () => {
       { unitId: "case-c/candidate/1", reason: "check-a" },
     ];
     candidate.limits.resume = { attempted: 2, succeeded: 2, skippedVerifiedUnits: null };
-
-    const result = runCompare(baseline, candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(baseline, candidate));
     expect(result.metrics.capFrequency).toEqual({
       baseline: 0,
       candidate: 0.25,
@@ -790,6 +737,7 @@ describe("observed and static evidence", () => {
       ratio: null,
       reason: "ratio is null because the baseline value is zero",
     });
+
     expect(result.metrics.prematureStops).toEqual({
       baseline: 0,
       candidate: 2,
@@ -797,6 +745,7 @@ describe("observed and static evidence", () => {
       ratio: null,
       reason: "ratio is null because the baseline value is zero",
     });
+
     expect(result.metrics.resumeSuccess).toEqual({ baseline: 0.5, candidate: 1, delta: 0.5, ratio: 2, reason: null });
     expect(result.metrics.cappedUnits.baseline).toBeNull();
     expect(result.metrics.cappedUnits.candidate).toBeNull();
@@ -816,10 +765,7 @@ describe("observed and static evidence", () => {
       resume: "resume accounting unobserved",
     };
     candidate.limits.resume = null;
-
-    const result = runCompare(baseline, candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(baseline, candidate));
     expect(result.metrics.resumeSuccess.baseline).toBeNull();
     expect(result.metrics.resumeSuccess.reason).toContain(NO_RESUME_ATTEMPTED_REASON);
     expect(result.metrics.capFrequency.candidate).toBeNull();
@@ -835,10 +781,7 @@ describe("observed and static evidence", () => {
     const candidate = structuredClone(baseline);
     candidate.protectedRisk = { units: 1, nonPassUnits: 1, nonPassUnitIds: ["case-a/candidate/1"] };
     candidate.caps = { timedOutTurns: 1, timedOutUnitIds: ["case-b/candidate/1"] };
-
-    const result = runCompare(baseline, candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(baseline, candidate));
     expect(result.metrics.protectedRiskNonPass.baseline).toBe(0);
     expect(result.metrics.protectedRiskNonPass.candidate).toBe(1);
     expect(result.metrics.protectedRiskNonPass.delta).toBe(1);
@@ -856,10 +799,7 @@ describe("observed and static evidence", () => {
     baseline.usage.totals = null;
     baseline.usage.totalReason = "usage basis is unknown; totals are not attributable";
     const candidate = structuredClone(baseline);
-
-    const result = runCompare(baseline, candidate);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(baseline, candidate));
     expect(result.metrics.totalTokens.baseline).toBeNull();
     expect(result.metrics.totalTokens.candidate).toBeNull();
     expect(result.metrics.totalTokens.reason).toContain("not attributable");
@@ -867,9 +807,7 @@ describe("observed and static evidence", () => {
   });
 
   test("keeps child usage null with its named limitation on both arms", () => {
-    const result = runCompare(reportFor(), reportFor());
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = ok(runCompare(reportFor(), reportFor()));
     expect(result.metrics.childTokens.baseline).toBeNull();
     expect(result.metrics.childTokens.candidate).toBeNull();
     expect(result.metrics.childTokens.delta).toBeNull();
@@ -917,7 +855,6 @@ describe("evaluation identity", () => {
       mutate: (report) => void (report.manifest.evaluation!.heldOutCaseIds = ["case-other"]),
     },
   ];
-
   for (const { field, mutate } of drifts) {
     test(`refuses a mismatched ${field}`, () => {
       const candidate = structuredClone(declaredReport());
@@ -948,7 +885,6 @@ describe("evaluation identity", () => {
     const baseline = declaredReport();
     baseline.units[0]!.caseSplit = "heldout";
     const candidate = structuredClone(baseline);
-
     const result = runCompare(baseline, candidate);
     expect(result.ok).toBe(false);
     if (result.ok || result.reason !== "refusal") return;

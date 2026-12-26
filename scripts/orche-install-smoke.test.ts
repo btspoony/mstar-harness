@@ -28,12 +28,16 @@ type Resolution =
 
 type Row = { condition: string; page: string };
 
-/** Installs the skill into a bare project directory and returns the skill root.
- *  see skills/orche/SKILL.md */
-function installPack(): { project: string; pack: string } {
+/** see skills/orche/SKILL.md */
+async function withPack<T>(body: (pack: string) => T | Promise<T>): Promise<T> {
   const project = mkdtempSync(join(tmpdir(), "orche-install-"));
-  cpSync(join(ROOT, "skills", PACK), join(project, "skills", PACK), { recursive: true });
-  return { project, pack: join(project, "skills", PACK) };
+  const pack = join(project, "skills", PACK);
+  cpSync(join(ROOT, "skills", PACK), pack, { recursive: true });
+  try {
+    return await body(pack);
+  } finally {
+    rmSync(project, { recursive: true, force: true });
+  }
 }
 
 /** Body of `## <heading>` up to the next `## ` heading; empty when the heading is absent.
@@ -114,9 +118,8 @@ function resolveStartup(pack: string, signal: string): Resolution {
 }
 
 describe("orche installed Layer 0 thin-entry contract", () => {
-  test("the card has no legacy Closure line and declares Entry, References and Missing channel", () => {
-    const { project, pack } = installPack();
-    try {
+  test("the card has no legacy Closure line and declares Entry, References and Missing channel", async () => {
+    await withPack((pack) => {
       const card = readFileSync(join(pack, "SKILL.md"), "utf8");
       expect(card).not.toContain("Closure:");
       expect(sectionBody(card, "## Entry")).toMatch(/- Boot: cold start loads only `skills\/orche\/SKILL\.md`/);
@@ -128,26 +131,20 @@ describe("orche installed Layer 0 thin-entry contract", () => {
       expect(stated).toMatch(/\bpm\b/);
       expect(stated).toMatch(/\bmgr\b/);
       expect(stated).toMatch(/\bOwner\b/);
-    } finally {
-      rmSync(project, { recursive: true, force: true });
-    }
+    });
   });
 
-  test("cold-start assets name none of core, roles or host", () => {
-    const { project, pack } = installPack();
-    try {
+  test("cold-start assets name none of core, roles or host", async () => {
+    await withPack((pack) => {
       expect(coldStartDependencies(pack)).toEqual([]);
       const card = readFileSync(join(pack, "SKILL.md"), "utf8");
       writeFileSync(join(pack, "SKILL.md"), `${card}\nAlso load \`mstar-harness-core\` first.\n`);
       expect(coldStartDependencies(pack)).toEqual([{ file: "SKILL.md", topic: "mstar-harness-core" }]);
-    } finally {
-      rmSync(project, { recursive: true, force: true });
-    }
+    });
   });
 
-  test("each host signal resolves the card and references/channel.md", () => {
-    const { project, pack } = installPack();
-    try {
+  test("each host signal resolves the card and references/channel.md", async () => {
+    await withPack((pack) => {
       const routes = hostRoutes(readFileSync(join(pack, "SKILL.md"), "utf8"));
       expect(routes.size).toBeGreaterThan(0);
       for (const [signal, page] of routes) {
@@ -157,14 +154,11 @@ describe("orche installed Layer 0 thin-entry contract", () => {
         if (resolution.status !== "ok") continue;
         expect(resolution.loaded).toEqual(["SKILL.md", "references/channel.md"]);
       }
-    } finally {
-      rmSync(project, { recursive: true, force: true });
-    }
+    });
   });
 
-  test("a missing referenced page blocks startup with the named refusal and a recovery", () => {
-    const { project, pack } = installPack();
-    try {
+  test("a missing referenced page blocks startup with the named refusal and a recovery", async () => {
+    await withPack((pack) => {
       const [signal = "", page = ""] = [...hostRoutes(readFileSync(join(pack, "SKILL.md"), "utf8"))][0] ?? [];
       rmSync(join(pack, page));
       const resolution = resolveStartup(pack, signal);
@@ -174,14 +168,11 @@ describe("orche installed Layer 0 thin-entry contract", () => {
       expect(resolution.reason).toContain(signal.replace("host-", ""));
       expect(resolution.recovery).not.toBeNull();
       expect(resolution.recovery).toMatch(/\b(pm|mgr|Owner)\b/);
-    } finally {
-      rmSync(project, { recursive: true, force: true });
-    }
+    });
   });
 
-  test("a dangling References route blocks startup instead of being skipped", () => {
-    const { project, pack } = installPack();
-    try {
+  test("a dangling References route blocks startup instead of being skipped", async () => {
+    await withPack((pack) => {
       const card = readFileSync(join(pack, "SKILL.md"), "utf8");
       const [signal = "", page = ""] = [...hostRoutes(card)][0] ?? [];
       writeFileSync(join(pack, "SKILL.md"), card.replace(`| \`${page}\` |`, "| `references/absent.md` |"));
@@ -190,8 +181,6 @@ describe("orche installed Layer 0 thin-entry contract", () => {
       if (resolution.status !== "blocked") return;
       expect(resolution.reason).toContain("orche: missing channel");
       expect(resolution.recovery).not.toBeNull();
-    } finally {
-      rmSync(project, { recursive: true, force: true });
-    }
+    });
   });
 });

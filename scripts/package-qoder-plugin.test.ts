@@ -10,6 +10,10 @@ import { FOREIGN_HOST_NAME_RE, FOREIGN_HOST_REFERENCE_RE, FOREIGN_HOST_SENSITIVE
 
 const root = resolve(import.meta.dir, "..");
 
+function runShellHook(command: string, cwd: string, env: NodeJS.ProcessEnv, input: unknown) {
+  return spawnSync("sh", ["-c", command], { cwd, env, input: JSON.stringify(input), encoding: "utf8" });
+}
+
 describe("Qoder release package", () => {
   test("ships the Qoder plugin and its runtime resources without other host packages", () => {
     const temp = mkdtempSync(join(tmpdir(), "mstar-qoder-package-"));
@@ -20,10 +24,9 @@ describe("Qoder release package", () => {
       const entries = execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" }).split("\n").filter(Boolean);
       const unpacked = join(temp, "unpacked");
       execFileSync("unzip", ["-q", archive, "-d", unpacked]);
-      expect(entries).toContain(".qoder-plugin/plugin.json");
-      expect(entries).toContain("README.md");
-      expect(entries).toContain("skills/orche/SKILL.md");
-      expect(entries).toContain("skills/orche/references/channel.md");
+      for (const path of [".qoder-plugin/plugin.json", "README.md", "skills/orche/SKILL.md", "skills/orche/references/channel.md"]) {
+        expect(entries).toContain(path);
+      }
       for (const forbidden of [".git/", "node_modules/", ".zcode-plugin/", ".cursor-plugin/", ".claude-plugin/", "hooks/", "packages/", "scripts/"]) {
         expect(entries.some((entry) => entry.startsWith(forbidden))).toBe(false);
       }
@@ -65,11 +68,10 @@ describe("Qoder release package", () => {
       const bashHook = hooks.hooks.PreToolUse.find((group: { matcher?: string }) => group.matcher === "Bash").hooks[0];
       const env = { ...process.env, QODER_PLUGIN_ROOT: unpacked };
       delete env.MSTAR_BRANCH_GUARD;
-      const result = spawnSync("sh", ["-c", bashHook.command], {
+      const result = runShellHook(bashHook.command, cwd, env, {
         cwd,
-        env,
-        input: JSON.stringify({ cwd, tool_name: "Bash", tool_input: { command: "git push --force origin main" } }),
-        encoding: "utf8",
+        tool_name: "Bash",
+        tool_input: { command: "git push --force origin main" },
       });
       expect(result.status).toBe(0);
       expect(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision).toBe("deny");
@@ -78,29 +80,24 @@ describe("Qoder release package", () => {
       writeFileSync(join(harness, "status.json"), JSON.stringify({ workflows: [] }));
       const preload = join(temp, "older-node.cjs");
       writeFileSync(preload, 'Object.defineProperty(process.versions, "node", { value: "0.0.0" });');
-      const writeInput = JSON.stringify({
+      const writeInput = {
         cwd,
         tool_name: "Write",
         tool_input: { file_path: join(harness, "status.json"), content: JSON.stringify({ version: 2, updated_at: "2026-12-17", workflows: [] }) },
-      });
+      };
       const writeGroup = hooks.hooks.PreToolUse.find((group: { matcher?: string }) => group.matcher === "Write|Edit");
       const writeHook = writeGroup.hooks[0].command;
       const nodeEnv = { ...process.env, QODER_PLUGIN_ROOT: unpacked };
       delete nodeEnv.NODE_OPTIONS;
       delete nodeEnv.MSTAR_WRITE_GATE;
-      const normal = spawnSync("sh", ["-c", writeHook], { cwd, env: nodeEnv, input: writeInput, encoding: "utf8" });
+      const normal = runShellHook(writeHook, cwd, nodeEnv, writeInput);
       expect(normal.stderr).not.toContain("runtime version floor is uncheckable");
-      const older = spawnSync("sh", ["-c", writeHook], { cwd, env: { ...nodeEnv, NODE_OPTIONS: `--require="${preload}"` }, input: writeInput, encoding: "utf8" });
+      const older = runShellHook(writeHook, cwd, { ...nodeEnv, NODE_OPTIONS: `--require="${preload}"` }, writeInput);
       expect(older.status).toBe(2);
       expect(older.stderr).toContain("store.runtime-unsupported");
       expect(older.stderr).not.toContain("runtime version floor is uncheckable");
       const sessionHook = hooks.hooks.SessionStart[0].hooks[0].command;
-      const session = spawnSync("sh", ["-c", sessionHook], {
-        cwd,
-        env: nodeEnv,
-        input: JSON.stringify({ cwd, hook_event_name: "SessionStart" }),
-        encoding: "utf8",
-      });
+      const session = runShellHook(sessionHook, cwd, nodeEnv, { cwd, hook_event_name: "SessionStart" });
       expect(session.status).toBe(0);
       const sessionContext = JSON.parse(session.stdout).hookSpecificOutput.additionalContext;
       expect(sessionContext).toContain("mstar-harness-core");
@@ -114,11 +111,9 @@ describe("Qoder release package", () => {
       expect(hostSkill).toContain("mstar host detect --signals qoder");
       expect(hostSkill).not.toContain("doctor --target qoder");
       expect(hostSkill).not.toContain("references/hosts/zcode.md");
-      expect(existsSync(join(hostRoot, "references/hosts/qoder.md"))).toBe(true);
-      expect(existsSync(join(hostRoot, "references/capability-protocol.md"))).toBe(true);
-      expect(existsSync(join(hostRoot, "references/enforcement-matrix.md"))).toBe(true);
-      expect(existsSync(join(hostRoot, "references/run-origin-disclosure.md"))).toBe(true);
-      expect(existsSync(join(hostRoot, "references/plan-mode-bridge.md"))).toBe(true);
+      for (const ref of ["references/hosts/qoder.md", "references/capability-protocol.md", "references/enforcement-matrix.md", "references/run-origin-disclosure.md", "references/plan-mode-bridge.md"]) {
+        expect(existsSync(join(hostRoot, ref))).toBe(true);
+      }
       expect(existsSync(join(hostRoot, "references/hosts/zcode.md"))).toBe(false);
       expect(hostSkill).not.toContain("<host>");
       const referencedPaths = Array.from(hostSkill.matchAll(/(?:[\w-]+\/)?references\/(?:hosts\/)?[\w.-]+\.md/g), (match) => match[0]);
@@ -191,15 +186,19 @@ describe("Qoder release package", () => {
     for (const file of ["skills/demo/.env.production", "skills/demo/node_modules/index.js", "skills/demo/secrets.env", "skills/demo/secrets/token.json", "skills/demo/credentials.json", "skills/demo/id_rsa", "skills/demo/private.pem", "skills/demo/debug.log", "skills/mstar-host/references/zcode.md"]) {
       expect(isQoderSharedFile(file)).toBe(false);
     }
-    expect(isQoderSharedFile("skills/orche/SKILL.md")).toBe(true);
-    expect(isQoderSharedFile("skills/orche/references/channel.md")).toBe(true);
-    expect(isQoderSharedFile("skills/mstar-host/references/hosts/qoder.md")).toBe(true);
-    expect(isQoderSharedFile("skills/mstar-host/references/capability-protocol.md")).toBe(true);
-    expect(isQoderSharedFile("skills/mstar-host/references/enforcement-matrix.md")).toBe(true);
-    expect(isQoderSharedFile("skills/mstar-host/references/run-origin-disclosure.md")).toBe(true);
+    for (const file of [
+      "skills/orche/SKILL.md",
+      "skills/orche/references/channel.md",
+      "skills/mstar-host/references/hosts/qoder.md",
+      "skills/mstar-host/references/capability-protocol.md",
+      "skills/mstar-host/references/enforcement-matrix.md",
+      "skills/mstar-host/references/run-origin-disclosure.md",
+      "skills/mstar-host/references/plan-mode-bridge.md",
+      "skills/demo/references/guide.md",
+    ]) {
+      expect(isQoderSharedFile(file)).toBe(true);
+    }
     expect(isQoderSharedFile("skills/mstar-host/references/hosts/zcode.md")).toBe(false);
-    expect(isQoderSharedFile("skills/mstar-host/references/plan-mode-bridge.md")).toBe(true);
-    expect(isQoderSharedFile("skills/demo/references/guide.md")).toBe(true);
   });
 
   test("hook catalog derives from HOOK_ENTRIES without a duplicate manual git-guard entry", () => {
@@ -229,51 +228,36 @@ describe("Qoder release package", () => {
     expect(() => qoderCapabilityProtocol("# Wrong\n")).toThrow(/no longer matches/);
     expect(() => qoderEnforcementMatrix("# Matrix\n\n| Host / Surface |\n")).toThrow(/no longer matches/);
     expect(() => qoderRunOriginDisclosure("# Origin\n\n| Entry |\n")).toThrow(/no longer matches/);
-    const filteredProtocol = qoderSkillDocument(
-      "skills/mstar-host/references/capability-protocol.md",
-      readFileSync(join(root, "skills/mstar-host/references/capability-protocol.md"), "utf8"),
-    );
-    expect(filteredProtocol).toContain("## Command text fallback");
-    expect(filteredProtocol).toContain("references/hosts/qoder.md");
-    expect(filteredProtocol).toContain("Prefer the live host-native invoke tool (`Agent`) for leaf seats, overriding external mux/terminal hints");
-    expect(filteredProtocol).toContain("standalone long-lived/cross-session run is required");
-    expect(filteredProtocol).toContain("return `Blocked` only when neither exists");
-    expect(filteredProtocol).not.toContain("<host>");
-    expect(filteredProtocol).not.toContain("`dsh`");
-    expect(filteredProtocol).not.toContain("SwitchMode");
-    const filteredMatrix = qoderSkillDocument(
-      "skills/mstar-host/references/enforcement-matrix.md",
-      readFileSync(join(root, "skills/mstar-host/references/enforcement-matrix.md"), "utf8"),
-    );
-    expect(filteredMatrix).toContain("`qoder`");
-    expect(filteredMatrix).toContain("mstar-verify-stop.mjs");
+    const project = (file: string) => qoderSkillDocument(file, readFileSync(join(root, file), "utf8"));
+    const filteredProtocol = project("skills/mstar-host/references/capability-protocol.md");
+    for (const text of [
+      "## Command text fallback",
+      "references/hosts/qoder.md",
+      "Prefer the live host-native invoke tool (`Agent`) for leaf seats, overriding external mux/terminal hints",
+      "standalone long-lived/cross-session run is required",
+      "return `Blocked` only when neither exists",
+    ]) {
+      expect(filteredProtocol).toContain(text);
+    }
+    for (const text of ["<host>", "`dsh`", "SwitchMode"]) expect(filteredProtocol).not.toContain(text);
+    const filteredMatrix = project("skills/mstar-host/references/enforcement-matrix.md");
+    for (const text of ["`qoder`", "mstar-verify-stop.mjs"]) expect(filteredMatrix).toContain(text);
     expect(filteredMatrix).not.toContain("`zcode`");
-    const filteredOrigin = qoderSkillDocument(
-      "skills/mstar-host/references/run-origin-disclosure.md",
-      readFileSync(join(root, "skills/mstar-host/references/run-origin-disclosure.md"), "utf8"),
-    );
-    expect(filteredOrigin).toContain("`qoder`");
-    expect(filteredOrigin).toContain("CLI child");
+    const filteredOrigin = project("skills/mstar-host/references/run-origin-disclosure.md");
+    for (const text of ["`qoder`", "CLI child"]) expect(filteredOrigin).toContain(text);
     expect(filteredOrigin).not.toContain("`omp`");
-    const qoderDoc = qoderSkillDocument(
-      "skills/mstar-host/references/hosts/qoder.md",
-      readFileSync(join(root, "skills/mstar-host/references/hosts/qoder.md"), "utf8"),
-    );
-    expect(qoderDoc).toContain("# Host Quirks: qoder");
-    expect(qoderDoc).toContain("Permissions & dispatch");
-    expect(qoderDoc).toContain("MSTAR_BRANCH_GUARD=off");
-    expect(qoderDoc).toContain("MSTAR_WRITE_GATE=off");
-    expect(() => qoderSkillDocument("skills/example/SKILL.md", "Read mstar-host/references/hosts/dsh.md")).toThrow(/unavailable host reference/);
-    expect(() => qoderSkillDocument("skills/example/SKILL.md", "Read mstar-host/references/hosts/claude.md")).toThrow(/unavailable host reference/);
+    const qoderDoc = project("skills/mstar-host/references/hosts/qoder.md");
+    for (const text of ["# Host Quirks: qoder", "Permissions & dispatch", "MSTAR_BRANCH_GUARD=off", "MSTAR_WRITE_GATE=off"]) expect(qoderDoc).toContain(text);
     const hostSkill = readFileSync(join(root, "skills/mstar-host/SKILL.md"), "utf8");
     expect(qoderHostSkill(hostSkill)).toContain("Prefer the live host-native invoke tool (`Agent`) for leaf seats, overriding external mux/terminal hints");
+    for (const line of ["Read mstar-host/references/hosts/dsh.md", "Read mstar-host/references/hosts/claude.md", "Read mstar-host/references/hosts/opencode-v2.md"]) {
+      expect(() => qoderSkillDocument("skills/example/SKILL.md", line)).toThrow(/unavailable host reference/);
+    }
     expect(() => qoderSkillDocument("skills/mstar-host/SKILL.md", `${hostSkill}\nSee references/cursor.md\n`)).toThrow(/unavailable host reference/);
     expect(() => qoderSkillDocument("skills/mstar-host/SKILL.md", `${hostSkill}\nUse OpenCode for delegation.\n`)).toThrow(/other host/);
-    expect(() => qoderSkillDocument("skills/example/SKILL.md", "Use dsh to dispatch.")).toThrow(/other host/);
-    expect(() => qoderSkillDocument("skills/example/SKILL.md", "Use StepCode to dispatch.")).toThrow(/other host/);
-    expect(() => qoderSkillDocument("skills/example/SKILL.md", "Use Claude to dispatch.")).toThrow(/other host/);
-    expect(() => qoderSkillDocument("skills/example/SKILL.md", "Use claude to dispatch.")).toThrow(/other host/);
-    expect(() => qoderSkillDocument("skills/example/SKILL.md", "Check ~/.claude/settings.json.")).toThrow(/other host/);
+    for (const line of ["Use dsh to dispatch.", "Use StepCode to dispatch.", "Use Claude to dispatch.", "Use claude to dispatch.", "Check ~/.claude/settings.json.", "Use antigravity to dispatch."]) {
+      expect(() => qoderSkillDocument("skills/example/SKILL.md", line)).toThrow(/other host/);
+    }
     expect(qoderSkillDocument("skills/example/SKILL.md", "Read AGENTS.md / CLAUDE.md.")).toContain("CLAUDE.md");
     expect(qoderSkillDocument("skills/example/SKILL.md", "A database cursor executes a query.")).toContain("cursor");
     for (const id of HOST_IDS) {
@@ -287,8 +271,6 @@ describe("Qoder release package", () => {
         expect(() => qoderSkillDocument("skills/example/SKILL.md", nameLine)).toThrow(/other host/);
       }
     }
-    expect(() => qoderSkillDocument("skills/example/SKILL.md", "Read mstar-host/references/hosts/opencode-v2.md")).toThrow(/unavailable host reference/);
-    expect(() => qoderSkillDocument("skills/example/SKILL.md", "Use antigravity to dispatch.")).toThrow(/other host/);
   });
 
   test("projects the direct-entry corpus clause to the Qoder corpus", () => {

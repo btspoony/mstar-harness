@@ -26,6 +26,7 @@ import {
   type RecoveryResolver,
 } from "./lint-gate-registry";
 
+const liveGrammar = extractCliGrammar();
 const REGISTERED: Readonly<Record<string, true>> = {
   "coordination.invalid-transition": true,
   "worktree.cleanup.refused": true,
@@ -48,17 +49,21 @@ function gate(
   };
 }
 
-const io = {
+type GateIo = { exists: (path: string) => boolean; read: (path: string) => string };
+const io: GateIo = {
   exists: (path: string) => path === "present.test.ts",
   read: (path: string) =>
     (path === "present.test.ts"
       ? 'test("the named proof", () => {\n  expect(result).toMatchObject({ code: "coordination.invalid-transition" });\n});'
       : ""),
 };
+const fileIo = (read: string, file = "x.test.ts"): GateIo => ({ exists: (path: string) => path === file, read: () => read });
 
 describe("the gate registry checker", () => {
+  const findingFor = (selector: string, files: GateIo = io) => gateFindings(gate("a.gate", { testSelector: selector }), registered, files)[0]!;
+
   test("refuses a selector with extra :: segments instead of checking a prefix", () => {
-    const finding = gateFindings(gate("a.gate", { testSelector: "present.test.ts::the named proof::extra" }), registered, io)[0]!;
+    const finding = findingFor("present.test.ts::the named proof::extra");
     expect(finding.field).toBe("testSelector");
     expect(finding.correction).toContain("<test-file>::<test name>");
   });
@@ -85,7 +90,7 @@ describe("the gate registry checker", () => {
   });
 
   test("refuses a selector whose file is missing, naming the command", () => {
-    const finding = gateFindings(gate("a.gate", { testSelector: "gone.test.ts::a test" }), registered, io)[0]!;
+    const finding = findingFor("gone.test.ts::a test");
     expect(finding.field).toBe("testSelector");
     expect(finding.correction).toContain("does not exist");
   });
@@ -109,13 +114,9 @@ describe("the gate registry checker", () => {
     expect(names.has("skipped it")).toBe(false);
     expect(names.has("longer name that starts with target")).toBe(true);
     expect(names.has("longer name that starts")).toBe(false);
-    const commentedIo = {
-      exists: (path: string) => path === "c.test.ts",
-      read: () => source,
-    };
+    const commentedIo = fileIo(source, "c.test.ts");
     for (const name of ["commented out", "skipped", "todo only", "longer name that starts"]) {
-      const finding = gateFindings(gate("a.gate", { testSelector: `c.test.ts::${name}` }), registered, commentedIo)[0]!;
-      expect(finding.field, name).toBe("testSelector");
+      expect(findingFor(`c.test.ts::${name}`, commentedIo).field, name).toBe("testSelector");
     }
     expect(gateFindings(gate("a.gate", { testSelector: "c.test.ts::declared for real" }), registered, commentedIo)).toEqual([]);
   });
@@ -151,13 +152,13 @@ describe("the gate registry checker", () => {
   });
 
   test("refuses a selector whose file declares no such test, naming the selector", () => {
-    const finding = gateFindings(gate("a.gate", { testSelector: "present.test.ts::invented proof" }), registered, io)[0]!;
+    const finding = findingFor("present.test.ts::invented proof");
     expect(finding.field).toBe("testSelector");
     expect(finding.correction).toContain("declares no test named");
   });
 
   test("refuses a selector that is not <file>::<test name>", () => {
-    const finding = gateFindings(gate("a.gate", { testSelector: "packages/commands/test/plan.test.ts" }), registered, io)[0]!;
+    const finding = findingFor("packages/commands/test/plan.test.ts");
     expect(finding.field).toBe("testSelector");
     expect(finding.correction).toContain("<test-file>::<test name>");
   });
@@ -195,25 +196,18 @@ describe("the gate registry checker", () => {
 
 describe("load-time validation stays the one authority for registry shape", () => {
   const definition = (id: string): GateCommandShape => ({ id, cli: { options: [] } });
+  const load = (records: GateRecord[], defs: GateCommandShape[] = [definition("a.gate")]) => () => validateGateRegistry(defs, records);
 
   test("missing elevated metadata is refused at load", () => {
-    expect(() => validateGateRegistry([definition("a.gate")], [
-      gate("a.gate", { owner: "" }),
-    ])).toThrow(/missing owner/);
+    expect(load([gate("a.gate", { owner: "" })])).toThrow(/missing owner/);
   });
 
   test("an unknown command id is refused at load", () => {
-    expect(() => validateGateRegistry([definition("a.gate")], [
-      gate("a.gate"),
-      gate("retired.gate"),
-    ])).toThrow(/does not declare/);
+    expect(load([gate("a.gate"), gate("retired.gate")])).toThrow(/does not declare/);
   });
 
   test("a duplicate id is refused at load", () => {
-    expect(() => validateGateRegistry([definition("a.gate")], [
-      gate("a.gate"),
-      gate("a.gate"),
-    ])).toThrow(/duplicate gate record/);
+    expect(load([gate("a.gate"), gate("a.gate")])).toThrow(/duplicate gate record/);
   });
 
   test("a registry defect surfaces with the command id", () => {
@@ -263,14 +257,13 @@ describe("recovery shape", () => {
       argv: () => [["mstar", "workflow", "definitely-not-a-verb"]],
       action: () => undefined,
     };
-    const findings = recoveryShapeFindings([registration()], invalid, extractCliGrammar());
+    const findings = recoveryShapeFindings([registration()], invalid, liveGrammar);
     expect(findings).toHaveLength(1);
     expect(findings[0]!.detail).toContain("invalid argv mstar workflow definitely-not-a-verb");
   });
 
   test("judges each step of a multi-step registration on its own intent", () => {
-    // A code-level lookup would answer for whichever step the code resolves to and
-    // silently pass the prose-only sibling. see packages/commands/src/refusal-recovery.ts (recoveryArgvForStep)
+    // see packages/commands/src/refusal-recovery.ts (recoveryArgvForStep)
     const twoSteps: RefusalRecoveryRegistration = {
       code: "shared.multi",
       family: "shared-guard",
@@ -284,12 +277,12 @@ describe("recovery shape", () => {
       argv: (step) => (step.intent === "input.correct" ? [["mstar", "plan", "status"]] : undefined),
       action: () => undefined,
     };
-    const findings = recoveryShapeFindings([twoSteps], byIntent, extractCliGrammar());
+    const findings = recoveryShapeFindings([twoSteps], byIntent, liveGrammar);
     expect(findings.map((one) => one.context)).toEqual(["precondition:second"]);
     expect(findings[0]!.detail).toContain("prose-only recovery");
-    // see scripts/lint-gate-registry.ts (recoveryShapeFindings) — both intents clean.
+    // see scripts/lint-gate-registry.ts (recoveryShapeFindings)
     const both: RecoveryResolver = { argv: () => [["mstar", "plan", "status"]], action: () => undefined };
-    expect(recoveryShapeFindings([twoSteps], both, extractCliGrammar())).toEqual([]);
+    expect(recoveryShapeFindings([twoSteps], both, liveGrammar)).toEqual([]);
   });
 
   test("the live registry publishes no prose recovery and no invalid argv", () => {
@@ -299,8 +292,7 @@ describe("recovery shape", () => {
 
 describe("the live registry", () => {
   test("every joined gate resolves to a live registration with at least one context", () => {
-    // see scripts/generate-refusal-recovery-matrix.test.ts — argv proof belongs to
-    // the matrix, which runs every registered code x context from CI.
+    // see scripts/generate-refusal-recovery-matrix.test.ts
     const codes = registeredRecoveryCodes();
     const joined = elevatedRecords().filter((record) => codes.has(record.recovery.registrationId));
     expect(joined.length).toBeGreaterThan(0);
@@ -312,7 +304,6 @@ describe("the live registry", () => {
   });
 
   test("a joined registration publishes argv the live grammar accepts", () => {
-    const grammar = extractCliGrammar();
     const argv = recoveryArgv("coordination.invalid-transition", {
       workflow_id: "wf-g", path: "/repo/wt", repo_root: "/repo",
       status: "running", active_checkout_paths: ["/repo/wt"],
@@ -320,7 +311,7 @@ describe("the live registry", () => {
     expect(argv).toBeDefined();
     for (const one of argv!) {
       if (one[0] !== "mstar") continue;
-      expect(argvFailure(one, grammar), one.join(" ")).toBeUndefined();
+      expect(argvFailure(one, liveGrammar), one.join(" ")).toBeUndefined();
     }
   });
 
@@ -335,50 +326,35 @@ describe("the live registry", () => {
   });
 
   test("registering every named code clears every recovery-join finding", () => {
-    // see scripts/lint-gate-registry.ts (checkGateRegistry) — selector↔code
-    // mismatches are a separate, reported obligation.
+    // see scripts/lint-gate-registry.ts (checkGateRegistry)
     const everything = new Set(elevatedRecords().map((record) => record.recovery.registrationId));
     expect(checkGateRegistry(undefined, everything).filter((one) => one.field === "recovery.registrationId")).toEqual([]);
   });
 
   test("refuses a selected test that asserts an unrelated refusal, not the gate's code", () => {
-    const unrelated = {
-      exists: (path: string) => path === "u.test.ts",
-      read: () => 'test("wrong refusal", () => { expect(r).toMatchObject({ code: "someone.elses-code" }); });',
-    };
+    const unrelated = fileIo('test("wrong refusal", () => { expect(r).toMatchObject({ code: "someone.elses-code" }); });', "u.test.ts");
     const finding = gateFindings(gate("a.gate", { testSelector: "u.test.ts::wrong refusal" }), registered, unrelated)[0]!;
     expect(finding.field).toBe("testSelector");
     expect(finding.correction).toContain("does not assert the gate's recovery code");
   });
 
   test("refuses a constant reference: a `.code` property must not pass as the gate's code", () => {
-    // A same-file constant named `code` would satisfy a bare-identifier match while the
-    // body never names this gate's code. see scripts/lint-gate-registry.ts (testBodyAssertsCode)
-    const viaConstant = {
-      exists: (path: string) => path === "k.test.ts",
-      read: () => [
-        'const code = "coordination.invalid-transition";',
-        'test("constant proof", () => { expect(r).toMatchObject({ code }); });',
-      ].join("\n"),
-    };
+    // see scripts/lint-gate-registry.ts (testBodyAssertsCode)
+    const viaConstant = fileIo([
+      'const code = "coordination.invalid-transition";',
+      'test("constant proof", () => { expect(r).toMatchObject({ code }); });',
+    ].join("\n"), "k.test.ts");
     expect(gateFindings(gate("a.gate", { testSelector: "k.test.ts::constant proof" }), registered, viaConstant)[0]!.field).toBe("testSelector");
-    // see scripts/lint-gate-registry.ts (testBodyAssertsCode) — the literal in the body proves it.
-    const viaLiteral = {
-      exists: (path: string) => path === "l.test.ts",
-      read: () => 'test("literal proof", () => { expect(r).toMatchObject({ code: "coordination.invalid-transition" }); });',
-    };
+    const viaLiteral = fileIo('test("literal proof", () => { expect(r).toMatchObject({ code: "coordination.invalid-transition" }); });', "l.test.ts");
     expect(gateFindings(gate("a.gate", { testSelector: "l.test.ts::literal proof" }), registered, viaLiteral)).toEqual([]);
   });
 
   test("a code literal only in the title, comment, or trailing lines does not prove the gate", () => {
-    const titleOnly = {
-      exists: (path: string) => path === "title.test.ts",
-      read: () => [
-        'test(\'title mentions "coordination.invalid-transition"\', () => {',
-        '  expect(r).toMatchObject({ code: "someone.elses-code" });',
-        '});',
-      ].join("\n"),
-    };
+    const titleOnly = fileIo([
+      'test(\'title mentions "coordination.invalid-transition"\', () => {',
+      '  expect(r).toMatchObject({ code: "someone.elses-code" });',
+      '});',
+    ].join("\n"), "title.test.ts");
     const titleFinding = gateFindings(
       gate("a.gate", { testSelector: 'title.test.ts::title mentions "coordination.invalid-transition"' }),
       registered,
@@ -387,39 +363,30 @@ describe("the live registry", () => {
     expect(titleFinding.field).toBe("testSelector");
     expect(titleFinding.correction).toContain("does not assert the gate's recovery code");
 
-    const trailingOnly = {
-      exists: (path: string) => path === "trailing.test.ts",
-      read: () => [
-        'test("trailing proof", () => { expect(r).toMatchObject({ code: "other" }); });',
-        'const EXTRA = "coordination.invalid-transition";',
-      ].join("\n"),
-    };
+    const trailingOnly = fileIo([
+      'test("trailing proof", () => { expect(r).toMatchObject({ code: "other" }); });',
+      'const EXTRA = "coordination.invalid-transition";',
+    ].join("\n"), "trailing.test.ts");
     expect(gateFindings(gate("a.gate", { testSelector: "trailing.test.ts::trailing proof" }), registered, trailingOnly)[0]?.field).toBe("testSelector");
 
-    const commentOnly = {
-      exists: (path: string) => path === "comment.test.ts",
-      read: () => [
-        'test("comment proof", () => {',
-        '  // expect(r).toMatchObject({ code: "coordination.invalid-transition" });',
-        '  expect(r.status).toBe("refused");',
-        '});',
-      ].join("\n"),
-    };
+    const commentOnly = fileIo([
+      'test("comment proof", () => {',
+      '  // expect(r).toMatchObject({ code: "coordination.invalid-transition" });',
+      '  expect(r.status).toBe("refused");',
+      '});',
+    ].join("\n"), "comment.test.ts");
     expect(gateFindings(gate("a.gate", { testSelector: "comment.test.ts::comment proof" }), registered, commentOnly)[0]?.field).toBe("testSelector");
   });
 
   test("bounds the proof body to the selected callback closure, including nested literals and braces", () => {
-    const nested = {
-      exists: (path: string) => path === "nested.test.ts",
-      read: () => [
-        'test("nested proof", async () => {',
-        '  const helper = { value: "}", nested: { deeper: true } };',
-        '  const text = `template ${JSON.stringify({ inner: "other-code" })}`;',
-        '  expect(text.length).toBeGreaterThan(0);',
-        '});',
-        'test("next proof", () => { expect(r).toMatchObject({ code: "coordination.invalid-transition" }); });',
-      ].join("\n"),
-    };
+    const nested = fileIo([
+      'test("nested proof", async () => {',
+      '  const helper = { value: "}", nested: { deeper: true } };',
+      '  const text = `template ${JSON.stringify({ inner: "other-code" })}`;',
+      '  expect(text.length).toBeGreaterThan(0);',
+      '});',
+      'test("next proof", () => { expect(r).toMatchObject({ code: "coordination.invalid-transition" }); });',
+    ].join("\n"), "nested.test.ts");
     expect(gateFindings(gate("a.gate", { testSelector: "nested.test.ts::nested proof" }), registered, nested)[0]?.field).toBe("testSelector");
     expect(gateFindings(gate("a.gate", { testSelector: "nested.test.ts::next proof" }), registered, nested)).toEqual([]);
   });

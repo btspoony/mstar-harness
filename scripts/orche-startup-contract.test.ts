@@ -1,22 +1,12 @@
-/**
- * scripts/orche-startup-contract.test.ts — the `orche` pack's host-page selection.
- *
- * Contract: skills/orche/SKILL.md § References. A unit selects exactly one host
- * page, and the pages the host bundles ship are exactly the ones the card
- * routes to. A dangling route or an orphaned page is a broken install.
- *
- * This is shipped-asset evidence, not model routing or live-host behavior.
- *
- * Run: bun test scripts/orche-startup-contract.test.ts
- */
+/** see skills/orche/SKILL.md */
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 import { describe, expect, test } from "bun:test";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const ROOT = resolve(import.meta.dir, "..");
 const CARD_REL = "skills/orche/SKILL.md";
 const REF_DIR_REL = "skills/orche/references";
+const readDoc = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
 
 type Row = { condition: string; page: string };
 
@@ -75,8 +65,8 @@ describe("orche pack selection", () => {
 });
 
 describe("Layer 0 thin-entry contract", () => {
-  const orcheCard = readFileSync(join(ROOT, CARD_REL), "utf8");
-  const mgrCard = readFileSync(join(ROOT, "skills/mgr/SKILL.md"), "utf8");
+  const orcheCard = readDoc(CARD_REL);
+  const mgrCard = readDoc("skills/mgr/SKILL.md");
 
   test("orche is a thin entry: no Closure line, no standalone marker, no delivery core cold load, bytes <= 3376", () => {
     expect(statSync(join(ROOT, CARD_REL)).size).toBeLessThanOrEqual(3376);
@@ -111,7 +101,6 @@ describe("Layer 0 thin-entry contract", () => {
 // see skills/orche/references/anchor-prepare.md, skills/mstar-prepare/SKILL.md,
 // skills/mgr/SKILL.md, skills/mstar-dispatch-gates/SKILL.md
 describe("orche anchor-prepare and bounded prototyper contract", () => {
-  const readDoc = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
   const orcheCard = readDoc("skills/orche/SKILL.md");
   const anchorPrepare = readDoc("skills/orche/references/anchor-prepare.md");
   const wishHandoff = readDoc("skills/orche/references/wish-handoff.md");
@@ -193,7 +182,6 @@ function markdownSection(doc: string, heading: string): string {
 // see skills/orche/SKILL.md, skills/orche/references/wish-handoff.md, skills/mstar-dispatch-gates/SKILL.md,
 // skills/mstar-harness-core/references/entry-contract.md, skills/mstar-delivery/references/pr-delivery.md, AGENTS.md
 describe("orche opt-in Owner-delegated PR Merge Sign-Off contract", () => {
-  const readDoc = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
   const orcheCard = readDoc("skills/orche/SKILL.md");
   const wishHandoff = readDoc("skills/orche/references/wish-handoff.md");
   const dispatchGates = readDoc("skills/mstar-dispatch-gates/SKILL.md");
@@ -284,7 +272,6 @@ describe("orche opt-in Owner-delegated PR Merge Sign-Off contract", () => {
 });
 
 describe("pm and mgr native subagent precedence contract", () => {
-  const readDoc = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
   const capabilityProtocol = readDoc("skills/mstar-host/references/capability-protocol.md");
   const hostSkill = readDoc("skills/mstar-host/SKILL.md");
   const channel = readDoc("skills/orche/references/channel.md");
@@ -358,7 +345,6 @@ describe("pm and mgr native subagent precedence contract", () => {
 });
 
 describe("default-on Owner workbench presentation contract", () => {
-  const readDoc = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
   const anchorPrepare = readDoc("skills/orche/references/anchor-prepare.md");
   const orcheCard = readDoc("skills/orche/SKILL.md");
   const prepareSkill = readDoc("skills/mstar-prepare/SKILL.md");
@@ -376,23 +362,33 @@ describe("default-on Owner workbench presentation contract", () => {
 
   test("anchor-prepare replaces Optional Owner preview with proactive default-on launch, fallback, stop hygiene and receipt read", () => {
     expect(anchorPrepare).not.toMatch(/Optional Owner preview/i);
-    expect(anchorPrepare).toContain("mstar-harness view serve --target <selector>");
-    expect(anchorPrepare).toMatch(/\bproactively\b/i);
-    expect(anchorPrepare).toMatch(/Owner-facing session/i);
-    expect(anchorPrepare).toMatch(/short-lived subagent/i);
-    expect(anchorPrepare).toMatch(/reuse an active listener/i);
-    expect(anchorPrepare).toContain("--bind tailscale");
-    expect(anchorPrepare).toContain("100.64.0.0/10");
-    expect(anchorPrepare).toContain("127.0.0.1");
-    expect(anchorPrepare).toMatch(/--lang <zh\|en>/);
-    expect(anchorPrepare).toMatch(/tokenized workbench URL/i);
-    expect(anchorPrepare).toMatch(/raw path/i);
-    expect(anchorPrepare).toMatch(/stop the listener/i);
-    expect(anchorPrepare).toMatch(/confirmation or close/i);
-    expect(anchorPrepare).toMatch(/CLI or port binding is unavailable/i);
-    expect(anchorPrepare).toContain("mstar-harness view decisions");
-    for (const token of ["prototype-drift", "on-track", "impl-drift", "goal-or-assumption-break", "evidence-missing"]) {
+    for (const token of [
+      "mstar-harness view serve --target <selector>",
+      "--bind tailscale",
+      "100.64.0.0/10",
+      "127.0.0.1",
+      "mstar-harness view decisions",
+      "prototype-drift",
+      "on-track",
+      "impl-drift",
+      "goal-or-assumption-break",
+      "evidence-missing",
+    ]) {
       expect(anchorPrepare).toContain(token);
+    }
+    for (const pattern of [
+      /\bproactively\b/i,
+      /Owner-facing session/i,
+      /short-lived subagent/i,
+      /reuse an active listener/i,
+      /--lang <zh\|en>/,
+      /tokenized workbench URL/i,
+      /raw path/i,
+      /stop the listener/i,
+      /confirmation or close/i,
+      /CLI or port binding is unavailable/i,
+    ]) {
+      expect(anchorPrepare).toMatch(pattern);
     }
   });
 
@@ -499,7 +495,6 @@ describe("default-on Owner workbench presentation contract", () => {
 });
 
 describe("two-lane language contract and process_lang handoff", () => {
-  const readDoc = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
   const conventions = readDoc("skills/mstar-conventions/SKILL.md");
   const pathResolution = readDoc("skills/mstar-conventions/references/path-resolution.md");
   const pmRole = readDoc("skills/pm/SKILL.md");

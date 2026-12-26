@@ -80,16 +80,22 @@ describe("truncateSection", () => {
 });
 
 describe("CLI", () => {
-  function runCli(dir: string, args: string[]) {
+  async function runCli(dir: string, args: string[]) {
     // The refusal cases must not inherit a RELEASE_VERSION from the test runner.
     const env = { ...process.env };
     delete env.RELEASE_VERSION;
-    return Bun.spawn(["bun", join(import.meta.dir, "extract-changelog-section.ts"), ...args], {
+    const proc = Bun.spawn(["bun", join(import.meta.dir, "extract-changelog-section.ts"), ...args], {
       cwd: dir,
       stdout: "pipe",
       stderr: "pipe",
       env,
     });
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    return { exitCode, stdout, stderr };
   }
 
   function scratchDir(changelog?: string): string {
@@ -109,11 +115,10 @@ describe("CLI", () => {
 
     await withDir(`# Changelog\n\n## [9.9.9]\n\n${bullets}\n`, async (dir) => {
       const capped = await runCli(dir, ["9.9.9", "--max-bytes", "500"]);
-      const out = await new Response(capped.stdout).text();
 
-      expect(await capped.exited).toBe(0);
-      expect(Buffer.byteLength(out)).toBeLessThanOrEqual(500);
-      expect(out).toContain("Full section: `CHANGELOG.md`.");
+      expect(capped.exitCode).toBe(0);
+      expect(Buffer.byteLength(capped.stdout)).toBeLessThanOrEqual(500);
+      expect(capped.stdout).toContain("Full section: `CHANGELOG.md`.");
 
       const refusals: Array<[string[], string, string]> = [
         [["9.9.9", "--max-bytes", "wide"], `got "wide"`, "pass e.g. --max-bytes 60000"],
@@ -124,12 +129,11 @@ describe("CLI", () => {
 
       for (const [args, cause, recovery] of refusals) {
         const refused = await runCli(dir, args);
-        const stderr = await new Response(refused.stderr).text();
 
-        expect(await refused.exited).toBe(1);
-        expect(stderr).toContain(cause);
-        expect(stderr).toContain(recovery);
-        expect(stderr.split("\n")[0]).toBe(
+        expect(refused.exitCode).toBe(1);
+        expect(refused.stderr).toContain(cause);
+        expect(refused.stderr).toContain(recovery);
+        expect(refused.stderr.split("\n")[0]).toBe(
           "Usage: bun run scripts/extract-changelog-section.ts <version> [--max-bytes <n>]",
         );
       }
@@ -143,54 +147,50 @@ describe("CLI", () => {
     await withDir(undefined, async (dir) => {
       for (const args of [[], ["--max-bytes", "60000"]]) {
         const refused = await runCli(dir, args);
-        const stderr = await new Response(refused.stderr).text();
 
-        expect(await refused.exited).toBe(1);
-        expect(await new Response(refused.stdout).text()).toBe("");
-        expect(stderr).toContain("A release version is required");
-        expect(stderr).toContain("RELEASE_VERSION");
-        expect(stderr).not.toContain("[undefined]");
+        expect(refused.exitCode).toBe(1);
+        expect(refused.stdout).toBe("");
+        expect(refused.stderr).toContain("A release version is required");
+        expect(refused.stderr).toContain("RELEASE_VERSION");
+        expect(refused.stderr).not.toContain("[undefined]");
       }
     });
 
     // Heading absent: the version is named with the recovery that fixes it.
     await withDir(absent, async (dir) => {
       const refused = await runCli(dir, ["9.9.8"]);
-      const stderr = await new Response(refused.stderr).text();
 
-      expect(await refused.exited).toBe(1);
-      expect(stderr).toContain("No CHANGELOG section found for ## [9.9.8] in CHANGELOG.md");
-      expect(stderr).toContain("check the version against an existing `## [x.y.z]` heading in CHANGELOG.md");
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr).toContain("No CHANGELOG section found for ## [9.9.8] in CHANGELOG.md");
+      expect(refused.stderr).toContain("check the version against an existing `## [x.y.z]` heading in CHANGELOG.md");
       // The positional argument wins over RELEASE_VERSION, so the env-var
       // recovery only works once the positional is dropped.
-      expect(stderr).toContain("drop the positional argument and set RELEASE_VERSION instead");
+      expect(refused.stderr).toContain("drop the positional argument and set RELEASE_VERSION instead");
     });
 
     // Heading present but empty: distinct from absent, matching the pre-refactor cause.
     await withDir("# Changelog\n\n## [9.9.9]\n\n## [1.0.0]\n\n- old bullet\n", async (dir) => {
       const refused = await runCli(dir, ["9.9.9"]);
-      const stderr = await new Response(refused.stderr).text();
 
-      expect(await refused.exited).toBe(1);
-      expect(stderr).toContain("CHANGELOG section for 9.9.9 is empty in CHANGELOG.md");
-      expect(stderr).not.toContain("No CHANGELOG section found");
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr).toContain("CHANGELOG section for 9.9.9 is empty in CHANGELOG.md");
+      expect(refused.stderr).not.toContain("No CHANGELOG section found");
       // Recovery must point at the fragment workflow, never at hand-editing
       // the assembled changelog.
-      expect(stderr).toContain("add the matching fragment under .changes/unreleased/");
-      expect(stderr).toContain("bun run release:prepare -- 9.9.9");
-      expect(stderr).not.toContain("add its bullets");
+      expect(refused.stderr).toContain("add the matching fragment under .changes/unreleased/");
+      expect(refused.stderr).toContain("bun run release:prepare -- 9.9.9");
+      expect(refused.stderr).not.toContain("add its bullets");
     });
 
     // No readable CHANGELOG.md: cause + recovery, never a raw errno or stack frame.
     await withDir(undefined, async (dir) => {
       const refused = await runCli(dir, ["9.9.9"]);
-      const stderr = await new Response(refused.stderr).text();
 
-      expect(await refused.exited).toBe(1);
-      expect(stderr).toContain(`CHANGELOG.md is not readable in ${dir}`);
-      expect(stderr).toContain("run this from the repository root that holds CHANGELOG.md");
-      expect(stderr).not.toMatch(/ENOENT|EPERM|EACCES/);
-      expect(stderr).not.toMatch(/^\s+at /m);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr).toContain(`CHANGELOG.md is not readable in ${dir}`);
+      expect(refused.stderr).toContain("run this from the repository root that holds CHANGELOG.md");
+      expect(refused.stderr).not.toMatch(/ENOENT|EPERM|EACCES/);
+      expect(refused.stderr).not.toMatch(/^\s+at /m);
     });
 
     // CHANGELOG.md present but unreadable: the repository-root advice would
@@ -201,14 +201,13 @@ describe("CLI", () => {
     try {
       mkdirSync(join(dirAsFile, "CHANGELOG.md"));
       const refused = await runCli(dirAsFile, ["9.9.9"]);
-      const stderr = await new Response(refused.stderr).text();
 
-      expect(await refused.exited).toBe(1);
-      expect(await new Response(refused.stdout).text()).toBe("");
-      expect(stderr).toContain(`CHANGELOG.md is not readable in ${dirAsFile}`);
-      expect(stderr).toContain("check read permissions on the file or use a checkout you can read");
-      expect(stderr).not.toContain("run this from the repository root");
-      expect(stderr).not.toMatch(/^\s+at /m);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stdout).toBe("");
+      expect(refused.stderr).toContain(`CHANGELOG.md is not readable in ${dirAsFile}`);
+      expect(refused.stderr).toContain("check read permissions on the file or use a checkout you can read");
+      expect(refused.stderr).not.toContain("run this from the repository root");
+      expect(refused.stderr).not.toMatch(/^\s+at /m);
     } finally {
       rmSync(dirAsFile, { recursive: true, force: true });
     }
