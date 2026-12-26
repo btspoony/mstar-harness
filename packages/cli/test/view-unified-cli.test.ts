@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { packArtifactBundle, type ArtifactManifest } from "@mstar-harness/engine/artifact";
 import { cliEnv } from "./harness";
@@ -425,12 +425,13 @@ describe("view serve artifact bundle mode", () => {
           expect(packetsRes.status).toBe(200);
           const packetsBody = (await packetsRes.json()) as {
             readOnly?: boolean;
-            scope?: { mode?: string };
+            scope?: { mode?: string; bundleName?: string };
             capabilities?: { collaboration?: boolean; issues?: boolean; milestones?: boolean };
             packets?: Array<{ root?: string; relPath?: string; bundleId?: string }>;
           };
           expect(packetsBody.readOnly).toBe(true);
-          expect(packetsBody.scope).toEqual({ mode: "bundle" });
+          expect(packetsBody.scope).toEqual({ mode: "bundle", bundleName: basename(fixture.bundlePath) });
+          expect(String(packetsBody.scope?.bundleName)).not.toContain(fixture.root);
           expect(packetsBody.capabilities).toEqual({ collaboration: false, issues: false, milestones: false });
           const packet = packetsBody.packets?.[0];
           if (!packet || typeof packet.relPath !== "string" || typeof packet.root !== "string") {
