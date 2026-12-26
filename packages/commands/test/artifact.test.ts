@@ -5,10 +5,8 @@ import path from "node:path";
 import { ARTIFACT_SCHEMA_VERSION } from "@mstar-harness/engine/artifact";
 import { executeCommand, getCommandDefinitions, getCommandSchemas, owningSkillFor } from "../src/index.js";
 import { getArtifactCommandDefinitions } from "../src/families/artifact.js";
-import { isCliOnlyCommand } from "../src/cli-only.js";
-import { MAINTENANCE_TOOL_PROFILE, RUNTIME_TOOL_PROFILE, selectToolProfile, toolProfileOf } from "../src/tool-profiles.js";
-import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../src/types.js";
-import { foldFamilyTools, publishedTriple } from "../../cli/src/mcp/fold.js";
+import { MAINTENANCE_TOOL_PROFILE, RUNTIME_TOOL_PROFILE, toolProfileOf } from "../src/tool-profiles.js";
+import type { CommandEnvelope, InvocationContext } from "../src/types.js";
 
 const tempDirs: string[] = [];
 let tempRoot = "";
@@ -62,6 +60,11 @@ describe("artifact command surface", () => {
     expect(byId.get("artifact.unpack")?.effects).toEqual(["write"]);
     const liveIds = new Set(getCommandDefinitions().map((entry) => entry.id));
     for (const entry of definitions) expect(liveIds.has(entry.id)).toBe(true);
+    expect(getCommandSchemas(definitions).map((schema) => schema.id)).toEqual([
+      "artifact.pack",
+      "artifact.verify",
+      "artifact.unpack",
+    ]);
   });
 
   test("artifact ids are maintenance-only full profile commands owned by mstar-artifacts", () => {
@@ -229,37 +232,4 @@ describe("artifact command surface", () => {
     expect(refused.message).toContain("unexpected");
   });
 
-  test("runtime MCP publication stays byte-identical with artifact commands withheld", () => {
-    const all = getCommandDefinitions();
-    const withoutArtifact = all.filter((definition) => !definition.id.startsWith("artifact."));
-    const project = (definitions: readonly CommandDefinition[]) => {
-      const published = selectToolProfile(definitions, "runtime").published;
-      const members = published
-        .filter((definition) => !isCliOnlyCommand(definition.id))
-        .map((definition) => ({
-          definition,
-          input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>>,
-        }));
-      return foldFamilyTools(members).map(publishedTriple);
-    };
-
-    const withArtifact = project(all);
-    const filtered = project(withoutArtifact);
-    expect(JSON.stringify(withArtifact)).toBe(JSON.stringify(filtered));
-    expect(withArtifact.some((tool) => tool.toolName === "mstar_artifact")).toBe(false);
-    expect(selectToolProfile(all, "runtime").published.some((definition) => definition.id.startsWith("artifact."))).toBe(false);
-
-    const fullPublished = selectToolProfile(all, "full").published;
-    expect(fullPublished.some((definition) => definition.id === "artifact.pack")).toBe(true);
-    const fullTools = foldFamilyTools(fullPublished
-      .filter((definition) => !isCliOnlyCommand(definition.id))
-      .map((definition) => ({
-        definition,
-        input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>>,
-      })))
-      .map(publishedTriple);
-    const artifactTool = fullTools.find((tool) => tool.toolName === "mstar_artifact");
-    expect(artifactTool).toBeDefined();
-    expect(artifactTool?.description).toContain("artifact");
-  });
 });

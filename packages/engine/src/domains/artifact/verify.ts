@@ -182,6 +182,13 @@ function validateManifest(raw: unknown): ManifestValidation {
       return invalid(`manifest entry ${item.path} sha256 must be lowercase hex`, item.path);
     }
     if (seenPaths.has(item.path)) return invalid(`manifest entry path is duplicated: ${item.path}`, item.path);
+    const segments = item.path.split("/");
+    for (let index = 1; index < segments.length; index += 1) {
+      const prefix = segments.slice(0, index).join("/");
+      if (seenPaths.has(prefix)) {
+        return invalid(`manifest entry path ${prefix} is a directory prefix of another entry: ${item.path}`, item.path);
+      }
+    }
     seenPaths.add(item.path);
     if (previousEntryPath !== undefined && comparePaths(previousEntryPath, item.path) >= 0) {
       return invalid(`manifest entries must be in strictly ascending path order: ${item.path}`, item.path);

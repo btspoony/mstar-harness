@@ -270,6 +270,28 @@ describe("artifact CLI end to end", () => {
     writeManifest(escaped, escapedManifest);
     expectRefused(["artifact", "verify", escaped], "artifact.path-escape");
 
+    const collided = join(sandbox.base, "collided");
+    cpSync(bundle, collided, { recursive: true });
+    const collidedManifest = readManifest(collided);
+    const placeholderBytes = Buffer.from("directory placeholder\n", "utf8");
+    collidedManifest.entries = [
+      {
+        path: "anchor",
+        section: "anchor",
+        size: placeholderBytes.length,
+        sha256: createHash("sha256").update(placeholderBytes).digest("hex"),
+      },
+      ...collidedManifest.entries,
+    ].sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+    collidedManifest.sections.anchor = [...(collidedManifest.sections.anchor ?? []), "anchor"].sort();
+    writeManifest(collided, collidedManifest);
+    const collidedRefused = expectRefused(["artifact", "verify", collided], "artifact.manifest-invalid");
+    expect(collidedRefused.message).toContain("anchor");
+    const collidedOut = join(sandbox.base, "collided-unpack");
+    const collidedUnpack = expectRefused(["artifact", "unpack", collided, "--out", collidedOut], "artifact.bundle-refused");
+    expect(collidedUnpack.details?.causeCode).toBe("manifest-invalid");
+    expect(existsSync(collidedOut)).toBe(false);
+
     const blindAnchor = join(sandbox.base, "blind-anchor");
     writeFiles(blindAnchor, {
       "goal-contract.md": "# Goal\nBlind input.\n",

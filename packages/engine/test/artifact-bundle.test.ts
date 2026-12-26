@@ -824,6 +824,51 @@ describe("artifact bundle fail-closed refusals", () => {
     expect(existsSync(out)).toBe(false);
   });
 
+  test("verify and unpack refuse manifest entries that collide with a directory prefix", () => {
+    const fx = makeFixture();
+    const anchorData = Buffer.from("directory placeholder\n", "utf8");
+    const childData = Buffer.from("child\n", "utf8");
+    const entryFor = (path: string, data: Buffer) => ({
+      path,
+      section: "anchor" as const,
+      size: data.length,
+      sha256: createHash("sha256").update(data).digest("hex"),
+    });
+    const manifest = {
+      schemaVersion: ARTIFACT_SCHEMA_VERSION,
+      bundleId: "prefix-collision",
+      role: "owner-full",
+      redacted: true,
+      createdAt: "2026-12-27T00:00:00.000Z",
+      sourceRepo: "example/repo",
+      sourceRef: "abc123",
+      sections: { anchor: ["anchor", "anchor/x.md"], evidence: [], decisions: [], tamperLock: [] },
+      entries: [entryFor("anchor", anchorData), entryFor("anchor/x.md", childData)],
+      strippedEntries: [],
+    };
+    const archive = join(fx.root, "prefix-collision.tar.gz");
+    writeFileSync(archive, makeRawTarGz([
+      { path: ARTIFACT_MANIFEST_FILE, data: `${JSON.stringify(manifest, null, 2)}\n` },
+      { path: "anchor", data: anchorData.toString("utf8") },
+      { path: "anchor/x.md", data: childData.toString("utf8") },
+    ]));
+
+    const verified = verifyArtifactBundle(archive);
+    expect(verified.ok).toBe(false);
+    if (!verified.ok) {
+      expect(verified.refusals[0]?.code).toBe("artifact.manifest-invalid");
+      expect(verified.refusals[0]?.path).toBe("anchor/x.md");
+      expect(verified.refusals[0]?.recovery.length).toBeGreaterThan(0);
+    }
+
+    const out = join(fx.root, "prefix-collision-out");
+    const error = catchBundleError(() => unpackArtifactBundle(archive, out));
+    expect(error.code).toBe("artifact.bundle-refused");
+    expect(error.causeCode).toBe("manifest-invalid");
+    expect(error.recovery.length).toBeGreaterThan(0);
+    expect(existsSync(out)).toBe(false);
+  });
+
   test("encodeTarGz refuses archives over the entry and uncompressed-size limits", () => {
     const tooMany = Array.from({ length: MAX_ARCHIVE_ENTRIES + 1 }, (_, index) => ({
       path: `f-${index}.txt`,
