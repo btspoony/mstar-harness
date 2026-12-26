@@ -419,4 +419,70 @@ describe("OD-004 scope enforcement", () => {
     expect(field(capabilities, "issues")).toBe(false);
     expect(field(capabilities, "milestones")).toBe(false);
   });
+
+  test("?scope=locked refuses collaboration routes and disables capabilities over a real store", async () => {
+    const workspace = await collabFixture("locked-query");
+    writeFile(workspace.harnessDir, "notes/2026-12-23/demo/goal-contract.md", "# Goal\n");
+    const session = await openViewSession(running, {
+      harnessDir: workspace.harnessDir,
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+    });
+
+    const ordinary = parseJson((await sessionRequest(session, { path: "/api/packets" })).body);
+    const ordinaryCapabilities = field(ordinary, "capabilities") as Record<string, unknown>;
+    expect(field(ordinaryCapabilities, "issues")).toBe(true);
+    expect(field(ordinaryCapabilities, "milestones")).toBe(true);
+    const ordinaryIssues = await sessionRequest(session, { path: "/api/issues" });
+    expect(ordinaryIssues.status).toBe(200);
+    expect(field(parseJson(ordinaryIssues.body), "available")).toBe(true);
+
+    const locked = parseJson((await sessionRequest(session, { path: "/api/packets?scope=locked" })).body);
+    expect(field(locked, "scope")).toEqual({ mode: "all" });
+    const lockedCapabilities = field(locked, "capabilities") as Record<string, unknown>;
+    expect(field(lockedCapabilities, "issues")).toBe(false);
+    expect(field(lockedCapabilities, "milestones")).toBe(false);
+
+    for (const path of ["/api/issues?scope=locked", "/api/issues/I-000001?scope=locked", "/api/milestones?scope=locked"]) {
+      const res = await sessionRequest(session, { path });
+      expect(res.status).toBe(403);
+      const refusal = refusalOf(res);
+      expect(field(refusal, "code")).toBe("view.scope-issues-disabled");
+      expect(String(field(refusal, "recovery"))).toContain("--target");
+      expect(String(field(refusal, "recovery"))).toContain("--bundle");
+    }
+  });
+
+  test("/p/ Referer refuses collaboration routes and disables capabilities over a real store", async () => {
+    const workspace = await collabFixture("locked-referer");
+    writeFile(workspace.harnessDir, "notes/2026-12-23/demo/goal-contract.md", "# Goal\n");
+    const session = await openViewSession(running, {
+      harnessDir: workspace.harnessDir,
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+    });
+    const referer = `http://127.0.0.1:${session.port}/p/notes/2026-12-23/demo/goal-contract.md`;
+
+    const rootReferer = parseJson(
+      (await sessionRequest(session, { path: "/api/packets", headers: { referer: `http://127.0.0.1:${session.port}/` } })).body,
+    );
+    expect(field(field(rootReferer, "capabilities") as Record<string, unknown>, "issues")).toBe(true);
+
+    const packets = parseJson((await sessionRequest(session, { path: "/api/packets", headers: { referer } })).body);
+    expect(field(packets, "scope")).toEqual({ mode: "all" });
+    const capabilities = field(packets, "capabilities") as Record<string, unknown>;
+    expect(field(capabilities, "issues")).toBe(false);
+    expect(field(capabilities, "milestones")).toBe(false);
+
+    for (const path of ["/api/issues", "/api/issues/I-000001", "/api/milestones"]) {
+      const res = await sessionRequest(session, { path, headers: { referer } });
+      expect(res.status).toBe(403);
+      const refusal = refusalOf(res);
+      expect(field(refusal, "code")).toBe("view.scope-issues-disabled");
+      expect(String(field(refusal, "recovery"))).toContain("--target");
+      expect(String(field(refusal, "recovery"))).toContain("--bundle");
+    }
+  });
 });

@@ -416,9 +416,28 @@ type RequestContext = {
   embed: StartViewOptions["embed"];
   frameAncestors: string;
   bundleManifest: ArtifactManifest | undefined;
+  bundleName: string | undefined;
   targetLock: TargetLock | undefined;
   catalog: PacketCatalogCache;
 };
+
+function refererIsDeeplink(referer: string | undefined): boolean {
+  if (referer === undefined) return false;
+  try {
+    return new URL(referer).pathname.startsWith("/p/");
+  } catch {
+    return false;
+  }
+}
+
+function lockedRequestScope(ctx: RequestContext): boolean {
+  return (
+    ctx.targetLock !== undefined ||
+    ctx.bundleManifest !== undefined ||
+    ctx.url.searchParams.get("scope") === "locked" ||
+    refererIsDeeplink(ctx.req.headers.referer)
+  );
+}
 
 function expectedOrigin(ctx: RequestContext): string {
   const hostHeader = ctx.req.headers.host ?? "";
@@ -561,10 +580,13 @@ async function handlePackets(ctx: RequestContext): Promise<void> {
         ...(ctx.targetLock.initialFile !== undefined ? { file: ctx.targetLock.initialFile } : {}),
       }
     : bundleMode
-      ? { mode: "bundle" as const }
+      ? {
+          mode: "bundle" as const,
+          ...(ctx.bundleName !== undefined ? { bundleName: ctx.bundleName } : {}),
+        }
       : { mode: "all" as const };
   const collaboration = bundleMode ? false : await probeCollaboration(ctx.harnessDir);
-  const scoped = ctx.targetLock !== undefined || bundleMode;
+  const scoped = lockedRequestScope(ctx);
   const capabilities = {
     collaboration,
     issues: scoped ? false : collaboration,
@@ -778,6 +800,7 @@ function createViewHandler(
   harnessDir: string,
   frameAncestors: string,
   bundleManifest: ArtifactManifest | undefined,
+  bundleName: string | undefined,
 ): (req: IncomingMessage, res: ServerResponse) => void {
   const trustProxy = options.trustProxy === true;
   const cookieName = cookieNameFor(port);
@@ -809,6 +832,7 @@ function createViewHandler(
       embed: options.embed,
       frameAncestors,
       bundleManifest,
+      bundleName,
       targetLock,
       catalog,
     };
@@ -1023,14 +1047,14 @@ function createViewHandler(
           );
           return;
         }
-        if (ctx.targetLock !== undefined || ctx.bundleManifest !== undefined) {
+        if (lockedRequestScope(ctx)) {
           sendRefusal(
             res,
             makeRefusal(
               403,
               "view.scope-issues-disabled",
               pathname,
-              "target or bundle scope never loads Issues and Milestones",
+              "target, bundle, or locked scope never loads Issues and Milestones",
               SCOPE_ISSUES_DISABLED_RECOVERY,
             ),
           );
@@ -1138,7 +1162,9 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
   const frameAncestors = resolveFrameAncestorsCsp(options);
   let bundle: OpenedArtifactBundle | undefined;
   try {
-    bundle = options.bundle !== undefined ? openArtifactBundle(resolve(options.bundle)) : undefined;
+    const resolvedBundlePath = options.bundle !== undefined ? resolve(options.bundle) : undefined;
+    bundle = resolvedBundlePath !== undefined ? openArtifactBundle(resolvedBundlePath) : undefined;
+    const bundleName = resolvedBundlePath !== undefined ? basename(resolvedBundlePath) : undefined;
     const roots = bundle ? bundle.roots : resolveViewRoots(harnessDir);
     const bind = resolveBindAddress(options.bind, networkInterfaces());
     if (!bind.ok) throw new Error(`${bind.reason}; ${bind.recovery}`);
@@ -1212,6 +1238,7 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
       harnessDir,
       frameAncestors,
       bundle?.manifest,
+      bundleName,
     );
 
     const urlHost = bindHost.includes(":") ? `[${bindHost}]` : bindHost;

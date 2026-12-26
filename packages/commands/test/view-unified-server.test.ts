@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   ARTIFACT_MANIFEST_FILE,
   packArtifactBundle,
@@ -471,7 +471,9 @@ describe("artifact bundle mode", () => {
       expect(packetsRes.status).toBe(200);
       const packetsBody = parseJson(packetsRes.body);
       expect(field(packetsBody, "readOnly")).toBe(true);
-      expect(field(packetsBody, "scope")).toEqual({ mode: "bundle" });
+      const scope = field(packetsBody, "scope") as Record<string, unknown>;
+      expect(scope).toEqual({ mode: "bundle", bundleName: basename(fixture.bundlePath) });
+      expect(String(field(scope, "bundleName"))).not.toContain(fixture.root);
       expect(field(packetsBody, "capabilities")).toEqual({ collaboration: false, issues: false, milestones: false });
       const packets = packetsOf(packetsRes);
       expect(packets).toHaveLength(1);
