@@ -53,7 +53,6 @@ export function parseFrameAncestors(raw: string): FrameAncestorsResult {
   for (const part of raw.split(",")) {
     const entry = part.trim();
     if (entry.length === 0) return refuseFrameAncestors("frame-ancestors allowlist contains an empty entry");
-    // Shell quote removal turns --frame-ancestors 'self' into bare self.
     const token = entry === "self" ? "'self'" : entry;
     if (token !== "'self'") {
       if (token === "*") {
