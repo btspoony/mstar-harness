@@ -6,6 +6,17 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.6.0] - 2026-12-26
+
+### Changed
+
+- Rebalanced 24 `packages/dsh/tests/` specs covering gates (`dispatch-gate`, `role-gate`, `workflow-gate`, `worktree-l2`, `lease-gate`, `team-dispatch-gate`, `fork-gate`, `fallbacks-advisory`), commands/catalog/flows (`native-commands`, `catalog`, `role-persona`, `misc-seams`, `host-adapter`, `team-agent-flow`, `agent-flow-workflow`, `system-prompt`, `agent-flow`), and skill-lint/fallbacks/seats (`skill-lint`, `fallbacks-seeds`, `skills-mount`, `workspace-resolution`, `persona-seam-probe`, `leaf-seat`, `harness-state`): extracted in-file fixtures and helpers, table-drove repeated scenarios, fixed temp-dir and logger leaks, removed dead fixture fields, and added explicit 30s–60s timeouts on consolidated multi-spawn tests with zero production changes.
+- Rebalanced 15 `packages/dsh/` panel, engine-status, runtime, bridge, and e2e test files (`panel-milestone-write`, `panel-snapshot-endpoint`, `engine-status-endpoint`, `panel-navigation`, `engine-status-emission`, `engine-status-store`, `store-cutover`, `execution-read`, `goal-bridge`, `e2e-session`, `plan-mode-bridge`, `install-doctor-e2e`, `install-e2e`, `bundle-layer`, `scripts/check-composition-report.test.ts`): extracted in-file fixtures and helpers, table-drove repeated scenarios, added explicit narrowing assertions before conditionals, fixed temp-dir/fiber cleanup leaks, removed unused fixture fields, and added explicit 30s timeouts on consolidated multi-step tests with zero production changes.
+
+- Version alignment with harness **6.6.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.6.0**.
+
 ## [6.5.0] - 2026-12-25
 
 - Version alignment with harness **6.5.0**.

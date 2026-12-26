@@ -11609,7 +11609,7 @@ var init_index_bq9twt04 = __esm(() => {
   init_index_54t9bzdg();
 });
 
-// packages/engine/dist/chunks/index-yy6smqyr.js
+// packages/engine/dist/chunks/index-p6d43367.js
 import { basename as basename6, isAbsolute as isAbsolute2, relative as relative3, resolve as resolve24, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -12148,7 +12148,7 @@ function terminalProjection(db, store, workflowId) {
     ...plans.length === 0 ? {} : { plans }
   };
 }
-function readExecutionGraph(db, store, meta) {
+function readExecutionGraph(db, store, meta, includeTerminal = true) {
   const registry = db.prepare("select workflow_id, entry_json from execution_registry order by rowid").all();
   const entries = [];
   const workflows = [];
@@ -12165,6 +12165,12 @@ function readExecutionGraph(db, store, meta) {
     registeredIds.add(workflowId);
     entries.push(entry);
     workflows.push(readWorkflowView(db, store, workflowId));
+  }
+  if (!includeTerminal) {
+    return {
+      root: { version: 2, updated_at: meta.rootUpdatedAt, workflows: entries },
+      workflows
+    };
   }
   const terminalUnregistered = [];
   const terminalAdoptions = [];
@@ -12268,7 +12274,7 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, MAX_STATUS_CONTENT_LENGTH2, STORE_AUTHORITY_FILES2, STORE_AUTHORITY_NAMES2, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2, RESERVED_PLAN_ID_SEGMENTS, LOCKED_PATHS_MANIFEST_REL2 = ".mstar/locked-paths.json", UNLOCK_USAGE_HINT = 'mstar verify unlock-tests --paths <path> --reason "<why>"', MANIFEST_REPAIR_HINT;
-var init_index_yy6smqyr = __esm(() => {
+var init_index_p6d43367 = __esm(() => {
   init_index_54t9bzdg();
   init_index_vexvgz21();
   init_index_57ybj0tk();
@@ -12315,7 +12321,7 @@ var invocation, MAX_OUTPUT_BYTES, REFLOG_DISABLED, REFLOG_ENABLED, fsStoreInstan
 var init_workflow = __esm(() => {
   init_index_54t9bzdg();
   init_index_vexvgz21();
-  init_index_yy6smqyr();
+  init_index_p6d43367();
   init_index_57ybj0tk();
   init_index_asvd6pp3();
   init_index_bq9twt04();
