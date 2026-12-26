@@ -241,8 +241,9 @@ function writeWalShapedDb(dbPath: string): void {
 describe("frame-ancestors parsing", () => {
   test("accepts 'self' and explicit http(s) origins, deduping while preserving order", () => {
     expect(parseFrameAncestors("'self'")).toEqual({ ok: true, value: "'self'" });
+    expect(parseFrameAncestors("self")).toEqual({ ok: true, value: "'self'" });
     const parsed = parseFrameAncestors(
-      "https://app.example.com, 'self', https://app.example.com, http://127.0.0.1:4310, http://localhost:3000",
+      "https://app.example.com, 'self', self, https://app.example.com, http://127.0.0.1:4310, http://localhost:3000",
     );
     expect(parsed).toEqual({
       ok: true,
@@ -262,6 +263,7 @@ describe("frame-ancestors parsing", () => {
       "ftp://example.com",
       "https://app.example.com:70000",
       "not-a-url",
+      "SELF",
       "https://app.example.com,",
       ",https://app.example.com",
       "https://app.example.com,,https://other.example.com",
@@ -380,6 +382,33 @@ describe("embed shell and frame-ancestors CSP", () => {
     expect(shell.status).toBe(200);
     expect(shell.body).not.toContain("data-ms-embed");
     expect(shell.body).toContain('data-ms-locked="1"');
+  });
+
+  test("view serve --frame-ancestors self starts and emits quoted 'self' in the outer CSP", async () => {
+    const harnessDir = makeHarness();
+    const effects = {
+      async startView(request: StartViewOptions) {
+        const view = await startView(request);
+        running.push(view);
+        return view;
+      },
+    } as unknown as CommandEffects;
+    const envelope = await executeCommand(
+      "view.serve",
+      { harness: harnessDir, port: 0, bind: "127.0.0.1", lang: "en", frameAncestors: "self" },
+      invocationContext(effects),
+    );
+    expect(envelope.status).toBe("ok");
+    const url = new URL(String(field(field(envelope, "data"), "url")));
+    const port = Number(url.port);
+    const host = `127.0.0.1:${port}`;
+    const exchange = await request(port, { path: `${url.pathname}${url.search}`, headers: { host } });
+    const cookie = cookieFor(exchange.headers["set-cookie"]);
+    const shell = await request(port, { path: exchange.headers.location ?? "/", headers: { host, cookie } });
+    expect(shell.status).toBe(200);
+    const csp = String(shell.headers["content-security-policy"]);
+    expect(csp).toContain("frame-ancestors 'self'");
+    expect(csp).not.toContain("frame-ancestors self");
   });
 
   test("startView refuses malformed frame-ancestors before listening", async () => {

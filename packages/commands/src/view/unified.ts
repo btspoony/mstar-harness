@@ -41,9 +41,9 @@ function refuseFrameAncestors(message: string): FrameAncestorsResult {
 }
 
 /**
- * Parse a comma-separated CSP frame-ancestors allowlist. Only 'self' and explicit
- * http(s) origins without path, query, or wildcard are accepted; duplicates collapse
- * while preserving first-seen order.
+ * Parse a comma-separated CSP frame-ancestors allowlist. Only 'self' (quoted or
+ * bare) and explicit http(s) origins without path, query, or wildcard are
+ * accepted; duplicates collapse while preserving first-seen order.
  */
 export function parseFrameAncestors(raw: string): FrameAncestorsResult {
   const trimmed = raw.trim();
@@ -51,8 +51,10 @@ export function parseFrameAncestors(raw: string): FrameAncestorsResult {
   const tokens: string[] = [];
   const seen = new Set<string>();
   for (const part of raw.split(",")) {
-    const token = part.trim();
-    if (token.length === 0) return refuseFrameAncestors("frame-ancestors allowlist contains an empty entry");
+    const entry = part.trim();
+    if (entry.length === 0) return refuseFrameAncestors("frame-ancestors allowlist contains an empty entry");
+    // Shell quote removal turns --frame-ancestors 'self' into bare self.
+    const token = entry === "self" ? "'self'" : entry;
     if (token !== "'self'") {
       if (token === "*") {
         return refuseFrameAncestors("frame-ancestors wildcard '*' is not allowed; name explicit origins");
