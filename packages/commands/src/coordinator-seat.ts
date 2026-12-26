@@ -49,7 +49,10 @@ import type { CommandDefinition } from "./types.js";
  */
 const SEAT_FAMILIES: readonly string[] = ["workflow"];
 
-/** Family → the coordinator-seat actions of an otherwise leaf-reachable family. */
+/**
+ * Family → the coordinator-seat actions of an otherwise leaf-reachable family.
+ * see docs/specs/architecture/object-first-command-surface.md (Seats and identity)
+ */
 const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {
   plan: ["run", "done"],
   session: ["run"],

@@ -225,6 +225,7 @@ export function spawnProcess(request: ProcessRequest): Promise<ProcessResult> {
   if (request.signal.aborted) abort();
   // A child that exits before draining stdin makes this write fail with EPIPE;
   // that race is expected, so the stream error must not reach the process-level handler.
+  // see packages/commands/test/process.test.ts
   child.stdin?.on("error", () => {});
   if (request.stdin !== undefined) child.stdin?.end(request.stdin);
   return promise;
