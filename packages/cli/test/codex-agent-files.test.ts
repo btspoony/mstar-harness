@@ -65,7 +65,7 @@ Do not spawn other roles unless the Assignment explicitly says \`Delegation: all
   },
 ];
 
-type Fixture = { root: string; source: string; cleanup: () => void };
+type Fixture = { root: string; source: string };
 
 function withFixture(fn: (f: Fixture) => void, prefix = "codex-agent-test-"): void {
   fs.mkdirSync(path.resolve(".tmp"), { recursive: true });
@@ -89,7 +89,7 @@ function withFixture(fn: (f: Fixture) => void, prefix = "codex-agent-test-"): vo
     fs.mkdirSync(path.join(root, "bin"));
     fs.writeFileSync(path.join(root, "bin/codex"), '#!/bin/sh\nprintf \'%s\\n\' \'{"marketplaces":[{"name":"mstar-repo"}],"installed":[]}\'\n', { mode: 0o755 });
     fs.mkdirSync(path.join(root, "project"));
-    fn({ root, source, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) });
+    fn({ root, source });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

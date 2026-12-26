@@ -182,7 +182,9 @@ describe("host-health helpers", () => {
     expect(validateAgentPlugin(root)).toMatchObject({ ok: true, warnings: [] });
     for (const skillMd of ["---\nname: demo\ndescription: demo skill\n---", "---\n---\n"]) {
       writeText(root, "skills/demo/SKILL.md", skillMd);
-      expect(validateAgentPlugin(root).warnings).toContain(
+      const result = validateAgentPlugin(root);
+      expect(result.ok).toBe(true);
+      expect(result.warnings).toContain(
         "skills: demo/SKILL.md is missing YAML frontmatter (name and description are required; skill skipped)",
       );
     }
