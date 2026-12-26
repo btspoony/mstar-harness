@@ -161,6 +161,9 @@ export const OUTCOME_CLASSIFICATION: OutcomeClassification = {
   "view.decisions": { ok: "caller-decides", refused: "caller-decides" },
   "view.list": { ok: "caller-decides", refused: "caller-decides" },
   "view.decide": { ok: "caller-decides", refused: "caller-decides" },
+  "artifact.pack": { ok: "caller-decides", refused: "caller-decides" },
+  "artifact.verify": { ok: "caller-decides", refused: "caller-decides" },
+  "artifact.unpack": { ok: "caller-decides", refused: "caller-decides" },
   "harness.report": { ok: "caller-decides", refused: "caller-decides" },
   "schema": { ok: "caller-decides", refused: "usage-correction" },
 };

@@ -63,6 +63,9 @@ describe("tool profile declaration", () => {
 
   test("names the maintenance set the plan declared", () => {
     expect([...MAINTENANCE_TOOL_PROFILE].sort()).toEqual([
+      "artifact.pack",
+      "artifact.unpack",
+      "artifact.verify",
       "host.plugin",
       "issue-sync.apply",
       "issue-sync.ingest",
@@ -76,6 +79,9 @@ describe("tool profile declaration", () => {
       "plan.findings-cleanup",
       "roles.validate",
     ]);
+    for (const id of ["artifact.pack", "artifact.unpack", "artifact.verify"]) {
+      expect(RUNTIME_TOOL_PROFILE).not.toContain(id);
+    }
   });
 
   // Executing-unit procedures call these two: `status.validate` is the

@@ -273,6 +273,9 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // not to initialize or migrate it again.
   // see packages/commands/src/families/store.ts (store init)
   sharedGuard("store.already-exists", "packages/commands/src/families/store.ts", "store-exists", "input.correct"),
+  // A bundle refusal names an input conflict: correct the named conflict and rerun the artifact verb.
+  // see packages/commands/src/families/artifact.ts (bundleRefused)
+  sharedGuard("artifact.bundle-refused", "packages/commands/src/families/artifact.ts", "artifact-bundle", "input.correct"),
   // Path resolution from outside any harness names the directory it searched;
   // the repair is the same resolution pointed at the harness checkout.
   // see packages/commands/src/families/local.ts (resolveHarnessPaths)
