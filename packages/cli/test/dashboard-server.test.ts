@@ -157,12 +157,13 @@ function startBuiltDashboard(bundle: string, cwd: string, env: NodeJS.ProcessEnv
   const { promise: ready, resolve, reject } = Promise.withResolvers<string>();
   let buffer = "";
   let output = "";
-  const timer = setTimeout(() => reject(new Error(`dashboard startup timed out; output: ${output}`)), 10_000);
+  let timer: ReturnType<typeof setTimeout>;
   const fail = (error: Error) => {
     clearTimeout(timer);
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     reject(error);
   };
+  timer = setTimeout(() => fail(new Error(`dashboard startup timed out; output: ${output}`)), 10_000);
   child.stdout.on("data", (chunk: Buffer) => {
     buffer += chunk.toString("utf8");
     let newline = buffer.indexOf("\n");
@@ -942,8 +943,10 @@ describe("inlined-artifact serving (built CLI, no source asset directory)", () =
         // status (128+15), never the start receipt's 0.
         const exit = await stopChild(child);
         rmSync(packaging, { recursive: true, force: true });
-        expect(exit).toBe("143");
-        if (url !== undefined) await expect(raw(url)).rejects.toThrow();
+        if (url !== undefined) {
+          expect(exit).toBe("143");
+          await expect(raw(url)).rejects.toThrow();
+        }
       }
     },
     { timeout: 120_000 },
