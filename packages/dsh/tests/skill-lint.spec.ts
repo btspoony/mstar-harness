@@ -146,7 +146,7 @@ describe('lintSkillDoc / lintSkillWrite — the lint core (incoming-doc branch)'
       const veto = catchVeto(() => lintSkillWrite(doc, { target: '/s/SKILL.md', hard: true }))
       expect(veto.code).toBe('skill-lint.veto')
       expect(veto.violations.map((v) => v.code)).toContain(expectedCode)
-    } else if (expectedCode === 'lint.frontmatter.description.workflow') {
+    } else {
       expect(() => lintSkillWrite(doc, { target: '/s/SKILL.md', hard: true })).toThrow(SkillLintVetoError)
     }
   })

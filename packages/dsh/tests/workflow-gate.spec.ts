@@ -148,15 +148,15 @@ const defaultAllow = (): Promise<PreToolDecision> => Promise.resolve<PreToolDeci
 const violationCodes = (advisory: DispatchGateAdvisory | undefined): string[] =>
   advisory?.result.violations.map((v) => v.code) ?? []
 
-function captureDispatchWarns(ctx: BootResult['ctx']): string[] {
+function captureDispatchWarns(ctx: BootResult['ctx']): { warns: string[]; stop: () => void } {
   const warns: string[] = []
-  ctx.logger.exporter({
+  const stop = ctx.logger.exporter({
     levels: { default: 2 },
     export: (message) => {
       if (message.type === 'warn' && message.name === DISPATCH_LOGGER) warns.push(String(message.args[0]))
     },
   })
-  return warns
+  return { warns, stop }
 }
 
 async function runPreExecute(
@@ -165,13 +165,14 @@ async function runPreExecute(
 ): Promise<{ decision: PreToolDecision; advisories: DispatchGateAdvisory[]; codes: string[]; addedWarns: string[] }> {
   const advisories: DispatchGateAdvisory[] = []
   const dispose = app.ctx.on('mstar/dispatch-gate', (payload) => { advisories.push(payload) })
-  const warns = captureDispatchWarns(app.ctx)
+  const { warns, stop } = captureDispatchWarns(app.ctx)
   const warnStart = warns.length
   try {
     const decision = await app.ctx.waterfall('tools/pre-execute', exec, defaultAllow)
     return { decision, advisories, codes: violationCodes(advisories[0]), addedWarns: warns.slice(warnStart) }
   } finally {
     dispose()
+    stop()
   }
 }
 

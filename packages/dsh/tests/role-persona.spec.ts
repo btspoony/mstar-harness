@@ -461,8 +461,8 @@ describe('role persona seam probe — decision table (pure evaluateSeamProbe)', 
 })
 
 describe('role persona seam probe — probeRolePersonaSeam', () => {
-  it('(p7) probe-internal error fails open with one debug log', () => {
-    withCapturedLogs((captured) => {
+  it('(p7) probe-internal error fails open with one debug log', async () => {
+    await withCapturedLogs((captured) => {
       const hostile = { on: () => { throw new Error('registration exploded') } } as unknown as Context
       expect(probeRolePersonaSeam(hostile)).toEqual({ ok: true })
       expect(captured).toHaveLength(1)
