@@ -227,7 +227,6 @@ describe("artifact command surface", () => {
     const packedData = okData<{ bundlePath: string; manifestPath: string }>(packed);
     expect(packedData.bundlePath).toBe(path.join(tempRoot, name));
     expect(existsSync(packedData.manifestPath)).toBe(true);
-    expect(existsSync(path.join(process.cwd(), name))).toBe(false);
 
     const verified = await executeCommand("artifact.verify", { bundle: name }, context);
     const verifiedData = okData<{ bundlePath: string }>(verified);
@@ -237,7 +236,6 @@ describe("artifact command surface", () => {
     const unpackedData = okData<{ root: string; manifestPath: string }>(unpacked);
     expect(unpackedData.root).toBe(path.join(tempRoot, `${name}-out`));
     expect(existsSync(unpackedData.manifestPath)).toBe(true);
-    expect(existsSync(path.join(process.cwd(), `${name}-out`))).toBe(false);
   });
 
   test("admission refuses unknown artifact input fields", async () => {

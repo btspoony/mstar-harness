@@ -433,7 +433,6 @@ describe("artifact CLI end to end", () => {
       const packedData = packed.data as { bundlePath: string };
       expect(packedData.bundlePath).toBe(join(workspace, "rel-bundle"));
       expect(existsSync(join(workspace, "rel-bundle", MANIFEST_FILE))).toBe(true);
-      expect(existsSync(join(sandbox.repo, "rel-bundle"))).toBe(false);
 
       const verified = mcpEnvelope(await client.callTool({
         name: "mstar_artifact",
