@@ -44,9 +44,6 @@ export function mergeTree(label: string, from: string, to: string) {
 // runs under `import.meta.main`, so tests can import this module side-effect
 // free (same seam as the packages/dsh bundle-assets script).
 if (import.meta.main) {
-  // Skills are split by the shared tier SSOT: `harness-skills/` carries the
-  // default core exposure, `harness-skills-full/` keeps the remaining topic
-  // skills packaged and readable by path.
   if (!fs.existsSync(sourceSkills)) {
     console.error(`bundle-harness-assets: missing skills directory: ${sourceSkills}`);
     process.exit(1);

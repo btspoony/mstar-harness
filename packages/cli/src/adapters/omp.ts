@@ -13,12 +13,6 @@ const OMP_PLUGIN_NAME = "@mstar-harness/omp";
 const OMP_FULL_SKILLS_DIRNAME = "skills-full";
 const OMP_FULL_SKILLS_SUFFIX = path.join("node_modules", OMP_PLUGIN_NAME, OMP_FULL_SKILLS_DIRNAME);
 
-/**
- * Records the skill tier in project `.omp/settings.json` only: full adds the
- * installed package's `skills-full` directory to `skills.customDirectories`,
- * core removes any managed full directory entry. Never writes user-global
- * `~/.omp` settings.
- */
 function configureProjectSkillLevel(
   projectRoot: string,
   pluginsRoot: string,

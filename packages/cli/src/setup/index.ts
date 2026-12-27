@@ -80,7 +80,6 @@ function ancestorSkillsCandidates(startDir: string): string[] {
   return candidates;
 }
 
-/** Discover the skill corpus for the report; fall back to the SSOT lists when no checkout corpus is adjacent. */
 function discoverAllSkillNames(repoRoot: string | null, cwd: string): string[] {
   const candidates = [
     ...(repoRoot === null ? [] : [path.join(repoRoot, "skills")]),

@@ -32,8 +32,6 @@ function copyTree(label: string, from: string, to: string) {
   fs.cpSync(from, to, { recursive: true });
 }
 
-// Skills are split by the shared tier SSOT: `skills/` carries the default core
-// exposure, `skills-full/` keeps the remaining topic skills readable by path.
 if (!fs.existsSync(sourceSkills)) {
   console.error(`bundle-harness-assets: missing skills directory: ${sourceSkills}`);
   process.exit(1);
