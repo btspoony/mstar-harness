@@ -13,7 +13,7 @@ import SessionProjectionPlugin from '@deepseek-ai/dsh-session-projection'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import { assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
-import { bootApp, fakeChild, seedActiveWorkflow, seedHarness, withSessionView, type BootResult } from './harness.ts'
+import { bootApp, fakeChild, seedActiveWorkflow, seedHarness, withSessionView, type BootResult, type FakeAgentRegistry } from './harness.ts'
 import { PERSONA_INTERPOLATION_HAZARD, stripInterpolationHazard } from '../src/gates/_shared.ts'
 import { updateWorkflowSessionBinding } from '../src/engine-status-store.ts'
 import { HarnessResolver } from '../src/index.ts'
@@ -296,7 +296,7 @@ describe('mstar:harness-rules global section + mstar:engine-status context', () 
     const app = booted = await bootApp({ agentsService: 'fake', rolePresets: { 'fullstack-dev': 'mstar-execute' } })
     await assembleWithEngineStatus(app.ctx)
     const { agent, scopeKey } = await fakeChild(app.ctx, '---\nexecute_as: fullstack-dev\n---\n\nImplement the assigned work.')
-    app.ctx.get('agents')!.register(agent)
+    ;(app.ctx.get('agents') as unknown as FakeAgentRegistry).enter(agent)
     app.ctx.events.emit('subagent/start', { runId: `run-${agent.id}`, provider: 'in-process', id: agent.id, local: true })
 
     const assembly = await agent.ctx.systemPrompt.assemble({ scope: scopeKey })

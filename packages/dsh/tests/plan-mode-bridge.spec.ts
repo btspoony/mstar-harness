@@ -104,7 +104,7 @@ class FakePlanModeService extends Service {
 class FakeAgentRegistry extends Service {
   private readonly live = new Map<string, unknown>()
   constructor(ctx: Context) { super(ctx, 'agents') }
-  register(agent: unknown): void {
+  enter(agent: unknown): void {
     if (typeof agent !== 'object' || agent === null || !('id' in agent)) return
     if (typeof agent.id === 'string') this.live.set(agent.id, agent)
   }
@@ -250,8 +250,8 @@ describe('planMode bridge — apply wiring (agent/created + subagent/start decis
     const agents = new FakeAgentRegistry(ctx)
     const rootFixture = { id: 'root-d1', session: { header: { id: 'root-d1', cwd: root } } }
     const child = { id: 'child-d1', session: { header: { cwd: root, parentSession: 'root-d1' } } }
-    agents.register(rootFixture)
-    agents.register(child)
+    agents.enter(rootFixture)
+    agents.enter(child)
 
     await withPlanModeLogs(async () => {
       registerPlanModeBridge(ctx, new HarnessResolver(harnessDir))

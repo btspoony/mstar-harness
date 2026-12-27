@@ -41,7 +41,7 @@ const GOAL_WRITE_OPS = new Set(['create', 'edit', 'pause', 'resume', 'complete',
 class FakeAgentRegistry extends Service {
   private readonly live = new Map<string, unknown>()
   constructor(ctx: Context) { super(ctx, 'agents') }
-  register(agent: unknown): void {
+  enter(agent: unknown): void {
     const id = (agent as { id?: unknown }).id
     if (typeof id === 'string') this.live.set(id, agent)
   }
@@ -90,8 +90,8 @@ async function driveZeroWriteScenario(options: {
   const agents = new FakeAgentRegistry(ctx)
   const rootFixture = { id: 'root-pin', session: { header: { cwd: root } } }
   const child = { id: 'child-pin', session: { header: { cwd: root, parentSession: 'root-pin' } } }
-  agents.register(rootFixture)
-  agents.register(child)
+  agents.enter(rootFixture)
+  agents.enter(child)
   const prior = setGoalBridgeLogger(() => {})
   try {
     registerGoalBridge(ctx, new HarnessResolver(harnessDir))

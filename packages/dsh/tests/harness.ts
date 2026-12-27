@@ -445,7 +445,7 @@ export function startActivationViaNativeChannel(
  * Minimal in-memory `agents` service  implements the contracts the plugin's seams consume — `get(id)`
  * child resolution (documented in the `@deepseek-ai/dsh-subagent` event
  * contract; the real registry's own admission boundary) — plus
- * `register(agent)` so a test can fake-register a child agent (the
+ * `enter(agent)` so a test can fake-register a child agent (the
  * hooks-claude-code coverage pattern). Mounted as the
  * `@deepseek-ai/dsh-agent-fake` module row (`bootApp({ agentsService: 'fake' })`).
  * The real `AgentRegistry` additionally owns factory/loop wiring and emits
@@ -485,8 +485,8 @@ export class FakeAgentRegistry extends Service {
     super(ctx, 'agents')
   }
 
-  /** Record one live agent (the real registry's `register` contract). */
-  register(agent: Agent): () => void {
+  /** Record one live agent (the real registry's `enter` contract); see docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md. */
+  enter(agent: Agent): () => void {
     this.live.set(agent.id, agent)
     return () => {
       if (this.live.get(agent.id) === agent) this.live.delete(agent.id)
