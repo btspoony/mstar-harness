@@ -1121,11 +1121,10 @@ function resolveMode(raw: string | undefined): CollaborationMode {
   );
 }
 
-function canonicalIdentity(
-  mainRoot: string,
+function canonicalIdentityFromOrigin(
   repoId: string | undefined,
+  origin: string | null,
 ): { repoKey: string; dirs: string[]; origin: string | null } {
-  const origin = readOrigin(mainRoot);
   if (origin === null) {
     if (repoId === undefined) {
       unresolved("This repository has no origin remote and no explicit [collaboration] repo_id");
@@ -1138,6 +1137,73 @@ function canonicalIdentity(
   const { host, path } = splitOrigin(origin);
   const segments = originPathSegments(path, host);
   return { repoKey: [host, ...segments].join("/"), dirs: [host, ...segments], origin };
+}
+
+function canonicalIdentity(
+  mainRoot: string,
+  repoId: string | undefined,
+): { repoKey: string; dirs: string[]; origin: string | null } {
+  return canonicalIdentityFromOrigin(repoId, readOrigin(mainRoot));
+}
+
+function gitConfigPathWithoutProbe(mainRoot: string): string | null {
+  const dotGit = join(resolve(mainRoot), ".git");
+  let stats: Stats;
+  try {
+    stats = lstatSync(dotGit);
+  } catch {
+    return null;
+  }
+  if (stats.isDirectory()) return join(dotGit, "config");
+  if (!stats.isFile()) return null;
+  let pointer: string;
+  try {
+    pointer = readFileSync(dotGit, "utf8");
+  } catch {
+    return null;
+  }
+  const match = /^gitdir:\s*(.+?)\s*$/m.exec(pointer);
+  if (match?.[1] === undefined) return null;
+  const gitDir = resolve(mainRoot, match[1]);
+  let commonDir = gitDir;
+  try {
+    commonDir = resolve(gitDir, readFileSync(join(gitDir, "commondir"), "utf8").trim());
+  } catch {
+  }
+  return join(commonDir, "config");
+}
+
+/** Read `remote.origin.url` from the checkout's Git config file without launching git. */
+function readOriginFromConfigFile(mainRoot: string): string | null {
+  const configPath = gitConfigPathWithoutProbe(mainRoot);
+  if (configPath === null) return null;
+  let text: string;
+  try {
+    text = readFileSync(configPath, "utf8");
+  } catch {
+    return null;
+  }
+  let section = "";
+  const urls: string[] = [];
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+    const sectionMatch = /^\[(.+)\]$/.exec(line);
+    if (sectionMatch !== null) {
+      section = sectionMatch[1]!.trim();
+      continue;
+    }
+    if (section !== 'remote "origin"') continue;
+    const assignment = /^url\s*=\s*(.*)$/.exec(line);
+    if (assignment === null) continue;
+    let value = assignment[1]!.trim();
+    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
+    urls.push(value.trim());
+  }
+  if (urls.length === 0) return null;
+  if (urls.some((value) => value === "")) unresolved("The origin remote is configured with an empty URL value");
+  if (new Set(urls).size > 1) unresolved("The origin remote has ambiguous multiple fetch origins");
+  return urls[0]!;
 }
 
 const RESERVED_AUTHORITY_BASENAMES: Readonly<Record<string, true>> = {
@@ -1277,6 +1343,26 @@ export function assertSelectionUnchanged(context: StoreContext, location: Collab
  * on an unresolved identity or mode, a selector a `remote` lane cannot prove, or
  * a selector that disagrees with this checkout.
  */
+export function resolveCollaborationLocationNoProbe(
+  context: StoreContext,
+  options: { userHome?: string } = {},
+): CollaborationLocation {
+  const harnessRoot = resolve(context.harnessDir);
+  const mainRoot = context.checkoutRoot !== undefined
+    ? resolve(context.checkoutRoot)
+    : basename(harnessRoot) === ".mstar"
+      ? dirname(harnessRoot)
+      : harnessRoot;
+  const config = readConfig(mainRoot);
+  const mode = resolveMode(config.mode);
+  const identity = canonicalIdentityFromOrigin(config.repoId, readOriginFromConfigFile(mainRoot));
+  if (identity.origin === null && mode === "remote") {
+    selectorUnavailable("This repository has no origin remote, so it cannot enroll in remote collaboration");
+  }
+  const home = options.userHome ?? homedir();
+  return { repoKey: identity.repoKey, mode, dbPath: laneDbPath(home, identity.dirs) };
+}
+
 export function resolveCollaborationLocation(
   context: StoreContext,
   options: { userHome?: string } = {},

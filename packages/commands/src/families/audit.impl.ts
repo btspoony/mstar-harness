@@ -1,9 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { pageAuditValidate, REVIEW_RUN_LEVELS, resolveReviewDir, storeDbPath, validateAuditDoc } from "@mstar-harness/engine/kernel";
-import type { StoreContext } from "@mstar-harness/engine/kernel";
-import { getIssueLocal, listIssuesLocal } from "@mstar-harness/engine/application/issue";
+import { pageAuditValidate, REVIEW_RUN_LEVELS, resolveReviewDir, validateAuditDoc } from "@mstar-harness/engine/kernel";
+import { scanIssueOccurrencesLocal } from "@mstar-harness/engine/application/issue";
 import { AUDIT_CATEGORIES, AUDIT_CONFIDENCES, AUDIT_EFFORTS, AUDIT_PRIORITIES, AUDIT_RISKS, scanSecrets, scaffoldAuditReport, supplyChainChecks } from "@mstar-harness/engine/review-qc";
 import type { AuditFinding } from "@mstar-harness/engine/review-qc";
 import { DriftMinerError, mineDriftCandidates, readPrFindings, SddScriptError } from "@mstar-harness/engine/workflow";
@@ -181,29 +180,12 @@ export async function executeAuditValidate(
 }
 
 async function loadIssueOccurrences(harnessRoot: string): Promise<DriftIssueOccurrence[]> {
-  const storeContext: StoreContext = { harnessDir: harnessRoot };
-  if (!existsSync(storeDbPath(storeContext))) return [];
-  const occurrences: DriftIssueOccurrence[] = [];
-  const limit = 200;
-  let offset = 0;
-  for (;;) {
-    const page = await listIssuesLocal(storeContext, { limit, offset });
-    for (const summary of page.items) {
-      const detail = await getIssueLocal(storeContext, summary.id);
-      for (const occurrence of detail.occurrences) {
-        occurrences.push({
-          issueId: detail.id,
-          rootCauseKey: occurrence.rootCauseKey,
-          sourceIdentity: occurrence.sourceIdentity,
-          location: occurrence.location,
-          observedBehavior: occurrence.observedBehavior,
-        });
-      }
-    }
-    offset += page.items.length;
-    if (page.items.length === 0 || offset >= page.total) break;
+  try {
+    return await scanIssueOccurrencesLocal({ harnessDir: harnessRoot });
+  } catch (error) {
+    if (engineErrorFacts(error).code === "collaboration.not-initialized") return [];
+    throw error;
   }
-  return occurrences;
 }
 
 export async function executeAuditDrift(
@@ -262,7 +244,17 @@ export async function executeAuditDrift(
     });
     return ok(id, result);
   } catch (error) {
-    return unexpectedThrowFailure(id, error, context);
+    const facts = engineErrorFacts(error);
+    if (facts.code === undefined) return unexpectedThrowFailure(id, error, context);
+    return refusalEnvelope({
+      command: id,
+      status: "refused",
+      code: facts.code,
+      exitCode: 1,
+      message: error instanceof Error ? error.message : String(error),
+      details: facts.details ?? {},
+      recovery: "Correct the reported issue-store condition or repair the named store, then rerun mstar audit drift --harness <path>.",
+    });
   }
 }
 

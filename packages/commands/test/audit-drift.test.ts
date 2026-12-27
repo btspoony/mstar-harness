@@ -1,22 +1,35 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import * as nodeOs from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { initializeStore } from "@mstar-harness/engine/kernel";
 import { executeCommand, getCommandDefinitions } from "../src/definitions.js";
 import { MAINTENANCE_TOOL_PROFILE, RUNTIME_TOOL_PROFILE, toolProfileOf } from "../src/tool-profiles.js";
 import type { CommandEnvelope, InvocationContext } from "../src/types.js";
 
+const ORIGINAL_HOME = process.env.HOME;
 const roots: string[] = [];
+let homeSpy: { mockRestore(): void } | undefined;
+
 afterEach(() => {
+  homeSpy?.mockRestore();
+  homeSpy = undefined;
+  if (ORIGINAL_HOME === undefined) delete process.env.HOME;
+  else process.env.HOME = ORIGINAL_HOME;
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
 function tempRoot(prefix: string): string {
-  const root = mkdtempSync(path.join(tmpdir(), prefix));
+  const root = mkdtempSync(path.join(nodeOs.tmpdir(), prefix));
   roots.push(root);
+  const home = path.join(root, "home");
+  mkdirSync(home, { mode: 0o700 });
+  homeSpy?.mockRestore();
+  homeSpy = spyOn(nodeOs, "homedir").mockImplementation(() => home);
+  process.env.HOME = home;
   return root;
 }
 
@@ -56,16 +69,31 @@ function okData(envelope: CommandEnvelope): DriftData {
   return envelope.data as DriftData;
 }
 
-async function issueHarness(): Promise<{ root: string; harness: string }> {
+async function issueHarness(options: {
+  origin?: string;
+  withCollaboration?: boolean;
+  withExecutionStore?: boolean;
+} = {}): Promise<{ root: string; home: string; harness: string }> {
   const root = tempRoot("audit-drift-");
+  const home = process.env.HOME!;
   execFileSync("git", ["init", "-q"], { cwd: root, stdio: "ignore" });
-  writeFileSync(path.join(root, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
+  let mstarc = `[collaboration]\nmode=local\nrepo_id=fixture-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`;
+  if (options.origin !== undefined) {
+    const bare = path.join(root, "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", bare], { stdio: "ignore" });
+    execFileSync("git", ["remote", "add", "origin", options.origin], { cwd: root });
+    execFileSync("git", ["config", `url.${bare}.insteadOf`, options.origin], { cwd: root });
+    mstarc = "[collaboration]\nmode=local\n";
+  }
+  writeFileSync(path.join(root, ".mstarc"), mstarc);
   const harness = path.join(root, ".mstar");
   mkdirSync(harness, { recursive: true });
-  await ensureCollaborationAuthority({ harnessDir: harness });
-  await (await initializeStore({ harnessDir: harness })).close();
-  return { root, harness };
+  if (options.withCollaboration !== false) await ensureCollaborationAuthority({ harnessDir: harness });
+  if (options.withExecutionStore !== false) await (await initializeStore({ harnessDir: harness })).close();
+  return { root, home, harness };
 }
+
+type SeededIssue = Readonly<{ issueId: string; revision: number }>;
 
 async function seedIssue(
   invocation: InvocationContext,
@@ -73,7 +101,7 @@ async function seedIssue(
   base: { title: string; sourceIdentity: string; rootCauseKey: string; acceptanceKey: string; location: string },
   occurrenceKeys: readonly string[],
   operationPrefix: string,
-): Promise<void> {
+): Promise<SeededIssue> {
   const [firstKey, ...rest] = occurrenceKeys;
   const capture = {
     title: base.title,
@@ -93,11 +121,12 @@ async function seedIssue(
   };
   const added = await executeCommand("issue.add", { harness, actor: "pm", operationId: `${operationPrefix}-capture`, payload: capture }, invocation);
   if (added.status !== "ok") throw new Error(`issue.add failed: ${added.status} ${"message" in added ? added.message : ""}`);
-  const issueId = (added.data as { issueId: string }).issueId;
+  const receipt = added.data as SeededIssue;
+  let revision = receipt.revision;
   for (const [index, occurrenceKey] of rest.entries()) {
     const appended = await executeCommand("issue.occurrence", {
       harness,
-      id: issueId,
+      id: receipt.issueId,
       actor: "pm",
       operationId: `${operationPrefix}-occ-${index + 2}`,
       payload: {
@@ -113,15 +142,17 @@ async function seedIssue(
       },
     }, invocation);
     if (appended.status !== "ok") throw new Error(`issue.occurrence failed: ${appended.status} ${"message" in appended ? appended.message : ""}`);
+    revision = (appended.data as { revision: number }).revision;
   }
+  return { issueId: receipt.issueId, revision };
 }
 
-function writeMemo(harness: string, workflow: string, memoId: string, frontMatter: Record<string, string>, finding: string): void {
+function writeMemo(harness: string, workflow: string, memoId: string, frontMatter: string, finding: string): void {
   const steeringDir = path.join(harness, "evidence", workflow, "steering");
   mkdirSync(steeringDir, { recursive: true });
   const lines = [
     "---",
-    ...Object.entries(frontMatter).map(([key, value]) => `${key}: ${value}`),
+    frontMatter.trimEnd(),
     "---",
     "",
     `# Steering Memo ${memoId}`,
@@ -136,28 +167,59 @@ function writeMemo(harness: string, workflow: string, memoId: string, frontMatte
   writeFileSync(path.join(steeringDir, `${memoId}.md`), lines.join("\n"));
 }
 
-type Snapshot = Map<string, string>;
-
-function snapshotTree(root: string): Snapshot {
-  const snapshot: Snapshot = new Map();
+function relativeFiles(root: string): string[] {
+  const files: string[] = [];
   const walk = (dir: string): void => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (entry.isFile()) snapshot.set(path.relative(root, full), readFileSync(full).toString("base64"));
+      else if (entry.isFile()) files.push(path.relative(root, full));
     }
   };
   walk(root);
-  return snapshot;
+  return files.sort();
 }
 
-async function driftFixture(): Promise<{ root: string; harness: string; findingsFile: string }> {
-  const { root, harness } = await issueHarness();
+function laneDirectory(home: string): string {
+  const repos = path.join(home, ".mstar", "repos");
+  const directories: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && entry.name === "collaboration.db") directories.push(dir);
+    }
+  };
+  walk(repos);
+  expect(directories).toHaveLength(1);
+  return directories[0]!;
+}
+
+async function runWithoutChildProcess<T>(root: string, fn: () => Promise<T>): Promise<{ value: T; gitCalls: string[] }> {
+  const bin = path.join(root, "fake-bin");
+  mkdirSync(bin, { recursive: true });
+  const log = path.join(root, "fake-git.log");
+  const script = path.join(bin, "git");
+  writeFileSync(script, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\nexit 1\n`);
+  chmodSync(script, 0o755);
+  const originalPath = process.env.PATH;
+  process.env.PATH = bin;
+  try {
+    const value = await fn();
+    const gitCalls = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter((line) => line !== "") : [];
+    return { value, gitCalls };
+  } finally {
+    process.env.PATH = originalPath;
+  }
+}
+
+async function driftFixture(options: { origin?: string } = {}): Promise<{ root: string; home: string; harness: string; findingsFile: string; prFindings: unknown }> {
+  const { root, home, harness } = await issueHarness(options);
   const invocation = context(root);
-  writeMemo(harness, "wf-alpha", "memo-001", { verdict: "impl-drift", disposition: "pending", root_cause_key: "lint.comment.unclassified" }, "A comment restates the code.");
-  writeMemo(harness, "wf-beta", "memo-001", { verdict: "impl-drift", disposition: "pending", counterexample: "lint.comment.unclassified recurs in another workflow" }, "Generic prose without a code token.");
-  writeMemo(harness, "wf-delta", "memo-001", { verdict: "impl-drift", disposition: "pending" }, "test.fixture.drift appears once.");
-  writeMemo(harness, "wf-epsilon", "memo-001", { verdict: "impl-drift", disposition: "pending" }, "A prose-only finding without a stable dotted token.");
+  writeMemo(harness, "wf-alpha", "memo-001", "verdict: impl-drift\ndisposition: pending\nroot_cause_key: lint.comment.unclassified", "A comment restates the code.");
+  writeMemo(harness, "wf-beta", "memo-001", "verdict: impl-drift\ndisposition: pending\ncounterexample: lint.comment.unclassified recurs in another workflow", "Generic prose without a code token.");
+  writeMemo(harness, "wf-delta", "memo-001", "verdict: impl-drift\ndisposition: pending", "test.fixture.drift appears once.");
+  writeMemo(harness, "wf-epsilon", "memo-001", "verdict: impl-drift\ndisposition: pending", "A prose-only finding without a stable dotted token.");
   await seedIssue(invocation, harness, {
     title: "Comment restates code",
     sourceIdentity: "qc/run-1",
@@ -173,7 +235,7 @@ async function driftFixture(): Promise<{ root: string; harness: string; findings
     location: "packages/example/src/b.ts:4",
   }, ["occ-3", "occ-4"], "drift-b");
   const findingsFile = path.join(root, "pr-findings.json");
-  writeFileSync(findingsFile, JSON.stringify({
+  const prFindings = {
     findings: [{
       rootCauseKey: "lint.comment.unclassified",
       pr: 42,
@@ -181,8 +243,9 @@ async function driftFixture(): Promise<{ root: string; harness: string; findings
       location: "packages/example/src/a.ts:12",
       observedBehavior: "comment restates code",
     }],
-  }));
-  return { root, harness, findingsFile };
+  };
+  writeFileSync(findingsFile, JSON.stringify(prFindings));
+  return { root, home, harness, findingsFile, prFindings };
 }
 
 describe("audit.drift contract", () => {
@@ -209,12 +272,198 @@ describe("audit.drift contract", () => {
     expect(data.skipped).toContainEqual({ rootCauseKey: "", count: 1, distinctSources: 1, reason: "no-root-cause-key" });
   });
 
-  test("missing or invalid --pr-findings refuses with a named code and recovery", async () => {
-    const root = tempRoot("audit-drift-refusal-");
-    const harness = path.join(root, "harness");
-    mkdirSync(harness, { recursive: true });
+  test("never launches git or any child process when an origin remote is configured", async () => {
+    const fixture = await driftFixture({ origin: "https://github.com/acme/synthetic-drift.git" });
+    const { value, gitCalls } = await runWithoutChildProcess(fixture.root, () =>
+      executeCommand("audit.drift", { harness: fixture.harness, prFindings: fixture.findingsFile }, context(fixture.root)),
+    );
+    const data = okData(value);
+    expect(gitCalls).toEqual([]);
+    expect(data.candidates).toContainEqual(expect.objectContaining({
+      rootCauseKey: "lint.comment.unclassified",
+      count: 5,
+      distinctSources: 4,
+    }));
+  });
 
-    const missing = await executeCommand("audit.drift", { harness, prFindings: path.join(root, "absent.json") }, context(root));
+  test("reads a clean lane without creating sidecars and leaves fixture state unchanged", async () => {
+    const fixture = await driftFixture();
+    const laneDir = laneDirectory(fixture.home);
+    const beforeLaneFiles = readdirSync(laneDir).sort();
+    expect(beforeLaneFiles).toEqual(["collaboration.db"]);
+    const beforeFiles = relativeFiles(fixture.root);
+
+    const first = okData(await executeCommand("audit.drift", { harness: fixture.harness, prFindings: fixture.findingsFile }, context(fixture.root)));
+    expect(readdirSync(laneDir).sort()).toEqual(beforeLaneFiles);
+    expect(relativeFiles(fixture.root)).toEqual(beforeFiles);
+    expect(JSON.parse(readFileSync(fixture.findingsFile, "utf8"))).toEqual(fixture.prFindings);
+    const second = okData(await executeCommand("audit.drift", { harness: fixture.harness, prFindings: fixture.findingsFile }, context(fixture.root)));
+    expect(second).toEqual(first);
+  });
+
+  test("scans occurrences from a collaboration lane even when the execution store is absent", async () => {
+    const fixture = await issueHarness({ withExecutionStore: false });
+    const invocation = context(fixture.root);
+    await seedIssue(invocation, fixture.harness, {
+      title: "Lane-only issue",
+      sourceIdentity: "qc/lane-only",
+      rootCauseKey: "lint.lane.only",
+      acceptanceKey: "accept-lane",
+      location: "packages/example/src/lane.ts:1",
+    }, ["occ-lane"], "lane-only");
+    const data = okData(await executeCommand("audit.drift", { harness: fixture.harness }, invocation));
+    expect(data.totals.issuesScanned).toBe(1);
+    expect(data.skipped).toContainEqual({ rootCauseKey: "lint.lane.only", count: 1, distinctSources: 1, reason: "single-occurrence" });
+  });
+
+  test("treats an absent collaboration lane as zero issues even when an execution store exists", async () => {
+    const fixture = await issueHarness({ withCollaboration: false, withExecutionStore: true });
+    expect(existsSync(path.join(fixture.home, ".mstar"))).toBe(false);
+    const data = okData(await executeCommand("audit.drift", { harness: fixture.harness }, context(fixture.root)));
+    expect(data.totals.issuesScanned).toBe(0);
+    expect(data.skipped).toEqual([]);
+  });
+
+  test("preserves typed issue-store errors instead of collapsing them to command.internal", async () => {
+    const fixture = await issueHarness();
+    const laneDir = laneDirectory(fixture.home);
+    writeFileSync(path.join(laneDir, "collaboration.db"), "not a sqlite database");
+    const result = await executeCommand("audit.drift", { harness: fixture.harness }, context(fixture.root));
+    expect(result.status).toBe("refused");
+    if (result.status === "ok") throw new Error("expected a refused envelope");
+    expect(result.code).not.toBe("command.internal");
+    expect(result.code.startsWith("collaboration.") || result.code === "store.corrupt" || result.code === "store.unreadable").toBe(true);
+    expect(String(result.details?.recovery)).toContain("mstar audit drift");
+  });
+
+  test("reads committed WAL data without touching the lane sidecars", async () => {
+    const fixture = await issueHarness({ withExecutionStore: false });
+    const invocation = context(fixture.root);
+    await seedIssue(invocation, fixture.harness, {
+      title: "WAL base issue",
+      sourceIdentity: "qc/wal",
+      rootCauseKey: "lint.wal.base",
+      acceptanceKey: "accept-wal",
+      location: "packages/example/src/wal.ts:1",
+    }, ["occ-wal"], "wal-base");
+    const laneDir = laneDirectory(fixture.home);
+    const laneDb = path.join(laneDir, "collaboration.db");
+    const writer = new DatabaseSync(laneDb);
+    try {
+      writer.exec("pragma journal_mode=wal");
+      writer.prepare("update occurrences set root_cause_key = ? where root_cause_key = ?").run("lint.wal.visible", "lint.wal.base");
+      expect(existsSync(`${laneDb}-wal`)).toBe(true);
+      const before = readdirSync(laneDir).sort();
+      const data = okData(await executeCommand("audit.drift", { harness: fixture.harness }, invocation));
+      expect(data.skipped).toContainEqual({ rootCauseKey: "lint.wal.visible", count: 1, distinctSources: 1, reason: "single-occurrence" });
+      expect(data.skipped.map((entry) => entry.rootCauseKey)).not.toContain("lint.wal.base");
+      expect(readdirSync(laneDir).sort()).toEqual(before);
+    } finally {
+      writer.close();
+    }
+  });
+
+  test("scans occurrences on closed issues too", async () => {
+    const fixture = await issueHarness({ withExecutionStore: false });
+    const invocation = context(fixture.root);
+    const seeded = await seedIssue(invocation, fixture.harness, {
+      title: "Closed issue drift",
+      sourceIdentity: "qc/closed",
+      rootCauseKey: "closed.root.cause",
+      acceptanceKey: "accept-closed",
+      location: "packages/example/src/closed.ts:3",
+    }, ["occ-closed"], "closed-issue");
+    const closed = await executeCommand("issue.close", {
+      harness: fixture.harness,
+      id: seeded.issueId,
+      actor: "pm",
+      expect: seeded.revision,
+      disposition: "resolved",
+      payload: { reason: "synthetic fix verified", references: ["synthetic/evidence.md"], alignmentRef: "synthetic acceptance record" },
+    }, invocation);
+    expect(closed).toMatchObject({ status: "ok" });
+    const findingsFile = path.join(fixture.root, "closed-findings.json");
+    writeFileSync(findingsFile, JSON.stringify({
+      findings: [{ rootCauseKey: "closed.root.cause", pr: 77, source: "bot", location: "packages/example/src/closed.ts:3" }],
+    }));
+    const data = okData(await executeCommand("audit.drift", { harness: fixture.harness, prFindings: findingsFile }, invocation));
+    expect(data.candidates).toContainEqual(expect.objectContaining({
+      rootCauseKey: "closed.root.cause",
+      count: 2,
+      distinctSources: 2,
+      signals: { memos: 0, issues: 1, prFindings: 1 },
+    }));
+  });
+
+  test("forms a candidate from two distinct issues with one occurrence each", async () => {
+    const fixture = await issueHarness({ withExecutionStore: false });
+    const invocation = context(fixture.root);
+    const first = await seedIssue(invocation, fixture.harness, {
+      title: "Cross issue one",
+      sourceIdentity: "qc/run-a",
+      rootCauseKey: "cross.issue.drift",
+      acceptanceKey: "accept-a",
+      location: "packages/example/src/c.ts:1",
+    }, ["occ-a"], "cross-a");
+    const second = await seedIssue(invocation, fixture.harness, {
+      title: "Cross issue two",
+      sourceIdentity: "qc/run-b",
+      rootCauseKey: "cross.issue.drift",
+      acceptanceKey: "accept-b",
+      location: "packages/example/src/c.ts:2",
+    }, ["occ-b"], "cross-b");
+    const data = okData(await executeCommand("audit.drift", { harness: fixture.harness }, invocation));
+    expect(data.candidates).toEqual([expect.objectContaining({
+      rootCauseKey: "cross.issue.drift",
+      count: 2,
+      distinctSources: 2,
+      sources: [`${first.issueId}:qc/run-a`, `${second.issueId}:qc/run-b`],
+      signals: { memos: 0, issues: 2, prFindings: 0 },
+    })]);
+  });
+
+  test("uses root_cause_key over a multiline counterexample and the Finding", async () => {
+    const fixture = await issueHarness({ withExecutionStore: false });
+    writeMemo(
+      fixture.harness,
+      "wf-one",
+      "memo-001",
+      [
+        "verdict: impl-drift",
+        "disposition: pending",
+        "root_cause_key: explicit.key.wins",
+        "counterexample: |",
+        "  A multiline counterexample mentioning counter.key.loses",
+        "  on a second line.",
+      ].join("\n"),
+      "finding.key.loses appears here.",
+    );
+    writeMemo(
+      fixture.harness,
+      "wf-two",
+      "memo-001",
+      [
+        "verdict: impl-drift",
+        "disposition: pending",
+        "counterexample: |",
+        "  First line without a key.",
+        "  counter.multiline.wins appears on the second line.",
+      ].join("\n"),
+      "finding.second.loses appears here.",
+    );
+    const data = okData(await executeCommand("audit.drift", { harness: fixture.harness }, context(fixture.root)));
+    expect(data.totals.memosScanned).toBe(2);
+    expect(data.skipped).toContainEqual({ rootCauseKey: "explicit.key.wins", count: 1, distinctSources: 1, reason: "single-occurrence" });
+    expect(data.skipped).toContainEqual({ rootCauseKey: "counter.multiline.wins", count: 1, distinctSources: 1, reason: "single-occurrence" });
+    expect(data.skipped.map((entry) => entry.rootCauseKey)).not.toContain("counter.key.loses");
+    expect(data.skipped.map((entry) => entry.rootCauseKey)).not.toContain("finding.key.loses");
+    expect(data.skipped.map((entry) => entry.rootCauseKey)).not.toContain("finding.second.loses");
+  });
+
+  test("missing or invalid --pr-findings refuses with a named code and recovery", async () => {
+    const fixture = await issueHarness();
+    const root = fixture.root;
+    const missing = await executeCommand("audit.drift", { harness: fixture.harness, prFindings: path.join(root, "absent.json") }, context(root));
     expect(missing).toMatchObject({ status: "refused", code: "audit.drift.pr-findings-missing", exitCode: 1 });
     if (missing.status !== "ok") {
       expect(String(missing.details?.recovery)).toContain("mstar audit drift");
@@ -223,7 +472,7 @@ describe("audit.drift contract", () => {
 
     const invalidJson = path.join(root, "invalid.json");
     writeFileSync(invalidJson, "not json");
-    const invalid = await executeCommand("audit.drift", { harness, prFindings: invalidJson }, context(root));
+    const invalid = await executeCommand("audit.drift", { harness: fixture.harness, prFindings: invalidJson }, context(root));
     expect(invalid).toMatchObject({ status: "refused", code: "audit.drift.pr-findings-invalid", exitCode: 1 });
     if (invalid.status !== "ok") {
       expect(invalid.message).toContain("not valid JSON");
@@ -232,21 +481,28 @@ describe("audit.drift contract", () => {
 
     const missingField = path.join(root, "missing-field.json");
     writeFileSync(missingField, JSON.stringify([{ pr: 42 }]));
-    const malformed = await executeCommand("audit.drift", { harness, prFindings: missingField }, context(root));
+    const malformed = await executeCommand("audit.drift", { harness: fixture.harness, prFindings: missingField }, context(root));
     expect(malformed).toMatchObject({ status: "refused", code: "audit.drift.pr-findings-invalid", exitCode: 1 });
     if (malformed.status !== "ok") expect(malformed.message).toContain("findings[0].rootCauseKey");
 
     const bareArray = path.join(root, "bare.json");
     writeFileSync(bareArray, JSON.stringify([{ rootCauseKey: "lint.single.example", pr: 7 }]));
-    const accepted = okData(await executeCommand("audit.drift", { harness, prFindings: bareArray }, context(root)));
+    const accepted = okData(await executeCommand("audit.drift", { harness: fixture.harness, prFindings: bareArray }, context(root)));
     expect(accepted.skipped).toContainEqual({ rootCauseKey: "lint.single.example", count: 1, distinctSources: 1, reason: "single-occurrence" });
   });
 
-  test("leaves fixture files unchanged", async () => {
-    const fixture = await driftFixture();
-    const before = snapshotTree(fixture.root);
-    okData(await executeCommand("audit.drift", { harness: fixture.harness, prFindings: fixture.findingsFile }, context(fixture.root)));
-    expect(snapshotTree(fixture.root)).toEqual(before);
+  test("missing or non-directory --harness refuses audit.drift.harness-missing", async () => {
+    const root = tempRoot("audit-drift-harness-");
+    const file = path.join(root, "not-a-directory");
+    writeFileSync(file, "fixture");
+    for (const harness of [path.join(root, "absent"), file]) {
+      const result = await executeCommand("audit.drift", { harness }, context(root));
+      expect(result).toMatchObject({ status: "refused", code: "audit.drift.harness-missing", exitCode: 1 });
+      if (result.status !== "ok") {
+        expect(result.message).toContain("harness root not found");
+        expect(String(result.details?.recovery)).toContain("mstar audit drift");
+      }
+    }
   });
 
   test("is a read-only maintenance-profile command absent from runtime", () => {

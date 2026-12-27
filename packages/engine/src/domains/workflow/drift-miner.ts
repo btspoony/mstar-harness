@@ -6,6 +6,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
+import { parse as parseYaml } from "yaml";
 
 export const DRIFT_CARRIERS = ["remove", "test", "lint", "runtime", "prose"] as const;
 export type DriftCarrier = (typeof DRIFT_CARRIERS)[number];
@@ -108,10 +109,17 @@ function parseMemo(text: string): ParsedMemo {
     const closing = /\n---[ \t]*(?:\n|$)/.exec(normalized.slice(4));
     if (closing !== null) {
       const yaml = normalized.slice(4, 4 + closing.index);
-      for (const line of yaml.split("\n")) {
-        const match = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
-        if (match === null) continue;
-        frontMatter.set(match[1]!, stripQuotes(match[2]!));
+      let parsed: unknown;
+      try {
+        parsed = parseYaml(yaml);
+      } catch {
+        parsed = null;
+      }
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [key, value] of Object.entries(parsed)) {
+          if (typeof value === "string") frontMatter.set(key, value.trim());
+          else if (typeof value === "number" || typeof value === "boolean") frontMatter.set(key, String(value));
+        }
       }
       body = normalized.slice(4 + closing.index + closing[0].length);
     }

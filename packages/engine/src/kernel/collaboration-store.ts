@@ -4,10 +4,12 @@ import {
   accessSync,
   closeSync,
   constants,
+  copyFileSync,
   existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   renameSync,
@@ -17,7 +19,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -25,6 +27,7 @@ import {
   COLLABORATION_BINDING_FILE,
   assertSelectionUnchanged,
   resolveCollaborationLocation,
+  resolveCollaborationLocationNoProbe,
   type CollaborationLocation,
   type CollaborationMode,
   collaborationLocationOfRepoKey,
@@ -4307,6 +4310,77 @@ export async function openCollaborationStore(
     throw error;
   }
   return handle;
+}
+
+/**
+ * Open a read-only handle over a temporary copy of the local collaboration
+ * lane: no Git probe, no network, no child process, and no file created or
+ * modified inside the real lane directory. The copy keeps any existing `-wal`
+ * and `-journal` beside it so committed WAL data stays visible.
+ */
+export async function openCollaborationStoreSnapshot(
+  context: StoreContext,
+  options: { userHome?: string; busyTimeoutMs?: number } = {},
+): Promise<CollaborationStoreHandle> {
+  assertStoreRuntimeSupported();
+  const location = resolveCollaborationLocationNoProbe(
+    context,
+    options.userHome === undefined ? {} : { userHome: options.userHome },
+  );
+  if (location.mode === "remote") {
+    throw new StoreError(
+      "collaboration.mode-unavailable",
+      "This repository selects remote collaboration from the checked selector, where the provider is the authority and " +
+        "the local lane is only a cache; a no-network drift scan never reads a remote lane.",
+      {
+        recovery:
+          "Run the drift miner against a local or mirror collaboration checkout, or supply PR findings through --pr-findings; nothing was read or modified.",
+      },
+    );
+  }
+  const dbPath = location.dbPath;
+  assertPrivateStorePath(dbPath);
+  assertRegularTarget(dbPath);
+  if (!existsSync(dbPath)) throw notInitialized(dbPath);
+  assertPrivateStoreFile(dbPath);
+  const tempDir = mkdtempSync(join(tmpdir(), "mstar-collaboration-snapshot-"));
+  const tempPath = join(tempDir, "collaboration.db");
+  let db: StoreDb;
+  try {
+    copyFileSync(dbPath, tempPath);
+    for (const suffix of ["-wal", "-journal"] as const) {
+      if (existsSync(`${dbPath}${suffix}`)) copyFileSync(`${dbPath}${suffix}`, `${tempPath}${suffix}`);
+    }
+    db = await connectAt(tempPath, "read", options.busyTimeoutMs ?? busyTimeoutMs());
+  } catch (error) {
+    rmSync(tempDir, { recursive: true, force: true });
+    if (error instanceof StoreError) {
+      throw new StoreError(error.code, error.message.replaceAll(tempPath, dbPath), error.details);
+    }
+    throw asRefusal(dbPath, error);
+  }
+  let handle: CollaborationStoreHandle;
+  try {
+    handle = handleFor(db, admit(db, location, undefined, "active"));
+  } catch (error) {
+    db.close();
+    rmSync(tempDir, { recursive: true, force: true });
+    throw error;
+  }
+  let closed = false;
+  return {
+    db: handle.db,
+    authority: handle.authority,
+    close(): void {
+      if (closed) return;
+      closed = true;
+      try {
+        handle.close();
+      } finally {
+        rmSync(tempDir, { recursive: true, force: true });
+      }
+    },
+  };
 }
 
 /** The active authority record alone; no handle escapes and nothing is created. */
