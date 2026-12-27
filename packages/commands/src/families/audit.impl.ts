@@ -1,16 +1,19 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { pageAuditValidate, REVIEW_RUN_LEVELS, resolveReviewDir, validateAuditDoc } from "@mstar-harness/engine/kernel";
+import { pageAuditValidate, REVIEW_RUN_LEVELS, resolveReviewDir, storeDbPath, validateAuditDoc } from "@mstar-harness/engine/kernel";
+import type { StoreContext } from "@mstar-harness/engine/kernel";
+import { getIssueLocal, listIssuesLocal } from "@mstar-harness/engine/application/issue";
 import { AUDIT_CATEGORIES, AUDIT_CONFIDENCES, AUDIT_EFFORTS, AUDIT_PRIORITIES, AUDIT_RISKS, scanSecrets, scaffoldAuditReport, supplyChainChecks } from "@mstar-harness/engine/review-qc";
 import type { AuditFinding } from "@mstar-harness/engine/review-qc";
-import { SddScriptError } from "@mstar-harness/engine/workflow";
+import { DriftMinerError, mineDriftCandidates, readPrFindings, SddScriptError } from "@mstar-harness/engine/workflow";
+import type { DriftIssueOccurrence, DriftPrFinding } from "@mstar-harness/engine/workflow";
 import { resolveCliPath } from "../host-health.js";
 import { refusalEnvelope } from "../envelope.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { launchDirectoryRefusal } from "./launch-workspace.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
-import { idFor, type Input, type ValidateInput, type Verb } from "./audit.js";
+import { idFor, type DriftInput, type Input, type ValidateInput, type Verb } from "./audit.js";
 
 /**
  * see skills/mstar-audit/SKILL.md
@@ -175,6 +178,92 @@ export async function executeAuditValidate(
     details: { ...paged },
     recovery: "redact the value; reference the file:line and credential type only, then rerun mstar audit validate <report>",
   });
+}
+
+async function loadIssueOccurrences(harnessRoot: string): Promise<DriftIssueOccurrence[]> {
+  const storeContext: StoreContext = { harnessDir: harnessRoot };
+  if (!existsSync(storeDbPath(storeContext))) return [];
+  const occurrences: DriftIssueOccurrence[] = [];
+  const limit = 200;
+  let offset = 0;
+  for (;;) {
+    const page = await listIssuesLocal(storeContext, { limit, offset });
+    for (const summary of page.items) {
+      const detail = await getIssueLocal(storeContext, summary.id);
+      for (const occurrence of detail.occurrences) {
+        occurrences.push({
+          issueId: detail.id,
+          rootCauseKey: occurrence.rootCauseKey,
+          sourceIdentity: occurrence.sourceIdentity,
+          location: occurrence.location,
+          observedBehavior: occurrence.observedBehavior,
+        });
+      }
+    }
+    offset += page.items.length;
+    if (page.items.length === 0 || offset >= page.total) break;
+  }
+  return occurrences;
+}
+
+export async function executeAuditDrift(
+  input: DriftInput,
+  context: InvocationContext,
+  commandId: string = "audit.drift",
+): Promise<CommandEnvelope> {
+  const id = commandId;
+  try {
+    const explicitHarness = input.harness !== undefined && input.harness.trim() !== "" ? input.harness : undefined;
+    const harnessRoot = explicitHarness !== undefined
+      ? resolvePath(context.cwd, explicitHarness)
+      : context.controlRoot ?? context.cwd;
+    if (!existsSync(harnessRoot) || !statSync(harnessRoot).isDirectory()) {
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: "audit.drift.harness-missing",
+        exitCode: 1,
+        message: `harness root not found or not a directory: ${harnessRoot}`,
+        recovery: "Pass --harness with an absolute path to an existing harness root, then rerun mstar audit drift --harness <path>.",
+      });
+    }
+    let prFindings: DriftPrFinding[] | undefined;
+    if (input.prFindings !== undefined) {
+      const findingsPath = resolvePath(context.cwd, input.prFindings);
+      try {
+        prFindings = readPrFindings(findingsPath);
+      } catch (error) {
+        if (!(error instanceof DriftMinerError)) throw error;
+        if (error.code === "audit.drift.pr-findings-missing") {
+          return refusalEnvelope({
+            command: id,
+            status: "refused",
+            code: "audit.drift.pr-findings-missing",
+            exitCode: 1,
+            message: error.message,
+            recovery: "Pass --pr-findings with an absolute path to an existing JSON file of PR findings, then rerun mstar audit drift --pr-findings <file> --harness <path>.",
+          });
+        }
+        return refusalEnvelope({
+          command: id,
+          status: "refused",
+          code: "audit.drift.pr-findings-invalid",
+          exitCode: 1,
+          message: error.message,
+          recovery: "Fix the --pr-findings JSON to an array or {findings:[{rootCauseKey, pr, source?, location?, observedBehavior?}]}, then rerun mstar audit drift --pr-findings <file> --harness <path>.",
+        });
+      }
+    }
+    const issueOccurrences = await loadIssueOccurrences(harnessRoot);
+    const result = mineDriftCandidates({
+      harnessRoot,
+      issueOccurrences,
+      ...(prFindings !== undefined ? { prFindings } : {}),
+    });
+    return ok(id, result);
+  } catch (error) {
+    return unexpectedThrowFailure(id, error, context);
+  }
 }
 
 export async function executeAudit(verb: Verb, input: Input, context: InvocationContext, commandId: string = idFor(verb)): Promise<CommandEnvelope> {
