@@ -9,6 +9,7 @@ import {
   detectAgyPluginVersion as detectAgyPluginVersionFromHealth,
 } from "@mstar-harness/commands/lazy";
 import { runCliCommand } from "../exec";
+import { fullSkillLevelNote } from "../setup/skill-tiers";
 import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
 import { readHarnessVersion, resolveProjectRoot } from "../utils";
 import { ensureAgyAgentFiles, retireAgyProductAgent, retireAgyQaAgent, retireAgyQc3Agent } from "./agy-agent-files";
@@ -56,6 +57,8 @@ function agyAgentTargetDir(scope: Scope): string {
 
 async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
   const notes: string[] = [];
+  const levelNote = fullSkillLevelNote(initFlags?.level ?? "core");
+  if (levelNote !== null) notes.push(levelNote);
   if (!dryRun) await ensureHostPresent("agy");
 
   notes.push(...ensureLocalHarnessRepo(dryRun));

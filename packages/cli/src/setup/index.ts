@@ -2,11 +2,13 @@ import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync 
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { HOST_PRESENCE_BINARIES } from "../adapters/host-presence";
 import { checkGitHooks, installGitHooks, resolveGitRoot, uninstallGitHooks, type GitHooksCheck } from "../git-hooks";
 import { SUPPORTED_TARGETS, type Target } from "../types";
+import { COMPANION_SKILLS, CORE_ENTRY_SKILLS, exposedSkillNames, type SkillLevel } from "./skill-tiers";
 
-export type SetupLevel = "core" | "full";
+export type SetupLevel = SkillLevel;
 export type SetupCheckStatus = "pass" | "fail" | "missing";
 export type SetupHooksAction = "installed" | "would-install" | "uninstalled" | "would-uninstall" | "unchanged" | "none";
 
@@ -34,6 +36,11 @@ export type HostDetection = {
   markers: string[];
 };
 
+export type SetupSkillsSummary = {
+  level: SetupLevel;
+  exposed: string[];
+};
+
 export type SetupReport = {
   command: "setup";
   level: SetupLevel;
@@ -45,8 +52,48 @@ export type SetupReport = {
   repoRoot: string | null;
   hosts: { detected: string[]; checks: HostDetection[] };
   hooks: GitHooksCheck & { action: SetupHooksAction; error?: string };
+  skills: SetupSkillsSummary;
   checks: SetupCheck[];
 };
+
+function readSkillNamesFromDir(dir: string): string[] | null {
+  try {
+    if (!statSync(dir).isDirectory()) return null;
+    const names = readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+    return names.length > 0 ? names : null;
+  } catch {
+    return null;
+  }
+}
+
+function ancestorSkillsCandidates(startDir: string): string[] {
+  const candidates: string[] = [];
+  let dir = path.resolve(startDir);
+  for (;;) {
+    candidates.push(path.join(dir, "skills"));
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return candidates;
+}
+
+/** Discover the skill corpus for the report; fall back to the SSOT lists when no checkout corpus is adjacent. */
+function discoverAllSkillNames(repoRoot: string | null, cwd: string): string[] {
+  const candidates = [
+    ...(repoRoot === null ? [] : [path.join(repoRoot, "skills")]),
+    path.join(cwd, "skills"),
+    ...ancestorSkillsCandidates(path.dirname(process.argv[1] ?? cwd)),
+    ...ancestorSkillsCandidates(path.dirname(fileURLToPath(import.meta.url))),
+  ];
+  for (const candidate of candidates) {
+    const names = readSkillNamesFromDir(candidate);
+    if (names !== null) return names;
+  }
+  return [...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS];
+}
 
 function resolveSetupCwd(explicit: string | undefined): string {
   if (explicit !== undefined && explicit.trim() !== "") return path.resolve(explicit);
@@ -405,6 +452,7 @@ export function runSetup(options: SetupOptions = {}): SetupReport {
   }
   const checks = buildChecks({ repoRoot, level, hosts, hooks, hooksError });
   const ready = checks.every((entry) => entry.status === "pass");
+  const exposed = exposedSkillNames(discoverAllSkillNames(repoRoot, cwd), level);
   return {
     command: "setup",
     level,
@@ -416,6 +464,7 @@ export function runSetup(options: SetupOptions = {}): SetupReport {
     repoRoot,
     hosts: { detected: hosts.filter((entry) => entry.detected).map((entry) => entry.host), checks: hosts },
     hooks: { action: hooksAction, ...hooks, ...(hooksError === null ? {} : { error: hooksError }) },
+    skills: { level, exposed },
     checks,
   };
 }
