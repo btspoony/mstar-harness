@@ -17,6 +17,7 @@ import {
   withCollaborationWrite,
   type CollaborationObservation,
 } from "../../kernel/collaboration-store.js";
+import { githubId, githubOwner, githubRepo, uuidId } from "../../kernel/move-handoff-document.js";
 
 export { BindingError, REPOSITORY_BINDING_ID };
 export type {
@@ -117,11 +118,20 @@ export function bindRepositoryBinding(
   target: RepositoryBindingTarget,
   mutation: RepositoryBindingMutation,
 ): Promise<RepositoryBindingReceipt> {
-  const clean = (value: unknown, label: string): string => {
+  const canonical = (
+    value: unknown,
+    label: string,
+    schema: { safeParse(input: string): { success: boolean } },
+    rule: string,
+  ): string => {
     if (typeof value !== "string" || value.trim() === "") {
       throw new BindingError("linear.binding-invalid", `${label} must be a non-empty string.`);
     }
-    return value.trim();
+    const trimmed = value.trim();
+    if (!schema.safeParse(trimmed).success) {
+      throw new BindingError("linear.binding-invalid", `${label} must be ${rule}.`);
+    }
+    return trimmed;
   };
   if (target === undefined || target === null) {
     return Promise.reject(new BindingError("linear.binding-invalid", "A binding target is required."));
@@ -148,9 +158,9 @@ export function bindRepositoryBinding(
       }
       normalized = {
         provider: "linear",
-        workspaceId: clean(raw.workspaceId, "workspaceId"),
-        teamId: clean(raw.teamId, "teamId"),
-        projectId: clean(raw.projectId, "projectId"),
+        workspaceId: canonical(raw.workspaceId, "workspaceId", uuidId, "a lowercase UUID"),
+        teamId: canonical(raw.teamId, "teamId", uuidId, "a lowercase UUID"),
+        projectId: canonical(raw.projectId, "projectId", uuidId, "a lowercase UUID"),
       };
     } else if (provider === "github") {
       for (const forbidden of ["workspaceId", "teamId", "projectId"]) {
@@ -167,9 +177,19 @@ export function bindRepositoryBinding(
       }
       normalized = {
         provider: "github",
-        owner: clean(raw.owner, "owner"),
-        repo: clean(raw.repo, "repo"),
-        repositoryId: clean(raw.repositoryId, "repositoryId"),
+        owner: canonical(raw.owner, "owner", githubOwner, "a normalized lowercase GitHub owner login"),
+        repo: canonical(
+          raw.repo,
+          "repo",
+          githubRepo,
+          "a normalized lowercase GitHub repository name (must not be '.', '..', or end with '.git')",
+        ),
+        repositoryId: canonical(
+          raw.repositoryId,
+          "repositoryId",
+          githubId,
+          "a canonical base-10 GitHub numeric id (rejecting '#number', leading zeros, and node IDs)",
+        ),
         audiencePolicy,
       };
     } else {

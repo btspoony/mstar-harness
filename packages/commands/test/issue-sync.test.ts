@@ -316,6 +316,28 @@ describe("pending", () => {
       expect(result.details?.recovery).toContain("local or mirror");
     }
   });
+
+  test("propagates collaboration.repo-identity-unresolved with its own recovery", async () => {
+    const dir = mkdtempSync(join(ROOT, "pending-identity"));
+    const repoRoot = join(dir, "repo");
+    mkdirSync(repoRoot, { recursive: true });
+    git(repoRoot, ["init", "-q"]);
+    writeFileSync(join(repoRoot, ".mstarc"), "[collaboration]\nmode=local\n");
+    mkdirSync(join(repoRoot, ".mstar"), { recursive: true });
+    const base = {
+      cwd: repoRoot, controlRoot: null,
+      versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+      signal: new AbortController().signal,
+    };
+    for (const verb of ["pending", "apply", "ingest"]) {
+      const input = verb === "pending" ? {} : verb === "apply" ? { results: "-" } : { records: "-" };
+      const context: InvocationContext = { ...base, effects: { ...UNUSED_EFFECTS, readInput: async () => "[]" } };
+      const result = await run(verb, input, context);
+      expect(result).toMatchObject({ status: "refused", code: "collaboration.repo-identity-unresolved" });
+      expect(result.details?.recovery).toContain("repo_id");
+      expect(result.details?.recovery).toContain("mode=local|mirror|remote");
+    }
+  });
 });
 
 describe("apply", () => {

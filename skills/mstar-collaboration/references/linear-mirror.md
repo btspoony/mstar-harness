@@ -13,7 +13,7 @@ Mode reference for `mstar-collaboration` under `local`/`mirror`. mstar plans pay
 ## Decision Rules
 
 - mstar makes no provider call, holds no token, opens no socket; you are the transport.
-- Marker is decoded from the LAST body line only. Whitespace, control characters, `-->`, `<!--`, duplicate keys or invalid SHA-256 refuse `sync.invalid-input` and write nothing. Markerless native issues are cached only under `unmanaged`; never associate by title or prose.
+- Marker lives on the LAST body line only. Encode time: `pending` refuses marker fields with whitespace, control characters, `-->`, `<!--` or an invalid SHA-256 (`sync.invalid-input`, writes nothing). Decode time: `ingest` reads the LAST line only and ignores an unparseable marker (bad syntax, duplicate keys, invalid SHA-256), caching the issue as `unmanaged` with no association. Never associate by title or prose.
 - `ingest` never mutates `provider = 'local'` business fields or rewrites local content. Buckets: `associated` (marker linked to ledger), `cached` (native issue upserted), `milestones`, `drift` (content differs from confirmed hash, two remote issues claim one local issue, or marker names an absent/non-local issue — operator judgement), `unmanaged` (no marker). Bundle pointers stay readable in cached acceptance text.
 - Binding change mid-command refuses `collaboration.stale-binding`; missing binding/store refuses `linear.binding-absent` with bind recovery. `.mstarc [linear]` is not a binding prerequisite.
 - `remote` is a read-only observation cache: edit natively and run `issue-sync ingest` from `local`/`mirror`, or switch mode.

@@ -32,6 +32,7 @@ import {
   isForwardMoveTransition,
   nowRfc3339,
   portableSubjectOfCopy,
+  providerManagedIssueRefusal,
   readIssueMove,
   recordIssueMove,
   switchedMoveFor,
@@ -333,12 +334,13 @@ async function runMoveTransition(
 }
 
 function assertStageable(db: StoreDb, request: MoveRequest): void {
-  const issue = db.prepare("select id, issue_ref from issues where id = ?").get(request.sourceIssueId) as
-    | { id: string; issue_ref: string }
+  const issue = db.prepare("select id, issue_ref, provider from issues where id = ?").get(request.sourceIssueId) as
+    | { id: string; issue_ref: string; provider: string }
     | undefined;
   if (issue === undefined) {
     throw new IssueError("issue.not-found", `Issue ${request.sourceIssueId} does not exist in this authority`);
   }
+  if (issue.provider !== "local") throw providerManagedIssueRefusal(request.sourceIssueId, issue.provider);
   assertRecordWritable(db, request.sourceIssueId);
   const pending = countOf(
     db,

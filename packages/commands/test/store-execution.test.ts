@@ -280,6 +280,35 @@ describe("store collaboration bind and show", () => {
     expect(stale).toMatchObject({ status: "refused", code: "linear.revision-conflict" });
   });
 
+  test("store collaboration bind rejects an invalid or Linear public-opt-in audience policy with usage", async () => {
+    const { root, harness } = await linearFixture("collab-policy");
+    const linear = {
+      workspaceId: "11111111-1111-4111-8111-111111111111",
+      teamId: "22222222-2222-4222-8222-222222222222",
+      projectId: "33333333-3333-4333-8333-333333333333",
+    };
+    for (const audiencePolicy of ["bogus", "public-opt-in"]) {
+      const refused = await invoke(
+        definition("store.collaboration.bind"),
+        { harness, provider: "linear", ...linear, audiencePolicy, operation: `op-linear-${audiencePolicy}` },
+        root,
+      );
+      expect(refused).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
+      expect(refused.message).toContain("--audience-policy");
+    }
+    const badGithub = await invoke(
+      definition("store.collaboration.bind"),
+      {
+        harness, provider: "github", owner: "acme", repo: "roadmap", repositoryId: "123456",
+        audiencePolicy: "bogus", operation: "op-github-bogus",
+      },
+      root,
+    );
+    expect(badGithub).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
+    const shown = await invoke(definition("store.collaboration.show"), { harness }, root);
+    expect(dataOf(shown)).toMatchObject({ kind: "absent" });
+  });
+
   test("store collaboration show reports the named absence and bind accepts provider-discriminated flags", async () => {
     const absent = await linearFixture("collab-show-absent", null);
     const shown = await invoke(definition("store.collaboration.show"), { harness: absent.harness }, absent.root);

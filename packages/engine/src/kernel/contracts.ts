@@ -1025,6 +1025,7 @@ export type IssueErrorCode =
   | "milestone.revision-conflict"
   | "milestone.terminal"
   | "milestone.provider-managed"
+  | "issue.provider-managed"
   | "store.not-active"
   | "store.corrupt"
   | "store.operation-conflict";
@@ -1039,6 +1040,14 @@ export class IssueError extends Error {
     this.name = "IssueError";
     this.code = code;
   }
+}
+
+export function providerManagedIssueRefusal(issueId: string, provider: string): IssueError {
+  const where = provider === "github" ? "GitHub" : "Linear";
+  return new IssueError(
+    "issue.provider-managed",
+    `Issue ${issueId} is a read-only cache row imported from ${where}; edit it natively in ${where} and re-import it with \`mstar issue-sync ingest --records <file|->\`. Nothing was written.`,
+  );
 }
 
 export const ISSUE_KINDS = ["bug", "risk", "improvement", "request", "decision", "review-obligation"] as const;

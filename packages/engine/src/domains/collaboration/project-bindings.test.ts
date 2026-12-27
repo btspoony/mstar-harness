@@ -272,6 +272,28 @@ describe("repository binding", () => {
     });
   });
 
+  test("malformed provider scope identifiers are named linear.binding-invalid before any write", async () => {
+    const context = await workspace("invalid-scope");
+    const before = await collaborationRevision(context);
+    const cases: ReadonlyArray<{ target: unknown; label: string }> = [
+      { target: { ...TARGET, workspaceId: "not-a-uuid" }, label: "workspaceId" },
+      { target: { ...TARGET, teamId: "22222222-2222-4222-8222-22222222222A" }, label: "teamId" },
+      { target: { ...TARGET, projectId: "33333333-3333-4333-8333-33333333333" }, label: "projectId" },
+      { target: { ...GITHUB_TARGET, repositoryId: "#123456" }, label: "repositoryId" },
+      { target: { ...GITHUB_TARGET, repositoryId: "0123456" }, label: "repositoryId" },
+      { target: { ...GITHUB_TARGET, owner: "Acme" }, label: "owner" },
+      { target: { ...GITHUB_TARGET, repo: "Roadmap.git" }, label: "repo" },
+    ];
+    for (const { target, label } of cases) {
+      await expect(bindRepositoryBinding(context, target as never, { operationId: nextOperation() })).rejects.toMatchObject({
+        code: "linear.binding-invalid",
+        message: expect.stringContaining(label),
+      });
+    }
+    expect(await collaborationRevision(context)).toBe(before);
+    expect((await readRepositoryBinding(context)).kind).toBe("absent");
+  });
+
   test("store revision is a CAS guard against the collaboration revision", async () => {
     const context = await workspace("cas");
     const first = await bindRepositoryBinding(context, TARGET, { operationId: nextOperation() });

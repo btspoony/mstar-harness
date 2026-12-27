@@ -631,6 +631,12 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
     "collaboration.cutover-required": {
       cutover: async (state) => {
         const space = await combinedWorkspace(state.scratch, "cutover-required");
+        const seeded = await openStore({ harnessDir: space.harness, checkoutRoot: space.repo }, "write");
+        try {
+          seeded.db.prepare("insert into issue_counter(id, next_value) values (1, 2)").run();
+        } finally {
+          seeded.close();
+        }
         const carrier = cli(space.repo, ["store", "upgrade", "--operator", "ops-engineer", "--harness", space.harness], space.env);
         return {
           carrier,

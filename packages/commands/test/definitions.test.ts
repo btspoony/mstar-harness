@@ -386,7 +386,7 @@ describe("family handler failures", () => {
     }],
     ["store.collaboration.show", "collaboration.repo-identity-unresolved", (repo: string) => ({ harness: path.join(repo, ".mstar") })],
     ["milestone.list", "collaboration.repo-identity-unresolved", () => ({})],
-    ["issue-sync.pending", "linear.binding-absent", () => ({})],
+    ["issue-sync.pending", "collaboration.repo-identity-unresolved", () => ({})],
   ] as const)("%s keeps its typed refusal code and recovery", async (id, code, makeInput) => {
     const repo = tempRepo();
     const envelope = await executeCommand(id, makeInput(repo), { ...context(), cwd: repo });

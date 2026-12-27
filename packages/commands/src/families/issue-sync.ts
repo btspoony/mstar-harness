@@ -97,6 +97,9 @@ const BINDING_ABSENT_RECOVERY =
 
 function recoveryTextFor(code: string): string {
   if (code === "linear.binding-absent") return BINDING_ABSENT_RECOVERY;
+  if (code === "collaboration.repo-identity-unresolved") {
+    return "Set the repository identity in the checkout's .mstarc: [collaboration] mode=local|mirror|remote (an absent mode selects local), plus repo_id=<lower-case-id> for a genuinely origin-less repository, then re-run the same issue-sync verb.";
+  }
   if (code === "collaboration.mode-unavailable") return REMOTE_MODE_RECOVERY;
   if (code === "collaboration.stale-binding") {
     return "The repository binding or collaboration authority changed after this command read it. Nothing was written. Re-run the same issue-sync verb against the binding now in force.";
@@ -195,12 +198,7 @@ function stripCode(message: string): string {
 async function resolveTarget(invocation: InvocationContext, input: Input): Promise<Target> {
   const harnessDir =
     resolveProcessHarnessDir(invocation.cwd, input.harness) ?? input.harness ?? invocation.controlRoot ?? invocation.cwd;
-  let remoteMode = false;
-  try {
-    remoteMode = resolveCollaborationLocation({ harnessDir }).mode === "remote";
-  } catch (error) {
-    if (engineErrorFacts(error).code !== "collaboration.repo-identity-unresolved") throw error;
-  }
+  const remoteMode = resolveCollaborationLocation({ harnessDir }).mode === "remote";
   if (remoteMode) {
     throw refused(
       "collaboration.mode-unavailable",
@@ -212,11 +210,7 @@ async function resolveTarget(invocation: InvocationContext, input: Input): Promi
     repository = await readRepositoryBinding({ harnessDir });
   } catch (error) {
     const code = engineErrorFacts(error).code;
-    if (
-      code === "collaboration.not-initialized" ||
-      code === "store.not-initialized" ||
-      code === "collaboration.repo-identity-unresolved"
-    ) {
+    if (code === "collaboration.not-initialized" || code === "store.not-initialized") {
       throw refused(
         "linear.binding-absent",
         "this repository has no initialized collaboration store or repository binding, so issue-sync has no provider destination",

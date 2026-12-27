@@ -113,6 +113,8 @@ export function issueRecoveryFor(id: string, code: string, message: string, issu
               ? "Edit the issue or milestone directly in GitHub or Linear and import it with `mstar issue-sync ingest --records <file|->`, or switch this checkout to local or mirror collaboration and retry the same verb."
             : code === "milestone.provider-managed"
               ? "This milestone is a read-only cache row imported from GitHub or Linear, so local edits are refused. Edit it natively in GitHub or Linear and re-import with `mstar issue-sync ingest --records <file|->`; nothing was written."
+            : code === "issue.provider-managed"
+              ? "This issue is a read-only cache row imported from GitHub or Linear, so local edits are refused. Edit it natively in GitHub or Linear and re-import with `mstar issue-sync ingest --records <file|->`; nothing was written."
             : id !== "issue.reopen"
             ? code === "issue.scope-refused"
               ? "As an authorized actor, retry the same command after acquiring the required scope. Read its contract with " + schemaHintFor(id) + "."

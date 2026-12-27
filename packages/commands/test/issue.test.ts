@@ -10,6 +10,7 @@ import {
   initializeStore,
   ISSUE_ACTION_NAMES,
   openStore,
+  withCollaborationWrite,
   writeCollaborationStage,
 } from "@mstar-harness/engine/kernel";
 import { admitCommandInput, executeCommand, getCommandDefinitions, getCommandSchemas, getPayloadSchema } from "../src/index.js";
@@ -325,6 +326,21 @@ describe("issue command family", () => {
     expect(await definition("issue.show").execute({ id: seed.issueId }, context)).toMatchObject({ status: "ok", data: { id: seed.issueId, revision: seed.revision, severity: "high" } });
     expect((await definition("issue.close").execute({ id: seed.issueId, payload: { reason: "done", references: ["qa.md"], alignmentRef: "QA approved" }, operationId: "actor-only-close", actor: "pm", expect: seed.revision }, context)).status).toBe("ok");
     expect(await definition("issue.show").execute({ id: seed.issueId }, context)).toMatchObject({ status: "ok", data: { id: seed.issueId, revision: seed.revision + 1, disposition: "resolved" } });
+  });
+
+  test("provider-backed cached issues refuse local triage and close with ingest recovery", async () => {
+    const context = await testContext();
+    const seed = await seedIssue(context, {}, { operationId: "capture-cached-issue" });
+    await withCollaborationWrite({ harnessDir: context.controlRoot! }, ({ db }) => {
+      db.prepare("update issues set provider = 'linear', external_id = 'linear-ext-1' where id = ?").run(seed.issueId);
+    });
+    const triage = await definition("issue.triage").execute({ id: seed.issueId, payload: { reason: "reclassify", severity: "low" }, operationId: "cached-triage", actor: "pm", expect: seed.revision }, context);
+    expect(triage).toMatchObject({ status: "refused", code: "issue.provider-managed" });
+    expect(triage.status === "refused" ? triage.details?.recovery : undefined).toContain("mstar issue-sync ingest");
+    const close = await definition("issue.close").execute({ id: seed.issueId, payload: { reason: "done", references: ["qa.md"], alignmentRef: "QA approved" }, operationId: "cached-close", actor: "pm", expect: seed.revision }, context);
+    expect(close).toMatchObject({ status: "refused", code: "issue.provider-managed" });
+    expect(close.status === "refused" ? close.details?.recovery : undefined).toContain("read-only cache row");
+    expect(await definition("issue.show").execute({ id: seed.issueId }, context)).toMatchObject({ status: "ok", data: { id: seed.issueId, revision: seed.revision, severity: "high", disposition: "open" } });
   });
 
   test("payload JSON strings decode and expose domain schema links", async () => {

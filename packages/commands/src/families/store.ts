@@ -388,8 +388,14 @@ async function executeCollaboration(id: string, input: StoreInput, invocation: I
       }
       const expectedStoreRevision = expectStoreRevision(input.expectStore);
       const policy = input.audiencePolicy ?? "private-required";
-      if (provider === "github" && policy !== "private-required" && policy !== "public-opt-in") {
+      if (policy !== "private-required" && policy !== "public-opt-in") {
         throw new SddScriptError(`--audience-policy must be "private-required" or "public-opt-in"`, 2);
+      }
+      if (provider === "linear" && policy === "public-opt-in") {
+        throw new SddScriptError(
+          `--audience-policy "public-opt-in" applies only to GitHub bindings; Linear bindings use "private-required"`,
+          2,
+        );
       }
       const target = provider === "linear"
         ? {
