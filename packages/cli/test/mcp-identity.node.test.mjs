@@ -109,13 +109,17 @@ async function makeActiveWorkspace(label) {
  * ------------------------------------------------------------------------ */
 
 /**
- * The stdio child. `profile: "full"` (the default) adds `--profile full` so the
- * identity contract is exercised across the workflow/session/worktree tools;
- * `profile: "runtime"` omits the flag and runs the shipped default runtime
- * profile (see packages/cli/test/mcp-transport.test.ts — default runtime
- * inventory). `trustCallerSessionId` is the ONE launcher difference between
- * the deployed omp shape (opted in) and the shipped default connection (off, the
- * shape a shared host row launches), so the identity contract is proven on both.
+ * The stdio child. Two launcher axes separate the tests in this file:
+ * `profile` and `trustCallerSessionId`. `profile: "full"` (the default) adds
+ * `--profile full` so the identity-injection chain is exercised across the
+ * workflow/session/worktree tools; `profile: "runtime"` omits the flag and runs
+ * the shipped default runtime profile (see packages/cli/test/mcp-transport.test.ts
+ * — default runtime inventory). `trustCallerSessionId` adds
+ * `--trust-caller-session-id`: the T4 identity chain runs with it on, while the
+ * default-connection test runs the runtime profile with it off (the shape a
+ * shared host row launches) to prove no identity channel is published and
+ * `mstar_plan` refuses a caller-declared session id with
+ * `mcp.caller-identity-unavailable`.
  */
 function startMcpServer(fixture, { trustCallerSessionId = true, profile = "full" } = {}) {
   const env = {};
