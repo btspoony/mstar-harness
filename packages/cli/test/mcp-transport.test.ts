@@ -11,7 +11,7 @@ import { MAINTENANCE_TOOL_PROFILE, RUNTIME_TOOL_PROFILE } from "@mstar-harness/c
 import { z } from "zod";
 import { registerMcpCommands } from "../src/mcp/register.js";
 import { serveMcpStdioOver } from "../src/mcp/stdio.js";
-import { familyOf, familyToolName } from "../src/mcp/fold.js";
+import { actionOf, familyOf, familyToolName } from "../src/mcp/fold.js";
 import { KNOWLEDGE_GOOD } from "./support/cli-content-fixtures";
 
 async function withClient(
@@ -78,13 +78,27 @@ function publishedActions(tools: readonly { name: string; inputSchema: { propert
   return Array.isArray(values) ? values.filter((value): value is string => typeof value === "string") : [];
 }
 
+function hasActionSelector(tools: readonly { name: string; inputSchema: { properties?: unknown } }[], toolName: string): boolean {
+  const tool = tools.find((entry) => entry.name === toolName);
+  const properties = tool?.inputSchema.properties;
+  return properties !== null && typeof properties === "object" && "action" in properties;
+}
+
+function schemaMembers(data: unknown): readonly Record<string, unknown>[] {
+  if (data === null || typeof data !== "object" || !("members" in data) || !Array.isArray(data.members)) {
+    throw new Error("expected schema family members");
+  }
+  return data.members.filter((member): member is Record<string, unknown> =>
+    member !== null && typeof member === "object");
+}
+
 /** see packages/commands/src/tool-profiles.ts (MAINTENANCE_TOOL_PROFILE) — the commands a runtime connection withholds, by family tool. */
 function withheldByFamily(): Map<string, string[]> {
   const withheld = new Map<string, string[]>();
   for (const definition of getCommandDefinitions()) {
     if (!MAINTENANCE_TOOL_PROFILE.includes(definition.id)) continue;
     const tool = familyToolName(familyOf(definition));
-    withheld.set(tool, [...(withheld.get(tool) ?? []), definition.id.slice(definition.id.indexOf(".") + 1)]);
+    withheld.set(tool, [...(withheld.get(tool) ?? []), actionOf(definition.id)]);
   }
   return withheld;
 }
@@ -433,35 +447,34 @@ generated_at: 2026-01-02
     }
   });
 
-  test("the default served profile publishes the runtime inventory", async () => {
+  test("the default served profile publishes exactly the five core control-plane families", async () => {
     // see packages/commands/src/tool-profiles.ts (RUNTIME_TOOL_PROFILE): the
-    // default connection is the surface a working unit calls, not the whole
-    // catalogue. Each assertion compares against the DECLARED inventory, so a
-    // membership edit that forgets to re-measure fails here.
+    // default connection publishes the five core control-plane folded tools,
+    // not the whole catalogue. Each assertion compares against the DECLARED
+    // inventory, so a membership edit that forgets to re-measure fails here.
     const withheld = withheldByFamily();
     const allActions = new Map<string, string[]>();
     for (const definition of getCommandDefinitions().filter((entry) => !isCliOnlyCommand(entry.id))) {
       const tool = familyToolName(familyOf(definition));
-      allActions.set(tool, [...(allActions.get(tool) ?? []), definition.id.slice(definition.id.indexOf(".") + 1)]);
+      const action = definition.id.includes(".") ? definition.id.slice(definition.id.indexOf(".") + 1) : definition.id;
+      allActions.set(tool, [...(allActions.get(tool) ?? []), action]);
     }
     await withServedProfile(undefined, async (client) => {
       const { tools } = await client.listTools();
       const names = tools.map((entry) => entry.name);
+      expect([...names].sort()).toEqual(["mstar_plan", "mstar_schema", "mstar_status", "mstar_verify", "mstar_view"]);
+      expect(names).not.toContain(familyToolName("store"));
       for (const [tool, actions] of withheld) {
         const listed = names.includes(tool) ? publishedActions(tools, tool) : [];
         for (const action of actions) expect([tool, action, listed.includes(action)]).toEqual([tool, action, false]);
       }
-      // Two families are maintenance-only: their tool is not published at
-      // all, and every other family still is — the tool list is exactly the
-      // families that keep at least one executing action.
+      // Every wholly hidden family publishes no tool at all; the tool list is
+      // exactly the families that keep at least one runtime action.
       // see packages/commands/src/tool-profiles.ts (MAINTENANCE_TOOL_PROFILE)
       const surviving = [...allActions.keys()].filter((tool) => (withheld.get(tool) ?? []).length < allActions.get(tool)!.length);
-      for (const tool of ["mstar_issue_sync", "mstar_persist"]) {
-        expect([tool, names.includes(tool)]).toEqual([tool, false]);
-      }
       expect([...names].sort()).toEqual(surviving.sort());
-      for (const tool of ["mstar_status", "mstar_lint"]) {
-        expect([tool, names.includes(tool)]).toEqual([tool, true]);
+      for (const tool of ["mstar_issue_sync", "mstar_persist", "mstar_workflow", "mstar_lint", "mstar_roles", "mstar_issue"]) {
+        expect([tool, names.includes(tool)]).toEqual([tool, false]);
       }
       expect(publishedActions(tools, "mstar_view")).toEqual(["serve", "decisions", "list"]);
       expect(publishedActions(tools, "mstar_status")).toEqual(["validate", "snapshot"]);
@@ -476,7 +489,7 @@ generated_at: 2026-01-02
         const definition = getCommandDefinitions().find((entry) => entry.id === id)!;
         const tool = familyToolName(familyOf(definition));
         const publishedInFamily = getCommandDefinitions().filter((entry) =>
-          !isCliOnlyCommand(entry.id) && familyToolName(familyOf(entry)) === tool && !withheld.get(tool)?.includes(entry.id.slice(entry.id.indexOf(".") + 1)));
+          !isCliOnlyCommand(entry.id) && familyToolName(familyOf(entry)) === tool && !withheld.get(tool)?.includes(entry.id.includes(".") ? entry.id.slice(entry.id.indexOf(".") + 1) : entry.id));
         expect([id, names.includes(tool)]).toEqual([id, true]);
         if (publishedInFamily.length > 1) {
           expect([id, publishedActions(tools, tool).includes(id.slice(id.indexOf(".") + 1))]).toEqual([id, true]);
@@ -494,8 +507,11 @@ generated_at: 2026-01-02
         .map((entry) => familyToolName(familyOf(entry))));
       expect(tools.map((entry) => entry.name).sort()).toEqual([...families].sort());
       for (const [tool, actions] of withheld) {
-        const listed = publishedActions(tools, tool);
-        for (const action of actions) expect([tool, action, listed.includes(action)]).toEqual([tool, action, true]);
+        const listed = tools.some((entry) => entry.name === tool);
+        expect([tool, listed]).toEqual([tool, true]);
+        if (!hasActionSelector(tools, tool)) continue;
+        const published = publishedActions(tools, tool);
+        for (const action of actions) expect([tool, action, published.includes(action)]).toEqual([tool, action, true]);
       }
       expect(publishedActions(tools, "mstar_view")).toEqual(["serve", "decisions", "list"]);
       expect(publishedActions(tools, "mstar_status")).toEqual(["validate", "snapshot"]);
@@ -503,60 +519,76 @@ generated_at: 2026-01-02
   });
 
   // The action-level refusal exists only where a hidden action shares its tool
-  // with a published one: `roles.validate`, `plan.findings-cleanup`,
-  // `issue.tech-debt`, `iteration.planboard` and `host.plugin`. A wholly hidden
-  // family publishes no tool at all, so the SDK's unknown-tool answer plus
-  // `mstar_schema` discovery is its route.
+  // with a published one (`plan.findings-cleanup`). A wholly hidden family
+  // publishes no tool at all, so the SDK's unknown-tool answer goes through the
+  // correction transport, which names the full-profile or CLI recovery.
   // `harness` is supplied because an unpinned connection publishes it as a
   // required field: the hidden-action answer must be the profile refusal, not a
   // missing-selector admission complaint.
   // see packages/cli/src/mcp/register.ts (hiddenActionRefusal)
-  test.each([
-    ["mstar_roles", "roles", "validate"],
-    ["mstar_plan", "plan", "findings-cleanup"],
-    ["mstar_issue", "issue", "tech-debt"],
-    ["mstar_iteration", "iteration", "planboard"],
-    ["mstar_host", "host", "plugin"],
-  ] as const)(
-    "a withheld %s/%s action refuses by name and names `mstar mcp --profile full`",
-    async (tool, family, action) => {
-      await withServedProfile(undefined, async (client) => {
-        const id = `${family}.${action}`;
-        const refused = envelope(await client.callTool({ name: tool, arguments: { action, harness: "/nonexistent/.mstar" } }));
-        expect(refused).toMatchObject({ command: id, status: "refused", code: `${id}.profile-hidden`, exitCode: 1 });
-        expect(String(refused.details?.recovery)).toContain("mstar mcp --profile full");
-        expect(refused.message).toContain("full MCP tool profile");
-        expect(refused.message).not.toContain("CLI-only");
-        expect(refused.details?.helpRoute).toBe(`mstar schema --command ${id}`);
-      });
-      await withServedProfile(undefined, async (client) => {
-        const { tools } = await client.listTools();
-        expect(publishedActions(tools, tool).length).toBeGreaterThan(0);
-        if (family !== "roles") return;
-        expect(publishedActions(tools, tool)).toContain("direct");
-        const sibling = envelope(await client.callTool({ name: tool, arguments: { action: "direct", facts: true } }));
-        expect(sibling.command).toBe("roles.direct");
-        expect(sibling.code).not.toBe("roles.direct.profile-hidden");
-      });
-    },
-  );
-
-  test("a wholly hidden family publishes no tool; the SDK refuses the name and discovery states the recovery", async () => {
+  test("a withheld action of a published family refuses by name and names `mstar mcp --profile full`", async () => {
+    const id = "plan.findings-cleanup";
+    await withServedProfile(undefined, async (client) => {
+      const refused = envelope(await client.callTool({ name: "mstar_plan", arguments: { action: "findings-cleanup", harness: "/nonexistent/.mstar" } }));
+      expect(refused).toMatchObject({ command: id, status: "refused", code: `${id}.profile-hidden`, exitCode: 1 });
+      expect(String(refused.details?.recovery)).toContain("mstar mcp --profile full");
+      expect(refused.message).toContain("full MCP tool profile");
+      expect(refused.message).not.toContain("CLI-only");
+      expect(refused.details?.helpRoute).toBe(`mstar schema --command ${id}`);
+    });
     await withServedProfile(undefined, async (client) => {
       const { tools } = await client.listTools();
-      expect(tools.map((entry) => entry.name)).not.toContain("mstar_issue_sync");
-      // The SDK rejects the unregistered name itself, so the client throws the
-      // protocol error rather than returning a tool result: no `profile-hidden`
-      // envelope exists for a family that publishes no tool.
-      // see packages/cli/src/mcp/correction.ts (withToolCorrection)
-      const unknown = await client.callTool({ name: "mstar_issue_sync", arguments: { action: "pending" } })
+      expect(publishedActions(tools, "mstar_plan")).toContain("prepare");
+      expect(publishedActions(tools, "mstar_plan")).not.toContain("findings-cleanup");
+    });
+    await withServedProfile("full", async (client) => {
+      const { tools } = await client.listTools();
+      expect(publishedActions(tools, "mstar_plan")).toContain("findings-cleanup");
+      const result = envelope(await client.callTool({ name: "mstar_plan", arguments: { action: "findings-cleanup", harness: "/nonexistent/.mstar" } }));
+      expect(result.code).not.toBe(`${id}.profile-hidden`);
+    });
+  });
+
+  test("wholly hidden family tools and mstar_store refuse with the full-profile or CLI recovery", async () => {
+    const hiddenTools = [
+      "mstar_issue_sync", "mstar_persist", "mstar_workflow", "mstar_lint", "mstar_roles", "mstar_host",
+      "mstar_issue", "mstar_iteration", "mstar_worktree", "mstar_session", "mstar_milestone", "mstar_sdd",
+      "mstar_audit", "mstar_review", "mstar_pr", "mstar_harness", "mstar_doctor",
+    ];
+    await withServedProfile(undefined, async (client) => {
+      const { tools } = await client.listTools();
+      const names = tools.map((entry) => entry.name);
+      for (const tool of hiddenTools) {
+        expect([tool, names.includes(tool)]).toEqual([tool, false]);
+        // The SDK rejects the unregistered name itself, so the client throws the
+        // protocol error rather than returning a tool result: no `profile-hidden`
+        // envelope exists for a family that publishes no tool.
+        // see packages/cli/src/mcp/correction.ts (withToolCorrection)
+        const unknown = await client.callTool({ name: tool, arguments: { action: "list" } })
+          .then(() => null, (error: unknown) => error);
+        expect(unknown).toBeInstanceOf(Error);
+        const message = (unknown as Error).message;
+        expect([tool, message.includes(tool)]).toEqual([tool, true]);
+        expect([tool, message.includes("mstar mcp --profile full")]).toEqual([tool, true]);
+        expect([tool, message.includes("profile-hidden")]).toEqual([tool, false]);
+      }
+      const store = await client.callTool({ name: "mstar_store", arguments: { action: "init" } })
         .then(() => null, (error: unknown) => error);
-      expect(unknown).toBeInstanceOf(Error);
-      expect((unknown as Error).message).toContain("mstar_issue_sync");
-      expect((unknown as Error).message).not.toContain("profile-hidden");
+      expect(store).toBeInstanceOf(Error);
+      const storeMessage = (store as Error).message;
+      expect(storeMessage).toContain("mstar_store");
+      expect(storeMessage).toContain("mstar schema --family store");
+      expect(storeMessage).toContain("mstar <cli>");
+      expect(storeMessage).not.toContain("mstar mcp --profile full");
+
       const discovered = envelope(await client.callTool({ name: "mstar_schema", arguments: { family: "issue-sync" } }));
       expect(discovered).toMatchObject({ status: "ok", data: { kind: "family", family: "issue-sync" } });
-      expect((discovered.data as { members: Array<{ profile?: string }> }).members[0]).toMatchObject({ profile: "full" });
+      expect(schemaMembers(discovered.data)[0]).toMatchObject({ profile: "full" });
+      const storeFamily = envelope(await client.callTool({ name: "mstar_schema", arguments: { family: "store" } }));
+      expect(storeFamily).toMatchObject({ status: "ok", data: { kind: "family", family: "store" } });
+      const storeMembers = schemaMembers(storeFamily.data);
+      expect(storeMembers.length).toBeGreaterThan(0);
+      expect(storeMembers.every((member) => member.transport === "cli")).toBe(true);
     });
   });
 
@@ -566,15 +598,11 @@ generated_at: 2026-01-02
       expect(leaf).toMatchObject({ status: "ok", data: { kind: "command", profile: "full" } });
       const family = envelope(await client.callTool({ name: "mstar_schema", arguments: { family: "roles" } }));
       expect(family).toMatchObject({ status: "ok", data: { kind: "family", family: "roles" } });
-      expect(family.data).toEqual({
-        kind: "family",
-        family: "roles",
-        members: [
-          { id: "roles.dispatch", description: expect.any(String) },
-          { id: "roles.validate", description: expect.any(String), profile: "full" },
-          { id: "roles.direct", description: expect.any(String) },
-        ],
-      });
+      const members = schemaMembers(family.data);
+      expect(members.map((member) => member.id).sort()).toEqual(["roles.direct", "roles.dispatch", "roles.validate"]);
+      expect(members.every((member) => member.profile === "full" && typeof member.description === "string")).toBe(true);
+      const cliOnly = envelope(await client.callTool({ name: "mstar_schema", arguments: { command: "store.init" } }));
+      expect(cliOnly).toMatchObject({ status: "ok", data: { kind: "command", transport: "cli" } });
     });
   });
 
@@ -591,7 +619,7 @@ generated_at: 2026-01-02
       // see docs/adr/implemented/architecture/2026-10-19-dsh-native-identity-channels.md — a caller-declared sessionId is refused on a connection that never opted in.
       { code: "mcp.caller-identity-unavailable", seat: undefined, tool: "mstar_plan", args: { action: "progress", sessionId: "forged-session" } },
       // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — a relative selector is refused.
-      { code: "mcp.control-root-unresolved", seat: undefined, tool: "mstar_issue", args: { action: "list", harness: "relative/.mstar" } },
+      { code: "mcp.control-root-unresolved", seat: undefined, tool: "mstar_status", args: { action: "validate", harness: "relative/.mstar" } },
       // see docs/specs/architecture/object-first-command-surface.md (Seats and identity) and packages/commands/src/coordinator-seat.ts — `plan done` is coordinator-only, so a `--seat leaf` connection refuses it.
       { code: "plan.done.leaf-seat", seat: "leaf" as const, tool: "mstar_plan", args: { action: "done", plan: "p", file: "/dev/null", harness } },
     ] as const;

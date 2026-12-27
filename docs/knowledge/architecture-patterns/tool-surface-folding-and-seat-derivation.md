@@ -1,7 +1,7 @@
 ---
 module: packages/cli
 date: 2026-10-21
-last_updated: 2026-12-15
+last_updated: 2026-12-27
 severity: medium
 track: knowledge
 problem_type: architecture_pattern
@@ -19,7 +19,7 @@ related:
 
 ## Context
 
-The mstar MCP server published one tool per command (113 tools, 189k chars of `tools/list` — 81% of a session's tool surface). Folding it to one tool per family cut that to 33 tools / 31k chars. The same cut removed 12 dsh-native duplicate tools. Both changes have repeatable rules worth reusing.
+The mstar MCP server published one tool per command (113 tools, 189k chars of `tools/list` — 81% of a session's tool surface). Folding it to one tool per family cut that to 33 tools / 31k chars. A later profile cut kept only the five core control-plane families on the default runtime connection: 20 tools / 30,608 JSON bytes became 5 tools / 9,986 bytes (-67.4%), while `--profile full` kept the 23-tool catalogue at 33,812 bytes. The fold also removed 12 dsh-native duplicate tools. These cuts have repeatable rules worth reusing.
 
 ## Rules that held
 
@@ -30,8 +30,8 @@ The mstar MCP server published one tool per command (113 tools, 189k chars of `t
 5. **A seat is not only "bind".** Anything that builds `{role: "coordinator"}` from a caller-supplied session mints or replaces a seat: `plan.run`, `plan.done`, `session.run` (it mints an identity for a child the caller chooses to launch), the whole `workflow` family (`resume`, `close`, `cleanup`, `evidence`, `config`, `note`, `delivery-snapshot`) except the declared leaf-readable `workflow.status`, `iteration.run`, and `worktree.register`. Operations that merely *exercise* an existing binding (`plan.prepare`, `plan.progress`, `plan.status`, `plan.issue-add`, `plan.issue-close`) stay leaf-reachable on purpose.
 6. **Never add a peer symbol to a package the release never publishes.** `@mstar-harness/commands` is `private: true` and excluded by `scripts/release-preflight.test.ts`; a dsh import of a new export from it fails at ESM instantiation in an installed deployment, before `apply` runs. Consumption must rely only on exports present in the supported published peer, or the derivation must live in a module the consumer bundles. `bun run build` alone does not catch this — check the built bundle's import set against the published tarball.
 
-7. **Profile selection belongs before descriptor construction, and membership follows the caller.** A transport profile filters the canonical command IDs before schemas or folded tools are built; admission and CLI-only refusals remain unchanged. A maintenance ID is one no executing unit calls, not merely an operator-sounding name: `status.validate` and `lint` stay on the default runtime surface because coordinator and acceptance procedures call them. A coverage test over the canonical catalogue rejects unknown, duplicate, unclassified and CLI-only profile entries.
-8. **Discovery must explain both withholding shapes.** An action hidden from a still-published family tool can refuse by command ID and name the full-profile recovery. A family whose every action is hidden publishes no tool at all, so its members are reachable through canonical schema discovery with an explicit profile marker. Documentation that promises the named refusal for both shapes sends callers to a nonexistent handler.
+7. **Profile selection belongs before descriptor construction, and membership follows the caller.** A transport profile filters the canonical command IDs before schemas or folded tools are built; admission and CLI-only refusals remain unchanged. The default runtime profile is the five core control-plane families (`status`, `plan`, `verify`, `view`, `schema` — 23 ids, 5 folded tools); every other MCP-published id, including `lint` and the maintenance actions, is full-profile only while the CLI stays complete. The profile lists are explicit per-command id lists, never a prefix, effect or family rule, and a coverage test over the canonical catalogue rejects unknown, duplicate, unclassified and CLI-only profile entries.
+8. **Discovery must explain every withholding shape.** An action hidden inside a still-published family tool (for example `plan.findings-cleanup` in `mstar_plan`) refuses by command ID as `<id>.profile-hidden` and names the `mstar mcp --profile full` recovery. A family whose every action is hidden publishes no tool at all, so calling its tool name (for example `mstar_workflow` or `mstar_lint`) reaches the transport's unknown-tool path; derive the hidden and CLI-only tool names from the profile selection and rewrite that correction to name `mstar mcp --profile full` for hidden families or the CLI route (`mstar schema --family store`) for the CLI-only store family (`mstar_store` is not published on either profile). `mstar_schema` stays on runtime and marks hidden members `profile: "full"` and CLI-only members `transport: "cli"`. Documentation that promises the named refusal for the wholly hidden shape sends callers to a nonexistent handler.
 9. **Managed launcher rewrites preserve user tails.** When a plugin refreshes only the CLI package version in an existing MCP launcher, keep every argument after `mcp`; otherwise an operator's `--profile full` disappears on restart. Test both `--profile full` and `--profile=full` on each managed writer.
 
 ## Cost of getting these wrong

@@ -54,7 +54,7 @@ const SELECTED = [
 });
 
 async function envelopeOf(options: McpStdioOptions, tool: string, args: Record<string, unknown>): Promise<CommandEnvelope> {
-  const server = createMcpServer(createContextResolver(options), SELECTED, undefined, options.seat);
+  const server = createMcpServer(createContextResolver(options), SELECTED, undefined, options.seat, "full");
   const client = new Client({ name: "leaf-seat-consumer", version: "1.0.0" });
   const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
   try {
