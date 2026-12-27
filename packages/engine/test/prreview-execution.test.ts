@@ -262,6 +262,7 @@ describe("prReviewSeatPrompt — ingredients, security seat, tier cuts, and sugg
     const secure = prReviewSeatPrompt({ ...SEAT, securitySeat: true });
     expect(secure).toContain("security-review.md");
     expect(secure).toContain("dedicated security-lens seat");
+    expect(secure).toContain("anti-security-theater judgment → `mstar-coding-behavior/references/security-engineering.md`");
     expect(prReviewSeatPrompt({ ...SEAT, securitySeat: false })).not.toContain("dedicated security-lens seat");
 
     const stage1Secure = prReviewSeatPrompt({ ...SEAT, stage: 1, securitySeat: true, tier: "deep" });

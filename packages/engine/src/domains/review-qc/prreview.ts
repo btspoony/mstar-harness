@@ -2373,7 +2373,7 @@ export function prReviewSeatPrompt(opts: PrReviewSeatPromptOptions): string {
     }
   }
   if (opts.securitySeat === true && opts.stage !== 1) {
-    lines.push("- You are the dedicated security-lens seat: run every finding through `references/security-review.md` \u00a72/\u00a73 research discipline \u2014 trace the data flow to its origin, never invent an attacker, never record secret values.");
+    lines.push("- You are the dedicated security-lens seat: run every finding through `references/security-review.md` \u00a72/\u00a73 research discipline \u2014 trace the data flow to its origin, never invent an attacker, never record secret values; anti-security-theater judgment \u2192 `mstar-coding-behavior/references/security-engineering.md`.");
   }
   lines.push("");
   lines.push("## Read first");

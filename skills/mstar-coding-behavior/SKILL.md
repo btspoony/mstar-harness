@@ -21,6 +21,8 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand as an impleme
 
 ## Decision Rules
 
+- Security surfaces (auth/authz, secrets/crypto, SQL/shell/HTML/file/LLM sinks, rate-limiting/anti-replay, or proposed security fixes): load `references/security-engineering.md`.
+
 ### Requirement-first simplicity
 
 - Apply **Occam's razor and YAGNI**: prefer fewer concepts, moving parts, and assumptions that fully satisfy current requirements. Small does not mean incomplete, temporary, symptom-only, or cleverly compressed; a one-liner that needs decoding is not simpler. Between equally simple options, choose the one correct at the affected boundaries.
@@ -75,9 +77,10 @@ Completion means the requested behavior meets its acceptance criteria, supported
 - `mstar-perf` / `mstar-blast-radius` — load when vetting performance numbers/profiles or proving non-grep change blast radius.
 - `references/test-reliability.md` — load when the change adds, reviews or diagnoses a test that owns a port, process, clock, temporary root, global state or async teardown.
 - `references/constraint-ladder.md` — load when a correction recurs, to pick the strongest constraint that survives it.
+- `references/security-engineering.md` — load when security-sensitive implementation or review is in scope.
 - `references/architecture-governance.md` — load when a change's target is the codebase's shape rather than one feature: the seven properties and their owners, batch selection by total complexity, closed-batch conditions, rejected moves, stop conditions.
 - `references/comments.md` + `references/comment-cleanup.md` — load the first when judging whether a comment should exist or which shape it needs; the second when triaging an existing comment corpus.
 - When running `codebase-comment-cleanup`, `codebase-arch-governance`, or `codebase-test-rebalance`, open `references/command-entries/codebase-comment-cleanup.md`, `references/command-entries/codebase-arch-governance.md`, or `references/command-entries/codebase-test-rebalance.md` for arguments, AC and close-out.
 - Only when working under Morning Star lifecycle or assignments, follow the existing authorities: `mstar-harness-core` (lifecycle, safeguards, gates, and Done ownership), `mstar-roles` (identity and Assignment skill-preset selection), and `mstar-branch-worktree` / `mstar-dispatch-gates` (assigned checkout and delegation authority when applicable).
 
-Standalone use requires no other Morning Star skill: implementer roles (fullstack-dev, frontend-dev, ops-engineer) load it for implementation, debugging and refactoring, judging review and audit seats (qc-specialist, code-reviewer — the audit executor, `pr`-variant domain review seats and the independent cross-domain security seat; a Stage 1 collect seat returns leads and produces no findings table, so it is not one of them) load only § Requirement-first simplicity, § Surgical diagnosis and review, the § Evidence keep/delete rule, comment necessity (`references/comments.md`), and `references/evidence-selection.md` / `references/test-reliability.md` to judge evidence and tests; it does not waive those contracts, grant dispatch permission, or authorize Done.
+Standalone use needs no other Morning Star skill: implementers (fullstack-dev, frontend-dev, ops-engineer) load it for implementation, debugging and refactoring; judging seats (qc-specialist*, code-reviewer, PR review seats) load the decision rules, § Evidence keep/delete rule, and the evidence, comment, test, and security references for the triggers above. Stage 1 collect seats return leads without findings. No dispatch or Done authority.
