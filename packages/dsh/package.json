@@ -157,7 +157,7 @@
     "@deepseek-ai/dsh-scope": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-session-data-persisted": "0.3.0-rc.3",
     "@deepseek-ai/dsh-session-format-v3-to-v4": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-tool-registry-native": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-tool-registry-native": "0.3.0-rc.5",
     "@deepseek-ai/dsh-util-code-language": "0.3.0-rc.5",
     "@mstar-harness/commands": "workspace:*",
     "@mstar-harness/engine": "workspace:*",

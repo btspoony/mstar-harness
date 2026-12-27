@@ -70,7 +70,7 @@
         "@deepseek-ai/dsh-scope": "^0.4.0-alpha.1",
         "@deepseek-ai/dsh-session-data-persisted": "0.3.0-rc.3",
         "@deepseek-ai/dsh-session-format-v3-to-v4": "0.3.0-rc.3",
-        "@deepseek-ai/dsh-tool-registry-native": "0.3.0-rc.3",
+        "@deepseek-ai/dsh-tool-registry-native": "0.3.0-rc.5",
         "@deepseek-ai/dsh-util-code-language": "0.3.0-rc.5",
         "@mstar-harness/commands": "workspace:*",
         "@mstar-harness/engine": "workspace:*",
@@ -447,7 +447,7 @@
 
     "@deepseek-ai/dsh-timeout": ["@deepseek-ai/dsh-timeout@0.3.0-rc.3", "", { "peerDependencies": { "@deepseek-ai/cordis": "~4.2.1" } }, "sha512-yl3+YLCTnSP07FQvwK/YSS5xSbon32rSPmMW2jpmhaH3JhJwFEv6aAgsyhc2hNE+Fa4Byln9X8fRWuvIJ/zXtw=="],
 
-    "@deepseek-ai/dsh-tool-registry-native": ["@deepseek-ai/dsh-tool-registry-native@0.3.0-rc.3", "", { "dependencies": { "@deepseek-ai/schemastery": "~3.20.1" }, "peerDependencies": { "@deepseek-ai/cordis": "~4.2.1", "@deepseek-ai/dsh-tools": "0.3.0-rc.3" } }, "sha512-4517TSZ5m/fHmPNRhWCXNDTufufrH7UER4Uv4rvk616S4o7D5m6yaBl/7S+GuvbhI3TKkHRikVAXNYSG1MjOXg=="],
+    "@deepseek-ai/dsh-tool-registry-native": ["@deepseek-ai/dsh-tool-registry-native@0.3.0-rc.5", "", { "dependencies": { "@deepseek-ai/schemastery": "~3.20.1" }, "peerDependencies": { "@deepseek-ai/cordis": "~4.2.1", "@deepseek-ai/dsh-tools": "0.3.0-rc.5" } }, "sha512-RZMQMNHfL0a+QuDrQrygH3mphGkCfOMLDVzWFe27r0GCXZBaWytcO3dKpcvPczOWKvkjMRYKvSGjsfI3aDE0GQ=="],
 
     "@deepseek-ai/dsh-tool-subagent": ["@deepseek-ai/dsh-tool-subagent@0.3.0-rc.3", "", { "dependencies": { "@deepseek-ai/dsh-brand": "0.3.0-rc.3", "@deepseek-ai/schemastery": "~3.20.1" }, "peerDependencies": { "@deepseek-ai/cordis": "~4.2.1", "@deepseek-ai/dsh-agent": "0.3.0-rc.3", "@deepseek-ai/dsh-agent-preset-registry": "0.3.0-rc.3", "@deepseek-ai/dsh-llm": "0.3.0-rc.3", "@deepseek-ai/dsh-session": "0.3.0-rc.3", "@deepseek-ai/dsh-subagent": "0.3.0-rc.3", "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.3", "@deepseek-ai/dsh-tools": "0.3.0-rc.3" }, "optionalPeers": ["@deepseek-ai/dsh-agent-preset-registry"] }, "sha512-VT/2lMSP4dJntwcoo0apo10DT8PCmFSNeuwNHJ8/yAkt0R+gQlsvOubKqtgn6MWm2ha5hql3L2u186jPTJD5Xw=="],
 
