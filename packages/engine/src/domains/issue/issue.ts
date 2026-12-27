@@ -4,6 +4,7 @@ import {
   assertIssueRef,
   mintIssueRef,
   openCollaborationStore,
+  openCollaborationStoreSnapshot,
   readCollaborationObservation,
   withCollaborationWrite,
   type CollaborationObservation,
@@ -966,6 +967,59 @@ function bindFilter(filter: IssueFilter): { where: string; params: unknown[] } {
   }
   clauses.push(SWITCHED_NOT_PRESENTED_SQL);
   return { where: clauses.length ? `where ${clauses.join(" and ")}` : "", params };
+}
+
+export type ScannedIssueOccurrence = Readonly<{
+  issueId: string;
+  rootCauseKey: string;
+  sourceIdentity: string;
+  location: string;
+  observedBehavior: string;
+}>;
+
+/**
+ * Scan issue occurrences across every disposition through a side-effect-free
+ * local snapshot of the collaboration lane. Each issue is visited once; its
+ * occurrences remain separate observations.
+ */
+export async function scanIssueOccurrencesLocal(context: StoreContext): Promise<ScannedIssueOccurrence[]> {
+  const handle = await openCollaborationStoreSnapshot(context);
+  try {
+    const db = handle.db;
+    db.exec("begin");
+    assertIssueStoreActive(db);
+    const rows = db
+      .prepare(
+        `select issues.id as issueId, occurrences.source_identity as sourceIdentity, occurrences.root_cause_key as rootCauseKey,
+                occurrences.location as location, occurrences.observed_behavior as observedBehavior
+           from issues join occurrences on occurrences.issue_id = issues.id
+          where ${SWITCHED_NOT_PRESENTED_SQL}
+          order by issues.id asc, occurrences.id asc`,
+      )
+      .all() as Array<{
+      issueId: string;
+      rootCauseKey: string;
+      sourceIdentity: string;
+      location: string;
+      observedBehavior: string;
+    }>;
+    db.exec("commit");
+    return rows.map((row) => ({
+      issueId: row.issueId,
+      rootCauseKey: row.rootCauseKey,
+      sourceIdentity: row.sourceIdentity,
+      location: row.location,
+      observedBehavior: row.observedBehavior,
+    }));
+  } catch (error) {
+    try {
+      handle.db.exec("rollback");
+    } catch {
+    }
+    throw error;
+  } finally {
+    handle.close();
+  }
 }
 
 export async function listIssuesLocal(

@@ -54,6 +54,68 @@ console.log(pr.reviewPublisherFor("github") ? "present" : "missing", pr.register
     }
   });
 
+  test("a custom pr-checks provider receives every requested bot without a singular selector", () => {
+    const out = run(`import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+const pr = await import(${JSON.stringify(join(FAMILIES, "pr.ts"))});
+const { registerPrChecksProvider } = await import(${JSON.stringify(join(FAMILIES, "pr-providers.ts"))});
+const head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const tick = String.fromCharCode(96);
+let seenKeys = [];
+registerPrChecksProvider("checks-seam", {
+  async resolve() { return { ok: true, value: { head, host: "forge.example", owner: "o", repo: "r", commitShas: [head] } }; },
+  async readChecks(input) {
+    seenKeys = Object.keys(input).sort();
+    return { ok: true, value: {
+      head,
+      requiredChecks: [{ name: "ci", status: "completed", conclusion: "success", headSha: head }],
+      checkRuns: [
+        { name: "mstar-inspector review", status: "completed", conclusion: "success", headSha: head, id: 1, completedAt: "2026-12-19T10:00:00Z" },
+        { name: "External Review", status: "completed", conclusion: "success", headSha: head, id: 2, completedAt: "2026-12-19T10:00:00Z" },
+      ],
+      issueComments: [{ body: "<!-- mstar-inspector:review:v1 publication:v1 mode=review sha=" + head + " -->\\nVerdict: " + tick + "ship it" + tick + "\\n", updatedAt: "2026-12-19T10:00:01Z", id: 1 }],
+      lineComments: [],
+      compare: null,
+    } };
+  },
+});
+const cwd = mkdtempSync(join(tmpdir(), "provider-probe-cwd-"));
+const definition = pr.getPrCommandDefinitions().find((entry) => entry.id === "pr.checks");
+try {
+  const envelope = await definition.execute(
+    { pr: "7", provider: "checks-seam", botCheck: ["mstar-inspector review", "External Review"] },
+    {
+      cwd, controlRoot: join(cwd, ".mstar"),
+      versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+      signal: new AbortController().signal,
+      effects: {
+        async readInput() { return ""; },
+        async spawn() { throw new Error("unexpected spawn"); },
+        async startView() { throw new Error("unused"); },
+        async openBrowser() { throw new Error("unused"); },
+      },
+    },
+  );
+  console.log(JSON.stringify({
+    code: envelope.code,
+    settled: envelope.data?.settled,
+    bots: envelope.data?.bots?.map((bot) => [bot.name, bot.state, bot.settled]),
+    seenKeys,
+  }));
+} finally {
+  rmSync(cwd, { recursive: true, force: true });
+}`);
+    const probe = JSON.parse(out) as { code: string; settled: boolean; bots: Array<[string, string, boolean]>; seenKeys: string[] };
+    expect(probe.code).toBe("pr.checks.ok");
+    expect(probe.seenKeys).toEqual(["commitShas", "head", "host", "markerPrefix", "maxPages", "owner", "pr", "repo"]);
+    expect(probe.bots).toEqual([
+      ["mstar-inspector review", "settled", true],
+      ["External Review", "settled", true],
+    ]);
+    expect(probe.settled).toBe(true);
+  });
+
   test("a custom github provider registered before the first merge-gate load is the one the gate runs", () => {
     // see packages/commands/src/families/pr.impl.ts (mergeGate): the override is
     // observable through the command's own outcome — the custom adapter's head

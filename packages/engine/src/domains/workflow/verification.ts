@@ -315,10 +315,38 @@ const HARD_CONTAMINATED_BASENAME_PATTERNS: readonly RegExp[] = [
 const SOFT_CONTAMINATED_TEXT_MARKERS: ReadonlyArray<{ label: string; test: (text: string) => boolean }> = [
   { label: "@@ -", test: (text) => text.includes("@@ -") },
   { label: "## Findings", test: (text) => /(?:^|\r?\n)## Findings\b/.test(text) },
-  { label: "QC Verdict:", test: (text) => text.includes("QC Verdict:") },
   { label: "mstar-feedback", test: (text) => text.includes("mstar-feedback") },
   { label: "PM Acceptance Report", test: (text) => text.includes("PM Acceptance Report") },
 ];
+const HARD_PRIOR_VERDICT_TEXT_MARKERS: ReadonlyArray<{ label: string; pattern: RegExp }> = [
+  { label: "prior verdict", pattern: /\bprior\s+verdict\b/i },
+  { label: "Verification Verdict", pattern: /\bverification\s+verdict\b/i },
+  { label: "QC Verdict:", pattern: /^\s*(?:#{1,6}\s*|[-*+]\s+)?(?:\*\*|__|\*|_)?\s*qc\s+verdict\s*(?:\*\*|__|\*|_)?\s*:\s*(?:\*\*|__|\*|_)?/im },
+  {
+    label: "Verdict: <verdict>",
+    pattern: /^\s*(?:#{1,6}\s*|[-*+]\s+)?(?:\*\*|__|\*|_)?\s*(?:[A-Za-z][A-Za-z-]*\s+)?verdict\s*(?:\*\*|__|\*|_)?\s*:\s*(?:\*\*|__|\*|_)?\s*\S+/im,
+  },
+  {
+    label: "score: <n>/<n>",
+    pattern: /^\s*(?:[-*]\s*)?(?:[A-Za-z][A-Za-z-]*\s+)?score\s*:\s*\d+(?:\.\d+)?\s*\/\s*\d+/im,
+  },
+  {
+    label: "N/N score/verdict line",
+    pattern: /^\s*(?:[-*+]\s+)?\d+(?:\.\d+)?\s*\/\s*\d+\s+(?:score|verdict|rating|on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing)\s*$/im,
+  },
+];
+const TEST_OUTPUT_EVIDENCE_PATTERNS: readonly RegExp[] = [
+  /\b(?:bun|npm|pnpm|yarn|npx)\s+(?:run\s+)?(?:test|check|spec)\b/i,
+  /\b(?:pytest|vitest|jest|mocha)\b/i,
+  /\b(?:go|cargo|deno)\s+test\b/i,
+  /\bnode\s+--test\b/i,
+  /\bmake\s+test\b/i,
+  /\b\d+\s+(?:tests?\s+)?(?:passed|failed|pass|fail|passing|failing|skipped|todo)\b/i,
+  /\b(?:passed|failed|passing|failing|pass|fail)\s*(?:[:=]\s*|\s+)\d+\b/i,
+  /\b\d+\s*\/\s*\d+\s+(?:tests?\s+)?(?:passed|passing|ok)\b/i,
+];
+const MISSING_TEST_OUTPUT_WARNING =
+  "Observation contains no test output (command, exit code, or pass/fail counts); confirm this checkpoint is non-executable or add the test run.";
 
 
 function validateBaseStatusInput(
@@ -945,11 +973,16 @@ function renderDiffIndex(manifest: VerificationManifest, lang: ProcessLanguage =
   return lines.join("\n");
 }
 
-function observationRecoveryHint(field: string): string {
-  if (field === "baseObservationPath" || field === "cpObservationPath") {
-    return "Capture clean observation files without source files, diff headers, or review reports, and retry mstar verify packet --workflow <workflow-id> --cp <CPk> --base-observation <abs-path> --cp-observation <abs-path>.";
+function observationRecoveryHint(field: string, packetGuards: boolean): string {
+  const paired = field === "baseObservationPath" || field === "cpObservationPath";
+  if (!packetGuards) {
+    return paired
+      ? "Capture clean observation files without source files, diff headers, or review reports, and retry mstar verify packet --workflow <workflow-id> --cp <CPk> --base-observation <abs-path> --cp-observation <abs-path>."
+      : "Capture a clean observation file or inline text without source files, diff headers, or review reports, and retry mstar verify packet --workflow <workflow-id> --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path>).";
   }
-  return "Capture a clean observation file or inline text without source files, diff headers, or review reports, and retry mstar verify packet --workflow <workflow-id> --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path>).";
+  return paired
+    ? "Remove the prior verdict/score lines and capture clean observation files without source files, diff headers, or review reports, then retry mstar verify packet --workflow <workflow-id> --cp <CPk> --base-observation <abs-path> --cp-observation <abs-path>."
+    : "Remove the prior verdict/score lines and capture a clean observation file or inline text without source files, diff headers, or review reports, then retry mstar verify packet --workflow <workflow-id> --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path>).";
 }
 
 function checkObservationPathRules(
@@ -958,10 +991,11 @@ function checkObservationPathRules(
   resolvedPath: string,
   realPath: string,
   warnings: string[],
+  packetGuards: boolean,
 ): void {
   const normalized = candidatePath.replace(/\\/g, "/");
   const name = basename(normalized);
-  const recovery = observationRecoveryHint(field);
+  const recovery = observationRecoveryHint(field, packetGuards);
   for (const pattern of HARD_CONTAMINATED_BASENAME_PATTERNS) {
     if (pattern.test(name)) {
       throw new VerificationError(
@@ -989,8 +1023,9 @@ function checkObservationTextRules(
   resolvedPath: string | null,
   realPath: string | null,
   warnings: string[],
+  packetGuards: boolean,
 ): void {
-  const recovery = observationRecoveryHint(field);
+  const recovery = observationRecoveryHint(field, packetGuards);
   if (content.includes("diff --git ")) {
     throw new VerificationError(
       "verify.packet-contaminated",
@@ -998,10 +1033,27 @@ function checkObservationTextRules(
       { field, ...(resolvedPath === null ? {} : { path: resolvedPath, real_path: realPath }), matched_marker: "diff --git " },
     );
   }
+  if (packetGuards) {
+    for (const marker of HARD_PRIOR_VERDICT_TEXT_MARKERS) {
+      if (marker.pattern.test(content)) {
+        throw new VerificationError(
+          "verify.packet-contaminated",
+          `Observation content is contaminated with a prior verdict/score marker ("${marker.label}"). ${recovery}`,
+          { field, ...(resolvedPath === null ? {} : { path: resolvedPath, real_path: realPath }), matched_marker: marker.label, recovery_authoritative: true },
+        );
+      }
+    }
+  }
   for (const marker of SOFT_CONTAMINATED_TEXT_MARKERS) {
     if (marker.test(content)) {
       warnings.push(`Observation content contains borderline marker "${marker.label}"; double-check blind-packet cleanliness.`);
     }
+  }
+  if (!packetGuards && content.includes("QC Verdict:")) {
+    warnings.push('Observation content contains borderline marker "QC Verdict:"; double-check blind-packet cleanliness.');
+  }
+  if (packetGuards && !TEST_OUTPUT_EVIDENCE_PATTERNS.some((pattern) => pattern.test(content))) {
+    warnings.push(MISSING_TEST_OUTPUT_WARNING);
   }
 }
 
@@ -1009,6 +1061,7 @@ function inspectObservationFile(
   filePath: string,
   field: string,
   sddCtx: SddBoundaryContext,
+  packetGuards: boolean,
 ): { resolvedPath: string; content: string; warnings: string[] } {
   if (typeof filePath !== "string" || filePath.trim() === "") {
     throw new VerificationError("verify.invalid-input", `${field} must be a non-empty file path.`, { field });
@@ -1022,12 +1075,12 @@ function inspectObservationFile(
   const realPath = realpathSync(resolvedPath);
   const warnings: string[] = [];
 
-  checkObservationPathRules(resolvedPath, field, resolvedPath, realPath, warnings);
+  checkObservationPathRules(resolvedPath, field, resolvedPath, realPath, warnings, packetGuards);
   if (lstat.isSymbolicLink() || realPath !== resolvedPath) {
-    checkObservationPathRules(realPath, field, resolvedPath, realPath, warnings);
+    checkObservationPathRules(realPath, field, resolvedPath, realPath, warnings, packetGuards);
   }
   const content = ensureReadableFile(resolvedPath, field);
-  checkObservationTextRules(content, field, resolvedPath, realPath, warnings);
+  checkObservationTextRules(content, field, resolvedPath, realPath, warnings, packetGuards);
   return { resolvedPath, content, warnings };
 }
 
@@ -1859,17 +1912,17 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
         { field: hasBase ? "cpObservationPath" : "baseObservationPath", verification_cadence: cadenceHint },
       );
     }
-    const baseObs = inspectObservationFile(input.baseObservationPath!, "baseObservationPath", sddCtx);
-    const cpObs = inspectObservationFile(input.cpObservationPath!, "cpObservationPath", sddCtx);
+    const baseObs = inspectObservationFile(input.baseObservationPath!, "baseObservationPath", sddCtx, true);
+    const cpObs = inspectObservationFile(input.cpObservationPath!, "cpObservationPath", sddCtx, true);
     warnings.push(...baseObs.warnings, ...cpObs.warnings);
     observations.push({ heading: "### Base Observation Bundle", content: baseObs.content });
     observations.push({ heading: "### CP Observation Bundle", content: cpObs.content });
   } else if (hasObsFile) {
-    const obs = inspectObservationFile(input.observationPath!, "observationPath", sddCtx);
+    const obs = inspectObservationFile(input.observationPath!, "observationPath", sddCtx, true);
     warnings.push(...obs.warnings);
     observations.push({ heading: "### Producer Observation", content: obs.content });
   } else if (hasObsText) {
-    checkObservationTextRules(input.observationText!, "observationText", null, null, warnings);
+    checkObservationTextRules(input.observationText!, "observationText", null, null, warnings, true);
     observations.push({ heading: "### Producer Observation", content: input.observationText! });
   } else {
     throw new VerificationError(
@@ -2088,7 +2141,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
       goal_contract_revision: manifest.goal_contract_revision,
       prototype_revision: effectivePrototypeRevision,
       prototype_file: effectivePrototypeFile,
-      warnings,
+      warnings: [...new Set(warnings)],
     };
   });
 }
@@ -2140,13 +2193,13 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
   const trimmedBaseObs = input.baseObservationPath?.trim() ?? "";
   const baseObservationPath = trimmedBaseObs !== "" ? resolve(trimmedBaseObs) : null;
   if (baseObservationPath !== null) {
-    const inspected = inspectObservationFile(baseObservationPath, "baseObservationPath", sddCtx);
+    const inspected = inspectObservationFile(baseObservationPath, "baseObservationPath", sddCtx, false);
     obsWarnings.push(...inspected.warnings);
   }
   const trimmedCpObs = input.cpObservationPath?.trim() ?? "";
   const cpObservationPath = trimmedCpObs !== "" ? resolve(trimmedCpObs) : null;
   if (cpObservationPath !== null) {
-    const inspected = inspectObservationFile(cpObservationPath, "cpObservationPath", sddCtx);
+    const inspected = inspectObservationFile(cpObservationPath, "cpObservationPath", sddCtx, false);
     obsWarnings.push(...inspected.warnings);
   }
   const isPaired = baseObservationPath !== null && cpObservationPath !== null;

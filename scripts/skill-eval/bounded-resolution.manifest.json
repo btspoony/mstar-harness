@@ -1278,6 +1278,9 @@
       "audit.validate": {
         "excluded": "covered by the shared audit.validate parity tests; no bounded-resolution scenario"
       },
+      "audit.drift": {
+        "excluded": "covered by the shared audit.drift contract tests; no bounded-resolution scenario"
+      },
       "workflow.close": {
         "excluded": "composed terminal close; needs an isolated delivery-evidence fixture"
       },

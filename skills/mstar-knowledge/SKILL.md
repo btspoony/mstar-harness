@@ -61,8 +61,8 @@ One artifact family (`{KNOWLEDGE_DIR}` + `<repo-root>/CONCEPTS.md`), one shape (
 |------|------|
 | Capture / Maintain 入口条件、Owner feedback 与触发时机 | `references/capture-and-maintain-entries.md` |
 | Capture 完整步骤（Q1–Q8、决策矩阵、Phase 1–7、engine check） | `references/capture-workflow.md` |
-| Capture 步骤细节（Q1–Q8 完整表、Phase 1–7、HEAD-resolvability 质量门与 mstar 泄漏分类） | `references/compound-workflow.md` |
-| Periodic 50-PR recurring-bug regression promotion proposal (read-only) | `references/regression-promotion-loop.md` |
+| Capture 细节（Q1–Q8 表、Phase 1–7、HEAD 可解析性、mstar 泄漏分类） | `references/compound-workflow.md` |
+| 按需 / 维护检查点只读提案：约 50 PR/revert + `mstar audit drift`（Steering Memo、issue 记录、可选 PR 发现）；维护者确认后实施 | `references/regression-promotion-loop.md` |
 | 知识文档形状（SSOT） | `mstar-doc-corpus/references/knowledge-format.md`、`mstar-doc-corpus/references/schema.yaml`、`mstar-doc-corpus/assets/knowledge-skeleton.md`、`mstar-doc-corpus/references/category-mapping.md` |
 | CONCEPTS.md 准入规则 | `references/concepts-vocabulary.md` |
 | Maintain Phase 1–6 详细步骤 / 分类与决策价值标准 / 项目知识 bootstrap | `references/maintain-workflow.md` / `references/maintain-classification.md` / `references/project-knowledge-bootstrap.md` |

@@ -1,0 +1,382 @@
+/**
+ * see skills/mstar-knowledge/references/regression-promotion-loop.md — read-only drift miner:
+ * clusters recurring drift signals (Steering Memos, issue occurrences, operator-supplied PR
+ * findings) by root cause and maps each confirmed class to a constraint-ladder carrier.
+ * No writes, no network, no child processes.
+ */
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { basename, join, relative, resolve, sep } from "node:path";
+import { parse as parseYaml } from "yaml";
+
+export const DRIFT_CARRIERS = ["remove", "test", "lint", "runtime", "prose"] as const;
+export type DriftCarrier = (typeof DRIFT_CARRIERS)[number];
+
+export type DriftIssueOccurrence = Readonly<{
+  issueId: string;
+  rootCauseKey: string;
+  sourceIdentity: string;
+  location?: string;
+  observedBehavior?: string;
+}>;
+
+export type DriftPrFinding = Readonly<{
+  rootCauseKey: string;
+  pr: string;
+  source?: string;
+  location?: string;
+  observedBehavior?: string;
+}>;
+
+export type DriftMinerInput = Readonly<{
+  harnessRoot: string;
+  issueOccurrences?: readonly DriftIssueOccurrence[];
+  prFindings?: readonly DriftPrFinding[];
+}>;
+
+export type DriftSkippedReason = "no-root-cause-key" | "single-occurrence" | "single-source";
+
+export type DriftSkipped = Readonly<{
+  rootCauseKey: string;
+  count: number;
+  distinctSources: number;
+  reason: DriftSkippedReason;
+}>;
+
+export type DriftCandidate = Readonly<{
+  rootCauseKey: string;
+  count: number;
+  distinctSources: number;
+  sources: readonly string[];
+  reviewers?: readonly string[];
+  signals: Readonly<{ memos: number; issues: number; prFindings: number }>;
+  carrier: DriftCarrier;
+  targetSketch: string;
+}>;
+
+export type DriftMinerResult = Readonly<{
+  candidates: readonly DriftCandidate[];
+  skipped: readonly DriftSkipped[];
+  totals: Readonly<{ memosScanned: number; issuesScanned: number; prFindingsScanned: number }>;
+}>;
+
+export class DriftMinerError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "DriftMinerError";
+    this.code = code;
+  }
+}
+
+const KEY_TOKEN_RE = /\b[a-z]{2,}(?:\.[a-z][a-z0-9-]+)+\b/g;
+const RESERVED_KEY_SUFFIXES: Readonly<Record<string, true>> = {
+  md: true, ts: true, tsx: true, js: true, jsx: true, mjs: true, cjs: true, json: true, yaml: true, yml: true, txt: true, sh: true,
+};
+
+export function normalizeRootCauseKey(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+export function extractRootCauseKey(text: string): string | undefined {
+  for (const match of text.matchAll(KEY_TOKEN_RE)) {
+    const token = match[0];
+    const suffix = token.slice(token.lastIndexOf(".") + 1);
+    if (RESERVED_KEY_SUFFIXES[suffix] === true) continue;
+    return token;
+  }
+  return undefined;
+}
+
+function stripQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length >= 2 && ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+type ParsedMemo = Readonly<{
+  frontMatter: ReadonlyMap<string, string>;
+  finding: string;
+  workflowId?: string;
+}>;
+
+function parseMemo(text: string): ParsedMemo {
+  const normalized = text.replace(/\r\n/g, "\n");
+  const frontMatter = new Map<string, string>();
+  let body = normalized;
+  if (normalized.startsWith("---\n")) {
+    const closing = /\n---[ \t]*(?:\n|$)/.exec(normalized.slice(4));
+    if (closing !== null) {
+      const yaml = normalized.slice(4, 4 + closing.index);
+      let parsed: unknown;
+      try {
+        parsed = parseYaml(yaml);
+      } catch {
+        parsed = null;
+      }
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [key, value] of Object.entries(parsed)) {
+          if (typeof value === "string") frontMatter.set(key, value.trim());
+          else if (typeof value === "number" || typeof value === "boolean") frontMatter.set(key, String(value));
+        }
+      }
+      body = normalized.slice(4 + closing.index + closing[0].length);
+    }
+  }
+  const workflowMatch = /^\s*(?:-\s*)?workflow_id:\s*(.+?)\s*$/m.exec(body);
+  const workflowId = workflowMatch?.[1] === undefined ? undefined : stripQuotes(workflowMatch[1]);
+  const heading = /^##\s+Finding\s*$/m.exec(body);
+  let finding = "";
+  if (heading !== null) {
+    const rest = body.slice(heading.index + heading[0].length);
+    const nextHeading = /^##\s+/m.exec(rest);
+    finding = (nextHeading === null ? rest : rest.slice(0, nextHeading.index)).trim();
+  }
+  return { frontMatter, finding, ...(workflowId !== undefined && workflowId !== "" ? { workflowId } : {}) };
+}
+
+function findMemoFiles(harnessRoot: string): string[] {
+  const evidenceRoot = join(resolve(harnessRoot), "evidence");
+  if (!existsSync(evidenceRoot)) return [];
+  const files: string[] = [];
+  const walk = (dir: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && basename(dir) === "steering" && /^memo-.+\.md$/i.test(entry.name)) files.push(full);
+    }
+  };
+  walk(evidenceRoot);
+  return files;
+}
+
+type MemoSignal = Readonly<{
+  rootCauseKey: string | null;
+  source: string;
+  verdict: string | null;
+  disposition: string | null;
+}>;
+
+function readMemos(harnessRoot: string): Readonly<{ scanned: number; signals: MemoSignal[] }> {
+  const evidenceRoot = join(resolve(harnessRoot), "evidence");
+  const files = findMemoFiles(harnessRoot);
+  const signals = files.map((file): MemoSignal => {
+    const parsed = parseMemo(readFileSync(file, "utf8"));
+    const explicit = parsed.frontMatter.get("root_cause_key");
+    const counterexample = parsed.frontMatter.get("counterexample");
+    const rawKey = explicit !== undefined && explicit !== ""
+      ? explicit
+      : (counterexample !== undefined ? extractRootCauseKey(counterexample) : undefined) ?? extractRootCauseKey(parsed.finding);
+    const directoryWorkflow = relative(evidenceRoot, file).split(sep)[0];
+    const source = parsed.workflowId !== undefined && parsed.workflowId !== ""
+      ? parsed.workflowId
+      : directoryWorkflow !== undefined && directoryWorkflow !== ""
+        ? directoryWorkflow
+        : basename(file);
+    return {
+      rootCauseKey: rawKey === undefined ? null : normalizeRootCauseKey(rawKey),
+      source,
+      verdict: parsed.frontMatter.get("verdict") ?? null,
+      disposition: parsed.frontMatter.get("disposition") ?? null,
+    };
+  });
+  return { scanned: files.length, signals };
+}
+
+export function parsePrFindings(text: string): DriftPrFinding[] {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new DriftMinerError("audit.drift.pr-findings-invalid", "PR findings file is not valid JSON");
+  }
+  const record: unknown = Array.isArray(data) ? { findings: data } : data;
+  if (record === null || typeof record !== "object" || !("findings" in record) || !Array.isArray(record.findings)) {
+    throw new DriftMinerError("audit.drift.pr-findings-invalid", "PR findings file must be a JSON array or an object with a findings array");
+  }
+  const findings: unknown[] = record.findings;
+  return findings.map((entry, index): DriftPrFinding => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new DriftMinerError("audit.drift.pr-findings-invalid", `findings[${index}] must be an object`);
+    }
+    const row = entry as Record<string, unknown>;
+    const rootCauseKey = typeof row.rootCauseKey === "string" ? row.rootCauseKey.trim() : "";
+    if (rootCauseKey === "") throw new DriftMinerError("audit.drift.pr-findings-invalid", `findings[${index}].rootCauseKey must be a non-empty string`);
+    const pr = typeof row.pr === "number" && Number.isFinite(row.pr) ? String(row.pr) : typeof row.pr === "string" ? row.pr.trim() : "";
+    if (pr === "") throw new DriftMinerError("audit.drift.pr-findings-invalid", `findings[${index}].pr must be a non-empty string or number`);
+    const optionalText = (field: "source" | "location" | "observedBehavior"): string | undefined => {
+      const value = row[field];
+      if (value === undefined) return undefined;
+      if (typeof value !== "string" || value.trim() === "") {
+        throw new DriftMinerError("audit.drift.pr-findings-invalid", `findings[${index}].${field} must be a non-empty string`);
+      }
+      return value.trim();
+    };
+    const source = optionalText("source");
+    const location = optionalText("location");
+    const observedBehavior = optionalText("observedBehavior");
+    return {
+      rootCauseKey: normalizeRootCauseKey(rootCauseKey),
+      pr,
+      ...(source !== undefined ? { source } : {}),
+      ...(location !== undefined ? { location } : {}),
+      ...(observedBehavior !== undefined ? { observedBehavior } : {}),
+    };
+  });
+}
+
+export function readPrFindings(filePath: string): DriftPrFinding[] {
+  if (!existsSync(filePath)) {
+    throw new DriftMinerError("audit.drift.pr-findings-missing", `PR findings file not found: ${filePath}`);
+  }
+  let text: string;
+  try {
+    text = readFileSync(filePath, "utf8");
+  } catch (error) {
+    const reason = (error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : "read failed");
+    throw new DriftMinerError("audit.drift.pr-findings-missing", `PR findings file unreadable (${reason}): ${filePath}`);
+  }
+  return parsePrFindings(text);
+}
+
+type Cluster = {
+  rootCauseKey: string;
+  count: number;
+  sources: Set<string>;
+  reviewers: Set<string>;
+  memos: number;
+  issues: number;
+  prFindings: number;
+  locations: Set<string>;
+};
+
+function carrierFor(rootCauseKey: string, locations: readonly string[]): DriftCarrier {
+  const segments = rootCauseKey.split(".");
+  const first = segments[0];
+  if (first === "lint" || segments.includes("lint")) return "lint";
+  if (first === "test" || segments.includes("test")) return "test";
+  if (first === "remove" || segments.includes("remove")) return "remove";
+  if (first === "verify" || first === "runtime" || first === "state" || first === "store") return "runtime";
+  for (const location of locations) {
+    if (/(^|\/)tests?\//.test(location) || /\.test\.[cm]?[jt]sx?$/.test(location)) return "test";
+  }
+  return "prose";
+}
+
+function targetSketchFor(carrier: DriftCarrier, rootCauseKey: string, location: string | undefined): string {
+  if (location === undefined || location === "") {
+    if (carrier === "prose") return `REVIEW.md: add a one-line rule preventing ${rootCauseKey}`;
+    return `unresolved target \u2014 ${carrier} rule for ${rootCauseKey}; locate the target file before promotion`;
+  }
+  const prefix = `${location}: `;
+  switch (carrier) {
+    case "remove":
+      return `${prefix}remove the choice that allows ${rootCauseKey}`;
+    case "test":
+      return `${prefix}add a regression test that fails on ${rootCauseKey}`;
+    case "lint":
+      return `${prefix}add a lint rule that rejects ${rootCauseKey}`;
+    case "runtime":
+      return `${prefix}assert the observed value on the path that detects ${rootCauseKey}`;
+    case "prose":
+      return `${prefix}add a one-line rule preventing ${rootCauseKey}`;
+  }
+}
+
+export function mineDriftCandidates(input: DriftMinerInput): DriftMinerResult {
+  const clusters = new Map<string, Cluster>();
+  const skipped: DriftSkipped[] = [];
+  const add = (rootCauseKey: string, source: string, kind: "memos" | "issues" | "prFindings", location?: string, reviewer?: string): void => {
+    const cluster = clusters.get(rootCauseKey) ?? {
+      rootCauseKey,
+      count: 0,
+      sources: new Set<string>(),
+      reviewers: new Set<string>(),
+      memos: 0,
+      issues: 0,
+      prFindings: 0,
+      locations: new Set<string>(),
+    };
+    cluster.count += 1;
+    cluster.sources.add(source);
+    cluster[kind] += 1;
+    if (kind === "prFindings" && reviewer !== undefined && reviewer.trim() !== "") cluster.reviewers.add(reviewer.trim());
+    if (location !== undefined && location.trim() !== "") cluster.locations.add(location.trim());
+    clusters.set(rootCauseKey, cluster);
+  };
+
+  const memos = readMemos(input.harnessRoot);
+  let keylessCount = 0;
+  const keylessSources = new Set<string>();
+  for (const memo of memos.signals) {
+    if (memo.rootCauseKey === null) {
+      keylessCount += 1;
+      keylessSources.add(memo.source);
+      continue;
+    }
+    add(memo.rootCauseKey, memo.source, "memos");
+  }
+  if (keylessCount > 0) {
+    skipped.push({ rootCauseKey: "", count: keylessCount, distinctSources: keylessSources.size, reason: "no-root-cause-key" });
+  }
+
+  const issueOccurrences = input.issueOccurrences ?? [];
+  for (const occurrence of issueOccurrences) {
+    const rootCauseKey = normalizeRootCauseKey(occurrence.rootCauseKey);
+    if (rootCauseKey === "") continue;
+    add(rootCauseKey, `${occurrence.issueId}:${occurrence.sourceIdentity}`, "issues", occurrence.location);
+  }
+
+  const prFindings = input.prFindings ?? [];
+  for (const finding of prFindings) {
+    const rootCauseKey = normalizeRootCauseKey(finding.rootCauseKey);
+    if (rootCauseKey === "") continue;
+    add(rootCauseKey, finding.pr, "prFindings", finding.location, finding.source);
+  }
+
+  const candidates: DriftCandidate[] = [];
+  for (const cluster of clusters.values()) {
+    const distinctSources = cluster.sources.size;
+    if (cluster.count < 2) {
+      skipped.push({ rootCauseKey: cluster.rootCauseKey, count: cluster.count, distinctSources, reason: "single-occurrence" });
+      continue;
+    }
+    if (distinctSources < 2) {
+      skipped.push({ rootCauseKey: cluster.rootCauseKey, count: cluster.count, distinctSources, reason: "single-source" });
+      continue;
+    }
+    const locations = [...cluster.locations].sort();
+    const carrier = carrierFor(cluster.rootCauseKey, locations);
+    candidates.push({
+      rootCauseKey: cluster.rootCauseKey,
+      count: cluster.count,
+      distinctSources,
+      sources: [...cluster.sources].sort(),
+      ...(cluster.reviewers.size > 0 ? { reviewers: [...cluster.reviewers].sort() } : {}),
+      signals: { memos: cluster.memos, issues: cluster.issues, prFindings: cluster.prFindings },
+      carrier,
+      targetSketch: targetSketchFor(carrier, cluster.rootCauseKey, locations[0]),
+    });
+  }
+
+  candidates.sort((a, b) => a.rootCauseKey.localeCompare(b.rootCauseKey));
+  skipped.sort((a, b) => a.rootCauseKey.localeCompare(b.rootCauseKey) || a.reason.localeCompare(b.reason));
+  return {
+    candidates,
+    skipped,
+    totals: {
+      memosScanned: memos.scanned,
+      issuesScanned: issueOccurrences.length,
+      prFindingsScanned: prFindings.length,
+    },
+  };
+}

@@ -554,6 +554,7 @@ const READS: readonly string[] = [
   "verify.doctor",
   "audit.scan",
   "audit.validate",
+  "audit.drift",
   "roles.dispatch",
   "worktree.verify",
   "worktree.qc-alignment",

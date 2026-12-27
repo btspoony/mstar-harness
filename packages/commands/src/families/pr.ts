@@ -33,7 +33,7 @@ export type Input = z.infer<typeof inputSchema>;
 export const checksInputSchema = z.object({
   pr: z.string().optional(),
   provider: z.string().optional(),
-  botCheck: z.string().optional(),
+  botCheck: z.union([z.string(), z.array(z.string())]).optional(),
   markerPrefix: z.string().optional(),
   maxPages: z.string().optional(),
 }).strict();
@@ -52,8 +52,8 @@ const options = [
 const checksOptions = [
   { key: "pr", flags: "--pr <n>", required: true, help: "Pull request number to inspect." },
   { key: "provider", flags: "--provider <id>", required: false, defaultValue: "github", help: "Optional; the registered forge adapter that resolves the PR and reads its checks. Defaults to github; an unregistered id refuses." },
-  { key: "botCheck", flags: "--bot-check <name>", required: false, defaultValue: "mstar-inspector review", help: "Optional; exact check-run name of the attached review bot. Defaults to \"mstar-inspector review\"." },
-  { key: "markerPrefix", flags: "--marker-prefix <text>", required: false, help: "Optional; HTML comment prefix for marker-publishing bot overall comments. Defaults to the mstar-inspector marker when --bot-check is \"mstar-inspector review\", else empty (marker-less)." },
+  { key: "botCheck", flags: "--bot-check <name>", required: false, variadic: true, help: "Optional; repeatable exact check-run name of each attached review bot. Defaults to \"mstar-inspector review\" when omitted; every named bot must settle. At most one marker-publishing bot (the default inspector bot) is supported per probe; other requested bots are marker-less and settle on current-head check-run evidence only." },
+  { key: "markerPrefix", flags: "--marker-prefix <text>", required: false, help: "Optional; HTML comment prefix for the single marker-publishing bot overall comment (a multi-bot --marker-prefix refuses). Other requested bots are marker-less and settle on current-head check-run evidence only. Defaults to the mstar-inspector marker when the bot is \"mstar-inspector review\", else empty (marker-less)." },
   { key: "maxPages", flags: "--max-pages <n>", required: false, defaultValue: "50", help: "Optional; page cap per paginated endpoint (100 entries per page). Defaults to 50." },
 ] as const;
 
@@ -118,15 +118,15 @@ export function getPrCommandDefinitions(): readonly CommandDefinition[] {
       { name: "pr", ownership: "caller" as const, route: "mcp" as const, required: true },
       { name: "provider", ownership: "derivable" as const, route: "cli" as const, required: false, constraint: "defaults to github; a named registered adapter id" },
       { name: "provider", ownership: "derivable" as const, route: "mcp" as const, required: false, constraint: "defaults to github; a named registered adapter id" },
-      { name: "botCheck", ownership: "derivable" as const, route: "cli" as const, required: false, constraint: "defaults to mstar-inspector review" },
-      { name: "botCheck", ownership: "derivable" as const, route: "mcp" as const, required: false, constraint: "defaults to mstar-inspector review" },
-      { name: "markerPrefix", ownership: "derivable" as const, route: "cli" as const, required: false, constraint: "defaults to the mstar-inspector review comment marker when botCheck is mstar-inspector review, else empty" },
-      { name: "markerPrefix", ownership: "derivable" as const, route: "mcp" as const, required: false, constraint: "defaults to the mstar-inspector review comment marker when botCheck is mstar-inspector review, else empty" },
+      { name: "botCheck", ownership: "derivable" as const, route: "cli" as const, required: false, constraint: "repeatable (array input on MCP); defaults to mstar-inspector review when omitted; every named bot must settle" },
+      { name: "botCheck", ownership: "derivable" as const, route: "mcp" as const, required: false, constraint: "string or string array; defaults to mstar-inspector review when omitted; every named bot must settle" },
+      { name: "markerPrefix", ownership: "derivable" as const, route: "cli" as const, required: false, constraint: "single --bot-check only (refuses with multiple bots); at most one marker-publishing bot, the default mstar-inspector review bot, per probe; other requested bots are marker-less on current-head check-run evidence; defaults to the mstar-inspector review comment marker for that bot, else empty" },
+      { name: "markerPrefix", ownership: "derivable" as const, route: "mcp" as const, required: false, constraint: "single --bot-check only (refuses with multiple bots); at most one marker-publishing bot, the default mstar-inspector review bot, per probe; other requested bots are marker-less on current-head check-run evidence; defaults to the mstar-inspector review comment marker for that bot, else empty" },
       { name: "maxPages", ownership: "derivable" as const, route: "cli" as const, required: false, constraint: "defaults to 50 pages (100 entries per page)" },
       { name: "maxPages", ownership: "derivable" as const, route: "mcp" as const, required: false, constraint: "defaults to 50 pages (100 entries per page)" },
     ],
     effects: ["read", "validate", "process"],
-    description: "Read-only settlement probe for a pull request's required CI checks and attached review bot: binds check-runs, marked overall comments, and optional empty-increment inheritance to the live head SHA, and reports pushIdle, settled, and activeBlockers.",
+    description: "Read-only settlement probe for a pull request's required CI checks and multiple attached review bots (repeatable --bot-check): binds each bot's check-runs, marked overall comments, and optional empty-increment inheritance to the live head SHA, and reports pushIdle, settled, bots, warnings (including a requiredCi none diagnostic when no required checks are configured), and activeBlockers. At most one marker-publishing bot (the default mstar-inspector review bot) is supported per probe; other requested bots are marker-less and settle on current-head check-run evidence only, and --marker-prefix with multiple bots refuses.",
     execute: async (raw, context): Promise<CommandEnvelope> => {
       const parsed = checksInputSchema.safeParse(raw);
       if (!parsed.success) {

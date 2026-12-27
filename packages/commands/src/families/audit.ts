@@ -158,6 +158,44 @@ function makeValidateDefinition(): CommandDefinition<ValidateInput, unknown> {
   };
 }
 
+const driftInputSchema = z.object({
+  prFindings: z.string().min(1).optional(),
+  harness: z.string().optional(),
+}).strict();
+export type DriftInput = z.infer<typeof driftInputSchema>;
+
+function makeDriftDefinition(): CommandDefinition<DriftInput, unknown> {
+  const id = "audit.drift";
+  const input = driftInputSchema;
+  return {
+    id,
+    cli: {
+      path: ["audit", "drift"],
+      arguments: [],
+      options: [
+        { key: "prFindings", flags: "--pr-findings <file>", required: false, help: "Optional operator-supplied PR findings JSON file: {findings:[{rootCauseKey, pr, source?, location?, observedBehavior?}]} or a bare array." },
+        { key: "harness", flags: "--harness <path>", required: false, help: "Absolute harness root holding evidence/ and store.db; defaults to the resolved control root or invocation workspace." },
+      ],
+    },
+    input, output: commandEnvelopeSchema, effects: ["read"],
+    description: "Read-only drift miner: clusters Steering Memos, issue-store occurrences, and an optional PR findings file by root-cause key; reports only clusters with at least 2 occurrences across 2 distinct sources with a constraint-ladder carrier and target-path sketch, and lists skipped clusters with reasons.",
+    requirements: (["cli", "mcp"] as const).flatMap((route) => [
+      { name: "prFindings", ownership: "caller" as const, route, required: false, constraint: "path to an operator-supplied PR findings JSON file; no network or child process is used to fetch findings" },
+      { name: "harness", ownership: "caller" as const, route, required: false, constraint: "absolute harness root to mine; defaults to the resolved control root or invocation workspace" },
+    ]),
+    async execute(raw, context) {
+      const parsed = input.safeParse(raw);
+      return parsed.success
+        ? executeAuditDrift(parsed.data, context, id)
+        : refusalEnvelope({
+            command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
+            message: "Invalid input.",
+            diagnostics: decodeInputDiagnostics(parsed.error, raw),
+          });
+    },
+  };
+}
+
 export function getAuditCommandDefinitions(): readonly CommandDefinition[] {
   return [
     makeAuditDefinition("scaffold", (verb, input, context) => executeAudit(verb, input, context, "audit.report"), {
@@ -167,6 +205,7 @@ export function getAuditCommandDefinitions(): readonly CommandDefinition[] {
     }),
     makeScanDefinition(),
     makeValidateDefinition(),
+    makeDriftDefinition(),
   ];
 }
 
@@ -176,4 +215,8 @@ function executeAudit(verb: Verb, input: Input, context: InvocationContext, comm
 
 function executeAuditValidate(input: ValidateInput, context: InvocationContext, commandId?: string): Promise<CommandEnvelope> {
   return import("./audit.impl.js").then((module) => module.executeAuditValidate(input, context, commandId));
+}
+
+function executeAuditDrift(input: DriftInput, context: InvocationContext, commandId?: string): Promise<CommandEnvelope> {
+  return import("./audit.impl.js").then((module) => module.executeAuditDrift(input, context, commandId));
 }

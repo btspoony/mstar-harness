@@ -46,6 +46,11 @@ export interface PrCompareInput {
   filesChanged: number;
 }
 
+export interface PrBotCheckSpec {
+  name: string;
+  markerPrefix?: string;
+}
+
 export interface EvaluatePrChecksInput {
   head: string;
   requiredChecks: readonly PrRequiredCheckInput[];
@@ -53,14 +58,31 @@ export interface EvaluatePrChecksInput {
   issueComments?: readonly PrIssueCommentInput[];
   lineComments?: readonly PrLineCommentInput[];
   compare?: PrCompareInput | null;
-  botCheck?: string;
-  markerPrefix?: string;
+  botChecks?: readonly PrBotCheckSpec[];
+  /** see skills/mstar-delivery/references/pr-delivery.md — marker-prefix override for the implicit default bot when botChecks is omitted. */
+  defaultBotMarkerPrefix?: string;
 }
 
 export interface ParsedBotReviewComment {
   sha: string | null;
   verdict: string | null;
   omittedFindingsCount: number;
+}
+
+export interface PrBotResult {
+  name: string;
+  state: PrBotState;
+  settled: boolean;
+  conclusion: string | null;
+  headSha: string | null;
+  completedAt: string | null;
+  summary: string | null;
+  verdict: string | null;
+  omittedFindingsCount: number;
+  anchoredLineCommentsCount: number;
+  inherited: boolean;
+  reviewedHead: string | null;
+  activeBlockers: string[];
 }
 
 export interface PrChecksResult {
@@ -80,19 +102,8 @@ export interface PrChecksResult {
       bucket: "green" | "pending" | "failing";
     }>;
   };
-  bot: {
-    checkName: string;
-    state: PrBotState;
-    conclusion: string | null;
-    headSha: string | null;
-    completedAt: string | null;
-    summary: string | null;
-    verdict: string | null;
-    omittedFindingsCount: number;
-    anchoredLineCommentsCount: number;
-    inherited: boolean;
-    reviewedHead: string | null;
-  };
+  bots: PrBotResult[];
+  warnings: string[];
   activeBlockers: string[];
 }
 
@@ -225,18 +236,154 @@ function compareMatches(compare: PrCompareInput | null | undefined, reviewedHead
   return baseMatches && headMatches && statusMatches && compare.filesChanged === 0;
 }
 
-/** Evaluate deterministic CI, review-bot, push-idle, and settlement status for a PR head. */
-export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
-  const botCheck = input.botCheck ?? DEFAULT_PR_BOT_CHECK;
+const REQUIRED_CI_NONE_WARNING = "requiredCi: no required checks configured; cannot prove required CI is green";
+
+interface BotEvaluationContext {
+  head: string;
+  headLower: string;
+  checkRuns: readonly PrCommitCheckRunInput[];
+  issueComments: readonly PrIssueCommentInput[];
+  compare: PrCompareInput | null | undefined;
+  anchoredLineCommentsCount: number;
+  explicit: boolean;
+}
+
+function evaluateBotCheck(spec: PrBotCheckSpec, ctx: BotEvaluationContext): PrBotResult {
+  const botCheck = spec.name;
   const defaultMarkerPrefix = defaultMarkerPrefixForBotCheck(botCheck);
-  if (input.markerPrefix !== undefined && input.markerPrefix.trim() === "" && defaultMarkerPrefix !== "") {
+  if (spec.markerPrefix !== undefined && spec.markerPrefix.trim() === "" && defaultMarkerPrefix !== "") {
     throw new Error(
       `markerPrefix cannot be empty for marker-publishing bot "${botCheck}"; omit markerPrefix to use "${defaultMarkerPrefix}" or pass a non-empty prefix`,
     );
   }
-  const markerPrefix = input.markerPrefix !== undefined
-    ? input.markerPrefix
-    : defaultMarkerPrefix;
+  const markerPrefix = spec.markerPrefix !== undefined ? spec.markerPrefix : defaultMarkerPrefix;
+  const blockers: string[] = [];
+  const exactRuns = ctx.checkRuns.filter((run) => run.name === botCheck);
+  const headRuns = exactRuns.filter((run) => run.headSha.toLowerCase() === ctx.headLower);
+  const activeExactRuns = exactRuns.filter((run) => run.status.toLowerCase() !== "completed");
+  const latestComment = newestMarkedComment(ctx.issueComments, markerPrefix);
+  const marked = {
+    verdict: latestComment?.verdict ?? null,
+    omittedFindingsCount: latestComment?.omittedFindingsCount ?? 0,
+  };
+  const base: Omit<PrBotResult, "state" | "settled" | "inherited" | "reviewedHead" | "activeBlockers"> = {
+    name: botCheck,
+    conclusion: null,
+    headSha: null,
+    completedAt: null,
+    summary: null,
+    verdict: null,
+    omittedFindingsCount: 0,
+    anchoredLineCommentsCount: ctx.anchoredLineCommentsCount,
+  };
+
+  let bot: Omit<PrBotResult, "settled" | "activeBlockers">;
+  if (headRuns.length > 0) {
+    const newest = newestCheckRun(headRuns)!;
+    const statusLower = newest.status.toLowerCase();
+    const conclusion = newest.conclusion === null ? null : newest.conclusion.toLowerCase();
+    const summary = newest.summary ?? null;
+    const runBase = {
+      ...base,
+      ...marked,
+      conclusion,
+      headSha: newest.headSha,
+      completedAt: newest.completedAt ?? null,
+      summary,
+    };
+
+    if (statusLower !== "completed") {
+      blockers.push(`bot:${botCheck}:running`);
+      bot = { ...runBase, state: "running", inherited: false, reviewedHead: null };
+    } else if (conclusion === "neutral") {
+      blockers.push(`bot:${botCheck}:neutral`);
+      bot = { ...runBase, state: "neutral", inherited: false, reviewedHead: null };
+    } else if (conclusion !== null && FAILED_CONCLUSIONS.has(conclusion)) {
+      blockers.push(`bot:${botCheck}:${conclusion}`);
+      bot = { ...runBase, state: "failed", inherited: false, reviewedHead: null };
+    } else if (markerPrefix === "") {
+      if (conclusion === "success" && newest.headSha.toLowerCase() === ctx.headLower) {
+        bot = { ...runBase, state: "settled", inherited: false, reviewedHead: ctx.head };
+      } else {
+        blockers.push(`bot:${botCheck}:${conclusion ?? "unknown"}`);
+        bot = { ...runBase, state: "unsettled", inherited: false, reviewedHead: null };
+      }
+    } else if (latestComment === null) {
+      blockers.push(`bot:${botCheck}:${conclusion === "skipped" ? "skipped-no-comment" : "comment-missing"}`);
+      bot = { ...runBase, state: "unsettled", inherited: false, reviewedHead: null };
+    } else if (conclusion === "success" && latestComment.sha === ctx.headLower) {
+      if (latestComment.omittedFindingsCount > 0) {
+        blockers.push(`bot:${botCheck}:omitted-findings:${latestComment.omittedFindingsCount}`);
+        bot = { ...runBase, state: "unsettled", inherited: false, reviewedHead: ctx.head };
+      } else if (isBlockingVerdict(latestComment.verdict)) {
+        blockers.push(`bot:${botCheck}:${latestComment.verdict === null ? "verdict-missing" : `verdict-mismatch:${latestComment.verdict}`}`);
+        bot = { ...runBase, state: "unsettled", inherited: false, reviewedHead: ctx.head };
+      } else {
+        bot = { ...runBase, state: "settled", inherited: false, reviewedHead: ctx.head };
+      }
+    } else if (
+      (conclusion === "success" || conclusion === "skipped")
+      && latestComment.sha !== null
+      && latestComment.sha !== ctx.headLower
+    ) {
+      if (conclusion === "skipped" && carriesInheritedFailure(summary)) {
+        blockers.push(`bot:${botCheck}:inherited-failure`);
+        bot = { ...runBase, state: "failed", inherited: false, reviewedHead: latestComment.sha };
+      } else if (latestComment.omittedFindingsCount > 0) {
+        blockers.push(`bot:${botCheck}:omitted-findings:${latestComment.omittedFindingsCount}`);
+        bot = { ...runBase, state: "unsettled", inherited: false, reviewedHead: latestComment.sha };
+      } else if (isBlockingVerdict(latestComment.verdict)) {
+        blockers.push(`bot:${botCheck}:${latestComment.verdict === null ? "verdict-missing" : `verdict-mismatch:${latestComment.verdict}`}`);
+        bot = { ...runBase, state: "unsettled", inherited: false, reviewedHead: latestComment.sha };
+      } else if (
+        (conclusion === "success" || carriesInheritedSuccess(summary))
+        && compareMatches(ctx.compare, latestComment.sha, ctx.head)
+      ) {
+        bot = { ...runBase, state: "settled", inherited: true, reviewedHead: latestComment.sha };
+      } else {
+        blockers.push(`bot:${botCheck}:inheritance-unproven`);
+        bot = { ...runBase, state: "unsettled", inherited: false, reviewedHead: latestComment.sha };
+      }
+    } else {
+      blockers.push(`bot:${botCheck}:${conclusion ?? "unknown"}`);
+      bot = { ...runBase, state: "unsettled", inherited: false, reviewedHead: latestComment.sha };
+    }
+  } else if (activeExactRuns.length > 0) {
+    const active = newestCheckRun(activeExactRuns)!;
+    blockers.push(`bot:${botCheck}:running`);
+    bot = {
+      ...base,
+      ...marked,
+      state: "running",
+      headSha: active.headSha,
+      completedAt: active.completedAt ?? null,
+      summary: active.summary ?? null,
+      inherited: false,
+      reviewedHead: null,
+    };
+  } else if (exactRuns.length === 0) {
+    // see skills/mstar-delivery/references/pr-delivery.md — only the omitted implicit default probe treats a missing bot as non-blocking; an explicitly requested bot without a run blocks settlement.
+    if (ctx.explicit) blockers.push(`bot:${botCheck}:not-attached`);
+    bot = { ...base, state: "not-attached", inherited: false, reviewedHead: null };
+  } else {
+    blockers.push(`bot:${botCheck}:missing-on-head`);
+    bot = {
+      ...base,
+      ...marked,
+      state: "unsettled",
+      inherited: false,
+      reviewedHead: latestComment?.sha ?? null,
+    };
+  }
+  return {
+    ...bot,
+    settled: bot.state === "settled" || (!ctx.explicit && bot.state === "not-attached"),
+    activeBlockers: blockers,
+  };
+}
+
+/** Evaluate deterministic CI, attached review bots, push-idle, and settlement status for a PR head. */
+export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
   const activeBlockers: string[] = [];
 
   let green = 0;
@@ -268,10 +415,16 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
       : pending > 0
         ? "pending"
         : "green";
+  const warnings: string[] = checks.length === 0 ? [REQUIRED_CI_NONE_WARNING] : [];
 
-  const activityPrefix = botActivityPrefix(botCheck);
+  const explicitBots = input.botChecks !== undefined;
+  const botSpecs = input.botChecks ?? [{
+    name: DEFAULT_PR_BOT_CHECK,
+    ...(input.defaultBotMarkerPrefix === undefined ? {} : { markerPrefix: input.defaultBotMarkerPrefix }),
+  }];
+  const activityPrefixes = [...new Set(botSpecs.map((spec) => botActivityPrefix(spec.name)))];
   const activeBotRuns = input.checkRuns.filter(
-    (run) => run.name.startsWith(activityPrefix) && run.status.toLowerCase() !== "completed",
+    (run) => activityPrefixes.some((prefix) => run.name.startsWith(prefix)) && run.status.toLowerCase() !== "completed",
   );
   for (const run of activeBotRuns) {
     activeBlockers.push(`bot-active:${run.name}:${run.headSha.slice(0, 7)}:${run.status}`);
@@ -279,137 +432,23 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
   const pushIdle = pending === 0 && activeBotRuns.length === 0;
 
   const headLower = input.head.toLowerCase();
-  const exactRuns = input.checkRuns.filter((run) => run.name === botCheck);
-  const headRuns = exactRuns.filter((run) => run.headSha.toLowerCase() === headLower);
-  const activeExactRuns = exactRuns.filter((run) => run.status.toLowerCase() !== "completed");
-  const latestComment = newestMarkedComment(input.issueComments ?? [], markerPrefix);
   const anchoredLineCommentsCount = (input.lineComments ?? []).filter(
     (comment) => comment.commitId.toLowerCase() === headLower,
   ).length;
-
-  let bot: PrChecksResult["bot"];
-  if (headRuns.length > 0) {
-    const newest = newestCheckRun(headRuns)!;
-    const statusLower = newest.status.toLowerCase();
-    const conclusion = newest.conclusion === null ? null : newest.conclusion.toLowerCase();
-    const summary = newest.summary ?? null;
-    const base: Omit<PrChecksResult["bot"], "state" | "inherited" | "reviewedHead"> = {
-      checkName: botCheck,
-      conclusion,
-      headSha: newest.headSha,
-      completedAt: newest.completedAt ?? null,
-      summary,
-      verdict: latestComment?.verdict ?? null,
-      omittedFindingsCount: latestComment?.omittedFindingsCount ?? 0,
-      anchoredLineCommentsCount,
-    };
-
-    if (statusLower !== "completed") {
-      activeBlockers.push(`bot:${botCheck}:running`);
-      bot = { ...base, state: "running", inherited: false, reviewedHead: null };
-    } else if (conclusion === "neutral") {
-      activeBlockers.push(`bot:${botCheck}:neutral`);
-      bot = { ...base, state: "neutral", inherited: false, reviewedHead: null };
-    } else if (conclusion !== null && FAILED_CONCLUSIONS.has(conclusion)) {
-      activeBlockers.push(`bot:${botCheck}:${conclusion}`);
-      bot = { ...base, state: "failed", inherited: false, reviewedHead: null };
-    } else if (markerPrefix === "") {
-      if (conclusion === "success" && newest.headSha.toLowerCase() === headLower) {
-        bot = { ...base, state: "settled", inherited: false, reviewedHead: input.head };
-      } else {
-        activeBlockers.push(`bot:${botCheck}:${conclusion ?? "unknown"}`);
-        bot = { ...base, state: "unsettled", inherited: false, reviewedHead: null };
-      }
-    } else if (latestComment === null) {
-      activeBlockers.push(`bot:${botCheck}:${conclusion === "skipped" ? "skipped-no-comment" : "comment-missing"}`);
-      bot = { ...base, state: "unsettled", inherited: false, reviewedHead: null };
-    } else if (conclusion === "success" && latestComment.sha === headLower) {
-      if (latestComment.omittedFindingsCount > 0) {
-        activeBlockers.push(`bot:${botCheck}:omitted-findings:${latestComment.omittedFindingsCount}`);
-        bot = { ...base, state: "unsettled", inherited: false, reviewedHead: input.head };
-      } else if (isBlockingVerdict(latestComment.verdict)) {
-        activeBlockers.push(`bot:${botCheck}:${latestComment.verdict === null ? "verdict-missing" : `verdict-mismatch:${latestComment.verdict}`}`);
-        bot = { ...base, state: "unsettled", inherited: false, reviewedHead: input.head };
-      } else {
-        bot = { ...base, state: "settled", inherited: false, reviewedHead: input.head };
-      }
-    } else if (
-      (conclusion === "success" || conclusion === "skipped")
-      && latestComment.sha !== null
-      && latestComment.sha !== headLower
-    ) {
-      if (conclusion === "skipped" && carriesInheritedFailure(summary)) {
-        activeBlockers.push(`bot:${botCheck}:inherited-failure`);
-        bot = { ...base, state: "failed", inherited: false, reviewedHead: latestComment.sha };
-      } else if (latestComment.omittedFindingsCount > 0) {
-        activeBlockers.push(`bot:${botCheck}:omitted-findings:${latestComment.omittedFindingsCount}`);
-        bot = { ...base, state: "unsettled", inherited: false, reviewedHead: latestComment.sha };
-      } else if (isBlockingVerdict(latestComment.verdict)) {
-        activeBlockers.push(`bot:${botCheck}:${latestComment.verdict === null ? "verdict-missing" : `verdict-mismatch:${latestComment.verdict}`}`);
-        bot = { ...base, state: "unsettled", inherited: false, reviewedHead: latestComment.sha };
-      } else if (
-        (conclusion === "success" || carriesInheritedSuccess(summary))
-        && compareMatches(input.compare, latestComment.sha, input.head)
-      ) {
-        bot = { ...base, state: "settled", inherited: true, reviewedHead: latestComment.sha };
-      } else {
-        activeBlockers.push(`bot:${botCheck}:inheritance-unproven`);
-        bot = { ...base, state: "unsettled", inherited: false, reviewedHead: latestComment.sha };
-      }
-    } else {
-      activeBlockers.push(`bot:${botCheck}:${conclusion ?? "unknown"}`);
-      bot = { ...base, state: "unsettled", inherited: false, reviewedHead: latestComment.sha };
-    }
-  } else if (activeExactRuns.length > 0) {
-    const active = newestCheckRun(activeExactRuns)!;
-    activeBlockers.push(`bot:${botCheck}:running`);
-    bot = {
-      checkName: botCheck,
-      state: "running",
-      conclusion: null,
-      headSha: active.headSha,
-      completedAt: active.completedAt ?? null,
-      summary: active.summary ?? null,
-      verdict: latestComment?.verdict ?? null,
-      omittedFindingsCount: latestComment?.omittedFindingsCount ?? 0,
-      anchoredLineCommentsCount,
-      inherited: false,
-      reviewedHead: null,
-    };
-  } else if (exactRuns.length === 0) {
-    bot = {
-      checkName: botCheck,
-      state: "not-attached",
-      conclusion: null,
-      headSha: null,
-      completedAt: null,
-      summary: null,
-      verdict: null,
-      omittedFindingsCount: 0,
-      anchoredLineCommentsCount,
-      inherited: false,
-      reviewedHead: null,
-    };
-  } else {
-    activeBlockers.push(`bot:${botCheck}:missing-on-head`);
-    bot = {
-      checkName: botCheck,
-      state: "unsettled",
-      conclusion: null,
-      headSha: null,
-      completedAt: null,
-      summary: null,
-      verdict: latestComment?.verdict ?? null,
-      omittedFindingsCount: latestComment?.omittedFindingsCount ?? 0,
-      anchoredLineCommentsCount,
-      inherited: false,
-      reviewedHead: latestComment?.sha ?? null,
-    };
-  }
+  const bots = botSpecs.map((spec) => evaluateBotCheck(spec, {
+    head: input.head,
+    headLower,
+    checkRuns: input.checkRuns,
+    issueComments: input.issueComments ?? [],
+    compare: input.compare,
+    anchoredLineCommentsCount,
+    explicit: explicitBots,
+  }));
+  for (const bot of bots) activeBlockers.push(...bot.activeBlockers);
 
   const settled = pushIdle
-    && (requiredCiStatus === "green" || requiredCiStatus === "none")
-    && (bot.state === "settled" || bot.state === "not-attached")
+    && requiredCiStatus === "green"
+    && bots.every((bot) => bot.settled)
     && activeBlockers.length === 0;
 
   return {
@@ -424,7 +463,8 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
       failing,
       checks,
     },
-    bot,
+    bots,
+    warnings,
     activeBlockers,
   };
 }
