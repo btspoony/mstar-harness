@@ -12,7 +12,7 @@ omp plugin install @mstar-harness/omp
 
 Restart / new session to pick up skills, commands, and agents.
 
-Default installs expose the **core** tier only. For the full `mstar-*` topic skill set, select it explicitly: `mstar init --target omp --level full` (or `mstar setup --level full`) registers the installed package's `skills-full` directory in the project `.omp/settings.json` `skills.customDirectories`; core keeps that directory unregistered. The user-global `~/.omp` settings are never written.
+Default installs expose the **core** tier only. For the full `mstar-*` topic skill set, select it explicitly: `mstar init --target omp --level full` registers the installed package's `skills-full` directory in the project `.omp/settings.json` `skills.customDirectories`; core keeps that directory unregistered. The user-global `~/.omp` settings are never written.
 
 Or use the installer CLI. It installs the published plugin for the selected CLI release, replacing a local link. For a prerelease, specify the exact CLI version and pass `--no-global-cli`:
 
@@ -61,7 +61,7 @@ Set `MSTAR_SESSION_IDENTITY=<orche|mgr|pm|drt|pm+orche>` to declare the calling 
 
 - [Monorepo README](https://github.com/btspoony/mstar-harness#readme) — cross-host overview
 - Host adapter: `mstar-host` → `references/hosts/omp.md` (`skill://mstar-host/references/hosts/omp.md`)
-- Skill tiers: default `core` is exposed from `skills/`; select `--level full` at init/setup for the `skills-full/` topic skills, which remain readable by path on disk.
+- Skill tiers: default `core` is exposed from `skills/`; select `--level full` at init for the `skills-full/` topic skills, which remain readable by path on disk.
 
 ## Development (this monorepo)
 
