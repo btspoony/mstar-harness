@@ -5,7 +5,7 @@ export type RepoIdentity =
   | { ok: true; repo: string; author: string }
   | { ok: false; code: "linear.repo-unresolved" | "linear.author-unresolved"; message: string };
 
-/** One bounded git read; `null` when git cannot answer (not a repo, timeout, no key). */
+// see packages/engine/src/kernel/git-probe.ts — one bounded git read; null when git cannot answer.
 function gitRead(repoRoot: string, args: string[]): string | null {
   try {
     const out = execFileSync("git", ["-C", repoRoot, ...args], {

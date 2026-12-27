@@ -195,7 +195,7 @@ Read [`docs/commands.md#process-language-configuration-mstar-harness-config`](do
 
 ## Planning, Issues & Views
 
-Supporting tracking runs alongside `orche` and Goal/Checkpoints/Verification: `planboard.md` holds short-term priority pointers, and repository-scoped Issues support `local`, `mirror` (with optional Linear sync), and `remote` modes alongside milestones. Run `mstar-harness view serve` and open the printed URL on `127.0.0.1` for the workbench and read-only collaboration views (Issues and Milestones) ([`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)).
+Supporting tracking runs alongside `orche` and Goal/Checkpoints/Verification: `planboard.md` holds short-term priority pointers, and repository-scoped Issues support `local`, `mirror` (with GitHub/Linear issue sync), and `remote` (read-only provider observation cache) modes alongside milestones. Run `mstar-harness view serve` and open the printed URL on `127.0.0.1` for the workbench and read-only collaboration views (Issues and Milestones) ([`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)).
 
 ## CLI, MCP & CI Lint
 

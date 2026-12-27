@@ -9,7 +9,6 @@ export type NativeIssueRecord = {
   title: string;
   body?: string;
   state: string;
-  /** ISO-8601 timestamp. */
   updatedAt: string;
   labels?: string[];
   milestoneId?: string;
@@ -22,7 +21,6 @@ export type NativeMilestoneRecord = {
   url?: string;
   name: string;
   state: string;
-  /** ISO-8601 timestamp. */
   updatedAt: string;
 };
 

@@ -1,7 +1,4 @@
-/**
- * issue-sync.test.ts — minimal issue_sync_state ledger primitives: transitions,
- * replay, CAS and transaction ownership.
- */
+// see skills/mstar-collaboration/references/linear-mirror.md — minimal issue_sync_state ledger primitives: transitions, replay, CAS and transaction ownership.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -80,9 +80,9 @@ export function selectPushCandidates(db: StoreDb): PushCandidate[] {
     .all() as PushCandidate[];
 }
 
-/** Stable hash of the planned title and body (which carries the marker and optional bundle pointer). */
+// see docs/specs/architecture/collaboration-authority.md — stable hash of the planned title and normalized body.
 export function requestHash(payload: ProviderWritePayload): string {
-  // Provider round-trips may append a trailing newline (e.g. GitHub issue bodies); compare normalized bodies.
+  // see docs/adr/implemented/architecture/2026-12-27-lightweight-remote-collaboration.md — provider round-trips may append a trailing newline; compare normalized bodies.
   const body = payload.body.replace(/\r\n/g, "\n").replace(/\n+$/, "");
   return createHash("sha256").update(JSON.stringify([payload.title, body])).digest("hex");
 }

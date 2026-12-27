@@ -57,7 +57,7 @@ const optionFlags: Record<keyof StoreInput, string> = {
   owner: "--owner <login>",
   repo: "--repo <name>",
   repositoryId: "--repository-id <numeric-id>",
-  audiencePolicy: "--audience-policy <policy>",
+  audiencePolicy: "--audience-policy private-required|public-opt-in",
   operation: "--operation <uuid>",
   reason: "--reason <text>",
 };

@@ -1142,7 +1142,7 @@ const COLLABORATION_RETIRED_TABLES: readonly string[] = [
   "sync_runs",
 ];
 
-/** The exact v13 inventory: the last generation before the v14 clean cut retired the remote outbox and sync tables. */
+// see packages/engine/src/kernel/collaboration-v14.ts — exact v13 inventory before the v14 clean cut retired the remote outbox and sync tables.
 const COLLABORATION_V13_TABLES: readonly string[] = [
   ...COLLABORATION_V11_TABLES.filter((table) => !COLLABORATION_DROPPED_TABLES.includes(table)),
   "repository_binding",

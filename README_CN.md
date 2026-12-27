@@ -196,7 +196,7 @@ mstar-harness harness config --scope global --process-lang zh
 
 ## 计划看板、多模式 Issues 与本地工作台
 
-辅助跟踪机制与 `orche` 及 Goal/Checkpoints/Verification 协同运行：`planboard.md` 维护短期优先级指针，仓库级 Issues 与里程碑协同支持 `local`、`mirror`（可选 Linear 同步）与 `remote` 三种模式。运行 `mstar-harness view serve` 并打开输出的 `127.0.0.1` URL，即可查看工作台与只读协作视图（Issues 与 Milestones）（[`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)）。
+辅助跟踪机制与 `orche` 及 Goal/Checkpoints/Verification 协同运行：`planboard.md` 维护短期优先级指针，仓库级 Issues 与里程碑协同支持 `local`、`mirror`（GitHub/Linear issue 同步）与 `remote`（只读 provider 观察缓存）三种模式。运行 `mstar-harness view serve` 并打开输出的 `127.0.0.1` URL，即可查看工作台与只读协作视图（Issues 与 Milestones）（[`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)）。
 
 ## 命令行、MCP 与 CI Lint
 

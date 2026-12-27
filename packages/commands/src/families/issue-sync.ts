@@ -191,10 +191,7 @@ function stripCode(message: string): string {
   return message.replace(/^\[[^\]]+\]\s*/, "");
 }
 
-/**
- * Resolve the checkout's collaboration mode and repository binding before any
- * store or ledger write. Remote mode is a read-only provider observation cache.
- */
+// see skills/mstar-collaboration/references/linear-mirror.md — resolve mode and binding before any store or ledger write.
 async function resolveTarget(invocation: InvocationContext, input: Input): Promise<Target> {
   const harnessDir =
     resolveProcessHarnessDir(invocation.cwd, input.harness) ?? input.harness ?? invocation.controlRoot ?? invocation.cwd;

@@ -1,13 +1,13 @@
 ---
 name: mstar-collaboration
-description: "Single authority for repository-scoped collaboration: issue capture/disposition and issue batch, repository milestones, optional 0..1 Linear binding, local dated notes boundary, and the mode entry to Linear mirror sync or remote provider collaboration."
+description: "Single authority for repository-scoped collaboration: issue capture/disposition and issue batch, repository milestones, optional 0..1 GitHub/Linear binding, dated notes boundary, and entry to issue sync or remote observation."
 ---
 
 # mstar-collaboration（仓库协作权威：issues + milestones + binding + mirror/remote）
 
 ## Load Order
 
-Lifecycle-independent (Layer 3 pure domain method). Load on demand from the calling identity; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. Paths → `mstar-conventions`; field semantics → `mstar-artifacts/references/status-and-residuals.md`. Mode refs: Linear mirror → `references/linear-mirror.md`; `remote` → `references/remote-provider.md`.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand from the calling identity; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. Paths → `mstar-conventions`; field semantics → `mstar-artifacts/references/status-and-residuals.md`. Mode refs: issue sync → `references/linear-mirror.md`; `remote` → `references/remote-provider.md`.
 
 ## Scope
 
@@ -15,12 +15,12 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 
 ## Mode dispatch
 
-- **`local` / `mirror`** — local issue/milestone/binding work uses this page; to mirror local issues to Linear or ingest Linear state back, open `references/linear-mirror.md`.
-- **`remote`** — a provider-authoritative checkout (`linear | github`) binds provider scope, observes, adopts, dispatches queued effects and migrates through `references/remote-provider.md`. A `local`/`mirror` checkout has no checked remote selector.
+- **`local` / `mirror`** — local issue/milestone/binding work uses this page; to sync local issues with GitHub or Linear or import native state back, open `references/linear-mirror.md`.
+- **`remote`** — a provider-authoritative checkout (`linear | github`) binds scope and observes through `remote status|bind|observe` as a read-only cache (`references/remote-provider.md`); writes refuse `collaboration.mode-unavailable`. A `local`/`mirror` checkout has no checked remote selector.
 
-## Repository Linear binding（0..1 可选）
+## Repository provider binding（0..1 可选）
 
-- 仓库到 Linear Project 的镜像绑定是单例 collaboration authority：local/mirror 的 `repository_binding` 行，remote 的 singleton bound provider scope。旧 project 命令家族已删除；唯一绑定面是 `mstar store collaboration bind --harness <absolute-path> --provider linear --remote-project <name-or-id> --operation <id> [--expect-store <n>]`，workspace/team 来自仓库 `.mstarc [linear]` block；只读检查用 `mstar store collaboration show --harness <absolute-path>`（无绑定时给出 `linear.binding-absent`）。没有 binding 的仓库照常使用 local/mirror issue 与 milestone；文档不是 binding 行，也没有登记路径。
+- 仓库到 GitHub repository 或 Linear Project 的 provider binding 是单例 collaboration authority（`repository_binding` 行）。唯一绑定面：`mstar store collaboration bind --harness <abs> --provider linear --workspace-id <uuid> --team-id <uuid> --project-id <uuid> --operation <id>`，或 `--provider github --owner <owner> --repo <repo> --repository-id <id> --audience-policy private-required|public-opt-in --operation <id>`（可加 `--expect-store <n>`）；不同 provider/scope 重绑拒绝 `linear.rebind-refused`。只读检查用 `mstar store collaboration show --harness <abs>`（无绑定时 `linear.binding-absent`）。没有 binding 照常使用 local/mirror issue 与 milestone；文档不是 binding 行，也没有登记路径。
 
 ## Milestone（结构化路线目标）
 
@@ -38,7 +38,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 > The seat that owns the confirmed outcome captures it: the PM seat (dispatch/consolidation, plan QC, iteration close), the `mgr` non-delivery orchestration lead (confirmed non-delivery audit/PR findings), the `orche` cross-session lead for repository-scoped writes under owner instruction, confirmed steering, or portfolio triage, and the main agent of a PR-review round at Stage 3 synthesis. Leaf audit/QC seats and `drt` **return evidence and never write the store** (survey §7 step 4); `orche` never writes plan-scoped issues. Capture goes through the `mstar issue` verbs; flags live in `--help` and are never restated in skill texts.
 
 - 计划内（Layer 2 delivery plan 会话内）捕获走 `mstar plan issue-add`（PM-only）；仓库级计划外确认发现走 `mstar issue add`（无需 workflow session）；同一 finding 复发用 `mstar issue occurrence` 追加。所有 `mstar issue` 写动词（含 `link`）均为 actor-only store write（`--actor` 限 `pm`/`mgr`/`orche`，禁叶席位/`drt`，`orche` 仅限仓库级，配 `--operation-id`）；每项写需 `--payload` 或 `--file`，`triage`/终态处置/`link` 的 row-CAS 需 `--expect`（缺则 `issue.revision-conflict`）；选项见各 `--help`。
-- **批量事务（一个 verb）。** `mstar issue batch --file <manifest|-> --actor <pm|mgr|orche> [--operation-id <id>]` 执行七种变更：`add`、`occurrence`、`triage`、`close`、`reopen`、`link`、`assign-milestone`（跨权威 `move` 仅限单条）。`local`/`mirror` 在一个 collaboration 事务提交；`remote` 经共享 batch-admission ledger（`remote_outbox_batches`）冻结为 `enqueued`（`attempt_id: null`，不发 permit），再由 `remote migrate-dispatch` / `migrate-receipt` 逐项派发与结算（详见 `references/remote-provider.md`）。`id` 为可读 id、`mstar:issue:<uuid>` 或 `$<index>`；`expect` 为逐 issue revision 守卫；含 `assign-milestone` 时 `expectStore` 必填。开 lane 前一次报完结构错误（`details.errors[].index/op/path/code`）；replay 为 batch 级；`operations` 1–100；形状见 `mstar schema --command issue.batch`。
+- **批量事务（一个 verb）。** `mstar issue batch --file <manifest|-> --actor <pm|mgr|orche> [--operation-id <id>]` 执行七种变更：`add`、`occurrence`、`triage`、`close`、`reopen`、`link`、`assign-milestone`（跨权威 `move` 仅限单条）。`local`/`mirror` 在一个 collaboration 事务提交；`remote` 为只读观察缓存，`issue batch` 以 `collaboration.mode-unavailable` 拒绝（详见 `references/remote-provider.md`）。`id` 为可读 id、`mstar:issue:<uuid>` 或 `$<index>`；`expect` 为逐 issue revision 守卫；含 `assign-milestone` 时 `expectStore` 必填。开 lane 前一次报完结构错误（`details.errors[].index/op/path/code`）；replay 为 batch 级；`operations` 1–100；形状见 `mstar schema --command issue.batch`。
 - **删除 = obsolete 关闭。** `delete` 不是 op，也不是别名：退役 issue 用 `{op: "close", disposition: "obsolete", evidence}`——append-only transition，要求非空 reason 与至少一条 removal reference，保留全部 occurrence/transition/relation 且可 reopen。
 - **捕获 ≠ 处置**：关闭是独立授权动作，只由契约 §4 关闭权威执行（`mstar issue close | waive | duplicate | supersede`；Layer 2 plan 会话内 `mstar plan issue-close`）；捕获席位**不**自授关闭权。`mstar issue link` 的 plan/iteration target 作来源标签记录，不校验目标存在性。
 - **激活边界**：collaboration lane 的 issue store 接受普通捕获/查询并作为唯一权威，仅在 ACTIVE authority 下 —— staged issue store 会被拒（`store.not-active`）；file-era register cutover 已退役，保留的历史输入按 `docs/migration-6.0.md` 的前代版本线 bridge 处理。
@@ -62,7 +62,7 @@ Live capture and closure use § Issue capture and contract §4 closure authority
 
 ## Workflow
 
-1. 确认仓库 scope：仓库是唯一 collaboration scope，milestone/issue 直接仓库级读写；需要 Linear mirror 时以 `mstar store collaboration show` 检查单例 binding，缺失则经 `mstar store collaboration bind` 绑定。
+1. 确认仓库 scope：仓库是唯一 collaboration scope，milestone/issue 直接仓库级读写；需要 GitHub/Linear 同步时用 `mstar store collaboration show` 检查单例 binding，缺失则用 `mstar store collaboration bind` 绑定。
 2. 路线目标：结构化目标建 milestone 并显式关联 issue（§ Milestone），不用文件 stub 表达状态。
 3. 捕获 finding：仓库级走 `mstar issue add`（Layer 2 plan 内 `mstar plan issue-add`）；批量原子变更走 `mstar issue batch`。
 4. 关闭：由 §4 关闭权威执行（`mstar issue close | waive | duplicate | supersede`；Layer 2 plan 内 `mstar plan issue-close`）；批量退役走 `close` + `disposition: obsolete`。
@@ -71,7 +71,7 @@ Live capture and closure use § Issue capture and contract §4 closure authority
 ## Decision Rules
 
 - **Issue store only**: new captures write issues (→ § Issue capture); historical registers remain read-only and must never be dual-written.
-- **Batch 原子性与 delete 语义**：`local`/`mirror` 下 `issue batch` 的单事务是原子边界（1–100 ops，batch 级 replay 幂等）；`remote` 下 admission 原子入队、结算可逐项完成；`delete` 不在 op vocabulary 中，退役只经 `close` + `disposition: obsolete`——两者都不产生第二套写路径。
+- **Batch 原子性与 delete 语义**：`local`/`mirror` 下 `issue batch` 的单事务是原子边界（1–100 ops，batch 级 replay 幂等）；`remote` 为只读观察缓存，写操作以 `collaboration.mode-unavailable` 拒绝；`delete` 不在 op vocabulary 中，退役只经 `close` + `disposition: obsolete`——两者都不产生第二套写路径。
 - **fail-loud handoff**：捕获前必须过 engine 校验；malformed → reject + rewrite，绝不静默降级写入。
 - **severity 是机器字段**：QC 报告的 Critical / Warning / Suggestion 是**章节标题**，不得逐字抄入 JSON `severity`。
 - **仓库级唯一 scope**：所有流程（单 plan、hotfix、iteration）统一走仓库 issue store，无 `project_id` 或 `_default` 分支，字段与关闭权威不变。
@@ -83,7 +83,7 @@ Live capture and closure use § Issue capture and contract §4 closure authority
 ## References
 
 - **`mstar-artifacts`**（`mstar-artifacts/references/status-and-residuals.md`）— 需要 severity/lifecycle 语义、findings cleanup mode 全文或 close 协议时打开；字段语义 SSOT：severity 含义与门禁关系、findings cleanup modes 全文、close 协议、engine-check 查询示例
-- `references/linear-mirror.md` — 运行 `mstar issue-sync pending|apply|ingest`、配置宿主 Linear MCP / DSH `@deepseek-ai/dsh-linear` 连接器时打开
-- `references/remote-provider.md` — 进入 `remote`（`linear | github`）provider-authoritative checkout 的 bind / observe / adopt / outbox / migration 流程时打开
+- `references/linear-mirror.md` — 运行 GitHub/Linear `mstar issue-sync pending|apply|ingest`（marker 与可选 bundle 指针）或配置宿主 provider 工具时打开
+- `references/remote-provider.md` — 进入 `remote`（`linear | github`）只读观察缓存，运行 `remote status|bind|observe` 时打开
 - **`mstar-conventions`** — `{NOTES_DIR}` / `{WORKFLOW_DIR}` 路径符号、`.mstarc` 声明、gitignore 策略
 - **`mstar-review-qc`** — PM QC 编排与 findings 捕获 / QC gate（PM 同轮必读）
