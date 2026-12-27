@@ -20,6 +20,7 @@ import {
   validatePrReviewReport,
 } from "../src/domains/review-qc/prreview.js";
 import type { GateResult } from "../src/kernel/core.js";
+import { MSTAR_REVIEW_V1_PAYLOAD_SCHEMA } from "../src/kernel/qcreview-schema.js";
 import type { MstarReviewFinding, PrReviewRunFacts, PrScoreBand, PrTallyInput, PrTallyResult, PrVerdict } from "../src/domains/review-qc/prreview.js";
 
 function codes(result: GateResult): string[] {
@@ -796,12 +797,24 @@ describe("GH1448 — closed category enum, coverage_notes/truncated_scopes, and 
           title: "Blank path falls back to full range",
           body: "See `docs/other.md:10-14`.",
         },
+        {
+          mergeClass: "nit",
+          category: "docs",
+          file_path: "",
+          line_end: 30,
+          title: "Caller line_end is not mixed with extracted line_start",
+          body: "See `src/a.ts:100-105`.",
+        },
       ],
     });
     expect(preserved.findings[0]).toMatchObject({ file_path: "src/explicit.ts", line_start: 9, line_end: 11 });
     expect(preserved.findings[1]).toMatchObject({ file_path: "docs/guide.md", line_start: 50 });
     expect(preserved.findings[1]!.line_end).toBeUndefined();
     expect(preserved.findings[2]).toMatchObject({ file_path: "docs/other.md", line_start: 10, line_end: 14 });
+    expect(preserved.findings[3]).toMatchObject({ file_path: "src/a.ts", line_end: 30 });
+    expect(preserved.findings[3]!.line_start).toBeUndefined();
+    expect(MSTAR_REVIEW_V1_PAYLOAD_SCHEMA.coverage_notes).toMatchObject({ required: false, type: "array" });
+    expect(MSTAR_REVIEW_V1_PAYLOAD_SCHEMA.truncated_scopes).toMatchObject({ required: false, type: "array" });
 
     for (const missingPath of [undefined, null]) {
       const doc = reviewDoc({

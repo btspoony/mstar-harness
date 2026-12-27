@@ -92,7 +92,7 @@ One shared clock starts at `worktree-setup`. While seats run, keep them convergi
 4. **Record elapsed at receipt:** `elapsed` runs from `worktree-setup` to last seat return / synthesis (§ Local report archive).
 5. **Overrun is not a kill:** late seats return what they have; degrade per § Time budget & degradation ladder and declare overrun + degradations in `- notes:`.
 
-- **Host difference** — nudging requires messaging a running seat (omp: `write agent://<id>`). On fire-and-forget hosts (dsh `workflow` `agent()` children), rely on the prompt's budget head and read overrun declarations from payload tails. Never fake undeliverable ticks.
+**Host difference** — nudging needs messaging a running seat (omp: `write agent://<id>`). On fire-and-forget hosts (dsh `workflow` `agent()` children), rely on the prompt's budget head and read overrun declarations from payload tails. Never fake undeliverable ticks.
 
 ## Worktree isolation
 

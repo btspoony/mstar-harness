@@ -1204,12 +1204,12 @@ export function synthesizeReview(input: {
       const extracted = extractFilePathFromEvidence(finding.body);
       if (extracted !== undefined) {
         next.file_path = extracted.file_path;
-        if (finding.line_start === undefined || finding.line_start === null) {
+        if (
+          (finding.line_start === undefined || finding.line_start === null) &&
+          (finding.line_end === undefined || finding.line_end === null)
+        ) {
           next.line_start = extracted.line_start;
-          if (
-            extracted.line_end !== undefined &&
-            (finding.line_end === undefined || finding.line_end === null)
-          ) {
+          if (extracted.line_end !== undefined) {
             next.line_end = extracted.line_end;
           }
         }
