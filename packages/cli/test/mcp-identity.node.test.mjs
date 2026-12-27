@@ -5,14 +5,17 @@
  *
  * ## What is real, and what the test supplies
  *
- * - THE BUILT CLI BUNDLE spawned as `mcp --trust-caller-session-id` - the omp
- *   deployment shape (its `mcp.json` sets the same flag), addressed with
- *   newline-delimited JSON-RPC from this process. The connection carries no
- *   identity of its own: `MSTAR_HOST_SESSION_ID` / `MSTAR_EXECUTION_IDENTITY`
- *   are stripped, so the only session identity on the wire is the per-call
- *   `sessionId` parameter the host injects. Without the opt-in the server
- *   publishes no such parameter and refuses one (owned by
- *   `mcp-identity.test.ts`).
+ * - THE BUILT CLI BUNDLE spawned as `mcp --profile full --trust-caller-session-id`
+ *   - the omp deployment shape (its `mcp.json` sets the same flag), addressed
+ *   with newline-delimited JSON-RPC from this process. `--profile full` keeps
+ *   this suite scoped to the stdio identity-injection contract over the full
+ *   family surface
+ *   (see packages/cli/test/mcp-transport.test.ts — default runtime inventory).
+ *   The connection carries no identity of its own:
+ *   `MSTAR_HOST_SESSION_ID` / `MSTAR_EXECUTION_IDENTITY` are stripped, so the
+ *   only session identity on the wire is the per-call `sessionId` parameter the
+ *   host injects. Without the opt-in the server publishes no such parameter
+ *   and refuses one (owned by `mcp-identity.test.ts`).
  * - A temp Git workspace whose `.mstar` holds a REAL ACTIVE execution authority
  *   built by the engine's own producers over real `node:sqlite`.
  * - The chain: register (NO id - the NULL-creator contract) -> plan bind
@@ -105,9 +108,14 @@ async function makeActiveWorkspace(label) {
  * ------------------------------------------------------------------------ */
 
 /**
- * The stdio child. `trustCallerSessionId` is the ONE launcher difference between
- * the deployed omp shape (opted in) and the shipped default connection (off, the
- * shape a shared host row launches), so the identity contract is proven on both.
+ * The stdio child, always on `--profile full` (see
+ * packages/commands/src/tool-profiles.ts TOOL_PROFILES) so the identity contract
+ * is exercised over the full family surface
+ * (see packages/cli/test/mcp-transport.test.ts — default runtime inventory).
+ * `trustCallerSessionId` is the ONE launcher
+ * difference between the deployed omp shape (opted in) and the shipped default
+ * connection (off, the shape a shared host row launches), so the identity
+ * contract is proven on both.
  */
 function startMcpServer(fixture, { trustCallerSessionId = true } = {}) {
   const env = {};
@@ -118,7 +126,7 @@ function startMcpServer(fixture, { trustCallerSessionId = true } = {}) {
   // why: The server carries no connection root, and the engine derives the fixed
   // `<git main worktree>/.mstar` from the child's cwd (fixture.root), so no
   // root pin is set or honored here.
-  const child = spawn(process.execPath, [CLI_ENTRY, "mcp", ...(trustCallerSessionId ? ["--trust-caller-session-id"] : [])], { cwd: fixture.root, env, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [CLI_ENTRY, "mcp", "--profile", "full", ...(trustCallerSessionId ? ["--trust-caller-session-id"] : [])], { cwd: fixture.root, env, stdio: ["pipe", "pipe", "pipe"] });
   const pending = [];
   let buffer = "";
   let stderr = "";
@@ -331,10 +339,12 @@ test("T4: stdio MCP chain - identity-free shared connection, per-call injected i
 });
 
 test("default connection: a real child publishes no identity and refuses a caller-declared session id", { timeout: 120_000 }, async () => {
-  // The shipped, default connection: no `--trust-caller-session-id`. A host that
-  // mounts one generic stdio row for the whole profile gets exactly this shape,
-  // so the in-memory proof is not enough — the published surface and the refusal
-  // have to hold on the process boundary a real host sees.
+  // The shipped, default identity connection: no `--trust-caller-session-id`,
+  // still on `--profile full` so this proves the refusal over the full family
+  // surface (see packages/cli/test/mcp-transport.test.ts — default runtime
+  // inventory). A host that mounts one generic stdio row for the whole profile gets exactly
+  // this shape, so the in-memory proof is not enough — the published surface and
+  // the refusal have to hold on the process boundary a real host sees.
   const fixture = await makeActiveWorkspace("mstar-t4-mcp-default");
   const server = startMcpServer(fixture, { trustCallerSessionId: false });
   try {
