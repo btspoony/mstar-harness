@@ -849,7 +849,7 @@ describe("verification runtime", () => {
   test("recordVerification keeps prior observation behavior without packet-only verdict guards or test-output advisory", () => {
     const harness = makeTempDir("record-prior-observation");
     const docBase = writeText(join(harness, "obs", "doc-base.txt"), "Reviewed documentation layout notes.\n");
-    const verdictLikeCp = writeText(join(harness, "obs", "verdict-like.txt"), "Verdict: on-track\nscore: 5/5\n");
+    const verdictLikeCp = writeText(join(harness, "obs", "verdict-like.txt"), "Verdict: on-track\n**Verdict**: Approve\nscore: 5/5\n");
     const recorded = recordVerification({
       harnessRoot: harness,
       workflowId: "wf-rec-prior-observation",

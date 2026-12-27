@@ -321,10 +321,10 @@ const SOFT_CONTAMINATED_TEXT_MARKERS: ReadonlyArray<{ label: string; test: (text
 const HARD_PRIOR_VERDICT_TEXT_MARKERS: ReadonlyArray<{ label: string; pattern: RegExp }> = [
   { label: "prior verdict", pattern: /\bprior\s+verdict\b/i },
   { label: "Verification Verdict", pattern: /\bverification\s+verdict\b/i },
-  { label: "QC Verdict:", pattern: /^\s*(?:[-*#]+\s*)?qc\s+verdict\s*:/im },
+  { label: "QC Verdict:", pattern: /^\s*(?:#{1,6}\s*|[-*+]\s+)?(?:\*\*|__|\*|_)?\s*qc\s+verdict\s*(?:\*\*|__|\*|_)?\s*:\s*(?:\*\*|__|\*|_)?/im },
   {
     label: "Verdict: <verdict>",
-    pattern: /^\s*(?:[-*]\s*)?(?:[A-Za-z][A-Za-z-]*\s+)?verdict\s*:\s*(?:on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing|\d+(?:\.\d+)?\s*\/\s*\d+)\b/im,
+    pattern: /^\s*(?:#{1,6}\s*|[-*+]\s+)?(?:\*\*|__|\*|_)?\s*(?:[A-Za-z][A-Za-z-]*\s+)?verdict\s*(?:\*\*|__|\*|_)?\s*:\s*(?:\*\*|__|\*|_)?\s*\S+/im,
   },
   {
     label: "score: <n>/<n>",
