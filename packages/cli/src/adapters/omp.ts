@@ -309,7 +309,7 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
   const spec = `${OMP_PLUGIN_NAME}@${version}`;
   const projectRoot = resolveProjectRoot();
   if (dryRun) {
-    const location = ompEntryRoots(scope, projectRoot)[0] ?? ompPluginsRoot();
+    const location = ompPluginsRoot();
     notes.push("omp CLI presence is unchecked under --dry-run (would-run preview); install Oh My Pi (`omp`) before executing init.");
     notes.push(`Would run: omp plugin install ${spec}`);
     configureProjectSkillLevel(projectRoot, location, level, true, notes);
