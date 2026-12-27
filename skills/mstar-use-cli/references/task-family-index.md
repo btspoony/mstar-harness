@@ -40,7 +40,7 @@ Red: safety/merge/store locks, `verify.packet-contaminated`, `coordination.steer
 | Evaluate a phase-transition gate; probe push cadence | `mstar iteration next`, `mstar iteration push-check` |
 | Resolve the harness / plan / SDD / workflow / project / specs / knowledge / adr dirs; check that resolved result paths are committable and process state stays in the control root | `mstar harness paths`, `mstar harness paths --check` |
 | Read/export or mutate issues in the repository collaboration issue store (`add` / `list` / `show` / `occurrence` / `triage` / `close` / `move` / `waive` / `duplicate` / `supersede` / `link` / `export`) | `mstar issue …` |
-| Serve the workbench and read-only collaboration views (issues, milestones, issue-flow chart); list/read/wait; decide (CLI-only) | `mstar view serve`, `view list`, `mstar view decisions`, `view decide` |
+| Serve the workbench (read-only Issues and Milestones panels); list/read/wait; decide (CLI-only) | `mstar view serve`, `view list`, `mstar view decisions`, `view decide` |
 | Create/update/assign project milestones; read rollups | the `milestone` group (`add` / `update` / `assign` / `list` / `status`) |
 | Detect the active host; resolve a loaded skill root | `mstar host detect`, `mstar host skill-root` |
 | Lint harness artifacts by content type | `mstar lint` |

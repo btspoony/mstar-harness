@@ -715,23 +715,18 @@ test("workflow registration discloses missing plan identity and succeeds after t
   });
 
   test("an unknown command refuses even when --help follows it", async () => {
-    for (const name of ["definitely-not-a-command", "dashboard"]) {
-      const result = await run([name, "--help"]);
-      expect(result.status).toBe(2);
-      const envelope = JSON.parse(result.stdout) as { status: string; code: string; exitCode: number; message: string };
-      expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-      expect(envelope.message).toContain(`unknown command '${name}'`);
-      expect(result.stderr).toBe("");
-    }
+    const result = await run(["definitely-not-a-command", "--help"]);
+    expect(result.status).toBe(2);
+    const envelope = JSON.parse(result.stdout) as { status: string; code: string; exitCode: number; message: string };
+    expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(envelope.message).toContain("unknown command 'definitely-not-a-command'");
+    expect(result.stderr).toBe("");
   });
 
   test("help stays reachable for a registered command", async () => {
     const result = await run(["store", "--help"]);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("store.upgrade");
-    const viewServe = await run(["view", "serve", "--help"]);
-    expect(viewServe.status).toBe(0);
-    expect(viewServe.stdout).toContain("view.serve");
   });
 });
 

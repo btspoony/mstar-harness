@@ -53,7 +53,7 @@ Install through each host's native plugin manager, or run `@mstar-harness/cli in
 | **Qoder** | ✅ | ✅ | ✅ CLI hooks | 🔧 External | — |
 | **Claude Code** | 🔧 Manual | 🧪 Pending | — | 🔧 External | — |
 
-Legend: ✅ built-in/native · 🔧 setup/CLI/external `orche` channel (table below) · 🧪 pending verification · — shared Local Dashboard & CI backstop.
+Legend: ✅ built-in/native · 🔧 setup/CLI/external `orche` channel (table below) · 🧪 pending verification · — shared `mstar view` workbench & CI backstop.
 
 ### Cross-Session `orche` Channels
 

@@ -8,9 +8,9 @@ This page describes the model-visible command surface: object-first family namin
 
 ### One catalogue, object-first families
 
-`getCommandDefinitions()` in `packages/commands/src/definitions.ts` is the only registry. It publishes 135 definitions across 25 families; every transport, help page, schema and host adapter reads it. There is no alias layer and no second registry.
+`getCommandDefinitions()` in `packages/commands/src/definitions.ts` is the only registry. It publishes 134 definitions across 24 families; every transport, help page, schema and host adapter reads it. There is no alias layer and no second registry.
 
-A command id is `<object>.<action>`. The object prefix answers what the command operates on and the action answers what it does, so execution entries read `plan run`, `plan done`, `workflow resume` and `iteration run` rather than a flat `run`/`done`/`verify`. Cross-object reads keep their own top-level families (`status`, `lint`, `doctor`, `schema`, `dashboard`, `harness`).
+A command id is `<object>.<action>`. The object prefix answers what the command operates on and the action answers what it does, so execution entries read `plan run`, `plan done`, `workflow resume` and `iteration run` rather than a flat `run`/`done`/`verify`. Cross-object reads keep their own top-level families (`status`, `lint`, `doctor`, `schema`, `harness`).
 
 | Family | Entries |
 |---|---|
@@ -31,7 +31,7 @@ A command id is `<object>.<action>`. The object prefix answers what the command 
 | `roles` | `dispatch`, `direct`, `validate` |
 | `issue` | `add`, `list`, `show`, `occurrence`, `triage`, `close`, `reopen`, `move`, `waive`, `duplicate`, `supersede`, `link`, `export`, `batch`, `tech-debt` |
 | `milestone`, `issue-sync`, `store` | repository-scoped collaboration and data-lifecycle verbs; the `project` tier and family are removed |
-| `lint`, `doctor`, `schema`, `dashboard` | each is a single-action top-level family |
+| `lint`, `doctor`, `schema` | each is a single-action top-level family |
 | `view` | `serve` (Review Packet Workbench listener), `list` (review packet bundles and decision counts read from disk without a server), `decisions` (pending decisions and receipts read from disk without a server), `decide` (CLI-only Owner decision receipt append without a server) |
 | `artifact` | `pack`, `verify`, `unpack` (offline immutable portable artifact bundles; maintenance-only MCP profile — published only under `mstar mcp --profile full`) |
 
@@ -116,7 +116,7 @@ Collaboration is repository-scoped: the v12 scope removes the project tier, so `
 - One published MCP tool per catalogue family, selected by `action` in multi-action families; restoring a capability adds an action, never a tool.
 - A foreign or unselected-mode field is refused, not stripped, and malformed input performs no execution-state write.
 - Missing input is reported once, naming its exact source field, before any write.
-- Every execution entry is one-shot; no execution entry owns a resident process or a second state machine. Declared service entries (`dashboard`, `view.serve`) hold a connection-scoped listener handle rather than execution authority, and close it with the connection or process signal.
+- Every execution entry is one-shot; no execution entry owns a resident process or a second state machine. Declared service entries (`view.serve`) hold a connection-scoped listener handle rather than execution authority, and close it with the connection or process signal.
 - `Done` is written only by `plan done`; among the eight daily execution entries, none merges, publishes a product, deletes, captures or closes an issue. `plan issue-add` / `plan issue-close` and the collaboration actions remain explicit writes outside that eight-entry set.
 - The `workflow` seat family is coordinator-only except `workflow.status`; a new read-only workflow action joins another family or an explicit action list.
 - Results expose ids, state, evidence handles and `next[]`, never transport tokens — `status validate` publishes state and workflow summaries with CAS tokens removed, and an emitted `next[]` is non-empty and executable.
