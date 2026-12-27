@@ -124,9 +124,8 @@ All git mechanics — real-base resolution, collision-free branch naming (`pr-<n
 
 ## Concern lenses
 
-Apply `mstar-audit` SKILL.md § Phase 2 and `audit-playbook.md` §§ 1, 4, 5. Lenses propose candidates; § Finding admissibility decides.
-- [ ] Security theater in diffs and cosmetic/theater review repairs → `mstar-coding-behavior` § Security engineering.
-
+Apply `mstar-audit` SKILL.md § Phase 2 and `references/audit-playbook.md` §§ 1, 4, 5. Lenses propose candidates; § Finding admissibility decides.
+- Security theater in diffs and cosmetic/theater review repairs → `mstar-coding-behavior` § Security engineering.
 - **Generic (default set):** `general` (repo standards, bugs, security, complexity; skip lint-covered cosmetics) · `technical-coverage` (wrong-artifact test defects and reachable implementation defects behind test seams; missing coverage/mock depth alone is not a finding) · `silent-failures` (swallowed errors, misleading fallbacks, lossy logging).
 - **Conditional:** `types` (invariants, `any`/`as`/`unknown`, schema drift — API/data/migration) · `cleanup` (dead code, duplicates, useless indirection — refactors) · `comments` (rot, untruthful docstrings — doc changes) · `model-fit` (dated prompt/tool/harness structure introduced/worsened — load `references/model-fit-audit.md`).
 - **Smell baseline (under `general`):** classic smells (mysterious names, duplication, feature envy, data clumps, primitive obsession, repeated switches, shotgun surgery, divergent change, speculative generality, message chains, middle man, refused bequest) generate candidates only — repo standards win, lint-covered rules skip, LOW-confidence smells drop (never `nit`). Pick smallest repair (`references/finding-format.md` § Structural remedies).
