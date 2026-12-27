@@ -30,11 +30,19 @@ reads. Confusing the second for the first is the recurring defect.
 
 ## Context
 
-`renderReviewMarkdown(review)` in `packages/engine/src/domains/review-qc/prreview.ts` turns an envelope into the one
-complete review body, published verbatim to a GitHub Review comment and archived verbatim in the local
-report. The body carries the verdict heading with the score band, a count table and one `####` block
-per finding; it takes no layout option, because a channel that wants a different body needs a contract
-change, not a rendering variant.
+`renderReviewMarkdown(review, options?)` in `packages/engine/src/domains/review-qc/prreview.ts` returns the engine-owned
+core review body: the verdict head (`## <emoji> Verdict: \`<token>\` · <scorePct> / 100`, no band name) with its optional
+metadata line (`round`, `headSha`, `gateFloor`), the `incomplete` fact pair, the centered one-row severity tally with `⚪ Nit`,
+the inline `summary_md`, and the always-present `### Findings` section with one `####` Why/Fix block per finding.
+`RenderReviewMarkdownOptions` only carries publication metadata or empty-findings text, never a channel layout variant.
+A report composer (`mstar-inspector` or the local main agent) assembles surrounding agent/channel sections around this body
+without regex-editing rendered output. `renderReviewMarkdown(review, options?)` always ends with `### Findings`, so
+composer-owned sections (revalidated findings, AC summary, verified checks, considered & rejected, or a fix plan) are
+appended after it. The exported `renderVerdictHead` / `renderTallyTable` / `renderFindingBlock` helpers let a composer
+assemble surrounding sections without regex-editing rendered sections, but they do not expose the private incomplete-fact
+pair or `summary_md` trimming / empty-findings default; a composer that needs those renderer-owned sections should use
+`renderReviewMarkdown` (or explicitly own those pieces when building a custom layout). `renderReviewMarkdown` has no
+insertion option. Channel framing, upsert markers, byte-budget clamping, and marker stripping stay outside the core body.
 
 Because both bodies are Markdown that demonstrably contains the verdict, the tally, the
 `cause:` / `unscanned:` pair and every finding, a consumer is tempted to regex them back out. That
@@ -54,31 +62,45 @@ emphasis markers that the renderer is free to change, and it fails open when a s
 If a consumer needs a fact, it reads the envelope field that carries that fact — never the body's
 rendering of it.
 
-### The engine owns the body layout; consumers own only channel mechanics
+### The engine owns the core body; composers add surrounding sections and consumers own only channel mechanics
 
-The posted comment and the archived report are both the engine's one rendered body, from the same
-envelope, so the two can never drift apart in the facts they state. What remains outside the renderer is exactly what is *around* the body
-and belongs to the channel:
+The posted comment and the archived report are both the engine's one rendered core body, from the same
+envelope, so the two can never drift apart in the facts they state. The verdict head and its optional
+metadata line (`round`, `headSha`, `gateFloor` → `Round N · \`<sha7>\` · Gate <floor>[ passed]`) are
+renderer-owned: `renderVerdictHead` and `renderReviewMarkdown` accept those values as options and format
+them, so round framing is not a channel-side rewrite of the rendered head.
+
+A report composer (`mstar-inspector` or the local main agent) may assemble agent-owned sections around
+the whole-body `renderReviewMarkdown` output, which always ends with `### Findings`: revalidated
+findings, AC summary, verified checks, considered & rejected, or a fix plan are appended after
+`### Findings`. The exported `renderVerdictHead` / `renderTallyTable` / `renderFindingBlock` helpers
+let a composer compose surrounding sections without regex-editing rendered sections, but they do not
+expose the private incomplete-fact pair or `summary_md` trimming / empty-findings default. A composer
+that needs those renderer-owned sections should use `renderReviewMarkdown`, or explicitly own those
+pieces when building a custom layout; `renderReviewMarkdown` has no insertion option. The renderer
+still owns the core body's sections (verdict head/meta, incomplete pair, tally, inline summary,
+`### Findings`), and the composer must not regex-edit them. What remains outside the renderer and
+composer core is exactly what is *around* the body and belongs to the channel:
 
 - **Upsert markers** — the consumer's identity convention for finding and replacing its own previous
   comment; the engine has no notion of a comment id.
-- **Round headers** — re-review framing (`report-r2.md`, the prior-head increment) that names the
-  target of the publication, not the content of the review.
+- **External framing** — publication markers or link lines that name the channel or comment identity
+  rather than review content (round metadata is renderer-owned, as above).
 - **Byte-budget clamping** — the channel's size limit, applied to the assembled payload after the
   body is rendered.
 - **Marker stripping** — removing the consumer's own markers when handing the body to a channel that
   must not see them (for example the local report copy).
 
-None of those four may reach into the body's sections, and the renderer must not learn about them.
-`skills/mstar-audit/references/pr-review.md` (§ Report template, § Local report archive) states the
-same split from the consumer side.
+None of these channel mechanics may reach into the core body's sections, and the renderer must not
+learn about them. `skills/mstar-audit/references/pr-review.md` (§ Report template, § Local report
+archive) states the same split from the consumer side.
 
 ### `summary_md` is an optional seat narrative, never an engine-authored header copy
 
 `summary_md` is present only when a seat actually produced that prose; `validateMstarReviewV1`
 accepts its absence and rejects an empty or whitespace-only string when the key is present, and
 `synthesizeReview` omits the key entirely for a blank narrative. The renderer prints it as the seat's
-own narrative (`## 📋 Review` in the body) and never reads it for facts.
+own inline narrative (no heading) and never reads it for facts.
 
 A fabricated header summary — one built from the verdict and tally to fill the slot — republishes
 facts the body already states structured, so the artifact says everything twice and the two copies
@@ -95,9 +117,9 @@ a channel-specific prop or a second pass over the body does not create data the 
 fact must enter through the envelope's own contract (a validated field) or the consumer must derive
 it from the durable report rather than from the rendered prose.
 
-Note where the boundary already sits correctly: the body displays a score band, but
-`scorePct` and the band are envelope/tally facts; the renderer formats them, and the report
-frontmatter stores `score_pct` with the band explicitly *derived, never stored*.
+Note where the boundary already sits correctly: the verdict head displays `<scorePct> / 100` (no band name), but
+`scorePct` is an envelope/tally fact; the renderer formats it, and the report frontmatter stores `score_pct`
+with the band explicitly *derived, never stored*.
 
 ### The failure mode this prevents
 
@@ -118,7 +140,7 @@ consumer's work outside the returned body.
 ## Why This Matters
 
 - **One layout owner means one place to change.** Fixing a wording or ordering defect in the review
-  body is a renderer change with byte-exact unit tests behind it, not a search across consumers.
+  body is a renderer change with semantic unit tests behind it, not a search across consumers.
 - **The posted and archived bodies cannot disagree.** Both are the one renderer's output for the same
   validated envelope; a consumer that composes its own body breaks that guarantee.
 - **Facts stay checkable.** A reviewer of an `incomplete` review compares the envelope's `incomplete`

@@ -435,13 +435,15 @@ describe("validateMstarReviewV1 and synthesizeReview", () => {
     expect(body.startsWith("## ")).toBe(true);
     expect(body.split("Verdict")).toHaveLength(2);
     expect(body.split("Unhandled null deref")).toHaveLength(2);
-    expect(body).toContain("Score 86% (good)");
-    expect(body.split("\n").filter((l) => l === "## \u{1F4CB} Review")).toHaveLength(1);
+    expect(body).toContain("\u00b7 86 / 100");
+    expect(body).toContain("| 0 | **1** | 0 | **1** |");
+    expect(body).toContain("| \u{1F534} Must-fix | \u{1F7E0} Should-fix | \u{1F7E1} May-fix | \u26AA Nit |");
+    expect(body).not.toContain("## \u{1F4CB} Review");
     expect(body).not.toMatch(/\n{3,}/);
 
     const emptyBody = renderReviewMarkdown(synthesizeReview({ findings: [] }));
-    expect(emptyBody).toContain("Score 100% (mergeable)");
-    expect(emptyBody).not.toContain("### Findings");
+    expect(emptyBody).toContain("\u00b7 100 / 100");
+    expect(emptyBody).toContain("### Findings\n\nNo open findings \u2014 all prior items are resolved.");
     expect(emptyBody.endsWith("\n")).toBe(false);
 
     const partial = renderReviewMarkdown(synthesizeReview({
@@ -450,8 +452,35 @@ describe("validateMstarReviewV1 and synthesizeReview", () => {
     }));
     expect(partial.split("cause: budget spent")).toHaveLength(2);
     expect(partial.split("unscanned: src/auth.ts, packages/engine")).toHaveLength(2);
-    expect(partial).toContain("Score 53% (fail, partial)");
+    expect(partial).toContain("\u00b7 53 / 100 (partial)");
     expect(renderReviewMarkdown(synthesizeReview({ findings: [], incomplete: { reason: "cancelled", unscanned: [] } }))).toContain("unscanned: none");
+  });
+
+  test("validates optional finding fix, carries it through synthesizeReview, and renders Fix only when non-empty", () => {
+    const withFix = reviewDoc();
+    (withFix.findings as Record<string, unknown>[])[0]!.fix = "Guard null before dereferencing.";
+    expect(validateMstarReviewV1(withFix)).toMatchObject({ ok: true, violations: [] });
+
+    for (const bad of [42, null, { text: "x" }]) {
+      const doc = reviewDoc();
+      (doc.findings as Record<string, unknown>[])[0]!.fix = bad;
+      expect(codes(validateMstarReviewV1(doc))).toContain("review.invalid-fix");
+    }
+
+    const synthesizedWithFix = synthesizeReview({
+      findings: [{ mergeClass: "should-fix", title: "Unhandled null deref", body: "foo() can return null.", fix: "Return early on null." }],
+    });
+    expect(synthesizedWithFix.findings[0]?.fix).toBe("Return early on null.");
+    expect(validateMstarReviewV1(synthesizedWithFix).ok).toBe(true);
+    const rendered = renderReviewMarkdown(synthesizedWithFix);
+    expect(rendered).toContain("#### \u{1F7E0} repo-wide \u2014 Unhandled null deref");
+    expect(rendered).toContain("- **Why**: foo() can return null.");
+    expect(rendered).toContain("- **Fix**: Return early on null.");
+
+    const blankFix = renderReviewMarkdown(synthesizeReview({
+      findings: [{ mergeClass: "nit", title: "Typo", body: "s/a/b/", fix: "   " }],
+    }));
+    expect(blankFix).not.toContain("- **Fix**:");
   });
 
   test("validates incomplete verdict facts at top-level and tally echo", () => {
