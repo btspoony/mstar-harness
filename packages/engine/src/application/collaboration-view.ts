@@ -14,7 +14,7 @@ import {
 import type { StoreContext } from "../kernel/store-db.js";
 import type { DashboardFilters, DashboardView, DashboardViewData, ReadEnvelope } from "./store-read.js";
 
-/** Longest accepted literal search (dashboard D2). */
+/** Longest accepted literal search (collaboration view D2). */
 export const MAX_DASHBOARD_SEARCH_LENGTH = 200;
 
 /** see docs/adr/archived/feature/2026-10-06-dashboard-projects-view.md - Accepted query fields per view; anything else is a usage refusal. */
@@ -41,9 +41,9 @@ function requireSafeId(label: string, value: string): string {
   return value;
 }
 
-// see docs/adr/archived/feature/2026-10-06-dashboard-projects-view.md - The URL route table in `@mstar-harness/commands` still resolves a pathname to
-// a detail id, so it needs the same refusal convention -- exported rather than
-// copied, so both transports refuse with one message source.
+// see docs/adr/archived/feature/2026-10-06-dashboard-projects-view.md - Any route table resolving a pathname to
+// a detail id needs the same refusal convention -- exported rather than
+// copied, so every transport refuses with one message source.
 export { refuse, requireSafeId };
 
 function queryValue(params: Record<string, string | undefined>, field: string): string | undefined {
@@ -113,7 +113,7 @@ export function dashboardFilters(
   return {};
 }
 
-/** Execute one dashboard view and return the engine's read envelope. */
+/** Execute one collaboration view and return the engine's read envelope. */
 export async function readDashboardView(input: {
   context: StoreContext;
   view: DashboardView;
@@ -128,7 +128,7 @@ export async function readDashboardView(input: {
 /**
  * Structured failure for an API response: the frozen refusal code, the engine's
  * usage class, or an internal fallback -- never a raw payload or credential.
- * The message is sanitized here because every transport (HTTP, panel) publishes
+ * The message is sanitized here because every transport (HTTP, view server) publishes
  * it: user HOME, a SQLite store path and a credential-shaped value never leave
  * the process, while the recovery prose stays.
  */

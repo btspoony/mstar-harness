@@ -3,7 +3,7 @@
 The unified product's presentation layer: one design system, one set of screens, one bilingual
 dictionary, mounted by two hosts.
 
-The standalone dashboard (`mstar dashboard`) and the DeepSeek Harness panel render the **same
+The unified workbench (`mstar view`) and the DeepSeek Harness panel render the **same
 components** — the destinations, the screens, the status treatments and the copy are shared, not
 reimplemented per host. This ships as TypeScript source with declarations only rather than a JS
 bundle: a JS build would be a second artifact to keep in step with the source both hosts already

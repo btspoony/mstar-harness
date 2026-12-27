@@ -34,7 +34,7 @@
  * - `-refuses-an-unusable-store-*`: a corrupt store is the store's refusal with
  *   its own code and exit 1, and a harness with no store keeps the file route
  *   (exit 2 for the DB form) — never an empty success.
- * - `-dashboard-views-refuse-*`: the CLI store-read transport refuses the
+ * - `-collaboration-views-refuse-*`: the CLI store-read transport refuses the
  *   projection-derived views while the authority is active and keeps serving
  *   the issue views.
  */
@@ -44,10 +44,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import * as nodeOs from "node:os";
 import { dirname, join } from "node:path";
 import { createExecutionWorkflow, readExecutionState } from "@mstar-harness/engine/workflow";
-import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { ensureCollaborationAuthority, readDashboardView } from "@mstar-harness/engine/application";
 import { initializeStore, openStore, type StoreContext } from "@mstar-harness/engine/kernel";
 import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
-import { readDashboardView } from "../../commands/src/dashboard/store-read";
 import { cliEnv, runCli as harnessRunCli, writeFixtureRepoId, type RunResult } from "./harness";
 
 const WORKFLOW_ID = "wf-execution-read";
@@ -337,8 +336,8 @@ describe("execution-cli-read — the CLI answers execution-source reads by route
     expect(jsonOf(noStoreStatus).code).toBe("store.not-initialized");
   });
 
-  test("dashboard collaboration views serve while retired execution views refuse as unknown", async () => {
-    const fixture = await activeFixture("cli-read-dashboard");
+  test("collaboration views serve while retired execution views refuse as unknown", async () => {
+    const fixture = await activeFixture("cli-read-collaboration");
     plantLeftoverSnapshot(fixture);
 
     for (const view of ["workflows", "workflow-detail", "iterations", "iteration-detail", "runtime"]) {

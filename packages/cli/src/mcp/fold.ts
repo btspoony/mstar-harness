@@ -77,7 +77,6 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
   harness: "Initialize harness directories and dated notes, resolve and check their paths, read or set language preferences (harness.config), or create an offline redacted issue-report draft.",
   doctor: "Validate the host setup for one supported target or auto-detected configured targets.",
   host: "Host detection, skill-root resolution and plugin package validation.",
-  dashboard: "Start the Morning Star dashboard on 127.0.0.1: read views and a bounded milestone write route (revision CAS).",
   view: "Review Packet Workbench: serve review packets and owner decisions over a local, Tailscale, or LAN listener, list enriched store-free bundle summaries, or read/wait on owner decision receipts without starting a server; recording decisions (view decide) is CLI-only.",
   artifact: "Portable artifact bundles: pack anchor, evidence, owner-decision and tamper-lock inputs into an immutable redacted bundle, verify its manifest and hashes fail-closed, or safely unpack a verified bundle.",
   schema: "Bounded command-contract discovery: one leaf command, a family list or a payload schema.",

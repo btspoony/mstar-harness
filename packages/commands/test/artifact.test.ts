@@ -29,7 +29,6 @@ function invocation(cwd: string): InvocationContext {
     effects: {
       async readInput() { return ""; },
       async spawn() { throw new Error("artifact commands must not spawn a process"); },
-      async startDashboard() { throw new Error("dashboard is unavailable in this test"); },
       async startView() { throw new Error("viewer is unavailable in this test"); },
       async openBrowser() { throw new Error("browser is unavailable in this test"); },
     },

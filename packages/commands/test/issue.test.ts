@@ -34,7 +34,6 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 const UNUSED_EFFECTS: CommandEffects = {
   async readInput() { return ""; },
   async spawn() { throw new Error("not used"); },
-  async startDashboard() { throw new Error("not used"); },
   async startView() { throw new Error("not used"); },
   async openBrowser() { throw new Error("not used"); },
 };

@@ -30,7 +30,6 @@ import { getReviewCommandDefinitions } from "../packages/commands/src/families/r
 import { getPrCommandDefinitions } from "../packages/commands/src/families/pr";
 import { getProcessCommandDefinitions } from "../packages/commands/src/families/process";
 import { getLocalCommandDefinitions } from "../packages/commands/src/families/local";
-import { getDashboardCommandDefinitions } from "../packages/commands/src/families/dashboard";
 import { getViewCommandDefinitions } from "../packages/commands/src/families/view";
 import { getReportCommandDefinitions } from "../packages/commands/src/families/report";
 import { getSchemaCommandDefinitions } from "../packages/commands/src/families/schema";
@@ -76,7 +75,6 @@ function coreCommandSources(): ReadonlyMap<string, string> {
     ["packages/commands/src/families/pr.ts", getPrCommandDefinitions],
     ["packages/commands/src/families/process.ts", getProcessCommandDefinitions],
     ["packages/commands/src/families/local.ts", getLocalCommandDefinitions],
-    ["packages/commands/src/families/dashboard.ts", getDashboardCommandDefinitions],
     ["packages/commands/src/families/view.ts", getViewCommandDefinitions],
     ["packages/commands/src/families/report.ts", getReportCommandDefinitions],
     ["packages/commands/src/families/schema.ts", () => getSchemaCommandDefinitions([])],

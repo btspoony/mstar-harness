@@ -64,7 +64,7 @@ const OWNERS: Readonly<Record<string, readonly OwnerCase[]>> = {
     { file: "packages/engine/test/store-read.test.ts", title: "milestone and flow reads use admitted repository snapshot evidence" },
     { file: "packages/engine/test/store-read.test.ts", title: "a current access check over an old traversal never serves a count, rollup or findings gate" },
     { file: "packages/cli/test/store-read.test.ts", title: "each source observation is stamped at its own snapshot, not at request time" },
-    { file: "packages/cli/test/dashboard-server.test.ts", title: "a missing collaboration authority is a 503, never a 404 or an empty list" },
+    { file: "packages/commands/test/view-collab-readonly.test.ts", title: "answer available:false with zero errors and create no store files" },
     { file: "packages/omp/test/store-cutover.test.ts", title: "pre-activation coordination documents fail closed: missing and staged stores" },
   ],
   "6. Migration and rebinding": [

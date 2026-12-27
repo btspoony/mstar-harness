@@ -341,18 +341,6 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     testSelector: "packages/commands/test/process.test.ts::cannot resolve the main worktree \u2014 refused, not internal",
   },
   {
-    id: "dashboard",
-    risk: "destructive-or-privileged",
-    owner: "ops-engineer",
-    trigger: "opens a local listener and exposes its bounded milestone write route",
-    protectedRisk: "a long-lived local service that accepts state writes (revision CAS) after the operator believed the dashboard was read-only",
-    // see packages/commands/src/families/dashboard.ts (failure) — the dashboard's own refusal
-    // is the missing harness root; the milestone write route's CAS refusal is proved by the
-    // shipped host loop, which is what this gate protects.
-    recovery: { registrationId: "dashboard.harness-unavailable" },
-    testSelector: "packages/commands/test/dashboard-lifetime.test.ts::refuses dashboard.harness-unavailable when no harness root resolves",
-  },
-  {
     id: "view.serve",
     risk: "destructive-or-privileged",
     owner: "ops-engineer",

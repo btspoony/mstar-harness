@@ -12,10 +12,6 @@
       "types": "./dist/commands/src/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./dashboard": {
-      "types": "./dist/commands/src/dashboard/index.d.ts",
-      "default": "./dist/dashboard/index.js"
-    },
     "./lazy": {
       "types": "./dist/commands/src/lazy.d.ts",
       "default": "./dist/lazy.js"
@@ -23,8 +19,8 @@
   },
   "files": ["dist"],
   "scripts": {
-    "build": "bun run src/dashboard/build-web.ts && bun run ../cli/web-view/build.ts && rm -rf dist && bun run scripts/build.ts && bunx tsc",
-    "test": "bun run src/dashboard/build-web.ts && bun run ../cli/web-view/build.ts && bun test --parallel --timeout 30000"
+    "build": "bun run ../cli/web-view/build.ts && rm -rf dist && bun run scripts/build.ts && bunx tsc",
+    "test": "bun run ../cli/web-view/build.ts && bun test --parallel --timeout 30000"
   },
   "dependencies": {
     "@mstar-harness/engine": "workspace:*",

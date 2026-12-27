@@ -381,7 +381,7 @@ describe("mstar plan — direct coordinator delivery tail, refusals, and removed
 
     const direct = await executeCommand("plan.done", { plan: PLAN_ID, harness: f.harnessDir, file: join(f.root, "absent.json") }, {
       cwd: f.root, controlRoot: null, versions: { engine: null, cli: "direct", plugin: null, host: null, platform: "test" }, signal: new AbortController().signal,
-      effects: { async readInput() { return ""; }, async spawn() { throw new Error("unused"); }, async startDashboard() { throw new Error("unused"); }, async startView() { throw new Error("unused"); }, async openBrowser() { throw new Error("unused"); } },
+      effects: { async readInput() { return ""; }, async spawn() { throw new Error("unused"); }, async startView() { throw new Error("unused"); }, async openBrowser() { throw new Error("unused"); } },
     });
     expect(direct).toMatchObject({ exitCode: 2, code: "command.invalid-input" });
 

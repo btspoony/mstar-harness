@@ -62,7 +62,6 @@ function fixture(): { root: string; harness: string; ctx: InvocationContext } {
     effects: {
       async readInput() { return ""; },
       async spawn() { throw new Error("no spawn"); },
-      async startDashboard() { throw new Error("no dashboard"); },
       async startView() { throw new Error("no viewer"); },
       async openBrowser() { throw new Error("no browser"); },
     },
@@ -191,20 +190,6 @@ describe("uncoded throws reach the shared classifier from each family", () => {
     }
     expect(uncoded).toMatchObject({ status: "error", code: "command.internal", ...facts });
     expect(aborted).toMatchObject({ status: "error", code: "command.cancelled", ...cancelled, message: "cancelled" });
-  });
-
-  test("dashboard classifies an uncoded start failure; its abort pre-check stays a known coded refusal", async () => {
-    const { root, harness, ctx } = fixture();
-    await installUncodedProbe();
-    const uncoded = await executeCommand("dashboard", { harness, port: 39117 }, ctx);
-    expect(uncoded).toMatchObject({ status: "error", code: "command.internal", ...facts });
-    expect((uncoded as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
-    // The route's explicit pre-check answers an already-aborted signal before any work.
-    // see packages/commands/src/families/dashboard.ts (execute)
-    // see packages/commands/src/families/dashboard.ts (execute)
-    const aborted = await executeCommand("dashboard", { harness, port: 39117 }, { ...ctx, signal: AbortSignal.abort() });
-    expect(aborted).toMatchObject({ status: "error", code: "command.cancelled", message: "cancelled" });
-    expect(root).toBeTruthy();
   });
 
   test("workflow.resume publishes the failure facts and cancels with carried commit state", async () => {

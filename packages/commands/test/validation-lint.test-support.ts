@@ -80,7 +80,6 @@ export function invocation(cwd: string, spawn?: CommandEffects["spawn"]): Invoca
         if (spawn !== undefined) return spawn(request);
         throw new Error("unused");
       },
-      async startDashboard() { throw new Error("unused"); },
       async startView() { throw new Error("unused"); },
       async openBrowser() { throw new Error("unused"); },
       writeStderr() {},

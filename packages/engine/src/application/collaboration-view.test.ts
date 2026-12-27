@@ -1,11 +1,11 @@
-/**
- * Dashboard view layer -- the generic request half of the dashboard read
- * transport (view -> validated filters -> one `withStoreRead` envelope).
+/** see packages/engine/src/application/store-read.ts — Collaboration view layer: the
+ * generic request half of the collaboration read transport (view -> validated
+ * filters -> one `withStoreRead` envelope).
  *
  * This suite pins the refusals the CLI transport asserted before the layer
- * moved here, so a second transport (the dsh panel) inherits exactly one
- * validation implementation. Every case runs the layer against the real store
- * boundary; nothing is mocked.
+ * moved here, so every transport inherits exactly one validation
+ * implementation. Every case runs the layer against the real store boundary;
+ * nothing is mocked.
  */
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { MAX_DASHBOARD_SEARCH_LENGTH, dashboardFailure, dashboardFilters, readDashboardView } from "./dashboard-view.js";
+import { MAX_DASHBOARD_SEARCH_LENGTH, dashboardFailure, dashboardFilters, readDashboardView } from "./collaboration-view.js";
 import { captureIssue, getIssue, ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_SEVERITIES } from "./issue-use-cases.js";
 import { addMilestone } from "./issue-use-cases.js";
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
@@ -92,7 +92,7 @@ function fixtureIssue(
     acceptanceKey: id,
     occurrenceKey: id,
     sourceKind: "test" as const,
-    location: "dashboard-view.test.ts",
+    location: "collaboration-view.test.ts",
     observedBehavior: title,
     evidence: ["isolated fixture"],
     discoveredAt: RECORDED_AT,
@@ -119,7 +119,7 @@ function activateCollaboration(context: StoreContext): void {
   writeCollaborationBinding(context, { repoKey: location.repoKey, mode: location.mode, storeId, epoch, binding: "active" });
 }
 
-describe("dashboardFilters refusals", () => {
+describe("collaboration view filter refusals", () => {
   test("refuses an unknown view", () => {
     expect(() => dashboardFilters("not-a-view" as DashboardView)).toThrow(/unknown dashboard view "not-a-view"/);
   });
@@ -165,7 +165,7 @@ describe("dashboardFilters refusals", () => {
     expect(() => dashboardFilters("issue-detail")).toThrow(/the issue-detail route requires an id/);
   });
 
-  test("refuses retired execution dashboard views", () => {
+  test("refuses retired execution views", () => {
     for (const view of ["workflows", "workflow-detail", "iterations", "iteration-detail", "runtime"]) {
       expect(() => dashboardFilters(view as DashboardView)).toThrow(new RegExp(`unknown dashboard view "${view}"`));
       expect(() => queryDashboard(view as DashboardView)).toThrow(new RegExp(`unknown dashboard view "${view}"`));
@@ -242,7 +242,7 @@ describe("readDashboardView over a real store", () => {
   });
 });
 
-describe("dashboard collaboration disclosure", () => {
+describe("collaboration view disclosure", () => {
   function removeCollaboration(context: StoreContext): void {
     unlinkSync(resolveCollaborationLocation(context).dbPath);
   }
@@ -387,7 +387,7 @@ describe("overview read model", () => {
     expect(milestones.milestones.map((milestone) => milestone.name)).toEqual(["Read boundary"]);
     expect(milestones.milestones.map((milestone) => milestone.effortSessions)).toEqual([3]);
 
-    // Issue flow: the repository series reconciles with the open total. see packages/engine/src/application/dashboard-view.ts
+    // Issue flow: the repository series reconciles with the open total. see packages/engine/src/application/collaboration-view.ts
     expect(readMember(overview.issueFlow).currentOpen).toBe(6);
 
     // One envelope, one revision: every member came from the same read.
@@ -492,9 +492,9 @@ describe("overview read model", () => {
   });
 });
 
-describe("remote dashboard transport", () => {
+describe("remote collaboration transport", () => {
   test("a complete remote scope serves the issue page and discloses its source", async () => {
-    const fixture = createRemoteScope(ROOT, "remote-dashboard");
+    const fixture = createRemoteScope(ROOT, "remote-collab");
     const commit = fixture.publish();
     const context = fixture.context();
     await bindRemoteAuthority(context, fixture.batch(commit));
@@ -512,8 +512,8 @@ describe("remote dashboard transport", () => {
     expect(detail.data).toMatchObject({ kind: "provider-only", nativeStatus: "Done" });
   });
 
-  test("an unobserved remote scope refuses instead of answering an empty dashboard", async () => {
-    const fixture = createRemoteScope(ROOT, "remote-dashboard-empty");
+  test("an unobserved remote scope refuses instead of answering an empty view", async () => {
+    const fixture = createRemoteScope(ROOT, "remote-collab-empty");
     const commit = fixture.publish();
     const context = fixture.context();
     await bindRemoteAuthority(context, fixture.batch(commit));

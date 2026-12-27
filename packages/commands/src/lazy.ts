@@ -19,7 +19,6 @@ export * from "./cli-only.js";
 export * from "./host-health.js";
 export * from "./host-health/opencode-v2.js";
 export * from "./effects/process.js";
-export * from "./dashboard-start.js";
 export { startView } from "./view-start.js";
 export type { RunningView, StartViewOptions } from "./view/server.js";
 export { getCommandSchemas, getPayloadSchema } from "./families/schema.js";
@@ -77,7 +76,6 @@ export const commandFamilyLoaders = {
     const [local, report] = await Promise.all([import("./families/local.js"), import("./families/report.js")]);
     return wrapDefinitions([...local.getLocalCommandDefinitions(), ...report.getReportCommandDefinitions()]);
   },
-  dashboard: async () => wrapDefinitions((await import("./families/dashboard.js")).getDashboardCommandDefinitions()),
   view: async () => wrapDefinitions((await import("./families/view.js")).getViewCommandDefinitions()),
   artifact: async () => wrapDefinitions((await import("./families/artifact.js")).getArtifactCommandDefinitions()),
 } as const;
@@ -109,7 +107,6 @@ export const commandFamilyTokens: Readonly<Record<CommandFamily, readonly string
   pr: ["pr"],
   process: ["sdd", "worktree"],
   local: ["doctor", "harness", "host"],
-  dashboard: ["dashboard"],
   view: ["view"],
   artifact: ["artifact"],
 };

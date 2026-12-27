@@ -434,13 +434,11 @@ describe("default-on Owner workbench presentation contract", () => {
     expect(line).toMatch(/stop the listener/i);
   });
 
-  test("task-family index routes mstar view serve and view decisions beside dashboard", () => {
+  test("task-family index routes mstar view serve and view decisions to the unified workbench", () => {
     const lines = taskIndex.split("\n");
-    const dashboard = lines.findIndex((line) => line.includes("`mstar dashboard`"));
-    expect(dashboard).toBeGreaterThan(-1);
+    expect(lines.findIndex((line) => line.includes("`mstar dashboard`"))).toBe(-1);
     const viewRow = lines.find((line) => line.includes("`mstar view serve`") && line.includes("`mstar view decisions`"));
     expect(viewRow).toBeDefined();
-    expect(Math.abs(lines.indexOf(viewRow!) - dashboard)).toBeLessThanOrEqual(1);
   });
 
   test("phase-1 §1.2.5 launches view serve for retained prototypes with restricted-CLI fallback", () => {

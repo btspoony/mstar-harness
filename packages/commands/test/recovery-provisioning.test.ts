@@ -31,9 +31,6 @@ function context(cwd: string, sessionId: string): InvocationContext {
       async spawn() {
         throw new Error("unused");
       },
-      async startDashboard() {
-        throw new Error("unused");
-      },
       async startView() {
         throw new Error("unused");
       },

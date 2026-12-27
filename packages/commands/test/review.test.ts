@@ -17,7 +17,6 @@ function context(cwd = mkdtempSync(path.join(os.tmpdir(), "review-family-"))): I
   const effects: CommandEffects = {
     async readInput() { return ""; },
     spawn: spawnProcess,
-    async startDashboard() { throw new Error("not used"); },
     async startView() { throw new Error("not used"); },
     async openBrowser() { throw new Error("not used"); },
   };

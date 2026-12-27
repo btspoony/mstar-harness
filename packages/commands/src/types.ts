@@ -90,7 +90,8 @@ export interface CommandEffects {
     processGroup?: boolean;
     maxTailBytes?: number;
   }): Promise<{ exitCode: number | null; signal: string | null; stdout: string; stderr: string; timeout?: { observed: string } }>;
-  startDashboard(request: { harnessDir: string; port: number }): Promise<{ url: string; close(): Promise<void> }>;
+  // see packages/dsh/src/gates/native-commands.ts (frozen NATIVE_EFFECTS startDashboard stub)
+  startDashboard?(request: { harnessDir: string; port: number }): Promise<{ url: string; close(): Promise<void> }>;
   startView(request: StartViewRequest): Promise<RunningViewHandle>;
   openBrowser(url: string): Promise<void>;
   writeStderr?(message: string): void;

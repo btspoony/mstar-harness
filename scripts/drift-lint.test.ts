@@ -435,9 +435,9 @@ describe("engine named imports are validated against the entry they select", () 
   test("a local named export block publishes its names", () => {
     withTempDir(
       {
-        "src/application/dashboard-view.ts":
+        "src/application/collaboration-view.ts":
           "function refuse(message: string): never { throw new Error(message); }\nfunction requireSafeId(label: string, value: string): string { return value; }\nexport { refuse, requireSafeId };\n",
-        "src/application/index.ts": 'export * from "./dashboard-view.js";\n',
+        "src/application/index.ts": 'export * from "./collaboration-view.js";\n',
       },
       (root) => {
         const names = buildEngineExportNames(root, ["src/application/index.ts"]);

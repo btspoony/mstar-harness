@@ -96,7 +96,6 @@ function doctorContext(projectRoot: string) {
     effects: {
       readInput: async () => "",
       spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
-      startDashboard: async () => ({ url: "", close: async () => {} }),
       startView: async () => ({ url: "", port: 0, close: async () => {} }),
       openBrowser: async () => {},
     },

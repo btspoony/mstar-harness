@@ -51,7 +51,6 @@ function context(): InvocationContext {
     effects: {
       readInput: async () => "",
       spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
-      startDashboard: async () => { throw new Error("unused"); },
       startView: async () => { throw new Error("unused"); },
       openBrowser: async () => { throw new Error("unused"); },
     },

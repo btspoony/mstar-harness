@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { constants } from "node:os";
-import { spawnFailure, spawnProcess, startDashboard, startView, type CommandEffects, type ProcessRequest, type ProcessResult } from "@mstar-harness/commands/lazy";
+import { spawnFailure, spawnProcess, startView, type CommandEffects, type ProcessRequest, type ProcessResult } from "@mstar-harness/commands/lazy";
 import { openBrowserBounded } from "../browser-opener.js";
 import { detectInstalledPluginVersion } from "../plugin-version-alignment.js";
 import type { Scope, Target } from "../types.js";
@@ -41,12 +41,6 @@ export function createMcpEffects(services: Array<{ close(): Promise<void> }>): M
     },
     async spawn(request: ProcessRequest) {
       return spawnBounded({ ...request, stdinMode: "ignore" });
-    },
-    async startDashboard(request) {
-      const running = await startDashboard(request);
-      const handle = { url: running.url, async close() { await running.close(); } };
-      services.push(handle);
-      return handle;
     },
     async startView(request) {
       const running = await startView(request);

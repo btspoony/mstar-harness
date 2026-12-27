@@ -46,9 +46,6 @@ function context(cwd: string, sessionId: string): InvocationContext {
     effects: {
       readInput: async () => "",
       spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
-      startDashboard: async () => {
-        throw new Error("unused");
-      },
       startView: async () => {
         throw new Error("unused");
       },
@@ -144,9 +141,6 @@ function registeredContext({ base, root }: { base: string; root: string }): Invo
         return "";
       },
       async spawn() {
-        throw new Error("unused");
-      },
-      async startDashboard() {
         throw new Error("unused");
       },
       async startView() {

@@ -28,7 +28,6 @@ function fixture() {
         calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
         return { exitCode: 1, signal: null, stdout: "", stderr: "authentication required" };
       },
-      async startDashboard() { throw new Error("unexpected dashboard effect"); },
       async startView() { throw new Error("unexpected viewer effect"); },
       async openBrowser() { throw new Error("unexpected browser effect"); },
     },
@@ -177,7 +176,6 @@ function scanContext(answer: (page: number, argv: readonly string[]) => { exitCo
         const reply = answer(page, request.argv);
         return { exitCode: reply.exitCode, signal: null, stdout: reply.stdout, stderr: reply.stderr ?? "" };
       },
-      async startDashboard() { throw new Error("unexpected dashboard effect"); },
       async startView() { throw new Error("unexpected viewer effect"); },
       async openBrowser() { throw new Error("unexpected browser effect"); },
     },

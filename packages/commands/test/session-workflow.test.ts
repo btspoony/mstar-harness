@@ -30,7 +30,6 @@ function testContext(overrides: Partial<InvocationContext> = {}): InvocationCont
         child.once("close", (exitCode, signal) => resolve({ exitCode, signal, stdout, stderr }));
       });
     },
-    async startDashboard() { throw new Error("not used"); },
     async startView() { throw new Error("not used"); },
     async openBrowser() { throw new Error("not used"); },
   };
