@@ -632,8 +632,8 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     ...(mcpInputOverrides === undefined ? {} : { mcpInputOverrides }),
     description: isBatch
       ? `apply one manifest of add/occurrence/triage/close/reopen/link/assign-milestone operations: in local/mirror mode ` +
-        `one collaboration transaction; in remote mode admission into the shared remote_outbox_batches ledger with ` +
-        `enqueued intents and no send permit (dispatch with \`remote migrate-dispatch\`, settle with \`remote migrate-receipt\`). ` +
+        `one collaboration transaction; a remote checkout is a read-only provider observation cache and refuses the batch ` +
+        `(edit the provider issue directly and run \`mstar issue-sync ingest\`, or use a local/mirror checkout). ` +
         `Cross-authority \`move\` is strictly single-item (\`mstar issue move\`). ` +
         `The manifest shape publishes as payloadSchemas.inputDocument and carries at most ${ISSUE_BATCH_LIMIT} operations, ` +
         `each keeping its single-item payload schema. Actor vocabulary: pm, mgr, orche.`
