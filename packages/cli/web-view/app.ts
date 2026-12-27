@@ -628,6 +628,7 @@ function renderChrome(): void {
 
   document.title = dict.appTitle;
   document.documentElement.lang = state.locale === "zh" ? "zh-CN" : "en";
+  document.documentElement.dataset.msLang = state.locale;
   document.documentElement.dataset.msTheme = state.theme;
   wb.dataset.msTheme = state.theme;
   wb.dataset.dockMode = state.dockMode;
@@ -2121,6 +2122,7 @@ async function boot(): Promise<void> {
   state.embedMode = embedBoot.embedMode;
   document.documentElement.dataset.msTheme = state.theme;
   document.documentElement.lang = state.locale === "zh" ? "zh-CN" : "en";
+  document.documentElement.dataset.msLang = state.locale;
   state.autoRefresh = localStore.getItem(AUTO_REFRESH_KEY) === "1";
   state.lockedScope = loc.pathname.startsWith("/p/") || dataset.msLocked === "1";
   const parsedLoc = parseDeeplinkLocation(loc.pathname, loc.search);

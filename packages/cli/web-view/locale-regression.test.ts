@@ -192,4 +192,21 @@ describe("R3: session locale override", () => {
       expect(dictionaries.en[key]?.trim().length).toBeGreaterThan(0);
     }
   });
+
+  test("translates zh chrome labels to Chinese instead of falling back to English", () => {
+    const keys = [
+      "dockTitle",
+      "confirmChoice",
+      "copyOrche",
+      "openDrawer",
+      "singleSourceTree",
+      "zenMode",
+    ];
+    for (const key of keys) {
+      const zh = dictionaries.zh[key] ?? "";
+      expect(zh).not.toBe("");
+      expect(zh).not.toBe(dictionaries.en[key]);
+      expect(/[\u4e00-\u9fff]/.test(zh)).toBe(true);
+    }
+  });
 });
