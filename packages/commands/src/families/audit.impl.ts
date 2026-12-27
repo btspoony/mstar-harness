@@ -8,7 +8,7 @@ import type { AuditFinding } from "@mstar-harness/engine/review-qc";
 import { DriftMinerError, mineDriftCandidates, readPrFindings, SddScriptError } from "@mstar-harness/engine/workflow";
 import type { DriftIssueOccurrence, DriftPrFinding } from "@mstar-harness/engine/workflow";
 import { resolveCliPath } from "../host-health.js";
-import { refusalEnvelope } from "../envelope.js";
+import { refusalEnvelope, refusalMessageBody, shellWord } from "../envelope.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { launchDirectoryRefusal } from "./launch-workspace.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
@@ -179,6 +179,30 @@ export async function executeAuditValidate(
   });
 }
 
+function typedErrorRecovery(error: unknown, details: Record<string, unknown> | undefined): string | undefined {
+  if (typeof details?.recovery === "string" && details.recovery.trim() !== "") return details.recovery;
+  if (error !== null && typeof error === "object" && "recovery" in error && typeof error.recovery === "string" && error.recovery.trim() !== "") {
+    return error.recovery;
+  }
+  return undefined;
+}
+
+function withTypedRecovery(envelope: CommandEnvelope, typedRecovery: string | undefined): CommandEnvelope {
+  if (typedRecovery === undefined || envelope.status === "ok") return envelope;
+  const helpRoute = typeof envelope.details?.helpRoute === "string" ? envelope.details.helpRoute : undefined;
+  const currentRecovery = typeof envelope.details?.recovery === "string" ? envelope.details.recovery : undefined;
+  if (helpRoute === undefined || currentRecovery === typedRecovery) return envelope;
+  const body = refusalMessageBody(envelope.message, helpRoute, currentRecovery, envelope.next);
+  const nextLines = envelope.next === undefined
+    ? ""
+    : `\nNext: ${envelope.next.map((argv) => argv.map(shellWord).join(" ")).join("\n  ")}`;
+  return {
+    ...envelope,
+    message: `${body}\nHelp: ${helpRoute}\nRecovery: ${typedRecovery}${nextLines}`,
+    details: { ...envelope.details, recovery: typedRecovery },
+  };
+}
+
 async function loadIssueOccurrences(harnessRoot: string): Promise<DriftIssueOccurrence[]> {
   try {
     return await scanIssueOccurrencesLocal({ harnessDir: harnessRoot });
@@ -246,7 +270,7 @@ export async function executeAuditDrift(
   } catch (error) {
     const facts = engineErrorFacts(error);
     if (facts.code === undefined) return unexpectedThrowFailure(id, error, context);
-    return refusalEnvelope({
+    const refusal = refusalEnvelope({
       command: id,
       status: "refused",
       code: facts.code,
@@ -255,6 +279,7 @@ export async function executeAuditDrift(
       details: facts.details ?? {},
       recovery: "Correct the reported issue-store condition or repair the named store, then rerun mstar audit drift --harness <path>.",
     });
+    return withTypedRecovery(refusal, typedErrorRecovery(error, facts.details));
   }
 }
 

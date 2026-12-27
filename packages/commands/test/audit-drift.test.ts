@@ -491,6 +491,22 @@ describe("audit.drift contract", () => {
     expect(accepted.skipped).toContainEqual({ rootCauseKey: "lint.single.example", count: 1, distinctSources: 1, reason: "single-occurrence" });
   });
 
+  test("preserves the typed remote-mode recovery verbatim", async () => {
+    const root = tempRoot("audit-drift-remote-");
+    execFileSync("git", ["init", "-q"], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/remote-drift.git"], { cwd: root });
+    writeFileSync(path.join(root, ".mstarc"), "[collaboration]\nmode=remote\n");
+    const harness = path.join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const typedRecovery = "Run the drift miner against a local or mirror collaboration checkout, or supply PR findings through --pr-findings; nothing was read or modified.";
+    const result = await executeCommand("audit.drift", { harness }, context(root));
+    expect(result).toMatchObject({ status: "refused", code: "collaboration.mode-unavailable", exitCode: 1 });
+    if (result.status === "ok") throw new Error("expected a refused envelope");
+    expect(result.details?.recovery).toBe(typedRecovery);
+    expect(result.message).toContain(`Recovery: ${typedRecovery}`);
+    expect(result.message).not.toContain("Correct the reported issue-store condition");
+  });
+
   test("missing or non-directory --harness refuses audit.drift.harness-missing", async () => {
     const root = tempRoot("audit-drift-harness-");
     const file = path.join(root, "not-a-directory");
