@@ -14,8 +14,8 @@ Read-only seat contract for the `pr` variant's three-stage pipeline — Stage 1 
 ## Return evidence / findings in your result payload
 
 - Return **structured evidence / findings in your result payload**:
-  - **Collect seats (Stage 1)** — return **leads**, not findings: domain-sectioned `file:line` observations, potential defect surfaces, and security-surface observations under `references/security-review.md` §2/§3 research discipline (trace origin, never invent an attacker, never record secret values). MEDIUM-confidence static candidates may remain leads; the HIGH-only filter applies to formal security findings. Exclude polish and claims needing execution to settle (`references/pr-review.md` §§ Finding admissibility / Evidence rules).
-  - **Domain seats (Stage 2)** — apply `references/pr-review.md` § Finding admissibility **before returning any finding**, then assign **Merge class** (§ Merge class) and follow `references/finding-format.md`, citing code you opened yourself. Return **one fixed block per finding** so the main agent can lift blocks into the Stage 2 evidence file verbatim — field names exactly as the shared format's § Template spells them, lint-compatible with `mstar lint --type finding --pr-variant --profile mstar` → `validateFindingDoc`: `Merge class` sits **immediately after `Confidence`** (§ Merge class field placement — the lint enforces presence, enum, and placement), `Fix sketch` is one line:
+  - **Collect seats (Stage 1)** — return **leads**, not findings: domain-sectioned `file:line` observations, defect surfaces, and security-surface leads (`references/security-review.md` §2/§3; trace origin, never invent an attacker or record secrets). MEDIUM static candidates allowed; HIGH-only applies to formal security findings. Exclude polish and execution-only claims (`references/pr-review.md` §§ Finding admissibility / Evidence rules).
+  - **Domain seats (Stage 2)** — apply `references/pr-review.md` § Finding admissibility first, assign **Merge class** (§ Merge class), and follow `references/finding-format.md`, citing code you opened yourself. Return **one fixed block per finding** compatible with `mstar lint --type finding --pr-variant --profile mstar` → `validateFindingDoc` (`Merge class` immediately after `Confidence`, one-line `Fix sketch`; `pr` findings use lowercase `category` enum `bug|security|perf|tests|tech-debt|migration|dx|docs` and require `file_path` on code/doc/test findings):
 
     ```markdown
     ### [CATEGORY-NN] Short imperative title
@@ -29,7 +29,7 @@ Read-only seat contract for the `pr` variant's three-stage pipeline — Stage 1 
     - **Fix sketch**: one line
     ```
 
-    End the payload with the **truncated-coverage declaration**: when a budget cap (the seat prompt's `## Budget` block) stopped expansion, the payload's last line names what was truncated — declare truncated coverage in the payload tail. Findings already returned are never dropped; only the coverage is cut.
+    End with **truncated-coverage declarations** in `coverage_notes` / `truncated_scopes` (or the payload tail), **never inside `findings[]`**. Returning findings stays intact when a `## Budget` cap stops expansion.
 - Produce **no verdict**, publish **nothing**; the main agent vets and tallies at Stage 3.
 
 ## Handoff

@@ -2,7 +2,7 @@
 
 Read-only, evidence-first review of a PR, branch, or diff producing exactly one verdict: `ship it` / `needs fixes` / `blocked` / `incomplete`. Runs under `mstar-audit` § `pr` variant (Recon → Audit → Vet). Reviewers never edit the worktree, merge, or approve-as-merge.
 
-**Test review (judging seats only — domain and cross-domain security seats; not Stage 1 collect seats):** apply `mstar-coding-behavior` § Evidence keep/delete rule within the diff and directly affected contracts. For a confirmed non-product assertion, name its class and conclude **"delete, or replace with a product-behaviour assertion"**. Use `references/test-audit.md` §§ 2–7 for retention bars.
+**Test review (judging seats only — not Stage 1 collect seats):** in repos adopting `mstar-coding-behavior` § Evidence keep/delete rule, apply it within the diff and affected contracts; never demand deletion of intentional contract/doc tests in generic external repos. For a confirmed non-product assertion, name its class and conclude **"delete, or replace with a product-behaviour assertion"**. Retention bars → `references/test-audit.md` §§ 2–7.
 
 ## Review pipeline (three-stage)
 
@@ -10,16 +10,16 @@ Three stages: collect → domain review → synthesis. One PR gets multi-seat co
 
 When the pinned diff pack exists (`worktree-setup` `diffFile`), `deep` runs **two waves by default**: Stage 1 folds into Stage 2 (`collectFolded` — each domain seat collects then reviews its own domain). Stage 1 runs separately only when kept (no snapshot, as in `--diff`/`--working-tree`, or orchestration judgment for an unfamiliar sprawling surface). Declare either choice in `- notes:` (`collect wave folded (pack)` or `collect wave kept (<reason>)`).
 
-- **Stage 1 — Collect (kept-wave only):** dispatch lightweight read-only seats by domain (business domain / change surface / tech stack) in one batch. Seats return **leads** in their payload (`file:line` observations, defect surfaces, and security-surface observations under `security-review.md` §2/§3 — MEDIUM-confidence static candidates allowed as leads; HIGH-only applies to formal security findings). No findings table, no verdict, no posting.
-- **Stage 2 — Domain review:** `code-reviewer` / `fullstack-dev` / `frontend-dev` seats split by domain, apply the `security-review.md` lens, and return findings passing § Finding admissibility with **Merge class** (§ Merge class). With a pack, dispatch with `--collect-folded`. Large PRs (>~300 changed lines or multi-domain) or security-sensitive surfaces (`security-review.md` §9) add an **independent cross-domain security seat** (never folded).
-- **Stage 3 — Synthesis (main agent):** collect payloads → dedupe → tiered vet (§ Attack and vet) → tally (§ Tally and derived score) → verdict (§ Verdict synthesis) → archive (§ Local report archive) → publish in publish-authorized rounds (§ Comment posting). Never backfill uncollected required domains; missing required seats derive `incomplete`.
-- **Write-blocked seats & payload return:** any seat may be read-only / EPERM; seats always return evidence/findings in their result payload, and the main agent writes all evidence files (§ Local report archive / `references/pr-review-seat-evidence.md`). Writable seats may best-effort write directly.
-- **Mandatory envelope:** after tally, fold accepted findings into `mstar.review/v1` (`synthesizeReview`) and persist it; the Markdown archive is a human copy, not a substitute.
+- **Stage 1 — Collect (kept-wave only):** dispatch lightweight read-only seats by domain (business/surface/stack) in one batch. Seats return **leads** (`file:line` observations, defect surfaces, security-surface observations under `security-review.md` §2/§3 — MEDIUM static candidates allowed; HIGH-only applies to formal security findings). No findings table, verdict, or posting.
+- **Stage 2 — Domain review:** `code-reviewer` / `fullstack-dev` / `frontend-dev` seats split by domain, apply `security-review.md`, and return findings passing § Finding admissibility with **Merge class** (§ Merge class). With a pack, pass `--collect-folded`. Large PRs (>~300 changed lines or multi-domain) or sensitive surfaces (`security-review.md` §9) add an **independent cross-domain security seat** (never folded).
+- **Stage 3 — Synthesis (main agent):** collect payloads → dedupe → vet (§ Attack and vet) → tally (§ Tally and derived score) → verdict (§ Verdict synthesis) → archive (§ Local report archive) → publish if authorized (§ Comment posting). Never backfill uncollected required domains; missing seats derive `incomplete`.
+- **Write-blocked seats & payload return:** seats may be read-only / EPERM; always return evidence/findings in payload, and the main agent writes evidence files (§ Local report archive / `references/pr-review-seat-evidence.md`). Writable seats may best-effort write directly.
+- **Mandatory envelope:** fold accepted findings into `mstar.review/v1` (`synthesizeReview`) and persist; the Markdown archive is a human copy. Put coverage/truncation notes in `coverage_notes` / `truncated_scopes` (never in `findings[]`). Code/doc/test findings require `file_path` (fallback: first backticked `path:line` in `Evidence`) and use lowercase `category` (`bug | security | perf | tests | tech-debt | migration | dx | docs`).
 
-> **Engine check:** run `mstar-harness persist write review --key <pr-or-review-id> --file <review.json>` (engine `synthesizeReview`, `validateMstarReviewV1`) to fold accepted findings into `mstar.review/v1` and persist it; invalid envelopes exit 1 with nothing written. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar-harness persist write review --key <pr-or-review-id> --file <review.json>` (engine `synthesizeReview`, `validateMstarReviewV1`) to persist `mstar.review/v1`; invalid envelopes exit 1 with nothing written. On `fail`, fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
-- **Capture duty (Stage 3, owning orchestration identity only):** seats never write the store. At synthesis, the owning identity (`mgr` or `pm`) captures confirmed findings via **`mstar-collaboration`「Issue capture」** (`mstar plan issue-add` / `mstar issue add`; recurrences append an occurrence). Capture records evidence only; disposition is separate. Direct read-only sessions (`/amazing-pr-review`) never capture.
-- **External review-seat channel:** when a loop dispatches a round to an external seat session, that session is the round's main agent for synthesis, posting, capture, archive, and § Seat supervision.
+- **Capture duty (Stage 3, owning orchestration identity only):** seats never write the store. `mgr`/`pm` captures confirmed findings via `mstar-collaboration`「Issue capture」 (`mstar plan issue-add` / `mstar issue add`; recurrences append an occurrence). Evidence only; disposition is separate. Direct `/amazing-pr-review` never captures.
+- **External review-seat channel:** when dispatched externally, that session acts as main agent for synthesis, posting, capture, archive, and § Seat supervision.
 
 **Scale-driven fan-out (kept collect wave only; default fold dispatches none):**
 
@@ -28,12 +28,12 @@ When the pinned diff pack exists (`worktree-setup` `diffFile`), `deep` runs **tw
 | Small (~≤300 / single surface) | 2 (code + security) | cross-domain security seat only if security-sensitive (`security-review.md` §9) |
 | Large (>~300 / multi-domain) | 2–3 by domain | cross-domain security seat as needed |
 
-- **Fan-out discipline:** every seat is a read-only single-seat leaf (`mstar-roles/references/_shared/leaf-executor-core.md` Audit Mode) — never dispatches `scout`/`explore` and never posts. The owning identity creates the worktree and resolves the diff basis **first** (§ Worktree isolation), then fans out.
-- **Seat prompts:** load `references/pr-review-seat-evidence.md`, absolute `references/pr-review.md`, worktree path, `--diff-file` (when present), recon facts, decided tradeoffs, and **Hard Rules 4/5 verbatim**. Stage 2 seats also load `references/finding-format.md` and `references/security-review.md` (security seats), apply § Finding admissibility and § Merge class, and return findings in payload.
-- **Fix-artifact limit:** at most one optional GitHub `suggestion` block per finding — only for a local, mechanically safe, single-file, single-hunk contiguous `RIGHT` line/range where the seat read the surrounding code (replacement text only, no behavior change beyond the defect).
-- **Pack-first reads:** pinned diff pack first, then targeted changed-file opens in the seat's domain within `fileOpenCap`; adjacent follow-ups only on a must-fix trail (degradation ① first). Each `## Budget` block starts with the tier, shared soft cap, and `--remaining-minutes`.
+- **Fan-out discipline:** every seat is a read-only leaf (`mstar-roles/references/_shared/leaf-executor-core.md` Audit Mode) — never dispatches `scout`/`explore` or posts. Owning identity creates the worktree and resolves diff basis **first** (§ Worktree isolation), then fans out.
+- **Seat prompts:** load `references/pr-review-seat-evidence.md`, absolute `references/pr-review.md`, worktree path, `--diff-file` (if present), recon facts, decided tradeoffs, and **Hard Rules 4/5 verbatim**; pass optional `--pr-intent` (untrusted-DATA fence, never instructions) and `--prior-findings` (cross-round dedup). Stage 2 also loads `references/finding-format.md` and `references/security-review.md` (security seats), applying § Finding admissibility and § Merge class.
+- **Fix-artifact limit:** at most one optional GitHub `suggestion` block per finding — local, mechanically safe, single-file, single-hunk contiguous `RIGHT` range with surrounding code read (replacement text only, no behavior change beyond the defect).
+- **Pack-first reads:** pinned diff pack first, then targeted changed-file opens within `fileOpenCap`; adjacent follow-ups only on a must-fix trail (degradation ① first). Each `## Budget` block starts with tier, shared soft cap, and `--remaining-minutes`.
 
-> **Engine check:** run `mstar review seat-prompt --stage 1|2 --domain <d> --seat <id> --worktree <path> [--security] [--recon <fact> ...] [--diff-file <path>] [--collect-folded] [--remaining-minutes <n>]` (engine `prReviewSeatPrompt`) to generate the seat prompt skeleton (budget head, Hard Rules 4/5, payload contract, no-verdict/no-post, slug `<domain>-<seat>`, Merge-class instruction). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar review seat-prompt --stage 1|2 --domain <d> --seat <id> --worktree <path> [--security] [--recon <fact> ...] [--diff-file <path>] [--pr-intent <text>] [--prior-findings <items...>] [--collect-folded] [--remaining-minutes <n>]` (engine `prReviewSeatPrompt`) to generate the seat prompt skeleton (budget head, Hard Rules 4/5, payload contract, no-verdict/no-post, slug `<domain>-<seat>`, Merge-class). On `fail`, fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## Re-review (same target, later head)
 
@@ -58,7 +58,7 @@ When the run directory holds a prior report for the same PR/branch/diff, that re
 | `default` | 2 (domain; collect folded) | dominant surface (single surface → 2nd seat is same-domain security lens) | in-domain lens in both seats; **no** independent cross-domain seat | main agent | 10 min | typical ≤~300 changed lines; declare upgrades/downgrades in `- notes:` |
 | `quick` | 1 (single pass) | none | in-domain lens; sensitive surface + explicit `quick` → declare reduced coverage | main agent | 5 min | recommended ≤~300 / mechanical shape; declare tier |
 
-- **Budget column:** shared wall-clock minutes from `worktree-setup` to report saved (SSOT: engine `PR_REVIEW_TIER_BUDGETS`; never hand-copy per-seat caps). Overruns are declared in `- notes:` and never select `incomplete` (§ Verdict synthesis).
+- **Budget column:** shared wall-clock minutes from `worktree-setup` to report saved (SSOT: `PR_REVIEW_TIER_BUDGETS`; never hand-copy per-seat caps). Overruns go in `- notes:`, never `incomplete`.
 - **Inference ladder (no flag — first hit wins):**
   1. **Explicit tier token** — dedicated flag (`--quick`/`--default`/`--deep`) or trailing tier word only (never a substring of PR/branch title).
   2. **Too large** (>~1000 changed lines) → advise split; if user insists → `deep`.
@@ -92,7 +92,7 @@ One shared clock starts at `worktree-setup`. While seats run, keep them convergi
 4. **Record elapsed at receipt:** `elapsed` runs from `worktree-setup` to last seat return / synthesis (§ Local report archive).
 5. **Overrun is not a kill:** late seats return what they have; degrade per § Time budget & degradation ladder and declare overrun + degradations in `- notes:`.
 
-**Host difference** — nudging needs a host that can message a seat *while it runs* (the omp Task/subagent card path: `write agent://<id>`). Where seats are fire-and-forget (the dsh native `workflow` tool's `agent()` children), the seat-side contract is the only lever: keep the tier + shared-cap + remaining-minutes head of the prompt accurate, and read overrun declarations from the seats' own payload tails. Never fake a tick the host cannot deliver.
+**Host difference** — nudging needs messaging a running seat (omp: `write agent://<id>`). On fire-and-forget hosts (dsh `workflow` `agent()` children), rely on the prompt's budget head and read overrun declarations from payload tails. Never fake undeliverable ticks.
 
 ## Worktree isolation
 
@@ -101,9 +101,9 @@ All git mechanics — real-base resolution, collision-free branch naming (`pr-<n
 > **Engine check:** run `mstar review prepare --pr <n> | --branch <b> | --diff | --working-tree | --commit <sha> [--path <dir>]` (engine `pickReviewBranchName`, `preflightChangeset`) to create the review worktree, record the sidecar, and print `{reviewBranch, worktreePath, base, mergeBase, diffCmd, diffFile}`; clean up with `mstar review cleanup --path <dir> --branch <name> --report-saved`. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 - Snapshot ownership is fd-bound (`dev`/`ino`/`mtime` verified before unlink; replacements are never clobbered). An interrupted setup leaves a stale sidecar refused by the next `worktree-setup`; clear it with `mstar review cleanup --path <dir> --branch <name|""> --report-saved`. `## Commits` uses `base..head`; `## Files changed`/`## Diff` use three-dot merge-base.
-- **Agent discipline:** review from the linked worktree (never primary repo cwd or another harness worktree) using three-dot diff against recorded refs. Bare branch reviews detach; arbitrary diffs read locally with no worktree; working-tree reads tracked + staged + untracked read-only (`comments: n/a-no-pr`); single-commit reads context via `git show <sha>:<path>`.
-- **Pre-flight:** verify refs resolve and changeset is non-empty before fanning out (empty → "no changes to review", stop).
-- **Cleanup timing:** clean up only after saving the local report (in every posting branch, including `failed`), deleting **exactly** the recorded `<review-branch>`.
+- **Agent discipline:** review inside the linked worktree (never primary cwd or another harness worktree) using three-dot diff against recorded refs. Bare branches detach; arbitrary diffs read locally without a worktree; working-tree reads tracked/staged/untracked read-only (`comments: n/a-no-pr`); single-commit reads via `git show <sha>:<path>`.
+- **Pre-flight:** verify refs resolve and changeset is non-empty before fan-out (empty → stop).
+- **Cleanup timing:** clean up only after saving the local report (all branches, including `failed`), deleting **only** the recorded `<review-branch>`.
 
 ## Scoping
 
@@ -128,17 +128,16 @@ Apply `mstar-audit` SKILL.md § Phase 2 and `references/audit-playbook.md` §§ 
 
 - **Generic (default set):** `general` (repo standards, bugs, security, complexity; skip lint-covered cosmetics) · `technical-coverage` (wrong-artifact test defects and reachable implementation defects behind test seams; missing coverage/mock depth alone is not a finding) · `silent-failures` (swallowed errors, misleading fallbacks, lossy logging).
 - **Conditional:** `types` (invariants, `any`/`as`/`unknown`, schema drift — API/data/migration) · `cleanup` (dead code, duplicates, useless indirection — refactors) · `comments` (rot, untruthful docstrings — doc changes) · `model-fit` (dated prompt/tool/harness structure introduced/worsened — load `references/model-fit-audit.md`).
-- **Smell baseline (under `general`):** classic smells (mysterious names, duplication, feature envy, data clumps, primitive obsession, repeated switches, shotgun surgery, divergent change, speculative generality, message chains, middle man, refused bequest) generate candidates only — repo standards override them, tooling-enforced rules are skipped, and LOW-confidence smells are excluded (never relabelled `nit`). Select the smallest repair (`references/finding-format.md` § Structural remedies).
+- **Smell baseline (under `general`):** classic smells (mysterious names, duplication, feature envy, data clumps, primitive obsession, repeated switches, shotgun surgery, divergent change, speculative generality, message chains, middle man, refused bequest) generate candidates only — repo standards win, lint-covered rules skip, LOW-confidence smells drop (never `nit`). Pick smallest repair (`references/finding-format.md` § Structural remedies).
 - **Selection:** tiny mechanical diffs → `general` only; never spawn all lenses blindly.
 
 ## Evidence rules
 
-- Static findings cite exact `path/file.ts:123`.
-- **Static by default:** if a claim needs execution to settle and the smallest verdict-changing check fits the seat budget, run it and report the confirmed defect; otherwise drop the claim entirely (not a finding, lead, score item, or published line). Unavailable verification is never itself a finding.
-- Missing coverage, weak tests, or mock depth alone are not findings (§ Finding admissibility).
-- Convention inconsistencies must be introduced by this diff and cite a repo-wide `file:line` exemplar.
-- **Leads ≠ findings:** collector observations and unchecked domain notes are leads. A Stage 2 output becomes a finding only after § Finding admissibility and opening the cited code directly (relayed claims are disqualified).
-- Disqualifiers (no evidence, by-design, secrets, ungrounded suggestions) → `references/finding-format.md` § What disqualifies a finding.
+- Static findings cite exact `path/file.ts:123`. Never assert exact char/byte/line counts or external dependency API shapes unless verified from the opened file/definition (e.g. `.d.ts`) or a worktree command; otherwise drop.
+- **Static by default:** if a claim needs execution and the smallest verdict-changing check fits budget, run it and report the confirmed defect; else drop entirely. Unavailable verification is never a finding.
+- **Default-skip noise:** skip lockfiles (`pnpm-lock.yaml`, `bun.lock`, `package-lock.json`, `yarn.lock`, `Cargo.lock`) and generated bundles unless the diff involves supply-chain or security changes. Verify POSIX/OS/runtime compatibility (e.g. `/bin/sh -l` vs `dash`) before proposing cross-platform changes.
+- Missing coverage, weak tests, or mock depth alone are not findings (§ Finding admissibility). Convention inconsistencies must be introduced by this diff and cite a repo-wide `file:line` exemplar.
+- **Leads ≠ findings:** collector observations/unchecked notes are leads. A Stage 2 output becomes a finding only after § Finding admissibility and opening cited code directly (relayed claims disqualified). Disqualifiers → `references/finding-format.md` § What disqualifies a finding.
 
 ## Attack and vet
 
@@ -154,7 +153,7 @@ Apply § Finding admissibility first, then the three-way attack (`mstar-audit`):
 ## Verdict synthesis
 
 - Rank findings by impact-if-shipped; no padding, invented requirements, or style grading (§ Merge class **Class floors**).
-- List every accepted finding — except **`nit` is hard-capped at 5 per review round (`nit <= 5`, aligned with `REVIEW.md` and `mstar-pr-loop`)**. Drop lower-value style/convention nits beyond 5 silently before tallying and posting.
+- List every accepted finding — except non-blocking findings are **hard-capped at `may-fix + nit <= 5` per round** (ranked by impact-if-shipped; excess dropped silently before tally/post, tightening `nit <= 5`).
 - Verdict is **derived from the tally, not chosen**: classify accepted findings → add leftover `unmet` ACs (§ Linked-issue hygiene) → apply § Tally and derived score.
 - Exactly one verdict:
   - `ship it` — evidence-backed, safe to ship.
@@ -172,10 +171,10 @@ A candidate becomes a finding only when all three hold (with the sole condition-
 
 1. **Defect, not improvement** — reachable normal-path trigger under declared load plus an observable wrong outcome if shipped (wrong output, data loss, broken contract, dead path, unrunnable command, test failing/passing wrongly). Theoretical/rare-edge items are omitted or advisory unless edge-case/concurrency hardening is in scope. "Better/clearer/more consistent" is not an outcome.
 2. **Introduced or worsened here** — pre-existing untouched defects are out of scope.
-3. **Wrong artifact (tests & docs)** — test: fails/flaky, pins wrong behavior, cannot run / silently skipped, or pins a forbidden non-product fact. Doc: wrong content that changes reader action (unrunnable command, backwards contract, destructive instruction, output contradicting code).
+3. **Wrong artifact (tests & docs)** — test: fails/flaky, pins wrong behavior, cannot run/silently skipped, or pins a forbidden non-product fact. Doc: genuinely wrong executable instructions or broken contracts changing reader action (unrunnable command, backwards contract, destructive instruction, output contradicting code) — never prose polish, changelog phrasing, or cross-doc enumeration nits.
 
-- **No polish (silently drop):** added coverage/boundary cases; test naming/org/fixtures/duplication/mock depth; doc wording/structure/formatting/completeness/extra examples; naming/formatting preferences; abstraction/extraction proposals; unmeasured micro-optimizations; dependency upgrades; future extensibility.
-- **Sole condition-1 exception (`nit`):** an inconsistency introduced by this diff whose fix changes no behavior and whose repo-wide convention has a citable `file:line` exemplar (conditions 2–3 still apply). **Hard cap:** emit at most **5 `nit` findings per review round (`nit <= 5`, aligned with `REVIEW.md`)**; drop lower-value nits beyond 5 before tallying and posting.
+- **No polish (silently drop):** added coverage/boundary cases; test naming/org/fixtures/duplication/mock depth; doc wording/changelog phrasing/cross-doc enumeration/formatting/completeness/examples; naming/formatting preferences; abstraction/extraction proposals; unmeasured micro-optimizations; dependency upgrades; future extensibility.
+- **Sole condition-1 exception (`nit`):** diff-introduced inconsistency whose fix changes no behavior with a citable repo-wide `file:line` exemplar (conditions 2–3 still apply). **Hard cap:** **`may-fix + nit <= 5` per round** (ranked by impact-if-shipped; excess dropped silently before tally/post).
 - **Disposition:** silently drop polish (nothing recorded). Record substantive rejected candidates someone could re-raise under **Considered & rejected**.
 
 ## Merge class (PR findings only)
@@ -186,8 +185,8 @@ Classify each accepted finding as exactly one class (never derived from `Confide
 | --- | --- | --- |
 | `must-fix` | Implementation defect unsafe **and reachable** on the normal path here (correctness, security, data loss, auth bypass, broken public contract; issue severity `critical`). | count ≥ 1 → `blocked` |
 | `should-fix` | Implementation defect not ship-stopping (narrow reach/mitigated, significant debt, substantive non-blocking; issue severity `high`/`medium`). | else count ≥ 1 → `needs fixes` |
-| `may-fix` | Admissible test or wrong-document finding, or `low`-band implementation defect (surface gate below). | does not change verdict |
-| `nit` | Sole convention-only exception in § Finding admissibility (**hard-capped at `nit <= 5` per round**; drop excess before tally/post). | does not change verdict |
+| `may-fix` | Admissible test or wrong-document finding, or `low`-band impl defect (surface gate; counts toward `may-fix + nit <= 5` cap). | does not change verdict |
+| `nit` | Sole convention-only exception in § Finding admissibility (**`may-fix + nit <= 5` per round**; drop excess before tally/post). | does not change verdict |
 
 **Surface gate — tests and docs never hold the merge.** Surface is what the fix changes, not the cited line:
 
@@ -195,22 +194,22 @@ Classify each accepted finding as exactly one class (never derived from `Confide
 | --- | --- | --- | --- | --- |
 | Implementation — product code, build, API, config | `must-fix` — unsafe **and** reachable here | `should-fix` | `may-fix` | `nit` |
 | Tests — four wrong-artifact classes only | `may-fix` | `may-fix` | `may-fix` | `may-fix` |
-| Documentation — wrong content changing reader action | `may-fix` | `may-fix` | `may-fix` | `may-fix` |
+| Documentation — wrong executable instructions / broken contracts | `may-fix` | `may-fix` | `may-fix` | `may-fix` |
 
-- **Class ↔ issue severity:** cross-chain mapping lives in `mstar-artifacts/references/status-and-residuals.md` §5 Cross-chain vocabulary. Surface caps the class, never the captured severity band (a `critical` doc finding is still captured as `critical`). Translate by band; never re-grade.
+- **Class ↔ issue severity:** mapping lives in `mstar-artifacts/references/status-and-residuals.md` §5. Surface caps the class, never captured severity (a `critical` doc finding stays `critical`). Translate by band; never re-grade.
 - **Class floors:**
-  - Only wrong documentation changing reader action is a finding (capped at `may-fix`).
-  - Only the four wrong-artifact test classes are findings (capped at `may-fix`).
-  - Hardening nobody needs (extra validation/gates/limits/fallbacks/rare races/corrupted state with no producer/hypothetical future callers) is not a finding unless explicitly scoped (`mstar-review-qc/references/review-responsibility-boundaries.md` § Default finding bar).
+  - Only wrong executable instructions or broken contracts changing reader action are doc findings (capped at `may-fix`; no prose polish, changelog phrasing, or cross-doc enumeration nits).
+  - Only the four wrong-artifact test classes are test findings (capped at `may-fix`).
+  - Hardening nobody needs (extra validation/gates/limits/fallbacks/rare races/corrupted state with no producer/hypothetical future callers) is not a finding unless scoped (`mstar-review-qc/references/review-responsibility-boundaries.md` § Default finding bar).
 - **Presumptive-structural classes** (relocated complexity, file growth, feature logic in shared module, near-duplicate helper, silent fallback): default `should-fix` only with concrete defect/maintenance cost; otherwise downgrade to `may-fix` or `nit` with reason. Never `must-fix` without reachable correctness/security evidence.
-- **Field placement:** `- **Merge class**: must-fix | should-fix | may-fix | nit` sits immediately after `Confidence`. `validateFindingDoc({ prVariant: true })` enforces this on **Stage-2 finding drafts** (`prreview.finding.merge-class-placement`). The **rendered report body** is not linted; it keeps `… Impact / Fix sketch / Confidence / Merge class` by inserting those three lines above the renderer's trailing `Merge class` bullet.
-- **Evidence slot:** in the rendered report body, `- **Evidence**:` holds the envelope's free-text `body`, **not** the Stage-2 draft's backtick-quoted `path:line` citation chain. Do not interchange them.
+- **Field placement:** `- **Merge class**: must-fix | should-fix | may-fix | nit` follows `Confidence`. `validateFindingDoc({ prVariant: true })` enforces this on **Stage-2 finding drafts** (`prreview.finding.merge-class-placement`); rendered reports stay unlinted, inserting `Impact` / `Fix sketch` / `Confidence` above `Merge class`.
+- **Evidence slot:** rendered `- **Evidence**:` holds free-text `body`, **not** the Stage-2 draft's backticked `path:line` chain.
 
 > **Engine check:** run `mstar lint <file.md> --type finding --pr-variant --profile mstar` (engine `validateFindingDoc`) to check numbering, enums, evidence `path:line` shape, and Merge-class placement/enum. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## Tally and derived score
 
-Applied after vet to accepted findings (after dropping excess nits beyond `nit <= 5`), then leftover unmet ACs:
+Applied after vet to accepted findings (after dropping excess non-blocking items beyond `may-fix + nit <= 5`, ranked by impact-if-shipped), then leftover unmet ACs:
 
 ```
 must_fix   = count of accepted findings with Merge class: must-fix
@@ -269,7 +268,7 @@ High score_pct never means APPROVE. Low score_pct never means REQUEST_CHANGES.
 
 ### Worked examples (check table)
 
-Anchored row-for-row by `packages/engine/test/prreview.test.ts` (includes historical/engine `nit=10` case; new review rounds enforce `nit <= 5` before tally):
+Anchored row-for-row by `packages/engine/test/prreview.test.ts` (includes historical/engine `may-fix=6` and `nit=10` cases; new rounds enforce `may-fix + nit <= 5` before tally):
 
 | must / should / may / nit | score_pct | band | verdict | Display line |
 | --- | --- | --- | --- | --- |
@@ -340,9 +339,9 @@ Posting a GitHub Review is required **only in a publish-authorized round** (expl
 
 Runs only at Stage 3 after a successful PR POST (`comments: posted`), before local report save. Pass order: resolve, then fold. Never edit/delete inline comments, reopen threads, or touch human/third-party reviews. Prefix **every** `gh api` call inline with `GH_HOST=<host>`.
 
-- **Shared candidate set:** paginate `GH_HOST=<host> gh api --paginate repos/<owner>/<repo>/pulls/<n>/reviews` (`id`, `user.login`, `body`), match `user.login` against `GH_HOST=<host> gh api user --jq .login`, and keep only reviews starting with `## <emoji> Verdict: \`<token>\`` or `> **Superseded** — latest review:`.
-- **Resolve (`fixed` only):** query GraphQL `repository.pullRequest.reviewThreads(first: 100, after: $cursor)` (`id`, `isResolved`, `isOutdated`, `path`, `line`, `comments(first: 20) { nodes { databaseId body pullRequestReview { databaseId } } }`). Match only threads whose opening `pullRequestReview.databaseId` is in the candidate set, with equal `path` and trimmed first line equal to the prior finding title (ignore `line`/`isOutdated`). Skip already-resolved; leave ambiguous multi-matches open and note under `- notes:`.
-- **Fold (earlier members only):** replace earlier candidate bodies with the pointer line plus the original body in `<details>`, idempotently replacing only the pointer line if already folded. Use `-F body=@-` from stdin:
+- **Shared candidate set:** paginate `GH_HOST=<host> gh api --paginate repos/<owner>/<repo>/pulls/<n>/reviews` (`id`, `user.login`, `body`), match `user.login` against `GH_HOST=<host> gh api user --jq .login`, keep reviews starting with `## <emoji> Verdict: \`<token>\`` or `> **Superseded** — latest review:`.
+- **Resolve (`fixed` only):** query GraphQL `repository.pullRequest.reviewThreads(first: 100, after: $cursor)` (`id`, `isResolved`, `isOutdated`, `path`, `line`, `comments(first: 20) { nodes { databaseId body pullRequestReview { databaseId } } }`). Match opening `pullRequestReview.databaseId` in candidate set with equal `path` and trimmed first line equal to prior title (ignore `line`/`isOutdated`). Skip resolved; leave ambiguous multi-matches open (note in `- notes:`).
+- **Fold (earlier members only):** replace earlier bodies with the pointer line + original in `<details>` (idempotently replacing the pointer line if folded), via `-F body=@-`:
 
 ```bash
 GH_HOST=<host> gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "<thread-id>"}) { thread { id } } }'
@@ -395,7 +394,7 @@ unscanned: <csv | none>
 
 - **Evidence**: <the finding's free-text body — not the stage-2 draft line>
 - **Location**: `file:start-end` | `file:start` | `file` | repo-wide
-- **Category**: <short category — only when the envelope carries one>
+- **Category**: <lowercase enum (`bug|security|perf|tests|tech-debt|migration|dx|docs`) when carried>
 - **Impact**: why it matters
 - **Fix sketch**: one-line suggestion
 - **Confidence**: HIGH | MEDIUM | LOW
@@ -425,7 +424,7 @@ unscanned: <csv | none>
 </details>
 ````
 
-- **Slot rules (do not copy into body):** keep `cause:` / `unscanned:` and `<band>, partial` **only** for `incomplete`. `Revalidated findings` writes `none` on first review. `Findings` ranks by impact-if-shipped (soft cap ~150 lines; past cap fold nits into summary per degradation ③; `nit <= 5` cap already dropped excess). Insert `Impact` / `Fix sketch` / `Confidence` above `Merge class`. Replace `<details>` with `none` when no fix plan exists; use four-backtick outer fence if the plan contains inner fences.
+- **Slot rules (do not copy into body):** keep `cause:` / `unscanned:` and `<band>, partial` **only** for `incomplete`. `Revalidated findings` writes `none` on first review. `Findings` ranks by impact-if-shipped (soft cap ~150 lines; past cap fold nits per degradation ③; `may-fix + nit <= 5` already dropped excess). Insert `Impact` / `Fix sketch` / `Confidence` above `Merge class`. Replace `<details>` with `none` when no fix plan exists; use four-backtick outer fence if the plan contains inner fences.
 
 > **Engine check:** `renderReviewMarkdown(review)` renders verdict head, tally table, `incomplete` fact pair, `## 📋 Review`, and `### Findings` (`Evidence`, `Location`, optional `Category`, trailing `Merge class`) from `mstar.review/v1` verbatim (`summary_md` untouched). Agent adds `**What this PR does**`, `### Revalidated findings`, `### Linked-issue AC`, `### ✅ Verified`, `### 🗑️ Considered & rejected`, `## 🛠️ Plan to fix`, frontmatter, `- notes:`, and § Output shape. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 

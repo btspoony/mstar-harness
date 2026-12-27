@@ -790,7 +790,23 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
       });
       if (unnamedSeatPaths !== undefined) return unnamedSeatPaths;
       const skillRoot = abs(context.cwd, input.skillRoot ?? "skills/mstar-audit");
-      return ok(id, { prompt: prReviewSeatPrompt({ stage: input.stage === "1" ? 1 : 2, domain: need(input.domain, "--domain"), seat: need(input.seat, "--seat"), skillRoot, worktreePath: path.resolve(input.worktree ?? context.cwd), reconFacts: input.recon ?? [], ...(input.security ? { securitySeat: true } : {}), ...(input.tier ? { tier: input.tier as "quick" | "default" | "deep" } : {}), ...(input.diffFile ? { diffFile: abs(context.cwd, input.diffFile) } : {}), ...(input.collectFolded ? { collectFolded: true } : {}), ...(input.remainingMinutes !== undefined ? { budgetRemainingMinutes: Number(input.remainingMinutes) } : {}) }) });
+      return ok(id, {
+        prompt: prReviewSeatPrompt({
+          stage: input.stage === "1" ? 1 : 2,
+          domain: need(input.domain, "--domain"),
+          seat: need(input.seat, "--seat"),
+          skillRoot,
+          worktreePath: path.resolve(input.worktree ?? context.cwd),
+          reconFacts: input.recon ?? [],
+          ...(input.prIntent !== undefined ? { prIntent: input.prIntent } : {}),
+          ...(input.priorFindings && input.priorFindings.length > 0 ? { priorFindingsSummary: input.priorFindings } : {}),
+          ...(input.security ? { securitySeat: true } : {}),
+          ...(input.tier ? { tier: input.tier as "quick" | "default" | "deep" } : {}),
+          ...(input.diffFile ? { diffFile: abs(context.cwd, input.diffFile) } : {}),
+          ...(input.collectFolded ? { collectFolded: true } : {}),
+          ...(input.remainingMinutes !== undefined ? { budgetRemainingMinutes: Number(input.remainingMinutes) } : {}),
+        }),
+      });
     }
     return ok(id, { budgets: PR_REVIEW_TIER_BUDGETS, nudgeCadence: PR_REVIEW_NUDGE_CADENCE });
   } catch (error) {
