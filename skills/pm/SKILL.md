@@ -35,7 +35,7 @@ Pick one `Primary` route per Assignment; attach gates as needed; conflicts/dev a
 | Market/user research / prototype / drift check | `pm` + `verifier` / `prototyper` / `verifier` (read-only) |
 | Report-only / high-risk ops | specialist report -> PM Acceptance / `ops-engineer` (+QC) -> PM Acceptance |
 
-Expanded plans (multi-task / cross-domain / high-risk / security-sensitive) run `mstar review seats <assignment-file> --dual "<owner>: <reason>"` (both seats, even with `--pr-bot`); other flows follow seat rules. Bounded low-risk fixes use `mstar-core`.
+Expanded plans (multi-task / cross-domain / high-risk / security-sensitive) run `mstar review seats <assignment-file> --dual "<owner>: <reason>"` (both seats, even with `--pr-bot`); other flows follow seat rules. Bounded single-issue / single-module low-risk fixes use `mstar-core`.
 
 ## Decision Rules
 

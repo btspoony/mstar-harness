@@ -5,7 +5,7 @@ description: "QC orchestration: review-seat selection, seat identity gate, conso
 
 ## Load order（必读顺序）
 
-Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load; `direct` takes Mode/Authority/Evidence from `drt` § Direct protocol. Checkout/dispatch → `mstar-branch-worktree` + `mstar-dispatch-gates`; layer boundaries → `references/review-responsibility-boundaries.md`; leaf QC → `mstar-roles/references/qc-specialist/`; L4 → `skills/pm/references/acceptance.md`.
+Read `mstar-harness-core` first on `lead` startup or `standard` preset; `direct` takes Mode/Authority/Evidence from `drt` § Direct protocol. Checkout/dispatch → `mstar-branch-worktree` + `mstar-dispatch-gates`; layer boundaries → `references/review-responsibility-boundaries.md`; leaf QC → `mstar-roles/references/qc-specialist/`; L4 → `skills/pm/references/acceptance.md`.
 
 # Morning Star QC Orchestration（PM · 编排层）
 
@@ -18,14 +18,14 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 
 ## 分派时机（与 plan / batch 对齐）
 
-- **`mstar-core` default:** bounded low-risk fix → Goal Contract + locked failing contract test + fast read-only independent `verifier` → PM Acceptance; no mandatory blocking dual-seat QC. Multi-task / cross-domain / high-risk / security-sensitive plans run `mstar review seats <assignment-file> --dual "<owner>: <reason>"` (both seats, even with `--pr-bot`). Other/PR-bot-only flows follow seat rules → `skills/pm/references/routing-and-dev-allocation.md` § Verification Tier.
+- **`mstar-core` default:** bounded single-issue / single-module low-risk fix → Goal Contract + locked failing contract test + fast read-only independent `verifier` → PM Acceptance; no mandatory blocking dual-seat QC. Multi-task / cross-domain / high-risk / security-sensitive plans run `mstar review seats <assignment-file> --dual "<owner>: <reason>"` (both seats, even with `--pr-bot`); other/PR-bot-only flows follow seat rules → `skills/pm/references/routing-and-dev-allocation.md` § Verification Tier.
 
 - **`Execution mode: sdd`**：全部 task 后选席（`mstar verify` 行为盲审，L2 `code-reviewer` opt-in，L3 `mstar review seats`）。Expanded plans MUST run `mstar review seats <assignment-file> --dual "<owner>: <reason>"` → `qc-specialist` + `qc-specialist-2`，即使有 `--pr-bot`。其他/仅 PR-bot 流：`--pr-bot` + `risks: none` 选 0 席；具名 risk 追加 lens（1–2 席）；否则默认 `qc-specialist`。非空选择写 `{SDD_DIR}/review/qc-consolidated.md` + 主 plan summary。
 - **`Execution mode: inline`**：单席 `qc-specialist`（N=1）→ `{SDD_DIR}/review/qc.md` + `qc-consolidated.md`，或按 hotfix 路由跳过；`QC report path` 由 Assignment 具名指定（`N/A` 仅限显式 conversation-only review），coordinator 不代写报告。
 - **After `Request Changes` (default)**：targeted re-review 只派 raised blocking findings 的席位（N = 1–2），各席在当前波次 `## Revalidation` 原位更新（首波 `qcN.md`，full dual 新波次后为 `qcN-rev2.md`）。命名 → `mstar-artifacts/references/plan-files-and-reports.md` § QC 触发时机。
-- **Dual re-review**（仅显式 `--dual` override）：仅当两席都有受影响 findings；`full dual-review` 只表示席位数，不扩大范围，并用新波次文件名（`qcN-rev2.md`、`qc-consolidated-rev2.md`）保留首波。
+- **Dual re-review**（仅显式 `--dual`）：仅当两席都有受影响 findings；`full dual-review` 只表示席位数，不扩大范围，新波次文件（`qcN-rev2.md`、`qc-consolidated-rev2.md`）保留首波。
 
-> **Dispatch channel:** selected QC seats are read-only and settle in one round; channel, report routing, seat budget and wake discipline → `mstar-host/references/hosts/<host>.md`.
+> **Dispatch channel:** selected QC seats are read-only, one round; channel/report routing, seat budget and wake discipline → `mstar-host/references/hosts/<host>.md`.
 
 > **Engine check:** run `mstar review seats <assignment-file> [--mode sdd|inline|targeted] [--risks <list|none>] [--handoffs <list|none>] [--dual "<owner>: <reason>"] [--pr-bot] [--reviewers <role1,...>]` (engine `selectReview`, `executionModeToN`, `assertDualIdentity`) to resolve seats/lenses and assert dual identity. `--risks` is required for `sdd`; `none` records no assessed risks. On `fail`, fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
