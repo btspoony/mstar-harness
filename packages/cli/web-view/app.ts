@@ -1454,7 +1454,7 @@ function bindEvents(): void {
         state,
         pathname: window.location.pathname,
         force: true,
-        onUpdate: renderBundlePane,
+        onUpdate: () => renderStage(),
       });
       return;
     }
@@ -2157,7 +2157,7 @@ async function boot(): Promise<void> {
     void ensureBundleManifest({
       state,
       pathname: window.location.pathname,
-      onUpdate: renderBundlePane,
+      onUpdate: () => renderStage(),
     });
     const dOutcome = await loadDecisions();
     if (dOutcome.ok) {

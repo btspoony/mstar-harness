@@ -318,16 +318,16 @@ describe("embed shell and frame-ancestors CSP", () => {
     expect(fullDeeplink.body).toContain('data-ms-locked="1"');
   });
 
-  test("explicit frame-ancestors allowlist applies only to outer HTML while assets and sandbox keep their CSP", async () => {
+  test("explicit same-site frame-ancestors allowlist applies to outer HTML and sandbox while assets keep their CSP", async () => {
     const session = await openViewSession(running, {
       harnessDir: makeHarness(),
       port: 0,
       bind: "127.0.0.1",
       lang: "en",
       embed: "panel",
-      frameAncestors: ["https://host.example", "'self'"],
+      frameAncestors: ["http://127.0.0.1:3000", "'self'"],
     });
-    const expected = "frame-ancestors https://host.example 'self'";
+    const expected = "frame-ancestors http://127.0.0.1:3000 'self'";
     expect(String(session.shell.headers["content-security-policy"])).toContain(expected);
     expect(session.html).toContain('data-ms-embed="panel"');
 
@@ -339,7 +339,7 @@ describe("embed shell and frame-ancestors CSP", () => {
       expect(asset.status).toBe(200);
       const assetCsp = String(asset.headers["content-security-policy"]);
       expect(assetCsp).toContain("frame-ancestors 'none'");
-      expect(assetCsp).not.toContain("https://host.example");
+      expect(assetCsp).not.toContain("http://127.0.0.1:3000");
     }
 
     const packets = packetsOf(await sessionRequest(session, { path: "/api/packets" }));
@@ -352,9 +352,25 @@ describe("embed shell and frame-ancestors CSP", () => {
     expect(sandbox.status).toBe(200);
     const sandboxCsp = String(sandbox.headers["content-security-policy"]);
     expect(sandboxCsp).toContain("sandbox allow-scripts");
-    expect(sandboxCsp).toContain("frame-ancestors 'self'");
-    expect(sandboxCsp).not.toContain("https://host.example");
+    expect(sandboxCsp).toContain(expected);
     expect(sandboxCsp).not.toContain("frame-ancestors 'none'");
+  });
+
+  test("refuses cross-site frame-ancestors origins with same-site recovery", async () => {
+    const error = await startViewError({
+      harnessDir: makeHarness(),
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+      embed: "panel",
+      frameAncestors: ["https://host.example"],
+    });
+    expect(field(error, "code")).toBe("command.invalid-input");
+    expect(error.message).toContain("cross-site");
+    const recovery = String(field(error, "recovery"));
+    expect(recovery).toContain("same-site");
+    expect(recovery).toContain("SameSite=Lax");
+    expect(recovery).toContain("--frame-ancestors");
   });
 
   test("302 token exchange preserves the full query parameter", async () => {
@@ -472,6 +488,24 @@ describe("bundle scope conflicts", () => {
 });
 
 describe("artifact bundle mode", () => {
+  test("starts a bundle listener without an explicit harness directory", async () => {
+    const fixture = makeBundleFixture();
+    await withPrivateTmp(async (privateTmp) => {
+      const session = await openViewSession(running, {
+        port: 0,
+        bind: "127.0.0.1",
+        lang: "en",
+        bundle: fixture.bundlePath,
+      });
+      const packetsRes = await sessionRequest(session, { path: "/api/packets" });
+      expect(packetsRes.status).toBe(200);
+      const packetsBody = parseJson(packetsRes.body);
+      expect(field(packetsBody, "readOnly")).toBe(true);
+      expect(field(field(packetsBody, "scope") as Record<string, unknown>, "mode")).toBe("bundle");
+      expect(readdirSync(privateTmp)).toHaveLength(1);
+    });
+  });
+
   test("serves a verified bundle read-only, exposes its manifest, and removes the temp unpack dir on close", async () => {
     const fixture = makeBundleFixture();
     const harnessDir = makeHarness();

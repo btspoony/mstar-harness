@@ -79,6 +79,24 @@ export function parseFrameAncestors(raw: string): FrameAncestorsResult {
   return { ok: true, value: tokens.join(" ") };
 }
 
+/** Cross-site ancestors cannot send the SameSite=Lax session cookie; only same-site http origins can authenticate. */
+export function isSameSiteFrameAncestor(workbenchHost: string, origin: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:") return false;
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const bind = workbenchHost.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === bind) return true;
+  const isIp = (value: string) => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value) || value.includes(":");
+  if (isIp(host) || isIp(bind)) return false;
+  if (host === "localhost" || bind === "localhost" || host.endsWith(".localhost") || bind.endsWith(".localhost")) return false;
+  return host.endsWith(`.${bind}`) || bind.endsWith(`.${host}`);
+}
+
 export type OpenedArtifactBundle = {
   roots: ViewRoots;
   manifest: ArtifactManifest;
@@ -256,54 +274,8 @@ export type CollabIssuePage = Omit<DashboardViewData["issues"], "items"> & { ite
 export type CollabIssueDetail = DashboardViewData["issue-detail"];
 export type CollabMilestoneRead = DashboardViewData["milestones"];
 
-const ISSUE_PROVIDER_CONCURRENCY = 8;
-
-export type CollabIssueDetailReader = (harnessDir: string, id: string) => Promise<unknown>;
-
-const defaultIssueDetailReader: CollabIssueDetailReader = async (harnessDir, id) =>
-  (await readDashboardView({ context: { harnessDir }, view: "issue-detail", id })).data;
-
-function providerFromDetail(detail: unknown): string {
-  if (typeof detail !== "object" || detail === null) return "unknown";
-  const record = detail as { provider?: unknown; identity?: { provider?: unknown } };
-  const raw =
-    typeof record.provider === "string"
-      ? record.provider
-      : typeof record.identity?.provider === "string"
-        ? record.identity.provider
-        : "";
-  return raw.trim() || "unknown";
-}
-
-async function readIssueProvider(
-  harnessDir: string,
-  id: string,
-  readDetail: CollabIssueDetailReader,
-): Promise<string> {
-  try {
-    return providerFromDetail(await readDetail(harnessDir, id));
-  } catch {
-    return "unknown";
-  }
-}
-
-async function enrichIssueProviders(
-  harnessDir: string,
-  items: readonly IssueSummaryRow[],
-  readDetail: CollabIssueDetailReader,
-): Promise<CollabIssueListRow[]> {
-  const rows = new Array<CollabIssueListRow>(items.length);
-  let cursor = 0;
-  const worker = async (): Promise<void> => {
-    while (cursor < items.length) {
-      const index = cursor++;
-      const item = items[index];
-      if (item === undefined) continue;
-      rows[index] = { ...item, provider: await readIssueProvider(harnessDir, item.id, readDetail) };
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(ISSUE_PROVIDER_CONCURRENCY, items.length) }, worker));
-  return rows;
+function issueListRow(item: IssueSummaryRow): CollabIssueListRow {
+  return { ...item, provider: item.provider?.trim() || "unknown" };
 }
 
 /**
@@ -339,11 +311,10 @@ async function readCollab<T>(
 export function readCollabIssues(
   harnessDir: string,
   params: Record<string, string | undefined> = {},
-  readDetail: CollabIssueDetailReader = defaultIssueDetailReader,
 ): Promise<CollabReadResult<CollabIssuePage>> {
   return readCollab(harnessDir, async () => {
     const page = (await readDashboardView({ context: { harnessDir }, view: "issues", params })).data as DashboardViewData["issues"];
-    return { ...page, items: await enrichIssueProviders(harnessDir, page.items, readDetail) };
+    return { ...page, items: page.items.map(issueListRow) };
   });
 }
 

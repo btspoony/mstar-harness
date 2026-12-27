@@ -597,7 +597,7 @@ describe("embed chrome click delegation regression", () => {
       theme: "dark",
       locale: "zh",
       pathname: "/p/notes/2026-12-27/demo",
-      search: "?theme=dark&lang=zh",
+      search: "?theme=light&lang=en",
     });
     const href = /class="btn btn-sm embed-popout" href="([^"]+)"/.exec(html)?.[1]?.replace(/&amp;/g, "&");
     expect(href).toBeDefined();

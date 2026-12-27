@@ -55,7 +55,7 @@ export type CommandRequirement = Readonly<{
 export type CommandEffect = "read" | "validate" | "write" | "stdin" | "process" | "service" | "browser";
 
 export type StartViewRequest = Readonly<{
-  harnessDir: string;
+  harnessDir?: string;
   port: number;
   bind: string;
   lang?: "auto" | "zh" | "en";

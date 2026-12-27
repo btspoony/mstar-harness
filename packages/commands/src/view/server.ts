@@ -31,6 +31,7 @@ import { resolveBindAddress } from "./network.js";
 import {
   BUNDLE_SCOPE_CONFLICT_MESSAGE,
   BUNDLE_SCOPE_CONFLICT_RECOVERY,
+  isSameSiteFrameAncestor,
   openArtifactBundle,
   parseFrameAncestors,
   probeCollaboration,
@@ -243,10 +244,16 @@ const CLOSE_DRAIN_MS = 250;
 const WORKBENCH_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 const SANDBOX_CSP =
-  "sandbox allow-scripts; default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'self'";
+  "sandbox allow-scripts; default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'";
 
 function workbenchCsp(frameAncestors: string): string {
   return WORKBENCH_CSP.replace("frame-ancestors 'none'", `frame-ancestors ${frameAncestors}`);
+}
+
+function sandboxCsp(frameAncestors: string): string {
+  const tokens = frameAncestors.split(" ").filter((token) => token !== "'none'");
+  if (!tokens.includes("'self'")) tokens.push("'self'");
+  return `${SANDBOX_CSP}; frame-ancestors ${tokens.join(" ")}`;
 }
 
 function cookieNameFor(port: number): string {
@@ -416,7 +423,7 @@ type RequestContext = {
   roots: ViewRoots;
   readOnly: boolean;
   lang: StartViewOptions["lang"];
-  harnessDir: string;
+  harnessDir: string | undefined;
   embed: StartViewOptions["embed"];
   frameAncestors: string;
   bundleManifest: ArtifactManifest | undefined;
@@ -503,7 +510,7 @@ function handleSandbox(ctx: RequestContext): void {
     200,
     baseHeaders({
       "content-type": contentTypeFor(resolved.relPath),
-      "content-security-policy": SANDBOX_CSP,
+      "content-security-policy": sandboxCsp(ctx.frameAncestors),
       "content-length": String(bytes.length),
     }),
   );
@@ -590,7 +597,7 @@ async function handlePackets(ctx: RequestContext): Promise<void> {
           ...(ctx.bundleName !== undefined ? { bundleName: ctx.bundleName } : {}),
         }
       : { mode: "all" as const };
-  const collaboration = bundleMode ? false : await probeCollaboration(ctx.harnessDir);
+  const collaboration = bundleMode || ctx.harnessDir === undefined ? false : await probeCollaboration(ctx.harnessDir);
   const scoped = lockedRequestScope(ctx);
   const capabilities = {
     collaboration,
@@ -637,6 +644,16 @@ async function handleCollabRead(ctx: RequestContext, route: CollabRoute, id?: st
           ? COLLAB_MILESTONES_QUERY_RECOVERY
           : COLLAB_ISSUE_ID_RECOVERY;
     sendRefusal(res, makeRefusal(400, "view.invalid-query", url.pathname, invalid, recovery));
+    return;
+  }
+  if (ctx.harnessDir === undefined) {
+    if (route === "issues") {
+      sendJson(res, 200, { available: false, items: [], total: 0 });
+    } else if (route === "issue-detail") {
+      sendJson(res, 200, { available: false });
+    } else {
+      sendJson(res, 200, { available: false, milestones: [], issues: [], unassignedIssues: 0 });
+    }
     return;
   }
   if (route === "issues") {
@@ -802,7 +819,7 @@ function createViewHandler(
   hub: ViewEventHub,
   sseClients: Set<ServerResponse>,
   catalog: PacketCatalogCache,
-  harnessDir: string,
+  harnessDir: string | undefined,
   frameAncestors: string,
   bundleManifest: ArtifactManifest | undefined,
   bundleName: string | undefined,
@@ -1152,11 +1169,26 @@ function resolveFrameAncestorsCsp(options: StartViewOptions): string {
   return options.embed !== undefined ? "'self'" : "'none'";
 }
 
+const CROSS_SITE_FRAME_ANCESTORS_RECOVERY =
+  "Run mstar view serve --frame-ancestors 'self' or a comma-separated list of same-site http origins matching the workbench host (same scheme and host, any port); cross-site ancestors cannot send the SameSite=Lax session cookie, then restart the listener.";
+
+function assertSameSiteFrameAncestors(frameAncestors: string, bindHost: string): void {
+  for (const token of frameAncestors.split(" ")) {
+    if (token === "'self'" || token === "'none'") continue;
+    if (!isSameSiteFrameAncestor(bindHost, token)) {
+      throw Object.assign(
+        new Error(`frame-ancestors origin ${token} is cross-site to the workbench host and cannot authenticate with the SameSite=Lax session cookie`),
+        { code: "command.invalid-input", status: 400, recovery: CROSS_SITE_FRAME_ANCESTORS_RECOVERY },
+      );
+    }
+  }
+}
+
 /** Start the standalone review workbench HTTP server on the requested bind address. */
 export async function startView(options: StartViewOptions = {}): Promise<RunningView> {
-  const harnessDir = options.harnessDir !== undefined ? resolve(options.harnessDir) : resolveHarnessDir(process.cwd());
-  if (!harnessDir) {
-    throw new Error("harness dir not found; pass --harness <path> or run from a repository with .mstar");
+  const harnessDir = (options.harnessDir !== undefined ? resolve(options.harnessDir) : resolveHarnessDir(process.cwd())) ?? undefined;
+  if (!harnessDir && options.bundle === undefined) {
+    throw new Error("harness dir not found; pass --harness <path>, pass --bundle <path>, or run from a repository with .mstar");
   }
   if (options.bundle !== undefined && (options.target !== undefined || options.file !== undefined)) {
     throw Object.assign(new Error(BUNDLE_SCOPE_CONFLICT_MESSAGE), {
@@ -1169,7 +1201,7 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
     options.lang === "zh" || options.lang === "en"
       ? options.lang
       : resolveLanguagePreferences({
-          harnessDir,
+          ...(harnessDir !== undefined ? { harnessDir } : {}),
           explicitProcess: "auto",
           ...(options.userHome !== undefined ? { userHome: options.userHome } : {}),
           ...(options.env !== undefined ? { env: options.env } : {}),
@@ -1177,13 +1209,14 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
   const frameAncestors = resolveFrameAncestorsCsp(options);
   let bundle: OpenedArtifactBundle | undefined;
   try {
-    const resolvedBundlePath = options.bundle !== undefined ? resolve(options.bundle) : undefined;
-    bundle = resolvedBundlePath !== undefined ? openArtifactBundle(resolvedBundlePath) : undefined;
-    const bundleName = resolvedBundlePath !== undefined ? basename(resolvedBundlePath) : undefined;
-    const roots = bundle ? bundle.roots : resolveViewRoots(harnessDir);
     const bind = resolveBindAddress(options.bind, networkInterfaces());
     if (!bind.ok) throw new Error(`${bind.reason}; ${bind.recovery}`);
     const bindHost = bind.host;
+    assertSameSiteFrameAncestors(frameAncestors, bindHost);
+    const resolvedBundlePath = options.bundle !== undefined ? resolve(options.bundle) : undefined;
+    bundle = resolvedBundlePath !== undefined ? openArtifactBundle(resolvedBundlePath) : undefined;
+    const bundleName = resolvedBundlePath !== undefined ? basename(resolvedBundlePath) : undefined;
+    const roots = bundle ? bundle.roots : resolveViewRoots(harnessDir!);
     const secret = randomBytes(32).toString("hex");
     const initialCatalog = buildPacketCatalog(roots, secret);
     const preflight = selectViewTarget(initialCatalog, options.target, {

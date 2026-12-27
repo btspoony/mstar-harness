@@ -345,7 +345,7 @@ describe("collaboration routes over a real isolated store", () => {
     expect(field(milestonesBody, "unassignedIssues")).toBe(3);
   });
 
-  test("enriches list providers with bounded detail reads and per-item unknown fallback", async () => {
+  test("list providers come from the single issue page read without per-row detail reads", async () => {
     const workspace = await collabFixture("provider-enrich");
     for (let index = 4; index <= 12; index += 1) {
       const id = `issue-extra-${index}`;
@@ -359,33 +359,7 @@ describe("collaboration routes over a real isolated store", () => {
     if (!probe.available) throw new Error("expected available issues");
     expect(probe.data.items).toHaveLength(12);
     for (const item of probe.data.items) expect(item.provider).toBe("local");
-    const betaId = probe.data.items.find((item) => item.title === "Beta regression")?.id;
-    if (betaId === undefined) throw new Error("expected the Beta issue in the list");
-
-    let active = 0;
-    let maxActive = 0;
-    const seen: string[] = [];
-    const stub = async (_harnessDir: string, id: string): Promise<unknown> => {
-      seen.push(id);
-      active += 1;
-      maxActive = Math.max(maxActive, active);
-      await Promise.resolve();
-      active -= 1;
-      if (id === betaId) throw new Error("detail read failed");
-      return { provider: "local" };
-    };
-
-    const result = await readCollabIssues(workspace.harnessDir, {}, stub);
-    expect(result.available).toBe(true);
-    if (!result.available) throw new Error("expected available issues");
-    expect(seen).toHaveLength(12);
-    expect(maxActive).toBeGreaterThan(1);
-    expect(maxActive).toBeLessThanOrEqual(8);
-    expect(result.data.total).toBe(12);
-    expect(typeof result.data.storeRevision).toBe("number");
-    const providers = Object.fromEntries(result.data.items.map((item) => [item.id, item.provider]));
-    expect(providers[betaId]).toBe("unknown");
-    expect(Object.values(providers).filter((provider) => provider === "local")).toHaveLength(11);
+    expect(typeof probe.data.storeRevision).toBe("number");
   });
 
   test("degrade to available:false without leaking paths when the store is corrupt", async () => {

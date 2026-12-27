@@ -285,8 +285,12 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
     });
     return { ...envelope, recovery: BUNDLE_SCOPE_CONFLICT_RECOVERY } as CommandEnvelope<never>;
   }
-  const root = resolveHarnessFor(SERVE_ID, parsed.data.harness, context);
-  if (!root.ok) return root.envelope;
+  let root: { ok: true; harnessDir: string } | undefined;
+  if (parsed.data.bundle === undefined || parsed.data.harness !== undefined) {
+    const resolved = resolveHarnessFor(SERVE_ID, parsed.data.harness, context);
+    if (!resolved.ok) return resolved.envelope;
+    root = resolved;
+  }
 
   let frameAncestors: readonly string[] | undefined;
   if (parsed.data.frameAncestors !== undefined) {
@@ -309,7 +313,7 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
   if (effectiveLang === "auto") {
     try {
       effectiveLang = resolveLanguagePreferences({
-        harnessDir: root.harnessDir,
+        ...(root !== undefined ? { harnessDir: root.harnessDir } : {}),
         explicitProcess: "auto",
         userHome: localUserHome(),
         env: process.env,
@@ -330,7 +334,7 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
   }
 
   const request: StartViewRequest = {
-    harnessDir: root.harnessDir,
+    ...(root !== undefined ? { harnessDir: root.harnessDir } : {}),
     port: parsed.data.port,
     bind: parsed.data.bind,
     lang: effectiveLang,

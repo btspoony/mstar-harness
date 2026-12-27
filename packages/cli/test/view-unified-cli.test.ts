@@ -298,9 +298,9 @@ describe("view serve embed and frame-ancestors", () => {
       expect(existsSync(CLI_BUNDLE)).toBe(true);
       const sandbox = createSandbox("mstar-view-unified-cli-");
       makeHarness(sandbox);
-      const session = await startSession(sandbox, ["--embed=sidebar", "--frame-ancestors", "https://host.example,'self'"]);
+      const session = await startSession(sandbox, ["--embed=sidebar", "--frame-ancestors", "http://127.0.0.1:3000,'self'"]);
       try {
-        const expected = "frame-ancestors https://host.example 'self'";
+        const expected = "frame-ancestors http://127.0.0.1:3000 'self'";
         expect(session.shell).toContain('data-ms-embed="sidebar"');
         expect(session.shell).not.toContain("data-ms-locked");
         expect(session.shellCsp).toContain(expected);
@@ -320,7 +320,7 @@ describe("view serve embed and frame-ancestors", () => {
         expect(appRes.status).toBe(200);
         const appCsp = appRes.headers.get("content-security-policy") ?? "";
         expect(appCsp).toContain("frame-ancestors 'none'");
-        expect(appCsp).not.toContain("https://host.example");
+        expect(appCsp).not.toContain("http://127.0.0.1:3000");
 
         const packetsRes = await sessionRequest(session, "/api/packets");
         expect(packetsRes.status).toBe(200);
@@ -330,8 +330,7 @@ describe("view serve embed and frame-ancestors", () => {
         expect(sandboxRes.status).toBe(200);
         const sandboxCsp = sandboxRes.headers.get("content-security-policy") ?? "";
         expect(sandboxCsp).toContain("sandbox allow-scripts");
-        expect(sandboxCsp).toContain("frame-ancestors 'self'");
-        expect(sandboxCsp).not.toContain("https://host.example");
+        expect(sandboxCsp).toContain(expected);
         expect(sandboxCsp).not.toContain("frame-ancestors 'none'");
 
         const issuesRes = await sessionRequest(session, "/api/issues");
@@ -390,6 +389,38 @@ describe("view serve embed and frame-ancestors", () => {
 });
 
 describe("view serve artifact bundle mode", () => {
+  test(
+    "serves a portable bundle without --harness from a clean directory",
+    { timeout: 30_000 },
+    async () => {
+      const sandbox = createSandbox("mstar-view-unified-cli-");
+      const fixture = makeBundleFixture(sandbox, "owner-full");
+      const child = spawn(
+        NODE_BIN,
+        [CLI_BUNDLE, "view", "serve", "--bind", "127.0.0.1", "--port", "0", "--lang", "en", "--bundle", fixture.bundlePath],
+        { cwd: sandbox.base, env: childEnv(sandbox), stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let session: ViewSession | undefined;
+      try {
+        const url = await viewServeUrl(child);
+        session = await openSession(child, url);
+        const packetsRes = await sessionRequest(session, "/api/packets");
+        expect(packetsRes.status).toBe(200);
+        const packetsBody = (await packetsRes.json()) as { readOnly?: boolean; scope?: { mode?: string } };
+        expect(packetsBody.readOnly).toBe(true);
+        expect(packetsBody.scope?.mode).toBe("bundle");
+        const manifestRes = await sessionRequest(session, "/api/bundle");
+        expect(manifestRes.status).toBe(200);
+        expect(bundleTempDirs(sandbox)).toHaveLength(1);
+        expect(await stopSession(session)).toBe("130");
+      } finally {
+        if (session) await ensureStopped(session);
+        else if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }
+      expect(bundleTempDirs(sandbox)).toEqual([]);
+    },
+  );
+
   test(
     "serves owner-full and blind-verifier bundles read-only, exposes the manifest, and cleans its temp dir on close",
     { timeout: 45_000 },

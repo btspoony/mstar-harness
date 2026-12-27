@@ -126,11 +126,23 @@ export function createCollabLoader(deps: CollabLoaderDeps) {
     if (!force) {
       const cached = issuesPageCache.get(key);
       if (cached && state.issuesLoadedKey !== key) {
+        if (state.issuesLoading && loadingIssuesKey !== key) {
+          issuesFetchSeq += 1;
+          state.issuesLoading = false;
+          loadingIssuesKey = null;
+        }
         applyIssuePageToState(cached, true, key);
         if (state.navTab === "issues") deps.renderIssues?.();
         return;
       }
-      if (state.issuesLoaded && state.issuesLoadedKey === key) return;
+      if (state.issuesLoaded && state.issuesLoadedKey === key) {
+        if (state.issuesLoading && loadingIssuesKey !== key) {
+          issuesFetchSeq += 1;
+          state.issuesLoading = false;
+          loadingIssuesKey = null;
+        }
+        return;
+      }
       if (state.issuesLoading && loadingIssuesKey === key) return;
     }
 

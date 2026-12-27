@@ -610,6 +610,40 @@ describe("collaboration loader pagination, partial failures, and milestone jump"
     expect(visible).toHaveLength(linkedIds.length);
     expect(state.issuesAvailable).toBe(true);
   });
+
+  test("returning to a cached filter invalidates an in-flight request for another filter", async () => {
+    const state = loaderState(filtersOf({ disposition: "open" }));
+    const resolvedStarted = Promise.withResolvers<void>();
+    const releaseResolved = Promise.withResolvers<unknown>();
+    const fetchMock = async (params: { disposition?: string } = {}) => {
+      const matching = ISSUES.filter((item) => !params.disposition || item.disposition === params.disposition);
+      if (params.disposition === "resolved") {
+        resolvedStarted.resolve();
+        return await releaseResolved.promise;
+      }
+      return { ok: true as const, available: true as const, items: matching, total: matching.length, providerIssues: [] };
+    };
+    const loader = createCollabLoader({ state, getGateInput: () => gate, loadIssues: fetchMock });
+    await loader.ensureIssuesLoaded();
+    const openIds = ISSUES.filter((item) => item.disposition === "open").map((item) => item.id).sort();
+    expect(state.collabIssues.map((item) => item.id).sort()).toEqual(openIds);
+
+    state.issueFilters = filtersOf({ disposition: "resolved" });
+    const pending = loader.ensureIssuesLoaded();
+    await resolvedStarted.promise;
+    state.issueFilters = filtersOf({ disposition: "open" });
+    await loader.ensureIssuesLoaded();
+    releaseResolved.resolve({
+      ok: true as const,
+      available: true as const,
+      items: ISSUES.filter((item) => item.disposition === "resolved"),
+      total: ISSUES.filter((item) => item.disposition === "resolved").length,
+      providerIssues: [],
+    });
+    await pending;
+    expect(state.issuesLoading).toBe(false);
+    expect(state.collabIssues.map((item) => item.id).sort()).toEqual(openIds);
+  });
 });
 
 describe("collaboration API client GET and error normalization", () => {

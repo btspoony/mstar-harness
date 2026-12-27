@@ -214,7 +214,7 @@ describe("bundle CLI copy snippets and XSS escaping", () => {
     expect(buildBundleVerifyCommand("a'b")).toBe("mstar artifact verify 'a'\\''b'");
   });
 
-  test("app default inspector options pass server scope bundleName to CLI snippets, falling back honestly when absent", () => {
+  test("app default inspector options keep display bundleName separate and use the honest CLI placeholder", () => {
     const boot = parsePacketsResponse(200, true, {
       packets: [],
       readOnly: true,
@@ -225,9 +225,10 @@ describe("bundle CLI copy snippets and XSS escaping", () => {
     const appState = { scope: boot.scope, bundleLoading: false, bundleLoadError: null };
     const manifest = makeManifest();
     const html = renderBundleInspector(manifest, bundleInspectorOptionsFromState(appState, "en"));
-    expect(html).toContain(buildBundleVerifyCommand("packs/my candidate.mstar-bundle"));
-    expect(html).toContain(buildBundleServeCommand("packs/my candidate.mstar-bundle"));
-    expect(html).not.toContain('data-bundle-cli-placeholder="1"');
+    expect(html).toContain(esc(buildBundleVerifyCommand("<bundle-path>")));
+    expect(html).toContain(esc(buildBundleServeCommand("<bundle-path>")));
+    expect(html).toContain('data-bundle-cli-placeholder="1"');
+    expect(html).toContain(esc(dictionaries.en.bundlePathPlaceholderNote));
     expect(html).not.toContain(`${manifest.bundleId}.mstar-bundle`);
 
     const fallbackBoot = parsePacketsResponse(200, true, {

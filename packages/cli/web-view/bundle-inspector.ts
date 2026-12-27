@@ -39,9 +39,6 @@ export function bundleInspectorOptionsFromState(
     locked: state.lockedScope === true || state.scopeLocked === true,
     loading: state.bundleLoading === true,
     error: state.bundleLoadError ?? null,
-    ...(state.scope.mode === "bundle" && state.scope.bundleName
-      ? { bundlePath: state.scope.bundleName }
-      : {}),
   };
 }
 
