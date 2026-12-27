@@ -15,7 +15,6 @@ function isDirectory(target: string): boolean {
   return stat !== null && stat.isDirectory();
 }
 
-/** Walk up from `startDir` to the nearest directory holding a `.git` entry. */
 function checkoutRootOf(startDir: string): string | null {
   let dir = resolve(startDir);
   for (;;) {
@@ -49,11 +48,7 @@ function readCommonGitDir(gitDir: string): string | null {
   return content === "" ? null : resolve(gitDir, content);
 }
 
-/**
- * Main worktree root of a checkout marker found on disk: a `.git` directory
- * answers itself; a linked worktree's `.git` file points at `<gitdir>/commondir`
- * (or the enclosing `.git` directory) without spawning git.
- */
+// see packages/engine/src/domains/skill-draft/notes.ts — a `.git` directory answers itself; a linked worktree's `.git` file points at `<gitdir>/commondir` (or the enclosing `.git`) without spawning git.
 function mainWorktreeRootOf(checkoutRoot: string): string {
   const marker = join(checkoutRoot, ".git");
   const stat = lstatOrNull(marker);
