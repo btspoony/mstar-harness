@@ -665,6 +665,18 @@ describe("skill-draft.promote", () => {
     expect(statSync(path.join(target, "scripts", "run.sh")).mode & 0o777).toBe(0o755);
   });
 
+  test("promotes with a readable skill directory mode and keeps it on --force replacement", async () => {
+    const headings = ["Load Order", "Workflow", "Decision Rules", "Evidence", "References"];
+    const draft = path.join(tempRoot, "drafts", "mode-draft");
+    writeText(path.join(draft, "SKILL.md"), draftWith(headings).replace("name: handcrafted-draft", "name: mode-draft"));
+    const target = path.join(tempRoot, "promoted", "mode-target");
+    okData(await executeCommand("skill-draft.promote", { draft, target }, context()));
+    expect(statSync(target).mode & 0o777).toBe(0o755);
+    chmodSync(target, 0o750);
+    okData(await executeCommand("skill-draft.promote", { draft, target, force: true }, context()));
+    expect(statSync(target).mode & 0o777).toBe(0o750);
+  });
+
   test("keeps an existing target intact when a destination replacement cannot be staged", async () => {
     const headings = ["Load Order", "Workflow", "Decision Rules", "Evidence", "References"];
     const draft = path.join(tempRoot, "drafts", "atomic-draft");

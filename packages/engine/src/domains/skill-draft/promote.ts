@@ -165,6 +165,7 @@ export function promoteSkillDraft(input: { draftDir: string; targetDir: string; 
       );
     }
   }
+  const directoryMode = targetStat !== null && (targetStat.mode & 0o077) !== 0 ? targetStat.mode & 0o777 : 0o755;
   const parent = dirname(resolve(input.targetDir));
   let tempDir: string | null = null;
   let backupDir: string | null = null;
@@ -177,6 +178,7 @@ export function promoteSkillDraft(input: { draftDir: string; targetDir: string; 
       writeFileSync(destination, file.bytes);
       chmodSync(destination, file.mode);
     }
+    chmodSync(tempDir, directoryMode);
     if (targetStat !== null) {
       backupDir = join(parent, `.${basename(input.targetDir)}.old-${randomUUID()}`);
       renameSync(input.targetDir, backupDir);
