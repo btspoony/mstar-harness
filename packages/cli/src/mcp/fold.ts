@@ -64,7 +64,7 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
   workflow: "Workflow lifecycle: read status, resume (including recovery and adoption), close, clean up, evidence, config, delivery snapshot and note ledger.",
   issue: "Issue store: capture, triage, closure, links and tech-debt status.",
   milestone: "Repository milestones: add, update, assign issues and read rollups.",
-  "issue-sync": "Import native GitHub/Linear issues and milestones into the local read-only cache, plan one-step human-readable create/update/close payloads (optional artifact bundle pointer), and record confirmed remote write receipts.",
+  "issue-sync": "Import native GitHub/Linear issues and milestones into the local read-only cache, plan one-step human-readable create/update/close/reopen payloads (optional artifact bundle pointer), and record confirmed remote write receipts.",
   store: "CLI-only execution and collaboration store operator commands; run them through the mstar CLI.",
   sdd: "SDD task evidence: workspace, task briefs, review packages, check-context, checkpoint, resume and exec.",
   verify: "Independent verification runtime: initialize evidence state, build blind packets, record verdicts, resolve Steering Memos and inspect status.",

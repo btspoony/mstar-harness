@@ -1024,6 +1024,7 @@ export type IssueErrorCode =
   | "milestone.not-found"
   | "milestone.revision-conflict"
   | "milestone.terminal"
+  | "milestone.provider-managed"
   | "store.not-active"
   | "store.corrupt"
   | "store.operation-conflict";
@@ -2673,7 +2674,8 @@ export type MilestoneErrorCode =
   | "store.operation-conflict"
   | "milestone.invalid-transition"
   | "milestone.open-issues"
-  | "milestone.not-empty";
+  | "milestone.not-empty"
+  | "milestone.provider-managed";
 
 export class MilestoneError extends Error {
   readonly code: MilestoneErrorCode;

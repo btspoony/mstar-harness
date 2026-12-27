@@ -109,111 +109,17 @@ describe("launch-directory refusal renders from the registry in the shipped enve
   });
 });
 
-describe("non-repairable dispatch causes publish a typed terminal recovery (QC2 F-07)", () => {
-  // A remote.dispatch-refused cause a dispatch cannot lawfully retry must never publish
-  // observe + outbox-dispatch: that argv would refuse identically forever. Each cause below
-  // is a real fact set the engine publishes.
-  // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
-  const cases: ReadonlyArray<readonly [string, Record<string, unknown>, string]> = [
-    ["a settled no-change claim", { operationId: "op-1", settled_no_change: true, refused_verb: "outbox-dispatch" }, "remote-settled-no-change"],
-    ["an abandoned intent", { operationId: "op-2", state: "abandoned", refused_verb: "outbox-abandon" }, "remote-intent-abandoned"],
-    ["a confirmed intent", { operationId: "op-3", state: "confirmed", refused_verb: "outbox-abandon" }, "remote-intent-confirmed"],
-    ["a conflicted intent", { operationId: "op-4", state: "conflict", refused_verb: "outbox-abandon" }, "remote-intent-conflict"],
-    ["a batch item", { operationId: "op-5", reason: "batch-item", batchId: "b-1", refused_verb: "outbox-dispatch" }, "remote-batch-item"],
-    ["an absent reservation", { operationId: "op-6", reason: "reservation-absent", refused_verb: "outbox-dispatch" }, "remote-reservation-absent"],
-    ["a declined reservation", { operationId: "op-7", reason: "reservation-declined", refused_verb: "outbox-dispatch" }, "remote-reservation-declined"],
-    ["a confirmed reservation", { operationId: "op-8", reason: "reservation-confirmed", refused_verb: "outbox-dispatch" }, "remote-reservation-confirmed"],
-    ["a receipt on a never-dispatched intent", { operationId: "op-9", refused_verb: "outbox-receipt" }, "remote-verb-outbox-receipt"],
-    ["a reconciliation", { operationId: "op-10", refused_verb: "outbox-reconcile" }, "remote-verb-outbox-reconcile"],
-    // An ahead intent blocks every send until it is settled, so re-dispatching self-loops.
-    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (ahead/FIFO)
-    ["an ahead intent still enqueued", { operationId: "op-11", refused_verb: "outbox-dispatch", ahead: "op-11a", aheadState: "enqueued" }, "remote-ahead-enqueued"],
-    ["an ahead intent in conflict", { operationId: "op-12", refused_verb: "outbox-dispatch", ahead: "op-12a", aheadState: "conflict" }, "remote-ahead-conflict"],
-    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatch refusals) — every
-    // cause the engine actually emits with this code.
-    ["a draining selector", { operationId: "op-13", refused_verb: "outbox-dispatch", reason: "selector-draining" }, "remote-selector-draining"],
-    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (dispatchRemoteIntent) — a non-enqueued state reported by dispatch itself.
-    ["a confirmed intent met by dispatch", { operationId: "op-15", refused_verb: "outbox-dispatch", state: "confirmed" }, "remote-intent-confirmed"],
-    ["an already abandoned intent", { operationId: "op-16", refused_verb: "outbox-abandon", state: "abandoned" }, "remote-intent-abandoned"],
-    ["a migrate-dispatch refusal", { operationId: "op-17", refused_verb: "migrate-dispatch" }, "remote-verb-migrate-dispatch"],
-    ["a migrate-admit refusal", { operationId: "op-18", refused_verb: "migrate-admit" }, "remote-verb-migrate-admit"],
-    ["a migrate-receipt refusal", { operationId: "op-19", refused_verb: "migrate-receipt" }, "remote-verb-migrate-receipt"],
-    ["an unclassified cause", { operationId: "op-21", refused_verb: "outbox-dispatch", reason: "some-future-cause" }, "remote-dispatch-unclassified"],
-  ];
-
-  for (const [label, details, reason] of cases) {
-    test(`${label}: typed terminal, no argv, no self-loop`, () => {
-      expect(recoveryActionForStep({ intent: "remote.observe-dispatch" }, details)).toMatchObject({ kind: "terminal", reason });
-      expect(recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details)).toBeUndefined();
-    });
-  }
-
-  test("a moved provider base publishes the abandon repair, never observe + dispatch", () => {
-    // The observed head no longer matches the frozen base: recorded data a re-observe cannot
-    // revise. see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
-    const details = { operationId: "op-moved", refused_verb: "outbox-dispatch", base_unrecoverable: true, harness: "/abs/.mstar" };
-    expect(recoveryActionForStep({ intent: "remote.observe-dispatch" }, details)).toBeUndefined();
-    const argv = recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details);
-    expect(argv?.[0]).toContain("outbox-abandon");
-    expect(argv?.[0]).not.toContain("outbox-dispatch");
-  });
-
-  test("an unrecoverable frozen base publishes the abandon repair, never observe + dispatch", () => {
-    // The frozen request and its frozen parents are recorded data: a re-dispatch cannot
-    // repair them, and the engine's own sentence names abandonment as the lawful repair.
-    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
-    const details = {
-      operationId: "op-base", refused_verb: "outbox-dispatch", base_unrecoverable: true, harness: "/abs/.mstar",
-    };
-    expect(recoveryActionForStep({ intent: "remote.observe-dispatch" }, details)).toBeUndefined();
-    const argv = recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details);
-    expect(argv).toHaveLength(1);
-    expect(argv?.[0]?.slice(3, 6)).toEqual(["remote", "outbox-abandon", "--operation"]);
-    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch) — no dispatch step,
-    // so this failure cannot loop.
-    expect(argv?.[0]).not.toContain("outbox-dispatch");
-    expect(argv?.[0]).not.toContain("observe");
-  });
-
-  test("a malformed host observation is repaired by supplying one, not by dropping --input", () => {
-    // forkObservationOf refuses with the operation and `input_required`, so the recipe still
-    // publishes the dispatch step WITH --input for a reviewed intent.
-    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (forkObservationOf)
-    const details = {
-      operationId: "op-fork", refused_verb: "outbox-dispatch", reviewed_resolution: true, input_required: true,
-      harness: "/abs/.mstar",
-    };
-    const argv = recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details);
-    expect(argv?.map((one) => one[4])).toEqual(["observe", "outbox-dispatch"]);
-    expect(argv?.[1]).toContain("--input");
-  });
-
-  test("an unobserved adopt target publishes the abandon repair, never observe + dispatch", () => {
-    // assertDispatchBase marks the absent adopt target base_unrecoverable (collaboration-remote.ts:5673):
-    // no re-observation can observe a provider issue that is not there.
-    // see packages/engine/src/domains/collaboration/collaboration-remote.ts (assertDispatchBase)
-    const details = {
-      operationId: "op-adopt", refused_verb: "outbox-dispatch", base_unrecoverable: true, harness: "/abs/.mstar",
-    };
-    expect(recoveryActionForStep({ intent: "remote.observe-dispatch" }, details)).toBeUndefined();
-    const argv = recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details);
-    expect(argv?.[0]).toContain("outbox-abandon");
-    expect(argv?.[0]).not.toContain("outbox-dispatch");
-  });
-
-  test("a genuinely dispatchable cause still publishes observe + dispatch", () => {
-    // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch) — the engine emits
-    // requires_fresh_observation when the cached observation is missing or incomplete, which a
-    // fresh observation does repair.
-    const details = { operationId: "op-ok", refused_verb: "outbox-dispatch", requires_fresh_observation: true, harness: "/abs/.mstar" };
-    const argv = recoveryArgvForStep({ intent: "remote.observe-dispatch" }, details);
-    expect(argv?.map((one) => one[4])).toEqual(["observe", "outbox-dispatch"]);
+describe("surviving remote recovery rows", () => {
+  test("a stale observation is terminal guidance with no self-looping argv", () => {
+    expect(recoveryAction("collaboration.observation-stale", {})).toMatchObject({ kind: "terminal", reason: "observation-refresh-required" });
+    expect(recoveryArgv("collaboration.observation-stale", {})).toBeUndefined();
+    expect(renderRecovery("collaboration.observation-stale", {})).toContain("mstar store collaboration remote observe");
   });
 });
 
 describe("every remote verb publishes its own grammar (QC2 F-08)", () => {
-  // A global `--input` fallback is grammar-invalid for status (--harness only) and for
-  // the migrate verbs. Each verb in store.ts remoteVerbs must publish argv the live CLI accepts.
+  // A global `--input` fallback is grammar-invalid for status (--harness only).
+  // Each verb in store.ts remoteVerbs must publish argv the live CLI accepts.
   // see packages/commands/src/families/store.ts (remoteDefinition) and
   // scripts/lint-refusal-quality.ts (argvFailure) for the grammar.
   test("status publishes --harness, never --input", () => {
@@ -227,7 +133,7 @@ describe("every remote verb publishes its own grammar (QC2 F-08)", () => {
   test("each remote verb's argv passes the live CLI grammar", async () => {
     const { argvFailure, extractCliGrammar } = await import("../../../scripts/lint-refusal-quality");
     const grammar = extractCliGrammar();
-    for (const verb of ["status", "bind", "observe", "adopt-issue", "migrate-admit", "migrate-dispatch", "migrate-receipt"]) {
+    for (const verb of ["status", "bind", "observe"]) {
       for (const code of ["remote.scope-mismatch", "remote.input-invalid", "remote.denied"]) {
         const argv = recoveryArgv(code, {
           refused_verb: verb, refused_code: code, harness: "/abs/.mstar",
@@ -324,24 +230,11 @@ describe("cause selection keeps the producer's precise text (PM cause-scoping)",
 });
 
 describe("remote.retry-verb matches each verb's real grammar", () => {
-  test("per-verb operands follow outboxDefinition", () => {
-    const base = { refused_verb: "", operation: "op-1", input: "/tmp/in.json", reason: "why", harness: "/abs/.mstar" };
+  test("per-verb operands follow the surviving remote verbs", () => {
+    const base = { refused_verb: "", harness: "/abs/.mstar" };
     const argsOf = (verb: string) => (recoveryArgv("remote.input-invalid", { ...base, refused_verb: verb })?.[0] ?? []).slice(5);
-    expect(argsOf("outbox-pending")).toEqual(["--harness", "/abs/.mstar"]);
-    expect(argsOf("outbox-receipt")).toEqual(["--input", "<input>", "--harness", "/abs/.mstar"]);
-    expect(argsOf("outbox-reconcile")).toEqual(["--input", "<input>", "--harness", "/abs/.mstar"]);
-    expect(argsOf("outbox-receipt")).not.toContain("--operation");
-    expect(argsOf("outbox-reconcile")).not.toContain("--operation");
-    expect(argsOf("outbox-resolve")).toEqual(["--operation", "op-1", "--input", "<input>", "--harness", "/abs/.mstar"]);
-    expect(argsOf("outbox-abandon")).toEqual(["--operation", "op-1", "--reason", "why", "--harness", "/abs/.mstar"]);
-    expect(argsOf("outbox-dispatch")).toEqual(["--operation", "op-1", "--input", "<input>", "--harness", "/abs/.mstar"]);
-    expect(argsOf("outbox-show")).toEqual(["--operation", "op-1", "--harness", "/abs/.mstar"]);
+    expect(argsOf("status")).toEqual(["--harness", "/abs/.mstar"]);
     expect(argsOf("bind")).toEqual(["--input", "<input>", "--harness", "/abs/.mstar"]);
-  });
-  test("an unknown intent is terminal guidance with no self-looping argv", () => {
-    expect(recoveryArgv("remote.intent-not-found", { operation: "op-x", harness: "/abs/.mstar" })).toBeUndefined();
-    expect(recoveryAction("remote.intent-not-found", {})?.kind).toBe("terminal");
-    expect(renderRecovery("remote.intent-not-found", {})).toContain("outbox-pending");
-    expect(renderRecovery("remote.intent-not-found", {})).not.toContain("outbox-show --operation <operation-id> --harness");
+    expect(argsOf("observe")).toEqual(["--input", "<input>", "--harness", "/abs/.mstar"]);
   });
 });

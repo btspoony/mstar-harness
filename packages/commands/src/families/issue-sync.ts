@@ -540,7 +540,7 @@ async function runIngest(id: string, input: Input, invocation: InvocationContext
 export function getIssueSyncCommandDefinitions(): readonly CommandDefinition[] {
   const descriptions: Record<Verb, string> = {
     pending:
-      "Plan one-step create/update/close payloads for this repository's local issues against the bound GitHub or Linear repository. " +
+      "Plan one-step create/update/close/reopen payloads for this repository's local issues against the bound GitHub or Linear repository. " +
       "NOTHING IS SENT: mstar makes no network call, holds no credential and opens no socket. Run this first, then write each item " +
       "with your own GitHub or Linear tools and finish with `issue-sync apply`. Each item carries localId, action, externalId, title, " +
       "body (human-readable Markdown ending with the marker as its last line), marker, optional bundle pointer, and requestHash. " +

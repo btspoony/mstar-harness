@@ -7,6 +7,7 @@ import {
   markApplied,
   markFailed,
   markUnconfirmed,
+  markUnconfirmedCreate,
   planItem as openLedgerCycle,
   readItem,
   SyncError,
@@ -32,7 +33,7 @@ export type PushCandidate = {
   acceptance: string;
 };
 
-export type PushAction = "create" | "update" | "close";
+export type PushAction = "create" | "update" | "close" | "reopen";
 
 export type PushPlan = {
   localId: string;
@@ -107,11 +108,13 @@ export function planItem(db: StoreDb, context: PushContext, candidate: PushCandi
   const hash = requestHash({ title: candidate.title, body });
 
   const terminal = isTerminalDisposition(candidate.disposition) && externalId !== null;
-  const action: PushAction = terminal ? "close" : externalId !== null ? "update" : "create";
+  const remoteClosed = ledger?.pendingTarget === "close";
+  const action: PushAction =
+    externalId === null ? "create" : terminal ? "close" : remoteClosed ? "reopen" : "update";
   if (externalId !== null && ledger?.itemState === "applied" && ledger.lastRequestHash === hash) {
-    if (!terminal || ledger.pendingTarget === "close") {
-      return { outcome: "skipped", localId, reason: "unchanged" };
-    }
+    // see docs/specs/architecture/collaboration-authority.md — the last confirmed cycle's open/closed state is part of the comparison: reopening after a close is a real change.
+    const stateSettled = terminal ? remoteClosed : !remoteClosed;
+    if (stateSettled) return { outcome: "skipped", localId, reason: "unchanged" };
   }
   if (externalId === null && ledger?.itemState === "pending") {
     const replay = ledger.lastRequestHash === hash && ledger.pendingTarget === "create";
@@ -173,6 +176,11 @@ function recordOne(db: StoreDb, result: PushResult): PushOutcome {
     }
     if (result.outcome === "ambiguous") {
       if (ledger.externalId === null) {
+        markUnconfirmedCreate(db, {
+          direction: PUSH_DIRECTION,
+          localId,
+          operationId: "issue-sync:apply:" + localId + ":ambiguous-create:" + ledger.revision,
+        });
         return {
           localId,
           outcome: "unconfirmed",

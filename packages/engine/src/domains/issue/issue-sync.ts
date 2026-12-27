@@ -62,6 +62,7 @@ export type MarkItemInput = {
 
 export type MarkFailedInput = { direction: SyncDirection; localId: string; error: string; operationId: string };
 export type MarkUnconfirmedInput = { direction: SyncDirection; localId: string; operationId: string };
+export type MarkUnconfirmedCreateInput = { direction: SyncDirection; localId: string; operationId: string };
 export type AssociateItemInput = {
   localId: string;
   externalId: string;
@@ -269,9 +270,18 @@ function writePlan(
   const hash = requestHash("planItem", { bindingId, direction, localId, externalId, remoteUpdatedAt, requestHash: requestHashValue, target });
   const replayed = replayOrRefuse<SyncItem>(db, operationId, hash);
   if (replayed !== undefined) {
-    if (mode === "replay") return { claimed: false, item: replayed };
     const current = selectRow(db, bindingId, direction, localId);
-    if (current !== undefined && current.item_state === "pending") return { claimed: false, item: toItem(current) };
+    if (mode === "replay") {
+      // see docs/specs/architecture/collaboration-authority.md — replay only while the planned cycle is still pending unchanged; a refused, applied or superseded row opens a fresh cycle.
+      const sameCycle =
+        current !== undefined &&
+        current.item_state === "pending" &&
+        current.pending_target === target &&
+        current.last_request_hash === requestHashValue;
+      if (sameCycle) return { claimed: false, item: toItem(current) };
+    } else if (current !== undefined && current.item_state === "pending") {
+      return { claimed: false, item: toItem(current) };
+    }
   }
   requireLocalIssue(db, localId);
   const now = new Date().toISOString();
@@ -385,6 +395,37 @@ export function markUnconfirmed(db: StoreDb, input: MarkUnconfirmedInput): SyncI
     last_error: row.last_error,
     last_skip_reason: row.last_skip_reason,
     last_request_hash: null,
+  }, now);
+  const item = toItem(requireItem(selectRow(db, bindingId, direction, localId)));
+  recordOperation(db, operationId, hash, item, now);
+  return item;
+}
+
+/** Mark an ambiguous create without an external identity: keep its payload proof for drift checks, and stop pending from replaying another create. */
+export function markUnconfirmedCreate(db: StoreDb, input: MarkUnconfirmedCreateInput): SyncItem {
+  const bindingId = REPOSITORY_BINDING_ID;
+  const direction = requireDirection(input.direction);
+  const localId = requireNonblank("localId", input.localId);
+  const operationId = requireNonblank("operationId", input.operationId);
+  const hash = requestHash("markUnconfirmedCreate", { bindingId, direction, localId });
+  const replayed = replayOrRefuse<SyncItem>(db, operationId, hash);
+  if (replayed !== undefined) return replayed;
+  const now = new Date().toISOString();
+  const row = requireItem(selectRow(db, bindingId, direction, localId));
+  if (row.external_id !== null) {
+    throw new SyncError(
+      "sync.illegal-transition",
+      "this item already has a remote identity; use the ordinary ambiguous receipt so its payload proof is cleared without losing the identity",
+    );
+  }
+  casUpdate(db, { bindingId, direction, localId }, row.revision, {
+    item_state: "pending",
+    external_id: null,
+    last_remote_updated_at: row.last_remote_updated_at,
+    pending_target: "create-unconfirmed",
+    last_error: null,
+    last_skip_reason: null,
+    last_request_hash: row.last_request_hash,
   }, now);
   const item = toItem(requireItem(selectRow(db, bindingId, direction, localId)));
   recordOperation(db, operationId, hash, item, now);

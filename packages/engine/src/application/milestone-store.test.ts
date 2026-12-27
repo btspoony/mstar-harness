@@ -15,7 +15,7 @@ import {
   REMOTE_IDS,
   submission,
 } from "../remote-scope.fixture.js";
-import { addMilestone, MilestoneError, readMilestonesOn, updateMilestone } from "./issue-use-cases.js";
+import { addMilestone, assignIssueMilestone, MilestoneError, readMilestonesOn, removeMilestone, updateMilestone } from "./issue-use-cases.js";
 import { queryMilestoneNames, queryMilestones } from "./issue-use-cases.js";
 import type { StoreContext, StoreDb } from "../kernel/store-db.js";
 
@@ -179,6 +179,23 @@ describe("milestone store", () => {
     const own=await addMilestone(context,{name:"Own",effortSessions:null,ordinal:30},{operationId:crypto.randomUUID(),expectedStoreRevision:current});
     expect(readMilestonesOn(db,own.milestoneId).milestones).toHaveLength(1);
     expect(() => readMilestonesOn(db,"missing-milestone")).toThrow(expect.objectContaining({code:"milestone.not-found"}));
+  });
+  test("provider-backed milestones refuse ordinary local edits with actionable recovery", async () => {
+    db.prepare(
+      "insert into milestones(milestone_id,name,effort_sessions,status,ordinal,revision,created_at,updated_at,provider,external_id,url)" +
+        " values('ms-github-imported','Imported provider milestone',null,'active',999,1,'now','now','github','imported-1',null)",
+    ).run();
+    issue("I-PROVIDER-MILESTONE","open",null);
+    const issueRow = db.prepare("select revision from issues where id='I-PROVIDER-MILESTONE'").get() as { revision: number };
+    const issueRevision = issueRow.revision;
+    const current=revision();
+    await expect(updateMilestone(context,"ms-github-imported",{name:"Local rename"},{operationId:crypto.randomUUID(),expectedStoreRevision:current}))
+      .rejects.toMatchObject({code:"milestone.provider-managed",message:expect.stringContaining("mstar issue-sync ingest")});
+    await expect(removeMilestone(context,"ms-github-imported",{operationId:crypto.randomUUID(),expectedStoreRevision:current}))
+      .rejects.toMatchObject({code:"milestone.provider-managed"});
+    await expect(assignIssueMilestone(context,"I-PROVIDER-MILESTONE",{milestoneId:"ms-github-imported",reason:"local assign"},{operationId:crypto.randomUUID(),actor:"pm",expectedRevision:issueRevision,expectedStoreRevision:current}))
+      .rejects.toMatchObject({code:"milestone.provider-managed",message:expect.stringContaining("mstar issue-sync ingest")});
+    expect(db.prepare("select name from milestones where milestone_id='ms-github-imported'").get()).toEqual({name:"Imported provider milestone"});
   });
   test("milestone store: delivery counts its open issues inside its own mutation, never from a prior read", async () => {
     const current=revision();

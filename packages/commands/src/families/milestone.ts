@@ -64,6 +64,7 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
     : code === "store.operation-conflict" ? "Replay the original milestone request with the same --operation unchanged to receive its recorded receipt, or rerun it with a fresh --operation; inspect existing milestones with mstar milestone list."
     : code === "coordination.scope-mismatch" ? "Retry the original milestone command against the recorded harness and repository scope; inspect existing milestones with mstar milestone list --harness <root>, then retry with the matching harness."
     : code === "coordination.invalid-input" ? "Correct the milestone flags and values named by the refusal, then retry the original milestone command; inspect existing milestones with mstar milestone list."
+    : code === "milestone.provider-managed" ? "This milestone is a read-only cache row imported from GitHub or Linear, so local edits are refused. Edit it natively in GitHub or Linear and re-import with mstar issue-sync ingest --records <file|->; nothing was written."
     : code === "milestone.not-found" ? "List existing milestones with mstar milestone list, then retry the original milestone command with an observed milestone id."
     : code === "milestone.terminal" ? "Inspect the milestone state with mstar milestone status --id <milestone-id>, then set the required status with mstar milestone update --id <milestone-id> --status active --expect-store <store-revision> --operation <operation-id>."
     : code === "milestone.revision-conflict" ? id === "milestone.add"

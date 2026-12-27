@@ -267,24 +267,24 @@ describe("issue command family", () => {
     }
   });
 
-  test("remote effect-pending recovery routes by outbox state", () => {
+  test("remote effect-pending recovery routes to issue-sync ingest", () => {
     const op = "11111111-1111-4111-8111-111111111111";
-    const moveConflict = issueRecoveryFor("issue.move", "remote.effect-pending", "blocked", "issue-1", op, "conflict");
-    expect(moveConflict).toContain(`outbox-resolve --harness <abs> --operation ${op} --input <file>`);
-    expect(moveConflict).not.toContain("outbox-dispatch");
-    const moveUnconfirmed = issueRecoveryFor("issue.move", "remote.effect-pending", "blocked", "issue-1", op, "unconfirmed");
-    expect(moveUnconfirmed).toContain("outbox-reconcile --harness <abs> --input <file|->");
-    expect(moveUnconfirmed).not.toContain("outbox-dispatch");
-    const moveEnqueued = issueRecoveryFor("issue.move", "remote.effect-pending", "blocked", "issue-1", op, "enqueued");
-    expect(moveEnqueued).toContain("outbox-abandon");
-    expect(moveEnqueued).toContain("outbox-dispatch");
-    expect(issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1", op, "conflict")).toContain("outbox-resolve");
-    expect(issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1", op, "conflict")).not.toContain("outbox-dispatch");
-    expect(issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1", op, "unconfirmed")).toContain("outbox-reconcile");
-    expect(issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1", op, "unconfirmed")).not.toContain("outbox-dispatch");
-    expect(issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1", op, "enqueued")).toContain("outbox-show");
-    expect(String(milestoneFailure("milestone.add", Object.assign(new Error("blocked"), { code: "remote.effect-pending", details: { operationId: op, state: "conflict" } })).details?.recovery)).toContain("outbox-resolve");
-    expect(String(milestoneFailure("milestone.add", Object.assign(new Error("blocked"), { code: "remote.effect-pending", details: { operationId: op, state: "unconfirmed" } })).details?.recovery)).toContain("outbox-reconcile");
+    const moveRecovery = issueRecoveryFor("issue.move", "remote.effect-pending", "blocked", "issue-1", op, "conflict");
+    expect(moveRecovery).toContain(op);
+    expect(moveRecovery).toContain("mstar issue-sync ingest --records <file|->");
+    expect(moveRecovery).toContain("--operation-id");
+    expect(moveRecovery).not.toContain("outbox-");
+    const addRecovery = issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1", op, "conflict");
+    expect(addRecovery).toContain("mstar issue-sync ingest --records <file|->");
+    expect(addRecovery).toContain("same --operation-id");
+    expect(addRecovery).not.toContain("outbox-");
+    for (const state of ["conflict", "unconfirmed", "enqueued"]) {
+      const milestoneRecovery = String(
+        milestoneFailure("milestone.add", Object.assign(new Error("blocked"), { code: "remote.effect-pending", details: { operationId: op, state } })).details?.recovery,
+      );
+      expect(milestoneRecovery).toContain("mstar issue-sync ingest --records <file|->");
+      expect(milestoneRecovery).not.toContain("outbox-");
+    }
   });
 
   test("issue read commands omit and reject the retired project selector", () => {

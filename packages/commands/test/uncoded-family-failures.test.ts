@@ -28,7 +28,7 @@ afterEach(() => { uncodedFlag = false; });
 const PROBED: Record<string, readonly string[]> = {
   "@mstar-harness/engine/application": ["ensureCollaborationAuthority"],
   "@mstar-harness/engine/application/issue": ["listIssues"],
-  "@mstar-harness/engine/collaboration": ["findingsCleanupGate", "readPendingIntents"],
+  "@mstar-harness/engine/collaboration": ["findingsCleanupGate", "bindRepositoryBinding", "readRemoteStatus", "bindRemoteAuthority", "ingestRemoteObservation"],
   "@mstar-harness/engine/kernel": ["readRepoLinearBinding", "resolveProcessHarnessDir"],
   "@mstar-harness/engine/review-qc": ["prReviewSeatPrompt", "validateQcReport"],
   "@mstar-harness/engine/workflow": ["readExecutionAuthority", "readExecutionState"],
@@ -98,7 +98,13 @@ describe("uncoded throws reach the shared classifier from each family", () => {
   });
 
   test("store.collaboration.bind publishes the failure facts", async () => {
-    const { uncoded, aborted } = await run("store.collaboration.bind", { provider: "linear", remoteProject: "proj", operation: "00000000-0000-4000-8000-000000000001" });
+    const { uncoded, aborted } = await run("store.collaboration.bind", {
+      provider: "linear",
+      workspaceId: "11111111-1111-4111-8111-111111111111",
+      teamId: "22222222-2222-4222-8222-222222222222",
+      projectId: "33333333-3333-4333-8333-333333333333",
+      operation: "00000000-0000-4000-8000-000000000001",
+    });
     expect(uncoded).toMatchObject({ status: "error", code: "command.internal", ...facts });
     expect(aborted).toMatchObject({ status: "error", code: "command.cancelled", ...cancelled, message: "cancelled" });
   });
@@ -115,8 +121,8 @@ describe("uncoded throws reach the shared classifier from each family", () => {
     expect(aborted).toMatchObject({ status: "error", code: "command.cancelled", ...cancelled, message: "cancelled" });
   });
 
-  test("store.collaboration.remote.outbox-pending publishes the failure facts", async () => {
-    const { uncoded, aborted } = await run("store.collaboration.remote.outbox-pending", {});
+  test("store.collaboration.remote.status publishes the failure facts", async () => {
+    const { uncoded, aborted } = await run("store.collaboration.remote.status", {});
     expect(uncoded).toMatchObject({ status: "error", code: "command.internal", ...facts });
     expect(aborted).toMatchObject({ status: "error", code: "command.cancelled", ...cancelled, message: "cancelled" });
   });

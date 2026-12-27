@@ -111,6 +111,8 @@ export function issueRecoveryFor(id: string, code: string, message: string, issu
             ? "This checkout has no collaboration authority yet: run `mstar store init --harness <abs>` (with `mstar harness init` first when no harness root exists) for a fresh scope, or complete the reviewed `mstar store collaboration remote bind` or `mstar store collaboration restore --backup <abs-manifest>` flow, then retry the issue command."
             : code === "collaboration.mode-unavailable"
               ? "Edit the issue or milestone directly in GitHub or Linear and import it with `mstar issue-sync ingest --records <file|->`, or switch this checkout to local or mirror collaboration and retry the same verb."
+            : code === "milestone.provider-managed"
+              ? "This milestone is a read-only cache row imported from GitHub or Linear, so local edits are refused. Edit it natively in GitHub or Linear and re-import with `mstar issue-sync ingest --records <file|->`; nothing was written."
             : id !== "issue.reopen"
             ? code === "issue.scope-refused"
               ? "As an authorized actor, retry the same command after acquiring the required scope. Read its contract with " + schemaHintFor(id) + "."

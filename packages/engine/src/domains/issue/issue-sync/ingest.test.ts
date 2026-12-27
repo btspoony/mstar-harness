@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { resolveCollaborationLocation } from "../../../kernel/collaboration-identity.js";
 import { initializeCollaborationStore } from "../../../kernel/collaboration-store.js";
 import { busyTimeoutMs, connect, type StoreDb } from "../../../kernel/store-db.js";
-import { markApplied, planItem, readItem } from "../issue-sync.js";
+import { markApplied, planItem, readItem, SyncError } from "../issue-sync.js";
 import { ingestRecords } from "./ingest.js";
 import { encodeMarker } from "./marker.js";
 import { requestHash } from "./push.js";
@@ -193,6 +193,41 @@ describe("native issue cache import", () => {
     }
   });
 
+  test("an explicit provider that differs from the bound provider is refused before caching", async () => {
+    const { db, close } = await openedStore("cache-provider-mismatch");
+    try {
+      let thrown: unknown;
+      try {
+        ingestRecords(db, { provider: "github" }, [issueRecord("9001", { provider: "linear" })]);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(SyncError);
+      expect(thrown instanceof SyncError ? thrown.code : null).toBe("sync.invalid-input");
+      expect(cacheRow(db, "linear:9001")).toBeUndefined();
+      expect(cacheRow(db, "github:9001")).toBeUndefined();
+    } finally {
+      close();
+    }
+  });
+
+  test("an older record is ignored and an equal record does not bump the cached revision", async () => {
+    const { db, close } = await openedStore("cache-timestamps");
+    try {
+      ingestRecords(db, { provider: "github" }, [issueRecord("9001", { updatedAt: "2026-11-20T12:00:00.000Z" })]);
+      const current = cacheRow(db, "github:9001")!;
+      const older = ingestRecords(db, { provider: "github" }, [
+        issueRecord("9001", { title: "Stale title", updatedAt: "2026-11-19T12:00:00.000Z" }),
+      ]);
+      expect(older.cached).toEqual([]);
+      expect(cacheRow(db, "github:9001")).toMatchObject({ title: current.title, revision: current.revision });
+      ingestRecords(db, { provider: "github" }, [issueRecord("9001", { updatedAt: "2026-11-20T12:00:00.000Z" })]);
+      expect(cacheRow(db, "github:9001")?.revision).toBe(current.revision);
+    } finally {
+      close();
+    }
+  });
+
   test("a cache row never mutates a provider=local row on an identity collision", async () => {
     const { db, close } = await openedStore("cache-local-collision");
     try {
@@ -264,6 +299,43 @@ describe("marker association and drift", () => {
       expect(drift.drift).toHaveLength(1);
       expect(drift.drift[0]!.cause).toContain("differs from the payload mstar last confirmed");
       expect(db.prepare("select title from issues where id = 'I-000101'").get()).toEqual({ title: "Issue I-000101" });
+    } finally {
+      close();
+    }
+  });
+
+  test("a mismatching read reports drift and does not confirm the pending payload", async () => {
+    const { db, close } = await openedStore("pending-mismatch");
+    try {
+      addIssue(db, "I-000101");
+      const plannedBody = bodyFor("I-000101");
+      planItem(db, {
+        direction: "push",
+        localId: "I-000101",
+        externalId: null,
+        remoteUpdatedAt: null,
+        requestHash: requestHash({ title: "Issue I-000101", body: plannedBody }),
+        target: "create",
+        operationId: "plan-pending-mismatch",
+      });
+      const mismatched = ingestRecords(db, { provider: "github" }, [
+        issueRecord("9001", { title: "Different title", body: plannedBody, state: "open" }),
+      ]);
+      expect(mismatched.associated).toEqual([]);
+      expect(mismatched.drift).toHaveLength(1);
+      expect(readItem(db, { direction: "push", localId: "I-000101" })).toMatchObject({
+        itemState: "pending",
+        externalId: null,
+      });
+      const matched = ingestRecords(db, { provider: "github" }, [
+        issueRecord("9001", { title: "Issue I-000101", body: plannedBody, state: "open" }),
+      ]);
+      expect(matched.associated).toHaveLength(1);
+      expect(matched.drift).toEqual([]);
+      expect(readItem(db, { direction: "push", localId: "I-000101" })).toMatchObject({
+        itemState: "applied",
+        externalId: "9001",
+      });
     } finally {
       close();
     }
@@ -349,6 +421,12 @@ describe("native milestone import", () => {
         { milestone_id: "ms-linear-ms-3", name: "M3", status: "dropped", ordinal: 2, provider: "linear", external_id: "ms-3", url: null },
       ]);
       expect(cacheRow(db, "linear:LIN-9")?.milestone_id).toBe("ms-linear-ms-1");
+
+      const cleared = ingestRecords(db, { provider: "linear" }, [
+        issueRecord("LIN-9", { body: bodyFor("I-000101"), state: "open", updatedAt: "2026-11-20T12:00:00.000Z" }),
+      ]);
+      expect(cleared.cached).toHaveLength(1);
+      expect(cacheRow(db, "linear:LIN-9")?.milestone_id).toBeNull();
 
       const second = ingestRecords(db, { provider: "linear" }, [
         milestoneRecord("ms-2", { name: "M2 renamed", state: "closed", url: "https://linear.app/acme/milestone/ms-2" }),

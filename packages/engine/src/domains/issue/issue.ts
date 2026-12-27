@@ -1630,6 +1630,14 @@ function refusalWithDetails(code: IssueErrorCode, message: string, details: Reco
 
 // see packages/engine/src/kernel/contracts.ts — MoveReceipt re-exported above
 
+function providerMilestoneRefusal(milestoneId: string, provider: string): IssueError {
+  const where = provider === "github" ? "GitHub" : "Linear";
+  return new IssueError(
+    "milestone.provider-managed",
+    `Milestone ${milestoneId} is a read-only cache row imported from ${where}; edit its issue membership natively in ${where} and re-import it with \`mstar issue-sync ingest --records <file|->\`. Nothing was written.`,
+  );
+}
+
 /**
  * The milestone-assignment body on a caller-owned handle. The store CAS keeps
  * comparing the revision the caller planned against — the transaction's own
@@ -1663,12 +1671,18 @@ export function assignIssueMilestoneOn(
   }
   requireExpectedRevision(mutation, issue.revision);
   if (milestoneId !== null) {
-    const milestone = db.prepare("select status from milestones where milestone_id=?").get(milestoneId) as { status: string } | undefined;
+    const milestone = db.prepare("select status, provider from milestones where milestone_id=?").get(milestoneId) as
+      | { status: string; provider: string | null }
+      | undefined;
     if (!milestone) throw new IssueError("milestone.not-found", "Milestone does not exist");
+    if (milestone.provider !== null) throw providerMilestoneRefusal(milestoneId, milestone.provider);
     if (milestone.status === "delivered" || milestone.status === "dropped") throw new IssueError("milestone.terminal", "Reopen the target milestone before assigning an issue to it");
   }
   if (issue.milestone_id !== null) {
-    const current = db.prepare("select status from milestones where milestone_id=?").get(issue.milestone_id) as { status: string } | undefined;
+    const current = db.prepare("select status, provider from milestones where milestone_id=?").get(issue.milestone_id) as
+      | { status: string; provider: string | null }
+      | undefined;
+    if (current?.provider != null) throw providerMilestoneRefusal(issue.milestone_id, current.provider);
     if (current?.status === "delivered" || current?.status === "dropped") throw new IssueError("milestone.terminal", "Reopen the current milestone before moving or clearing its issue");
   }
   const at = nowRfc3339();

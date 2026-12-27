@@ -48,10 +48,10 @@ const OWNERS: Readonly<Record<string, readonly OwnerCase[]>> = {
     { file: "packages/cli/test/issue-cutover.test.ts", title: "status|bind|observe admit evidence, native detail is visible, and business writes refuse in the read-only cache" },
     { file: "packages/engine/src/kernel/collaboration-v14.test.ts", title: "a fresh v14 store initializes with the current schema and no retired tables" },
     { file: "packages/engine/src/kernel/collaboration-identity.test.ts", title: "a recorded remote binding makes selector absence a stale binding" },
-    { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "the GitHub Issues observation lifecycle runs with zero token, client, or outbound transport attempts" },
+    { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "the GitHub Issues remote lifecycle runs with zero token, client, or outbound transport attempts" },
   ],
   "3. Full round trip and adoption": [
-    { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "the bootstrap loop, observation refresh and remote-mode write refusal run with zero provider attempts" },
+    { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "the bootstrap loop, one observation and a remote write refusal run with zero provider attempts" },
   ],
   "4. Honest failures and recovery": [
     { file: "packages/engine/src/kernel/collaboration-identity.test.ts", title: "a malformed or foreign binding fails closed instead of being read as no remote binding" },
@@ -80,7 +80,7 @@ const OWNERS: Readonly<Record<string, readonly OwnerCase[]>> = {
     { file: "packages/cli/test/cross-authority-move.test.ts", title: "Unresolved relation visible" },
   ],
   "8. Provider isolation": [
-    { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "the bootstrap loop, observation refresh and remote-mode write refusal run with zero provider attempts" },
+    { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "the bootstrap loop, one observation and a remote write refusal run with zero provider attempts" },
     { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "changed remote modules reach no provider client, credential lookup or outbound transport" },
   ],
 };

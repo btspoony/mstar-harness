@@ -11,7 +11,7 @@ export type NativeIssueRecord = {
   state: string;
   updatedAt: string;
   labels?: string[];
-  milestoneId?: string;
+  milestoneId?: string | null;
 };
 
 export type NativeMilestoneRecord = {

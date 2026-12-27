@@ -163,7 +163,7 @@ describe("local issue batch", () => {
         operationId: `batch-move-freeze-${phase}`, role: "source", route: "local-remote", requestHash: `request-hash-${phase}`,
         issueRef: `mstar:issue:33333333-3333-4333-8333-33333333333${phaseIndex}`, sourceIssueId: issue.issueId, destinationIssueId: null,
         sourceAuthority: "github.com/acme/source", destinationAuthority: "github.com/acme/destination",
-        actor: "pm", reason: "fixture", phase, payloadJson: "{}", payloadDigest: "digest", stagedCounts: "{}",
+        actor: "pm", reason: "fixture", phase, payloadJson: "{}", stagedCounts: "{}",
         sourceStoreId: "store-one", sourceEpoch: 1, removedSyncRows: 0,
       });
       try {

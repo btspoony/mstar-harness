@@ -25,7 +25,17 @@ export type IngestReport = {
 
 export type IngestContext = { provider: SyncProvider };
 
-type CachedIssue = { id: string; provider: string; url: string | null; milestone_id: string | null };
+type CachedIssue = {
+  id: string;
+  provider: string;
+  url: string | null;
+  milestone_id: string | null;
+  title: string;
+  disposition: string;
+  impact: string;
+  acceptance: string;
+  updated_at: string;
+};
 
 function bodyTextOf(body: string, markerPresent: boolean): string {
   const normalized = body.replace(/\r\n/g, "\n").replace(/[ \t]+$/gm, "").replace(/\n+$/, "");
@@ -50,7 +60,7 @@ function withBundlePointer(acceptance: string, bundle: MarkerBundle | undefined)
 function cachedIssueOf(db: StoreDb, provider: SyncProvider, externalId: string): CachedIssue | undefined {
   return db
     .prepare(
-      "select id, provider, url, milestone_id from issues where identity_key = ? or (provider = ? and external_id = ?) limit 1",
+      "select id, provider, url, milestone_id, title, disposition, impact, acceptance, updated_at from issues where identity_key = ? or (provider = ? and external_id = ?) limit 1",
     )
     .get(provider + ":" + externalId, provider, externalId) as CachedIssue | undefined;
 }
@@ -60,7 +70,7 @@ function upsertCachedIssue(
   provider: SyncProvider,
   record: NativeIssueRecord,
   marker: MarkerFields | null,
-): { id: string; url: string | null } | null {
+): { id: string; url: string | null; stale: boolean } | null {
   const existing = cachedIssueOf(db, provider, record.externalId);
   if (existing !== undefined && existing.provider === "local") return null;
   const body = record.body ?? "";
@@ -70,18 +80,34 @@ function upsertCachedIssue(
   const disposition = dispositionOfState(record.state);
   const url = record.url?.trim() || existing?.url || null;
   const identityKey = provider + ":" + record.externalId;
-  let milestoneId = existing?.milestone_id ?? null;
-  if (record.milestoneId !== undefined && record.milestoneId !== "") {
+  let milestoneId: string | null = null;
+  if (record.milestoneId !== undefined && record.milestoneId !== null && record.milestoneId !== "") {
     const found = db
       .prepare("select milestone_id from milestones where provider = ? and external_id = ?")
       .get(provider, record.milestoneId) as { milestone_id: string } | undefined;
     milestoneId = found?.milestone_id ?? null;
   }
   if (existing !== undefined) {
+    const incomingAt = Date.parse(record.updatedAt);
+    const cachedAt = Date.parse(existing.updated_at);
+    if (!Number.isNaN(cachedAt) && incomingAt < cachedAt) return { id: existing.id, url: existing.url, stale: true };
+    const changed =
+      existing.title !== record.title ||
+      existing.disposition !== disposition ||
+      existing.impact !== sections.impact ||
+      existing.acceptance !== acceptance ||
+      existing.url !== url ||
+      existing.milestone_id !== milestoneId;
+    if (!changed) {
+      if (!Number.isNaN(incomingAt) && !Number.isNaN(cachedAt) && incomingAt > cachedAt) {
+        db.prepare("update issues set updated_at = ? where id = ?").run(record.updatedAt, existing.id);
+      }
+      return { id: existing.id, url, stale: false };
+    }
     db.prepare(
       "update issues set title = ?, disposition = ?, impact = ?, acceptance = ?, url = ?, updated_at = ?, milestone_id = ?, revision = revision + 1 where id = ?",
     ).run(record.title, disposition, sections.impact, acceptance, url, record.updatedAt, milestoneId, existing.id);
-    return { id: existing.id, url };
+    return { id: existing.id, url, stale: false };
   }
   const counter = db.prepare("select next_value as nextValue from issue_counter where id = 1").get() as { nextValue: number };
   const id = "I-" + String(counter.nextValue).padStart(6, "0");
@@ -104,7 +130,7 @@ function upsertCachedIssue(
     mintIssueRef(),
     milestoneId,
   );
-  return { id, url };
+  return { id, url, stale: false };
 }
 
 function uniqueMilestoneName(db: StoreDb, desired: string, excludeId: string, provider: SyncProvider, externalId: string): string {
@@ -126,28 +152,46 @@ function nextFreeOrdinal(db: StoreDb): number {
   }
 }
 
-function upsertMilestone(db: StoreDb, provider: SyncProvider, record: NativeMilestoneRecord): string {
+function upsertMilestone(
+  db: StoreDb,
+  provider: SyncProvider,
+  record: NativeMilestoneRecord,
+): { milestoneId: string; stale: boolean } {
   const derivedId = "ms-" + provider + "-" + record.externalId;
   const existing = db
     .prepare(
-      "select milestone_id, ordinal from milestones where milestone_id = ? or (provider = ? and external_id = ?) limit 1",
+      "select milestone_id, ordinal, name, status, url, updated_at from milestones where milestone_id = ? or (provider = ? and external_id = ?) limit 1",
     )
-    .get(derivedId, provider, record.externalId) as { milestone_id: string; ordinal: number } | undefined;
+    .get(derivedId, provider, record.externalId) as
+    | { milestone_id: string; ordinal: number; name: string; status: string; url: string | null; updated_at: string }
+    | undefined;
   const status = milestoneStatusOfState(record.state);
   const url = record.url?.trim() || null;
   if (existing !== undefined) {
+    const incomingAt = Date.parse(record.updatedAt);
+    const cachedAt = Date.parse(existing.updated_at);
+    if (!Number.isNaN(cachedAt) && incomingAt < cachedAt) {
+      return { milestoneId: existing.milestone_id, stale: true };
+    }
     const name = uniqueMilestoneName(db, record.name.trim(), existing.milestone_id, provider, record.externalId);
+    const changed = existing.name !== name || existing.status !== status || existing.url !== url;
+    if (!changed) {
+      if (!Number.isNaN(incomingAt) && !Number.isNaN(cachedAt) && incomingAt > cachedAt) {
+        db.prepare("update milestones set updated_at = ? where milestone_id = ?").run(record.updatedAt, existing.milestone_id);
+      }
+      return { milestoneId: existing.milestone_id, stale: false };
+    }
     db.prepare(
       "update milestones set name = ?, status = ?, url = ?, provider = ?, external_id = ?, updated_at = ?, revision = revision + 1 where milestone_id = ?",
     ).run(name, status, url, provider, record.externalId, record.updatedAt, existing.milestone_id);
-    return existing.milestone_id;
+    return { milestoneId: existing.milestone_id, stale: false };
   }
   const name = uniqueMilestoneName(db, record.name.trim(), derivedId, provider, record.externalId);
   db.prepare(
     "insert into milestones(milestone_id, name, effort_sessions, status, ordinal, revision, created_at, updated_at, provider, external_id, url)" +
       " values (?, ?, null, ?, ?, 1, ?, ?, ?, ?, ?)",
   ).run(derivedId, name, status, nextFreeOrdinal(db), record.updatedAt, record.updatedAt, provider, record.externalId, url);
-  return derivedId;
+  return { milestoneId: derivedId, stale: false };
 }
 
 function associateMarker(
@@ -206,6 +250,16 @@ function associateMarker(
     return;
   }
   const priorHash = ledger?.lastRequestHash ?? null;
+  // see docs/specs/architecture/collaboration-authority.md — compare the imported payload before confirming a pending row: a mismatching read is drift, never proof of delivery.
+  if (priorHash !== null && priorHash !== requestHash({ title: record.title, body: record.body ?? "" })) {
+    report.drift.push({
+      ...entry,
+      cause:
+        "the remote record differs from the payload mstar last confirmed for this local issue; nothing was rewritten locally. " +
+        "If the local issue changed, run `mstar issue-sync pending` and apply the new payload; if the remote changed, correct it in the remote provider or converge it with `mstar issue-sync pending`",
+    });
+    return;
+  }
   try {
     associateItem(db, {
       localId: marker.localId,
@@ -219,15 +273,6 @@ function associateMarker(
     report.drift.push({ ...entry, cause: error.message });
     return;
   }
-  if (priorHash !== null && priorHash !== requestHash({ title: record.title, body: record.body ?? "" })) {
-    report.drift.push({
-      ...entry,
-      cause:
-        "the remote record differs from the payload mstar last confirmed for this local issue; nothing was rewritten locally. " +
-        "If the local issue changed, run `mstar issue-sync pending` and apply the new payload; if the remote changed, correct it in the remote provider or converge it with `mstar issue-sync pending`",
-    });
-    return;
-  }
   report.associated.push(entry);
 }
 
@@ -239,20 +284,29 @@ export function ingestRecords(
 ): IngestReport {
   const report: IngestReport = { associated: [], cached: [], milestones: [], drift: [], unmanaged: [] };
   for (const record of records) {
+    if (record.provider !== undefined && record.provider !== context.provider) {
+      throw new SyncError(
+        "sync.invalid-input",
+        "record provider " + JSON.stringify(record.provider) + " differs from the bound provider " +
+          JSON.stringify(context.provider) + "; nothing was imported. Send records from the bound provider only",
+      );
+    }
+  }
+  const provider = context.provider;
+  for (const record of records) {
     if (record.kind === "milestone") {
-      const provider = record.provider ?? context.provider;
-      const milestoneId = upsertMilestone(db, provider, record);
+      const upserted = upsertMilestone(db, provider, record);
+      if (upserted.stale) continue;
       report.milestones.push({
         localId: null,
         externalId: record.externalId,
-        milestoneId,
+        milestoneId: upserted.milestoneId,
         ...(record.url?.trim() ? { url: record.url.trim() } : {}),
       });
     }
   }
   for (const record of records) {
     if (record.kind === "milestone") continue;
-    const provider = record.provider ?? context.provider;
     const marker = decodeMarker(record.body ?? "");
     const cached = upsertCachedIssue(db, provider, record, marker);
     const url = cached?.url ?? (record.url?.trim() || null);
@@ -267,6 +321,7 @@ export function ingestRecords(
       });
       continue;
     }
+    if (cached.stale) continue;
     report.cached.push({
       localId: cached.id,
       externalId: record.externalId,

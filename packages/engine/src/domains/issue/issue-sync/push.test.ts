@@ -234,6 +234,88 @@ describe("planItem", () => {
       close();
     }
   });
+
+  test("an ambiguous create skips pending unchanged until ingest establishes identity", async () => {
+    const { db, close } = await openedStore("plan-ambiguous-create");
+    try {
+      addIssue(db, "I-000901");
+      const first = plan(db, context(), "I-000901");
+      const outcomes = recordResults(db, [{ localId: "I-000901", outcome: "ambiguous", cause: "timeout" }]);
+      expect(outcomes[0]).toMatchObject({ outcome: "unconfirmed", externalId: null });
+      expect(planItem(db, context(), candidate(db, "I-000901"))).toEqual({
+        outcome: "skipped",
+        localId: "I-000901",
+        reason: "unconfirmed-create",
+      });
+      expect(row(db, "I-000901")).toMatchObject({ itemState: "pending", externalId: null });
+      expect(row(db, "I-000901")?.lastRequestHash).toBe(first.requestHash);
+    } finally {
+      close();
+    }
+  });
+
+  test("a refused plan returns the row to pending on the next pending", async () => {
+    const { db, close } = await openedStore("plan-refused-retry");
+    try {
+      addIssue(db, "I-000901");
+      const first = plan(db, context(), "I-000901");
+      recordResults(db, [{ localId: "I-000901", outcome: "refused", cause: "permission denied" }]);
+      expect(row(db, "I-000901")).toMatchObject({ itemState: "failed" });
+      const retried = plan(db, context(), "I-000901");
+      expect(retried).toMatchObject({ action: "create", requestHash: first.requestHash });
+      expect(row(db, "I-000901")).toMatchObject({ itemState: "pending", lastError: null });
+    } finally {
+      close();
+    }
+  });
+
+  test("reopening a confirmed close plans a reopen, then settles unchanged", async () => {
+    const { db, close } = await openedStore("plan-reopen");
+    try {
+      addIssue(db, "I-000901");
+      plan(db, context(), "I-000901");
+      recordResults(db, [{ localId: "I-000901", outcome: "confirmed", externalId: "GH-1" }]);
+      db.prepare("update issues set disposition = 'resolved' where id = 'I-000901'").run();
+      expect(plan(db, context(), "I-000901")).toMatchObject({ action: "close" });
+      recordResults(db, [{ localId: "I-000901", outcome: "confirmed", externalId: "GH-1" }]);
+      db.prepare("update issues set disposition = 'open' where id = 'I-000901'").run();
+      expect(plan(db, context(), "I-000901")).toMatchObject({ action: "reopen", externalId: "GH-1" });
+      recordResults(db, [{ localId: "I-000901", outcome: "confirmed", externalId: "GH-1" }]);
+      expect(planItem(db, context(), candidate(db, "I-000901"))).toEqual({
+        outcome: "skipped",
+        localId: "I-000901",
+        reason: "unchanged",
+      });
+    } finally {
+      close();
+    }
+  });
+
+  test("changing back to an earlier confirmed payload plans a fresh update instead of replaying its old receipt", async () => {
+    const { db, close } = await openedStore("plan-cycle-reuse");
+    try {
+      addIssue(db, "I-000901");
+      const original = plan(db, context(), "I-000901");
+      recordResults(db, [{ localId: "I-000901", outcome: "confirmed", externalId: "GH-1" }]);
+      db.prepare("update issues set title = 'Intermediate' where id = 'I-000901'").run();
+      const intermediate = plan(db, context(), "I-000901");
+      recordResults(db, [{ localId: "I-000901", outcome: "confirmed", externalId: "GH-1" }]);
+      db.prepare("update issues set title = ? where id = 'I-000901'").run(original.title);
+      const back = plan(db, context(), "I-000901");
+      expect(back.action).toBe("update");
+      expect(back.requestHash).not.toBe(intermediate.requestHash);
+      expect(row(db, "I-000901")).toMatchObject({ itemState: "pending", lastRequestHash: back.requestHash });
+      recordResults(db, [{ localId: "I-000901", outcome: "confirmed", externalId: "GH-1" }]);
+      expect(row(db, "I-000901")?.lastRequestHash).toBe(back.requestHash);
+      expect(planItem(db, context(), candidate(db, "I-000901"))).toEqual({
+        outcome: "skipped",
+        localId: "I-000901",
+        reason: "unchanged",
+      });
+    } finally {
+      close();
+    }
+  });
 });
 
 describe("recordResults", () => {
