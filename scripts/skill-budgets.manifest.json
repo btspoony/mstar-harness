@@ -213,6 +213,7 @@
   { "file": "skills/mstar-skill-authoring/references/command-entries/codebase-skills-improve.md", "maxLines": 24, "maxChars": 2200 },
   { "file": "skills/mstar-skill-authoring/references/context-economy.md", "maxLines": 22, "maxChars": 2550 },
   { "file": "skills/mstar-skill-authoring/references/direct/agent-text-ablation.md", "maxLines": 50, "maxChars": 3950 },
+  { "file": "skills/mstar-skill-authoring/references/prompt-to-skill-drafts.md", "maxLines": 40, "maxChars": 5150 },
   { "file": "skills/mstar-skill-authoring/references/regression-fixation.md", "maxLines": 50, "maxChars": 1850 },
   { "file": "skills/mstar-skill-authoring/references/skillsbench-authoring.md", "maxLines": 80, "maxChars": 4900 },
   { "file": "skills/mstar-solution-options/SKILL.md", "maxLines": 60, "maxChars": 8750, "maxLineChars": 1550 },
