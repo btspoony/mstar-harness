@@ -754,7 +754,7 @@ describe("offline purity and CSS token contrast contracts", () => {
     expect(block).toContain("var(--ms-");
     expect(block).not.toMatch(/color:\s*(?!var\(--ms-)[a-z#]/i);
 
-    const tokens = readFileSync(path.resolve(webViewDir, "../../ui/src/styles/tokens.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const tokens = readFileSync(path.resolve(webViewDir, "../../../design-system/tokens.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const parseVars = (selector: string) => {
       const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const re = new RegExp(`(?:^|})\\s*${escaped}\\s*\\{([^}]*)\\}`, "g");

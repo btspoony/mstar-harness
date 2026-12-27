@@ -34,7 +34,7 @@ import {
 import type { AppState, DecisionItem, PacketItem, Receipt } from "./types";
 
 const webViewDir = import.meta.dir;
-const tokensPath = path.resolve(webViewDir, "../../ui/src/styles/tokens.css");
+const tokensPath = path.resolve(webViewDir, "../../../design-system/tokens.css");
 
 function stripCssComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, "");
