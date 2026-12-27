@@ -765,6 +765,7 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "verify.doctor": "root",
   "verify.journey": "root",
   "audit.report": "root",
+  "audit.drift": "root",
   "audit.scan": "none",
   "audit.validate": "none",
   "roles.dispatch": "none",
