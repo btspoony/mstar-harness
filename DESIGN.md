@@ -332,10 +332,12 @@ rules that use them.
   components at **720px** (its push default) and **400px** (dragged narrow). Same tree,
   different container, no second implementation.
 
-- The unified `mstar view` workbench and the dsh host share **three collaboration destinations**:
-  `Overview`, `Issues`, and `Milestones` (plus the `IssueDetail` record view). Execution
-  views (`Runtime`, `Workflows`, `WorkflowDetail`, `Iterations`, `IterationDetail`, and
-  `Focus`) are retired and removed from the prototype and navigation bars.
+- The `mstar view` workbench and the dsh host share **two read-only collaboration panels**:
+  `Issues` and `Milestones`, backed by `/api/issues`, `/api/issues/<id>`, and
+  `/api/milestones` (issue detail loads inline through `/api/issues/<id>`). The engine
+  `overview` and `issue-flow` reads are engine API reads, not `mstar view` serve routes.
+  Execution views (`Runtime`, `Workflows`, `WorkflowDetail`, `Iterations`, `IterationDetail`,
+  and `Focus`) are retired and removed from the prototype and navigation bars.
 
 ### Narrow list treatment (the prototype is silent here)
 
