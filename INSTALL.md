@@ -40,6 +40,13 @@ node node_modules/@mstar-harness/cli/dist/mstar-harness.js init
 
 `init` reads and writes no `.gitignore`: host-specific install paths (`.cursor/plugins/morning-star-harness`, `.codex/agents/*.toml`, `.agents/skills/<name>`, `.zcode/plugin-checkout`) stay untracked until you ignore them yourself. Add the entries you want by hand, or run `npx @mstar-harness/cli harness init` to create the harness tree and append the canonical `.mstar/` snippet.
 
+`init` also accepts `--level core|full` (default `core`, listed in `init --help`) for skill exposure level. `core` exposes 18 skills: the 9 core entry skills (`orche`, `pm`, `pm-iteration`, `mgr`, `drt`, `mstar-prepare`, `mstar-verification`, `mstar-coding-behavior`, `mstar-harness-core`) and the 9 curated companion skills (`bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`). `--level full` exposes all 46 bundled skill directories in `skills/` (those 18 plus 28 `mstar-*` topic skills). Full-only topic skills remain package-readable in either tier.
+
+Hosts apply the level as follows:
+- `omp` registers the plugin's `skills-full` directory in project `.omp/settings.json` `skills.customDirectories` under `--level full` and removes it again under `--level core` (`core` keeps the entry unchanged when no settings file exists). It never writes global `~/.omp` settings.
+- `opencode` resolves core-tier skills under `harness-skills/` and full-only skills under `harness-skills-full/`; `init` prints the hint that `opencode-v2` reads `MSTAR_SKILL_LEVEL=full` for explicit full selection.
+- Other CLI targets (`cursor`, `codex`, `dsh`, `kimi`, `zcode`, `agy`) record `--level full` in `init` notes and keep their plugin skill mirror. The dsh plugin's `harness-skills/` mirror already contains the whole `skills/` tree, so `--level` does not split what dsh mounts.
+
 The native command installs the plugin only and bypasses this CLI entirely — use it when `init` is blocked. Run `npx @mstar-harness/cli@latest init …` when the CLI that runs must itself be the newest release. The published binary is `mstar-harness`; the short alias `mstar` exists only where this package is installed, and an unrelated npm package claims the same name — use the long form when in doubt.
 
 ### OpenCode
@@ -613,6 +620,46 @@ Point any Agent Plugins v1 conformant client at that directory: root `plugin.jso
 npx @mstar-harness/cli host plugin --root ~/.mstar/harness
 ```
 
+## Repo-local readiness and Git hooks
+
+`@mstar-harness/cli setup` is the installer-layer readiness and Git hook entry of `@mstar-harness/cli`, outside the canonical command registry (`schema` does not list it). Run the `setup` verb of that package's CLI through `npx` or an installed binary, and read `@mstar-harness/cli setup --help` as its flag authority. It never writes global host configuration and never writes global Git config: the only Git config it changes is the repository-local `core.hooksPath`.
+
+### Readiness report and flags
+
+Every run that reaches the readiness report prints one JSON readiness report with `level`, `ready`, `repoRoot`, `hosts` (detected host list and per-host detection records), `hooks` (hook status plus the action taken), `skills` (`level` and the sorted `exposed` skill names for that level), and a `checks` array whose entries carry `status` (`pass`, `fail`, or `missing`), `detail`, and `nextStep`. The checks cover:
+
+- **Git root** (`git-root`): resolves the repository root with Git. Outside a Git repository, readiness is not complete and the remaining repository checks report `missing` with creation steps.
+- **Detected hosts** (`hosts`): probes host binaries and host markers in the repository and home directory. Under `--level full` an extra `host` check also requires at least one supported host to be detected for `ready` to be `true`; under default `core` detection is reported without gating readiness on it.
+- **Harness files** (`mstar-dir`, `mstarc`): checks that `.mstar/` is a directory and `.mstarc` is a regular file.
+- **Ignore coverage** (`gitignore-mstar`): checks Git's effective ignore rules with `git check-ignore` so `.mstar/` and its contents (including negation-pattern probes) are ignored, naming an uncovered probe when coverage fails.
+- **Hook state** (`git-hooks`): checks that `core.hooksPath` resolves to `.mstar/hooks` and that both `pre-commit` and `pre-push` are present and executable, reporting the `core.hooksPath` value and its source (`local`, `global`, or unset).
+
+By default, running `@mstar-harness/cli setup` without flags installs the Git hooks into `.mstar/hooks/` (unless a check or `--no-hooks` flag suppresses writes). Flags:
+
+| Flag | Behavior |
+| --- | --- |
+| `--level core\|full` | Readiness and skill-report level, default `core`. Selects the 18 `core` skills or all 46 catalog skills in `skills.exposed`; `full` also adds the supported-host readiness check. It does not change which skills a host loads. Invalid values exit with code `2`. |
+| `--hooks` | Install the repo-local Git hooks into `.mstar/hooks` (already the default write behavior). |
+| `--no-hooks` | Do not install or change Git hooks. Report readiness and current hook status only. |
+| `--check` | Read-only readiness and hook status check. Writes no hooks and changes no Git config; emits deterministic JSON and exits `1` when `ready` is `false` or a hook error occurred. |
+| `--ci` | Read-only CI readiness check with the same write-free and exit-`1` behavior as `--check`. |
+| `--dry-run` | Preview install or uninstall hook actions (`would-install` / `would-uninstall`) and readiness without writing hooks or Git config. Exits `0` unless a hook preview error occurred, unless combined with `--check` or `--ci`. |
+| `--uninstall-hooks` | Remove mstar-owned hook scripts and the hook state file from `.mstar/hooks/`, then restore the previous repo-local `core.hooksPath` or unset the repo-local override so an earlier global or default hooks directory applies again. Leave unowned files alone. |
+
+Real hook install and uninstall failures (without `--dry-run`, `--check`, or `--ci`) throw instead of setting `hooks.error`. The CLI prints `Setup failed: <message>` to stderr and exits with code `1`, with no JSON readiness report on stdout. Only `--dry-run` and the read-only `--check` and `--ci` paths catch hook errors into `hooks.error` in the JSON report. A report with `hooks.error` exits `1`; `--check` and `--ci` also exit `1` when `ready` is `false`.
+
+### Git hooks behavior, chaining, and escapes
+
+Hooks are host-agnostic POSIX shell scripts: Git runs them on `git commit` and `git push` regardless of which agent host (if any) drives the repository. Install writes executable `pre-commit` and `pre-push` scripts into `.mstar/hooks/` for every worktree of the repository and sets repository-local `core.hooksPath` to `.mstar/hooks`. Symlinked hook directories, state files, and script destinations are refused rather than followed on install and uninstall. `--uninstall-hooks` refuses when global `core.hooksPath` resolves to `.mstar/hooks` because uninstall never modifies global Git config. Install records and chains a custom global `core.hooksPath` instead of refusing it.
+
+- **`pre-commit`** blocks two classes and prints a recovery line for each refusal:
+  - A commit directly on the default branch (branch of `refs/remotes/origin/HEAD` when set, else `main` if current or present, else `master` if current or present, else `main`). Override for one commit with `MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1`.
+  - Staged changes to a locked path from `MSTAR_LOCKED_PATHS` (comma, space, or colon separated) or `.mstar/locked-paths.json`, and staged changes to `.mstar/locked-paths.json` itself (tamper-lock self-protection). Entries covered by a valid `unlocked_records` record in the manifest pass; an invalid working-tree manifest schema fails closed and tells you to repair it. Recovery suggests unstaging (`git restore --staged <path>`), `mstar verify unlock-tests --paths <path> --reason "<why>"` for manifest-listed paths, or bypassing with `MSTAR_GIT_HOOKS=off`.
+- **`pre-push`** blocks pushes to the default branch (updates to `refs/heads/<default>` read from standard input, or a direct push from the default branch when stdin is empty), covering direct and force pushes. It prints the feature-branch recovery and allows a one-off override with `MSTAR_ALLOW_DEFAULT_BRANCH_PUSH=1`.
+- **Chaining, never overwriting.** Existing hooks are chained through the state file `.mstar/hooks/.mstar-hooks-state.json`. The previous hooks directory is the former `core.hooksPath` value (local or effective global) or, when none is set, `git rev-parse --git-path hooks` if that directory holds hooks. After mstar's checks pass, an executable chained `pre-commit` or `pre-push` runs with its original arguments (`pre-push` also receives the push standard input), and its non-zero exit status fails the Git operation. Other hook names in the previous hooks directory get small forwarder scripts in `.mstar/hooks/` so Git still finds them under `core.hooksPath`.
+- **Escapes.** Setting `MSTAR_GIT_HOOKS=off` skips the mstar checks in both `pre-commit` and `pre-push` for that command while still running chained hooks. `MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1` and `MSTAR_ALLOW_DEFAULT_BRANCH_PUSH=1` override only their named default-branch check.
+- **Uninstall.** `@mstar-harness/cli setup --uninstall-hooks` deletes only the mstar-owned scripts, recorded forwarders, and state file (leaving files you added yourself), then restores the saved repo-local `core.hooksPath` or unsets the repo-local override if the previous setting was global or unset. Uninstall is a no-op (`unchanged`) when mstar's hooks path is not configured and no owned files remain.
+
 ## Post-install
 
 1. **Enter orchestration**
@@ -636,6 +683,15 @@ npx @mstar-harness/cli host plugin --root ~/.mstar/harness
 3. **One bounded unit instead of a lifecycle** (see [README — Direct entries](README.md#direct-entries)) — the `drt` skill entry, or an `/amazing-*` / `/codebase-*` command. Direct work finishes at a report or an AC evidence report: no plan row, no Done, no delivery chain. The entry contract — its mode and Boot order — is `mstar-harness-core` → `references/entry-contract.md`; argument forms are in [`docs/commands.md`](docs/commands.md).
 
 4. **Project knowledge** — bootstrap or refresh via the `mstar-knowledge` skill (`references/project-knowledge-bootstrap.md`), not a separate install step.
+
+### Related CLI features
+
+For feature-level commands routed through the CLI rather than the installer, see [`docs/commands.md`](docs/commands.md):
+
+- **Artifact bundles:** `mstar-harness artifact pack` (also `verify` and `unpack` in that family) packs and verifies portable Artifact Bundles; flags and roles are in [`docs/commands.md`](docs/commands.md#portable-artifact-bundles-mstar-artifact).
+- **Drift mining:** `mstar audit drift` runs the read-only drift miner over recorded harness signals; command reference lives in [`docs/commands.md`](docs/commands.md).
+- **Skill drafts:** `mstar skill-draft generate` (plus CLI-only `promote`) creates and promotes human-reviewed `SKILL.md` drafts; flags are in [`docs/commands.md`](docs/commands.md#prompt-to-skill-drafts-mstar-skill-draft).
+- **Issue sync:** `mstar issue-sync` (`pending`, `apply`, `ingest`) handles host-mediated GitHub or Linear synchronization; workflow and options are in [`docs/commands.md`](docs/commands.md#repository-provider-binding-and-issue-sync).
 
 ### Default entries and session identity
 

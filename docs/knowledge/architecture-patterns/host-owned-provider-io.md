@@ -32,36 +32,48 @@ deleted the transport entirely; the pattern below is what remains, and it genera
 When an external system is reachable through the host's standard MCP tools, the local authority owns **only the
 local half** and the host owns everything external:
 
-- **mstar keeps**: the sync ledger, the field mapping, the git-identity correlation marker, and the verbs that hand
+- **mstar keeps**: the sync ledger, the field mapping, the last-line correlation marker, and the verbs that hand
   payloads in and out — `pending` (build a plan, no network), `apply` (record the caller's results), `ingest`
   (associate a listing the caller fetched).
 - **The host keeps**: transport, authentication, and tool discovery. No request, token, or socket lives in the local
   code; the tool list is discovered at runtime by the agent that holds the tools, so an unverified-tool-inventory
   gap cannot recur by construction.
 
-The marker contract — correlation back to local rows is **identity, never prose**. Each pushed record carries:
+The current v14 marker contract is correlation back to local rows by **identity, never prose**. Each pushed
+issue body ends with `<!-- mstar:issue id=<id> [bundle=<uri> sha256=<hex>] -->`, where `id` is the local issue id
+and optional `bundle` and `sha256` name a Portable Artifact Bundle URI and its 64-character lowercase hex digest.
+
+`issue-sync ingest` decodes only the last body line and associates on `id` against a local issue in this store.
+An unmarked or malformed marker is cached without being associated and is reported as unmanaged, never adopted by
+title or description. A marker naming a local issue id this store does not hold, a cached non-local row, or a
+local issue whose sync ledger row already holds a different remote id goes to `report.drift` with nothing
+associated.
+
+The pre-v14 git-identity marker contract is **retired and historical**. In the superseded ADR contract, each
+pushed record carried:
 
 - `repo` — the normalized `origin` remote, or the `[linear] repo=` override when the checkout has no origin;
 - `local` — the local issue id;
 - `author` — the pushing checkout's git author.
 
-Ingest associates on `(repo, local)` plus the author check, decodes last-match-wins, records the association in
-the ledger only, and never adopts an unmarked or foreign record by title or description. Store-id markers
+Under that retired contract, ingest associated on `(repo, local)` plus the author check, decoded
+last-match-wins, and never adopted an unmarked or foreign record by title or description. Store-id markers
 (`workspace/team/storeId/localId`) were rejected because a store id is machine-local and blocks cross-clone
-association.
+association. None of these `repo`/`local`/`author` fields or association rules is live in v14.
 
-The five accepted limits from the ADR, each a `shortcut:` in the code that owns it:
+The five accepted limits below belong to the pre-v14 ADR record and are historical background, not asserted as
+current v14 limits:
 
 1. marker values containing `-->` truncate and values containing `;` or `=` mis-split; the record reads as
-   unmanaged and the recovery is `issue-sync apply --adopt`;
+   unmanaged (the pre-v14 recovery was `issue-sync apply --adopt`, a flag that does not exist in v14);
 2. `recordResults` recomputes `requestHash` from current local content, so a local edit between `pending` and
    `apply` records a hash the remote never received;
 3. `remoteHash` derives priority through severity, so a remote issue with no priority reads back as medium;
 4. `openedByThisRun` is time evidence (claim timestamp versus run start), not ownership proof;
-5. association is repo+local+author, so two same-author stores of one repo can collide and surface as drift.
+5. association was repo+local+author, so two same-author stores of one repo could collide and surface as drift.
 
-Issues pushed by the deleted transport carry the old marker shape and are reported as unmanaged; the recovery is
-`issue-sync apply --adopt`.
+Native records whose last body line carries no valid `mstar:issue` marker, including issues pushed with the
+retired pre-v14 marker shape, are cached without being associated and reported as unmanaged in v14.
 
 ## Why This Matters
 

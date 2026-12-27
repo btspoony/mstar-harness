@@ -8,7 +8,7 @@ This page describes the model-visible command surface: object-first family namin
 
 ### One catalogue, object-first families
 
-`getCommandDefinitions()` in `packages/commands/src/definitions.ts` is the only registry. It publishes 134 definitions across 24 families; every transport, help page, schema and host adapter reads it. There is no alias layer and no second registry.
+`getCommandDefinitions()` in `packages/commands/src/definitions.ts` is the only registry. It publishes 125 definitions across 25 families; every transport, help page, schema and host adapter reads it. There is no alias layer and no second registry.
 
 A command id is `<object>.<action>`. The object prefix answers what the command operates on and the action answers what it does, so execution entries read `plan run`, `plan done`, `workflow resume` and `iteration run` rather than a flat `run`/`done`/`verify`. Cross-object reads keep their own top-level families (`status`, `lint`, `doctor`, `schema`, `harness`).
 
@@ -20,13 +20,13 @@ A command id is `<object>.<action>`. The object prefix answers what the command 
 | `iteration` | `run`, `status`, `next`, `push-check`, `planboard` |
 | `worktree` | `register`, `verify`, `qc-alignment`, `cleanup` |
 | `review` | `run`, `prepare`, `size`, `seat-prompt`, `budget`, `tally`, `report-path`, `verify`, `seats`, `validate-qc-report`, `cleanup` |
-| `pr` | `review post`, `merge-gate`, `checks` |
+| `pr` | `review post`, `merge-gate`, `checks` (`--bot-check` is repeatable for multi-bot probes, and `requiredCi.status` reports `none` with a warning when no required checks are configured) |
 | `sdd` | `workspace`, `task-brief`, `review-package`, `check-context`, `checkpoint`, `resume`, `exec` |
-| `verify` | `init`, `packet`, `record`, `resolve-memo`, `status` (standalone blind verification and Steering Memos; `prototype-drift` verdict supported; no `store.db` or plan required) |
+| `verify` | `init`, `packet`, `record`, `resolve-memo`, `status`, `lock-tests`, `unlock-tests`, `bootstrap`, `doctor`, `journey` (standalone blind verification and Steering Memos; `prototype-drift` verdict supported; no `store.db` or plan required) |
 | `status` | `validate`, `snapshot` (read-only control-plane snapshot combining bounded active execution workflows with store-free review bundles and pending owner decisions) |
 | `persist` | `write`, `get`, `list`, `delete` |
-| `harness` | `init`, `paths`, `report` |
-| `audit` | `report`, `scan`, `validate` |
+| `harness` | `init`, `paths`, `config`, `report` |
+| `audit` | `report`, `scan`, `validate`, `drift` (`drift` is the read-only failure-signal drift miner; on MCP it is a `mstar_audit` action published only on the full profile) |
 | `host` | `plugin`, `detect`, `skill-root` |
 | `roles` | `dispatch`, `direct`, `validate` |
 | `issue` | `add`, `list`, `show`, `occurrence`, `triage`, `close`, `reopen`, `move`, `waive`, `duplicate`, `supersede`, `link`, `export`, `batch`, `tech-debt` |
@@ -34,6 +34,7 @@ A command id is `<object>.<action>`. The object prefix answers what the command 
 | `lint`, `doctor`, `schema` | each is a single-action top-level family |
 | `view` | `serve` (Review Packet Workbench listener), `list` (review packet bundles and decision counts read from disk without a server), `decisions` (pending decisions and receipts read from disk without a server), `decide` (CLI-only Owner decision receipt append without a server) |
 | `artifact` | `pack`, `verify`, `unpack` (offline immutable portable artifact bundles; maintenance-only MCP profile — published only under `mstar mcp --profile full`) |
+| `skill-draft` | `generate`, `promote` (CLI-only prompt-to-skill draft generation and human-reviewed promotion; omitted from MCP on both profiles, so no `mstar_skill_draft` tool is published) |
 
 ### Plan and Workflow daily entries
 
@@ -87,7 +88,7 @@ CLI help, MCP tool discovery, `schema`, runtime skills and host adapters read th
 
 **Tool profiles.** The transport profile filters canonical command ids before any folded tool is built. The default `runtime` profile publishes the five core control-plane families — `status`, `plan`, `verify`, `view` and `schema` (23 command ids) — as exactly five folded tools: `mstar_status`, `mstar_plan`, `mstar_verify`, `mstar_view` and `mstar_schema`; `mstar_store` is not published on either profile. Every other MCP-published command id, including the remaining command families and maintenance actions such as `persist.*`, `issue-sync.*`, `artifact.*` and `plan.findings-cleanup`, is published only under `mstar mcp --profile full`, which keeps the complete 23-tool MCP catalogue. CLI commands are unchanged on both profiles. An action hidden inside a still-published family tool (for example `plan.findings-cleanup` in `mstar_plan`) refuses as `<id>.profile-hidden` with `mstar mcp --profile full` recovery; a wholly hidden family publishes no tool, so its tool-name call returns the transport's unknown-tool error whose correction names `mstar mcp --profile full`; the CLI-only store tool name answers with the CLI recovery route (`mstar schema --family store`); and `mstar_schema` lists hidden members with `profile: "full"` or `transport: "cli"`. Measured over stdio `tools/list`, the default runtime publishes 5 tools / 9,986 JSON bytes (from 20 tools / 30,608 before), and `--profile full` remains at 23 tools / 33,812 JSON bytes.
 
-Store-level commands and `view.decide` keep their ids in the CLI and are declared CLI-only in `packages/commands/src/cli-only.ts`, one explicit entry per command with no prefix rule (25 entries: all 24 store actions plus `view.decide`). Store commands are omitted from MCP tool publication on both profiles — no `mstar_store` tool exists — and stay off every MCP connection; run them from a shell and discover them with `mstar schema --family store`. Likewise, `view.decide` is omitted from `mstar_view`'s published `action` enum (`serve`, `decisions`, `list`), and calling `mstar_view({ action: "decide" })` explicitly returns a `view.decide.cli-only` refusal naming `mstar view decide`. The transport decision is per command and independent of what that command reads or writes: `store backup` operates on the collaboration lane, while a remote status read returns selector, binding and repository diagnostics rather than an execution-store payload.
+Store-level commands, `view.decide`, and `skill-draft.*` keep their ids in the CLI and are declared CLI-only in `packages/commands/src/cli-only.ts`, one explicit entry per command with no prefix rule (15 entries: 12 `store` actions plus `view.decide`, `skill-draft.generate` and `skill-draft.promote`). CLI-only commands are omitted from MCP tool publication on both profiles: no `mstar_store` or `mstar_skill_draft` tool exists, and `store` and `skill-draft` verbs stay off every MCP connection. Run them from a shell and discover them with `mstar schema --family store` or `mstar schema --family skill-draft`. Likewise, `view.decide` is omitted from `mstar_view`'s published `action` enum (`serve`, `decisions`, `list`), and calling `mstar_view({ action: "decide" })` explicitly returns a `view.decide.cli-only` refusal naming `mstar view decide`. The transport decision is per command and independent of what that command reads or writes: `store backup` operates on the collaboration lane, while a remote status read returns selector, binding and repository diagnostics rather than an execution-store payload.
 
 ### Review Packet Workbench family
 

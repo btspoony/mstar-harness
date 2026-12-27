@@ -40,7 +40,7 @@ The remaining harness directories are process artifacts, gitignored, with the st
 - `{WORKFLOW_DIR}` (`{HARNESS_DIR}/workflows/`) — retained workflow bodies, the append-only `notes.jsonl` ledger, workflow-owned `reports/`.
 - `{REVIEW_DIR}` (`{HARNESS_DIR}/reviews/`) — review run trees for codebase audits and PR/branch/diff reviews (`mstar audit report` writes; `mstar review report-path` resolves).
 - `{NOTES_DIR}` (default `{HARNESS_DIR}/notes/`, overridden by `.mstarc` `notes_dir`) — Git-ignored local dated notes at `YYYY-MM-DD/<slug>.md`, including research, surveys and handoff notes. They are create-only files with no database table, frontmatter schema or engine gate. `mstar harness paths --check` proves only that the resolved directory is Git-ignored.
-- `{HARNESS_DIR}/store.db` — the disposable execution authority (see [store-authority.md](store-authority.md)). It holds no document identity, path, kind or content registry. The collaboration authority, a separate user-level database outside the harness root, owns issues, repository milestones and the repository's optional Linear binding (see [collaboration-authority.md](collaboration-authority.md)).
+- `{HARNESS_DIR}/store.db` — the disposable execution authority (see [store-authority.md](store-authority.md)). It holds no document identity, path, kind or content registry. The collaboration authority, a separate user-level database outside the harness root, owns issues, repository milestones and the repository's optional GitHub/Linear provider binding (see [collaboration-authority.md](collaboration-authority.md)).
 
 ### Path resolution chains
 
@@ -115,7 +115,7 @@ README files in any corpus (including this one) are prose navigation only — no
 - Document discovery: `listDocuments` / `getDocument` in `packages/engine/src/kernel/documents.ts`.
 - Seeded retrieval skill: `seedCorpusDiscoverySkill` and `CORPUS_DISCOVERY_SKILL` in `packages/engine/src/application/scaffold.ts`; its bounds, chain parity, rerun preservation and discovery exclusion are asserted in `packages/engine/test/path.test.ts`.
 - Input pins: `freezeGitInputs` / `readGitInputPin` / `verifyGitInputPin` in `packages/engine/src/domains/workflow/git-input-pin.ts`; the value lives in `execution_inputs.input_pin_json` (see [store-authority.md](store-authority.md)).
-- Work items, repository milestones and the optional Linear binding: the collaboration lane (see [collaboration-authority.md](collaboration-authority.md)).
+- Work items, repository milestones and the optional GitHub/Linear provider binding: the collaboration lane (see [collaboration-authority.md](collaboration-authority.md)).
 - ADR contract: `mstar-doc-corpus/references/adr.md`; this repository's tree and gate: `docs/adr/README.md`, with records filed under `docs/adr/{bucket}/{class}/`.
 
 ## Change obligations
