@@ -51,7 +51,7 @@ When CI fails or review comments arrive, diagnose and commit fixes locally early
 **Push gate (verify before every push):**
 
 1. Confirm required CI and attached review-bot check-runs on the current head and recent commits are all `completed` (no queued/in_progress/waiting/pending/requested):
-   - Primary probe: `mstar pr checks --pr <n> [--provider <id>] [--bot-check <name>]... [--marker-prefix <text>] [--max-pages <n>]` (MCP `mstar_pr` checks; exit 0 ≠ settled) — gate fix pushes on `pushIdle: true` + wave completion; `settled: true` is merge readiness; one marker bot max (default inspector; rest marker-less on head); multi-bot `--marker-prefix` refuses; inspect `requiredCi`, `bots`, `warnings`, `activeBlockers`; `requiredCi: none` is not green.
+   - Probe: `mstar pr checks --pr <n> [--provider <id>] [--bot-check <name>]... [--marker-prefix <text>] [--max-pages <n>]` (MCP `mstar_pr`; exit 0 ≠ settled): `pushIdle` + wave done; `settled: true` = merge-ready evidence, not authorization; `## Merge authorization` row + `## Unresolved conversation gate` required. Multi `--marker-prefix` refuses; read `requiredCi`, `bots`, `warnings`, `activeBlockers`; `requiredCi: none` ≠ green.
    - Supplement for multi-commit PR history: `mstar iteration push-check --pr <n>` scans `mstar-inspector*` check-runs across PR commits and refuses if any is incomplete.
 2. Attached AI/bot review wave has finished (if job status is unobservable, wait until CI settles and review comments stop arriving for a short quiet window).
 3. Push once only when steps 1–2 pass and local unpushed fixes exist; then wait for the new head's CI and reviews to finish.
