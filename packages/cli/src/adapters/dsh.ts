@@ -13,6 +13,7 @@ import {
   resolveDshProfileDir,
 } from "@mstar-harness/commands/lazy";
 import { runCliCommand } from "../exec";
+import { fullSkillLevelNote } from "../setup/skill-tiers";
 import { readHarnessVersion } from "../utils";
 import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
 
@@ -71,6 +72,8 @@ function runDsh(args: string[], dryRun: boolean, timeoutMs: number): string {
  * see docs/knowledge/tooling-decisions/dsh-cli-install-surface-orchestration.md */
 function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
   const notes: string[] = [];
+  const levelNote = fullSkillLevelNote(initFlags?.level ?? "core");
+  if (levelNote !== null) notes.push(levelNote);
   const profileDir = resolveDshProfileDir();
 
   // Fail-loud when the dsh bin is absent: without it there is nothing an

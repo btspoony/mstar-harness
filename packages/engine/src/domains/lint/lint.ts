@@ -1384,7 +1384,8 @@ export function assertSddTddTriple(reportText: string, baselines?: PlanEvidenceB
   return { ok: violations.length === 0 && scenarioViolations.length === 0, violations: [...violations, ...scenarioViolations] };
 }
 
-export { planEvidenceBaselines, planQualityBar, type PlanEvidenceBaselines, type PlanQualityFinding, type PlanQualityResult } from "../../kernel/plan-quality.js";
+export { planEvidenceBaselines, type PlanEvidenceBaselines, type PlanQualityFinding, type PlanQualityResult } from "../../kernel/plan-quality.js";
+export { planQualityBar } from "./plan-frontmatter-diagnostics.js";
 
 /** see skills/mstar-coding-behavior/references/comments.md - Workflow-summary verb list (mstar-skill-authoring § Frontmatter Contract
  * bad example: "Explains how to write plans with steps, tests, commits, and

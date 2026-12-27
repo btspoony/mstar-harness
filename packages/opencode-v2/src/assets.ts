@@ -2,7 +2,8 @@
  * Asset loaders + frontmatter projection for the OpenCode V2 native package.
  *
  * Consumes the bundled asset trees synced by `packages/opencode-v2/scripts/bundle-harness-assets.ts`
- * (`harness-skills/`, `harness-agents/`, `harness-commands/` — repo-root
+ * (`harness-skills/` core exposure, `harness-skills-full/` full-only topic
+ * skills, `harness-agents/`, `harness-commands/` — repo-root
  * `skills/`/`agents/`/`commands/` plus this package's V2-only `agents/`
  * overlays) and produces the loader/projection API the entry registers through
  * the V2 editor surface (`ctx.agent.update` upserts, `ctx.command.add`,
@@ -72,6 +73,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const packageRoot = path.resolve(__dirname, "..");
 
 const bundledSkillsDir = path.join(packageRoot, "harness-skills");
+const bundledFullSkillsDir = path.join(packageRoot, "harness-skills-full");
 const bundledAgentsDir = path.join(packageRoot, "harness-agents");
 const bundledCommandsDir = path.join(packageRoot, "harness-commands");
 
@@ -212,8 +214,20 @@ export function loadBundledCommands(): Record<string, CommandDefinition> {
   return loadCommandsFromDir(bundledCommandsDir);
 }
 
-export function loadBundledSkills(): SkillEntry[] {
-  return loadSkillsFromDir(bundledSkillsDir);
+export type SkillLevel = "core" | "full";
+
+/** Explicit full selection comes from `MSTAR_SKILL_LEVEL=full`; default is core. */
+export function resolveSkillLevel(value: string | undefined): SkillLevel {
+  const normalized = value?.trim();
+  if (normalized === undefined || normalized === "" || normalized === "core") return "core";
+  if (normalized === "full") return "full";
+  throw new Error(`Invalid skill level "${value}": expected core or full.`);
+}
+
+export function loadBundledSkills(level: SkillLevel = "core"): SkillEntry[] {
+  const core = loadSkillsFromDir(bundledSkillsDir);
+  if (level === "core") return core;
+  return [...core, ...loadSkillsFromDir(bundledFullSkillsDir)].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 const isV2AgentMode = (value: unknown): value is V2AgentMode =>

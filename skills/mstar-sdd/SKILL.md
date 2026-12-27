@@ -19,15 +19,15 @@ If you were dispatched as an SDD implementer or task reviewer, skip PM orchestra
 
 ## Core principle
 
-**Direct execution first.** PM dispatches ready tasks directly from the plan task slice (owned files, Global Constraints, verification gate) and lets the implementer commit on its assigned branch. `mstar sdd workspace|task-brief|review-package`, progress rows, report files and diff packages are **optional helpers** — never mandatory ceremony before or after every task. Report the real command/result evidence; a report file is needed only when PM requests durable evidence or a reviewer needs an input.
+**Direct execution first.** PM dispatches ready tasks from the plan slice (owned files, constraints, verification gate); implementers commit on their branch. `mstar sdd workspace|task-brief|review-package`, progress, reports and diffs are **optional helpers**, never ceremony. Report real command/result evidence; durable reports only when PM or a reviewer requires them.
 
-**Default:** fresh implementer per ready task; one plan QC pass over the **integrated deliverable** and directly affected interfaces. A task-scoped review is selected by a declared handoff or protected risk (`mstar review seats`). Execution scope → **`mstar-harness-core`** § 定向执行与验证边界; gate classification → **`mstar-phase-gates`** § Decision Rules.
+**Default:** fresh implementer per task. Bounded single-issue / single-module low-risk fixes use `mstar-core` (Goal Contract + locked failing contract test + fast read-only independent `verifier`) → PM Acceptance, no mandatory blocking dual-seat QC. Multi-task / cross-domain / high-risk / security-sensitive plans run `mstar review seats <assignment-file> --dual "<owner>: <reason>"` (both seats, even with `--pr-bot`); other/PR-bot-only flows use seat rules. Task review follows handoff/protected risk → **`skills/pm/references/routing-and-dev-allocation.md`** § Verification Tier.
 
 **Optional sticky implementer** (`{SDD_DIR}/implementer-session.json`, not an Assignment frontmatter key): same implementer across sequential tasks on one plan/branch; a selected task reviewer stays fresh → **`references/sticky-implementer-session.md`**.
 
-**Goal Checkpoints:** honor the plan's Goal Contract and declared `## Verification Checkpoints` (or `## Async Verification` sidecar). Run the declared probe at each CP; `on-track` continues without interruption, drift halts only gated dependents. Missing checkpoints or incomplete sidecar evidence soft-lands at `plan done` as `recovery.warnings[]` (`verification.incomplete`); only unresolved open Steering Memos hard-stop. Contract → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints.
+**Goal Checkpoints:** honor the Goal Contract and declared `## Verification Checkpoints` / `## Async Verification`; run each probe, `on-track` continues, drift halts only gated dependents. Missing checkpoints / incomplete sidecar soft-land at `plan done` (`verification.incomplete`); only open Steering Memos hard-stop → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints.
 
-**Backstops:** PR CI and `mstar-inspector` review (with Steering Memos) are the quality safety net — do not add local ceremony gates beyond Red lines. Continuous execution: no human check-in between tasks; stop only for BLOCKED, genuine ambiguity, or all tasks complete.
+**Backstops:** PR CI + `mstar-inspector` (Steering Memos); no local ceremony beyond Red lines. Continue between tasks; stop only for BLOCKED, ambiguity, or all tasks complete.
 
 ## Decision Rules
 
@@ -41,7 +41,7 @@ If you were dispatched as an SDD implementer or task reviewer, skip PM orchestra
 
 **Per-task loop (PM only)**: record `BASE_SHA` → lock failing contracts via `mstar verify lock-tests --paths <p1,p2,...>` (audited `mstar verify unlock-tests --paths <path>|--all --reason <text>`, `hooks/mstar-write-gate.mjs`, and `mstar lint --type locked-paths --diff-base <ref>`) for non-trivial tasks → dispatch implementer with owned Files and optional brief (`mstar sdd task-brief`) → inspect diff (`review-package BASE HEAD`) → if selected (`--handoffs` or protected risk), dispatch fresh `code-reviewer` L2 → fix loop → release dependents. Detail → **`references/per-task-loop.md`**.
 
-**After all tasks**: build the branch diff package `mstar sdd review-package MERGE_BASE HEAD` → `{SDD_DIR}/review/` → dispatch **plan QC (L3)** with seats from `mstar review seats` and consolidated decision → fix Critical/Important findings, targeted re-review → PM Acceptance per declared route. Full procedure → **`references/after-all-tasks.md`**; layer ownership → **`mstar-review-qc/references/review-responsibility-boundaries.md`**; Done rules → `mstar-harness-core` and `skills/pm/references/acceptance.md`.
+**After all tasks**: bounded `mstar-core` → fast read-only independent `verifier` → PM Acceptance; expanded plans → **plan QC (L3)** via `mstar review seats <assignment-file> --dual "<owner>: <reason>"` (both seats, even with `--pr-bot`); other/PR-bot-only flows follow seat rules → consolidated decision → fix/targeted re-review → PM Acceptance. Procedure → **`references/after-all-tasks.md`**; layers → **`mstar-review-qc/references/review-responsibility-boundaries.md`**; Done → `mstar-harness-core` and `skills/pm/references/acceptance.md`.
 
 **CLI**: `mstar sdd workspace|task-brief|review-package|check-context|exec` 为可选引擎助手（`MSTAR_CONTROL_ROOT` / `SDD_DIR` honored，`MSTAR_HARNESS_DIR` retired）；usage and evidence rule → **`references/red-flags-and-cli.md`**。
 

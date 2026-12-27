@@ -1,4 +1,5 @@
 import { globalInstallPath, projectInstallPath } from "@mstar-harness/commands/lazy";
+import { fullSkillLevelNote } from "../setup/skill-tiers";
 import type { AgentAdapter } from "../types";
 import {
   REPO_URL,
@@ -28,9 +29,11 @@ function projectInit(dryRun: boolean) {
 export const cursorAdapter: AgentAdapter = {
   target: "cursor",
   mode: "install",
-  runInstallInit: async (scope, dryRun) => {
+  runInstallInit: async (scope, dryRun, initFlags) => {
     if (!dryRun) await ensureHostPresent("cursor");
-    if (scope === "global") return globalInit(dryRun);
-    return projectInit(dryRun);
+    const result = scope === "global" ? globalInit(dryRun) : projectInit(dryRun);
+    const levelNote = fullSkillLevelNote(initFlags?.level ?? "core");
+    if (levelNote !== null) result.notes.push(levelNote);
+    return result;
   },
 };

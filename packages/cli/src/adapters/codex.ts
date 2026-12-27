@@ -8,7 +8,8 @@ import {
 } from "@mstar-harness/commands/lazy";
 import { CANONICAL_ROLE_IDS } from "@mstar-harness/engine/kernel";
 import { ensureCodexAgentFile, retireCodexProductAgent, retireCodexQaAgent, retireCodexQc3Agent } from "./codex-agent-files";
-import type { AgentAdapter, Scope } from "../types";
+import { fullSkillLevelNote } from "../setup/skill-tiers";
+import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
 import { resolveProjectRoot } from "../utils";
 import { runCliCommand } from "../exec";
 import {
@@ -90,8 +91,10 @@ function ensureIterationSkillLinks(dryRun: boolean) {
   return ensureProjectCommandSkillLinks("codex", "Codex", dryRun);
 }
 
-function runInit(scope: Scope, dryRun: boolean) {
+function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
   const notes: string[] = [];
+  const levelNote = fullSkillLevelNote(initFlags?.level ?? "core");
+  if (levelNote !== null) notes.push(levelNote);
 
   if (!dryRun && !codexAvailable()) {
     throw new Error(`${CODEX_BIN} CLI not found on PATH. ${CODEX_INSTALL_HINT}`);
@@ -137,5 +140,5 @@ function runInit(scope: Scope, dryRun: boolean) {
 export const codexAdapter: AgentAdapter = {
   target: "codex",
   mode: "install",
-  runInstallInit: (scope, dryRun) => runInit(scope, dryRun),
+  runInstallInit: (scope, dryRun, initFlags) => runInit(scope, dryRun, initFlags),
 };

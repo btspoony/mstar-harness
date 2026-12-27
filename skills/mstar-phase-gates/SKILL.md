@@ -14,24 +14,24 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load.
 ## Decision Rules（Red / Yellow 判决）
 
 - **Red（硬拒绝）**：安全 / 合并 / 存储完整性边界（禁止直接向 `main` 提交功能、未授权 PR merge、绕过原子写锁或路径约束）、明确的盲包污染（`verify.packet-contaminated`）、已显式打开且未处置的 Steering Memo（`coordination.steering-unresolved`）。
-- **Yellow（advisory）**：本地 QC 报告与 PM Acceptance 报告缺失或不完美、plan 质量 lint（`lint.plan-quality.*`）、`delivery-compass.md` 表头不匹配（容忍 `Plan` 与 `Accountable plan`）、缺失 checkpoints 或 `manifest.json`（`verification.incomplete`）、`workflow close` 本地 squash 证明不匹配（`delivery.merge-unverified-locally`）、缺失可选字段（如 `evidence_paths` 默认 `[]`）、fresh bind 的冗余 `--reason`、缺失本地 `iteration-stack/<workflow-id>/sNN` layer ref —— 一律软着陆为 `recovery.warnings[]`，元数据如实记录。
-- **默认方向**：能继续就继续；只有 Red 阻断，Yellow 警告后前进，质量由 PR CI、`mstar-inspector` 与 Steering Memo 兜底。
+- **Yellow（advisory）**：QC / PM Acceptance 报告缺失或不完美、plan lint（`lint.plan-quality.*`）、`delivery-compass.md` 表头不匹配（容忍 `Plan` / `Accountable plan`）、缺失 checkpoints / `manifest.json`（`verification.incomplete`）、`workflow close` squash 证明不匹配（`delivery.merge-unverified-locally`）、可选字段缺失、fresh bind 冗余 `--reason`、本地 `iteration-stack/<workflow-id>/sNN` ref 缺失 —— 软着陆为 `recovery.warnings[]`。
+- **默认方向**：Red 阻断；Yellow 前进；CI、`mstar-inspector`、Steering Memo 兜底。
 
-- **A. Prepare：`specify → clarify → plan`** — 意图门禁、Goal Contract、六列 `## Acceptance Criteria` + task `Satisfies`、verification 声明、Tracked Follow-up、Recall、ADR 裁决与 Verify confirmation；完整判据 → **`references/prepare-gates.md`**。plan 质量 lint 失败为 Yellow 警告，不阻断锁 plan。
-- **B. Execute：`plan(locked) → tasks → implement`** — 冻结基线，多 task 默认走 `mstar-sdd`；`sync-checkpoint` / `async-sidecar` 按声明运行，未登记的 checkpoints 或缺失 `manifest.json` 软着陆为警告；实现方遵循 `mstar-coding-behavior`、tamper-lock 与可验证编辑纪律 → **`references/execute-gates.md`**。
-- **Hotfix 例外** — 既有分支几行修复走最小 workflow/plan 注册的压缩路径；`visual` + `final` 前端修复按普通发布顺序，不进入压缩路径 → **`references/hotfix-and-evidence.md`** · **`references/playbook-vs-hotfix.md`**。
-- **角色、迭代级活动与审查证据** — PM 判定并记录、开发角色只在 Execute 放行后实现、`{SDD_DIR}/review/` 过程报告与 durable summary 回写、issue 捕获 → **`references/roles-and-review-evidence.md`**。
-- **快速判定（PM）** — 仅核对 Red 红线与需要语义判断的 Yellow 提示；Yellow 不写 `Gate decision: blocked` → **`references/quick-judgment-checklist.md`**。
-- **最小证据** — 证据与变更同层；开发 plan 不以真机、部署 E2E、live provider 或安装产物作 task/gate 义务，唯一落点是显式授权的独立 `mstar-e2e` workflow → **`references/hotfix-and-evidence.md`**。
+- **A. Prepare：`specify → clarify → plan`** — 意图、Goal Contract、六列 AC + task `Satisfies`、verification、Tracked Follow-up、Recall、ADR、Verify confirmation → **`references/prepare-gates.md`**。plan lint 为 Yellow，不阻断锁 plan。
+- **B. Execute：`plan(locked) → tasks → implement`** — bounded single-issue/single-module low-risk fix 默认 `mstar-core`（Goal Contract + locked failing contract test + fast read-only independent `verifier`）→ PM Acceptance，无强制阻断 dual-seat QC；multi-task / cross-domain / high-risk / security-sensitive plan 经 `mstar review seats <assignment-file> --dual "<owner>: <reason>"` 运行双席，即使有 `--pr-bot`；其他/仅 PR-bot 流依 seat rules。多 task 用 `mstar-sdd`；`sync-checkpoint` / `async-sidecar` 按声明运行，缺失 CP / `manifest.json` 软着陆；实现遵循 `mstar-coding-behavior`、tamper-lock 与编辑 → **`references/execute-gates.md`**。
+- **Hotfix** — 几行修复走最小 workflow/plan 压缩路径；`visual` + `final` 前端修复按普通发布顺序 → **`references/hotfix-and-evidence.md`** · **`references/playbook-vs-hotfix.md`**。
+- **角色与审查证据** — PM 判定；Execute 后开发；`{SDD_DIR}/review/` + summary、issue 捕获 → **`references/roles-and-review-evidence.md`**。
+- **快速判定** — 核对 Red 与需语义判断的 Yellow；Yellow 不写 `Gate decision: blocked` → **`references/quick-judgment-checklist.md`**。
+- **最小证据** — 证据与变更同层；真机、部署 E2E、live provider、安装产物仅属显式授权的独立 `mstar-e2e` → **`references/hotfix-and-evidence.md`**。
 
 ## Workflow
 
-Prepare（specify→clarify→plan）→ lock → Execute（plan(locked)→tasks→implement；多 task 默认 SDD）→ 非热修 Playbook / 热修例外见 **`references/playbook-vs-hotfix.md`** → 证据同层并按 Red/Yellow 规则收口。
+Prepare → lock → Execute（多 task 默认 SDD）→ Playbook / hotfix（**`references/playbook-vs-hotfix.md`**）→ 证据同层并按 Red/Yellow 收口。
 
 ## Evidence
 
-- Prepare：问题定义、歧义结论、plan 链接与设计依据见 `mstar-prepare` § Evidence。Execute：tasks 清单、实现自检、审查与验证证据；每个结论须有可复核的命令、输出、截图或复现步骤。
-- 门禁产物按 **`references/prepare-gates.md`**、**`references/execute-gates.md`**、**`references/roles-and-review-evidence.md`** 产出；迭代级 transition 由 `mstar iteration next` 引擎校验（engine `evaluatePhaseGate`），实际信号由 PR CI 与 `mstar-inspector` 兜底。
+- Prepare：问题定义、歧义结论、plan 链接与设计依据见 `mstar-prepare` § Evidence。Execute：tasks、实现自检、审查与验证证据；结论须有可复核命令、输出、截图或复现步骤。
+- 门禁产物 → **`references/prepare-gates.md`**、**`references/execute-gates.md`**、**`references/roles-and-review-evidence.md`**；迭代 transition 由 `mstar iteration next`（`evaluatePhaseGate`）校验，PR CI / `mstar-inspector` 兜底。
 - **`mstar iteration next --iteration <id> [--target <branch>] [--delivery-head <ref>]`** 在迭代级活动到达时对 ACTIVE execution authority 求值；`fail` 时不得继续 —— 修复并重跑。契约 → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts。
 
 ## References

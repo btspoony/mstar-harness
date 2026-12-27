@@ -5,8 +5,9 @@ import { spawnSync } from "node:child_process";
 import { HOST_PRESENCE_BINARIES } from "../adapters/host-presence";
 import { checkGitHooks, installGitHooks, resolveGitRoot, uninstallGitHooks, type GitHooksCheck } from "../git-hooks";
 import { SUPPORTED_TARGETS, type Target } from "../types";
+import { SKILL_CATALOG, exposedSkillNames, type SkillLevel } from "./skill-tiers";
 
-export type SetupLevel = "core" | "full";
+export type SetupLevel = SkillLevel;
 export type SetupCheckStatus = "pass" | "fail" | "missing";
 export type SetupHooksAction = "installed" | "would-install" | "uninstalled" | "would-uninstall" | "unchanged" | "none";
 
@@ -34,6 +35,11 @@ export type HostDetection = {
   markers: string[];
 };
 
+export type SetupSkillsSummary = {
+  level: SetupLevel;
+  exposed: string[];
+};
+
 export type SetupReport = {
   command: "setup";
   level: SetupLevel;
@@ -45,6 +51,7 @@ export type SetupReport = {
   repoRoot: string | null;
   hosts: { detected: string[]; checks: HostDetection[] };
   hooks: GitHooksCheck & { action: SetupHooksAction; error?: string };
+  skills: SetupSkillsSummary;
   checks: SetupCheck[];
 };
 
@@ -405,6 +412,7 @@ export function runSetup(options: SetupOptions = {}): SetupReport {
   }
   const checks = buildChecks({ repoRoot, level, hosts, hooks, hooksError });
   const ready = checks.every((entry) => entry.status === "pass");
+  const exposed = exposedSkillNames(SKILL_CATALOG, level);
   return {
     command: "setup",
     level,
@@ -416,6 +424,7 @@ export function runSetup(options: SetupOptions = {}): SetupReport {
     repoRoot,
     hosts: { detected: hosts.filter((entry) => entry.detected).map((entry) => entry.host), checks: hosts },
     hooks: { action: hooksAction, ...hooks, ...(hooksError === null ? {} : { error: hooksError }) },
+    skills: { level, exposed },
     checks,
   };
 }

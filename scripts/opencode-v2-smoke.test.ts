@@ -9,19 +9,21 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function installedFixture(options: { id?: string; effect?: boolean; nestedReference?: boolean; bootstrap?: boolean } = {}): string {
+function installedFixture(options: { id?: string; effect?: boolean; nestedReference?: boolean; fullSkill?: boolean; bootstrap?: boolean } = {}): string {
   const root = mkdtempSync(join(tmpdir(), "opencode-v2-smoke-fixture-"));
   roots.push(root);
   const assets = {
     "AGENTS.md": "# Harness rules\n",
     "harness-agents/orchestrator.md": "---\nname: orchestrator\n---\n",
     "harness-commands/amazing-audit.md": "---\nname: amazing-audit\n---\n",
-    "harness-skills/mstar-roles/SKILL.md": "---\nname: mstar-roles\n---\n",
+    "harness-skills/mstar-harness-core/SKILL.md": "---\nname: mstar-harness-core\n---\n",
+    "harness-skills-full/mstar-roles/SKILL.md": "---\nname: mstar-roles\n---\n",
   };
   if (options.bootstrap === false) delete (assets as Partial<typeof assets>)["AGENTS.md"];
   if (options.nestedReference !== false) {
-    Object.assign(assets, { "harness-skills/mstar-roles/references/architect.md": "nested reference\n" });
+    Object.assign(assets, { "harness-skills/mstar-harness-core/references/entry-contract.md": "nested reference\n" });
   }
+  if (options.fullSkill === false) delete (assets as Partial<typeof assets>)["harness-skills-full/mstar-roles/SKILL.md"];
   for (const [path, contents] of Object.entries(assets)) {
     const target = join(root, path);
     mkdirSync(join(target, ".."), { recursive: true });
@@ -51,6 +53,7 @@ describe("OpenCode V2 installed package smoke", () => {
         command: true,
         skill: true,
         nestedReference: true,
+        fullSkill: true,
         bootstrap: true,
       },
       engines: { node: ">=24.18.0", bun: ">=1.4.0" },
@@ -68,6 +71,10 @@ describe("OpenCode V2 installed package smoke", () => {
 
   test("rejects a packed skill tree missing a nested reference", async () => {
     await expect(inspectInstalledPackage(installedFixture({ nestedReference: false }))).rejects.toThrow(/nested reference/);
+  });
+
+  test("rejects a packed install missing the full-only skill asset", async () => {
+    await expect(inspectInstalledPackage(installedFixture({ fullSkill: false }))).rejects.toThrow(/full skill asset/);
   });
 
   test("rejects a packed install missing the AGENTS.md bootstrap asset", async () => {

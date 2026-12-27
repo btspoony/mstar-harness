@@ -11,6 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { exposedSkillNames } from "../../cli/src/setup/skill-tiers";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.resolve(__dirname, "..");
@@ -31,7 +32,26 @@ function copyTree(label: string, from: string, to: string) {
   fs.cpSync(from, to, { recursive: true });
 }
 
-copyTree("skills", sourceSkills, path.join(packageRoot, "skills"));
+if (!fs.existsSync(sourceSkills)) {
+  console.error(`bundle-harness-assets: missing skills directory: ${sourceSkills}`);
+  process.exit(1);
+}
+const allSkillNames = fs
+  .readdirSync(sourceSkills, { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name)
+  .sort();
+const coreSkillNames = new Set(exposedSkillNames(allSkillNames, "core"));
+const coreSkillsTarget = path.join(packageRoot, "skills");
+const fullSkillsTarget = path.join(packageRoot, "skills-full");
+fs.rmSync(coreSkillsTarget, { recursive: true, force: true });
+fs.rmSync(fullSkillsTarget, { recursive: true, force: true });
+fs.mkdirSync(coreSkillsTarget, { recursive: true });
+fs.mkdirSync(fullSkillsTarget, { recursive: true });
+for (const name of allSkillNames) {
+  const targetRoot = coreSkillNames.has(name) ? coreSkillsTarget : fullSkillsTarget;
+  fs.cpSync(path.join(sourceSkills, name), path.join(targetRoot, name), { recursive: true });
+}
 copyTree("commands", sourceCommands, path.join(packageRoot, "commands"));
 copyTree("agents", sourceAgents, path.join(packageRoot, "agents"));
 copyTree("assets", sourceAssets, path.join(packageRoot, "assets"));
@@ -50,5 +70,5 @@ if (!fs.existsSync(sourceMcpConfig)) {
 fs.copyFileSync(sourceMcpConfig, path.join(packageRoot, "mcp.json"));
 
 console.log(
-  `bundle-harness-assets: synced skills/commands/agents -> root mirrors, assets -> assets, plugin.json, mcp.json`,
+  `bundle-harness-assets: synced skills (${coreSkillNames.size} core -> skills/, ${allSkillNames.length - coreSkillNames.size} full -> skills-full/), commands/agents -> root mirrors, assets -> assets, plugin.json, mcp.json`,
 );

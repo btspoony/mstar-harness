@@ -13,8 +13,9 @@
  * - Skill-root resolution: `mstar-host` SKILL.md § Resolve loaded skill
  *   root — omp `skill://<name>[/<rel>]`, Cursor global plugin
  *   `~/.cursor/plugins/local/morning-star-harness/skills/<name>/`,
- *   Codex plugin-mounted `skills/<name>/`, OpenCode package-internal
- *   `harness-skills/<name>/` (never `process.cwd()/skills/`), Kimi/ZCode
+ *   Codex plugin-mounted `skills/<name>/`, OpenCode package-internal tiered
+ *   `harness-skills/<name>/` (core/companion) or `harness-skills-full/<name>/`
+ *   (full-only `mstar-*` topic; never `process.cwd()/skills/`), Kimi/ZCode
  *   plugin mount `./skills/<name>/` from the installed plugin root.
  * - dsh row: dsh-adapter roadmap §4 D5 (this
  *   iteration) — dsh detection via its model-facing `subagent` delegation
@@ -173,9 +174,18 @@ describe("resolveSkillRoot", () => {
     );
   });
 
-  test("opencode resolves via the package-internal harness-skills/<name>/ root", () => {
+  test("opencode resolves core skills under harness-skills/ and full-only skills under harness-skills-full/", () => {
+    expect(resolveSkillRoot("opencode", { skill: "drt", rel: "SKILL.md" })).toBe(
+      "harness-skills/drt/SKILL.md",
+    );
+    expect(resolveSkillRoot("opencode", { skill: "mstar-harness-core", rel: "references/entry-contract.md" })).toBe(
+      "harness-skills/mstar-harness-core/references/entry-contract.md",
+    );
     expect(resolveSkillRoot("opencode", { skill: "mstar-host", rel: "references/opencode.md" })).toBe(
-      "harness-skills/mstar-host/references/opencode.md",
+      "harness-skills-full/mstar-host/references/opencode.md",
+    );
+    expect(resolveSkillRoot("opencode", { skill: "mstar-roles" })).toBe(
+      "harness-skills-full/mstar-roles",
     );
   });
 

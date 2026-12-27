@@ -79,6 +79,39 @@ export function detectHost(signals: readonly ToolSignal[]): DetectResult {
   return "ambiguous";
 }
 
+/** Core entry skills exposed in the default `core` tier. */
+export const CORE_ENTRY_SKILLS = [
+  "orche",
+  "pm",
+  "pm-iteration",
+  "mgr",
+  "drt",
+  "mstar-prepare",
+  "mstar-verification",
+  "mstar-coding-behavior",
+  "mstar-harness-core",
+] as const;
+
+/** Curated non-`mstar-*` companion skills exposed in both tiers. */
+export const COMPANION_SKILLS = [
+  "bro",
+  "grill-me",
+  "ketchup",
+  "reframe",
+  "sharpen",
+  "teach",
+  "technical-writing",
+  "unslop",
+  "why",
+] as const;
+
+const CORE_TIER_SKILL_SET = new Set<string>([...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS]);
+
+/** Whether `skill` is exposed in the default `core` tier. */
+export function isCoreTierSkill(skill: string): boolean {
+  return CORE_TIER_SKILL_SET.has(skill) || !skill.startsWith("mstar-");
+}
+
 /** Skill name + optional skill-relative path for skill-root resolution. */
 export type SkillRootPaths = { skill: string; rel?: string };
 
@@ -98,7 +131,7 @@ export function resolveSkillRoot(host: HostId, paths: SkillRootPaths): string {
     case "codex":
       return `skills/${skill}${suffix}`;
     case "opencode":
-      return `harness-skills/${skill}${suffix}`;
+      return `${isCoreTierSkill(skill) ? "harness-skills" : "harness-skills-full"}/${skill}${suffix}`;
     case "kimi":
     case "devin":
     case "qoder":

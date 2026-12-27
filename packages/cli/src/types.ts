@@ -1,3 +1,5 @@
+import type { SkillLevel } from "./setup/skill-tiers";
+
 export const SUPPORTED_TARGETS = ["opencode", "cursor", "codex", "zcode", "omp", "dsh", "kimi", "agy"] as const;
 export type Target = (typeof SUPPORTED_TARGETS)[number];
 export type Scope = "global" | "project";
@@ -6,6 +8,7 @@ export type InitOptions = {
   target?: Target;
   scope?: Scope;
   output?: string;
+  level?: SkillLevel;
   dryRun?: boolean;
   noFallbacks?: boolean;
   noGlobalCli?: boolean;
@@ -31,6 +34,7 @@ export type ProbeCommandRunner = (
 export type MutateConfigForInitOptions = {
   pluginVersion?: string;
   dryRun?: boolean;
+  level?: SkillLevel;
   /** Test seam overriding executable-PATH lookup; absent in production.
    *  see packages/cli/test/command-adapter.test.ts */
   presenceRunner?: ProbeCommandRunner;
@@ -56,6 +60,7 @@ type InstallInitResult = {
 /** Flags forwarded to an install-mode adapter's runInstallInit. */
 export type InstallInitFlags = {
   noFallbacks?: boolean;
+  level?: SkillLevel;
   /** Version the host install must pin, resolved by the CLI before any
    *  host mutation (published latest when newer, else the running version).
    *  see packages/cli/test/global-cli.test.ts */
@@ -86,5 +91,5 @@ export type AgentAdapter = {
     dryRun: boolean,
     initFlags?: InstallInitFlags,
   ) => InstallInitResult | Promise<InstallInitResult>;
-  printPostSetupSummary?: (config: Record<string, unknown>) => void;
+  printPostSetupSummary?: (config: Record<string, unknown>, opts?: MutateConfigForInitOptions) => void;
 };

@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { AgentAdapter, Scope } from "../types";
+import { fullSkillLevelNote } from "../setup/skill-tiers";
+import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
 import { ensureObject, readJson, writeJson, resolveProjectRoot, readHarnessVersion } from "../utils";
 import { GITHUB_REPO, MARKETPLACE_ID, MARKETPLACE_NAME } from "@mstar-harness/commands/lazy";
 import {
@@ -154,8 +155,10 @@ function buildMarketplaceJson(): Record<string, unknown> {
   };
 }
 
-function runInit(scope: Scope, dryRun: boolean) {
+function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
   const notes = ensureLocalHarnessRepo(dryRun);
+  const levelNote = fullSkillLevelNote(initFlags?.level ?? "core");
+  if (levelNote !== null) notes.push(levelNote);
   const projectRoot = resolveProjectRoot();
 
   if (scope === "project") {
@@ -191,5 +194,5 @@ function runInit(scope: Scope, dryRun: boolean) {
 export const zcodeAdapter: AgentAdapter = {
   target: "zcode",
   mode: "install",
-  runInstallInit: (scope, dryRun) => runInit(scope, dryRun),
+  runInstallInit: (scope, dryRun, initFlags) => runInit(scope, dryRun, initFlags),
 };

@@ -199,7 +199,7 @@ describe("built OpenCode V2 package integration", () => {
   test("resolves and reads nested role references from the registered skill location", async () => {
     const fixture = hostFixture();
     await setup(fixture);
-    const skill = fixture.skills["mstar-roles"];
+    const skill = fixture.skills["mstar-harness-core"];
     expect(skill).toBeDefined();
     if (!skill) return;
 
@@ -207,7 +207,7 @@ describe("built OpenCode V2 package integration", () => {
     // Only a reference this skill owns: a path preceded by another skill's name
     // (`mstar-harness-core/references/…`) is a cross-skill citation and does not
     // resolve under this skill's directory.
-    // see skills/mstar-roles/SKILL.md
+    // see skills/mstar-harness-core/SKILL.md
     const reference = [...skillSource.matchAll(/(?:^|[^/\w-])(references\/[\w./-]+\.md)/gm)]
       .map((match) => match[1]!)
       .find((candidate) => existsSync(resolve(dirname(skill.path), candidate)));

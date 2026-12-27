@@ -130,13 +130,16 @@ export const opencodeAdapter: AgentAdapter = {
  return applyV2Init(config, assignments, version);
  },
  validateConfig: (config) => validateOpencodeConfigV2(config),
- printPostSetupSummary: (config) => {
+ printPostSetupSummary: (config, opts) => {
  const v2 = Array.isArray(config.plugins) ? config.plugins.find(isMstarHarnessOpencodeV2Slot) : undefined;
  if (v2 === undefined) {
   console.log("Plugin: none (re-run mstar init --target opencode)");
-  return;
+ } else {
+  printV2Summary(typeof v2 === "string" ? v2 : v2.package);
  }
- printV2Summary(typeof v2 === "string" ? v2 : v2.package);
+ if (opts?.level === "full") {
+  console.log("Skill level hint: full \u2014 opencode.json carries no skill-directory surface; opencode-v2 reads explicit full selection from MSTAR_SKILL_LEVEL=full.");
+ }
  },
 };
 

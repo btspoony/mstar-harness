@@ -74,13 +74,16 @@ function writeOmpPluginTree(
   options: { identityExtension?: boolean; registerIdentityExtension?: boolean } = {},
 ): void {
   writeJson(root, "plugin.json", { name: "@mstar-harness/omp" });
-  for (const skill of ["mstar-host", "mstar-harness-core", "orche", "mgr", "pm", "pm-iteration", "drt", "mstar-delivery"]) {
+  for (const skill of ["mstar-harness-core", "orche", "mgr", "pm", "pm-iteration", "drt"]) {
     writeText(root, `skills/${skill}/SKILL.md`, "synthetic skill");
+  }
+  for (const skill of ["mstar-host", "mstar-delivery"]) {
+    writeText(root, `skills-full/${skill}/SKILL.md`, "synthetic skill");
   }
   for (const command of ["amazing-audit", "codebase-comment-cleanup"]) {
     writeText(root, `commands/${command}.md`, "synthetic command");
   }
-  writeText(root, "skills/mstar-host/references/hosts/omp.md", "synthetic host reference");
+  writeText(root, "skills-full/mstar-host/references/hosts/omp.md", "synthetic host reference");
   if (options.identityExtension !== false) writeText(root, "extensions/mcp-identity.js", "synthetic identity extension");
   writeJson(root, "package.json", {
     omp: { extensions: options.registerIdentityExtension === false ? [] : ["./extensions/mcp-identity.js"] },
@@ -297,7 +300,11 @@ describe("omp host health", () => {
     const run = (installedRoot: string | null, opts?: { identityExtension?: boolean; registerIdentityExtension?: boolean }, dropSkills: string[] = []) => {
       if (installedRoot !== null) {
         writeOmpPluginTree(installedRoot, opts);
-        for (const skill of dropSkills) rmSync(path.join(installedRoot, "skills", skill), { recursive: true, force: true });
+        for (const skill of dropSkills) {
+          for (const rootDir of ["skills", "skills-full"]) {
+            rmSync(path.join(installedRoot, rootDir, skill), { recursive: true, force: true });
+          }
+        }
       }
       return diagnoseOmpHost({
         harnessRepoPath: harnessRepo, scope: "global", ompAvailable: true, cliVersion: null,
@@ -325,7 +332,34 @@ describe("omp host health", () => {
     const dropped = ["orche", "mgr", "mstar-delivery"];
     const noSkills = path.join(harnessRepo, "installed-no-skills");
     const skillErrors = run(noSkills, undefined, dropped).errors;
-    for (const skill of dropped) expect(skillErrors).toContain(`Missing skill: ${path.join(noSkills, "skills", skill, "SKILL.md")}`);
+    for (const skill of dropped) {
+      expect(skillErrors).toContain(
+        `Missing skill: ${path.join(noSkills, "skills", skill, "SKILL.md")} (or ${path.join(noSkills, "skills-full", skill, "SKILL.md")})`,
+      );
+    }
+  });
+
+  test("accepts the bundled layout with core skills under skills/ and full-only skills under skills-full/", () => {
+    const root = fixture();
+    writeOmpPluginTree(root);
+    const result = diagnoseOmpHost({
+      harnessRepoPath: root, scope: "global", ompAvailable: true, cliVersion: null,
+      installedPlugins: [{ name: "@mstar-harness/omp", path: root, enabled: true }],
+    });
+    expect(result).toEqual({ location: root, errors: [] });
+  });
+
+  test("reports the omp host reference missing from both shipped skill roots", () => {
+    const root = fixture();
+    writeOmpPluginTree(root);
+    rmSync(path.join(root, "skills-full/mstar-host/references/hosts/omp.md"));
+    const result = diagnoseOmpHost({
+      harnessRepoPath: root, scope: "global", ompAvailable: true, cliVersion: null,
+      installedPlugins: [{ name: "@mstar-harness/omp", path: root, enabled: true }],
+    });
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain(`Missing omp host reference: ${path.join(root, "skills", "mstar-host", "references", "hosts", "omp.md")}`);
+    expect(result.errors[0]).toContain(path.join(root, "skills-full", "mstar-host", "references", "hosts", "omp.md"));
   });
 });
 

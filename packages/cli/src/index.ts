@@ -20,6 +20,7 @@ import { SUPPORTED_TARGETS, type InitOptions } from "./types";
 import { parseCsv, readHarnessVersion, readJson, reportSurfaceVersions, writeJson } from "./utils";
 import { registerMcpCommand } from "./mcp/command";
 import { runSetup, type SetupLevel } from "./setup";
+import { isSkillLevel, resolveSkillLevel, SKILL_LEVELS } from "./setup/skill-tiers";
 
 const packageVersion = readHarnessVersion();
 const program = new Command();
@@ -143,6 +144,7 @@ async function runInit(options: InitOptions) {
   const target = options.target || "opencode";
   const adapter = getAdapter(target);
   const scope = options.scope ?? adapter.defaultScope ?? "project";
+  const level = resolveSkillLevel(options.level);
   if (!options.scope && adapter.defaultScope !== undefined && adapter.defaultScope !== "project") {
     console.log(pc.dim(`This target installs host-wide; using --scope ${adapter.defaultScope}.`));
   } else if (!options.scope) {
@@ -159,10 +161,12 @@ async function runInit(options: InitOptions) {
     const installResult = await adapter.runInstallInit?.(scope, !!options.dryRun, {
       noFallbacks: options.noFallbacks,
       pluginVersion: chosenCli,
+      level,
     });
     if (!installResult) throw new Error(`Adapter ${target} does not implement install init flow.`);
     console.log(pc.green(`Status: ${options.dryRun ? "ready (dry-run)" : "configured"} (${scope})`));
     console.log(`Target: ${target}`);
+    console.log(`Skill level: ${level}`);
     console.log(`Install location: ${installResult.location}`);
     for (const note of installResult.notes) console.log(`  - ${note}`);
     const alignment = alignCliAndPlugin({
@@ -208,6 +212,7 @@ async function runInit(options: InitOptions) {
   const initOpts = {
     dryRun: !!options.dryRun,
     pluginVersion: chooseCliVersion(packageVersion, latest),
+    level,
   };
   const configPath = adapter.resolveConfigPath?.(scope, options.output);
   if (!configPath) throw new Error(`Adapter ${target} does not implement config path resolution.`);
@@ -230,8 +235,9 @@ async function runInit(options: InitOptions) {
   }
   console.log(pc.green(`Status: ${options.dryRun ? "ready (dry-run)" : "configured"} (${scope})`));
   console.log(`Target: ${target}`);
+  console.log(`Skill level: ${level}`);
   console.log(`Config file: ${configPath}`);
-  if (adapter.printPostSetupSummary) adapter.printPostSetupSummary(updated);
+  if (adapter.printPostSetupSummary) adapter.printPostSetupSummary(updated, initOpts);
   for (const [roleId, modelId] of Object.entries(assignments)) console.log(`  - ${roleId}: ${modelId}`);
   // The config-only path mutates no host plugin, but a failed global update still
   // leaves the newer CLI un-installed: the shared tail reports it as a failure.
@@ -255,7 +261,7 @@ program.addHelpText(
 program
   .command("setup")
   .description("Repo-local readiness setup: detect hosts, harness files, and install host-agnostic Git hooks (prints a JSON readiness report)")
-  .addOption(new Option("--level <level>", "Readiness level").choices(["core", "full"]).default("core"))
+  .addOption(new Option("--level <level>", "Readiness level: core or full").default("core"))
   .option("--hooks", "Install the repo-local Git hooks into .mstar/hooks")
   .option("--no-hooks", "Do not install or change Git hooks")
   .option("--check", "Read-only readiness and hook status check: deterministic JSON output and non-zero exit when readiness is incomplete")
@@ -263,15 +269,20 @@ program
   .option("--dry-run", "Preview hook actions and readiness without writing hooks or git config")
   .option("--uninstall-hooks", "Remove .mstar/hooks scripts and restore the previous core.hooksPath")
   .action(async (options: {
-    level: SetupLevel;
+    level: string;
     hooks?: boolean;
     ci?: boolean;
     check?: boolean;
     dryRun?: boolean;
     uninstallHooks?: boolean;
   }) => {
+    if (!isSkillLevel(options.level)) {
+      console.error(`error: option '--level <level>' argument '${options.level}' is invalid. Allowed choices are ${SKILL_LEVELS.join(", ")}.`);
+      process.exitCode = 2;
+      return;
+    }
     const report = runSetup({
-      level: options.level,
+      level: options.level satisfies SetupLevel,
       hooks: options.hooks,
       ci: options.ci,
       check: options.check,
@@ -287,6 +298,7 @@ program
   .description("Target-aware setup for agent bootstrap")
   .addOption(new Option("--target <target>", "Install target").choices([...SUPPORTED_TARGETS]).default("opencode"))
   .addOption(new Option("--scope <scope>", "Config scope (default: project, or the target's single supported scope)").choices(["global", "project"]))
+  .addOption(new Option("--level <level>", "Skill exposure level: core (default) or full").default("core"))
   .option("--output <path>", "Config file path override, relative to project root")
   .option("--dry-run", "Preview result without writing config")
   .option("--no-fallbacks", "Skip installing the dsh-llm-fallbacks plugin (dsh target only)")
@@ -297,12 +309,17 @@ program
   .option("--dev-models <a,b,c>", `Optional: models for ${ROLE_GROUPS.dev.join("/")}`)
   .option("--qc-models <a,b>", `Optional: models for ${ROLE_GROUPS.qc.join("/")}`)
   .option("--other-models <a,b,c>", "Optional: models for remaining roles")
-  .action(async (options: InitOptions & { fallbacks?: boolean; globalCli?: boolean; pmModel?: string }) => {
-    const { pmModel, ...rest } = options;
+  .action(async (options: Omit<InitOptions, "level"> & { fallbacks?: boolean; globalCli?: boolean; pmModel?: string; level: string }) => {
+    const { pmModel, level, ...rest } = options;
     if (pmModel !== undefined) {
       throw new Error("--pm-model is retired; use --orche-model (writes agents.orchestrator.model)");
     }
-    await runInit({ ...rest, noFallbacks: rest.fallbacks === false, noGlobalCli: rest.globalCli === false });
+    if (!isSkillLevel(level)) {
+      console.error(`error: option '--level <level>' argument '${level}' is invalid. Allowed choices are ${SKILL_LEVELS.join(", ")}.`);
+      process.exitCode = 2;
+      return;
+    }
+    await runInit({ ...rest, level: resolveSkillLevel(level), noFallbacks: rest.fallbacks === false, noGlobalCli: rest.globalCli === false });
   });
 
 // Relative path arguments of the dev commands resolve against the project
