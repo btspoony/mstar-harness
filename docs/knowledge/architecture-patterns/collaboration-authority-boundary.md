@@ -197,10 +197,9 @@ mode = local
 ```text
 mstar store upgrade --operator <name> --harness <absolute-control-root>
 mstar store collaboration show --harness <absolute-control-root>
-mstar store collaboration migrate-export --harness <abs> --migration-id <uuid> --out <abs>
-mstar store collaboration remote migrate-admit --harness <abs> --input <manifest> --from 0
-mstar store collaboration remote migrate-dispatch --batch <id> --next
-mstar store collaboration remote migrate-receipt --harness <abs> --input <batch-receipt>
+mstar store collaboration bind --harness <absolute-control-root> --provider github --owner <owner> --repo <repo> --repository-id <numeric-id> --operation <uuid>
+mstar issue-sync pending --harness <absolute-control-root>
+mstar store collaboration remote status --harness <absolute-control-root>
 ```
 
 ## Related

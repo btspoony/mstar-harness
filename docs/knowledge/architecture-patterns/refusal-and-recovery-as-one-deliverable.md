@@ -15,8 +15,8 @@ tags:
   - discoverability
   - outbox
 related_components:
-  - packages/engine collaboration store and remote outbox
-  - packages/commands store-remote-outbox family
+  - packages/engine/src/kernel/collaboration-store.ts
+  - packages/commands/src/refusal-recovery.ts
 ---
 
 # A refusal and its recovery route are one deliverable
