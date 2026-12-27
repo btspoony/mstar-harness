@@ -467,7 +467,7 @@ describe("provider isolation: the built CLI under the deny-and-record guard", ()
     fixture = undefined;
   });
 
-  test("the bootstrap loop and one confirmed outbox effect run with zero provider attempts", () => {
+  test("the bootstrap loop, one observation and a remote write refusal run with zero provider attempts", () => {
     const credential = "fixture-host-credential-never-serialized";
     withEnvOverrides({ LINEAR_API_KEY: credential }, () => {
       fixture = new RemoteCollaborationFixture("remote-provider-isolation");

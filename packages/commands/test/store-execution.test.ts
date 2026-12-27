@@ -311,7 +311,7 @@ describe("store collaboration bind and show", () => {
       "--owner <login>",
       "--repo <name>",
       "--repository-id <numeric-id>",
-      "--audience-policy private-required|public-opt-in",
+      "--audience-policy <policy>",
       "--operation <id>",
       "--expect-store <n>",
     ]));
