@@ -1554,9 +1554,6 @@
       "store.collaboration.adopt": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
-      "store.collaboration.migrate-export": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
       "store.collaboration.withdraw": {
         "excluded": "refuses unless a live origin lookup proves the canonical ref absent, so no deterministic synthetic input/output pair is authored"
       },
@@ -1567,39 +1564,6 @@
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
       "store.collaboration.remote.observe": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "store.collaboration.remote.adopt-issue": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "store.collaboration.remote.migrate-admit": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "store.collaboration.remote.migrate-dispatch": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "store.collaboration.remote.migrate-receipt": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "store.collaboration.remote.outbox-pending": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "store.collaboration.remote.outbox-show": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "store.collaboration.remote.outbox-dispatch": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "store.collaboration.remote.outbox-receipt": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "store.collaboration.remote.outbox-reconcile": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "store.collaboration.remote.outbox-resolve": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "store.collaboration.remote.outbox-abandon": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
       "pr.checks": {

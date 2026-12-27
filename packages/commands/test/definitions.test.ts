@@ -357,7 +357,6 @@ describe("family handler failures", () => {
   test.each([
     ["issue.batch", () => ({ file: "-", actor: "fixture-actor", operationId: "fixture-operation" })],
     ["store.collaboration.remote.bind", (root: string) => ({ harness: path.join(root, ".mstar"), input: "-" })],
-    ["store.collaboration.remote.outbox-receipt", (root: string) => ({ harness: path.join(root, ".mstar"), input: "-" })],
   ] as const)("%s classifies an unexpected stdin failure", async (id, input) => {
     const root = tempDir();
     const envelope = await executeCommand(id, input(root), contextWithStdinFailure(root));
@@ -387,7 +386,7 @@ describe("family handler failures", () => {
     }],
     ["store.collaboration.show", "collaboration.repo-identity-unresolved", (repo: string) => ({ harness: path.join(repo, ".mstar") })],
     ["milestone.list", "collaboration.repo-identity-unresolved", () => ({})],
-    ["issue-sync.pending", "linear.binding-absent", () => ({})],
+    ["issue-sync.pending", "collaboration.repo-identity-unresolved", () => ({})],
   ] as const)("%s keeps its typed refusal code and recovery", async (id, code, makeInput) => {
     const repo = tempRepo();
     const envelope = await executeCommand(id, makeInput(repo), { ...context(), cwd: repo });

@@ -84,7 +84,7 @@ function schemaHintFor(id: string): string {
   return "mstar schema --command issue.tech-debt";
 }
 
-export function issueRecoveryFor(id: string, code: string, message: string, issueRecoveryIssueId: string, remoteEffectOperationId: string, remoteEffectState?: string): string {
+export function issueRecoveryFor(id: string, code: string, message: string, issueRecoveryIssueId: string): string {
   return id === "issue.batch" && code === "issue.scope-refused" && message.includes("`move`")
     ? "Cross-authority move is strictly single-item and is not accepted inside a remote issue batch. Remove the move operation from this manifest and run `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload '{\"reason\":\"<text>\"}'` separately."
     : id === "issue.batch" && code === "store.revision-conflict"
@@ -92,17 +92,7 @@ export function issueRecoveryFor(id: string, code: string, message: string, issu
       : code === "collaboration.upgrade-required"
         ? "The collaboration store schema is behind this release. Run `mstar store upgrade --operator <name>` (with `--harness <abs>` when selecting a non-default control harness), then retry the issue command."
         : code === "remote.effect-pending"
-    ? id === "issue.move"
-      ? remoteEffectState === "conflict"
-        ? `The move is blocked by a conflicted remote outbox intent: record the reviewed resolution with \`mstar store collaboration remote outbox-resolve --harness <abs> --operation ${remoteEffectOperationId} --input <file>\`, then reissue this move with the same --operation-id once it is settled.`
-        : remoteEffectState === "unconfirmed"
-          ? `The move is durably pending in the remote outbox and its send is uncertain: reconcile the attempt with \`mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->\`, then reissue this move with the same --operation-id once it is settled.`
-          : `The move is durably pending in the remote outbox: when nothing was sent, abandon it with \`mstar store collaboration remote outbox-abandon --harness <abs> --operation ${remoteEffectOperationId} --reason <text>\`, otherwise settle it with \`mstar store collaboration remote outbox-dispatch --harness <abs> --operation ${remoteEffectOperationId}\`, then record the provider answer with \`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\`; reissue this move with the same --operation-id once it is settled.`
-      : remoteEffectState === "conflict"
-        ? `The write is blocked by a conflicted remote outbox intent: inspect it with \`mstar store collaboration remote outbox-show --harness <abs> --operation ${remoteEffectOperationId}\`, record a reviewed replacement with \`mstar store collaboration remote outbox-resolve --harness <abs> --operation ${remoteEffectOperationId} --input <file|->\`, then reissue this same command with the same --operation-id once the replacement confirms.`
-        : remoteEffectState === "unconfirmed"
-          ? `The write is durably pending in the remote outbox and its send is uncertain: reconcile the attempt with \`mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->\`, then reissue this same command with the same --operation-id once it confirms.`
-          : `The write is durably pending in the remote outbox: inspect it with \`mstar store collaboration remote outbox-show --harness <abs> --operation ${remoteEffectOperationId}\`, dispatch it with \`mstar store collaboration remote outbox-dispatch --harness <abs> --operation ${remoteEffectOperationId}\`, then record the provider answer with \`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\`; reissue this same command with the same --operation-id once it is settled.`
+    ? "An older remote observation cache that records sent or unsettled provider work is never rewritten in place or upgraded. Keep the cache file as evidence under a retained name instead of deleting it, stop every checkout bound to it, then rebuild the derived cache through a fresh reviewed `mstar store collaboration remote bind --harness <abs> --input <file|->` and `mstar store collaboration remote observe --input <file|->`; the refusal message carries the full rebuild route. Nothing was modified."
     : code === "issue.revision-conflict"
     ? `Run \`mstar issue show --id ${issueRecoveryIssueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`
     : id === "issue.move" && code === "issue.scope-refused"
@@ -117,6 +107,12 @@ export function issueRecoveryFor(id: string, code: string, message: string, issu
           ? "Initialize the destination authority first: run `mstar store init --harness <abs>` (with `mstar harness init` first when no harness root exists), then retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload <json>`."
           : code === "collaboration.not-initialized"
             ? "This checkout has no collaboration authority yet: run `mstar store init --harness <abs>` (with `mstar harness init` first when no harness root exists) for a fresh scope, or complete the reviewed `mstar store collaboration remote bind` or `mstar store collaboration restore --backup <abs-manifest>` flow, then retry the issue command."
+            : code === "collaboration.mode-unavailable"
+              ? "Edit the issue or milestone directly in GitHub or Linear, then run `mstar issue-sync ingest --records <file|->` from a local or mirror checkout (a remote checkout only reads the observation cache), or switch this checkout to local or mirror collaboration and retry the same verb."
+            : code === "milestone.provider-managed"
+              ? "This milestone is a read-only cache row imported from GitHub or Linear, so local edits are refused. Edit it natively in GitHub or Linear, then run `mstar issue-sync ingest --records <file|->` from a local or mirror checkout (a remote checkout only reads the observation cache); nothing was written."
+            : code === "issue.provider-managed"
+              ? "This issue is a read-only cache row imported from GitHub or Linear, so local edits are refused. Edit it natively in GitHub or Linear, then run `mstar issue-sync ingest --records <file|->` from a local or mirror checkout (a remote checkout only reads the observation cache); nothing was written."
             : id !== "issue.reopen"
             ? code === "issue.scope-refused"
               ? "As an authorized actor, retry the same command after acquiring the required scope. Read its contract with " + schemaHintFor(id) + "."
@@ -147,10 +143,8 @@ function refused(id: string, error: unknown, input?: IssueInput, context?: Invoc
     : [];
   const { details: engineDetails } = engineErrorFacts(error);
   const issueId = input?.id?.trim() || "<id>";
-  const remoteEffectOperationId = typeof engineDetails?.operationId === "string" && engineDetails.operationId !== "" ? engineDetails.operationId : "<id>";
-  const remoteEffectState = typeof engineDetails?.state === "string" && engineDetails.state !== "" ? engineDetails.state : undefined;
   const hasPaths = paths.length > 0;
-  const recovery = issueRecoveryFor(id, code, message, issueId, remoteEffectOperationId, remoteEffectState);
+  const recovery = issueRecoveryFor(id, code, message, issueId);
   // Engine-authored details (e.g. `causes`) are kept beside the family's paths.
   // see packages/commands/test/issue.test.ts
   const details = engineDetails === undefined
@@ -638,8 +632,8 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     ...(mcpInputOverrides === undefined ? {} : { mcpInputOverrides }),
     description: isBatch
       ? `apply one manifest of add/occurrence/triage/close/reopen/link/assign-milestone operations: in local/mirror mode ` +
-        `one collaboration transaction; in remote mode admission into the shared remote_outbox_batches ledger with ` +
-        `enqueued intents and no send permit (dispatch with \`remote migrate-dispatch\`, settle with \`remote migrate-receipt\`). ` +
+        `one collaboration transaction; a remote checkout is a read-only provider observation cache and refuses the batch ` +
+        `(edit the provider issue directly and run \`mstar issue-sync ingest --records <file|->\` from a local or mirror checkout; a remote checkout only reads the observation cache). ` +
         `Cross-authority \`move\` is strictly single-item (\`mstar issue move\`). ` +
         `The manifest shape publishes as payloadSchemas.inputDocument and carries at most ${ISSUE_BATCH_LIMIT} operations, ` +
         `each keeping its single-item payload schema. Actor vocabulary: pm, mgr, orche.`
@@ -716,7 +710,7 @@ export function getIssueCommandDefinitions(): readonly CommandDefinition[] {
             details: facts.details ?? {},
             recovery:
               facts.code === "collaboration.upgrade-required" || facts.code === "collaboration.not-initialized"
-                ? issueRecoveryFor("issue.tech-debt", facts.code, message, "<id>", "<id>")
+                ? issueRecoveryFor("issue.tech-debt", facts.code, message, "<id>")
                 : "Correct the reported issue-store problem, then run mstar issue tech-debt.",
           });
         }

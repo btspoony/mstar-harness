@@ -410,8 +410,6 @@ const SELECTED_PROJECT = {
   workspaceId: "11111111-1111-4111-8111-111111111111",
   teamId: "22222222-2222-4222-8222-222222222222",
   projectId: "33333333-3333-4333-8333-333333333333",
-  journalIssueId: "44444444-4444-4444-8444-444444444444",
-  writerId: "55555555-5555-4555-8555-555555555555",
 } as const;
 
 function makeSelectorOrigin(): { bare: string; publish(payload: unknown | string): string } {
@@ -602,9 +600,7 @@ describe("remote selector resolution", () => {
       selectorPayload({ binding: { ...SELECTED_PROJECT, projectId: "ENG-42" } }),
       selectorPayload({ binding: { ...SELECTED_PROJECT, teamId: "Engineering" } }),
       selectorPayload({ binding: { ...SELECTED_PROJECT, workspaceId: "eng-42" } }),
-      selectorPayload({ binding: { ...SELECTED_PROJECT, writerId: "writer-one" } }),
       selectorPayload({ binding: [SELECTED_PROJECT, SELECTED_PROJECT] }),
-      selectorPayload({ binding: { ...SELECTED_PROJECT, journalIssueId: "https://linear.app/issue" } }),
 
       selectorPayload({ previous: { selectorCommit: "a".repeat(40), generation: 4, mode: "local" } }),
       selectorPayload({ phase: "pending" }),
@@ -1291,20 +1287,23 @@ describe("selector observation withdrawal", () => {
     }
   });
 
-  test("a cache with no schema, a future schema or an unreadable outbox never proves zero intents", async () => {
+  test("a cache with no schema, a future schema or a retired outbox table never proves withdrawal safe", async () => {
     const dbPath = collaborationLocationOfRepoKey(CANONICAL_REPO_KEY, "remote", { userHome: HOME }).dbPath;
 
-    const damaged: readonly ((db: DatabaseSync) => void)[] = [
-      // see packages/engine/src/kernel/collaboration-identity.ts (CACHE_OUTBOX_SCHEMA_VERSION) — a store below that schema has no outbox table, so nothing may be read as zero
-      (db) => db.exec("drop table remote_outbox_receipts; drop table remote_outbox; delete from schema_version where version >= 3"),
+    const damaged: readonly [(db: DatabaseSync) => void, string][] = [
+      // see packages/engine/src/kernel/collaboration-identity.ts (DECLARED_COLLABORATION_SCHEMA_VERSION) — a cache with no readable schema version proves nothing
+      [(db) => db.exec("delete from schema_version"), "not readable at this build's declared schema"],
       // see packages/engine/src/kernel/collaboration-identity.ts (DECLARED_COLLABORATION_SCHEMA_VERSION) — a generation written by a newer build than this one declares
-      (db) => db.prepare("insert into schema_version(version, name, checksum, applied_at) values (99, 'future', ?, ?)").run("e".repeat(64), "2026-12-14T00:00:00.000Z"),
-      // see packages/engine/src/kernel/collaboration-identity.ts (unsettledOutboxIntents) — an outbox whose rows cannot be read
-      (db) => db.exec("drop table remote_outbox"),
+      [
+        (db) => db.prepare("insert into schema_version(version, name, checksum, applied_at) values (99, 'future', ?, ?)").run("e".repeat(64), "2026-12-14T00:00:00.000Z"),
+        "not readable at this build's declared schema",
+      ],
+      // see packages/engine/src/kernel/collaboration-identity.ts (assertRemoteCacheSettled) — a cache still carrying the retired outbox table is not this build's clean-cut cache
+      [(db) => db.exec("create table remote_outbox(operation_id text)"), "not readable at this build's declared schema"],
       // see packages/engine/src/kernel/collaboration-store.ts (readCollaborationAuthority) — a meta singleton this build cannot read leaves the lane identity itself unprovable
-      (db) => db.exec("drop table collaboration_meta"),
+      [(db) => db.exec("drop table collaboration_meta"), "cannot be read as the ACTIVE remote lane"],
     ];
-    for (const damage of damaged) {
+    for (const [damage, expected] of damaged) {
       // see packages/engine/src/kernel/collaboration-identity.ts (collaborationLocationOfRepoKey) — each case owns its own origin and cache, because the repository key rather than the origin names the lane.
       for (const suffix of ["", "-wal", "-shm"]) rmSync(`${dbPath}${suffix}`, { force: true });
       const origin = makeSelectorOrigin();
@@ -1324,52 +1323,12 @@ describe("selector observation withdrawal", () => {
       );
       const failure = refused as CollaborationIdentityError;
       expect(failure.code).toBe("collaboration.withdrawal-refused");
-      expect(failure.message).toContain("cannot be proven");
+      expect(failure.message).toContain(expected);
       expect(existsSync(join(repo, ".mstar", "collaboration-binding.json"))).toBe(true);
       expect(existsSync(out)).toBe(false);
     }
     // see packages/engine/src/kernel/collaboration-identity.ts (collaborationLocationOfRepoKey) — the damaged bytes are this test's own, so the shared lane must not leak them into later cases.
     for (const suffix of ["", "-wal", "-shm"]) rmSync(`${dbPath}${suffix}`, { force: true });
-  });
-
-  test("an unsettled outbox intent refuses and keeps both the binding and its evidence", async () => {
-    const origin = makeSelectorOrigin();
-    origin.publish(selectorPayload({ generation: 2 }));
-    const repo = await withdrawnRemoteCheckout(origin.bare);
-    const dbPath = collaborationLocationOfRepoKey(CANONICAL_REPO_KEY, "remote", { userHome: HOME }).dbPath;
-    const db = new DatabaseSync(dbPath);
-    try {
-      db.prepare(
-        "insert into remote_bindings(generation, selector_commit, provider, workspace_id, team_id, " +
-          "provider_project_id, journal_issue_id, verified_at, verification_json) " +
-          "values (2, ?, 'linear', ?, ?, ?, ?, ?, '{}')",
-      ).run(
-        "c".repeat(40),
-        SELECTED_PROJECT.workspaceId,
-        SELECTED_PROJECT.teamId,
-        SELECTED_PROJECT.projectId,
-        SELECTED_PROJECT.journalIssueId,
-        "2026-12-14T00:00:00.000Z",
-      );
-      db.prepare(
-        "insert into remote_outbox(operation_id, generation, request_hash, request_json, state, created_at, updated_at) " +
-          "values ('pending-intent', 2, ?, '{}', 'enqueued', ?, ?)",
-      ).run("a".repeat(64), "2026-12-14T00:00:00.000Z", "2026-12-14T00:00:00.000Z");
-    } finally {
-      db.close();
-    }
-    git(origin.bare, "update-ref", "-d", SELECTOR_REF);
-    const out = withdrawalOut(repo);
-    const refused = await withdrawAt(repo, out).then(
-      () => new Error("expected a withdrawal refusal"),
-      (error: unknown) => error,
-    );
-    const failure = refused as CollaborationIdentityError;
-    expect(failure.code).toBe("collaboration.withdrawal-refused");
-    expect(failure.message).toContain("1 unsettled outbox intent");
-    expect(failure.details).toMatchObject({ unsettledCount: 1 });
-    expect(existsSync(join(repo, ".mstar", "collaboration-binding.json"))).toBe(true);
-    expect(existsSync(out)).toBe(false);
   });
 });
 
@@ -1378,8 +1337,6 @@ const SELECTED_GITHUB_REPO = {
   owner: "acme",
   repo: "widgets",
   repositoryId: "123456789",
-  journalIssueId: "987654321",
-  writerId: "420001",
 } as const;
 
 describe("GitHub selector bindings and audience policy", () => {
@@ -1411,7 +1368,7 @@ describe("GitHub selector bindings and audience policy", () => {
 
   test("rejects non-canonical GitHub IDs, slugs, mixed fields, and unsupported values", () => {
     const invalidBindings: readonly [Record<string, unknown>, string | null][] = [
-      ...(["repositoryId", "journalIssueId", "writerId"] as const).flatMap((field) =>
+      ...(["repositoryId"] as const).flatMap((field) =>
         ["#42", "0123", "0", "R_kgDOABCDEF", "Issue Title", "123456789012345678901"].map(
           (badId): [Record<string, unknown>, string] => [{ ...SELECTED_GITHUB_REPO, [field]: badId }, field],
         ),

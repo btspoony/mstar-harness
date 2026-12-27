@@ -31,8 +31,6 @@ export type LinearSelectorBinding = Readonly<{
   workspaceId: string;
   teamId: string;
   projectId: string;
-  journalIssueId: string;
-  writerId: string;
 }>;
 
 /** note: The repository's dedicated GitHub Issues repository binding. */
@@ -41,8 +39,6 @@ export type GitHubSelectorBinding = Readonly<{
   owner: string;
   repo: string;
   repositoryId: string;
-  journalIssueId: string;
-  writerId: string;
   audiencePolicy?: AudiencePolicy;
 }>;
 
@@ -445,7 +441,7 @@ function parseSelectorBinding(raw: unknown, mode: CollaborationMode): Collaborat
       }
     }
     parseAudiencePolicy(binding.audiencePolicy, "linear");
-    for (const key of ["workspaceId", "teamId", "projectId", "journalIssueId", "writerId"]) {
+    for (const key of ["workspaceId", "teamId", "projectId"]) {
       if (!providerId(binding[key])) selectorUnavailable(`The selector binding's ${key} is not an immutable provider id`);
     }
     return {
@@ -453,8 +449,6 @@ function parseSelectorBinding(raw: unknown, mode: CollaborationMode): Collaborat
       workspaceId: binding.workspaceId as string,
       teamId: binding.teamId as string,
       projectId: binding.projectId as string,
-      journalIssueId: binding.journalIssueId as string,
-      writerId: binding.writerId as string,
     };
   }
   if (binding.provider === "github") {
@@ -473,12 +467,10 @@ function parseSelectorBinding(raw: unknown, mode: CollaborationMode): Collaborat
         "The selector binding's repo is not a normalized lowercase GitHub repository name (must not be '.', '..', or end with '.git')",
       );
     }
-    for (const key of ["repositoryId", "journalIssueId", "writerId"]) {
-      if (!isGitHubId(binding[key])) {
-        selectorUnavailable(
-          `The selector binding's ${key} is not a canonical base-10 GitHub numeric id (rejecting '#number', leading zeros, and node IDs)`,
-        );
-      }
+    if (!isGitHubId(binding.repositoryId)) {
+      selectorUnavailable(
+        "The selector binding's repositoryId is not a canonical base-10 GitHub numeric id (rejecting '#number', leading zeros, and node IDs)",
+      );
     }
     const audiencePolicy = parseAudiencePolicy(binding.audiencePolicy, "github");
     return {
@@ -486,8 +478,6 @@ function parseSelectorBinding(raw: unknown, mode: CollaborationMode): Collaborat
       owner: binding.owner,
       repo: binding.repo,
       repositoryId: binding.repositoryId as string,
-      journalIssueId: binding.journalIssueId as string,
-      writerId: binding.writerId as string,
       audiencePolicy,
     };
   }
@@ -743,67 +733,6 @@ function withdrawalRefused(cause: string, recovery: string, details?: Record<str
   throw new CollaborationIdentityError("collaboration.withdrawal-refused", cause, recovery, details);
 }
 
-/**
- * note: Rows this withdrawal must not delete evidence for. The settle rule is the cache's own
- * (`packages/engine/src/kernel/collaboration-store.ts` `conflictRepairSettled`), restated here
- * because the cache module already imports this one and a second import edge would cycle.
- */
-type OutboxRow = Readonly<{
-  operation_id: string;
-  generation: unknown;
-
-  state: string;
-  resolved_by: string | null;
-  resolves?: string | null;
-}>;
-
-function unsettledOutboxIntents(db: StoreDb): number {
-  const tables = tableNamesOn(db);
-  if (!tables.has("remote_outbox")) return 0;
-  const receipts = tables.has("remote_outbox_receipts");
-  const hasConfirmedReceipt = (id: string): boolean =>
-    receipts &&
-    db
-      .prepare("select 1 as found from remote_outbox_receipts where operation_id = ? and outcome = 'confirmed' limit 1")
-      .get(id) !== undefined;
-  const hopOf = (id: string): OutboxRow | undefined =>
-    db
-      .prepare(
-        "select operation_id, generation, state, resolved_by, resolves from remote_outbox where operation_id = ?",
-      )
-      .get(id) as OutboxRow | undefined;
-  const settledConflict = (conflict: OutboxRow): boolean => {
-    // see packages/engine/src/kernel/collaboration-store.ts (conflictRepairSettled) — the cache's settle rule: a resolvedBy chain reaching a confirmed repair that holds its receipt.
-    if (conflict.state !== "conflict" || !receipts) return false;
-    const visited = new Set<string>();
-    let parent = conflict;
-    let cursor = conflict.resolved_by;
-    while (cursor !== null && !visited.has(cursor)) {
-      visited.add(cursor);
-      const hop = hopOf(cursor);
-      if (
-        hop === undefined ||
-        hop.resolves !== parent.operation_id ||
-        hop.generation !== parent.generation
-      ) {
-        return false;
-      }
-      if (hop.state === "confirmed") return hasConfirmedReceipt(cursor);
-      if (hop.state !== "conflict") return false;
-      parent = hop;
-      cursor = hop.resolved_by;
-    }
-    return false;
-  };
-  const rows = db
-    .prepare(
-      "select operation_id, generation, state, resolved_by from remote_outbox " +
-        "where state not in ('confirmed','abandoned')",
-    )
-    .all() as OutboxRow[];
-  return rows.filter((row) => !settledConflict(row)).length;
-}
-
 /** see packages/engine/src/kernel/collaboration-store.ts (readCollaborationBinding) — the recorded checkout binding, validated to that same contract. */
 type RecordedBinding = Readonly<{
   version: 2 | 3;
@@ -817,14 +746,12 @@ type RecordedBinding = Readonly<{
 
 const BINDING_SELECTOR_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-/** see packages/engine/src/kernel/collaboration-store.ts (COLLABORATION_MIGRATIONS) — the oldest collaboration schema carrying `remote_outbox` and `remote_outbox_receipts`. */
-const CACHE_OUTBOX_SCHEMA_VERSION = 3;
 /**
  * note: The newest collaboration generation THIS build declares — the same ceiling
  * `COLLABORATION_MIGRATIONS` owns. It is restated here because importing that module would close a
  * kernel cycle, and a parity test pins the two together (`collaboration-identity.test.ts`).
  */
-export const DECLARED_COLLABORATION_SCHEMA_VERSION = 13;
+export const DECLARED_COLLABORATION_SCHEMA_VERSION = 14;
 
 function recordedBinding(context: StoreContext, repoKey: string): RecordedBinding | null {
   const path = join(context.harnessDir, COLLABORATION_BINDING_FILE);
@@ -894,7 +821,7 @@ function recordedBinding(context: StoreContext, repoKey: string): RecordedBindin
   };
 }
 
-/** see docs/specs/architecture/collaboration-authority.md — a verified remote cache holding zero unsettled intents, or the refusal naming what blocks the proof. */
+/** see docs/specs/architecture/collaboration-authority.md — a verified remote cache at this build's declared schema, or the refusal naming what blocks the proof. */
 async function assertRemoteCacheSettled(
   repoKey: string,
   binding: RecordedBinding,
@@ -904,8 +831,8 @@ async function assertRemoteCacheSettled(
   if (!existsSync(dbPath)) {
     withdrawalRefused(
       `This checkout holds a v3 remote binding for store ${binding.storeId} epoch ${String(binding.epoch)}, but its cache ` +
-        `at ${dbPath} is absent, so zero unsettled outbox intents cannot be proven`,
-      "Restore the cache this checkout's binding names, or settle and retain it as evidence, then re-run the same store collaboration withdraw command",
+        `at ${dbPath} is absent`,
+      "Restore the cache this checkout's binding names, or re-run the reviewed remote bind, then re-run the same store collaboration withdraw command",
     );
   }
   let db: StoreDb;
@@ -913,35 +840,29 @@ async function assertRemoteCacheSettled(
     db = await connect(dbPath, "read", busyTimeoutMs(), { noCreate: true });
   } catch (error) {
     withdrawalRefused(
-      `The remote cache at ${dbPath} cannot be read (${error instanceof Error ? error.message : String(error)}), so zero ` +
-        `unsettled outbox intents cannot be proven`,
+      `The remote cache at ${dbPath} cannot be read (${error instanceof Error ? error.message : String(error)})`,
       "Resolve the named condition on the cache file, then re-run the same store collaboration withdraw command",
     );
   }
   try {
-    // Every read below proves the same fact, so ONE guard owns them: a schema, a meta row or an
-    // outbox this build cannot read proves nothing about unsettled intents, and an error escaping
-    // here would otherwise be reported as an unexpected internal failure instead of a refusal.
+    // Every read below proves the same fact, so ONE guard owns them: a schema or meta row this
+    // build cannot read proves nothing about the cache, and an error escaping here would otherwise
+    // be reported as an unexpected internal failure instead of a refusal.
     // see packages/engine/src/kernel/collaboration-store.ts (assertRemoteCacheIdentity)
     try {
+      const tables = tableNamesOn(db);
       const schema = ((): number | null => {
-        if (!tableNamesOn(db).has("schema_version")) return null;
+        if (!tables.has("schema_version")) return null;
         const row = db.prepare("select max(version) as n from schema_version").get() as { n?: unknown } | undefined;
         return typeof row?.n === "number" && Number.isSafeInteger(row.n) ? row.n : null;
       })();
-      if (
-        schema === null ||
-        schema < CACHE_OUTBOX_SCHEMA_VERSION ||
-        schema > DECLARED_COLLABORATION_SCHEMA_VERSION ||
-        !tableNamesOn(db).has("remote_outbox")
-      ) {
+      if (schema === null || schema !== DECLARED_COLLABORATION_SCHEMA_VERSION || tables.has("remote_outbox")) {
         withdrawalRefused(
-          `The cache at ${dbPath} is not readable at a schema this build declares ` +
+          `The cache at ${dbPath} is not readable at this build's declared schema ` +
             `(${schema === null ? "no readable schema_version" : `schema ${String(schema)}`}; this build reads ` +
-            `${String(CACHE_OUTBOX_SCHEMA_VERSION)} through ${String(DECLARED_COLLABORATION_SCHEMA_VERSION)}), so zero ` +
-            `unsettled outbox intents cannot be proven`,
+            `${String(DECLARED_COLLABORATION_SCHEMA_VERSION)})`,
           schema !== null && schema > DECLARED_COLLABORATION_SCHEMA_VERSION
-            ? "Use the build that wrote this cache to settle and retire it, or re-run the reviewed remote bind from that build; then re-run the same store collaboration withdraw command"
+            ? "Use the build that wrote this cache to retire it, or re-run the reviewed remote bind from that build; then re-run the same store collaboration withdraw command"
             : "Re-run the reviewed remote bind to replace the derived cache, or restore the cache its binding names, then re-run the same store collaboration withdraw command",
         );
       }
@@ -964,14 +885,13 @@ async function assertRemoteCacheSettled(
           "Re-bind this checkout with the reviewed remote bind, or restore the cache its binding names, then re-run the same store collaboration withdraw command",
         );
       }
-      return unsettledOutboxIntents(db);
+      return 0;
     } catch (error) {
       // see docs/specs/architecture/collaboration-authority.md — a deliberate refusal keeps its own cause and recovery; anything else is the same unproven fact.
       if (error instanceof CollaborationIdentityError) throw error;
       withdrawalRefused(
         `The cache at ${dbPath} cannot be read as the ACTIVE remote lane this checkout's binding names ` +
-          `(${repoKey}, store ${binding.storeId} epoch ${String(binding.epoch)}): ${error instanceof Error ? error.message : String(error)}; ` +
-          `zero unsettled outbox intents cannot be proven`,
+          `(${repoKey}, store ${binding.storeId} epoch ${String(binding.epoch)}): ${error instanceof Error ? error.message : String(error)}`,
         "Re-run the reviewed remote bind to replace the derived cache, or restore the cache its binding names, then re-run the same store collaboration withdraw command",
       );
     }

@@ -40,7 +40,6 @@ describe("CLI-only declaration", () => {
     "store.collaboration.restore": ["--harness", "--backup", "--operator", "--attestation"],
     "store.collaboration.remote.bind": ["--harness", "--input"],
     "store.collaboration.remote.observe": ["--harness", "--input"],
-    "store.collaboration.remote.migrate-dispatch": ["--harness", "--operation", "--batch", "--next"],
   };
 
   test("every recovery names the flags the command's execution requires", () => {
@@ -55,23 +54,6 @@ describe("CLI-only declaration", () => {
       const recovery = String(refusal.details?.recovery);
       const declared = byId.get(id)!.cli.options.filter((option) => option.required).map((option) => option.flags.split(" ")[0]!);
       for (const flag of [...declared, ...(EXECUTOR_REQUIRED[id] ?? [])]) expect([id, flag, recovery.includes(flag)]).toEqual([id, flag, true]);
-    }
-  });
-
-  test("a conditional recovery publishes one complete command per mode", () => {
-    // see packages/commands/src/cli-only.ts — a mode gated by mutually exclusive
-    // options needs a whole invocation per branch, not a shared suffix: the caller
-    // must be able to run either line as printed.
-    const conditional: Readonly<Record<string, readonly string[]>> = {
-      "store.collaboration.remote.migrate-dispatch": ["--operation", "--batch", "--next"],
-      "store.collaboration.remote.outbox-dispatch": ["--operation", "--input"],
-    };
-    for (const [id, flags] of Object.entries(conditional)) {
-      const refusal = cliOnlyRefusalFor(id);
-      if (refusal?.status !== "refused") throw new Error(`${id} publishes no refusal`);
-      const recovery = String(refusal.details?.recovery);
-      expect([id, (recovery.match(new RegExp(`mstar ${CLI_ONLY_COMMANDS[id]!.cli.slice("mstar ".length)}`, "g")) ?? []).length]).toEqual([id, 2]);
-      for (const flag of flags) expect([id, flag, recovery.includes(flag)]).toEqual([id, flag, true]);
     }
   });
 

@@ -1,14 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  dispatchRemoteIntent,
-  readRemoteIntent,
-  recordRemoteReceipt,
-  remoteEventHead,
   type ProviderProjectScope,
-  type RemoteIntentRead,
   type RemoteSnapshot,
   type ScopeCapabilities,
   type ScopeCheck,
@@ -22,21 +16,10 @@ export const REMOTE_IDS = {
   workspaceId: "11111111-1111-4111-8111-111111111111",
   teamId: "22222222-2222-4222-8222-222222222222",
   providerProjectId: "33333333-3333-4333-8333-333333333333",
-  journalIssueId: "44444444-4444-4444-8444-444444444444",
-  writerId: "55555555-5555-4555-8555-555555555555",
   markedIssueId: "66666666-6666-4666-8666-666666666666",
   providerOnlyIssueId: "77777777-7777-4777-8777-777777777777",
   issueRef: "mstar:issue:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   secondIssueRef: "mstar:issue:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-} as const;
-
-/** note: The second selected project: the target of the fixture issue's cross-project relation. */
-export const SECOND_IDS = {
-  projectId: "fixture-project-two",
-  providerProjectId: "88888888-8888-4888-8888-888888888888",
-  journalIssueId: "99999999-9999-4999-8999-999999999999",
-  markedIssueId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-  issueRef: REMOTE_IDS.secondIssueRef,
 } as const;
 
 /** note: The generated selectors the fixture published, for exact assertions. */
@@ -102,8 +85,6 @@ export function createRemoteScope(root: string, name: string): RemoteScopeFixtur
           workspaceId: REMOTE_IDS.workspaceId,
           teamId: REMOTE_IDS.teamId,
           projectId: REMOTE_IDS.providerProjectId,
-          journalIssueId: REMOTE_IDS.journalIssueId,
-          writerId: REMOTE_IDS.writerId,
         },
         previous: null,
         cutover: null,
@@ -142,9 +123,8 @@ const CAPABILITIES: ScopeCapabilities = {
 export function positiveCheck(overrides: Partial<ScopeCheck> = {}): ScopeCheck {
   return {
     scope: providerScope(),
-    journalIssueId: REMOTE_IDS.journalIssueId,
     checkedAt: new Date(Date.now() - 1_000).toISOString(),
-    outcome: { kind: "verified", readerId: "reader-one", writerId: REMOTE_IDS.writerId, capabilities: CAPABILITIES },
+    outcome: { kind: "verified", readerId: "reader-one", capabilities: CAPABILITIES },
     ...overrides,
   };
 }
@@ -165,7 +145,6 @@ function mstarIssue(check: ScopeCheck, overrides: Record<string, unknown> = {}):
     providerUpdatedAt: FIXTURE_AT,
     mstar: {
       issueRef: REMOTE_IDS.issueRef,
-      head: ["2".repeat(64)],
       fields: {
         title: "Adopted title",
         kind: "bug",
@@ -225,7 +204,6 @@ export function completeSnapshot(check: ScopeCheck = positiveCheck()): RemoteSna
     asOf: new Date(Date.parse(check.checkedAt) - 5_000).toISOString(),
     coverage: { kind: "complete" },
     project: {
-      head: ["1".repeat(64)],
       binding: check.scope,
       milestones: [
         {
@@ -264,131 +242,4 @@ export function partialSnapshot(check: ScopeCheck = positiveCheck()): RemoteSnap
 /** note: The observation submission the Host Agent posts for one snapshot. */
 export function submission(commit: string, check: ScopeCheck, snapshot: RemoteSnapshot | null, expectRevision: number) {
   return { version: 1 as const, selectorCommit: commit, generation: 3, check, expectRevision, snapshot };
-}
-
-async function permitAttempt(context: StoreContext, operationId: string): Promise<string> {
-  const read = await readRemoteIntent(context, operationId);
-  const fork = read.resolves === null ? null : await forkObservationOf(context, read);
-  const permit = await dispatchRemoteIntent(context, operationId, fork ?? undefined);
-  if (permit.kind !== "permit") {
-    throw new Error(`fixture: operation ${operationId} issued no send permit (it is ${permit.state})`);
-  }
-  return permit.permit.attemptId;
-}
-
-async function forkObservationOf(context: StoreContext, resolution: RemoteIntentRead): Promise<Record<string, unknown>> {
-  const conflictedId = resolution.resolves;
-  if (conflictedId === null) throw new Error(`fixture: operation ${resolution.operationId} is not a resolution`);
-  const conflicted = await readRemoteIntent(context, conflictedId);
-  const evidence = conflicted.receipts.find((entry) => entry.outcome.kind === "conflict");
-  if (evidence === undefined || evidence.outcome.kind !== "conflict") {
-    throw new Error(`fixture: conflicted operation ${conflicted.operationId} carries no fork evidence`);
-  }
-  const heads = evidence.outcome.observedRecords
-    .map((record) => ({ recordId: record.recordId, issueRef: REMOTE_IDS.issueRef, head: remoteEventHead(record.event) }))
-    .sort((left, right) => (left.head < right.head ? -1 : left.head > right.head ? 1 : 0));
-  return {
-    version: 1,
-    selectorCommit: resolution.binding.selectorCommit,
-    generation: resolution.generation,
-
-    conflictOperationId: conflicted.operationId,
-    asOf: new Date(Date.parse(evidence.recordedAt) + 1_000).toISOString(),
-    coverage: "complete",
-    heads,
-  };
-}
-
-function receiptOf(
-  read: RemoteIntentRead,
-  attemptId: string,
-  outcome: Record<string, unknown>,
-): Record<string, unknown> {
-  return {
-    version: 1,
-    selectorCommit: read.binding.selectorCommit,
-    generation: read.generation,
-
-    operationId: read.operationId,
-    attemptId,
-    requestHash: read.requestHash,
-    observedAt: new Date().toISOString(),
-    outcome,
-  };
-}
-
-function receiptIdentity(read: RemoteIntentRead, issueId: string): Record<string, unknown> {
-  if (read.binding.provider === "github") {
-    return {
-      provider: "github",
-      owner: read.binding.owner,
-      repo: read.binding.repo,
-      repositoryId: read.binding.repositoryId,
-      issueId,
-    };
-  }
-  return {
-    provider: "linear",
-    workspaceId: read.binding.workspaceId,
-    teamId: read.binding.teamId,
-    projectId: read.binding.projectId,
-    issueId,
-  };
-}
-
-/**
- * note: Confirm one frozen intent with the provider record its own frozen event proves. A create
- * needs the new issue id (its record id IS that issue); every other kind addresses `target`.
- */
-export async function confirmFrozenIntent(
-  context: StoreContext,
-  operationId: string,
-  createdIssueId?: string,
-): Promise<void> {
-  const read = await readRemoteIntent(context, operationId);
-  if (read.event === null) throw new Error(`fixture: operation ${operationId} discloses no frozen event`);
-  const create = read.event.change.kind === "issue-create";
-  const issueId = create ? createdIssueId : read.target;
-  if (issueId === undefined || issueId === null) {
-    throw new Error(`fixture: operation ${operationId} needs the ${create ? "created issue id" : "addressed target"}`);
-  }
-  const attemptId = await permitAttempt(context, operationId);
-  await recordRemoteReceipt(context, receiptOf(read, attemptId, {
-    kind: "confirmed",
-    identity: receiptIdentity(read, issueId),
-    recordId: create ? issueId : randomUUID(),
-    event: read.event,
-  }));
-}
-
-/**
- * note: Record a complete fork against one dispatched intent: one competing record per observed
- * head, each carrying the same subject as the frozen event under another operation id. Returns the
- * observed heads a reviewed resolution must cite as its parents.
- */
-export async function conflictFrozenIntent(context: StoreContext, operationId: string): Promise<string[]> {
-  const read = await readRemoteIntent(context, operationId);
-  const frozen = read.event;
-  const target = read.target;
-  if (frozen === null || target === null) {
-    throw new Error(`fixture: operation ${operationId} is not a replaceable frozen event`);
-  }
-  const competing = [8, 9].map((digit) => ({
-    ...frozen,
-    operationId: randomUUID(),
-    parents: [String(digit).repeat(64)],
-  }));
-  const heads = competing.map(remoteEventHead).sort();
-  const attemptId = await permitAttempt(context, operationId);
-  await recordRemoteReceipt(context, receiptOf(read, attemptId, {
-    kind: "conflict",
-    expectedHeads: read.expectedHeads,
-    observedHeads: heads,
-    observedRecords: competing.map((event) => ({
-      identity: receiptIdentity(read, target),
-      recordId: randomUUID(),
-      event,
-    })),
-  }));
-  return heads;
 }

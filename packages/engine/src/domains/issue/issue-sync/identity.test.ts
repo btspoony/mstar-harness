@@ -26,7 +26,6 @@ function git(repo: string, args: string[]): void {
   execFileSync("git", ["-C", repo, ...args], { stdio: ["ignore", "pipe", "pipe"] });
 }
 
-/** note: A real repository with the given origin remote and local identity. */
 function repo(options: { remote?: string; name?: string; email?: string } = {}): string {
   const dir = mkdtempSync(join(ROOT, "repo-"));
   git(dir, ["init", "-q"]);
@@ -58,21 +57,12 @@ describe("readRepoIdentity", () => {
     expect(identity.ok && identity.repo).toBe("acme/widgets");
   });
 
-  test("no origin: the [linear] repo= override wins", () => {
-    expect(readRepoIdentity(repo(), "acme/widgets")).toEqual({
-      ok: true,
-      repo: "acme/widgets",
-      author: "Ada Lovelace <ada@example.com>",
-    });
-  });
-
-  test("no origin and no override: refused, naming both recoveries", () => {
+  test("no origin: refused, naming the remote to add", () => {
     const identity = readRepoIdentity(repo());
     expect(identity.ok).toBe(false);
     expect(identity.ok === false && identity.code).toBe("linear.repo-unresolved");
     const message = identity.ok === false ? identity.message : "";
     expect(message).toContain("origin");
-    expect(message).toContain("[linear] repo=");
   });
 
   test("an empty user.email is refused, naming the config key to set", () => {

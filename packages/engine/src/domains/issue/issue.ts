@@ -57,6 +57,7 @@ import {
   lengthDelimited,
   occurrenceColumns,
   parseIssuePayload,
+  providerManagedIssueRefusal,
   requireSemanticKey,
   terminalReopenRoute,
   vocabularyMap,
@@ -834,13 +835,7 @@ export function appendOccurrenceOn(
   if (!issue) {
     throw new IssueError("issue.not-found", `Issue ${issueId} does not exist`);
   }
-  if (issue.provider !== "local") {
-    throw new IssueError(
-      "issue.scope-refused",
-      `issue ${issueId} is mirrored from "${issue.provider}"; an occurrence is never appended to an imported row by id. ` +
-        `Record it against a local issue, or let the import carry the remote revision.`,
-    );
-  }
+  if (issue.provider !== "local") throw providerManagedIssueRefusal(issueId, issue.provider);
   const canonicalIdentity = computeIdentityKey(cols.sourceIdentity, cols.rootCauseKey, cols.acceptanceKey);
   const collisionIdentity = collisionIdentityKey(
     issue.issue_ref,
@@ -1393,7 +1388,7 @@ export function triageIssueOn(
   const existingOp = lookupOperation(db, mutation.operationId);
   if (existingOp) return replayOrConflict(existingOp, hash);
 
-  const issue = db.prepare("select id, revision, kind, severity, title, impact, acceptance, owner from issues where id = ?").get(issueId) as
+  const issue = db.prepare("select id, revision, kind, severity, title, impact, acceptance, owner, provider from issues where id = ?").get(issueId) as
     | {
         id: string;
         revision: number;
@@ -1403,9 +1398,11 @@ export function triageIssueOn(
         impact: string;
         acceptance: string;
         owner: string | null;
+        provider: string;
       }
     | undefined;
   if (!issue) throw new IssueError("issue.not-found", `Issue ${issueId} does not exist`);
+  if (issue.provider !== "local") throw providerManagedIssueRefusal(issueId, issue.provider);
   requireExpectedRevision(mutation, issue.revision);
 
   const at = nowRfc3339();
@@ -1490,10 +1487,11 @@ export function closeIssueOn(
   const existingOp = lookupOperation(db, mutation.operationId);
   if (existingOp) return replayOrConflict(existingOp, hash);
 
-  const issue = db.prepare("select id, revision, disposition from issues where id = ?").get(issueId) as
-    | { id: string; revision: number; disposition: string }
+  const issue = db.prepare("select id, revision, disposition, provider from issues where id = ?").get(issueId) as
+    | { id: string; revision: number; disposition: string; provider: string }
     | undefined;
   if (!issue) throw new IssueError("issue.not-found", `Issue ${issueId} does not exist`);
+  if (issue.provider !== "local") throw providerManagedIssueRefusal(issueId, issue.provider);
   requireExpectedRevision(mutation, issue.revision);
 
   if (issue.disposition !== "open") {
@@ -1568,10 +1566,11 @@ export function reopenIssueOn(
   const existingOp = lookupOperation(db, mutation.operationId);
   if (existingOp) return replayOrConflict(existingOp, hash);
 
-  const issue = db.prepare("select id, revision, disposition from issues where id = ?").get(issueId) as
-    | { id: string; revision: number; disposition: string }
+  const issue = db.prepare("select id, revision, disposition, provider from issues where id = ?").get(issueId) as
+    | { id: string; revision: number; disposition: string; provider: string }
     | undefined;
   if (!issue) throw new IssueError("issue.not-found", `Issue ${issueId} does not exist`);
+  if (issue.provider !== "local") throw providerManagedIssueRefusal(issueId, issue.provider);
   requireExpectedRevision(mutation, issue.revision);
   if (issue.disposition === "open") {
     throw new IssueError("issue.invalid-disposition", "Only terminal\u2192open is accepted; open cannot transition to open");
@@ -1630,6 +1629,14 @@ function refusalWithDetails(code: IssueErrorCode, message: string, details: Reco
 
 // see packages/engine/src/kernel/contracts.ts — MoveReceipt re-exported above
 
+function providerMilestoneRefusal(milestoneId: string, provider: string): IssueError {
+  const where = provider === "github" ? "GitHub" : "Linear";
+  return new IssueError(
+    "milestone.provider-managed",
+    `Milestone ${milestoneId} is a read-only cache row imported from ${where}; edit its issue membership natively in ${where} and re-import it with \`mstar issue-sync ingest --records <file|->\`. Nothing was written.`,
+  );
+}
+
 /**
  * The milestone-assignment body on a caller-owned handle. The store CAS keeps
  * comparing the revision the caller planned against — the transaction's own
@@ -1655,20 +1662,27 @@ export function assignIssueMilestoneOn(
   });
   const existing = lookupOperation(db, mutation.operationId);
   if (existing) return replayOrConflict(existing, hash);
-  const issue = db.prepare("select revision, milestone_id from issues where id=?").get(issueId) as
-    | { revision: number; milestone_id: string | null } | undefined;
+  const issue = db.prepare("select revision, milestone_id, provider from issues where id=?").get(issueId) as
+    | { revision: number; milestone_id: string | null; provider: string } | undefined;
   if (!issue) throw new IssueError("issue.not-found", `Issue ${issueId} does not exist`);
+  if (issue.provider !== "local") throw providerManagedIssueRefusal(issueId, issue.provider);
   if (entryStoreRevisionOf(db, composed) !== mutation.expectedStoreRevision) {
     throw new IssueError("milestone.revision-conflict", "expectedStoreRevision does not match the current store revision");
   }
   requireExpectedRevision(mutation, issue.revision);
   if (milestoneId !== null) {
-    const milestone = db.prepare("select status from milestones where milestone_id=?").get(milestoneId) as { status: string } | undefined;
+    const milestone = db.prepare("select status, provider from milestones where milestone_id=?").get(milestoneId) as
+      | { status: string; provider: string | null }
+      | undefined;
     if (!milestone) throw new IssueError("milestone.not-found", "Milestone does not exist");
+    if (milestone.provider !== null) throw providerMilestoneRefusal(milestoneId, milestone.provider);
     if (milestone.status === "delivered" || milestone.status === "dropped") throw new IssueError("milestone.terminal", "Reopen the target milestone before assigning an issue to it");
   }
   if (issue.milestone_id !== null) {
-    const current = db.prepare("select status from milestones where milestone_id=?").get(issue.milestone_id) as { status: string } | undefined;
+    const current = db.prepare("select status, provider from milestones where milestone_id=?").get(issue.milestone_id) as
+      | { status: string; provider: string | null }
+      | undefined;
+    if (current?.provider != null) throw providerMilestoneRefusal(issue.milestone_id, current.provider);
     if (current?.status === "delivered" || current?.status === "dropped") throw new IssueError("milestone.terminal", "Reopen the current milestone before moving or clearing its issue");
   }
   const at = nowRfc3339();
@@ -1749,10 +1763,11 @@ function linkIssueOnWithOrigin(
   const existingOp = lookupOperation(db, mutation.operationId);
   if (existingOp) return replayOrConflict(existingOp, hash);
 
-  const issue = db.prepare("select id, revision from issues where id = ?").get(issueId) as
-    | { id: string; revision: number }
+  const issue = db.prepare("select id, revision, provider from issues where id = ?").get(issueId) as
+    | { id: string; revision: number; provider: string }
     | undefined;
   if (!issue) throw new IssueError("issue.not-found", `Issue ${issueId} does not exist`);
+  if (issue.provider !== "local") throw providerManagedIssueRefusal(issueId, issue.provider);
   requireExpectedRevision(mutation, issue.revision);
 
   const at = nowRfc3339();
@@ -1761,8 +1776,11 @@ function linkIssueOnWithOrigin(
     if (other === issueId) {
       throw new IssueError("issue.scope-refused", "Self-edges are not allowed");
     }
-    const otherRow = db.prepare("select id, issue_ref from issues where id = ?").get(other) as { id: string; issue_ref: string } | undefined;
+    const otherRow = db.prepare("select id, issue_ref, provider from issues where id = ?").get(other) as
+      | { id: string; issue_ref: string; provider: string }
+      | undefined;
     if (!otherRow) throw new IssueError("issue.not-found", `Related issue ${other} does not exist`);
+    if (otherRow.provider !== "local") throw providerManagedIssueRefusal(other, otherRow.provider);
     let from = issueId;
     let to = other;
     if (link.relation === "related" && from > to) {

@@ -38,6 +38,14 @@ export function failMilestone(code: MilestoneError["code"], message: string): ne
   throw new MilestoneError(code, message);
 }
 
+function refuseProviderManagedMilestone(provider: string, milestoneId: string): never {
+  const where = provider === "github" ? "GitHub" : "Linear";
+  return failMilestone(
+    "milestone.provider-managed",
+    `Milestone ${milestoneId} is a read-only cache row imported from ${where}; edit it natively in ${where} and re-import it with \`mstar issue-sync ingest --records <file|->\`. Nothing was written.`,
+  );
+}
+
 function guard(db: StoreDb): void {
   const row = db.prepare("select authority_state from collaboration_meta where id = 1").get() as
     | { authority_state?: unknown }
@@ -185,12 +193,20 @@ function mutate(
   } else {
     const row = db
       .prepare(
-        "select name,effort_sessions as effortSessions,status,ordinal,revision from milestones where milestone_id=?",
+        "select name,effort_sessions as effortSessions,status,ordinal,revision,provider from milestones where milestone_id=?",
       )
       .get(milestoneId) as
-      | { name: string; effortSessions: number | null; status: ProjectMilestoneStatus; ordinal: number; revision: number }
+      | {
+          name: string;
+          effortSessions: number | null;
+          status: ProjectMilestoneStatus;
+          ordinal: number;
+          revision: number;
+          provider: string | null;
+        }
       | undefined;
     if (!row) throw new MilestoneError("milestone.not-found", `Milestone ${milestoneId} does not exist.`);
+    if (row.provider !== null) refuseProviderManagedMilestone(row.provider, milestoneId);
     const update = patch as MilestonePatch;
     const nextStatus = update.status ?? row.status;
     if (!(MILESTONE_STATUSES as readonly string[]).includes(nextStatus)) {
@@ -293,9 +309,10 @@ export async function removeMilestoneLocal(
       failMilestone("milestone.revision-conflict", "Store revision changed since it was observed.");
     }
     const row = db
-      .prepare("select milestone_id, revision from milestones where milestone_id=?")
-      .get(milestoneId) as { milestone_id: string; revision: number } | undefined;
+      .prepare("select milestone_id, revision, provider from milestones where milestone_id=?")
+      .get(milestoneId) as { milestone_id: string; revision: number; provider: string | null } | undefined;
     if (!row) failMilestone("milestone.not-found", `Milestone ${milestoneId} does not exist.`);
+    if (row.provider !== null) refuseProviderManagedMilestone(row.provider, milestoneId);
     const held = db
       .prepare("select count(*) as total, sum(case when disposition='open' then 1 else 0 end) as open from issues where milestone_id=?")
       .get(milestoneId) as { total: number; open: number | null };

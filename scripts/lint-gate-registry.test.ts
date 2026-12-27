@@ -425,12 +425,8 @@ describe("live gate registry (canonical command catalogue)", () => {
     }
   });
 
-  test("classifies the three provider-bound remote reads as ceremony-free reads", () => {
-    const remoteReads = [
-      "store.collaboration.remote.status",
-      "store.collaboration.remote.outbox-pending",
-      "store.collaboration.remote.outbox-show",
-    ];
+  test("classifies the surviving provider-bound remote verbs", () => {
+    const remoteReads = ["store.collaboration.remote.status"];
     const schemas = getCommandSchemas(definitions);
     for (const id of remoteReads) {
       expect(GATE_RECORDS[id], id).toMatchObject({ id, risk: "read" });
@@ -438,6 +434,9 @@ describe("live gate registry (canonical command catalogue)", () => {
       expect(descriptor, id).toBeDefined();
       expect(descriptor!.requirements.filter((entry) => entry.tokenKind !== undefined), id).toEqual([]);
       expect(descriptor!.cli.options.some((option) => option.key === "expect" && option.required), id).toBe(false);
+    }
+    for (const id of ["store.collaboration.remote.bind", "store.collaboration.remote.observe"]) {
+      expect(GATE_RECORDS[id], id).toMatchObject({ id, risk: "destructive-or-privileged" });
     }
   });
 

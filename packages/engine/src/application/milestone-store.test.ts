@@ -6,17 +6,16 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
 import { initializeCollaborationStore, mintIssueRef, openCollaborationStore, writeCollaborationBinding } from "../kernel/collaboration-store.js";
-import { bindRemoteAuthority, ingestRemoteObservation, prepareRemoteProjectWrite } from "../domains/collaboration/collaboration-remote.js";
+import { bindRemoteAuthority, ingestRemoteObservation } from "../domains/collaboration/collaboration-remote.js";
 import { openRemoteReadView } from "../domains/collaboration/collaboration-remote-read.js";
 import {
   completeSnapshot,
-  confirmFrozenIntent,
   createRemoteScope,
   positiveCheck,
   REMOTE_IDS,
   submission,
 } from "../remote-scope.fixture.js";
-import { addMilestone, MilestoneError, readMilestonesOn, updateMilestone } from "./issue-use-cases.js";
+import { addMilestone, assignIssueMilestone, MilestoneError, readMilestonesOn, removeMilestone, updateMilestone } from "./issue-use-cases.js";
 import { queryMilestoneNames, queryMilestones } from "./issue-use-cases.js";
 import type { StoreContext, StoreDb } from "../kernel/store-db.js";
 
@@ -181,6 +180,23 @@ describe("milestone store", () => {
     expect(readMilestonesOn(db,own.milestoneId).milestones).toHaveLength(1);
     expect(() => readMilestonesOn(db,"missing-milestone")).toThrow(expect.objectContaining({code:"milestone.not-found"}));
   });
+  test("provider-backed milestones refuse ordinary local edits with actionable recovery", async () => {
+    db.prepare(
+      "insert into milestones(milestone_id,name,effort_sessions,status,ordinal,revision,created_at,updated_at,provider,external_id,url)" +
+        " values('ms-github-imported','Imported provider milestone',null,'active',999,1,'now','now','github','imported-1',null)",
+    ).run();
+    issue("I-PROVIDER-MILESTONE","open",null);
+    const issueRow = db.prepare("select revision from issues where id='I-PROVIDER-MILESTONE'").get() as { revision: number };
+    const issueRevision = issueRow.revision;
+    const current=revision();
+    await expect(updateMilestone(context,"ms-github-imported",{name:"Local rename"},{operationId:crypto.randomUUID(),expectedStoreRevision:current}))
+      .rejects.toMatchObject({code:"milestone.provider-managed",message:expect.stringContaining("mstar issue-sync ingest")});
+    await expect(removeMilestone(context,"ms-github-imported",{operationId:crypto.randomUUID(),expectedStoreRevision:current}))
+      .rejects.toMatchObject({code:"milestone.provider-managed"});
+    await expect(assignIssueMilestone(context,"I-PROVIDER-MILESTONE",{milestoneId:"ms-github-imported",reason:"local assign"},{operationId:crypto.randomUUID(),actor:"pm",expectedRevision:issueRevision,expectedStoreRevision:current}))
+      .rejects.toMatchObject({code:"milestone.provider-managed",message:expect.stringContaining("mstar issue-sync ingest")});
+    expect(db.prepare("select name from milestones where milestone_id='ms-github-imported'").get()).toEqual({name:"Imported provider milestone"});
+  });
   test("milestone store: delivery counts its open issues inside its own mutation, never from a prior read", async () => {
     const current=revision();
     const scheduled=await addMilestone(context,{name:"Delivery counts",effortSessions:null,ordinal:40},{operationId:crypto.randomUUID(),expectedStoreRevision:current});
@@ -243,50 +259,6 @@ describe("milestone store", () => {
 });
 
 describe("remote milestones", () => {
-  test("a confirmed intent without a recorded result names a runnable outbox-show command", async () => {
-    const fixture = createRemoteScope(root, "remote-milestones-recovery");
-    const commit = fixture.publish();
-    const context = fixture.context();
-    await bindRemoteAuthority(context, fixture.batch(commit));
-    const check = positiveCheck();
-    await ingestRemoteObservation(context, submission(commit, check, completeSnapshot(check), 0));
-
-    const db = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
-    let revision = 0;
-    try {
-      const row = db
-        .prepare("select revision from remote_observations")
-        .get() as { revision?: unknown } | undefined;
-      revision = typeof row?.revision === "number" ? row.revision : 0;
-    } finally {
-      db.close();
-    }
-
-    const operationId = crypto.randomUUID();
-    const patch = { name: "Renamed delivery" };
-    const origin = {
-      verb: "milestone-update",
-      request: { milestoneId: "milestone-1", patch, expectedStoreRevision: revision },
-    };
-    await prepareRemoteProjectWrite(context, {
-      operationId,
-      origin,
-      next: (current) => current,
-    });
-    await confirmFrozenIntent(context, operationId);
-
-    const refused = await updateMilestone(context, "milestone-1", patch, {
-      operationId,
-      expectedStoreRevision: revision,
-    }).catch((error: unknown) => error);
-    expect(refused).toMatchObject({ code: "milestone.operation-conflict" });
-    expect(refused).toBeInstanceOf(Error);
-    const message = (refused as Error).message;
-    expect(message).toContain("outbox-show");
-    expect(message).toContain(`--operation ${operationId}`);
-    expect(message).toContain("--harness");
-  });
-
   test("a remote checkout groups MStar subjects under the observed repository milestones", async () => {
     const fixture = createRemoteScope(root, "remote-milestones");
     const commit = fixture.publish();
@@ -313,18 +285,17 @@ describe("remote milestones", () => {
     expect(result.data.unassignedIssues).toBe(0);
   });
 
-  test("remote milestone writes validate effort sessions before enqueueing", async () => {
+  test("remote milestone writes refuse with actionable recovery in the read-only cache", async () => {
     const fixture = createRemoteScope(root, "remote-milestone-effort");
     const commit = fixture.publish();
     const context = fixture.context();
     await bindRemoteAuthority(context, fixture.batch(commit));
     const check = positiveCheck();
     await ingestRemoteObservation(context, submission(commit, check, completeSnapshot(check), 0));
-    const invalid = ["soon", 0, 1.5] as unknown as (number | null)[];
-    for (const effortSessions of invalid) {
-      await expect(addMilestone(context,{name:"Valid",effortSessions,ordinal:0},{operationId:crypto.randomUUID(),expectedStoreRevision:0})).rejects.toMatchObject({code:"milestone.invalid-input",message:"[milestone.invalid-input] Name, effort sessions, or ordinal is invalid."});
-      await expect(updateMilestone(context,"milestone-1",{effortSessions},{operationId:crypto.randomUUID(),expectedStoreRevision:0})).rejects.toMatchObject({code:"milestone.invalid-input",message:"[milestone.invalid-input] Name, effort sessions, or ordinal is invalid."});
-    }
+    await expect(addMilestone(context,{name:"Valid",effortSessions:1,ordinal:0},{operationId:crypto.randomUUID(),expectedStoreRevision:0}))
+      .rejects.toMatchObject({ code: "collaboration.mode-unavailable", details: { recovery: expect.stringContaining("mstar issue-sync ingest") } });
+    await expect(updateMilestone(context,"milestone-1",{effortSessions:1},{operationId:crypto.randomUUID(),expectedStoreRevision:0}))
+      .rejects.toMatchObject({ code: "collaboration.mode-unavailable", details: { recovery: expect.stringContaining("mstar issue-sync ingest") } });
 
     const view = await openRemoteReadView(context);
     expect(() => queryMilestones("milestone-absent").run({ context, documents: [], collaboration: null, remote: view, execution: null })).toThrow(

@@ -1,21 +1,9 @@
 import {
-  remoteCompositeEntryOperationId,
-  remoteCompositeOperationId,
-} from "../kernel/composite-identity.js";
-import {
   openCollaborationStore,
   withCollaborationWrite,
   withCollaborationWriteHeld,
-  withRemoteCacheWriteHeld,
   type CollaborationStoreHandle,
 } from "../kernel/collaboration-store.js";
-import {
-  declineUnderFreezeLane,
-  readOutboxChain,
-  readRemoteIntent,
-  type RemoteIntent,
-  type RemoteIntentRead,
-} from "../domains/collaboration/collaboration-remote.js";
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
 import { isPlainObject } from "../kernel/coordination-primitives.js";
 import {
@@ -463,532 +451,12 @@ function partialRefusal(input: {
     },
   );
 }
-
-/**
- * note: The refusal of a MULTI-ENTRY composite whose provider preparation stopped part-way. Each
- * earlier entry is already durable, so the refusal names them: reporting "nothing was frozen" would
- * strand them and invite a duplicate identity. Only a confirmation whose receipt is readable counts
- * as provider work, and the durable intents are never described as an unapplied effect.
- */
-export function remoteCompositePreparationPartial(
-  intent: CompositeIntent,
-  frozen: readonly RemoteIntent[],
-  cause: unknown,
-): ExecutionError {
-  const pending = frozen[frozen.length - 1];
-  const confirmed = frozen.filter((entry) => entry.state === "confirmed" && entry.confirmed !== null);
-  return partialRefusal({
-    intent,
-    phase: "prepared",
-    confirmed: confirmed.map((entry) => `provider:${entry.operationId}`),
-    frozen: frozen.map((entry) => entry.operationId),
-    cause,
-    recovery:
-      `The provider intents named in frozen_components are durable provider work, not a local effect: they are reused ` +
-      `when this SAME verb is reissued with the SAME --operation id` +
-      `${pending === undefined ? "" : `; inspect ${pending.operationId} with \`outbox-show\``}, and the execution ` +
-      `acknowledgement was not applied. ` +
-      (confirmed.length === 0
-        ? `No provider component holds a readable confirmation yet.`
-        : `The confirmed components above are never re-sent; recover only the entries that did not freeze.`),
-  });
-}
-
 export type CollaborationCompositeEffects<T> = Readonly<{
   apply(handle: CollaborationStoreHandle): string;
   finalize(tx: ExecutionTransaction, receipt: CollaborationEffectReceipt): T;
   verify?(): void;
-  remote?(context: StoreContext, intent: CompositeIntent): Promise<RemoteIntent | readonly RemoteIntent[] | null>;
-  remoteIds?(intent: CompositeIntent): readonly string[];
-  /**
-   * Verb-owned retry guidance for a fully abandoned remote effect; other verbs keep the generic copy.
-   * see skills/mstar-collaboration/references/remote-provider.md
-   */
-  abandonedRetry?: string;
 }>;
 
-
-type RemoteSettlement =
-  | { kind: "confirmed"; repair: RemoteIntentRead; settled: RemoteIntentRead }
-  | { kind: "abandoned"; operationId: string; reason: string | null; fork: string | null }
-  | { kind: "live"; intent: RemoteIntentRead };
-
-async function remoteSettlementOf(context: StoreContext, operationId: string): Promise<RemoteSettlement | null> {
-  const visited = new Set<string>();
-  let cursor = operationId;
-  let fork: string | null = null;
-  let settled: RemoteIntentRead | null = null;
-  for (;;) {
-    if (visited.has(cursor)) return null;
-    visited.add(cursor);
-    const read = await readRemoteIntent(context, cursor);
-    settled ??= read;
-    if (read.state === "confirmed") {
-      return { kind: "confirmed", repair: read, settled };
-    }
-    if (read.state === "abandoned") return { kind: "abandoned", operationId: cursor, reason: read.abandonReason, fork };
-    if (read.state !== "conflict") {
-      return cursor === operationId ? null : { kind: "live", intent: read };
-    }
-    if (read.resolvedBy === null) {
-      return cursor === operationId ? null : { kind: "live", intent: read };
-    }
-    fork = cursor;
-    cursor = read.resolvedBy;
-  }
-}
-
-function abandonedRemoteCause(
-  abandoned: readonly { operationId: string; reason: string | null }[],
-  confirmed: readonly RemoteIntent[] = [],
-  retryOverride?: string,
-): DeclineCause {
-  const first = abandoned[0]!;
-  const named = abandoned
-    .map((entry) => `${entry.operationId}${entry.reason === null ? "" : ` (${entry.reason})`}`)
-    .join(", ");
-  const settled = confirmed
-    .map((entry) => `provider:${entry.operationId}${entry.confirmed === null ? "" : ` (issue ${entry.confirmed.identity.issueId})`}`)
-    .join(", ");
-  const retry =
-    settled === "" && retryOverride !== undefined
-      ? retryOverride
-      : settled === ""
-        ? "reissue the verb under a new operation id"
-        : "issue a new request under a new operation id containing ONLY the entries that did not settle";
-  const causeAction = settled === "" && retryOverride !== undefined ? "no provider action is required" : "correct the named cause";
-  const details = {
-    abandoned_components: abandoned.map((entry) => entry.operationId),
-    abandon_reason: first.reason,
-  };
-  if (settled === "") {
-    return {
-      code: "remote.effect-abandoned",
-      message:
-        `The provider intent ${named} was abandoned, so it will never confirm and the composite waits on nothing. Its ` +
-        `reservation is declined instead of retained: inspect it with \`mstar store collaboration remote outbox-show ` +
-        `--harness <abs> --operation ${first.operationId}\`, ${causeAction}, then ${retry}. Nothing was applied.`,
-      details: {
-        ...details,
-        recovery:
-          `Inspect the abandoned intent with \`mstar store collaboration remote outbox-show --harness <abs> ` +
-          `--operation ${first.operationId}\`, then ${retry}.`,
-      },
-    };
-  }
-  return {
-    code: "remote.effect-abandoned",
-    message:
-      `The provider intent ${named} was abandoned, so the composite can never complete as admitted \u2014 but the components ` +
-      `${settled} ARE confirmed and durably recorded, and are never re-sent. The reservation is declined without an ` +
-      `effect-free claim: inspect the abandonment with \`mstar store collaboration remote outbox-show --harness <abs> ` +
-      `--operation ${first.operationId}\`, then ${retry}. The confirmed components above are durable; recover ONLY ` +
-      `the incomplete work.`,
-    details: {
-      ...details,
-      confirmed_components: confirmed.map((entry) => `provider:${entry.operationId}`),
-      recovery: `Recover ONLY the incomplete work: ${retry}; the confirmed components ${settled} are durable and are never re-sent.`,
-    },
-  };
-}
-
-function withdrawnRepairRecovery(withdrawn: { repair: string; reason: string | null; fork: string }): string {
-  return (
-    `The reviewed replacement ${withdrawn.repair} of ${withdrawn.fork} was abandoned` +
-    `${withdrawn.reason === null ? "" : ` (${withdrawn.reason})`}, so no effect can arrive from it, but the fork stays ` +
-    `repairable: record a new reviewed replacement with \`mstar store collaboration remote outbox-resolve --harness <abs> ` +
-    `--operation ${withdrawn.fork} --input <file|->\`, dispatch it with its fork observation ` +
-    `(\`mstar store collaboration remote outbox-dispatch --harness <abs> --operation <uuid> --input <file|->\`), record ` +
-    `its result with \`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\`, then reissue ` +
-    `this SAME verb with the SAME --operation id once it confirms.`
-  );
-}
-
-function repairedOutcomeMismatch(settlement: Extract<RemoteSettlement, { kind: "confirmed" }>): StoreError | null {
-  const repair = settlement.repair;
-  const frozen = settlement.settled.event;
-  const confirmed = repair.confirmed;
-  if (frozen === null || confirmed === null) {
-    return new StoreError(
-      "collaboration.unreadable",
-      `The settlement of operation ${settlement.settled.operationId} is confirmed, but its frozen request and the ` +
-        `repair's confirmed event are not both readable under this checkout's current disclosure, so the settled ` +
-        `outcome cannot be proved. Nothing was acknowledged.`,
-    );
-  }
-  if (frozen.change.kind !== "issue-replace" || confirmed.event.change.kind !== "issue-replace") {
-    return new StoreError(
-      "collaboration.unreadable",
-      `The settlement of operation ${settlement.settled.operationId} is confirmed, but its frozen request and the ` +
-        `repair's confirmed event are not both issue replacements, so the settled outcome cannot be proved. Nothing ` +
-        `was acknowledged.`,
-    );
-  }
-  const expected = (frozen.change.mstar.fields as Record<string, unknown>).disposition;
-  const actual = (confirmed.event.change.mstar.fields as Record<string, unknown>).disposition;
-  if (expected === actual) return null;
-  const showId = frozen.change.issueRef;
-  const terminal =
-    typeof actual === "string" && (TERMINAL_DISPOSITIONS as readonly string[]).includes(actual);
-  const recovery = terminal
-    ? `Inspect the settled replacement with \`mstar store collaboration remote outbox-show --harness <abs> --operation ` +
-      `${repair.operationId}\`. The confirmed terminal decision ${JSON.stringify(actual)} stands: a closure is admitted ` +
-      `only from an open issue, so this request is never retried over it. ${terminalReopenRoute(showId)} Then ` +
-      `re-observe the project with \`mstar store collaboration remote observe --harness <abs> --input <file|->\` and ` +
-      `reissue this SAME verb under a NEW operation id with the reopened issue's revision: the settled replacement is ` +
-      `never re-sent.`
-    : `Inspect the settled replacement with \`mstar store collaboration remote outbox-show --harness <abs> --operation ` +
-      `${repair.operationId}\` and the issue with \`mstar issue show --id ${showId}\` for its current revision, ` +
-      `re-observe the project with \`mstar store collaboration remote observe --harness <abs> --input <file|->\`, then ` +
-      `reissue this SAME verb under a NEW operation id with that CURRENT revision: the fork is already merged, so the ` +
-      `fresh intent freezes against the merged head and publishes the reviewed disposition while the settled ` +
-      `replacement is never re-sent.`;
-  return new StoreError(
-    "remote.effect-mismatch",
-    `The confirmed provider effect ${repair.operationId} (record ${confirmed.recordId}) replaced ` +
-      `${settlement.settled.operationId} with disposition ${JSON.stringify(actual)}, not the ${JSON.stringify(expected)} ` +
-      `the frozen request asked for, so this request's business outcome never landed and no plan effect is acknowledged ` +
-      `from it. ${recovery}`,
-    {
-      settled_operations: [repair.operationId],
-      settled_records: [confirmed.recordId],
-      confirmed_components: [`provider:${repair.operationId}`],
-      requested_disposition: expected,
-      confirmed_disposition: actual,
-      recovery,
-    },
-  );
-}
-
-function outstandingRecovery(entry: RemoteIntent, leaf: RemoteIntentRead | undefined): string {
-  if (entry.state === "confirmed") {
-    return (
-      `Restore this project's read permission by submitting a verified observation with ` +
-      `\`mstar store collaboration remote observe --harness <abs> --input <file|->\`, then reissue this SAME verb with ` +
-      `the SAME --operation id: the settled receipt is re-read, never re-sent.`
-    );
-  }
-  if (leaf !== undefined) {
-    if (leaf.state === "conflict") {
-      return (
-        `The conflicted intent ${entry.operationId} is taken over by ${leaf.operationId}, which is itself an unresolved ` +
-        `conflict: record a reviewed replacement of THAT fork with \`mstar store collaboration remote outbox-resolve ` +
-        `--harness <abs> --operation ${leaf.operationId} --input <file|->\`, dispatch it with its fork observation ` +
-        `(\`mstar store collaboration remote outbox-dispatch --harness <abs> --operation <uuid> --input <file|->\`), ` +
-        `record its result with \`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\`, ` +
-        `then reissue this SAME verb with the SAME --operation id once it confirms.`
-      );
-    }
-    return leaf.state === "unconfirmed"
-      ? `The conflicted intent ${entry.operationId} is taken over by resolution ${leaf.operationId}, whose send is ` +
-          `uncertain: reconcile that attempt with \`mstar store collaboration remote outbox-reconcile --harness <abs> ` +
-          `--input <file|->\`, then reissue this SAME verb with the SAME --operation id once it confirms.`
-      : `The conflicted intent ${entry.operationId} is taken over by the live resolution ${leaf.operationId}: dispatch ` +
-          `THAT intent with its fork observation (\`mstar store collaboration remote outbox-dispatch --harness <abs> ` +
-          `--operation ${leaf.operationId} --input <file|->\`), record its result with \`mstar store collaboration ` +
-          `remote outbox-receipt --harness <abs> --input <file|->\`, then reissue this SAME verb with the SAME ` +
-          `--operation id once it confirms.`;
-  }
-  if (entry.state === "conflict") {
-    return (
-      `A conflicted intent is settled only by review: inspect it with \`mstar store collaboration remote outbox-show ` +
-      `--harness <abs> --operation ${entry.operationId}\`, then record a reviewed replacement with ` +
-      `\`mstar store collaboration remote outbox-resolve --harness <abs> --operation ${entry.operationId} --input ` +
-      `<file|->\`, and reissue this SAME verb with the SAME --operation id once the replacement confirms.`
-    );
-  }
-  if (entry.state === "unconfirmed") {
-    return (
-      `The send of ${entry.operationId} is uncertain: reconcile the attempt with \`mstar store collaboration remote ` +
-      `outbox-reconcile --harness <abs> --input <file|->\`, then reissue this SAME verb with the SAME --operation id ` +
-      `once it confirms.`
-    );
-  }
-  return (
-    `Inspect it with \`mstar store collaboration remote outbox-show --harness <abs> --operation ${entry.operationId}\`, ` +
-    `send it with \`mstar store collaboration remote outbox-dispatch --harness <abs> --operation ${entry.operationId}\`, ` +
-    `record the result with \`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\`, then ` +
-    `reissue this SAME verb with the SAME --operation id: only the execution delta is committed, and the confirmed ` +
-    `effect is never re-applied.`
-  );
-}
-
-async function remoteIntentsAllFrozen(
-  context: StoreContext,
-  operationIds: readonly string[],
-): Promise<boolean> {
-  if (operationIds.length === 0) return false;
-  for (const operationId of operationIds) {
-    try {
-      await readRemoteIntent(context, operationId);
-    } catch (error) {
-      if (codeOf(error) === "remote.intent-not-found") return false;
-      return false;
-    }
-  }
-  return true;
-}
-
-async function runRemoteComposite<T>(
-  context: ExecutionContext | StoreContext,
-  intent: CompositeIntent,
-  effects: CollaborationCompositeEffects<T>,
-): Promise<T> {
-  if (effects.remote === undefined) {
-    throw partialRefusal({
-      intent,
-      phase: "prepared",
-      confirmed: [],
-      cause: new StoreError(
-        "remote.effect-pending",
-        `${intent.kind} has no admitted remote rewrite: its collaboration half is a local lane artifact`,
-      ),
-      recovery:
-        `Prepare the equivalent remote intent through its own verb, or run this composite against a local/mirror ` +
-        `checkout. The reservation is retained; nothing was applied.`,
-    });
-  }
-  if (effects.verify !== undefined && !(await remoteIntentsAllFrozen(context, effects.remoteIds?.(intent) ?? []))) {
-    effects.verify();
-  }
-  let remoteIntents: readonly RemoteIntent[] | null;
-  try {
-    const outcome = await effects.remote(context, intent);
-    remoteIntents = outcome === null ? null : Array.isArray(outcome) ? outcome : [outcome];
-  } catch (error) {
-    if (codeOf(error) === "collaboration.operation-partial") throw error;
-    if (isDeterministicRefusal(error) && detailsOf(error)?.durable_intent !== true) {
-      const cause: DeclineCause = {
-        code: codeOf(error) as string,
-        message:
-          `${messageOf(error)} The provider intent was not frozen, so this reservation is declined and released; ` +
-          `correct the named cause and reissue the verb under a new operation id.`,
-        details: detailsOf(error),
-      };
-      const decision = await declineUnderFreezeLane(
-        context as StoreContext,
-        effects.remoteIds?.(intent) ?? [],
-        async () => {
-          await compositeDeclineGapForTest?.();
-          return markDeclined(context, intent, cause);
-        },
-      );
-      if (decision.kind === "durable" || decision.kind === "unproven") {
-        throw partialRefusal({
-          intent,
-          phase: "prepared",
-          confirmed: [],
-          cause: error,
-          recovery:
-            decision.kind === "durable"
-              ? `This refusal was decided on a sampled provider state, but operation ` +
-                `${decision.operationIds.join(", ")} already holds a durable intent under this reservation, so the ` +
-                `reservation is retained: reissue the SAME verb with the SAME --operation id and payload; the frozen ` +
-                `intent is reused (settled by dispatch, receipt and confirmation), never re-frozen or re-sent.`
-              : `The remote-cache lane that holds this composite's durable intents could not be read ` +
-                `(${messageOf(decision.error)}), so this refusal proves nothing either way and the reservation is ` +
-                `retained: repair the lane, then reissue the SAME verb with the SAME --operation id; any frozen intent ` +
-                `is reused, never re-frozen or re-sent.`,
-        });
-      }
-      if (decision.kind === "unsettled") throw unsettledDeclineRefusal(intent, cause, decision.error);
-      throw recordedRefusal(intent.key.operationId, cause);
-    }
-    if (codeOf(error) === "remote.operation-conflict") {
-      throw partialRefusal({
-        intent,
-        phase: "prepared",
-        confirmed: [],
-        cause: error,
-        recovery:
-          `A provider intent is already frozen under this operation id, so this attempt proves no pre-freeze ` +
-          `failure: the reservation is retained. Reissue the SAME verb with the SAME --operation id and payload: ` +
-          `the frozen intent is reused (settled by dispatch, receipt and confirmation), never re-frozen or re-sent.`,
-      });
-    }
-    throw partialRefusal({
-      intent,
-      phase: "prepared",
-      confirmed: [],
-      cause: error,
-      recovery:
-        `The reservation is retained: reissue the same verb with the same --operation id once the named cause is ` +
-        `corrected; any provider intent already frozen under this id is reused, never re-frozen or re-sent.`,
-    });
-  }
-  if (remoteIntents === null) {
-    const receipt: CollaborationEffectReceipt = {
-      key: intent.key,
-      requestHash: intent.requestHash,
-      collaborationRevision: 0,
-      committedAt: nowRfc3339(),
-      facts: JSON.stringify({ remote: null }),
-    };
-    try {
-      return await finalizeComposite(context, intent, receipt, effects.finalize);
-    } catch (error) {
-      if (codeOf(error) === "collaboration.operation-partial") throw error;
-      throw partialRefusal({
-        intent,
-        phase: "prepared",
-        confirmed: [],
-        cause: error,
-        recovery:
-          `The reservation is retained: reissue the same verb with the same --operation id once the named execution ` +
-          `authority is available; nothing provider-side is re-applied.`,
-      });
-    }
-  }
-  const effective: RemoteIntent[] = [];
-  const abandoned: Array<{ operationId: string; reason: string | null }> = [];
-  const liveLeaves = new Map<string, RemoteIntentRead>();
-  const withdrawnRepairs = new Map<string, { repair: string; reason: string | null; fork: string }>();
-  let repairedMismatch: StoreError | null = null;
-  const unreadSettlements: string[] = [];
-  for (const entry of remoteIntents) {
-    if (entry.state === "confirmed") {
-      effective.push(entry);
-      continue;
-    }
-    if (entry.state === "conflict" || entry.state === "abandoned") {
-      let settlement: RemoteSettlement | null;
-      try {
-        settlement = await remoteSettlementOf(context, entry.operationId);
-      } catch (error) {
-        unreadSettlements.push(`${entry.operationId}: ${messageOf(error)}`);
-        settlement = null;
-      }
-      if (settlement?.kind === "confirmed") {
-        repairedMismatch ??= repairedOutcomeMismatch(settlement);
-        effective.push({
-          ...entry,
-          operationId: settlement.repair.operationId,
-          requestHash: settlement.repair.requestHash,
-          state: "confirmed",
-          confirmed: settlement.repair.confirmed,
-          result: settlement.repair.result,
-          updatedAt: settlement.repair.updatedAt,
-        });
-        continue;
-      }
-      if (settlement?.kind === "abandoned") {
-        if (settlement.fork === null) {
-          abandoned.push({ operationId: settlement.operationId, reason: settlement.reason });
-          effective.push({ ...entry, state: "abandoned" });
-          continue;
-        }
-        withdrawnRepairs.set(entry.operationId, {
-          repair: settlement.operationId,
-          reason: settlement.reason,
-          fork: settlement.fork,
-        });
-      }
-      if (settlement?.kind === "live") {
-        liveLeaves.set(entry.operationId, settlement.intent);
-      }
-    }
-    effective.push(entry);
-  }
-  const proved = (entry: RemoteIntent): boolean => entry.state === "confirmed" && entry.confirmed !== null;
-  const confirmedEntries = effective.filter((entry) => proved(entry));
-  const outstanding = effective.filter((entry) => !proved(entry));
-  const unreadableConfirmed = outstanding.find((entry) => entry.state === "confirmed");
-  if (outstanding.length > 0) {
-    if (
-      abandoned.length > 0 &&
-      unreadableConfirmed === undefined &&
-      effective.every((entry) => entry.state === "confirmed" || entry.state === "abandoned")
-    ) {
-      const cause = abandonedRemoteCause(abandoned, confirmedEntries, effects.abandonedRetry);
-      const settlement = await markDeclined(context, intent, cause);
-      if (!settlement.settled) throw unsettledDeclineRefusal(intent, cause, settlement.error);
-      throw recordedRefusal(intent.key.operationId, cause);
-    }
-    const named = outstanding.map((entry) => `${entry.operationId} (${entry.state})`).join(", ");
-    throw partialRefusal({
-      intent,
-      phase: "prepared",
-      confirmed: confirmedEntries.map((entry) => `provider:${entry.operationId}`),
-      frozen: effective.map((entry) => entry.operationId),
-      cause:
-        unreadableConfirmed !== undefined
-          ? new StoreError(
-              "collaboration.unreadable",
-              `the provider intent ${unreadableConfirmed.operationId} is confirmed but its receipt is not readable under ` +
-                `this checkout's current disclosure; state alone is not a receipt`,
-            )
-          : new StoreError(
-              "remote.effect-pending",
-              `the provider intents ${named} are not confirmed` +
-                (abandoned.length === 0
-                  ? ""
-                  : `, and ${abandoned.map((entry) => entry.operationId).join(", ")} was abandoned`) +
-                (unreadSettlements.length === 0
-                  ? ""
-                  : `; a settlement could not be read (${unreadSettlements.join("; ")})`),
-            ),
-      recovery: outstanding
-        .map((entry) => {
-          const withdrawn = withdrawnRepairs.get(entry.operationId);
-          return withdrawn === undefined
-            ? outstandingRecovery(entry, liveLeaves.get(entry.operationId))
-            : withdrawnRepairRecovery(withdrawn);
-        })
-        .join(" "),
-    });
-  }
-  if (repairedMismatch !== null) {
-    const cause: DeclineCause = {
-      code: codeOf(repairedMismatch) as string,
-      message: messageOf(repairedMismatch),
-      details: detailsOf(repairedMismatch),
-    };
-    const settlement = await markDeclined(context, intent, cause);
-    if (!settlement.settled) throw unsettledDeclineRefusal(intent, cause, settlement.error);
-    throw recordedRefusal(intent.key.operationId, cause);
-  }
-  const receipt: CollaborationEffectReceipt = {
-    key: intent.key,
-    requestHash: intent.requestHash,
-    collaborationRevision: 0,
-    committedAt: confirmedEntries.reduce((latest, entry) => (entry.updatedAt > latest ? entry.updatedAt : latest), ""),
-    facts: JSON.stringify({
-      remote: confirmedEntries.map((entry) => ({
-        operationId: entry.operationId,
-        requestHash: entry.requestHash,
-        issueId: entry.confirmed?.identity.issueId ?? null,
-        recordId: entry.confirmed?.recordId ?? null,
-        result: entry.result,
-        event: entry.confirmed?.event ?? null,
-      })),
-    }),
-  };
-  try {
-    return await finalizeComposite(context, intent, receipt, effects.finalize);
-  } catch (error) {
-    if (codeOf(error) === "collaboration.operation-partial") throw error;
-    if (codeOf(error) === "remote.effect-mismatch") {
-      const cause: DeclineCause = {
-        code: codeOf(error) as string,
-        message: messageOf(error),
-        details: detailsOf(error),
-      };
-      const settlement = await markDeclined(context, intent, cause);
-      if (!settlement.settled) throw unsettledDeclineRefusal(intent, cause, settlement.error);
-      throw recordedRefusal(intent.key.operationId, cause);
-    }
-    throw partialRefusal({
-      intent,
-      phase: "collaboration-confirmed",
-      confirmed: effective.map((entry) => `provider:${entry.operationId}`),
-      cause: error,
-      recovery:
-        `The confirmed provider components named above are recorded and are never re-sent. Reissue this SAME verb ` +
-        `with the SAME --operation id once the named execution cause is corrected: only the execution acknowledgement ` +
-        `is committed.`,
-    });
-  }
-}
 
 async function finalizeComposite<T>(
   context: StoreContext,
@@ -1036,7 +504,18 @@ export async function runCollaborationComposite<T>(
   intent: CompositeIntent,
   effects: CollaborationCompositeEffects<T>,
 ): Promise<T> {
-  if (resolveCollaborationLocation(context).mode === "remote") return runRemoteComposite(context, intent, effects);
+  if (resolveCollaborationLocation(context).mode === "remote") {
+    throw new StoreError(
+      "collaboration.mode-unavailable",
+      `This checkout is a read-only provider observation cache, so ${intent.kind} writes nothing here. Edit the issue or ` +
+        `milestone directly in GitHub or Linear and import it with \`mstar issue-sync ingest --records <file|->\`, or switch ` +
+        `this checkout to local or mirror collaboration and retry the same verb. Nothing was written.`,
+      {
+        recovery:
+          "Edit the issue or milestone directly in GitHub or Linear and import it with `mstar issue-sync ingest --records <file|->`, or switch this checkout to local or mirror collaboration and retry the same verb.",
+      },
+    );
+  }
   if (effects.verify !== undefined && !(await compositeEffectCommitted(context, intent.key))) effects.verify();
   let effect: EffectOutcome;
   try {
@@ -1191,76 +670,6 @@ function compositeNotAbandonable(row: StoredIntent): ExecutionError {
   );
 }
 
-function blockingProviderRefusal(
-  row: StoredIntent,
-  blocking: readonly Readonly<{ operationId: string; state: string }>[],
-): ExecutionError {
-  const ids = blocking.map((entry) => entry.operationId);
-  const named = blocking.map((entry) => `${entry.operationId} (${entry.state})`).join(", ");
-  const reconcile = blocking
-    .filter((entry) => entry.state === "unconfirmed")
-    .map((entry) => entry.operationId);
-  const resolve = blocking.filter((entry) => entry.state === "conflict").map((entry) => entry.operationId);
-  const undelivered = blocking.filter((entry) => entry.state === "enqueued").map((entry) => entry.operationId);
-  const steps: string[] = [];
-  if (reconcile.length > 0) {
-    steps.push(
-      `reconcile ${reconcile.join(", ")} with \`mstar store collaboration remote outbox-reconcile --harness <abs> ` +
-        `--input <file|->\``,
-    );
-  }
-  if (resolve.length > 0) {
-    steps.push(
-      resolve
-        .map(
-          (id) =>
-            `record a reviewed replacement for ${id} with \`mstar store collaboration remote outbox-resolve --harness ` +
-            `<abs> --operation ${id} --input <file|->\`, dispatch it, and record its result with ` +
-            `\`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\``,
-        )
-        .join("; "),
-    );
-  }
-  if (undelivered.length > 0) {
-    steps.push(
-      `dispatch the replacement ${undelivered.join(", ")} with \`mstar store collaboration remote outbox-dispatch ` +
-        `--harness <abs> --operation <id>\` and record its result with ` +
-        `\`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\``,
-    );
-  }
-  const recovery = `Settle ${steps.join("; ")}; then retry this SAME verb with the SAME --operation id.`;
-  return new ExecutionError(
-    "collaboration.operation-partial",
-    `Composite operation ${JSON.stringify(row.key.operationId)} (${row.kind}) still owns provider entries that may land: ` +
-      `${named}. The reservation is retained, never declined behind an unsettled provider effect. ${recovery} Nothing was applied.`,
-    {
-      operation_id: row.key.operationId,
-      kind: row.kind,
-      phase: "prepared",
-      blocking: ids,
-      recovery,
-    },
-  );
-}
-
-function damagedChainRefusal(row: StoredIntent, chain: readonly string[]): ExecutionError {
-  return new ExecutionError(
-    "collaboration.unreadable",
-    `Composite operation ${JSON.stringify(row.key.operationId)} (${row.kind}) owns a damaged provider resolution chain ` +
-      `(${chain.join(" -> ")}): a link cycles or names no row, so the release cannot prove what the entries settled to. ` +
-      `The reservation is retained; inspect the outbox ledger, then retry this SAME verb. Nothing was modified.`,
-    {
-      operation_id: row.key.operationId,
-      kind: row.kind,
-      phase: "prepared",
-      chain: [...chain],
-      recovery:
-        "Inspect the visited entries with `mstar store collaboration remote outbox-show --harness <abs> --operation <id>`; " +
-        "a chain that cycles or names a missing row has no in-place settlement.",
-    },
-  );
-}
-
 function unreadLaneRefusal(operationId: string, error: unknown): ExecutionError {
   return new ExecutionError(
     "collaboration.operation-partial",
@@ -1301,17 +710,6 @@ function insertDeclineEffect(db: StoreDb, intent: StoredCompositeIntent, cause: 
   );
 }
 
-function remoteOperationIdsOf(row: StoredIntent): string[] {
-  const ids = [remoteCompositeOperationId(row.key)];
-  const payload = parseJson(row.frozenPayload, "execution_collaboration_intents.frozen_payload");
-  if (isPlainObject(payload) && Array.isArray(payload.entries)) {
-    for (let index = 0; index < payload.entries.length; index += 1) {
-      ids.push(remoteCompositeEntryOperationId(row.key, index));
-    }
-  }
-  return ids;
-}
-
 async function readCompositeReservation(context: StoreContext, operationId: string): Promise<StoredIntent | null> {
   const handle = await openStore(context, "read");
   try {
@@ -1344,68 +742,6 @@ function localEvidence(
     },
     effectAbsent: false,
   };
-}
-
-function remoteEvidence(
-  db: StoreDb,
-  row: StoredIntent,
-  operationIds: readonly string[],
-  operationId: string,
-): CompositeEvidence {
-  const confirmedComponents: string[] = [];
-  const confirmedRecords: ConfirmedRecord[] = [];
-  const abandonedComponents: string[] = [];
-  const resolvedConflicts: ResolutionRecord[] = [];
-  const blocking: Array<Readonly<{ operationId: string; state: string }>> = [];
-  const damaged: string[] = [];
-  const at = nowRfc3339();
-  for (const id of operationIds) {
-    const chain = readOutboxChain(db, id);
-    if (chain.kind === "absent") continue;
-    if (chain.kind === "damaged") {
-      damaged.push(...chain.steps.map((step) => step.operationId));
-      continue;
-    }
-    const followed = chain.steps.filter((step) => step.state === "conflict" && step.resolvedBy !== null);
-    if (chain.kind === "confirmed") {
-      for (const step of followed) {
-        resolvedConflicts.push({ operationId: step.operationId, resolvedBy: step.resolvedBy! });
-      }
-      confirmedComponents.push(`provider:${chain.tail}`);
-      confirmedRecords.push({
-        operationId: String(chain.tail),
-        recordId: chain.confirmed!.recordId,
-        issueRef: chain.confirmed!.issueRef,
-      });
-      continue;
-    }
-    if (chain.kind === "abandoned") {
-      const parent = chain.steps.at(-2);
-      if (parent !== undefined && parent.state === "conflict") {
-        blocking.push({ operationId: parent.operationId, state: "conflict" });
-        continue;
-      }
-      abandonedComponents.push(`provider:${chain.tail}`);
-      continue;
-    }
-    if (chain.kind === "enqueued") {
-      if (chain.steps.length > 1) {
-        blocking.push({ operationId: String(chain.tail), state: "enqueued" });
-        continue;
-      }
-      db
-        .prepare(
-          "update remote_outbox set state = 'abandoned', abandon_reason = ?, updated_at = ? where operation_id = ? and state = 'enqueued'",
-        )
-        .run(`composite-abandoned:${operationId}`, at, chain.tail);
-      abandonedComponents.push(`provider:${chain.tail}`);
-      continue;
-    }
-    blocking.push({ operationId: String(chain.tail), state: chain.kind });
-  }
-  if (damaged.length > 0) throw damagedChainRefusal(row, damaged);
-  if (blocking.length > 0) throw blockingProviderRefusal(row, blocking);
-  return { confirmedComponents, confirmedRecords, abandonedComponents, resolvedConflicts };
 }
 
 function compositeAbandonCause(input: {
@@ -1463,38 +799,28 @@ async function settleAbandonment(
   });
 }
 
-/**
- * Release one prepared composite reservation durably — the supported recovery
- * for a live legacy registration/import reservation a 5.0.1 release left
- * behind, and a kind-agnostic route for a stuck issue-writing reservation.
- *
- * see docs/specs/architecture/collaboration-authority.md — the release and upgrade share the lane's held lock.
- * Lock order: the collaboration (or remote-cache) write lane is taken first and
- * HELD across the execution settlement, which is opened inside it. A lane
- * below the current schema refuses as `collaboration.upgrade-required`, so the
- * reservation is retained until the lane is upgraded. The composite writer
- * never holds an execution transaction while it takes the lane, so the
- * wait-for graph has no cycle. The lane is what makes the two decisions one:
- * confirmed provider/collaboration effects are recorded and kept, enqueued
- * provider entries are abandoned because they were provably unsent, and a later
- * admission meets either the persisted decline or the decline-effect fence.
- */
 export async function abandonCompositeReservation(
   context: StoreContext,
   input: { operationId: string; operator: string; reason: string },
 ): Promise<CompositeAbandonReceipt> {
   const operationId = assertOperationId(input.operationId);
-  const mode = resolveCollaborationLocation(context).mode;
+  if (resolveCollaborationLocation(context).mode === "remote") {
+    throw new StoreError(
+      "collaboration.mode-unavailable",
+      "This checkout is a read-only provider observation cache, so it holds no local composite reservation to abandon. " +
+        "Inspect the cache with `mstar store collaboration remote status --harness <abs>`, or switch this checkout to " +
+        "local or mirror collaboration and retry the same verb. Nothing was modified.",
+      {
+        recovery:
+          "Inspect the cache with `mstar store collaboration remote status --harness <abs>`, or switch this checkout to local or mirror collaboration and retry the same verb.",
+      },
+    );
+  }
   let entered = false;
   const release = async (db: StoreDb | null): Promise<CompositeAbandonReceipt> => {
     const pre = await readCompositeReservation(context, operationId);
-    const local = db !== null && mode !== "remote" && pre !== null ? localEvidence(db, pre) : null;
-    const evidence =
-      db === null || pre === null
-        ? EMPTY_EVIDENCE
-        : mode === "remote"
-          ? remoteEvidence(db, pre, remoteOperationIdsOf(pre), operationId)
-          : local!.evidence;
+    const local = db !== null && pre !== null ? localEvidence(db, pre) : null;
+    const evidence = local === null ? EMPTY_EVIDENCE : local.evidence;
     if (local !== null && local.effectAbsent) {
       const fenceCause = compositeAbandonCause({
         operationId: pre!.key.operationId,
@@ -1511,15 +837,10 @@ export async function abandonCompositeReservation(
     return receipt;
   };
   try {
-    return mode === "remote"
-      ? await withRemoteCacheWriteHeld(context, async (handle) => {
-          entered = true;
-          return release(handle.db);
-        })
-      : await withCollaborationWriteHeld(context, async (handle) => {
-          entered = true;
-          return release(handle.db);
-        });
+    return await withCollaborationWriteHeld(context, async (handle) => {
+      entered = true;
+      return release(handle.db);
+    });
   } catch (error) {
     if (entered) throw error;
     if (codeOf(error) === "collaboration.not-initialized") return release(null);

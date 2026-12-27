@@ -13,11 +13,10 @@ import {
   githubRepo,
   issueRef,
   moveHandoffDocumentSchema,
-  remoteProviderRecordId,
   sha256Digest,
   uuidId,
 } from "../../kernel/move-handoff-document.js";
-export { moveHandoffDocumentSchema };
+export { githubId, githubOwner, githubRepo, issueRef, moveHandoffDocumentSchema, sha256Digest, uuidId };
 
 const gitObjectId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
 const rfc3339 = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
@@ -44,25 +43,6 @@ const providerIssueIdentity = z.discriminatedUnion("provider", [
   githubProviderScope.extend({ issueId: githubId }),
 ]);
 
-function checkMatchesProviderId(
-  provider: "linear" | "github",
-  value: string,
-  field: string,
-  ctx: z.RefinementCtx,
-  path: (string | number)[],
-): void {
-  const schema = provider === "github" ? githubId : uuidId;
-  if (!schema.safeParse(value).success) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path,
-      message: provider === "github"
-        ? `a GitHub ${field} must be a canonical base-10 numeric id`
-        : `a Linear ${field} must be a lowercase UUID`,
-    });
-  }
-}
-
 const scopeCapabilities = z.object({
   fullRead: z.boolean(),
   appendOnly: z.boolean(),
@@ -75,7 +55,6 @@ const scopeOutcome = z.union([
   z.object({
     kind: z.literal("verified"),
     readerId: z.string(),
-    writerId: z.string().nullable(),
     capabilities: scopeCapabilities,
   }).strict(),
   z.object({ kind: z.enum(["unavailable", "scope-mismatch", "denied", "revoked", "unsafe-fidelity"]) }).strict(),
@@ -83,12 +62,10 @@ const scopeOutcome = z.union([
 
 const scopeCheck = z.object({
   scope: providerScope,
-  journalIssueId: remoteProviderRecordId,
   audiencePolicy: audiencePolicy.optional(),
   checkedAt: rfc3339,
   outcome: scopeOutcome,
 }).strict().superRefine((check, ctx) => {
-  checkMatchesProviderId(check.scope.provider, check.journalIssueId, "journalIssueId", ctx, ["journalIssueId"]);
   if (check.scope.provider === "linear" && check.audiencePolicy === "public-opt-in") {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -216,10 +193,8 @@ const subjectHistory = {
   provenance: z.array(provenanceRecord),
 };
 
-const issueSubject = z.object({ fields: mstarSubjectFields, ...subjectHistory }).strict();
-
 const portableSubject = z
-  .object({ issueRef, head: z.array(sha256Digest), fields: mstarSubjectFields, ...subjectHistory })
+  .object({ issueRef, fields: mstarSubjectFields, ...subjectHistory })
   .strict()
   .describe("the complete portable subject the snapshot carries");
 
@@ -244,8 +219,6 @@ const milestoneDocument = z.object({
   updatedAt: rfc3339,
 }).strict();
 
-
-
 const snapshotProjectDocument = z.object({
   milestones: z.array(milestoneDocument),
 }).strict();
@@ -263,27 +236,8 @@ export const remoteSnapshotSchema = z
         code: z.string(),
       }).strict(),
     ]),
-    project: snapshotProjectDocument.extend({ head: z.array(sha256Digest).nullable(), binding: providerScope }).strict(),
+    project: snapshotProjectDocument.extend({ binding: providerScope }).strict(),
     issues: z.array(remoteIssue),
-  })
-  .strict();
-
-const frozenEvent = z
-  .object({
-    version: z.literal(1),
-    repoKey: z.string(),
-    operationId: uuidId,
-    parents: z.array(sha256Digest).describe("sorted unique content digests of the heads this event replaces"),
-    change: z.union([
-      z.object({ kind: z.literal("repository-replace"), milestones: z.array(milestoneDocument) }).strict(),
-      z
-        .object({
-          kind: z.enum(["issue-create", "issue-adopt", "issue-replace"]),
-          issueRef,
-          mstar: issueSubject,
-        })
-        .strict(),
-    ]),
   })
   .strict();
 
@@ -309,161 +263,3 @@ export const remoteObserveDocumentSchema = z
     snapshot: remoteSnapshotSchema.nullable(),
   })
   .strict();
-
-/** `remote adopt-issue --input`: a `new` capture (title/project come from the provider) or a `retain` subject. */
-export const remoteAdoptionDocumentSchema = z
-  .union([
-    z
-      .object({
-        version: z.literal(1),
-        kind: z.literal("new"),
-        capture: z
-          .object({
-            kind: z.enum(ISSUE_KINDS),
-            severity: z.enum(ISSUE_SEVERITIES),
-            impact: z.string(),
-            acceptance: z.string(),
-            owner: z.string().optional(),
-            sourceIdentity: z.string(),
-            rootCauseKey: z.string(),
-            acceptanceKey: z.string(),
-            occurrenceKey: z.string(),
-            sourceKind: z.string(),
-            location: z.string(),
-            observedBehavior: z.string(),
-            evidence: z.array(z.string()),
-            discoveredAt: z.string(),
-          })
-          .strict(),
-      })
-      .strict(),
-    z
-      .object({
-        version: z.literal(1),
-        kind: z.literal("retain"),
-        sourceIssue: z
-          .object({ issueRef, fields: mstarSubjectFields, ...subjectHistory })
-          .strict()
-          .describe("the reviewed complete MStar subject (no head: that is an event-chain fact)"),
-      })
-      .strict(),
-  ]);
-
-const confirmedOutcome = z
-  .object({ kind: z.literal("confirmed"), identity: providerIssueIdentity, recordId: remoteProviderRecordId, event: frozenEvent })
-  .strict()
-  .superRefine((value, ctx) => checkMatchesProviderId(value.identity.provider, value.recordId, "recordId", ctx, ["recordId"]));
-
-const unconfirmedOutcome = z
-  .object({ kind: z.literal("unconfirmed"), reason: z.enum(["no-response", "not-found", "ambiguous", "provider-unavailable"]) })
-  .strict();
-
-const observedConflictRecord = z
-  .object({ identity: providerIssueIdentity, recordId: remoteProviderRecordId, event: frozenEvent })
-  .strict()
-  .superRefine((value, ctx) => checkMatchesProviderId(value.identity.provider, value.recordId, "recordId", ctx, ["recordId"]));
-
-const conflictOutcome = z
-  .object({
-    kind: z.literal("conflict"),
-    expectedHeads: z.array(sha256Digest),
-    observedHeads: z.array(sha256Digest),
-    observedRecords: z.array(observedConflictRecord),
-  })
-  .strict();
-
-const notSentOutcome = z.object({ kind: z.literal("not-sent"), code: z.string() }).strict();
-
-const receiptEnvelopeFields = {
-  version: z.literal(1),
-  selectorCommit: gitObjectId,
-  generation: z.number().int().positive(),
-  operationId: uuidId,
-  attemptId: uuidId,
-  requestHash: sha256Digest,
-  observedAt: rfc3339,
-};
-
-/** `outbox-receipt --input`: the envelope plus one outcome arm, `not-sent` included. */
-export const remoteReceiptDocumentSchema = z
-  .object({
-    ...receiptEnvelopeFields,
-    outcome: z.union([confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome]),
-  })
-  .strict();
-
-/**
- * `outbox-reconcile --input`: read-only recovery evidence under the attempt's original binding.
- * A reconciliation reports what a lookup SAW, so its document has no `not-sent` arm at all:
- * only the original host's own receipt can prove an attempt was never sent.
- */
-export const remoteReconcileDocumentSchema = z
-  .object({
-    ...receiptEnvelopeFields,
-    outcome: z.union([confirmedOutcome, unconfirmedOutcome, conflictOutcome]),
-  })
-  .strict();
-
-const migrationIssueDocument = z
-  .object({ issueRef, fields: mstarSubjectFields, ...subjectHistory })
-  .strict()
-  .describe("one issue as the provider journal carries it: identity, preserved fields and all five history members");
-
-/**
- * `remote migrate-admit --input`: one migration manifest. Identity, timestamps, revision and history
- * are preserved; no operation ids travel in it (each item's id derives from migrationId + issueRef).
- */
-export const remoteMigrationManifestSchema = z
-  .object({
-    version: z.literal(1),
-    migrationId: uuidId,
-    source: z
-      .object({
-        repoKey: z.string(),
-        storeId: z.string(),
-        epoch: z.number().int().positive(),
-        revision: z.number().int().nonnegative().describe("the lane revision this one snapshot read"),
-      })
-      .strict(),
-    milestones: z.array(milestoneDocument),
-    issues: z.array(migrationIssueDocument),
-  })
-  .strict();
-
-/** `remote migrate-receipt --input`: one batch attempt and its per-item receipts. */
-export const remoteBatchReceiptDocumentSchema = z
-  .object({
-    version: z.literal(1),
-    batchId: uuidId,
-    attemptId: uuidId,
-    receipts: z.array(remoteReceiptDocumentSchema).min(1),
-  })
-  .strict();
-
-/** `outbox-resolve --input`: the reviewed replacement of one conflicted intent. */
-export const remoteResolutionDocumentSchema = z
-  .object({
-    operationId: uuidId,
-    operator: z.string(),
-    reason: z.string(),
-    event: frozenEvent.describe(
-      "the replacement event in the frozen event's own shape, with a NEW operation id and parents citing every fork head",
-    ),
-  })
-  .strict();
-
-/** `outbox-dispatch --input`: the host-attested fork traversal a reviewed resolution's dispatch must carry. */
-export const remoteForkObservationDocumentSchema = z
-  .object({
-    version: z.literal(1),
-    selectorCommit: gitObjectId,
-    generation: z.number().int().positive(),
-    conflictOperationId: uuidId,
-    asOf: rfc3339,
-    coverage: z.literal("complete"),
-    heads: z
-      .array(z.object({ recordId: remoteProviderRecordId, issueRef, head: sha256Digest }).strict())
-      .min(1),
-  })
-  .strict();
-

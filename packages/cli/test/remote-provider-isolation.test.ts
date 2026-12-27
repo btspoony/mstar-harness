@@ -4,17 +4,12 @@ import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import type { RunResult } from "./harness";
 import {
-  FIXTURE_ISSUE_ID,
   GITHUB_FIXTURE_ISSUE_ID,
   GITHUB_REMOTE_PROJECT,
   REMOTE_PROJECT,
   RemoteCollaborationFixture,
   boundedRun,
   parseSandboxCommand,
-  type GitHubOutboxPermit,
-  type OutboxIntent,
-  type OutboxPermit,
-  type OutboxReceiptDocument,
   type RemoteSandbox,
   type SandboxCommand,
   type ScopeCheckDocument,
@@ -24,7 +19,6 @@ const CLI_ROOT = resolve(import.meta.dir, "..");
 const REPO_ROOT = resolve(CLI_ROOT, "../..");
 const GUARD = join(import.meta.dir, "support/remote-no-provider.cjs");
 const REMOTE = ["store", "collaboration", "remote"] as const;
-const SECOND_ISSUE_ID = "88888888-8888-4888-8888-888888888888";
 
 const REMOTE_ROOTS = [
   "packages/engine/src/domains/collaboration/collaboration-remote.ts",
@@ -34,7 +28,6 @@ const REMOTE_ROOTS = [
   "packages/engine/src/kernel/collaboration-identity.ts",
   "packages/engine/src/application/store-activation.ts",
   "packages/commands/src/families/store.ts",
-  "packages/commands/src/families/store-remote-outbox.ts",
 ] as const;
 
 const NETWORK_MODULES: Readonly<Record<string, true>> = {
@@ -275,7 +268,6 @@ function oversizeMarkedIssue(at: string) {
     providerUpdatedAt: new Date(Date.parse(at) - 10_000).toISOString(),
     mstar: {
       issueRef: "mstar:issue:dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-      head: ["2".repeat(64)],
       fields: {
         title: "Oversize portable field",
         kind: "bug",
@@ -475,7 +467,7 @@ describe("provider isolation: the built CLI under the deny-and-record guard", ()
     fixture = undefined;
   });
 
-  test("the bootstrap loop and one confirmed outbox effect run with zero provider attempts", () => {
+  test("the bootstrap loop, one observation and a remote write refusal run with zero provider attempts", () => {
     const credential = "fixture-host-credential-never-serialized";
     withEnvOverrides({ LINEAR_API_KEY: credential }, () => {
       fixture = new RemoteCollaborationFixture("remote-provider-isolation");
@@ -492,26 +484,17 @@ describe("provider isolation: the built CLI under the deny-and-record guard", ()
       expect(cli([...REMOTE, "observe", "--harness", harness, "--input", sandbox.writeJson("observe", fixture.observe(REMOTE_PROJECT, 0))]).exitCode).toBe(0);
       expect(cli(["issue", "list", "--harness", harness]).data.providerIssues).toHaveLength(1);
 
-      const operation = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-      const adopted = cli([...REMOTE, "adopt-issue", "--harness", harness, "--issue", FIXTURE_ISSUE_ID, "--operation", operation, "--input", sandbox.writeJson("adopt", adoptionDocument(operation))]);
-      expect(adopted.exitCode).toBe(0);
-      expect(adopted.data.state).toBe("enqueued");
-
-      const dispatched = cli([...REMOTE, "outbox-dispatch", "--harness", harness, "--operation", operation]);
-      expect(dispatched.exitCode).toBe(0);
-      const confirmed = fixture.send(dispatched.data.permit as unknown as OutboxPermit);
-      const recorded = cli([...REMOTE, "outbox-receipt", "--harness", harness, "--input", sandbox.writeJson("receipt", confirmed)]);
-      expect(recorded.exitCode).toBe(0);
-      expect(recorded.data.state).toBe("confirmed");
-
       expect(cli([...REMOTE, "status", "--harness", harness]).data).toMatchObject({
-        available: false, project: expect.objectContaining({ completeness: "unavailable", code: "remote.effect-confirmed" }),
+        available: true, project: expect.objectContaining({ completeness: "complete" }),
       });
-      const listed = cli(["issue", "list", "--harness", harness]);
-      expect(listed.exitCode).toBe(1);
-      expect(listed.code).toBe("remote.unavailable");
-      expect(listed.data.total).toBeUndefined();
-      expect(fixture.providerCalls).toEqual([{ kind: "send", operationId: operation }]);
+
+      const operation = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      const refused = cli(["issue", "add", "--harness", harness, "--actor", "pm", "--operation-id", operation, "--payload", JSON.stringify(capturePayload(operation))]);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.code).toBe("collaboration.mode-unavailable");
+      expect(refused.recovery).toContain("mstar issue-sync ingest");
+      expect(refused.recovery).toContain("from a local or mirror checkout");
+      expect(fixture.providerCalls).toEqual([]);
       assertCredentialAbsent(credential, sandbox, answers, guard);
       assertGuardClean(guard);
     });
@@ -535,19 +518,18 @@ describe("provider isolation: the built CLI under the deny-and-record guard", ()
       expect(cli(["store", "init", "--harness", harness]).exitCode).toBe(0);
       expect(cli([...REMOTE, "observe", "--harness", harness, "--input", sandbox.writeJson("gh-observe", fixture.observeGitHub(GITHUB_REMOTE_PROJECT, 0))]).exitCode).toBe(0);
 
+      expect(cli(["issue", "list", "--harness", harness]).data.providerIssues).toHaveLength(1);
+      expect(cli([...REMOTE, "status", "--harness", harness]).data).toMatchObject({
+        available: true, project: expect.objectContaining({ completeness: "complete" }),
+      });
+
       const operation = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-      const adopted = cli([...REMOTE, "adopt-issue", "--harness", harness, "--issue", GITHUB_FIXTURE_ISSUE_ID, "--operation", operation, "--input", sandbox.writeJson("gh-adopt", adoptionDocument(operation))]);
-      expect(adopted.exitCode).toBe(0);
-      expect(adopted.data.state).toBe("enqueued");
-
-      const dispatched = cli([...REMOTE, "outbox-dispatch", "--harness", harness, "--operation", operation]);
-      expect(dispatched.exitCode).toBe(0);
-      const permit = dispatched.data.permit as unknown as GitHubOutboxPermit;
-      expect(permit.binding.provider).toBe("github");
-      const recorded = cli([...REMOTE, "outbox-receipt", "--harness", harness, "--input", sandbox.writeJson("gh-receipt", fixture.sendGitHub(permit))]);
-      expect(recorded.exitCode).toBe(0);
-      expect(recorded.data.state).toBe("confirmed");
-
+      const refused = cli(["issue", "add", "--harness", harness, "--actor", "pm", "--operation-id", operation, "--payload", JSON.stringify(capturePayload(operation))]);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.code).toBe("collaboration.mode-unavailable");
+      expect(refused.recovery).toContain("mstar issue-sync ingest");
+      expect(refused.recovery).toContain("from a local or mirror checkout");
+      expect(fixture.providerCalls).toEqual([]);
       assertCredentialAbsent(githubCredential, sandbox, answers, guard);
       assertCredentialAbsent(ghCredential, sandbox, answers, guard);
       assertGuardClean(guard);
@@ -611,7 +593,6 @@ describe("remote refusals at the CLI boundary", () => {
     expect(sandbox.observe(submission(positive(), 0, true)).data).toMatchObject({ revision: 1, completeness: "complete" });
 
     const operation = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-    expect(sandbox.runJson([...REMOTE, "adopt-issue", "--harness", harness, "--issue", FIXTURE_ISSUE_ID, "--operation", operation, "--input", sandbox.writeJson("adopt", adoptionDocument(operation))]).data.state).toBe("enqueued");
 
     let revision = 1;
     const assertInvalidated = (expectedCode: string) => {
@@ -622,10 +603,14 @@ describe("remote refusals at the CLI boundary", () => {
       expect(listed.exitCode).toBe(1);
       expect(listed.code).toBe("remote.unavailable");
       expect(listed.data.total).toBeUndefined();
-      const dispatched = sandbox.runJson([...REMOTE, "outbox-dispatch", "--harness", harness, "--operation", operation]);
-      expect(dispatched.exitCode).toBe(1);
-      expect(dispatched.code).toBe("remote.dispatch-refused");
-      expect(dispatched.data.permit).toBeUndefined();
+      const writeRefused = sandbox.runJson([
+        "issue", "add", "--harness", harness, "--actor", "pm", "--operation-id", operation,
+        "--payload", JSON.stringify(capturePayload(operation)),
+      ]);
+      expect(writeRefused.exitCode).toBe(1);
+      expect(writeRefused.code).toBe("collaboration.mode-unavailable");
+      expect(writeRefused.recovery).toContain("mstar issue-sync ingest");
+      expect(writeRefused.recovery).toContain("from a local or mirror checkout");
     };
 
     for (const [kind, code] of [
@@ -655,108 +640,24 @@ describe("remote refusals at the CLI boundary", () => {
     expect(oversize.code).toBe("remote.unsafe-fidelity");
     revision += 1;
     assertInvalidated("remote.unsafe-fidelity");
-    const blockedShow = sandbox.runJson([...REMOTE, "outbox-show", "--harness", harness, "--operation", operation]);
-    expect(blockedShow.exitCode).toBe(0);
-    expect(blockedShow.data).toMatchObject({ state: "enqueued", disclosure: "metadata", event: null });
-  }, 60_000);
-
-  test("the outbox settles a pre-send refusal, a lost response and an ambiguous lookup without provider access", () => {
-    fixture = new RemoteCollaborationFixture("remote-outbox-recovery");
-    const published = fixture.publish(1);
-    const sandbox = fixture.sandbox("outbox");
-    const harness = sandbox.harness;
-    const guard = guardUnder(sandbox.dir);
-    const { cli } = makeGuardedCli(sandbox, guard);
-    const adopt = (operation: string, issueId: string) =>
-      cli([...REMOTE, "adopt-issue", "--harness", harness, "--issue", issueId, "--operation", operation, "--input", sandbox.writeJson("adopt", adoptionDocument(operation))]);
-    const dispatch = (operation: string) => cli([...REMOTE, "outbox-dispatch", "--harness", harness, "--operation", operation]);
-    const show = (operation: string) => cli([...REMOTE, "outbox-show", "--harness", harness, "--operation", operation]);
-    const receipt = (document: unknown) => cli([...REMOTE, "outbox-receipt", "--harness", harness, "--input", sandbox.writeJson("receipt", document)]);
-    const reconcile = (document: unknown) => cli([...REMOTE, "outbox-reconcile", "--harness", harness, "--input", sandbox.writeJson("reconcile", document)]);
-
-    expect(cli([...REMOTE, "bind", "--harness", harness, "--input", sandbox.writeJson("bind", {
-      version: 1, selectorCommit: published.commit, generation: published.generation, checks: [fixture.verify()],
-    })]).exitCode).toBe(0);
-    expect(cli(["store", "init", "--harness", harness]).exitCode).toBe(0);
-    expect(cli([...REMOTE, "observe", "--harness", harness, "--input", sandbox.writeJson("observe", fixture.observe(REMOTE_PROJECT, 0))]).exitCode).toBe(0);
-
-    const refusedOperation = "11111111-1111-4111-8111-111111111111";
-    expect(adopt(refusedOperation, FIXTURE_ISSUE_ID).data.state).toBe("enqueued");
-    const permitOne = dispatch(refusedOperation).data.permit as unknown as OutboxPermit;
-    const notSent: OutboxReceiptDocument = {
-      version: 1, selectorCommit: published.commit, generation: published.generation, operationId: refusedOperation,
-      attemptId: permitOne.attemptId, requestHash: permitOne.requestHash, observedAt: new Date().toISOString(),
-      outcome: { kind: "not-sent", code: "host.pre-send-refusal" },
-    };
-    expect(receipt(notSent).data.state).toBe("unconfirmed");
-    expect(dispatch(refusedOperation).data).toMatchObject({ kind: "state", state: "unconfirmed" });
-    expect(dispatch(refusedOperation).data.permit).toBeUndefined();
-    expect(cli([...REMOTE, "outbox-abandon", "--harness", harness, "--operation", refusedOperation, "--reason", "the host refused before sending"]).data.state).toBe("abandoned");
-    expect(fixture.providerCalls).toEqual([]);
-
-    const lostOperation = "22222222-2222-4222-8222-222222222222";
-    expect(adopt(lostOperation, FIXTURE_ISSUE_ID).data.state).toBe("enqueued");
-    const effect = fixture.send(dispatch(lostOperation).data.permit as unknown as OutboxPermit);
-    const uncertain = receipt({ ...effect, observedAt: new Date().toISOString(), outcome: { kind: "unconfirmed", reason: "no-response" } });
-    expect(uncertain.data).toMatchObject({ state: "unconfirmed", confirmed: null });
-    const unique = fixture.lookup(show(lostOperation).data as unknown as OutboxIntent);
-    expect(unique.outcome).toMatchObject({ kind: "confirmed" });
-    expect(reconcile(unique).data.state).toBe("confirmed");
-    expect(cli([...REMOTE, "status", "--harness", harness]).data).toMatchObject({
-      available: false, project: expect.objectContaining({ completeness: "unavailable", code: "remote.effect-confirmed" }),
-    });
-    expect(cli(["issue", "list", "--harness", harness]).code).toBe("remote.unavailable");
-
-    const project = cli([...REMOTE, "status", "--harness", harness]).data.project;
-    const revision = typeof project === "object" && project !== null && "revision" in project ? project.revision : undefined;
-    if (typeof revision !== "number") throw new Error("provider isolation: status reported no revision");
-    fixture.setIssues([
-      { issueId: FIXTURE_ISSUE_ID, title: "Observed native issue", status: "Todo", updatedAt: "2026-11-20T00:00:00.000Z" },
-      { issueId: SECOND_ISSUE_ID, title: "Second native issue", status: "Todo", updatedAt: "2026-11-20T00:00:00.000Z" },
-    ]);
-    expect(cli([...REMOTE, "observe", "--harness", harness, "--input", sandbox.writeJson("observe", fixture.observe(REMOTE_PROJECT, revision))]).exitCode).toBe(0);
-
-    const ambiguousOperation = "33333333-3333-4333-8333-333333333333";
-    expect(adopt(ambiguousOperation, SECOND_ISSUE_ID).data.state).toBe("enqueued");
-    const permitThree = dispatch(ambiguousOperation).data.permit as unknown as OutboxPermit;
-    fixture.send(permitThree);
-    fixture.send(permitThree);
-    const ambiguous = fixture.lookup(show(ambiguousOperation).data as unknown as OutboxIntent);
-    expect(ambiguous.outcome).toMatchObject({ kind: "unconfirmed", reason: "ambiguous" });
-    expect(reconcile(ambiguous).data).toMatchObject({ state: "unconfirmed", confirmed: null });
-    const blocked = dispatch(ambiguousOperation);
-    expect(blocked.data).toMatchObject({ kind: "state", state: "unconfirmed" });
-    expect(blocked.data.permit).toBeUndefined();
-
-    expect(fixture.providerCalls).toEqual([
-      { kind: "send", operationId: lostOperation },
-      { kind: "lookup", operationId: lostOperation },
-      { kind: "send", operationId: ambiguousOperation },
-      { kind: "send", operationId: ambiguousOperation },
-      { kind: "lookup", operationId: ambiguousOperation },
-    ]);
-    assertGuardClean(guard);
   }, 60_000);
 });
 
-function adoptionDocument(operation: string): unknown {
+function capturePayload(operation: string) {
   return {
-    version: 1,
-    kind: "new",
-    capture: {
-      kind: "bug",
-      severity: "high",
-      impact: "Remote recovery is exercised at the shipped boundary.",
-      acceptance: "The outbox settles the exact attempt or reports its true state.",
-      sourceIdentity: `review:${operation}`,
-      rootCauseKey: "remote.outbox.recovery",
-      acceptanceKey: "remote.outbox.recovery.settled",
-      occurrenceKey: `occurrence-${operation}`,
-      sourceKind: "review",
-      location: "remote-provider-isolation.test.ts",
-      observedBehavior: "An uncertain attempt is reconciled under its original binding.",
-      evidence: ["controlled host fixture"],
-      discoveredAt: new Date().toISOString(),
-    },
+    title: "Remote-mode capture",
+    kind: "bug",
+    severity: "high",
+    impact: "Remote-mode business writes are refused at the shipped boundary.",
+    acceptance: "The read-only cache refuses the write and names the recovery.",
+    sourceIdentity: `review:${operation}`,
+    rootCauseKey: "remote.mode.unavailable",
+    acceptanceKey: "remote.mode.refused",
+    occurrenceKey: `occurrence-${operation}`,
+    sourceKind: "review",
+    location: "remote-provider-isolation.test.ts",
+    observedBehavior: "A remote checkout refuses business writes with actionable recovery.",
+    evidence: ["controlled host fixture"],
+    discoveredAt: new Date().toISOString(),
   };
 }

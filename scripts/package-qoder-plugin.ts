@@ -187,7 +187,7 @@ export function qoderSkillDocument(file: string, source: string, nodeFloor?: str
   } else if (file === "skills/mstar-collaboration/SKILL.md") {
     result = replaceRequired(result, /^- `references\/linear-mirror\.md` — .*$/m, "- `references/linear-mirror.md` — 运行 `mstar issue-sync pending|apply|ingest` 或配置宿主 Linear MCP 连接器时打开");
   } else if (file === "skills/mstar-collaboration/references/linear-mirror.md") {
-    result = replaceRequired(result, /^- No Linear tools → DSH:.*$/m, "- No Linear tools → configure the host's Linear MCP server and its authorization. Details → § Linear MCP setup.");
+    result = replaceRequired(result, /Missing host tools → .*$/m, "Missing host tools → configure the host's GitHub tools and Linear connector. Details → § Linear MCP setup.");
     result = replaceRequired(result, /\n### DSH specifics\n[\s\S]*$/, "\n");
   } else if (file === "skills/orche/references/channel.md") {
     result = replaceRequired(

@@ -1,8 +1,4 @@
-/**
- * issue-sync.test.ts — transitions, replay, transaction atomicity and read-path
- * proof for the sync ledger state machine.
- * Run with `bun test packages/engine/src/domains/issue/issue-sync.test.ts`.
- */
+// see skills/mstar-collaboration/references/linear-mirror.md — minimal issue_sync_state ledger primitives: transitions, replay, CAS and transaction ownership.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,23 +10,16 @@ import { resolveCollaborationLocation } from "../../kernel/collaboration-identit
 import { initializeCollaborationStore, writeCollaborationBinding } from "../../kernel/collaboration-store.js";
 import { busyTimeoutMs, connect, type StoreContext, type StoreDb } from "../../kernel/store-db.js";
 import {
-  acquireRun,
+  associateItem,
   claimItem,
   markApplied,
   markFailed,
-  markSkipped,
   markUnconfirmed,
   planItem,
-  readCursor,
   readItem,
   readLedgerSummary,
-  readRun,
-  recordRefusal,
-  releaseRun,
-  replanItem,
   SyncError,
   withSyncWrite,
-  writeCursor,
 } from "./issue-sync.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-issue-sync-test-"));
@@ -66,8 +55,8 @@ function context(name: string): StoreContext {
   return { harnessDir, checkoutRoot };
 }
 
-function activate(context: StoreContext): void {
-  const location = resolveCollaborationLocation(context);
+function activate(storeContext: StoreContext): void {
+  const location = resolveCollaborationLocation(storeContext);
   const db = new DatabaseSync(location.dbPath);
   let storeId = "";
   let epoch = 0;
@@ -83,7 +72,7 @@ function activate(context: StoreContext): void {
   } finally {
     db.close();
   }
-  writeCollaborationBinding(context, { repoKey: location.repoKey, mode: location.mode, storeId, epoch, binding: "active" });
+  writeCollaborationBinding(storeContext, { repoKey: location.repoKey, mode: location.mode, storeId, epoch, binding: "active" });
 }
 
 async function openedStore(name: string): Promise<{ context: StoreContext; db: StoreDb; close: () => void }> {
@@ -102,11 +91,16 @@ async function openedStore(name: string): Promise<{ context: StoreContext; db: S
   return { context: storeContext, db, close: () => db.close() };
 }
 
-const SYNC_BINDING = "linear:repository";
-const KEY = { direction: "import" as const, localId: "I-000301" };
-const PLAN = { ...KEY, externalId: "EXT-1", remoteUpdatedAt: "2026-10-31T00:00:00Z", operationId: "op-plan-1" };
+const KEY = { direction: "push" as const, localId: "I-000301" };
+const PLAN = {
+  ...KEY,
+  externalId: "EXT-1",
+  remoteUpdatedAt: "2026-10-31T00:00:00Z",
+  requestHash: "hash-1",
+  target: "create",
+  operationId: "op-plan-1",
+};
 
-/** Run fn, return the SyncError code it throws (fail the test if it does not). */
 function codeOf(fn: () => unknown): string {
   try {
     fn();
@@ -117,20 +111,10 @@ function codeOf(fn: () => unknown): string {
   throw new Error("expected the call to throw a SyncError");
 }
 
-/** Run fn, return the error it throws (fail the test if it does not throw). */
-function errorOf(fn: () => unknown): Error {
-  try {
-    fn();
-  } catch (error) {
-    return error as Error;
-  }
-  throw new Error("expected the call to throw");
-}
-
-function rowOf(db: StoreDb): { item_state: string; revision: number; updated_at: string } | undefined {
+function rowOf(db: StoreDb): { item_state: string; revision: number; last_request_hash: string | null } | undefined {
   return db
-    .prepare("select item_state, revision, updated_at from issue_sync_state where binding_id=? and direction=? and local_id=?")
-    .get(SYNC_BINDING, KEY.direction, KEY.localId) as { item_state: string; revision: number; updated_at: string } | undefined;
+    .prepare("select item_state, revision, last_request_hash from issue_sync_state where direction = ? and local_id = ?")
+    .get(KEY.direction, KEY.localId) as { item_state: string; revision: number; last_request_hash: string | null } | undefined;
 }
 
 function receiptCount(db: StoreDb): number {
@@ -139,11 +123,6 @@ function receiptCount(db: StoreDb): number {
   }).n;
 }
 
-/**
- * A db whose FIRST ledger row read reports a stale revision: it bumps the real
- * row after the select returns, so the mutation's `where revision = ?` misses —
- * the CAS conflict a concurrent writer produces, deterministically.
- */
 function conflictingDb(db: StoreDb): StoreDb {
   let armed = true;
   const real = db;
@@ -172,10 +151,6 @@ function conflictingDb(db: StoreDb): StoreDb {
   } as unknown as StoreDb;
 }
 
-/**
- * A db whose receipt insert fails — the window a crash lands in. If the verb is
- * one transaction, the ledger mutation rolls back with it.
- */
 function failingReceipts(db: StoreDb): StoreDb {
   return {
     exec: (sql: string) => db.exec(sql),
@@ -195,393 +170,62 @@ function failingReceipts(db: StoreDb): StoreDb {
   } as unknown as StoreDb;
 }
 
-describe("sync state machine transitions", () => {
-  test("legal path unbound -> pending -> applied", async () => {
+describe("sync ledger transitions", () => {
+  test("plan -> applied keeps the planned hash, identity and watermark", async () => {
     const { db, close } = await openedStore("legal-applied");
-    const item = planItem(db, PLAN);
-    expect(item.itemState).toBe("pending");
-    expect(item.externalId).toBe("EXT-1");
-    expect(item.revision).toBe(1);
-    const applied = markApplied(db, { ...KEY, operationId: "op-apply-1" });
-    expect(applied.itemState).toBe("applied");
-    // applied is terminal: a NEW planItem cycle is refused here, not mutated.
-    expect(codeOf(() => planItem(db, { ...PLAN, operationId: "op-plan-again" }))).toBe("sync.illegal-transition");
-    expect(rowOf(db)?.item_state).toBe("applied");
+    const planned = planItem(db, PLAN);
+    expect(planned).toMatchObject({ itemState: "pending", externalId: "EXT-1", pendingTarget: "create", lastRequestHash: "hash-1" });
+    const applied = markApplied(db, { ...KEY, operationId: "op-apply-1", remoteUpdatedAt: "2026-11-01T00:00:00Z" });
+    expect(applied).toMatchObject({ itemState: "applied", externalId: "EXT-1", pendingTarget: "create", lastRequestHash: "hash-1" });
+    expect(applied.lastRemoteUpdatedAt).toBe("2026-11-01T00:00:00Z");
     close();
   });
 
-  test("pending -> failed, retry from failed, failed -> skipped", async () => {
+  test("failed is retryable and records the error", async () => {
     const { db, close } = await openedStore("failed-retry");
     planItem(db, PLAN);
-    const failed = markFailed(db, { ...KEY, operationId: "op-fail-1", error: "remote 500" });
+    const failed = markFailed(db, { ...KEY, operationId: "op-fail-1", error: "[sync.write-refused] remote 500" });
     expect(failed.itemState).toBe("failed");
-    expect(failed.lastError).toBe("remote 500");
+    expect(failed.lastError).toContain("remote 500");
     const retried = planItem(db, { ...PLAN, operationId: "op-plan-2" });
-    expect(retried.itemState).toBe("pending");
-    expect(retried.lastError).toBeNull();
-    markFailed(db, { ...KEY, operationId: "op-fail-2", error: "again" });
-    const skipped = markSkipped(db, { ...KEY, operationId: "op-skip-1", reason: "gone remote" });
-    expect(skipped.itemState).toBe("skipped");
+    expect(retried).toMatchObject({ itemState: "pending", lastError: null });
     close();
   });
 
-  test("pending -> skipped", async () => {
-    const { db, close } = await openedStore("pending-skip");
-    planItem(db, PLAN);
-    expect(markSkipped(db, { ...KEY, operationId: "op-skip-2", reason: "filtered" }).itemState).toBe("skipped");
-    close();
-  });
-
-  test("illegal transitions and missing rows are refused with a named cause", async () => {
-    const { db, close } = await openedStore("illegal");
-    expect(codeOf(() => markApplied(db, { ...KEY, operationId: "op-x" }))).toBe("sync.not-found");
-    expect(codeOf(() => markFailed(db, { ...KEY, operationId: "op-x", error: "e" }))).toBe("sync.not-found");
-    expect(codeOf(() => markSkipped(db, { ...KEY, operationId: "op-x", reason: "r" }))).toBe("sync.not-found");
-    planItem(db, PLAN);
-    markApplied(db, { ...KEY, operationId: "op-ok" });
-    // applied -> applied through a DIFFERENT operationId is illegal, not a replay.
-    expect(codeOf(() => markApplied(db, { ...KEY, operationId: "op-other" }))).toBe("sync.illegal-transition");
-    // skipped -> applied is likewise outside the contract.
-    expect(codeOf(() => markSkipped(db, { ...KEY, operationId: "op-skip-x", reason: "r" }))).toBe("sync.illegal-transition");
-    close();
-  });
-
-  test("markUnconfirmed invalidates the payload hash and keeps the identity", async () => {
+  test("ambiguous clears the payload proof and keeps an established identity", async () => {
     const { db, close } = await openedStore("unconfirmed");
-    const push = { ...KEY, direction: "push" as const };
-    planItem(db, { ...PLAN, ...push, operationId: "op-push-plan" });
-    markApplied(db, { ...push, operationId: "op-push-apply", externalId: "EXT-9", requestHash: "hash-b", kindLabel: "bug" });
-    const dropped = markUnconfirmed(db, { ...push, operationId: "op-unconfirmed", kindLabel: "risk" });
-    // An ambiguous replacement proves neither the removal nor the addition, so
-    // BOTH candidates stay owned and either may still be on the remote.
-    expect(dropped).toMatchObject({ itemState: "applied", externalId: "EXT-9", lastRequestHash: null, lastKindLabels: ["bug", "risk"] });
-    // The identity is still there, so the row is still update-addressable.
-    expect(readItem(db, push)?.externalId).toBe("EXT-9");
-    // Without a payload proof the skip rule cannot match.
-    expect(readItem(db, push)?.lastRequestHash).toBeNull();
-    // A row with no identity is an ambiguous CREATE: reconciliation owns it.
-    planItem(db, { ...PLAN, ...push, localId: "I-000302", externalId: null, operationId: "op-push-2" });
-    expect(codeOf(() => markUnconfirmed(db, { ...push, localId: "I-000302", operationId: "op-unconfirmed-2" }))).toBe(
-      "sync.illegal-transition",
-    );
+    planItem(db, PLAN);
+    markApplied(db, { ...KEY, operationId: "op-apply", externalId: "EXT-1" });
+    const unconfirmed = markUnconfirmed(db, { ...KEY, operationId: "op-unconfirmed" });
+    expect(unconfirmed).toMatchObject({ itemState: "applied", externalId: "EXT-1", lastRequestHash: null });
+    close();
+  });
+
+  test("markUnconfirmed refuses a create residue with no external identity", async () => {
+    const { db, close } = await openedStore("unconfirmed-create");
+    planItem(db, { ...PLAN, externalId: null, operationId: "op-create" });
+    expect(codeOf(() => markUnconfirmed(db, { ...KEY, operationId: "op-unconfirmed-create" }))).toBe("sync.illegal-transition");
+    expect(rowOf(db)?.item_state).toBe("pending");
     close();
   });
 
   test("a localId absent from issues is refused sync.local-issue-missing", async () => {
     const { db, close } = await openedStore("missing-local");
-    const ghost = { ...PLAN, localId: "I-999999" };
-    expect(codeOf(() => planItem(db, ghost))).toBe("sync.local-issue-missing");
-    // Nothing was written: the refusal is total, not a half-row.
+    expect(codeOf(() => planItem(db, { ...PLAN, localId: "I-999999" }))).toBe("sync.local-issue-missing");
     expect(db.prepare("select count(*) as n from issue_sync_state").get()).toEqual({ n: 0 });
-    expect(receiptCount(db)).toBe(0);
-    close();
-  });
-});
-
-describe("transaction ownership (the collaboration writer owns the transaction)", () => {
-  test("an effect cannot take the transaction control the writer owns", async () => {
-    const { context: store, db, close } = await openedStore("tx-control");
-    await expect(
-      withSyncWrite(store, (guarded) => guarded.exec("begin immediate")),
-    ).rejects.toMatchObject({ code: "store.corrupt" });
-    await expect(
-      withSyncWrite(store, (guarded) => guarded.prepare("commit").run()),
-    ).rejects.toMatchObject({ code: "store.corrupt" });
-    expect(db.prepare("select count(*) as n from issue_sync_state").get()).toEqual({ n: 0 });
-    expect(receiptCount(db)).toBe(0);
     close();
   });
 
-  test("a failing receipt rolls the ledger row back, so the retry is not a one-way door", async () => {
-    const { context: store, db, close } = await openedStore("tx-rollback");
-    await expect(
-      withSyncWrite(store, (guarded) => planItem(failingReceipts(guarded), PLAN)),
-    ).rejects.toThrow(/simulated crash/);
-    // The row did not advance, and no receipt exists.
-    expect(rowOf(db)).toBeUndefined();
-    expect(receiptCount(db)).toBe(0);
-    // The retry with the SAME operationId succeeds instead of being refused.
-    expect((await withSyncWrite(store, (guarded) => planItem(guarded, PLAN))).itemState).toBe("pending");
-    expect(receiptCount(db)).toBe(1);
-
-    await expect(
-      withSyncWrite(store, (guarded) =>
-        markApplied(failingReceipts(guarded), { ...KEY, operationId: "op-tx-applied" }),
-      ),
-    ).rejects.toThrow(/simulated crash/);
-    expect(rowOf(db)?.item_state).toBe("pending");
-    expect(rowOf(db)?.revision).toBe(1);
-    // The same operationId now lands, because no orphan receipt blocks it.
-    expect(
-      (await withSyncWrite(store, (guarded) => markApplied(guarded, { ...KEY, operationId: "op-tx-applied" })))
-        .itemState,
-    ).toBe("applied");
-    expect(rowOf(db)?.item_state).toBe("applied");
-    close();
-  });
-});
-
-describe("collaboration mirror binding", () => {
-  test("one committed mirror transaction advances the revision once, however many verbs it runs, and a replay advances none", async () => {
-    const { context: store, db, close } = await openedStore("binding-revision");
-    const revisionOf = (): number =>
-      (db.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number }).revision;
-    expect(revisionOf()).toBe(0);
-
-    const planned = await withSyncWrite(store, (guarded) => [
-      planItem(guarded, PLAN),
-      planItem(guarded, { ...PLAN, localId: "I-000302", externalId: "EXT-2", operationId: "op-binding-plan-2" }),
-      planItem(guarded, { ...PLAN, localId: "I-000303", externalId: "EXT-3", operationId: "op-binding-plan-3" }),
-    ]);
-    expect(revisionOf()).toBe(1);
-    expect(planned.map((item) => item.itemState)).toEqual(["pending", "pending", "pending"]);
-
-    const replayed = await withSyncWrite(store, (guarded) => [
-      planItem(guarded, PLAN),
-      planItem(guarded, { ...PLAN, localId: "I-000302", externalId: "EXT-2", operationId: "op-binding-plan-2" }),
-    ]);
-    expect(replayed).toEqual([planned[0], planned[1]]);
-    expect(revisionOf()).toBe(1);
-
-    await withSyncWrite(store, (guarded) =>
-      markApplied(guarded, { ...KEY, operationId: "op-binding-apply" }),
-    );
-    expect(revisionOf()).toBe(2);
-    close();
-  });
-
-  test("a storage failure inside a result batch aborts it instead of committing an item's row", async () => {
-    const { context: store, db, close } = await openedStore("batch-abort");
-    await withSyncWrite(store, (guarded) => {
-      planItem(guarded, PLAN);
-      planItem(guarded, { ...PLAN, localId: "I-000302", externalId: "EXT-2", operationId: "op-ba-plan-2" });
-      planItem(guarded, { ...PLAN, localId: "I-000303", externalId: "EXT-3", operationId: "op-ba-plan-3" });
-    });
-    const pending = (): Array<{ local_id: string; item_state: string }> =>
-      db
-        .prepare("select local_id, item_state from issue_sync_state where direction = 'import' order by local_id")
-        .all() as Array<{ local_id: string; item_state: string }>;
-    expect(pending()).toEqual([
-      { local_id: "I-000301", item_state: "pending" },
-      { local_id: "I-000302", item_state: "pending" },
-      { local_id: "I-000303", item_state: "pending" },
-    ]);
-    expect(receiptCount(db)).toBe(3);
-    expect(
-      (db.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number }).revision,
-    ).toBe(1);
-
-    await expect(
-      withSyncWrite(store, (guarded) => {
-        const failing = failingReceipts(guarded);
-        markApplied(failing, { ...KEY, operationId: "op-ba-apply-1" });
-        markApplied(failing, { ...KEY, localId: "I-000302", operationId: "op-ba-apply-2" });
-      }),
-    ).rejects.toThrow(/simulated crash/);
-    expect(pending()).toEqual([
-      { local_id: "I-000301", item_state: "pending" },
-      { local_id: "I-000302", item_state: "pending" },
-      { local_id: "I-000303", item_state: "pending" },
-    ]);
-    expect(receiptCount(db)).toBe(3);
-    expect(
-      (db.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number }).revision,
-    ).toBe(1);
-    close();
-  });
-
-  test("an operation id another collaboration domain recorded refuses a reused ledger payload", async () => {
-    const { context: store, db, close } = await openedStore("binding-operation");
+  test("a skipped row refuses a new plan cycle", async () => {
+    const { db, close } = await openedStore("skipped");
     db.prepare(
-      "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at)" +
-        " values ('standalone', 'shared-operation', 'issue-domain-hash', '{}', '2026-11-21T00:00:00.000Z')",
+      "insert into issue_sync_state(binding_id, direction, local_id, external_id, item_state, revision, updated_at)" +
+        " values ('linear:repository', 'push', 'I-000301', null, 'skipped', 1, 'now')",
     ).run();
-    await expect(
-      withSyncWrite(store, (guarded) => planItem(guarded, { ...PLAN, operationId: "shared-operation" })),
-    ).rejects.toMatchObject({ code: "sync.operation-conflict" });
-    expect(db.prepare("select count(*) as n from issue_sync_state").get()).toEqual({ n: 0 });
+    expect(codeOf(() => planItem(db, { ...PLAN, operationId: "op-skip-plan" }))).toBe("sync.illegal-transition");
     close();
   });
 
-  test("a ledger effect refuses an authority stamp this repository cannot prove", async () => {
-    const { context: store, db, close } = await openedStore("binding-stamp");
-    await expect(
-      withSyncWrite(
-        store,
-        (guarded) => planItem(guarded, PLAN),
-        { repoKey: "github.com/acme/other", mode: "local", storeId: "foreign", epoch: 1 },
-      ),
-    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
-    expect(receiptCount(db)).toBe(0);
-    close();
-  });
-});
-
-describe("sync replay semantics", () => {
-  test("same operationId + same request replays the receipt and mutates nothing", async () => {
-    const { db, close } = await openedStore("replay-same");
-    const first = planItem(db, PLAN);
-    const second = planItem(db, PLAN);
-    expect(second).toEqual(first);
-    expect(rowOf(db)?.revision).toBe(1);
-    // Replay wins even where the transition would now be illegal, and reports
-    // the ORIGINAL receipt unchanged.
-    markApplied(db, { ...KEY, operationId: "op-apply-r" });
-    expect(planItem(db, PLAN).itemState).toBe("pending");
-    close();
-  });
-
-  test("same operationId + different request is sync.operation-conflict", async () => {
-    const { db, close } = await openedStore("replay-conflict");
-    planItem(db, PLAN);
-    expect(codeOf(() => planItem(db, { ...PLAN, externalId: "EXT-OTHER" }))).toBe("sync.operation-conflict");
-    expect(codeOf(() => markApplied(db, { ...KEY, operationId: PLAN.operationId }))).toBe("sync.operation-conflict");
-    close();
-  });
-
-  test("the failure text is part of the request, not just the key", async () => {
-    const { db, close } = await openedStore("replay-text");
-    planItem(db, PLAN);
-    markFailed(db, { ...KEY, operationId: "op-fail-text", error: "timeout" });
-    expect(codeOf(() => markFailed(db, { ...KEY, operationId: "op-fail-text", error: "rate limited" }))).toBe(
-      "sync.operation-conflict",
-    );
-    planItem(db, { ...PLAN, operationId: "op-plan-text" });
-    markSkipped(db, { ...KEY, operationId: "op-skip-text", reason: "archived remotely" });
-    expect(codeOf(() => markSkipped(db, { ...KEY, operationId: "op-skip-text", reason: "other reason" }))).toBe(
-      "sync.operation-conflict",
-    );
-    close();
-  });
-});
-
-describe("replanItem (applied -> pending)", () => {
-  test("a newer remote revision re-plans an applied item and records the cycle target", async () => {
-    const { db, close } = await openedStore("replan-legal");
-    planItem(db, PLAN);
-    markApplied(db, { ...KEY, operationId: "op-replan-apply" });
-    const replanned = replanItem(db, {
-      ...KEY,
-      externalId: "EXT-1",
-      remoteUpdatedAt: "2026-11-02T00:00:00Z",
-      operationId: "op-replan-1",
-    });
-    expect(replanned.itemState).toBe("pending");
-    // The CYCLE TARGET lives in its own column: the stale guard compares a
-    // replayed page against it, while the copied watermark stays untouched until
-    // an apply actually writes those fields.
-    expect(replanned.pendingTarget).toBe("2026-11-02T00:00:00Z");
-    // The copied watermark is still the revision that was actually applied;
-    // opening a cycle must not look like having captured its content.
-    expect(replanned.lastRemoteUpdatedAt).toBe(PLAN.remoteUpdatedAt);
-    expect(markApplied(db, { ...KEY, operationId: "op-replan-applied" }).itemState).toBe("applied");
-    close();
-  });
-
-  test("it retains the recorded external_id / last_remote_updated_at when omitted", async () => {
-    const { db, close } = await openedStore("replan-retain");
-    planItem(db, PLAN);
-    markApplied(db, { ...KEY, operationId: "op-retain-apply" });
-    // Omitted externalId: the recorded identity survives the re-plan.
-    const replanned = replanItem(db, { ...KEY, remoteUpdatedAt: "2026-11-05T00:00:00Z", operationId: "op-retain-replan" });
-    expect(replanned.externalId).toBe("EXT-1");
-    expect(replanned.pendingTarget).toBe("2026-11-05T00:00:00Z");
-    close();
-  });
-
-  test("a row with no recorded watermark can be re-planned with nothing omitted", async () => {
-    const { db, close } = await openedStore("replan-null-watermark");
-    // A cycle that never learned a remote revision: the watermark stays null,
-    // so an omission leaves it null and the newer-guard has nothing to compare.
-    planItem(db, { ...KEY, externalId: "EXT-1", operationId: "op-null-plan" });
-    markApplied(db, { ...KEY, operationId: "op-null-apply" });
-    const replanned = replanItem(db, { ...KEY, operationId: "op-null-replan" });
-    expect(replanned.lastRemoteUpdatedAt).toBeNull();
-    expect(replanned.externalId).toBe("EXT-1");
-    close();
-  });
-
-  test("an equal or older remote revision is refused inside the verb (not only at the call site)", async () => {
-    const { db, close } = await openedStore("replan-newer");
-    planItem(db, PLAN);
-    markApplied(db, { ...KEY, operationId: "op-newer-apply" });
-    // Equal revision.
-    expect(codeOf(() => replanItem(db, { ...KEY, remoteUpdatedAt: PLAN.remoteUpdatedAt, operationId: "op-equal" })))
-      .toBe("sync.illegal-transition");
-    // Older revision.
-    expect(codeOf(() => replanItem(db, { ...KEY, remoteUpdatedAt: "2026-10-30T00:00:00Z", operationId: "op-older" })))
-      .toBe("sync.illegal-transition");
-    // Sub-second precision counts as newer even though the string sorts lower:
-    // "…:00.500Z" < "…:00Z" lexicographically.
-    const row = rowOf(db) as { revision: number };
-    db.prepare("update issue_sync_state set last_remote_updated_at = '2026-11-01T00:00:00Z' where binding_id=? and direction=? and local_id=?")
-      .run(SYNC_BINDING, KEY.direction, KEY.localId);
-    expect(replanItem(db, { ...KEY, remoteUpdatedAt: "2026-11-01T00:00:00.500Z", operationId: "op-frac" }).itemState)
-      .toBe("pending");
-    expect(row.revision).toBe(2);
-    close();
-  });
-
-  test("every source state other than applied refuses sync.illegal-transition", async () => {
-    const { db, close } = await openedStore("replan-illegal");
-    // No row at all: the addressed key does not exist.
-    expect(codeOf(() => replanItem(db, { ...KEY, operationId: "op-absent" }))).toBe("sync.not-found");
-    planItem(db, PLAN);
-    expect(codeOf(() => replanItem(db, { ...KEY, operationId: "op-pending" }))).toBe("sync.illegal-transition");
-    markFailed(db, { ...KEY, operationId: "op-fail", error: "boom" });
-    expect(codeOf(() => replanItem(db, { ...KEY, operationId: "op-failed" }))).toBe("sync.illegal-transition");
-    // failed -> pending makes it pending again; skipped is reachable only from failed.
-    planItem(db, { ...PLAN, operationId: "op-retry" });
-    markSkipped(db, { ...KEY, operationId: "op-skip", reason: "filtered" });
-    expect(codeOf(() => replanItem(db, { ...KEY, operationId: "op-skipped" }))).toBe("sync.illegal-transition");
-    close();
-  });
-
-  test("replay and conflict follow the same rules as planItem", async () => {
-    const { db, close } = await openedStore("replan-replay");
-    planItem(db, PLAN);
-    markApplied(db, { ...KEY, operationId: "op-rl-apply" });
-    const first = replanItem(db, { ...KEY, remoteUpdatedAt: "2026-11-02T00:00:00Z", operationId: "op-rl-1" });
-    expect(replanItem(db, { ...KEY, remoteUpdatedAt: "2026-11-02T00:00:00Z", operationId: "op-rl-1" })).toEqual(first);
-    expect(
-      codeOf(() => replanItem(db, { ...KEY, remoteUpdatedAt: "2026-11-03T00:00:00Z", operationId: "op-rl-1" })),
-    ).toBe("sync.operation-conflict");
-    close();
-  });
-});
-
-describe("retry preserves recorded remote identity", () => {
-  test("a retry that omits externalId / remoteUpdatedAt keeps the recorded values", async () => {
-    const { db, close } = await openedStore("retry-identity");
-    planItem(db, PLAN);
-    markFailed(db, { ...KEY, operationId: "op-retry-fail", error: "boom" });
-    const retried = planItem(db, { ...KEY, operationId: "op-retry-plan" });
-    expect(retried.externalId).toBe("EXT-1");
-    // A failed attempt copied nothing, so the COPIED watermark is still unset; the
-    // planned revision lives in `pendingTarget`, where the next apply closes it.
-    expect(retried.lastRemoteUpdatedAt).toBeNull();
-    expect(retried.pendingTarget).toBe("2026-10-31T00:00:00Z");
-    expect(retried.lastError).toBeNull();
-    close();
-  });
-});
-
-describe("watermark monotonicity", () => {
-  test("an apply that would record an older revision keeps the newer watermark", async () => {
-    const { db, close } = await openedStore("watermark-mono");
-    planItem(db, { ...KEY, externalId: "EXT-1", remoteUpdatedAt: "2026-11-01T00:00:00Z", operationId: "op-new" });
-    markApplied(db, { ...KEY, operationId: "op-apply-new", remoteUpdatedAt: "2026-11-01T00:00:00Z" });
-    // `replanItem` refuses to open a cycle for an older revision, so the only way
-    // an older value reaches the watermark is the caller supplying one directly:
-    // that is the boundary this guards, and it must not walk back either.
-    replanItem(db, { ...KEY, remoteUpdatedAt: "2026-12-01T00:00:00Z", operationId: "op-newer" });
-    const applied = markApplied(db, { ...KEY, operationId: "op-apply-old", remoteUpdatedAt: "2026-10-01T00:00:00Z" });
-    expect(applied.lastRemoteUpdatedAt).toBe("2026-11-01T00:00:00Z");
-    close();
-  });
-});
-
-describe("sync revision guard", () => {
   test("a concurrent writer winning the CAS refuses with sync.revision-conflict", async () => {
     const { db, close } = await openedStore("cas-conflict");
     planItem(db, PLAN);
@@ -591,274 +235,109 @@ describe("sync revision guard", () => {
   });
 });
 
-describe("sync input validation", () => {
-  test("blank keys, unknown direction and blank payload are sync.invalid-input", async () => {
-    const { db, close } = await openedStore("invalid-input");
-    expect(codeOf(() => planItem(db, { ...PLAN, direction: "sideways" as never }))).toBe("sync.invalid-input");
-    expect(codeOf(() => planItem(db, { ...PLAN, localId: "" }))).toBe("sync.invalid-input");
-    expect(codeOf(() => planItem(db, { ...PLAN, operationId: " " }))).toBe("sync.invalid-input");
-    expect(codeOf(() => planItem(db, { ...PLAN, externalId: " " }))).toBe("sync.invalid-input");
-    expect(codeOf(() => markFailed(db, { ...KEY, operationId: "op-e", error: "" }))).toBe("sync.invalid-input");
-    expect(codeOf(() => markSkipped(db, { ...KEY, operationId: "op-s", reason: "" }))).toBe("sync.invalid-input");
-    expect(codeOf(() => writeCursor(db, { direction: "import", cursor: " ", operationId: "op-c" })))
-      .toBe("sync.invalid-input");
+describe("replay semantics", () => {
+  test("same operationId and request replays; a different request conflicts", async () => {
+    const { db, close } = await openedStore("replay");
+    const first = planItem(db, PLAN);
+    expect(planItem(db, PLAN)).toEqual(first);
+    expect(rowOf(db)?.revision).toBe(1);
+    expect(codeOf(() => planItem(db, { ...PLAN, externalId: "EXT-OTHER" }))).toBe("sync.operation-conflict");
+    expect(codeOf(() => markApplied(db, { ...KEY, operationId: PLAN.operationId }))).toBe("sync.operation-conflict");
+    close();
+  });
+
+  test("claimItem reports a new send right only once while the cycle stays pending", async () => {
+    const { db, close } = await openedStore("claim");
+    expect(claimItem(db, PLAN).claimed).toBe(true);
+    expect(claimItem(db, PLAN).claimed).toBe(false);
     close();
   });
 });
 
-describe("cursor and read helpers", () => {
-  test("readCursor/readItem return null when absent, values when present", async () => {
-    const { db, close } = await openedStore("cursor-read");
-    expect(readCursor(db, KEY)).toBeNull();
-    expect(readItem(db, KEY)).toBeNull();
-    planItem(db, PLAN);
-    expect(readItem(db, KEY)?.itemState).toBe("pending");
-    writeCursor(db, { ...KEY, cursor: "cur-1", operationId: "op-cur-1" });
-    expect(readCursor(db, KEY)).toBe("cur-1");
-    writeCursor(db, { ...KEY, cursor: "cur-2", operationId: "op-cur-2" });
-    expect(readCursor(db, KEY)).toBe("cur-2");
-    // Replaying the first operationId returns its receipt without moving back.
-    writeCursor(db, { ...KEY, cursor: "cur-1", operationId: "op-cur-1" });
-    expect(readCursor(db, KEY)).toBe("cur-2");
+describe("marker association", () => {
+  test("associateItem creates an applied row and refuses a second local holder for one remote id", async () => {
+    const { db, close } = await openedStore("associate");
+    const associated = associateItem(db, {
+      localId: "I-000301",
+      externalId: "EXT-9",
+      remoteUpdatedAt: "2026-11-02T00:00:00Z",
+      operationId: "op-associate-1",
+    });
+    expect(associated).toMatchObject({ itemState: "applied", externalId: "EXT-9", lastRemoteUpdatedAt: "2026-11-02T00:00:00Z" });
+    expect(
+      codeOf(() =>
+        associateItem(db, {
+          localId: "I-000302",
+          externalId: "EXT-9",
+          remoteUpdatedAt: "2026-11-02T00:00:00Z",
+          operationId: "op-associate-2",
+        }),
+      ),
+    ).toBe("sync.identity-conflict");
+    expect(readItem(db, { direction: "push", localId: "I-000302" })).toBeNull();
     close();
   });
 
-  test("writing the cursor already recorded is a no-op: no update, no receipt", async () => {
-    const { db, close } = await openedStore("cursor-noop");
-    writeCursor(db, { ...KEY, cursor: "cur-x", operationId: "op-noop-1" });
-    const before = db.prepare("select cursor, updated_at from sync_cursor").all();
-    const receiptsBefore = receiptCount(db);
-    writeCursor(db, { ...KEY, cursor: "cur-x", operationId: "op-noop-2" });
-    expect(db.prepare("select cursor, updated_at from sync_cursor").all()).toEqual(before);
-    expect(receiptCount(db)).toBe(receiptsBefore);
+  test("an existing row with a different identity refuses association", async () => {
+    const { db, close } = await openedStore("associate-conflict");
+    planItem(db, PLAN);
+    markApplied(db, { ...KEY, operationId: "op-apply-conflict" });
+    expect(
+      codeOf(() =>
+        associateItem(db, {
+          localId: "I-000301",
+          externalId: "EXT-2",
+          remoteUpdatedAt: "2026-11-02T00:00:00Z",
+          operationId: "op-associate-conflict",
+        }),
+      ),
+    ).toBe("sync.identity-conflict");
     close();
   });
 });
 
-describe("ledger read path (task 3)", () => {
-  test("a mixed-state ledger renders counts, last cursor and the last FAILURE only", async () => {
-    const { db, close } = await openedStore("ledger-summary");
-    const second = { ...KEY, localId: "I-000302" };
-    const third = { ...KEY, localId: "I-000303" };
+describe("transaction ownership and summary", () => {
+  test("withSyncWrite advances the revision once and rolls back with a failing receipt", async () => {
+    const { context: store, db, close } = await openedStore("tx");
+    const revisionOf = (): number =>
+      (db.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number }).revision;
+    await withSyncWrite(store, (guarded) => [
+      planItem(guarded, PLAN),
+      planItem(guarded, { ...PLAN, localId: "I-000302", externalId: null, operationId: "op-tx-2" }),
+    ]);
+    expect(revisionOf()).toBe(1);
+    await expect(
+      withSyncWrite(store, (guarded) => markApplied(failingReceipts(guarded), { ...KEY, operationId: "op-tx-apply" })),
+    ).rejects.toThrow(/simulated crash/);
+    expect(rowOf(db)?.item_state).toBe("pending");
+    expect(receiptCount(db)).toBe(2);
+    close();
+  });
+
+  test("summary counts states and reports the last failure, not a skip reason", async () => {
+    const { db, close } = await openedStore("summary");
     planItem(db, PLAN);
-    markApplied(db, { ...KEY, operationId: "op-sum-a" });
-    planItem(db, { ...PLAN, localId: second.localId, externalId: "EXT-2", operationId: "op-sum-p" });
-    markFailed(db, { ...second, operationId: "op-sum-f", error: "boom last" });
-    planItem(db, { ...PLAN, localId: third.localId, externalId: "EXT-3", operationId: "op-sum-s" });
-    markSkipped(db, { ...third, operationId: "op-sum-x", reason: "gone" });
-    writeCursor(db, { ...KEY, cursor: "cur-9", operationId: "op-sum-cur" });
-    db.prepare(
-      "insert into issue_sync_state(binding_id, direction, local_id, external_id, item_state, last_remote_updated_at, pending_target, last_error, last_skip_reason, revision, updated_at)" +
-        " values ('linear:other', 'import', 'I-000303', 'EXT-other', 'pending', null, null, null, null, 1, 'now')",
-    ).run();
-
-    const summary = readLedgerSummary(db, KEY);
-    expect(summary.counts).toEqual({ unbound: 0, pending: 0, applied: 1, failed: 1, skipped: 1 });
-    expect(summary.lastCursor).toBe("cur-9");
-    // The skip reason is not an error: the failure is still the reported one.
-    expect(summary.lastError).toBe("boom last");
-    const skipped = readItem(db, third);
-    expect(skipped?.lastSkipReason).toBe("gone");
-    expect(skipped?.lastError).toBeNull();
-    const failed = readItem(db, second);
-    expect(failed?.lastError).toBe("boom last");
-    expect(failed?.lastSkipReason).toBeNull();
+    markFailed(db, { ...KEY, operationId: "op-sum-fail", error: "boom last" });
+    expect(readLedgerSummary(db, { direction: "push" })).toEqual({
+      counts: { unbound: 0, pending: 0, applied: 0, failed: 1, skipped: 0 },
+      lastError: "boom last",
+    });
+    expect(readItem(db, KEY)?.lastError).toBe("boom last");
     close();
   });
 
-  test("unbound is represented by absence, never by a row", async () => {
-    const { db, close } = await openedStore("ledger-unbound");
-    expect(readItem(db, KEY)).toBeNull();
-    expect(readLedgerSummary(db, KEY).counts.unbound).toBe(0);
-    expect(db.prepare("select count(*) as n from issue_sync_state where item_state = 'unbound'").get()).toEqual({ n: 0 });
-    planItem(db, PLAN);
-    expect(readLedgerSummary(db, KEY).counts).toEqual({ unbound: 0, pending: 1, applied: 0, failed: 0, skipped: 0 });
-    close();
-  });
-
-  test("a store holding both directions summarises each one separately", async () => {
-    const { db, close } = await openedStore("ledger-directions");
-    const push = { direction: "push" as const, localId: KEY.localId };
-    planItem(db, { ...PLAN, operationId: "op-dir-imp-p" });
-    markApplied(db, { ...KEY, operationId: "op-dir-imp-a" });
-    writeCursor(db, { ...KEY, cursor: "cur-import", operationId: "op-dir-imp-c" });
-    planItem(db, { ...push, externalId: null, remoteUpdatedAt: null, operationId: "op-dir-push-p" });
-    markFailed(db, { ...push, operationId: "op-dir-push-f", error: "push failed" });
-    writeCursor(db, { ...push, cursor: "cur-push", operationId: "op-dir-push-c" });
-
-    const imported = readLedgerSummary(db, KEY);
-    expect(imported.counts).toEqual({ unbound: 0, pending: 0, applied: 1, failed: 0, skipped: 0 });
-    expect(imported.lastCursor).toBe("cur-import");
-    expect(imported.lastError).toBeNull();
-
-    const pushed = readLedgerSummary(db, { direction: "push" });
-    expect(pushed.counts).toEqual({ unbound: 0, pending: 0, applied: 0, failed: 1, skipped: 0 });
-    expect(pushed.lastCursor).toBe("cur-push");
-    expect(pushed.lastError).toBe("push failed");
-    close();
-  });
-
-  test("the read path mutates nothing", async () => {
-    const { db, close } = await openedStore("ledger-readonly");
-    planItem(db, PLAN);
-    markFailed(db, { ...KEY, operationId: "op-ro-f", error: "err" });
-    writeCursor(db, { ...KEY, cursor: "cur-ro", operationId: "op-ro-c" });
-    const snapshot = () => [
-      db.prepare("select * from issue_sync_state order by local_id").all(),
-      db.prepare("select * from sync_cursor").all(),
-      receiptCount(db),
-    ];
-    const before = snapshot();
-    readLedgerSummary(db, KEY);
-    readItem(db, KEY);
-    readCursor(db, KEY);
-    expect(snapshot()).toEqual(before);
-    close();
-  });
-});
-
-describe("sync error shape", () => {
-  test("a refusal raised by a verb carries [code] prefix, .code and .name", async () => {
+  test("a refusal carries [code] prefix, .code and .name", async () => {
     const { db, close } = await openedStore("error-shape");
-    const error = errorOf(() => markApplied(db, { ...KEY, operationId: "op-shape" }));
-    expect(error).toBeInstanceOf(SyncError);
-    expect((error as SyncError).code).toBe("sync.not-found");
-    expect(error.name).toBe("SyncError");
-    expect(error.message.startsWith("[sync.not-found] ")).toBe(true);
-    close();
-  });
-});
-
-describe("claimItem distinguishes a new send right from a historical replay", () => {
-  test("the same request claimed twice yields the right exactly once", async () => {
-    const { db, close } = await openedStore("claim-right");
-    const first = claimItem(db, PLAN);
-    const second = claimItem(db, { ...PLAN, operationId: PLAN.operationId });
-    expect(first.claimed).toBe(true);
-    expect(second.claimed).toBe(false);
-    // The loser sees the CURRENT row, which is what it must act on.
-    expect(second.item).toEqual(first.item);
-    close();
-  });
-
-  test("a claim still refuses a conflicting request on the same id, like planItem", async () => {
-    const { db, close } = await openedStore("claim-conflict");
-    claimItem(db, PLAN);
-    expect(codeOf(() => claimItem(db, { ...PLAN, externalId: "EXT-OTHER" }))).toBe("sync.operation-conflict");
-    close();
-  });
-
-  test("a fresh claim after a refusal opens the retry cycle", async () => {
-    const { db, close } = await openedStore("claim-retry");
-    claimItem(db, PLAN);
-    markFailed(db, { ...KEY, operationId: "op-claim-fail", error: "boom" });
-    const retried = claimItem(db, { ...KEY, operationId: "op-claim-retry" });
-    expect(retried.claimed).toBe(true);
-    expect(retried.item.itemState).toBe("pending");
-    close();
-  });
-});
-
-describe("recordRefusal records the error and moves nothing", () => {
-  test("a pending residue keeps its state, identity and payload proof, and stays reconcilable", async () => {
-    const { db, close } = await openedStore("refusal-residue");
-    claimItem(db, { ...KEY, externalId: null, remoteUpdatedAt: null, operationId: "op-refusal-plan" });
-    const before = readItem(db, KEY)!;
-    const after = recordRefusal(db, { ...KEY, operationId: "op-refusal-1", error: "[linear.label-unresolved] nope" });
-    expect(after.itemState).toBe("pending");
-    expect(after.externalId).toBeNull();
-    expect(after.lastError).toBe("[linear.label-unresolved] nope");
-    // Everything that makes the row an ambiguity survives: a `failed` row would
-    // be invisible to the marker scan.
-    expect(after.pendingTarget).toBe(before.pendingTarget);
-    expect(after.lastKindLabels).toEqual(before.lastKindLabels);
-    expect(after.revision).toBe(before.revision + 1);
-    const stillPending = db
-      .prepare("select local_id from issue_sync_state where binding_id = ? and direction = 'import' and item_state = 'pending' and external_id is null")
-      .all(SYNC_BINDING) as Array<{ local_id: string }>;
-    expect(stillPending).toEqual([{ local_id: KEY.localId }]);
-    close();
-  });
-
-  test("the verb replays its receipt and conflicts on a different request", async () => {
-    const { db, close } = await openedStore("refusal-replay");
-    claimItem(db, { ...KEY, externalId: null, remoteUpdatedAt: null, operationId: "op-refusal-plan-2" });
-    const first = recordRefusal(db, { ...KEY, operationId: "op-refusal-2", error: "one" });
-    expect(recordRefusal(db, { ...KEY, operationId: "op-refusal-2", error: "one" })).toEqual(first);
-    expect(codeOf(() => recordRefusal(db, { ...KEY, operationId: "op-refusal-2", error: "two" }))).toBe("sync.operation-conflict");
-    close();
-  });
-});
-
-describe("the run lease serialises one direction, with an explicit takeover", () => {
-  const RUN = { direction: "push" as const, holderPid: 4242, holderHost: "builder-1" };
-
-  test("a second acquisition is refused naming the holder, its start time and both exits", async () => {
-    const { db, close } = await openedStore("run-held");
-    const held = acquireRun(db, { ...RUN, reason: "issue-sync pending" });
-    expect(held).toMatchObject({ holderPid: 4242, holderHost: "builder-1", reason: "issue-sync pending" });
-    const error = errorOf(() => acquireRun(db, { ...RUN, holderPid: 4243, holderHost: "builder-2", reason: "issue-sync pending" }));
-    // The operator judging liveness needs the holder's facts, not "already running".
-    expect(error.message).toContain(held.startedAt);
-    expect(error.message).toContain("4242");
-    expect(error.message).toContain('"builder-1"');
-    // Both exits are named, and both are executable: wait, or take it over.
-    expect(error.message).toContain("--take-run");
-    expect(error.message).toContain("mstar issue-sync pending");
-    expect(error.message).toContain("mstar issue-sync apply --results <file|-> --take-run");
-    expect(error.message).toContain("mstar store collaboration bind");
-    // Nothing was replaced: the first holder still owns the direction.
-    expect(readRun(db, RUN)).toEqual(held);
-    close();
-  });
-
-  test("a crashed holder is recoverable: the residue still refuses, and --take-run replaces it", async () => {
-    const { db, close } = await openedStore("run-crash-residue");
-    // A run killed inside its provider call leaves its row behind - the exact
-    // failure mode no timer is allowed to resolve on its own.
-    const dead = acquireRun(db, { ...RUN, reason: "issue-sync pending" });
-    expect(readRun(db, RUN)).toEqual(dead);
-
-    const refused = errorOf(() => acquireRun(db, { ...RUN, holderPid: 5000, reason: "issue-sync pending" }));
-    expect(refused.message).toContain(dead.startedAt);
-    expect(refused.message).toContain("--take-run");
-
-    // The operator confirms the holder is dead and says so explicitly.
-    const taken = acquireRun(db, { ...RUN, holderPid: 5000, holderHost: "builder-2", reason: "operator took the run over with --take-run", takeRun: true });
-    expect(taken.runId).not.toBe(dead.runId);
-    expect(taken).toMatchObject({ holderPid: 5000, holderHost: "builder-2", reason: "operator took the run over with --take-run" });
-    // why: The ORIGINAL start survives the replacement: it is the baseline a
-    // predecessor's claim is judged against, so the successor can still close
-    // the cycle the dead holder opened.
-    expect(taken.startedAt).toBe(dead.startedAt);
-    // REPLACED, never coexisting: one row, and it is the taker's.
-    const rows = db.prepare("select run_id from sync_runs where binding_id = ? and direction = ?").all(SYNC_BINDING, RUN.direction) as Array<{ run_id: string }>;
-    expect(rows).toEqual([{ run_id: taken.runId }]);
-    expect(readRun(db, RUN)).toEqual(taken);
-    close();
-  });
-
-  test("the taken-over run's own release deletes nothing, so it cannot free its successor", async () => {
-    const { db, close } = await openedStore("run-release-stale");
-    const dead = acquireRun(db, { ...RUN, reason: "issue-sync pending" });
-    const taken = acquireRun(db, { ...RUN, holderPid: 5000, reason: "operator took the run over with --take-run", takeRun: true });
-    // The predecessor's `finally` runs late: its token no longer matches.
-    expect(releaseRun(db, { ...RUN, runId: dead.runId })).toBe(false);
-    expect(readRun(db, RUN)).toEqual(taken);
-
-    // The holder's own release does free the direction, and the next run acquires it.
-    expect(releaseRun(db, { ...RUN, runId: taken.runId })).toBe(true);
-    expect(readRun(db, RUN)).toBeNull();
-    const next = acquireRun(db, { ...RUN, holderPid: 6000, holderHost: "builder-3", reason: "issue-sync pending" });
-    expect(next.holderPid).toBe(6000);
-    close();
-  });
-
-  test("the lease is per direction on the singleton repository binding", async () => {
-    const { db, close } = await openedStore("run-scope");
-    const held = acquireRun(db, { ...RUN, reason: "issue-sync pending" });
-    expect(held.bindingId).toBe(SYNC_BINDING);
-    expect(acquireRun(db, { ...RUN, direction: "import", reason: "issue-sync import" }).direction).toBe("import");
+    let thrown: unknown;
+    try {
+      markApplied(db, { ...KEY, operationId: "op-missing" });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(SyncError);
+    expect((thrown as SyncError).code).toBe("sync.not-found");
+    expect((thrown as Error).name).toBe("SyncError");
+    expect((thrown as Error).message.startsWith("[sync.not-found] ")).toBe(true);
     close();
   });
 });

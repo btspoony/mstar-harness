@@ -81,7 +81,7 @@ describe("command discovery", () => {
     });
     expect(() => selectCommandSchema({ command: "project.missing" }, definitions)).toThrow(CommandSchemaSelectionError);
     for (const entry of definitions.filter((definition) => definition.id.startsWith("store."))) {
-      expect([entry.id, entry.cli.options.some((option) => option.flags.includes("--project"))]).toEqual([entry.id, false]);
+      expect([entry.id, entry.cli.options.some((option) => option.flags.split(/[ ,|]+/).includes("--project"))]).toEqual([entry.id, false]);
     }
   });
 

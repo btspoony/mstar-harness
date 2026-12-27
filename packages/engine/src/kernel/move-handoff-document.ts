@@ -4,11 +4,11 @@ import { z } from "zod";
  * `issue move --input` (and the `--out` handoff): the exchange document one
  * checkout hands the other. The published shape lives in the kernel because
  * the command catalogue must build this descriptor without initializing the
- * collaboration domain; the runtime parser stays the authority (it also proves
- * the digest), so this publishes the shape, not a second gate.
+ * collaboration domain; the runtime parser stays the authority, so this
+ * publishes the shape, not a second gate.
  *
  * `payloadJson`/`stagedCounts` travel as the frozen serialized strings the
- * receiving side re-hashes and re-parses, exactly as the runtime
+ * receiving side compares directly and re-parses, exactly as the runtime
  * `moveDocumentOf` proves them; `route` is the recorded topology that decides
  * which half a discard may release.
  *
@@ -39,7 +39,6 @@ export const moveHandoffDocumentSchema = z
     actor: z.string(),
     reason: z.string(),
     payloadJson: z.string(),
-    payloadDigest: sha256Digest,
     stagedCounts: z.string(),
     sourceStoreId: z.string(),
     sourceEpoch: z.number().int().positive(),
