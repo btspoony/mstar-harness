@@ -1,5 +1,5 @@
-import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, type Stats } from "node:fs";
-import { dirname, join } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "../../kernel/document-frontmatter.js";
 import { isValidSkillDraftName } from "./render.js";
 import { SKILL_DRAFT_FILE, SkillDraftError } from "./types.js";
@@ -17,6 +17,26 @@ function lstatOrNull(target: string): Stats | null {
   } catch {
     return null;
   }
+}
+
+function canonicalPath(target: string): string {
+  let dir = resolve(target);
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      return join(realpathSync(dir), ...rest.reverse());
+    } catch {
+      const parent = dirname(dir);
+      if (parent === dir) return resolve(target);
+      rest.push(basename(dir));
+      dir = parent;
+    }
+  }
+}
+
+function isAtOrBelow(dir: string, root: string): boolean {
+  const rel = relative(root, dir);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
 /** Read and validate the draft directory shape and frontmatter name of SKILL.md. */
@@ -104,9 +124,35 @@ export type PromotedSkillDraft = {
 
 export function promoteSkillDraft(input: { draftDir: string; targetDir: string; force?: boolean }): PromotedSkillDraft {
   const draft = readSkillDraft(input.draftDir);
+  if (isAtOrBelow(canonicalPath(draft.draftDir), canonicalPath(input.targetDir))) {
+    throw new SkillDraftError(
+      "skill-draft.target-invalid",
+      `target directory ${input.targetDir} overlaps the draft directory ${draft.draftDir}; choose another --target`,
+      { draftDir: draft.draftDir, targetDir: input.targetDir },
+    );
+  }
   const files = collectDraftFiles(draft.draftDir);
+  const staged = files.map((relativePath) => {
+    const segments = relativePath.split("/");
+    try {
+      return { segments, bytes: readFileSync(join(draft.draftDir, ...segments)) };
+    } catch (error) {
+      throw new SkillDraftError(
+        "skill-draft.draft-invalid",
+        `draft file could not be read: ${relativePath} (${error instanceof Error ? error.message : String(error)})`,
+        { draftDir: draft.draftDir, path: relativePath },
+      );
+    }
+  });
   const targetStat = lstatOrNull(input.targetDir);
   if (targetStat !== null) {
+    if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) {
+      throw new SkillDraftError(
+        "skill-draft.target-invalid",
+        `target path exists and is not a directory: ${input.targetDir}; remove or relocate it or choose another --target`,
+        { targetDir: input.targetDir },
+      );
+    }
     if (!input.force) {
       throw new SkillDraftError(
         "skill-draft.target-exists",
@@ -114,21 +160,13 @@ export function promoteSkillDraft(input: { draftDir: string; targetDir: string; 
         { targetDir: input.targetDir },
       );
     }
-    if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) {
-      throw new SkillDraftError(
-        "skill-draft.target-exists",
-        `target path exists and is not a directory: ${input.targetDir}`,
-        { targetDir: input.targetDir },
-      );
-    }
     rmSync(input.targetDir, { recursive: true, force: true });
   }
   mkdirSync(input.targetDir, { recursive: true });
-  for (const relativePath of files) {
-    const segments = relativePath.split("/");
-    const destination = join(input.targetDir, ...segments);
+  for (const file of staged) {
+    const destination = join(input.targetDir, ...file.segments);
     mkdirSync(dirname(destination), { recursive: true });
-    writeFileSync(destination, readFileSync(join(draft.draftDir, ...segments)));
+    writeFileSync(destination, file.bytes);
   }
   return { targetDir: input.targetDir, name: draft.name, files };
 }

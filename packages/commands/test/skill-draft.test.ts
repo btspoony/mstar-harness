@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CLI_ONLY_COMMANDS, isCliOnlyCommand } from "../src/cli-only.js";
@@ -268,7 +268,10 @@ describe("skill-draft.generate", () => {
     expect(refused).toMatchObject({ status: "refused", code: "skill-draft.lint-failed", exitCode: 1 });
     const draftPath = draftDirOf(NAME);
     expect(existsSync(path.join(draftPath, "SKILL.md"))).toBe(true);
-    expect(String(refused.details?.recovery ?? "")).toContain("--overwrite");
+    const recovery = String(refused.details?.recovery ?? "");
+    expect(recovery).toContain("mstar skill-draft promote <draft-dir>");
+    expect(recovery).toContain("mstar skill-draft generate --name <slug> --input <file> --overwrite");
+    expect(recovery).toMatch(/replaces draft edits/);
     const details = refused.details as { violations?: Array<{ code: string }> };
     expect(details.violations?.some((violation) => violation.code.startsWith("skill.ephemeral."))).toBe(true);
 
@@ -283,11 +286,159 @@ describe("skill-draft.generate", () => {
     const refused = refusalOf(await executeCommand("skill-draft.generate", { name: NAME, input: [inputFile], date: DATE }, context()));
     expect(refused).toMatchObject({ status: "refused", code: "skill-draft.budget-failed", exitCode: 1 });
     expect(existsSync(path.join(draftDirOf(NAME), "SKILL.md"))).toBe(true);
-    expect(String(refused.details?.recovery ?? "")).toContain("--overwrite");
+    const recovery = String(refused.details?.recovery ?? "");
+    expect(recovery).toContain("mstar skill-draft promote <draft-dir>");
+    expect(recovery).toContain("mstar skill-draft generate --name <slug> --input <file> --overwrite");
+    expect(recovery).toMatch(/replaces draft edits/);
 
     writeText(inputFile, "## Short sample\nSummarize the merged release.\n");
     const recovered = await executeCommand("skill-draft.generate", { name: NAME, input: [inputFile], date: DATE, overwrite: true }, context());
     okData(recovered);
+  });
+
+  test("redacts quoted credential assignments in markdown and jsonl samples", async () => {
+    const md = writeText(
+      path.join(tempRoot, "inputs", "quoted.md"),
+      [
+        "## Quoted assignments",
+        'Use password="hunter2pass" and token=\'tok-abc123\' for the task.',
+        "",
+      ].join("\n"),
+    );
+    const jsonl = writeText(
+      path.join(tempRoot, "inputs", "quoted.jsonl"),
+      `${JSON.stringify({ prompt: 'Config {"api_key":"abc123","secret": "xyz789"} stays hidden.' })}\n`,
+    );
+    const generated = okData<{ skillPath: string }>(
+      await executeCommand("skill-draft.generate", { name: NAME, input: [md, jsonl], date: DATE }, context()),
+    );
+    const content = readFileSync(generated.skillPath, "utf8");
+    for (const secret of ["hunter2pass", "tok-abc123", "abc123", "xyz789"]) {
+      expect(content).not.toContain(secret);
+    }
+    expect(content).toContain('password="[REDACTED_SECRET]"');
+    expect(content).toContain("token='[REDACTED_SECRET]'");
+    expect(content).toContain('"api_key":"[REDACTED_SECRET]"');
+    expect(content).toContain('"secret": "[REDACTED_SECRET]"');
+  });
+
+  test("redacts secrets and personal paths in lint-failure refusal envelopes", async () => {
+    const inputFile = writeText(
+      path.join(tempRoot, "inputs", "leaky.md"),
+      "## Leaky sample\nUse sk-test1234567890abcdef and /Users/alice/private/notes.md then follow task-42-report.md.\n",
+    );
+    const refused = refusalOf(await executeCommand("skill-draft.generate", { name: NAME, input: [inputFile], date: DATE }, context()));
+    expect(refused).toMatchObject({ status: "refused", code: "skill-draft.lint-failed" });
+    const serialized = JSON.stringify(refused);
+    for (const sensitive of ["sk-test1234567890abcdef", "/Users/alice"]) {
+      expect(serialized).not.toContain(sensitive);
+    }
+    const draftText = readFileSync(path.join(draftDirOf(NAME), "SKILL.md"), "utf8");
+    expect(draftText).not.toContain("sk-test1234567890abcdef");
+    expect(draftText).not.toContain("/Users/alice");
+    expect(draftText).toContain("[REDACTED_TOKEN]");
+    expect(draftText).toContain("[PERSONAL_HOME]");
+
+    const headings = ["Load Order", "Workflow", "Decision Rules", "Evidence", "References"];
+    const rawDraft = path.join(tempRoot, "drafts", "raw-leak");
+    writeText(
+      path.join(rawDraft, "SKILL.md"),
+      draftWith(headings, [
+        "Follow .mstar/sdd/sk-test1234567890abcdef and /Users/alice/private/file.md for details.",
+      ]).replace("name: handcrafted-draft", "name: raw-leak"),
+    );
+    const promoted = refusalOf(
+      await executeCommand("skill-draft.promote", { draft: rawDraft, target: path.join(tempRoot, "promoted", "raw-leak") }, context()),
+    );
+    expect(promoted).toMatchObject({ status: "refused", code: "skill-draft.lint-failed" });
+    const promotedJson = JSON.stringify(promoted);
+    expect(promotedJson).not.toContain("sk-test1234567890abcdef");
+    expect(promotedJson).not.toContain("/Users/alice");
+  });
+
+  test("redacts a credential before the heading excerpt is truncated to 120 characters", async () => {
+    const prefix = "a".repeat(113);
+    const inputFile = writeText(
+      path.join(tempRoot, "inputs", "boundary.md"),
+      `## ${prefix} sk-abcdef123456\nSummarize the merged release.\n`,
+    );
+    const generated = okData<{ skillPath: string }>(
+      await executeCommand("skill-draft.generate", { name: NAME, input: [inputFile], date: DATE }, context()),
+    );
+    const content = readFileSync(generated.skillPath, "utf8");
+    expect(content).not.toContain("sk-abcdef");
+    expect(content).not.toContain("sk-abc");
+    expect(content).toContain("[REDACTED_TOKEN]");
+  });
+
+  test("recovers lint- and budget-failing drafts by editing SKILL.md and promoting without regenerating", async () => {
+    const lintInput = writeText(path.join(tempRoot, "inputs", "lint-recover.md"), "## Bad sample\nFollow task-42-report.md for details.\n");
+    const lintRefused = refusalOf(
+      await executeCommand("skill-draft.generate", { name: "lint-recover", input: [lintInput], date: DATE }, context()),
+    );
+    expect(lintRefused).toMatchObject({ status: "refused", code: "skill-draft.lint-failed" });
+    const lintDraft = draftDirOf("lint-recover");
+    const lintSkill = path.join(lintDraft, "SKILL.md");
+    writeText(lintSkill, readFileSync(lintSkill, "utf8").replace("task-42-report.md", "references/verification.md"));
+    const lintTarget = path.join(tempRoot, "promoted", "lint-recover");
+    okData(await executeCommand("skill-draft.promote", { draft: lintDraft, target: lintTarget }, context()));
+    const promotedLint = readFileSync(path.join(lintTarget, "SKILL.md"), "utf8");
+    expect(promotedLint).toContain("references/verification.md");
+    expect(promotedLint).not.toContain("task-42-report.md");
+
+    const budgetInput = writeText(path.join(tempRoot, "inputs", "budget-recover.md"), `## Long sample\n${"a".repeat(700)}\n`);
+    const budgetRefused = refusalOf(
+      await executeCommand("skill-draft.generate", { name: "budget-recover", input: [budgetInput], date: DATE }, context()),
+    );
+    expect(budgetRefused).toMatchObject({ status: "refused", code: "skill-draft.budget-failed" });
+    const budgetDraft = draftDirOf("budget-recover");
+    const budgetSkill = path.join(budgetDraft, "SKILL.md");
+    writeText(budgetSkill, readFileSync(budgetSkill, "utf8").replace("a".repeat(700), "Short sample"));
+    const budgetTarget = path.join(tempRoot, "promoted", "budget-recover");
+    okData(await executeCommand("skill-draft.promote", { draft: budgetDraft, target: budgetTarget }, context()));
+    expect(existsSync(path.join(budgetTarget, "SKILL.md"))).toBe(true);
+  });
+
+  test("resolves notes without spawning git, including linked worktrees and .mstarc overrides", async () => {
+    const decoyBin = path.join(tempRoot, "decoy-bin");
+    const marker = path.join(tempRoot, "git-spawned");
+    writeText(path.join(decoyBin, "git"), `#!/bin/sh\nprintf spawned > "$DECOY_GIT_MARKER"\nexit 1\n`);
+    chmodSync(path.join(decoyBin, "git"), 0o755);
+    const savedPath = process.env.PATH;
+    const savedMarker = process.env.DECOY_GIT_MARKER;
+    process.env.PATH = decoyBin;
+    process.env.DECOY_GIT_MARKER = marker;
+    try {
+      okData(await executeCommand("skill-draft.generate", generateInput({ name: "no-spawn-demo" }), context(repo)));
+      expect(existsSync(marker)).toBe(false);
+
+      const main = path.join(tempRoot, "main-repo");
+      mkdirSync(path.join(main, ".mstar"), { recursive: true });
+      const linked = path.join(tempRoot, "linked-checkout");
+      const gitDir = path.join(main, ".git", "worktrees", "linked-checkout");
+      mkdirSync(gitDir, { recursive: true });
+      writeText(path.join(linked, ".git"), `gitdir: ${gitDir}\n`);
+      writeText(path.join(gitDir, "commondir"), "../..\n");
+      const linkedInput = writeText(path.join(tempRoot, "inputs", "linked.md"), "## Linked sample\nSummarize the merged release.\n");
+      const linkedData = okData<{ draftPath: string; skillPath: string }>(
+        await executeCommand("skill-draft.generate", { name: NAME, input: [linkedInput], date: DATE }, context(linked)),
+      );
+      expect(linkedData.draftPath).toBe(path.join(main, ".mstar", "notes", DATE, "skill-drafts", NAME));
+      expect(existsSync(linkedData.skillPath)).toBe(true);
+      expect(existsSync(path.join(linked, ".mstar"))).toBe(false);
+
+      writeText(path.join(main, ".mstarc"), "[config]\nnotes_dir = custom-notes\n");
+      const overrideData = okData<{ draftPath: string }>(
+        await executeCommand("skill-draft.generate", { name: "override-demo", input: [linkedInput], date: DATE }, context(linked)),
+      );
+      expect(overrideData.draftPath).toBe(path.join(main, "custom-notes", DATE, "skill-drafts", "override-demo"));
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      if (savedPath === undefined) delete process.env.PATH;
+      else process.env.PATH = savedPath;
+      if (savedMarker === undefined) delete process.env.DECOY_GIT_MARKER;
+      else process.env.DECOY_GIT_MARKER = savedMarker;
+    }
   });
 });
 
@@ -371,5 +522,127 @@ describe("skill-draft.promote", () => {
     const symlinkRefused = await executeCommand("skill-draft.promote", { draft: symlinkedDraft, target }, context());
     expect(symlinkRefused).toMatchObject({ status: "refused", code: "skill-draft.draft-invalid" });
     expect(existsSync(target)).toBe(false);
+  });
+
+  test("refuses symlinked, non-directory and overlapping targets without deleting the draft", async () => {
+    const generated = okData<{ draftPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ overwrite: true }), context()),
+    );
+    const draftPath = generated.draftPath;
+    const skillPath = path.join(draftPath, "SKILL.md");
+    const draftContent = readFileSync(skillPath, "utf8");
+
+    const realTarget = path.join(tempRoot, "promoted", "real-target");
+    mkdirSync(realTarget, { recursive: true });
+    const linkTarget = path.join(tempRoot, "promoted", "link-target");
+    symlinkSync(realTarget, linkTarget);
+    const symlinkRefused = refusalOf(
+      await executeCommand("skill-draft.promote", { draft: draftPath, target: linkTarget, force: true }, context()),
+    );
+    expect(symlinkRefused).toMatchObject({ status: "refused", code: "skill-draft.target-invalid" });
+    expect(String(symlinkRefused.details?.recovery ?? "")).toContain("--target");
+    expect(String(symlinkRefused.details?.recovery ?? "")).not.toContain("--force");
+    expect(existsSync(realTarget)).toBe(true);
+
+    const fileTarget = writeText(path.join(tempRoot, "promoted", "file-target"), "not a directory\n");
+    const fileRefused = refusalOf(
+      await executeCommand("skill-draft.promote", { draft: draftPath, target: fileTarget, force: true }, context()),
+    );
+    expect(fileRefused).toMatchObject({ status: "refused", code: "skill-draft.target-invalid" });
+    expect(String(fileRefused.details?.recovery ?? "")).not.toContain("--force");
+    expect(readFileSync(fileTarget, "utf8")).toBe("not a directory\n");
+
+    const sameRefused = refusalOf(
+      await executeCommand("skill-draft.promote", { draft: draftPath, target: draftPath, force: true }, context()),
+    );
+    expect(sameRefused).toMatchObject({ status: "refused", code: "skill-draft.target-invalid" });
+    expect(String(sameRefused.details?.recovery ?? "")).toContain("--target");
+    expect(readFileSync(skillPath, "utf8")).toBe(draftContent);
+
+    const ancestorRefused = refusalOf(
+      await executeCommand("skill-draft.promote", { draft: draftPath, target: path.dirname(draftPath), force: true }, context()),
+    );
+    expect(ancestorRefused).toMatchObject({ status: "refused", code: "skill-draft.target-invalid" });
+    expect(existsSync(skillPath)).toBe(true);
+    expect(readFileSync(skillPath, "utf8")).toBe(draftContent);
+  });
+
+  test("keeps an existing target intact when a draft file cannot be read before --force removal", async () => {
+    if (typeof process.getuid !== "function" || process.getuid() === 0) return;
+    const headings = ["Load Order", "Workflow", "Decision Rules", "Evidence", "References"];
+    const draft = path.join(tempRoot, "drafts", "unreadable-draft");
+    writeText(path.join(draft, "SKILL.md"), draftWith(headings).replace("name: handcrafted-draft", "name: unreadable-draft"));
+    const nested = writeText(path.join(draft, "nested", "note.md"), "nested\n");
+    const target = path.join(tempRoot, "promoted", "unreadable-target");
+    const first = okData<{ files: string[] }>(await executeCommand("skill-draft.promote", { draft, target }, context()));
+    expect(first.files).toContain("nested/note.md");
+    writeText(path.join(target, "keep.txt"), "previous target content\n");
+    chmodSync(nested, 0o000);
+    try {
+      const refused = refusalOf(await executeCommand("skill-draft.promote", { draft, target, force: true }, context()));
+      expect(refused).toMatchObject({ status: "refused", code: "skill-draft.draft-invalid" });
+      expect(readFileSync(path.join(target, "keep.txt"), "utf8")).toBe("previous target content\n");
+      expect(existsSync(path.join(target, "SKILL.md"))).toBe(true);
+    } finally {
+      chmodSync(nested, 0o644);
+    }
+  });
+});
+
+describe("skill-draft gate refusals", () => {
+  test("skill-draft generate refuses existing draft overwrite without --overwrite, non-regular inputs and invalid usage", async () => {
+    const badUsage = await executeCommand("skill-draft.generate", { name: NAME }, context());
+    expect(badUsage).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    const input = generateInput();
+    const first = okData<{ draftPath: string; skillPath: string }>(await executeCommand("skill-draft.generate", input, context()));
+    const before = readFileSync(first.skillPath, "utf8");
+    const existing = refusalOf(await executeCommand("skill-draft.generate", input, context()));
+    expect(existing).toMatchObject({ status: "refused", code: "skill-draft.draft-exists" });
+    expect(readFileSync(first.skillPath, "utf8")).toBe(before);
+
+    const directory = path.join(tempRoot, "inputs", "gate-dir.md");
+    mkdirSync(directory, { recursive: true });
+    const dirRefused = refusalOf(await executeCommand("skill-draft.generate", { name: "gate-dir", input: [directory], date: DATE }, context()));
+    expect(dirRefused).toMatchObject({ status: "refused", code: "skill-draft.draft-invalid" });
+
+    const linkSource = writeText(path.join(tempRoot, "inputs", "gate-source.md"), "## Gate source\nSummarize the release.\n");
+    const link = path.join(tempRoot, "inputs", "gate-link.md");
+    symlinkSync(linkSource, link);
+    const linkRefused = refusalOf(await executeCommand("skill-draft.generate", { name: "gate-link", input: [link], date: DATE }, context()));
+    expect(linkRefused).toMatchObject({ status: "refused", code: "skill-draft.draft-invalid" });
+  });
+
+  test("skill-draft promote refuses existing targets without --force, lint-failing drafts and symlink entries with invalid usage", async () => {
+    const badUsage = await executeCommand("skill-draft.promote", {}, context());
+    expect(badUsage).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    const generated = okData<{ draftPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ overwrite: true }), context()),
+    );
+    const target = path.join(tempRoot, "promoted", "gate-target");
+    okData(await executeCommand("skill-draft.promote", { draft: generated.draftPath, target }, context()));
+    const existing = refusalOf(await executeCommand("skill-draft.promote", { draft: generated.draftPath, target }, context()));
+    expect(existing).toMatchObject({ status: "refused", code: "skill-draft.target-exists" });
+    okData(await executeCommand("skill-draft.promote", { draft: generated.draftPath, target, force: true }, context()));
+
+    const headings = ["Load Order", "Workflow", "Decision Rules", "Evidence", "References"];
+    const lintDraft = path.join(tempRoot, "drafts", "gate-lint");
+    writeText(
+      path.join(lintDraft, "SKILL.md"),
+      "---\nname: gate-lint\ndescription: Use when a repeated prompt matches the gate lint draft; load it after human review.\n---\n\n# Gate Lint\n\nDraft status: needs human review.\n",
+    );
+    const lintTarget = path.join(tempRoot, "promoted", "gate-lint-target");
+    const lintRefused = refusalOf(await executeCommand("skill-draft.promote", { draft: lintDraft, target: lintTarget }, context()));
+    expect(lintRefused).toMatchObject({ status: "refused", code: "skill-draft.lint-failed" });
+    expect(existsSync(lintTarget)).toBe(false);
+
+    const symlinkDraft = path.join(tempRoot, "drafts", "gate-symlink");
+    writeText(path.join(symlinkDraft, "SKILL.md"), draftWith(headings).replace("name: handcrafted-draft", "name: gate-symlink"));
+    symlinkSync(path.join(tempRoot, "inputs", "samples.md"), path.join(symlinkDraft, "leak.md"));
+    const symlinkTarget = path.join(tempRoot, "promoted", "gate-symlink-target");
+    const symlinkRefused = refusalOf(
+      await executeCommand("skill-draft.promote", { draft: symlinkDraft, target: symlinkTarget }, context()),
+    );
+    expect(symlinkRefused).toMatchObject({ status: "refused", code: "skill-draft.draft-invalid" });
+    expect(existsSync(symlinkTarget)).toBe(false);
   });
 });

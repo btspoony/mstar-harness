@@ -53,7 +53,7 @@ export function renderSkillDraft(input: { name: string; samples: readonly SkillD
   };
   const samples = input.samples.map((sample) => ({
     ...sample,
-    heading: redact(sample.heading),
+    heading: redact(sample.heading).slice(0, 120),
     excerpt: redact(sample.excerpt),
   }));
   const count = samples.length;

@@ -21,7 +21,7 @@ function inputKindOf(filePath: string): SkillDraftInputKind {
 
 function firstLineOf(text: string): string {
   const line = text.split("\n").map((part) => part.trim()).find((part) => part !== "") ?? "";
-  return line.replace(/^#{1,6}\s+/, "").slice(0, 120);
+  return line.replace(/^#{1,6}\s+/, "");
 }
 
 function markdownSections(text: string): string[] {

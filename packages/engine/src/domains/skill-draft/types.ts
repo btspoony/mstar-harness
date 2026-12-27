@@ -35,7 +35,8 @@ export type SkillDraftBudgetResult = {
 export type SkillDraftErrorCode =
   | "skill-draft.draft-invalid"
   | "skill-draft.invalid-name"
-  | "skill-draft.target-exists";
+  | "skill-draft.target-exists"
+  | "skill-draft.target-invalid";
 
 export class SkillDraftError extends Error {
   readonly code: SkillDraftErrorCode;

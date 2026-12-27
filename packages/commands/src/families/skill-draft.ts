@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { lstatSync, mkdirSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { join, resolve } from "node:path";
-import { resolveNotesDir, type ValidationResult } from "@mstar-harness/engine/kernel";
+import type { ValidationResult } from "@mstar-harness/engine/kernel";
 import { findEphemeralCitations, lintFiveQuestion, lintFrontmatter, stripFrontmatter } from "@mstar-harness/engine/lint";
 import {
   SKILL_DRAFT_FILE,
@@ -11,11 +11,13 @@ import {
   loadSkillDraftInputs,
   promoteSkillDraft,
   readSkillDraft,
+  redactSkillDraftText,
   renderSkillDraft,
+  resolveSkillDraftCheckoutRoot,
+  resolveSkillDraftNotesDir,
   type RenderedSkillDraft,
   type SkillDraftInspection,
 } from "@mstar-harness/engine/skill-draft";
-import { probeCheckoutRoot } from "@mstar-harness/engine/workflow";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -73,7 +75,11 @@ function draftLintViolations(text: string): ValidationResult[] {
       message: `ephemeral ${citation.kind} citation at line ${citation.line}: "${citation.match}"`,
       fix: `rewrite "${citation.match}" as a placeholder form or cite a stable in-repo artifact instead`,
     })),
-  ];
+  ].map((violation) => ({
+    ...violation,
+    message: redactSkillDraftText(violation.message).text,
+    ...(violation.fix === undefined ? {} : { fix: redactSkillDraftText(violation.fix).text }),
+  }));
 }
 
 function existingEntry(target: string): Stats | null {
@@ -100,16 +106,20 @@ async function executeGenerate(raw: GenerateInput, context: InvocationContext): 
     });
   }
   const date = parsed.data.date ?? new Date().toISOString().slice(0, 10);
-  let notesDir: string;
+  let notesDir: string | null = null;
+  let resolutionError: unknown;
   try {
-    notesDir = resolveNotesDir(context.cwd);
+    notesDir = resolveSkillDraftNotesDir(context.cwd);
   } catch (error) {
+    resolutionError = error;
+  }
+  if (notesDir === null) {
     return refusalEnvelope({
       command: GENERATE_ID,
       status: "refused",
       code: "path.harness-not-found",
       exitCode: 1,
-      message: error instanceof Error ? error.message : `harness dir not found from ${context.cwd}`,
+      message: resolutionError instanceof Error ? resolutionError.message : `harness dir not found from ${context.cwd}`,
       details: { cwd: context.cwd },
       recovery: "Run mstar harness init to create the harness under the main worktree, then rerun mstar skill-draft generate --name <slug> --input <file>.",
     });
@@ -167,19 +177,24 @@ async function executeGenerate(raw: GenerateInput, context: InvocationContext): 
       exitCode: 1,
       message: `draft written to ${skillPath} but skill lint reported ${lintViolations.length} violation(s): ${lintViolations[0]!.code}`,
       details: { draftPath, skillPath, violations: lintViolations },
-      recovery: "Edit the draft SKILL.md to resolve the named lint violations, then rerun mstar skill-draft generate --name <slug> --input <file> --overwrite.",
+      recovery: "Edit the draft SKILL.md to resolve the named lint violations, then run mstar skill-draft promote <draft-dir> to re-check and promote it; alternatively fix the source samples and rerun mstar skill-draft generate --name <slug> --input <file> --overwrite (this replaces draft edits).",
     });
   }
   const budget = checkSkillDraftBudget(rendered.content);
   if (!budget.ok) {
+    const violations = budget.violations.map((violation) => ({
+      ...violation,
+      message: redactSkillDraftText(violation.message).text,
+      fix: redactSkillDraftText(violation.fix).text,
+    }));
     return refusalEnvelope({
       command: GENERATE_ID,
       status: "refused",
       code: "skill-draft.budget-failed",
       exitCode: 1,
-      message: `draft written to ${skillPath} but exceeded the single-file budget: ${budget.violations[0]!.message}`,
-      details: { draftPath, skillPath, violations: budget.violations, budget: { lines: budget.lines, chars: budget.chars } },
-      recovery: "Trim the source samples or the draft SKILL.md to stay within the budget, then rerun mstar skill-draft generate --name <slug> --input <file> --overwrite.",
+      message: `draft written to ${skillPath} but exceeded the single-file budget: ${violations[0]!.message}`,
+      details: { draftPath, skillPath, violations, budget: { lines: budget.lines, chars: budget.chars } },
+      recovery: "Edit the draft SKILL.md to stay within the budget, then run mstar skill-draft promote <draft-dir> to re-check and promote it; alternatively fix the source samples and rerun mstar skill-draft generate --name <slug> --input <file> --overwrite (this replaces draft edits).",
     });
   }
   return {
@@ -233,19 +248,24 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
   }
   const budget = checkSkillDraftBudget(draft.text);
   if (!budget.ok) {
+    const violations = budget.violations.map((violation) => ({
+      ...violation,
+      message: redactSkillDraftText(violation.message).text,
+      fix: redactSkillDraftText(violation.fix).text,
+    }));
     return refusalEnvelope({
       command: PROMOTE_ID,
       status: "refused",
       code: "skill-draft.budget-failed",
       exitCode: 1,
-      message: `draft ${draft.skillPath} exceeded the single-file budget: ${budget.violations[0]!.message}`,
-      details: { draftDir, skillPath: draft.skillPath, violations: budget.violations, budget: { lines: budget.lines, chars: budget.chars } },
+      message: `draft ${draft.skillPath} exceeded the single-file budget: ${violations[0]!.message}`,
+      details: { draftDir, skillPath: draft.skillPath, violations, budget: { lines: budget.lines, chars: budget.chars } },
       recovery: "Trim the draft SKILL.md to stay within the budget, then rerun mstar skill-draft promote <draft-dir>.",
     });
   }
   const targetDir = parsed.data.target !== undefined
     ? resolve(context.cwd, parsed.data.target)
-    : join(probeCheckoutRoot(context.cwd) ?? context.cwd, ".agents", "skills", draft.name);
+    : join(resolveSkillDraftCheckoutRoot(context.cwd) ?? context.cwd, ".agents", "skills", draft.name);
   try {
     const promoted = promoteSkillDraft({ draftDir, targetDir, force: parsed.data.force });
     return { version: 1, command: PROMOTE_ID, status: "ok", code: `${PROMOTE_ID}.ok`, exitCode: 0, data: promoted };
@@ -260,6 +280,17 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
         message: error.message,
         ...(error.details === undefined ? {} : { details: error.details }),
         recovery: "Choose a new --target directory, or rerun mstar skill-draft promote <draft-dir> --force to overwrite the existing target.",
+      });
+    }
+    if (error.code === "skill-draft.target-invalid") {
+      return refusalEnvelope({
+        command: PROMOTE_ID,
+        status: "refused",
+        code: error.code,
+        exitCode: 1,
+        message: error.message,
+        ...(error.details === undefined ? {} : { details: error.details }),
+        recovery: "Remove or relocate the conflicting entry, or choose another --target directory, then rerun mstar skill-draft promote <draft-dir>.",
       });
     }
     return refusalEnvelope({

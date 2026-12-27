@@ -17,3 +17,4 @@ export { loadSkillDraftInputs } from "./load.js";
 export { isValidSkillDraftName, renderSkillDraft, type RenderedSkillDraft } from "./render.js";
 export { checkSkillDraftBudget } from "./budget.js";
 export { promoteSkillDraft, readSkillDraft, type PromotedSkillDraft, type SkillDraftInspection } from "./promote.js";
+export { resolveSkillDraftCheckoutRoot, resolveSkillDraftNotesDir } from "./notes.js";

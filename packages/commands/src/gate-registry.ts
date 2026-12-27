@@ -510,7 +510,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "writes a skill draft into {NOTES_DIR}/<date>/skill-drafts/<slug>/",
     protectedRisk: "an existing draft overwritten without --overwrite, or a draft written from a non-regular input file outside the caller's explicit --input list",
     recovery: { registrationId: "command.invalid-input" },
-    testSelector: "packages/commands/test/skill-draft.test.ts::skill-draft generate refuses invalid input usage with command.invalid-input",
+    testSelector: "packages/commands/test/skill-draft.test.ts::skill-draft generate refuses existing draft overwrite without --overwrite, non-regular inputs and invalid usage",
   },
   {
     id: "skill-draft.promote",
@@ -519,7 +519,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "copies a lint-passing skill draft into a project skill directory",
     protectedRisk: "an existing target skill directory overwritten without --force, a lint-failing draft promoted, or a symlink followed outside the draft directory",
     recovery: { registrationId: "command.invalid-input" },
-    testSelector: "packages/commands/test/skill-draft.test.ts::skill-draft promote refuses invalid input usage with command.invalid-input",
+    testSelector: "packages/commands/test/skill-draft.test.ts::skill-draft promote refuses existing targets without --force, lint-failing drafts and symlink entries with invalid usage",
   },
 ];
 
