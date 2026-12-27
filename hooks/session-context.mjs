@@ -12,7 +12,256 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-54t9bzdg.js
+// packages/engine/dist/chunks/index-526tdpyn.js
+function parseDenyImportRule2(raw) {
+  const trimmed = raw.trim();
+  const parts = trimmed.split("->");
+  if (parts.length !== 2) {
+    const detail = parts.length === 1 ? 'missing "->"' : 'contains multiple ambiguous "->" separators';
+    throw new ArchitectureConfigError2("architecture.invalid-rule", `architecture.invalid-rule: [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2}="${trimmed}" is invalid (${detail}); expected <from>-><to> (example: deny_import=packages/engine/src/kernel/**->packages/cli/**)`, `Write [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2} as <from>-><to> with a single "->" separator in .mstarc (for example: deny_import=packages/engine/src/kernel/**->packages/cli/**).`);
+  }
+  const from = parts[0].trim().replace(/\\/g, "/");
+  const to = parts[1].trim().replace(/\\/g, "/");
+  if (from === "" || to === "") {
+    throw new ArchitectureConfigError2("architecture.invalid-rule", `architecture.invalid-rule: [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2}="${trimmed}" is invalid (both sides of "->" must be non-empty); expected <from>-><to> (example: deny_import=packages/engine/src/kernel/**->packages/cli/**)`, `Provide non-empty <from> and <to> globs around "->" for [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2} in .mstarc (for example: deny_import=packages/engine/src/kernel/**->packages/cli/**).`);
+  }
+  return { from, to, raw: trimmed };
+}
+function stripInlineComment(value) {
+  return value.replace(/\s+;.*$/, "").trim();
+}
+function parseTestingRatchetMode(key, value) {
+  if (!TESTING_RATCHET_MODES2.includes(value)) {
+    throw new TestingConfigError2("testing.invalid-value", `testing.invalid-value: [testing] ${key}="${value}" is invalid; allowed values are ${TESTING_RATCHET_MODES2.join(", ")} (example: ${key}=warn)`, `Set [testing] ${key} to one of: ${TESTING_RATCHET_MODES2.join(", ")} in .mstarc (for example: ${key}=warn).`);
+  }
+  return value;
+}
+function parseTestingPositiveInt(key, value) {
+  const parsed = /^[1-9]\d*$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new TestingConfigError2("testing.invalid-value", `testing.invalid-value: [testing] ${key}="${value}" is invalid; expected a positive integer (example: ${key}=1500)`, `Set [testing] ${key} to a positive integer in .mstarc (for example: ${key}=1500).`);
+  }
+  return parsed;
+}
+function parseTestingPositiveRatio(key, value) {
+  const parsed = /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new TestingConfigError2("testing.invalid-value", `testing.invalid-value: [testing] ${key}="${value}" is invalid; expected a positive finite decimal (example: ${key}=1.5)`, `Set [testing] ${key} to a positive finite decimal in .mstarc (for example: ${key}=1.5).`);
+  }
+  return parsed;
+}
+function parseMstarc2(text, options = {}) {
+  let section = null;
+  const out = {};
+  const linear = {};
+  const linearMapping = {};
+  const collaboration = {};
+  let collaborationConfigured = false;
+  const language = {};
+  let languageConfigured = false;
+  const testing = {};
+  let testingConfigured = false;
+  const denyImport = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#") || line.startsWith(";"))
+      continue;
+    const header = /^\[([^\]]+)\]$/.exec(line);
+    if (header !== null) {
+      section = header[1].trim();
+      continue;
+    }
+    if (section === LINEAR_SECTION2 || section === LINEAR_MAPPING_SECTION2) {
+      const eq = line.indexOf("=");
+      if (eq === -1)
+        continue;
+      const key = line.slice(0, eq).trim();
+      const value = line.slice(eq + 1).trim();
+      if (key === "" || value === "")
+        continue;
+      (section === LINEAR_SECTION2 ? linear : linearMapping)[key] = value;
+      continue;
+    }
+    if (section === COLLABORATION_SECTION2) {
+      const eq = line.indexOf("=");
+      if (eq === -1)
+        continue;
+      const key = line.slice(0, eq).trim();
+      const value = line.slice(eq + 1).trim();
+      if (key === "mode") {
+        collaboration.mode = value;
+        collaborationConfigured = true;
+      } else if (key === "repo_id") {
+        collaboration.repoId = value;
+        collaborationConfigured = true;
+      }
+      continue;
+    }
+    if (section === LANGUAGE_SECTION2) {
+      if (options.ignoreLanguage === true)
+        continue;
+      const eq = line.indexOf("=");
+      if (eq === -1)
+        continue;
+      const key = line.slice(0, eq).trim();
+      const value = line.slice(eq + 1).trim();
+      if (key === "" || value === "")
+        continue;
+      if (key === MSTARC_TRACKED_LANG_KEY2) {
+        if (!TRACKED_LANGUAGES2.includes(value)) {
+          throw new LanguageConfigError2("language.invalid-value", `language.invalid-value: [language] ${MSTARC_TRACKED_LANG_KEY2}="${value}" is invalid; allowed values are ${TRACKED_LANGUAGES2.join(", ")}`, `Set [language] ${MSTARC_TRACKED_LANG_KEY2} to one of: ${TRACKED_LANGUAGES2.join(", ")} in .mstarc.`);
+        }
+        language.tracked = value;
+        languageConfigured = true;
+      } else if (key === MSTARC_PROCESS_LANG_KEY2) {
+        if (!PROCESS_LANGUAGES2.includes(value)) {
+          throw new LanguageConfigError2("language.invalid-value", `language.invalid-value: [language] ${MSTARC_PROCESS_LANG_KEY2}="${value}" is invalid; allowed values are ${PROCESS_LANGUAGES2.join(", ")}`, `Set [language] ${MSTARC_PROCESS_LANG_KEY2} to one of: ${PROCESS_LANGUAGES2.join(", ")} in .mstarc (or run mstar harness config --process-lang <auto|zh|en>).`);
+        }
+        language.process = value;
+        languageConfigured = true;
+      }
+      continue;
+    }
+    if (section === TESTING_SECTION2) {
+      const eq = line.indexOf("=");
+      if (eq === -1)
+        continue;
+      const key = line.slice(0, eq).trim();
+      const value = stripInlineComment(line.slice(eq + 1));
+      if (key === "" || value === "")
+        continue;
+      if (key === MSTARC_TESTING_RATCHET_KEY2) {
+        testing.ratchet = parseTestingRatchetMode(MSTARC_TESTING_RATCHET_KEY2, value);
+        testingConfigured = true;
+      } else if (key === MSTARC_TESTING_INVARIANT_PATHS_KEY2) {
+        const paths = value.split(",").map((entry) => entry.trim().replace(/\\/g, "/")).filter((entry) => entry !== "");
+        if (paths.length > 0) {
+          testing.invariantPaths = paths;
+          testingConfigured = true;
+        }
+      } else if (key === MSTARC_TESTING_TWIN_FILE_KEY2) {
+        testing.twinFile = parseTestingRatchetMode(MSTARC_TESTING_TWIN_FILE_KEY2, value);
+        testingConfigured = true;
+      } else if (key === MSTARC_TESTING_BLOATED_FILE_GROWTH_KEY2) {
+        testing.bloatedFileGrowth = parseTestingRatchetMode(MSTARC_TESTING_BLOATED_FILE_GROWTH_KEY2, value);
+        testingConfigured = true;
+      } else if (key === MSTARC_TESTING_MAX_TEST_FILE_LINES_KEY2) {
+        testing.maxTestFileLines = parseTestingPositiveInt(MSTARC_TESTING_MAX_TEST_FILE_LINES_KEY2, value);
+        testingConfigured = true;
+      } else if (key === MSTARC_TESTING_ACCRETION_RATIO_KEY2) {
+        testing.accretionRatio = parseTestingRatchetMode(MSTARC_TESTING_ACCRETION_RATIO_KEY2, value);
+        testingConfigured = true;
+      } else if (key === MSTARC_TESTING_MAX_TEST_TO_PROD_RATIO_KEY2) {
+        testing.maxTestToProdRatio = parseTestingPositiveRatio(MSTARC_TESTING_MAX_TEST_TO_PROD_RATIO_KEY2, value);
+        testingConfigured = true;
+      }
+      continue;
+    }
+    if (section === ARCHITECTURE_SECTION2) {
+      const eq = line.indexOf("=");
+      if (eq === -1)
+        continue;
+      const key = line.slice(0, eq).trim();
+      const value = stripInlineComment(line.slice(eq + 1));
+      if (key === "" || value === "")
+        continue;
+      if (key === MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2) {
+        denyImport.push(parseDenyImportRule2(value));
+      }
+      continue;
+    }
+    if (section !== MSTARC_SECTION2)
+      continue;
+    const eq = line.indexOf("=");
+    if (eq === -1)
+      continue;
+    const rawKey = line.slice(0, eq).trim();
+    if (rawKey === RETIRED_PROJECT_DIR_KEY)
+      throw new HarnessLayoutKeyRetiredError2(rawKey);
+    const field = CONFIG_KEYS[rawKey];
+    if (field === undefined)
+      continue;
+    const value = line.slice(eq + 1).trim();
+    if (value === "")
+      continue;
+    if (field === "enforcement" && value !== "hard" && value !== "soft")
+      continue;
+    out[field] = value;
+  }
+  if (Object.keys(linear).length > 0)
+    out.linear = linear;
+  if (Object.keys(linearMapping).length > 0)
+    out.linearMapping = linearMapping;
+  if (collaborationConfigured)
+    out.collaboration = collaboration;
+  if (languageConfigured)
+    out.language = language;
+  if (testingConfigured)
+    out.testing = testing;
+  if (denyImport.length > 0)
+    out.architecture = { denyImport };
+  return out;
+}
+var MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "linear", LINEAR_MAPPING_SECTION2 = "linear.mapping", COLLABORATION_SECTION2 = "collaboration", LANGUAGE_SECTION2 = "language", MSTARC_TRACKED_LANG_KEY2 = "tracked", MSTARC_PROCESS_LANG_KEY2 = "process", TRACKED_LANGUAGES2, PROCESS_LANGUAGES2, LanguageConfigError2, TESTING_SECTION2 = "testing", MSTARC_TESTING_RATCHET_KEY2 = "ratchet", MSTARC_TESTING_INVARIANT_PATHS_KEY2 = "invariant_paths", MSTARC_TESTING_TWIN_FILE_KEY2 = "twin_file", MSTARC_TESTING_BLOATED_FILE_GROWTH_KEY2 = "bloated_file_growth", MSTARC_TESTING_MAX_TEST_FILE_LINES_KEY2 = "max_test_file_lines", MSTARC_TESTING_ACCRETION_RATIO_KEY2 = "accretion_ratio", MSTARC_TESTING_MAX_TEST_TO_PROD_RATIO_KEY2 = "max_test_to_prod_ratio", TESTING_RATCHET_MODES2, TestingConfigError2, ARCHITECTURE_SECTION2 = "architecture", MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2 = "deny_import", ArchitectureConfigError2, MSTARC_PLAN_DIR_KEY2 = "plan_dir", MSTARC_SDD_DIR_KEY2 = "sdd_dir", MSTARC_ITERATION_DIR_KEY2 = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir", MSTARC_SPECS_DIR_KEY2 = "specs_dir", MSTARC_ADR_DIR_KEY2 = "adr_dir", MSTARC_WORKFLOW_DIR_KEY2 = "workflow_dir", MSTARC_NOTES_DIR_KEY2 = "notes_dir", RETIRED_PROJECT_DIR_KEY = "project_dir", HarnessLayoutKeyRetiredError2, MSTARC_REVIEW_DIR_KEY2 = "review_dir", MSTARC_ENFORCEMENT_KEY2 = "enforcement", CONFIG_KEYS;
+var init_index_526tdpyn = __esm(() => {
+  TRACKED_LANGUAGES2 = ["en", "zh"];
+  PROCESS_LANGUAGES2 = ["auto", "zh", "en"];
+  LanguageConfigError2 = class LanguageConfigError2 extends Error {
+    code;
+    recovery;
+    constructor(code, message, recovery) {
+      super(message);
+      this.code = code;
+      this.recovery = recovery;
+      this.name = "LanguageConfigError";
+    }
+  };
+  TESTING_RATCHET_MODES2 = ["warn", "error", "off"];
+  TestingConfigError2 = class TestingConfigError2 extends Error {
+    code;
+    recovery;
+    constructor(code, message, recovery) {
+      super(message);
+      this.code = code;
+      this.recovery = recovery;
+      this.name = "TestingConfigError";
+    }
+  };
+  ArchitectureConfigError2 = class ArchitectureConfigError2 extends Error {
+    code;
+    recovery;
+    constructor(code, message, recovery) {
+      super(message);
+      this.code = code;
+      this.recovery = recovery;
+      this.name = "ArchitectureConfigError";
+    }
+  };
+  HarnessLayoutKeyRetiredError2 = class HarnessLayoutKeyRetiredError2 extends Error {
+    key;
+    code = "harness.layout-key-retired";
+    recovery = "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). " + "Repositories still holding file-era residual registers use the published 5.x release line pre-upgrade bridge " + "described in docs/migration-6.0.md before upgrading.";
+    constructor(key, file) {
+      super(`harness.layout-key-retired: ${file ?? ".mstarc"} declares the retired [config] ${key} key; ` + "the key is no longer read. Recovery: remove project_dir and use notes_dir for local dated notes " + "(default .mstar/notes/). Repositories still holding file-era residual registers use the published 5.x " + "release line pre-upgrade bridge described in docs/migration-6.0.md before upgrading.");
+      this.key = key;
+      this.name = "HarnessLayoutKeyRetiredError";
+    }
+  };
+  CONFIG_KEYS = {
+    [MSTARC_PLAN_DIR_KEY2]: "planDir",
+    [MSTARC_SDD_DIR_KEY2]: "sddDir",
+    [MSTARC_ITERATION_DIR_KEY2]: "iterationDir",
+    [MSTARC_KNOWLEDGE_DIR_KEY2]: "knowledgeDir",
+    [MSTARC_SPECS_DIR_KEY2]: "specsDir",
+    [MSTARC_ADR_DIR_KEY2]: "adrDir",
+    [MSTARC_WORKFLOW_DIR_KEY2]: "workflowDir",
+    [MSTARC_NOTES_DIR_KEY2]: "notesDir",
+    [MSTARC_REVIEW_DIR_KEY2]: "reviewDir",
+    [MSTARC_ENFORCEMENT_KEY2]: "enforcement"
+  };
+});
+
+// packages/engine/dist/chunks/index-pnac9bwv.js
 import { existsSync, mkdirSync, readFileSync as readFileSync2, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve as resolve2 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,8 +271,8 @@ import { basename as basename3, dirname as dirname3, join as join3, resolve as r
 import { AsyncLocalStorage } from "node:async_hooks";
 import { basename as basename2, dirname as dirname2, isAbsolute, join as join2, resolve as resolve22 } from "node:path";
 import { execFileSync as execFileSync22 } from "node:child_process";
-import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync4, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
-import { basename as basename4, dirname as dirname5, isAbsolute as isAbsolute3, join as join5, relative as relative2, resolve as resolve5 } from "node:path";
+import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync3, realpathSync as realpathSync3, statSync } from "node:fs";
+import { basename as basename4, dirname as dirname4, isAbsolute as isAbsolute2, join as join4, relative, resolve as resolve4 } from "node:path";
 function findRootPackageJson(startDir) {
   let dir = resolve2(startDir);
   for (;; ) {
@@ -493,195 +742,6 @@ function checkoutRootOrFailure2(startDir, opts = {}) {
     const notARepository = exitStatusOf2(error) === 128 && /not a git repository/i.test(stderrOf(error));
     return { root: null, failed: !notARepository };
   }
-}
-function parseDenyImportRule2(raw) {
-  const trimmed = raw.trim();
-  const parts = trimmed.split("->");
-  if (parts.length !== 2) {
-    const detail = parts.length === 1 ? 'missing "->"' : 'contains multiple ambiguous "->" separators';
-    throw new ArchitectureConfigError2("architecture.invalid-rule", `architecture.invalid-rule: [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2}="${trimmed}" is invalid (${detail}); expected <from>-><to> (example: deny_import=packages/engine/src/kernel/**->packages/cli/**)`, `Write [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2} as <from>-><to> with a single "->" separator in .mstarc (for example: deny_import=packages/engine/src/kernel/**->packages/cli/**).`);
-  }
-  const from = parts[0].trim().replace(/\\/g, "/");
-  const to = parts[1].trim().replace(/\\/g, "/");
-  if (from === "" || to === "") {
-    throw new ArchitectureConfigError2("architecture.invalid-rule", `architecture.invalid-rule: [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2}="${trimmed}" is invalid (both sides of "->" must be non-empty); expected <from>-><to> (example: deny_import=packages/engine/src/kernel/**->packages/cli/**)`, `Provide non-empty <from> and <to> globs around "->" for [architecture] ${MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2} in .mstarc (for example: deny_import=packages/engine/src/kernel/**->packages/cli/**).`);
-  }
-  return { from, to, raw: trimmed };
-}
-function stripInlineComment(value) {
-  return value.replace(/\s+;.*$/, "").trim();
-}
-function parseTestingRatchetMode(key, value) {
-  if (!TESTING_RATCHET_MODES2.includes(value)) {
-    throw new TestingConfigError2("testing.invalid-value", `testing.invalid-value: [testing] ${key}="${value}" is invalid; allowed values are ${TESTING_RATCHET_MODES2.join(", ")} (example: ${key}=warn)`, `Set [testing] ${key} to one of: ${TESTING_RATCHET_MODES2.join(", ")} in .mstarc (for example: ${key}=warn).`);
-  }
-  return value;
-}
-function parseTestingPositiveInt(key, value) {
-  const parsed = /^[1-9]\d*$/.test(value) ? Number(value) : Number.NaN;
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-    throw new TestingConfigError2("testing.invalid-value", `testing.invalid-value: [testing] ${key}="${value}" is invalid; expected a positive integer (example: ${key}=1500)`, `Set [testing] ${key} to a positive integer in .mstarc (for example: ${key}=1500).`);
-  }
-  return parsed;
-}
-function parseTestingPositiveRatio(key, value) {
-  const parsed = /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value) ? Number(value) : Number.NaN;
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    throw new TestingConfigError2("testing.invalid-value", `testing.invalid-value: [testing] ${key}="${value}" is invalid; expected a positive finite decimal (example: ${key}=1.5)`, `Set [testing] ${key} to a positive finite decimal in .mstarc (for example: ${key}=1.5).`);
-  }
-  return parsed;
-}
-function parseMstarc2(text, options = {}) {
-  let section = null;
-  const out = {};
-  const linear = {};
-  const linearMapping = {};
-  const collaboration = {};
-  let collaborationConfigured = false;
-  const language = {};
-  let languageConfigured = false;
-  const testing = {};
-  let testingConfigured = false;
-  const denyImport = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (line === "" || line.startsWith("#") || line.startsWith(";"))
-      continue;
-    const header = /^\[([^\]]+)\]$/.exec(line);
-    if (header !== null) {
-      section = header[1].trim();
-      continue;
-    }
-    if (section === LINEAR_SECTION2 || section === LINEAR_MAPPING_SECTION2) {
-      const eq = line.indexOf("=");
-      if (eq === -1)
-        continue;
-      const key = line.slice(0, eq).trim();
-      const value = line.slice(eq + 1).trim();
-      if (key === "" || value === "")
-        continue;
-      (section === LINEAR_SECTION2 ? linear : linearMapping)[key] = value;
-      continue;
-    }
-    if (section === COLLABORATION_SECTION2) {
-      const eq = line.indexOf("=");
-      if (eq === -1)
-        continue;
-      const key = line.slice(0, eq).trim();
-      const value = line.slice(eq + 1).trim();
-      if (key === "mode") {
-        collaboration.mode = value;
-        collaborationConfigured = true;
-      } else if (key === "repo_id") {
-        collaboration.repoId = value;
-        collaborationConfigured = true;
-      }
-      continue;
-    }
-    if (section === LANGUAGE_SECTION2) {
-      if (options.ignoreLanguage === true)
-        continue;
-      const eq = line.indexOf("=");
-      if (eq === -1)
-        continue;
-      const key = line.slice(0, eq).trim();
-      const value = line.slice(eq + 1).trim();
-      if (key === "" || value === "")
-        continue;
-      if (key === MSTARC_TRACKED_LANG_KEY2) {
-        if (!TRACKED_LANGUAGES2.includes(value)) {
-          throw new LanguageConfigError2("language.invalid-value", `language.invalid-value: [language] ${MSTARC_TRACKED_LANG_KEY2}="${value}" is invalid; allowed values are ${TRACKED_LANGUAGES2.join(", ")}`, `Set [language] ${MSTARC_TRACKED_LANG_KEY2} to one of: ${TRACKED_LANGUAGES2.join(", ")} in .mstarc.`);
-        }
-        language.tracked = value;
-        languageConfigured = true;
-      } else if (key === MSTARC_PROCESS_LANG_KEY2) {
-        if (!PROCESS_LANGUAGES2.includes(value)) {
-          throw new LanguageConfigError2("language.invalid-value", `language.invalid-value: [language] ${MSTARC_PROCESS_LANG_KEY2}="${value}" is invalid; allowed values are ${PROCESS_LANGUAGES2.join(", ")}`, `Set [language] ${MSTARC_PROCESS_LANG_KEY2} to one of: ${PROCESS_LANGUAGES2.join(", ")} in .mstarc (or run mstar harness config --process-lang <auto|zh|en>).`);
-        }
-        language.process = value;
-        languageConfigured = true;
-      }
-      continue;
-    }
-    if (section === TESTING_SECTION2) {
-      const eq = line.indexOf("=");
-      if (eq === -1)
-        continue;
-      const key = line.slice(0, eq).trim();
-      const value = stripInlineComment(line.slice(eq + 1));
-      if (key === "" || value === "")
-        continue;
-      if (key === MSTARC_TESTING_RATCHET_KEY2) {
-        testing.ratchet = parseTestingRatchetMode(MSTARC_TESTING_RATCHET_KEY2, value);
-        testingConfigured = true;
-      } else if (key === MSTARC_TESTING_INVARIANT_PATHS_KEY2) {
-        const paths = value.split(",").map((entry) => entry.trim().replace(/\\/g, "/")).filter((entry) => entry !== "");
-        if (paths.length > 0) {
-          testing.invariantPaths = paths;
-          testingConfigured = true;
-        }
-      } else if (key === MSTARC_TESTING_TWIN_FILE_KEY2) {
-        testing.twinFile = parseTestingRatchetMode(MSTARC_TESTING_TWIN_FILE_KEY2, value);
-        testingConfigured = true;
-      } else if (key === MSTARC_TESTING_BLOATED_FILE_GROWTH_KEY2) {
-        testing.bloatedFileGrowth = parseTestingRatchetMode(MSTARC_TESTING_BLOATED_FILE_GROWTH_KEY2, value);
-        testingConfigured = true;
-      } else if (key === MSTARC_TESTING_MAX_TEST_FILE_LINES_KEY2) {
-        testing.maxTestFileLines = parseTestingPositiveInt(MSTARC_TESTING_MAX_TEST_FILE_LINES_KEY2, value);
-        testingConfigured = true;
-      } else if (key === MSTARC_TESTING_ACCRETION_RATIO_KEY2) {
-        testing.accretionRatio = parseTestingRatchetMode(MSTARC_TESTING_ACCRETION_RATIO_KEY2, value);
-        testingConfigured = true;
-      } else if (key === MSTARC_TESTING_MAX_TEST_TO_PROD_RATIO_KEY2) {
-        testing.maxTestToProdRatio = parseTestingPositiveRatio(MSTARC_TESTING_MAX_TEST_TO_PROD_RATIO_KEY2, value);
-        testingConfigured = true;
-      }
-      continue;
-    }
-    if (section === ARCHITECTURE_SECTION2) {
-      const eq = line.indexOf("=");
-      if (eq === -1)
-        continue;
-      const key = line.slice(0, eq).trim();
-      const value = stripInlineComment(line.slice(eq + 1));
-      if (key === "" || value === "")
-        continue;
-      if (key === MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2) {
-        denyImport.push(parseDenyImportRule2(value));
-      }
-      continue;
-    }
-    if (section !== MSTARC_SECTION2)
-      continue;
-    const eq = line.indexOf("=");
-    if (eq === -1)
-      continue;
-    const rawKey = line.slice(0, eq).trim();
-    if (rawKey === RETIRED_PROJECT_DIR_KEY)
-      throw new HarnessLayoutKeyRetiredError2(rawKey);
-    const field = CONFIG_KEYS[rawKey];
-    if (field === undefined)
-      continue;
-    const value = line.slice(eq + 1).trim();
-    if (value === "")
-      continue;
-    if (field === "enforcement" && value !== "hard" && value !== "soft")
-      continue;
-    out[field] = value;
-  }
-  if (Object.keys(linear).length > 0)
-    out.linear = linear;
-  if (Object.keys(linearMapping).length > 0)
-    out.linearMapping = linearMapping;
-  if (collaborationConfigured)
-    out.collaboration = collaboration;
-  if (languageConfigured)
-    out.language = language;
-  if (testingConfigured)
-    out.testing = testing;
-  if (denyImport.length > 0)
-    out.architecture = { denyImport };
-  return out;
 }
 function getEnumValues(entries) {
   const numericValues = Object.values(entries).filter((v) => typeof v === "number");
@@ -3548,9 +3608,9 @@ function executionToken2(kind, storeId, epoch, key, revision) {
   return `${TOKEN_PREFIX}:${kind}:${storeId}:${epochText}:${encodeTokenKey(key)}:${revisionText}`;
 }
 function resolveHarnessDir2(startDir = process.cwd(), opts = {}) {
-  const start = canonicalizeNearestExisting2(resolve5(startDir));
+  const start = canonicalizeNearestExisting2(resolve4(startDir));
   if (opts.harnessDir !== undefined)
-    return resolve5(start, opts.harnessDir);
+    return resolve4(start, opts.harnessDir);
   if (opts.localProbe === true)
     return localHarnessProbe(start, opts.workspaceRoot);
   const gitStart = nearestExistingAncestor(start);
@@ -3565,32 +3625,32 @@ function resolveHarnessDir2(startDir = process.cwd(), opts = {}) {
   return resolveFixedHarnessDir2(main);
 }
 function nearestExistingAncestor(target) {
-  let dir = resolve5(target);
+  let dir = resolve4(target);
   for (;; ) {
     if (existsSync3(dir))
       return dir;
-    const parent = dirname5(dir);
+    const parent = dirname4(dir);
     if (parent === dir)
       return dir;
     dir = parent;
   }
 }
 function resolveFixedHarnessDir2(checkout) {
-  const fixed = join5(checkout, ".mstar");
-  return isDirectory2(fixed) ? fixed : null;
+  const fixed = join4(checkout, ".mstar");
+  return isDirectory(fixed) ? fixed : null;
 }
 function localHarnessProbe(start, workspaceRoot) {
-  const boundary = canonicalizeNearestExisting2(resolve5(start, workspaceRoot ?? defaultWorkspaceRoot(start)));
+  const boundary = canonicalizeNearestExisting2(resolve4(start, workspaceRoot ?? defaultWorkspaceRoot(start)));
   let dir = start;
   for (;; ) {
-    if (!isAtOrBelow2(dir, boundary))
+    if (!isAtOrBelow(dir, boundary))
       return null;
-    const fixed = join5(dir, ".mstar");
-    if (isDirectory2(fixed))
+    const fixed = join4(dir, ".mstar");
+    if (isDirectory(fixed))
       return fixed;
     if (dir === boundary)
       return null;
-    const parent = dirname5(dir);
+    const parent = dirname4(dir);
     if (parent === dir)
       return null;
     dir = parent;
@@ -3609,15 +3669,15 @@ function defaultWorkspaceRoot(startDir) {
     let boundary = startDir;
     for (const segment of cdup.split(/[\\/]/)) {
       if (segment && segment !== ".")
-        boundary = dirname5(boundary);
+        boundary = dirname4(boundary);
     }
-    return resolve5(boundary);
+    return resolve4(boundary);
   } catch {}
   return startDir;
 }
-function isAtOrBelow2(dir, root) {
-  const rel = relative2(root, dir);
-  return rel === "" || !rel.startsWith("..") && !isAbsolute3(rel);
+function isAtOrBelow(dir, root) {
+  const rel = relative(root, dir);
+  return rel === "" || !rel.startsWith("..") && !isAbsolute2(rel);
 }
 function errorCode(error) {
   if (error !== null && typeof error === "object" && "code" in error) {
@@ -3628,15 +3688,15 @@ function errorCode(error) {
 }
 function resolveProcessHarnessDir2(cwd = process.cwd(), harnessDir) {
   if (isNonEmptyString2(harnessDir))
-    return resolve5(cwd, harnessDir);
-  const start = resolve5(cwd);
+    return resolve4(cwd, harnessDir);
+  const start = resolve4(cwd);
   const main = readMainWorktree2(start);
   if (main !== null)
     return resolveHarnessDir2(main.root);
   for (let dir = start;; ) {
     let linked = false;
     try {
-      const marker = statSync2(join5(dir, ".git"));
+      const marker = statSync(join4(dir, ".git"));
       if (marker.isDirectory())
         return resolveHarnessDir2(start, { localProbe: true, workspaceRoot: dir });
       linked = marker.isFile();
@@ -3646,9 +3706,9 @@ function resolveProcessHarnessDir2(cwd = process.cwd(), harnessDir) {
         throw error;
     }
     if (linked) {
-      throw new CoordinationError2("coordination.not-in-git", "`mstar harness paths`; pass its `controlHarnessDir` where the command takes a control root. The linked checkout's main worktree cannot be read.", { cwd: start, marker: join5(dir, ".git") });
+      throw new CoordinationError2("coordination.not-in-git", "`mstar harness paths`; pass its `controlHarnessDir` where the command takes a control root. The linked checkout's main worktree cannot be read.", { cwd: start, marker: join4(dir, ".git") });
     }
-    const parent = dirname5(dir);
+    const parent = dirname4(dir);
     if (parent === dir)
       break;
     dir = parent;
@@ -3658,36 +3718,36 @@ function resolveProcessHarnessDir2(cwd = process.cwd(), harnessDir) {
 function storeDbPath2(context) {
   if (!context?.harnessDir)
     throw new StoreError2("store.corrupt", "StoreContext.harnessDir is required");
-  const root = resolve5(context.harnessDir);
-  return join5(resolveProcessHarnessDir2(root, root) ?? root, "store.db");
+  const root = resolve4(context.harnessDir);
+  return join4(resolveProcessHarnessDir2(root, root) ?? root, "store.db");
 }
 function canonicalizeNearestExisting2(path) {
-  const abs = resolve5(path);
+  const abs = resolve4(path);
   let dir = abs;
   const tail = [];
   for (;; ) {
     if (existsSync3(dir)) {
       try {
-        return join5(realpathSync3(dir), ...tail);
+        return join4(realpathSync3(dir), ...tail);
       } catch {
         return abs;
       }
     }
-    const parent = dirname5(dir);
+    const parent = dirname4(dir);
     if (parent === dir)
       return abs;
     tail.unshift(basename4(dir));
     dir = parent;
   }
 }
-function isDirectory2(dir) {
+function isDirectory(dir) {
   try {
-    return statSync2(dir).isDirectory();
+    return statSync(dir).isDirectory();
   } catch {
     return false;
   }
 }
-var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX, GIT_SHA, HASH_RE, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "linear", LINEAR_MAPPING_SECTION2 = "linear.mapping", COLLABORATION_SECTION2 = "collaboration", LANGUAGE_SECTION2 = "language", MSTARC_TRACKED_LANG_KEY2 = "tracked", MSTARC_PROCESS_LANG_KEY2 = "process", TRACKED_LANGUAGES2, PROCESS_LANGUAGES2, LanguageConfigError2, TESTING_SECTION2 = "testing", MSTARC_TESTING_RATCHET_KEY2 = "ratchet", MSTARC_TESTING_INVARIANT_PATHS_KEY2 = "invariant_paths", MSTARC_TESTING_TWIN_FILE_KEY2 = "twin_file", MSTARC_TESTING_BLOATED_FILE_GROWTH_KEY2 = "bloated_file_growth", MSTARC_TESTING_MAX_TEST_FILE_LINES_KEY2 = "max_test_file_lines", MSTARC_TESTING_ACCRETION_RATIO_KEY2 = "accretion_ratio", MSTARC_TESTING_MAX_TEST_TO_PROD_RATIO_KEY2 = "max_test_to_prod_ratio", TESTING_RATCHET_MODES2, TestingConfigError2, ARCHITECTURE_SECTION2 = "architecture", MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2 = "deny_import", ArchitectureConfigError2, MSTARC_PLAN_DIR_KEY2 = "plan_dir", MSTARC_SDD_DIR_KEY2 = "sdd_dir", MSTARC_ITERATION_DIR_KEY2 = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir", MSTARC_SPECS_DIR_KEY2 = "specs_dir", MSTARC_ADR_DIR_KEY2 = "adr_dir", MSTARC_WORKFLOW_DIR_KEY2 = "workflow_dir", MSTARC_NOTES_DIR_KEY2 = "notes_dir", RETIRED_PROJECT_DIR_KEY = "project_dir", HarnessLayoutKeyRetiredError2, MSTARC_REVIEW_DIR_KEY2 = "review_dir", MSTARC_ENFORCEMENT_KEY2 = "enforcement", CONFIG_KEYS, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
+var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX, GIT_SHA, HASH_RE, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
   inst.name = "$ZodError";
   _issuesDesc.value = def;
   Object.defineProperty(inst, "issues", _issuesDesc);
@@ -4257,11 +4317,12 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
       return this.issues.length === 0;
     }
   });
-}, ZodRealError, parse2, parseAsync, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, BLOCKING_MOVE_PHASES_SQL2 = "'staged','verified','switched'", ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL, UNSETTLED_OUTBOX_STATES_SQL = "'enqueued','unconfirmed','conflict'", REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL, REMOTE_OUTBOX_UNSETTLED_INDEX_SQL, COLLABORATION_BASELINE_SQL, StoreError2, ExecutionError2, WORKFLOW_LIFECYCLE_STATUSES2, WORKFLOW_TERMINAL_STATUSES2, WORKFLOW_LIFECYCLE_TYPES2, WORKFLOW_DELIVERY_KINDS2, WORKFLOW_COMPOUND_OUTCOMES2, WORKFLOW_OPERATION_CHECKOUT_PURPOSES2, WORKFLOW_OPERATION_CHECKOUT_STATES2, LEASE_DATE_PART, LEASE_RFC3339_Z_RE, LEASE_DATE_ONLY_RE, PLAN_STATUSES2, QC_SEAT_IDS2, REVIEW_SEAT_ROLES2, ROLE_MAPPING2, CANONICAL_ROLE_IDS2, DISPATCH_CALLER_IDENTITIES2, DISPATCH_CALLER_IDENTITY_SET, DISPATCH_MATRIX2, ROOT_CALLER_ALIASES2, ISSUE_KINDS2, ISSUE_SEVERITIES2, TERMINAL_DISPOSITIONS2, ISSUE_DISPOSITIONS2, ISSUE_RELATIONS2, ISSUE_PROVENANCE_KINDS2, ISSUE_PAYLOAD_SCHEMAS2, ISSUE_ACTIONS2, ISSUE_ACTION_NAMES2, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT2 = 100, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA2, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA2, MOVE_COLUMNS2, KIND_KEY_LENGTHS, TOKEN_PREFIX = "exec-v1", STORE_UUID_RE, TOKEN_KEY_DECODER, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
+}, ZodRealError, parse2, parseAsync, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, BLOCKING_MOVE_PHASES_SQL2 = "'staged','verified','switched'", ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL, REPOSITORY_BINDING_PROVIDER_COLUMNS_CHECK, COLLABORATION_BASELINE_SQL, StoreError2, ExecutionError2, WORKFLOW_LIFECYCLE_STATUSES2, WORKFLOW_TERMINAL_STATUSES2, WORKFLOW_LIFECYCLE_TYPES2, WORKFLOW_DELIVERY_KINDS2, WORKFLOW_COMPOUND_OUTCOMES2, WORKFLOW_OPERATION_CHECKOUT_PURPOSES2, WORKFLOW_OPERATION_CHECKOUT_STATES2, LEASE_DATE_PART, LEASE_RFC3339_Z_RE, LEASE_DATE_ONLY_RE, PLAN_STATUSES2, QC_SEAT_IDS2, REVIEW_SEAT_ROLES2, ROLE_MAPPING2, CANONICAL_ROLE_IDS2, DISPATCH_CALLER_IDENTITIES2, DISPATCH_CALLER_IDENTITY_SET, DISPATCH_MATRIX2, ROOT_CALLER_ALIASES2, ISSUE_KINDS2, ISSUE_SEVERITIES2, TERMINAL_DISPOSITIONS2, ISSUE_DISPOSITIONS2, ISSUE_RELATIONS2, ISSUE_PROVENANCE_KINDS2, ISSUE_PAYLOAD_SCHEMAS2, ISSUE_ACTIONS2, ISSUE_ACTION_NAMES2, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT2 = 100, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA2, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA2, MOVE_COLUMNS2, KIND_KEY_LENGTHS, TOKEN_PREFIX = "exec-v1", STORE_UUID_RE, TOKEN_KEY_DECODER, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_54t9bzdg = __esm(() => {
+var init_index_pnac9bwv = __esm(() => {
+  init_index_526tdpyn();
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -4278,61 +4339,6 @@ var init_index_54t9bzdg = __esm(() => {
   GIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
   HASH_RE = /^sha256:[0-9a-f]{64}$/;
   GIT_OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
-  TRACKED_LANGUAGES2 = ["en", "zh"];
-  PROCESS_LANGUAGES2 = ["auto", "zh", "en"];
-  LanguageConfigError2 = class LanguageConfigError2 extends Error {
-    code;
-    recovery;
-    constructor(code, message, recovery) {
-      super(message);
-      this.code = code;
-      this.recovery = recovery;
-      this.name = "LanguageConfigError";
-    }
-  };
-  TESTING_RATCHET_MODES2 = ["warn", "error", "off"];
-  TestingConfigError2 = class TestingConfigError2 extends Error {
-    code;
-    recovery;
-    constructor(code, message, recovery) {
-      super(message);
-      this.code = code;
-      this.recovery = recovery;
-      this.name = "TestingConfigError";
-    }
-  };
-  ArchitectureConfigError2 = class ArchitectureConfigError2 extends Error {
-    code;
-    recovery;
-    constructor(code, message, recovery) {
-      super(message);
-      this.code = code;
-      this.recovery = recovery;
-      this.name = "ArchitectureConfigError";
-    }
-  };
-  HarnessLayoutKeyRetiredError2 = class HarnessLayoutKeyRetiredError2 extends Error {
-    key;
-    code = "harness.layout-key-retired";
-    recovery = "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). " + "Repositories still holding file-era residual registers use the published 5.x release line pre-upgrade bridge " + "described in docs/migration-6.0.md before upgrading.";
-    constructor(key, file) {
-      super(`harness.layout-key-retired: ${file ?? ".mstarc"} declares the retired [config] ${key} key; ` + "the key is no longer read. Recovery: remove project_dir and use notes_dir for local dated notes " + "(default .mstar/notes/). Repositories still holding file-era residual registers use the published 5.x " + "release line pre-upgrade bridge described in docs/migration-6.0.md before upgrading.");
-      this.key = key;
-      this.name = "HarnessLayoutKeyRetiredError";
-    }
-  };
-  CONFIG_KEYS = {
-    [MSTARC_PLAN_DIR_KEY2]: "planDir",
-    [MSTARC_SDD_DIR_KEY2]: "sddDir",
-    [MSTARC_ITERATION_DIR_KEY2]: "iterationDir",
-    [MSTARC_KNOWLEDGE_DIR_KEY2]: "knowledgeDir",
-    [MSTARC_SPECS_DIR_KEY2]: "specsDir",
-    [MSTARC_ADR_DIR_KEY2]: "adrDir",
-    [MSTARC_WORKFLOW_DIR_KEY2]: "workflowDir",
-    [MSTARC_NOTES_DIR_KEY2]: "notesDir",
-    [MSTARC_REVIEW_DIR_KEY2]: "reviewDir",
-    [MSTARC_ENFORCEMENT_KEY2]: "enforcement"
-  };
   captureStackTrace = "captureStackTrace" in Error ? Error.captureStackTrace : (..._args) => {};
   allowsEval = /* @__PURE__ */ cached(() => {
     if (globalConfig.jitless) {
@@ -6561,8 +6567,7 @@ var init_index_54t9bzdg = __esm(() => {
     inst._zod.processJSONSchema = (ctx, json, params) => customProcessor(inst, ctx, json, params);
   });
   ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL = `create index if not exists issue_moves_blocking_source_issue on issue_moves(source_issue_id) where role = 'source' and phase in (${BLOCKING_MOVE_PHASES_SQL2})`;
-  REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL = `state in (${UNSETTLED_OUTBOX_STATES_SQL})`;
-  REMOTE_OUTBOX_UNSETTLED_INDEX_SQL = `create index if not exists remote_outbox_unsettled on remote_outbox(state, created_at, operation_id) where ${REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL}`;
+  REPOSITORY_BINDING_PROVIDER_COLUMNS_CHECK = "check ( (provider = 'linear' and workspace_id is not null and team_id is not null and project_id is not null " + "and owner is null and repo is null and repository_id is null and audience_policy = 'private-required') or " + "(provider = 'github' and workspace_id is null and team_id is null and project_id is null " + "and owner is not null and repo is not null and repository_id is not null) )";
   COLLABORATION_BASELINE_SQL = `
 CREATE TABLE issue_counter(
   id integer primary key check (id = 1),
@@ -6623,25 +6628,7 @@ CREATE TABLE issue_sync_state(
   updated_at text not null,
   pending_target text,
   last_request_hash text,
-  last_kind_label text,
   primary key (binding_id, direction, local_id)
-);
-CREATE TABLE sync_cursor(
-  binding_id text not null,
-  direction text not null,
-  cursor text not null,
-  updated_at text not null,
-  primary key (binding_id, direction)
-);
-CREATE TABLE sync_runs(
-  binding_id text not null,
-  direction text not null,
-  run_id text not null,
-  holder_pid integer not null,
-  holder_host text not null,
-  started_at text not null,
-  reason text not null,
-  primary key (binding_id, direction)
 );
 CREATE TABLE "relations"(
   from_issue text not null references issues(id),
@@ -6697,11 +6684,17 @@ CREATE TABLE "cutover_publications"(
 CREATE TABLE repository_binding(
   id integer primary key check (id = 1),
   provider text not null check (provider in ('linear', 'github')),
-  workspace text not null,
-  team text not null,
-  remote_project text not null,
+  workspace_id text,
+  team_id text,
+  project_id text,
+  owner text,
+  repo text,
+  repository_id text,
+  audience_policy text not null default 'private-required'
+    check (audience_policy in ('private-required', 'public-opt-in')),
   revision integer not null check (revision > 0),
-  updated_at text not null
+  updated_at text not null,
+  ${REPOSITORY_BINDING_PROVIDER_COLUMNS_CHECK}
 );
 CREATE TABLE milestones(
   milestone_id text primary key not null,
@@ -6715,7 +6708,10 @@ CREATE TABLE milestones(
   ordinal integer not null check (typeof(ordinal) = 'integer' and ordinal >= 0),
   revision integer not null default 1 check (revision > 0),
   created_at text not null,
-  updated_at text not null
+  updated_at text not null,
+  provider text,
+  external_id text,
+  url text
 );
 CREATE TABLE issues(
   id text primary key,
@@ -6752,7 +6748,6 @@ CREATE TABLE issue_moves(
   reason text not null,
   phase text not null check (phase in ('staged','verified','switched','published','discarded')),
   payload_json text not null,
-  payload_digest text not null,
   staged_counts text not null,
   source_store_id text not null,
   source_epoch integer not null check (typeof(source_epoch) = 'integer' and source_epoch > 0),
@@ -6771,8 +6766,6 @@ CREATE TABLE remote_bindings(
   github_owner text,
   github_repo text,
   github_repository_id text,
-  journal_issue_id text not null,
-  writer_id text,
   audience_policy text not null default 'private-required'
     check (audience_policy in ('private-required', 'public-opt-in')),
   verified_at text not null,
@@ -6817,47 +6810,6 @@ CREATE TABLE remote_issue_identities(
   primary key (generation, provider_issue_id),
   foreign key (generation) references remote_observations(generation)
 );
-CREATE TABLE remote_outbox_batches(
-  batch_id text not null primary key,
-  attempt_id text not null unique,
-  kind text not null check (kind in ('migration')),
-  generation integer not null,
-  origin_json text not null,
-  observation_revision integer not null,
-  as_of text not null,
-  item_count integer not null check (item_count > 0),
-  from_index integer not null check (from_index >= 0),
-  admitted_at text not null,
-  state text not null default 'admitted' check (state in ('admitted','superseded')),
-  foreign key (generation) references remote_bindings(generation)
-);
-CREATE TABLE remote_outbox(
-  operation_id text not null primary key,
-  generation integer not null check (typeof(generation) = 'integer' and generation > 0),
-  request_hash text not null,
-  request_json text not null,
-  execution_key_json text,
-  state text not null check (state in ('enqueued','unconfirmed','confirmed','conflict','abandoned')),
-  attempt_id text unique,
-  created_at text not null,
-  updated_at text not null,
-  abandon_reason text,
-  resolves text references remote_outbox(operation_id),
-  resolved_by text references remote_outbox(operation_id),
-  batch_id text references remote_outbox_batches(batch_id),
-  migration_key text,
-  foreign key (generation) references remote_bindings(generation)
-);
-CREATE TABLE remote_outbox_receipts(
-  operation_id text not null,
-  receipt_hash text not null,
-  source text not null check (source in ('receipt','reconcile')),
-  outcome text not null check (outcome in ('confirmed','unconfirmed','conflict','not-sent')),
-  evidence_json text not null,
-  recorded_at text not null,
-  primary key (operation_id, receipt_hash),
-  foreign key (operation_id) references remote_outbox(operation_id)
-);
 CREATE INDEX occurrences_issue_activity on occurrences(issue_id, discovered_at, id);
 CREATE INDEX provenance_lookup on provenance(kind, target, issue_id);
 CREATE UNIQUE INDEX issue_sync_state_external on issue_sync_state(binding_id, direction, external_id) where external_id is not null;
@@ -6867,9 +6819,11 @@ CREATE UNIQUE INDEX collaboration_operations_standalone
   on collaboration_operations(operation_id) where key_space = 'standalone';
 CREATE UNIQUE INDEX collaboration_operations_composite
   on collaboration_operations(execution_store_id, execution_epoch, operation_id) where key_space = 'composite';
-CREATE UNIQUE INDEX repository_binding_remote on repository_binding(provider, workspace, remote_project);
+CREATE UNIQUE INDEX repository_binding_scope
+  on repository_binding(provider, workspace_id, team_id, project_id, owner, repo, repository_id);
 CREATE UNIQUE INDEX milestones_ordinal on milestones(ordinal);
 CREATE UNIQUE INDEX milestones_name on milestones(name);
+CREATE UNIQUE INDEX milestones_provider_external on milestones(provider, external_id) where external_id is not null;
 CREATE UNIQUE INDEX issues_external_identity on issues(provider, external_id) where external_id is not null;
 CREATE INDEX issues_disposition on issues(disposition, severity);
 CREATE INDEX issues_milestone_disposition
@@ -6881,13 +6835,6 @@ ${ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL};
 CREATE INDEX issue_moves_record on issue_moves(role, issue_ref, phase);
 CREATE UNIQUE INDEX remote_issue_identities_provider on remote_issue_identities(generation, provider_issue_id);
 CREATE UNIQUE INDEX remote_issue_identities_ref on remote_issue_identities(generation, issue_ref) where issue_ref is not null;
-CREATE INDEX remote_outbox_batches_binding on remote_outbox_batches(generation, admitted_at);
-CREATE INDEX remote_outbox_batch on remote_outbox(batch_id, operation_id);
-CREATE INDEX remote_outbox_pending
-  on remote_outbox(generation, state, created_at, operation_id);
-${REMOTE_OUTBOX_UNSETTLED_INDEX_SQL};
-CREATE INDEX remote_outbox_migration_key
-  on remote_outbox(generation, migration_key) where migration_key is not null;
 CREATE TRIGGER issues_move_guard_update
 before update on issues
 when exists (
@@ -7252,7 +7199,7 @@ end;
       }
     ]
   };
-  MOVE_COLUMNS2 = "operation_id, role, route, request_hash, issue_ref, source_issue_id, destination_issue_id, source_authority, " + "destination_authority, actor, reason, phase, payload_json, payload_digest, staged_counts, " + "source_store_id, source_epoch, removed_sync_rows, created_at, updated_at";
+  MOVE_COLUMNS2 = "operation_id, role, route, request_hash, issue_ref, source_issue_id, destination_issue_id, source_authority, " + "destination_authority, actor, reason, phase, payload_json, staged_counts, " + "source_store_id, source_epoch, removed_sync_rows, created_at, updated_at";
   KIND_KEY_LENGTHS = {
     root: 0,
     workflow: 1,
@@ -7267,25 +7214,27 @@ end;
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-vexvgz21.js
+// packages/engine/dist/chunks/index-s0y6949e.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { closeSync as closeSync2, existsSync as existsSync2, fstatSync as fstatSync2, fsyncSync, linkSync, lstatSync, openSync as openSync2, readSync, statSync, unlinkSync as unlinkSync3 } from "node:fs";
-import { basename as basename5, dirname as dirname4, join as join4, resolve as resolve4, sep } from "node:path";
+import { closeSync as closeSync2, existsSync as existsSync2, fstatSync as fstatSync2, fsyncSync, linkSync, lstatSync, openSync as openSync2, readSync, statSync as statSync2, unlinkSync as unlinkSync3 } from "node:fs";
+import { basename as basename5, dirname as dirname5, join as join5, resolve as resolve5, sep } from "node:path";
 import { execFileSync as execFileSync3 } from "node:child_process";
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { existsSync as existsSync22, linkSync as linkSync2, lstatSync as lstatSync2, mkdirSync as mkdirSync3, readFileSync as readFileSync3, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync22, linkSync as linkSync2, lstatSync as lstatSync2, mkdirSync as mkdirSync3, readFileSync as readFileSync4, realpathSync as realpathSync4, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir } from "node:os";
-import { basename as basename22, dirname as dirname22, join as join22, resolve as resolve23 } from "node:path";
+import { basename as basename22, dirname as dirname22, isAbsolute as isAbsolute3, join as join22, resolve as resolve23 } from "node:path";
 import {
   accessSync,
   closeSync as closeSync22,
   constants,
+  copyFileSync,
   existsSync as existsSync32,
   linkSync as linkSync3,
   lstatSync as lstatSync3,
   mkdirSync as mkdirSync22,
+  mkdtempSync,
   openSync as openSync22,
   readFileSync as readFileSync22,
   renameSync as renameSync22,
@@ -7295,8 +7244,8 @@ import {
   unlinkSync as unlinkSync22,
   writeFileSync as writeFileSync22
 } from "node:fs";
-import { homedir as homedir2, hostname } from "node:os";
-import { basename as basename32, dirname as dirname32, join as join32, relative, resolve as resolve32, sep as sep2 } from "node:path";
+import { homedir as homedir2, hostname, tmpdir } from "node:os";
+import { basename as basename32, dirname as dirname32, join as join32, relative as relative2, resolve as resolve32, sep as sep2 } from "node:path";
 import { setTimeout as sleep2 } from "node:timers/promises";
 function detectStoreRuntime2() {
   const bun = RUNTIME_GLOBAL.Bun;
@@ -7381,7 +7330,7 @@ async function connect2(dbPath, mode, timeout = DEFAULT_BUSY_TIMEOUT_MS, options
   return openConnection(dbPath, mode, DatabaseSync, timeout, options);
 }
 function sqliteUriPath(dbPath) {
-  return resolve4(dbPath).split(sep).map(encodeURIComponent).join("/");
+  return resolve5(dbPath).split(sep).map(encodeURIComponent).join("/");
 }
 function existingOnlyUri(dbPath) {
   return `file:${sqliteUriPath(dbPath)}?mode=rw`;
@@ -7872,7 +7821,7 @@ function readConfig(mainRoot) {
     configUnreadable(file, stats.isDirectory() ? "it is a directory" : "it is not a regular file");
   let text;
   try {
-    text = readFileSync3(file, "utf8");
+    text = readFileSync4(file, "utf8");
   } catch (error) {
     const reason = error.code;
     configUnreadable(file, reason === "EACCES" || reason === "EPERM" ? "it is not readable by this process" : `it could not be read (${reason ?? "unknown error"})`);
@@ -7986,7 +7935,7 @@ function parseSelectorBinding(raw, mode) {
       }
     }
     parseAudiencePolicy2(binding.audiencePolicy, "linear");
-    for (const key of ["workspaceId", "teamId", "projectId", "journalIssueId", "writerId"]) {
+    for (const key of ["workspaceId", "teamId", "projectId"]) {
       if (!providerId(binding[key]))
         selectorUnavailable(`The selector binding's ${key} is not an immutable provider id`);
     }
@@ -7994,9 +7943,7 @@ function parseSelectorBinding(raw, mode) {
       provider: "linear",
       workspaceId: binding.workspaceId,
       teamId: binding.teamId,
-      projectId: binding.projectId,
-      journalIssueId: binding.journalIssueId,
-      writerId: binding.writerId
+      projectId: binding.projectId
     };
   }
   if (binding.provider === "github") {
@@ -8011,10 +7958,8 @@ function parseSelectorBinding(raw, mode) {
     if (!isGitHubRepo2(binding.repo)) {
       selectorUnavailable("The selector binding's repo is not a normalized lowercase GitHub repository name (must not be '.', '..', or end with '.git')");
     }
-    for (const key of ["repositoryId", "journalIssueId", "writerId"]) {
-      if (!isGitHubId2(binding[key])) {
-        selectorUnavailable(`The selector binding's ${key} is not a canonical base-10 GitHub numeric id (rejecting '#number', leading zeros, and node IDs)`);
-      }
+    if (!isGitHubId2(binding.repositoryId)) {
+      selectorUnavailable("The selector binding's repositoryId is not a canonical base-10 GitHub numeric id (rejecting '#number', leading zeros, and node IDs)");
     }
     const audiencePolicy = parseAudiencePolicy2(binding.audiencePolicy, "github");
     return {
@@ -8022,8 +7967,6 @@ function parseSelectorBinding(raw, mode) {
       owner: binding.owner,
       repo: binding.repo,
       repositoryId: binding.repositoryId,
-      journalIssueId: binding.journalIssueId,
-      writerId: binding.writerId,
       audiencePolicy
     };
   }
@@ -8122,7 +8065,7 @@ function observedSelector(context) {
   const path = join22(context.harnessDir, SELECTOR_OBSERVATION_FILE);
   let text;
   try {
-    text = readFileSync3(path, "utf8");
+    text = readFileSync4(path, "utf8");
   } catch (error) {
     const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
     if (code === "ENOENT")
@@ -8162,7 +8105,7 @@ function recordObservedSelector(context, seen) {
 }
 function remoteBindingRecorded(context) {
   try {
-    const raw = JSON.parse(readFileSync3(join22(context.harnessDir, COLLABORATION_BINDING_FILE2), "utf8"));
+    const raw = JSON.parse(readFileSync4(join22(context.harnessDir, COLLABORATION_BINDING_FILE2), "utf8"));
     return typeof raw === "object" && raw !== null && "version" in raw && raw.version === 3;
   } catch {
     return false;
@@ -8240,8 +8183,7 @@ function resolveMode(raw) {
     return raw;
   throw new CollaborationIdentityError2("collaboration.mode-invalid", `The [${COLLABORATION_SECTION2}] mode setting in ${MSTARC_FILE2} is not supported; use 'mode=local', 'mode=mirror' ` + `or 'mode=remote' and re-run`);
 }
-function canonicalIdentity(mainRoot, repoId) {
-  const origin = readOrigin(mainRoot);
+function canonicalIdentityFromOrigin(repoId, origin) {
   if (origin === null) {
     if (repoId === undefined) {
       unresolved("This repository has no origin remote and no explicit [collaboration] repo_id");
@@ -8254,6 +8196,9 @@ function canonicalIdentity(mainRoot, repoId) {
   const { host, path } = splitOrigin(origin);
   const segments = originPathSegments(path, host);
   return { repoKey: [host, ...segments].join("/"), dirs: [host, ...segments], origin };
+}
+function canonicalIdentity(mainRoot, repoId) {
+  return canonicalIdentityFromOrigin(repoId, readOrigin(mainRoot));
 }
 function encodeSegment(segment) {
   const escaped = RESERVED_AUTHORITY_BASENAMES[segment.toLowerCase()] === true ? `%${segment.charCodeAt(0).toString(16).toUpperCase()}${segment.slice(1)}` : segment;
@@ -8380,7 +8325,7 @@ function assertPrivateStorePath(dbPath) {
   if (target !== anchor && !target.startsWith(`${anchor}${sep2}`)) {
     throw unreadable(target, `it is not inside the private user storage root ${anchor}`);
   }
-  const segments = relative(home, dirname32(target)).split(sep2).filter((segment) => segment.length > 0);
+  const segments = relative2(home, dirname32(target)).split(sep2).filter((segment) => segment.length > 0);
   let current = home;
   for (let index = 0;index < segments.length; index++) {
     current = join32(current, segments[index]);
@@ -8428,83 +8373,7 @@ function assertAdmittedTarget(dbPath) {
 }
 function assertCurrentSchema(db, dbPath) {
   assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_CURRENT_COLUMNS2, true);
-  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_V13);
-}
-function assertRepositoryScopeSchema(db, dbPath) {
-  assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V12_COLUMNS2, true);
-  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE);
-}
-function assertRemoteBatchSchema(db, dbPath) {
-  assertInventory(db, dbPath, COLLABORATION_V11_TABLES, COLLABORATION_V9_COLUMNS, true);
-  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
-}
-function assertBatchStateSchema(db, dbPath) {
-  assertInventory(db, dbPath, COLLABORATION_V11_TABLES, COLLABORATION_V10_COLUMNS, true);
-  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
-}
-function assertCatalogFreeSchema(db, dbPath) {
-  assertInventory(db, dbPath, COLLABORATION_V11_TABLES, COLLABORATION_V11_COLUMNS2, true);
-  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
-}
-function assertRemoteCacheSchema(db, dbPath) {
-  assertInventory(db, dbPath, COLLABORATION_V2_TABLES, COLLABORATION_V2_COLUMNS, true);
-  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_V2);
-}
-function assertOutboxSchema(db, dbPath) {
-  assertInventory(db, dbPath, COLLABORATION_V3_TABLES, COLLABORATION_V3_COLUMNS, true);
-  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT);
-}
-function assertMoveSchema(db, dbPath) {
-  assertInventory(db, dbPath, COLLABORATION_V6_TABLES, COLLABORATION_V4_COLUMNS, true);
-  assertKeyLayout(db, dbPath, [...COLLABORATION_KEY_LAYOUT, ...COLLABORATION_KEY_LAYOUT_MOVE]);
-}
-function assertLegacySchema(db, dbPath) {
-  assertInventory(db, dbPath, COLLABORATION_V1_TABLES, COLLABORATION_V1_COLUMNS2, false);
-}
-function assertMoveRouteSchema(db, dbPath) {
-  assertInventory(db, dbPath, COLLABORATION_V6_TABLES, COLLABORATION_V5_ROUTE_COLUMNS, true);
-  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_CURRENT);
-}
-function assertMilestoneEffortSchema(db, dbPath) {
-  assertInventory(db, dbPath, COLLABORATION_V6_TABLES, COLLABORATION_V6_COLUMNS, true);
-  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_CURRENT);
-}
-function assertCatalogSourceSchema(db, dbPath) {
-  assertInventory(db, dbPath, COLLABORATION_V7_TABLES, COLLABORATION_V7_COLUMNS, true);
-  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_CURRENT);
-}
-function assertCatalogHomeSchema(db, dbPath) {
-  assertInventory(db, dbPath, COLLABORATION_V8_TABLES, COLLABORATION_V8_COLUMNS, true);
-  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_CATALOG_HOME);
-}
-function assertVersionInventory(db, dbPath, version) {
-  const inventory = collaborationInventoryOf2(version);
-  if (inventory === COLLABORATION_CURRENT_COLUMNS2)
-    assertCurrentSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V12_COLUMNS2)
-    assertRepositoryScopeSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V11_COLUMNS2)
-    assertCatalogFreeSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V10_COLUMNS)
-    assertBatchStateSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V9_COLUMNS)
-    assertRemoteBatchSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V8_COLUMNS)
-    assertCatalogHomeSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V7_COLUMNS)
-    assertCatalogSourceSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V6_COLUMNS)
-    assertMilestoneEffortSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V5_ROUTE_COLUMNS)
-    assertMoveRouteSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V4_COLUMNS)
-    assertMoveSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V3_COLUMNS)
-    assertOutboxSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V2_COLUMNS)
-    assertRemoteCacheSchema(db, dbPath);
-  else
-    assertLegacySchema(db, dbPath);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_V14);
 }
 function assertInventory(db, dbPath, tablesWanted, columnsWanted, exactColumns) {
   const rows = db.prepare("select name from sqlite_master where type = 'table'").all();
@@ -8631,17 +8500,13 @@ function validateCollaborationMigrations(applied) {
   }
   return validateAppliedMigrations2(applied, COLLABORATION_MIGRATIONS2);
 }
-function admit(db, location, expected, requirement, options = {}) {
+function admit(db, location, expected, requirement) {
   try {
     const schemaVersion = validateCollaborationMigrations(readAppliedMigrations2(db, false));
     const current = COLLABORATION_MIGRATIONS2[COLLABORATION_MIGRATIONS2.length - 1].version;
-    const settlesOutbox = options.settleOutbox === true && location.mode === "remote" && schemaVersion >= COLLABORATION_OUTBOX_SCHEMA.version && schemaVersion < current;
-    if (schemaVersion < current && !settlesOutbox)
+    if (schemaVersion < current)
       throw upgradeRequired(location, schemaVersion);
-    if (settlesOutbox)
-      assertVersionInventory(db, location.dbPath, schemaVersion);
-    else
-      assertCurrentSchema(db, location.dbPath);
+    assertCurrentSchema(db, location.dbPath);
     const meta = readMeta(db);
     if (meta.repoKey !== location.repoKey || meta.mode !== location.mode) {
       throw staleBinding(location.dbPath, meta, `this checkout's ${location.repoKey} (${location.mode})`);
@@ -8735,33 +8600,6 @@ function laneInodeOf(dbPath) {
   } catch {
     return null;
   }
-}
-function collaborationInventoryOf2(version) {
-  if (version <= 1)
-    return COLLABORATION_V1_COLUMNS2;
-  if (version < COLLABORATION_OUTBOX_SCHEMA.version)
-    return COLLABORATION_V2_COLUMNS;
-  if (version < COLLABORATION_MOVE_SCHEMA.version)
-    return COLLABORATION_V3_COLUMNS;
-  if (version < COLLABORATION_MOVE_ROUTE_SCHEMA.version)
-    return COLLABORATION_V4_COLUMNS;
-  if (version < COLLABORATION_MILESTONE_EFFORT_SCHEMA.version)
-    return COLLABORATION_V5_ROUTE_COLUMNS;
-  if (version < COLLABORATION_ROADMAP_REMOVAL_SCHEMA.version)
-    return COLLABORATION_V6_COLUMNS;
-  if (version < COLLABORATION_CATALOG_HOME_SCHEMA.version)
-    return COLLABORATION_V7_COLUMNS;
-  if (version < COLLABORATION_REMOTE_BATCH_SCHEMA.version)
-    return COLLABORATION_V8_COLUMNS;
-  if (version < COLLABORATION_BATCH_STATE_SCHEMA.version)
-    return COLLABORATION_V9_COLUMNS;
-  if (version < COLLABORATION_CATALOG_FREE_SCHEMA.version)
-    return COLLABORATION_V10_COLUMNS;
-  if (version < COLLABORATION_REPOSITORY_SCOPE_VERSION)
-    return COLLABORATION_V11_COLUMNS2;
-  if (version < COLLABORATION_GITHUB_PROVIDER_VERSION)
-    return COLLABORATION_V12_COLUMNS2;
-  return COLLABORATION_CURRENT_COLUMNS2;
 }
 function bindingPath(context) {
   return join32(context.harnessDir, COLLABORATION_BINDING_FILE2);
@@ -8945,10 +8783,7 @@ async function withCollaborationWriteHeld2(context, apply, expected) {
 async function withRemoteCacheWrite2(context, apply, admission = {}) {
   return withWriteLane(context, apply, undefined, "remote-cache", admission);
 }
-async function withRemoteCacheWriteHeld2(context, apply, admission = {}) {
-  return withWriteLane(context, apply, undefined, "remote-cache", admission, true);
-}
-async function withWriteLane(context, apply, expected, lane, admission = {}, holdAsync = false, recovery = false) {
+async function withWriteLane(context, apply, expected, lane, admission = {}, holdAsync = false) {
   assertStoreRuntimeSupported2();
   let location;
   let remoteBinding;
@@ -8967,7 +8802,7 @@ async function withWriteLane(context, apply, expected, lane, admission = {}, hol
     throw notInitialized(dbPath);
   const probe = await connectAt(dbPath, "read", timeout);
   try {
-    const admitted = admit(probe, location, expected, "active", recovery ? { ...admission, settleOutbox: true } : admission);
+    const admitted = admit(probe, location, expected, "active");
     if (lane === "remote-cache")
       assertRemoteCacheIdentity2(admitted, remoteBinding);
     else
@@ -8984,11 +8819,11 @@ async function withWriteLane(context, apply, expected, lane, admission = {}, hol
   try {
     db.exec("begin immediate");
     try {
-      const authority = admit(db, location, expected, "active", recovery ? { ...admission, settleOutbox: true } : admission);
+      const authority = admit(db, location, expected, "active");
       if (lane === "remote-cache")
         assertRemoteCacheIdentity2(authority, remoteBinding);
       const effect = apply({
-        db: guardedWriteDb(recovery ? recoverySurfaceDb(db) : db),
+        db: guardedWriteDb(db),
         authority,
         close() {
           throw transactionOwnershipRefusal();
@@ -9025,41 +8860,6 @@ async function withWriteLane(context, apply, expected, lane, admission = {}, hol
       db.close();
     } catch {}
   }
-}
-function recoverySurfaceRefusal(reason) {
-  return new StoreError2("collaboration.upgrade-required", `The recovery open of a below-current remote cache serves only the outbox surface; ${reason} is outside this admission. Settle every unsettled outbox intent, rerun the reviewed remote bind to replace the cache, and retry the domain verb against the current cache. Nothing was read or modified.`);
-}
-function recoverySurfaceGuard(sql) {
-  const text = sql.toLowerCase();
-  for (const table of COLLABORATION_TABLES) {
-    if (REMOTE_CACHE_RECOVERY_TABLES.has(table))
-      continue;
-    if (new RegExp(`\\b${table}\\b`).test(text))
-      throw recoverySurfaceRefusal(`the domain table "${table}"`);
-  }
-  if (RECOVERY_FORBIDDEN_REPLACE.test(text))
-    throw recoverySurfaceRefusal("a replace statement form");
-  const forbidden = RECOVERY_FORBIDDEN_FORM.exec(text);
-  if (forbidden !== null)
-    throw recoverySurfaceRefusal(`a ${forbidden[1]} statement form`);
-  if (![...REMOTE_CACHE_RECOVERY_TABLES].some((table) => new RegExp(`\\b${table}\\b`).test(text))) {
-    throw recoverySurfaceRefusal("a statement over no recovery-surface table");
-  }
-}
-function recoverySurfaceDb(db) {
-  return {
-    exec(sql) {
-      recoverySurfaceGuard(sql);
-      db.exec(sql);
-    },
-    prepare(sql) {
-      recoverySurfaceGuard(sql);
-      return db.prepare(sql);
-    },
-    close() {
-      db.close();
-    }
-  };
 }
 var DEFAULT_BUSY_TIMEOUT_MS = 5000, RUNTIME_GLOBAL, MAX_BUSY_TIMEOUT_MS = 2147483647, DATABASE_HEADER_BYTES = 100, SQLITE_FORMAT_MAGIC = "SQLite format 3\x00", WAL_FILE_FORMAT_VERSION = 2, SCHEMA_VERSION_TABLE_SQL2, EXECUTION_BASE_SCHEMA_SQL2 = `
 create table store_meta(
@@ -9371,7 +9171,7 @@ drop table remote_issue_identities_v13_stage;
 drop table remote_outbox_batches_v13_stage;
 drop table remote_outbox_v13_stage;
 drop table remote_outbox_receipts_v13_stage;
-`, REMOTE_BINDINGS_PROVIDER_COLUMNS_CHECK, COLLABORATION_REPOSITORY_SCOPE_VERSION = 12, COLLABORATION_REPOSITORY_SCOPE_NAME = "collaboration-repository-scope", REMOTE_CACHE_REBUILD_ROUTE2, COLLABORATION_REPOSITORY_SCOPE_SQL, COLLABORATION_SCHEMA_SQL = `
+`, REMOTE_BINDINGS_PROVIDER_COLUMNS_CHECK, COLLABORATION_REPOSITORY_SCOPE_VERSION = 12, COLLABORATION_REPOSITORY_SCOPE_NAME = "collaboration-repository-scope", REMOTE_CACHE_REBUILD_ROUTE2, COLLABORATION_REPOSITORY_SCOPE_SQL, COLLABORATION_LIGHTWEIGHT_VERSION = 14, COLLABORATION_LIGHTWEIGHT_NAME = "collaboration-lightweight-remote", COLLABORATION_LIGHTWEIGHT_SQL, COLLABORATION_SCHEMA_SQL = `
 create table collaboration_meta(
   id integer primary key check (id = 1),
   repository_key text not null,
@@ -10044,9 +9844,10 @@ update remote_observations
   set revision = revision + 1, as_of = null, completeness = 'unavailable',
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
-`, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_GITHUB_PROVIDER_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_V12_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_V13, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_vexvgz21 = __esm(() => {
-  init_index_54t9bzdg();
+`, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_GITHUB_PROVIDER_SCHEMA, COLLABORATION_LIGHTWEIGHT_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_RETIRED_TABLES, COLLABORATION_V13_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_V12_COLUMNS2, COLLABORATION_V13_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_V13, COLLABORATION_KEY_LAYOUT_V14, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, SELECTOR_COMMIT;
+var init_index_s0y6949e = __esm(() => {
+  init_index_pnac9bwv();
+  init_index_526tdpyn();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -10382,6 +10183,46 @@ begin
   select raise(abort, 'issue.move-in-progress');
 end;
 `;
+  COLLABORATION_LIGHTWEIGHT_SQL = `
+pragma defer_foreign_keys = ON;
+drop table remote_outbox_receipts;
+drop table remote_outbox;
+drop table remote_outbox_batches;
+drop table sync_runs;
+drop table sync_cursor;
+alter table remote_bindings drop column journal_issue_id;
+alter table remote_bindings drop column writer_id;
+create table repository_binding_v14(
+  id integer primary key check (id = 1),
+  provider text not null check (provider in ('linear', 'github')),
+  workspace_id text,
+  team_id text,
+  project_id text,
+  owner text,
+  repo text,
+  repository_id text,
+  audience_policy text not null default 'private-required'
+    check (audience_policy in ('private-required', 'public-opt-in')),
+  revision integer not null check (revision > 0),
+  updated_at text not null,
+  ${REPOSITORY_BINDING_PROVIDER_COLUMNS_CHECK}
+);
+insert into repository_binding_v14(
+  id, provider, workspace_id, team_id, project_id, owner, repo, repository_id, audience_policy, revision, updated_at
+)
+  select id, provider, workspace, team, remote_project, null, null, null, 'private-required', revision, updated_at
+  from repository_binding;
+drop table repository_binding;
+alter table repository_binding_v14 rename to repository_binding;
+create unique index repository_binding_scope
+  on repository_binding(provider, workspace_id, team_id, project_id, owner, repo, repository_id);
+alter table issue_moves drop column payload_digest;
+alter table issue_sync_state drop column last_kind_label;
+alter table milestones add column provider text;
+alter table milestones add column external_id text;
+alter table milestones add column url text;
+create unique index milestones_provider_external on milestones(provider, external_id) where external_id is not null;
+`;
   COLLABORATION_SCHEMA = { version: 1, name: "collaboration-core", sql: COLLABORATION_SCHEMA_SQL };
   ISSUE_COLUMN_LIST = "id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, " + "closure_note, created_at, updated_at, revision, provider, external_id, url, identity_key, milestone_id";
   COLLABORATION_REMOTE_SCHEMA = {
@@ -10578,6 +10419,11 @@ end;
     name: COLLABORATION_GITHUB_PROVIDER_NAME,
     sql: COLLABORATION_GITHUB_PROVIDER_SQL
   };
+  COLLABORATION_LIGHTWEIGHT_SCHEMA = {
+    version: COLLABORATION_LIGHTWEIGHT_VERSION,
+    name: COLLABORATION_LIGHTWEIGHT_NAME,
+    sql: COLLABORATION_LIGHTWEIGHT_SQL
+  };
   COLLABORATION_MIGRATIONS2 = [
     COLLABORATION_SCHEMA,
     COLLABORATION_REMOTE_SCHEMA,
@@ -10591,7 +10437,8 @@ end;
     COLLABORATION_BATCH_STATE_SCHEMA,
     COLLABORATION_CATALOG_FREE_SCHEMA,
     COLLABORATION_REPOSITORY_SCOPE_SCHEMA,
-    COLLABORATION_GITHUB_PROVIDER_SCHEMA
+    COLLABORATION_GITHUB_PROVIDER_SCHEMA,
+    COLLABORATION_LIGHTWEIGHT_SCHEMA
   ];
   COLLABORATION_REMOTE_TABLES = [
     "remote_bindings",
@@ -10642,11 +10489,19 @@ end;
     "project_milestones",
     "issue_project_moves"
   ];
-  COLLABORATION_TABLES = [
+  COLLABORATION_RETIRED_TABLES = [
+    "remote_outbox",
+    "remote_outbox_receipts",
+    "remote_outbox_batches",
+    "sync_cursor",
+    "sync_runs"
+  ];
+  COLLABORATION_V13_TABLES = [
     ...COLLABORATION_V11_TABLES.filter((table) => !COLLABORATION_DROPPED_TABLES.includes(table)),
     "repository_binding",
     "milestones"
   ];
+  COLLABORATION_TABLES = COLLABORATION_V13_TABLES.filter((table) => !COLLABORATION_RETIRED_TABLES.includes(table));
   COLLABORATION_V1_COLUMNS2 = {
     catalog_entities: [
       "kind",
@@ -11022,7 +10877,7 @@ end;
     remote_outbox_batches: COLLABORATION_V11_COLUMNS2.remote_outbox_batches.filter((column) => column !== "project_key"),
     issue_moves: COLLABORATION_V11_COLUMNS2.issue_moves.filter((column) => column !== "destination_project")
   };
-  COLLABORATION_CURRENT_COLUMNS2 = {
+  COLLABORATION_V13_COLUMNS2 = {
     ...COLLABORATION_V12_COLUMNS2,
     remote_bindings: [
       "generation",
@@ -11040,6 +10895,26 @@ end;
       "verified_at",
       "verification_json"
     ]
+  };
+  COLLABORATION_CURRENT_COLUMNS2 = {
+    ...Object.fromEntries(Object.entries(COLLABORATION_V13_COLUMNS2).filter(([table]) => !COLLABORATION_RETIRED_TABLES.includes(table))),
+    issue_moves: COLLABORATION_V13_COLUMNS2.issue_moves.filter((column) => column !== "payload_digest"),
+    issue_sync_state: COLLABORATION_V13_COLUMNS2.issue_sync_state.filter((column) => column !== "last_kind_label"),
+    milestones: [...COLLABORATION_V13_COLUMNS2.milestones, "provider", "external_id", "url"],
+    repository_binding: [
+      "id",
+      "provider",
+      "workspace_id",
+      "team_id",
+      "project_id",
+      "owner",
+      "repo",
+      "repository_id",
+      "audience_policy",
+      "revision",
+      "updated_at"
+    ],
+    remote_bindings: COLLABORATION_V13_COLUMNS2.remote_bindings.filter((column) => column !== "journal_issue_id" && column !== "writer_id")
   };
   COLLABORATION_KEY_LAYOUT_V2 = [
     {
@@ -11396,6 +11271,48 @@ end;
     }
     return layout;
   });
+  COLLABORATION_KEY_LAYOUT_V14 = COLLABORATION_KEY_LAYOUT_V13.filter((layout) => !COLLABORATION_RETIRED_TABLES.includes(layout.table)).map((layout) => {
+    if (layout.table === "repository_binding") {
+      return {
+        table: "repository_binding",
+        notNull: ["provider", "audience_policy", "revision", "updated_at"],
+        primaryKey: ["id"],
+        foreignKeys: [],
+        uniqueIndexes: [
+          {
+            columns: ["provider", "workspace_id", "team_id", "project_id", "owner", "repo", "repository_id"],
+            where: null
+          }
+        ],
+        checks: [
+          "check (id = 1)",
+          "check (provider in ('linear', 'github'))",
+          "check (audience_policy in ('private-required', 'public-opt-in'))",
+          "check (revision > 0)",
+          REPOSITORY_BINDING_PROVIDER_COLUMNS_CHECK
+        ]
+      };
+    }
+    if (layout.table === "remote_bindings") {
+      return {
+        ...layout,
+        notNull: ["generation", "selector_commit", "provider", "audience_policy", "verified_at", "verification_json"]
+      };
+    }
+    if (layout.table === "milestones") {
+      return {
+        ...layout,
+        uniqueIndexes: [
+          ...layout.uniqueIndexes,
+          { columns: ["provider", "external_id"], where: "where external_id is not null" }
+        ]
+      };
+    }
+    if (layout.table === "issue_moves") {
+      return { ...layout, notNull: layout.notNull.filter((column) => column !== "payload_digest") };
+    }
+    return layout;
+  });
   COLLABORATION_KEY_LAYOUT_REMOTE_BATCH = [
     ...COLLABORATION_KEY_LAYOUT_V2,
     {
@@ -11454,18 +11371,10 @@ end;
     SAVEPOINT: true,
     RELEASE: true
   };
-  CARRIED_BINDING_COLUMNS = "generation, selector_commit, provider, workspace_id, team_id, provider_project_id, github_owner, github_repo, " + "github_repository_id, journal_issue_id, writer_id, audience_policy, verified_at, verification_json";
-  CARRIED_INTENT_COLUMNS = "operation_id, generation, request_hash, request_json, execution_key_json, state, attempt_id, created_at, " + "updated_at, abandon_reason, resolves, resolved_by";
   SELECTOR_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-  REMOTE_CACHE_RECOVERY_TABLES = new Set([
-    ...COLLABORATION_REMOTE_TABLES,
-    ...COLLABORATION_OUTBOX_TABLES
-  ]);
-  RECOVERY_FORBIDDEN_FORM = /\b(pragma|attach|detach|vacuum|create|drop|alter|temp)\b/;
-  RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-57ybj0tk.js
+// packages/engine/dist/chunks/index-9qkrhwen.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -11562,14 +11471,13 @@ function createUnitOfWork2() {
     readExecution: readExecution2,
     runCollaboration: withCollaborationWrite2,
     runCollaborationHeld: withCollaborationWriteHeld2,
-    runRemoteCache: withRemoteCacheWrite2,
-    runRemoteCacheHeld: withRemoteCacheWriteHeld2
+    runRemoteCache: withRemoteCacheWrite2
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_57ybj0tk = __esm(() => {
-  init_index_54t9bzdg();
-  init_index_vexvgz21();
+var init_index_9qkrhwen = __esm(() => {
+  init_index_pnac9bwv();
+  init_index_s0y6949e();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -11579,10 +11487,11 @@ var init_index_57ybj0tk = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-asvd6pp3.js
+// packages/engine/dist/chunks/index-694hs7a4.js
 var GOAL_CONTRACT_PARTS, GOAL_CONTRACT_PART_LIST, TRACE_COLUMNS, TRACE_COLUMN_LIST, TRACE_SEPARATOR_ROW, TRACE_SEPARATOR_REFUSAL;
-var init_index_asvd6pp3 = __esm(() => {
-  init_index_54t9bzdg();
+var init_index_694hs7a4 = __esm(() => {
+  init_index_pnac9bwv();
+  init_index_526tdpyn();
   GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
   GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
   TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
@@ -11604,13 +11513,14 @@ var init_index_asvd6pp3 = __esm(() => {
   };
 });
 
-// packages/engine/dist/chunks/index-bq9twt04.js
-var init_index_bq9twt04 = __esm(() => {
-  init_index_54t9bzdg();
+// packages/engine/dist/chunks/index-yd0fky9w.js
+var init_index_yd0fky9w = __esm(() => {
+  init_index_526tdpyn();
+  init_index_pnac9bwv();
 });
 
-// packages/engine/dist/chunks/index-p6d43367.js
-import { basename as basename6, isAbsolute as isAbsolute2, relative as relative3, resolve as resolve24, sep as sep3 } from "node:path";
+// packages/engine/dist/chunks/index-h96115vm.js
+import { basename as basename6, isAbsolute as isAbsolute22, relative as relative3, resolve as resolve24, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
 }
@@ -11622,7 +11532,7 @@ function validateNonEmptyString(violations, value, field, missingCode, invalidCo
   }
 }
 function validateWorktreePathValue(violations, value, field) {
-  if (typeof value !== "string" || value.trim() === "" || !isAbsolute2(value)) {
+  if (typeof value !== "string" || value.trim() === "" || !isAbsolute22(value)) {
     violations.push(violation2("high", "workflow.snapshot.invalid-delivery-worktree-path", `${field} must be a non-empty absolute path — got ${JSON.stringify(value)}`, "record the absolute delivery worktree path (delivery_worktree_path)"));
   }
 }
@@ -11647,7 +11557,7 @@ function validateOperationCheckouts(value) {
     if (extra.length > 0) {
       violations.push(violation2("medium", "workflow.snapshot.invalid-operation-checkout", `${field} carries unexpected keys: ${extra.join(", ")} (allowed: ${OPERATION_CHECKOUT_KEYS.join(", ")})`));
     }
-    if (typeof entry.path !== "string" || entry.path.trim() === "" || !isAbsolute2(entry.path)) {
+    if (typeof entry.path !== "string" || entry.path.trim() === "" || !isAbsolute22(entry.path)) {
       violations.push(violation2("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.path must be a non-empty absolute checkout path — got ${JSON.stringify(entry.path)}`));
     } else {
       const canonical = canonicalizeNearestExisting2(entry.path);
@@ -12274,12 +12184,13 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, MAX_STATUS_CONTENT_LENGTH2, STORE_AUTHORITY_FILES2, STORE_AUTHORITY_NAMES2, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2, RESERVED_PLAN_ID_SEGMENTS, LOCKED_PATHS_MANIFEST_REL2 = ".mstar/locked-paths.json", UNLOCK_USAGE_HINT = 'mstar verify unlock-tests --paths <path> --reason "<why>"', MANIFEST_REPAIR_HINT;
-var init_index_p6d43367 = __esm(() => {
-  init_index_54t9bzdg();
-  init_index_vexvgz21();
-  init_index_57ybj0tk();
-  init_index_asvd6pp3();
-  init_index_bq9twt04();
+var init_index_h96115vm = __esm(() => {
+  init_index_pnac9bwv();
+  init_index_526tdpyn();
+  init_index_s0y6949e();
+  init_index_9qkrhwen();
+  init_index_694hs7a4();
+  init_index_yd0fky9w();
   OPERATION_CHECKOUT_KEYS = [
     "path",
     "purpose",
@@ -12315,16 +12226,2594 @@ var init_index_p6d43367 = __esm(() => {
   MANIFEST_REPAIR_HINT = `Repair or remove ${LOCKED_PATHS_MANIFEST_REL2} (or run ${UNLOCK_USAGE_HINT} once valid).`;
 });
 
+// packages/engine/dist/chunks/index-t9n7g5z9.js
+function isCollection(node) {
+  if (node && typeof node === "object")
+    switch (node[NODE_TYPE]) {
+      case MAP:
+      case SEQ:
+        return true;
+    }
+  return false;
+}
+function isNode(node) {
+  if (node && typeof node === "object")
+    switch (node[NODE_TYPE]) {
+      case ALIAS:
+      case MAP:
+      case SCALAR:
+      case SEQ:
+        return true;
+    }
+  return false;
+}
+function visit(node, visitor) {
+  const visitor_ = initVisitor(visitor);
+  if (isDocument(node)) {
+    const cd = visit_(null, node.contents, visitor_, Object.freeze([node]));
+    if (cd === REMOVE)
+      node.contents = null;
+  } else
+    visit_(null, node, visitor_, Object.freeze([]));
+}
+function visit_(key, node, visitor, path) {
+  const ctrl = callVisitor(key, node, visitor, path);
+  if (isNode(ctrl) || isPair(ctrl)) {
+    replaceNode(key, path, ctrl);
+    return visit_(key, ctrl, visitor, path);
+  }
+  if (typeof ctrl !== "symbol") {
+    if (isCollection(node)) {
+      path = Object.freeze(path.concat(node));
+      for (let i = 0;i < node.items.length; ++i) {
+        const ci = visit_(i, node.items[i], visitor, path);
+        if (typeof ci === "number")
+          i = ci - 1;
+        else if (ci === BREAK)
+          return BREAK;
+        else if (ci === REMOVE) {
+          node.items.splice(i, 1);
+          i -= 1;
+        }
+      }
+    } else if (isPair(node)) {
+      path = Object.freeze(path.concat(node));
+      const ck = visit_("key", node.key, visitor, path);
+      if (ck === BREAK)
+        return BREAK;
+      else if (ck === REMOVE)
+        node.key = null;
+      const cv = visit_("value", node.value, visitor, path);
+      if (cv === BREAK)
+        return BREAK;
+      else if (cv === REMOVE)
+        node.value = null;
+    }
+  }
+  return ctrl;
+}
+async function visitAsync(node, visitor) {
+  const visitor_ = initVisitor(visitor);
+  if (isDocument(node)) {
+    const cd = await visitAsync_(null, node.contents, visitor_, Object.freeze([node]));
+    if (cd === REMOVE)
+      node.contents = null;
+  } else
+    await visitAsync_(null, node, visitor_, Object.freeze([]));
+}
+async function visitAsync_(key, node, visitor, path) {
+  const ctrl = await callVisitor(key, node, visitor, path);
+  if (isNode(ctrl) || isPair(ctrl)) {
+    replaceNode(key, path, ctrl);
+    return visitAsync_(key, ctrl, visitor, path);
+  }
+  if (typeof ctrl !== "symbol") {
+    if (isCollection(node)) {
+      path = Object.freeze(path.concat(node));
+      for (let i = 0;i < node.items.length; ++i) {
+        const ci = await visitAsync_(i, node.items[i], visitor, path);
+        if (typeof ci === "number")
+          i = ci - 1;
+        else if (ci === BREAK)
+          return BREAK;
+        else if (ci === REMOVE) {
+          node.items.splice(i, 1);
+          i -= 1;
+        }
+      }
+    } else if (isPair(node)) {
+      path = Object.freeze(path.concat(node));
+      const ck = await visitAsync_("key", node.key, visitor, path);
+      if (ck === BREAK)
+        return BREAK;
+      else if (ck === REMOVE)
+        node.key = null;
+      const cv = await visitAsync_("value", node.value, visitor, path);
+      if (cv === BREAK)
+        return BREAK;
+      else if (cv === REMOVE)
+        node.value = null;
+    }
+  }
+  return ctrl;
+}
+function initVisitor(visitor) {
+  if (typeof visitor === "object" && (visitor.Collection || visitor.Node || visitor.Value)) {
+    return Object.assign({
+      Alias: visitor.Node,
+      Map: visitor.Node,
+      Scalar: visitor.Node,
+      Seq: visitor.Node
+    }, visitor.Value && {
+      Map: visitor.Value,
+      Scalar: visitor.Value,
+      Seq: visitor.Value
+    }, visitor.Collection && {
+      Map: visitor.Collection,
+      Seq: visitor.Collection
+    }, visitor);
+  }
+  return visitor;
+}
+function callVisitor(key, node, visitor, path) {
+  if (typeof visitor === "function")
+    return visitor(key, node, path);
+  if (isMap(node))
+    return visitor.Map?.(key, node, path);
+  if (isSeq(node))
+    return visitor.Seq?.(key, node, path);
+  if (isPair(node))
+    return visitor.Pair?.(key, node, path);
+  if (isScalar(node))
+    return visitor.Scalar?.(key, node, path);
+  if (isAlias(node))
+    return visitor.Alias?.(key, node, path);
+  return;
+}
+function replaceNode(key, path, node) {
+  const parent = path[path.length - 1];
+  if (isCollection(parent)) {
+    parent.items[key] = node;
+  } else if (isPair(parent)) {
+    if (key === "key")
+      parent.key = node;
+    else
+      parent.value = node;
+  } else if (isDocument(parent)) {
+    parent.contents = node;
+  } else {
+    const pt = isAlias(parent) ? "alias" : "scalar";
+    throw new Error(`Cannot replace node with ${pt} parent`);
+  }
+}
+
+class Directives {
+  constructor(yaml, tags) {
+    this.docStart = null;
+    this.docEnd = false;
+    this.yaml = Object.assign({}, Directives.defaultYaml, yaml);
+    this.tags = Object.assign({}, Directives.defaultTags, tags);
+  }
+  clone() {
+    const copy = new Directives(this.yaml, this.tags);
+    copy.docStart = this.docStart;
+    return copy;
+  }
+  atDocument() {
+    const res = new Directives(this.yaml, this.tags);
+    switch (this.yaml.version) {
+      case "1.1":
+        this.atNextDocument = true;
+        break;
+      case "1.2":
+        this.atNextDocument = false;
+        this.yaml = {
+          explicit: Directives.defaultYaml.explicit,
+          version: "1.2"
+        };
+        this.tags = Object.assign({}, Directives.defaultTags);
+        break;
+    }
+    return res;
+  }
+  add(line, onError) {
+    if (this.atNextDocument) {
+      this.yaml = { explicit: Directives.defaultYaml.explicit, version: "1.1" };
+      this.tags = Object.assign({}, Directives.defaultTags);
+      this.atNextDocument = false;
+    }
+    const parts = line.trim().split(/[ \t]+/);
+    const name = parts.shift();
+    switch (name) {
+      case "%TAG": {
+        if (parts.length !== 2) {
+          onError(0, "%TAG directive should contain exactly two parts");
+          if (parts.length < 2)
+            return false;
+        }
+        const [handle, prefix] = parts;
+        this.tags[handle] = prefix;
+        return true;
+      }
+      case "%YAML": {
+        this.yaml.explicit = true;
+        if (parts.length !== 1) {
+          onError(0, "%YAML directive should contain exactly one part");
+          return false;
+        }
+        const [version] = parts;
+        if (version === "1.1" || version === "1.2") {
+          this.yaml.version = version;
+          return true;
+        } else {
+          const isValid = /^\d+\.\d+$/.test(version);
+          onError(6, `Unsupported YAML version ${version}`, isValid);
+          return false;
+        }
+      }
+      default:
+        onError(0, `Unknown directive ${name}`, true);
+        return false;
+    }
+  }
+  tagName(source, onError) {
+    if (source === "!")
+      return "!";
+    if (source[0] !== "!") {
+      onError(`Not a valid tag: ${source}`);
+      return null;
+    }
+    if (source[1] === "<") {
+      const verbatim = source.slice(2, -1);
+      if (verbatim === "!" || verbatim === "!!") {
+        onError(`Verbatim tags aren't resolved, so ${source} is invalid.`);
+        return null;
+      }
+      if (source[source.length - 1] !== ">")
+        onError("Verbatim tags must end with a >");
+      return verbatim;
+    }
+    const [, handle, suffix] = source.match(/^(.*!)([^!]*)$/s);
+    if (!suffix)
+      onError(`The ${source} tag has no suffix`);
+    const prefix = this.tags[handle];
+    if (prefix) {
+      try {
+        return prefix + decodeURIComponent(suffix);
+      } catch (error) {
+        onError(String(error));
+        return null;
+      }
+    }
+    if (handle === "!")
+      return source;
+    onError(`Could not resolve tag: ${source}`);
+    return null;
+  }
+  tagString(tag) {
+    for (const [handle, prefix] of Object.entries(this.tags)) {
+      if (tag.startsWith(prefix))
+        return handle + escapeTagName(tag.substring(prefix.length));
+    }
+    return tag[0] === "!" ? tag : `!<${tag}>`;
+  }
+  toString(doc) {
+    const lines = this.yaml.explicit ? [`%YAML ${this.yaml.version || "1.2"}`] : [];
+    const tagEntries = Object.entries(this.tags);
+    let tagNames;
+    if (doc && tagEntries.length > 0 && isNode(doc.contents)) {
+      const tags = {};
+      visit(doc.contents, (_key, node) => {
+        if (isNode(node) && node.tag)
+          tags[node.tag] = true;
+      });
+      tagNames = Object.keys(tags);
+    } else
+      tagNames = [];
+    for (const [handle, prefix] of tagEntries) {
+      if (handle === "!!" && prefix === "tag:yaml.org,2002:")
+        continue;
+      if (!doc || tagNames.some((tn) => tn.startsWith(prefix)))
+        lines.push(`%TAG ${handle} ${prefix}`);
+    }
+    return lines.join(`
+`);
+  }
+}
+function anchorIsValid(anchor) {
+  if (/[\x00-\x19\s,[\]{}]/.test(anchor)) {
+    const sa = JSON.stringify(anchor);
+    const msg = `Anchor must not contain whitespace or control characters: ${sa}`;
+    throw new Error(msg);
+  }
+  return true;
+}
+function applyReviver(reviver, obj, key, val) {
+  if (val && typeof val === "object") {
+    if (Array.isArray(val)) {
+      for (let i = 0, len = val.length;i < len; ++i) {
+        const v0 = val[i];
+        const v1 = applyReviver(reviver, val, String(i), v0);
+        if (v1 === undefined)
+          delete val[i];
+        else if (v1 !== v0)
+          val[i] = v1;
+      }
+    } else if (val instanceof Map) {
+      for (const k of Array.from(val.keys())) {
+        const v0 = val.get(k);
+        const v1 = applyReviver(reviver, val, k, v0);
+        if (v1 === undefined)
+          val.delete(k);
+        else if (v1 !== v0)
+          val.set(k, v1);
+      }
+    } else if (val instanceof Set) {
+      for (const v0 of Array.from(val)) {
+        const v1 = applyReviver(reviver, val, v0, v0);
+        if (v1 === undefined)
+          val.delete(v0);
+        else if (v1 !== v0) {
+          val.delete(v0);
+          val.add(v1);
+        }
+      }
+    } else {
+      for (const [k, v0] of Object.entries(val)) {
+        const v1 = applyReviver(reviver, val, k, v0);
+        if (v1 === undefined)
+          delete val[k];
+        else if (v1 !== v0)
+          val[k] = v1;
+      }
+    }
+  }
+  return reviver.call(obj, key, val);
+}
+function toJS(value, arg, ctx) {
+  if (Array.isArray(value))
+    return value.map((v, i) => toJS(v, String(i), ctx));
+  if (value && typeof value.toJSON === "function") {
+    if (!ctx || !hasAnchor(value))
+      return value.toJSON(arg, ctx);
+    const data = { aliasCount: 0, count: 1, res: undefined };
+    ctx.anchors.set(value, data);
+    ctx.onCreate = (res) => {
+      data.res = res;
+      delete ctx.onCreate;
+    };
+    const res = value.toJSON(arg, ctx);
+    if (ctx.onCreate)
+      ctx.onCreate(res);
+    return res;
+  }
+  if (typeof value === "bigint" && !ctx?.keep)
+    return Number(value);
+  return value;
+}
+
+class NodeBase {
+  constructor(type) {
+    Object.defineProperty(this, NODE_TYPE, { value: type });
+  }
+  clone() {
+    const copy = Object.create(Object.getPrototypeOf(this), Object.getOwnPropertyDescriptors(this));
+    if (this.range)
+      copy.range = this.range.slice();
+    return copy;
+  }
+  toJS(doc, { mapAsMap, maxAliasCount, onAnchor, reviver } = {}) {
+    if (!isDocument(doc))
+      throw new TypeError("A document argument is required");
+    const ctx = {
+      anchors: new Map,
+      doc,
+      keep: true,
+      mapAsMap: mapAsMap === true,
+      mapKeyWarned: false,
+      maxAliasCount: typeof maxAliasCount === "number" ? maxAliasCount : 100
+    };
+    const res = toJS(this, "", ctx);
+    if (typeof onAnchor === "function")
+      for (const { count, res } of ctx.anchors.values())
+        onAnchor(res, count);
+    return typeof reviver === "function" ? applyReviver(reviver, { "": res }, "", res) : res;
+  }
+}
+function getAliasCount(doc, node, anchors) {
+  if (isAlias(node)) {
+    const source = node.resolve(doc);
+    const anchor = anchors && source && anchors.get(source);
+    return anchor ? anchor.count * anchor.aliasCount : 0;
+  } else if (isCollection(node)) {
+    let count = 0;
+    for (const item of node.items) {
+      const c = getAliasCount(doc, item, anchors);
+      if (c > count)
+        count = c;
+    }
+    return count;
+  } else if (isPair(node)) {
+    const kc = getAliasCount(doc, node.key, anchors);
+    const vc = getAliasCount(doc, node.value, anchors);
+    return Math.max(kc, vc);
+  }
+  return 1;
+}
+function findTagObject(value, tagName, tags) {
+  if (tagName) {
+    const match = tags.filter((t) => t.tag === tagName);
+    const tagObj = match.find((t) => !t.format) ?? match[0];
+    if (!tagObj)
+      throw new Error(`Tag ${tagName} not found`);
+    return tagObj;
+  }
+  return tags.find((t) => t.identify?.(value) && !t.format);
+}
+function createNode(value, tagName, ctx) {
+  if (isDocument(value))
+    value = value.contents;
+  if (isNode(value))
+    return value;
+  if (isPair(value)) {
+    const map = ctx.schema[MAP].createNode?.(ctx.schema, null, ctx);
+    map.items.push(value);
+    return map;
+  }
+  if (value instanceof String || value instanceof Number || value instanceof Boolean || typeof BigInt !== "undefined" && value instanceof BigInt) {
+    value = value.valueOf();
+  }
+  const { aliasDuplicateObjects, onAnchor, onTagObj, schema, sourceObjects } = ctx;
+  let ref = undefined;
+  if (aliasDuplicateObjects && value && typeof value === "object") {
+    ref = sourceObjects.get(value);
+    if (ref) {
+      ref.anchor ?? (ref.anchor = onAnchor(value));
+      return new Alias(ref.anchor);
+    } else {
+      ref = { anchor: null, node: null };
+      sourceObjects.set(value, ref);
+    }
+  }
+  if (tagName?.startsWith("!!"))
+    tagName = defaultTagPrefix + tagName.slice(2);
+  let tagObj = findTagObject(value, tagName, schema.tags);
+  if (!tagObj) {
+    if (value && typeof value.toJSON === "function") {
+      value = value.toJSON();
+    }
+    if (!value || typeof value !== "object") {
+      const node = new Scalar(value);
+      if (ref)
+        ref.node = node;
+      return node;
+    }
+    tagObj = value instanceof Map ? schema[MAP] : (Symbol.iterator in Object(value)) ? schema[SEQ] : schema[MAP];
+  }
+  if (onTagObj) {
+    onTagObj(tagObj);
+    delete ctx.onTagObj;
+  }
+  const node = tagObj?.createNode ? tagObj.createNode(ctx.schema, value, ctx) : typeof tagObj?.nodeClass?.from === "function" ? tagObj.nodeClass.from(ctx.schema, value, ctx) : new Scalar(value);
+  if (tagName)
+    node.tag = tagName;
+  else if (!tagObj.default)
+    node.tag = tagObj.tag;
+  if (ref)
+    ref.node = node;
+  return node;
+}
+function collectionFromPath(schema, path, value) {
+  let v = value;
+  for (let i = path.length - 1;i >= 0; --i) {
+    const k = path[i];
+    if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
+      const a = [];
+      a[k] = v;
+      v = a;
+    } else {
+      v = new Map([[k, v]]);
+    }
+  }
+  return createNode(v, undefined, {
+    aliasDuplicateObjects: false,
+    keepUndefined: false,
+    onAnchor: () => {
+      throw new Error("This should not happen, please report a bug.");
+    },
+    schema,
+    sourceObjects: new Map
+  });
+}
+function indentComment(comment, indent) {
+  if (/^\n+$/.test(comment))
+    return comment.substring(1);
+  return indent ? comment.replace(/^(?! *$)/gm, indent) : comment;
+}
+function foldFlowLines(text, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+  if (!lineWidth || lineWidth < 0)
+    return text;
+  if (lineWidth < minContentWidth)
+    minContentWidth = 0;
+  const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
+  if (text.length <= endStep)
+    return text;
+  const folds = [];
+  const escapedFolds = {};
+  let end = lineWidth - indent.length;
+  if (typeof indentAtStart === "number") {
+    if (indentAtStart > lineWidth - Math.max(2, minContentWidth))
+      folds.push(0);
+    else
+      end = lineWidth - indentAtStart;
+  }
+  let split = undefined;
+  let prev = undefined;
+  let overflow = false;
+  let i = -1;
+  let escStart = -1;
+  let escEnd = -1;
+  if (mode === FOLD_BLOCK) {
+    i = consumeMoreIndentedLines(text, i, indent.length);
+    if (i !== -1)
+      end = i + endStep;
+  }
+  for (let ch;ch = text[i += 1]; ) {
+    if (mode === FOLD_QUOTED && ch === "\\") {
+      escStart = i;
+      switch (text[i + 1]) {
+        case "x":
+          i += 3;
+          break;
+        case "u":
+          i += 5;
+          break;
+        case "U":
+          i += 9;
+          break;
+        default:
+          i += 1;
+      }
+      escEnd = i;
+    }
+    if (ch === `
+`) {
+      if (mode === FOLD_BLOCK)
+        i = consumeMoreIndentedLines(text, i, indent.length);
+      end = i + indent.length + endStep;
+      split = undefined;
+    } else {
+      if (ch === " " && prev && prev !== " " && prev !== `
+` && prev !== "\t") {
+        const next = text[i + 1];
+        if (next && next !== " " && next !== `
+` && next !== "\t")
+          split = i;
+      }
+      if (i >= end) {
+        if (split) {
+          folds.push(split);
+          end = split + endStep;
+          split = undefined;
+        } else if (mode === FOLD_QUOTED) {
+          while (prev === " " || prev === "\t") {
+            prev = ch;
+            ch = text[i += 1];
+            overflow = true;
+          }
+          const j = i > escEnd + 1 ? i - 2 : escStart - 1;
+          if (escapedFolds[j])
+            return text;
+          folds.push(j);
+          escapedFolds[j] = true;
+          end = j + endStep;
+          split = undefined;
+        } else {
+          overflow = true;
+        }
+      }
+    }
+    prev = ch;
+  }
+  if (overflow && onOverflow)
+    onOverflow();
+  if (folds.length === 0)
+    return text;
+  if (onFold)
+    onFold();
+  let res = text.slice(0, folds[0]);
+  for (let i = 0;i < folds.length; ++i) {
+    const fold = folds[i];
+    const end = folds[i + 1] || text.length;
+    if (fold === 0)
+      res = `
+${indent}${text.slice(0, end)}`;
+    else {
+      if (mode === FOLD_QUOTED && escapedFolds[fold])
+        res += `${text[fold]}\\`;
+      res += `
+${indent}${text.slice(fold + 1, end)}`;
+    }
+  }
+  return res;
+}
+function consumeMoreIndentedLines(text, i, indent) {
+  let end = i;
+  let start = i + 1;
+  let ch = text[start];
+  while (ch === " " || ch === "\t") {
+    if (i < start + indent) {
+      ch = text[++i];
+    } else {
+      do {
+        ch = text[++i];
+      } while (ch && ch !== `
+`);
+      end = i;
+      start = i + 1;
+      ch = text[start];
+    }
+  }
+  return end;
+}
+function lineLengthOverLimit(str, lineWidth, indentLength) {
+  if (!lineWidth || lineWidth < 0)
+    return false;
+  const limit = lineWidth - indentLength;
+  const strLen = str.length;
+  if (strLen <= limit)
+    return false;
+  for (let i = 0, start = 0;i < strLen; ++i) {
+    if (str[i] === `
+`) {
+      if (i - start > limit)
+        return true;
+      start = i + 1;
+      if (strLen - start <= limit)
+        return false;
+    }
+  }
+  return true;
+}
+function doubleQuotedString(value, ctx) {
+  const json = JSON.stringify(value);
+  if (ctx.options.doubleQuotedAsJSON)
+    return json;
+  const { implicitKey } = ctx;
+  const minMultiLineLength = ctx.options.doubleQuotedMinMultiLineLength;
+  const indent = ctx.indent || (containsDocumentMarker(value) ? "  " : "");
+  let str = "";
+  let start = 0;
+  for (let i = 0, ch = json[i];ch; ch = json[++i]) {
+    if (ch === " " && json[i + 1] === "\\" && json[i + 2] === "n") {
+      str += json.slice(start, i) + "\\ ";
+      i += 1;
+      start = i;
+      ch = "\\";
+    }
+    if (ch === "\\")
+      switch (json[i + 1]) {
+        case "u":
+          {
+            str += json.slice(start, i);
+            const code = json.substr(i + 2, 4);
+            switch (code) {
+              case "0000":
+                str += "\\0";
+                break;
+              case "0007":
+                str += "\\a";
+                break;
+              case "000b":
+                str += "\\v";
+                break;
+              case "001b":
+                str += "\\e";
+                break;
+              case "0085":
+                str += "\\N";
+                break;
+              case "00a0":
+                str += "\\_";
+                break;
+              case "2028":
+                str += "\\L";
+                break;
+              case "2029":
+                str += "\\P";
+                break;
+              default:
+                if (code.substr(0, 2) === "00")
+                  str += "\\x" + code.substr(2);
+                else
+                  str += json.substr(i, 6);
+            }
+            i += 5;
+            start = i + 1;
+          }
+          break;
+        case "n":
+          if (implicitKey || json[i + 2] === '"' || json.length < minMultiLineLength) {
+            i += 1;
+          } else {
+            str += json.slice(start, i) + `
+
+`;
+            while (json[i + 2] === "\\" && json[i + 3] === "n" && json[i + 4] !== '"') {
+              str += `
+`;
+              i += 2;
+            }
+            str += indent;
+            if (json[i + 2] === " ")
+              str += "\\";
+            i += 1;
+            start = i + 1;
+          }
+          break;
+        default:
+          i += 1;
+      }
+  }
+  str = start ? str + json.slice(start) : json;
+  return implicitKey ? str : foldFlowLines(str, indent, FOLD_QUOTED, getFoldOptions(ctx, false));
+}
+function singleQuotedString(value, ctx) {
+  if (ctx.options.singleQuote === false || ctx.implicitKey && value.includes(`
+`) || /[ \t]\n|\n[ \t]/.test(value))
+    return doubleQuotedString(value, ctx);
+  const indent = ctx.indent || (containsDocumentMarker(value) ? "  " : "");
+  const res = "'" + value.replace(/'/g, "''").replace(/\n+/g, `$&
+${indent}`) + "'";
+  return ctx.implicitKey ? res : foldFlowLines(res, indent, FOLD_FLOW, getFoldOptions(ctx, false));
+}
+function quotedString(value, ctx) {
+  const { singleQuote } = ctx.options;
+  let qs;
+  if (singleQuote === false)
+    qs = doubleQuotedString;
+  else {
+    const hasDouble = value.includes('"');
+    const hasSingle = value.includes("'");
+    if (hasDouble && !hasSingle)
+      qs = singleQuotedString;
+    else if (hasSingle && !hasDouble)
+      qs = doubleQuotedString;
+    else
+      qs = singleQuote ? singleQuotedString : doubleQuotedString;
+  }
+  return qs(value, ctx);
+}
+function blockString({ comment, type, value }, ctx, onComment, onChompKeep) {
+  const { blockQuote, commentString, lineWidth } = ctx.options;
+  if (!blockQuote || /\n[\t ]+$/.test(value)) {
+    return quotedString(value, ctx);
+  }
+  const indent = ctx.indent || (ctx.forceBlockIndent || containsDocumentMarker(value) ? "  " : "");
+  const literal = blockQuote === "literal" ? true : blockQuote === "folded" || type === Scalar.BLOCK_FOLDED ? false : type === Scalar.BLOCK_LITERAL ? true : !lineLengthOverLimit(value, lineWidth, indent.length);
+  if (!value)
+    return literal ? `|
+` : `>
+`;
+  let chomp;
+  let endStart;
+  for (endStart = value.length;endStart > 0; --endStart) {
+    const ch = value[endStart - 1];
+    if (ch !== `
+` && ch !== "\t" && ch !== " ")
+      break;
+  }
+  let end = value.substring(endStart);
+  const endNlPos = end.indexOf(`
+`);
+  if (endNlPos === -1) {
+    chomp = "-";
+  } else if (value === end || endNlPos !== end.length - 1) {
+    chomp = "+";
+    if (onChompKeep)
+      onChompKeep();
+  } else {
+    chomp = "";
+  }
+  if (end) {
+    value = value.slice(0, -end.length);
+    if (end[end.length - 1] === `
+`)
+      end = end.slice(0, -1);
+    end = end.replace(blockEndNewlines, `$&${indent}`);
+  }
+  let startWithSpace = false;
+  let startEnd;
+  let startNlPos = -1;
+  for (startEnd = 0;startEnd < value.length; ++startEnd) {
+    const ch = value[startEnd];
+    if (ch === " ")
+      startWithSpace = true;
+    else if (ch === `
+`)
+      startNlPos = startEnd;
+    else
+      break;
+  }
+  let start = value.substring(0, startNlPos < startEnd ? startNlPos + 1 : startEnd);
+  if (start) {
+    value = value.substring(start.length);
+    start = start.replace(/\n+/g, `$&${indent}`);
+  }
+  const indentSize = indent ? "2" : "1";
+  let header = (startWithSpace ? indentSize : "") + chomp;
+  if (comment) {
+    header += " " + commentString(comment.replace(/ ?[\r\n]+/g, " "));
+    if (onComment)
+      onComment();
+  }
+  if (!literal) {
+    const foldedValue = value.replace(/\n+/g, `
+$&`).replace(/(?:^|\n)([\t ].*)(?:([\n\t ]*)\n(?![\n\t ]))?/g, "$1$2").replace(/\n+/g, `$&${indent}`);
+    let literalFallback = false;
+    const foldOptions = getFoldOptions(ctx, true);
+    if (blockQuote !== "folded" && type !== Scalar.BLOCK_FOLDED) {
+      foldOptions.onOverflow = () => {
+        literalFallback = true;
+      };
+    }
+    const body = foldFlowLines(`${start}${foldedValue}${end}`, indent, FOLD_BLOCK, foldOptions);
+    if (!literalFallback)
+      return `>${header}
+${indent}${body}`;
+  }
+  value = value.replace(/\n+/g, `$&${indent}`);
+  return `|${header}
+${indent}${start}${value}${end}`;
+}
+function plainString(item, ctx, onComment, onChompKeep) {
+  const { type, value } = item;
+  const { actualString, implicitKey, indent, indentStep, inFlow } = ctx;
+  if (implicitKey && value.includes(`
+`) || inFlow && /[[\]{},]/.test(value)) {
+    return quotedString(value, ctx);
+  }
+  if (/^[\n\t ,[\]{}#&*!|>'"%@`]|^[?-]$|^[?-][ \t]|[\n:][ \t]|[ \t]\n|[\n\t ]#|[\n\t :]$/.test(value)) {
+    return implicitKey || inFlow || !value.includes(`
+`) ? quotedString(value, ctx) : blockString(item, ctx, onComment, onChompKeep);
+  }
+  if (!implicitKey && !inFlow && type !== Scalar.PLAIN && value.includes(`
+`)) {
+    return blockString(item, ctx, onComment, onChompKeep);
+  }
+  if (containsDocumentMarker(value)) {
+    if (indent === "") {
+      ctx.forceBlockIndent = true;
+      return blockString(item, ctx, onComment, onChompKeep);
+    } else if (implicitKey && indent === indentStep) {
+      return quotedString(value, ctx);
+    }
+  }
+  const str = value.replace(/\n+/g, `$&
+${indent}`);
+  if (actualString) {
+    const test = (tag) => tag.default && tag.tag !== "tag:yaml.org,2002:str" && tag.test?.test(str);
+    const { compat, tags } = ctx.doc.schema;
+    if (tags.some(test) || compat?.some(test))
+      return quotedString(value, ctx);
+  }
+  return implicitKey ? str : foldFlowLines(str, indent, FOLD_FLOW, getFoldOptions(ctx, false));
+}
+function stringifyString(item, ctx, onComment, onChompKeep) {
+  const { implicitKey, inFlow } = ctx;
+  const ss = typeof item.value === "string" ? item : Object.assign({}, item, { value: String(item.value) });
+  let { type } = item;
+  if (type !== Scalar.QUOTE_DOUBLE) {
+    if (/[\x00-\x08\x0b-\x1f\x7f-\x9f\u{D800}-\u{DFFF}]/u.test(ss.value))
+      type = Scalar.QUOTE_DOUBLE;
+  }
+  const _stringify = (_type) => {
+    switch (_type) {
+      case Scalar.BLOCK_FOLDED:
+      case Scalar.BLOCK_LITERAL:
+        return implicitKey || inFlow ? quotedString(ss.value, ctx) : blockString(ss, ctx, onComment, onChompKeep);
+      case Scalar.QUOTE_DOUBLE:
+        return doubleQuotedString(ss.value, ctx);
+      case Scalar.QUOTE_SINGLE:
+        return singleQuotedString(ss.value, ctx);
+      case Scalar.PLAIN:
+        return plainString(ss, ctx, onComment, onChompKeep);
+      default:
+        return null;
+    }
+  };
+  let res = _stringify(type);
+  if (res === null) {
+    const { defaultKeyType, defaultStringType } = ctx.options;
+    const t = implicitKey && defaultKeyType || defaultStringType;
+    res = _stringify(t);
+    if (res === null)
+      throw new Error(`Unsupported default string type ${t}`);
+  }
+  return res;
+}
+function createStringifyContext(doc, options) {
+  const opt = Object.assign({
+    blockQuote: true,
+    commentString: stringifyComment,
+    defaultKeyType: null,
+    defaultStringType: "PLAIN",
+    directives: null,
+    doubleQuotedAsJSON: false,
+    doubleQuotedMinMultiLineLength: 40,
+    falseStr: "false",
+    flowCollectionPadding: true,
+    indentSeq: true,
+    lineWidth: 80,
+    minContentWidth: 20,
+    nullStr: "null",
+    simpleKeys: false,
+    singleQuote: null,
+    trailingComma: false,
+    trueStr: "true",
+    verifyAliasOrder: true
+  }, doc.schema.toStringOptions, options);
+  let inFlow;
+  switch (opt.collectionStyle) {
+    case "block":
+      inFlow = false;
+      break;
+    case "flow":
+      inFlow = true;
+      break;
+    default:
+      inFlow = null;
+  }
+  return {
+    anchors: new Set,
+    doc,
+    flowCollectionPadding: opt.flowCollectionPadding ? " " : "",
+    indent: "",
+    indentStep: typeof opt.indent === "number" ? " ".repeat(opt.indent) : "  ",
+    inFlow,
+    options: opt
+  };
+}
+function getTagObject(tags, item) {
+  if (item.tag) {
+    const match = tags.filter((t) => t.tag === item.tag);
+    if (match.length > 0)
+      return match.find((t) => t.format === item.format) ?? match[0];
+  }
+  let tagObj = undefined;
+  let obj;
+  if (isScalar(item)) {
+    obj = item.value;
+    let match = tags.filter((t) => t.identify?.(obj));
+    if (match.length > 1) {
+      const testMatch = match.filter((t) => t.test);
+      if (testMatch.length > 0)
+        match = testMatch;
+    }
+    tagObj = match.find((t) => t.format === item.format) ?? match.find((t) => !t.format);
+  } else {
+    obj = item;
+    tagObj = tags.find((t) => t.nodeClass && obj instanceof t.nodeClass);
+  }
+  if (!tagObj) {
+    const name = obj?.constructor?.name ?? (obj === null ? "null" : typeof obj);
+    throw new Error(`Tag not resolved for ${name} value`);
+  }
+  return tagObj;
+}
+function stringifyProps(node, tagObj, { anchors, doc }) {
+  if (!doc.directives)
+    return "";
+  const props = [];
+  const anchor = (isScalar(node) || isCollection(node)) && node.anchor;
+  if (anchor && anchorIsValid(anchor)) {
+    anchors.add(anchor);
+    props.push(`&${anchor}`);
+  }
+  const tag = node.tag ?? (tagObj.default ? null : tagObj.tag);
+  if (tag)
+    props.push(doc.directives.tagString(tag));
+  return props.join(" ");
+}
+function stringify(item, ctx, onComment, onChompKeep) {
+  if (isPair(item))
+    return item.toString(ctx, onComment, onChompKeep);
+  if (isAlias(item)) {
+    if (ctx.doc.directives)
+      return item.toString(ctx);
+    if (ctx.resolvedAliases?.has(item)) {
+      throw new TypeError(`Cannot stringify circular structure without alias nodes`);
+    } else {
+      if (ctx.resolvedAliases)
+        ctx.resolvedAliases.add(item);
+      else
+        ctx.resolvedAliases = new Set([item]);
+      item = item.resolve(ctx.doc);
+    }
+  }
+  let tagObj = undefined;
+  const node = isNode(item) ? item : ctx.doc.createNode(item, { onTagObj: (o) => tagObj = o });
+  tagObj ?? (tagObj = getTagObject(ctx.doc.schema.tags, node));
+  const props = stringifyProps(node, tagObj, ctx);
+  if (props.length > 0)
+    ctx.indentAtStart = (ctx.indentAtStart ?? 0) + props.length + 1;
+  const str = typeof tagObj.stringify === "function" ? tagObj.stringify(node, ctx, onComment, onChompKeep) : isScalar(node) ? stringifyString(node, ctx, onComment, onChompKeep) : node.toString(ctx, onComment, onChompKeep);
+  if (!props)
+    return str;
+  return isScalar(node) || str[0] === "{" || str[0] === "[" ? `${props} ${str}` : `${props}
+${ctx.indent}${str}`;
+}
+function stringifyPair({ key, value }, ctx, onComment, onChompKeep) {
+  const { allNullValues, doc, indent, indentStep, options: { commentString, indentSeq, simpleKeys } } = ctx;
+  let keyComment = isNode(key) && key.comment || null;
+  if (simpleKeys) {
+    if (keyComment) {
+      throw new Error("With simple keys, key nodes cannot have comments");
+    }
+    if (isCollection(key) || !isNode(key) && typeof key === "object") {
+      const msg = "With simple keys, collection cannot be used as a key value";
+      throw new Error(msg);
+    }
+  }
+  let explicitKey = !simpleKeys && (!key || keyComment && value == null && !ctx.inFlow || isCollection(key) || (isScalar(key) ? key.type === Scalar.BLOCK_FOLDED || key.type === Scalar.BLOCK_LITERAL : typeof key === "object"));
+  ctx = Object.assign({}, ctx, {
+    allNullValues: false,
+    implicitKey: !explicitKey && (simpleKeys || !allNullValues),
+    indent: indent + indentStep
+  });
+  let keyCommentDone = false;
+  let chompKeep = false;
+  let str = stringify(key, ctx, () => keyCommentDone = true, () => chompKeep = true);
+  if (!explicitKey && !ctx.inFlow && str.length > 1024) {
+    if (simpleKeys)
+      throw new Error("With simple keys, single line scalar must not span more than 1024 characters");
+    explicitKey = true;
+  }
+  if (ctx.inFlow) {
+    if (allNullValues || value == null) {
+      if (keyCommentDone && onComment)
+        onComment();
+      return str === "" ? "?" : explicitKey ? `? ${str}` : str;
+    }
+  } else if (allNullValues && !simpleKeys || value == null && explicitKey) {
+    str = `? ${str}`;
+    if (keyComment && !keyCommentDone) {
+      str += lineComment(str, ctx.indent, commentString(keyComment));
+    } else if (chompKeep && onChompKeep)
+      onChompKeep();
+    return str;
+  }
+  if (keyCommentDone)
+    keyComment = null;
+  if (explicitKey) {
+    if (keyComment)
+      str += lineComment(str, ctx.indent, commentString(keyComment));
+    str = `? ${str}
+${indent}:`;
+  } else {
+    str = `${str}:`;
+    if (keyComment)
+      str += lineComment(str, ctx.indent, commentString(keyComment));
+  }
+  let vsb, vcb, valueComment;
+  if (isNode(value)) {
+    vsb = !!value.spaceBefore;
+    vcb = value.commentBefore;
+    valueComment = value.comment;
+  } else {
+    vsb = false;
+    vcb = null;
+    valueComment = null;
+    if (value && typeof value === "object")
+      value = doc.createNode(value);
+  }
+  ctx.implicitKey = false;
+  if (!explicitKey && !keyComment && isScalar(value))
+    ctx.indentAtStart = str.length + 1;
+  chompKeep = false;
+  if (!indentSeq && indentStep.length >= 2 && !ctx.inFlow && !explicitKey && isSeq(value) && !value.flow && !value.tag && !value.anchor) {
+    ctx.indent = ctx.indent.substring(2);
+  }
+  let valueCommentDone = false;
+  const valueStr = stringify(value, ctx, () => valueCommentDone = true, () => chompKeep = true);
+  let ws = " ";
+  if (keyComment || vsb || vcb) {
+    ws = vsb ? `
+` : "";
+    if (vcb) {
+      const cs = commentString(vcb);
+      ws += `
+${indentComment(cs, ctx.indent)}`;
+    }
+    if (valueStr === "" && !ctx.inFlow) {
+      if (ws === `
+` && valueComment)
+        ws = `
+
+`;
+    } else {
+      ws += `
+${ctx.indent}`;
+    }
+  } else if (!explicitKey && isCollection(value)) {
+    const vs0 = valueStr[0];
+    const nl0 = valueStr.indexOf(`
+`);
+    const hasNewline = nl0 !== -1;
+    const flow = ctx.inFlow ?? value.flow ?? value.items.length === 0;
+    if (hasNewline || !flow) {
+      let hasPropsLine = false;
+      if (hasNewline && (vs0 === "&" || vs0 === "!")) {
+        let sp0 = valueStr.indexOf(" ");
+        if (vs0 === "&" && sp0 !== -1 && sp0 < nl0 && valueStr[sp0 + 1] === "!") {
+          sp0 = valueStr.indexOf(" ", sp0 + 1);
+        }
+        if (sp0 === -1 || nl0 < sp0)
+          hasPropsLine = true;
+      }
+      if (!hasPropsLine)
+        ws = `
+${ctx.indent}`;
+    }
+  } else if (valueStr === "" || valueStr[0] === `
+`) {
+    ws = "";
+  }
+  str += ws + valueStr;
+  if (ctx.inFlow) {
+    if (valueCommentDone && onComment)
+      onComment();
+  } else if (valueComment && !valueCommentDone) {
+    str += lineComment(str, ctx.indent, commentString(valueComment));
+  } else if (chompKeep && onChompKeep) {
+    onChompKeep();
+  }
+  return str;
+}
+function warn(logLevel, warning) {
+  if (logLevel === "debug" || logLevel === "warn") {
+    console.warn(warning);
+  }
+}
+function addMergeToJSMap(ctx, map, value) {
+  const source = resolveAliasValue(ctx, value);
+  if (isSeq(source))
+    for (const it of source.items)
+      mergeValue(ctx, map, it);
+  else if (Array.isArray(source))
+    for (const it of source)
+      mergeValue(ctx, map, it);
+  else
+    mergeValue(ctx, map, source);
+}
+function mergeValue(ctx, map, value) {
+  const source = resolveAliasValue(ctx, value);
+  if (!isMap(source))
+    throw new Error("Merge sources must be maps or map aliases");
+  const srcMap = source.toJSON(null, ctx, Map);
+  for (const [key, value] of srcMap) {
+    if (map instanceof Map) {
+      if (!map.has(key))
+        map.set(key, value);
+    } else if (map instanceof Set) {
+      map.add(key);
+    } else if (!Object.prototype.hasOwnProperty.call(map, key)) {
+      Object.defineProperty(map, key, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
+    }
+  }
+  return map;
+}
+function resolveAliasValue(ctx, value) {
+  return ctx && isAlias(value) ? value.resolve(ctx.doc, ctx) : value;
+}
+function addPairToJSMap(ctx, map, { key, value }) {
+  if (isNode(key) && key.addToJSMap)
+    key.addToJSMap(ctx, map, value);
+  else if (isMergeKey(ctx, key))
+    addMergeToJSMap(ctx, map, value);
+  else {
+    const jsKey = toJS(key, "", ctx);
+    if (map instanceof Map) {
+      map.set(jsKey, toJS(value, jsKey, ctx));
+    } else if (map instanceof Set) {
+      map.add(jsKey);
+    } else {
+      const stringKey = stringifyKey(key, jsKey, ctx);
+      const jsValue = toJS(value, stringKey, ctx);
+      if (stringKey in map)
+        Object.defineProperty(map, stringKey, {
+          value: jsValue,
+          writable: true,
+          enumerable: true,
+          configurable: true
+        });
+      else
+        map[stringKey] = jsValue;
+    }
+  }
+  return map;
+}
+function stringifyKey(key, jsKey, ctx) {
+  if (jsKey === null)
+    return "";
+  if (typeof jsKey !== "object")
+    return String(jsKey);
+  if (isNode(key) && ctx?.doc) {
+    const strCtx = createStringifyContext(ctx.doc, {});
+    strCtx.anchors = new Set;
+    for (const node of ctx.anchors.keys())
+      strCtx.anchors.add(node.anchor);
+    strCtx.inFlow = true;
+    strCtx.inStringifyKey = true;
+    const strKey = key.toString(strCtx);
+    if (!ctx.mapKeyWarned) {
+      let jsonStr = JSON.stringify(strKey);
+      if (jsonStr.length > 40)
+        jsonStr = jsonStr.substring(0, 36) + '..."';
+      warn(ctx.doc.options.logLevel, `Keys with collection values will be stringified due to JS Object restrictions: ${jsonStr}. Set mapAsMap: true to use object keys.`);
+      ctx.mapKeyWarned = true;
+    }
+    return strKey;
+  }
+  return JSON.stringify(jsKey);
+}
+function createPair(key, value, ctx) {
+  const k = createNode(key, undefined, ctx);
+  const v = createNode(value, undefined, ctx);
+  return new Pair(k, v);
+}
+
+class Pair {
+  constructor(key, value = null) {
+    Object.defineProperty(this, NODE_TYPE, { value: PAIR });
+    this.key = key;
+    this.value = value;
+  }
+  clone(schema) {
+    let { key, value } = this;
+    if (isNode(key))
+      key = key.clone(schema);
+    if (isNode(value))
+      value = value.clone(schema);
+    return new Pair(key, value);
+  }
+  toJSON(_, ctx) {
+    const pair = ctx?.mapAsMap ? new Map : {};
+    return addPairToJSMap(ctx, pair, this);
+  }
+  toString(ctx, onComment, onChompKeep) {
+    return ctx?.doc ? stringifyPair(this, ctx, onComment, onChompKeep) : JSON.stringify(this);
+  }
+}
+function stringifyCollection(collection, ctx, options) {
+  const flow = ctx.inFlow ?? collection.flow;
+  const stringify = flow ? stringifyFlowCollection : stringifyBlockCollection;
+  return stringify(collection, ctx, options);
+}
+function stringifyBlockCollection({ comment, items }, ctx, { blockItemPrefix, flowChars, itemIndent, onChompKeep, onComment }) {
+  const { indent, options: { commentString } } = ctx;
+  const itemCtx = Object.assign({}, ctx, { indent: itemIndent, type: null });
+  let chompKeep = false;
+  const lines = [];
+  for (let i = 0;i < items.length; ++i) {
+    const item = items[i];
+    let comment = null;
+    if (isNode(item)) {
+      if (!chompKeep && item.spaceBefore)
+        lines.push("");
+      addCommentBefore(ctx, lines, item.commentBefore, chompKeep);
+      if (item.comment)
+        comment = item.comment;
+    } else if (isPair(item)) {
+      const ik = isNode(item.key) ? item.key : null;
+      if (ik) {
+        if (!chompKeep && ik.spaceBefore)
+          lines.push("");
+        addCommentBefore(ctx, lines, ik.commentBefore, chompKeep);
+      }
+    }
+    chompKeep = false;
+    let str = stringify(item, itemCtx, () => comment = null, () => chompKeep = true);
+    if (comment)
+      str += lineComment(str, itemIndent, commentString(comment));
+    if (chompKeep && comment)
+      chompKeep = false;
+    lines.push(blockItemPrefix + str);
+  }
+  let str;
+  if (lines.length === 0) {
+    str = flowChars.start + flowChars.end;
+  } else {
+    str = lines[0];
+    for (let i = 1;i < lines.length; ++i) {
+      const line = lines[i];
+      str += line ? `
+${indent}${line}` : `
+`;
+    }
+  }
+  if (comment) {
+    str += `
+` + indentComment(commentString(comment), indent);
+    if (onComment)
+      onComment();
+  } else if (chompKeep && onChompKeep)
+    onChompKeep();
+  return str;
+}
+function stringifyFlowCollection({ items }, ctx, { flowChars, itemIndent }) {
+  const { indent, indentStep, flowCollectionPadding: fcPadding, options: { commentString } } = ctx;
+  itemIndent += indentStep;
+  const itemCtx = Object.assign({}, ctx, {
+    indent: itemIndent,
+    inFlow: true,
+    type: null
+  });
+  let reqNewline = false;
+  let linesAtValue = 0;
+  const lines = [];
+  for (let i = 0;i < items.length; ++i) {
+    const item = items[i];
+    let comment = null;
+    if (isNode(item)) {
+      if (item.spaceBefore)
+        lines.push("");
+      addCommentBefore(ctx, lines, item.commentBefore, false);
+      if (item.comment)
+        comment = item.comment;
+    } else if (isPair(item)) {
+      const ik = isNode(item.key) ? item.key : null;
+      if (ik) {
+        if (ik.spaceBefore)
+          lines.push("");
+        addCommentBefore(ctx, lines, ik.commentBefore, false);
+        if (ik.comment)
+          reqNewline = true;
+      }
+      const iv = isNode(item.value) ? item.value : null;
+      if (iv) {
+        if (iv.comment)
+          comment = iv.comment;
+        if (iv.commentBefore)
+          reqNewline = true;
+      } else if (item.value == null && ik?.comment) {
+        comment = ik.comment;
+      }
+    }
+    if (comment)
+      reqNewline = true;
+    let str = stringify(item, itemCtx, () => comment = null);
+    reqNewline || (reqNewline = lines.length > linesAtValue || str.includes(`
+`));
+    if (i < items.length - 1) {
+      str += ",";
+    } else if (ctx.options.trailingComma) {
+      if (ctx.options.lineWidth > 0) {
+        reqNewline || (reqNewline = lines.reduce((sum, line) => sum + line.length + 2, 2) + (str.length + 2) > ctx.options.lineWidth);
+      }
+      if (reqNewline) {
+        str += ",";
+      }
+    }
+    if (comment)
+      str += lineComment(str, itemIndent, commentString(comment));
+    lines.push(str);
+    linesAtValue = lines.length;
+  }
+  const { start, end } = flowChars;
+  if (lines.length === 0) {
+    return start + end;
+  } else {
+    if (!reqNewline) {
+      const len = lines.reduce((sum, line) => sum + line.length + 2, 2);
+      reqNewline = ctx.options.lineWidth > 0 && len > ctx.options.lineWidth;
+    }
+    if (reqNewline) {
+      let str = start;
+      for (const line of lines)
+        str += line ? `
+${indentStep}${indent}${line}` : `
+`;
+      return `${str}
+${indent}${end}`;
+    } else {
+      return `${start}${fcPadding}${lines.join(" ")}${fcPadding}${end}`;
+    }
+  }
+}
+function addCommentBefore({ indent, options: { commentString } }, lines, comment, chompKeep) {
+  if (comment && chompKeep)
+    comment = comment.replace(/^\n+/, "");
+  if (comment) {
+    const ic = indentComment(commentString(comment), indent);
+    lines.push(ic.trimStart());
+  }
+}
+function findPair(items, key) {
+  const k = isScalar(key) ? key.value : key;
+  for (const it of items) {
+    if (isPair(it)) {
+      if (it.key === key || it.key === k)
+        return it;
+      if (isScalar(it.key) && it.key.value === k)
+        return it;
+    }
+  }
+  return;
+}
+function asItemIndex(key) {
+  let idx = isScalar(key) ? key.value : key;
+  if (idx && typeof idx === "string")
+    idx = Number(idx);
+  return typeof idx === "number" && Number.isInteger(idx) && idx >= 0 ? idx : null;
+}
+function stringifyNumber({ format, minFractionDigits, tag, value }) {
+  if (typeof value === "bigint")
+    return String(value);
+  const num = typeof value === "number" ? value : Number(value);
+  if (!isFinite(num))
+    return isNaN(num) ? ".nan" : num < 0 ? "-.inf" : ".inf";
+  let n = Object.is(value, -0) ? "-0" : JSON.stringify(value);
+  if (!format && minFractionDigits && (!tag || tag === "tag:yaml.org,2002:float") && /^-?\d/.test(n) && !n.includes("e")) {
+    let i = n.indexOf(".");
+    if (i < 0) {
+      i = n.length;
+      n += ".";
+    }
+    let d = minFractionDigits - (n.length - i - 1);
+    while (d-- > 0)
+      n += "0";
+  }
+  return n;
+}
+function intStringify(node, radix, prefix) {
+  const { value } = node;
+  if (intIdentify(value) && value >= 0)
+    return prefix + value.toString(radix);
+  return stringifyNumber(node);
+}
+function intIdentify2(value) {
+  return typeof value === "bigint" || Number.isInteger(value);
+}
+function resolvePairs(seq, onError) {
+  if (isSeq(seq)) {
+    for (let i = 0;i < seq.items.length; ++i) {
+      let item = seq.items[i];
+      if (isPair(item))
+        continue;
+      else if (isMap(item)) {
+        if (item.items.length > 1)
+          onError("Each pair must have its own sequence indicator");
+        const pair = item.items[0] || new Pair(new Scalar(null));
+        if (item.commentBefore)
+          pair.key.commentBefore = pair.key.commentBefore ? `${item.commentBefore}
+${pair.key.commentBefore}` : item.commentBefore;
+        if (item.comment) {
+          const cn = pair.value ?? pair.key;
+          cn.comment = cn.comment ? `${item.comment}
+${cn.comment}` : item.comment;
+        }
+        item = pair;
+      }
+      seq.items[i] = isPair(item) ? item : new Pair(item);
+    }
+  } else
+    onError("Expected a sequence for this tag");
+  return seq;
+}
+function createPairs(schema, iterable, ctx) {
+  const { replacer } = ctx;
+  const pairs = new YAMLSeq(schema);
+  pairs.tag = "tag:yaml.org,2002:pairs";
+  let i = 0;
+  if (iterable && Symbol.iterator in Object(iterable))
+    for (let it of iterable) {
+      if (typeof replacer === "function")
+        it = replacer.call(iterable, String(i++), it);
+      let key, value;
+      if (Array.isArray(it)) {
+        if (it.length === 2) {
+          key = it[0];
+          value = it[1];
+        } else
+          throw new TypeError(`Expected [key, value] tuple: ${it}`);
+      } else if (it && it instanceof Object) {
+        const keys = Object.keys(it);
+        if (keys.length === 1) {
+          key = keys[0];
+          value = it[key];
+        } else {
+          throw new TypeError(`Expected tuple with one key, not ${keys.length} keys`);
+        }
+      } else {
+        key = it;
+      }
+      pairs.items.push(createPair(key, value, ctx));
+    }
+  return pairs;
+}
+function boolStringify({ value, source }, ctx) {
+  const boolObj = value ? trueTag : falseTag;
+  if (source && boolObj.test.test(source))
+    return source;
+  return value ? ctx.options.trueStr : ctx.options.falseStr;
+}
+function intResolve2(str, offset, radix, { intAsBigInt }) {
+  const sign = str[0];
+  if (sign === "-" || sign === "+")
+    offset += 1;
+  str = str.substring(offset).replace(/_/g, "");
+  if (intAsBigInt) {
+    switch (radix) {
+      case 2:
+        str = `0b${str}`;
+        break;
+      case 8:
+        str = `0o${str}`;
+        break;
+      case 16:
+        str = `0x${str}`;
+        break;
+    }
+    const n = BigInt(str);
+    return sign === "-" ? BigInt(-1) * n : n;
+  }
+  const n = parseInt(str, radix);
+  return sign === "-" ? -1 * n : n;
+}
+function intStringify2(node, radix, prefix) {
+  const { value } = node;
+  if (intIdentify3(value)) {
+    const str = value.toString(radix);
+    return value < 0 ? "-" + prefix + str.substr(1) : prefix + str;
+  }
+  return stringifyNumber(node);
+}
+function parseSexagesimal(str, asBigInt) {
+  const sign = str[0];
+  const parts = sign === "-" || sign === "+" ? str.substring(1) : str;
+  const num = (n) => asBigInt ? BigInt(n) : Number(n);
+  const res = parts.replace(/_/g, "").split(":").reduce((res, p) => res * num(60) + num(p), num(0));
+  return sign === "-" ? num(-1) * res : res;
+}
+function stringifySexagesimal(node) {
+  let { value } = node;
+  let num = (n) => n;
+  if (typeof value === "bigint")
+    num = (n) => BigInt(n);
+  else if (isNaN(value) || !isFinite(value))
+    return stringifyNumber(node);
+  let sign = "";
+  if (value < 0) {
+    sign = "-";
+    value *= num(-1);
+  }
+  const _60 = num(60);
+  const parts = [value % _60];
+  if (value < 60) {
+    parts.unshift(0);
+  } else {
+    value = (value - parts[0]) / _60;
+    parts.unshift(value % _60);
+    if (value >= 60) {
+      value = (value - parts[0]) / _60;
+      parts.unshift(value);
+    }
+  }
+  return sign + parts.map((n) => String(n).padStart(2, "0")).join(":").replace(/000000\d*$/, "");
+}
+function visit2(cst, visitor) {
+  if ("type" in cst && cst.type === "document")
+    cst = { start: cst.start, value: cst.value };
+  _visit(Object.freeze([]), cst, visitor);
+}
+function _visit(path, item, visitor) {
+  let ctrl = visitor(item, path);
+  if (typeof ctrl === "symbol")
+    return ctrl;
+  for (const field of ["key", "value"]) {
+    const token = item[field];
+    if (token && "items" in token) {
+      for (let i = 0;i < token.items.length; ++i) {
+        const ci = _visit(Object.freeze(path.concat([[field, i]])), token.items[i], visitor);
+        if (typeof ci === "number")
+          i = ci - 1;
+        else if (ci === BREAK2)
+          return BREAK2;
+        else if (ci === REMOVE2) {
+          token.items.splice(i, 1);
+          i -= 1;
+        }
+      }
+      if (typeof ctrl === "function" && field === "key")
+        ctrl = ctrl(item, path);
+    }
+  }
+  return typeof ctrl === "function" ? ctrl(item, path) : ctrl;
+}
+var ALIAS, DOC, MAP, PAIR, SCALAR, SEQ, NODE_TYPE, isAlias = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS, isDocument = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC, isMap = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, isPair = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR, isScalar = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, isSeq = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, hasAnchor = (node) => (isScalar(node) || isCollection(node)) && !!node.anchor, BREAK, SKIP, REMOVE, escapeChars, escapeTagName = (tn) => tn.replace(/[!,[\]{}]/g, (ch) => escapeChars[ch]), Alias, isScalarValue = (value) => !value || typeof value !== "function" && typeof value !== "object", Scalar, defaultTagPrefix = "tag:yaml.org,2002:", isEmptyPath = (path) => path == null || typeof path === "object" && !!path[Symbol.iterator]().next().done, Collection, stringifyComment = (str) => str.replace(/^(?!$)(?: $)?/gm, "#"), lineComment = (str, indent, comment) => str.endsWith(`
+`) ? indentComment(comment, indent) : comment.includes(`
+`) ? `
+` + indentComment(comment, indent) : (str.endsWith(" ") ? "" : " ") + comment, FOLD_FLOW = "flow", FOLD_BLOCK = "block", FOLD_QUOTED = "quoted", getFoldOptions = (ctx, isBlock) => ({
+  indentAtStart: isBlock ? ctx.indent.length : ctx.indentAtStart,
+  lineWidth: ctx.options.lineWidth,
+  minContentWidth: ctx.options.minContentWidth
+}), containsDocumentMarker = (str) => /^(%|---|\.\.\.)/m.test(str), blockEndNewlines, MERGE_KEY = "<<", merge2, isMergeKey = (ctx, key) => (merge2.identify(key) || isScalar(key) && (!key.type || key.type === Scalar.PLAIN) && merge2.identify(key.value)) && ctx?.doc.schema.tags.some((tag) => tag.tag === merge2.tag && tag.default), YAMLMap, map, YAMLSeq, seq, string2, nullTag, boolTag, floatNaN, floatExp, float, intIdentify = (value) => typeof value === "bigint" || Number.isInteger(value), intResolve = (str, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str.substring(offset), radix), intOct, int2, intHex, schema, stringifyJSON = ({ value }) => JSON.stringify(value), jsonScalars, jsonError, schema2, binary, pairs, YAMLOMap, omap, trueTag, falseTag, floatNaN2, floatExp2, float2, intIdentify3 = (value) => typeof value === "bigint" || Number.isInteger(value), intBin, intOct2, int22, intHex2, YAMLSet, set, intTime, floatTime, timestamp, schema3, schemas, BREAK2, SKIP2, REMOVE2, hexDigits, tagChars, flowIndicatorChars, invalidAnchorChars;
+var init_index_t9n7g5z9 = __esm(() => {
+  ALIAS = Symbol.for("yaml.alias");
+  DOC = Symbol.for("yaml.document");
+  MAP = Symbol.for("yaml.map");
+  PAIR = Symbol.for("yaml.pair");
+  SCALAR = Symbol.for("yaml.scalar");
+  SEQ = Symbol.for("yaml.seq");
+  NODE_TYPE = Symbol.for("yaml.node.type");
+  BREAK = Symbol("break visit");
+  SKIP = Symbol("skip children");
+  REMOVE = Symbol("remove node");
+  visit.BREAK = BREAK;
+  visit.SKIP = SKIP;
+  visit.REMOVE = REMOVE;
+  visitAsync.BREAK = BREAK;
+  visitAsync.SKIP = SKIP;
+  visitAsync.REMOVE = REMOVE;
+  escapeChars = {
+    "!": "%21",
+    ",": "%2C",
+    "[": "%5B",
+    "]": "%5D",
+    "{": "%7B",
+    "}": "%7D"
+  };
+  Directives.defaultYaml = { explicit: false, version: "1.2" };
+  Directives.defaultTags = { "!!": "tag:yaml.org,2002:" };
+  Alias = class Alias extends NodeBase {
+    constructor(source) {
+      super(ALIAS);
+      this.source = source;
+      Object.defineProperty(this, "tag", {
+        set() {
+          throw new Error("Alias nodes cannot have tags");
+        }
+      });
+    }
+    resolve(doc, ctx) {
+      if (ctx?.maxAliasCount === 0)
+        throw new ReferenceError("Alias resolution is disabled");
+      let nodes;
+      if (ctx?.aliasResolveCache) {
+        nodes = ctx.aliasResolveCache;
+      } else {
+        nodes = [];
+        visit(doc, {
+          Node: (_key, node) => {
+            if (isAlias(node) || hasAnchor(node))
+              nodes.push(node);
+          }
+        });
+        if (ctx)
+          ctx.aliasResolveCache = nodes;
+      }
+      let found = undefined;
+      for (const node of nodes) {
+        if (node === this)
+          break;
+        if (node.anchor === this.source)
+          found = node;
+      }
+      if (found && ctx) {
+        const { anchors, doc, maxAliasCount } = ctx;
+        let data = anchors.get(found);
+        if (!data) {
+          toJS(found, null, ctx);
+          data = anchors.get(found);
+        }
+        if (data?.res === undefined) {
+          const msg = "This should not happen: Alias anchor was not resolved?";
+          throw new ReferenceError(msg);
+        }
+        if (maxAliasCount >= 0) {
+          data.count += 1;
+          if (data.aliasCount === 0)
+            data.aliasCount = getAliasCount(doc, found, anchors);
+          if (data.count * data.aliasCount > maxAliasCount) {
+            const msg = "Excessive alias count indicates a resource exhaustion attack";
+            throw new ReferenceError(msg);
+          }
+        }
+      }
+      return found;
+    }
+    toJSON(_arg, ctx) {
+      if (!ctx)
+        return { source: this.source };
+      const source = this.resolve(ctx.doc, ctx);
+      if (!source) {
+        const msg = `Unresolved alias (the anchor must be set before the alias): ${this.source}`;
+        throw new ReferenceError(msg);
+      }
+      return ctx.anchors.get(source).res;
+    }
+    toString(ctx, _onComment, _onChompKeep) {
+      const src = `*${this.source}`;
+      if (ctx) {
+        anchorIsValid(this.source);
+        if (ctx.options.verifyAliasOrder && !ctx.anchors.has(this.source)) {
+          const msg = `Unresolved alias (the anchor must be set before the alias): ${this.source}`;
+          throw new Error(msg);
+        }
+        if (ctx.implicitKey)
+          return `${src} `;
+      }
+      return src;
+    }
+  };
+  Scalar = class Scalar extends NodeBase {
+    constructor(value) {
+      super(SCALAR);
+      this.value = value;
+    }
+    toJSON(arg, ctx) {
+      return ctx?.keep ? this.value : toJS(this.value, arg, ctx);
+    }
+    toString() {
+      return String(this.value);
+    }
+  };
+  Scalar.BLOCK_FOLDED = "BLOCK_FOLDED";
+  Scalar.BLOCK_LITERAL = "BLOCK_LITERAL";
+  Scalar.PLAIN = "PLAIN";
+  Scalar.QUOTE_DOUBLE = "QUOTE_DOUBLE";
+  Scalar.QUOTE_SINGLE = "QUOTE_SINGLE";
+  Collection = class Collection extends NodeBase {
+    constructor(type, schema) {
+      super(type);
+      Object.defineProperty(this, "schema", {
+        value: schema,
+        configurable: true,
+        enumerable: false,
+        writable: true
+      });
+    }
+    clone(schema) {
+      const copy = Object.create(Object.getPrototypeOf(this), Object.getOwnPropertyDescriptors(this));
+      if (schema)
+        copy.schema = schema;
+      copy.items = copy.items.map((it) => isNode(it) || isPair(it) ? it.clone(schema) : it);
+      if (this.range)
+        copy.range = this.range.slice();
+      return copy;
+    }
+    addIn(path, value) {
+      if (isEmptyPath(path))
+        this.add(value);
+      else {
+        const [key, ...rest] = path;
+        const node = this.get(key, true);
+        if (isCollection(node))
+          node.addIn(rest, value);
+        else if (node === undefined && this.schema)
+          this.set(key, collectionFromPath(this.schema, rest, value));
+        else
+          throw new Error(`Expected YAML collection at ${key}. Remaining path: ${rest}`);
+      }
+    }
+    deleteIn(path) {
+      const [key, ...rest] = path;
+      if (rest.length === 0)
+        return this.delete(key);
+      const node = this.get(key, true);
+      if (isCollection(node))
+        return node.deleteIn(rest);
+      else
+        throw new Error(`Expected YAML collection at ${key}. Remaining path: ${rest}`);
+    }
+    getIn(path, keepScalar) {
+      const [key, ...rest] = path;
+      const node = this.get(key, true);
+      if (rest.length === 0)
+        return !keepScalar && isScalar(node) ? node.value : node;
+      else
+        return isCollection(node) ? node.getIn(rest, keepScalar) : undefined;
+    }
+    hasAllNullValues(allowScalar) {
+      return this.items.every((node) => {
+        if (!isPair(node))
+          return false;
+        const n = node.value;
+        return n == null || allowScalar && isScalar(n) && n.value == null && !n.commentBefore && !n.comment && !n.tag;
+      });
+    }
+    hasIn(path) {
+      const [key, ...rest] = path;
+      if (rest.length === 0)
+        return this.has(key);
+      const node = this.get(key, true);
+      return isCollection(node) ? node.hasIn(rest) : false;
+    }
+    setIn(path, value) {
+      const [key, ...rest] = path;
+      if (rest.length === 0) {
+        this.set(key, value);
+      } else {
+        const node = this.get(key, true);
+        if (isCollection(node))
+          node.setIn(rest, value);
+        else if (node === undefined && this.schema)
+          this.set(key, collectionFromPath(this.schema, rest, value));
+        else
+          throw new Error(`Expected YAML collection at ${key}. Remaining path: ${rest}`);
+      }
+    }
+  };
+  try {
+    blockEndNewlines = new RegExp(`(^|(?<!
+))
++(?!
+|$)`, "g");
+  } catch {
+    blockEndNewlines = /\n+(?!\n|$)/g;
+  }
+  merge2 = {
+    identify: (value) => value === MERGE_KEY || typeof value === "symbol" && value.description === MERGE_KEY,
+    default: "key",
+    tag: "tag:yaml.org,2002:merge",
+    test: /^<<$/,
+    resolve: () => Object.assign(new Scalar(Symbol(MERGE_KEY)), {
+      addToJSMap: addMergeToJSMap
+    }),
+    stringify: () => MERGE_KEY
+  };
+  YAMLMap = class YAMLMap extends Collection {
+    static get tagName() {
+      return "tag:yaml.org,2002:map";
+    }
+    constructor(schema) {
+      super(MAP, schema);
+      this.items = [];
+    }
+    static from(schema, obj, ctx) {
+      const { keepUndefined, replacer } = ctx;
+      const map = new this(schema);
+      const add = (key, value) => {
+        if (typeof replacer === "function")
+          value = replacer.call(obj, key, value);
+        else if (Array.isArray(replacer) && !replacer.includes(key))
+          return;
+        if (value !== undefined || keepUndefined)
+          map.items.push(createPair(key, value, ctx));
+      };
+      if (obj instanceof Map) {
+        for (const [key, value] of obj)
+          add(key, value);
+      } else if (obj && typeof obj === "object") {
+        for (const key of Object.keys(obj))
+          add(key, obj[key]);
+      }
+      if (typeof schema.sortMapEntries === "function") {
+        map.items.sort(schema.sortMapEntries);
+      }
+      return map;
+    }
+    add(pair, overwrite) {
+      let _pair;
+      if (isPair(pair))
+        _pair = pair;
+      else if (!pair || typeof pair !== "object" || !("key" in pair)) {
+        _pair = new Pair(pair, pair?.value);
+      } else
+        _pair = new Pair(pair.key, pair.value);
+      const prev = findPair(this.items, _pair.key);
+      const sortEntries = this.schema?.sortMapEntries;
+      if (prev) {
+        if (!overwrite)
+          throw new Error(`Key ${_pair.key} already set`);
+        if (isScalar(prev.value) && isScalarValue(_pair.value))
+          prev.value.value = _pair.value;
+        else
+          prev.value = _pair.value;
+      } else if (sortEntries) {
+        const i = this.items.findIndex((item) => sortEntries(_pair, item) < 0);
+        if (i === -1)
+          this.items.push(_pair);
+        else
+          this.items.splice(i, 0, _pair);
+      } else {
+        this.items.push(_pair);
+      }
+    }
+    delete(key) {
+      const it = findPair(this.items, key);
+      if (!it)
+        return false;
+      const del = this.items.splice(this.items.indexOf(it), 1);
+      return del.length > 0;
+    }
+    get(key, keepScalar) {
+      const it = findPair(this.items, key);
+      const node = it?.value;
+      return (!keepScalar && isScalar(node) ? node.value : node) ?? undefined;
+    }
+    has(key) {
+      return !!findPair(this.items, key);
+    }
+    set(key, value) {
+      this.add(new Pair(key, value), true);
+    }
+    toJSON(_, ctx, Type) {
+      const map = Type ? new Type : ctx?.mapAsMap ? new Map : {};
+      if (ctx?.onCreate)
+        ctx.onCreate(map);
+      for (const item of this.items)
+        addPairToJSMap(ctx, map, item);
+      return map;
+    }
+    toString(ctx, onComment, onChompKeep) {
+      if (!ctx)
+        return JSON.stringify(this);
+      for (const item of this.items) {
+        if (!isPair(item))
+          throw new Error(`Map items must all be pairs; found ${JSON.stringify(item)} instead`);
+      }
+      if (!ctx.allNullValues && this.hasAllNullValues(false))
+        ctx = Object.assign({}, ctx, { allNullValues: true });
+      return stringifyCollection(this, ctx, {
+        blockItemPrefix: "",
+        flowChars: { start: "{", end: "}" },
+        itemIndent: ctx.indent || "",
+        onChompKeep,
+        onComment
+      });
+    }
+  };
+  map = {
+    collection: "map",
+    default: true,
+    nodeClass: YAMLMap,
+    tag: "tag:yaml.org,2002:map",
+    resolve(map, onError) {
+      if (!isMap(map))
+        onError("Expected a mapping for this tag");
+      return map;
+    },
+    createNode: (schema, obj, ctx) => YAMLMap.from(schema, obj, ctx)
+  };
+  YAMLSeq = class YAMLSeq extends Collection {
+    static get tagName() {
+      return "tag:yaml.org,2002:seq";
+    }
+    constructor(schema) {
+      super(SEQ, schema);
+      this.items = [];
+    }
+    add(value) {
+      this.items.push(value);
+    }
+    delete(key) {
+      const idx = asItemIndex(key);
+      if (typeof idx !== "number")
+        return false;
+      const del = this.items.splice(idx, 1);
+      return del.length > 0;
+    }
+    get(key, keepScalar) {
+      const idx = asItemIndex(key);
+      if (typeof idx !== "number")
+        return;
+      const it = this.items[idx];
+      return !keepScalar && isScalar(it) ? it.value : it;
+    }
+    has(key) {
+      const idx = asItemIndex(key);
+      return typeof idx === "number" && idx < this.items.length;
+    }
+    set(key, value) {
+      const idx = asItemIndex(key);
+      if (typeof idx !== "number")
+        throw new Error(`Expected a valid index, not ${key}.`);
+      const prev = this.items[idx];
+      if (isScalar(prev) && isScalarValue(value))
+        prev.value = value;
+      else
+        this.items[idx] = value;
+    }
+    toJSON(_, ctx) {
+      const seq = [];
+      if (ctx?.onCreate)
+        ctx.onCreate(seq);
+      let i = 0;
+      for (const item of this.items)
+        seq.push(toJS(item, String(i++), ctx));
+      return seq;
+    }
+    toString(ctx, onComment, onChompKeep) {
+      if (!ctx)
+        return JSON.stringify(this);
+      return stringifyCollection(this, ctx, {
+        blockItemPrefix: "- ",
+        flowChars: { start: "[", end: "]" },
+        itemIndent: (ctx.indent || "") + "  ",
+        onChompKeep,
+        onComment
+      });
+    }
+    static from(schema, obj, ctx) {
+      const { replacer } = ctx;
+      const seq = new this(schema);
+      if (obj && Symbol.iterator in Object(obj)) {
+        let i = 0;
+        for (let it of obj) {
+          if (typeof replacer === "function") {
+            const key = obj instanceof Set ? it : String(i++);
+            it = replacer.call(obj, key, it);
+          }
+          seq.items.push(createNode(it, undefined, ctx));
+        }
+      }
+      return seq;
+    }
+  };
+  seq = {
+    collection: "seq",
+    default: true,
+    nodeClass: YAMLSeq,
+    tag: "tag:yaml.org,2002:seq",
+    resolve(seq, onError) {
+      if (!isSeq(seq))
+        onError("Expected a sequence for this tag");
+      return seq;
+    },
+    createNode: (schema, obj, ctx) => YAMLSeq.from(schema, obj, ctx)
+  };
+  string2 = {
+    identify: (value) => typeof value === "string",
+    default: true,
+    tag: "tag:yaml.org,2002:str",
+    resolve: (str) => str,
+    stringify(item, ctx, onComment, onChompKeep) {
+      ctx = Object.assign({ actualString: true }, ctx);
+      return stringifyString(item, ctx, onComment, onChompKeep);
+    }
+  };
+  nullTag = {
+    identify: (value) => value == null,
+    createNode: () => new Scalar(null),
+    default: true,
+    tag: "tag:yaml.org,2002:null",
+    test: /^(?:~|[Nn]ull|NULL)?$/,
+    resolve: () => new Scalar(null),
+    stringify: ({ source }, ctx) => typeof source === "string" && nullTag.test.test(source) ? source : ctx.options.nullStr
+  };
+  boolTag = {
+    identify: (value) => typeof value === "boolean",
+    default: true,
+    tag: "tag:yaml.org,2002:bool",
+    test: /^(?:[Tt]rue|TRUE|[Ff]alse|FALSE)$/,
+    resolve: (str) => new Scalar(str[0] === "t" || str[0] === "T"),
+    stringify({ source, value }, ctx) {
+      if (source && boolTag.test.test(source)) {
+        const sv = source[0] === "t" || source[0] === "T";
+        if (value === sv)
+          return source;
+      }
+      return value ? ctx.options.trueStr : ctx.options.falseStr;
+    }
+  };
+  floatNaN = {
+    identify: (value) => typeof value === "number",
+    default: true,
+    tag: "tag:yaml.org,2002:float",
+    test: /^(?:[-+]?\.(?:inf|Inf|INF)|\.nan|\.NaN|\.NAN)$/,
+    resolve: (str) => str.slice(-3).toLowerCase() === "nan" ? NaN : str[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY,
+    stringify: stringifyNumber
+  };
+  floatExp = {
+    identify: (value) => typeof value === "number",
+    default: true,
+    tag: "tag:yaml.org,2002:float",
+    format: "EXP",
+    test: /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)[eE][-+]?[0-9]+$/,
+    resolve: (str) => parseFloat(str),
+    stringify(node) {
+      const num = Number(node.value);
+      return isFinite(num) ? num.toExponential() : stringifyNumber(node);
+    }
+  };
+  float = {
+    identify: (value) => typeof value === "number",
+    default: true,
+    tag: "tag:yaml.org,2002:float",
+    test: /^[-+]?(?:\.[0-9]+|[0-9]+\.[0-9]*)$/,
+    resolve(str) {
+      const node = new Scalar(parseFloat(str));
+      const dot = str.indexOf(".");
+      if (dot !== -1 && str[str.length - 1] === "0")
+        node.minFractionDigits = str.length - dot - 1;
+      return node;
+    },
+    stringify: stringifyNumber
+  };
+  intOct = {
+    identify: (value) => intIdentify(value) && value >= 0,
+    default: true,
+    tag: "tag:yaml.org,2002:int",
+    format: "OCT",
+    test: /^0o[0-7]+$/,
+    resolve: (str, _onError, opt) => intResolve(str, 2, 8, opt),
+    stringify: (node) => intStringify(node, 8, "0o")
+  };
+  int2 = {
+    identify: intIdentify,
+    default: true,
+    tag: "tag:yaml.org,2002:int",
+    test: /^[-+]?[0-9]+$/,
+    resolve: (str, _onError, opt) => intResolve(str, 0, 10, opt),
+    stringify: stringifyNumber
+  };
+  intHex = {
+    identify: (value) => intIdentify(value) && value >= 0,
+    default: true,
+    tag: "tag:yaml.org,2002:int",
+    format: "HEX",
+    test: /^0x[0-9a-fA-F]+$/,
+    resolve: (str, _onError, opt) => intResolve(str, 2, 16, opt),
+    stringify: (node) => intStringify(node, 16, "0x")
+  };
+  schema = [
+    map,
+    seq,
+    string2,
+    nullTag,
+    boolTag,
+    intOct,
+    int2,
+    intHex,
+    floatNaN,
+    floatExp,
+    float
+  ];
+  jsonScalars = [
+    {
+      identify: (value) => typeof value === "string",
+      default: true,
+      tag: "tag:yaml.org,2002:str",
+      resolve: (str) => str,
+      stringify: stringifyJSON
+    },
+    {
+      identify: (value) => value == null,
+      createNode: () => new Scalar(null),
+      default: true,
+      tag: "tag:yaml.org,2002:null",
+      test: /^null$/,
+      resolve: () => null,
+      stringify: stringifyJSON
+    },
+    {
+      identify: (value) => typeof value === "boolean",
+      default: true,
+      tag: "tag:yaml.org,2002:bool",
+      test: /^true$|^false$/,
+      resolve: (str) => str === "true",
+      stringify: stringifyJSON
+    },
+    {
+      identify: intIdentify2,
+      default: true,
+      tag: "tag:yaml.org,2002:int",
+      test: /^-?(?:0|[1-9][0-9]*)$/,
+      resolve: (str, _onError, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str, 10),
+      stringify: ({ value }) => intIdentify2(value) ? value.toString() : JSON.stringify(value)
+    },
+    {
+      identify: (value) => typeof value === "number",
+      default: true,
+      tag: "tag:yaml.org,2002:float",
+      test: /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]*)?(?:[eE][-+]?[0-9]+)?$/,
+      resolve: (str) => parseFloat(str),
+      stringify: stringifyJSON
+    }
+  ];
+  jsonError = {
+    default: true,
+    tag: "",
+    test: /^/,
+    resolve(str, onError) {
+      onError(`Unresolved plain scalar ${JSON.stringify(str)}`);
+      return str;
+    }
+  };
+  schema2 = [map, seq].concat(jsonScalars, jsonError);
+  binary = {
+    identify: (value) => value instanceof Uint8Array,
+    default: false,
+    tag: "tag:yaml.org,2002:binary",
+    resolve(src, onError) {
+      if (typeof atob === "function") {
+        const str = atob(src.replace(/[\n\r]/g, ""));
+        const buffer = new Uint8Array(str.length);
+        for (let i = 0;i < str.length; ++i)
+          buffer[i] = str.charCodeAt(i);
+        return buffer;
+      } else {
+        onError("This environment does not support reading binary tags; either Buffer or atob is required");
+        return src;
+      }
+    },
+    stringify({ comment, type, value }, ctx, onComment, onChompKeep) {
+      if (!value)
+        return "";
+      const buf = value;
+      let str;
+      if (typeof btoa === "function") {
+        let s = "";
+        for (let i = 0;i < buf.length; ++i)
+          s += String.fromCharCode(buf[i]);
+        str = btoa(s);
+      } else {
+        throw new Error("This environment does not support writing binary tags; either Buffer or btoa is required");
+      }
+      type ?? (type = Scalar.BLOCK_LITERAL);
+      if (type !== Scalar.QUOTE_DOUBLE) {
+        const lineWidth = Math.max(ctx.options.lineWidth - ctx.indent.length, ctx.options.minContentWidth);
+        const n = Math.ceil(str.length / lineWidth);
+        const lines = new Array(n);
+        for (let i = 0, o = 0;i < n; ++i, o += lineWidth) {
+          lines[i] = str.substr(o, lineWidth);
+        }
+        str = lines.join(type === Scalar.BLOCK_LITERAL ? `
+` : " ");
+      }
+      return stringifyString({ comment, type, value: str }, ctx, onComment, onChompKeep);
+    }
+  };
+  pairs = {
+    collection: "seq",
+    default: false,
+    tag: "tag:yaml.org,2002:pairs",
+    resolve: resolvePairs,
+    createNode: createPairs
+  };
+  YAMLOMap = class YAMLOMap extends YAMLSeq {
+    constructor() {
+      super();
+      this.add = YAMLMap.prototype.add.bind(this);
+      this.delete = YAMLMap.prototype.delete.bind(this);
+      this.get = YAMLMap.prototype.get.bind(this);
+      this.has = YAMLMap.prototype.has.bind(this);
+      this.set = YAMLMap.prototype.set.bind(this);
+      this.tag = YAMLOMap.tag;
+    }
+    toJSON(_, ctx) {
+      if (!ctx)
+        return super.toJSON(_);
+      const map = new Map;
+      if (ctx?.onCreate)
+        ctx.onCreate(map);
+      for (const pair of this.items) {
+        let key, value;
+        if (isPair(pair)) {
+          key = toJS(pair.key, "", ctx);
+          value = toJS(pair.value, key, ctx);
+        } else {
+          key = toJS(pair, "", ctx);
+        }
+        if (map.has(key))
+          throw new Error("Ordered maps must not include duplicate keys");
+        map.set(key, value);
+      }
+      return map;
+    }
+    static from(schema, iterable, ctx) {
+      const pairs = createPairs(schema, iterable, ctx);
+      const omap = new this;
+      omap.items = pairs.items;
+      return omap;
+    }
+  };
+  YAMLOMap.tag = "tag:yaml.org,2002:omap";
+  omap = {
+    collection: "seq",
+    identify: (value) => value instanceof Map,
+    nodeClass: YAMLOMap,
+    default: false,
+    tag: "tag:yaml.org,2002:omap",
+    resolve(seq, onError) {
+      const pairs = resolvePairs(seq, onError);
+      const seenKeys = [];
+      for (const { key } of pairs.items) {
+        if (isScalar(key)) {
+          if (seenKeys.includes(key.value)) {
+            onError(`Ordered maps must not include duplicate keys: ${key.value}`);
+          } else {
+            seenKeys.push(key.value);
+          }
+        }
+      }
+      return Object.assign(new YAMLOMap, pairs);
+    },
+    createNode: (schema, iterable, ctx) => YAMLOMap.from(schema, iterable, ctx)
+  };
+  trueTag = {
+    identify: (value) => value === true,
+    default: true,
+    tag: "tag:yaml.org,2002:bool",
+    test: /^(?:Y|y|[Yy]es|YES|[Tt]rue|TRUE|[Oo]n|ON)$/,
+    resolve: () => new Scalar(true),
+    stringify: boolStringify
+  };
+  falseTag = {
+    identify: (value) => value === false,
+    default: true,
+    tag: "tag:yaml.org,2002:bool",
+    test: /^(?:N|n|[Nn]o|NO|[Ff]alse|FALSE|[Oo]ff|OFF)$/,
+    resolve: () => new Scalar(false),
+    stringify: boolStringify
+  };
+  floatNaN2 = {
+    identify: (value) => typeof value === "number",
+    default: true,
+    tag: "tag:yaml.org,2002:float",
+    test: /^(?:[-+]?\.(?:inf|Inf|INF)|\.nan|\.NaN|\.NAN)$/,
+    resolve: (str) => str.slice(-3).toLowerCase() === "nan" ? NaN : str[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY,
+    stringify: stringifyNumber
+  };
+  floatExp2 = {
+    identify: (value) => typeof value === "number",
+    default: true,
+    tag: "tag:yaml.org,2002:float",
+    format: "EXP",
+    test: /^[-+]?(?:[0-9][0-9_]*)?(?:\.[0-9_]*)?[eE][-+]?[0-9]+$/,
+    resolve: (str) => parseFloat(str.replace(/_/g, "")),
+    stringify(node) {
+      const num = Number(node.value);
+      return isFinite(num) ? num.toExponential() : stringifyNumber(node);
+    }
+  };
+  float2 = {
+    identify: (value) => typeof value === "number",
+    default: true,
+    tag: "tag:yaml.org,2002:float",
+    test: /^[-+]?(?:[0-9][0-9_]*)?\.[0-9_]*$/,
+    resolve(str) {
+      const node = new Scalar(parseFloat(str.replace(/_/g, "")));
+      const dot = str.indexOf(".");
+      if (dot !== -1) {
+        const f = str.substring(dot + 1).replace(/_/g, "");
+        if (f[f.length - 1] === "0")
+          node.minFractionDigits = f.length;
+      }
+      return node;
+    },
+    stringify: stringifyNumber
+  };
+  intBin = {
+    identify: intIdentify3,
+    default: true,
+    tag: "tag:yaml.org,2002:int",
+    format: "BIN",
+    test: /^[-+]?0b[0-1_]+$/,
+    resolve: (str, _onError, opt) => intResolve2(str, 2, 2, opt),
+    stringify: (node) => intStringify2(node, 2, "0b")
+  };
+  intOct2 = {
+    identify: intIdentify3,
+    default: true,
+    tag: "tag:yaml.org,2002:int",
+    format: "OCT",
+    test: /^[-+]?0[0-7_]+$/,
+    resolve: (str, _onError, opt) => intResolve2(str, 1, 8, opt),
+    stringify: (node) => intStringify2(node, 8, "0")
+  };
+  int22 = {
+    identify: intIdentify3,
+    default: true,
+    tag: "tag:yaml.org,2002:int",
+    test: /^[-+]?[0-9][0-9_]*$/,
+    resolve: (str, _onError, opt) => intResolve2(str, 0, 10, opt),
+    stringify: stringifyNumber
+  };
+  intHex2 = {
+    identify: intIdentify3,
+    default: true,
+    tag: "tag:yaml.org,2002:int",
+    format: "HEX",
+    test: /^[-+]?0x[0-9a-fA-F_]+$/,
+    resolve: (str, _onError, opt) => intResolve2(str, 2, 16, opt),
+    stringify: (node) => intStringify2(node, 16, "0x")
+  };
+  YAMLSet = class YAMLSet extends YAMLMap {
+    constructor(schema) {
+      super(schema);
+      this.tag = YAMLSet.tag;
+    }
+    add(key) {
+      let pair;
+      if (isPair(key))
+        pair = key;
+      else if (key && typeof key === "object" && "key" in key && "value" in key && key.value === null)
+        pair = new Pair(key.key, null);
+      else
+        pair = new Pair(key, null);
+      const prev = findPair(this.items, pair.key);
+      if (!prev)
+        this.items.push(pair);
+    }
+    get(key, keepPair) {
+      const pair = findPair(this.items, key);
+      return !keepPair && isPair(pair) ? isScalar(pair.key) ? pair.key.value : pair.key : pair;
+    }
+    set(key, value) {
+      if (typeof value !== "boolean")
+        throw new Error(`Expected boolean value for set(key, value) in a YAML set, not ${typeof value}`);
+      const prev = findPair(this.items, key);
+      if (prev && !value) {
+        this.items.splice(this.items.indexOf(prev), 1);
+      } else if (!prev && value) {
+        this.items.push(new Pair(key));
+      }
+    }
+    toJSON(_, ctx) {
+      return super.toJSON(_, ctx, Set);
+    }
+    toString(ctx, onComment, onChompKeep) {
+      if (!ctx)
+        return JSON.stringify(this);
+      if (this.hasAllNullValues(true))
+        return super.toString(Object.assign({}, ctx, { allNullValues: true }), onComment, onChompKeep);
+      else
+        throw new Error("Set items must all have null values");
+    }
+    static from(schema, iterable, ctx) {
+      const { replacer } = ctx;
+      const set = new this(schema);
+      if (iterable && Symbol.iterator in Object(iterable))
+        for (let value of iterable) {
+          if (typeof replacer === "function")
+            value = replacer.call(iterable, value, value);
+          set.items.push(createPair(value, null, ctx));
+        }
+      return set;
+    }
+  };
+  YAMLSet.tag = "tag:yaml.org,2002:set";
+  set = {
+    collection: "map",
+    identify: (value) => value instanceof Set,
+    nodeClass: YAMLSet,
+    default: false,
+    tag: "tag:yaml.org,2002:set",
+    createNode: (schema, iterable, ctx) => YAMLSet.from(schema, iterable, ctx),
+    resolve(map, onError) {
+      if (isMap(map)) {
+        if (map.hasAllNullValues(true))
+          return Object.assign(new YAMLSet, map);
+        else
+          onError("Set items must all have null values");
+      } else
+        onError("Expected a mapping for this tag");
+      return map;
+    }
+  };
+  intTime = {
+    identify: (value) => typeof value === "bigint" || Number.isInteger(value),
+    default: true,
+    tag: "tag:yaml.org,2002:int",
+    format: "TIME",
+    test: /^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+$/,
+    resolve: (str, _onError, { intAsBigInt }) => parseSexagesimal(str, intAsBigInt),
+    stringify: stringifySexagesimal
+  };
+  floatTime = {
+    identify: (value) => typeof value === "number",
+    default: true,
+    tag: "tag:yaml.org,2002:float",
+    format: "TIME",
+    test: /^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*$/,
+    resolve: (str) => parseSexagesimal(str, false),
+    stringify: stringifySexagesimal
+  };
+  timestamp = {
+    identify: (value) => value instanceof Date,
+    default: true,
+    tag: "tag:yaml.org,2002:timestamp",
+    test: RegExp("^([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})" + "(?:" + "(?:t|T|[ \\t]+)" + "([0-9]{1,2}):([0-9]{1,2}):([0-9]{1,2}(\\.[0-9]+)?)" + "(?:[ \\t]*(Z|[-+][012]?[0-9](?::[0-9]{2})?))?" + ")?$"),
+    resolve(str) {
+      const match = str.match(timestamp.test);
+      if (!match)
+        throw new Error("!!timestamp expects a date, starting with yyyy-mm-dd");
+      const [, year, month, day, hour, minute, second] = match.map(Number);
+      const millisec = match[7] ? Number((match[7] + "00").substr(1, 3)) : 0;
+      let date = Date.UTC(year, month - 1, day, hour || 0, minute || 0, second || 0, millisec);
+      const tz = match[8];
+      if (tz && tz !== "Z") {
+        let d = parseSexagesimal(tz, false);
+        if (Math.abs(d) < 30)
+          d *= 60;
+        date -= 60000 * d;
+      }
+      return new Date(date);
+    },
+    stringify: ({ value }) => value?.toISOString().replace(/(T00:00:00)?\.000Z$/, "") ?? ""
+  };
+  schema3 = [
+    map,
+    seq,
+    string2,
+    nullTag,
+    trueTag,
+    falseTag,
+    intBin,
+    intOct2,
+    int22,
+    intHex2,
+    floatNaN2,
+    floatExp2,
+    float2,
+    binary,
+    merge2,
+    omap,
+    pairs,
+    set,
+    intTime,
+    floatTime,
+    timestamp
+  ];
+  schemas = new Map([
+    ["core", schema],
+    ["failsafe", [map, seq, string2]],
+    ["json", schema2],
+    ["yaml11", schema3],
+    ["yaml-1.1", schema3]
+  ]);
+  BREAK2 = Symbol("break visit");
+  SKIP2 = Symbol("skip children");
+  REMOVE2 = Symbol("remove item");
+  visit2.BREAK = BREAK2;
+  visit2.SKIP = SKIP2;
+  visit2.REMOVE = REMOVE2;
+  visit2.itemAtPath = (cst, path) => {
+    let item = cst;
+    for (const [field, index] of path) {
+      const tok = item?.[field];
+      if (tok && "items" in tok) {
+        item = tok.items[index];
+      } else
+        return;
+    }
+    return item;
+  };
+  visit2.parentCollection = (cst, path) => {
+    const parent = visit2.itemAtPath(cst, path.slice(0, -1));
+    const field = path[path.length - 1][0];
+    const coll = parent?.[field];
+    if (coll && "items" in coll)
+      return coll;
+    throw new Error("Parent collection not found");
+  };
+  hexDigits = new Set("0123456789ABCDEFabcdef");
+  tagChars = new Set("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-#;/?:@&=+$_.!~*'()");
+  flowIndicatorChars = new Set(",[]{}");
+  invalidAnchorChars = new Set(` ,[]{}
+\r	`);
+});
+
 // packages/engine/dist/domains/workflow/index.js
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 var invocation, MAX_OUTPUT_BYTES, REFLOG_DISABLED, REFLOG_ENABLED, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
 var init_workflow = __esm(() => {
-  init_index_54t9bzdg();
-  init_index_vexvgz21();
-  init_index_p6d43367();
-  init_index_57ybj0tk();
-  init_index_asvd6pp3();
-  init_index_bq9twt04();
+  init_index_pnac9bwv();
+  init_index_526tdpyn();
+  init_index_s0y6949e();
+  init_index_h96115vm();
+  init_index_9qkrhwen();
+  init_index_694hs7a4();
+  init_index_t9n7g5z9();
+  init_index_yd0fky9w();
   invocation = new AsyncLocalStorage3;
   MAX_OUTPUT_BYTES = 1024 * 1024;
   REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);

@@ -1,6 +1,6 @@
 {
   "name": "morning-star",
-  "version": "6.6.0",
+  "version": "7.0.0-rc.1",
   "description": "Morning Star — harness engineering workflow platform: TS Harness Workflow Engine, shipped as an Agent Plugin",
   "private": true,
   "type": "module",
@@ -49,7 +49,7 @@
   },
   "packageManager": "bun@1.4.4",
   "dependencies": {
-    "@mstar-harness/engine": "^6.6.0"
+    "@mstar-harness/engine": "^7.0.0-rc.1"
   },
   "devDependencies": {
     "@oh-my-pi/pi-coding-agent": "^19.8.14",

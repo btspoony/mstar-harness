@@ -6,6 +6,77 @@
 
 ## [Unreleased]
 
+## [7.0.0-rc.1] - 2026-12-27
+
+### Breaking
+
+- **协作库 schema v14 干净切换。** `DECLARED_COLLABORATION_SCHEMA_VERSION` 推进到 `14`；`collaboration-lightweight-remote` 迁移删除 `remote_outbox`、`remote_outbox_receipts`、`remote_outbox_batches`、`sync_runs` 与 `sync_cursor`，移除 `remote_bindings.journal_issue_id`/`writer_id`、`issue_moves.payload_digest` 与 `issue_sync_state.last_kind_label`，按 provider 判别重建 `repository_binding` 的 Linear/GitHub 列，并为 `milestones` 增加可空的 `provider`/`external_id`/`url` 缓存列。
+- **远程 outbox 与迁移仪式退休。** 移除 `store-remote-outbox.ts`、全部 `outbox-*` 动词、`migrate-export`、`remote migrate-admit|migrate-dispatch|migrate-receipt`、`remote adopt-issue`、SHA-256 评论链 journal 与十步迁移流程，不保留兼容别名。`remote` 模式仅保留 `status|bind|observe` 作为只读观察缓存；业务写操作以 `collaboration.mode-unavailable` 拒绝。
+- **轻量化 GitHub + Linear issue-sync。** `mstar issue-sync pending|apply|ingest` 通过单例 provider binding 同时支持 `github` 与 `linear`：`pending [--bundle <bundle.tar.gz>]` 生成一步式人类可读 `create|update|close` payload，末行为 `<!-- mstar:issue id=<id> [bundle=<uri> sha256=<hex>] -->` 并可附带 Portable Artifact Bundle 指针；`apply --results` 记录 `confirmed|refused|ambiguous` 宿主回执；`ingest --records` 将原生 issue 与 milestone 导入本地只读缓存（`mstar issue list`、`mstar milestone list`、`mstar view` `/api/issues` + `/api/milestones`），按 marker 关联本地 issue，报告内容漂移但不改写本地内容。不再保留 run lease、`--adopt`/`--release`/`--take-run` 或 `.mstarc [linear]` 前置条件。
+- **provider 判别绑定与宿主 I/O 边界。** `mstar store collaboration bind` 支持 Linear `--workspace-id/--team-id/--project-id` 或 GitHub `--owner/--repo/--repository-id/--audience-policy` 参数；不同 provider 或 scope 重绑以 `linear.rebind-refused` 拒绝。engine 与 CLI 保持零网络访问、零凭据；所有 GitHub/Linear 读写均由宿主执行。
+- **文档、skills 与真实联调。** 更新 `skills/mstar-collaboration/**`、`docs/commands.md`、协作架构规范、迁移指南与 MCP issue-sync 描述；新增架构决策记录，并在 GitHub（`#1461`，已关闭）与 Linear（`DEV-283`，已取消）各完成一条带 marker 与 bundle 指针的真实 smoke issue，随后经本地缓存 ingest 与 `mstar view` 回读验证。
+
+### Added
+
+- 新增 `mstar audit drift`：只读挖掘 Steering Memo、重复问题记录和可选的运维人员提供的 PR 发现，按根因聚类，输出跨来源的多次发生候选及预防载体，并附带原因跳过证据不足的聚类。
+- 为 `mstar pr checks` 新增可重复的 `--bot-check` 结算：分别报告每个机器人的状态和汇总结果；未配置必需检查时，明确返回 `requiredCi: none` 诊断，不再暗示必需 CI 已通过。
+- 为 `mstar verify packet` 新增盲包守卫：出现既有结论或评分标记时，以 `verify.packet-contaminated` 拒绝并给出可执行的恢复方式；观察内容缺少测试输出证据时，仅给出不阻断的提示。
+- 新增仅限 CLI 的 `mstar skill-draft generate` 与 `mstar skill-draft promote`，基于显式提供的 Markdown/文本或导出的 JSONL 样本离线生成经人工审查的 skill 草稿；支持脱敏、自动 skill lint 与预算检查，显式晋升时不修改宿主配置、不自动挂载。
+- 新增 Prompt-to-Skill 方法参考，覆盖独立复用阈值、操作流程、人工审查清单及与 Skill Purpose Test 一致的晋升条件，并从 `mstar-skill-authoring` 链接。
+- 新增 **`@mstar-harness/engine/artifact`** 与 `mstar artifact pack|verify|unpack`，提供离线、不可变、自动脱敏的可移植产物包（`mstar-artifact/1`），支持目录与 `.tar.gz` 两种格式，零 `store.db` 访问、零网络 I/O。
+- 新增 fail-closed 的产物包校验与安全解包，覆盖文件篡改、大小或哈希不符、未列文件、symlink、路径逃逸、不安全归档与盲测污染，并给出可操作的恢复步骤。
+- 新增 `--role blind-verifier` 机械剔除 diff、patch、源码文件、QC 报告、PM 验收与任务报告并记录到 `strippedEntries[]`，同时使用 kernel `redactSecrets` 脱敏并记录 `redacted: true`。
+- 新增 `artifact` 命令族（`artifact.pack`、`artifact.verify`、`artifact.unpack`），归属 skill 为 `mstar-artifacts`；仅在维护 MCP profile（`mstar mcp --profile full`）发布，默认 runtime MCP 工具列表与 schema 保持不变。
+- 新增宿主无关 Git Hooks（`pre-commit` / `pre-push`）：通过仓库级 `core.hooksPath` 安装到 `.mstar/hooks/`，拦截默认分支提交、暂存修改 locked paths（`.mstar/locked-paths.json` / `MSTAR_LOCKED_PATHS`）以及推送到默认分支，并输出原因与恢复方式；保留并串联既有 hooks 路径而非覆盖，支持 `mstar setup --check` / `mstar setup --uninstall-hooks`，并支持 `MSTAR_GIT_HOOKS=off`、`MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1`、`MSTAR_ALLOW_DEFAULT_BRANCH_PUSH=1` 逃生开关。
+- 新增 `mstar setup`：探测 Git 根目录、已安装宿主（`omp`/`agy`/`codex`/`dsh`）与 `.mstar/`/`.mstarc`/`.gitignore` 就绪状态并输出结构化报告；支持 `--level core|full`（默认 `core`）、`--hooks` / `--no-hooks`、`--ci`、`--dry-run`、`--uninstall-hooks`，且不写入全局宿主配置。
+- 误调 `mstar plan complete` 时返回明确提示，指向 `mstar plan done` 并附带帮助入口与恢复命令。
+- 修复 standalone ad-hoc `mstar verify`：更新 `prototype_file` / `--prototype-revision` 时同步 `manifest.json` 与 `digest.md` 的 `prototype_revision`（保留 plan-backed 冲突保护）；`digest.md` 的 `goal_contract` 行改为有界摘要并附 plan/manifest 指针；顶层 ad-hoc steering memo 恢复命令不再包含 `--plan ad-hoc`。
+- 在 `skills/orche/references/anchor-prepare.md`、`skills/mgr/SKILL.md`、`skills/mstar-roles/references/prototyper.md` 新增原型预检护栏：最多 1 轮修复上限（`p1` 加最多一轮可选 `p2`）、blocking 与 cosmetic-advisory 分级门禁，以及轻量单文件原型范围与体量准则。
+- 新增统一的**工作台顶栏模式分段**（`审查与产物 | Issues | Milestones`）与懒加载、只读的 Issues 和 Milestones 面板，由 `GET /api/issues`、`GET /api/issues/<id>` 与 `GET /api/milestones` 提供数据：支持筛选、Issue 详情与只读 CLI 命令复制，非 GET 方法被拒绝，且不打开也不创建 `store.db`。
+- 强制执行 **OD-004**：`--target`、`--file`、`--bundle` 与 `/p/...` deeplink 范围从不加载 Issues 与 Milestones（能力关闭、路由以 `view.scope-issues-disabled` 拒绝、前端隐藏入口且零请求）。
+- 新增 `mstar view serve --embed=sidebar|panel` 紧凑嵌入界面，继承宿主主题与语言（`?theme=light|dark`、`?lang=zh|en`），支持一键弹出到 `?full=1`，切换标签、主题、语言时不重载原型，且全部视图资源保持离线纯净。
+- 新增 `mstar view serve --frame-ancestors <origins>`，接受显式 `'self'` 或同站来源白名单（精确主机或回环别名；使用 `--trust-proxy` 时在请求时按转发后的公共 origin 校验）；`*`、非法与跨站条目以可操作恢复步骤拒绝（跨站祖先无法发送 `SameSite=Lax` 会话 cookie），`--embed` 默认 `'self'`，两者都未设置时保持 `'none'`，白名单作用于外层 HTML 与嵌套沙箱帧（沙箱保持 `sandbox allow-scripts` 与 `'self'`），静态资源保持 `frame-ancestors 'none'`。
+- 新增 `mstar view serve --bundle <path>`（无需 harness 目录），以 fail-closed 方式校验可移植产物包，安全解包到临时目录并在关闭时清理，强制只读，并通过 `GET /api/bundle` 暴露 manifest；同时新增 **Artifact Bundle Inspector** 界面，区分 `owner-full` 与 `blind-verifier` 并以 `Stripped for blindness` 标记被剔除条目。
+- Issue 列表在单次分页查询中读取 provider，嵌入 Pop-out 携带当前主题与语言，bundle CLI 片段将显示名与命令路径分离，未暴露路径时使用诚实占位符。
+- 在 `docs/commands.md` 中补充新的 `view serve` 参数、只读协作路由与 `available: false` 降级说明。
+
+### Changed
+
+- 将 `@deepseek-ai/dsh-*` peer 与 devDependency 通道从 `0.3.0-rc.3` 升到 `0.4.0-rc.1`，根 `package.json` 的 `@deepseek-ai/dsh-client-ui-plugin-manager` override 同步到 `0.4.0-rc.1`；cordis 迁到 rc.1 cohort 的 `~4.3.0` peer 范围，schemastery 迁到 `^3.21.0`，与 `dsh-*@0.4.0-rc.1` 的声明一致。
+- `dsh-llm-fallbacks` 两处 pin（`packages/dsh` devDependency 与 CLI `mstar.dshLlmFallbacks`）升到 `0.10.0`；其 peer 接受 `^0.4.0-rc.1`（同时保留 `^0.3.0-rc.3` 兼容上一版本线），本包消费的结构化服务面未变。
+- 0.4 适配：将 `MessageSourceMap` 声明改到 `@deepseek-ai/dsh-llm/types`，测试假 `agents` registry 的 seam 从 `register` 更名为 `enter`，并修复安装 e2e 中既有的 `Bun.spawnSync` 探测类型错误。已删除的 workflow/ralph 工具与包、`AgentFactory.start()`、`session.search`、subagent `outputSchema`、system-prompt `Config` 可变性、compaction/ptc-runtime 与 preset delegation 改动均未触达本包消费的 seam。
+- 收紧 `mstar.review/v1` 发现项校验：引入封闭小写 **`PR_REVIEW_CATEGORIES`** 枚举（`bug`、`security`、`perf`、`tests`、`tech-debt`、`migration`、`dx`、`docs`），并导出 **`normalizePrReviewCategory`** 在 `synthesizeReview` 中归一化常见别名。
+- 为 `mstar.review/v1` 新增 **`coverage_notes`** 与 **`truncated_scopes`** 专用字段，对带 `category` 的发现项强制要求仓库相对路径 **`file_path`**，并导出 **`extractFilePathFromEvidence`** 在 `synthesizeReview` 中进行无副作用回填。
+- 扩展 **`prReviewSeatPrompt`** 与 `review.seat-prompt`，新增可选 `--pr-intent` 与 `--prior-findings` 透传（以不可信数据围栏包裹并中和闭合标签），并使 Stage 2 输出契约对齐分类枚举、噪声上限（`may-fix + nit <= 5`）、分阶段开关处理与覆盖说明分流。
+- 为实现与审查人员新增共享的**安全工程**参考，涵盖执行 sink 隔离、失败关闭、信任边界、匹配部署形态的防护及残余风险。
+- 在 QC 检查清单、审计指引和 PR 审查安全席位提示中加入精简引用，避免装饰性的安全修复。
+- **刷新 README 双语对与安装指南：** `README.md` 与 `README_CN.md` 简要覆盖 `@mstar-harness/cli setup` 与 Git hooks、技能 `core`（18 个技能）与 `--level full`（46 个技能目录）分层、`mstar view` 的 `--embed`/`--frame-ancestors`/`--bundle` 与只读 Issues/Milestones 面板、v14 `mstar issue-sync` 及只读 `remote` 观测缓存、默认五家族 MCP profile 与 `--profile full`，以及 `mstar artifact`、`mstar audit drift`、`mstar skill-draft` 入口指引。`INSTALL.md` 补充 `@mstar-harness/cli setup` 就绪报告、参数、hook 串联与逃生开关、卸载、`init --level core|full` 及 MCP 工具 profile 说明。
+- **刷新 dsh README 双语对：** `packages/dsh/README.md` 与 `README.zh.md` 更新为内嵌 `mstar view serve --embed=sidebar` 的薄 iframe 壳（不再把已退役的本地面板视图描述为现状）、单一完整的 `harness-skills/` 镜像（包含全部 46 个技能目录，dsh 上无 `harness-skills-full/` 拆分）、默认 `runtime` MCP profile 与 `--profile full` 的差异，并重新记录 `README.i18n.yaml` 哈希。
+- **更新命令与运行时参考：** `docs/commands.md` 和 `docs/runtime-reference.md` 记录 `@mstar-harness/cli setup`、`mstar audit drift`、支持可重复 `--bot-check` 及 `requiredCi: none` 诊断的 `mstar pr checks`、`mstar verify packet` 盲包守卫（`verify.packet-contaminated` 拒绝与缺少测试输出的提示）、`mstar artifact pack|verify|unpack`、`mstar skill-draft generate|promote`、`mstar issue-sync`、`mstar view serve` embed/bundle 参数、技能 `core`/`full` 分层及共享的安全工程参考。
+- **对齐现状规范与迁移指南：** `docs/specs/architecture/**`、`docs/specs/README.md`、`docs/migration-6.0.md`、`CONCEPTS.md` 及 `docs/knowledge/**` 中的现状示例更新为按 provider 区分的 GitHub/Linear 绑定、`remote` 模式仅作已校验只读观测缓存、默认五家族 MCP profile、`mstar view` 作为唯一 UI，以及 setup Git hooks；不再把已退役的 `mstar dashboard`、`@mstar-harness/ui`、remote outbox 与 `migrate-export`、`store-remote-outbox.ts` 和旧版 20 工具 / 94 命令 id 默认 MCP 列表描述为现状，`docs/adr/` 历史记录保持不变。
+- 以引擎渲染的 **Gate Card V1** 布局替换旧版纵向 PR 评审正文：由 `renderReviewMarkdown(review, options?)` 输出 `## <emoji> Verdict: \`<token>\` · <score> / 100`、可选的 `Round N · \`<sha7>\` · Gate <floor>` 元数据行、居中单行四列严重度统计表（非零计数加粗）、内联 `summary_md`，以及始终存在的 `### Findings` 段落（`#### <emoji> <location> — <title>` 下的 `Why`/`Fix` 块与空发现项文案）。
+- 从 `@mstar-harness/engine/review-qc` 导出 `RenderReviewMarkdownOptions`、`renderVerdictHead`、`renderTallyTable`、`renderFindingBlock` 以及 `renderReviewMarkdown(review, options?)`，并将 `REVIEW_EMOJI.nit` 改为 `⚪`（`\u26AA`）。
+- 为 `MstarReviewFinding` 新增可选 `fix?: string` 字段（纳入封闭信封键集，校验错误码 `review.invalid-fix`，经 `synthesizeReview` 透传，且仅在非空时渲染 `- **Fix**:`）；`validateFindingDoc({ prVariant: true })` 行为保持不变。
+- 保持 `mstar pr checks` 对 Gate Card V1 正文的解析与结算兼容（`parseBotReviewComment` / `evaluatePrChecks`）；`mstar-inspector` 发布代码可通过导出的渲染器、`fix` 字段与 `⚪` nit 表情适配新布局。
+- 默认 `mstar mcp` runtime profile 收口为五个核心控制面族 —— `status`、`plan`、`verify`、`view` 与 `schema`（23 个命令 id），仅发布 `mstar_status`、`mstar_plan`、`mstar_verify`、`mstar_view` 与 `mstar_schema`；`mstar_store` 不发布。
+- 其余全部 MCP 发布命令族与维护 action（`workflow.*`、`session.*`、`iteration.*`、`worktree.*`、`issue.*`、`milestone.*`、`sdd.*`、`audit.*`、`lint`、`roles.*`、`review.*`、`pr.*`、`harness.*`、`doctor`、`host.*`、`persist.*`、`issue-sync.*`、`artifact.*` 及 `plan.findings-cleanup`）移入 `mstar mcp --profile full`，完整 23 个工具的 MCP 目录保持不变；干净切换、不保留兼容别名，CLI 命令面 100% 不变。
+- 隐藏调用保持可操作：同族隐藏 action 以 `<id>.profile-hidden` 拒绝并指向 `mstar mcp --profile full`；整族隐藏工具名调用返回指向 `mstar mcp --profile full` 的传输错误；仅 CLI 的 store 族返回 CLI 恢复路径与 `mstar schema --family store`；`mstar_schema` 标注隐藏成员 `profile: "full"`、仅 CLI 成员 `transport: "cli"`。
+- 真实 stdio `tools/list` 实测：默认 runtime 从 20 个工具 / 30,608 JSON schema 字节降至 5 个工具 / 9,986 字节（-67.4%），`--profile full` 保持 23 个工具 / 33,812 字节。
+- 同步更新运行时参考、命令参考、架构规范、架构模式知识笔记、安装指南与架构决策记录。
+- 将设计系统源迁至仓库级 `design-system/`（`tokens.css`、`prototype.html`、`snapshot.json`、`snapshot.ts`、`prototype-baseline.ts`）；`mstar view` 从 `design-system/tokens.css` 构建 CSS，并由 `bun run design-system:snapshot:write` / `bun run design-system:snapshot:check` 取代原包内脚本。
+- 干净移除 `@mstar-harness/ui`（`packages/ui/`）与 `mstar dashboard` 命令、服务、旧 web 客户端、构建脚本、注册项、`./dashboard` 导出、发布面与 CI job（`test-ui`、`test-cli-web`），不保留兼容别名；`mstar view serve` 成为唯一界面，其只读 `/api/issues`、`/api/issues/<id>` 与 `/api/milestones` 路由经 `packages/engine/src/application/collaboration-view.ts` 读取。
+- 将 DSH 右侧栏面板替换为薄 iframe 壳：宿主 `mstar/viewMount` 解析会话工作区，并以校验后的 frame origin 与宿主语言启动或复用 `mstar view serve --embed=sidebar`；客户端渲染带 `theme`/`lang` 查询透传的 iframe、`?full=1` 弹出链接，以及工作台不可用时的明确恢复引导与重试。
+- 从 CLI 与 DSH 包移除 `@mstar-harness/ui`（CLI 同时移除其 React/React DOM 依赖，DSH 保留薄 iframe 壳所需的 React），并删除旧面板通道（`panelSnapshot`、`dashboardView`、milestone 写入）；`packages/dsh/src/gates/**` 保持不变。
+- 更新 README、README_CN、运行时参考、架构规范、DSH README 语言对与 CLI task-family 索引，去除 dashboard 引用并指向 `mstar view`，同时以架构决策记录记下单 UI 决策。
+- 新增 **core/full 技能分层**：默认 `core` 暴露九个核心 `mstar` 入口/高信号技能及全部九个精选伴随技能，`--level full` 暴露全部 `mstar-*` 主题技能；仅 full 提供的技能仍保留在包内，可按路径读取。
+- 保护全部九个伴随技能（`bro`、`grill-me`、`ketchup`、`reframe`、`sharpen`、`teach`、`technical-writing`、`unslop`、`why`），两个层级均保留；不删除、不重命名、不从分发中移除任何伴随技能。
+- 有界单问题及单模块低风险修复默认采用 **轻量 `mstar-core` 验证**（Goal Contract、锁定的失败契约测试、快速的只读独立 verifier），不强制阻断 dual-seat QC；多任务、跨域、高风险及安全敏感计划默认保留完整 dual-seat QC：经 `mstar review seats --dual "<owner>: <reason>"` 运行 `qc-specialist` + `qc-specialist-2`；其他非 expanded/PR-bot 感知流遵循 `mstar review seats` 规则。
+- 修复 `mstar lint --type plan` 的未知 frontmatter 字段诊断：列出准确的可用计划字段，并给出可执行的恢复操作。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.0.0-rc.1**。
+
 ## [6.6.0] - 2026-12-26
 
 ### Added
