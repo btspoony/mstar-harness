@@ -2,18 +2,18 @@
  * Offline view asset generator — `bun run packages/cli/web-view/build.ts`.
  *
  * Bundles `app.ts` into one self-contained browser script, pairs it with
- * `index.html`, `packages/ui/src/styles/tokens.css`, and `styles.css`, and writes
+ * `index.html`, `design-system/tokens.css`, and `styles.css`, and writes
  * them as escaped string constants to the gitignored `assets.generated.ts` module
  * beside `packages/commands/src/view/server.ts`.
  * No remote URLs, CDNs or fonts are allowed in any emitted asset.
- * see packages/ui/src/styles/tokens.css
+ * see design-system/tokens.css
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const webViewDir = path.dirname(fileURLToPath(import.meta.url));
-const tokensPath = path.resolve(webViewDir, "../../ui/src/styles/tokens.css");
+const tokensPath = path.resolve(webViewDir, "../../../design-system/tokens.css");
 const outPath = path.resolve(webViewDir, "../../commands/src/view/assets.generated.ts");
 
 /** Escape non-ASCII UTF-16 code units as \uXXXX so the emitted module stays pure ASCII. */

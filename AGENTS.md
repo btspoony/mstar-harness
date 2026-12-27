@@ -52,7 +52,7 @@ A merge that landed without authorization is fixed forward in a follow-up PR —
 | Workflow engine | `packages/engine/` |
 | CLI and install/link adapters | `packages/cli/`; follow its local `AGENTS.md` |
 | Host plugins | `packages/opencode-v2/`, `packages/dsh/`, `packages/omp/`; follow their local `AGENTS.md` files |
-| UI and design system | `packages/ui/`; the design is `design-system/prototype.html`, and root `DESIGN.md` summarizes it |
+| UI and design system | `design-system/`; the design is `design-system/prototype.html`, the `--ms-*` tokens live in `design-system/tokens.css`, and root `DESIGN.md` summarizes it |
 | Host hooks and rules | `hooks/` (runtime hooks), `rules/` (Cursor entry rules) |
 | Plugin metadata | Host plugin/marketplace manifests; release surfaces are listed in `scripts/release-surfaces.ts` |
 | Decision rationale that outlives the plan | `docs/adr/`; the contract is `skills/mstar-doc-corpus/references/adr.md`, while [its README](docs/adr/README.md) holds this repo's tree and gate |
@@ -70,7 +70,7 @@ Edit canonical sources, never the generated `harness-skills/` or `harness-agents
 
 - Keep `README.md` and `README_CN.md` short and executable: Install → Use (without/with iteration) → Workflow → Roles/skills. Prefer commands, tables, and links; put detailed installation and host explanations in `INSTALL.md`, `docs/`, or the owning skill.
 - When changing paired docs, make the same minimal semantic update in each language, including the dsh README triplet. Update existing pairing hashes with `git hash-object` where recorded; do not retranslate whole documents for a small change. Update docs only where behavior or onboarding changes affect them, and verify changed commands, configuration examples, and links against their source.
-- **`DESIGN.md` is a summary of `packages/ui/design-system/`, not a second source.** The prototype (`prototype.html`) is the design; `snapshot.json` is the machine-readable fixture derived from it; `DESIGN.md` states in prose what they establish. Keep them in step, in that order: change the prototype, run `bun run --cwd packages/ui snapshot:write`, then bring `DESIGN.md` in line. `check:snapshot` fails when the fixture lags the prototype; nothing fails when `DESIGN.md` lags both, so that direction is a review obligation. When a claim and the prototype disagree, the prototype wins — unless it is silent, in which case the decision and its reason belong in `DESIGN.md`.
+- **`DESIGN.md` is a summary of `design-system/`, not a second source.** The prototype (`design-system/prototype.html`) is the design; `design-system/snapshot.json` is the machine-readable fixture derived from it; `DESIGN.md` states in prose what they establish. Keep them in step, in that order: change the prototype, run `bun run design-system:snapshot:write`, then bring `DESIGN.md` in line. `bun run design-system:snapshot:check` fails when the fixture lags the prototype; nothing fails when `DESIGN.md` lags both, so that direction is a review obligation. When a claim and the prototype disagree, the prototype wins — unless it is silent, in which case the decision and its reason belong in `DESIGN.md`.
 
 ## Verification and delivery
 

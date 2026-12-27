@@ -44,6 +44,8 @@
     "lint:help-reachability": "bun scripts/lint-help-reachability.ts",
     "lint:engine-deps": "bun scripts/lint-engine-deps.ts",
     "lint:test-hygiene": "bun scripts/lint-test-hygiene.ts",
+    "design-system:snapshot:write": "bun run design-system/snapshot.ts",
+    "design-system:snapshot:check": "bun run design-system/snapshot.ts --check",
     "ui:build": "bun run --cwd packages/ui build"
   },
   "packageManager": "bun@1.4.4",
