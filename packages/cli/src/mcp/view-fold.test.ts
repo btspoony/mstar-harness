@@ -103,7 +103,7 @@ describe("view family publication and reachability", () => {
     expect(isCliOnlyCommand("view.decide")).toBe(true);
     const definitions = await viewDefinitions();
     const selection = selectToolProfile(definitions, "runtime");
-    expect(selection.published.map((entry) => entry.id)).toEqual(["view.serve", "view.decisions", "view.list", "view.decide"]);
+    expect(selection.published.map((entry) => entry.id).sort()).toEqual(["view.serve", "view.decisions", "view.list", "view.decide"].sort());
     expect(selection.hidden).toEqual([]);
   });
 

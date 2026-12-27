@@ -309,20 +309,23 @@ test("profile availability metadata marks maintenance ids on family and leaf sel
 
   const mixed = await executeCommand("schema", { family: "roles" }, context());
   const mixedData = (await okData(mixed)) as Extract<SchemaCommandData, { kind: "family" }>;
-  expect(Object.fromEntries(mixedData.members.map(({ id, ...rest }) => [id, rest.profile]))).toEqual({
-    "roles.validate": "full",
-    "roles.direct": undefined,
-  });
+  expect(mixedData.members.length).toBeGreaterThan(0);
+  expect(mixedData.members.every((member) => member.profile === "full")).toBe(true);
 
-  // The two executing-unit ids the corrected membership keeps on `runtime` must
-  // not advertise a full-profile requirement, on either selection.
+  // Core control-plane ids stay runtime and carry no full-profile requirement;
+  // every other family member is marked full.
   // see packages/commands/src/tool-profiles.ts (RUNTIME_TOOL_PROFILE)
-  for (const [command, family] of [["status.validate", "status"], ["lint", "lint"]] as const) {
+  for (const [command, family] of [["status.validate", "status"], ["plan.prepare", "plan"], ["view.list", "view"]] as const) {
     expect(await okData(await executeCommand("schema", { command }, context()))).not.toHaveProperty("profile");
     const selection = (await okData(await executeCommand("schema", { family }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
     const member = selection.members.find(({ id }) => id === command);
     expect([command, member?.profile]).toEqual([command, undefined]);
   }
+  const lintLeaf = (await okData(await executeCommand("schema", { command: "lint" }, context()))) as Extract<SchemaCommandData, { kind: "command" }>;
+  expect(lintLeaf.profile).toBe("full");
+  const lintFamily = (await okData(await executeCommand("schema", { family: "lint" }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
+  expect(lintFamily.members.length).toBeGreaterThan(0);
+  expect(lintFamily.members.every((member) => member.profile === "full")).toBe(true);
   const sibling = (await okData(await executeCommand("schema", { family: "status" }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
   expect(Object.fromEntries(sibling.members.map(({ id, ...rest }) => [id, rest.profile]))).toEqual({
     "status.validate": undefined,

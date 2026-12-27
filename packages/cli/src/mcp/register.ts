@@ -706,10 +706,10 @@ function undeclaredInputRefusal(
 
 /**
  * The refusal for an action THIS profile does not publish. The command exists —
- * it is maintenance, published only on the full tool profile — so a call naming
- * it must not read as a typo: the refusal names the launcher recovery instead of
- * sending the caller to a schema lookup that would describe a tool this
- * connection does not serve.
+ * it is full-profile, published only on the full tool profile — so a call
+ * naming it must not read as a typo: the refusal names the launcher recovery
+ * instead of sending the caller to a schema lookup that would describe a tool
+ * this connection does not serve.
  *
  * see packages/commands/src/tool-profiles.ts (selectToolProfile)
  */
@@ -720,12 +720,12 @@ export function hiddenActionRefusal(definition: CommandDefinition, toolName: str
     code: `${definition.id}.profile-hidden`,
     exitCode: 1,
     message:
-      `${definition.id} is a maintenance command: it is published only on the full MCP tool profile, and this connection serves the runtime profile. ` +
+      `${definition.id} is a full-profile command: it is published only on the full MCP tool profile, and this connection serves the runtime profile. ` +
       `${toolName} lists no such action, and nothing was executed.`,
     helpRoute: `mstar schema --command ${definition.id}`,
     recovery:
       `Reconnect the server with \`mstar mcp --profile full\` to call ${definition.id}; ` +
-      "the runtime profile keeps the executing surface and hides the maintenance commands.",
+      "the runtime profile keeps the five core control-plane families and hides the rest.",
   });
 }
 

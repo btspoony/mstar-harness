@@ -82,6 +82,21 @@ describe("MCP tool correction", () => {
       .toContain("Did you mean mstar_abc?");
   });
 
+  test("names the full-profile or CLI recovery for unregistered hidden and CLI-only families", () => {
+    const hints = { hidden: ["mstar_workflow", "mstar_lint"], cliOnly: ["mstar_store"] };
+    const hidden = correctiveMessage("mstar_workflow", ["mstar_plan"], hints);
+    expect(hidden).toContain("mstar_workflow");
+    expect(hidden).toContain("mstar mcp --profile full");
+    expect(hidden).not.toContain("Did you mean");
+    const cliOnly = correctiveMessage("mstar_store", ["mstar_plan"], hints);
+    expect(cliOnly).toContain("mstar_store");
+    expect(cliOnly).toContain("mstar <cli>");
+    expect(cliOnly).toContain("mstar schema --family store");
+    expect(cliOnly).not.toContain("mstar mcp --profile full");
+    const nearby = correctiveMessage("mstar_plaan", ["mstar_plan"], hints);
+    expect(nearby).toContain("Did you mean mstar_plan?");
+  });
+
   test("does not guess for a distant name", () => {
     const message = correctiveMessage("mstar_completely_unrelated", ["mstar_plan_issue_add"]);
     expect(message).toContain("tools/list");

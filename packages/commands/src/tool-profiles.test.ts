@@ -61,46 +61,41 @@ describe("tool profile declaration", () => {
     }
   });
 
-  test("names the maintenance set the plan declared", () => {
-    expect([...MAINTENANCE_TOOL_PROFILE].sort()).toEqual([
-      "artifact.pack",
-      "artifact.unpack",
-      "artifact.verify",
-      "host.plugin",
-      "issue-sync.apply",
-      "issue-sync.ingest",
-      "issue-sync.pending",
-      "issue.tech-debt",
-      "iteration.planboard",
-      "persist.delete",
-      "persist.get",
-      "persist.list",
-      "persist.write",
-      "plan.findings-cleanup",
-      "roles.validate",
-    ]);
-    for (const id of ["artifact.pack", "artifact.unpack", "artifact.verify"]) {
-      expect(RUNTIME_TOOL_PROFILE).not.toContain(id);
+  test("runtime is exactly the five core control-plane families and full holds the remainder", () => {
+    const core = CATALOGUE.filter((definition) =>
+      ["status", "plan", "verify", "view", "schema"].includes(definition.cli.path[0] ?? "")
+      && !isCliOnlyCommand(definition.id)
+      && !MAINTENANCE_TOOL_PROFILE.includes(definition.id));
+    expect([...RUNTIME_TOOL_PROFILE].sort()).toEqual(core.map(({ id }) => id).sort());
+    expect(RUNTIME_TOOL_PROFILE).toHaveLength(23);
+    for (const id of ["plan.findings-cleanup", "lint", "workflow.status", "issue.list", "roles.validate", "host.plugin", "artifact.pack"]) {
+      expect([id, MAINTENANCE_TOOL_PROFILE.includes(id)]).toEqual([id, true]);
+      expect([id, RUNTIME_TOOL_PROFILE.includes(id)]).toEqual([id, false]);
     }
+    for (const family of ["workflow", "session", "iteration", "worktree", "issue", "milestone", "sdd", "audit", "roles", "review", "pr", "harness", "host"]) {
+      const familyIds = MCP_PUBLISHED.filter((id) => id.split(".")[0] === family);
+      expect(familyIds.length).toBeGreaterThan(0);
+      for (const id of familyIds) expect([id, MAINTENANCE_TOOL_PROFILE.includes(id)]).toEqual([id, true]);
+    }
+    expect(MAINTENANCE_TOOL_PROFILE).toContain("lint");
+    expect(MAINTENANCE_TOOL_PROFILE).not.toContain("schema");
   });
 
-  // Executing-unit procedures call these two: `status.validate` is the
-  // coordinator's CAS read and `lint` the acceptance/close corpus gate, so the
-  // default connection must publish them.
-  // see docs/knowledge/architecture-patterns/tool-surface-folding-and-seat-derivation.md
-  test("the executing-unit corpus read and lint ids stay on the runtime profile", () => {
+  // Executing-unit procedures call `status.validate` (the coordinator's CAS
+  // read); the acceptance/close corpus gates are full-profile maintenance.
+  test("the executing-unit CAS read stays runtime while the corpus gates are full-profile", () => {
     expect(RUNTIME_TOOL_PROFILE).toContain("status.validate");
-    expect(RUNTIME_TOOL_PROFILE).toContain("lint");
     expect(toolProfileOf("status.validate")).toBe("runtime");
-    expect(toolProfileOf("lint")).toBe("runtime");
+    expect(toolProfileOf("lint")).toBe("full");
+    expect(toolProfileOf("plan.findings-cleanup")).toBe("full");
   });
 
   test("an id missing from the catalogue, a duplicated id and an unclassified id each fail", () => {
     const absent = coverageProblems(CATALOGUE, [...RUNTIME_TOOL_PROFILE, "plan.not-a-command"], MAINTENANCE_TOOL_PROFILE);
     expect(absent).toEqual(["plan.not-a-command: not a canonical command id"]);
 
-    const duplicated = coverageProblems(CATALOGUE, [...RUNTIME_TOOL_PROFILE, "roles.validate"], MAINTENANCE_TOOL_PROFILE);
-    expect(duplicated).toEqual(["roles.validate: listed in both profiles"]);
+    const duplicated = coverageProblems(CATALOGUE, [...RUNTIME_TOOL_PROFILE, "iteration.planboard"], MAINTENANCE_TOOL_PROFILE);
+    expect(duplicated).toEqual(["iteration.planboard: listed in both profiles"]);
 
     const unclassified = coverageProblems(
       CATALOGUE,
@@ -123,8 +118,8 @@ describe("tool profile declaration", () => {
 describe("selectToolProfile", () => {
   test("runtime publishes exactly the non-maintenance catalogue and hides the maintenance set", () => {
     const { published, hidden } = selectToolProfile(CATALOGUE, "runtime");
-    expect(published.map(({ id }) => id)).toEqual(CATALOGUE.map(({ id }) => id).filter((id) => !MAINTENANCE_TOOL_PROFILE.includes(id)));
-    expect(hidden.map(({ id }) => id)).toEqual([...MAINTENANCE_TOOL_PROFILE]);
+    expect(published.map(({ id }) => id).sort()).toEqual(CATALOGUE.map(({ id }) => id).filter((id) => !MAINTENANCE_TOOL_PROFILE.includes(id)).sort());
+    expect(hidden.map(({ id }) => id).sort()).toEqual([...MAINTENANCE_TOOL_PROFILE].sort());
     expect(published).toHaveLength(CATALOGUE.length - MAINTENANCE_TOOL_PROFILE.length);
   });
 

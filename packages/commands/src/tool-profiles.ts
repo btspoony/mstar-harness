@@ -18,7 +18,7 @@ import type { CommandDefinition } from "./types.js";
 export const TOOL_PROFILES = ["runtime", "full"] as const;
 export type ToolProfile = (typeof TOOL_PROFILES)[number];
 
-/** A default connection is the high-frequency runtime surface. */
+/** A default connection publishes the five core control-plane families. */
 export const DEFAULT_TOOL_PROFILE: ToolProfile = "runtime";
 
 export function isToolProfile(value: string): value is ToolProfile {
@@ -26,9 +26,10 @@ export function isToolProfile(value: string): value is ToolProfile {
 }
 
 /**
- * Maintenance ids: migration, repository upkeep and CI/operator corpus gates
- * that no executing work unit calls. Published on `full` only; a default
- * connection recovers them through `mstar mcp --profile full`.
+ * Full-profile ids: maintenance, migration, repository upkeep and every
+ * command family outside the five core control-plane families. Published on
+ * `full` only; a default connection recovers them through
+ * `mstar mcp --profile full` or the equivalent CLI command.
  */
 export const MAINTENANCE_TOOL_PROFILE: readonly string[] = [
   "persist.write",
@@ -37,46 +38,11 @@ export const MAINTENANCE_TOOL_PROFILE: readonly string[] = [
   "persist.delete",
   "plan.findings-cleanup",
   "iteration.planboard",
-  "issue.tech-debt",
-  "issue-sync.pending",
-  "issue-sync.apply",
-  "issue-sync.ingest",
-  "roles.validate",
-  "host.plugin",
-  "artifact.pack",
-  "artifact.verify",
-  "artifact.unpack",
-];
-
-/**
- * Every MCP-published id an executing leaf or coordinator unit may call: the
- * default profile. CLI-only ids (`store.*` and `view.decide`) belong to neither list.
- */
-export const RUNTIME_TOOL_PROFILE: readonly string[] = [
-  "plan.prepare",
-  "plan.progress",
-  "plan.issue-add",
-  "plan.issue-close",
-  "plan.run",
-  "plan.status",
-  "plan.done",
-  "status.validate",
-  "status.snapshot",
-  "workflow.status",
-  "workflow.resume",
-  "workflow.close",
-  "workflow.cleanup",
-  "session.run",
-  "session.origin",
   "iteration.run",
   "iteration.status",
   "iteration.next",
   "iteration.push-check",
-  "workflow.evidence",
-  "workflow.config",
-  "workflow.delivery-snapshot",
-  "workflow.note",
-  "worktree.register",
+  "issue.tech-debt",
   "issue.add",
   "issue.list",
   "issue.show",
@@ -91,6 +57,29 @@ export const RUNTIME_TOOL_PROFILE: readonly string[] = [
   "issue.link",
   "issue.export",
   "issue.batch",
+  "issue-sync.pending",
+  "issue-sync.apply",
+  "issue-sync.ingest",
+  "roles.validate",
+  "roles.dispatch",
+  "roles.direct",
+  "host.plugin",
+  "host.detect",
+  "host.skill-root",
+  "workflow.status",
+  "workflow.resume",
+  "workflow.close",
+  "workflow.cleanup",
+  "workflow.evidence",
+  "workflow.config",
+  "workflow.delivery-snapshot",
+  "workflow.note",
+  "session.run",
+  "session.origin",
+  "worktree.register",
+  "worktree.verify",
+  "worktree.qc-alignment",
+  "worktree.cleanup",
   "milestone.add",
   "milestone.update",
   "milestone.assign",
@@ -102,25 +91,12 @@ export const RUNTIME_TOOL_PROFILE: readonly string[] = [
   "sdd.check-context",
   "sdd.checkpoint",
   "sdd.resume",
-  "verify.init",
-  "verify.packet",
-  "verify.record",
-  "verify.resolve-memo",
-  "verify.status",
-  "verify.lock-tests",
-  "verify.unlock-tests",
-  "verify.bootstrap",
-  "verify.doctor",
-  "verify.journey",
+  "sdd.exec",
   "audit.report",
   "audit.scan",
   "audit.validate",
   "lint",
-  "roles.dispatch",
-  "worktree.verify",
-  "worktree.qc-alignment",
   "review.seats",
-  "roles.direct",
   "review.validate-qc-report",
   "review.cleanup",
   "review.run",
@@ -134,18 +110,45 @@ export const RUNTIME_TOOL_PROFILE: readonly string[] = [
   "pr.review.post",
   "pr.checks",
   "pr.merge-gate",
-  "sdd.exec",
-  "worktree.cleanup",
   "harness.init",
   "harness.paths",
   "harness.config",
+  "harness.report",
   "doctor",
-  "host.detect",
-  "host.skill-root",
+  "artifact.pack",
+  "artifact.verify",
+  "artifact.unpack",
+];
+
+/**
+ * The default profile: every MCP-published id of the five core control-plane
+ * families (`status`, `plan`, `verify`, `view`, `schema`). Everything else is
+ * published only on `full`. CLI-only ids (`store.*` and `view.decide`) belong
+ * to neither list.
+ */
+export const RUNTIME_TOOL_PROFILE: readonly string[] = [
+  "plan.prepare",
+  "plan.progress",
+  "plan.issue-add",
+  "plan.issue-close",
+  "plan.run",
+  "plan.status",
+  "plan.done",
+  "status.validate",
+  "status.snapshot",
+  "verify.init",
+  "verify.packet",
+  "verify.record",
+  "verify.resolve-memo",
+  "verify.status",
+  "verify.lock-tests",
+  "verify.unlock-tests",
+  "verify.bootstrap",
+  "verify.doctor",
+  "verify.journey",
   "view.serve",
   "view.decisions",
   "view.list",
-  "harness.report",
   "schema",
 ];
 

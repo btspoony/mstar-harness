@@ -252,7 +252,7 @@ async function withMcpSession<T>(
   const defs = getDefs(ids);
   const server = opts.mode === "register"
     ? new McpServer({ name: opts.name ?? "harness-root-test-server", version: "1.0.0" })
-    : createMcpServer(resolver, defs, undefined, undefined, opts.profile);
+    : createMcpServer(resolver, defs, undefined, undefined, opts.profile ?? "full");
   const client = new Client({ name: opts.name ? `${opts.name}-client` : "harness-root-test-client", version: "1.0.0" });
   const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
   try {
@@ -308,9 +308,9 @@ async function plainForeignCwd(): Promise<{ cwd: string }> {
  * drive ids from both profiles (`design-md.validate`, `skill.lint`,
  * `plugin.validate`, `status.tech-debt`, `roles.validate`). Which profile
  * publishes what is `packages/cli/test/mcp-transport.test.ts`'s subject, not
- * this suite's. The two executing-unit ids the corrected membership keeps on
- * `runtime` (`status.validate`, `lint`) are exercised on the default server by
- * the "executing-unit ids" case below.
+ * this suite's. The executing-unit CAS read `status.validate` stays on
+ * `runtime` and is exercised on the default server by the "executing-unit ids"
+ * case below.
  * see packages/commands/src/tool-profiles.ts (MAINTENANCE_TOOL_PROFILE)
  */
 async function callRawTool(
@@ -1054,18 +1054,17 @@ describe("MCP control-root admission class", () => {
     }
   });
 
-  test("the executing-unit corpus read and lint answer on the default runtime profile", async () => {
+  test("the executing-unit CAS read answers on the default runtime profile while lint needs full", async () => {
     // see packages/commands/src/tool-profiles.ts (RUNTIME_TOOL_PROFILE) — the
-    // corrected membership keeps both ids on the default connection: a
-    // coordinator's `status.validate` CAS read and a close/acceptance `lint`
-    // must not require a `--profile full` reconnect. The whole admission path
-    // (root resolution included) therefore runs on an unmodified server.
+    // core profile keeps `status.validate` on the default connection; `lint`
+    // is full-profile maintenance. The whole admission path (root resolution
+    // included) therefore runs on an unmodified server for the CAS read.
     const harnesses = await twoInitializedHarnesses();
     const validated = await callRawTool(createContextResolver(), "status.validate", { harness: harnesses.named }, "runtime");
     expect(validated.isError).toBe(false);
     expect(rawEnvelope(validated)).toMatchObject({ command: "status.validate", status: "ok" });
     const checkout = await launchDirectoryCheckout();
-    const linted = await callRawTool(createContextResolver({ workspace: checkout.workspace }), "lint", { target: "app.ts" }, "runtime");
+    const linted = await callRawTool(createContextResolver({ workspace: checkout.workspace }), "lint", { target: "app.ts" }, "full");
     expect(linted.isError).toBe(false);
     expect(rawEnvelope(linted)).toMatchObject({ command: "lint", status: "ok", code: "lint.ok" });
     // That both are selected BY NAME is the declaration's job
@@ -1199,7 +1198,7 @@ describe("MCP control-root admission class", () => {
   test("a validator's relative path resolves under the DECLARED workspace, and an absolute one needs no declaration", async () => {
     const fixture = await launchDirectoryCheckout();
     await withEnvCwd({ cwd: fixture.launch }, async () => {
-      const declared = await callRawTool(createContextResolver({ workspace: fixture.workspace }), "lint", { target: "app.ts" }, "runtime");
+      const declared = await callRawTool(createContextResolver({ workspace: fixture.workspace }), "lint", { target: "app.ts" }, "full");
       expect(rawEnvelope(declared)).toMatchObject({ status: "ok", code: "lint.ok" });
       const linted = (rawEnvelope(declared).data as { results: Array<{ file: string }> }).results;
       expect(linted[0]?.file).toBe(path.join(fixture.workspace, "app.ts"));
@@ -1215,7 +1214,7 @@ describe("MCP control-root admission class", () => {
         expect([id, rawText(answered).includes("LAUNCH directory")]).toEqual([id, false]);
       }
 
-      const absolute = await callRawTool(createContextResolver(), "lint", { target: path.join(fixture.workspace, "app.ts") }, "runtime");
+      const absolute = await callRawTool(createContextResolver(), "lint", { target: path.join(fixture.workspace, "app.ts") }, "full");
       expect(rawEnvelope(absolute)).toMatchObject({ status: "ok", code: "lint.ok" });
       expect((rawEnvelope(absolute).data as { results: Array<{ file: string }> }).results[0]?.file).toBe(path.join(fixture.workspace, "app.ts"));
     });
@@ -1271,7 +1270,7 @@ describe("MCP control-root admission class", () => {
     const resolver = createContextResolver({ workspace });
     writeFileSync(path.join(root, "app.ts"), "export const parity = true;\n", "utf8");
 
-    const linted = rawEnvelope(await callRawTool(resolver, "lint", { target: "app.ts" }, "runtime"));
+    const linted = rawEnvelope(await callRawTool(resolver, "lint", { target: "app.ts" }, "full"));
     // The lint family publishes `{ results: [{ file }] }`; name the shape once.
     const lintData = linted.data as { results: Array<{ file: string }> };
     expect([linted.status, lintData.results[0]?.file]).toEqual(["ok", path.join(root, "app.ts")]);

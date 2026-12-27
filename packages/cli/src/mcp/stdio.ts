@@ -1,11 +1,12 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { readMainWorktree } from "@mstar-harness/engine/kernel";
-import { loadAllCommandDefinitions, type ToolProfile } from "@mstar-harness/commands/lazy";
+import { DEFAULT_TOOL_PROFILE, isCliOnlyCommand, loadAllCommandDefinitions, selectToolProfile, type CommandDefinition, type ToolProfile } from "@mstar-harness/commands/lazy";
 import { serveStdio, StdioServerTransport, type StdioServerHandle } from "@modelcontextprotocol/server/stdio";
 import type { Transport } from "@modelcontextprotocol/server";
 import { reportSurfaceVersions } from "../utils.js";
 import { withToolCorrection } from "./correction.js";
+import { familyOf, familyToolName } from "./fold.js";
 import type { McpEffects } from "./effects.js";
 import { createMcpServer } from "./server.js";
 import type { ResolveContext, ResolveContextCall } from "./register.js";
@@ -306,17 +307,30 @@ export async function serveMcpStdio(options: McpStdioOptions = {}): Promise<Stdi
  * a broken wiring shows up as a missing suggestion in end-to-end tests.
  */
 export async function serveMcpStdioOver(transport: Transport, options: McpStdioOptions = {}): Promise<StdioServerHandle> {
-  const catalog = new Set<string>();
-  const corrected = withToolCorrection(transport, () => catalog);
   // see packages/commands/src/lazy.ts (loadAllCommandDefinitions): the connection
   // publishes every command, so the canonical catalogue loads here
   const definitions = await loadAllCommandDefinitions();
   // see packages/commands/src/tool-profiles.ts (selectToolProfile) — selection is
   // the SERVER's: the whole catalog loads here and the profile decides what this
   // connection publishes, before any descriptor exists.
+  const profile = options.profile ?? DEFAULT_TOOL_PROFILE;
+  const selection = selectToolProfile(definitions, profile);
+  // A family whose every action is withheld publishes no tool, so the SDK
+  // rejects the name before any handler: the correction transport owns that
+  // error and must name the profile or CLI recovery that actually exists.
+  const publishedFamilies = new Set(selection.published
+    .filter((definition) => !isCliOnlyCommand(definition.id))
+    .map((definition) => familyToolName(familyOf(definition))));
+  const familyToolNames = (entries: readonly CommandDefinition[]) =>
+    [...new Set(entries.map((definition) => familyToolName(familyOf(definition))))]
+      .filter((tool) => !publishedFamilies.has(tool));
+  const hiddenTools = familyToolNames(selection.hidden);
+  const cliOnlyTools = familyToolNames(definitions.filter((definition) => isCliOnlyCommand(definition.id)));
+  const catalog = new Set<string>();
+  const corrected = withToolCorrection(transport, () => catalog, { hidden: hiddenTools, cliOnly: cliOnlyTools });
   return serveStdio(() => createMcpServer(createContextResolver(options), definitions, (names) => {
     for (const name of names) catalog.add(name);
-  }, options.seat, options.profile), { legacy: "serve", transport: corrected });
+  }, options.seat, profile), { legacy: "serve", transport: corrected });
 }
 
 if (import.meta.main) {
