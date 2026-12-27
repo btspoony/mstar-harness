@@ -51,14 +51,14 @@ When CI fails or review comments arrive, diagnose and commit fixes locally early
 **Push gate (verify before every push):**
 
 1. Confirm required CI and attached review-bot check-runs on the current head and recent commits are all `completed` (no queued/in_progress/waiting/pending/requested):
-   - Primary probe: `mstar pr checks --pr <n> [--provider <id>] [--bot-check <name>]... [--marker-prefix <text>] [--max-pages <n>]` (MCP `mstar_pr` `action: "checks"`; exit 0 ≠ settled) — push only on `settled: true` (not `pushIdle` alone); inspect `requiredCi`, `bots`, `warnings`, `activeBlockers`; `requiredCi: none` is not green.
+   - Primary probe: `mstar pr checks --pr <n> [--provider <id>] [--bot-check <name>]... [--marker-prefix <text>] [--max-pages <n>]` (MCP `mstar_pr` checks; exit 0 ≠ settled) — push only on `settled: true`, not `pushIdle`; inspect `requiredCi`, `bots`, `warnings`, `activeBlockers`; `requiredCi: none` is not green.
    - Supplement for multi-commit PR history: `mstar iteration push-check --pr <n>` scans `mstar-inspector*` check-runs across PR commits and refuses if any is incomplete.
 2. Attached AI/bot review wave has finished (if job status is unobservable, wait until CI settles and review comments stop arriving for a short quiet window).
 3. Push once only when steps 1–2 pass and local unpushed fixes exist; then wait for the new head's CI and reviews to finish.
 
 Sequence: `observe → fix locally → wait idle → push batch → wait new wave → repeat`. History rewrite / `--force-with-lease` → `mstar-branch-worktree`「History rewrite 与推送安全」.
 
-> **Engine check:** run `mstar pr checks --pr <n>` (`evaluatePrChecks`, MCP `mstar_pr` `action: "checks"`) to check `pushIdle`, `requiredCi`, `bots`, `warnings`, `activeBlockers` on live head, alongside `mstar iteration push-check [--ci-running] [--review-wave] [--pr <n>]` (`pushCadenceProbe`) to scan `mstar-inspector*` check-runs across PR commits. On `fail`, do not proceed. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar pr checks --pr <n>` (`evaluatePrChecks`, MCP `mstar_pr` `action: "checks"`) to check `pushIdle`, `requiredCi`, `bots`, `warnings`, `activeBlockers` on live head, alongside `mstar iteration push-check [--ci-running] [--review-wave] [--pr <n>]` (`pushCadenceProbe`) to scan `mstar-inspector*` check-runs across PR commits. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## Review paths and surfaces
 
@@ -85,7 +85,7 @@ Applies to every attached bot (bot-score waiver: iteration only). Identify bots 
 mstar pr checks --pr <n> [--provider <id>] [--bot-check <name>]... [--marker-prefix <text>] [--max-pages <n>]
 ```
 
-> **Engine check:** run `mstar pr checks --pr <n>` (engine `evaluatePrChecks`, MCP `mstar_pr` `action: "checks"`) to bind live head's required CI, repeatable bot check-runs (explicit bots without a run block settlement), marked comment (`publication:v1 … sha=`), line comments, empty-increment inheritance into `{ head, pushIdle, settled, requiredCi, bots, warnings, activeBlockers }`; `requiredCi: none` is not green, never settles; refuses `pr.checks.{unavailable,wrong-target,unsupported-provider,head-moved,unreadable,page-cap,marker-prefix-multi-bot}`.
+> **Engine check:** run `mstar pr checks --pr <n>` (engine `evaluatePrChecks`, MCP `mstar_pr` checks) to bind live head required CI, repeatable bot check-runs (explicit no-run bot blocks), marked comment (`publication:v1 … sha=`), comments, empty-increment inheritance into `{ head, pushIdle, settled, requiredCi, bots, warnings, activeBlockers }`; `requiredCi: none` not green/never settles; refuses `pr.checks.{unavailable,wrong-target,unsupported-provider,head-moved,unreadable,page-cap,marker-prefix-multi-bot}`. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 - **Comment format:** ordinary PR review report layout (`mstar-audit/references/pr-review.md`): verdict (`ship it` / `needs fixes` / `blocked` / `incomplete`), merge-class tally (`must-fix` / `should-fix` / `may-fix` / `nit`), `## 📋 Review`, and `### Findings` blocks.
 - **Read full comment, not threads alone:** when `bots[].omittedFindingsCount > 0` (`(+N more findings omitted)` footer) or `bots[].anchoredLineCommentsCount > 0`, fetch the full overall comment and line comments so capped findings and thread bodies are triaged — never treat omitted items as resolved.
