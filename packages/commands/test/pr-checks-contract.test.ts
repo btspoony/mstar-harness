@@ -223,6 +223,42 @@ describe("pr checks multi-bot contract", () => {
     expect(preferredData.activeBlockers).toEqual([]);
   });
 
+  test("settles an explicit single bot with a custom --marker-prefix and ignores default-marker comments", async () => {
+    const { context } = fixture();
+    const checks = command("pr.checks");
+    const customMarker = "<!-- custom-explicit:v1";
+    const customComment = (sha: string, verdict: string) =>
+      `${customMarker} publication:v1 mode=review sha=${sha} -->\nVerdict: \`${verdict}\`\n`;
+
+    registerChecksProvider({
+      head: HEAD,
+      requiredChecks: [green],
+      checkRuns: [{ name: "External Review", status: "completed", conclusion: "success", headSha: HEAD, id: 4, completedAt: "2026-12-19T10:00:00Z", summary: "ok" }],
+      issueComments: [
+        { body: customComment(HEAD, "ship it"), updatedAt: "2026-12-19T10:00:01Z", id: 1 },
+        { body: comment(HEAD, "needs fixes"), updatedAt: "2026-12-19T10:05:00Z", id: 2 },
+        { body: comment(PREV, "needs fixes"), updatedAt: "2026-12-19T09:00:00Z", id: 3 },
+      ],
+      lineComments: [],
+      compare: null,
+    });
+
+    const envelope = await checks.execute({
+      pr: "12",
+      provider: "checks-contract-stub",
+      botCheck: "External Review",
+      markerPrefix: customMarker,
+    }, context);
+    expect(envelope).toMatchObject({ status: "ok", code: "pr.checks.ok", exitCode: 0 });
+    const data = dataOf<ChecksData>(envelope);
+    expect(data).toMatchObject({
+      settled: true,
+      bots: [{ name: "External Review", state: "settled", settled: true }],
+    });
+    expect(data.activeBlockers).not.toContain("bot:External Review:comment-missing");
+    expect(data.activeBlockers).toEqual([]);
+  });
+
   test("refuses multi-bot --marker-prefix with a named cause and executable recovery", async () => {
     const { context } = fixture();
     const checks = command("pr.checks");
