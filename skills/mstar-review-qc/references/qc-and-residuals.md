@@ -8,7 +8,7 @@ QC dispatch, consolidation, findings. L1–L4 → `mstar-review-qc/references/re
 
 **When:** `Execution mode: sdd` (single plan or `mstar-iteration` Phase 2). Seats (`--pr-bot`, Seat-2 risks, `--dual`, L2 opt-in, inline/hotfix) → **`mstar-review-qc`** § 分派时机 + **`mstar-dispatch-gates`**.
 
-Bounded single-issue/single-module low-risk fixes default to `mstar-core` (Goal Contract + locked failing contract test + fast read-only independent `verifier`) → PM Acceptance, no mandatory blocking dual-seat QC. Multi-task/cross-domain/high-risk/security-sensitive plans retain full dual-seat QC: `qc-specialist` + `qc-specialist-2` via `mstar review seats --dual "<owner>: <reason>"`; other/PR-bot flows follow seat rules → **`skills/pm/references/routing-and-dev-allocation.md`** § Verification Tier.
+Bounded single-issue/single-module low-risk fixes default to `mstar-core` (Goal Contract + locked failing contract test + fast read-only independent `verifier`) → PM Acceptance, no mandatory blocking dual-seat QC. Multi-task/cross-domain/high-risk/security-sensitive plans run `mstar review seats <assignment-file> --dual "<owner>: <reason>"`: both seats, even with `--pr-bot`; other/PR-bot-only flows follow seat rules → **`skills/pm/references/routing-and-dev-allocation.md`** § Verification Tier.
 
 Checklist when seats > 0:
 

@@ -35,7 +35,7 @@ Pick one `Primary` route per Assignment; attach gates as needed; conflicts/dev a
 | Market/user research / prototype / drift check | `pm` + `verifier` / `prototyper` / `verifier` (read-only) |
 | Report-only / high-risk ops | specialist report -> PM Acceptance / `ops-engineer` (+QC) -> PM Acceptance |
 
-Multi-task / cross-domain / high-risk / security-sensitive plans run full dual-seat QC: `qc-specialist` + `qc-specialist-2` via `mstar review seats --dual "<owner>: <reason>"`; other flows follow seat rules. Bounded low-risk fixes use `mstar-core`.
+Expanded plans (multi-task / cross-domain / high-risk / security-sensitive) run `mstar review seats <assignment-file> --dual "<owner>: <reason>"` (both seats, even with `--pr-bot`); other flows follow seat rules. Bounded low-risk fixes use `mstar-core`.
 
 ## Decision Rules
 
@@ -56,7 +56,7 @@ A bounded unit stays in the lead only under the first row; otherwise dispatch. D
 | Protected controls | Security, permission, destructive-change, compliance controls are never self-approved. | Independent review required on every delegation channel. |
 | PM Acceptance | `pm`-owned and independent of executor; lead execution is not acceptance evidence. | Bounded checks → `skills/pm/references/acceptance.md`; Done is `pm`-only. |
 
-PM whitelist work (scope/trade-offs, route/phase, consolidation, product definition, DESIGN.md input, PM Acceptance) is always lead.
+PM whitelist work (scope/trade-offs, route/phase, consolidation, product definition, DESIGN.md, PM Acceptance) is lead work.
 
 ### Delegation record contract
 Evaluate lead vs child via `decideDelegation`; optional Assignment front matter records `delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`, checked by `mstar roles dispatch`.
@@ -70,7 +70,7 @@ Dev spread, non-bypass, host dispatch, PM NEVER, Task Board, Phase Gates and dis
 
 ## Evidence
 
-Entry selects the `pm` identity and executes its gates; loading this skill is not completion. Correct result = traceable route/plan rows, independent verification (`verifier` or selected QC seats), PM Acceptance evidence, delivered closure. On conflict, `mstar-harness-core` wins.
+Entry selects `pm`; loading is not completion. Result = traceable route/plan rows, independent verification (`verifier` or QC), PM Acceptance and delivered closure. On conflict, `mstar-harness-core` wins.
 
 ## Detailed References Index
 
