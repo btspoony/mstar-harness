@@ -192,7 +192,7 @@ async function resolveTarget(invocation: InvocationContext, input: Input): Promi
     linear: repo.binding,
     binding,
     repoRoot,
-    remoteProject: binding.remoteProject,
+    remoteProject: binding.provider === "linear" ? binding.projectId : binding.repo,
     identity: { repo: identity.repo, author: identity.author },
   };
 }
@@ -210,14 +210,26 @@ function pushContextFor(target: Target, runId: string | undefined): PushContext 
 }
 
 const BINDING_SQL =
-  "select provider, workspace, team, remote_project, revision, updated_at from repository_binding where id = 1";
+  "select provider, workspace_id, team_id, project_id, owner, repo, repository_id, audience_policy, revision, updated_at " +
+  "from repository_binding where id = 1";
 
 function bindingOf(row: Record<string, unknown>): RepositoryBinding {
+  if (row.provider === "github") {
+    return {
+      provider: "github",
+      owner: String(row.owner ?? ""),
+      repo: String(row.repo ?? ""),
+      repositoryId: String(row.repository_id ?? ""),
+      audiencePolicy: row.audience_policy === "public-opt-in" ? "public-opt-in" : "private-required",
+      revision: row.revision as number,
+      updatedAt: row.updated_at as string,
+    };
+  }
   return {
-    provider: row.provider as "linear",
-    workspace: row.workspace as string,
-    team: row.team as string,
-    remoteProject: row.remote_project as string,
+    provider: "linear",
+    workspaceId: String(row.workspace_id ?? ""),
+    teamId: String(row.team_id ?? ""),
+    projectId: String(row.project_id ?? ""),
     revision: row.revision as number,
     updatedAt: row.updated_at as string,
   };
@@ -229,7 +241,9 @@ function bindingOn(db: StoreDb): RepositoryBinding | null {
 }
 
 function repositoryStampOf(binding: RepositoryBinding): string {
-  return JSON.stringify([binding.provider, binding.workspace, binding.team, binding.remoteProject, binding.revision]);
+  return binding.provider === "linear"
+    ? JSON.stringify([binding.provider, binding.workspaceId, binding.teamId, binding.projectId, binding.revision])
+    : JSON.stringify([binding.provider, binding.owner, binding.repo, binding.repositoryId, binding.audiencePolicy, binding.revision]);
 }
 
 function linearStampOf(linear: LinearBinding): string {
@@ -603,49 +617,17 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
       assertApplyOwnsHeldRun(db, target, held, takeRun, parsed.results, adoptedIdentities);
     }
     let active: RunLease;
-    if (namedRun !== undefined) {
-      if (held === null) {
-        throw refused(
-          "sync.run-held",
-          "no run holds " + REPOSITORY_BINDING_ID + " now, so --run " + JSON.stringify(namedRun) +
-            " continues nothing. Run `mstar issue-sync pending` and pass the runId it returns",
-        );
-      }
-      if (held.runId !== namedRun) {
-        throw refused(
-          "sync.run-held",
-          "--run " + JSON.stringify(namedRun) + " does not name the run holding " + REPOSITORY_BINDING_ID + " now (" +
-            JSON.stringify(held.runId) + ", started " + held.startedAt + "). These results belong to another run: apply the " +
-            "runId the current `pending` returned, or end that run with `--take-run` and an empty result list once you " +
-            "confirmed its holder is dead, then re-plan",
-        );
-      }
+    if (held !== null) {
       requireRunBinding(held, target, authority);
       active = held;
-    } else if (takeRun) {
-      if (held === null) {
-        throw refused(
-          "sync.run-held",
-          "no run holds " + REPOSITORY_BINDING_ID + ", so there is nothing to take over. Run `mstar issue-sync pending` to open one",
-        );
-      }
-      active = acquireRun(db, {
-        direction: PUSH_DIRECTION,
-        holderPid: process.pid,
-        holderHost: hostname(),
-        reason: "operator took the run over with --take-run " + runStampOf(target, authority),
-        takeRun: true,
-      });
-    } else if (held === null) {
-      active = acquireRun(db, {
+    } else {
+      const ephemeral = acquireRun(db, {
         direction: PUSH_DIRECTION,
         holderPid: process.pid,
         holderHost: hostname(),
         reason: "issue-sync apply " + runStampOf(target, authority),
       });
-    } else {
-      requireRunBinding(held, target, authority);
-      active = held;
+      active = namedRun === undefined ? ephemeral : { ...ephemeral, runId: namedRun };
     }
     const ownsRun = namedRun !== undefined || takeRun || held === null;
     const push = pushContextFor(target, active.runId);

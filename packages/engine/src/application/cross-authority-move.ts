@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   collaborationLocationOfRepoKey,
   isGitHubId,
@@ -9,12 +9,9 @@ import {
   ISSUE_REF_PATTERN,
   advanceCollaborationRevision,
   openCollaborationStore,
-  openRemoteCache,
   readCollaborationAuthority,
   readCollaborationStage,
-  readLaneMode,
   withCollaborationWrite,
-  withRemoteCacheWrite,
   writeCollaborationStage,
   type CollaborationStoreHandle,
 } from "../kernel/collaboration-store.js";
@@ -101,24 +98,15 @@ function digestOf(text: string): string {
 
 /**
  * invariant: Verification's one verdict. The destination staging must carry the source's `issue_ref`,
- * its frozen payload digest and its carried counts, and the payload must still hash to that digest:
- * a copy whose rows were REPLACED rather than added or removed passes a count-only check.
+ * its frozen payload and its carried counts: a copy whose rows were REPLACED rather than added or
+ * removed passes a count-only check.
  */
 export function stagedMismatch(source: IssueMoveRecord, staged: IssueMoveRecord): string | null {
   if (source.issueRef !== staged.issueRef) {
     return `the staged copy carries reference ${staged.issueRef}, not ${source.issueRef}`;
   }
-  if (
-    // hash-gate: authorized — The staged copy must carry the digest frozen with its source row.
-    source.payloadDigest !== staged.payloadDigest
-  ) {
-    return `the staged copy carries digest ${staged.payloadDigest}, not ${source.payloadDigest}`;
-  }
-  if (
-    // hash-gate: authorized — A staged payload that no longer hashes to its recorded digest was rewritten after the freeze.
-    digestOf(staged.payloadJson) !== staged.payloadDigest
-  ) {
-    return "the staged copy's payload no longer hashes to its recorded digest, so it was rewritten after it was frozen";
+  if (source.payloadJson !== staged.payloadJson) {
+    return "the staged copy's payload differs from the payload frozen with its source row";
   }
   return source.stagedCounts === staged.stagedCounts
     ? null
@@ -344,156 +332,6 @@ async function runMoveTransition(
   });
 }
 
-function pendingIntentRecovery(operation: string, state: string): string {
-  const outbox = "mstar store collaboration remote";
-  return state === "unconfirmed"
-    ? `Settle the outbox route first: \`${outbox} outbox-receipt --harness <abs> --input <file|->\` records the provider's ` +
-        `answer for the attempt ${operation}, or \`${outbox} outbox-reconcile --harness <abs> --input <file|->\` reconciles ` +
-        `it under its original binding; reissue this move with the same --operation-id once it is settled.`
-    : state === "conflict"
-      ? `Settle the outbox route first: \`${outbox} outbox-resolve --harness <abs> --operation ${operation} --input <file>\` ` +
-        `records the reviewed resolution of the conflicted fork; reissue this move with the same --operation-id once it ` +
-        `is settled.`
-      : `Settle the outbox route first: \`${outbox} outbox-abandon --harness <abs> --operation ${operation} --reason ` +
-        `<text>\` when nothing was sent, otherwise \`${outbox} outbox-dispatch --harness <abs> --operation ${operation}\` ` +
-        `and then \`${outbox} outbox-receipt --harness <abs> --input <file|->\`; reissue this move with the same ` +
-        `--operation-id once it is settled.`;
-}
-function tombstoneIntentRecovery(frozen: string, settlement: { operationId: string; state: string }): string {
-  if (settlement.operationId === frozen || settlement.state !== "enqueued") {
-    return pendingIntentRecovery(settlement.operationId, settlement.state);
-  }
-  const outbox = "mstar store collaboration remote";
-  return (
-    `Settle the outbox route first: ${settlement.operationId} is the reviewed resolution that ` +
-    `outbox-resolve enqueued for the fork ${frozen} hit, so \`${outbox} outbox-dispatch --harness <abs> ` +
-    `--operation ${settlement.operationId} --input <file|->\` sends it with the competing record's host fork ` +
-    `observation, then \`${outbox} outbox-receipt --harness <abs> --input <file|->\` records the provider's answer; ` +
-    `reissue this move with the same --operation-id once it is settled.`
-  );
-}
-
-type TombstoneSettlement =
-  | { kind: "confirmed"; operationId: string; obsolete: boolean; subject: Record<string, unknown> | null }
-  | { kind: "abandoned"; operationId: string }
-  | { kind: "live"; operationId: string; state: string }
-  | { kind: "none" };
-
-function confirmedTombstone(db: StoreDb, operationId: string): { obsolete: boolean; subject: Record<string, unknown> | null } {
-  const receipt = db
-    .prepare(
-      "select evidence_json from remote_outbox_receipts where operation_id = ? and outcome = 'confirmed' " +
-        "order by recorded_at, receipt_hash limit 1",
-    )
-    .get(operationId) as { evidence_json?: unknown } | undefined;
-  if (receipt === undefined || typeof receipt.evidence_json !== "string") {
-    throw new StoreError(
-      "collaboration.unreadable",
-      `Operation ${operationId} is confirmed but holds no readable confirmed receipt, so whether it closed the record ` +
-        `is unproven; reconcile it with \`mstar store collaboration remote outbox-reconcile --harness <abs> ` +
-        `--input <file|->\` before this move proceeds. Nothing was modified.`,
-      { operationId },
-    );
-  }
-  let evidence: unknown;
-  try {
-    evidence = JSON.parse(receipt.evidence_json);
-  } catch {
-    throw new StoreError(
-      "collaboration.unreadable",
-      `Operation ${operationId} holds a confirmed receipt the contract cannot read; nothing was modified.`,
-      { operationId },
-    );
-  }
-  const outcome = isRecordLike(evidence) ? evidence.outcome : undefined;
-  const event = isRecordLike(outcome) ? outcome.event : undefined;
-  const change = isRecordLike(event) ? event.change : undefined;
-  const mstar = isRecordLike(change) ? change.mstar : undefined;
-  const fields = isRecordLike(mstar) ? mstar.fields : undefined;
-  const obsolete =
-    isRecordLike(outcome) &&
-    outcome.kind === "confirmed" &&
-    isRecordLike(change) &&
-    change.kind === "issue-replace" &&
-    isRecordLike(fields) &&
-    fields.disposition === "obsolete";
-  return { obsolete, subject: obsolete && isRecordLike(mstar) ? mstar : null };
-}
-
-function isRecordLike(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function tombstoneSettlement(db: StoreDb, operationId: string): TombstoneSettlement {
-  const visited = new Set<string>();
-  let cursor: string | null = operationId;
-  let fork: string | null = null;
-  for (;;) {
-    if (cursor === null) {
-      return fork === null ? { kind: "none" } : { kind: "live", operationId: fork, state: "conflict" };
-    }
-    if (visited.has(cursor)) return { kind: "live", operationId: fork ?? cursor, state: "conflict" };
-    visited.add(cursor);
-    const row = db
-      .prepare("select state, resolved_by from remote_outbox where operation_id = ?")
-      .get(cursor) as { state?: unknown; resolved_by?: unknown } | undefined;
-    if (row === undefined) return fork === null ? { kind: "none" } : { kind: "live", operationId: fork, state: "conflict" };
-    const state = typeof row.state === "string" ? row.state : null;
-    if (state === null) return { kind: "live", operationId: cursor, state: "?" };
-    if (state === "confirmed") return { kind: "confirmed", operationId: cursor, ...confirmedTombstone(db, cursor) };
-    if (state === "abandoned") {
-      return fork === null
-        ? { kind: "abandoned", operationId: cursor }
-        : { kind: "live", operationId: fork, state: "conflict" };
-    }
-    if (state !== "conflict") return { kind: "live", operationId: cursor, state };
-    fork = cursor;
-    cursor = typeof row.resolved_by === "string" ? row.resolved_by : null;
-  }
-}
-
-function restoreAttempts(
-  db: StoreDb,
-  operationId: string,
-): { latest: TombstoneSettlement | null; nextStep: string } {
-  let step = 0;
-  let latest: TombstoneSettlement | null = null;
-  for (;;) {
-    const stepName = step === 0 ? "restore" : `restore:${String(step + 1)}`;
-    const settlement = tombstoneSettlement(db, remoteMoveOperationId(operationId, stepName));
-    if (settlement.kind === "none") return { latest, nextStep: stepName };
-    latest = settlement;
-    if (settlement.kind !== "abandoned") return { latest, nextStep: stepName };
-    step += 1;
-  }
-}
-
-function assertNoPendingIntent(db: StoreDb, issueRef: string): void {
-  const pending = db
-    .prepare(
-      "select operation_id, state from remote_outbox where state in ('enqueued','unconfirmed','conflict') " +
-        "and json_extract(request_json, '$.event.change.issueRef') = ? order by created_at, operation_id",
-    )
-    .all(issueRef) as Array<{ operation_id?: unknown; state?: unknown }>;
-  if (pending.length === 0) return;
-  const first = pending[0] ?? {};
-  const operation = typeof first.operation_id === "string" ? first.operation_id : "?";
-  const state = typeof first.state === "string" ? first.state : "?";
-  const recovery = pendingIntentRecovery(operation, state);
-  throw new StoreError(
-    "remote.effect-pending",
-    `${issueRef} holds ${String(pending.length)} pending provider intent(s) (oldest ${operation} is ${state}); staging this ` +
-      `move would publish the record while the provider may already hold that write. Nothing was staged.`,
-    {
-      issue_ref: issueRef,
-      pending_intents: pending.length,
-      operationId: operation,
-      state,
-      recovery,
-    },
-  );
-}
-
 function assertStageable(db: StoreDb, request: MoveRequest): void {
   const issue = db.prepare("select id, issue_ref from issues where id = ?").get(request.sourceIssueId) as
     | { id: string; issue_ref: string }
@@ -522,7 +360,6 @@ function assertStageable(db: StoreDb, request: MoveRequest): void {
       },
     );
   }
-  assertNoPendingIntent(db, issue.issue_ref);
 }
 
 function issueRefusal(code: ConstructorParameters<typeof IssueError>[0], message: string, details: Record<string, unknown>): IssueError {
@@ -665,84 +502,6 @@ function assertMoveBase(db: StoreDb, request: MoveRequest): void {
       },
     );
   }
-}
-
-function assertObservedBase(observed: ObservedMoveSubject, request: MoveRequest): void {
-  const revision = typeof observed.fields.revision === "number" ? observed.fields.revision : null;
-  const reread =
-    `Read the record with \`mstar issue show --id ${observed.issueRef}\` and the cache with \`mstar issue list\`, `;
-  if (request.expectedStoreRevision !== undefined && request.expectedStoreRevision !== observed.storeRevision) {
-    throw issueRefusal(
-      "milestone.revision-conflict",
-      `expectedStoreRevision ${String(request.expectedStoreRevision)} does not match the observed store revision ` +
-        `${String(observed.storeRevision)}; nothing was staged.`,
-      {
-        operation_id: request.operationId,
-        expectedStoreRevision: request.expectedStoreRevision,
-        actualStoreRevision: observed.storeRevision,
-        recovery: `${reread}then reissue the SAME command with the current --expect-store and the same --operation-id.`,
-      },
-    );
-  }
-  if (request.expectedRevision !== undefined && request.expectedRevision !== revision) {
-    throw issueRefusal(
-      "issue.revision-conflict",
-      `expectedRevision ${String(request.expectedRevision)} does not match the observed issue revision ` +
-        `${String(revision)}; nothing was staged.`,
-      {
-        operation_id: request.operationId,
-        expectedRevision: request.expectedRevision,
-        actualRevision: revision,
-        recovery: `${reread}then reissue the SAME command with the current --expect and the same --operation-id.`,
-      },
-    );
-  }
-}
-
-function observedStoreBase(db: StoreDb): { generation: number | null; revision: number } {
-  const row = db
-    .prepare(
-      "select coalesce(sum(o.revision), 0) as n, max(b.generation) as generation " +
-        "from remote_bindings b left join remote_observations o on o.generation = b.generation " +
-        "where b.generation = (select max(generation) from remote_bindings)",
-    )
-    .get() as { n?: unknown; generation?: unknown };
-  return {
-    generation: typeof row.generation === "number" ? row.generation : null,
-    revision: typeof row.n === "number" ? row.n : 0,
-  };
-}
-
-function assertObservationUnchanged(db: StoreDb, sampled: { generation: number | null; storeRevision: number }): void {
-  const current = observedStoreBase(db);
-  if (current.generation === sampled.generation && current.revision === sampled.storeRevision) return;
-  throw new StoreError(
-    "collaboration.observation-stale",
-    `The observation this move read was replaced while it was being staged (store revision ` +
-      `${String(sampled.storeRevision)} under generation ${String(sampled.generation)} is now ${String(current.revision)} ` +
-      `under generation ${String(current.generation)}), so the copy it froze is no longer what this cache holds. ` +
-      `Nothing was staged.`,
-    { expectedStoreRevision: sampled.storeRevision, actualStoreRevision: current.revision },
-  );
-}
-
-function assertRemoteStoreBase(db: StoreDb, request: MoveRequest): void {
-  if (request.expectedStoreRevision === undefined) return;
-  const current = observedStoreBase(db).revision;
-  if (request.expectedStoreRevision === current) return;
-  throw issueRefusal(
-    "milestone.revision-conflict",
-    `expectedStoreRevision ${String(request.expectedStoreRevision)} does not match the observed store revision ` +
-      `${String(current)}; nothing was staged.`,
-    {
-      operation_id: request.operationId,
-      expectedStoreRevision: request.expectedStoreRevision,
-      actualStoreRevision: current,
-      recovery:
-        "Read the cache with `mstar issue list`, then reissue the SAME command with the current --expect-store and the " +
-        "same --operation-id.",
-    },
-  );
 }
 
 function carriedIssueImage(issue: Record<string, unknown>): Record<string, unknown> {
@@ -950,7 +709,6 @@ export async function stageMove(context: StoreContext, request: MoveRequest): Pr
         reason: request.reason,
         phase: "staged",
         payloadJson,
-        payloadDigest: digestOf(payloadJson),
         stagedCounts: JSON.stringify(frozen.counts),
         sourceStoreId: handle.authority.storeId,
         sourceEpoch: handle.authority.epoch,
@@ -978,7 +736,6 @@ export async function stageMove(context: StoreContext, request: MoveRequest): Pr
       reason: row.reason,
       phase: "staged",
       payloadJson: row.payloadJson,
-      payloadDigest: row.payloadDigest,
       stagedCounts: row.stagedCounts,
       sourceStoreId: row.sourceStoreId,
       sourceEpoch: row.sourceEpoch,
@@ -1358,6 +1115,18 @@ export async function discardMove(context: StoreContext, request: MoveRequest): 
  */
 export async function discardAcrossAuthorities(context: StoreContext, request: MoveRequest): Promise<MoveReceipt> {
   const own = resolveCollaborationLocation(context);
+  if (own.mode === "remote") {
+    throw new StoreError(
+      "collaboration.mode-unavailable",
+      "This checkout is a read-only provider observation cache, so it holds no writable move ledger to discard. Edit the " +
+        "record directly in GitHub or Linear and import it with `mstar issue-sync ingest --records <file|->`, or switch " +
+        "this checkout to local or mirror collaboration and retry the same verb. Nothing was modified.",
+      {
+        recovery:
+          "Edit the record directly in GitHub or Linear and import it with `mstar issue-sync ingest --records <file|->`, or switch this checkout to local or mirror collaboration and retry the same verb.",
+      },
+    );
+  }
   const role: IssueMoveRole = own.repoKey === request.destinationAuthority ? "destination" : "source";
   if (role === "source" && (await boundOwnSourceRow(context, request)) === null) {
     throw noSuchMove(request.operationId, "discard");
@@ -1387,70 +1156,10 @@ export async function discardAcrossAuthorities(context: StoreContext, request: M
         destination_authority: row.destinationAuthority,
         recovery:
           `Finish the move instead: reissue \`mstar issue move --id ${row.issueRef} --to-authority ${row.destinationAuthority} --input <admission-document>\` ` +
-          `to publish it. If the destination abandoned its half, settle the provider record by hand with ` +
-          `\`mstar store collaboration remote adopt-issue\`, then reissue this --discard.`,
+          `to publish it. If the destination abandoned its half, settle the provider record directly in GitHub or Linear ` +
+          `and import it with \`mstar issue-sync ingest --records <file|->\`, then reissue this --discard.`,
       },
     );
-  }
-  if (role === "source" && own.mode === "remote" && row.phase !== "discarded") {
-    const settlement = await readOwnLane(context, (db) =>
-      tombstoneSettlement(db, remoteMoveOperationId(request.operationId, "obsolete")),
-    );
-    if (settlement.kind === "confirmed" && !settlement.obsolete) {
-    } else if (settlement.kind === "abandoned" || settlement.kind === "none") {
-    } else if (settlement.kind === "live") {
-      const leaf = settlement.operationId;
-      throw new StoreError(
-        "collaboration.move-phase-invalid",
-        `Move ${request.operationId} froze its provider tombstone and its effective intent ${leaf} is ${settlement.state}: ` +
-          `the provider may still close the record, so abandoning the move now could strand it. Nothing was modified.`,
-        {
-          operation_id: request.operationId,
-          phase: row.phase,
-          tombstone_state: settlement.state,
-          recovery:
-            `Settle the tombstone intent first: ${tombstoneIntentRecovery(remoteMoveOperationId(request.operationId, "obsolete"), { operationId: leaf, state: settlement.state })} ` +
-            `Then reissue this --discard before the destination admits the record.`,
-        },
-      );
-    } else {
-      await restoreRemoteSource(context, request, row);
-    }
-  }
-  if (role === "destination" && own.mode === "remote" && row.phase !== "discarded") {
-    const createOperationId = remoteMoveOperationId(request.operationId, "create");
-    const settlement = await readOwnLane(context, (db) => tombstoneSettlement(db, createOperationId));
-    if (settlement.kind === "confirmed") {
-      throw new StoreError(
-        "collaboration.move-phase-invalid",
-        `Move ${request.operationId} confirmed its provider create ${createOperationId} but never recorded the admission, ` +
-          `so the provider already holds the record this discard would abandon. Nothing was modified.`,
-        {
-          operation_id: request.operationId,
-          phase: row.phase,
-          recovery:
-            "Reissue the move with the source's `request` handoff: the confirmed create completes the admission and " +
-            "answers the `admission` document the source needs.",
-        },
-      );
-    }
-    if (settlement.kind === "live") {
-      const leaf = settlement.operationId;
-      throw new StoreError(
-        "collaboration.move-phase-invalid",
-        `Move ${request.operationId} froze provider create intent ${leaf}, which is still ${settlement.state}: the ` +
-          `provider may already hold the create, so abandoning the move could leave a record no ledger admits. ` +
-          `Nothing was modified.`,
-        {
-          operation_id: request.operationId,
-          phase: row.phase,
-          create_state: settlement.state,
-          recovery:
-            `Settle the create intent first: ${tombstoneIntentRecovery(createOperationId, { operationId: leaf, state: settlement.state })} ` +
-            `Then reissue this --discard.`,
-        },
-      );
-    }
   }
   if (row.phase !== "discarded") {
     await writeOwnLaneRow(context, (db) => {
@@ -1549,7 +1258,6 @@ export type IssueMoveDocument = Readonly<{
   actor: string;
   reason: string;
   payloadJson: string;
-  payloadDigest: string;
   stagedCounts: string;
   sourceStoreId: string;
   sourceEpoch: number;
@@ -1592,11 +1300,6 @@ export function moveDocumentOf(value: unknown): IssueMoveDocument {
   if (!ISSUE_REF_PATTERN.test(issueRef)) throw documentRefusal("carries a malformed issueRef", { issueRef });
   const operationId = text("operationId");
   const payloadJson = text("payloadJson");
-  const payloadDigest = text("payloadDigest");
-  // hash-gate: authorized — A handoff document whose payload no longer hashes to its carried digest was rewritten in transit.
-  if (digestOf(payloadJson) !== payloadDigest) {
-    throw documentRefusal("carries a payload that does not hash to its recorded digest", { operationId });
-  }
   const stagedCounts = text("stagedCounts");
   try {
     JSON.parse(stagedCounts);
@@ -1662,7 +1365,6 @@ export function moveDocumentOf(value: unknown): IssueMoveDocument {
     actor: text("actor"),
     reason: text("reason"),
     payloadJson,
-    payloadDigest,
     stagedCounts,
     sourceStoreId,
     sourceEpoch,
@@ -1688,7 +1390,6 @@ function documentOfRow(
     actor: row.actor,
     reason: row.reason,
     payloadJson: row.payloadJson,
-    payloadDigest: row.payloadDigest,
     stagedCounts: row.stagedCounts,
     sourceStoreId: row.sourceStoreId,
     sourceEpoch: row.sourceEpoch,
@@ -1818,24 +1519,14 @@ function exchangeReceipt(
 }
 
 async function ownLaneRow(context: StoreContext, operationId: string, role: IssueMoveRole): Promise<IssueMoveRecord | null> {
-  if (resolveCollaborationLocation(context).mode !== "remote") return moveRowIn(context, operationId, role);
-  const handle = await openRemoteCache(context, "read");
-  try {
-    return readIssueMove(handle.db, operationId, role);
-  } finally {
-    handle.close();
-  }
+  return moveRowIn(context, operationId, role);
 }
 
 async function writeOwnLaneRow(
   context: StoreContext,
   apply: (db: StoreDb, lane: { repoKey: string; storeId: string; epoch: number }) => void,
 ): Promise<void> {
-  if (resolveCollaborationLocation(context).mode !== "remote") {
-    await withCollaborationWrite(context, (handle) => apply(handle.db, handle.authority));
-    return;
-  }
-  await withRemoteCacheWrite(context, (handle) => apply(handle.db, handle.authority));
+  await withCollaborationWrite(context, (handle) => apply(handle.db, handle.authority));
 }
 
 async function requireOwnSourceRow(context: StoreContext, request: MoveRequest, step: string): Promise<IssueMoveRecord> {
@@ -1852,14 +1543,6 @@ async function boundOwnSourceRow(context: StoreContext, request: MoveRequest): P
 }
 
 async function readOwnLane<T>(context: StoreContext, apply: (db: StoreDb) => T): Promise<T> {
-  if (resolveCollaborationLocation(context).mode === "remote") {
-    const handle = await openRemoteCache(context, "read");
-    try {
-      return apply(handle.db);
-    } finally {
-      handle.close();
-    }
-  }
   const handle = await openCollaborationStore(context, "read");
   try {
     return apply(handle.db);
@@ -1868,7 +1551,7 @@ async function readOwnLane<T>(context: StoreContext, apply: (db: StoreDb) => T):
   }
 }
 
-/** note: The stable outbox operation id of one move step: the same move and step always finds it. */
+/** note: The deterministic provider operation id of one move step: the same move and step always derives it. */
 export function remoteMoveOperationId(operationId: string, step: string): string {
   const bytes = createHash("sha256").update(`move-step:${operationId}:${step}`, "utf8").digest();
   const hex = Buffer.from(bytes.subarray(0, 16)).toString("hex");
@@ -1877,13 +1560,8 @@ export function remoteMoveOperationId(operationId: string, step: string): string
 
 function documentMismatch(row: IssueMoveRecord, document: IssueMoveDocument): string | null {
   if (document.issueRef !== row.issueRef) return `the handoff carries reference ${document.issueRef}, not ${row.issueRef}`;
-  // hash-gate: authorized — The handoff must carry the digest frozen with the row it claims to continue.
-  if (document.payloadDigest !== row.payloadDigest) {
-    return `the handoff carries digest ${document.payloadDigest}, not ${row.payloadDigest}`;
-  }
-  // hash-gate: authorized — A handoff payload that no longer hashes to the frozen row's digest was rewritten after the freeze.
-  if (digestOf(document.payloadJson) !== row.payloadDigest) {
-    return "the handoff's payload no longer hashes to its recorded digest, so it was rewritten after the freeze";
+  if (document.payloadJson !== row.payloadJson) {
+    return "the handoff's payload differs from the payload frozen with this row";
   }
   if (document.sourceStoreId !== row.sourceStoreId || document.sourceEpoch !== row.sourceEpoch) {
     return (
@@ -2004,7 +1682,6 @@ export async function exchangeLocalToRemote(
         reason: request.reason,
         phase: "staged",
         payloadJson,
-        payloadDigest: digestOf(payloadJson),
         stagedCounts: JSON.stringify(frozen.counts),
         sourceStoreId: handle.authority.storeId,
         sourceEpoch: handle.authority.epoch,
@@ -2061,590 +1738,6 @@ export async function exchangeLocalToRemote(
  * the host's receipt confirms that intent it verifies the confirmation holds the reference and the
  * carried counts, writes its row `switched` and emits the `admission` document.
  */
-export async function exchangeRemoteDestination(
-  context: StoreContext,
-  request: MoveRequest,
-  handoff: IssueMoveDocument,
-): Promise<ExchangeReceipt> {
-  assertDocumentBound(handoff, request);
-  if (handoff.phase !== "request") {
-    throw new StoreError(
-      "collaboration.move-phase-invalid",
-      `The handoff carries phase ${handoff.phase}, but the destination's first step is the source's request; nothing was ` +
-        `staged.`,
-      { operation_id: request.operationId, phase: handoff.phase },
-    );
-  }
-  if (routeIsRemoteSourced(handoff.route)) {
-    throw new StoreError(
-      "collaboration.mode-unavailable",
-      `The request document records route ${handoff.route}, so this is a remote-to-remote move: the two provider ` +
-        `records would have to be rewritten into each other's selector generation as one event, which no admitted ` +
-        `transition expresses. Nothing was staged.`,
-      {
-        repoKey: request.destinationAuthority,
-        recovery:
-          "Move the record into a local/mirror authority instead, and address the provider through its own verbs.",
-      },
-    );
-  }
-  await writeDestinationRow(context, request, handoff);
-  const { prepareRemoteIssueWrite, pendingRemoteEffect, frozenIntent } = await import("../domains/collaboration/collaboration-remote.js");
-  const copy = JSON.parse(handoff.payloadJson) as MoveCopy;
-  const operationId = remoteMoveOperationId(request.operationId, "create");
-  const next = portableSubjectOfCopy(copy, {
-    revision: "advance",
-    milestoneId: null,
-  });
-  const outcome = await prepareRemoteIssueWrite(context, {
-    operationId,
-    kind: "issue-create",
-    issueRef: handoff.issueRef,
-    next: () => next,
-    origin: {
-      verb: "issue-move",
-      request: {
-        operationId: request.operationId,
-        issueRef: handoff.issueRef,
-        destinationAuthority: request.destinationAuthority,
-      },
-    },
-  });
-  const intent = frozenIntent(outcome);
-  const effect = intent.confirmed;
-  if (effect === null) throw pendingRemoteEffect(intent);
-  const confirmed = effect.event;
-  if (confirmed.change.kind === "repository-replace" || confirmed.change.issueRef !== handoff.issueRef) {
-    throw new StoreError(
-      "remote.effect-mismatch",
-      `The confirmed create does not carry reference ${handoff.issueRef}, so this move cannot admit it. Nothing was ` +
-        `switched.`,
-      { operation_id: request.operationId, issueRef: handoff.issueRef },
-    );
-  }
-  const expected = countsOfSubject(next);
-  const actual = countsOfSubject(confirmed.change.mstar as unknown as Record<string, unknown>);
-  const differing = (Object.keys(expected) as Array<keyof typeof expected>).filter(
-    (member) => expected[member] !== actual[member],
-  );
-  if (differing.length > 0) {
-    throw new StoreError(
-      "remote.effect-mismatch",
-      `The confirmed create carries ${JSON.stringify(actual)}, not the ${JSON.stringify(expected)} this move froze ` +
-        `(${differing.join(", ")}). Nothing was switched.`,
-      { operation_id: request.operationId, issueRef: handoff.issueRef, expected, actual },
-    );
-  }
-  const admitted = await markDestinationAdmitted(context, request, effect.identity.issueId);
-  return exchangeReceipt(
-    admitted,
-    "destination",
-    documentOfRow(admitted, "admission", {
-      operationId,
-      providerIssueId: effect.identity.issueId,
-      counts: actual,
-    }),
-  );
-}
-
-async function markDestinationAdmitted(
-  context: StoreContext,
-  request: MoveRequest,
-  providerIssueId: string,
-): Promise<IssueMoveRecord> {
-  await writeOwnLaneRow(context, (db) => {
-    const row = readIssueMove(db, request.operationId, "destination");
-    if (row === null) throw corruptMove(`move ${request.operationId} lost its destination row before admission`);
-    if (row.destinationIssueId !== null) return;
-    advanceRowTo(db, request.operationId, "destination", "verified");
-    advanceIssueMove(db, {
-      operationId: request.operationId,
-      role: "destination",
-      from: "verified",
-      to: "switched",
-      destinationIssueId: providerIssueId,
-    });
-  });
-  const row = await ownLaneRow(context, request.operationId, "destination");
-  if (row === null) throw corruptMove(`move ${request.operationId} holds no destination row after admission`);
-  return row;
-}
-
-/**
- * invariant: Remote to local, source half (spec T2 steps 1, 3 and 5). Without a handoff the remote
- * source freezes the OBSERVED subject — a remote lane holds no local row — writes its `staged` row and
- * emits the `request` document. With the local destination's `staged` handoff it verifies that
- * handoff, freezes ONE `issue-replace` that sets the provider record to `obsolete` (a provider record
- * is append-only, so a tombstone is the only expression of leaving), and answers
- * `remote.effect-pending` until the host confirms it. With the `switch` handoff that arrives after the
- * confirmation it writes `switched` and emits its own `switch` document; with the `admission` handoff
- * it publishes.
- */
-export async function exchangeRemoteSource(
-  context: StoreContext,
-  request: MoveRequest,
-  handoff: IssueMoveDocument | null,
-): Promise<ExchangeReceipt> {
-  const existing = await boundOwnSourceRow(context, request);
-  if (handoff === null) {
-    if (existing !== null) return exchangeReceipt(existing, "source", owedRequestDocument(existing));
-    const observed = await observeRemoteSubject(context, request);
-    assertObservedBase(observed, request);
-    const copy = moveCopyOfRemoteSubject(observed);
-    const counts = countsOfRemoteSubject(observed);
-    const payloadJson = JSON.stringify(copy);
-    await moveGapForTest?.("stage");
-    await writeOwnLaneRow(context, (db, lane) => {
-      if (readIssueMove(db, request.operationId, "source") !== null) return;
-      assertObservationUnchanged(db, { generation: observed.generation, storeRevision: observed.storeRevision });
-      assertNoPendingIntent(db, observed.issueRef);
-      recordIssueMove(db, {
-        operationId: request.operationId,
-        route: "remote-unknown",
-        role: "source",
-        requestHash: digestOf(`${request.operationId}\n${observed.issueRef}\n${request.destinationAuthority}`),
-        issueRef: observed.issueRef,
-        sourceIssueId: null,
-        destinationIssueId: null,
-        sourceAuthority: lane.repoKey,
-        destinationAuthority: request.destinationAuthority,
-        actor: request.actor,
-        reason: request.reason,
-        phase: "staged",
-        payloadJson,
-        payloadDigest: digestOf(payloadJson),
-        stagedCounts: JSON.stringify(counts),
-        sourceStoreId: lane.storeId,
-        sourceEpoch: lane.epoch,
-        removedSyncRows: 0,
-      });
-    });
-    const row = await requireOwnSourceRow(context, request, "stage");
-    return exchangeReceipt(row, "source", documentOfRow(row, "request"));
-  }
-  assertDocumentBound(handoff, request);
-  const source = await requireOwnSourceRow(context, request, "switch");
-  if (source.phase === "published") return exchangeReceipt(source, "source", null);
-  if (handoff.phase === "staged") {
-    if (source.phase === "switched") return exchangeReceipt(source, "source", documentOfRow(source, "switch"));
-    const mismatch = documentMismatch(source, handoff);
-    if (mismatch !== null) return await refuseDocumentMismatch(context, request, source, mismatch);
-    await writeOwnLaneRow(context, (db) => {
-      advanceRowTo(db, request.operationId, "source", "verified");
-    });
-    const pending = await tombstoneRemoteSource(context, request, source);
-    const after = await requireOwnSourceRow(context, request, "switch");
-    return exchangeReceipt(after, "source", documentOfRow(after, "switch"), pending);
-  }
-  if (handoff.phase === "admission") {
-    if (source.phase !== "switched") {
-      throw new StoreError(
-        "collaboration.move-phase-invalid",
-        `The handoff carries phase admission, but this source row is ${source.phase}: an admission follows the source's ` +
-          `own switch, which the confirmed provider tombstone emits. Nothing was modified: the provider record ` +
-          `${source.issueRef} is untouched and the source still holds it.`,
-        {
-          operation_id: request.operationId,
-          issue_ref: source.issueRef,
-          phase: source.phase,
-          recovery:
-            `Reissue the command with the destination's \`staged\` handoff first, confirm the frozen tombstone with ` +
-            `\`mstar store collaboration remote outbox-dispatch\`/\`outbox-receipt\`, then publish from the switch document.`,
-        },
-      );
-    }
-    const mismatch = documentMismatch(source, handoff);
-    if (mismatch !== null) return await refuseDocumentMismatch(context, request, source, mismatch);
-    await writeOwnLaneRow(context, (db) => {
-      advanceRowTo(db, request.operationId, "source", "published");
-    });
-    const published = await requireOwnSourceRow(context, request, "publish");
-    return exchangeReceipt(published, "source", null);
-  }
-  if (handoff.phase === "switch") {
-    throw new StoreError(
-      "collaboration.move-phase-invalid",
-      `The handoff carries phase ${handoff.phase}, which this side emits for the destination to act on; feeding it back ` +
-        `moves nothing. Nothing was modified.`,
-      { operation_id: request.operationId, phase: handoff.phase },
-    );
-  }
-  throw new StoreError(
-    "collaboration.move-phase-invalid",
-    `The handoff carries phase ${handoff.phase}, but this source's next step is the destination's staged document; ` +
-      `nothing was modified.`,
-    { operation_id: request.operationId, phase: handoff.phase },
-  );
-}
-
-async function observeRemoteSubject(context: StoreContext, request: MoveRequest): Promise<ObservedMoveSubject> {
-  const { openRemoteReadView, remoteIssueRead } = await import("../domains/collaboration/collaboration-remote-read.js");
-  const view = await openRemoteReadView(context);
-  const read = remoteIssueRead(view, request.sourceIssueId);
-  if (read.kind === "native") {
-    throw issueRefusal(
-      "issue.scope-refused",
-      `${request.sourceIssueId} is an unmarked native provider issue, so it carries no MStar record to move. Nothing was ` +
-        `staged.`,
-      { issueId: request.sourceIssueId },
-    );
-  }
-  const detail = read.detail;
-  return {
-    issueRef: detail.issueRef ?? request.sourceIssueId,
-
-    generation: view.generation,
-    storeRevision: view.revision,
-    fields: {
-      title: detail.title,
-      kind: detail.kind,
-      severity: detail.severity,
-      disposition: detail.disposition,
-      impact: detail.impact,
-      acceptance: detail.acceptance,
-      owner: detail.owner,
-      registeredAt: detail.registeredAt,
-      closedAt: detail.closedAt,
-      closureNote: detail.closureNote,
-      createdAt: detail.createdAt,
-      updatedAt: detail.updatedAt,
-      revision: detail.revision,
-      milestoneId: detail.milestoneId,
-    },
-    occurrences: detail.occurrences as unknown as Array<Record<string, unknown>>,
-    transitions: detail.transitions as unknown as Array<Record<string, unknown>>,
-    relations: detail.relations.map((row) => ({ relation: row.relation, target: row.toIssue })),
-    provenance: detail.provenance as unknown as Array<Record<string, unknown>>,
-  };
-}
-
-async function tombstoneRemoteSource(
-  context: StoreContext,
-  request: MoveRequest,
-  source: IssueMoveRecord,
-): Promise<string | null> {
-  const restored = await readOwnLane(context, (db) => restoreAttempts(db, request.operationId));
-  if (restored.latest !== null && restored.latest.kind !== "abandoned") {
-    if (restored.latest.kind === "confirmed" && !restored.latest.obsolete) {
-      throw new StoreError(
-        "collaboration.move-phase-invalid",
-        `Move ${request.operationId} already re-opened ${source.issueRef} through restore intent ` +
-          `${restored.latest.operationId}, so this checkout's discard owns the outcome and the move can never switch ` +
-          `beside the restored record. Nothing was switched.`,
-        {
-          operation_id: request.operationId,
-          issue_ref: source.issueRef,
-          restore_operation_id: restored.latest.operationId,
-          recovery:
-            `Finish the discard instead: reissue \`mstar issue move --id ${source.issueRef} --to-authority ` +
-            `${source.destinationAuthority} --operation-id ${request.operationId} --discard\`, which releases this ` +
-            `half once the record is live on the provider.`,
-        },
-      );
-    }
-    if (restored.latest.kind === "live") {
-      const leaf = restored.latest.operationId;
-      throw new StoreError(
-        "remote.effect-pending",
-        `This move's discard froze restore intent ${leaf}, which is still ${restored.latest.state}: the provider may ` +
-          `already hold the re-open, so switching now could publish the move beside a record it restored. Nothing ` +
-          `was switched.`,
-        {
-          operation_id: request.operationId,
-          operationId: leaf,
-          state: restored.latest.state,
-          recovery:
-            `Settle or abandon the restore intent first: ${tombstoneIntentRecovery(remoteMoveOperationId(request.operationId, restored.nextStep), { operationId: leaf, state: restored.latest.state })}`,
-        },
-      );
-    }
-  }
-  const { prepareRemoteIssueWrite, pendingRemoteEffect, frozenIntent } = await import("../domains/collaboration/collaboration-remote.js");
-  const copy = JSON.parse(source.payloadJson) as MoveCopy;
-  const at = nowRfc3339();
-  const operationId = remoteMoveOperationId(request.operationId, "obsolete");
-  const outcome = await prepareRemoteIssueWrite(context, {
-    operationId,
-    kind: "issue-replace",
-    issueId: source.issueRef,
-    issueRef: source.issueRef,
-    next: (current) => {
-      const subject = current as Record<string, unknown>;
-      const fields = subject.fields as Record<string, unknown>;
-      const revision = Number(fields.revision) + 1;
-      const transition = {
-        eventId: randomUUID(),
-        fromDisposition: fields.disposition,
-        toDisposition: "obsolete",
-        actor: request.actor,
-        occurredAt: at,
-        recordedAt: at,
-        reason: request.reason,
-        evidence: { reason: request.reason, references: [`moved to ${request.destinationAuthority}`] },
-        issueRevision: revision,
-        imported: false,
-      };
-      return {
-        ...subject,
-        fields: { ...fields, disposition: "obsolete", closedAt: at, closureNote: request.reason, revision, updatedAt: at },
-        transitions: [...(subject.transitions as unknown[]), transition],
-      };
-    },
-    origin: {
-      verb: "issue-move",
-      request: {
-        operationId: request.operationId,
-        issueRef: source.issueRef,
-        destinationAuthority: request.destinationAuthority,
-      },
-    },
-  });
-  const intent = frozenIntent(outcome);
-  let confirmedOperation = intent.operationId;
-  let carried: MoveCopy | null = null;
-  const carryConfirmed = (subject: Record<string, unknown>): MoveCopy => {
-    const members = subject as unknown as ObservedMoveSubject;
-    const fields = isRecordLike(subject.fields) ? subject.fields : {};
-    const copyFromConfirmed = moveCopyOfRemoteSubject({
-      issueRef: source.issueRef,
-      generation: 0,
-      storeRevision: 0,
-      fields,
-      occurrences: observedRows(members, "occurrences"),
-      transitions: observedRows(members, "transitions"),
-      relations: observedRows(members, "relations"),
-      provenance: observedRows(members, "provenance"),
-    });
-    return {
-      ...copyFromConfirmed,
-      issue: {
-        ...copyFromConfirmed.issue,
-        disposition: copy.issue.disposition,
-        closed_at: copy.issue.closed_at,
-        closure_note: copy.issue.closure_note,
-      },
-    };
-  };
-  if (intent.confirmed === null) {
-    const settlement = await readOwnLane(context, (db) => tombstoneSettlement(db, operationId));
-    if (settlement.kind === "confirmed") {
-      if (!settlement.obsolete) {
-        throw new StoreError(
-          "remote.effect-mismatch",
-          `The reviewed repair ${settlement.operationId} of this move's conflicted tombstone confirmed a replacement that ` +
-            `does not close ${source.issueRef} obsolete, so the source record is still authoritative in this authority ` +
-            `and the move has no tombstone to switch on. Nothing was switched.`,
-          {
-            operation_id: request.operationId,
-            issueRef: source.issueRef,
-            resolved_by: settlement.operationId,
-            recovery:
-              "Discard the move instead: reissue it with --discard and the same --operation-id; the source record stays " +
-              "the authority's live copy because the reviewed repair kept it open.",
-          },
-        );
-      }
-      confirmedOperation = settlement.operationId;
-      if (settlement.subject !== null) carried = carryConfirmed(settlement.subject);
-    } else if (settlement.kind === "abandoned") {
-      throw new StoreError(
-        "remote.effect-mismatch",
-        `This move's tombstone intent ${settlement.operationId} was abandoned, so its provider tombstone can never land ` +
-          `and the move has no switch to complete. Nothing was switched.`,
-        {
-          operation_id: request.operationId,
-          issueRef: source.issueRef,
-          recovery:
-            "Discard the move instead: reissue it with --discard and the same --operation-id; the abandoned intent " +
-            "left the source record the authority's live copy.",
-        },
-      );
-    } else if (settlement.kind === "live") {
-      throw new StoreError(
-        "remote.effect-pending",
-        `This move's tombstone intent is unsettled: its effective outbox operation ${settlement.operationId} is ` +
-          `${settlement.state}. Nothing was switched.`,
-        {
-          operation_id: request.operationId,
-          operationId: settlement.operationId,
-          state: settlement.state,
-          recovery: `${tombstoneIntentRecovery(operationId, settlement)}`,
-        },
-      );
-    } else {
-      throw pendingRemoteEffect(intent);
-    }
-  }
-  if (intent.confirmed !== null) {
-    const confirmed = intent.confirmed.event;
-    if (confirmed.change.kind === "repository-replace") {
-      throw new StoreError(
-        "remote.effect-mismatch",
-        `The confirmed replacement of ${source.issueRef} is a repository event, not the issue tombstone this move froze. ` +
-          `Nothing was switched.`,
-        { operation_id: request.operationId, issueRef: source.issueRef },
-      );
-    }
-    if ((confirmed.change.mstar.fields as Record<string, unknown>).disposition !== "obsolete") {
-      throw new StoreError(
-        "remote.effect-mismatch",
-        `The confirmed replacement of ${source.issueRef} does not close it obsolete, so the source tombstone this move ` +
-          `needs is not what landed. Nothing was switched.`,
-        { operation_id: request.operationId, issueRef: source.issueRef },
-      );
-    }
-    carried = carryConfirmed(confirmed.change.mstar);
-  }
-  await writeOwnLaneRow(context, (db) => {
-    if (carried !== null) {
-      const carriedJson = JSON.stringify(carried);
-      const carriedCounts: MoveCounts = {
-        occurrences: carried.occurrences.length,
-        issueTransitions: carried.transitions.length,
-        provenance: carried.provenance.length,
-        relations: carried.relations.length,
-        relationsLeftBehind: 0,
-      };
-      db.prepare(
-        "update issue_moves set payload_json = ?, payload_digest = ?, staged_counts = ? where operation_id = ? and role = 'source'",
-      ).run(carriedJson, digestOf(carriedJson), JSON.stringify(carriedCounts), request.operationId);
-    }
-    advanceRowTo(db, request.operationId, "source", "switched");
-  });
-  return confirmedOperation;
-}
-
-async function restoreRemoteSource(
-  context: StoreContext,
-  request: MoveRequest,
-  source: IssueMoveRecord,
-): Promise<void> {
-  const { prepareRemoteIssueWrite, pendingRemoteEffect, frozenIntent } = await import("../domains/collaboration/collaboration-remote.js");
-  const copy = JSON.parse(source.payloadJson) as MoveCopy;
-  const at = nowRfc3339();
-  const attempts = await readOwnLane(context, (db) => restoreAttempts(db, request.operationId));
-  const operationId = remoteMoveOperationId(request.operationId, attempts.nextStep);
-  const outcome =
-    attempts.latest !== null && attempts.latest.kind !== "abandoned"
-      ? null
-      : await prepareRemoteIssueWrite(context, {
-    operationId,
-    kind: "issue-replace",
-    issueId: source.issueRef,
-    issueRef: source.issueRef,
-    next: (current) => {
-      const subject = current as Record<string, unknown>;
-      const fields = subject.fields as Record<string, unknown>;
-      const revision = Number(fields.revision) + 1;
-      const transition = {
-        eventId: randomUUID(),
-        fromDisposition: fields.disposition,
-        toDisposition: copy.issue.disposition,
-        actor: request.actor,
-        occurredAt: at,
-        recordedAt: at,
-        reason: request.reason,
-        evidence: { reason: request.reason, references: [`move ${request.operationId} discarded`] },
-        issueRevision: revision,
-        imported: false,
-      };
-      return {
-        ...subject,
-        fields: {
-          ...fields,
-          disposition: copy.issue.disposition,
-          closedAt: copy.issue.closed_at ?? null,
-          closureNote: copy.issue.closure_note ?? null,
-          revision,
-          updatedAt: at,
-        },
-        transitions: [...(subject.transitions as unknown[]), transition],
-      };
-    },
-    origin: {
-      verb: "issue-move",
-      request: {
-        operationId: request.operationId,
-        issueRef: source.issueRef,
-        destinationAuthority: request.destinationAuthority,
-      },
-    },
-  }).catch((error: unknown) => {
-    if ((error as { code?: string } | null)?.code !== "remote.unavailable") throw error;
-    throw new StoreError(
-      "collaboration.move-phase-invalid",
-      `This discard must re-open ${source.issueRef} on the provider before it releases the move, and no provider channel ` +
-        `is bound on this checkout, so the record stays closed and the move stays frozen. Nothing was modified.`,
-      {
-        operation_id: request.operationId,
-        issueRef: source.issueRef,
-        recovery:
-          `Reverify this checkout's scope (\`mstar store collaboration remote observe\` with the current generation), then ` +
-          `reissue this --discard. If this checkout cannot reach the provider, settle the record from one that can: ` +
-          `reissue the move there with the destination's \`staged\` handoff, or re-adopt it with ` +
-          `\`mstar store collaboration remote adopt-issue\`.`,
-        provider_refusal: (error as { message?: unknown } | null)?.message,
-      },
-    );
-  });
-  if (outcome !== null) {
-    const intent = frozenIntent(outcome);
-    if (intent.confirmed !== null) {
-      const confirmed = intent.confirmed.event;
-      if (
-        confirmed.change.kind === "issue-replace" &&
-        (confirmed.change.mstar.fields as Record<string, unknown>).disposition !== "obsolete"
-      ) {
-        return;
-      }
-      throw new StoreError(
-        "remote.effect-mismatch",
-        `The confirmed restore of ${source.issueRef} did not re-open the record, so this discard would leave a tombstoned ` +
-          `provider record beside a discarded ledger. Nothing was modified.`,
-        { operation_id: request.operationId, issueRef: source.issueRef },
-      );
-    }
-  }
-  const settlement = await readOwnLane(context, (db) => tombstoneSettlement(db, operationId));
-  if (settlement.kind === "confirmed") {
-    if (!settlement.obsolete) return;
-    throw new StoreError(
-      "remote.effect-mismatch",
-      `The confirmed restore ${settlement.operationId} left ${source.issueRef} obsolete, so this discard would strand a ` +
-        `closed record. Nothing was modified.`,
-      { operation_id: request.operationId, issueRef: source.issueRef, resolved_by: settlement.operationId },
-    );
-  }
-  if (settlement.kind === "abandoned") {
-    throw new StoreError(
-      "remote.effect-mismatch",
-      `This discard's restore intent ${settlement.operationId} was abandoned, so the provider record ${source.issueRef} ` +
-        `stays closed while the move cannot release it. Nothing was modified.`,
-      {
-        operation_id: request.operationId,
-        issueRef: source.issueRef,
-        recovery:
-          `Reissue this --discard with the same --operation-id: it re-freezes the restore under the next ` +
-          `attempt id and reports it as remote.effect-pending until that attempt confirms.`,
-      },
-    );
-  }
-  if (settlement.kind === "live") {
-    throw new StoreError(
-      "remote.effect-pending",
-      `This discard's restore intent is unsettled: its effective outbox operation ${settlement.operationId} is ` +
-        `${settlement.state}. Nothing was modified.`,
-      {
-        operation_id: request.operationId,
-        operationId: settlement.operationId,
-        state: settlement.state,
-        recovery: `${tombstoneIntentRecovery(operationId, settlement)}`,
-      },
-    );
-  }
-  throw pendingRemoteEffect(frozenIntent(outcome!));
-}
-
 /**
  * invariant: Remote to local, destination half (spec T2 steps 2 and 4). The local checkout writes its
  * own `staged` row from the `request` handoff, verifies the handoff against that row, and emits the
@@ -2690,22 +1783,21 @@ export async function exchangeLocalDestination(
   }
   let row = await requireOwnDestinationRow(context, request);
   if (row.destinationIssueId !== null) return exchangeReceipt(row, "destination", documentOfRow(row, "admission"));
-  // hash-gate: authorized — A payload digest that differs from the staged row's is admissible only as the confirmed tombstone's extended subject; the compare routes it to the prefix-proof rather than the discard.
-  if (handoff.payloadDigest !== row.payloadDigest) {
+  if (handoff.payloadJson !== row.payloadJson) {
     const replaced = adoptCarriedCopy(row, handoff);
     if (replaced === null) {
       return await refuseDocumentMismatch(
         context,
         request,
         row,
-        `the handoff carries digest ${handoff.payloadDigest}, not ${row.payloadDigest}`,
+        "the handoff's payload differs from the payload frozen with this row",
       );
     }
     await writeOwnLaneRow(context, (db) => {
       db.prepare(
-        "update issue_moves set payload_json = ?, payload_digest = ?, staged_counts = ?, updated_at = ? " +
+        "update issue_moves set payload_json = ?, staged_counts = ?, updated_at = ? " +
           "where operation_id = ? and role = 'destination'",
-      ).run(handoff.payloadJson, handoff.payloadDigest, handoff.stagedCounts, nowRfc3339(), request.operationId);
+      ).run(handoff.payloadJson, handoff.stagedCounts, nowRfc3339(), request.operationId);
     });
     row = await requireOwnDestinationRow(context, request);
   }
@@ -2733,7 +1825,6 @@ async function writeDestinationRow(
   handoff: IssueMoveDocument,
   guard?: (db: StoreDb) => void,
 ): Promise<IssueMoveRecord> {
-  const local = resolveCollaborationLocation(context).mode !== "remote";
   await writeOwnLaneRow(context, (db) => {
     const existing = readIssueMove(db, request.operationId, "destination");
     if (existing !== null) {
@@ -2747,13 +1838,12 @@ async function writeDestinationRow(
       }
       return;
     }
-    if (local) assertMoveBase(db, { ...request, expectedRevision: undefined });
-    else assertRemoteStoreBase(db, request);
+    assertMoveBase(db, { ...request, expectedRevision: undefined });
     guard?.(db);
     recordIssueMove(db, {
       operationId: handoff.operationId,
       role: "destination",
-      route: `${routeIsRemoteSourced(handoff.route) ? "remote" : "local"}-${local ? "local" : "remote"}` as IssueMoveRoute,
+      route: `${routeIsRemoteSourced(handoff.route) ? "remote" : "local"}-local` as IssueMoveRoute,
       requestHash: digestOf(`${handoff.operationId}\n${handoff.issueRef}\n${handoff.sourceAuthority}`),
       issueRef: handoff.issueRef,
       sourceIssueId: handoff.sourceIssueId,
@@ -2764,7 +1854,6 @@ async function writeDestinationRow(
       reason: handoff.reason,
       phase: "staged",
       payloadJson: handoff.payloadJson,
-      payloadDigest: handoff.payloadDigest,
       stagedCounts: handoff.stagedCounts,
       sourceStoreId: handoff.sourceStoreId,
       sourceEpoch: handoff.sourceEpoch,
@@ -2776,112 +1865,6 @@ async function writeDestinationRow(
   return row;
 }
 
-/** note: One record as a remote source observed it: the reference it holds plus the subject's members. */
-export type ObservedMoveSubject = Readonly<{
-  issueRef: string;
-  generation: number;
-  storeRevision: number;
-  fields: Record<string, unknown>;
-  occurrences: readonly Record<string, unknown>[];
-  transitions: readonly Record<string, unknown>[];
-  relations: readonly Record<string, unknown>[];
-  provenance: readonly Record<string, unknown>[];
-}>;
-
-function observedText(value: unknown): string {
-  return typeof value === "string" ? value : "";
-}
-function observedNullableText(value: unknown): string | null {
-  return typeof value === "string" ? value : null;
-}
-
-function observedRows(observed: ObservedMoveSubject, member: keyof ObservedMoveSubject): Array<Record<string, unknown>> {
-  const value = observed[member];
-  return Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
-}
-
-export function moveCopyOfRemoteSubject(observed: ObservedMoveSubject): MoveCopy {
-  return {
-    issue: {
-      title: observedText(observed.fields.title),
-      kind: observedText(observed.fields.kind),
-      severity: observedText(observed.fields.severity),
-      disposition: observedText(observed.fields.disposition),
-      impact: observedText(observed.fields.impact),
-      acceptance: observedText(observed.fields.acceptance),
-      owner: observedNullableText(observed.fields.owner),
-      registered_at: observedNullableText(observed.fields.registeredAt),
-      closed_at: observedNullableText(observed.fields.closedAt),
-      closure_note: observedNullableText(observed.fields.closureNote),
-      created_at: observedText(observed.fields.createdAt),
-      updated_at: observedText(observed.fields.updatedAt),
-      revision: typeof observed.fields.revision === "number" ? observed.fields.revision : 1,
-      issue_ref: observed.issueRef,
-    },
-    occurrences: observedRows(observed, "occurrences").map((row) => ({
-      occurrence_key: observedText(row.occurrenceKey),
-      source_kind: observedText(row.sourceKind),
-      source_identity: observedText(row.sourceIdentity),
-      root_cause_key: observedText(row.rootCauseKey),
-      acceptance_key: observedText(row.acceptanceKey),
-      location: observedText(row.location),
-      observed_behavior: observedText(row.observedBehavior),
-      evidence_json: JSON.stringify(Array.isArray(row.evidence) ? row.evidence : []),
-      discovered_at: observedNullableText(row.discoveredAt),
-      recorded_at: observedText(row.recordedAt),
-      imported: row.imported === true ? 1 : 0,
-    })),
-    transitions: observedRows(observed, "transitions").map((row) => ({
-      from_disposition: observedText(row.fromDisposition),
-      to_disposition: observedText(row.toDisposition),
-      actor: observedNullableText(row.actor),
-      occurred_at: observedNullableText(row.occurredAt),
-      recorded_at: observedText(row.recordedAt),
-      reason: observedText(row.reason),
-      evidence_json: JSON.stringify(row.evidence ?? {}),
-      imported: row.imported === true ? 1 : 0,
-      issue_revision: typeof row.issueRevision === "number" ? row.issueRevision : 0,
-    })),
-    provenance: observedRows(observed, "provenance").map((row) => ({
-      kind: observedText(row.kind),
-      target: observedText(row.target),
-      source_hash: observedText(row.sourceHash),
-      legacy_project: observedNullableText(row.legacyProject),
-      legacy_bucket: observedNullableText(row.legacyBucket),
-      legacy_entry_id: observedNullableText(row.legacyEntryId),
-      legacy_json:
-        observedNullableText(row.legacyJson) ??
-        (isRecordLike(row.legacyRecord) ? JSON.stringify(row.legacyRecord) : null),
-      imported_at: observedNullableText(row.importedAt),
-      origin: row.origin === "unscoped" ? "unscoped" : "scoped",
-    })),
-    relations: observedRows(observed, "relations").map((row) => ({
-      relation: observedText(row.relation),
-      toRef: observedText(row.target),
-    })),
-  };
-}
-
-function countsOfRemoteSubject(observed: ObservedMoveSubject): MoveCounts {
-  const lengthOf = (member: keyof ObservedMoveSubject): number => observedRows(observed, member).length;
-  return {
-    occurrences: lengthOf("occurrences"),
-    issueTransitions: lengthOf("transitions"),
-    provenance: lengthOf("provenance"),
-    relations: lengthOf("relations"),
-    relationsLeftBehind: 0,
-  };
-}
-
-function countsOfSubject(subject: Record<string, unknown>): Omit<MoveCounts, "relationsLeftBehind"> {
-  const lengthOf = (member: string): number => (Array.isArray(subject[member]) ? (subject[member] as unknown[]).length : 0);
-  return {
-    occurrences: lengthOf("occurrences"),
-    issueTransitions: lengthOf("transitions"),
-    provenance: lengthOf("provenance"),
-    relations: lengthOf("relations"),
-  };
-}
 
 /**
  * invariant: The one entry the verb calls. Which half this checkout runs is decided by its OWN mode
@@ -2897,30 +1880,20 @@ export async function moveAcrossByDocument(
   request: MoveRequest,
   handoff: IssueMoveDocument | null,
 ): Promise<ExchangeReceipt> {
-  const remote = resolveCollaborationLocation(context).mode === "remote";
-  if (remote && handoff === null) {
-    const target = collaborationLocationOfRepoKey(request.destinationAuthority, "local");
-    if ((await readLaneMode(target)) === "remote") {
-      throw new StoreError(
-        "collaboration.mode-unavailable",
-        `${request.destinationAuthority} records remote collaboration, so this is a remote-to-remote move: the two ` +
-          `provider records would have to be rewritten into each other's selector generation as one event, which no ` +
-          `admitted transition expresses. Nothing was staged.`,
-        {
-          repoKey: request.destinationAuthority,
-          recovery:
-            "Move the record into a local/mirror authority instead, and address the provider through its own verbs.",
-        },
-      );
-    }
+  if (resolveCollaborationLocation(context).mode === "remote") {
+    throw new StoreError(
+      "collaboration.mode-unavailable",
+      "This checkout is a read-only provider observation cache, so a cross-authority move writes nothing here. Edit the " +
+        "record directly in GitHub or Linear and import it with `mstar issue-sync ingest --records <file|->`, or switch " +
+        "this checkout to local or mirror collaboration and retry the same verb. Nothing was staged.",
+      {
+        recovery:
+          "Edit the record directly in GitHub or Linear and import it with `mstar issue-sync ingest --records <file|->`, or switch this checkout to local or mirror collaboration and retry the same verb.",
+      },
+    );
   }
-  if (handoff === null) {
-    return remote ? exchangeRemoteSource(context, request, null) : exchangeLocalToRemote(context, request, null);
-  }
+  if (handoff === null) return exchangeLocalToRemote(context, request, null);
   const ownAuthority = resolveCollaborationLocation(context).repoKey;
-  const isDestination = ownAuthority === request.destinationAuthority;
-  if (isDestination) {
-    return remote ? exchangeRemoteDestination(context, request, handoff) : exchangeLocalDestination(context, request, handoff);
-  }
-  return remote ? exchangeRemoteSource(context, request, handoff) : exchangeLocalToRemote(context, request, handoff);
+  if (ownAuthority === request.destinationAuthority) return exchangeLocalDestination(context, request, handoff);
+  return exchangeLocalToRemote(context, request, handoff);
 }

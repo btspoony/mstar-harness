@@ -15,7 +15,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getCommandDefinitions } from "@mstar-harness/commands";
-import { remoteEventHead, type RemoteEvent } from "@mstar-harness/engine/collaboration";
 import { openStore, resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
 import type { CommandEnvelope } from "../../../commands/src/types.js";
 import { assertContinuationsOk, defineGroupMatrix } from "../../test/support/navigation-group-matrix.js";
@@ -43,22 +42,10 @@ export const GROUP_IDS = [
   "store.collaboration.adopt",
   "store.collaboration.bind",
   "store.collaboration.show",
-  "store.collaboration.migrate-export",
   "store.collaboration.withdraw",
   "store.collaboration.remote.status",
   "store.collaboration.remote.bind",
   "store.collaboration.remote.observe",
-  "store.collaboration.remote.adopt-issue",
-  "store.collaboration.remote.migrate-admit",
-  "store.collaboration.remote.migrate-dispatch",
-  "store.collaboration.remote.migrate-receipt",
-  "store.collaboration.remote.outbox-pending",
-  "store.collaboration.remote.outbox-show",
-  "store.collaboration.remote.outbox-dispatch",
-  "store.collaboration.remote.outbox-receipt",
-  "store.collaboration.remote.outbox-reconcile",
-  "store.collaboration.remote.outbox-resolve",
-  "store.collaboration.remote.outbox-abandon",
 ] as const;
 
 const PACKAGE_VERSION = (JSON.parse(
@@ -73,8 +60,6 @@ const REMOTE_IDS = {
   workspaceId: "11111111-1111-4111-8111-111111111111",
   teamId: "22222222-2222-4222-8222-222222222222",
   providerProjectId: "33333333-3333-4333-8333-333333333333",
-  journalIssueId: "44444444-4444-4444-8444-444444444444",
-  writerId: "55555555-5555-4555-8555-555555555555",
   providerIssueId: "77777777-7777-4777-8777-777777777777",
 } as const;
 
@@ -83,29 +68,7 @@ const REMOTE_PROJECT = {
   workspaceId: REMOTE_IDS.workspaceId,
   teamId: REMOTE_IDS.teamId,
   projectId: REMOTE_IDS.providerProjectId,
-  journalIssueId: REMOTE_IDS.journalIssueId,
-  writerId: REMOTE_IDS.writerId,
 } as const;
-
-const ADOPTION_DOCUMENT = (at: string) => ({
-  version: 1,
-  kind: "new",
-  capture: {
-    kind: "bug",
-    severity: "high",
-    impact: "The adoption fixture needs a native issue.",
-    acceptance: "The adoption intent reaches the outbox.",
-    sourceIdentity: "review:nav-store-fixture",
-    rootCauseKey: "nav.store.adoption",
-    acceptanceKey: "nav.store.adoption.stored",
-    occurrenceKey: "nav-store-adoption-occurrence",
-    sourceKind: "review",
-    location: "packages/cli/src/navigation-fixtures",
-    observedBehavior: "The fixture adoption was not frozen.",
-    evidence: ["fixture"],
-    discoveredAt: at,
-  },
-});
 
 /** see docs/specs/architecture/agent-navigation.md — HOME is the engine's collaboration-store root; isolate it for every CLI child. */
 function withHome<T>(home: string, fn: () => T): T {
@@ -171,13 +134,6 @@ async function withFixtureAsync<F extends Cleanable, T>(factory: () => F, fn: (f
   } finally {
     fixture.cleanup();
   }
-}
-
-function withRemoteAndExport(prefix: string, fn: (remote: RemoteFixture, local: ExportFixture) => void): void {
-  withFixture(
-    () => boundObservedRemote(prefix),
-    (remote) => withFixture(() => makeExportFixture(`${prefix}manifest-`), (local) => fn(remote, local)),
-  );
 }
 
 type NavigationFixture = Readonly<{
@@ -375,55 +331,6 @@ function activationAttestation(extra: Record<string, unknown> = {}): Record<stri
   };
 }
 
-type ExportFixture = NavigationFixture & { outPath: string };
-
-function makeExportFixture(prefix: string): ExportFixture {
-  const fixture = makeEmptyLocalFixture(prefix);
-  try {
-    const initialized = fixture.run(["store", "init", "--harness", fixture.harness]);
-    if (envelope(initialized.stdout).status !== "ok") throw new Error(`fixture store init refused: ${initialized.stdout}`);
-    const added = fixture.run([
-      "issue", "add",
-      "--payload", JSON.stringify({
-        title: "Migrated issue",
-        kind: "bug",
-        severity: "high",
-        impact: "impact",
-        acceptance: "acceptance",
-        sourceIdentity: "review:nav-export",
-        rootCauseKey: "nav.export",
-        acceptanceKey: "nav.export.stored",
-        occurrenceKey: "nav-export-occurrence",
-        sourceKind: "review",
-        location: "packages/cli/src/navigation-fixtures",
-        observedBehavior: "The issue was captured.",
-        evidence: ["fixture"],
-        discoveredAt: "2026-12-01T00:00:00Z",
-      }),
-      "--actor", "pm",
-      "--operation-id", "op-issue",
-      "--harness", fixture.harness,
-    ]);
-    if (envelope(added.stdout).status !== "ok") throw new Error(`fixture issue add refused: ${added.stdout}`);
-    return { ...fixture, outPath: path.join(fixture.root, "export-manifest.json") };
-  } catch (error) {
-    fixture.cleanup();
-    throw error;
-  }
-}
-
-function exportManifest(fixture: ExportFixture): string {
-  const exported = fixture.run([
-    "store", "collaboration", "migrate-export",
-    "--harness", fixture.harness,
-    "--migration-id", randomUUID(),
-    "--out", fixture.outPath,
-  ]);
-  const output = envelope(exported.stdout);
-  if (output.status !== "ok") throw new Error(`fixture migrate-export refused: ${JSON.stringify(output)}`);
-  return fixture.outPath;
-}
-
 function makeSelectorRepos(
   prefix: string,
   repoKey: string,
@@ -497,7 +404,10 @@ function makeIssueSyncFixture(prefix: string, options: { bound?: boolean } = {})
     if (options.bound !== false) {
       const bound = fixture.run([
         "store", "collaboration", "bind", "--provider", "linear",
-        "--remote-project", "Remote", "--operation", "op-bind", "--harness", fixture.harness,
+        "--workspace-id", REMOTE_IDS.workspaceId,
+        "--team-id", REMOTE_IDS.teamId,
+        "--project-id", REMOTE_IDS.providerProjectId,
+        "--operation", "op-bind", "--harness", fixture.harness,
       ]);
       if (envelope(bound.stdout).status !== "ok") throw new Error(`fixture repository bind refused: ${bound.stdout}`);
     }
@@ -509,11 +419,8 @@ function makeIssueSyncFixture(prefix: string, options: { bound?: boolean } = {})
   }
 }
 
-function recoveryDocumentKind(argv: readonly string[]): "bind" | "observe" | "adopt" | "receipt" {
-  if (argv.includes("observe")) return "observe";
-  if (argv.includes("adopt-issue")) return "adopt";
-  if (argv.includes("outbox-receipt") || argv.includes("outbox-reconcile")) return "receipt";
-  return "bind";
+function recoveryDocumentKind(argv: readonly string[]): "bind" | "observe" {
+  return argv.includes("observe") ? "observe" : "bind";
 }
 
 type RemoteFixture = NavigationFixture & {
@@ -525,10 +432,7 @@ type RemoteFixture = NavigationFixture & {
   check: Record<string, unknown>;
   remote(args: readonly string[]): CliResult;
   writeJson(name: string, value: unknown): string;
-  recoveryFacts(
-    kind?: "bind" | "observe" | "adopt" | "receipt",
-    context?: Readonly<{ permit?: SendPermit; operation?: string }>,
-  ): Record<string, string>;
+  recoveryFacts(kind?: "bind" | "observe"): Record<string, string>;
   bindSetup(): void;
   observeSetup(expectRevision?: number): Envelope;
 };
@@ -548,12 +452,10 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
   };
   const check = {
     scope,
-    journalIssueId: REMOTE_IDS.journalIssueId,
     checkedAt: new Date(Date.now() - 1_000).toISOString(),
     outcome: {
       kind: "verified",
       readerId: "reader-one",
-      writerId: REMOTE_IDS.writerId,
       capabilities: { fullRead: true, appendOnly: true, exactLookup: true, fieldFidelity: true, privateAudience: true },
     },
   };
@@ -565,7 +467,7 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
   const snapshot = () => ({
     asOf: new Date(Date.now() - 5_000).toISOString(),
     coverage: { kind: "complete" },
-    project: { head: ["1".repeat(64)], binding: scope, milestones: [] },
+    project: { binding: scope, milestones: [] },
     issues: [{
       identity: { ...scope, issueId: REMOTE_IDS.providerIssueId },
       nativeTitle: "Unmarked native issue",
@@ -597,36 +499,28 @@ function makeRemoteFixture(prefix: string, options: { publish?: boolean } = {}):
       }
       return result;
     },
-    recoveryFacts: (kind = "bind", context = {}) => {
+    recoveryFacts: (kind = "bind") => {
       const storeId = readBindingStoreId(setup.harness) ?? "";
       const freshCheck = { ...check, checkedAt: new Date().toISOString() };
       const document = ((): unknown => {
         if (kind === "bind") return { version: 1, selectorCommit: setup.commit, generation, checks: [freshCheck] };
-        if (kind === "observe") {
-          const live = envelope(fixture.remote(["status", "--harness", setup.harness]).stdout);
-          const project = live.data?.project;
-          const revision = typeof project === "object" && project !== null && "revision" in project ? project.revision : undefined;
-          return {
-            version: 1,
-            selectorCommit: setup.commit,
-            generation,
-            check: freshCheck,
-            expectRevision: typeof revision === "number" ? revision : observationRevision,
-            snapshot: snapshot(),
-          };
-        }
-        if (kind === "adopt") return ADOPTION_DOCUMENT(new Date(Date.now() - 10_000).toISOString());
-        const permit = context.permit ?? (context.operation === undefined ? undefined : dispatchIntent(fixture, context.operation));
-        return permit === undefined
-          ? { version: 1 }
-          : receiptDocument(permit, { kind: "unconfirmed", reason: "no-response" });
+        const live = envelope(fixture.remote(["status", "--harness", setup.harness]).stdout);
+        const project = live.data?.project;
+        const revision = typeof project === "object" && project !== null && "revision" in project ? project.revision : undefined;
+        return {
+          version: 1,
+          selectorCommit: setup.commit,
+          generation,
+          check: freshCheck,
+          expectRevision: typeof revision === "number" ? revision : observationRevision,
+          snapshot: snapshot(),
+        };
       })();
       return {
         "<input>": writeJson(`recovery-${kind}`, document),
         "<harness>": setup.harness,
         "<store-id>": storeId,
         "<provider-issue-id>": REMOTE_IDS.providerIssueId,
-        "<operation-id>": context.operation ?? randomUUID(),
       };
     },
     bindSetup: () => {
@@ -659,67 +553,8 @@ function boundObservedRemote(prefix: string): RemoteFixture {
   }
 }
 
-type SendPermit = Readonly<{
-  operationId: string;
-  attemptId: string;
-  requestHash: string;
-  binding: Readonly<Record<string, any>>;
-  frozenRequest: Readonly<{ event: RemoteEvent; target: string | null; expectedHeads: readonly string[] }>;
-}>;
-
-function adoptEnqueue(fixture: RemoteFixture, operation: string): Envelope {
-  const input = fixture.writeJson("adopt", ADOPTION_DOCUMENT(new Date(Date.now() - 10_000).toISOString()));
-  return envelope(fixture.remote([
-    "adopt-issue", "--issue", REMOTE_IDS.providerIssueId, "--operation", operation, "--input", input, "--harness", fixture.harness,
-  ]).stdout);
-}
-
-function dispatchIntent(fixture: RemoteFixture, operation: string): SendPermit {
-  const output = envelope(fixture.remote(["outbox-dispatch", "--harness", fixture.harness, "--operation", operation]).stdout);
-  if (output.status !== "ok") throw new Error(`fixture outbox-dispatch refused: ${JSON.stringify(output)}`);
-  const data = output.data as { kind?: string; permit?: SendPermit };
-  if (data.kind !== "permit" || data.permit === undefined) throw new Error(`fixture dispatch issued no permit: ${JSON.stringify(output)}`);
-  return data.permit;
-}
-
-function receiptDocument(
-  permit: SendPermit,
-  outcome: Record<string, unknown>,
-  overrides: Record<string, unknown> = {},
-): Record<string, unknown> {
-  return {
-    version: 1,
-    selectorCommit: permit.binding.selectorCommit,
-    generation: permit.binding.generation,
-    operationId: permit.operationId,
-    attemptId: permit.attemptId,
-    requestHash: permit.requestHash,
-    observedAt: new Date().toISOString(),
-    outcome,
-    ...overrides,
-  };
-}
-
-function enqueueAndDispatch(fixture: RemoteFixture, operation: string): SendPermit {
-  const adopted = adoptEnqueue(fixture, operation);
-  if (adopted.status !== "ok") throw new Error(`fixture adopt-issue refused: ${JSON.stringify(adopted)}`);
-  return dispatchIntent(fixture, operation);
-}
-
-function admitAndDispatchMigration(remote: RemoteFixture, local: ExportFixture) {
-  const manifest = exportManifest(local);
-  const admitted = proveOutcome(remote, "store.collaboration.remote.migrate-admit", [
-    "store", "collaboration", "remote", "migrate-admit", "--harness", remote.harness, "--input", manifest, "--from", "0",
-  ], "ok");
-  const admission = admitted.data as { batchId: string; attemptId: string; items: Array<{ operationId: string }> };
-  const dispatched = proveOutcome(remote, "store.collaboration.remote.migrate-dispatch", [
-    "store", "collaboration", "remote", "migrate-dispatch", "--harness", remote.harness, "--operation", admission.items[0]!.operationId,
-  ], "ok");
-  return { admission, permit: dispatched.data as Record<string, any> };
-}
-
-const remoteSlots = (f: RemoteFixture, extra?: (argv: readonly string[]) => Record<string, string>) =>
-  (argv: readonly string[]) => ({ ...f.recoveryFacts(recoveryDocumentKind(argv)), ...extra?.(argv) });
+const remoteSlots = (f: RemoteFixture) =>
+  (argv: readonly string[]) => f.recoveryFacts(recoveryDocumentKind(argv));
 
 const REMOTE_PREFIX = ["store", "collaboration", "remote"] as const;
 
@@ -877,13 +712,29 @@ const PROOFS: readonly CommandProof[] = [
     id: "store.collaboration.bind",
     ok: () => withFixture(() => makeIssueSyncFixture("nav-collab-bind-ok-", { bound: false }), (f) => {
       proveOutcome(f, "store.collaboration.bind", [
-        "store", "collaboration", "bind", "--provider", "linear", "--remote-project", "Remote", "--operation", "op-bind-ok", "--harness", f.harness,
+        "store", "collaboration", "bind", "--provider", "linear",
+        "--workspace-id", REMOTE_IDS.workspaceId,
+        "--team-id", REMOTE_IDS.teamId,
+        "--project-id", REMOTE_IDS.providerProjectId,
+        "--operation", "op-bind-ok", "--harness", f.harness,
       ], "ok", { evidence: (out) => expect(out.data).toMatchObject({ provider: "linear", changed: true }) });
     }),
-    refused: () => withFixture(() => makeLocalFixture("nav-collab-bind-ref-"), (f) => {
+    refused: () => withFixture(() => makeIssueSyncFixture("nav-collab-bind-ref-", { bound: false }), (f) => {
+      const first = f.run([
+        "store", "collaboration", "bind", "--provider", "linear",
+        "--workspace-id", REMOTE_IDS.workspaceId,
+        "--team-id", REMOTE_IDS.teamId,
+        "--project-id", REMOTE_IDS.providerProjectId,
+        "--operation", "op-bind-first", "--harness", f.harness,
+      ]);
+      if (envelope(first.stdout).status !== "ok") throw new Error(`fixture bind refused: ${first.stdout}`);
       proveOutcome(f, "store.collaboration.bind", [
-        "store", "collaboration", "bind", "--provider", "linear", "--remote-project", "Remote", "--operation", "op-bind-ref", "--harness", f.harness,
-      ], "refused", { code: "linear.provider-disabled" });
+        "store", "collaboration", "bind", "--provider", "linear",
+        "--workspace-id", REMOTE_IDS.workspaceId,
+        "--team-id", REMOTE_IDS.teamId,
+        "--project-id", "44444444-4444-4444-8444-444444444444",
+        "--operation", "op-bind-ref", "--harness", f.harness,
+      ], "refused", { code: "linear.rebind-refused" });
     }),
   },
   {
@@ -897,25 +748,6 @@ const PROOFS: readonly CommandProof[] = [
       proveOutcome(f, "store.collaboration.show", ["store", "collaboration", "show", "--harness", f.harness], "refused", {
         slots: remoteSlots(f),
       });
-    }),
-  },
-  {
-    id: "store.collaboration.migrate-export",
-    ok: () => withFixture(() => makeExportFixture("nav-migrate-export-ok-"), (f) => {
-      proveOutcome(f, "store.collaboration.migrate-export", [
-        "store", "collaboration", "migrate-export", "--harness", f.harness, "--migration-id", randomUUID(), "--out", f.outPath,
-      ], "ok", {
-        evidence: (out) => {
-          expect(typeof out.data.manifestDigest).toBe("string");
-          expect(existsSync(f.outPath)).toBe(true);
-        },
-      });
-    }),
-    refused: () => withFixture(() => makeExportFixture("nav-migrate-export-ref-"), (f) => {
-      writeFileSync(f.outPath, "already present\n");
-      proveOutcome(f, "store.collaboration.migrate-export", [
-        "store", "collaboration", "migrate-export", "--harness", f.harness, "--migration-id", randomUUID(), "--out", f.outPath,
-      ], "refused", { code: "migration.output-exists" });
     }),
   },
   {
@@ -981,7 +813,7 @@ const PROOFS: readonly CommandProof[] = [
         snapshot: {
           asOf: new Date(Date.now() - 5_000).toISOString(),
           coverage: { kind: "complete" },
-          project: { head: ["1".repeat(64)], binding: f.scope, milestones: [] },
+          project: { binding: f.scope, milestones: [] },
           issues: [],
         },
       });
@@ -997,263 +829,6 @@ const PROOFS: readonly CommandProof[] = [
       proveOutcome(f, "store.collaboration.remote.observe", [...REMOTE_PREFIX, "observe", "--harness", f.harness, "--input", input], "refused", {
         code: "remote.denied", slots: remoteSlots(f),
       });
-    }),
-  },
-  {
-    id: "store.collaboration.remote.adopt-issue",
-    ok: () => withFixture(() => boundObservedRemote("nav-remote-adopt-ok-"), (f) => {
-      const operation = randomUUID();
-      const input = f.writeJson("adopt", ADOPTION_DOCUMENT(new Date(Date.now() - 10_000).toISOString()));
-      proveOutcome(f, "store.collaboration.remote.adopt-issue", [
-        ...REMOTE_PREFIX, "adopt-issue", "--harness", f.harness, "--issue", REMOTE_IDS.providerIssueId, "--operation", operation, "--input", input,
-      ], "ok", { evidence: (out) => expect(out.data).toMatchObject({ operationId: operation, state: "enqueued" }) });
-    }),
-    refused: () => withFixture(() => boundObservedRemote("nav-remote-adopt-ref-"), (f) => {
-      const input = f.writeJson("adopt", ADOPTION_DOCUMENT(new Date(Date.now() - 10_000).toISOString()));
-      proveOutcome(f, "store.collaboration.remote.adopt-issue", [
-        ...REMOTE_PREFIX, "adopt-issue", "--harness", f.harness, "--issue", "88888888-8888-4888-8888-888888888888", "--operation", randomUUID(), "--input", input,
-      ], "refused", { slots: remoteSlots(f) });
-    }),
-  },
-  {
-    id: "store.collaboration.remote.migrate-admit",
-    ok: () => withRemoteAndExport("nav-remote-migrate-admit-ok-", (remote, local) => {
-      proveOutcome(remote, "store.collaboration.remote.migrate-admit", [
-        ...REMOTE_PREFIX, "migrate-admit", "--harness", remote.harness, "--input", exportManifest(local), "--from", "0",
-      ], "ok", { evidence: (out) => expect(out.data.kind).toBe("admitted") });
-    }),
-    refused: () => withRemoteAndExport("nav-remote-migrate-admit-ref-", (remote, local) => {
-      const manifest = exportManifest(local);
-      const document = JSON.parse(readFileSync(manifest, "utf8")) as Record<string, any>;
-      document.migrationId = "not-a-uuid";
-      const changed = writeJsonFile(path.join(remote.root, "changed-manifest.json"), document);
-      proveOutcome(remote, "store.collaboration.remote.migrate-admit", [
-        ...REMOTE_PREFIX, "migrate-admit", "--harness", remote.harness, "--input", changed, "--from", "0",
-      ], "refused", { code: "remote.input-invalid", slots: remoteSlots(remote, () => ({ "<input>": manifest })) });
-    }),
-  },
-  {
-    id: "store.collaboration.remote.migrate-dispatch",
-    ok: () => withRemoteAndExport("nav-remote-migrate-dispatch-ok-", (remote, local) => {
-      const { permit } = admitAndDispatchMigration(remote, local);
-      expect(permit.kind).toBe("permit");
-    }),
-    refused: () => withFixture(() => boundObservedRemote("nav-remote-migrate-dispatch-ref-"), (remote) => {
-      proveOutcome(remote, "store.collaboration.remote.migrate-dispatch", [
-        ...REMOTE_PREFIX, "migrate-dispatch", "--harness", remote.harness, "--operation", randomUUID(),
-      ], "refused", { slots: remoteSlots(remote) });
-    }),
-  },
-  {
-    id: "store.collaboration.remote.migrate-receipt",
-    ok: () => withRemoteAndExport("nav-remote-migrate-receipt-ok-", (remote, local) => {
-      const { admission, permit } = admitAndDispatchMigration(remote, local);
-      const request = permit.frozenRequest as Record<string, any>;
-      const binding = request.binding as Record<string, any>;
-      const change = request.event.change as Record<string, any>;
-      const recordId = randomUUID();
-      const input = remote.writeJson("batch-receipt", {
-        version: 1,
-        batchId: admission.batchId,
-        attemptId: admission.attemptId,
-        receipts: [{
-          version: 1,
-          selectorCommit: binding.selectorCommit,
-          generation: binding.generation,
-          operationId: permit.operationId,
-          attemptId: permit.attemptId,
-          requestHash: permit.requestHash,
-          observedAt: new Date().toISOString(),
-          outcome: {
-            kind: "confirmed",
-            identity: {
-              provider: binding.provider,
-              workspaceId: binding.workspaceId,
-              teamId: binding.teamId,
-              projectId: binding.projectId,
-              issueId: change.kind === "issue-create" ? recordId : request.target,
-            },
-            recordId: change.kind === "issue-create" ? recordId : randomUUID(),
-            event: request.event,
-          },
-        }],
-      });
-      proveOutcome(remote, "store.collaboration.remote.migrate-receipt", [
-        ...REMOTE_PREFIX, "migrate-receipt", "--harness", remote.harness, "--input", input,
-      ], "ok", { evidence: (out) => expect(out.data.baseInvalidated).toBe(true) });
-    }),
-    refused: () => withRemoteAndExport("nav-remote-migrate-receipt-ref-", (remote, local) => {
-      const { admission, permit } = admitAndDispatchMigration(remote, local);
-      const binding = (permit.frozenRequest as Record<string, any>).binding as Record<string, any>;
-      const input = remote.writeJson("bad-batch-receipt", {
-        version: 1,
-        batchId: admission.batchId,
-        attemptId: admission.attemptId,
-        receipts: [{
-          version: 1,
-          selectorCommit: binding.selectorCommit,
-          generation: binding.generation,
-          operationId: permit.operationId,
-          attemptId: permit.attemptId,
-          requestHash: "0".repeat(64),
-          observedAt: new Date().toISOString(),
-          outcome: { kind: "unconfirmed", reason: "no-response" },
-        }],
-      });
-      proveOutcome(remote, "store.collaboration.remote.migrate-receipt", [
-        ...REMOTE_PREFIX, "migrate-receipt", "--harness", remote.harness, "--input", input,
-      ], "refused", { slots: remoteSlots(remote) });
-    }),
-  },
-  {
-    id: "store.collaboration.remote.outbox-pending",
-    ok: () => withFixture(() => boundObservedRemote("nav-outbox-pending-ok-"), (f) => {
-      const operation = randomUUID();
-      expect(adoptEnqueue(f, operation).status).toBe("ok");
-      proveOutcome(f, "store.collaboration.remote.outbox-pending", [...REMOTE_PREFIX, "outbox-pending", "--harness", f.harness], "ok", {
-        evidence: (out) => expect((out.data.intents as Array<{ operationId: string }>).some((e) => e.operationId === operation)).toBe(true),
-      });
-    }),
-    refused: () => withFixture(() => makeRemoteFixture("nav-outbox-pending-ref-", { publish: false }), (f) => {
-      proveOutcome(f, "store.collaboration.remote.outbox-pending", [...REMOTE_PREFIX, "outbox-pending", "--harness", f.harness], "refused", {
-        slots: remoteSlots(f),
-      });
-    }),
-  },
-  {
-    id: "store.collaboration.remote.outbox-show",
-    ok: () => withFixture(() => boundObservedRemote("nav-outbox-show-ok-"), (f) => {
-      const operation = randomUUID();
-      expect(adoptEnqueue(f, operation).status).toBe("ok");
-      proveOutcome(f, "store.collaboration.remote.outbox-show", [...REMOTE_PREFIX, "outbox-show", "--harness", f.harness, "--operation", operation], "ok", {
-        evidence: (out) => expect(out.data).toMatchObject({ operationId: operation, state: "enqueued" }),
-      });
-    }),
-    refused: () => withFixture(() => boundObservedRemote("nav-outbox-show-ref-"), (f) => {
-      proveOutcome(f, "store.collaboration.remote.outbox-show", [...REMOTE_PREFIX, "outbox-show", "--harness", f.harness, "--operation", randomUUID()], "refused", {
-        code: "remote.intent-not-found", slots: remoteSlots(f),
-      });
-    }),
-  },
-  {
-    id: "store.collaboration.remote.outbox-dispatch",
-    ok: () => withFixture(() => boundObservedRemote("nav-outbox-dispatch-ok-"), (f) => {
-      const operation = randomUUID();
-      expect(adoptEnqueue(f, operation).status).toBe("ok");
-      proveOutcome(f, "store.collaboration.remote.outbox-dispatch", [...REMOTE_PREFIX, "outbox-dispatch", "--harness", f.harness, "--operation", operation], "ok", {
-        evidence: (out) => expect(out.data.kind).toBe("permit"),
-      });
-    }),
-    refused: () => withFixture(() => boundObservedRemote("nav-outbox-dispatch-ref-"), (f) => {
-      proveOutcome(f, "store.collaboration.remote.outbox-dispatch", [...REMOTE_PREFIX, "outbox-dispatch", "--harness", f.harness, "--operation", randomUUID()], "refused", {
-        code: "remote.intent-not-found", slots: remoteSlots(f),
-      });
-    }),
-  },
-  {
-    id: "store.collaboration.remote.outbox-receipt",
-    ok: () => withFixture(() => boundObservedRemote("nav-outbox-receipt-ok-"), (f) => {
-      const permit = enqueueAndDispatch(f, randomUUID());
-      const input = f.writeJson("receipt", receiptDocument(permit, { kind: "unconfirmed", reason: "no-response" }));
-      proveOutcome(f, "store.collaboration.remote.outbox-receipt", [...REMOTE_PREFIX, "outbox-receipt", "--harness", f.harness, "--input", input], "ok", {
-        evidence: (out) => expect(out.data.state).toBe("unconfirmed"),
-      });
-    }),
-    refused: () => withFixture(() => boundObservedRemote("nav-outbox-receipt-ref-"), (f) => {
-      const permit = enqueueAndDispatch(f, randomUUID());
-      const input = f.writeJson("bad-receipt", receiptDocument(permit, { kind: "unconfirmed", reason: "no-response" }, { requestHash: "0".repeat(64) }));
-      proveOutcome(f, "store.collaboration.remote.outbox-receipt", [...REMOTE_PREFIX, "outbox-receipt", "--harness", f.harness, "--input", input], "refused", {
-        slots: (argv) => f.recoveryFacts(recoveryDocumentKind(argv), { permit }),
-      });
-    }),
-  },
-  {
-    id: "store.collaboration.remote.outbox-reconcile",
-    ok: () => withFixture(() => boundObservedRemote("nav-outbox-reconcile-ok-"), (f) => {
-      const permit = enqueueAndDispatch(f, randomUUID());
-      const input = f.writeJson("reconcile", receiptDocument(permit, { kind: "unconfirmed", reason: "ambiguous" }));
-      proveOutcome(f, "store.collaboration.remote.outbox-reconcile", [...REMOTE_PREFIX, "outbox-reconcile", "--harness", f.harness, "--input", input], "ok", {
-        evidence: (out) => expect(out.data.state).toBe("unconfirmed"),
-      });
-    }),
-    refused: () => withFixture(() => boundObservedRemote("nav-outbox-reconcile-ref-"), (f) => {
-      const waitingOp = randomUUID();
-      expect(adoptEnqueue(f, waitingOp).status).toBe("ok");
-      const waiting = envelope(f.remote(["outbox-show", "--harness", f.harness, "--operation", waitingOp]).stdout).data as Record<string, any>;
-      const input = f.writeJson("undispatched-reconcile", {
-        version: 1,
-        selectorCommit: waiting.binding.selectorCommit,
-        generation: waiting.generation,
-        operationId: waitingOp,
-        attemptId: randomUUID(),
-        requestHash: waiting.requestHash,
-        observedAt: new Date().toISOString(),
-        outcome: { kind: "unconfirmed", reason: "no-response" },
-      });
-      proveOutcome(f, "store.collaboration.remote.outbox-reconcile", [...REMOTE_PREFIX, "outbox-reconcile", "--harness", f.harness, "--input", input], "refused", {
-        code: "remote.dispatch-refused", slots: remoteSlots(f),
-      });
-    }),
-  },
-  {
-    id: "store.collaboration.remote.outbox-resolve",
-    ok: () => withFixture(() => boundObservedRemote("nav-outbox-resolve-ok-"), (f) => {
-      const conflicted = randomUUID();
-      const permit = enqueueAndDispatch(f, conflicted);
-      const frozen = permit.frozenRequest.event;
-      const competing = { ...frozen, operationId: randomUUID() };
-      const head = remoteEventHead(competing);
-      const conflictInput = f.writeJson("conflict-receipt", receiptDocument(permit, {
-        kind: "conflict",
-        expectedHeads: permit.frozenRequest.expectedHeads,
-        observedHeads: [head],
-        observedRecords: [{ identity: { ...f.scope, issueId: REMOTE_IDS.providerIssueId }, recordId: randomUUID(), event: competing }],
-      }));
-      expect(envelope(f.remote(["outbox-receipt", "--harness", f.harness, "--input", conflictInput]).stdout).data).toMatchObject({ state: "conflict" });
-      if (frozen.change.kind === "repository-replace") throw new Error("fixture: an issue adoption does not freeze a repository replacement");
-      const resolutionOp = randomUUID();
-      const resolutionInput = f.writeJson("resolution", {
-        operationId: resolutionOp,
-        operator: "fixture-operator",
-        reason: "reviewed replacement cites the fork head",
-        event: {
-          ...frozen,
-          operationId: resolutionOp,
-          parents: [head],
-          change: { kind: "issue-replace", issueRef: frozen.change.issueRef, mstar: frozen.change.mstar },
-        },
-      });
-      proveOutcome(f, "store.collaboration.remote.outbox-resolve", [
-        ...REMOTE_PREFIX, "outbox-resolve", "--harness", f.harness, "--operation", conflicted, "--input", resolutionInput,
-      ], "ok", { evidence: (out) => expect(out.data).toMatchObject({ operationId: resolutionOp, state: "enqueued" }) });
-    }),
-    refused: () => withFixture(() => boundObservedRemote("nav-outbox-resolve-ref-"), (f) => {
-      const operation = randomUUID();
-      const permit = enqueueAndDispatch(f, operation);
-      const resolutionInput = f.writeJson("bad-resolution", {
-        operationId: operation,
-        operator: "fixture-operator",
-        reason: "a resolution must name a new operation id",
-        event: { ...permit.frozenRequest.event, parents: permit.frozenRequest.expectedHeads },
-      });
-      proveOutcome(f, "store.collaboration.remote.outbox-resolve", [
-        ...REMOTE_PREFIX, "outbox-resolve", "--harness", f.harness, "--operation", operation, "--input", resolutionInput,
-      ], "refused", { code: "remote.operation-conflict", slots: remoteSlots(f) });
-    }),
-  },
-  {
-    id: "store.collaboration.remote.outbox-abandon",
-    ok: () => withFixture(() => boundObservedRemote("nav-outbox-abandon-ok-"), (f) => {
-      const operation = randomUUID();
-      expect(adoptEnqueue(f, operation).status).toBe("ok");
-      proveOutcome(f, "store.collaboration.remote.outbox-abandon", [
-        ...REMOTE_PREFIX, "outbox-abandon", "--harness", f.harness, "--operation", operation, "--reason", "fixture abandonment",
-      ], "ok", { evidence: (out) => expect(out.data.state).toBe("abandoned") });
-    }),
-    refused: () => withFixture(() => boundObservedRemote("nav-outbox-abandon-ref-"), (f) => {
-      proveOutcome(f, "store.collaboration.remote.outbox-abandon", [
-        ...REMOTE_PREFIX, "outbox-abandon", "--harness", f.harness, "--operation", randomUUID(), "--reason", "fixture abandonment",
-      ], "refused", { slots: remoteSlots(f) });
     }),
   },
 ];

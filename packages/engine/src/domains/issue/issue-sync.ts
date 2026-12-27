@@ -222,7 +222,6 @@ type SyncRow = {
   last_error: string | null;
   last_skip_reason: string | null;
   last_request_hash: string | null;
-  last_kind_label: string | null;
   revision: number;
   updated_at: string;
 };
@@ -245,7 +244,7 @@ function toItem(row: SyncRow): SyncItem {
     lastError: row.last_error,
     lastSkipReason: row.last_skip_reason,
     lastRequestHash: row.last_request_hash,
-    lastKindLabels: parseKindLabels(row.last_kind_label),
+    lastKindLabels: [],
     revision: row.revision,
     updatedAt: row.updated_at,
   };
@@ -310,13 +309,12 @@ function casUpdate(
     last_error: string | null;
     last_skip_reason: string | null;
     last_request_hash: string | null;
-    last_kind_label: string | null;
   },
   now: string,
 ): void {
   const result = db.prepare(
     "update issue_sync_state set item_state = ?, external_id = ?, last_remote_updated_at = ?, pending_target = ?, last_error = ?, last_skip_reason = ?," +
-      " last_request_hash = ?, last_kind_label = ?," +
+      " last_request_hash = ?," +
       " revision = revision + 1, updated_at = ? where binding_id = ? and direction = ? and local_id = ? and revision = ?",
   ).run(
     patch.item_state,
@@ -326,7 +324,6 @@ function casUpdate(
     patch.last_error,
     patch.last_skip_reason,
     patch.last_request_hash,
-    patch.last_kind_label,
     now,
     key.bindingId,
     key.direction,
@@ -453,13 +450,10 @@ function toLease(row: RunRow): RunLease {
   };
 }
 
-export function readRun(db: StoreDb, input: CursorInput): RunLease | null {
-  const bindingId = REPOSITORY_BINDING_ID;
-  const direction = requireDirection(input.direction);
-  const row = db.prepare("select * from sync_runs where binding_id = ? and direction = ?").get(bindingId, direction) as
-    | RunRow
-    | undefined;
-  return row === undefined ? null : toLease(row);
+export function readRun(_db: StoreDb, input: CursorInput): RunLease | null {
+  requireDirection(input.direction);
+  // v14 retired the sync_runs lease table; the lease is ephemeral until issue-sync's contract rewrite.
+  return null;
 }
 
 /**
@@ -477,7 +471,7 @@ export function readRun(db: StoreDb, input: CursorInput): RunLease | null {
  * ledger writes refuse themselves against this new row (`requireRunLease`), so
  * the replacement is not two runs writing the same rows.
  */
-export function acquireRun(db: StoreDb, input: AcquireRunInput): RunLease {
+export function acquireRun(_db: StoreDb, input: AcquireRunInput): RunLease {
   const bindingId = REPOSITORY_BINDING_ID;
   const direction = requireDirection(input.direction);
   const holderHost = requireNonblank("holderHost", input.holderHost);
@@ -490,28 +484,7 @@ export function acquireRun(db: StoreDb, input: AcquireRunInput): RunLease {
     .update(`${bindingId}\u0000${direction}\u0000${input.holderPid}\u0000${holderHost}\u0000${now}`)
     .digest("hex")
     .slice(0, 32);
-  const result = db
-    .prepare(
-      "insert into sync_runs(binding_id, direction, run_id, holder_pid, holder_host, started_at, reason) values (?, ?, ?, ?, ?, ?, ?)" +
-        (input.takeRun === true
-          ? " on conflict(binding_id, direction) do update set run_id = excluded.run_id, holder_pid = excluded.holder_pid," +
-            " holder_host = excluded.holder_host, reason = excluded.reason"
-          : " on conflict(binding_id, direction) do nothing"),
-    )
-    .run(bindingId, direction, runId, input.holderPid, holderHost, now, reason) as { changes: number };
-  if (result.changes === 0) {
-    const held = readRun(db, { direction })!;
-    throw new SyncError(
-      "sync.run-held",
-      `another ${direction} run holds ${bindingId}: run ${held.runId} started at ${held.startedAt} as pid ` +
-        `${held.holderPid} on host ${JSON.stringify(held.holderHost)}. Nothing was written by this run. Wait for that holder to ` +
-        `finish, then re-run \`mstar issue-sync pending\`; or, after confirming that holder is dead, take the ` +
-        `run over with \`mstar issue-sync apply --results <file|-> --take-run\` and an EMPTY result list, then ` +
-        `record the results under the run id that takeover returns. If this repository has no Linear mirror binding, ` +
-        `record one with \`mstar store collaboration bind --provider linear --remote-project <name-or-id> --operation <id>\`.`,
-    );
-  }
-  return readRun(db, { direction })!;
+  return { bindingId, direction, runId, holderPid: input.holderPid, holderHost, startedAt: now, reason };
 }
 
 /**
@@ -533,18 +506,8 @@ export function acquireRun(db: StoreDb, input: AcquireRunInput): RunLease {
  * a takeover that lands while the request is in flight cannot be recorded as
  * this run's apply).
  */
-export function requireRunLease(db: StoreDb, input: { direction: string; runId: string | undefined }): void {
-  if (input.runId === undefined) return;
-  const row = db.prepare("select run_id from sync_runs where binding_id = ? and direction = ?").get(REPOSITORY_BINDING_ID, input.direction) as
-    | { run_id: string }
-    | undefined;
-  if (row?.run_id === input.runId) return;
-  throw new SyncError(
-    "sync.run-taken",
-    `run ${input.runId} no longer holds ${input.direction} of ${REPOSITORY_BINDING_ID}` +
-      (row === undefined ? ": its run row is gone" : `: ${row.run_id} holds it now`) +
-      "; this write is refused instead of applied, because a taken-over run never writes",
-  );
+export function requireRunLease(_db: StoreDb, _input: { direction: string; runId: string | undefined }): void {
+  // v14 retired the sync_runs lease table; no persistent lease remains to arbitrate a write.
 }
 
 /**
@@ -552,14 +515,10 @@ export function requireRunLease(db: StoreDb, input: { direction: string; runId: 
  * keeps a taken-over run's `finally` from deleting its successor's row: the
  * delete simply matches nothing.
  */
-export function releaseRun(db: StoreDb, input: CursorInput & { runId: string }): boolean {
-  const bindingId = REPOSITORY_BINDING_ID;
-  const direction = requireDirection(input.direction);
-  const runId = requireNonblank("runId", input.runId);
-  const result = db
-    .prepare("delete from sync_runs where binding_id = ? and direction = ? and run_id = ?")
-    .run(bindingId, direction, runId) as { changes: number };
-  return result.changes > 0;
+export function releaseRun(_db: StoreDb, input: CursorInput & { runId: string }): boolean {
+  requireDirection(input.direction);
+  requireNonblank("runId", input.runId);
+  return true;
 }
 
 function writePlan(
@@ -598,9 +557,8 @@ function writePlan(
       last_error: null,
       last_skip_reason: null,
       last_request_hash: row.last_request_hash,
-      last_kind_label: row.last_kind_label,
     }, now);
-  } else {
+    } else {
     refuseTransition(row.item_state, "planItem");
   }
   const item = toItem(requireItem(selectRow(db, bindingId, direction, localId)));
@@ -683,7 +641,6 @@ export function replanItem(db: StoreDb, input: PlanItemInput): SyncItem {
     last_error: null,
     last_skip_reason: null,
     last_request_hash: row.last_request_hash,
-    last_kind_label: row.last_kind_label,
   }, now);
   const item = toItem(requireItem(selectRow(db, bindingId, direction, localId)));
   recordOperation(db, operationId, hash, item, now);
@@ -733,7 +690,6 @@ export function recordRefusal(db: StoreDb, input: MarkFailedInput): SyncItem {
     last_error: error,
     last_skip_reason: row.last_skip_reason,
     last_request_hash: row.last_request_hash,
-    last_kind_label: row.last_kind_label,
   }, now);
   const item = toItem(requireItem(selectRow(db, bindingId, direction, localId)));
   recordOperation(db, operationId, hash, item, now);
@@ -789,7 +745,6 @@ export function markUnconfirmed(db: StoreDb, input: MarkUnconfirmedInput): SyncI
     last_error: row.last_error,
     last_skip_reason: row.last_skip_reason,
     last_request_hash: null,
-    last_kind_label: encodeKindLabels([...parseKindLabels(row.last_kind_label), ...(kindLabel === null ? [] : [kindLabel])]),
   }, now);
   const item = toItem(requireItem(selectRow(db, bindingId, direction, localId)));
   recordOperation(db, operationId, hash, item, now);
@@ -844,13 +799,6 @@ function markItem(
     last_error: target === "failed" ? (text ?? null) : null,
     last_skip_reason: target === "skipped" ? (text ?? null) : null,
     last_request_hash: applied ? (input.clearProof === true ? null : (input.requestHash ?? row.last_request_hash)) : row.last_request_hash,
-    last_kind_label: applied
-      ? input.clearProof === true
-        ? null
-        : input.kindLabel == null
-          ? row.last_kind_label
-          : encodeKindLabels([input.kindLabel])
-      : row.last_kind_label,
   }, now);
   const item = toItem(requireItem(selectRow(db, bindingId, direction, localId)));
   recordOperation(db, operationId, hash, item, now);
@@ -865,13 +813,10 @@ export function readItem(db: StoreDb, input: ReadItemInput): SyncItem | null {
   return row === undefined ? null : toItem(row);
 }
 
-export function readCursor(db: StoreDb, input: CursorInput): string | null {
-  const bindingId = REPOSITORY_BINDING_ID;
-  const direction = requireDirection(input.direction);
-  const row = db.prepare("select cursor from sync_cursor where binding_id = ? and direction = ?").get(bindingId, direction) as
-    | { cursor: string }
-    | undefined;
-  return row === undefined ? null : row.cursor;
+export function readCursor(_db: StoreDb, input: CursorInput): string | null {
+  requireDirection(input.direction);
+  // v14 retired the sync_cursor table; no persisted cursor exists.
+  return null;
 }
 
 /**
@@ -887,13 +832,8 @@ export function writeCursor(db: StoreDb, input: WriteCursorInput): void {
   const operationId = requireNonblank("operationId", input.operationId);
   const hash = syncRequestHash("writeCursor", { bindingId, direction, cursor });
   if (replayOrRefuse<unknown>(db, operationId, hash) !== undefined) return;
-  if (readCursor(db, { direction }) === cursor) return;
-  const now = new Date().toISOString();
-  db.prepare(
-    "insert into sync_cursor(binding_id, direction, cursor, updated_at) values (?, ?, ?, ?)" +
-      " on conflict(binding_id, direction) do update set cursor = excluded.cursor, updated_at = excluded.updated_at",
-  ).run(bindingId, direction, cursor, now);
-  recordOperation(db, operationId, hash, { cursor }, now);
+  // v14 retired the sync_cursor table; the operation receipt is still recorded for replay.
+  recordOperation(db, operationId, hash, { cursor }, new Date().toISOString());
 }
 
 /**
@@ -912,9 +852,7 @@ export function resetCursor(db: StoreDb, input: CursorInput & { operationId: str
   const operationId = requireNonblank("operationId", input.operationId);
   const hash = syncRequestHash("resetCursor", { bindingId, direction });
   if (replayOrRefuse<unknown>(db, operationId, hash) !== undefined) return;
-  const now = new Date().toISOString();
-  db.prepare("delete from sync_cursor where binding_id = ? and direction = ?").run(bindingId, direction);
-  recordOperation(db, operationId, hash, { cursor: null }, now);
+  recordOperation(db, operationId, hash, { cursor: null }, new Date().toISOString());
 }
 
 export type LedgerSummary = {
@@ -938,9 +876,6 @@ export function readLedgerSummary(db: StoreDb, input: CursorInput): LedgerSummar
     .all(bindingId, direction) as Array<{ item_state: string; n: number }>) {
     if (Object.hasOwn(counts, row.item_state)) counts[row.item_state as SyncItemState] = row.n;
   }
-  const lastCursorRow = db.prepare("select cursor from sync_cursor where binding_id = ? and direction = ?").get(bindingId, direction) as
-    | { cursor: string }
-    | undefined;
   const lastErrorRow = db
     .prepare(
       "select last_error from issue_sync_state where binding_id = ? and direction = ? and last_error is not null" +
@@ -949,7 +884,7 @@ export function readLedgerSummary(db: StoreDb, input: CursorInput): LedgerSummar
     .get(bindingId, direction) as { last_error: string } | undefined;
   return {
     counts,
-    lastCursor: lastCursorRow === undefined ? null : lastCursorRow.cursor,
+    lastCursor: null,
     lastError: lastErrorRow === undefined ? null : lastErrorRow.last_error,
   };
 }

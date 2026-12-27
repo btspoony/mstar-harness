@@ -2158,7 +2158,6 @@ export type IssueMoveRecord = Readonly<{
   reason: string;
   phase: IssueMovePhase;
   payloadJson: string;
-  payloadDigest: string;
   stagedCounts: string;
   sourceStoreId: string;
   sourceEpoch: number;
@@ -2262,7 +2261,7 @@ export function moveRouteOf(value: unknown): IssueMoveRoute {
 
 export const MOVE_COLUMNS =
   "operation_id, role, route, request_hash, issue_ref, source_issue_id, destination_issue_id, source_authority, " +
-  "destination_authority, actor, reason, phase, payload_json, payload_digest, staged_counts, " +
+  "destination_authority, actor, reason, phase, payload_json, staged_counts, " +
   "source_store_id, source_epoch, removed_sync_rows, created_at, updated_at";
 
 function moveRowToRecord(row: Record<string, unknown>): IssueMoveRecord {
@@ -2280,7 +2279,6 @@ function moveRowToRecord(row: Record<string, unknown>): IssueMoveRecord {
     reason: moveText(row.reason, "reason"),
     phase: movePhaseOf(row.phase),
     payloadJson: moveText(row.payload_json, "payload_json"),
-    payloadDigest: moveText(row.payload_digest, "payload_digest"),
     stagedCounts: moveText(row.staged_counts, "staged_counts"),
     sourceStoreId: moveText(row.source_store_id, "source_store_id"),
     sourceEpoch: moveCount(row.source_epoch, "source_epoch"),
@@ -2381,7 +2379,6 @@ export function recordIssueMove(db: StoreDb, record: Omit<IssueMoveRecord, "crea
     record.reason,
     record.phase,
     record.payloadJson,
-    record.payloadDigest,
     record.stagedCounts,
     record.sourceStoreId,
     record.sourceEpoch,
@@ -2577,21 +2574,34 @@ export class BindingError extends Error {
   }
 }
 
-export type RepositoryBinding = {
-  provider: "linear";
-  workspace: string;
-  team: string;
-  remoteProject: string;
-  revision: number;
-  updatedAt: string;
-};
+export type RepositoryBinding =
+  | {
+      provider: "linear";
+      workspaceId: string;
+      teamId: string;
+      projectId: string;
+      revision: number;
+      updatedAt: string;
+    }
+  | {
+      provider: "github";
+      owner: string;
+      repo: string;
+      repositoryId: string;
+      audiencePolicy: "private-required" | "public-opt-in";
+      revision: number;
+      updatedAt: string;
+    };
 
-export type RepositoryBindingTarget = {
-  provider: "linear";
-  workspace: string;
-  team: string;
-  remoteProject: string;
-};
+export type RepositoryBindingTarget =
+  | { provider: "linear"; workspaceId: string; teamId: string; projectId: string }
+  | {
+      provider: "github";
+      owner: string;
+      repo: string;
+      repositoryId: string;
+      audiencePolicy: "private-required" | "public-opt-in";
+    };
 
 export type RepositoryBindingMutation = { operationId: string; expectedStoreRevision?: number };
 
@@ -2599,13 +2609,26 @@ export type RepositoryBindingRead =
   | { kind: "bound"; binding: RepositoryBinding }
   | { kind: "absent"; code: "linear.binding-absent"; message: string };
 
-export type RepositoryBindingReceipt = {
-  provider: "linear";
-  remoteProject: string;
-  revision: number;
-  changed: boolean;
-  storeRevision: number;
-};
+export type RepositoryBindingReceipt =
+  | {
+      provider: "linear";
+      workspaceId: string;
+      teamId: string;
+      projectId: string;
+      revision: number;
+      changed: boolean;
+      storeRevision: number;
+    }
+  | {
+      provider: "github";
+      owner: string;
+      repo: string;
+      repositoryId: string;
+      audiencePolicy: "private-required" | "public-opt-in";
+      revision: number;
+      changed: boolean;
+      storeRevision: number;
+    };
 
 export const MILESTONE_STATUSES = ["planned", "active", "delivered", "dropped"] as const;
 export type ProjectMilestoneStatus = (typeof MILESTONE_STATUSES)[number];

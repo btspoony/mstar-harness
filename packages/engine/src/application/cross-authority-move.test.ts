@@ -16,7 +16,6 @@ import {
   frozenMoveRefusal,
   isForwardMoveTransition,
   moveAcrossAuthorities,
-  moveCopyOfRemoteSubject,
   portableSubjectOfCopy,
   publishMove,
   readIssueMove,
@@ -127,7 +126,6 @@ function sourceRow(issueRef: string, phase: IssueMovePhase, operationId = "move-
     reason: "fixture",
     phase,
     payloadJson: "{}",
-    payloadDigest: "digest",
     stagedCounts: "{}",
     sourceStoreId: "store-one",
     sourceEpoch: 1,
@@ -279,18 +277,6 @@ function recordImage(db: StoreDb, issueId: string) {
     relations: one("select * from relations where from_issue = ? order by relation"),
     sync: one("select * from issue_sync_state where local_id = ? order by binding_id"),
   };
-}
-
-function seedOutboxIntent(db: StoreDb, issueRef: string, operationId: string, state: "enqueued" | "unconfirmed" | "conflict"): void {
-  db.prepare(
-    "insert or ignore into remote_bindings(generation, selector_commit, provider, workspace_id, team_id, " +
-      "provider_project_id, journal_issue_id, writer_id, verified_at, verification_json) " +
-      "values (1, ?, 'linear', 'ws', 'team', 'provider-project', 'journal-issue', null, ?, '{}')",
-  ).run("a".repeat(40), "2026-11-21T00:00:00.000Z");
-  db.prepare(
-    "insert into remote_outbox(operation_id, generation, request_hash, request_json, state, created_at, updated_at) " +
-      "values (?, 1, 'hash', ?, ?, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
-  ).run(operationId, JSON.stringify({ event: { change: { kind: "issue-replace", issueRef } }, target: "provider-issue" }), state);
 }
 
 describe("cross-authority move ledger", () => {
@@ -527,7 +513,7 @@ describe("cross-authority move phase engine", () => {
       const destinationRow = await readCollaborationStage(destination.location, ({ db: lane }) => readIssueMove(lane, "move-stage", "destination"));
       expect(destinationRow).not.toBeNull();
       expect(destinationRow!.issueRef).toBe(sourceRowNow.issueRef);
-      expect(destinationRow!.payloadDigest).toBe(sourceRowNow.payloadDigest);
+      expect(destinationRow!.payloadJson).toBe(sourceRowNow.payloadJson);
       expect(destinationRow!.payloadJson).not.toContain(issueId);
       expect(JSON.parse(sourceRowNow.stagedCounts)).toEqual({ occurrences: 2, issueTransitions: 0, provenance: 2, relations: 1, relationsLeftBehind: 0 });
       expect(recordImage(db, issueId)).toEqual(before);
@@ -584,12 +570,12 @@ describe("cross-authority move phase engine", () => {
       expect(blockingMoveFor(db, issueId)).toBeNull();
     }), 60_000);
 
-  test("a rewritten staged payload fails its own digest even when the counts still agree", () =>
+  test("a rewritten staged payload fails the frozen payload comparison even when the counts still agree", () =>
     withMovePair(async ({ context, db, destination, issueId }) => {
       await stageMove(context, makeRequest("move-verify-digest", issueId, destination.repoKey, "digest"));
       const sourceRowNow = readIssueMove(db, "move-verify-digest", "source")!;
       const rewritten = { ...(JSON.parse(sourceRowNow.payloadJson) as Record<string, unknown>), rewritten: true };
-      expect(stagedMismatch(sourceRowNow, { ...sourceRowNow, payloadJson: JSON.stringify(rewritten) })).toContain("no longer hashes");
+      expect(stagedMismatch(sourceRowNow, { ...sourceRowNow, payloadJson: JSON.stringify(rewritten) })).toContain("payload differs");
     }), 60_000);
 
   test("switch commits the source row first, then admits the record into the destination", () =>
@@ -700,27 +686,6 @@ describe("cross-authority move phase engine", () => {
       expect(recordImage(db, issueId)).toEqual(before);
     }), 60_000);
 
-  test("the live-intent refusal names the outbox step that works in the state it reports", () =>
-    withMovePair(async ({ context, db, destination, issueId }) => {
-      const issueRef = issueRefOf(db, issueId);
-      const request = makeRequest("move-intent-state", issueId, destination.repoKey, "cross");
-      for (const [state, operationId, mustContain, mustExclude] of [
-        ["enqueued", "intent-enqueued", ["outbox-abandon", "outbox-dispatch"], []],
-        ["unconfirmed", "intent-unconfirmed", ["outbox-receipt", "outbox-reconcile"], ["outbox-dispatch"]],
-        ["conflict", "intent-conflict", ["outbox-resolve"], ["outbox-dispatch"]],
-      ] as const) {
-        seedOutboxIntent(db, issueRef, operationId, state);
-        const refused = await refusalOf(moveAcrossAuthorities(context, request));
-        expect(refused?.code).toBe("remote.effect-pending");
-        expect(refused?.details).toMatchObject({ operationId, state });
-        const recovery = String(refused?.details?.recovery ?? "");
-        for (const token of mustContain) expect(recovery).toContain(token);
-        for (const token of mustExclude) expect(recovery).not.toContain(token);
-        db.prepare("update remote_outbox set state = 'confirmed' where operation_id = ?").run(operationId);
-      }
-      expect(readIssueMove(db, request.operationId, "source")).toBeNull();
-    }), 60_000);
-
   test("the same command resumes from every persisted phase", async () => {
     for (const stop of ["staged", "verified", "switched"] as const) {
       await withMovePair(async ({ context, db, destination, issueId }) => {
@@ -793,24 +758,6 @@ describe("cross-authority move phase engine", () => {
       expect(refused?.details?.recovery).toEqual(expect.stringContaining("--expect-store"));
       expect(recordImage(db, issueId)).toEqual(before);
       expect(readIssueMove(db, "move-store-stale", "source")).toBeNull();
-    }), 60_000);
-
-  test("a record holding a pending provider intent refuses to stage, and stages once it is settled", () =>
-    withMovePair(async ({ context, db, destination, issueId }) => {
-      const issueRef = issueRefOf(db, issueId);
-      const before = recordImage(db, issueId);
-      const request = makeRequest("move-intent-pending", issueId, destination.repoKey, "cross");
-      seedOutboxIntent(db, issueRef, "intent-ahead", "enqueued");
-      const refused = await refusalOf(moveAcrossAuthorities(context, request));
-      expect(refused?.code).toBe("remote.effect-pending");
-      expect(refused?.details).toMatchObject({ issue_ref: issueRef, pending_intents: 1, operationId: "intent-ahead", state: "enqueued" });
-      expect(refused?.details?.recovery).toEqual(expect.stringContaining("outbox-receipt"));
-      expect(readIssueMove(db, request.operationId, "source")).toBeNull();
-      expect(recordImage(db, issueId)).toEqual(before);
-      expect(() => assertRecordWritable(db, issueId)).not.toThrow();
-      db.prepare("update remote_outbox set state = 'confirmed' where operation_id = ?").run("intent-ahead");
-      expect(await stageMove(context, request)).toBeUndefined();
-      expect(readIssueMove(db, request.operationId, "source")?.phase).toBe("staged");
     }), 60_000);
 
   test("a reused operation id cannot carry another record, authority or project", () =>
@@ -1250,31 +1197,6 @@ describe("cross-authority move package surface", () => {
 });
 
 describe("portable repository-scope copy", () => {
-  test("carries the repository-scoped subject without project-move history", () => {
-    const copy = moveCopyOfRemoteSubject({
-      issueRef: "mstar:issue:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      generation: 1,
-      storeRevision: 1,
-      fields: {
-        title: "Issue",
-        kind: "bug",
-        severity: "high",
-        disposition: "open",
-        impact: "impact",
-        acceptance: "acceptance",
-        revision: 3,
-        createdAt: "2026-01-02T03:04:05.000Z",
-        updatedAt: "2026-02-03T04:05:06.500Z",
-      },
-      occurrences: [],
-      transitions: [],
-      relations: [],
-      provenance: [],
-    });
-    expect(copy).not.toHaveProperty("projectMoves");
-    expect(portableSubjectOfCopy(copy, { revision: "preserve", milestoneId: "source" })).not.toHaveProperty("projectMoves");
-  });
-
   test("Handoff document accepts canonical GitHub numeric IDs and rejects #number/non-canonical IDs", () => {
     const base = {
       version: 1 as const,
@@ -1287,7 +1209,6 @@ describe("portable repository-scope copy", () => {
       actor: "pm",
       reason: "move to GitHub remote authority",
       payloadJson: "{}",
-      payloadDigest: "a".repeat(64),
       stagedCounts: "{}",
       sourceStoreId: "store-1",
       sourceEpoch: 1,

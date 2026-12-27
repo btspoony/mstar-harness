@@ -16,7 +16,6 @@ export {
   type MoveCounts,
   type MoveReceipt,
   type MoveRequest,
-  type ObservedMoveSubject,
 } from "./cross-authority-move.js";
 export * from "./collaboration-operations.js";
 export * from "./issue-batch.js";

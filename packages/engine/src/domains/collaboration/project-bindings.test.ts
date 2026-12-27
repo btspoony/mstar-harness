@@ -34,7 +34,8 @@ afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
-const TARGET = { provider: "linear" as const, workspace: "acme", team: "eng", remoteProject: "Team Roadmap" };
+const TARGET = { provider: "linear" as const, workspaceId: "11111111-1111-4111-8111-111111111111", teamId: "22222222-2222-4222-8222-222222222222", projectId: "33333333-3333-4333-8333-333333333333" };
+const GITHUB_TARGET = { provider: "github" as const, owner: "acme", repo: "roadmap", repositoryId: "123456", audiencePolicy: "public-opt-in" as const };
 
 function checkout(name: string): { root: string; context: StoreContext } {
   const root = mkdtempSync(join(ROOT, name));
@@ -99,7 +100,7 @@ async function issueRowCounts(context: StoreContext): Promise<Record<string, num
   const handle = await openCollaborationStore(context, "read");
   try {
     const out: Record<string, number> = {};
-    for (const table of ["issues", "provenance", "issue_sync_state", "sync_cursor"]) {
+    for (const table of ["issues", "provenance", "issue_sync_state"]) {
       out[table] = (handle.db.prepare(`select count(*) as n from ${table}`).get() as { n: number }).n;
     }
     return out;
@@ -135,7 +136,7 @@ describe("repository binding", () => {
     if (read.kind === "absent") {
       expect(read.message).toContain("mstar store collaboration bind");
       expect(read.message).toContain("--provider linear");
-      expect(read.message).toContain("--remote-project");
+      expect(read.message).toContain("--workspace-id");
     }
     expect(read.collaboration.scope).toEqual({ kind: "repository", key: REPOSITORY_BINDING_ID });
     expect(read.collaboration.completeness).toBe("complete");
@@ -147,7 +148,7 @@ describe("repository binding", () => {
     const receipt = await bindRepositoryBinding(context, TARGET, { operationId: nextOperation() });
     expect(receipt).toMatchObject({
       provider: "linear",
-      remoteProject: "Team Roadmap",
+      projectId: TARGET.projectId,
       revision: 1,
       changed: true,
       storeRevision: before + 1,
@@ -158,20 +159,47 @@ describe("repository binding", () => {
     if (read.kind === "bound") {
       expect(read.binding).toMatchObject({
         provider: "linear",
-        workspace: "acme",
-        team: "eng",
-        remoteProject: "Team Roadmap",
+        workspaceId: TARGET.workspaceId,
+        teamId: TARGET.teamId,
+        projectId: TARGET.projectId,
         revision: 1,
       });
       expect(Number.isNaN(Date.parse(read.binding.updatedAt))).toBe(false);
     }
     const lane = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
     try {
-      const rows = lane.prepare("select id, provider, remote_project from repository_binding").all();
-      expect(rows).toEqual([{ id: 1, provider: "linear", remote_project: "Team Roadmap" }]);
+      const rows = lane.prepare("select id, provider, workspace_id, team_id, project_id, owner, audience_policy from repository_binding").all();
+      expect(rows).toEqual([{
+        id: 1,
+        provider: "linear",
+        workspace_id: TARGET.workspaceId,
+        team_id: TARGET.teamId,
+        project_id: TARGET.projectId,
+        owner: null,
+        audience_policy: "private-required",
+      }]);
     } finally {
       lane.close();
     }
+  });
+
+  test("a GitHub binding records the provider scope and audience policy", async () => {
+    const context = await workspace("github-bound");
+    const receipt = await bindRepositoryBinding(context, GITHUB_TARGET, { operationId: nextOperation() });
+    expect(receipt).toMatchObject({
+      provider: "github",
+      owner: "acme",
+      repo: "roadmap",
+      repositoryId: "123456",
+      audiencePolicy: "public-opt-in",
+      changed: true,
+    });
+    const read = await readRepositoryBinding(context);
+    expect(read).toEqual({
+      kind: "bound",
+      binding: expect.objectContaining({ ...GITHUB_TARGET, revision: 1 }),
+      collaboration: expect.anything(),
+    });
   });
 
   test("the verb writes only the binding row and never touches issue tables", async () => {
@@ -182,7 +210,7 @@ describe("repository binding", () => {
     expect(await issueRowCounts(context)).toEqual(before);
   });
 
-  test("rebinding the identical pair is a no-op while a team change advances the revision once", async () => {
+  test("rebinding the identical scope is a no-op while a changed scope or provider is refused", async () => {
     const context = await workspace("rebind-same");
     const first = await bindRepositoryBinding(context, TARGET, { operationId: nextOperation() });
     const revisionAfterFirst = await collaborationRevision(context);
@@ -190,21 +218,14 @@ describe("repository binding", () => {
     expect(second).toMatchObject({ changed: false, revision: 1, storeRevision: first.storeRevision });
     expect(await collaborationRevision(context)).toBe(revisionAfterFirst);
 
-    const teamChange = await bindRepositoryBinding(
-      context,
-      { ...TARGET, team: "platform" },
-      { operationId: nextOperation() },
-    );
-    expect(teamChange).toMatchObject({ changed: true, revision: 2, storeRevision: first.storeRevision + 1 });
+    await expect(
+      bindRepositoryBinding(context, { ...TARGET, teamId: "99999999-9999-4999-8999-999999999999" }, { operationId: nextOperation() }),
+    ).rejects.toMatchObject({ code: "linear.rebind-refused" });
+    await expect(
+      bindRepositoryBinding(context, GITHUB_TARGET, { operationId: nextOperation() }),
+    ).rejects.toMatchObject({ code: "linear.rebind-refused" });
     const read = await readRepositoryBinding(context);
-    expect(read.kind === "bound" ? read.binding.team : null).toBe("platform");
-
-    const sameAgain = await bindRepositoryBinding(
-      context,
-      { ...TARGET, team: "platform" },
-      { operationId: nextOperation() },
-    );
-    expect(sameAgain).toMatchObject({ changed: false, revision: 2, storeRevision: teamChange.storeRevision });
+    expect(read.kind === "bound" ? read.binding.provider : null).toBe("linear");
   });
 
   test("a retried operationId replays the receipt instead of double-writing", async () => {
@@ -214,31 +235,34 @@ describe("repository binding", () => {
     const replay = await bindRepositoryBinding(context, TARGET, { operationId });
     expect(replay).toEqual(first);
     await expect(
-      bindRepositoryBinding(context, { ...TARGET, remoteProject: "Other" }, { operationId }),
+      bindRepositoryBinding(context, { ...TARGET, projectId: "44444444-4444-4444-8444-444444444444" }, { operationId }),
     ).rejects.toMatchObject({ code: "store.operation-conflict" });
   });
 
-  test("binding a different remote project is refused by name and keeps the prior binding", async () => {
+  test("binding a different project is refused by name and keeps the prior binding", async () => {
     const context = await workspace("rebind-different");
     await bindRepositoryBinding(context, TARGET, { operationId: nextOperation() });
     const refusal = bindRepositoryBinding(
       context,
-      { ...TARGET, remoteProject: "Another Roadmap" },
+      { ...TARGET, projectId: "55555555-5555-4555-8555-555555555555" },
       { operationId: nextOperation() },
     );
     await expect(refusal).rejects.toMatchObject({ code: "linear.rebind-refused" });
     await expect(refusal).rejects.toBeInstanceOf(BindingError);
     const read = await readRepositoryBinding(context);
-    expect(read.kind === "bound" ? read.binding.remoteProject : null).toBe("Team Roadmap");
+    expect(read.kind === "bound" && read.binding.provider === "linear" ? read.binding.projectId : null).toBe(TARGET.projectId);
   });
 
   test("invalid targets and operation ids are named linear.binding-invalid", async () => {
     const context = await workspace("invalid");
     await expect(
-      bindRepositoryBinding(context, { ...TARGET, workspace: " " }, { operationId: nextOperation() }),
+      bindRepositoryBinding(context, { ...TARGET, workspaceId: " " }, { operationId: nextOperation() }),
     ).rejects.toMatchObject({ code: "linear.binding-invalid" });
     await expect(
-      bindRepositoryBinding(context, { ...TARGET, provider: "github" as never }, { operationId: nextOperation() }),
+      bindRepositoryBinding(context, { ...TARGET, provider: "gitlab" as never }, { operationId: nextOperation() }),
+    ).rejects.toMatchObject({ code: "linear.binding-invalid" });
+    await expect(
+      bindRepositoryBinding(context, { ...GITHUB_TARGET, audiencePolicy: "private-required", workspaceId: TARGET.workspaceId } as never, { operationId: nextOperation() }),
     ).rejects.toMatchObject({ code: "linear.binding-invalid" });
     await expect(bindRepositoryBinding(context, null as never, { operationId: nextOperation() })).rejects.toMatchObject({
       code: "linear.binding-invalid",
@@ -252,18 +276,22 @@ describe("repository binding", () => {
     const context = await workspace("cas");
     const first = await bindRepositoryBinding(context, TARGET, { operationId: nextOperation() });
     await expect(
-      bindRepositoryBinding(
-        context,
-        { ...TARGET, team: "other" },
-        { operationId: nextOperation(), expectedStoreRevision: first.storeRevision - 1 },
-      ),
+      bindRepositoryBinding(context, TARGET, {
+        operationId: nextOperation(),
+        expectedStoreRevision: first.storeRevision - 1,
+      }),
     ).rejects.toMatchObject({ code: "linear.revision-conflict" });
-    const accepted = await bindRepositoryBinding(
-      context,
-      { ...TARGET, team: "other" },
-      { operationId: nextOperation(), expectedStoreRevision: first.storeRevision },
-    );
-    expect(accepted).toMatchObject({ changed: true, revision: 2, storeRevision: first.storeRevision + 1 });
+    const accepted = await bindRepositoryBinding(context, TARGET, {
+      operationId: nextOperation(),
+      expectedStoreRevision: first.storeRevision,
+    });
+    expect(accepted).toMatchObject({ provider: "linear", changed: false, revision: 1, storeRevision: first.storeRevision });
+    await expect(
+      bindRepositoryBinding(context, GITHUB_TARGET, {
+        operationId: nextOperation(),
+        expectedStoreRevision: first.storeRevision,
+      }),
+    ).rejects.toMatchObject({ code: "linear.rebind-refused" });
   });
 
   test("binding a staged collaboration lane refuses collaboration.not-active", async () => {

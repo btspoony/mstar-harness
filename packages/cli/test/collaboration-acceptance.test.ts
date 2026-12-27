@@ -45,20 +45,20 @@ const OWNERS: Readonly<Record<string, readonly OwnerCase[]>> = {
     { file: "packages/engine/src/kernel/collaboration-identity.test.ts", title: "an origin-less repository needs an explicit repo id" },
   ],
   "2. Remote sandbox handoff": [
-    { file: "packages/cli/test/remote-sandbox-handoff.test.ts", title: "remote handoff: B reconstructs the confirmed change and pushed Git after A is removed" },
-    { file: "packages/engine/src/kernel/collaboration-store.test.ts", title: "a fresh bind creates the cache lane and a complete observation never touches local authority" },
-    { file: "packages/engine/src/domains/issue/issue-sync/push.test.ts", title: "exactly one marker match is adopted, and the next plan is an update" },
-    { file: "packages/engine/src/domains/issue/issue-sync/push.test.ts", title: "an unconfirmed create is never planned twice: the residue names both recoveries" },
+    { file: "packages/cli/test/issue-cutover.test.ts", title: "status|bind|observe admit evidence, native detail is visible, and business writes refuse in the read-only cache" },
+    { file: "packages/engine/src/kernel/collaboration-v14.test.ts", title: "a fresh v14 store initializes with the current schema and no retired tables" },
+    { file: "packages/engine/src/kernel/collaboration-identity.test.ts", title: "a recorded remote binding makes selector absence a stale binding" },
+    { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "the GitHub Issues observation lifecycle runs with zero token, client, or outbound transport attempts" },
   ],
   "3. Full round trip and adoption": [
-    { file: "packages/cli/test/remote-host-roundtrip.test.ts", title: "the host cycle observes populated history, refuses every non-strict adoption, adopts once and reads it back" },
+    { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "the bootstrap loop, observation refresh and remote-mode write refusal run with zero provider attempts" },
   ],
   "4. Honest failures and recovery": [
-    { file: "packages/engine/src/kernel/collaboration-store.test.ts", title: "a changed provider base, a stale binding and a fork surface instead of a send or an overwrite" },
-    { file: "packages/engine/src/kernel/collaboration-store.test.ts", title: "an absent, older or incomplete outbox never accepts an intent" },
-    { file: "packages/engine/src/kernel/collaboration-store.test.ts", title: "a composite interrupted after confirmation replays only its execution acknowledgement" },
-    { file: "packages/cli/test/remote-host-roundtrip.test.ts", title: "a lost response stays unconfirmed on missing or ambiguous lookup evidence and confirms only the record it sent" },
-    { file: "packages/cli/test/remote-host-roundtrip.test.ts", title: "a competing provider effect is surfaced as a conflict, never overwritten" },
+    { file: "packages/engine/src/kernel/collaboration-identity.test.ts", title: "a malformed or foreign binding fails closed instead of being read as no remote binding" },
+    { file: "packages/engine/src/kernel/collaboration-v14.test.ts", title: "the upgraded lane admits the provider-discriminated repository binding" },
+    { file: "packages/engine/src/kernel/collaboration-v14.test.ts", title: "a v13 lane upgrades to v14 preserving rows and dropping retired tables and columns" },
+    { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "each negative access check invalidates the addressed cache and issues no permit" },
+    { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "wrong workspace, team and project never bind and never create a cache" },
   ],
   "5. All read models and gates": [
     { file: "packages/engine/test/store-read.test.ts", title: "milestone and flow reads use admitted repository snapshot evidence" },
@@ -68,8 +68,8 @@ const OWNERS: Readonly<Record<string, readonly OwnerCase[]>> = {
     { file: "packages/omp/test/store-cutover.test.ts", title: "pre-activation coordination documents fail closed: missing and staged stores" },
   ],
   "6. Migration and rebinding": [
-    { file: "packages/engine/src/kernel/collaboration-store.test.ts", title: "a rebind advances only through the reviewed lineage and never downgrades" },
-    { file: "packages/engine/src/kernel/collaboration-store.test.ts", title: "an interruption at publication leaves the predecessor named and a retry completes" },
+    { file: "packages/engine/src/kernel/collaboration-v14.test.ts", title: "a v13 lane upgrades to v14 preserving rows and dropping retired tables and columns" },
+    { file: "packages/engine/src/kernel/collaboration-identity.test.ts", title: "a confirmed-absent origin withdraws the recorded observation and permits local resolution" },
   ],
   "7. Cross-authority moves and relations": [
     { file: "packages/cli/test/cross-authority-move.test.ts", title: "Stage → verify → switch, preserving `IssueRef` and history" },
@@ -80,7 +80,7 @@ const OWNERS: Readonly<Record<string, readonly OwnerCase[]>> = {
     { file: "packages/cli/test/cross-authority-move.test.ts", title: "Unresolved relation visible" },
   ],
   "8. Provider isolation": [
-    { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "the bootstrap loop and one confirmed outbox effect run with zero provider attempts" },
+    { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "the bootstrap loop, observation refresh and remote-mode write refusal run with zero provider attempts" },
     { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "changed remote modules reach no provider client, credential lookup or outbound transport" },
   ],
 };
@@ -380,18 +380,11 @@ describe("collaboration authority — ADR acceptance", () => {
       expect(statusAfter.data.selector).toEqual(statusBefore.data.selector);
       expect(statusAfter.data.binding).toEqual(statusBefore.data.binding);
       expect(readIssue().data).toEqual(issueBefore.data);
-      const recorded = sandbox.runJson([
+      const retired = sandbox.runJson([
         "store", "collaboration", "remote", "outbox-show",
         "--harness", sandbox.harness, "--operation", moveOperation,
       ]);
-      expect(recorded.exitCode).toBe(1);
-      expect(recorded.code).toBe("remote.intent-not-found");
-      const pending = sandbox.runJson([
-        "store", "collaboration", "remote", "outbox-pending",
-        "--harness", sandbox.harness,
-      ]);
-      expect(pending.exitCode).toBe(0);
-      expect(pending.data).toMatchObject({ intents: [] });
+      expect(retired.exitCode).not.toBe(0);
     } finally {
       fixture.dispose();
     }

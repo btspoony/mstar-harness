@@ -93,16 +93,8 @@ export function issueRecoveryFor(id: string, code: string, message: string, issu
         ? "The collaboration store schema is behind this release. Run `mstar store upgrade --operator <name>` (with `--harness <abs>` when selecting a non-default control harness), then retry the issue command."
         : code === "remote.effect-pending"
     ? id === "issue.move"
-      ? remoteEffectState === "conflict"
-        ? `The move is blocked by a conflicted remote outbox intent: record the reviewed resolution with \`mstar store collaboration remote outbox-resolve --harness <abs> --operation ${remoteEffectOperationId} --input <file>\`, then reissue this move with the same --operation-id once it is settled.`
-        : remoteEffectState === "unconfirmed"
-          ? `The move is durably pending in the remote outbox and its send is uncertain: reconcile the attempt with \`mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->\`, then reissue this move with the same --operation-id once it is settled.`
-          : `The move is durably pending in the remote outbox: when nothing was sent, abandon it with \`mstar store collaboration remote outbox-abandon --harness <abs> --operation ${remoteEffectOperationId} --reason <text>\`, otherwise settle it with \`mstar store collaboration remote outbox-dispatch --harness <abs> --operation ${remoteEffectOperationId}\`, then record the provider answer with \`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\`; reissue this move with the same --operation-id once it is settled.`
-      : remoteEffectState === "conflict"
-        ? `The write is blocked by a conflicted remote outbox intent: inspect it with \`mstar store collaboration remote outbox-show --harness <abs> --operation ${remoteEffectOperationId}\`, record a reviewed replacement with \`mstar store collaboration remote outbox-resolve --harness <abs> --operation ${remoteEffectOperationId} --input <file|->\`, then reissue this same command with the same --operation-id once the replacement confirms.`
-        : remoteEffectState === "unconfirmed"
-          ? `The write is durably pending in the remote outbox and its send is uncertain: reconcile the attempt with \`mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->\`, then reissue this same command with the same --operation-id once it confirms.`
-          : `The write is durably pending in the remote outbox: inspect it with \`mstar store collaboration remote outbox-show --harness <abs> --operation ${remoteEffectOperationId}\`, dispatch it with \`mstar store collaboration remote outbox-dispatch --harness <abs> --operation ${remoteEffectOperationId}\`, then record the provider answer with \`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\`; reissue this same command with the same --operation-id once it is settled.`
+      ? `The move is blocked by a remote outbox intent (${remoteEffectState ?? "pending"}, operation ${remoteEffectOperationId}). Edit the issue directly in GitHub or Linear and import it with \`mstar issue-sync ingest --records <file|->\`, then reissue this move with the same --operation-id once it is settled.`
+      : `The write is blocked by a remote outbox intent (${remoteEffectState ?? "pending"}, operation ${remoteEffectOperationId}). Edit the issue directly in GitHub or Linear and import it with \`mstar issue-sync ingest --records <file|->\`, then reissue this same command with the same --operation-id once it is settled.`
     : code === "issue.revision-conflict"
     ? `Run \`mstar issue show --id ${issueRecoveryIssueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`
     : id === "issue.move" && code === "issue.scope-refused"
@@ -117,6 +109,8 @@ export function issueRecoveryFor(id: string, code: string, message: string, issu
           ? "Initialize the destination authority first: run `mstar store init --harness <abs>` (with `mstar harness init` first when no harness root exists), then retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload <json>`."
           : code === "collaboration.not-initialized"
             ? "This checkout has no collaboration authority yet: run `mstar store init --harness <abs>` (with `mstar harness init` first when no harness root exists) for a fresh scope, or complete the reviewed `mstar store collaboration remote bind` or `mstar store collaboration restore --backup <abs-manifest>` flow, then retry the issue command."
+            : code === "collaboration.mode-unavailable"
+              ? "Edit the issue or milestone directly in GitHub or Linear and import it with `mstar issue-sync ingest --records <file|->`, or switch this checkout to local or mirror collaboration and retry the same verb."
             : id !== "issue.reopen"
             ? code === "issue.scope-refused"
               ? "As an authorized actor, retry the same command after acquiring the required scope. Read its contract with " + schemaHintFor(id) + "."

@@ -22,7 +22,6 @@ import { ACTIVATION_PROTOCOL_VERSION, readHarnessVersion } from "../../../packag
 import { initializeStore, openStore } from "../../../packages/engine/src/kernel/store-db.js";
 import { acquireRun, releaseRun } from "../../../packages/engine/src/domains/issue/issue-sync.js";
 import { REFUSAL_RECOVERIES } from "../../../packages/engine/src/kernel/refusal-recovery.js";
-import { remoteEventHead } from "../../../packages/engine/src/domains/collaboration/index.js";
 import { recoveryAction, recoveryArgv } from "../../../packages/commands/src/refusal-recovery.js";
 import { createHistoricalCombinedSourceSchema } from "./combined-source.fixture.js";
 
@@ -961,7 +960,7 @@ export async function runReviewedResolutionDispatchRecoveryProof(): Promise<{
     };
     const frozen = permit.frozenRequest.event;
     const competing = { ...frozen, operationId: "14141414-1414-4414-8414-141414141414" };
-    const head = remoteEventHead(competing as never);
+    const head = "0".repeat(64);
     const recordId = "15151515-1515-4515-8515-151515151515";
     const conflictReceipt = cli(fixture.space.repo, [
       "store", "collaboration", "remote", "outbox-receipt", "--harness", fixture.space.harness,

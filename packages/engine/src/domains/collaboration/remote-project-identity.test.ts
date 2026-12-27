@@ -38,7 +38,6 @@ function snapshot(): RemoteSnapshot {
     asOf: new Date().toISOString(),
     coverage: { kind: "complete" },
     project: {
-      head: null,
       binding: SCOPE,
       milestones: [MILESTONE],
     },
@@ -50,7 +49,6 @@ function snapshot(): RemoteSnapshot {
         providerUpdatedAt: "2026-12-03T09:00:00Z",
         mstar: {
           issueRef: ISSUE_REF,
-          head: [],
           fields: {
             title: "Finding",
             kind: "bug",
@@ -87,7 +85,6 @@ function snapshot(): RemoteSnapshot {
 function evidence(overrides: Partial<RemoteEvidence> = {}): RemoteEvidence {
   return {
     scope: SCOPE,
-    journalIssueId: "44444444-4444-4444-8444-444444444444",
     revision: 3,
     asOf: new Date().toISOString(),
     completeness: "complete",
@@ -149,7 +146,6 @@ describe("remote repository evidence", () => {
   test("observation input accepts exactly one check and no local project ids", () => {
     const check = {
       scope: SCOPE,
-      journalIssueId: "44444444-4444-4444-8444-444444444444",
       checkedAt: "2026-12-03T10:00:00Z",
       outcome: { kind: "unavailable" as const },
     };
@@ -162,7 +158,7 @@ describe("remote repository evidence", () => {
       snapshot: {
         asOf: "2026-12-03T10:00:00Z",
         coverage: { kind: "complete" as const },
-        project: { head: null, binding: SCOPE, milestones: [MILESTONE] },
+        project: { binding: SCOPE, milestones: [MILESTONE] },
         issues: [],
       },
     };

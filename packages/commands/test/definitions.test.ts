@@ -357,7 +357,6 @@ describe("family handler failures", () => {
   test.each([
     ["issue.batch", () => ({ file: "-", actor: "fixture-actor", operationId: "fixture-operation" })],
     ["store.collaboration.remote.bind", (root: string) => ({ harness: path.join(root, ".mstar"), input: "-" })],
-    ["store.collaboration.remote.outbox-receipt", (root: string) => ({ harness: path.join(root, ".mstar"), input: "-" })],
   ] as const)("%s classifies an unexpected stdin failure", async (id, input) => {
     const root = tempDir();
     const envelope = await executeCommand(id, input(root), contextWithStdinFailure(root));

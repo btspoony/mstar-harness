@@ -4,18 +4,18 @@ export const BLOCKING_MOVE_PHASES_SQL = "'staged','verified','switched'";
 export const ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL =
   `create index if not exists issue_moves_blocking_source_issue on issue_moves(source_issue_id) where role = 'source' and phase in (${BLOCKING_MOVE_PHASES_SQL})`;
 
-const UNSETTLED_OUTBOX_STATES_SQL = "'enqueued','unconfirmed','conflict'";
-
-export const REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL = `state in (${UNSETTLED_OUTBOX_STATES_SQL})`;
-
-export const REMOTE_OUTBOX_UNSETTLED_INDEX_SQL =
-  `create index if not exists remote_outbox_unsettled on remote_outbox(state, created_at, operation_id) where ${REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL}`;
+/** note: The repository binding CHECK shared with the v14 migration SQL. */
+export const REPOSITORY_BINDING_PROVIDER_COLUMNS_CHECK =
+  "check ( (provider = 'linear' and workspace_id is not null and team_id is not null and project_id is not null " +
+  "and owner is null and repo is null and repository_id is null and audience_policy = 'private-required') or " +
+  "(provider = 'github' and workspace_id is null and team_id is null and project_id is null " +
+  "and owner is not null and repo is not null and repository_id is not null) )";
 
 /**
- * One fresh 6.0 collaboration store baseline (schema v13).
+ * One fresh 6.0 collaboration store baseline (schema v14).
  *
  * A new collaboration lane executes this final schema directly and records the
- * immutable v1..v13 migration ledger rows; existing pre-v13 lanes still advance
+ * immutable v1..v14 migration ledger rows; existing pre-v14 lanes still advance
  * through `applyCollaborationLadder` so their data is transformed in place.
  */
 export const COLLABORATION_BASELINE_SQL = `
@@ -78,25 +78,7 @@ CREATE TABLE issue_sync_state(
   updated_at text not null,
   pending_target text,
   last_request_hash text,
-  last_kind_label text,
   primary key (binding_id, direction, local_id)
-);
-CREATE TABLE sync_cursor(
-  binding_id text not null,
-  direction text not null,
-  cursor text not null,
-  updated_at text not null,
-  primary key (binding_id, direction)
-);
-CREATE TABLE sync_runs(
-  binding_id text not null,
-  direction text not null,
-  run_id text not null,
-  holder_pid integer not null,
-  holder_host text not null,
-  started_at text not null,
-  reason text not null,
-  primary key (binding_id, direction)
 );
 CREATE TABLE "relations"(
   from_issue text not null references issues(id),
@@ -152,11 +134,17 @@ CREATE TABLE "cutover_publications"(
 CREATE TABLE repository_binding(
   id integer primary key check (id = 1),
   provider text not null check (provider in ('linear', 'github')),
-  workspace text not null,
-  team text not null,
-  remote_project text not null,
+  workspace_id text,
+  team_id text,
+  project_id text,
+  owner text,
+  repo text,
+  repository_id text,
+  audience_policy text not null default 'private-required'
+    check (audience_policy in ('private-required', 'public-opt-in')),
   revision integer not null check (revision > 0),
-  updated_at text not null
+  updated_at text not null,
+  ${REPOSITORY_BINDING_PROVIDER_COLUMNS_CHECK}
 );
 CREATE TABLE milestones(
   milestone_id text primary key not null,
@@ -170,7 +158,10 @@ CREATE TABLE milestones(
   ordinal integer not null check (typeof(ordinal) = 'integer' and ordinal >= 0),
   revision integer not null default 1 check (revision > 0),
   created_at text not null,
-  updated_at text not null
+  updated_at text not null,
+  provider text,
+  external_id text,
+  url text
 );
 CREATE TABLE issues(
   id text primary key,
@@ -207,7 +198,6 @@ CREATE TABLE issue_moves(
   reason text not null,
   phase text not null check (phase in ('staged','verified','switched','published','discarded')),
   payload_json text not null,
-  payload_digest text not null,
   staged_counts text not null,
   source_store_id text not null,
   source_epoch integer not null check (typeof(source_epoch) = 'integer' and source_epoch > 0),
@@ -226,8 +216,6 @@ CREATE TABLE remote_bindings(
   github_owner text,
   github_repo text,
   github_repository_id text,
-  journal_issue_id text not null,
-  writer_id text,
   audience_policy text not null default 'private-required'
     check (audience_policy in ('private-required', 'public-opt-in')),
   verified_at text not null,
@@ -272,47 +260,6 @@ CREATE TABLE remote_issue_identities(
   primary key (generation, provider_issue_id),
   foreign key (generation) references remote_observations(generation)
 );
-CREATE TABLE remote_outbox_batches(
-  batch_id text not null primary key,
-  attempt_id text not null unique,
-  kind text not null check (kind in ('migration')),
-  generation integer not null,
-  origin_json text not null,
-  observation_revision integer not null,
-  as_of text not null,
-  item_count integer not null check (item_count > 0),
-  from_index integer not null check (from_index >= 0),
-  admitted_at text not null,
-  state text not null default 'admitted' check (state in ('admitted','superseded')),
-  foreign key (generation) references remote_bindings(generation)
-);
-CREATE TABLE remote_outbox(
-  operation_id text not null primary key,
-  generation integer not null check (typeof(generation) = 'integer' and generation > 0),
-  request_hash text not null,
-  request_json text not null,
-  execution_key_json text,
-  state text not null check (state in ('enqueued','unconfirmed','confirmed','conflict','abandoned')),
-  attempt_id text unique,
-  created_at text not null,
-  updated_at text not null,
-  abandon_reason text,
-  resolves text references remote_outbox(operation_id),
-  resolved_by text references remote_outbox(operation_id),
-  batch_id text references remote_outbox_batches(batch_id),
-  migration_key text,
-  foreign key (generation) references remote_bindings(generation)
-);
-CREATE TABLE remote_outbox_receipts(
-  operation_id text not null,
-  receipt_hash text not null,
-  source text not null check (source in ('receipt','reconcile')),
-  outcome text not null check (outcome in ('confirmed','unconfirmed','conflict','not-sent')),
-  evidence_json text not null,
-  recorded_at text not null,
-  primary key (operation_id, receipt_hash),
-  foreign key (operation_id) references remote_outbox(operation_id)
-);
 CREATE INDEX occurrences_issue_activity on occurrences(issue_id, discovered_at, id);
 CREATE INDEX provenance_lookup on provenance(kind, target, issue_id);
 CREATE UNIQUE INDEX issue_sync_state_external on issue_sync_state(binding_id, direction, external_id) where external_id is not null;
@@ -322,9 +269,11 @@ CREATE UNIQUE INDEX collaboration_operations_standalone
   on collaboration_operations(operation_id) where key_space = 'standalone';
 CREATE UNIQUE INDEX collaboration_operations_composite
   on collaboration_operations(execution_store_id, execution_epoch, operation_id) where key_space = 'composite';
-CREATE UNIQUE INDEX repository_binding_remote on repository_binding(provider, workspace, remote_project);
+CREATE UNIQUE INDEX repository_binding_scope
+  on repository_binding(provider, workspace_id, team_id, project_id, owner, repo, repository_id);
 CREATE UNIQUE INDEX milestones_ordinal on milestones(ordinal);
 CREATE UNIQUE INDEX milestones_name on milestones(name);
+CREATE UNIQUE INDEX milestones_provider_external on milestones(provider, external_id) where external_id is not null;
 CREATE UNIQUE INDEX issues_external_identity on issues(provider, external_id) where external_id is not null;
 CREATE INDEX issues_disposition on issues(disposition, severity);
 CREATE INDEX issues_milestone_disposition
@@ -336,13 +285,6 @@ ${ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL};
 CREATE INDEX issue_moves_record on issue_moves(role, issue_ref, phase);
 CREATE UNIQUE INDEX remote_issue_identities_provider on remote_issue_identities(generation, provider_issue_id);
 CREATE UNIQUE INDEX remote_issue_identities_ref on remote_issue_identities(generation, issue_ref) where issue_ref is not null;
-CREATE INDEX remote_outbox_batches_binding on remote_outbox_batches(generation, admitted_at);
-CREATE INDEX remote_outbox_batch on remote_outbox(batch_id, operation_id);
-CREATE INDEX remote_outbox_pending
-  on remote_outbox(generation, state, created_at, operation_id);
-${REMOTE_OUTBOX_UNSETTLED_INDEX_SQL};
-CREATE INDEX remote_outbox_migration_key
-  on remote_outbox(generation, migration_key) where migration_key is not null;
 CREATE TRIGGER issues_move_guard_update
 before update on issues
 when exists (

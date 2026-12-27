@@ -51,10 +51,10 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
   const state = typeof details?.state === "string" && details.state !== "" ? details.state : undefined;
   const recovery = code === "remote.effect-pending"
     ? state === "conflict"
-      ? "The write is blocked by a conflicted remote outbox intent: inspect it with `mstar store collaboration remote outbox-show --harness <abs> --operation <id>`, record a reviewed replacement with `mstar store collaboration remote outbox-resolve --harness <abs> --operation <id> --input <file|->`, then reissue the same command with the same --operation once the replacement confirms."
+      ? "The write is blocked by a conflicted remote outbox intent: edit the milestone directly in GitHub or Linear and import it with `mstar issue-sync ingest --records <file|->`, then reissue the same command with the same --operation once the replacement confirms."
       : state === "unconfirmed"
-        ? "The write is durably pending in the remote outbox and its send is uncertain: reconcile the attempt with `mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->`, then reissue the same command with the same --operation once it confirms."
-        : "The write is durably pending in the remote outbox: inspect it with `mstar store collaboration remote outbox-show --harness <abs> --operation <id>`, dispatch it with `mstar store collaboration remote outbox-dispatch --harness <abs> --operation <id>`, then record the provider answer with `mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->`; reissue the same command with the same --operation once it is settled."
+        ? "The write is durably pending in the remote outbox and its send is uncertain: edit the milestone directly in GitHub or Linear and import it with `mstar issue-sync ingest --records <file|->`, then reissue the same command with the same --operation once it confirms."
+        : "The write is durably pending in the remote outbox: edit the milestone directly in GitHub or Linear and import it with `mstar issue-sync ingest --records <file|->`; reissue the same command with the same --operation once it is settled."
     : code === "milestone.invalid-input" ? invalidInputRecovery
     : code === "store.busy" ? "Wait for the competing store writer to finish, then retry the original milestone command; inspect the store with mstar milestone list."
     : code === "store.not-initialized" ? "Create the collaboration store with mstar harness init then mstar store init, then retry the original milestone command; inspect existing milestones with mstar milestone list."
