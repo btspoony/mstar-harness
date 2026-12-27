@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { bootApp, usePlainCwd, type BootResult } from './harness.ts'
 
@@ -22,10 +23,12 @@ import {
   VIEW_MOUNT_ENDPOINT,
 } from '../src/engine-status-wire.ts'
 import {
+  MstarViewMountGateway,
   VIEW_MOUNT_SERVICE,
   installViewMountEndpoint,
   mstarViewMountInvocation,
   parseViewOrigin,
+  type ViewMountEndpointOptions,
   type ViewMountResult,
 } from '../src/panel/view-mount-endpoint.ts'
 
@@ -61,6 +64,25 @@ async function bareWorkspace(): Promise<string> {
 }
 
 const ORIGIN = 'http://127.0.0.1:5173'
+
+type FakeRunningView = { url: string; port: number; close(): Promise<void> }
+type FakeStartView = NonNullable<ViewMountEndpointOptions['startView']>
+
+function gatewayWithFakeStart(
+  root: string,
+  startView: FakeStartView,
+): { ctx: Context; gateway: MstarViewMountGateway } {
+  const ctx = new Context()
+  ctx.provide('sessions', {
+    get: (id: string) => (id === 'ses_mount' ? { header: { cwd: root } } : undefined),
+  } as never)
+  const gateway = new MstarViewMountGateway(ctx, {
+    resolver: { forWorkspace: () => root },
+    bootHarnessDir: null,
+    startView,
+  })
+  return { ctx, gateway }
+}
 
 describe('viewMount endpoint — registration on the shared /api gateway', () => {
   it('serves mstar/viewMount from the composed plugin beside the picker write', async () => {
@@ -127,6 +149,69 @@ describe('viewMount endpoint — ready URL mounts the embedded sidebar workbench
     expect(otherLang.status).toBe('ready')
     if (first.status !== 'ready' || otherLang.status !== 'ready') throw new Error('unreachable')
     expect(otherLang.url).not.toBe(first.url)
+  })
+})
+
+describe('viewMount endpoint — concurrent mounts and dispose during start', () => {
+  it('shares one in-flight listener across concurrent mounts of the same key', async () => {
+    const root = await bareWorkspace()
+    let starts = 0
+    const { promise: pendingStart, resolve: resolveStart } = Promise.withResolvers<FakeRunningView>()
+    const closes: string[] = []
+    const { ctx, gateway } = gatewayWithFakeStart(root, () => {
+      starts += 1
+      return pendingStart
+    })
+    try {
+      const first = gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'zh')
+      const second = gateway.viewMount('ses_mount', root, ORIGIN, 'light', 'zh')
+      resolveStart({
+        url: 'http://127.0.0.1:4310/?token=one',
+        port: 4310,
+        close: async () => { closes.push('closed') },
+      })
+      const [a, b] = await Promise.all([first, second])
+      expect(starts).toBe(1)
+      expect(a).toEqual({ status: 'ready', url: 'http://127.0.0.1:4310/?token=one' })
+      expect(b).toEqual(a)
+      await ctx.fiber.dispose()
+      expect(closes).toEqual(['closed'])
+    } finally {
+      await ctx.fiber.dispose().catch(() => {})
+    }
+  })
+
+  it('closes a listener that resolves after dispose and never reuses it', async () => {
+    const root = await bareWorkspace()
+    let starts = 0
+    const { promise: started, resolve: markStarted } = Promise.withResolvers<void>()
+    const { promise: pendingStart, resolve: resolveStart } = Promise.withResolvers<FakeRunningView>()
+    const closes: string[] = []
+    const { ctx, gateway } = gatewayWithFakeStart(root, () => {
+      starts += 1
+      markStarted()
+      return pendingStart
+    })
+    try {
+      const pending = gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'zh')
+      await started
+      const disposal = ctx.fiber.dispose()
+      await Promise.resolve()
+      resolveStart({
+        url: 'http://127.0.0.1:4311/?token=late',
+        port: 4311,
+        close: async () => { closes.push('closed') },
+      })
+      await disposal
+      const result = await pending
+      expect(result).toMatchObject({ status: 'unavailable', reason: 'start-failed' })
+      expect(closes).toEqual(['closed'])
+      const after = await gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'zh')
+      expect(after.status).toBe('unavailable')
+      expect(starts).toBe(1)
+    } finally {
+      await ctx.fiber.dispose().catch(() => {})
+    }
   })
 })
 

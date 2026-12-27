@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'bun:test'
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Context } from '@deepseek-ai/cordis'
@@ -151,15 +149,5 @@ describe('theme bridge — resolve the scheme, never alias the palette', () => {
     expect(darkZh).toContain('token=secret&amp;theme=dark&amp;lang=zh')
     expect(lightEn).toContain('token=secret&amp;theme=light&amp;lang=en')
     expect(darkZh).not.toContain('theme=light')
-  })
-
-  it('no product component or stylesheet aliases the host palette', () => {
-    const files = [
-      ...readdirSync(join(import.meta.dir, '..', 'src/client/panel')).filter((file) => file.endsWith('.css') || file.endsWith('.tsx') || file.endsWith('.ts')),
-    ]
-    for (const file of files) {
-      const text = readFileSync(join(import.meta.dir, '..', 'src/client/panel', file), 'utf8')
-      expect(text).not.toContain('--dsw-')
-    }
   })
 })

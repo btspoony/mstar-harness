@@ -50,14 +50,28 @@ const TRANSPORT_RECOVERY =
 const TIMEOUT_RECOVERY =
   'Retry the Morning Star sidebar tab; if it keeps timing out, check the local view port and harness store, or run mstar view serve --embed=sidebar --frame-ancestors <dsh-origin> --lang <host-lang> from the workspace harness root.'
 
+const LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '[::1]']
+
+function parseReadyUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value === '') return undefined
+  let parsed: URL
+  try {
+    parsed = new URL(value)
+  } catch {
+    return undefined
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
+  if (!LOOPBACK_HOSTS.includes(parsed.hostname)) return undefined
+  return value
+}
+
 function parseAnswer(value: unknown): ViewMountAnswer {
   if (value === null || typeof value !== 'object') {
     return { status: 'unavailable', reason: 'malformed-answer', recovery: MALFORMED_RECOVERY }
   }
   if ('status' in value && value.status === 'ready') {
-    if ('url' in value && typeof value.url === 'string' && value.url !== '') {
-      return { status: 'ready', url: value.url }
-    }
+    const url = 'url' in value ? parseReadyUrl(value.url) : undefined
+    if (url !== undefined) return { status: 'ready', url }
     return { status: 'unavailable', reason: 'malformed-answer', recovery: MALFORMED_RECOVERY }
   }
   if ('status' in value && value.status === 'unavailable') {

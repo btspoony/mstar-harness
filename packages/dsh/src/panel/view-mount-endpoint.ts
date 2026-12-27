@@ -49,6 +49,8 @@ const ENDPOINT_LOGGER = 'mstar-view-mount-endpoint'
 export interface ViewMountEndpointOptions {
   readonly resolver: Pick<HarnessResolver, 'forWorkspace'>
   readonly bootHarnessDir: string | null
+  /** Starts the embedded listener; injectable for tests. */
+  readonly startView?: typeof startView
 }
 
 /** A mounted workbench listener: the browser loads this URL in the sidebar iframe. */
@@ -121,12 +123,15 @@ export function parseViewOrigin(value: unknown): string | undefined {
 export class MstarViewMountGateway extends TypertRemoteService {
   private readonly resolver: Pick<HarnessResolver, 'forWorkspace'>
   private readonly bootHarnessDir: string | null
-  private readonly views = new Map<string, RunningView>()
+  private readonly startView: typeof startView
+  private readonly views = new Map<string, Promise<RunningView>>()
+  private closed = false
 
   constructor(ctx: Context, options: ViewMountEndpointOptions) {
     super(ctx, VIEW_MOUNT_SERVICE, { namespace: MSTAR_VIEW_MOUNT_NAMESPACE })
     this.resolver = options.resolver
     this.bootHarnessDir = options.bootHarnessDir
+    this.startView = options.startView ?? startView
     ctx.effect(() => () => this.closeAll(), 'mstar-view-mount: close listeners')
   }
 
@@ -174,11 +179,10 @@ export class MstarViewMountGateway extends TypertRemoteService {
     const effectiveLang = lang === 'zh' || lang === 'en' ? lang : 'auto'
     const key = `${harnessDir}\0${checkedOrigin}\0${effectiveLang}`
     const existing = this.views.get(key)
-    if (existing !== undefined) return { status: 'ready', url: existing.url }
+    if (existing === undefined && this.closed) return refused('start-failed')
 
-    let running: RunningView
     try {
-      running = await startView({
+      const pending = existing ?? this.startOrReuse(key, {
         harnessDir,
         port: 0,
         bind: '127.0.0.1',
@@ -186,14 +190,34 @@ export class MstarViewMountGateway extends TypertRemoteService {
         frameAncestors: [checkedOrigin],
         lang: effectiveLang,
       })
+      const running = await pending
+      return { status: 'ready', url: running.url }
     } catch (error) {
       this.ctx.logger(ENDPOINT_LOGGER).warn(
         `viewMount startView failed for ${harnessDir}: ${error instanceof Error ? error.message : String(error)}`,
       )
       return refused('start-failed')
     }
-    this.views.set(key, running)
-    return { status: 'ready', url: running.url }
+  }
+
+  private startOrReuse(key: string, options: Parameters<typeof startView>[0]): Promise<RunningView> {
+    const existing = this.views.get(key)
+    if (existing !== undefined) return existing
+    let pending!: Promise<RunningView>
+    pending = this.startView(options)
+      .then(async (running) => {
+        if (this.closed) {
+          await running.close().catch(() => {})
+          throw new Error('view-mount gateway disposed')
+        }
+        return running
+      })
+      .catch((error: unknown) => {
+        if (this.views.get(key) === pending) this.views.delete(key)
+        throw error
+      })
+    this.views.set(key, pending)
+    return pending
   }
 
   private async resolveSessionCwd(sessionId: string): Promise<SessionCwdResolution> {
@@ -207,9 +231,13 @@ export class MstarViewMountGateway extends TypertRemoteService {
   }
 
   private async closeAll(): Promise<void> {
-    const running = [...this.views.values()]
+    this.closed = true
+    const pending = [...this.views.values()]
     this.views.clear()
-    await Promise.all(running.map((view) => view.close().catch(() => {})))
+    const running = await Promise.all(pending.map((view) => view.catch(() => undefined)))
+    await Promise.all(
+      running.filter((view): view is RunningView => view !== undefined).map((view) => view.close().catch(() => {})),
+    )
   }
 }
 

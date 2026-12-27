@@ -117,6 +117,32 @@ describe('thin iframe shell — unavailable state', () => {
   it('renders the loading phase copy', () => {
     expect(renderShell({ phase: { kind: 'loading' }, locale: 'zh' })).toContain(zh['shell.loading'])
   })
+
+  it('renders the recovery card with shell command and retry for a malformed ready URL', async () => {
+    const request = {
+      sessionId: 's-1',
+      cwd: '/proj',
+      origin: 'http://127.0.0.1:3000',
+      theme: 'dark' as const,
+      lang: 'zh' as const,
+    }
+    const gateway = stubGateway(gatewayOk({ status: 'ready', url: 'not-a-url' }))
+    const answer = await requestViewMount(gateway.connection, request)
+    expect(answer.status).toBe('unavailable')
+    if (answer.status !== 'unavailable') throw new Error('unreachable')
+    expect(answer.reason).toBe('malformed-answer')
+    const markup = renderShell({
+      phase: { kind: 'unavailable', reason: answer.reason, recovery: answer.recovery },
+      locale: 'en',
+    })
+    expect(markup).toContain('data-mstar-panel="unavailable"')
+    expect(markup).toContain(en['shell.unavailable.malformed-answer'])
+    expect(markup).toContain('Reload the Morning Star sidebar tab and retry')
+    expect(markup).toContain('data-mstar-recovery')
+    expect(markup).toContain('mstar view serve --embed=sidebar --frame-ancestors')
+    expect(markup).toContain(en['shell.unavailable.retry'])
+    expect(markup).not.toContain('<iframe')
+  })
 })
 
 describe('requestViewMount — total envelope parsing', () => {
@@ -147,6 +173,9 @@ describe('requestViewMount — total envelope parsing', () => {
       gatewayOk({ nope: true }),
       gatewayOk({ status: 'ready' }),
       gatewayOk({ status: 'ready', url: '' }),
+      gatewayOk({ status: 'ready', url: 'not-a-url' }),
+      gatewayOk({ status: 'ready', url: 'javascript:alert(1)' }),
+      gatewayOk({ status: 'ready', url: 'http://example.com/?token=x' }),
       gatewayOk(null),
       undefined,
     ]) {
