@@ -62,19 +62,19 @@ Look for algorithmic and architectural wins, not micro-optimizations.
 
 ## 4. Test Coverage
 
-The goal is not a percentage — it's *which untested code is dangerous*.
+The goal is *which untested code is dangerous*, not a percentage. (In `pr` review, seats NEVER emit a finding for missing edge-case or test coverage alone.)
 
-- Map risky behavior (branches, parsers, money, auth, data mutation, the feature the repo exists for) to a meaningful check that would fail if it broke. A missing-test finding names the unprotected case, why existing assertions miss it, and the smallest owner-boundary regression check — not a coverage target. Apply the authoring gate in `references/test-audit.md` § 3.
+- Map risky behavior (branches, parsers, money, auth, data mutation, core features) to a check that fails if it breaks. A missing-test finding names the unprotected case, why existing assertions miss it, and the smallest owner-boundary regression check (`references/test-audit.md` § 3).
 - Modules with high churn (git log) + no tests = top refactor risk; flag as "characterization-tests-first" candidates.
-- Existing test quality: tests that assert nothing meaningful, heavy mocking that tests the mocks, snapshot tests nobody reads, flaky patterns (real timers, real network, order dependence).
+- Existing test quality: tests that assert nothing meaningful, heavy mocking that tests the mocks, unread snapshots, flaky patterns (real timers, real network, order dependence).
 - Missing test layers: unit-only suites with zero integration coverage on API boundaries, or the inverse.
-- Verification infrastructure: is there a one-command way to know the codebase works? If not, that's finding #1 and a prerequisite for any risky change.
-- Real entry path: do tests exercise the shipped entry (CLI, loader, plugin boot) rather than a hand-mounted equivalent?
-- Externally observable state: assertions verify logs, events, files, exit codes — never implementation restatement or agent-reported success.
-- User-visible output is behavior (conditional): in repos shipping UI copy, CLI output, API error shapes, or prompt text, wording is behavior — snapshot or e2e coverage should pin it.
-- Test keep/delete check: a test-coverage lane reports each declaration, its non-product-assertion class and `file:line` observations; the audit executor reads `mstar-coding-behavior` § Evidence keep/delete rule, applies it, and states the conclusion **"delete, or replace with a product-behaviour assertion"** for each confirmed non-product assertion; apply the retention and candidate-evidence bars in `references/test-audit.md`.
+- Verification infrastructure: no one-command way to check the codebase works = finding #1 and prerequisite for risky changes.
+- Real entry path: tests exercise the shipped entry (CLI, loader, plugin boot) rather than a hand-mounted equivalent.
+- Externally observable state: assert logs, events, files, exit codes — never implementation restatement or agent-reported success.
+- User-visible output is behavior (conditional): where repos ship UI copy, CLI output, API errors, or prompt text, wording is behavior.
+- Test keep/delete check (only in repos adopting `mstar-coding-behavior`; never demand deletion of intentional contract/doc tests in generic external repos): report each declaration, its non-product-assertion class, and `file:line`, concluding **"delete, or replace with a product-behaviour assertion"** for confirmed non-product assertions (`references/test-audit.md`).
 
-For the deep method behind this category — value bar, authoring gate (used both to grade existing tests and to gate the test changes a finding recommends), the junk-pattern sweep, the retention bar, per-candidate evidence fields, discovery lanes, and campaign scope — load **`references/test-audit.md`** (load when the category focus is `tests`, via `/amazing-test-audit`, or when the Test Coverage pass needs depth).
+For deep method (value bar, authoring gate, junk-pattern sweep, retention bar, evidence fields, lanes, scope), load **`references/test-audit.md`**.
 
 ## 5. Tech Debt & Architecture
 
@@ -86,7 +86,8 @@ For the deep method behind this category — value bar, authoring gate (used bot
 - Abstraction mismatches: premature abstractions with a single implementation, or missing abstractions where the same change always requires touching N files in lockstep.
 - Public-but-one-caller: a public method on a generic service with a single internal caller is a private-capability closure candidate.
 - Unjustified defaults/public options: flag defaults or public operations/formats with no current-consumer evidence or prior art.
-- Speculative hardening: validation, gates, limits, fallbacks, or options added for conditions the declared expected load or an existing contract cannot reach — delete back to the requirement (admissibility → `finding-format.md` § What disqualifies a finding — speculative hardening); a production caller or declared contract that reaches the condition makes it behavior, not debt.
+- Speculative hardening: validation, gates, limits, fallbacks, or options added for conditions unreachable under declared load or contracts — delete back (`finding-format.md` § What disqualifies a finding); a production caller or contract makes it behavior, not debt.
+- **Staged / Feature-Flagged Slice:** do not escalate intentionally staged scaffolding behind a default-off feature flag or disclosed follow-up slice to `should-fix`/`must-fix`.
 
 ### Prove-or-reject before reporting DEBT (`simplify` scope)
 
@@ -139,7 +140,7 @@ For the deep method behind this category — value bar, authoring gate (used bot
 
 ## 8. Docs
 
-Lowest default priority — only flag where absence has a concrete cost:
+Lowest default priority — only flag where absence has a concrete cost (in `pr` review, flag only genuinely wrong executable instructions or broken contracts — never prose polish, changelog phrasing, or cross-doc enumeration nits):
 
 - Public API surface (published packages) without reference docs.
 - Architectural decisions nobody can reconstruct (why X over Y) for actively contested areas.

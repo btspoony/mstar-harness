@@ -42,7 +42,7 @@ const BAND_ENVELOPE: MstarReviewV1 = {
 
 const KNOWN_FINDING: MstarReviewFinding = {
   mergeClass: "should-fix",
-  category: "correctness",
+  category: "bug",
   file_path: "src/foo.ts",
   line_start: 10,
   line_end: 12,
@@ -117,8 +117,8 @@ describe("MstarReviewV1 envelope tally and closed-key shape", () => {
   });
 });
 
-const RENDER_FINDINGS = [
-  { mergeClass: "should-fix" as const, category: "Correctness", file_path: "src/a.ts", line_start: 12, title: "Off-by-one", body: "The loop skips the last element." },
+const RENDER_FINDINGS: MstarReviewFinding[] = [
+  { mergeClass: "should-fix" as const, category: "bug", file_path: "src/a.ts", line_start: 12, title: "Off-by-one", body: "The loop skips the last element." },
   { mergeClass: "nit" as const, file_path: "src/b.ts", title: "Naming", body: "Rename the helper." },
 ];
 const NARRATIVE = "Two issues found; both are local to the renderer.";
@@ -139,7 +139,7 @@ describe("renderReviewMarkdown", () => {
     expect(body).toContain("| \u{1F7E1} may-fix | 0 |");
     expect(body).toContain("| \u{1F535} nit | 1 |");
     expect(body).toContain("## \u{1F4CB} Review\n\n" + NARRATIVE + "\n\n### Findings");
-    expect(body).toContain("#### \u{1F7E0} Off-by-one\n\n- **Evidence**: The loop skips the last element.\n- **Location**: `src/a.ts:12`\n- **Category**: Correctness\n- **Merge class**: should-fix");
+    expect(body).toContain("#### \u{1F7E0} Off-by-one\n\n- **Evidence**: The loop skips the last element.\n- **Location**: `src/a.ts:12`\n- **Category**: bug\n- **Merge class**: should-fix");
     expect(body).toContain("#### \u{1F535} Naming\n\n- **Evidence**: Rename the helper.\n- **Location**: `src/b.ts`\n- **Merge class**: nit");
 
     const mayFixBody = render([

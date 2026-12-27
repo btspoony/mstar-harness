@@ -3,10 +3,13 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  PR_REVIEW_CATEGORIES,
   PR_REVIEW_NUDGE_CADENCE,
   PR_REVIEW_TIER_BUDGETS,
   PR_SCORE_BANDS,
   computePrTally,
+  extractFilePathFromEvidence,
+  normalizePrReviewCategory,
   prReviewReportPath,
   prReviewSeatPrompt,
   renderReviewMarkdown,
@@ -319,7 +322,7 @@ function reviewDoc(overrides: Record<string, unknown> = {}): Record<string, unkn
     verdict: "needs fixes",
     summary_md: "2 findings: 1 should-fix, 1 nit.",
     findings: [
-      { mergeClass: "should-fix", category: "correctness", file_path: "src/foo.ts", line_start: 10, line_end: 12, title: "Unhandled null deref", body: "foo() can return null.", fingerprint_hint: "abc123" },
+      { mergeClass: "should-fix", category: "bug", file_path: "src/foo.ts", line_start: 10, line_end: 12, title: "Unhandled null deref", body: "foo() can return null.", fingerprint_hint: "abc123" },
       { mergeClass: "nit", title: "Typo in comment", body: "s/recieve/receive/" },
     ],
     tally: {
@@ -416,12 +419,13 @@ describe("validateMstarReviewV1 and synthesizeReview", () => {
 
   test("synthesizeReview preserves findings, target, summary_md, determinism, and markdown output", () => {
     const findings: MstarReviewFinding[] = [
-      { mergeClass: "should-fix", category: "correctness", file_path: "src/foo.ts", line_start: 10, line_end: 12, title: "Unhandled null deref", body: "foo() can return null.", fingerprint_hint: "abc123" },
+      { mergeClass: "should-fix", category: "bug", file_path: "src/foo.ts", line_start: 10, line_end: 12, title: "Unhandled null deref", body: "foo() can return null.", fingerprint_hint: "abc123" },
       { mergeClass: "nit", title: "Typo in comment", body: "s/recieve/receive/" },
     ];
     const target = { owner: "example", repo: "repo", pr: 134, head_sha: "abc123" };
     const synthesized = synthesizeReview({ findings, target });
-    expect(synthesized.findings).toBe(findings);
+    expect(synthesized.findings).toEqual(findings);
+    expect(synthesized.findings).not.toBe(findings);
     expect(synthesized.target).toEqual(target);
     expect(synthesizeReview({ findings, summary_md: "Custom prose summary." }).summary_md).toBe("Custom prose summary.");
     expect(synthesizeReview({ findings })).toEqual(synthesizeReview({ findings }));
@@ -647,5 +651,188 @@ describe("resolvePrReviewSettlement and computePrTally incomplete guards", () =>
       expect(() => computePrTally({ findings: [], incomplete: { reason: "cancelled", unscanned } })).toThrow(/incomplete\.unscanned must be an array of single-line non-empty strings/);
     }
     expect(() => synthesizeReview({ findings: [], incomplete: { reason: " ", unscanned: [] } })).toThrow(TypeError);
+  });
+});
+
+describe("GH1448 — closed category enum, coverage_notes/truncated_scopes, and file_path enforcement", () => {
+  test("normalizePrReviewCategory accepts canonical members and drift aliases, rejecting unknowns", () => {
+    for (const category of PR_REVIEW_CATEGORIES) {
+      expect(normalizePrReviewCategory(category)).toBe(category);
+      expect(normalizePrReviewCategory(`  ${category.toUpperCase()}  `)).toBe(category);
+    }
+    expect(normalizePrReviewCategory("bugs")).toBe("bug");
+    expect(normalizePrReviewCategory("correctness")).toBe("bug");
+    expect(normalizePrReviewCategory("Correctness")).toBe("bug");
+    expect(normalizePrReviewCategory("sec")).toBe("security");
+    expect(normalizePrReviewCategory("performance")).toBe("perf");
+    expect(normalizePrReviewCategory("test")).toBe("tests");
+    expect(normalizePrReviewCategory("coverage")).toBe("tests");
+    expect(normalizePrReviewCategory("debt")).toBe("tech-debt");
+    expect(normalizePrReviewCategory("tech_debt")).toBe("tech-debt");
+    expect(normalizePrReviewCategory("dep")).toBe("migration");
+    expect(normalizePrReviewCategory("deps")).toBe("migration");
+    expect(normalizePrReviewCategory("dependency")).toBe("migration");
+    expect(normalizePrReviewCategory("dependencies")).toBe("migration");
+    expect(normalizePrReviewCategory("doc")).toBe("docs");
+    expect(normalizePrReviewCategory("documentation")).toBe("docs");
+
+    for (const rejected of ["", "   ", "scopebug", "direction", "architecture", "nit"]) {
+      expect(normalizePrReviewCategory(rejected)).toBeUndefined();
+    }
+  });
+
+  test("validateMstarReviewV1 enforces closed lowercase PR_REVIEW_CATEGORIES", () => {
+    for (const category of PR_REVIEW_CATEGORIES) {
+      const doc = reviewDoc({
+        findings: [{ mergeClass: "should-fix", category, file_path: "src/foo.ts", title: "Issue", body: "Detail." }],
+      });
+      expect(validateMstarReviewV1(doc), category).toMatchObject({ ok: true, violations: [] });
+    }
+    for (const bad of ["BUG", "correctness", "Correctness", "scopebug", "direction", "", null, 42]) {
+      const doc = reviewDoc({
+        findings: [{ mergeClass: "should-fix", category: bad, file_path: "src/foo.ts", title: "Issue", body: "Detail." }],
+      });
+      const gate = validateMstarReviewV1(doc);
+      expect(gate.ok, JSON.stringify(bad)).toBe(false);
+      expect(codes(gate), JSON.stringify(bad)).toContain("review.invalid-category");
+      const v = gate.violations.find((item) => item.code === "review.invalid-category");
+      expect(v?.fix).toContain(PR_REVIEW_CATEGORIES.join(" | "));
+    }
+  });
+
+  test("synthesizeReview normalizes drift aliases and rejects unrecognized or non-string categories", () => {
+    const normalized = synthesizeReview({
+      findings: [
+        { mergeClass: "should-fix", category: "correctness", file_path: "src/a.ts", title: "Bug", body: "Details." },
+        { mergeClass: "may-fix", category: "PERFORMANCE", file_path: "src/b.ts", title: "Slow", body: "Details." },
+      ],
+    });
+    expect(normalized.findings.map((f) => f.category)).toEqual(["bug", "perf"]);
+    expect(validateMstarReviewV1(normalized)).toMatchObject({ ok: true, violations: [] });
+
+    for (const bad of ["scopebug", "direction", "", 42]) {
+      expect(() =>
+        synthesizeReview({
+          findings: [{ mergeClass: "nit", category: bad as unknown as string, file_path: "src/a.ts", title: "T", body: "B" }],
+        }),
+      ).toThrow(PR_REVIEW_CATEGORIES.join(" | "));
+    }
+  });
+
+  test("coverage_notes and truncated_scopes are validated and copied by synthesizeReview", () => {
+    const notes = ["Skipped lockfiles", "Verified test helpers"];
+    const scopes = ["packages/ui/legacy", "generated/schema"];
+    const env = synthesizeReview({ findings: [], coverage_notes: notes, truncated_scopes: scopes });
+    expect(env.coverage_notes).toEqual(notes);
+    expect(env.truncated_scopes).toEqual(scopes);
+    notes.push("mutated");
+    scopes.push("mutated");
+    expect(env.coverage_notes).toHaveLength(2);
+    expect(env.truncated_scopes).toHaveLength(2);
+    expect(validateMstarReviewV1(env)).toMatchObject({ ok: true, violations: [] });
+
+    for (const badNotes of ["not-array", [""], ["   "], [12]]) {
+      expect(() => synthesizeReview({ findings: [], coverage_notes: badNotes as unknown as string[] })).toThrow(TypeError);
+      expect(codes(validateMstarReviewV1(reviewDoc({ coverage_notes: badNotes })))).toContain("review.invalid-coverage-notes");
+    }
+    for (const badScopes of ["not-array", [""], ["   "], ["line1\nline2"], ["line1\rline2"], [7]]) {
+      expect(() => synthesizeReview({ findings: [], truncated_scopes: badScopes as unknown as string[] })).toThrow(TypeError);
+      expect(codes(validateMstarReviewV1(reviewDoc({ truncated_scopes: badScopes })))).toContain("review.invalid-truncated-scopes");
+    }
+  });
+
+  test("extractFilePathFromEvidence parses safe repo-relative citations and ignores unsafe ones", () => {
+    expect(extractFilePathFromEvidence("See `src/foo/bar.ts:123` for details.")).toEqual({ file_path: "src/foo/bar.ts", line_start: 123 });
+    expect(extractFilePathFromEvidence("Range `packages/a/b.ts:10-15` overflows.")).toEqual({ file_path: "packages/a/b.ts", line_start: 10, line_end: 15 });
+    expect(extractFilePathFromEvidence("Build rule `Makefile:40` skips checks.")).toEqual({ file_path: "Makefile", line_start: 40 });
+    expect(extractFilePathFromEvidence("Call `foo()` then `src/real.ts:8` fails.")).toEqual({ file_path: "src/real.ts", line_start: 8 });
+    expect(extractFilePathFromEvidence("Ignore `https://example.com:8080`, `/abs/a.ts:1`, `../up.ts:2`, `win\\a.ts:3`, `src/bad.ts:15-10`, then use `src/ok.ts:4`.")).toEqual({ file_path: "src/ok.ts", line_start: 4 });
+    expect(extractFilePathFromEvidence("Nothing valid `https://example.com:443` `/etc/passwd:1` `../x.ts:2` `src/a.ts:0`")).toBeUndefined();
+  });
+
+  test("synthesizeReview backfills file_path without mutating input and validateMstarReviewV1 enforces file_path", () => {
+    const inputFinding: MstarReviewFinding = {
+      mergeClass: "should-fix",
+      category: "bug",
+      title: "Missing guard",
+      body: "Dereference at `src/handler.ts:22-25` throws when null.",
+    };
+    const inputList = [inputFinding];
+    const synthesized = synthesizeReview({ findings: inputList });
+    expect(inputFinding.file_path).toBeUndefined();
+    expect(inputFinding.line_start).toBeUndefined();
+    expect(inputFinding.line_end).toBeUndefined();
+    expect(synthesized.findings).not.toBe(inputList);
+    expect(synthesized.findings[0]).toMatchObject({
+      file_path: "src/handler.ts",
+      line_start: 22,
+      line_end: 25,
+    });
+    expect(validateMstarReviewV1(synthesized)).toMatchObject({ ok: true, violations: [] });
+
+    const preserved = synthesizeReview({
+      findings: [
+        {
+          mergeClass: "should-fix",
+          category: "bug",
+          file_path: "src/explicit.ts",
+          line_start: 9,
+          line_end: 11,
+          title: "Explicit wins",
+          body: "Mentions `src/other.ts:100-120`.",
+        },
+        {
+          mergeClass: "nit",
+          category: "docs",
+          file_path: "   ",
+          line_start: 50,
+          title: "Caller line_start is not mixed with extracted line_end",
+          body: "See `docs/guide.md:10-14`.",
+        },
+        {
+          mergeClass: "nit",
+          category: "docs",
+          file_path: "",
+          title: "Blank path falls back to full range",
+          body: "See `docs/other.md:10-14`.",
+        },
+      ],
+    });
+    expect(preserved.findings[0]).toMatchObject({ file_path: "src/explicit.ts", line_start: 9, line_end: 11 });
+    expect(preserved.findings[1]).toMatchObject({ file_path: "docs/guide.md", line_start: 50 });
+    expect(preserved.findings[1]!.line_end).toBeUndefined();
+    expect(preserved.findings[2]).toMatchObject({ file_path: "docs/other.md", line_start: 10, line_end: 14 });
+
+    for (const missingPath of [undefined, null]) {
+      const doc = reviewDoc({
+        findings: [{ mergeClass: "should-fix", category: "bug", ...(missingPath === undefined ? {} : { file_path: missingPath }), title: "No path", body: "Plain prose." }],
+      });
+      const gate = validateMstarReviewV1(doc);
+      expect(gate.ok).toBe(false);
+      expect(codes(gate)).toEqual(["review.missing-file-path"]);
+    }
+    for (const badPath of ["", "   ", "/etc/passwd", "../escape.ts", "src/../escape.ts", "src\\win.ts", "C:/a.ts", "https://example.com/a.ts", "src/a\nb.ts", "src/a\0b.ts"]) {
+      const doc = reviewDoc({
+        findings: [{ mergeClass: "should-fix", category: "bug", file_path: badPath, title: "Bad path", body: "Plain prose." }],
+      });
+      const gate = validateMstarReviewV1(doc);
+      expect(gate.ok, JSON.stringify(badPath)).toBe(false);
+      expect(codes(gate), JSON.stringify(badPath)).toEqual(["review.invalid-file-path"]);
+      expect(gate.violations[0]!.message, JSON.stringify(badPath)).not.toContain("or null");
+    }
+    const blankCategoryless = reviewDoc({
+      findings: [{ mergeClass: "nit", file_path: "  ", title: "Blank path", body: "Prose." }],
+    });
+    const blankCategorylessGate = validateMstarReviewV1(blankCategoryless);
+    expect(codes(blankCategorylessGate)).toEqual(["review.invalid-file-path"]);
+    expect(blankCategorylessGate.violations[0]!.message).toContain("or null");
+    const nonStringCategoryless = reviewDoc({
+      findings: [{ mergeClass: "nit", file_path: 123, title: "Bad path", body: "Prose." }],
+    });
+    expect(codes(validateMstarReviewV1(nonStringCategoryless))).toEqual(["review.invalid-file-path"]);
+    const categorylessNoPath = reviewDoc({
+      findings: [{ mergeClass: "nit", title: "Synthetic", body: "Prose." }],
+    });
+    expect(validateMstarReviewV1(categorylessNoPath)).toMatchObject({ ok: true, violations: [] });
   });
 });
