@@ -16,7 +16,7 @@ import {
   type StoreContext,
 } from "@mstar-harness/engine/kernel";
 import { type RunningView } from "../src/view/server.js";
-import { probeCollaboration, readCollabIssues } from "../src/view/unified.js";
+import { probeCollaboration, readCollabIssueDetail, readCollabIssues } from "../src/view/unified.js";
 import {
   cookieFor,
   field,
@@ -373,6 +373,11 @@ describe("collaboration routes over a real isolated store", () => {
     if (!fallback.available) throw new Error("expected available issues");
     const beta = fallback.data.items.find((item) => item.title === "Beta regression");
     expect(beta?.provider).toBe("unknown");
+    if (beta === undefined) throw new Error("expected the Beta issue in the list");
+    const detail = await readCollabIssueDetail(workspace.harnessDir, beta.id);
+    expect(detail.available).toBe(true);
+    if (!detail.available) throw new Error("expected available issue detail");
+    expect(detail.data.provider).toBe("unknown");
   });
 
   test("degrade to available:false without leaking paths when the store is corrupt", async () => {

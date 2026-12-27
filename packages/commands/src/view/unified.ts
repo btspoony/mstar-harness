@@ -327,11 +327,12 @@ export function readCollabIssueDetail(
   harnessDir: string,
   id: string,
 ): Promise<CollabReadResult<CollabIssueDetail>> {
-  return readCollab(
-    harnessDir,
-    async () =>
-      (await readDashboardView({ context: { harnessDir }, view: "issue-detail", id })).data as CollabIssueDetail,
-  );
+  return readCollab(harnessDir, async () => {
+    const detail = (await readDashboardView({ context: { harnessDir }, view: "issue-detail", id })).data as CollabIssueDetail;
+    if (!("provider" in detail)) return detail;
+    const raw = typeof detail.provider === "string" ? detail.provider.trim() : "";
+    return raw === "" ? { ...detail, provider: "unknown" } : detail;
+  });
 }
 
 export function readCollabMilestones(harnessDir: string): Promise<CollabReadResult<CollabMilestoneRead>> {
