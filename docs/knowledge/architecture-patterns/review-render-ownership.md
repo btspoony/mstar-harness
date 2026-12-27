@@ -36,12 +36,13 @@ metadata line (`round`, `headSha`, `gateFloor`), the `incomplete` fact pair, the
 the inline `summary_md`, and the always-present `### Findings` section with one `####` Why/Fix block per finding.
 `RenderReviewMarkdownOptions` only carries publication metadata or empty-findings text, never a channel layout variant.
 A report composer (`mstar-inspector` or the local main agent) assembles surrounding agent/channel sections around this body
-without regex-editing rendered output. With the whole-body `renderReviewMarkdown` path, agent-owned sections (revalidated
-findings, considered & rejected, or any other addition) append after `### Findings`. Placing agent-owned sections before
-`### Findings` (for example the AC summary or verified checks) requires composing from the exported `renderVerdictHead` /
-`renderTallyTable` / `renderFindingBlock` helpers and rendering the `### Findings` heading itself; there is no insertion
-option on `renderReviewMarkdown`. Channel framing, upsert markers, byte-budget clamping, and marker stripping stay outside
-the core body.
+without regex-editing rendered output. `renderReviewMarkdown(review, options?)` always ends with `### Findings`, so
+composer-owned sections (revalidated findings, AC summary, verified checks, considered & rejected, or a fix plan) are
+appended after it. The exported `renderVerdictHead` / `renderTallyTable` / `renderFindingBlock` helpers let a composer
+assemble surrounding sections without regex-editing rendered sections, but they do not expose the private incomplete-fact
+pair or `summary_md` trimming / empty-findings default; a composer that needs those renderer-owned sections should use
+`renderReviewMarkdown` (or explicitly own those pieces when building a custom layout). `renderReviewMarkdown` has no
+insertion option. Channel framing, upsert markers, byte-budget clamping, and marker stripping stay outside the core body.
 
 Because both bodies are Markdown that demonstrably contains the verdict, the tally, the
 `cause:` / `unscanned:` pair and every finding, a consumer is tempted to regex them back out. That
@@ -70,14 +71,16 @@ renderer-owned: `renderVerdictHead` and `renderReviewMarkdown` accept those valu
 them, so round framing is not a channel-side rewrite of the rendered head.
 
 A report composer (`mstar-inspector` or the local main agent) may assemble agent-owned sections around
-the core body. With the whole-body `renderReviewMarkdown` path, composer-owned sections (revalidated
-findings, considered & rejected, or any other addition) append after `### Findings`. Placing sections
-before `### Findings` (such as the AC summary or verified checks) requires composing from the exported
-`renderVerdictHead` / `renderTallyTable` / `renderFindingBlock` helpers and owning the `### Findings`
-heading; `renderReviewMarkdown` has no insertion option. The renderer still owns the core body's sections
-(verdict head/meta, incomplete pair, tally, inline summary, `### Findings`), and the composer must not
-regex-edit them. What remains outside the renderer and composer core is exactly what is *around* the
-body and belongs to the channel:
+the whole-body `renderReviewMarkdown` output, which always ends with `### Findings`: revalidated
+findings, AC summary, verified checks, considered & rejected, or a fix plan are appended after
+`### Findings`. The exported `renderVerdictHead` / `renderTallyTable` / `renderFindingBlock` helpers
+let a composer compose surrounding sections without regex-editing rendered sections, but they do not
+expose the private incomplete-fact pair or `summary_md` trimming / empty-findings default. A composer
+that needs those renderer-owned sections should use `renderReviewMarkdown`, or explicitly own those
+pieces when building a custom layout; `renderReviewMarkdown` has no insertion option. The renderer
+still owns the core body's sections (verdict head/meta, incomplete pair, tally, inline summary,
+`### Findings`), and the composer must not regex-edit them. What remains outside the renderer and
+composer core is exactly what is *around* the body and belongs to the channel:
 
 - **Upsert markers** — the consumer's identity convention for finding and replacing its own previous
   comment; the engine has no notion of a comment id.
