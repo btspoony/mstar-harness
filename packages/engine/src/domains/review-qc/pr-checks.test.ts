@@ -211,6 +211,35 @@ describe("evaluatePrChecks", () => {
     expect(failing).toMatchObject({ settled: false, pushIdle: true, requiredCi: { status: "failing" } });
   });
 
+  test("blocks settlement when an explicitly requested bot has no check-run", () => {
+    const green = [{ name: "ci", status: "completed", conclusion: "success", headSha: HEAD }];
+    const explicit = evaluate({
+      requiredChecks: green,
+      botChecks: [{ name: DEFAULT_PR_BOT_CHECK }, { name: "External Review" }],
+      checkRuns: [botRun()],
+      issueComments: [{ body: inspectorComment(HEAD, "ship it"), updatedAt: "2026-12-19T10:00:01Z", id: 1 }],
+    });
+    expect(explicit.settled).toBe(false);
+    expect(explicit.bots.map((bot) => bot.state)).toEqual(["settled", "not-attached"]);
+    expect(explicit.bots[1]).toMatchObject({ name: "External Review", state: "not-attached", settled: false });
+    expect(explicit.activeBlockers).toContain("bot:External Review:not-attached");
+
+    const explicitDefaultName = evaluate({
+      requiredChecks: green,
+      botChecks: [{ name: DEFAULT_PR_BOT_CHECK }],
+      checkRuns: [],
+      issueComments: [],
+    });
+    expect(explicitDefaultName.settled).toBe(false);
+    expect(explicitDefaultName.bots[0]).toMatchObject({ state: "not-attached", settled: false });
+    expect(explicitDefaultName.activeBlockers).toContain(`bot:${DEFAULT_PR_BOT_CHECK}:not-attached`);
+
+    const implicitDefault = evaluate({ requiredChecks: green, checkRuns: [], issueComments: [] });
+    expect(implicitDefault.settled).toBe(true);
+    expect(implicitDefault.bots[0]).toMatchObject({ state: "not-attached", settled: true });
+    expect(implicitDefault.activeBlockers).toEqual([]);
+  });
+
   test("settles multiple attached bots in one evaluation: all green on head settles, any failed or stale blocks aggregate", () => {
     const requiredChecks = [{ name: "ci", status: "completed", conclusion: "success", headSha: HEAD }];
     const botChecks = [{ name: DEFAULT_PR_BOT_CHECK }, { name: "External Review" }];

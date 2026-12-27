@@ -138,6 +138,48 @@ describe("pr checks multi-bot contract", () => {
     expect(data.bots).toEqual([expect.objectContaining({ name: "mstar-inspector review", state: "settled" })]);
   });
 
+  test("blocks settlement when an explicitly requested bot has no check-run, while the omitted default stays non-blocking", async () => {
+    const { context } = fixture();
+    const checks = command("pr.checks");
+    const base = {
+      head: HEAD,
+      requiredChecks: [green],
+      issueComments: [{ body: comment(HEAD, "ship it"), updatedAt: "2026-12-19T10:00:01Z", id: 1 }],
+      lineComments: [],
+      compare: null,
+    };
+
+    registerChecksProvider({ ...base, checkRuns: [inspectorRun] });
+    const missing = await checks.execute({
+      pr: "12",
+      provider: "checks-contract-stub",
+      botCheck: ["mstar-inspector review", "External Review"],
+    }, context);
+    expect(missing).toMatchObject({ status: "ok", code: "pr.checks.ok", exitCode: 0 });
+    const missingData = dataOf<ChecksData>(missing);
+    expect(missingData.settled).toBe(false);
+    expect(missingData.bots).toEqual([
+      expect.objectContaining({ name: "mstar-inspector review", state: "settled", settled: true }),
+      expect.objectContaining({ name: "External Review", state: "not-attached", settled: false }),
+    ]);
+    expect(missingData.activeBlockers).toContain("bot:External Review:not-attached");
+
+    registerChecksProvider({ ...base, checkRuns: [] });
+    const explicitDefault = await checks.execute({ pr: "12", provider: "checks-contract-stub", botCheck: "mstar-inspector review" }, context);
+    expect(dataOf<ChecksData>(explicitDefault)).toMatchObject({
+      settled: false,
+      bots: [{ name: "mstar-inspector review", state: "not-attached", settled: false }],
+    });
+    expect(dataOf<ChecksData>(explicitDefault).activeBlockers).toContain("bot:mstar-inspector review:not-attached");
+
+    const implicitDefault = await checks.execute({ pr: "12", provider: "checks-contract-stub" }, context);
+    expect(dataOf<ChecksData>(implicitDefault)).toMatchObject({
+      settled: true,
+      bots: [{ name: "mstar-inspector review", state: "not-attached", settled: true }],
+      activeBlockers: [],
+    });
+  });
+
   test("refuses multi-bot --marker-prefix with a named cause and executable recovery", async () => {
     const { context } = fixture();
     const checks = command("pr.checks");

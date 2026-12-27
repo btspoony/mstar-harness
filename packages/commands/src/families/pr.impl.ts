@@ -674,6 +674,7 @@ async function prChecks(input: ChecksInput, context: InvocationContext): Promise
       recovery: "If the provider id is a typo, rerun with a registered provider id: Run mstar pr checks --pr <n>. A registered id may be selected only when it matches the target forge's provider.",
     });
   }
+  const explicitBotChecks = input.botCheck !== undefined;
   const rawBotChecks = input.botCheck === undefined
     ? [DEFAULT_PR_BOT_CHECK]
     : typeof input.botCheck === "string"
@@ -730,7 +731,7 @@ async function prChecks(input: ChecksInput, context: InvocationContext): Promise
     issueComments: snapshot.value.issueComments,
     lineComments: snapshot.value.lineComments,
     compare: snapshot.value.compare,
-    botChecks,
+    ...(explicitBotChecks ? { botChecks } : {}),
   });
   return { version: 1, command: checksId, status: "ok", code: `${checksId}.ok`, exitCode: 0, data };
 }

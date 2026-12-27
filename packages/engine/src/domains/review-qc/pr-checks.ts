@@ -243,6 +243,7 @@ interface BotEvaluationContext {
   issueComments: readonly PrIssueCommentInput[];
   compare: PrCompareInput | null | undefined;
   anchoredLineCommentsCount: number;
+  explicit: boolean;
 }
 
 function evaluateBotCheck(spec: PrBotCheckSpec, ctx: BotEvaluationContext): PrBotResult {
@@ -359,6 +360,8 @@ function evaluateBotCheck(spec: PrBotCheckSpec, ctx: BotEvaluationContext): PrBo
       reviewedHead: null,
     };
   } else if (exactRuns.length === 0) {
+    // see skills/mstar-delivery/references/pr-delivery.md — only the omitted implicit default probe treats a missing bot as non-blocking; an explicitly requested bot without a run blocks settlement.
+    if (ctx.explicit) blockers.push(`bot:${botCheck}:not-attached`);
     bot = { ...base, state: "not-attached", inherited: false, reviewedHead: null };
   } else {
     blockers.push(`bot:${botCheck}:missing-on-head`);
@@ -370,7 +373,11 @@ function evaluateBotCheck(spec: PrBotCheckSpec, ctx: BotEvaluationContext): PrBo
       reviewedHead: latestComment?.sha ?? null,
     };
   }
-  return { ...bot, settled: bot.state === "settled" || bot.state === "not-attached", activeBlockers: blockers };
+  return {
+    ...bot,
+    settled: bot.state === "settled" || (!ctx.explicit && bot.state === "not-attached"),
+    activeBlockers: blockers,
+  };
 }
 
 /** Evaluate deterministic CI, attached review bots, push-idle, and settlement status for a PR head. */
@@ -408,6 +415,7 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
         : "green";
   const warnings: string[] = checks.length === 0 ? [REQUIRED_CI_NONE_WARNING] : [];
 
+  const explicitBots = input.botChecks !== undefined;
   const botSpecs = input.botChecks ?? [{ name: DEFAULT_PR_BOT_CHECK }];
   const activityPrefixes = [...new Set(botSpecs.map((spec) => botActivityPrefix(spec.name)))];
   const activeBotRuns = input.checkRuns.filter(
@@ -429,6 +437,7 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
     issueComments: input.issueComments ?? [],
     compare: input.compare,
     anchoredLineCommentsCount,
+    explicit: explicitBots,
   }));
   for (const bot of bots) activeBlockers.push(...bot.activeBlockers);
 
