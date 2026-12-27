@@ -87,7 +87,7 @@ describe("design-system source", () => {
       expect(source).toMatch(/^[\x00-\x7f]*$/);
       expect(source).not.toMatch(/https?:\/\/|\/\/cdn\.|fonts\.googleapis/i);
 
-      // Static import cannot see the module this test just generated; cache-bust it like build.ts does.
+      // see packages/cli/web-view/build.ts — static import cannot see the just-generated module; cache-bust like build.ts does.
       const generated = (await import(`${pathToFileURL(generatedPath).href}?t=${Date.now()}`)) as {
         viewCss: string;
       };
