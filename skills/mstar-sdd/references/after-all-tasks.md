@@ -2,10 +2,10 @@
 
 ## After all tasks
 
-1. Build the branch diff package: `mstar sdd review-package MERGE_BASE HEAD` → `{SDD_DIR}/review/` (optional helper when a packaged diff is useful).
-2. Package-code: run affected `typecheck`/`typecheck:src` on the integrated branch (else `bunx tsc --noEmit`); build only if it runs tsc; record command/result.
-3. Dispatch **plan QC (L3)** — seats from `mstar review seats` (`--risks`; `--handoffs`; `--pr-bot`; `--dual "<owner>: <reason>"` only) — write `qc-consolidated.md` and main-plan gate summary (`mstar-review-qc/references/review-responsibility-boundaries.md`).
-4. Critical/Important QC findings → partitioned fixes + targeted re-review: unverified rounds count; each fix carries only its owned findings/delta; round ≥2 attaches a capped excerpt of relevant prior findings; honest non-convergence discloses open findings and disposition, never silently closes.
-5. Before PM Acceptance / `mstar plan done`, check `mstar verify status --workflow <id>` and resolve open memos via `mstar verify resolve-memo`.
-   - **Yellow soft-landing:** local QC / PM Acceptance reports are advisory at `plan done` — supplied reports record truthful metadata; absent or lint-imperfect reports and incomplete verification (`verification.incomplete`) emit `recovery.warnings[]` instead of blocking; PR CI + `mstar-inspector` + Steering Memo backstop quality.
-   - **Red hard stop:** an explicitly opened, undisposed Steering Memo (`coordination.steering-unresolved`) refuses `plan done`. Acceptance → `mstar-harness-core` + `skills/pm/references/acceptance.md`. Row Done does not discharge delivery → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`.
+1. Choose tier → `skills/pm/references/routing-and-dev-allocation.md` § Verification Tier. Bounded single-issue / single-module low-risk fix: `mstar-core` Goal Contract + locked failing contract test + fast read-only independent `verifier` → PM Acceptance, no mandatory blocking dual-seat QC. Multi-task / cross-domain / high-risk / security-sensitive plan: full dual-seat QC.
+2. Package code: run affected `typecheck`/`typecheck:src` (else `bunx tsc --noEmit`); build only if it runs tsc; record command/result.
+3. Expanded QC: dispatch **plan QC (L3)** with `mstar review seats`; write `qc-consolidated.md` + main-plan summary (`mstar-review-qc/references/review-responsibility-boundaries.md`).
+4. QC findings → owned fixes + targeted re-review; unverified rounds count; round ≥2 attaches capped prior findings; non-convergence discloses open findings/disposition.
+5. Before acceptance/Done: `mstar verify status --workflow <id>`; resolve memos via `mstar verify resolve-memo`. Acceptance → `skills/pm/references/acceptance.md`; Done does not discharge delivery → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`.
++   - **Yellow:** absent/imperfect QC or acceptance reports and incomplete verification (`verification.incomplete`) → `recovery.warnings[]`.
++   - **Red:** an open, undisposed Steering Memo (`coordination.steering-unresolved`) refuses `plan done`.

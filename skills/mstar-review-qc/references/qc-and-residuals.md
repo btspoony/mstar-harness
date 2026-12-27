@@ -1,12 +1,14 @@
 # QC Orchestration & Findings Reference
 
-Use when dispatching QC, consolidating verdicts, or managing findings. SSOT (L1–L4): `mstar-review-qc/references/review-responsibility-boundaries.md`. Dispatch → **`mstar-dispatch-gates`**; leaf QC → **`mstar-roles/references/qc-specialist/`**; triage → **`mstar-review-qc`**; capture → **`mstar-collaboration`「Issue capture」**.
+QC dispatch, consolidation and findings. L1–L4 SSOT → `mstar-review-qc/references/review-responsibility-boundaries.md`; dispatch → **`mstar-dispatch-gates`**; leaf QC → **`mstar-roles/references/qc-specialist/`**; capture → **`mstar-collaboration`「Issue capture」**.
 
 **L3 reminder:** diff/lens review only, no test/build/lint runs in shared `Review cwd` → **`mstar-review-qc`** § L3 是什么.
 
 ## SDD path: plan QC over selected seats (L3)
 
 **When:** `Execution mode: sdd` (single plan or `mstar-iteration` Phase 2). Seat selection (single owner, incl. `--pr-bot`, Seat-2 risks, `--dual`, L2 opt-in, inline/hotfix) → **`mstar-review-qc`** § 分派时机 + **`mstar-dispatch-gates`**.
++
++Bounded low-risk fixes use `mstar-core` → PM Acceptance; expanded plans retain full dual-seat QC → **`skills/pm/references/routing-and-dev-allocation.md`** § Verification Tier.
 
 Checklist when seats > 0:
 
@@ -23,12 +25,12 @@ Route, optional review-package helper, seat, report path (`{SDD_DIR}/review/qc.m
 
 ## QC / Findings NEVER (PM)
 
-- **NEVER** dispatch local plan QC without a branch `review-package` or explicit diff range (optional when 0 seats are selected; § 分派时机).
+- **NEVER** dispatch QC without a `review-package` or explicit diff range (optional for 0 seats).
 - **NEVER** dispatch fewer seats than `mstar review seats` selected, or skip a declared risk's lens seat.
 - **NEVER** dispatch only QC#2 on a dual override, or treat one of two reports arriving as sufficient (`Blocked`).
 - **NEVER** consolidate to `Approve` when any report's alignment fields differ from Assignment.
 - **NEVER** write a non-canonical `severity` (`mstar-artifacts/references/status-and-residuals.md`).
-- Findings cleanup (`zero-residual` / `allow-residual` / `Approve with residuals`), capture as linked issues, and targeted re-review ownership → **`mstar-review-qc`** § Findings 留档门禁 + § 分派时机.
+- Cleanup modes, issue capture and targeted re-review → **`mstar-review-qc`** § Findings 留档门禁 + § 分派时机.
 
 ## Consolidated Decision Template
 

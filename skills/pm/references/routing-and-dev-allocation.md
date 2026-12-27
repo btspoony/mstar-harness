@@ -1,6 +1,6 @@
 # PM Routing & Dev Allocation
 
-Extends `skills/pm/SKILL.md` for route conflicts and developer allocation; verification framing → `mstar-prepare`.
+Route conflicts and dev allocation → `skills/pm/SKILL.md`.
 
 ## Route Conflict Priority
 
@@ -19,17 +19,15 @@ Set one `Primary` route in Assignment; others are additional gates. Priority:
 ## Size Heuristics
 
 Large: >=3 modules or independent subsystem; Medium: 1–2 modules, new API/page/major workflow; Small: limited files or micro UI/config update; Hotfix: urgent production issue, fastest safe path.
++
++## Verification Tier
++
+++- **`mstar-core` default:** bounded single-issue / single-module low-risk fix → Goal Contract + locked failing contract test + fast read-only independent `verifier` → PM Acceptance; no mandatory blocking dual-seat QC.
++- **Expanded:** multi-task, cross-domain, high-risk and security-sensitive plans retain full dual-seat QC; protected risk overrides the lightweight default.
 
 ## Dev Allocation Rules
 
-| Scenario | Default allocation |
-| --- | --- |
-| UI/components/a11y/styling | `frontend-dev` |
-| API/DB/business logic | `fullstack-dev` |
-| Fullstack (UI + backend) | `fullstack-dev` + `frontend-dev` |
-| Parallelizable multi-module backend/fullstack | `fullstack-dev` + `fullstack-dev-2` |
-| Prompt/rules/agents/skills changes | `prompt-engineer` |
-| No special expertise needed | `fullstack-dev` |
+UI/a11y/styling → `frontend-dev`; API/DB/business or no special expertise → `fullstack-dev`; UI+backend → `fullstack-dev` + `frontend-dev`; parallel backend/fullstack → `fullstack-dev` + `fullstack-dev-2`; prompt/rules/agents/skills → `prompt-engineer`.
 
 ## Dev Triangle Balance
 
@@ -40,7 +38,7 @@ Large: >=3 modules or independent subsystem; Medium: 1–2 modules, new API/page
 
 ## Parallel Execution Rules
 
-- `frontend-dev` + `fullstack-dev` run in parallel once the interface contract is clear; `fullstack-dev` + `fullstack-dev-2` when boundaries are explicit; multi-writer work needs branch + worktree isolation.
+- Tracks run in parallel once interfaces/boundaries are clear; multi-writer work needs branch + worktree isolation.
 - **SDD implement** (`Execution mode: sdd`, default multi-task): task reviewer (L2) when selected plus plan QC (L3; `mstar review seats` → `mstar-review-qc` § 分派时机). **Inline/hotfix**: single-seat QC; PM Acceptance uses the same procedure → `references/acceptance.md`.
 
 ## Routing / allocation NEVER (PM)
@@ -51,5 +49,5 @@ Large: >=3 modules or independent subsystem; Medium: 1–2 modules, new API/page
 
 ## Quick Checklist Before Dev Dispatch
 
-- Record `Primary` route and `Task category`; align `Dev routing` with board ownership and branch/worktree policy; `Acceptance gate: pm-acceptance` fixed → `references/acceptance.md`.
-- UI changes need unit/component evidence mapped to ACs plus declared `verification_surface: visual` capture (`verification_cadence: final`); report unverified real-environment behavior separately; never dispatch another acceptance role or add an automatic E2E gate.
+- Record `Primary` route + `Task category`; align `Dev routing` with board ownership and branch/worktree policy; acceptance gate → `references/acceptance.md`.
+- UI changes need unit/component evidence mapped to ACs plus declared `visual` + `final` capture; report unverified real-environment behavior separately; no extra acceptance roles or automatic E2E gates.
