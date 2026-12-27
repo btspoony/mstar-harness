@@ -6,6 +6,23 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.0.0-rc.1] - 2026-12-27
+
+### Changed
+
+- Upgraded the `@deepseek-ai/dsh-*` peer and devDependency corridor from `0.3.0-rc.3` to `0.4.0-rc.1`, and the root `@deepseek-ai/dsh-client-ui-plugin-manager` override to `0.4.0-rc.1`. Cordis moves to the rc.1 cohort's `~4.3.0` peer range and schemastery to `^3.21.0`, matching the `dsh-*@0.4.0-rc.1` declarations.
+- Moved both `dsh-llm-fallbacks` pins — `packages/dsh` devDependency and the CLI `mstar.dshLlmFallbacks` — to `0.10.0`; its peers accept `^0.4.0-rc.1` (and keep `^0.3.0-rc.3` for the previous train), and the consumed structural service surface is unchanged.
+- Adaptations for 0.4: retargeted the `MessageSourceMap` declaration to `@deepseek-ai/dsh-llm/types`, renamed the fake `agents` registry seam from `register` to `enter`, and fixed the pre-existing `Bun.spawnSync` probe typings in the install e2e specs. The removed workflow/ralph tools and packages, `AgentFactory.start()`, `session.search`, subagent `outputSchema`, system-prompt `Config` volatility, compaction/ptc-runtime and preset-delegation changes do not touch a consumed seam.
+- Moved the design system source to repository-level `design-system/` (`tokens.css`, `prototype.html`, `snapshot.json`, `snapshot.ts`, `prototype-baseline.ts`); `mstar view` builds its CSS from `design-system/tokens.css`, and `bun run design-system:snapshot:write` / `bun run design-system:snapshot:check` replace the package scripts.
+- Removed `@mstar-harness/ui` (`packages/ui/`) and the `mstar dashboard` command, server, legacy web client, build scripts, registration, `./dashboard` export, release surface, and CI jobs (`test-ui`, `test-cli-web`) with no compatibility alias; `mstar view serve` remains the single UI, and its read-only `/api/issues`, `/api/issues/<id>`, and `/api/milestones` routes read through `packages/engine/src/application/collaboration-view.ts`.
+- Replaced the DSH right-sidebar panel with a thin iframe shell: host `mstar/viewMount` resolves the session workspace and starts or reuses `mstar view serve --embed=sidebar` with the validated frame origin and host language, and the client renders the iframe with `theme`/`lang` query propagation, a `?full=1` pop-out link, and explicit recovery guidance with retry when the workbench is unavailable.
+- Removed `@mstar-harness/ui` from the CLI and DSH packages (the CLI also drops its React/React DOM dependencies; DSH retains React for the thin iframe shell) and deleted the old dashboard panel channels (`panelSnapshot`, `dashboardView`, milestone writes); `packages/dsh/src/gates/**` is unchanged.
+- Updated README, README_CN, runtime reference, architecture specs, DSH README pair and the CLI task-family index to drop dashboard references and point to `mstar view`, and recorded the single-UI decision in an architecture decision record.
+
+- Version alignment with harness **7.0.0-rc.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.0.0-rc.1**.
+
 ## [6.6.0] - 2026-12-26
 
 ### Changed
