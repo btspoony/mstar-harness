@@ -35,7 +35,7 @@
   "dependencies": {
     "@opencode/plugin": "2.5.1",
     "@opencode/schema": "2.6.7",
-    "effect": "4.2.1"
+    "effect": "4.2.2"
   },
   "publishConfig": {
     "access": "public"
