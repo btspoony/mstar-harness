@@ -5,7 +5,7 @@ import * as nodeOs from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { initializeStore } from "@mstar-harness/engine/kernel";
+import { initializeStore, setCollaborationSnapshotCopyHookForTest } from "@mstar-harness/engine/kernel";
 import { executeCommand, getCommandDefinitions } from "../src/definitions.js";
 import { MAINTENANCE_TOOL_PROFILE, RUNTIME_TOOL_PROFILE, toolProfileOf } from "../src/tool-profiles.js";
 import type { CommandEnvelope, InvocationContext } from "../src/types.js";
@@ -256,7 +256,7 @@ describe("audit.drift contract", () => {
       rootCauseKey: "lint.comment.unclassified",
       count: 5,
       distinctSources: 4,
-      sources: ["42:bot", expect.stringMatching(/^I-\d+:qc\/run-1$/), "wf-alpha", "wf-beta"],
+      sources: [expect.stringMatching(/^I-\d+:qc\/run-1$/), JSON.stringify(["42", "bot"]), "wf-alpha", "wf-beta"],
       signals: { memos: 2, issues: 2, prFindings: 1 },
       carrier: "lint",
       targetSketch: expect.stringContaining("packages/example/src/a.ts:12"),
@@ -334,6 +334,60 @@ describe("audit.drift contract", () => {
     expect(result.code).not.toBe("command.internal");
     expect(result.code.startsWith("collaboration.") || result.code === "store.corrupt" || result.code === "store.unreadable").toBe(true);
     expect(String(result.details?.recovery)).toContain("mstar audit drift");
+  });
+
+  test("retries a coherent snapshot when a writer commits and checkpoints between copy stages", async () => {
+    const fixture = await issueHarness({ withExecutionStore: false });
+    const invocation = context(fixture.root);
+    await seedIssue(invocation, fixture.harness, {
+      title: "Snapshot issue",
+      sourceIdentity: "qc/snapshot",
+      rootCauseKey: "lint.snapshot.pre",
+      acceptanceKey: "accept-snapshot",
+      location: "packages/example/src/snapshot.ts:1",
+    }, ["occ-snapshot"], "snapshot");
+    const laneDir = laneDirectory(fixture.home);
+    const laneDb = path.join(laneDir, "collaboration.db");
+    const writer = new DatabaseSync(laneDb);
+    try {
+      writer.exec("pragma journal_mode=wal");
+      writer.exec("update collaboration_meta set revision = revision where id = 1");
+      const beforeLane = readdirSync(laneDir).sort();
+      expect(beforeLane).toContain("collaboration.db-wal");
+      const seen: string[] = [];
+      setCollaborationSnapshotCopyHookForTest((stage, attempt) => {
+        seen.push(`${stage}:${String(attempt)}`);
+        if (stage === "after-database" && attempt === 1) {
+          writer.prepare("update occurrences set root_cause_key = ? where root_cause_key = ?").run("lint.snapshot.post", "lint.snapshot.pre");
+          writer.exec("pragma wal_checkpoint(TRUNCATE)");
+        }
+      });
+      const data = okData(await executeCommand("audit.drift", { harness: fixture.harness }, invocation));
+      expect(seen).toContain("after-database:1");
+      expect(seen).toContain("after-database:2");
+      expect(data.skipped).toEqual([{ rootCauseKey: "lint.snapshot.post", count: 1, distinctSources: 1, reason: "single-occurrence" }]);
+      expect(readdirSync(laneDir).sort()).toEqual(beforeLane);
+    } finally {
+      setCollaborationSnapshotCopyHookForTest(undefined);
+      writer.close();
+    }
+  });
+
+  test("keeps PR findings with colon-bearing pr and source pairs distinct", async () => {
+    const fixture = await issueHarness({ withExecutionStore: false });
+    const findingsFile = path.join(fixture.root, "colon-findings.json");
+    writeFileSync(findingsFile, JSON.stringify([
+      { rootCauseKey: "lint.source.boundary", pr: "42", source: "bot:run-1" },
+      { rootCauseKey: "lint.source.boundary", pr: "42:bot", source: "run-1" },
+    ]));
+    const data = okData(await executeCommand("audit.drift", { harness: fixture.harness, prFindings: findingsFile }, context(fixture.root)));
+    expect(data.candidates).toEqual([expect.objectContaining({
+      rootCauseKey: "lint.source.boundary",
+      count: 2,
+      distinctSources: 2,
+      sources: [JSON.stringify(["42", "bot:run-1"]), JSON.stringify(["42:bot", "run-1"])].sort(),
+      signals: { memos: 0, issues: 0, prFindings: 2 },
+    })]);
   });
 
   test("reads committed WAL data without touching the lane sidecars", async () => {

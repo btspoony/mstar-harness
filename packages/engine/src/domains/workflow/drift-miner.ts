@@ -332,7 +332,7 @@ export function mineDriftCandidates(input: DriftMinerInput): DriftMinerResult {
   for (const finding of prFindings) {
     const rootCauseKey = normalizeRootCauseKey(finding.rootCauseKey);
     if (rootCauseKey === "") continue;
-    const source = finding.source !== undefined && finding.source !== "" ? `${finding.pr}:${finding.source}` : finding.pr;
+    const source = finding.source !== undefined && finding.source !== "" ? JSON.stringify([finding.pr, finding.source]) : finding.pr;
     add(rootCauseKey, source, "prFindings", finding.location);
   }
 

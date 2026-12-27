@@ -4312,11 +4312,48 @@ export async function openCollaborationStore(
   return handle;
 }
 
+/** see docs/specs/architecture/collaboration-authority.md — snapshot stages observable by the concurrency regression. */
+export type CollaborationSnapshotCopyStage = "after-database" | "after-wal" | "after-journal";
+
+let collaborationSnapshotCopyHookForTest:
+  | ((stage: CollaborationSnapshotCopyStage, attempt: number) => void)
+  | undefined;
+
+/** see docs/specs/architecture/collaboration-authority.md — test-only hook between snapshot copy stages. */
+export function setCollaborationSnapshotCopyHookForTest(
+  hook: ((stage: CollaborationSnapshotCopyStage, attempt: number) => void) | undefined,
+): void {
+  collaborationSnapshotCopyHookForTest = hook;
+}
+
+const SNAPSHOT_COPY_ATTEMPTS = 6;
+
+/** see docs/specs/architecture/collaboration-authority.md — lane files a snapshot copy must keep unchanged. */
+function snapshotSourceFingerprint(dbPath: string): string {
+  return [dbPath, `${dbPath}-wal`, `${dbPath}-journal`].map((file) => {
+    try {
+      const stats = lstatSync(file, { bigint: true });
+      return `${stats.isFile() ? "f" : "x"}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}:${stats.ino}`;
+    } catch (error) {
+      const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
+      return code === "ENOENT" ? "missing" : `error:${code}`;
+    }
+  }).join("|");
+}
+
+/** see docs/specs/architecture/collaboration-authority.md — keep refusal messages pointed at the real lane. */
+function rebaseSnapshotError(error: unknown, tempPath: string, dbPath: string): StoreError {
+  if (error instanceof StoreError) {
+    return new StoreError(error.code, error.message.replaceAll(tempPath, dbPath), error.details);
+  }
+  return asRefusal(dbPath, error);
+}
+
 /**
- * Open a read-only handle over a temporary copy of the local collaboration
- * lane: no Git probe, no network, no child process, and no file created or
- * modified inside the real lane directory. The copy keeps any existing `-wal`
- * and `-journal` beside it so committed WAL data stays visible.
+ * see docs/specs/architecture/collaboration-authority.md — open a read-only handle over a coherent
+ * temporary snapshot of the local collaboration lane: no Git probe, no network, no child process, and
+ * no file created or modified inside the real lane directory. Copy stages are retried until the source
+ * lane fingerprint stays stable and SQLite quick_check passes, keeping `-wal`/`-journal` data visible.
  */
 export async function openCollaborationStoreSnapshot(
   context: StoreContext,
@@ -4345,28 +4382,59 @@ export async function openCollaborationStoreSnapshot(
   assertPrivateStoreFile(dbPath);
   const tempDir = mkdtempSync(join(tmpdir(), "mstar-collaboration-snapshot-"));
   const tempPath = join(tempDir, "collaboration.db");
-  let db: StoreDb;
+  const timeout = options.busyTimeoutMs ?? busyTimeoutMs();
+  const auxiliaries = ["-wal", "-journal"] as const;
+  let opened: CollaborationStoreHandle | undefined;
+  let lastError: unknown;
   try {
-    copyFileSync(dbPath, tempPath);
-    for (const suffix of ["-wal", "-journal"] as const) {
-      if (existsSync(`${dbPath}${suffix}`)) copyFileSync(`${dbPath}${suffix}`, `${tempPath}${suffix}`);
+    for (let attempt = 1; attempt <= SNAPSHOT_COPY_ATTEMPTS; attempt += 1) {
+      const before = snapshotSourceFingerprint(dbPath);
+      rmSync(tempPath, { force: true });
+      for (const suffix of auxiliaries) rmSync(`${tempPath}${suffix}`, { force: true });
+      copyFileSync(dbPath, tempPath);
+      collaborationSnapshotCopyHookForTest?.("after-database", attempt);
+      for (const suffix of auxiliaries) {
+        if (existsSync(`${dbPath}${suffix}`)) copyFileSync(`${dbPath}${suffix}`, `${tempPath}${suffix}`);
+        collaborationSnapshotCopyHookForTest?.(suffix === "-wal" ? "after-wal" : "after-journal", attempt);
+      }
+      if (before !== snapshotSourceFingerprint(dbPath)) continue;
+      let candidate: StoreDb;
+      try {
+        candidate = await connectAt(tempPath, "read", timeout);
+      } catch (error) {
+        lastError = error;
+        continue;
+      }
+      try {
+        const check = candidate.prepare("pragma quick_check").get() as { quick_check?: string } | undefined;
+        if (check?.quick_check !== "ok") {
+          candidate.close();
+          lastError = new StoreError(
+            "store.corrupt",
+            `The collaboration snapshot at ${tempPath} failed SQLite quick_check (${check?.quick_check ?? "no result"}); the source lane changed or is corrupt.`,
+          );
+          continue;
+        }
+        opened = handleFor(candidate, admit(candidate, location, undefined, "active"));
+      } catch (error) {
+        candidate.close();
+        throw rebaseSnapshotError(error, tempPath, dbPath);
+      }
+      break;
     }
-    db = await connectAt(tempPath, "read", options.busyTimeoutMs ?? busyTimeoutMs());
+    if (opened === undefined) {
+      throw lastError === undefined
+        ? new StoreError(
+            "store.busy",
+            `The collaboration lane at ${dbPath} changed during all ${String(SNAPSHOT_COPY_ATTEMPTS)} snapshot attempts; retry after concurrent writes settle. Nothing was modified.`,
+          )
+        : rebaseSnapshotError(lastError, tempPath, dbPath);
+    }
   } catch (error) {
     rmSync(tempDir, { recursive: true, force: true });
-    if (error instanceof StoreError) {
-      throw new StoreError(error.code, error.message.replaceAll(tempPath, dbPath), error.details);
-    }
-    throw asRefusal(dbPath, error);
+    throw error instanceof StoreError ? error : asRefusal(dbPath, error);
   }
-  let handle: CollaborationStoreHandle;
-  try {
-    handle = handleFor(db, admit(db, location, undefined, "active"));
-  } catch (error) {
-    db.close();
-    rmSync(tempDir, { recursive: true, force: true });
-    throw error;
-  }
+  const handle = opened;
   let closed = false;
   return {
     db: handle.db,
