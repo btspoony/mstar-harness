@@ -155,6 +155,17 @@ The `artifact` family (`mstar-harness artifact`, MCP `mstar_artifact`) packs anc
 
 Command help is the flag authority: `mstar-harness schema --family artifact` or `mstar-harness schema --command artifact.pack`, `artifact.verify`, `artifact.unpack`. Design rationale and consequences: [Portable artifact bundle ADR](adr/implemented/architecture/2026-12-27-portable-artifact-bundle.md).
 
+## Prompt-to-skill drafts (`mstar skill-draft`)
+
+The `skill-draft` family (`mstar-harness skill-draft`, CLI-only) deterministically turns explicit Markdown, text or JSONL prompt samples into a redacted `SKILL.md` draft under the gitignored `{NOTES_DIR}/<date>/skill-drafts/<slug>/` directory, runs skill lint plus single-file budget checks, and promotes a lint-passing draft only on an explicit human command. Both commands are CLI-only (`toolProfileOf` is `cli-only`): no MCP tool is published, the default runtime profile stays at the five core control-plane families and 23 ids, neither command scans unspecified host directories or edits host configuration, and drafts never auto-mount. Owning skill: `mstar-skill-authoring`.
+
+| Verb | Purpose | Options |
+|---|---|---|
+| `mstar-harness skill-draft generate` | Deterministically write a redacted, human-reviewable `SKILL.md` draft under `{NOTES_DIR}/<date>/skill-drafts/<slug>/` from explicit prompt sample files only, then run skill lint and single-file budget checks (`effects: write`). Lint or budget failures keep the draft on disk for revision; an existing draft requires `--overwrite`. | `--name <slug>`, `--input <file>` (repeatable `.md`/`.txt`/`.jsonl`), `--date <YYYY-MM-DD>`, `--overwrite` |
+| `mstar-harness skill-draft promote` | Re-lint and budget-check a draft `SKILL.md`, then copy the draft directory into `<project>/.agents/skills/<name>/` by default or `--target <dir>`, refusing an existing target unless `--force` and never editing host configuration (`effects: write`). | `<draft-dir>`, `--target <dir>`, `--force` |
+
+Command help is the flag authority: `mstar-harness schema --family skill-draft`.
+
 ## Process Language Configuration (`mstar harness config`)
 
 The two-lane language contract keeps Git-tracked repository artifacts (`tracked`) separate from local process artifacts and workbench chrome (`process`). Inspect effective settings with `mstar-harness harness config` or `mstar-harness harness paths` (which prints `data.language`: `{ tracked, process, sources, files }`).

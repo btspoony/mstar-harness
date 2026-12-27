@@ -80,6 +80,7 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
   view: "Review Packet Workbench: serve review packets and owner decisions over a local, Tailscale, or LAN listener, list enriched store-free bundle summaries, or read/wait on owner decision receipts without starting a server; recording decisions (view decide) is CLI-only.",
   artifact: "Portable artifact bundles: pack anchor, evidence, owner-decision and tamper-lock inputs into an immutable redacted bundle, verify its manifest and hashes fail-closed, or safely unpack a verified bundle.",
   schema: "Bounded command-contract discovery: one leaf command, a family list or a payload schema.",
+  "skill-draft": "CLI-only prompt-to-skill draft commands: deterministically generate a redacted, human-reviewable skill draft under the notes directory, and promote a reviewed draft into a project skill directory; run them through the mstar CLI.",
 };
 
 /** One family member as the MCP route publishes it. */

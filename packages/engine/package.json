@@ -42,6 +42,10 @@
       "types": "./dist/domains/artifact/index.d.ts",
       "default": "./dist/domains/artifact/index.js"
     },
+    "./skill-draft": {
+      "types": "./dist/domains/skill-draft/index.d.ts",
+      "default": "./dist/domains/skill-draft/index.js"
+    },
     "./application": {
       "types": "./dist/application/index.d.ts",
       "default": "./dist/application/index.js"

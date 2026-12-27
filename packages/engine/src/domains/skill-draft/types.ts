@@ -1,0 +1,51 @@
+export const SKILL_DRAFT_FILE = "SKILL.md";
+export const SKILL_DRAFT_MAX_LINES = 200;
+export const SKILL_DRAFT_MAX_CHARS = 12000;
+export const SKILL_DRAFT_MAX_LINE_CHARS = 600;
+export const SKILL_DRAFT_INPUT_EXTENSIONS = [".md", ".txt", ".jsonl"] as const;
+
+export type SkillDraftInputKind = "markdown" | "text" | "jsonl";
+
+export type SkillDraftSample = {
+  source: string;
+  index: number;
+  heading: string;
+  excerpt: string;
+};
+
+export type SkillDraftRedactionCounts = {
+  credentials: number;
+  personalPaths: number;
+};
+
+export type SkillDraftBudgetViolation = {
+  code: string;
+  message: string;
+  fix: string;
+  line?: number;
+};
+
+export type SkillDraftBudgetResult = {
+  ok: boolean;
+  lines: number;
+  chars: number;
+  violations: SkillDraftBudgetViolation[];
+};
+
+export type SkillDraftErrorCode =
+  | "skill-draft.draft-invalid"
+  | "skill-draft.invalid-name"
+  | "skill-draft.target-exists"
+  | "skill-draft.target-invalid";
+
+export class SkillDraftError extends Error {
+  readonly code: SkillDraftErrorCode;
+  readonly details?: Record<string, unknown>;
+
+  constructor(code: SkillDraftErrorCode, message: string, details?: Record<string, unknown>) {
+    super(message);
+    this.name = "SkillDraftError";
+    this.code = code;
+    this.details = details;
+  }
+}
