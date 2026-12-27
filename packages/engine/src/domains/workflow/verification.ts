@@ -1050,6 +1050,9 @@ function checkObservationTextRules(
       warnings.push(`Observation content contains borderline marker "${marker.label}"; double-check blind-packet cleanliness.`);
     }
   }
+  if (!packetGuards && content.includes("QC Verdict:")) {
+    warnings.push('Observation content contains borderline marker "QC Verdict:"; double-check blind-packet cleanliness.');
+  }
   if (packetGuards && !TEST_OUTPUT_EVIDENCE_PATTERNS.some((pattern) => pattern.test(content))) {
     warnings.push(MISSING_TEST_OUTPUT_WARNING);
   }

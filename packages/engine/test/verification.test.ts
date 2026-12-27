@@ -849,7 +849,7 @@ describe("verification runtime", () => {
   test("recordVerification keeps prior observation behavior without packet-only verdict guards or test-output advisory", () => {
     const harness = makeTempDir("record-prior-observation");
     const docBase = writeText(join(harness, "obs", "doc-base.txt"), "Reviewed documentation layout notes.\n");
-    const verdictLikeCp = writeText(join(harness, "obs", "verdict-like.txt"), "Verdict: on-track\nscore: 5/5\nQC Verdict: Approve\n");
+    const verdictLikeCp = writeText(join(harness, "obs", "verdict-like.txt"), "Verdict: on-track\nscore: 5/5\n");
     const recorded = recordVerification({
       harnessRoot: harness,
       workflowId: "wf-rec-prior-observation",
@@ -862,6 +862,20 @@ describe("verification runtime", () => {
     expect(recorded.attempt).toMatchObject({ cp: "CP1", verdict: "on-track" });
     expect(recorded.attempt.cp_observation_path).not.toBeNull();
     expect(recorded.warnings.some((warning) => warning.includes("Observation contains no test output"))).toBe(false);
+
+    const qcVerdictObs = writeText(join(harness, "obs", "qc-verdict.txt"), "QC Verdict: Approve\n");
+    const qcRecorded = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-rec-prior-observation",
+      cp: "CP2",
+      verdict: "on-track",
+      baseObservationPath: docBase,
+      cpObservationPath: qcVerdictObs,
+      cwd: harness,
+    });
+    expect(qcRecorded.attempt).toMatchObject({ cp: "CP2", verdict: "on-track" });
+    expect(qcRecorded.warnings.some((warning) => warning.includes('borderline marker "QC Verdict:"'))).toBe(true);
+    expect(qcRecorded.warnings.some((warning) => warning.includes("Observation contains no test output"))).toBe(false);
   });
 
   test("root-level unscoped memos, recovery --plan hints, inspect basename alignment, and reserved planIds (QC-2 F-001..F-006)", () => {
