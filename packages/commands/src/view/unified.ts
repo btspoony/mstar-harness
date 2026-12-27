@@ -91,10 +91,8 @@ export function isSameSiteFrameAncestor(workbenchHost: string, origin: string): 
   const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   const bind = workbenchHost.replace(/^\[|\]$/g, "").toLowerCase();
   if (host === bind) return true;
-  const isIp = (value: string) => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value) || value.includes(":");
-  if (isIp(host) || isIp(bind)) return false;
-  if (host === "localhost" || bind === "localhost" || host.endsWith(".localhost") || bind.endsWith(".localhost")) return false;
-  return host.endsWith(`.${bind}`) || bind.endsWith(`.${host}`);
+  const loopback: Record<string, true> = { localhost: true, "127.0.0.1": true, "::1": true };
+  return loopback[host] === true && loopback[bind] === true;
 }
 
 export type OpenedArtifactBundle = {

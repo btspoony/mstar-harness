@@ -27,7 +27,7 @@ import { resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
 import { executeCommand } from "../src/definitions.js";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
 import { startView, type RunningView, type StartViewOptions } from "../src/view/server.js";
-import { openArtifactBundle, parseFrameAncestors, probeCollaboration } from "../src/view/unified.js";
+import { isSameSiteFrameAncestor, openArtifactBundle, parseFrameAncestors, probeCollaboration } from "../src/view/unified.js";
 import {
   cookieFor,
   field,
@@ -237,6 +237,16 @@ function writeWalShapedDb(dbPath: string): void {
   bytes[19] = 2;
   writeFileSync(dbPath, bytes);
 }
+
+describe("same-site frame-ancestors matching", () => {
+  test("accepts exact host and loopback aliases, rejects sibling subdomains and scheme changes", () => {
+    expect(isSameSiteFrameAncestor("127.0.0.1", "http://127.0.0.1:3000")).toBe(true);
+    expect(isSameSiteFrameAncestor("127.0.0.1", "http://localhost:3000")).toBe(true);
+    expect(isSameSiteFrameAncestor("app.example.com", "http://app.example.com:8080")).toBe(true);
+    expect(isSameSiteFrameAncestor("app.example.com", "http://other.example.com")).toBe(false);
+    expect(isSameSiteFrameAncestor("127.0.0.1", "https://127.0.0.1:3000")).toBe(false);
+  });
+});
 
 describe("frame-ancestors parsing", () => {
   test("accepts 'self' and explicit http(s) origins, deduping while preserving order", () => {

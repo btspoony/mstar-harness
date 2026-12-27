@@ -360,6 +360,19 @@ describe("collaboration routes over a real isolated store", () => {
     expect(probe.data.items).toHaveLength(12);
     for (const item of probe.data.items) expect(item.provider).toBe("local");
     expect(typeof probe.data.storeRevision).toBe("number");
+
+    const dbPath = resolveCollaborationLocation({ harnessDir: workspace.harnessDir }).dbPath;
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.prepare("update issues set provider = '' where title = 'Beta regression'").run();
+    } finally {
+      db.close();
+    }
+    const fallback = await readCollabIssues(workspace.harnessDir, {});
+    expect(fallback.available).toBe(true);
+    if (!fallback.available) throw new Error("expected available issues");
+    const beta = fallback.data.items.find((item) => item.title === "Beta regression");
+    expect(beta?.provider).toBe("unknown");
   });
 
   test("degrade to available:false without leaking paths when the store is corrupt", async () => {

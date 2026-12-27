@@ -441,6 +441,10 @@ function refererIsDeeplink(referer: string | undefined): boolean {
   }
 }
 
+function collaborationHarnessDir(ctx: RequestContext): string | undefined {
+  return ctx.bundleManifest === undefined ? ctx.harnessDir : undefined;
+}
+
 function lockedRequestScope(ctx: RequestContext): boolean {
   return (
     ctx.targetLock !== undefined ||
@@ -597,7 +601,8 @@ async function handlePackets(ctx: RequestContext): Promise<void> {
           ...(ctx.bundleName !== undefined ? { bundleName: ctx.bundleName } : {}),
         }
       : { mode: "all" as const };
-  const collaboration = bundleMode || ctx.harnessDir === undefined ? false : await probeCollaboration(ctx.harnessDir);
+  const collabDir = collaborationHarnessDir(ctx);
+  const collaboration = collabDir === undefined ? false : await probeCollaboration(collabDir);
   const scoped = lockedRequestScope(ctx);
   const capabilities = {
     collaboration,
@@ -646,7 +651,8 @@ async function handleCollabRead(ctx: RequestContext, route: CollabRoute, id?: st
     sendRefusal(res, makeRefusal(400, "view.invalid-query", url.pathname, invalid, recovery));
     return;
   }
-  if (ctx.harnessDir === undefined) {
+  const collabDir = collaborationHarnessDir(ctx);
+  if (collabDir === undefined) {
     if (route === "issues") {
       sendJson(res, 200, { available: false, items: [], total: 0 });
     } else if (route === "issue-detail") {
@@ -657,7 +663,7 @@ async function handleCollabRead(ctx: RequestContext, route: CollabRoute, id?: st
     return;
   }
   if (route === "issues") {
-    const result = await readCollabIssues(ctx.harnessDir, params);
+    const result = await readCollabIssues(collabDir, params);
     sendJson(
       res,
       200,
@@ -666,11 +672,11 @@ async function handleCollabRead(ctx: RequestContext, route: CollabRoute, id?: st
     return;
   }
   if (route === "issue-detail") {
-    const result = await readCollabIssueDetail(ctx.harnessDir, id ?? "");
+    const result = await readCollabIssueDetail(collabDir, id ?? "");
     sendJson(res, 200, result.available ? { available: true, issue: result.data } : { available: false });
     return;
   }
-  const result = await readCollabMilestones(ctx.harnessDir);
+  const result = await readCollabMilestones(collabDir);
   sendJson(
     res,
     200,

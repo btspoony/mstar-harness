@@ -74,7 +74,7 @@ export function createCollabLoader(deps: CollabLoaderDeps) {
     disposition: string;
     severity?: string;
     limit: number;
-  }): Promise<BranchResult> {
+  }, signal?: AbortSignal): Promise<BranchResult> {
     const items: CollabIssue[] = [];
     const providerByKey = new Map<string, ProviderOnlyIssue>();
     let total = 0;
@@ -83,7 +83,10 @@ export function createCollabLoader(deps: CollabLoaderDeps) {
     for (let pageIndex = 0; pageIndex < ISSUE_MAX_PAGES; pageIndex++) {
       let result: LoadIssuesOutcome;
       try {
-        result = await fetchIssues({ ...params, offset: items.length });
+        if (signal?.aborted) {
+          return { sawAvailable, complete: false, items, providerIssues: Array.from(providerByKey.values()), total: total || items.length, truncated: false };
+        }
+        result = await fetchIssues({ ...params, offset: items.length }, signal);
       } catch {
         return { sawAvailable, complete: false, items, providerIssues: Array.from(providerByKey.values()), total: total || items.length, truncated: false };
       }
@@ -119,6 +122,8 @@ export function createCollabLoader(deps: CollabLoaderDeps) {
     state.issuesLoadedKey = key;
   }
 
+  let issuesAbort: AbortController | null = null;
+
   async function ensureIssuesLoaded(force = false): Promise<void> {
     if (!isAllowed("issues")) return;
     const params = currentIssueServerParams();
@@ -128,6 +133,8 @@ export function createCollabLoader(deps: CollabLoaderDeps) {
       if (cached && state.issuesLoadedKey !== key) {
         if (state.issuesLoading && loadingIssuesKey !== key) {
           issuesFetchSeq += 1;
+          issuesAbort?.abort();
+          issuesAbort = null;
           state.issuesLoading = false;
           loadingIssuesKey = null;
         }
@@ -138,6 +145,8 @@ export function createCollabLoader(deps: CollabLoaderDeps) {
       if (state.issuesLoaded && state.issuesLoadedKey === key) {
         if (state.issuesLoading && loadingIssuesKey !== key) {
           issuesFetchSeq += 1;
+          issuesAbort?.abort();
+          issuesAbort = null;
           state.issuesLoading = false;
           loadingIssuesKey = null;
         }
@@ -147,6 +156,9 @@ export function createCollabLoader(deps: CollabLoaderDeps) {
     }
 
     const seq = ++issuesFetchSeq;
+    issuesAbort?.abort();
+    issuesAbort = new AbortController();
+    const signal = issuesAbort.signal;
     state.issuesLoading = true;
     loadingIssuesKey = key;
     if (state.navTab === "issues") deps.renderIssues?.();
@@ -156,7 +168,7 @@ export function createCollabLoader(deps: CollabLoaderDeps) {
         ? ISSUE_DISPOSITION_OPTIONS.filter((d) => d !== "all")
         : [params.disposition];
     const branches = await Promise.all(
-      dispositions.map((disposition) => loadDispositionBranch({ ...params, disposition })),
+      dispositions.map((disposition) => loadDispositionBranch({ ...params, disposition }, signal)),
     );
     const availableBranches = branches.filter((b) => b.sawAvailable);
 
@@ -182,6 +194,7 @@ export function createCollabLoader(deps: CollabLoaderDeps) {
     }
 
     if (seq !== issuesFetchSeq) return;
+    issuesAbort = null;
     state.issuesLoading = false;
     if (loadingIssuesKey === key) loadingIssuesKey = null;
 

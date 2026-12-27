@@ -102,9 +102,11 @@ async function fetchWithTimeout(
   timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
 ): Promise<Response> {
   const controller = new AbortController();
+  const external = init?.signal ?? undefined;
+  const signal = external ? AbortSignal.any([controller.signal, external]) : controller.signal;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: controller.signal, credentials: "same-origin" });
+    return await fetch(url, { ...init, signal, credentials: "same-origin" });
   } finally {
     clearTimeout(timer);
   }
@@ -241,9 +243,9 @@ function errorMessageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export async function loadIssues(params: IssuesQueryParams = {}): Promise<LoadIssuesOutcome> {
+export async function loadIssues(params: IssuesQueryParams = {}, signal?: AbortSignal): Promise<LoadIssuesOutcome> {
   try {
-    const res = await fetchWithTimeout(withScopeLockParam(buildIssuesPath(params)));
+    const res = await fetchWithTimeout(withScopeLockParam(buildIssuesPath(params)), signal ? { signal } : undefined);
     const body = await res.json().catch(() => null);
     if (!res.ok) return { ok: false, status: res.status };
     if (!body || body.available !== true || !Array.isArray(body.items)) {
