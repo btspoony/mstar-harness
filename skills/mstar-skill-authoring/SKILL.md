@@ -9,7 +9,7 @@ description: "Use when creating, rewriting, compressing or auditing a skill or o
 
 ## Load Order
 
-Lifecycle-independent (Layer 3 pure domain method). Load on demand from the calling identity; read `mstar-harness-core` for lifecycle or authorization conflicts. Elsewhere follow the local entry. Read the changed skill and its SSOT references; leave neighbouring skills alone. Never copy the global Boot chain; its owner is `mstar-harness-core/references/entry-contract.md`.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand from the calling identity; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. Elsewhere follow the local entry. Read the changed skill and its SSOT references; never rewrite neighbouring skills for style alone. Never copy the global Boot chain; owned by `mstar-harness-core/references/entry-contract.md`.
 
 ## Workflow
 
@@ -47,9 +47,9 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 4. **正确结果长什么样？**（成功标准 / 证据）
 5. **主路径不够时打开哪些额外资源？**
 
-答不进 5 问 → 删除或下沉 `references/`。
+答不进这 5 问的内容 → 删或移到 `references/`。
 
-已发布 `mstar-*` 专题 skill 的运行时别名表由引擎 `lintFiveQuestion(body, "runtime")` 拥有（`packages/engine/src/domains/lint/skill-authoring.ts`），本文件不复制；改表须同步回归测试与 corpus。新写 / greenfield skill 走 `authoring` 模式，要求 canonical 标题；别名只豁免已发布专题 skill 的机械 lint，**不豁免语义**——标题须真实回答对应问题，正文不得缩水。
+已发布 `mstar-*` 专题 skill 的运行时别名表由引擎 `lintFiveQuestion(body, "runtime")` 拥有（`packages/engine/src/domains/lint/skill-authoring.ts`），本文件不复制；改表须同步回归测试与 corpus。新写 / greenfield skill 走 `authoring` 模式，要求 canonical 标题；别名只豁免已发布专题 skill 的机械 lint，**不豁免语义**——别名标题必须真实回答对应问题，正文不得因别名而缩水。
 
 ### Completion criterion
 
@@ -57,7 +57,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 
 ### No-op and negation
 
-**no-op**：模型默认遵守的指令付出 load 却什么也没说，判据是相对默认行为是否改变行为，失败则删句。**Negation**：禁止式转向会把被禁行为拽进 context，应陈述 positive target，无法正面表述时保留 prohibition 并与其成对出现。两者判断句子是否赚回 load；HEAD 可解析性归 **`mstar-prose`**，本 skill 不复述。
+**no-op**：模型默认遵守的指令付出 load 却什么也没说，判据是相对默认行为是否改变行为，失败则删句而非修剪措辞。**Negation**：禁止式转向会把被禁行为拽进 context，应陈述 positive target；无法正面表述时保留 prohibition，并始终与其成对出现。两者判断句子是否赚回 load；HEAD 可解析性归 **`mstar-prose`**，本 skill 不复述。
 
 ## Skill Purpose Test
 
@@ -145,5 +145,5 @@ Verdict：`Approve` | `Request Changes` | `Needs Discussion` | `Unconfirmed`—�
 | `codebase-skills-improve` 的 inventory、dry-run、AC 与 scorecard | `references/command-entries/codebase-skills-improve.md` |
 | 需要完整 skill-writer 循环（writer workflow、authoring devices、压力场景骨架与 eval JSON 骨架、anti-patterns） | `references/skillsbench-authoring.md` |
 | 需要把「真实产物」固化为可重跑断言（P6 重武器选项） | `references/regression-fixation.md` |
-| 写 / 评审 tool 定义、Assignment 字段、拒绝与诊断字符串等非 skill body 的模型可见文本 | `references/context-economy.md` |
+| 写 / 评审非 skill body 的模型可见文本（tool 定义、Assignment 字段、拒绝与诊断字符串） | `references/context-economy.md` |
 | 从反复复用的 prompt 生成可审阅的 skill 草稿 | `references/prompt-to-skill-drafts.md` |
