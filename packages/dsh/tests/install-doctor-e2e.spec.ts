@@ -34,13 +34,13 @@ const SYNTHETIC_DRIFT_VERSION = '0.0.0-drifted'
 const ROLE_PRESET = 'mstar-execute'
 
 const skipReason = await (async (): Promise<string | undefined> => {
-  let dshProbe: { exitCode: number } | undefined
+  let dshProbe: { exitCode: number | null } | undefined
   try {
     dshProbe = Bun.spawnSync(['dsh', '--version'], { stdout: 'pipe', stderr: 'pipe' })
   } catch {
     return 'dsh CLI not found on PATH (install @deepseek-ai/dsh first)'
   }
-  if (dshProbe.exitCode !== 0) return 'dsh CLI not found on PATH (install @deepseek-ai/dsh first)'
+  if (dshProbe === undefined || dshProbe.exitCode !== 0) return 'dsh CLI not found on PATH (install @deepseek-ai/dsh first)'
   try {
     const response = await fetch('https://registry.npmjs.org/@mstar-harness%2Fdsh/latest', {
       signal: AbortSignal.timeout(10_000),

@@ -296,6 +296,29 @@ describe("planItem", () => {
     }
   });
 
+  test("an issue closed before its first sync creates open, then plans a close after confirmation", async () => {
+    const { db, close } = await openedStore("plan-closed-before-first-sync");
+    try {
+      addIssue(db, "I-000901", { disposition: "resolved" });
+      const create = plan(db, context(), "I-000901");
+      expect(create).toMatchObject({ action: "create", externalId: null });
+      expect(create.requestHash).toBe(requestHash({ title: create.title, body: create.body, state: "open" }));
+      recordResults(db, [{ localId: "I-000901", outcome: "confirmed", externalId: "GH-1" }]);
+      const closePlan = plan(db, context(), "I-000901");
+      expect(closePlan).toMatchObject({ action: "close", externalId: "GH-1" });
+      expect(closePlan.requestHash).toBe(requestHash({ title: closePlan.title, body: closePlan.body, state: "closed" }));
+      expect(closePlan.requestHash).not.toBe(create.requestHash);
+      recordResults(db, [{ localId: "I-000901", outcome: "confirmed", externalId: "GH-1" }]);
+      expect(planItem(db, context(), candidate(db, "I-000901"))).toEqual({
+        outcome: "skipped",
+        localId: "I-000901",
+        reason: "unchanged",
+      });
+    } finally {
+      close();
+    }
+  });
+
   test("changing back to an earlier confirmed payload plans a fresh update instead of replaying its old receipt", async () => {
     const { db, close } = await openedStore("plan-cycle-reuse");
     try {

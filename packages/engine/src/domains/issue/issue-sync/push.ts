@@ -105,7 +105,9 @@ export function planItem(db: StoreDb, context: PushContext, candidate: PushCandi
     ...(context.bundle === undefined ? {} : { bundle: context.bundle }),
   });
   const body = bodyFor(candidate, marker);
-  const hash = requestHash({ title: candidate.title, body, state: canonicalStateOfDisposition(candidate.disposition) });
+  // see docs/specs/architecture/collaboration-authority.md — a create hashes as the open state the host creates; a local terminal disposition then plans a close.
+  const state = externalId === null ? "open" : canonicalStateOfDisposition(candidate.disposition);
+  const hash = requestHash({ title: candidate.title, body, state });
 
   const terminal = isTerminalDisposition(candidate.disposition) && externalId !== null;
   const remoteClosed = ledger?.pendingTarget === "close";
