@@ -261,7 +261,7 @@ describe("marker association and drift", () => {
         localId: "I-000101",
         externalId: null,
         remoteUpdatedAt: null,
-        requestHash: requestHash({ title: "Issue I-000101", body: pushedBody }),
+        requestHash: requestHash({ title: "Issue I-000101", body: pushedBody, state: "open" }),
         target: "create",
         operationId: "plan-I-000101",
       });
@@ -314,7 +314,7 @@ describe("marker association and drift", () => {
         localId: "I-000101",
         externalId: null,
         remoteUpdatedAt: null,
-        requestHash: requestHash({ title: "Issue I-000101", body: plannedBody }),
+        requestHash: requestHash({ title: "Issue I-000101", body: plannedBody, state: "open" }),
         target: "create",
         operationId: "plan-pending-mismatch",
       });
@@ -351,7 +351,7 @@ describe("marker association and drift", () => {
         localId: "I-000101",
         externalId: null,
         remoteUpdatedAt: null,
-        requestHash: requestHash({ title: "Issue I-000101", body }),
+        requestHash: requestHash({ title: "Issue I-000101", body, state: "open" }),
         target: "create",
         operationId: "plan-converged",
       });
@@ -361,6 +361,59 @@ describe("marker association and drift", () => {
       ]);
       expect(report.associated).toHaveLength(1);
       expect(report.drift).toHaveLength(0);
+    } finally {
+      close();
+    }
+  });
+
+  test("a confirmed close or reopen compares canonical open/closed state and reports state drift", async () => {
+    const { db, close } = await openedStore("state-drift");
+    try {
+      addIssue(db, "I-000101");
+      const body = bodyFor("I-000101");
+      planItem(db, {
+        direction: "push",
+        localId: "I-000101",
+        externalId: "9001",
+        remoteUpdatedAt: null,
+        requestHash: requestHash({ title: "Issue I-000101", body, state: "closed" }),
+        target: "close",
+        operationId: "plan-close-101",
+      });
+      markApplied(db, { direction: "push", localId: "I-000101", externalId: "9001", operationId: "apply-close-101" });
+      const closedMatch = ingestRecords(db, { provider: "github" }, [
+        issueRecord("9001", { title: "Issue I-000101", body, state: "closed" }),
+      ]);
+      expect(closedMatch.associated).toHaveLength(1);
+      expect(closedMatch.drift).toEqual([]);
+      const reopenedRemotely = ingestRecords(db, { provider: "github" }, [
+        issueRecord("9001", { title: "Issue I-000101", body, state: "open", updatedAt: "2026-11-20T00:00:00.000Z" }),
+      ]);
+      expect(reopenedRemotely.associated).toEqual([]);
+      expect(reopenedRemotely.drift).toHaveLength(1);
+      expect(reopenedRemotely.drift[0]!.cause).toContain("differs from the payload mstar last confirmed");
+
+      planItem(db, {
+        direction: "push",
+        localId: "I-000101",
+        externalId: "9001",
+        remoteUpdatedAt: null,
+        requestHash: requestHash({ title: "Issue I-000101", body, state: "open" }),
+        target: "reopen",
+        operationId: "plan-reopen-101",
+      });
+      markApplied(db, { direction: "push", localId: "I-000101", externalId: "9001", operationId: "apply-reopen-101" });
+      const openMatch = ingestRecords(db, { provider: "github" }, [
+        issueRecord("9001", { title: "Issue I-000101", body, state: "open", updatedAt: "2026-11-21T00:00:00.000Z" }),
+      ]);
+      expect(openMatch.associated).toHaveLength(1);
+      expect(openMatch.drift).toEqual([]);
+      const closedRemotely = ingestRecords(db, { provider: "github" }, [
+        issueRecord("9001", { title: "Issue I-000101", body, state: "closed", updatedAt: "2026-11-22T00:00:00.000Z" }),
+      ]);
+      expect(closedRemotely.associated).toEqual([]);
+      expect(closedRemotely.drift).toHaveLength(1);
+      expect(closedRemotely.drift[0]!.cause).toContain("differs from the payload mstar last confirmed");
     } finally {
       close();
     }

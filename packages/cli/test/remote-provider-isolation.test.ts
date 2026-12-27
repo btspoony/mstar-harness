@@ -493,7 +493,7 @@ describe("provider isolation: the built CLI under the deny-and-record guard", ()
       expect(refused.exitCode).toBe(1);
       expect(refused.code).toBe("collaboration.mode-unavailable");
       expect(refused.recovery).toContain("mstar issue-sync ingest");
-      expect(refused.recovery).toContain("local or mirror");
+      expect(refused.recovery).toContain("from a local or mirror checkout");
       expect(fixture.providerCalls).toEqual([]);
       assertCredentialAbsent(credential, sandbox, answers, guard);
       assertGuardClean(guard);
@@ -528,6 +528,7 @@ describe("provider isolation: the built CLI under the deny-and-record guard", ()
       expect(refused.exitCode).toBe(1);
       expect(refused.code).toBe("collaboration.mode-unavailable");
       expect(refused.recovery).toContain("mstar issue-sync ingest");
+      expect(refused.recovery).toContain("from a local or mirror checkout");
       expect(fixture.providerCalls).toEqual([]);
       assertCredentialAbsent(githubCredential, sandbox, answers, guard);
       assertCredentialAbsent(ghCredential, sandbox, answers, guard);
@@ -609,6 +610,7 @@ describe("remote refusals at the CLI boundary", () => {
       expect(writeRefused.exitCode).toBe(1);
       expect(writeRefused.code).toBe("collaboration.mode-unavailable");
       expect(writeRefused.recovery).toContain("mstar issue-sync ingest");
+      expect(writeRefused.recovery).toContain("from a local or mirror checkout");
     };
 
     for (const [kind, code] of [

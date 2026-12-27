@@ -318,6 +318,7 @@ describe("remote collaboration CLI", () => {
       const close = sandbox.runJson(["issue", "close", "--id", FIXTURE_ISSUE_ID, "--operation-id", "88888888-8888-4888-8888-888888888888", "--actor", "pm", "--expect", "1", "--payload", JSON.stringify({ reason: "native done", references: ["native-status"], alignmentRef: "fixture" }), "--harness", sandbox.harness]);
       expect(close).toMatchObject({ exitCode: 1, code: "collaboration.mode-unavailable" });
       expect(close.recovery).toContain("mstar issue-sync ingest");
+      expect(close.recovery).toContain("from a local or mirror checkout");
       const retired = sandbox.runJson([...remote, "outbox-pending", "--harness", sandbox.harness]);
       expect(retired.exitCode).not.toBe(0);
     } finally {

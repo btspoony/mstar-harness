@@ -313,7 +313,31 @@ describe("pending", () => {
       const result = await run(verb, input, context);
       expect(result).toMatchObject({ status: "refused", code: "collaboration.mode-unavailable" });
       expect(result.details?.recovery).toContain("mstar issue-sync ingest");
-      expect(result.details?.recovery).toContain("local or mirror");
+      expect(result.details?.recovery).toContain("from a local or mirror checkout");
+      expect(result.details?.recovery).toContain("remote checkout only reads the observation cache");
+    }
+  });
+
+  test("refuses remote collaboration without a readable selector with a selector-unavailable recovery", async () => {
+    const dir = mkdtempSync(join(ROOT, "pending-selector-unavailable"));
+    const repoRoot = join(dir, "repo");
+    mkdirSync(repoRoot, { recursive: true });
+    git(repoRoot, ["init", "-q"]);
+    writeFileSync(join(repoRoot, ".mstarc"), "[collaboration]\nmode=remote\nrepo_id=selector-unavailable\n");
+    const base = {
+      cwd: repoRoot, controlRoot: null,
+      versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+      signal: new AbortController().signal,
+    };
+    for (const verb of ["pending", "apply", "ingest"]) {
+      const input = verb === "pending" ? {} : verb === "apply" ? { results: "-" } : { records: "-" };
+      const context: InvocationContext = { ...base, effects: { ...UNUSED_EFFECTS, readInput: async () => "[]" } };
+      const result = await run(verb, input, context);
+      expect(result).toMatchObject({ status: "refused", code: "remote.selector-unavailable" });
+      expect(result.details?.recovery).toContain("mstar store collaboration remote status --harness <abs>");
+      expect(result.details?.recovery).toContain("canonical origin");
+      expect(result.details?.recovery).toContain("from a local or mirror checkout");
+      expect(result.details?.recovery).toContain("mstar issue-sync ingest --records <file|->");
     }
   });
 

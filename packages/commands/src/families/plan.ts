@@ -471,7 +471,7 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
                       : (id === "plan.issue-add" || id === "plan.issue-close") && code === "collaboration.not-active"
                         ? "Bring this checkout's collaboration lane to ACTIVE before repeating the residual: finish its reviewed activation sequence, then run mstar store upgrade --operator <name>. Reissue this same verb with the same --operation id and payload; never retry under a new operation id."
                       : (id === "plan.issue-add" || id === "plan.issue-close") && code.startsWith("collaboration.")
-                        ? "The residual's collaboration effect or its plan finalization is incomplete. In a read-only provider observation cache, edit the issue directly in GitHub or Linear and import it with mstar issue-sync ingest --records <file|->, then reissue this same verb with the same --operation id and payload; never retry under a new operation id."
+                        ? "The residual's collaboration effect or its plan finalization is incomplete. In a read-only provider observation cache, edit the issue directly in GitHub or Linear and run mstar issue-sync ingest --records <file|-> from a local or mirror checkout (a remote checkout only reads the observation cache), then reissue this same verb with the same --operation id and payload; never retry under a new operation id."
                         : id === "plan.issue-add"
                           ? "Valid issue entries and the current revision for the addressed plan are required. Run mstar plan issue-add --workflow <workflow-id> --plan <plan-id> --entries '<json-array>'."
                           : id === "plan.issue-close"

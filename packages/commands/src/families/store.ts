@@ -124,7 +124,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
         : code === "store.attestation-invalid"
         ? "Rerun the verb through the installed Node CLI with a valid operator attestation: mstar store collaboration restore --backup <abs-manifest> --operator <name> --attestation <absolute-json>; a pre-5.0 migration is completed on the 5.x release line described in docs/migration-6.0.md."
         : code === "collaboration.mode-unavailable"
-          ? "This checkout selects remote collaboration, a read-only provider observation cache: edit the issue or milestone directly in GitHub or Linear and import it with mstar issue-sync ingest --records <file|->, or switch the checkout to local or mirror collaboration; inspect the cache with mstar store collaboration remote status --harness <abs>."
+          ? "This checkout selects remote collaboration, a read-only provider observation cache: edit the issue or milestone directly in GitHub or Linear, then run mstar issue-sync ingest --records <file|-> from a local or mirror checkout (a remote checkout only reads the observation cache), or switch the checkout to local or mirror collaboration; inspect the cache with mstar store collaboration remote status --harness <abs>."
           : code === "collaboration.repo-identity-unresolved" || code === "collaboration.mode-required" || code === "collaboration.mode-invalid"
             ? "Set the repository identity in the checkout's .mstarc \u2014 [collaboration] mode=local|mirror|remote (an absent mode selects local), plus repo_id=<lower-case-id> for a genuinely origin-less repository \u2014 then rerun the same store verb."
             : code === "collaboration.cutover-required" || code === "collaboration.cutover-conflict"

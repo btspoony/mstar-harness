@@ -12,7 +12,7 @@ import {
   readItem,
   SyncError,
 } from "../issue-sync.js";
-import { isTerminalDisposition } from "./field-mapping.js";
+import { canonicalStateOfDisposition, isTerminalDisposition } from "./field-mapping.js";
 import { encodeMarker, type MarkerBundle } from "./marker.js";
 import type { ProviderWritePayload, SyncProvider } from "./provider.js";
 
@@ -81,11 +81,11 @@ export function selectPushCandidates(db: StoreDb): PushCandidate[] {
     .all() as PushCandidate[];
 }
 
-// see docs/specs/architecture/collaboration-authority.md — stable hash of the planned title and normalized body.
+// see docs/specs/architecture/collaboration-authority.md — stable hash of the planned title, normalized body and canonical open/closed state.
 export function requestHash(payload: ProviderWritePayload): string {
   // see docs/adr/implemented/architecture/2026-12-27-lightweight-remote-collaboration.md — provider round-trips may append a trailing newline; compare normalized bodies.
   const body = payload.body.replace(/\r\n/g, "\n").replace(/\n+$/, "");
-  return createHash("sha256").update(JSON.stringify([payload.title, body])).digest("hex");
+  return createHash("sha256").update(JSON.stringify([payload.title, body, payload.state])).digest("hex");
 }
 
 function bodyFor(candidate: PushCandidate, marker: string): string {
@@ -105,16 +105,15 @@ export function planItem(db: StoreDb, context: PushContext, candidate: PushCandi
     ...(context.bundle === undefined ? {} : { bundle: context.bundle }),
   });
   const body = bodyFor(candidate, marker);
-  const hash = requestHash({ title: candidate.title, body });
+  const hash = requestHash({ title: candidate.title, body, state: canonicalStateOfDisposition(candidate.disposition) });
 
   const terminal = isTerminalDisposition(candidate.disposition) && externalId !== null;
   const remoteClosed = ledger?.pendingTarget === "close";
   const action: PushAction =
     externalId === null ? "create" : terminal ? "close" : remoteClosed ? "reopen" : "update";
   if (externalId !== null && ledger?.itemState === "applied" && ledger.lastRequestHash === hash) {
-    // see docs/specs/architecture/collaboration-authority.md — the last confirmed cycle's open/closed state is part of the comparison: reopening after a close is a real change.
-    const stateSettled = terminal ? remoteClosed : !remoteClosed;
-    if (stateSettled) return { outcome: "skipped", localId, reason: "unchanged" };
+    // see docs/specs/architecture/collaboration-authority.md — the hash covers canonical open/closed state, so a reopen differs from a confirmed close and a confirmed reopen settles unchanged.
+    return { outcome: "skipped", localId, reason: "unchanged" };
   }
   if (externalId === null && ledger?.itemState === "pending") {
     const replay = ledger.lastRequestHash === hash && ledger.pendingTarget === "create";

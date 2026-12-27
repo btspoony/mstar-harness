@@ -26,8 +26,12 @@ export type NativeMilestoneRecord = {
 
 export type NativeRecord = NativeIssueRecord | NativeMilestoneRecord;
 
+/** Canonical open/closed state compared in push and ingest request hashes. */
+export type ProviderIssueState = "open" | "closed";
+
 /** The normalized payload one pending plan hands to the host's own provider tools. */
 export type ProviderWritePayload = {
   title: string;
   body: string;
+  state: ProviderIssueState;
 };

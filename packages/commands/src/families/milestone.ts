@@ -48,13 +48,8 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
       ...classifyUnexpectedCommandError({ command: id, error }),
     };
   }
-  const state = typeof details?.state === "string" && details.state !== "" ? details.state : undefined;
   const recovery = code === "remote.effect-pending"
-    ? state === "conflict"
-      ? "The write is blocked by a conflicted remote outbox intent: edit the milestone directly in GitHub or Linear and import it with `mstar issue-sync ingest --records <file|->`, then reissue the same command with the same --operation once the replacement confirms."
-      : state === "unconfirmed"
-        ? "The write is durably pending in the remote outbox and its send is uncertain: edit the milestone directly in GitHub or Linear and import it with `mstar issue-sync ingest --records <file|->`, then reissue the same command with the same --operation once it confirms."
-        : "The write is durably pending in the remote outbox: edit the milestone directly in GitHub or Linear and import it with `mstar issue-sync ingest --records <file|->`; reissue the same command with the same --operation once it is settled."
+    ? "An older remote observation cache that records sent or unsettled provider work is never rewritten in place or upgraded. Keep the cache file as evidence under a retained name instead of deleting it, stop every checkout bound to it, then rebuild the derived cache through a fresh reviewed `mstar store collaboration remote bind --harness <abs> --input <file|->` and `mstar store collaboration remote observe --input <file|->`; the refusal message carries the full rebuild route. Nothing was modified."
     : code === "milestone.invalid-input" ? invalidInputRecovery
     : code === "store.busy" ? "Wait for the competing store writer to finish, then retry the original milestone command; inspect the store with mstar milestone list."
     : code === "store.not-initialized" ? "Create the collaboration store with mstar harness init then mstar store init, then retry the original milestone command; inspect existing milestones with mstar milestone list."
@@ -64,7 +59,8 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
     : code === "store.operation-conflict" ? "Replay the original milestone request with the same --operation unchanged to receive its recorded receipt, or rerun it with a fresh --operation; inspect existing milestones with mstar milestone list."
     : code === "coordination.scope-mismatch" ? "Retry the original milestone command against the recorded harness and repository scope; inspect existing milestones with mstar milestone list --harness <root>, then retry with the matching harness."
     : code === "coordination.invalid-input" ? "Correct the milestone flags and values named by the refusal, then retry the original milestone command; inspect existing milestones with mstar milestone list."
-    : code === "milestone.provider-managed" ? "This milestone is a read-only cache row imported from GitHub or Linear, so local edits are refused. Edit it natively in GitHub or Linear and re-import with mstar issue-sync ingest --records <file|->; nothing was written."
+    : code === "collaboration.mode-unavailable" ? "Edit the milestone directly in GitHub or Linear, then run mstar issue-sync ingest --records <file|-> from a local or mirror checkout (a remote checkout only reads the observation cache), or switch this checkout to local or mirror collaboration and retry the same milestone command."
+    : code === "milestone.provider-managed" ? "This milestone is a read-only cache row imported from GitHub or Linear, so local edits are refused. Edit it natively in GitHub or Linear, then run mstar issue-sync ingest --records <file|-> from a local or mirror checkout (a remote checkout only reads the observation cache); nothing was written."
     : code === "milestone.not-found" ? "List existing milestones with mstar milestone list, then retry the original milestone command with an observed milestone id."
     : code === "milestone.terminal" ? "Inspect the milestone state with mstar milestone status --id <milestone-id>, then set the required status with mstar milestone update --id <milestone-id> --status active --expect-store <store-revision> --operation <operation-id>."
     : code === "milestone.revision-conflict" ? id === "milestone.add"

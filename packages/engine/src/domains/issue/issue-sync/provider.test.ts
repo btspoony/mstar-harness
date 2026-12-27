@@ -27,7 +27,7 @@ describe("the provider-neutral record shapes are credential-free", () => {
       state: "active",
       updatedAt: "2026-10-31T00:00:00Z",
     };
-    const payload: ProviderWritePayload = { title: "t", body: "d" };
+    const payload: ProviderWritePayload = { title: "t", body: "d", state: "open" };
     expect(credentialFree(issue)).toBe(true);
     expect(credentialFree(milestone)).toBe(true);
     expect(credentialFree(payload)).toBe(true);

@@ -1,6 +1,6 @@
 import type { StoreDb } from "../../../kernel/store-db.js";
 import { mintIssueRef } from "../../../kernel/collaboration-store.js";
-import { dispositionOfState, milestoneStatusOfState } from "./field-mapping.js";
+import { canonicalStateOfState, dispositionOfState, milestoneStatusOfState } from "./field-mapping.js";
 import { decodeMarker, type MarkerBundle, type MarkerFields } from "./marker.js";
 import { PUSH_DIRECTION, requestHash } from "./push.js";
 import type { NativeIssueRecord, NativeMilestoneRecord, NativeRecord, SyncProvider } from "./provider.js";
@@ -251,7 +251,7 @@ function associateMarker(
   }
   const priorHash = ledger?.lastRequestHash ?? null;
   // see docs/specs/architecture/collaboration-authority.md — compare the imported payload before confirming a pending row: a mismatching read is drift, never proof of delivery.
-  if (priorHash !== null && priorHash !== requestHash({ title: record.title, body: record.body ?? "" })) {
+  if (priorHash !== null && priorHash !== requestHash({ title: record.title, body: record.body ?? "", state: canonicalStateOfState(record.state) })) {
     report.drift.push({
       ...entry,
       cause:

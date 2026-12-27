@@ -161,7 +161,7 @@ describe("planItem", () => {
       expect(planned.body).toContain("## Impact\n\nimpact body");
       expect(planned.body).toContain("## Acceptance\n\nacceptance body");
       expect(planned.body.split("\n").at(-1)).toBe(planned.marker);
-      expect(planned.requestHash).toBe(requestHash({ title: planned.title, body: planned.body }));
+      expect(planned.requestHash).toBe(requestHash({ title: planned.title, body: planned.body, state: "open" }));
       expect(decodeMarker(planned.body)).toEqual({ localId: "I-000901" });
       expect(row(db, "I-000901")).toMatchObject({ itemState: "pending", externalId: null, pendingTarget: "create" });
     } finally {
@@ -179,7 +179,7 @@ describe("planItem", () => {
       expect(bundled.body.split("\n").at(-1)).toBe(bundled.marker);
       expect(decodeMarker(bundled.body)).toEqual({ localId: "I-000901", bundle: BUNDLE });
       const plainBody = bundled.body.replace(bundled.marker, encodeMarker({ localId: "I-000901" }));
-      expect(bundled.requestHash).not.toBe(requestHash({ title: bundled.title, body: plainBody }));
+      expect(bundled.requestHash).not.toBe(requestHash({ title: bundled.title, body: plainBody, state: "open" }));
       expect(row(db, "I-000901")).toMatchObject({ itemState: "pending", pendingTarget: "create" });
     } finally {
       close();
@@ -276,10 +276,15 @@ describe("planItem", () => {
       plan(db, context(), "I-000901");
       recordResults(db, [{ localId: "I-000901", outcome: "confirmed", externalId: "GH-1" }]);
       db.prepare("update issues set disposition = 'resolved' where id = 'I-000901'").run();
-      expect(plan(db, context(), "I-000901")).toMatchObject({ action: "close" });
+      const close = plan(db, context(), "I-000901");
+      expect(close).toMatchObject({ action: "close" });
+      expect(close.requestHash).toBe(requestHash({ title: close.title, body: close.body, state: "closed" }));
       recordResults(db, [{ localId: "I-000901", outcome: "confirmed", externalId: "GH-1" }]);
       db.prepare("update issues set disposition = 'open' where id = 'I-000901'").run();
-      expect(plan(db, context(), "I-000901")).toMatchObject({ action: "reopen", externalId: "GH-1" });
+      const reopen = plan(db, context(), "I-000901");
+      expect(reopen).toMatchObject({ action: "reopen", externalId: "GH-1" });
+      expect(reopen.requestHash).toBe(requestHash({ title: reopen.title, body: reopen.body, state: "open" }));
+      expect(reopen.requestHash).not.toBe(close.requestHash);
       recordResults(db, [{ localId: "I-000901", outcome: "confirmed", externalId: "GH-1" }]);
       expect(planItem(db, context(), candidate(db, "I-000901"))).toEqual({
         outcome: "skipped",

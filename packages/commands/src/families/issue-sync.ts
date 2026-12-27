@@ -86,9 +86,9 @@ function refused(code: string, message: string, recovery?: string): Error {
 }
 
 const REMOTE_MODE_RECOVERY =
-  "Remote collaboration is a read-only provider observation cache. Edit the issue or milestone directly in GitHub or Linear " +
-  "and import it with `mstar issue-sync ingest --records <file|->`, or switch this checkout to local or mirror collaboration " +
-  "and retry `mstar issue-sync pending`/`apply`. Nothing was written.";
+  "Remote collaboration is a read-only provider observation cache, so issue-sync cannot write the ledger or cache here. " +
+  "Edit the issue or milestone directly in GitHub or Linear, then run `mstar issue-sync ingest --records <file|->` from a " +
+  "local or mirror checkout (a remote checkout only reads the observation cache). Nothing was written.";
 
 const BINDING_ABSENT_RECOVERY =
   "Bind the repository's external scope first: `mstar store collaboration bind --harness <abs> --provider linear " +
@@ -101,6 +101,11 @@ function recoveryTextFor(code: string): string {
     return "Set the repository identity in the checkout's .mstarc: [collaboration] mode=local|mirror|remote (an absent mode selects local), plus repo_id=<lower-case-id> for a genuinely origin-less repository, then re-run the same issue-sync verb.";
   }
   if (code === "collaboration.mode-unavailable") return REMOTE_MODE_RECOVERY;
+  if (code === "remote.selector-unavailable") {
+    return "This checkout selects remote collaboration, but no reviewed collaboration selector could be read from the canonical origin. " +
+      "Inspect the checkout and cache with `mstar store collaboration remote status --harness <abs>`, restore Git access to the canonical origin and its published selector ref, or switch this checkout to local or mirror collaboration; " +
+      "from a local or mirror checkout, edit the issue or milestone natively in GitHub or Linear and run `mstar issue-sync ingest --records <file|->`. Nothing was written.";
+  }
   if (code === "collaboration.stale-binding") {
     return "The repository binding or collaboration authority changed after this command read it. Nothing was written. Re-run the same issue-sync verb against the binding now in force.";
   }
@@ -114,10 +119,10 @@ function recoveryTextFor(code: string): string {
     return "This local id is not an issue in this store. Capture it first, then re-run `mstar issue-sync pending`.";
   }
   if (code === "sync.identity-conflict") {
-    return "This item already points at another remote issue. Run `mstar issue-sync ingest --records <file|->` so the remote issue is associated by its marker, or correct the remote marker; nothing was written.";
+    return "This item already points at another remote issue. Run `mstar issue-sync ingest --records <file|->` from a local or mirror checkout so the remote issue is associated by its marker, or correct the remote marker; nothing was written.";
   }
   if (code === "sync.illegal-transition") {
-    return "Read the cause, which names the row it refused. Re-run `mstar issue-sync pending` to plan the item again, or `mstar issue-sync ingest --records <file|->` to associate an unconfirmed create by its marker. Nothing was written.";
+    return "Read the cause, which names the row it refused. Re-run `mstar issue-sync pending` to plan the item again, or run `mstar issue-sync ingest --records <file|->` from a local or mirror checkout to associate an unconfirmed create by its marker. Nothing was written.";
   }
   if (code === "sync.write-refused") {
     return "The remote refused this item; the cause is the tool's own words. Nothing was recorded as applied, so the item stays retryable: address the cause in GitHub or Linear and re-run `mstar issue-sync pending`.";

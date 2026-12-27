@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { dispositionOfState, isTerminalDisposition, milestoneStatusOfState } from "./field-mapping.js";
+import { canonicalStateOfState, dispositionOfState, isTerminalDisposition, milestoneStatusOfState } from "./field-mapping.js";
 
 describe("native state to local disposition", () => {
   test("open, completed, canceled and retired states map semantically", () => {
@@ -21,6 +21,15 @@ describe("native state to local disposition", () => {
     for (const disposition of ["resolved", "waived", "duplicate", "superseded", "obsolete"] as const) {
       expect(isTerminalDisposition(disposition)).toBe(true);
     }
+  });
+
+  test("canonical open/closed state maps provider states to the two compared values", () => {
+    expect(canonicalStateOfState("open")).toBe("open");
+    expect(canonicalStateOfState("Todo")).toBe("open");
+    expect(canonicalStateOfState("in progress")).toBe("open");
+    expect(canonicalStateOfState("closed")).toBe("closed");
+    expect(canonicalStateOfState("Done")).toBe("closed");
+    expect(canonicalStateOfState("Canceled")).toBe("closed");
   });
 });
 
