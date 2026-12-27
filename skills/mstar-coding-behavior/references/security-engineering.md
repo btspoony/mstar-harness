@@ -6,7 +6,7 @@ Five rules for security-sensitive work, each naming its effective protection, de
 
 Put untrusted data into a structure the sink interprets as data instead of recognizing and removing dangerous text before execution.
 
-- **Positive target**: parameterized SQL; argv subprocess execution with shell disabled; symlink-aware canonical paths via `realpath` (unlike `path.resolve`, which only normalizes text) plus a path-separator prefix check; context-aware output escaping; handler-level validation of LLM tool calls against an explicit tool schema and argument constraints.
+- **Positive target**: parameterized SQL; argv subprocess execution with shell disabled; symlink-aware canonical paths via `realpath` (text-normalizing `resolve` alone is not containment) plus a path-separator prefix check; context-aware output escaping; handler-level validation of LLM tool calls against an explicit tool schema and argument constraints.
 - **Anti-theater contrast**: string replacement and hand-rolled regexes such as `.replace("<script>", "")` or stripping `../` leave equivalent encodings and parser differentials; keyword blacklists and prompt-only LLM filtering cannot enforce the sink's data/instruction boundary.
 - **Settling test**: does a symlink targeting outside the root escape containment, does an alternate encoding or unlisted dangerous value bypass the filter, or does the sink structurally preserve the data/instruction boundary?
 
