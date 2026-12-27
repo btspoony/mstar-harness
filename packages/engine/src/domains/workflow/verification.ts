@@ -1040,7 +1040,7 @@ function checkObservationTextRules(
         throw new VerificationError(
           "verify.packet-contaminated",
           `Observation content is contaminated with a prior verdict/score marker ("${marker.label}"). ${recovery}`,
-          { field, ...(resolvedPath === null ? {} : { path: resolvedPath, real_path: realPath }), matched_marker: marker.label },
+          { field, ...(resolvedPath === null ? {} : { path: resolvedPath, real_path: realPath }), matched_marker: marker.label, recovery_authoritative: true },
         );
       }
     }

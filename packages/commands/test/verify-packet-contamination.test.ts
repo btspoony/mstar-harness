@@ -200,6 +200,35 @@ describe("verify packet contamination guards", () => {
     expect(packetBody).toContain("### CP Observation Bundle");
   });
 
+  test("verify.record contamination recovery stays prior wording while verify.packet uses packet-only guidance", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const rawDiff = writeText(path.join(f.root, "raw-diff.txt"), "diff --git a/x b/x\n");
+    const docObs = writeText(path.join(f.root, "doc.txt"), "documentation notes\n");
+    const recordRes = await executeCommand("verify.record", {
+      workflow: "wf-record-recovery",
+      cp: "CP1",
+      verdict: "on-track",
+      baseObservation: docObs,
+      cpObservation: rawDiff,
+      harness: f.harness,
+    }, ctx);
+    expect(recordRes.status).toBe("refused");
+    expect(recordRes.code).toBe("verify.packet-contaminated");
+    expect(recoveryOf(recordRes)).toContain("Capture a clean observation without source files");
+    expect(recoveryOf(recordRes)).not.toContain("prior verdict/score");
+
+    const packetRes = await executeCommand("verify.packet", {
+      workflow: "wf-packet-recovery",
+      cp: "CP1",
+      observationText: "Verdict: on-track\n",
+      harness: f.harness,
+    }, ctx);
+    expect(packetRes.status).toBe("refused");
+    expect(packetRes.code).toBe("verify.packet-contaminated");
+    expect(recoveryOf(packetRes)).toContain("Remove prior verdict/score lines");
+  });
+
   test("verify.record keeps prior observation behavior without packet-only guards", async () => {
     const f = fixture();
     const ctx = invocation(f.root);
