@@ -360,7 +360,7 @@ describe("verification runtime", () => {
     const inspected = inspectVerification({ harnessRoot: harness, workflowId: "wf-old" });
     expect(inspected).toMatchObject({ exists: true, goal_contract: null, attempts_count: 0, open_memos: [] });
     expect(inspected.manifest!.goal_contract).toBeNull();
-    const packet = buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-old", cp: "CP1", observationText: "clean observation" });
+    const packet = buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-old", cp: "CP1", observationText: "status ok\nexit code 0\n" });
     expect(packet.warnings).toEqual([]);
     expect(readFileSync(packet.packet_path, "utf8")).toContain("## Goal Contract");
 
@@ -381,7 +381,7 @@ describe("verification runtime", () => {
     const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
     initVerification({ harnessRoot: harness, workflowId: "wf-pkt", planId: "p-sync", planFilePath: planPath });
 
-    const cleanObs = writeText(join(harness, "obs", "cp1-output.txt"), "status=ok latency=12ms\n");
+    const cleanObs = writeText(join(harness, "obs", "cp1-output.txt"), "status=ok latency=12ms\nexit code 0\n");
     const packet = buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-pkt", planId: "p-sync", cp: "CP1", observationPath: cleanObs });
     expect(packet).toMatchObject({ attempt_id: "att-001", prototype_revision: "proto-2", warnings: [] });
     const body = readFileSync(packet.packet_path, "utf8");
@@ -732,7 +732,7 @@ describe("verification runtime", () => {
     const tsProto = writeText(join(harness, "proto", "widget.ts"), "diff --git a/x b/x\nRAW_TS_SENTINEL\n");
     const reviewProto = writeText(join(harness, "review", "review-proto.html"), "<h1>RAW_HTML_SENTINEL</h1>\n");
     for (const [cp, pFile, sentinel] of [["CP1", tsProto, "RAW_TS_SENTINEL"], ["CP2", reviewProto, "RAW_HTML_SENTINEL"]] as const) {
-      const p = buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-old-proto", cp, observationText: "clean", prototypeFile: pFile });
+      const p = buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-old-proto", cp, observationText: "exit code 0\n1 pass\n0 fail", prototypeFile: pFile });
       expect(p.warnings).toEqual([]);
       expect(p.prototype_revision).toBe("ad-hoc");
       expect(readFileSync(p.packet_path, "utf8")).not.toContain(sentinel);
