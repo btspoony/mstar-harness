@@ -79,15 +79,19 @@ describe("session auth and Host/Origin guards", () => {
     expect(verifyCsrf(session, session.token)).toBe(false);
   });
 
-  test("strict Host check accepts only the configured host:port and rejects rebinding hosts", () => {
+  test("strict Host check accepts the configured host:port, loopback aliases on a loopback bind, and rejects rebinding hosts", () => {
     const allowed = { host: "127.0.0.1", port: 4321, trustProxy: false };
     expect(isAllowedHost(allowed, "127.0.0.1:4321")).toBe(true);
     expect(isAllowedHost(allowed, "evil.example:4321")).toBe(false);
     expect(isAllowedHost(allowed, "127.0.0.1:9999")).toBe(false);
-    expect(isAllowedHost(allowed, "localhost:4321")).toBe(false);
+    expect(isAllowedHost(allowed, "localhost:4321")).toBe(true);
+    expect(isAllowedHost(allowed, "localhost:9999")).toBe(false);
+    expect(isAllowedHost(allowed, "[::1]:4321")).toBe(true);
+    expect(isAllowedHost(allowed, "[::1]:9999")).toBe(false);
     expect(isAllowedHost(allowed, "")).toBe(false);
     expect(isAllowedHost({ ...allowed, host: "100.101.102.103" }, "100.101.102.103:4321")).toBe(true);
     expect(isAllowedHost({ host: "100.101.102.103", port: 4321, trustProxy: false }, "127.0.0.1:4321")).toBe(false);
+    expect(isAllowedHost({ host: "100.101.102.103", port: 4321, trustProxy: false }, "localhost:4321")).toBe(false);
   });
 
   test("accepts compressed and expanded IPv6 loopback Host spellings while keeping the port check", () => {

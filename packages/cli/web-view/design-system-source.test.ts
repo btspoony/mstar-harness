@@ -35,6 +35,8 @@ function tokenDeclarations(body: string): Map<string, string> {
   return out;
 }
 
+const COLOR_VALUE = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
 describe("design-system source", () => {
   test("ships the prototype baseline, token sheet, and snapshot script", () => {
     for (const name of [
@@ -55,12 +57,14 @@ describe("design-system source", () => {
     const dark = tokenDeclarations(cssBlock(css, '[data-ms-theme="dark"]'));
     expect(light.size).toBeGreaterThan(0);
     expect(dark.size).toBeGreaterThan(0);
-    for (const name of dark.keys()) {
-      expect(light.has(name)).toBe(true);
+    const lightColors = [...light].filter(([, value]) => COLOR_VALUE.test(value));
+    expect(lightColors.length).toBeGreaterThan(0);
+    expect([...dark.keys()].sort()).toEqual(lightColors.map(([name]) => name).sort());
+    for (const [name, lightValue] of lightColors) {
+      const darkValue = dark.get(name);
+      expect(COLOR_VALUE.test(darkValue ?? "")).toBe(true);
+      expect(darkValue).not.toBe(lightValue);
     }
-    expect(dark.has("--ms-bg-canvas")).toBe(true);
-    expect(dark.get("--ms-bg-canvas")).not.toBe(light.get("--ms-bg-canvas"));
-    expect([...dark.keys()].every((name) => name.startsWith("--ms-bg-") || !name.startsWith("--ms-space-"))).toBe(true);
   });
 
   test("snapshot check passes against the committed prototype", () => {

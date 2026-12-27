@@ -15,7 +15,7 @@ import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { clientExports } from './client-bundles.ts'
 import { gatewayOk, stubGateway } from './gateway-stub.ts'
 import { en, NS, zh, type PanelKey } from '../src/client/panel/locale.ts'
-import { PanelShell, type PanelShellPhase } from '../src/client/panel/PanelView.tsx'
+import { PanelShell, frameFailurePhase, watchFrameLoad, type PanelShellPhase } from '../src/client/panel/PanelView.tsx'
 import { requestViewMount } from '../src/client/panel/view-mount-client.ts'
 
 type LocaleClientExports = typeof import('@deepseek-ai/dsh-client-locale/client')
@@ -141,6 +141,53 @@ describe('thin iframe shell — unavailable state', () => {
     expect(markup).toContain('data-mstar-recovery')
     expect(markup).toContain('mstar view serve --embed=sidebar --frame-ancestors')
     expect(markup).toContain(en['shell.unavailable.retry'])
+    expect(markup).not.toContain('<iframe')
+  })
+})
+
+function delay(ms: number): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  setTimeout(resolve, ms)
+  return promise
+}
+
+describe('thin iframe shell — failed frame recovery', () => {
+  it('moves a mounted frame to failure on error or bounded timeout, and settles on load', async () => {
+    let errored = 0
+    const watch = watchFrameLoad(() => { errored += 1 }, 50)
+    watch.onError()
+    watch.onError()
+    watch.onLoad()
+    watch.dispose()
+    expect(errored).toBe(1)
+
+    let timedOut = 0
+    const slow = watchFrameLoad(() => { timedOut += 1 }, 10)
+    await delay(30)
+    expect(timedOut).toBe(1)
+    slow.onLoad()
+    expect(timedOut).toBe(1)
+
+    let loadedThenDisposed = 0
+    const loaded = watchFrameLoad(() => { loadedThenDisposed += 1 }, 10)
+    loaded.onLoad()
+    await delay(30)
+    expect(loadedThenDisposed).toBe(0)
+
+    let disposed = 0
+    const cancelled = watchFrameLoad(() => { disposed += 1 }, 10)
+    cancelled.dispose()
+    await delay(30)
+    expect(disposed).toBe(0)
+  })
+
+  it('renders the recovery card with retry instead of the iframe for a failed frame', () => {
+    const markup = renderShell({ phase: frameFailurePhase(), locale: 'en' })
+    expect(markup).toContain('data-mstar-panel="unavailable"')
+    expect(markup).toContain('data-mstar-reason="frame-failed"')
+    expect(markup).toContain('data-mstar-recovery')
+    expect(markup).toContain(en['shell.unavailable.retry'])
+    expect(markup).toContain('mstar view serve --embed=sidebar --frame-ancestors')
     expect(markup).not.toContain('<iframe')
   })
 })

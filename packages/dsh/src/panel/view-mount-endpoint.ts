@@ -26,7 +26,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { TypertContribution } from '@deepseek-ai/dsh-typert-registry'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { startView } from '@mstar-harness/commands'
+import { isSameSiteOriginPair, startView } from '@mstar-harness/commands'
 import { installServiceOnce } from '../gates/_shared.ts'
 import type { HarnessResolver } from '../gates/_shared.ts'
 import {
@@ -88,8 +88,9 @@ const RECOVERY: Readonly<Record<string, string>> = {
   'session-inspect-failed': 'Reload the session in dsh and retry the Morning Star sidebar tab.',
   'cwd-mismatch': 'Reopen the Morning Star sidebar tab for the active session so it reloads the session working directory, then retry.',
   'invalid-origin': 'Reload the Morning Star sidebar tab from the dsh browser page so the frame origin is known, then retry.',
+  'cross-site-origin': 'Open dsh on http://127.0.0.1, http://localhost, or http://[::1] so the sidebar frame is same-site with the workbench, then retry; cross-site frames cannot send the SameSite=Lax session cookie.',
   'no-harness': 'Run mstar init in this workspace or open the session inside a repository with a .mstar harness, then retry.',
-  'start-failed': 'Run mstar view serve --embed=sidebar --frame-ancestors <origin> --lang <lang> from the workspace harness root, or check the local port and harness store, then retry.',
+  'start-failed': 'Run mstar view serve --embed=sidebar --frame-ancestors <origin> --lang <lang> from the workspace harness root, or check the local port and harness store; the frame origin must be same-site with the workbench so the SameSite=Lax session cookie can authenticate, then retry.',
   'internal-error': 'Retry the Morning Star sidebar tab; if it still fails, run mstar view serve --embed=sidebar --frame-ancestors <origin> --lang <lang> from the workspace harness root.',
 }
 
@@ -113,6 +114,32 @@ export function parseViewOrigin(value: unknown): string | undefined {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
   if (parsed.origin !== candidate) return undefined
   return candidate
+}
+
+interface WorkbenchTarget {
+  readonly bind: string
+  readonly urlHost: string
+}
+
+const LOOPBACK_TARGETS: Readonly<Record<string, WorkbenchTarget>> = {
+  '127.0.0.1': { bind: '127.0.0.1', urlHost: '127.0.0.1' },
+  localhost: { bind: '127.0.0.1', urlHost: 'localhost' },
+  '[::1]': { bind: '::1', urlHost: '[::1]' },
+}
+
+function resolveWorkbenchTarget(origin: string): WorkbenchTarget | undefined {
+  const parsed = new URL(origin)
+  const target = LOOPBACK_TARGETS[parsed.hostname]
+  if (target === undefined) return undefined
+  if (!isSameSiteOriginPair(`http://${target.urlHost}`, origin)) return undefined
+  return target
+}
+
+function rewriteWorkbenchUrl(url: string, target: WorkbenchTarget): string {
+  const parsed = new URL(url)
+  if (parsed.hostname === target.urlHost) return url
+  parsed.hostname = target.urlHost
+  return parsed.toString()
 }
 
 /**
@@ -172,25 +199,29 @@ export class MstarViewMountGateway extends TypertRemoteService {
     const checkedOrigin = parseViewOrigin(origin)
     if (checkedOrigin === undefined) return refused('invalid-origin')
 
+    const target = resolveWorkbenchTarget(checkedOrigin)
+    if (target === undefined) return refused('cross-site-origin')
+
     const harnessDir = this.bootHarnessDir ?? this.resolver.forWorkspace(session.cwd)
     if (harnessDir === null || harnessDir === '') return refused('no-harness')
 
     const effectiveLang = lang === 'zh' || lang === 'en' ? lang : 'auto'
-    const key = `${harnessDir}\0${checkedOrigin}\0${effectiveLang}`
+    const port = 0
+    const key = `${harnessDir}\0${target.bind}:${port}\0${checkedOrigin}\0${effectiveLang}`
     const existing = this.views.get(key)
     if (existing === undefined && this.closed) return refused('start-failed')
 
     try {
       const pending = existing ?? this.startOrReuse(key, {
         harnessDir,
-        port: 0,
-        bind: '127.0.0.1',
+        port,
+        bind: target.bind,
         embed: 'sidebar',
         frameAncestors: [checkedOrigin],
         lang: effectiveLang,
       })
       const running = await pending
-      return { status: 'ready', url: running.url }
+      return { status: 'ready', url: rewriteWorkbenchUrl(running.url, target) }
     } catch (error) {
       this.ctx.logger(ENDPOINT_LOGGER).warn(
         `viewMount startView failed for ${harnessDir}: ${error instanceof Error ? error.message : String(error)}`,

@@ -113,13 +113,21 @@ function parseHostHeader(header: string): { hostname: string; port: number | nul
   return { hostname: plain[1]!, port };
 }
 
-/** Strict Host allowlist: the configured host:port, plus an explicit proxy host when trustProxy is on. */
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = normalizeHostname(hostname);
+  return normalized === "localhost" || normalized === "127.0.0.1" || normalized === normalizeHostname("::1");
+}
+
+/** Strict Host allowlist: the configured host:port, a loopback alias of a loopback bind host at the same port, plus an explicit proxy host when trustProxy is on. */
 export function isAllowedHost(allowed: HostCheck, hostHeader: string | undefined): boolean {
   if (typeof hostHeader !== "string") return false;
   const parsed = parseHostHeader(hostHeader);
   if (!parsed) return false;
   const hostname = normalizeHostname(parsed.hostname);
   if (hostname === normalizeHostname(allowed.host)) {
+    return parsed.port === allowed.port;
+  }
+  if (isLoopbackHostname(hostname) && isLoopbackHostname(allowed.host)) {
     return parsed.port === allowed.port;
   }
   if (allowed.trustProxy === true && allowed.proxyHost) {

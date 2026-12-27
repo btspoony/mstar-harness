@@ -38,6 +38,7 @@ export { getPrCommandDefinitions } from "./families/pr.js";
 export { getViewCommandDefinitions, renderTerminalQr } from "./families/view.js";
 export { getExecutionLedgerCommandDefinitions } from "./families/execution-ledgers.js";
 export { startView } from "./view-start.js";
+export { isSameSiteOriginPair } from "./view/unified.js";
 export type { RunningView, StartViewOptions } from "./view/server.js";
 export { getProcessCommandDefinitions } from "./families/process.js";
 export { getLocalCommandDefinitions } from "./families/local.js";

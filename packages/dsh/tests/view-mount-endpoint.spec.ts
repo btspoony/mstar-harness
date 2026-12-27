@@ -138,6 +138,26 @@ describe('viewMount endpoint — ready URL mounts the embedded sidebar workbench
     expect(page.headers.get('content-security-policy')).toContain(`frame-ancestors ${ORIGIN}`)
   })
 
+  it('returns a same-site localhost URL that authenticates when dsh is opened via localhost', async () => {
+    const app = (booted = await bootApp({ sessionsService: 'fake' }))
+    liveSession(app, 'ses_alpha', app.root)
+    const origin = 'http://localhost:5173'
+    const result = await endpointOf(app).viewMount('ses_alpha', app.root, origin, 'dark', 'zh')
+    expect(result.status).toBe('ready')
+    if (result.status !== 'ready') throw new Error('unreachable')
+    const parsed = new URL(result.url)
+    expect(parsed.hostname).toBe('localhost')
+    expect(parsed.searchParams.get('token')).toBeTruthy()
+
+    const handshake = await fetch(result.url, { redirect: 'manual' })
+    expect(handshake.status).toBe(302)
+    const cookie = handshake.headers.get('set-cookie')?.split(';')[0]
+    expect(cookie).toBeTruthy()
+    const page = await fetch(`http://localhost:${parsed.port}/`, { headers: { cookie: cookie! } })
+    expect(page.status).toBe(200)
+    expect(page.headers.get('content-security-policy')).toContain(`frame-ancestors ${origin}`)
+  })
+
   it('reuses the listener for the same harness/origin/lang and opens a new one for another lang', async () => {
     const app = (booted = await bootApp({ sessionsService: 'fake' }))
     liveSession(app, 'ses_alpha', app.root)
@@ -275,13 +295,71 @@ describe('viewMount endpoint — validation chain precedes any listener start', 
     expect(result.recovery).toContain('mstar init')
   })
 
-  it('answers start-failed with actionable recovery when the view server refuses the frame origin', async () => {
+  it('refuses a cross-site frame origin with SameSite recovery before starting any listener', async () => {
     const app = (booted = await bootApp({ sessionsService: 'fake' }))
     liveSession(app, 'ses_alpha', app.root)
     const result = await endpointOf(app).viewMount('ses_alpha', app.root, 'https://127.0.0.1:5173', 'dark', 'en')
-    expect(result).toMatchObject({ status: 'unavailable', reason: 'start-failed' })
+    expect(result).toMatchObject({ status: 'unavailable', reason: 'cross-site-origin' })
     if (result.status !== 'unavailable') throw new Error('unreachable')
-    expect(result.recovery).toContain('mstar view serve --embed=sidebar')
+    expect(result.recovery).toContain('SameSite=Lax')
+  })
+
+  it('answers start-failed with SameSite recovery when the listener fails to start', async () => {
+    const root = await bareWorkspace()
+    const { ctx, gateway } = gatewayWithFakeStart(root, () => Promise.reject(new Error('port refused')))
+    try {
+      const result = await gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'zh')
+      expect(result).toMatchObject({ status: 'unavailable', reason: 'start-failed' })
+      if (result.status !== 'unavailable') throw new Error('unreachable')
+      expect(result.recovery).toContain('mstar view serve --embed=sidebar')
+      expect(result.recovery).toContain('SameSite=Lax')
+    } finally {
+      await ctx.fiber.dispose().catch(() => {})
+    }
+  })
+})
+
+describe('viewMount endpoint — same-site aliases and cache isolation', () => {
+  it('isolates listeners by origin and bind host and keeps cached mounts intact after cross-site refusals', async () => {
+    const root = await bareWorkspace()
+    const starts: Array<Parameters<FakeStartView>[0]> = []
+    const { ctx, gateway } = gatewayWithFakeStart(root, async (options) => {
+      starts.push(options)
+      const index = starts.length
+      const host = options.bind === '::1' ? '[::1]' : (options.bind ?? '127.0.0.1')
+      return { url: `http://${host}:${4300 + index}/?token=t${index}`, port: 4300 + index, close: async () => {} }
+    })
+    try {
+      const local = await gateway.viewMount('ses_mount', root, 'http://localhost:5173', 'dark', 'zh')
+      const localAgain = await gateway.viewMount('ses_mount', root, 'http://localhost:5173', 'light', 'zh')
+      expect(local).toEqual({ status: 'ready', url: 'http://localhost:4301/?token=t1' })
+      expect(localAgain).toEqual(local)
+
+      const loopback = await gateway.viewMount('ses_mount', root, 'http://127.0.0.1:5173', 'dark', 'zh')
+      expect(loopback).toEqual({ status: 'ready', url: 'http://127.0.0.1:4302/?token=t2' })
+
+      const ipv6 = await gateway.viewMount('ses_mount', root, 'http://[::1]:5173', 'dark', 'zh')
+      expect(ipv6).toEqual({ status: 'ready', url: 'http://[::1]:4303/?token=t3' })
+
+      expect(starts).toHaveLength(3)
+      expect(starts[0]?.bind).toBe('127.0.0.1')
+      expect(starts[0]?.frameAncestors).toEqual(['http://localhost:5173'])
+      expect(starts[1]?.bind).toBe('127.0.0.1')
+      expect(starts[1]?.frameAncestors).toEqual(['http://127.0.0.1:5173'])
+      expect(starts[2]?.bind).toBe('::1')
+      expect(starts[2]?.frameAncestors).toEqual(['http://[::1]:5173'])
+
+      for (const origin of ['https://dsh.example', 'https://localhost:5173', 'http://192.168.1.20:5173']) {
+        const refusedOrigin = await gateway.viewMount('ses_mount', root, origin, 'dark', 'zh')
+        expect(refusedOrigin).toMatchObject({ status: 'unavailable', reason: 'cross-site-origin' })
+        if (refusedOrigin.status !== 'unavailable') throw new Error('unreachable')
+        expect(refusedOrigin.recovery).toContain('SameSite=Lax')
+      }
+      expect(starts).toHaveLength(3)
+      expect(await gateway.viewMount('ses_mount', root, 'http://localhost:5173', 'dark', 'zh')).toEqual(local)
+    } finally {
+      await ctx.fiber.dispose().catch(() => {})
+    }
   })
 })
 

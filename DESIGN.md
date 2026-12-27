@@ -453,10 +453,10 @@ a squeezed head set a two-glyph title as one glyph per line (measured: a 30.4px,
 ## Where the component styles come from
 
 The unified `mstar view` consumes `design-system/tokens.css` and assembles it ahead of
-`packages/cli/web-view/styles.css` at build time. The view stylesheet renders the
-prototype's own class names (`.panel`, `.panel-head`, `.table`, `.table-wrap`, `colgroup`,
-`.row-meta`, `.status tone-*`, `.nav-btn`, `.filters`, `.filter-field`, `.search`,
-`.res-*`, `.chart-*`) against it.
+`packages/cli/web-view/styles.css` at build time. The view stylesheet supplies its own
+component rules over those tokens with its own class vocabulary (`collab-*`, `issue-*`,
+`milestone-*`, `table-wrap`, `sdot`/`status` tones, `evid-*`, `dock-*`, `sheet-panel`),
+not the prototype's selectors.
 
 Consequence for edits: a shared surface is changed by changing the prototype first, then the
 token sheet and the view stylesheet — not by adding a competing design source.

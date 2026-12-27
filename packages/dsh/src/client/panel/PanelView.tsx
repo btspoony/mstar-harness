@@ -45,6 +45,54 @@ export interface PanelShellProps {
   readonly theme: ColorScheme
   readonly lang: ProductLocale
   readonly onRetry: () => void
+  readonly onFrameLoad?: () => void
+  readonly onFrameError?: () => void
+}
+
+/** Bounded readiness deadline for the mounted workbench frame. */
+export const FRAME_LOAD_TIMEOUT_MS = 15_000
+
+const FRAME_FAILED_RECOVERY =
+  'Reload the Morning Star sidebar tab and retry; if the workbench frame stays blank, open the full page in a new tab or run mstar view serve --embed=sidebar --frame-ancestors <dsh-origin> --lang <host-lang> from the workspace harness root.'
+
+export function frameFailurePhase(): PanelShellPhase {
+  return { kind: 'unavailable', reason: 'frame-failed', recovery: FRAME_FAILED_RECOVERY }
+}
+
+export interface FrameLoadWatch {
+  onLoad(): void
+  onError(): void
+  dispose(): void
+}
+
+/**
+ * Watch one iframe mount: a load event settles it, while an error or the bounded
+ * deadline moves the shell to the recovery card once.
+ */
+export function watchFrameLoad(
+  onFail: () => void,
+  timeoutMs: number = FRAME_LOAD_TIMEOUT_MS,
+): FrameLoadWatch {
+  let settled = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const fail = (): void => {
+    if (settled) return
+    settled = true
+    clearTimeout(timer)
+    onFail()
+  }
+  timer = setTimeout(fail, timeoutMs)
+  return {
+    onLoad: () => {
+      settled = true
+      clearTimeout(timer)
+    },
+    onError: fail,
+    dispose: () => {
+      settled = true
+      clearTimeout(timer)
+    },
+  }
 }
 
 const REASON_KEYS: Readonly<Record<string, PanelKey | undefined>> = {
@@ -71,7 +119,7 @@ export function buildIframeUrl(
 
 /** The pure presentational shell: loading, ready iframe with pop-out, or recovery card. */
 export function PanelShell(props: PanelShellProps): React.ReactElement {
-  const { t, phase, theme, lang, onRetry } = props
+  const { t, phase, theme, lang, onRetry, onFrameLoad, onFrameError } = props
   if (phase.kind === 'loading') {
     return (
       <div className={css.root} data-mstar-panel="loading" data-ms-theme={theme}>
@@ -94,6 +142,8 @@ export function PanelShell(props: PanelShellProps): React.ReactElement {
           src={iframeSrc}
           title={t('view.mstar-workflow')}
           data-ms-embed="sidebar"
+          onLoad={onFrameLoad}
+          onError={onFrameError}
         />
       </div>
     )
@@ -173,6 +223,25 @@ export function PanelView(props: MstarPanelBodyProps): React.ReactElement | null
   const lang = useProductLocale(localeFace)
   const [phase, setPhase] = React.useState<PanelShellPhase>({ kind: 'loading' })
   const [attempt, setAttempt] = React.useState(0)
+  const frameWatch = React.useRef<FrameLoadWatch | undefined>(undefined)
+
+  React.useEffect(() => {
+    if (!visible || phase.kind !== 'ready') return
+    const watch = watchFrameLoad(() => setPhase(frameFailurePhase()))
+    frameWatch.current = watch
+    return () => {
+      watch.dispose()
+      if (frameWatch.current === watch) frameWatch.current = undefined
+    }
+  }, [visible, phase])
+
+  const onFrameLoad = React.useCallback((): void => {
+    frameWatch.current?.onLoad()
+  }, [])
+
+  const onFrameError = React.useCallback((): void => {
+    frameWatch.current?.onError()
+  }, [])
 
   React.useEffect(() => {
     if (!visible) return
@@ -203,6 +272,8 @@ export function PanelView(props: MstarPanelBodyProps): React.ReactElement | null
       theme={theme}
       lang={lang}
       onRetry={() => setAttempt((n) => n + 1)}
+      onFrameLoad={onFrameLoad}
+      onFrameError={onFrameError}
     />
   )
 }
