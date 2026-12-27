@@ -151,6 +151,8 @@ export const OUTCOME_CLASSIFICATION: OutcomeClassification = {
   "artifact.pack": { ok: "caller-decides", refused: "caller-decides" },
   "artifact.verify": { ok: "caller-decides", refused: "caller-decides" },
   "artifact.unpack": { ok: "caller-decides", refused: "caller-decides" },
+  "skill-draft.generate": { ok: "caller-decides", refused: "caller-decides" },
+  "skill-draft.promote": { ok: "caller-decides", refused: "caller-decides" },
   "harness.report": { ok: "caller-decides", refused: "caller-decides" },
   "schema": { ok: "caller-decides", refused: "usage-correction" },
 };

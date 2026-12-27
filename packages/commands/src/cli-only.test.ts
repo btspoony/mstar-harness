@@ -9,10 +9,10 @@ import { getCommandDefinitions } from "./definitions.js";
  * with no command would publish a refusal for something that does not exist.
  */
 describe("CLI-only declaration", () => {
-  test("declares every store-level command plus view.decide, and nothing else", () => {
+  test("declares every store-level command plus view.decide and the skill-draft writes, and nothing else", () => {
     const storeIds = getCommandDefinitions().map(({ id }) => id).filter((id) => id.startsWith("store."));
     expect(storeIds.length).toBeGreaterThan(0);
-    const expected = [...storeIds, "view.decide"].sort();
+    const expected = [...storeIds, "view.decide", "skill-draft.generate", "skill-draft.promote"].sort();
     expect(Object.keys(CLI_ONLY_COMMANDS).sort()).toEqual(expected);
     for (const id of expected) expect([id, isCliOnlyCommand(id)]).toEqual([id, true]);
   });

@@ -805,6 +805,8 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "artifact.pack": "none",
   "artifact.verify": "none",
   "artifact.unpack": "none",
+  "skill-draft.generate": "root",
+  "skill-draft.promote": "root",
   "schema": "none",
 };
 

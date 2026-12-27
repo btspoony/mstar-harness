@@ -78,6 +78,7 @@ export const commandFamilyLoaders = {
   },
   view: async () => wrapDefinitions((await import("./families/view.js")).getViewCommandDefinitions()),
   artifact: async () => wrapDefinitions((await import("./families/artifact.js")).getArtifactCommandDefinitions()),
+  "skill-draft": async () => wrapDefinitions((await import("./families/skill-draft.js")).getSkillDraftCommandDefinitions()),
 } as const;
 
 export type CommandFamily = keyof typeof commandFamilyLoaders;
@@ -109,6 +110,7 @@ export const commandFamilyTokens: Readonly<Record<CommandFamily, readonly string
   local: ["doctor", "harness", "host"],
   view: ["view"],
   artifact: ["artifact"],
+  "skill-draft": ["skill-draft"],
 };
 
 /** Every family that declares the invoked top-level token; empty for a token no family claims. */

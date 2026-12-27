@@ -57,9 +57,27 @@ export const CLI_ONLY_COMMANDS: Readonly<Record<string, Readonly<{ cli: string; 
       "it records human Owner decisions and stays off shared MCP connections. Nothing was executed and owner-decisions.md is unchanged.",
     ),
   },
+  "skill-draft.generate": {
+    cli: "mstar skill-draft generate",
+    refusal: () => cliOnlyRefusal(
+      "skill-draft.generate",
+      "mstar skill-draft generate",
+      "Run mstar skill-draft generate --name <slug> --input <file> from a shell; skill draft writes stay off MCP connections.",
+      "it writes local skill draft files and stays off shared MCP connections. Nothing was executed and no draft was written.",
+    ),
+  },
+  "skill-draft.promote": {
+    cli: "mstar skill-draft promote",
+    refusal: () => cliOnlyRefusal(
+      "skill-draft.promote",
+      "mstar skill-draft promote",
+      "Run mstar skill-draft promote <draft-dir> from a shell; skill draft promotion writes stay off MCP connections.",
+      "it copies a reviewed skill draft into a project skill directory and stays off shared MCP connections. Nothing was executed and no target was written.",
+    ),
+  },
 };
 
-/** True when a command is CLI-only (`store.*` and `view.decide`). */
+/** True when a command is CLI-only (`store.*`, `view.decide` and `skill-draft.*`). */
 export function isCliOnlyCommand(id: string): boolean {
   return Object.hasOwn(CLI_ONLY_COMMANDS, id);
 }

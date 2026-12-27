@@ -503,6 +503,24 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     recovery: { registrationId: "artifact.bundle-refused" },
     testSelector: "packages/commands/test/artifact.test.ts::pack and unpack refuse existing output with artifact.bundle-refused and recovery",
   },
+  {
+    id: "skill-draft.generate",
+    risk: "destructive-or-privileged",
+    owner: "pm",
+    trigger: "writes a skill draft into {NOTES_DIR}/<date>/skill-drafts/<slug>/",
+    protectedRisk: "an existing draft overwritten without --overwrite, or a draft written from a non-regular input file outside the caller's explicit --input list",
+    recovery: { registrationId: "command.invalid-input" },
+    testSelector: "packages/commands/test/skill-draft.test.ts::skill-draft generate refuses invalid input usage with command.invalid-input",
+  },
+  {
+    id: "skill-draft.promote",
+    risk: "destructive-or-privileged",
+    owner: "pm",
+    trigger: "copies a lint-passing skill draft into a project skill directory",
+    protectedRisk: "an existing target skill directory overwritten without --force, a lint-failing draft promoted, or a symlink followed outside the draft directory",
+    recovery: { registrationId: "command.invalid-input" },
+    testSelector: "packages/commands/test/skill-draft.test.ts::skill-draft promote refuses invalid input usage with command.invalid-input",
+  },
 ];
 
 /**
