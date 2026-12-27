@@ -10,7 +10,6 @@ import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { registeredReviewPublisherIds, reviewPublisherFor, type ReviewPostFailure, type ReviewPublisher } from "./pr.js";
 import { launchDirectoryRefusal, launchDirectoryDiagnostics } from "./launch-workspace.js";
-import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
 import { ensurePrDefaults } from "./pr.impl.js";
@@ -20,7 +19,7 @@ import { ensurePrDefaults } from "./pr.impl.js";
 // fresh process. `ensure*` never overrides an existing registration.
 ensurePrDefaults();
 import { createHash } from "node:crypto";
-import { contracts, inputSchema,idFor, type Input, type ReviewCommand, type Verb } from "./pr-review.js";
+import type { Input, ReviewCommand, Verb } from "./pr-review.js";
 
 
 /**
@@ -818,31 +817,8 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
 }
 
 
-/**
- * The shared entry every published review id uses: parse the verb's own fields
- * and execute under the caller's command identity. `executePrReview` keeps the
- * `pr-review.*` ids; `review.verify` publishes `validate-report` under
- * `review verify` without a second implementation.
- */
-export async function executeReviewVerb(verb: Verb, raw: unknown, context: InvocationContext, command: ReviewCommand): Promise<CommandEnvelope> {
-  ensurePrDefaults();
-  const contract = contracts[verb];
-  const fields = [...contract.args.map(({ key }) => key), ...contract.options.map(({ key }) => key)];
-  const parsed = inputSchema.pick(Object.fromEntries(fields.map((field) => [field, true])) as never).safeParse(raw);
-  if (parsed.success) return execute(verb, parsed.data, context, command);
-  return refusalEnvelope({
-    command: command.id, status: "usage", code: "command.invalid-input", exitCode: 2,
-    message: "Invalid input.",
-    diagnostics: decodeInputDiagnostics(parsed.error, raw),
-  });
-}
-
 /** Execute an already-parsed review action under a caller-supplied command identity. */
 export async function runReviewVerb(verb: Verb, input: Input, context: InvocationContext, command: ReviewCommand): Promise<CommandEnvelope> {
   ensurePrDefaults();
   return execute(verb, input, context, command);
-}
-
-export async function executePrReview(verb: Verb, raw: unknown, context: InvocationContext): Promise<CommandEnvelope> {
-  return executeReviewVerb(verb, raw, context, { id: idFor(verb), cli: `mstar pr-review ${verb}` });
 }
