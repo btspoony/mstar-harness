@@ -1,10 +1,10 @@
 /**
- * Test double for the host's shared `/api` typert gateway — the panel's ONE
- * data path.
+ * Test double for the host's shared `/api` typert gateway — the sidebar
+ * shell's ONE data path.
  *
- * The panel's data arrives through the channel the production client actually
- * calls: `connection.rpc.call('/api', 'mstar/panelSnapshot', { args: … })` (the
- * store-backed read) or `… 'mstar/selectWorkflow'` (the picker's commit).
+ * The shell asks for its workbench URL through the channel the production
+ * client actually calls: `connection.rpc.call('/api', 'mstar/viewMount',
+ * { args: { sessionId, cwd, origin, theme, lang } })`.
  *
  * Specs therefore stub THE CHANNEL (this module) — never a component internal.
  * {@link GatewayStub.calls} records every literal call so a spec can assert the
@@ -12,21 +12,14 @@
  * the host half produces them.
  */
 
-import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
-import type { ConversationNode } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { MstarPanelSnapshotConnection } from '../src/client/panel/panel-snapshot-client.ts'
-import type { UseSessions } from '../src/client/panel/panel-shell.tsx'
-import { createPanelStore, type PanelStoreState } from '../src/client/panel/panel-store.ts'
+import type { MstarViewMountConnection } from '../src/client/panel/view-mount-client.ts'
+import type { UseSessions } from '../src/client/panel/PanelView.tsx'
 
 /** Session id / workspace directory the specs' fixtures belong to (synthetic). */
 export const SESSION_ID = 's-1'
 export const SESSION_CWD = '/proj'
-
-/** The locked anchor source: exactly two members, never a payload. */
-export const ANCHOR_SOURCE = { kind: 'mstar-engine', form: 'catalog' } as const
 
 /** One recorded gateway call (the literal arguments, for request-shape asserts). */
 export interface GatewayCall {
@@ -37,7 +30,7 @@ export interface GatewayCall {
 
 /** The stub gateway: the `connection` service face + the recorded calls. */
 export interface GatewayStub {
-  readonly connection: MstarPanelSnapshotConnection
+  readonly connection: MstarViewMountConnection
   readonly calls: GatewayCall[]
   /** Answer every later call with these envelopes (the last one repeats). */
   reply(...envelopes: unknown[]): void
@@ -57,7 +50,7 @@ export function stubGateway(...envelopes: unknown[]): GatewayStub {
   let queue = envelopes.length > 0 ? [...envelopes] : [undefined]
   let byRequest: ((sessionId: string, cwd: string, payload: unknown) => unknown) | null = null
   const byEndpoint = new Map<string, unknown>()
-  const connection: MstarPanelSnapshotConnection = {
+  const connection: MstarViewMountConnection = {
     rpc: {
       call(channel: string, endpoint: string, payload: unknown): Promise<never> {
         calls.push({ channel, endpoint, payload })
@@ -81,48 +74,6 @@ export function stubGateway(...envelopes: unknown[]): GatewayStub {
 /** The transport success envelope the typert gateway returns. */
 export function gatewayOk(value: unknown): Record<string, unknown> {
   return { ok: true, value }
-}
-
-/** A finalized user message — never matches the anchor discriminator. */
-export function userNode(): ConversationNode {
-  return { kind: 'user', seq: 1, time: 1_719_999_000_000, content: [], source: null }
-}
-
-/** One engine-status anchor row (the current `mstar-engine` identity) at the given message time. */
-export function anchorRow(seq: number, time: number): ConversationNode {
-  return {
-    kind: 'context',
-    seq,
-    time,
-    content: [],
-    source: { ...ANCHOR_SOURCE },
-    form: 'catalog',
-  } as unknown as ConversationNode
-}
-
-/** A minimal immutable chat-target snapshot (the shape `useChat` hands the selector). */
-export function chatSnapshot(nodes: readonly ConversationNode[]): ChatSnapshot {
-  return {
-    legacy: {
-      nodes,
-      turnTimings: new Map(),
-      turnEnds: new Map(),
-      partial: null,
-      runningCalls: [],
-    },
-  } as unknown as ChatSnapshot
-}
-
-/** A chat-target snapshot whose ONLY content is the anchor row (or none). */
-export function anchorSnapshot(anchorTime: number | null): ChatSnapshot {
-  return chatSnapshot(anchorTime === null ? [userNode()] : [userNode(), anchorRow(2, anchorTime)])
-}
-
-/** Plain selector binding over the stub snapshot store — the dev-time twin of the uSES binding. */
-export function bindUseChat<T>(store: { getSnapshot(): T }): SnapshotSelectorHook<T> {
-  return function useSelector<S>(sel: (s: T) => S): S {
-    return sel(store.getSnapshot())
-  }
 }
 
 /** The session-list seat: one session row carrying its workspace directory. */
@@ -149,9 +100,8 @@ export const SESSION = SESSION_ID as SessionId
 
 /**
  * A VISIBLE sidebar tab record — the seat's tab-information face the panel
- * body reads (plan sidebar §L6.3.2's fixture shape: sidebar / panel / tab).
- * `id` keys the entry store; `visible: true` passes the §L2.6 gate (the
- * hidden-tab half of the gate is client-seat.spec.ts's subject).
+ * body reads. `visible: true` passes the visibility gate (the hidden-tab half
+ * is client-seat.spec.ts's subject).
  */
 export function visibleTabInfo(tabId = 'tab-1') {
   return {
@@ -167,34 +117,9 @@ export function visibleTabInfo(tabId = 'tab-1') {
   }
 }
 
-/**
- * The visible-tab fixture kit (plan sidebar §L2.4): the seat's
- * tab-information hook + the body's entry-store share (`useStore` + the
- * baked `select` action) over ONE REAL panel store instance — the dev-time
- * twin of the sidebar seat dispatch. `create(scopeKey)` is the tests'
- * isolation seam (each kit gets its own instance); pass the same kit to two
- * renders to prove a selection survives the body's unmount/remount cycle.
- */
+/** The tab-info hook factory over one visible tab (tests override `visible` for the hidden gate). */
 export function visibleTabKit(tabId = 'tab-1') {
-  const instance = createPanelStore().create(tabId)
   return {
     useTabInfo: () => visibleTabInfo(tabId),
-    useStore: (sel: (s: PanelStoreState) => unknown) => sel(instance.getSnapshot()),
-    actions: instance.actions,
-    instance,
   }
-}
-
-/**
- * Render once, let an in-flight gateway answer land, then render again — the
- * SSR twin of the browser's store-subscription re-render. The FIRST pass is
- * what issues the gateway call (the hook's own trigger), so a spec that uses
- * this helper exercises the real fetch path.
- * @param render - one synchronous render pass.
- * @returns the settled markup.
- */
-export async function settleRender(render: () => string): Promise<string> {
-  render()
-  await new Promise((resolve) => setTimeout(resolve, 0))
-  return render()
 }

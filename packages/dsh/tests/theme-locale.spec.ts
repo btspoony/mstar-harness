@@ -1,22 +1,43 @@
 import { describe, expect, it } from 'bun:test'
-import { createElement } from 'react'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { copyFor, en as uiEn, zh as uiZh } from '@mstar-harness/ui'
-import { PanelShell, productLocale } from '../src/client/panel/panel-shell.tsx'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { Context } from '@deepseek-ai/cordis'
+import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { clientExports } from './client-bundles.ts'
+import { en, NS, productLocale, zh, type PanelKey } from '../src/client/panel/locale.ts'
+import { buildIframeUrl, PanelShell, type PanelShellPhase } from '../src/client/panel/PanelView.tsx'
 import { createHostThemeFace, resolveScheme } from '../src/client/panel/theme.ts'
 
-const PKG_DIR = join(import.meta.dir, '..')
+type LocaleClientExports = typeof import('@deepseek-ai/dsh-client-locale/client')
+const { LocaleRuntime: LocaleRuntimeCtor } = clientExports('@deepseek-ai/dsh-client-locale') as unknown as
+  Pick<LocaleClientExports, 'LocaleRuntime'>
 
-function render(over: { scheme?: 'light' | 'dark' } = {}): string {
-  const { renderToStaticMarkup } = require('react-dom/server') as typeof import('react-dom/server')
+function localeOf(active: 'en' | 'zh'): LocaleRuntime {
+  const locale = new LocaleRuntimeCtor(new Context())
+  locale.register(NS, { zh, en })
+  locale.setLocale(active)
+  return locale
+}
+
+function render(
+  over: {
+    phase?: PanelShellPhase
+    theme?: 'light' | 'dark'
+    lang?: 'zh' | 'en'
+    locale?: 'en' | 'zh'
+  } = {},
+): string {
+  const locale = localeOf(over.locale ?? 'en')
+  const t = locale.bind(NS) as (key: PanelKey) => string
   return renderToStaticMarkup(
     createElement(PanelShell, {
-      destination: 'overview',
-      locale: 'en',
-      ...(over.scheme === undefined ? {} : { scheme: over.scheme }),
-      navLabel: 'Morning Star Workflow',
-      onSelect: () => {},
+      t: t as never,
+      phase: over.phase ?? { kind: 'loading' },
+      theme: over.theme ?? 'light',
+      lang: over.lang ?? 'en',
+      onRetry: () => {},
     }),
   )
 }
@@ -33,10 +54,28 @@ describe('locale bridge — one mapping, one dictionary', () => {
     expect(productLocale('')).toBe('en')
   })
 
-  it('the product copy comes from the shared dictionary for both locales', () => {
-    expect(copyFor('en').overview.pageTitle).toBe(uiEn.overview.pageTitle)
-    expect(copyFor('zh').overview.pageTitle).toBe(uiZh.overview.pageTitle)
-    expect(uiZh.overview.pageTitle).not.toBe(uiEn.overview.pageTitle)
+  it('declares the complete bilingual thin-shell dictionary', () => {
+    const expected: PanelKey[] = [
+      'view.mstar-workflow',
+      'guide.description',
+      'shell.loading',
+      'shell.ready',
+      'shell.unavailable.heading',
+      'shell.unavailable.hint',
+      'shell.unavailable.retry',
+      'shell.unavailable.popout',
+      'shell.unavailable.no-harness',
+      'shell.unavailable.invalid-origin',
+      'shell.unavailable.malformed-answer',
+      'shell.unavailable.start-failed',
+    ]
+    expect(Object.keys(en).sort()).toEqual([...expected].sort())
+    expect(Object.keys(zh).sort()).toEqual([...expected].sort())
+    for (const key of expected) {
+      expect(en[key].trim().length).toBeGreaterThan(0)
+      expect(zh[key].trim().length).toBeGreaterThan(0)
+      expect(zh[key]).not.toBe(en[key])
+    }
   })
 })
 
@@ -90,17 +129,36 @@ describe('theme bridge — resolve the scheme, never alias the palette', () => {
   })
 
   it('the shell applies the scheme as data-ms-theme, light by default', () => {
-    expect(render({ scheme: 'dark' })).toContain('data-ms-theme="dark"')
-    expect(render({ scheme: 'light' })).toContain('data-ms-theme="light"')
+    expect(render({ theme: 'dark' })).toContain('data-ms-theme="dark"')
+    expect(render({ theme: 'light' })).toContain('data-ms-theme="light"')
     expect(render()).toContain('data-ms-theme="light"')
+  })
+
+  it('buildIframeUrl preserves the token and existing query while setting theme, lang and full', () => {
+    const url = 'http://127.0.0.1:4321/?token=secret&packet=p1'
+    expect(buildIframeUrl(url, { theme: 'dark', lang: 'zh' })).toBe(
+      'http://127.0.0.1:4321/?token=secret&packet=p1&theme=dark&lang=zh',
+    )
+    expect(buildIframeUrl(url, { theme: 'light', lang: 'en', full: true })).toBe(
+      'http://127.0.0.1:4321/?token=secret&packet=p1&theme=light&lang=en&full=1',
+    )
+  })
+
+  it('theme and language switches update the iframe src without changing the mount URL', () => {
+    const phase: PanelShellPhase = { kind: 'ready', url: 'http://127.0.0.1:4321/?token=secret' }
+    const darkZh = render({ phase, theme: 'dark', lang: 'zh' })
+    const lightEn = render({ phase, theme: 'light', lang: 'en' })
+    expect(darkZh).toContain('token=secret&amp;theme=dark&amp;lang=zh')
+    expect(lightEn).toContain('token=secret&amp;theme=light&amp;lang=en')
+    expect(darkZh).not.toContain('theme=light')
   })
 
   it('no product component or stylesheet aliases the host palette', () => {
     const files = [
-      ...readdirSync(join(PKG_DIR, 'src/client/panel/')).filter((file) => file.endsWith('.css') || file.endsWith('.tsx') || file.endsWith('.ts')),
+      ...readdirSync(join(import.meta.dir, '..', 'src/client/panel')).filter((file) => file.endsWith('.css') || file.endsWith('.tsx') || file.endsWith('.ts')),
     ]
     for (const file of files) {
-      const text = readFileSync(join(PKG_DIR, 'src/client/panel', file), 'utf8')
+      const text = readFileSync(join(import.meta.dir, '..', 'src/client/panel', file), 'utf8')
       expect(text).not.toContain('--dsw-')
     }
   })

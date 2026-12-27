@@ -13,8 +13,8 @@
  * child (`ctx.inject(['typert'], …)`): a composition without a typert registry
  * simply has no `/api` endpoints, and the plugin's runtime keeps working.
  *
- * READ PATH: none. The panel's read is `mstar/panelSnapshot`
- * (`src/panel/panel-snapshot-endpoint.ts`), served by its own service under the
+ * READ PATH: none. The sidebar's thin mount is `mstar/viewMount`
+ * (`src/panel/view-mount-endpoint.ts`), served by its own service under the
  * same `mstar` wire namespace; this module's descriptor list carries that
  * invocation too (typert admits one contribution per `<package>#<face>`). What
  * remains HERE is the picker's durable WRITE — retiring the read did not retire
@@ -58,19 +58,12 @@ import {
   MSTAR_ENGINE_STATUS_NAMESPACE,
   MSTAR_SELECT_WORKFLOW_METHOD,
 } from './engine-status-wire.ts'
-// The panel's store-backed read joins THIS package's host contribution: typert
-// admits one contribution per `<package>#<face>`, so a second `register` from
-// the same package is refused. Its descriptor names its own service and the
-// shared `mstar` namespace, so nothing here changes for the two above.
+// The sidebar's view-mount descriptor joins THIS package's host contribution:
+// typert admits one contribution per `<package>#<face>`, so a second `register`
+// from the same package is refused. Its descriptor names its own service and
+// the shared `mstar` namespace, so nothing here changes for the picker above.
 // see packages/dsh/tests/engine-status-endpoint.spec.ts
-import {
-  mstarDashboardViewInvocation,
-  mstarMilestoneAddInvocation,
-  mstarMilestoneAssignInvocation,
-  mstarMilestoneRemoveInvocation,
-  mstarMilestoneUpdateInvocation,
-  mstarPanelSnapshotInvocation,
-} from './panel/panel-snapshot-endpoint.ts'
+import { mstarViewMountInvocation } from './panel/view-mount-endpoint.ts'
 
 const ENDPOINT_LOGGER = 'mstar-engine-status-endpoint'
 
@@ -249,15 +242,15 @@ export class MstarEngineStatusGateway extends TypertRemoteService {
 
 /**
  * The generated-style invocation descriptors for the shared `/api` gateway:
- * `/api/mstar/selectWorkflow` (the panel's durable pick) and the panel's
- * read `mstar/panelSnapshot` (contributed from `panel/panel-snapshot-endpoint.ts`).
+ * `/api/mstar/selectWorkflow` (the panel's durable pick) and the sidebar's
+ * `mstar/viewMount` (contributed from `panel/view-mount-endpoint.ts`).
  *
  * Registered EXPLICITLY (not through `@Remote` SRC markers): the host gateway
  * checks its own `ctx.typert.local` table FIRST, while SRC discovery reads a
  * module-private marker table that a locally-resolved plugin copy can never
  * share with the host installation.
  *
- * The panel's `mstar/panelSnapshot` descriptor rides this list (typert admits
+ * The sidebar's `mstar/viewMount` descriptor rides this list (typert admits
  * one contribution per package face) while its service stays separate.
  */
 export function mstarEngineStatusContribution(): TypertContribution {
@@ -280,18 +273,7 @@ export function mstarEngineStatusContribution(): TypertContribution {
         ],
         result: { mode: 'src-json' },
       },
-      mstarPanelSnapshotInvocation(),
-      // The per-view read: one invocation answers every engine dashboard view,
-      // so a screen reads its own view instead of receiving a polled envelope
-      // of five (see docs/knowledge/architecture-patterns/dsh-panel-store-backed-snapshot.md).
-      mstarDashboardViewInvocation(),
-      // The milestone write channel: one invocation per engine verb, on the
-      // same service and gateway (see
-      // docs/knowledge/architecture-patterns/dashboard-iteration-truth-and-write-channel.md).
-      mstarMilestoneAddInvocation(),
-      mstarMilestoneUpdateInvocation(),
-      mstarMilestoneAssignInvocation(),
-      mstarMilestoneRemoveInvocation(),
+      mstarViewMountInvocation(),
     ],
   }
 }

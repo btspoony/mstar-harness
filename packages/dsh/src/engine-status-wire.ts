@@ -15,7 +15,7 @@
  * CLIENT-SAFE BY CONSTRUCTION: no imports, no `node:` builtins, no side effects
  * — only string literals and types. The client bundle's purity gate rejects
  * non-inline-safe `@deepseek-ai/*` value imports; this module has nothing to
- * inline but the two constants.
+ * inline but the constants.
  *
  * see packages/dsh/tests/engine-status-wire.spec.ts
  * @module @mstar-harness/dsh/engine-status-wire
@@ -26,11 +26,11 @@ export const ENGINE_STATUS_CHANNEL = '/api'
 /**
  * Wire namespace of the plugin's invocations — the `mstar` family. The
  * engine-status service's cordis key mirrors it (it is the wire namespace's
- * service), while `mstar/panelSnapshot` is served from its own service key.
+ * service), while `mstar/viewMount` is served from its own service key.
  */
 export const MSTAR_ENGINE_STATUS_NAMESPACE = 'mstar'
 /**
- * Wire method of the panel's workflow-selection control → `/api/mstar/selectWorkflow`.
+ * Wire method of the panel's workflow-selection control -> `/api/mstar/selectWorkflow`.
  * A session-scoped UI control (never a model workflow-execution tool): the host
  * commits the pick durably, and the next panel read rebuilds its selection from
  * the acknowledged binding.
@@ -44,46 +44,12 @@ export const SELECT_WORKFLOW_ENDPOINT = `${MSTAR_ENGINE_STATUS_NAMESPACE}/${MSTA
  */
 export const MSTAR_CONTRIBUTING_PACKAGE = '@mstar-harness/dsh'
 /**
- * Wire namespace of the panel-snapshot read. The panel keeps the `mstar`
- * namespace (one plugin, one address family) while serving the snapshot from
- * its own host service, so the retired engine-status read path could not
- * withdraw it.
+ * Wire namespace of the sidebar's view-mount channel. It keeps the `mstar`
+ * namespace (one plugin, one address family) while being served from its own
+ * host service key.
  */
-export const MSTAR_PANEL_SNAPSHOT_NAMESPACE = 'mstar'
-/** Wire method of the store-backed panel read → `/api/mstar/panelSnapshot`. */
-export const MSTAR_PANEL_SNAPSHOT_METHOD = 'panelSnapshot'
-/**
- * The endpoint path the panel's one-shot digest read calls — on seat mount and
- * on an explicit `reload()` only; there is no poll timer behind it.
- */
-export const PANEL_SNAPSHOT_ENDPOINT = `${MSTAR_PANEL_SNAPSHOT_NAMESPACE}/${MSTAR_PANEL_SNAPSHOT_METHOD}`
-/**
- * Wire method of the per-view read → `/api/mstar/dashboardView`.
- *
- * One invocation answers the active collaboration `DashboardView` reads
- * (`overview`, `issues`, `milestones`, `issue-detail`, `issue-flow`, …),
- * exactly as `/api/<view>` answers the dashboard: the
- * screens read the same engine views through their own transport, and the
- * plugin re-reads no store state the dashboard cannot. It rides the SAME typert
- * contribution as `panelSnapshot` (one contribution per package face).
- */
-export const MSTAR_DASHBOARD_VIEW_METHOD = 'dashboardView'
-/** The endpoint path a screen calls for its own view (one request per read). */
-export const DASHBOARD_VIEW_ENDPOINT = `${MSTAR_PANEL_SNAPSHOT_NAMESPACE}/${MSTAR_DASHBOARD_VIEW_METHOD}`
-
-/**
- * Wire methods of the milestone write channel: one endpoint per engine verb,
- * riding the SAME typert service and namespace as the reads. `milestoneAssign`
- * covers unassign — the engine's `assignIssueMilestone` takes `milestoneId:
- * null` — and `milestoneRemove` calls the engine's own `removeMilestone`, whose
- * emptiness rule (`milestone.not-empty`) answers the attempt.
- */
-export const MSTAR_MILESTONE_ADD_METHOD = 'milestoneAdd'
-export const MSTAR_MILESTONE_UPDATE_METHOD = 'milestoneUpdate'
-export const MSTAR_MILESTONE_ASSIGN_METHOD = 'milestoneAssign'
-export const MSTAR_MILESTONE_REMOVE_METHOD = 'milestoneRemove'
-/** The endpoint paths the client calls for the milestone writes. */
-export const MILESTONE_ADD_ENDPOINT = `${MSTAR_PANEL_SNAPSHOT_NAMESPACE}/${MSTAR_MILESTONE_ADD_METHOD}`
-export const MILESTONE_UPDATE_ENDPOINT = `${MSTAR_PANEL_SNAPSHOT_NAMESPACE}/${MSTAR_MILESTONE_UPDATE_METHOD}`
-export const MILESTONE_ASSIGN_ENDPOINT = `${MSTAR_PANEL_SNAPSHOT_NAMESPACE}/${MSTAR_MILESTONE_ASSIGN_METHOD}`
-export const MILESTONE_REMOVE_ENDPOINT = `${MSTAR_PANEL_SNAPSHOT_NAMESPACE}/${MSTAR_MILESTONE_REMOVE_METHOD}`
+export const MSTAR_VIEW_MOUNT_NAMESPACE = 'mstar'
+/** Wire method that starts or reuses the embedded workbench -> `/api/mstar/viewMount`. */
+export const MSTAR_VIEW_MOUNT_METHOD = 'viewMount'
+/** The endpoint path the sidebar shell calls to obtain the workbench URL. */
+export const VIEW_MOUNT_ENDPOINT = `${MSTAR_VIEW_MOUNT_NAMESPACE}/${MSTAR_VIEW_MOUNT_METHOD}`

@@ -34,12 +34,10 @@ import {
   preStepCatalogListener,
   createCatalogInvalidation,
   DEFAULT_CATALOG_TTL_MS,
-  readCatalogPayload,
-  selectionHintFor,
 } from './gates/catalog.ts'
 import type { CatalogCacheEntry, EmissionDigest } from './gates/catalog.ts'
 import { installEngineStatusEndpoint } from './engine-status-endpoint.ts'
-import { installPanelSnapshotEndpoint } from './panel/panel-snapshot-endpoint.ts'
+import { installViewMountEndpoint } from './panel/view-mount-endpoint.ts'
 import { writeIntentListener, editIntentListener } from './gates/status.ts'
 import type { StatusGateAdvisory } from './gates/status.ts'
 import { skillWriteIntentListener } from './gates/skill-lint.ts'
@@ -555,22 +553,8 @@ export function apply(ctx: Context, config: Config): void {
     // A picker commit drops THIS session's cached catalog payload + digest so the next pre-step re-emits. see packages/dsh/README.md
     invalidateSelection: (harnessDir, sessionId) => catalogInvalidation.invalidateSession(harnessDir, sessionId),
   })
-  // Panel store-backed read — reuses the catalog reader; see docs/knowledge/architecture-patterns/dsh-panel-store-backed-snapshot.md.
-  installPanelSnapshotEndpoint(ctx, {
-    resolver,
-    bootHarnessDir,
-    readRetained: (harnessDir, sessionId, cwd) =>
-      readCatalogPayload(
-        ctx,
-        catalogCache,
-        catalogInvalidation,
-        harnessDir,
-        sessionId,
-        cwd,
-        selectionHintFor(harnessDir, { sessionId, cwd }),
-        ttlMs,
-      ),
-  })
+  // Sidebar thin mount — starts or reuses the embedded workbench listener; see packages/dsh/src/panel/view-mount-endpoint.ts.
+  installViewMountEndpoint(ctx, { resolver, bootHarnessDir })
 
   // The dsh-native tool surface — two tools, registered and HMR-disposed in
   // the module: `mstar_plan_bind` (producer of the dsh durable execution

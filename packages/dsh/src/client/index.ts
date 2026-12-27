@@ -1,21 +1,16 @@
 /**
- * Morning Star panel — dsh client plugin entry (see packages/dsh/src/panel/panel-snapshot-endpoint.ts):
+ * Morning Star panel — dsh client plugin entry (see packages/dsh/src/panel/view-mount-endpoint.ts):
  * `inject` (cordis service waits) + `apply(ctx: ClientContext)`.
  *
- * On apply: creates the store-backed panel snapshot client over the client `connection` service
- * (the panel's data path is the host's shared `/api` typert gateway: per-view reads plus the
- * bounded milestone write channel), registers the
- * `mstar-panel` dictionaries, registers the panel as a right-Sidebar page tab type
- * (`ctx.sidebarRightTabs.register`, `kind: 'mstar-workflow'`, one guide
- * capsule at order 20), then waits for the ui-sidebar-right seat
- * declarations and registers the panel body and its chip title as keyed
- * entries under the definition's `id` — the two-stage seat contract. The old
- * conversation-area view-tab registration is gone: the sidebar tab REPLACES
- * the conversation-area tab (a migration, not a second surface).
+ * On apply: registers the `mstar-panel` dictionaries, registers the panel as a
+ * right-Sidebar page tab type (`ctx.sidebarRightTabs.register`, `kind:
+ * 'mstar-workflow'`, one guide capsule at order 20), then waits for the
+ * ui-sidebar-right seat declarations and registers the thin iframe shell and
+ * its chip title as keyed entries under the definition's `id` — the two-stage
+ * seat contract. The shell asks the host's `mstar/viewMount` endpoint for the
+ * embedded workbench URL and renders it in an iframe.
  *
- * The client is created ONCE per apply and disposed with the fiber, so a
- * reloaded plugin starts from a clean snapshot cache. Every registration
- * sits in its own `ctx.effect` so unload disposes it.
+ * Every registration sits in its own `ctx.effect` so unload disposes it.
  */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
@@ -25,27 +20,24 @@ import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { MSTAR_PANEL_ID, mstarPanelDefinition } from './panel/definition.ts'
-import { MstarPanelSnapshotClient, type MstarPanelSnapshotConnection } from './panel/panel-snapshot-client.ts'
 import { MstarPanelTitle } from './panel/MstarPanelTitle.tsx'
 import { createHostThemeFace } from './panel/theme.ts'
 import { en, NS, zh } from './panel/locale.ts'
-import { createPanelStore } from './panel/panel-store.ts'
 import { PanelView } from './panel/PanelView.tsx'
+import type { MstarViewMountConnection } from './panel/view-mount-client.ts'
 
 /**
  * Cordis service faces the plugin waits for (spec §4.4: slots + sessions +
  * locale + the wire + the tab-type registry). `sessions` is load-bearing as
- * the session standard scope's wait and `connection` carries the
- * engine-status transport; `sidebarRightTabs` is the registry `apply`
- * registers the page tab type into; `layout` is the panel-selection face the
- * panel's own surfaces drive (a cordis service, so it is declared here before
- * any selection can be reached).
+ * the session standard scope's wait and `connection` carries the wire
+ * transport; `sidebarRightTabs` is the registry `apply` registers the page tab
+ * type into; `theme` feeds the host theme face the shell passes to the iframe.
  */
 export const inject = ['slots', 'sessions', 'locale', 'connection', 'sidebarRightTabs', 'theme']
 
 export function apply(ctx: ClientContext): void {
-  const connection = (ctx as unknown as { connection?: MstarPanelSnapshotConnection }).connection
-  const panelSnapshot = new MstarPanelSnapshotClient(connection)
+  // The connection service is injected by the host row; its structural face is declared in view-mount-client.ts.
+  const connection = Reflect.get(ctx, 'connection') as MstarViewMountConnection | undefined
   const theme = createHostThemeFace(ctx.theme, (listener) => ctx.on('theme/change', listener))
   ctx.effect(() => () => theme.dispose(), 'ui-mstar-panel: theme bridge')
   const themeFace = theme.face
@@ -57,17 +49,15 @@ export function apply(ctx: ClientContext): void {
   )
   // ONE entry: the session's right-pane tab — no global panel row (per-repository state).
   // see docs/knowledge/architecture-patterns/dsh-right-sidebar-seat-migration.md
-  const panelStore = createPanelStore()
   ctx.effect(
     () => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
       name: 'sidebar.right.pane.tab',
       key: MSTAR_PANEL_ID,
       locale: NS,
-      store: panelStore,
     }, (props: Parameters<typeof PanelView>[0]) =>
       PanelView({
         ...props,
-        panelSnapshot,
+        connection,
         localeFace: ctx.locale,
         themeFace,
       }))),

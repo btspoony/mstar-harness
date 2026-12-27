@@ -1,103 +1,118 @@
 /*
- * Host-seat layout ONLY (plan dsh-panel-unification Task 2).
- *
- * The product brings its own styles: `@mstar-harness/ui` ships the tokens, the
- * base layer and every component/screen module, and this file may not restate
- * any of them. What is left is the geometry only this seat knows — the column,
- * the nav band and the one scroll area — expressed with the shared spacing
- * tokens so the seam lines up with the product without inventing a scale.
+ * Thin iframe shell styles: the workbench brings its own design tokens and
+ * screens inside the iframe; this seat only owns the frame geometry and the
+ * loading / recovery card around it. Uses optional --ms-* fallbacks so the
+ * shell matches the host palette when present and stays readable when not.
  */
 
-/* The pane body's column: nav on top, one product scroller below, host height. */
 .root {
   display: flex;
   flex-direction: column;
-  /* The host hands this seat a pane of fixed height. `height: 100%` fills it, but
-   * anything the seat adds above the scroller (the nav's top gutter) would then
-   * paint outside the pane and over the host's tab strip unless the column is
-   * clipped. `min-height: 0` lets the child scroller shrink; `overflow: hidden`
-   * keeps every pixel inside the pane the host allotted. */
+  width: 100%;
   height: 100%;
   min-height: 0;
-  padding-block-start: 8px;
-  overflow: hidden;
+  background: var(--ms-bg, transparent);
+  color: var(--ms-fg, inherit);
 }
 
-/* The product shell's column (nav band + one scroller), shared by both seats.
- *
- * Two containers, two jobs, no overlap:
- *  - this wrapper gives the HOST band (nav, tab strip) the pane's width, so the
- *    shared nav's own narrow rules fire against the seat, not the window;
- *  - the product scroller below carries `.ms-container`, which is the container
- *    the shared screens query.
- * Both are unnamed in their queries: a CSS-module bundler hashes a named query's
- * prelude, so a name never matches what `base.css` declared. */
-.shell {
+.bar {
   display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  container-type: inline-size;
-  container-name: pane;
-}
-
-/* The shared nav's band: content height, never a scroller.
- * The prototype's pane head puts breathing room above the destinations
- * (`design-v1.html` `.dsh-page-title { padding: 10px 20px 0 }`); without it the
- * rows sit flush against the host's tab strip. */
-.nav {
+  justify-content: flex-end;
+  align-items: center;
+  padding: 6px 10px;
   flex: 0 0 auto;
-  padding-block-start: var(--ms-space-3);
 }
 
-/* The product's ONLY scroller in this seat; the host owns the outer height. */
-.scroll {
+.popout {
+  font-size: 12px;
+  line-height: 1.4;
+  color: inherit;
+  text-decoration: none;
+  opacity: 0.8;
+}
+
+.popout:hover {
+  opacity: 1;
+  text-decoration: underline;
+}
+
+.frame {
   flex: 1 1 auto;
+  width: 100%;
   min-height: 0;
-  overflow-y: auto;
+  border: 0;
+  background: transparent;
 }
 
-/* Transport states before any product screen exists (waiting/loading/…). */
 .state {
+  margin: 0;
+  padding: 16px;
+  font-size: 13px;
+  line-height: 1.5;
+  opacity: 0.75;
+}
+
+.card {
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-2);
-  padding: var(--ms-space-3);
+  gap: 8px;
+  margin: 16px;
+  padding: 16px;
+  border: 1px solid var(--ms-border, rgba(127, 127, 127, 0.25));
+  border-radius: var(--ms-radius-md, 8px);
+  background: var(--ms-surface, transparent);
+}
+
+.heading {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.reason {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .hint {
-  font-size: var(--ms-fs-12);
-  line-height: var(--ms-lh-12);
-  opacity: 0.7;
-}
-
-/* The main-area seat: the host owns the area, this wrapper only fills it. */
-.main {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-}
-
-/* A destination's own read state (before its screen can render). */
-.destinationState {
   margin: 0;
-  padding: var(--ms-space-3);
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 0.8;
 }
 
-/* The pick's own state line (the only write in the product). */
-.pickState {
+.recovery {
   margin: 0;
-  padding: var(--ms-space-2) var(--ms-space-3);
-  font-size: var(--ms-fs-12);
-  line-height: var(--ms-lh-12);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
-/* A truncated page's disclosure (the screen keeps its own; this is the host's
- * line for a list whose screen has no truncation member yet). */
-.truncated {
-  margin: 0;
-  padding: var(--ms-space-2) var(--ms-space-3);
-  font-size: var(--ms-fs-12);
-  line-height: var(--ms-lh-12);
+.command {
+  display: block;
+  padding: 8px 10px;
+  border-radius: var(--ms-radius-sm, 6px);
+  background: var(--ms-code-bg, rgba(127, 127, 127, 0.12));
+  font-family: var(--ms-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.retry {
+  align-self: flex-start;
+  padding: 6px 12px;
+  border: 1px solid var(--ms-border, rgba(127, 127, 127, 0.35));
+  border-radius: var(--ms-radius-sm, 6px);
+  background: var(--ms-surface-raised, transparent);
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.retry:hover {
+  background: var(--ms-hover, rgba(127, 127, 127, 0.12));
 }
