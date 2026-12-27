@@ -626,7 +626,7 @@ npx @mstar-harness/cli host plugin --root ~/.mstar/harness
 
 ### Readiness report and flags
 
-Every run prints one JSON readiness report with `level`, `ready`, `repoRoot`, `hosts` (detected host list and per-host detection records), `hooks` (hook status plus the action taken), `skills` (`level` and the sorted `exposed` skill names for that level), and a `checks` array whose entries carry `status` (`pass`, `fail`, or `missing`), `detail`, and `nextStep`. The checks cover:
+Every run that reaches the readiness report prints one JSON readiness report with `level`, `ready`, `repoRoot`, `hosts` (detected host list and per-host detection records), `hooks` (hook status plus the action taken), `skills` (`level` and the sorted `exposed` skill names for that level), and a `checks` array whose entries carry `status` (`pass`, `fail`, or `missing`), `detail`, and `nextStep`. The checks cover:
 
 - **Git root** (`git-root`): resolves the repository root with Git. Outside a Git repository, readiness is not complete and the remaining repository checks report `missing` with creation steps.
 - **Detected hosts** (`hosts`): probes host binaries and host markers in the repository and home directory. Under `--level full` an extra `host` check also requires at least one supported host to be detected for `ready` to be `true`; under default `core` detection is reported without gating readiness on it.
@@ -638,13 +638,15 @@ By default, running `@mstar-harness/cli setup` without flags installs the Git ho
 
 | Flag | Behavior |
 | --- | --- |
-| `--level core\|full` | Readiness and skill-report level, default `core`. Selects the 18 `core` skills or all 46 catalog skills in `skills.exposed`; `full` also adds the supported-host readiness check. Invalid values exit with code `2`. |
+| `--level core\|full` | Readiness and skill-report level, default `core`. Selects the 18 `core` skills or all 46 catalog skills in `skills.exposed`; `full` also adds the supported-host readiness check. It does not change which skills a host loads. Invalid values exit with code `2`. |
 | `--hooks` | Install the repo-local Git hooks into `.mstar/hooks` (already the default write behavior). |
 | `--no-hooks` | Do not install or change Git hooks. Report readiness and current hook status only. |
 | `--check` | Read-only readiness and hook status check. Writes no hooks and changes no Git config; emits deterministic JSON and exits `1` when `ready` is `false` or a hook error occurred. |
 | `--ci` | Read-only CI readiness check with the same write-free and exit-`1` behavior as `--check`. |
 | `--dry-run` | Preview install or uninstall hook actions (`would-install` / `would-uninstall`) and readiness without writing hooks or Git config. Exits `0` unless a hook preview error occurred, unless combined with `--check` or `--ci`. |
 | `--uninstall-hooks` | Remove mstar-owned hook scripts and the hook state file from `.mstar/hooks/`, then restore the previous repo-local `core.hooksPath` or unset the repo-local override so an earlier global or default hooks directory applies again. Leave unowned files alone. |
+
+Real hook install and uninstall failures (without `--dry-run`, `--check`, or `--ci`) throw instead of setting `hooks.error`. The CLI prints `Setup failed: <message>` to stderr and exits with code `1`, with no JSON readiness report on stdout. Only `--dry-run` and the read-only `--check` and `--ci` paths catch hook errors into `hooks.error` in the JSON report. A report with `hooks.error` exits `1`; `--check` and `--ci` also exit `1` when `ready` is `false`.
 
 ### Git hooks behavior, chaining, and escapes
 
