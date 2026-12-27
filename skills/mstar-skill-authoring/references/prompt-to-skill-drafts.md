@@ -10,7 +10,7 @@ Use this method when repeated operator prompts may contain a reusable expert pro
 ## Operator Workflow
 
 1. Select representative samples exposing the procedure, decisions, constraints, and recovery paths. Export host samples to local Markdown/text or JSONL first; each JSONL line carries the prompt in a `prompt`, `text`, or `content` string field.
-2. Review those files for credentials and personal paths, then generate from those explicit paths only. Inputs are limited to Markdown/text and host-exported JSONL; host directories such as `~/.omp` and `~/.gemini` are not scan sources.
+2. Review those files for credentials and personal paths, then generate from those explicit paths only. Inputs are limited to Markdown/text and host-exported JSONL; host-private transcript directories are not scan sources.
 
    ```sh
    mstar skill-draft generate --name <slug> --input <file> [--input <file>...] [--date <YYYY-MM-DD>] [--overwrite]
