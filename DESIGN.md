@@ -322,7 +322,7 @@ rules that use them.
 
 | Constant | Value | What changes below it |
 | --- | --- | --- |
-| `reflow-2col` | **900px** | Two-column detail compositions fold to one column; the overview's `1.85fr : 1fr` grid folds into the sidebar's single run, and the wide-only list columns (the milestone) appear above it |
+| `reflow-2col` | **900px** | Two-column detail compositions fold to one column (`.ev-pair`, `.evid-grid`, and the `doc-p1`/`doc-p2`/`compare` `.proto-grid-surface` layouts) and `.doc-toc` hides |
 | `reflow-table` | **620px** | Table columns collapse into a two-line row: primary cell on line 1, secondary facts as inline meta on line 2. Filters wrap to full-width fields |
 | `reflow-stack` | **480px** | Chrome stacks, navigation wraps, panel heads stack |
 | `table-floor` | **300px** | Below this a table scrolls inside its own labelled container, never the page |
@@ -419,16 +419,19 @@ a squeezed head set a two-glyph title as one glyph per line (measured: a 30.4px,
   the floor, 360px at 400px, 580px at 620px), the smallest title box is still a readable
   measure; the gate asserts a floor of 120px on it.
 
-- **The Overview has two forms, and the wide one is two columns.** Above 900px of container it
-  is the prototype's grid, `minmax(0, 1.85fr) minmax(0, 1fr)` (`prototype.html:317-318`, measured
-  898/486 at a 1400px content width): the issue-flow trend on the left, open residual issues
-  then milestones on the right. Below the floor it is the sidebar's single run in the same
-  reading order, where each card is full width (694px in the prototype's 720px shell; 680px in
-  the product's, after its own 20px gutters).
+- **The prototype's Overview is two columns above 900px; the product does not render it.** Above
+  900px of container the prototype's Overview screen uses `minmax(0, 1.85fr) minmax(0, 1fr)`
+  (`prototype.html:317-318`, measured 898/486 at a 1400px content width): the issue-flow trend
+  on the left, open residual issues then milestones on the right. Below the floor it is the
+  sidebar's single run in the same reading order, where each card is full width (694px in the
+  prototype's 720px shell; 680px in the product's, after its own 20px gutters). The current
+  `mstar view` serves only the `Issues` and `Milestones` collaboration panels; the engine
+  `overview` and `issue-flow` reads are engine API reads, not serve routes, so the Overview
+  rules below describe the prototype and the engine read, not a live screen.
   Reading the sidebar presentation alone is how this became one column: the prototype folds
   nothing, and its narrow form is a different *presentation*, not a breakpoint of the same one.
 
-- **The trend is the read's, and it degrades through the shared arms.** The issue-flow card draws
+- **The trend is the read's, and it degrades through the shared arms.** The prototype's issue-flow card draws
   two cumulative step lines from `overview.issueFlow` — captured solid, retired dashed, so
   greyscale keeps the distinction — with first/middle/last date labels, the legend's two open
   counts, and the dated-history gap note. Nothing is recomputed in the view layer. Fewer than
