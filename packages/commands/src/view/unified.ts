@@ -79,20 +79,27 @@ export function parseFrameAncestors(raw: string): FrameAncestorsResult {
   return { ok: true, value: tokens.join(" ") };
 }
 
-/** Cross-site ancestors cannot send the SameSite=Lax session cookie; only same-site http origins can authenticate. */
-export function isSameSiteFrameAncestor(workbenchHost: string, origin: string): boolean {
-  let parsed: URL;
+/** Cross-site ancestors cannot send the SameSite=Lax session cookie; only same-site origins can authenticate. */
+export function isSameSiteOriginPair(workbenchOrigin: string, ancestorOrigin: string): boolean {
+  let workbench: URL;
+  let ancestor: URL;
   try {
-    parsed = new URL(origin);
+    workbench = new URL(workbenchOrigin);
+    ancestor = new URL(ancestorOrigin);
   } catch {
     return false;
   }
-  if (parsed.protocol !== "http:") return false;
-  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  const bind = workbenchHost.replace(/^\[|\]$/g, "").toLowerCase();
+  if (workbench.protocol !== ancestor.protocol) return false;
+  const host = ancestor.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const bind = workbench.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (host === bind) return true;
   const loopback: Record<string, true> = { localhost: true, "127.0.0.1": true, "::1": true };
   return loopback[host] === true && loopback[bind] === true;
+}
+
+export function isSameSiteFrameAncestor(workbenchHost: string, origin: string): boolean {
+  const hostPart = workbenchHost.includes(":") && !workbenchHost.startsWith("[") ? `[${workbenchHost}]` : workbenchHost;
+  return isSameSiteOriginPair(`http://${hostPart}`, origin);
 }
 
 export type OpenedArtifactBundle = {

@@ -32,6 +32,7 @@ import {
   BUNDLE_SCOPE_CONFLICT_MESSAGE,
   BUNDLE_SCOPE_CONFLICT_RECOVERY,
   isSameSiteFrameAncestor,
+  isSameSiteOriginPair,
   openArtifactBundle,
   parseFrameAncestors,
   probeCollaboration,
@@ -913,6 +914,7 @@ function createViewHandler(
       }
       const full = url.searchParams.get("full") === "1";
       const scopeLocked = url.searchParams.get("scope") === "locked";
+      if (sendCrossSiteFrameAncestorsRefusal(ctx, pathname)) return;
       sendText(
         res,
         200,
@@ -970,6 +972,7 @@ function createViewHandler(
         return;
       }
       const full = url.searchParams.get("full") === "1";
+      if (sendCrossSiteFrameAncestorsRefusal(ctx, pathname)) return;
       sendText(
         res,
         200,
@@ -1190,6 +1193,31 @@ function assertSameSiteFrameAncestors(frameAncestors: string, bindHost: string):
   }
 }
 
+function requestFrameAncestorsCrossSite(frameAncestors: string, workbenchOrigin: string): string | undefined {
+  for (const token of frameAncestors.split(" ")) {
+    if (token === "'self'" || token === "'none'") continue;
+    if (!isSameSiteOriginPair(workbenchOrigin, token)) return token;
+  }
+  return undefined;
+}
+
+function sendCrossSiteFrameAncestorsRefusal(ctx: RequestContext, pathname: string): boolean {
+  const workbenchOrigin = expectedOrigin(ctx);
+  const crossSite = requestFrameAncestorsCrossSite(ctx.frameAncestors, workbenchOrigin);
+  if (crossSite === undefined) return false;
+  sendRefusal(
+    ctx.res,
+    makeRefusal(
+      403,
+      "view.frame-ancestors-cross-site",
+      pathname,
+      `frame-ancestors origin ${crossSite} is cross-site to ${workbenchOrigin} and cannot authenticate with the SameSite=Lax session cookie`,
+      CROSS_SITE_FRAME_ANCESTORS_RECOVERY,
+    ),
+  );
+  return true;
+}
+
 /** Start the standalone review workbench HTTP server on the requested bind address. */
 export async function startView(options: StartViewOptions = {}): Promise<RunningView> {
   const harnessDir = (options.harnessDir !== undefined ? resolve(options.harnessDir) : resolveHarnessDir(process.cwd())) ?? undefined;
@@ -1218,7 +1246,7 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
     const bind = resolveBindAddress(options.bind, networkInterfaces());
     if (!bind.ok) throw new Error(`${bind.reason}; ${bind.recovery}`);
     const bindHost = bind.host;
-    assertSameSiteFrameAncestors(frameAncestors, bindHost);
+    if (options.trustProxy !== true) assertSameSiteFrameAncestors(frameAncestors, bindHost);
     const resolvedBundlePath = options.bundle !== undefined ? resolve(options.bundle) : undefined;
     bundle = resolvedBundlePath !== undefined ? openArtifactBundle(resolvedBundlePath) : undefined;
     const bundleName = resolvedBundlePath !== undefined ? basename(resolvedBundlePath) : undefined;

@@ -366,6 +366,56 @@ describe("embed shell and frame-ancestors CSP", () => {
     expect(sandboxCsp).not.toContain("frame-ancestors 'none'");
   });
 
+  test("trust-proxy validates explicit frame-ancestors against the forwarded public origin", async () => {
+    const view = await startView({
+      harnessDir: makeHarness(),
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+      embed: "panel",
+      trustProxy: true,
+      frameAncestors: ["https://review.example.com"],
+    });
+    running.push(view);
+    const parsed = new URL(view.url);
+    const host = `127.0.0.1:${view.port}`;
+    const exchange = await request(view.port, {
+      path: `${parsed.pathname}${parsed.search}`,
+      headers: { host },
+    });
+    const cookie = cookieFor(exchange.headers["set-cookie"]);
+    const shell = await request(view.port, {
+      path: exchange.headers.location ?? "/",
+      headers: { host, cookie, "x-forwarded-host": "review.example.com", "x-forwarded-proto": "https" },
+    });
+    expect(shell.status).toBe(200);
+    expect(String(shell.headers["content-security-policy"])).toContain("frame-ancestors https://review.example.com");
+
+    const crossSite = await startView({
+      harnessDir: makeHarness(),
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+      embed: "panel",
+      trustProxy: true,
+      frameAncestors: ["https://other.example.com"],
+    });
+    running.push(crossSite);
+    const crossParsed = new URL(crossSite.url);
+    const crossHost = `127.0.0.1:${crossSite.port}`;
+    const crossExchange = await request(crossSite.port, {
+      path: `${crossParsed.pathname}${crossParsed.search}`,
+      headers: { host: crossHost },
+    });
+    const crossCookie = cookieFor(crossExchange.headers["set-cookie"]);
+    const refused = await request(crossSite.port, {
+      path: crossExchange.headers.location ?? "/",
+      headers: { host: crossHost, cookie: crossCookie, "x-forwarded-host": "review.example.com", "x-forwarded-proto": "https" },
+    });
+    expect(refused.status).toBe(403);
+    expect(field(parseJson(refused.body).refusal, "code")).toBe("view.frame-ancestors-cross-site");
+  });
+
   test("refuses cross-site frame-ancestors origins with same-site recovery", async () => {
     const error = await startViewError({
       harnessDir: makeHarness(),
