@@ -360,7 +360,7 @@ agent-flow 账本位于现有 control-root `store.db` 的 host 域，不再使�
 
 **挂载顺序说明。** 消费者只在 apply 时 `sessions` 服务可用时激活——**dsh-session 行必须先于 mstar 行挂载**（标准 `web` profile 顺序即如此）。dsh-session 后于插件挂载（或缺失）的组合**静默**降级：一条 debug 日志（`sessions service absent — workflow-ledger consumer disabled`）且不记录任何行——绝不是错误，绝不是运行损坏。
 
-**面板可见性。** dsh 侧栏面板就是上文的薄 iframe 壳，自身不渲染任何账本界面。账本事件与 workflow 行存储在 `store.db` 中，并通过 `mstar-engine` 的 payload-only `agentFlow` 投影提供给模型步骤（它们从不向模型 delta 行追加文字）。人工查看经由内嵌的 `mstar view` 工作台完成。
+**面板可见性。** dsh 侧栏面板就是上文的薄 iframe 壳，自身不渲染任何账本界面。账本事件与 workflow 行存储在 `store.db` 中，并通过 `mstar-engine` 的 payload-only `agentFlow` 投影提供给模型步骤（它们从不向模型 delta 行追加文字）。
 
 **维护者视角。** 改变账本形态（事件 schema、边界、settle 接缝）必须同步更新生产者与 payload 投影：`gates/agent-flow.ts`（记录 / 读取 / settle / catalog 关联监听器）和 `gates/catalog.ts`（`agentFlow` payload 视图与持久化/发射键）。侧栏壳自身不增加本地投影，只内嵌 `mstar view` 工作台。
 

@@ -648,7 +648,7 @@ By default, running `@mstar-harness/cli setup` without flags installs the Git ho
 
 ### Git hooks behavior, chaining, and escapes
 
-Hooks are host-agnostic POSIX shell scripts: Git runs them on `git commit` and `git push` regardless of which agent host (if any) drives the repository. Install writes executable `pre-commit` and `pre-push` scripts into `.mstar/hooks/` for every worktree of the repository and sets repository-local `core.hooksPath` to `.mstar/hooks`. A global `core.hooksPath` pointing at an mstar `.mstar/hooks` directory is refused, and symlinked hook directories, state files, or script destinations are refused rather than followed.
+Hooks are host-agnostic POSIX shell scripts: Git runs them on `git commit` and `git push` regardless of which agent host (if any) drives the repository. Install writes executable `pre-commit` and `pre-push` scripts into `.mstar/hooks/` for every worktree of the repository and sets repository-local `core.hooksPath` to `.mstar/hooks`. Symlinked hook directories, state files, and script destinations are refused rather than followed on install and uninstall. `--uninstall-hooks` refuses when global `core.hooksPath` resolves to `.mstar/hooks` because uninstall never modifies global Git config. Install records and chains a custom global `core.hooksPath` instead of refusing it.
 
 - **`pre-commit`** blocks two classes and prints a recovery line for each refusal:
   - A commit directly on the default branch (branch of `refs/remotes/origin/HEAD` when set, else `main` if current or present, else `master` if current or present, else `main`). Override for one commit with `MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1`.
