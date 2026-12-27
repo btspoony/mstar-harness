@@ -35,7 +35,7 @@ import type {
   ReadEnvelope,
 } from "./store-read.js";
 
-const ROOT = mkdtempSync(join(tmpdir(), "mstar-dashboard-view-"));
+const ROOT = mkdtempSync(join(tmpdir(), "mstar-collaboration-view-"));
 const TEST_HOME = join(ROOT, "home");
 mkdirSync(TEST_HOME, { recursive: true });
 let homeSpy: { mockRestore(): void } | undefined;

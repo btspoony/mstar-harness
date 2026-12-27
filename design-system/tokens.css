@@ -12,9 +12,8 @@
  * hosts consume this file unchanged.
  *
  * Shape of this file: typography → spacing → shape → colour roles → dark.
- * One declaration per line: the token contract test parses them line-wise
- * (`packages/ui/src/styles/tokens.test.ts`).
- * see packages/ui/README.md
+ * One declaration per line: the web-view tests parse the token contract line-wise.
+ * see design-system/README.md
  */
 
 :root {

@@ -849,7 +849,7 @@ describe("planQualityBar", () => {
     expect(planQualityBar(`${VALID_PLAN_FENCE}# Plan\n\n- [ ] Rewrite prose.\n`).violations).toEqual([]);
     expect(planQualityBar(`${VALID_PLAN_FENCE}**Files:**\n- Modify: \`scripts/lint-refusal-quality.ts\`\n\n- [ ] Scoped-check: \`bun run lint:refusal-quality\` exits 0.\n`).violations).toEqual([]);
     expect(codes(planQualityBar(`${VALID_PLAN_FENCE}**Files:**\n- Modify: \`scripts/rule-duplication.ts\`\n\nGlobal constraint: \`bun test scripts/rule-duplication.test.ts\` exists.\n`))).toEqual(["lint.plan-quality.verification-set"]);
-    expect(planQualityBar(`${VALID_PLAN_FENCE}**Files:**\n- Modify: \`packages/ui/scripts/declaration-diff.ts\`, \`packages/judgment/scripts/evaluate.ts\`\n\n- [ ] Run: \`bun test packages/ui/test/declaration-diff.test.ts\`\n`).violations).toEqual([]);
+    expect(planQualityBar(`${VALID_PLAN_FENCE}**Files:**\n- Modify: \`packages/omp/scripts/declaration-diff.ts\`, \`packages/judgment/scripts/evaluate.ts\`\n\n- [ ] Run: \`bun test packages/omp/test/declaration-diff.test.ts\`\n`).violations).toEqual([]);
     expect(planQualityBar(`${VALID_PLAN_FENCE}**Files:**\n- Modify: only the paths \`bun run release:prepare -- --minor\` rewrites under \`.changes/archive/\`\n\n- [ ] Run: \`bun run release:validate\` once.\n`).violations).toEqual([]);
     expect(planQualityBar(`${VALID_PLAN_FENCE}**Files:**\n- Modify: \`scripts/adr-check.ts\`\n\n- [ ] Run: \`bun test packages/engine/test/lint.test.ts\`\n`).violations[0]!.message).toContain("bun test scripts/adr-check.test.ts");
     expect(planQualityBar(`${VALID_PLAN_FENCE}# Plan\n\n\`\`\`markdown\n- Modify: \`skills/example/SKILL.md\`\n\`\`\`\n`).violations).toEqual([]);
