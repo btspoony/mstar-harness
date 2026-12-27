@@ -5,44 +5,44 @@ description: "QC orchestration: review-seat selection, seat identity gate, conso
 
 ## Load order（必读顺序）
 
-Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. Checkout/dispatch → `mstar-branch-worktree` + `mstar-dispatch-gates`; layer boundaries → `references/review-responsibility-boundaries.md`; leaf QC → `mstar-roles/references/qc-specialist/`; L4 → `skills/pm/references/acceptance.md`.
+Read `mstar-harness-core` first on a `lead` startup or `standard`-preset load; `direct` takes Mode/Authority/Evidence from `drt` § Direct protocol. Checkout/dispatch → `mstar-branch-worktree` + `mstar-dispatch-gates`; layer boundaries → `references/review-responsibility-boundaries.md`; leaf QC → `mstar-roles/references/qc-specialist/`; L4 → `skills/pm/references/acceptance.md`.
 
 # Morning Star QC Orchestration（PM · 编排层）
 
 ## L3 是什么（派发前对齐）
 
-- Plan QC seats are **reviewers**: assigned changed **diff / logic / risk** lenses and directly affected interfaces — same family as PR review, not a parallel PM Acceptance test lane.
+- Plan QC seats are **reviewers**: assigned changed **diff / logic / risk** lenses and affected interfaces — PR-review family, not a parallel PM Acceptance test lane.
 - QC does not run suites/builds/lints on shared cwd: contention causes peer `Blocked` and collapses L3 into L4.
 - Runtime proof → implementer/CI/ops evidence consumed by PM Acceptance. `full dual-review` describes seats, not scope; QC neither broadens exploration nor repeats unchanged L2 evidence → **`mstar-harness-core`** § 定向执行与验证边界.
 - Logs inform code/coverage review; integrity alone is not acceptance → `mstar-sdd/references/file-handoffs.md` § Optional retained output.
 
 ## 分派时机（与 plan / batch 对齐）
 
-- **`mstar-core` default:** bounded single-issue / single-module low-risk fix → fast read-only independent `verifier` → PM Acceptance; expanded plans keep full QC per `mstar review seats` below → `skills/pm/references/routing-and-dev-allocation.md` § Verification Tier.
+- **`mstar-core` default:** bounded single-issue / single-module low-risk fix → Goal Contract + locked failing contract test + fast read-only independent `verifier` → PM Acceptance; no mandatory blocking dual-seat QC. Multi-task / cross-domain / high-risk / security-sensitive plans retain full dual-seat QC: `qc-specialist` + `qc-specialist-2` via `mstar review seats --dual "<owner>: <reason>"`. Other/PR-bot flows follow seat rules → `skills/pm/references/routing-and-dev-allocation.md` § Verification Tier.
 
-- **`Execution mode: sdd`**：全部 task 后选席（`mstar verify` 行为盲审，L2 `code-reviewer` opt-in，L3 `mstar review seats` 集成审查）。`--pr-bot` + `risks: []` 选 0 席；具名 risk 追加 lens（1–2 席）；否则默认 `qc-specialist` → `qc1.md`，Seat-2 risk（含 `concurrency`）追加 `qc-specialist-2`；`--dual "<owner>: <reason>"` 强制两席。非空选择写 `{SDD_DIR}/review/qc-consolidated.md` + 主 plan summary。
+- **`Execution mode: sdd`**：全部 task 后选席（`mstar verify` 行为盲审，L2 `code-reviewer` opt-in，L3 `mstar review seats`）。Expanded plans MUST run `mstar review seats --dual "<owner>: <reason>"` → `qc-specialist` + `qc-specialist-2`。其他流：`--pr-bot` + `risks: []` 选 0 席；具名 risk 追加 lens（1–2 席）；否则默认 `qc-specialist`；`--dual` 强制两席。非空选择写 `{SDD_DIR}/review/qc-consolidated.md` + 主 plan summary。
 - **`Execution mode: inline`**：单席 `qc-specialist`（N=1）→ `{SDD_DIR}/review/qc.md` + `qc-consolidated.md`，或按 hotfix 路由跳过；`QC report path` 由 Assignment 具名指定（`N/A` 仅限显式 conversation-only review），coordinator 不代写报告。
-- **After `Request Changes` (default)**：targeted re-review 只派 raised blocking findings 的席位（N = 1–2），各席在当前波次报告的 `## Revalidation` 原位更新（首波 `qcN.md`，full dual 新波次后为 `qcN-rev2.md`），不另开波次。命名 → `mstar-artifacts/references/plan-files-and-reports.md` § QC 触发时机。
-- **Dual re-review**（仅显式 `--dual` override）：仅当两席都有受影响 findings；`QC re-review: full dual-review` 只表示席位数，不扩大范围，并用新波次文件名（`qcN-rev2.md`、`qc-consolidated-rev2.md`）保留首波。
+- **After `Request Changes` (default)**：targeted re-review 只派 raised blocking findings 的席位（N = 1–2），各席在当前波次 `## Revalidation` 原位更新（首波 `qcN.md`，full dual 新波次后为 `qcN-rev2.md`）。命名 → `mstar-artifacts/references/plan-files-and-reports.md` § QC 触发时机。
+- **Dual re-review**（仅显式 `--dual` override）：仅当两席都有受影响 findings；`full dual-review` 只表示席位数，不扩大范围，并用新波次文件名（`qcN-rev2.md`、`qc-consolidated-rev2.md`）保留首波。
 
-> **Dispatch channel:** selected QC seats are read-only and settle in one round; channel selection, report-file routing, seat budget and wake discipline belong to the active host reference (`mstar-host/references/hosts/<host>.md`).
+> **Dispatch channel:** selected QC seats are read-only and settle in one round; channel, report routing, seat budget and wake discipline → `mstar-host/references/hosts/<host>.md`.
 
-> **Engine check:** run `mstar review seats <assignment-file> [--mode sdd|inline|targeted] [--risks <list|none>] [--handoffs <list|none>] [--dual "<owner>: <reason>"] [--pr-bot] [--reviewers <role1,...>]` (engine `selectReview`, `executionModeToN`, `assertDualIdentity`) to resolve the seat count and lens rows above and assert dual identity. `--risks` is required for `sdd`; `none` records that the round assessed none. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar review seats <assignment-file> [--mode sdd|inline|targeted] [--risks <list|none>] [--handoffs <list|none>] [--dual "<owner>: <reason>"] [--pr-bot] [--reviewers <role1,...>]` (engine `selectReview`, `executionModeToN`, `assertDualIdentity`) to resolve seats/lenses and assert dual identity. `--risks` is required for `sdd`; `none` records no assessed risks. On `fail`, fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## 席位身份与模型独立性门禁（PM）
 
-Dual override 的 initial wave 需要两个角色 ID 分别为 `qc-specialist`、`qc-specialist-2`，模型与宿主配置一致；映射错误报 `dispatch invalid` 并重派。Targeted re-review 仅校验 Assignment 列出的席位（上限 2）。并行 QC 退化为同模型且无法修复时标 `Unconfirmed`，不放行。
+Dual override 的 initial wave 需要 `qc-specialist`、`qc-specialist-2` 两个角色 ID，模型与宿主配置一致；映射错误报 `dispatch invalid` 并重派。Targeted re-review 仅校验 Assignment 列出的席位（上限 2）。并行 QC 退化为同模型且无法修复时标 `Unconfirmed`，不放行。
 
 ## Protected controls（选择不改变所有权）
 
-`security` → dispatch gates；`permission` → host profiles 与 `roles.assignment.*`；`destructive-action` → 默认分支保护、`write_domain: control`、delivery lease 与 merge auth；`compliance` → findings capture / cleanup 与 unresolved-thread gate；`pm-acceptance` → primary PM（缺失或未过报告在 `plan done` 软着陆为 `completion.qc-advisory` / `completion.acceptance-advisory`，仅 `coordination.steering-unresolved` 与安全/锁/containment 硬拒）。seat 2 仅按 risk 或 override 派发。
+`security` → dispatch gates；`permission` → host profiles 与 `roles.assignment.*`；`destructive-action` → 默认分支保护、`write_domain: control`、delivery lease 与 merge auth；`compliance` → findings capture / cleanup 与 unresolved-thread gate；`pm-acceptance` → primary PM（报告缺失或未过在 `plan done` 软着陆为 `completion.qc-advisory` / `completion.acceptance-advisory`，仅 `coordination.steering-unresolved` 与安全/锁/containment 硬拒）。Expanded plans 的 seat 2 是默认义务，不得降为单席。
 
 ## Findings 留档门禁（PM）
 
 - Use the effective coordinator acceptance/cleanup configuration; absent cleanup defaults to `allow-residual`. Leaf Assignments mirror it for evidence duties, and configuration remains revisable through ordinary prepare (never sealed by Assignment bytes) → `mstar-artifacts/references/status-and-residuals.md`.
-- **Capture SSOT → `mstar-collaboration`「Issue capture」**：confirmed findings 由确认席位落入仓库 collaboration issue store（计划内 `mstar plan issue-add`，计划外 `mstar issue add`，重复出现用 `mstar issue occurrence` 追加而非新开）。PM 在 consolidated 决策后捕获；leaf QC 只回证据、不写 store。
+- **Capture SSOT → `mstar-collaboration`「Issue capture」**：confirmed findings 由确认席位落入仓库 collaboration issue store（计划内 `mstar plan issue-add`，计划外 `mstar issue add`，重复用 `mstar issue occurrence` 追加）。PM 在 consolidated 决策后捕获；leaf QC 只回证据、不写 store。
 - **`Findings cleanup: zero-residual`**（显式 opt-in）：可修的 Warning / Suggestion / Critical 走 fix-now + targeted re-review，不留作 open issue 配 `Approve with residuals` 收口；`nit` 当场修或丢弃（不捕获）。仅真 blocker-defer 可留 open（不含 `critical`，`critical` 须当场修复或走显式 risk acceptance 并按 §4 关闭）。
-- **`Findings cleanup: allow-residual`**（默认）：阻断项修复后仍有 Warning / Suggestion 或技术债时，在离 `InReview` 前捕获为该 plan 的 linked open issues；`Approve with residuals` 仅在无 open `Critical` 时可用。汇总与各报告面披露 open 清单（issue id + severity + tracking location；close 面另含 blocker-defer 标记；无 open 时写 `N/A — none open`）。
+- **`Findings cleanup: allow-residual`**（默认）：阻断项修复后仍有 Warning / Suggestion 或技术债时，在离 `InReview` 前捕获为该 plan 的 linked open issues；`Approve with residuals` 仅在无 open `Critical` 时可用。各报告面披露 open 清单（issue id + severity + tracking；close 面含 blocker-defer；无 open 写 `N/A — none open`）。
 - `severity` 枚举以 `mstar-artifacts/references/status-and-residuals.md` 为准；关闭由 issue-store contract §4 的关闭权威独立执行（`resolved` / `waived` / `duplicate` / `superseded`；计划内 `mstar plan issue-close`），捕获不等于关闭。
 - 主 plan 仅作索引，非唯一 SSOT（→ `mstar-artifacts/references/status-and-residuals.md`）。Red 硬阻断仅限未解 `Critical`、`zero-residual` opt-in 未清 findings（`coordination.findings-open`）或未处置 Steering Memo（`coordination.steering-unresolved`）；`allow-residual` 下缺失本地 QC/披露软着陆为 Yellow `recovery.warnings[]`（`completion.qc-advisory` / `completion.acceptance-advisory` → **`mstar-phase-gates`**）。
 
@@ -54,8 +54,8 @@ Dual override 的 initial wave 需要两个角色 ID 分别为 `qc-specialist`�
 
 - Leaf reviewers apply verdicts per **`mstar-roles/references/qc-specialist/report-template.md`**.
 - PM synthesizes selected seats into the current wave's consolidated report under `{SDD_DIR}/review/` (naming → `mstar-artifacts/references/plan-files-and-reports.md` § Review bundle) to gate fix waves and PM Acceptance, then records the durable summary via public plan verbs.
-- The consolidated decision discloses open findings (issue id + severity + tracking location, or `N/A — none open`) per **`mstar-artifacts`「Findings cleanup modes」**; capture itself follows **`mstar-collaboration`「Issue capture」**.
-- Seat findings are advisory evidence until PM triage decides accept / reject / defer; candidates excluded by the default bar (`references/review-responsibility-boundaries.md` § Default finding bar) are rejected without a fix wave.
+- The decision discloses open findings (issue id + severity + tracking, or `N/A — none open`) per **`mstar-artifacts`「Findings cleanup modes」**; capture follows **`mstar-collaboration`「Issue capture」**.
+- Seat findings are advisory until PM triage decides accept / reject / defer; candidates excluded by `references/review-responsibility-boundaries.md` § Default finding bar are rejected without a fix wave.
 
 ### 覆盖语义（未提及 = 未审查）
 
@@ -67,7 +67,7 @@ Dual override 的 initial wave 需要两个角色 ID 分别为 `qc-specialist`�
 
 - **座次不放宽范围**：N=2 只增加视角，每个席位仍只审其 diff pack 与直接影响接口。PM 用 Assignment `budget` 收紧；默认与数字 SSOT → **`mstar-harness-core`** § 定向执行与验证边界；逐 limit 五要素（`capped` ≠ `timed_out`）→ `mstar-harness-core/references/run-outcome.md` § Per-limit facts。
 - **截断报告保留 verdict**：席位触达预算并声明 `Truncated coverage:` 时，其 verdict 仍有效，不升级为 `Unconfirmed`（`Unconfirmed` 专指证据通道失败）。
-- **未覆盖范围阻断批准**：verdict 只覆盖已审范围；Assignment 范围未完整覆盖时 gate decision 不能为 `Approve`。PM 二选一：按 targeted re-review 补完未覆盖范围，或显式收窄 `Review range` 并把依据记入 `qc-consolidated.md` 后再收敛，其余截断范围如实标为 `unreviewed`。
+- **未覆盖范围阻断批准**：Assignment 范围未完整覆盖时 gate decision 不能为 `Approve`。PM 按 targeted re-review 补齐，或显式收窄 `Review range`、把依据记入 `qc-consolidated.md` 后收敛；其余截断范围标为 `unreviewed`。
 
 > **Engine check:** run `mstar review validate-qc-report <report.md>` on dispatched seat reports (`validateQcReport`; skipped when `--pr-bot` + `--risks none` selects 0 seats; lint warnings soft-land as `completion.qc-advisory`), and `mstar roles dispatch <assignment-file>` (`budget` + `return_shape` or `task_budget` → `mstar-dispatch-gates/references/dispatch-and-assignment.md`). On `roles dispatch` `fail`, fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 

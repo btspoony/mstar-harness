@@ -35,7 +35,7 @@ Pick one `Primary` route per Assignment; attach gates as needed; conflicts/dev a
 | Market/user research / prototype / drift check | `pm` + `verifier` / `prototyper` / `verifier` (read-only) |
 | Report-only / high-risk ops | specialist report -> PM Acceptance / `ops-engineer` (+QC) -> PM Acceptance |
 
-`QC` routes use `mstar review seats`: one `qc-specialist` seat by default, seat-2 risk lenses only for declared risk/`--dual`, PR-bot 0 seats. `pm` is a skill entry, never a slash command; direct work (`/amazing-*`, `/codebase-*`, `drt`) stays outside PM.
+Multi-task / cross-domain / high-risk / security-sensitive plans run full dual-seat QC: `qc-specialist` + `qc-specialist-2` via `mstar review seats --dual "<owner>: <reason>"`; other flows follow seat rules. Bounded low-risk fixes use `mstar-core`.
 
 ## Decision Rules
 

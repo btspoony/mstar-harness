@@ -23,12 +23,12 @@ Large: >=3 modules or independent subsystem; Medium: 1–2 modules, new API/page
 
 ## Verification Tier
 
-- **`mstar-core` default:** bounded single-issue / single-module low-risk fix → Goal Contract + locked failing contract test + fast read-only independent `verifier` → PM Acceptance.
-- **Expanded:** multi-task, cross-domain, high-risk and security-sensitive plans retain full QC via `mstar review seats` (one `qc-specialist` seat default; seat-2 risk lenses only for declared risk/`--dual`; PR-bot 0 seats); protected risk overrides this default.
+- **`mstar-core` default:** bounded single-issue / single-module low-risk fix → Goal Contract + locked failing contract test + fast read-only independent `verifier` → PM Acceptance; no mandatory blocking dual-seat QC.
+- **Expanded:** multi-task / cross-domain / high-risk / security-sensitive plans retain full dual-seat QC: `qc-specialist` + `qc-specialist-2` via `mstar review seats --dual "<owner>: <reason>"`; other/PR-bot flows follow seat rules.
 
 ## Dev Allocation Rules
 
-UI/a11y/styling → `frontend-dev`; API/DB/business or default → `fullstack-dev`; UI+backend → `fullstack-dev` + `frontend-dev`; parallel backend/fullstack → `fullstack-dev` + `fullstack-dev-2`; prompt/rules/agents/skills → `prompt-engineer`.
+UI/a11y/styling → `frontend-dev`; API/DB/business → `fullstack-dev`; UI+backend → `fullstack-dev` + `frontend-dev`; parallel backend/fullstack → `fullstack-dev` + `fullstack-dev-2`; prompt/rules/agents/skills → `prompt-engineer`.
 
 ## Dev Triangle Balance
 
@@ -40,13 +40,13 @@ UI/a11y/styling → `frontend-dev`; API/DB/business or default → `fullstack-de
 ## Parallel Execution Rules
 
 - Tracks run in parallel once interfaces/boundaries are clear; multi-writer work needs branch + worktree isolation.
-- **SDD implement** (`Execution mode: sdd`, default multi-task): selected L2 task reviewer + L3 plan QC (`mstar review seats` → `mstar-review-qc` § 分派时机). **Inline/hotfix**: single-seat QC; acceptance → `references/acceptance.md`.
+- **SDD implement** (`Execution mode: sdd`, default multi-task): selected L2 task reviewer + L3 plan QC (expanded: `mstar review seats --dual "<owner>: <reason>"`; other flows → `mstar-review-qc` § 分派时机). **Inline/hotfix**: single-seat QC; acceptance → `references/acceptance.md`.
 
 ## Routing / allocation NEVER (PM)
 
-- **NEVER** split dependent work across two dev ids for balance, or collapse parallelizable independent tracks onto one id when disjoint isolation is ready.
-- **NEVER** treat full-stack UI+backend as a lone "single dev small task" without `frontend-dev` (or explicit waiver + risk note) when UI is user-visible.
-- **NEVER** pick route priority from informal chat against the ladder; this turn's explicit instruction wins, then the published priority.
+- **NEVER** split dependent work for balance, or collapse parallelizable tracks onto one id when disjoint isolation is ready.
+- **NEVER** treat full-stack UI+backend as a lone "single dev small task" without `frontend-dev` (or waiver + risk note) when UI is user-visible.
+- **NEVER** pick route priority from informal chat against the ladder; this turn's explicit instruction wins, then the ladder.
 
 ## Quick Checklist Before Dev Dispatch
 

@@ -21,15 +21,13 @@ If you were dispatched as an SDD implementer or task reviewer, skip PM orchestra
 
 **Direct execution first.** PM dispatches ready tasks from the plan slice (owned files, constraints, verification gate); implementers commit on their branch. `mstar sdd workspace|task-brief|review-package`, progress, reports and diffs are **optional helpers**, never ceremony. Report real command/result evidence; durable reports only when PM or a reviewer requires them.
 
-**Default:** fresh implementer per ready task. Bounded single-issue / single-module low-risk fixes use `mstar-core` → PM Acceptance; other plans get one plan QC pass over the **integrated deliverable** and affected interfaces. Task review follows declared handoff/protected risk (`mstar review seats`).
-
-Verification tier (`mstar-core`: Goal Contract + locked failing contract test + fast read-only independent `verifier`; expanded plans keep full QC via `mstar review seats`) → **`skills/pm/references/routing-and-dev-allocation.md`** § Verification Tier. Scope/gates → **`mstar-harness-core`** / **`mstar-phase-gates`**.
+**Default:** fresh implementer per task. Bounded single-issue / single-module low-risk fixes default to `mstar-core` (Goal Contract + locked failing contract test + fast read-only independent `verifier`) → PM Acceptance, no mandatory blocking dual-seat QC. Multi-task / cross-domain / high-risk / security-sensitive plans retain full dual-seat QC: `qc-specialist` + `qc-specialist-2` via `mstar review seats --dual "<owner>: <reason>"`; other/PR-bot flows use seat rules. Task review follows handoff/protected risk → **`skills/pm/references/routing-and-dev-allocation.md`** § Verification Tier.
 
 **Optional sticky implementer** (`{SDD_DIR}/implementer-session.json`, not an Assignment frontmatter key): same implementer across sequential tasks on one plan/branch; a selected task reviewer stays fresh → **`references/sticky-implementer-session.md`**.
 
 **Goal Checkpoints:** honor the Goal Contract and declared `## Verification Checkpoints` / `## Async Verification`; run each probe, `on-track` continues, drift halts only gated dependents. Missing checkpoints / incomplete sidecar soft-land at `plan done` (`verification.incomplete`); only open Steering Memos hard-stop → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints.
 
-**Backstops:** PR CI and `mstar-inspector` review (with Steering Memos); no local ceremony beyond Red lines. Continue between tasks; stop only for BLOCKED, genuine ambiguity, or all tasks complete.
+**Backstops:** PR CI + `mstar-inspector` (Steering Memos); no local ceremony beyond Red lines. Continue between tasks; stop only for BLOCKED, ambiguity, or all tasks complete.
 
 ## Decision Rules
 
@@ -43,7 +41,7 @@ Verification tier (`mstar-core`: Goal Contract + locked failing contract test + 
 
 **Per-task loop (PM only)**: record `BASE_SHA` → lock failing contracts via `mstar verify lock-tests --paths <p1,p2,...>` (audited `mstar verify unlock-tests --paths <path>|--all --reason <text>`, `hooks/mstar-write-gate.mjs`, and `mstar lint --type locked-paths --diff-base <ref>`) for non-trivial tasks → dispatch implementer with owned Files and optional brief (`mstar sdd task-brief`) → inspect diff (`review-package BASE HEAD`) → if selected (`--handoffs` or protected risk), dispatch fresh `code-reviewer` L2 → fix loop → release dependents. Detail → **`references/per-task-loop.md`**.
 
-**After all tasks**: bounded low-risk `mstar-core` route → fast read-only independent `verifier` → PM Acceptance; other routes → optional diff package `mstar sdd review-package MERGE_BASE HEAD` → `{SDD_DIR}/review/` → **plan QC (L3)** seats from `mstar review seats` + consolidated decision → fix/targeted re-review → PM Acceptance. Procedure → **`references/after-all-tasks.md`**; layers → **`mstar-review-qc/references/review-responsibility-boundaries.md`**; Done → `mstar-harness-core` and `skills/pm/references/acceptance.md`.
+**After all tasks**: bounded `mstar-core` → fast read-only independent `verifier` → PM Acceptance; expanded plans → **plan QC (L3)** with `qc-specialist` + `qc-specialist-2` via `mstar review seats --dual "<owner>: <reason>"`; other/PR-bot-aware flows follow seat rules → consolidated decision → fix/targeted re-review → PM Acceptance. Procedure → **`references/after-all-tasks.md`**; layers → **`mstar-review-qc/references/review-responsibility-boundaries.md`**; Done → `mstar-harness-core` and `skills/pm/references/acceptance.md`.
 
 **CLI**: `mstar sdd workspace|task-brief|review-package|check-context|exec` 为可选引擎助手（`MSTAR_CONTROL_ROOT` / `SDD_DIR` honored，`MSTAR_HARNESS_DIR` retired）；usage and evidence rule → **`references/red-flags-and-cli.md`**。
 
