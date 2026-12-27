@@ -59,7 +59,7 @@ export interface EvaluatePrChecksInput {
   lineComments?: readonly PrLineCommentInput[];
   compare?: PrCompareInput | null;
   botChecks?: readonly PrBotCheckSpec[];
-  /** Marker-prefix override for the implicit default bot when botChecks is omitted. */
+  /** see skills/mstar-delivery/references/pr-delivery.md — marker-prefix override for the implicit default bot when botChecks is omitted. */
   defaultBotMarkerPrefix?: string;
 }
 
