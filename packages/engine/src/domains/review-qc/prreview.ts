@@ -1383,13 +1383,21 @@ function renderFindingBullet(label: string, text: string): string[] {
 export function renderFindingBlock(finding: MstarReviewFinding): string {
   const rawBody = typeof finding.body === "string" ? finding.body : "";
   const body = trimBoundaryNewlines(rawBody);
-  const category = typeof finding.category === "string" ? ` (\`${singleLine(finding.category)}\`)` : "";
+  const category = typeof finding.category === "string" ? `(\`${singleLine(finding.category)}\`)` : "";
   const emoji = Object.hasOwn(REVIEW_EMOJI, finding.mergeClass)
     ? REVIEW_EMOJI[finding.mergeClass as MergeClass]
     : "\u2022";
   const title = typeof finding.title === "string" ? singleLine(finding.title) : "";
   const lines = [`#### ${emoji} ${renderFindingLocation(finding)} \u2014 ${title}`.trimEnd(), ""];
-  lines.push(...renderFindingBullet("Why", body === "" ? `none${category}` : `${body}${category}`));
+  if (body === "" || !body.includes("\n")) {
+    lines.push(`- **Why**: ${body === "" ? "none" : body}${category === "" ? "" : ` ${category}`}`);
+  } else {
+    lines.push(
+      "- **Why**:",
+      ...body.split("\n").map((line) => (line === "" ? "" : `  ${line}`)),
+      ...(category === "" ? [] : [`  ${category}`]),
+    );
+  }
   if (typeof finding.fix === "string") {
     const fix = trimBoundaryNewlines(finding.fix);
     if (fix.trim() !== "") lines.push(...renderFindingBullet("Fix", fix));

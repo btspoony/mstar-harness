@@ -382,6 +382,30 @@ describe("Gate Card V1 helpers and fix field", () => {
     expect(multi).toContain("- **Fix**:\n  first\n  second");
   });
 
+  test("keeps a closing code fence intact and puts multi-line body categories outside the code block", () => {
+    const block = renderFindingBlock({
+      mergeClass: "should-fix",
+      category: "bug",
+      file_path: "src/a.ts",
+      title: "Fenced body",
+      body: "Intro.\n\n```ts\nconst a = 1;\n```",
+    });
+    const lines = block.split("\n");
+    const openingFence = lines.findIndex((line) => line === "  ```ts");
+    const closingFence = lines.findIndex((line) => line === "  ```");
+    expect(openingFence).toBeGreaterThan(-1);
+    expect(closingFence).toBeGreaterThan(openingFence);
+    expect(lines[closingFence]).toBe("  ```");
+    expect(lines[closingFence + 1]).toBe("  (`bug`)");
+    for (const line of lines.slice(openingFence, closingFence + 1)) {
+      expect(line).not.toContain("(`bug`)");
+    }
+    expect(lines.some((line) => line.endsWith("``` (`bug`)"))).toBe(false);
+    expect(block).not.toContain("- **Category**:");
+    expect(block).not.toContain("- **Location**:");
+    expect(block).not.toContain("- **Merge class**:");
+  });
+
   test("accepts string fix, refuses non-string fix, carries fix through synthesizeReview, and omits blank fixes", () => {
     const withFix = {
       ...BAND_ENVELOPE,
