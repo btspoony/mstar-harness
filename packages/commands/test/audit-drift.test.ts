@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -71,22 +71,40 @@ function okData(envelope: CommandEnvelope): DriftData {
 
 async function issueHarness(options: {
   origin?: string;
+  includeOrigin?: { url: string; mode: "include" | "includeIf" };
+  harnessSubdir?: string;
   withCollaboration?: boolean;
   withExecutionStore?: boolean;
 } = {}): Promise<{ root: string; home: string; harness: string }> {
   const root = tempRoot("audit-drift-");
   const home = process.env.HOME!;
   execFileSync("git", ["init", "-q"], { cwd: root, stdio: "ignore" });
+  const effectiveOrigin = options.origin ?? options.includeOrigin?.url;
   let mstarc = `[collaboration]\nmode=local\nrepo_id=fixture-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`;
-  if (options.origin !== undefined) {
+  if (effectiveOrigin !== undefined) {
     const bare = path.join(root, "origin.git");
     execFileSync("git", ["init", "-q", "--bare", bare], { stdio: "ignore" });
-    execFileSync("git", ["remote", "add", "origin", options.origin], { cwd: root });
-    execFileSync("git", ["config", `url.${bare}.insteadOf`, options.origin], { cwd: root });
-    mstarc = "[collaboration]\nmode=local\n";
+    execFileSync("git", ["config", `url.${bare}.insteadOf`, effectiveOrigin], { cwd: root });
+    if (options.includeOrigin === undefined) {
+      execFileSync("git", ["remote", "add", "origin", effectiveOrigin], { cwd: root });
+    } else {
+      mstarc = "[collaboration]\nmode=local\n";
+      const included = path.join(root, ".git", "included-origin.gitconfig");
+      writeFileSync(included, `[remote "origin"]\n\turl = ${effectiveOrigin}\n`);
+      const configPath = path.join(root, ".git", "config");
+      if (options.includeOrigin.mode === "include") {
+        appendFileSync(configPath, "\n[include]\n\tpath = included-origin.gitconfig\n");
+      } else {
+        writeFileSync(path.join(root, ".git", "ignored-origin.gitconfig"), "[remote \"origin\"]\n\turl = https://github.com/acme/ignored-drift.git\n");
+        appendFileSync(
+          configPath,
+          `\n[includeIf "gitdir:${realpathSync(path.join(root, ".git"))}"]\n\tpath = included-origin.gitconfig\n[includeIf "gitdir:/nonexistent/other/"]\n\tpath = ignored-origin.gitconfig\n`,
+        );
+      }
+    }
   }
   writeFileSync(path.join(root, ".mstarc"), mstarc);
-  const harness = path.join(root, ".mstar");
+  const harness = path.join(root, options.harnessSubdir ?? ".mstar");
   mkdirSync(harness, { recursive: true });
   if (options.withCollaboration !== false) await ensureCollaborationAuthority({ harnessDir: harness });
   if (options.withExecutionStore !== false) await (await initializeStore({ harnessDir: harness })).close();
@@ -256,7 +274,8 @@ describe("audit.drift contract", () => {
       rootCauseKey: "lint.comment.unclassified",
       count: 5,
       distinctSources: 4,
-      sources: [expect.stringMatching(/^I-\d+:qc\/run-1$/), JSON.stringify(["42", "bot"]), "wf-alpha", "wf-beta"],
+      sources: ["42", expect.stringMatching(/^I-\d+:qc\/run-1$/), "wf-alpha", "wf-beta"],
+      reviewers: ["bot"],
       signals: { memos: 2, issues: 2, prFindings: 1 },
       carrier: "lint",
       targetSketch: expect.stringContaining("packages/example/src/a.ts:12"),
@@ -373,7 +392,7 @@ describe("audit.drift contract", () => {
     }
   });
 
-  test("keeps PR findings with colon-bearing pr and source pairs distinct", async () => {
+  test("counts distinct PRs as distinct sources regardless of colon-bearing source names", async () => {
     const fixture = await issueHarness({ withExecutionStore: false });
     const findingsFile = path.join(fixture.root, "colon-findings.json");
     writeFileSync(findingsFile, JSON.stringify([
@@ -385,9 +404,99 @@ describe("audit.drift contract", () => {
       rootCauseKey: "lint.source.boundary",
       count: 2,
       distinctSources: 2,
-      sources: [JSON.stringify(["42", "bot:run-1"]), JSON.stringify(["42:bot", "run-1"])].sort(),
+      sources: ["42", "42:bot"],
+      reviewers: ["bot:run-1", "run-1"],
       signals: { memos: 0, issues: 0, prFindings: 2 },
     })]);
+  });
+
+  test("counts one PR with different reviewers as a single source", async () => {
+    const fixture = await issueHarness({ withExecutionStore: false });
+    const findingsFile = path.join(fixture.root, "same-pr-findings.json");
+    writeFileSync(findingsFile, JSON.stringify([
+      { rootCauseKey: "lint.source.same-pr", pr: "42", source: "bot:a" },
+      { rootCauseKey: "lint.source.same-pr", pr: "42", source: "bot:b" },
+    ]));
+    const data = okData(await executeCommand("audit.drift", { harness: fixture.harness, prFindings: findingsFile }, context(fixture.root)));
+    expect(data.candidates).toEqual([]);
+    expect(data.skipped).toContainEqual({ rootCauseKey: "lint.source.same-pr", count: 2, distinctSources: 1, reason: "single-source" });
+  });
+
+  test("marks non-prose candidates without a supplied location as unresolved targets", async () => {
+    const fixture = await issueHarness({ withExecutionStore: false });
+    writeMemo(fixture.harness, "wf-one", "memo-001", "verdict: impl-drift\ndisposition: pending\nroot_cause_key: lint.comment.unclassified", "First memo.");
+    writeMemo(fixture.harness, "wf-two", "memo-001", "verdict: impl-drift\ndisposition: pending\nroot_cause_key: lint.comment.unclassified", "Second memo.");
+    const data = okData(await executeCommand("audit.drift", { harness: fixture.harness }, context(fixture.root)));
+    expect(data.candidates).toEqual([expect.objectContaining({
+      rootCauseKey: "lint.comment.unclassified",
+      count: 2,
+      distinctSources: 2,
+      carrier: "lint",
+      targetSketch: "unresolved target \u2014 lint rule for lint.comment.unclassified; locate the target file before promotion",
+    })]);
+  });
+
+  test("scans a custom harness directory inside the repository", async () => {
+    const fixture = await issueHarness({ harnessSubdir: "custom", withExecutionStore: false });
+    const invocation = context(fixture.root);
+    await seedIssue(invocation, fixture.harness, {
+      title: "Custom harness issue",
+      sourceIdentity: "qc/custom",
+      rootCauseKey: "lint.custom.harness",
+      acceptanceKey: "accept-custom",
+      location: "packages/example/src/custom.ts:1",
+    }, ["occ-custom"], "custom-harness");
+    const { value, gitCalls } = await runWithoutChildProcess(fixture.root, () =>
+      executeCommand("audit.drift", { harness: fixture.harness }, invocation),
+    );
+    expect(gitCalls).toEqual([]);
+    const data = okData(value);
+    expect(data.totals.issuesScanned).toBe(1);
+    expect(data.skipped).toContainEqual({ rootCauseKey: "lint.custom.harness", count: 1, distinctSources: 1, reason: "single-occurrence" });
+  });
+
+  test("resolves origin from an included Git config file", async () => {
+    const fixture = await issueHarness({
+      includeOrigin: { url: "https://github.com/acme/included-drift.git", mode: "include" },
+      withExecutionStore: false,
+    });
+    const invocation = context(fixture.root);
+    await seedIssue(invocation, fixture.harness, {
+      title: "Included origin issue",
+      sourceIdentity: "qc/included",
+      rootCauseKey: "lint.included.origin",
+      acceptanceKey: "accept-included",
+      location: "packages/example/src/included.ts:1",
+    }, ["occ-included"], "included-origin");
+    const { value, gitCalls } = await runWithoutChildProcess(fixture.root, () =>
+      executeCommand("audit.drift", { harness: fixture.harness }, invocation),
+    );
+    expect(gitCalls).toEqual([]);
+    const data = okData(value);
+    expect(data.totals.issuesScanned).toBe(1);
+    expect(data.skipped).toContainEqual({ rootCauseKey: "lint.included.origin", count: 1, distinctSources: 1, reason: "single-occurrence" });
+  });
+
+  test("resolves origin through a matching includeIf gitdir condition only", async () => {
+    const fixture = await issueHarness({
+      includeOrigin: { url: "https://github.com/acme/conditional-drift.git", mode: "includeIf" },
+      withExecutionStore: false,
+    });
+    const invocation = context(fixture.root);
+    await seedIssue(invocation, fixture.harness, {
+      title: "Conditional origin issue",
+      sourceIdentity: "qc/conditional",
+      rootCauseKey: "lint.conditional.origin",
+      acceptanceKey: "accept-conditional",
+      location: "packages/example/src/conditional.ts:1",
+    }, ["occ-conditional"], "conditional-origin");
+    const { value, gitCalls } = await runWithoutChildProcess(fixture.root, () =>
+      executeCommand("audit.drift", { harness: fixture.harness }, invocation),
+    );
+    expect(gitCalls).toEqual([]);
+    const data = okData(value);
+    expect(data.totals.issuesScanned).toBe(1);
+    expect(data.skipped).toContainEqual({ rootCauseKey: "lint.conditional.origin", count: 1, distinctSources: 1, reason: "single-occurrence" });
   });
 
   test("reads committed WAL data without touching the lane sidecars", async () => {

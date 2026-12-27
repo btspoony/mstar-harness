@@ -610,6 +610,10 @@ PROBES["audit.validate"] = {
   },
   refused: (f) => refused(run(f, "audit.validate", { report: join(f.root, "missing-report.md") }, { cwd: f.root })),
 };
+PROBES["audit.drift"] = {
+  ok: (f) => ok(run(f, "audit.drift", { harness: f.harness })),
+  refused: (f) => refused(run(f, "audit.drift", { harness: join(f.root, "missing-harness") }, { cwd: f.root })),
+};
 const assignmentText = "---\nexecute_as: fullstack-dev\ndelegation: forbidden\ntask_category: logic\ntask_budget: one round\nworking_branch: feature/walk\n---\n\n## Assignment\n\nBody prose.\n";
 PROBES["roles.dispatch"] = {
   ok: async (f) => { const file = join(f.root, "assignment.md"); writeFileSync(file, assignmentText); return ok(run(f, "roles.dispatch", { assignmentFile: file }, { cwd: f.root })); },

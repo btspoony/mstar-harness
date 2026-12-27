@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { exitStatusOf, gitProbeTimeoutMs, mainWorktreeRoot } from "./git-probe.js";
 import { COLLABORATION_SECTION, MSTARC_FILE, parseMstarc } from "./mstarc.js";
 import { nowRfc3339, type StoreContext, type StoreDb } from "./contracts.js";
@@ -1146,7 +1146,10 @@ function canonicalIdentity(
   return canonicalIdentityFromOrigin(repoId, readOrigin(mainRoot));
 }
 
-function gitConfigPathWithoutProbe(mainRoot: string): string | null {
+type GitConfigLocation = Readonly<{ configPath: string; gitDir: string }>;
+type GitConfigEntry = Readonly<{ section: string; subsection: string | null; key: string; value: string }>;
+
+function gitLocationWithoutProbe(mainRoot: string): GitConfigLocation | null {
   const dotGit = join(resolve(mainRoot), ".git");
   let stats: Stats;
   try {
@@ -1154,7 +1157,10 @@ function gitConfigPathWithoutProbe(mainRoot: string): string | null {
   } catch {
     return null;
   }
-  if (stats.isDirectory()) return join(dotGit, "config");
+  if (stats.isDirectory()) {
+    const gitDir = resolve(dotGit);
+    return { configPath: join(gitDir, "config"), gitDir };
+  }
   if (!stats.isFile()) return null;
   let pointer: string;
   try {
@@ -1170,40 +1176,166 @@ function gitConfigPathWithoutProbe(mainRoot: string): string | null {
     commonDir = resolve(gitDir, readFileSync(join(gitDir, "commondir"), "utf8").trim());
   } catch {
   }
-  return join(commonDir, "config");
+  return { configPath: join(commonDir, "config"), gitDir };
 }
 
-/** see docs/specs/architecture/collaboration-authority.md — read remote.origin.url from the checkout's Git config file without launching git. */
-function readOriginFromConfigFile(mainRoot: string): string | null {
-  const configPath = gitConfigPathWithoutProbe(mainRoot);
-  if (configPath === null) return null;
-  let text: string;
-  try {
-    text = readFileSync(configPath, "utf8");
-  } catch {
-    return null;
-  }
-  let section = "";
-  const urls: string[] = [];
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
-    const sectionMatch = /^\[(.+)\]$/.exec(line);
-    if (sectionMatch !== null) {
-      section = sectionMatch[1]!.trim();
+function stripGitConfigComment(line: string): string {
+  let inQuotes = false;
+  let escaped = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]!;
+    if (escaped) {
+      escaped = false;
       continue;
     }
-    if (section !== 'remote "origin"') continue;
-    const assignment = /^url\s*=\s*(.*)$/.exec(line);
-    if (assignment === null) continue;
-    let value = assignment[1]!.trim();
-    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
-    urls.push(value.trim());
+    if (char === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (char === '"') {
+      inQuotes = !inQuotes;
+      continue;
+    }
+    if (!inQuotes && (char === "#" || char === ";")) return line.slice(0, index);
   }
+  return line;
+}
+
+function parseGitConfigEntries(text: string): GitConfigEntry[] {
+  const entries: GitConfigEntry[] = [];
+  let section = "";
+  let subsection: string | null = null;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = stripGitConfigComment(rawLine).trim();
+    if (line === "") continue;
+    const sectionMatch = /^\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]$/.exec(line);
+    if (sectionMatch !== null) {
+      section = sectionMatch[1]!.toLowerCase();
+      subsection = sectionMatch[2] === undefined ? null : sectionMatch[2].replace(/\\(["\\])/g, "$1");
+      continue;
+    }
+    const assignment = /^([A-Za-z][A-Za-z0-9-]*)\s*=\s*(.*)$/.exec(line);
+    if (assignment === null || section === "") continue;
+    const rawValue = assignment[2]!.trim();
+    const value = rawValue.length >= 2 && rawValue.startsWith('"') && rawValue.endsWith('"')
+      ? rawValue.slice(1, -1).replace(/\\(["\\])/g, "$1")
+      : rawValue;
+    entries.push({ section, subsection, key: assignment[1]!.toLowerCase(), value });
+  }
+  return entries;
+}
+
+function gitConfigIncludeTarget(rawPath: string, configDir: string): string {
+  const value = rawPath.trim();
+  if (value === "~") return homedir();
+  if (value.startsWith("~/")) return join(homedir(), value.slice(2));
+  return isAbsolute(value) ? value : resolve(configDir, value);
+}
+
+function includeIfGitDirMatches(subsection: string | null, gitDir: string, configDir: string): boolean {
+  if (subsection === null) return false;
+  const lower = subsection.toLowerCase();
+  const insensitive = lower.startsWith("gitdir/i:");
+  if (!insensitive && !lower.startsWith("gitdir:")) return false;
+  let pattern = subsection.slice(insensitive ? "gitdir/i:".length : "gitdir:".length);
+  if (pattern.startsWith("~/")) pattern = join(homedir(), pattern.slice(2));
+  else if (pattern.startsWith("./")) pattern = resolve(configDir, pattern.slice(2));
+  else if (!isAbsolute(pattern)) pattern = resolve(configDir, pattern);
+  const normalized = pattern.replace(/\\/g, "/");
+  const withGlob = normalized.endsWith("/") ? `${normalized}**` : normalized;
+  let expression = "";
+  for (let index = 0; index < withGlob.length; index += 1) {
+    const char = withGlob[index]!;
+    if (char === "*") {
+      if (withGlob[index + 1] === "*") {
+        expression += ".*";
+        index += 1;
+      } else {
+        expression += "[^/]*";
+      }
+    } else if (char === "?") {
+      expression += "[^/]";
+    } else {
+      expression += char.replace(/[\\^$+.()|[\]{}]/g, "\\$&");
+    }
+  }
+  let matcher: RegExp;
+  try {
+    matcher = new RegExp(`^${expression}$`, insensitive ? "i" : "");
+  } catch {
+    return false;
+  }
+  const normalizedGitDir = gitDir.replace(/\\/g, "/");
+  return matcher.test(normalizedGitDir) || matcher.test(`${normalizedGitDir}/`);
+}
+
+function readEffectiveGitConfig(
+  configPath: string,
+  gitDir: string,
+  seen: Set<string> = new Set(),
+  depth = 0,
+): GitConfigEntry[] {
+  if (depth > 10) return [];
+  const resolvedPath = resolve(configPath);
+  if (seen.has(resolvedPath)) return [];
+  seen.add(resolvedPath);
+  let text: string;
+  try {
+    text = readFileSync(resolvedPath, "utf8");
+  } catch {
+    return [];
+  }
+  const configDir = dirname(resolvedPath);
+  const entries: GitConfigEntry[] = [];
+  for (const entry of parseGitConfigEntries(text)) {
+    const include = entry.section === "include"
+      || (entry.section === "includeif" && includeIfGitDirMatches(entry.subsection, gitDir, configDir));
+    if (include && entry.key === "path") {
+      const target = gitConfigIncludeTarget(entry.value, configDir);
+      entries.push(...readEffectiveGitConfig(target, gitDir, seen, depth + 1));
+      continue;
+    }
+    entries.push(entry);
+  }
+  return entries;
+}
+
+/** see docs/specs/architecture/collaboration-authority.md — resolve origin from the effective config (with include/includeIf) without launching git. */
+function readOriginFromConfigFile(mainRoot: string): string | null {
+  const location = gitLocationWithoutProbe(mainRoot);
+  if (location === null) return null;
+  const entries = readEffectiveGitConfig(location.configPath, location.gitDir);
+  const urls = entries
+    .filter((entry) => entry.section === "remote" && entry.subsection === "origin" && entry.key === "url")
+    .map((entry) => entry.value.trim());
   if (urls.length === 0) return null;
   if (urls.some((value) => value === "")) unresolved("The origin remote is configured with an empty URL value");
   if (new Set(urls).size > 1) unresolved("The origin remote has ambiguous multiple fetch origins");
   return urls[0]!;
+}
+
+function checkoutRootWithoutProbe(startDir: string): string {
+  const start = resolve(startDir);
+  let mstarcRoot: string | null = null;
+  const canonical = (target: string): string => {
+    try {
+      return realpathSync(target);
+    } catch {
+      return target;
+    }
+  };
+  for (let current = start; ;) {
+    try {
+      const stats = lstatSync(join(current, ".git"));
+      if (stats.isDirectory() || stats.isFile()) return canonical(current);
+    } catch {
+    }
+    if (mstarcRoot === null && existsSync(join(current, ".mstarc"))) mstarcRoot = current;
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return canonical(mstarcRoot ?? start);
 }
 
 const RESERVED_AUTHORITY_BASENAMES: Readonly<Record<string, true>> = {
@@ -1347,12 +1479,9 @@ export function resolveCollaborationLocationNoProbe(
   context: StoreContext,
   options: { userHome?: string } = {},
 ): CollaborationLocation {
-  const harnessRoot = resolve(context.harnessDir);
   const mainRoot = context.checkoutRoot !== undefined
     ? resolve(context.checkoutRoot)
-    : basename(harnessRoot) === ".mstar"
-      ? dirname(harnessRoot)
-      : harnessRoot;
+    : checkoutRootWithoutProbe(context.harnessDir);
   const config = readConfig(mainRoot);
   const mode = resolveMode(config.mode);
   const identity = canonicalIdentityFromOrigin(config.repoId, readOriginFromConfigFile(mainRoot));

@@ -47,6 +47,7 @@ export type DriftCandidate = Readonly<{
   count: number;
   distinctSources: number;
   sources: readonly string[];
+  reviewers?: readonly string[];
   signals: Readonly<{ memos: number; issues: number; prFindings: number }>;
   carrier: DriftCarrier;
   targetSketch: string;
@@ -251,6 +252,7 @@ type Cluster = {
   rootCauseKey: string;
   count: number;
   sources: Set<string>;
+  reviewers: Set<string>;
   memos: number;
   issues: number;
   prFindings: number;
@@ -271,7 +273,11 @@ function carrierFor(rootCauseKey: string, locations: readonly string[]): DriftCa
 }
 
 function targetSketchFor(carrier: DriftCarrier, rootCauseKey: string, location: string | undefined): string {
-  const prefix = location !== undefined && location !== "" ? `${location}: ` : "";
+  if (location === undefined || location === "") {
+    if (carrier === "prose") return `REVIEW.md: add a one-line rule preventing ${rootCauseKey}`;
+    return `unresolved target \u2014 ${carrier} rule for ${rootCauseKey}; locate the target file before promotion`;
+  }
+  const prefix = `${location}: `;
   switch (carrier) {
     case "remove":
       return `${prefix}remove the choice that allows ${rootCauseKey}`;
@@ -282,18 +288,19 @@ function targetSketchFor(carrier: DriftCarrier, rootCauseKey: string, location: 
     case "runtime":
       return `${prefix}assert the observed value on the path that detects ${rootCauseKey}`;
     case "prose":
-      return prefix !== "" ? `${prefix}add a one-line rule preventing ${rootCauseKey}` : `REVIEW.md: add a one-line rule preventing ${rootCauseKey}`;
+      return `${prefix}add a one-line rule preventing ${rootCauseKey}`;
   }
 }
 
 export function mineDriftCandidates(input: DriftMinerInput): DriftMinerResult {
   const clusters = new Map<string, Cluster>();
   const skipped: DriftSkipped[] = [];
-  const add = (rootCauseKey: string, source: string, kind: "memos" | "issues" | "prFindings", location?: string): void => {
+  const add = (rootCauseKey: string, source: string, kind: "memos" | "issues" | "prFindings", location?: string, reviewer?: string): void => {
     const cluster = clusters.get(rootCauseKey) ?? {
       rootCauseKey,
       count: 0,
       sources: new Set<string>(),
+      reviewers: new Set<string>(),
       memos: 0,
       issues: 0,
       prFindings: 0,
@@ -302,6 +309,7 @@ export function mineDriftCandidates(input: DriftMinerInput): DriftMinerResult {
     cluster.count += 1;
     cluster.sources.add(source);
     cluster[kind] += 1;
+    if (kind === "prFindings" && reviewer !== undefined && reviewer.trim() !== "") cluster.reviewers.add(reviewer.trim());
     if (location !== undefined && location.trim() !== "") cluster.locations.add(location.trim());
     clusters.set(rootCauseKey, cluster);
   };
@@ -332,8 +340,7 @@ export function mineDriftCandidates(input: DriftMinerInput): DriftMinerResult {
   for (const finding of prFindings) {
     const rootCauseKey = normalizeRootCauseKey(finding.rootCauseKey);
     if (rootCauseKey === "") continue;
-    const source = finding.source !== undefined && finding.source !== "" ? JSON.stringify([finding.pr, finding.source]) : finding.pr;
-    add(rootCauseKey, source, "prFindings", finding.location);
+    add(rootCauseKey, finding.pr, "prFindings", finding.location, finding.source);
   }
 
   const candidates: DriftCandidate[] = [];
@@ -354,6 +361,7 @@ export function mineDriftCandidates(input: DriftMinerInput): DriftMinerResult {
       count: cluster.count,
       distinctSources,
       sources: [...cluster.sources].sort(),
+      ...(cluster.reviewers.size > 0 ? { reviewers: [...cluster.reviewers].sort() } : {}),
       signals: { memos: cluster.memos, issues: cluster.issues, prFindings: cluster.prFindings },
       carrier,
       targetSketch: targetSketchFor(carrier, cluster.rootCauseKey, locations[0]),
