@@ -150,15 +150,12 @@ export function scoreBand(scorePct: number): PrScoreBand {
   return "fail";
 }
 
-/**
- * Emoji per merge class — pr-review.md § Section
- * emoji map: 🔴 must-fix · 🟠 should-fix · 🟡 may-fix · 🔵 nit.
- */
+/** see skills/mstar-audit/references/pr-review.md - Emoji per merge class: 🔴 must-fix · 🟠 should-fix · 🟡 may-fix · ⚪ nit. */
 export const REVIEW_EMOJI: Record<MergeClass, string> = {
   "must-fix": "\u{1F534}", // see skills/mstar-audit/references/pr-review.md - 🔴
   "should-fix": "\u{1F7E0}", // see skills/mstar-audit/references/pr-review.md - 🟠
   "may-fix": "\u{1F7E1}", // see skills/mstar-audit/references/pr-review.md - 🟡
-  nit: "\u{1F535}", // see skills/mstar-audit/references/pr-review.md - 🔵
+  nit: "\u26AA", // see skills/mstar-audit/references/pr-review.md - ⚪
 };
 
 /**
@@ -448,6 +445,7 @@ export type MstarReviewFinding = {
   line_end?: number | null;
   title: string;
   body: string;
+  fix?: string;
   fingerprint_hint?: string;
 };
 
@@ -541,6 +539,7 @@ const ENVELOPE_FINDING_KEYS = [
   "line_end",
   "title",
   "body",
+  "fix",
   "fingerprint_hint",
 ] as const;
 
@@ -1005,6 +1004,9 @@ export function validateMstarReviewV1(doc: unknown): GateResult {
       if (finding.line_end !== undefined && finding.line_end !== null && typeof finding.line_end !== "number") {
         violations.push(violation("high", "review.invalid-line-end", `findings[${index}].line_end must be a number or null`));
       }
+      if (finding.fix !== undefined && typeof finding.fix !== "string") {
+        violations.push(violation("high", "review.invalid-fix", `findings[${index}].fix must be a string`));
+      }
       if (finding.fingerprint_hint !== undefined && typeof finding.fingerprint_hint !== "string") {
         violations.push(violation("high", "review.invalid-fingerprint-hint", `findings[${index}].fingerprint_hint must be a string`));
       }
@@ -1306,20 +1308,54 @@ function readTally(tally: unknown): RenderedTally | null {
   };
 }
 
-/** see skills/mstar-audit/references/pr-review.md - The verdict head recognized by the Thread-lifecycle candidate set
- * (pr-review.md § Comment posting — a review body starts with
- * `## <emoji> Verdict: \`<token>\``), plus Score/band when a usable tally
- * exists. An off-enum verdict falls back to a neutral marker: the lookup must
- * not resolve through the prototype chain (a bundled renderer would print
- * function source). */
-function renderVerdictHead(review: MstarReviewV1, tally: RenderedTally | null, partial: boolean): string {
+/** see skills/mstar-audit/references/pr-review.md - Renderer options: publication metadata line and the empty-findings text. */
+export type RenderReviewMarkdownOptions = {
+  round?: number;
+  headSha?: string;
+  gateFloor?: number;
+  emptyFindingsText?: string;
+};
+
+/**
+ * see skills/mstar-audit/references/pr-review.md - The verdict head recognized by the Thread-lifecycle candidate set
+ * (`## <emoji> Verdict: \`<token>\``), plus the score when a usable tally
+ * exists, `(partial)` for an incomplete run, and an optional metadata line.
+ * An off-enum verdict falls back to a neutral marker without prototype lookup.
+ */
+export function renderVerdictHead(review: MstarReviewV1, options?: RenderReviewMarkdownOptions): string {
   const token = typeof review.verdict === "string" ? singleLine(review.verdict) : "";
   const emoji = Object.hasOwn(VERDICT_EMOJI, review.verdict) ? VERDICT_EMOJI[review.verdict] : "\u2022";
+  const tally = readTally(review.tally);
   let head = `## ${emoji} Verdict: \`${token}\``;
   if (tally !== null) {
-    head += ` \u00b7 Score ${tally.scorePct}% (${partial ? `${tally.band}, partial` : tally.band})`;
+    head += ` \u00b7 ${tally.scorePct} / 100${review.incomplete !== undefined ? " (partial)" : ""}`;
   }
+  const segments: string[] = [];
+  if (options !== undefined) {
+    if (typeof options.round === "number") segments.push(`Round ${options.round}`);
+    if (typeof options.headSha === "string") {
+      const sha = singleLine(options.headSha).slice(0, 7);
+      if (sha !== "") segments.push(`\`${sha}\``);
+    }
+    if (typeof options.gateFloor === "number") {
+      const passed = tally !== null && tally.scorePct >= options.gateFloor;
+      segments.push(`Gate ${options.gateFloor}${passed ? " passed" : ""}`);
+    }
+  }
+  if (segments.length > 0) head += `\n\n${segments.join(" \u00b7 ")}`;
   return head;
+}
+
+/** see skills/mstar-audit/references/pr-review.md - One-row four-column centered GFM severity tally; "" when no usable tally exists. */
+export function renderTallyTable(tally: MstarReviewTally | PrTallyResult | null | undefined): string {
+  const parsed = readTally(tally);
+  if (parsed === null) return "";
+  const cell = (count: number): string => (count === 0 ? "0" : `**${count}**`);
+  return [
+    `| ${REVIEW_EMOJI["must-fix"]} Must-fix | ${REVIEW_EMOJI["should-fix"]} Should-fix | ${REVIEW_EMOJI["may-fix"]} May-fix | ${REVIEW_EMOJI.nit} Nit |`,
+    "| :---: | :---: | :---: | :---: |",
+    `| ${cell(parsed.mustFix)} | ${cell(parsed.shouldFix)} | ${cell(parsed.mayFix)} | ${cell(parsed.nit)} |`,
+  ].join("\n");
 }
 
 /** see skills/mstar-audit/references/pr-review.md - The `cause:` / `unscanned:` pair a bounded run must state (pr-review.md
@@ -1334,110 +1370,58 @@ function renderIncompleteFacts(incomplete: PrIncomplete): string {
   return `cause: ${reason}\nunscanned: ${unscanned}`;
 }
 
-/** see skills/mstar-audit/references/pr-review.md - One finding's template block: heading, then the slot bullets in the order
- * the report body uses — Evidence, Location, Category, Merge class last, so an
- * agent-inserted `- **Confidence**:` immediately above Merge class satisfies
- * `validateFindingDoc({ prVariant: true })`. The envelope carries Evidence /
- * Location / Category / Merge class; Impact, Confidence and Fix sketch are
- * agent-owned additions inside the same block. */
-function renderFindingBlock(finding: MstarReviewFinding): string {
-  // see skills/mstar-audit/references/pr-review.md - Renderer reads tolerate a hand-built envelope: a non-string title or body
-  // renders an empty slot instead of throwing on .trim()/.split().
+/** see skills/mstar-audit/references/pr-review.md - Free-text finding bullet with a two-space continuation for multi-line text. */
+function renderFindingBullet(label: string, text: string): string[] {
+  if (!text.includes("\n")) return [`- **${label}**: ${text}`];
+  return [`- **${label}**:`, ...text.split("\n").map((line) => (line === "" ? "" : `  ${line}`))];
+}
+
+/**
+ * see skills/mstar-audit/references/pr-review.md - One finding block:
+ * `#### <emoji> <location> — <title>`, then Why and optional Fix bullets.
+ */
+export function renderFindingBlock(finding: MstarReviewFinding): string {
   const rawBody = typeof finding.body === "string" ? finding.body : "";
   const body = trimBoundaryNewlines(rawBody);
-  // see skills/mstar-audit/references/pr-review.md - Own-property lookup: an off-enum class gets the neutral marker, never a
-  // prototype member (a bundled renderer would print function source).
+  const category = typeof finding.category === "string" ? ` (\`${singleLine(finding.category)}\`)` : "";
   const emoji = Object.hasOwn(REVIEW_EMOJI, finding.mergeClass)
     ? REVIEW_EMOJI[finding.mergeClass as MergeClass]
     : "\u2022";
   const title = typeof finding.title === "string" ? singleLine(finding.title) : "";
-  const lines = [`#### ${emoji} ${title}`.trimEnd(), ""];
-  if (body === "") {
-    lines.push("- **Evidence**: none");
-  } else if (!body.includes("\n")) {
-    lines.push(`- **Evidence**: ${body}`);
-  } else {
-    // see skills/mstar-audit/references/pr-review.md - A body opening a fence, a list or indented code must start its own line
-    // and stay at the list item's content column (two spaces after the marker);
-    // a deeper indent would turn the whole body into an indented code block.
-    lines.push("- **Evidence**:", ...body.split("\n").map((line) => (line === "" ? "" : `  ${line}`)));
+  const lines = [`#### ${emoji} ${renderFindingLocation(finding)} \u2014 ${title}`.trimEnd(), ""];
+  lines.push(...renderFindingBullet("Why", body === "" ? `none${category}` : `${body}${category}`));
+  if (typeof finding.fix === "string") {
+    const fix = trimBoundaryNewlines(finding.fix);
+    if (fix.trim() !== "") lines.push(...renderFindingBullet("Fix", fix));
   }
-  lines.push(`- **Location**: ${renderFindingLocation(finding)}`);
-  if (typeof finding.category === "string") lines.push(`- **Category**: ${singleLine(finding.category)}`);
-  lines.push(`- **Merge class**: ${typeof finding.mergeClass === "string" ? singleLine(finding.mergeClass) : ""}`.trimEnd());
   return lines.join("\n");
 }
 
-/** see skills/mstar-audit/references/pr-review.md - Findings render in the envelope's own order — the seats rank them by
- * impact-if-shipped (§ Verdict synthesis), so a class re-sort would override
- * that ranking. Every accepted finding renders, off-enum classes included.
- * Zero findings render no findings section at all. */
-function renderFindings(findings: readonly MstarReviewFinding[]): string | null {
-  if (findings.length === 0) return null;
-  return ["### Findings", ...findings.map(renderFindingBlock)].join("\n\n");
-}
-
 /**
- * Render the review **body** from the `mstar.review/v1` envelope — the engine's
- * only review-body layout owner. Every surface renders the same pr-review.md
- * § Report template body: verdict head, the `incomplete` fact pair, the
- * class tally table, the mandatory `## 📋 Review` section, and
- * `### Findings` with one `#### <emoji> <title>` block per finding, in the
- * envelope's own order (the seats rank by impact-if-shipped; a class re-sort
- * would override that ranking).
- *
- * Envelope-dependent facts: the ` · Score <n>% (<band>)` segment on the verdict
- * head and the tally table appear only when the envelope carries a `tally`;
- * the `cause:` / `unscanned:` pair only for `incomplete`; `### Findings` only
- * when at least one finding exists. `## 📋 Review` is always present — the
- * template mandates it and the agent anchors `**What this PR does**` there —
- * with the seat narrative beneath it when `summary_md` carries one.
- *
- * The renderer supplies Evidence, Location, Category (when present) and Merge
- * class, in that order, so an agent-inserted `- **Confidence**:` immediately
- * above Merge class satisfies `validateFindingDoc({ prVariant: true })`.
- * Impact, Confidence and Fix sketch are agent-owned insertions in the same
- * block; the main agent also inserts `### Revalidated findings` immediately
- * **before** `### Findings` (and adds an empty findings section when the
- * envelope carries no findings), then appends `### Linked-issue AC`,
- * `### ✅ Verified`, `### 🗑️ Considered & rejected` and `## 🛠️ Plan to fix`.
- * Frontmatter, `- notes:` and the output-shape bullets stay the agent's duty.
- *
- * `summary_md`, when a seat produced one, is the seat's narrative: it is
- * published verbatim (only boundary line breaks are trimmed — nothing inside
- * it is rewritten or stripped) and is never read for facts. Free-form narrative
- * and evidence keep their internal Markdown; renderer-owned single-line slots
- * lose every line break. Sections join with one blank line; no trailing newline.
+ * see skills/mstar-audit/references/pr-review.md - Render the Gate Card V1 review body from the
+ * `mstar.review/v1` envelope: verdict head (with optional metadata line),
+ * incomplete fact pair, centered tally table, inline `summary_md`, and the
+ * always-present `### Findings` section. Findings keep the envelope order;
+ * sections join with one blank line and no trailing newline.
  */
-export function renderReviewMarkdown(review: MstarReviewV1): string {
+export function renderReviewMarkdown(review: MstarReviewV1, options?: RenderReviewMarkdownOptions): string {
   const sections: string[] = [];
+  sections.push(renderVerdictHead(review, options));
+  if (review.incomplete !== undefined) sections.push(renderIncompleteFacts(review.incomplete));
+  const table = renderTallyTable(review.tally);
+  if (table !== "") sections.push(table);
   const narrative =
     typeof review.summary_md === "string" && review.summary_md.trim() !== ""
       ? trimBoundaryNewlines(review.summary_md)
       : null;
-  const tally = readTally(review.tally);
-
-  // see skills/mstar-audit/references/pr-review.md - The Thread-lifecycle candidate set keeps only bodies starting here.
-  sections.push(renderVerdictHead(review, tally, review.incomplete !== undefined));
-
-  if (review.incomplete !== undefined) sections.push(renderIncompleteFacts(review.incomplete));
-  if (tally !== null) {
-    sections.push(
-      [
-        "| Findings | Count |",
-        "| --- | --- |",
-        `| ${REVIEW_EMOJI["must-fix"]} must-fix | ${tally.mustFix} |`,
-        `| ${REVIEW_EMOJI["should-fix"]} should-fix | ${tally.shouldFix} |`,
-        `| ${REVIEW_EMOJI["may-fix"]} may-fix | ${tally.mayFix} |`,
-        `| ${REVIEW_EMOJI.nit} nit | ${tally.nit} |`,
-      ].join("\n"),
-    );
-  }
-  // see skills/mstar-audit/references/pr-review.md - Mandatory template section: the agent's `**What this PR does**` anchor.
-  sections.push(narrative === null ? "## \u{1F4CB} Review" : `## \u{1F4CB} Review\n\n${narrative}`); // see skills/mstar-audit/references/pr-review.md - 📋
-  const findings = renderFindings(Array.isArray(review.findings) ? review.findings : []);
-  if (findings !== null) sections.push(findings);
-
+  if (narrative !== null) sections.push(narrative);
+  const findings = Array.isArray(review.findings) ? review.findings : [];
+  const emptyText =
+    typeof options?.emptyFindingsText === "string" && options.emptyFindingsText.trim() !== ""
+      ? options.emptyFindingsText
+      : "No open findings \u2014 all prior items are resolved.";
+  const findingBlocks = findings.length > 0 ? findings.map(renderFindingBlock) : [emptyText];
+  sections.push(["### Findings", ...findingBlocks].join("\n\n"));
   return trimBoundaryNewlines(sections.join("\n\n"));
 }
 

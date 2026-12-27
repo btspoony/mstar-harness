@@ -7,6 +7,8 @@ import {
   parseBotReviewComment,
 } from "./pr-checks.js";
 import type { EvaluatePrChecksInput } from "./pr-checks.js";
+import { computePrTally, renderReviewMarkdown } from "./prreview.js";
+import type { MstarReviewV1 } from "./prreview.js";
 
 const HEAD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PREV = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -322,5 +324,91 @@ describe("evaluatePrChecks", () => {
     });
     expect(markerVerdict.bots[0]).toMatchObject({ state: "unsettled", verdict: "needs fixes" });
     expect(markerVerdict.settled).toBe(false);
+  });
+});
+
+describe("evaluatePrChecks — Gate Card V1 contract", () => {
+  const publish = (body: string, sha: string) =>
+    `${DEFAULT_INSPECTOR_MARKER_PREFIX} publication:v1 mode=review sha=${sha} -->\n${body}`;
+
+  const round1: MstarReviewV1 = {
+    schema: "mstar.review/v1",
+    verdict: "needs fixes",
+    summary_md: "Two regressions remain in signature comparison and lock-error handling.",
+    tally: {
+      verdict: "needs fixes",
+      scorePct: 43,
+      tally: { mustFix: 1, shouldFix: 1, mayFix: 0, nit: 0 },
+      chatHeader: "needs fixes \u00b7 43% (fail)\nmust-fix=1 should-fix=1 may-fix=0 nit=0",
+    },
+    findings: [
+      {
+        mergeClass: "must-fix",
+        category: "security",
+        file_path: "src/auth/verify.ts",
+        line_start: 84,
+        title: "Non-constant-time digest comparison",
+        body: "The verifier compares digests with `===`.",
+        fix: "Use a constant-time comparison.",
+      },
+      {
+        mergeClass: "should-fix",
+        category: "bug",
+        file_path: "src/queue/consumer.ts",
+        line_start: 142,
+        title: "SQLITE_BUSY swallowed by ack()",
+        body: "The catch block acknowledges before retry.",
+      },
+    ],
+  };
+
+  const round2: MstarReviewV1 = {
+    schema: "mstar.review/v1",
+    verdict: "ship it",
+    summary_md: "Both regressions are resolved and covered by regression tests.",
+    tally: computePrTally({ findings: [] }),
+    findings: [],
+  };
+
+  test("parses rendered Gate Card V1 bodies and settles needs fixes as blocking and ship it as settled", () => {
+    const r1Body = renderReviewMarkdown(round1, { round: 1, headSha: HEAD, gateFloor: 80 });
+    const r2Body = renderReviewMarkdown(round2, { round: 2, headSha: HEAD, gateFloor: 80 });
+
+    expect(r1Body).toMatch(/^## \u26A0\uFE0F Verdict: `needs fixes`/);
+    expect(r2Body).toMatch(/^## \u2705 Verdict: `ship it`/);
+    expect(r1Body).toContain("| \u{1F534} Must-fix | \u{1F7E0} Should-fix | \u{1F7E1} May-fix | \u26AA Nit |");
+    expect(r1Body).toContain("Round 1 \u00b7 `" + HEAD.slice(0, 7) + "` \u00b7 Gate 80");
+    expect(r2Body).toContain("### Findings\n\nNo open findings \u2014 all prior items are resolved.");
+
+    for (const [body, verdict] of [[r1Body, "needs fixes"], [r2Body, "ship it"]] as const) {
+      const parsed = parseBotReviewComment(publish(body, HEAD), DEFAULT_INSPECTOR_MARKER_PREFIX);
+      expect(parsed).toEqual({ sha: HEAD, verdict, omittedFindingsCount: 0 });
+    }
+
+    const green = [{ name: "ci", status: "completed", conclusion: "success", headSha: HEAD }];
+    const blocking = evaluate({
+      requiredChecks: green,
+      issueComments: [{ body: publish(r1Body, HEAD), updatedAt: "2026-12-19T10:00:01Z", id: 1 }],
+    });
+    expect(blocking.settled).toBe(false);
+    expect(blocking.bots[0]).toMatchObject({ state: "unsettled", verdict: "needs fixes" });
+    expect(blocking.activeBlockers).toContain(`bot:${DEFAULT_PR_BOT_CHECK}:verdict-mismatch:needs fixes`);
+
+    const settled = evaluate({
+      requiredChecks: green,
+      issueComments: [{ body: publish(r2Body, HEAD), updatedAt: "2026-12-19T10:00:01Z", id: 1 }],
+    });
+    expect(settled.settled).toBe(true);
+    expect(settled.bots[0]).toMatchObject({ state: "settled", verdict: "ship it" });
+  });
+
+  test("keeps the thread-lifecycle candidate prefix on rendered Gate Card V1 bodies", () => {
+    const threadLifecycleCandidate = /^## \S+ Verdict: `[^`]+`/;
+    const r1Body = renderReviewMarkdown(round1, { round: 1, headSha: HEAD, gateFloor: 80 });
+    const r2Body = renderReviewMarkdown(round2, { round: 2, headSha: HEAD, gateFloor: 80 });
+    expect(r1Body).toMatch(threadLifecycleCandidate);
+    expect(r2Body).toMatch(threadLifecycleCandidate);
+    expect(r1Body.startsWith("## \u26A0\uFE0F Verdict: `needs fixes`")).toBe(true);
+    expect(r2Body.startsWith("## \u2705 Verdict: `ship it`")).toBe(true);
   });
 });

@@ -30,11 +30,11 @@ reads. Confusing the second for the first is the recurring defect.
 
 ## Context
 
-`renderReviewMarkdown(review)` in `packages/engine/src/domains/review-qc/prreview.ts` turns an envelope into the one
+`renderReviewMarkdown(review, options?)` in `packages/engine/src/domains/review-qc/prreview.ts` turns an envelope into the one
 complete review body, published verbatim to a GitHub Review comment and archived verbatim in the local
-report. The body carries the verdict heading with the score band, a count table and one `####` block
-per finding; it takes no layout option, because a channel that wants a different body needs a contract
-change, not a rendering variant.
+report. The body carries the verdict heading with the score, an optional metadata line (`round`, `headSha`, `gateFloor`), a
+centered one-row severity tally with `⚪ Nit`, and one `####` Why/Fix block per finding;
+`RenderReviewMarkdownOptions` only carries publication metadata or empty-findings text, never a channel layout variant.
 
 Because both bodies are Markdown that demonstrably contains the verdict, the tally, the
 `cause:` / `unscanned:` pair and every finding, a consumer is tempted to regex them back out. That
@@ -78,7 +78,7 @@ same split from the consumer side.
 `summary_md` is present only when a seat actually produced that prose; `validateMstarReviewV1`
 accepts its absence and rejects an empty or whitespace-only string when the key is present, and
 `synthesizeReview` omits the key entirely for a blank narrative. The renderer prints it as the seat's
-own narrative (`## 📋 Review` in the body) and never reads it for facts.
+own inline narrative (no heading) and never reads it for facts.
 
 A fabricated header summary — one built from the verdict and tally to fill the slot — republishes
 facts the body already states structured, so the artifact says everything twice and the two copies
@@ -118,7 +118,7 @@ consumer's work outside the returned body.
 ## Why This Matters
 
 - **One layout owner means one place to change.** Fixing a wording or ordering defect in the review
-  body is a renderer change with byte-exact unit tests behind it, not a search across consumers.
+  body is a renderer change with semantic unit tests behind it, not a search across consumers.
 - **The posted and archived bodies cannot disagree.** Both are the one renderer's output for the same
   validated envelope; a consumer that composes its own body breaks that guarantee.
 - **Facts stay checkable.** A reviewer of an `incomplete` review compares the envelope's `incomplete`

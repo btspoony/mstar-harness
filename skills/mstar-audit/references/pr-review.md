@@ -202,8 +202,8 @@ Classify each accepted finding as exactly one class (never derived from `Confide
   - Only the four wrong-artifact test classes are test findings (capped at `may-fix`).
   - Hardening nobody needs (extra validation/gates/limits/fallbacks/rare races/corrupted state with no producer/hypothetical future callers) is not a finding unless scoped (`mstar-review-qc/references/review-responsibility-boundaries.md` § Default finding bar).
 - **Presumptive-structural classes** (relocated complexity, file growth, feature logic in shared module, near-duplicate helper, silent fallback): default `should-fix` only with concrete defect/maintenance cost; otherwise downgrade to `may-fix` or `nit` with reason. Never `must-fix` without reachable correctness/security evidence.
-- **Field placement:** `- **Merge class**: must-fix | should-fix | may-fix | nit` follows `Confidence`. `validateFindingDoc({ prVariant: true })` enforces this on **Stage-2 finding drafts** (`prreview.finding.merge-class-placement`); rendered reports stay unlinted, inserting `Impact` / `Fix sketch` / `Confidence` above `Merge class`.
-- **Evidence slot:** rendered `- **Evidence**:` holds free-text `body`, **not** the Stage-2 draft's backticked `path:line` chain.
+- **Field placement:** `- **Merge class**: must-fix | should-fix | may-fix | nit` follows `Confidence`. `validateFindingDoc({ prVariant: true })` enforces this on **Stage-2 finding drafts** (`prreview.finding.merge-class-placement`); rendered Gate Card V1 bodies carry `Why`/`Fix` blocks without that bullet.
+- **Body slot:** rendered `- **Why**:` holds free-text `body`, **not** the Stage-2 draft's backticked `path:line` chain; optional `fix` renders as `- **Fix**:`.
 
 > **Engine check:** run `mstar lint <file.md> --type finding --pr-variant --profile mstar` (engine `validateFindingDoc`) to check numbering, enums, evidence `path:line` shape, and Merge-class placement/enum. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
@@ -361,72 +361,37 @@ EOF
 
 ### Report template (GitHub Review `body`)
 
-Section order fixed; write `none` for empty subsections (keep headings). Replace `<...>` descriptive slots; keep structural HTML (`<details>`, `<summary>`, `<br>`).
+Gate Card V1: `renderReviewMarkdown(review, options?)` emits the body; consumers keep only channel framing outside it. Replace `<...>` descriptive slots.
 
-**Emoji map:** `ship it` ✅ · `needs fixes` ⚠️ · `blocked` ⛔ · `incomplete` ⏸️ | 🔴 must-fix · 🟠 should-fix · 🟡 may-fix · 🔵 nit.
+**Emoji map:** `ship it` ✅ · `needs fixes` ⚠️ · `blocked` ⛔ · `incomplete` ⏸️ | 🔴 must-fix · 🟠 should-fix · 🟡 may-fix · ⚪ nit.
 
 ````markdown
-## <verdict-emoji> Verdict: `<verdict>` · Score <score_pct>% (<band>)
+## <verdict-emoji> Verdict: `<verdict>` · <score_pct> / 100[ (partial)]
+
+Round <n> · `<head-sha7>` · Gate <floor>[ passed]
+
+| 🔴 Must-fix | 🟠 Should-fix | 🟡 May-fix | ⚪ Nit |
+| :---: | :---: | :---: | :---: |
+| **<n>** | <n> | <n> | <n> |
 
 cause: <reason>
 unscanned: <csv | none>
 
-| Findings | Count |
-| --- | --- |
-| 🔴 must-fix | <n> |
-| 🟠 should-fix | <n> |
-| 🟡 may-fix | <n> |
-| 🔵 nit | <n> |
-
-## 📋 Review
-
-**What this PR does**: <2–3 sentence summary of the diff's intent and surface>
-
-### Revalidated findings
-
-| Prior finding | State | Evidence |
-| --- | --- | --- |
-| <prior finding title> | <state> | `file:line` — what the code shows now |
+<summary_md — seat narrative, inline, no heading>
 
 ### Findings
 
-#### <class-emoji> <finding title>
+#### <class-emoji> `<file:start-end>` — <finding title>
 
-- **Evidence**: <the finding's free-text body — not the stage-2 draft line>
-- **Location**: `file:start-end` | `file:start` | `file` | repo-wide
-- **Category**: <lowercase enum (`bug|security|perf|tests|tech-debt|migration|dx|docs`) when carried>
-- **Impact**: why it matters
-- **Fix sketch**: one-line suggestion
-- **Confidence**: HIGH | MEDIUM | LOW
-- **Merge class**: must-fix | should-fix | may-fix | nit
-
-### Linked-issue AC
-
-<per-criterion: met / unmet / cut — one-line reasoning, or `none`>
-
-### ✅ Verified
-
-- <check or command> → <what it showed>
-
-### 🗑️ Considered & rejected
-
-- **<short finding title>**: rejected — <one-line reason>
-
-## 🛠️ Plan to fix
-
-<details><summary>Expand fix plan</summary>
-<br>
-
-```md
-<fix plan in markdown>
-```
-
-</details>
+- **Why**: <free-text body> (`<category>`)
+- **Fix**: <concrete fix, when carried>
 ````
 
-- **Slot rules (do not copy into body):** keep `cause:` / `unscanned:` and `<band>, partial` **only** for `incomplete`. `Revalidated findings` writes `none` on first review. `Findings` ranks by impact-if-shipped (soft cap ~150 lines; past cap fold nits per degradation ③; `may-fix + nit <= 5` already dropped excess). Insert `Impact` / `Fix sketch` / `Confidence` above `Merge class`. Replace `<details>` with `none` when no fix plan exists; use four-backtick outer fence if the plan contains inner fences.
+- **Slot rules:** metadata line only when options carry `round` / `headSha` / `gateFloor` (` passed` on Gate when a tally exists and `score_pct >= gateFloor`); `(partial)` and `cause:` / `unscanned:` only for `incomplete`; score shows `<score_pct> / 100` when a tally exists.
+- Tally cells are bold when non-zero; `### Findings` is always present (`No open findings — all prior items are resolved.` or `emptyFindingsText` when empty); `- **Fix**:` renders only for a non-empty `fix`; `- **Why**:` appends `` (`<category>`) `` when carried and keeps multi-line continuation.
+- Agent-owned sections (`**What this PR does**`, revalidated findings, AC summary, verified checks, considered & rejected) and frontmatter / `- notes:` stay outside the rendered sections.
 
-> **Engine check:** `renderReviewMarkdown(review)` renders verdict head, tally table, `incomplete` fact pair, `## 📋 Review`, and `### Findings` (`Evidence`, `Location`, optional `Category`, trailing `Merge class`) from `mstar.review/v1` verbatim (`summary_md` untouched). Agent adds `**What this PR does**`, `### Revalidated findings`, `### Linked-issue AC`, `### ✅ Verified`, `### 🗑️ Considered & rejected`, `## 🛠️ Plan to fix`, frontmatter, `- notes:`, and § Output shape. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** `renderReviewMarkdown(review, options?)` renders the Gate Card V1 body (verdict head + optional metadata line, `incomplete` fact pair, centered severity tally, inline `summary_md`, always-present `### Findings` with `Why`/optional `Fix`) from `mstar.review/v1` verbatim; `renderVerdictHead`, `renderTallyTable`, `renderFindingBlock` compose the anchors. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ### Local report archive
 
