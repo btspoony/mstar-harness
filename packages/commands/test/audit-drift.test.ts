@@ -71,14 +71,14 @@ function okData(envelope: CommandEnvelope): DriftData {
 
 async function issueHarness(options: {
   origin?: string;
-  includeOrigin?: { url: string; mode: "include" | "includeIf" };
+  includeOrigin?: { url: string; mode: "include" | "includeIf" | "onbranch" };
   harnessSubdir?: string;
   withCollaboration?: boolean;
   withExecutionStore?: boolean;
 } = {}): Promise<{ root: string; home: string; harness: string }> {
   const root = tempRoot("audit-drift-");
   const home = process.env.HOME!;
-  execFileSync("git", ["init", "-q"], { cwd: root, stdio: "ignore" });
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root, stdio: "ignore" });
   const effectiveOrigin = options.origin ?? options.includeOrigin?.url;
   let mstarc = `[collaboration]\nmode=local\nrepo_id=fixture-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`;
   if (effectiveOrigin !== undefined) {
@@ -93,12 +93,22 @@ async function issueHarness(options: {
       writeFileSync(included, `[remote "origin"]\n\turl = ${effectiveOrigin}\n`);
       const configPath = path.join(root, ".git", "config");
       if (options.includeOrigin.mode === "include") {
-        appendFileSync(configPath, "\n[include]\n\tpath = included-origin.gitconfig\n");
-      } else {
+        const includeDir = path.join(root, ".git", "config dir");
+        mkdirSync(includeDir, { recursive: true });
+        writeFileSync(path.join(includeDir, "included-origin.gitconfig"), `[remote "origin"]\n\turl = ${effectiveOrigin}\n`);
+        writeFileSync(path.join(includeDir, "nested.gitconfig"), "[include]\n\tpath = \"included-origin.gitconfig\"\n");
+        appendFileSync(configPath, "\n[include]\n\tpath = \"config dir/nested.gitconfig\"\n");
+      } else if (options.includeOrigin.mode === "includeIf") {
         writeFileSync(path.join(root, ".git", "ignored-origin.gitconfig"), "[remote \"origin\"]\n\turl = https://github.com/acme/ignored-drift.git\n");
         appendFileSync(
           configPath,
           `\n[includeIf "gitdir:${realpathSync(path.join(root, ".git"))}"]\n\tpath = included-origin.gitconfig\n[includeIf "gitdir:/nonexistent/other/"]\n\tpath = ignored-origin.gitconfig\n`,
+        );
+      } else {
+        writeFileSync(path.join(root, ".git", "ignored-origin.gitconfig"), "[remote \"origin\"]\n\turl = https://github.com/acme/ignored-drift.git\n");
+        appendFileSync(
+          configPath,
+          "\n[includeIf \"onbranch:main\"]\n\tpath = included-origin.gitconfig\n[includeIf \"onbranch:feature/other\"]\n\tpath = ignored-origin.gitconfig\n",
         );
       }
     }
@@ -497,6 +507,44 @@ describe("audit.drift contract", () => {
     const data = okData(value);
     expect(data.totals.issuesScanned).toBe(1);
     expect(data.skipped).toContainEqual({ rootCauseKey: "lint.conditional.origin", count: 1, distinctSources: 1, reason: "single-occurrence" });
+  });
+
+  test("resolves origin through an onbranch includeIf condition only", async () => {
+    const fixture = await issueHarness({
+      includeOrigin: { url: "https://github.com/acme/onbranch-drift.git", mode: "onbranch" },
+      withExecutionStore: false,
+    });
+    const invocation = context(fixture.root);
+    await seedIssue(invocation, fixture.harness, {
+      title: "Onbranch origin issue",
+      sourceIdentity: "qc/onbranch",
+      rootCauseKey: "lint.onbranch.origin",
+      acceptanceKey: "accept-onbranch",
+      location: "packages/example/src/onbranch.ts:1",
+    }, ["occ-onbranch"], "onbranch-origin");
+    const { value, gitCalls } = await runWithoutChildProcess(fixture.root, () =>
+      executeCommand("audit.drift", { harness: fixture.harness }, invocation),
+    );
+    expect(gitCalls).toEqual([]);
+    const data = okData(value);
+    expect(data.totals.issuesScanned).toBe(1);
+    expect(data.skipped).toContainEqual({ rootCauseKey: "lint.onbranch.origin", count: 1, distinctSources: 1, reason: "single-occurrence" });
+  });
+
+  test("refuses omitted --harness and relative --pr-findings on a launch-directory connection", async () => {
+    const fixture = await issueHarness({ withExecutionStore: false });
+    const launchContext: InvocationContext = { ...context(fixture.root), launchDirectory: true };
+    const omitted = await executeCommand("audit.drift", {}, launchContext);
+    expect(omitted).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2, details: { launch_directory: true } });
+    if (omitted.status !== "ok") {
+      expect(omitted.message).toContain("the harness root to mine would come from this invocation's working directory");
+      expect(String(omitted.details?.recovery)).toContain("mstar mcp --workspace");
+    }
+    const absolute = await executeCommand("audit.drift", { harness: fixture.harness }, launchContext);
+    expect(absolute.status).toBe("ok");
+    const relative = await executeCommand("audit.drift", { harness: fixture.harness, prFindings: "relative.json" }, launchContext);
+    expect(relative).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2, details: { launch_directory: true } });
+    if (relative.status !== "ok") expect(relative.message).toContain("the PR findings file would resolve against this invocation's working directory");
   });
 
   test("reads committed WAL data without touching the lane sidecars", async () => {

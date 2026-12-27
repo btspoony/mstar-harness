@@ -1232,22 +1232,12 @@ function gitConfigIncludeTarget(rawPath: string, configDir: string): string {
   return isAbsolute(value) ? value : resolve(configDir, value);
 }
 
-function includeIfGitDirMatches(subsection: string | null, gitDir: string, configDir: string): boolean {
-  if (subsection === null) return false;
-  const lower = subsection.toLowerCase();
-  const insensitive = lower.startsWith("gitdir/i:");
-  if (!insensitive && !lower.startsWith("gitdir:")) return false;
-  let pattern = subsection.slice(insensitive ? "gitdir/i:".length : "gitdir:".length);
-  if (pattern.startsWith("~/")) pattern = join(homedir(), pattern.slice(2));
-  else if (pattern.startsWith("./")) pattern = resolve(configDir, pattern.slice(2));
-  else if (!isAbsolute(pattern)) pattern = resolve(configDir, pattern);
-  const normalized = pattern.replace(/\\/g, "/");
-  const withGlob = normalized.endsWith("/") ? `${normalized}**` : normalized;
+function compileIncludeGlob(pattern: string, insensitive: boolean): RegExp | null {
   let expression = "";
-  for (let index = 0; index < withGlob.length; index += 1) {
-    const char = withGlob[index]!;
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index]!;
     if (char === "*") {
-      if (withGlob[index + 1] === "*") {
+      if (pattern[index + 1] === "*") {
         expression += ".*";
         index += 1;
       } else {
@@ -1259,19 +1249,62 @@ function includeIfGitDirMatches(subsection: string | null, gitDir: string, confi
       expression += char.replace(/[\\^$+.()|[\]{}]/g, "\\$&");
     }
   }
-  let matcher: RegExp;
   try {
-    matcher = new RegExp(`^${expression}$`, insensitive ? "i" : "");
+    return new RegExp(`^${expression}$`, insensitive ? "i" : "");
   } catch {
-    return false;
+    return null;
   }
-  const normalizedGitDir = gitDir.replace(/\\/g, "/");
+}
+
+function includeIfMatches(
+  subsection: string | null,
+  gitDir: string,
+  branch: string | null,
+  configDir: string,
+): boolean {
+  if (subsection === null) return false;
+  const lower = subsection.toLowerCase();
+  if (lower.startsWith("onbranch/i:") || lower.startsWith("onbranch:")) {
+    if (branch === null) return false;
+    const insensitive = lower.startsWith("onbranch/i:");
+    const rawPattern = subsection.slice(insensitive ? "onbranch/i:".length : "onbranch:".length);
+    const withGlob = rawPattern.endsWith("/") ? `${rawPattern}**` : rawPattern;
+    const matcher = compileIncludeGlob(withGlob, insensitive);
+    return matcher?.test(branch) ?? false;
+  }
+  const insensitive = lower.startsWith("gitdir/i:");
+  if (!insensitive && !lower.startsWith("gitdir:")) return false;
+  let pattern = subsection.slice(insensitive ? "gitdir/i:".length : "gitdir:".length);
+  if (pattern.startsWith("~/")) pattern = join(homedir(), pattern.slice(2));
+  else if (pattern.startsWith("./")) pattern = resolve(configDir, pattern.slice(2));
+  else if (!isAbsolute(pattern)) pattern = resolve(configDir, pattern);
+  const normalized = pattern.replace(/\\/g, "/");
+  const withGlob = normalized.endsWith("/") ? `${normalized}**` : normalized;
+  const matcher = compileIncludeGlob(withGlob, insensitive);
+  if (matcher === null) return false;
+  let canonicalGitDir = gitDir;
+  try {
+    canonicalGitDir = realpathSync(gitDir);
+  } catch {
+  }
+  const normalizedGitDir = canonicalGitDir.replace(/\\/g, "/");
   return matcher.test(normalizedGitDir) || matcher.test(`${normalizedGitDir}/`);
+}
+
+function checkoutBranchWithoutProbe(gitDir: string): string | null {
+  try {
+    const head = readFileSync(join(gitDir, "HEAD"), "utf8");
+    const match = /^ref:\s*refs\/heads\/(.+?)\s*$/.exec(head);
+    return match?.[1] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function readEffectiveGitConfig(
   configPath: string,
   gitDir: string,
+  branch: string | null = null,
   seen: Set<string> = new Set(),
   depth = 0,
 ): GitConfigEntry[] {
@@ -1289,10 +1322,10 @@ function readEffectiveGitConfig(
   const entries: GitConfigEntry[] = [];
   for (const entry of parseGitConfigEntries(text)) {
     const include = entry.section === "include"
-      || (entry.section === "includeif" && includeIfGitDirMatches(entry.subsection, gitDir, configDir));
+      || (entry.section === "includeif" && includeIfMatches(entry.subsection, gitDir, branch, configDir));
     if (include && entry.key === "path") {
       const target = gitConfigIncludeTarget(entry.value, configDir);
-      entries.push(...readEffectiveGitConfig(target, gitDir, seen, depth + 1));
+      entries.push(...readEffectiveGitConfig(target, gitDir, branch, seen, depth + 1));
       continue;
     }
     entries.push(entry);
@@ -1304,7 +1337,7 @@ function readEffectiveGitConfig(
 function readOriginFromConfigFile(mainRoot: string): string | null {
   const location = gitLocationWithoutProbe(mainRoot);
   if (location === null) return null;
-  const entries = readEffectiveGitConfig(location.configPath, location.gitDir);
+  const entries = readEffectiveGitConfig(location.configPath, location.gitDir, checkoutBranchWithoutProbe(location.gitDir));
   const urls = entries
     .filter((entry) => entry.section === "remote" && entry.subsection === "origin" && entry.key === "url")
     .map((entry) => entry.value.trim());
@@ -1326,8 +1359,23 @@ function checkoutRootWithoutProbe(startDir: string): string {
   };
   for (let current = start; ;) {
     try {
-      const stats = lstatSync(join(current, ".git"));
-      if (stats.isDirectory() || stats.isFile()) return canonical(current);
+      const dotGit = join(current, ".git");
+      const stats = lstatSync(dotGit);
+      if (stats.isDirectory()) return canonical(current);
+      if (stats.isFile()) {
+        const pointer = readFileSync(dotGit, "utf8");
+        const match = /^gitdir:\s*(.+?)\s*$/m.exec(pointer);
+        if (match?.[1] !== undefined) {
+          const gitDir = resolve(current, match[1]);
+          let commonDir = gitDir;
+          try {
+            commonDir = resolve(gitDir, readFileSync(join(gitDir, "commondir"), "utf8").trim());
+          } catch {
+          }
+          if (basename(commonDir) === ".git") return canonical(dirname(commonDir));
+        }
+        return canonical(current);
+      }
     } catch {
     }
     if (mstarcRoot === null && existsSync(join(current, ".mstarc"))) mstarcRoot = current;

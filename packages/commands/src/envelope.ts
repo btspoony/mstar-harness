@@ -125,7 +125,7 @@ function diagnosticSummary(diagnostics: readonly RefusalDiagnostic[]) {
 }
 
 
-function refusalSuffix(helpRoute: string, recovery: string | undefined, next?: string[][]): string {
+export function refusalSuffix(helpRoute: string, recovery: string | undefined, next?: string[][]): string {
   const lines = `\nHelp: ${helpRoute}${recovery === undefined ? "" : `\nRecovery: ${recovery}`}`;
   if (next === undefined || next.length === 0) return lines;
   return `${lines}\nNext: ${next.map((argv) => argv.map(shellWord).join(" ")).join("\n  ")}`;

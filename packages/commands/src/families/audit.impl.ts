@@ -8,7 +8,7 @@ import type { AuditFinding } from "@mstar-harness/engine/review-qc";
 import { DriftMinerError, mineDriftCandidates, readPrFindings, SddScriptError } from "@mstar-harness/engine/workflow";
 import type { DriftIssueOccurrence, DriftPrFinding } from "@mstar-harness/engine/workflow";
 import { resolveCliPath } from "../host-health.js";
-import { refusalEnvelope, refusalMessageBody, shellWord } from "../envelope.js";
+import { refusalEnvelope, refusalMessageBody, refusalSuffix } from "../envelope.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { launchDirectoryRefusal } from "./launch-workspace.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
@@ -192,13 +192,9 @@ function withTypedRecovery(envelope: CommandEnvelope, typedRecovery: string | un
   const helpRoute = typeof envelope.details?.helpRoute === "string" ? envelope.details.helpRoute : undefined;
   const currentRecovery = typeof envelope.details?.recovery === "string" ? envelope.details.recovery : undefined;
   if (helpRoute === undefined || currentRecovery === typedRecovery) return envelope;
-  const body = refusalMessageBody(envelope.message, helpRoute, currentRecovery, envelope.next);
-  const nextLines = envelope.next === undefined
-    ? ""
-    : `\nNext: ${envelope.next.map((argv) => argv.map(shellWord).join(" ")).join("\n  ")}`;
   return {
     ...envelope,
-    message: `${body}\nHelp: ${helpRoute}\nRecovery: ${typedRecovery}${nextLines}`,
+    message: `${refusalMessageBody(envelope.message, helpRoute, currentRecovery, envelope.next)}${refusalSuffix(helpRoute, typedRecovery, envelope.next)}`,
     details: { ...envelope.details, recovery: typedRecovery },
   };
 }
@@ -218,8 +214,15 @@ export async function executeAuditDrift(
   commandId: string = "audit.drift",
 ): Promise<CommandEnvelope> {
   const id = commandId;
+  const explicitHarness = input.harness !== undefined && input.harness.trim() !== "" ? input.harness : undefined;
+  const unnamedInputs = launchDirectoryRefusal(id, context, {
+    fields: [
+      { field: "harness", subject: "the harness root to mine", value: explicitHarness },
+      { field: "prFindings", subject: "the PR findings file", value: input.prFindings, optional: true },
+    ],
+  });
+  if (unnamedInputs !== undefined) return unnamedInputs;
   try {
-    const explicitHarness = input.harness !== undefined && input.harness.trim() !== "" ? input.harness : undefined;
     const harnessRoot = explicitHarness !== undefined
       ? resolvePath(context.cwd, explicitHarness)
       : context.controlRoot ?? context.cwd;
