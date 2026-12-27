@@ -259,20 +259,21 @@ describe("pr checks", () => {
     };
     expect(await checks.execute({ pr: "12", provider: "checks-stub" }, context)).toMatchObject({
       status: "ok", code: "pr.checks.ok", exitCode: 0,
-      data: { head: HEAD, pushIdle: true, settled: true, bot: { state: "settled", inherited: false, reviewedHead: HEAD } },
+      data: { head: HEAD, pushIdle: true, settled: true, bots: [{ state: "settled", inherited: false, reviewedHead: HEAD }] },
     });
     expect(calls).toHaveLength(0);
 
     value = {
       ...base,
+      requiredChecks: [{ name: "ci", status: "completed", conclusion: "success", headSha: HEAD }],
       checkRuns: [{ name: "mstar-inspector review", status: "completed", conclusion: "skipped", headSha: HEAD, id: 3, summary: "inherited success from prev" }],
       issueComments: [{ body: comment(PREV, "ship it"), updatedAt: "2026-12-19T09:55:00Z", id: 1 }],
       compare: { baseSha: PREV, headSha: HEAD, status: "ahead", filesChanged: 0 },
     };
-    expect(await checks.execute({ pr: "12", provider: "checks-stub" }, context)).toMatchObject({ data: { settled: true, bot: { state: "settled", inherited: true, reviewedHead: PREV } } });
+    expect(await checks.execute({ pr: "12", provider: "checks-stub" }, context)).toMatchObject({ data: { settled: true, bots: [{ state: "settled", inherited: true, reviewedHead: PREV }] } });
 
-    value = { ...base, checkRuns: [{ name: "mstar-inspector review", status: "completed", conclusion: "failure", headSha: HEAD, id: 5, summary: "gate missed" }] };
-    expect(await checks.execute({ pr: "12", provider: "checks-stub" }, context)).toMatchObject({ data: { settled: false, bot: { state: "failed", summary: "gate missed" } } });
+    value = { ...base, requiredChecks: [{ name: "ci", status: "completed", conclusion: "success", headSha: HEAD }], checkRuns: [{ name: "mstar-inspector review", status: "completed", conclusion: "failure", headSha: HEAD, id: 5, summary: "gate missed" }] };
+    expect(await checks.execute({ pr: "12", provider: "checks-stub" }, context)).toMatchObject({ data: { settled: false, bots: [{ state: "failed", summary: "gate missed" }] } });
 
     value = { ...base, head: PREV };
     const moved = await checks.execute({ pr: "12", provider: "checks-stub" }, context);
@@ -294,7 +295,7 @@ describe("pr checks", () => {
     });
     const checks = command("pr.checks");
     expect(await checks.execute({ pr: "9" }, context)).toMatchObject({
-      status: "ok", code: "pr.checks.ok", data: { settled: true, bot: { state: "settled", inherited: true, reviewedHead: PREV } },
+      status: "ok", code: "pr.checks.ok", data: { settled: true, bots: [{ state: "settled", inherited: true, reviewedHead: PREV }] },
     });
     expect(seenEnv.slice(1).every((host) => host === "github.enterprise.local")).toBe(true);
     expect(seenArgv.some((argv) => argv[2]?.includes(`/compare/${PREV}...${HEAD}`))).toBe(true);
@@ -348,10 +349,11 @@ describe("pr checks", () => {
 
     context.effects.spawn = ghChecksSpawn({
       url: "https://github.com/my-org/my_repo.js/pull/9",
+      checks: [{ name: "ci", state: "SUCCESS", bucket: "pass" }],
       checkRuns: [{ name: "Greptile Review", status: "completed", conclusion: "success", head_sha: HEAD }],
     });
     expect(await checks.execute({ pr: "9", botCheck: "Greptile Review", markerPrefix: "" }, context)).toMatchObject({
-      status: "ok", code: "pr.checks.ok", data: { settled: true, bot: { state: "settled" } },
+      status: "ok", code: "pr.checks.ok", data: { settled: true, bots: [{ name: "Greptile Review", state: "settled" }] },
     });
 
     for (const url of [

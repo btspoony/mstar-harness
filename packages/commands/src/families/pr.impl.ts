@@ -9,6 +9,7 @@ import {
   threadGateDigest,
 } from "@mstar-harness/engine/review-qc";
 import type {
+  PrBotCheckSpec,
   PrCommitCheckRunInput,
   PrCompareInput,
   PrIssueCommentInput,
@@ -673,22 +674,44 @@ async function prChecks(input: ChecksInput, context: InvocationContext): Promise
       recovery: "If the provider id is a typo, rerun with a registered provider id: Run mstar pr checks --pr <n>. A registered id may be selected only when it matches the target forge's provider.",
     });
   }
-  const botCheck = input.botCheck ?? DEFAULT_PR_BOT_CHECK;
-  const defaultMarkerPrefix = defaultMarkerPrefixForBotCheck(botCheck);
+  const rawBotChecks = input.botCheck === undefined
+    ? [DEFAULT_PR_BOT_CHECK]
+    : typeof input.botCheck === "string"
+      ? [input.botCheck]
+      : input.botCheck;
+  const botNames = rawBotChecks.map((name) => name.trim());
+  if (botNames.length === 0 || botNames.some((name) => name === "")) {
+    throw new UsageError("--bot-check requires one or more non-empty review check-run names");
+  }
+  if (input.markerPrefix !== undefined && botNames.length > 1) {
+    return refusalEnvelope({
+      command: checksId, status: "refused", code: `${checksId}.marker-prefix-multi-bot`, exitCode: 1,
+      message: `--marker-prefix applies to a single bot check, but ${botNames.length} were named`,
+      details: { botChecks: botNames },
+      recovery: "Pass --marker-prefix with exactly one --bot-check, or omit it for marker-less extra bots. Run mstar pr checks --pr <n> --bot-check <name> --marker-prefix <text>.",
+    });
+  }
+  const defaultMarkerPrefix = defaultMarkerPrefixForBotCheck(botNames[0]!);
   if (input.markerPrefix !== undefined && input.markerPrefix.trim() === "" && defaultMarkerPrefix !== "") {
     return refusalEnvelope({
       command: checksId, status: "refused", code: `${checksId}.marker-prefix-required`, exitCode: 1,
-      message: `--marker-prefix cannot be empty for marker-publishing bot "${botCheck}"`,
-      details: { botCheck, defaultMarkerPrefix },
+      message: `--marker-prefix cannot be empty for marker-publishing bot "${botNames[0]}"`,
+      details: { botCheck: botNames[0], defaultMarkerPrefix },
       recovery: "Omit --marker-prefix for the default marker of this bot, or set a non-empty value. Run mstar pr checks --pr <n>.",
     });
   }
-  const markerPrefix = input.markerPrefix ?? defaultMarkerPrefix;
+  const botChecks: PrBotCheckSpec[] = botNames.map((name) => ({
+    name,
+    ...(input.markerPrefix === undefined ? {} : { markerPrefix: input.markerPrefix }),
+  }));
+  const markerPrefix = botChecks
+    .map((bot) => bot.markerPrefix ?? defaultMarkerPrefixForBotCheck(bot.name))
+    .find((prefix) => prefix !== "") ?? "";
   const resolved = await provider.resolve({ pr, requested: prText }, context);
   if (!resolved.ok) return resolved.refusal;
   const { head, host, owner, repo, commitShas } = resolved.value;
   const snapshot = await provider.readChecks(
-    { host, owner, repo, pr, head, commitShas, botCheck, markerPrefix, maxPages },
+    { host, owner, repo, pr, head, commitShas, botCheck: botNames[0]!, markerPrefix, maxPages },
     context,
   );
   if (!snapshot.ok) return snapshot.refusal;
@@ -707,8 +730,7 @@ async function prChecks(input: ChecksInput, context: InvocationContext): Promise
     issueComments: snapshot.value.issueComments,
     lineComments: snapshot.value.lineComments,
     compare: snapshot.value.compare,
-    botCheck,
-    markerPrefix,
+    botChecks,
   });
   return { version: 1, command: checksId, status: "ok", code: `${checksId}.ok`, exitCode: 0, data };
 }
