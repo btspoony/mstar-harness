@@ -30,11 +30,18 @@ See [`INSTALL.md`](./INSTALL.md) for the full setup flow and the installer's wri
 
 | Path in package | Contents |
 |-----------------|----------|
-| `harness-skills/` | `mstar-harness-core`, `mstar-iteration`, `mstar-sdd`, roles, phase/dispatch gates, …, plus the `pm`, `pm-iteration`, `mgr` and `drt` entries |
+| `harness-skills/` | Default **core** tier registered at startup: the nine core `mstar` entry/high-signal skills (`orche`, `pm`, `pm-iteration`, `mgr`, `drt`, `mstar-prepare`, `mstar-verification`, `mstar-coding-behavior`, `mstar-harness-core`) plus all nine companion skills (`bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`) |
+| `harness-skills-full/` | Explicit **full** tier: every remaining `mstar-*` topic skill, shipped in the package and readable by path; registered only when full selection is set |
 | `harness-agents/` | Role shells (`fullstack-dev`, `code-reviewer`, `qc-specialist`, …); the single OpenCode-only primary overlay (`orchestrator`) is merged in at build |
 | `harness-commands/` | The 11 bundled commands — `/amazing-*` and `/codebase-*`; iteration is the `pm-iteration` skill entry; full set → `docs/commands.md` |
 
 The plugin resolves **only paths inside this package** — never `process.cwd()/skills` — so your app repo root does not affect harness loading. On the first user message it prepends the harness bootstrap to the outgoing model call (guarded by the `<IMPORTANT_FOR_HARNESS>` marker, deduplicated across continuations); `system` content is never touched and persisted session history is unchanged.
+
+## Skill tiers
+
+Default registration exposes the **core** tier from `harness-skills/`: the nine core `mstar` entry/high-signal skills plus all nine companion skills. Full-only `mstar-*` topic skills live in `harness-skills-full/` and stay readable by path without being registered.
+
+Select the full tier explicitly with `MSTAR_SKILL_LEVEL=full` in the OpenCode host environment (the plugin also accepts `MSTAR_SKILL_LEVEL=core` or unset for the core default); an invalid value fails closed naming `core` and `full`. `mstar init --target opencode --level full` prints the same hint because `opencode.json` has no skill-directory surface.
 
 ## Default agent and entries
 
@@ -94,7 +101,7 @@ From the repository root:
 
 ```bash
 bun install
-bun run opencode-v2:bundle-assets   # syncs harness-skills/ + harness-agents/ + harness-commands/
+bun run opencode-v2:bundle-assets   # syncs harness-skills/ + harness-skills-full/ + harness-agents/ + harness-commands/
 bun run opencode-v2:build           # bundle-assets + bun build --target node → dist/mstar.js
 ```
 

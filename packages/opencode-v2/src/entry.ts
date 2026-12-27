@@ -28,6 +28,7 @@ import {
   loadBundledCommands,
   loadBundledSkills,
   projectAgentDefinition,
+  resolveSkillLevel,
 } from "./assets";
 import type { CommandDefinition as AssetCommandDefinition, SkillEntry } from "./assets";
 import { defaultStatusLogger } from "./log";
@@ -220,7 +221,7 @@ const plugin = NativePlugin.define({
   effect: (context: Context) => {
     const agents = loadBundledAgents();
     const commands = loadBundledCommands();
-    const skills = loadBundledSkills();
+    const skills = loadBundledSkills(resolveSkillLevel(process.env.MSTAR_SKILL_LEVEL));
     const skillContent = Object.fromEntries(
       skills.map((skill) => [skill.name, fs.readFileSync(skill.location, "utf8")]),
     );
