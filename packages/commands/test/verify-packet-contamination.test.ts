@@ -99,7 +99,9 @@ describe("verify packet contamination guards", () => {
       { markerFragment: "qc verdict", content: "QC Verdict: Approve\n" },
       { markerFragment: "qc verdict", content: "qc verdict: any value\n" },
       { markerFragment: "score", content: "summary line\nscore: 5/5\n" },
-      { markerFragment: "score", content: "5/5\n" },
+      { markerFragment: "score", content: "5/5 score\n" },
+      { markerFragment: "verdict", content: "5/5 verdict\n" },
+      { markerFragment: "verdict", content: "5/5 on-track\n" },
     ];
     for (const [index, item] of cases.entries()) {
       const f = fixture();
@@ -183,6 +185,72 @@ describe("verify packet contamination guards", () => {
     const packetBody = readFileSync(String(dataOf(res).packet_path), "utf8");
     expect(packetBody).toContain("12 pass");
     expect(packetBody).toContain("exit code 0");
+  });
+
+  test("bare fraction or date lines are not refused as score or verdict markers", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const res = await executeCommand("verify.packet", {
+      workflow: "wf-bare-fractions",
+      cp: "CP1",
+      observationText: [
+        "$ bun test packages/commands/test/sample.test.ts",
+        "12 pass",
+        "0 fail",
+        "exit code 0",
+        "2020/2021",
+        "12/27",
+        "3/4",
+      ].join("\n"),
+      harness: f.harness,
+    }, ctx);
+    expect(res.status).toBe("ok");
+    expect(warningsOf(res).some((warning) => warning.includes("Observation contains no test output"))).toBe(false);
+  });
+
+  test("bare exit code or shell command lines still emit the missing-test-output advisory", async () => {
+    for (const [index, observationText] of [
+      "exit code 0\n",
+      "$ ls\ncommand: ls\nexit code 0\n",
+      "command: echo ok\n",
+    ].entries()) {
+      const f = fixture();
+      const ctx = invocation(f.root);
+      const res = await executeCommand("verify.packet", {
+        workflow: `wf-bare-exec-${index}`,
+        cp: "CP1",
+        observationText,
+        harness: f.harness,
+      }, ctx);
+      expect(res.status).toBe("ok");
+      expect(warningsOf(res).some((warning) => warning.includes("Observation contains no test output"))).toBe(true);
+    }
+  });
+
+  test("pass/fail counts or a test-runner command alone suppress the missing-test-output advisory", async () => {
+    for (const [index, observationText] of [
+      "12 pass\n0 fail\n",
+      "3 passed, 1 failed\n",
+      "bun test\n",
+      "pytest -q\n",
+      "npm test\n",
+      "go test ./...\n",
+      "vitest run\n",
+      "jest\n",
+      "mocha\n",
+      "cargo test\n",
+    ].entries()) {
+      const f = fixture();
+      const ctx = invocation(f.root);
+      const res = await executeCommand("verify.packet", {
+        workflow: `wf-test-evidence-${index}`,
+        cp: "CP1",
+        observationText,
+        harness: f.harness,
+      }, ctx);
+      expect(res.status).toBe("ok");
+      expect(warningsOf(res).some((warning) => warning.includes("Observation contains no test output"))).toBe(false);
+    }
   });
 
   test("paired documentation observations produce the packet with exactly one missing-test-output warning", async () => {

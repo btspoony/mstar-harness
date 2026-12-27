@@ -331,19 +331,18 @@ const HARD_PRIOR_VERDICT_TEXT_MARKERS: ReadonlyArray<{ label: string; pattern: R
     pattern: /^\s*(?:[-*]\s*)?(?:[A-Za-z][A-Za-z-]*\s+)?score\s*:\s*\d+(?:\.\d+)?\s*\/\s*\d+/im,
   },
   {
-    label: "N/N score line",
-    pattern: /^\s*(?:[-*]\s*)?\d+(?:\.\d+)?\s*\/\s*\d+\s*(?:verdict|on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing)?\s*$/im,
+    label: "N/N score/verdict line",
+    pattern: /^\s*(?:[-*+]\s+)?\d+(?:\.\d+)?\s*\/\s*\d+\s+(?:score|verdict|rating|on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing)\s*$/im,
   },
 ];
 const TEST_OUTPUT_EVIDENCE_PATTERNS: readonly RegExp[] = [
-  /\b(?:bun|npm|pnpm|yarn|npx|node|deno|pytest|python3?|cargo|go|make|vitest|jest)\b[^\r\n]*\b(?:test|check|build|run|exec|spec)\b/i,
-  /^\s*(?:[-*]\s*)?(?:command|cmd)\s*[:=]\s*\S+/im,
-  /^\s*\$\s+\S+/m,
-  /\bexit(?:\s+code)?\s*(?:is|was|=|:)?\s*-?\d+\b/i,
-  /\bexited\s+with\s+(?:code\s+)?-?\d+\b/i,
-  /\bexitCode\s*[:=]\s*-?\d+\b/i,
-  /\b\d+\s+(?:passed|failed|pass|fail|passing|failing|skipped|todo)\b/i,
-  /\b(?:passed|failed|passing|failing|pass|fail)\s*[:=]\s*\d+\b/i,
+  /\b(?:bun|npm|pnpm|yarn|npx)\s+(?:run\s+)?(?:test|check|spec)\b/i,
+  /\b(?:pytest|vitest|jest|mocha)\b/i,
+  /\b(?:go|cargo|deno)\s+test\b/i,
+  /\bnode\s+--test\b/i,
+  /\bmake\s+test\b/i,
+  /\b\d+\s+(?:tests?\s+)?(?:passed|failed|pass|fail|passing|failing|skipped|todo)\b/i,
+  /\b(?:passed|failed|passing|failing|pass|fail)\s*(?:[:=]\s*|\s+)\d+\b/i,
   /\b\d+\s*\/\s*\d+\s+(?:tests?\s+)?(?:passed|passing|ok)\b/i,
 ];
 const MISSING_TEST_OUTPUT_WARNING =

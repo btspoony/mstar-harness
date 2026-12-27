@@ -360,7 +360,7 @@ describe("verification runtime", () => {
     const inspected = inspectVerification({ harnessRoot: harness, workflowId: "wf-old" });
     expect(inspected).toMatchObject({ exists: true, goal_contract: null, attempts_count: 0, open_memos: [] });
     expect(inspected.manifest!.goal_contract).toBeNull();
-    const packet = buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-old", cp: "CP1", observationText: "status ok\nexit code 0\n" });
+    const packet = buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-old", cp: "CP1", observationText: "status ok\n1 pass\n0 fail\nexit code 0\n" });
     expect(packet.warnings).toEqual([]);
     expect(readFileSync(packet.packet_path, "utf8")).toContain("## Goal Contract");
 
@@ -381,7 +381,7 @@ describe("verification runtime", () => {
     const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
     initVerification({ harnessRoot: harness, workflowId: "wf-pkt", planId: "p-sync", planFilePath: planPath });
 
-    const cleanObs = writeText(join(harness, "obs", "cp1-output.txt"), "status=ok latency=12ms\nexit code 0\n");
+    const cleanObs = writeText(join(harness, "obs", "cp1-output.txt"), "status=ok latency=12ms\n1 pass\n0 fail\nexit code 0\n");
     const packet = buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-pkt", planId: "p-sync", cp: "CP1", observationPath: cleanObs });
     expect(packet).toMatchObject({ attempt_id: "att-001", prototype_revision: "proto-2", warnings: [] });
     const body = readFileSync(packet.packet_path, "utf8");
