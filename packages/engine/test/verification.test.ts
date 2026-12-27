@@ -392,16 +392,23 @@ describe("verification runtime", () => {
     expect(readFileSync(inlinePkt.packet_path, "utf8")).toContain("inline result ok");
     expectVerificationError(() => buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-pkt", planId: "p-sync", cp: "CP1", observationPath: cleanObs, attemptId: "att-001" }), "verify.attempt-duplicate");
 
+    const qcVerdictLeak = writeText(join(harness, "obs", "v.txt"), "QC Verdict: Approve\n");
     const hardLeaks = [
       writeText(join(harness, "obs", "changes.diff"), "plain text\n"),
       writeText(join(harness, "obs", "qc-seat1.md"), "looks fine\n"),
       writeText(join(harness, "src", "app.ts"), "export const x = 1;\n"),
       writeText(join(harness, "obs", "log.txt"), "diff --git a/x b/x\n"),
+      qcVerdictLeak,
     ];
     for (const badPath of hardLeaks) {
       const err = expectVerificationError(() => buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-pkt", planId: "p-sync", cp: "CP2", observationPath: badPath }), "verify.packet-contaminated");
       expect(err.message).toContain("mstar verify packet");
     }
+    const qcVerdictErr = expectVerificationError(() => buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-pkt", planId: "p-sync", cp: "CP2", observationPath: qcVerdictLeak }), "verify.packet-contaminated");
+    expect(qcVerdictErr.details.matched_marker).toBe("QC Verdict:");
+    expect(qcVerdictErr.message).toContain('"QC Verdict:"');
+    expect(qcVerdictErr.message).toContain("Remove the prior verdict/score lines");
+    expect(qcVerdictErr.message).toContain("mstar verify packet");
 
     const orderLeak = writeText(join(harness, "obs", "sample.ts"), "diff --git a/x b/x\n");
     expect(expectVerificationError(() => buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-pkt", planId: "p-sync", cp: "CP1", observationPath: orderLeak }), "verify.packet-contaminated").details.matched_rule).toBe("ext:source-code");
@@ -409,7 +416,6 @@ describe("verification runtime", () => {
     const softWarnings = [
       writeText(join(harness, "review", "notes.txt"), "clean notes\n"),
       writeText(join(harness, "obs", "marked.txt"), "header\n## Findings\n- bug\n"),
-      writeText(join(harness, "obs", "v.txt"), "QC Verdict: Approve\n"),
       writeText(join(harness, "obs", "fb.txt"), "see mstar-feedback bundle\n"),
       writeText(join(harness, "obs", "acc.txt"), "PM Acceptance Report\n"),
       writeText(join(harness, "obs", "hunk.txt"), "@@ -1 +1 @@\n"),
@@ -838,6 +844,24 @@ describe("verification runtime", () => {
 
     const pkt = buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-rec-hygiene", cp: "CP3", observationText: "clean" });
     expect(recordVerification({ harnessRoot: harness, workflowId: "wf-rec-hygiene", cp: "CP3", verdict: "on-track", packetPath: pkt.packet_path, cwd: harness }).attempt.packet_path).toBe(realpathSync(pkt.packet_path));
+  });
+
+  test("recordVerification keeps prior observation behavior without packet-only verdict guards or test-output advisory", () => {
+    const harness = makeTempDir("record-prior-observation");
+    const docBase = writeText(join(harness, "obs", "doc-base.txt"), "Reviewed documentation layout notes.\n");
+    const verdictLikeCp = writeText(join(harness, "obs", "verdict-like.txt"), "Verdict: on-track\nscore: 5/5\nQC Verdict: Approve\n");
+    const recorded = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-rec-prior-observation",
+      cp: "CP1",
+      verdict: "on-track",
+      baseObservationPath: docBase,
+      cpObservationPath: verdictLikeCp,
+      cwd: harness,
+    });
+    expect(recorded.attempt).toMatchObject({ cp: "CP1", verdict: "on-track" });
+    expect(recorded.attempt.cp_observation_path).not.toBeNull();
+    expect(recorded.warnings.some((warning) => warning.includes("Observation contains no test output"))).toBe(false);
   });
 
   test("root-level unscoped memos, recovery --plan hints, inspect basename alignment, and reserved planIds (QC-2 F-001..F-006)", () => {

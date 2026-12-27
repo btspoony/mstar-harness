@@ -92,6 +92,8 @@ describe("verify packet contamination guards", () => {
       { markerFragment: "verdict", content: "Verdict: impl-drift\n" },
       { markerFragment: "prior verdict", content: "note: prior verdict was evidence-missing\n" },
       { markerFragment: "verification verdict", content: "Verification Verdict: prototype-drift\n" },
+      { markerFragment: "qc verdict", content: "QC Verdict: Approve\n" },
+      { markerFragment: "qc verdict", content: "qc verdict: any value\n" },
       { markerFragment: "score", content: "summary line\nscore: 5/5\n" },
       { markerFragment: "score", content: "5/5\n" },
     ];
@@ -177,6 +179,42 @@ describe("verify packet contamination guards", () => {
     const packetBody = readFileSync(String(dataOf(res).packet_path), "utf8");
     expect(packetBody).toContain("12 pass");
     expect(packetBody).toContain("exit code 0");
+  });
+
+  test("paired documentation observations produce the packet with exactly one missing-test-output warning", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const baseObs = writeText(path.join(f.root, "base-doc.txt"), "Baseline documentation layout notes.\n");
+    const cpObs = writeText(path.join(f.root, "cp-doc.txt"), "Checkpoint documentation layout notes.\n");
+    const res = await executeCommand("verify.packet", {
+      workflow: "wf-paired-doc",
+      cp: "CP1",
+      baseObservation: baseObs,
+      cpObservation: cpObs,
+      harness: f.harness,
+    }, ctx);
+    expect(res.status).toBe("ok");
+    expect(warningsOf(res).filter((warning) => warning.includes("Observation contains no test output"))).toHaveLength(1);
+    const packetBody = readFileSync(String(dataOf(res).packet_path), "utf8");
+    expect(packetBody).toContain("### Base Observation Bundle");
+    expect(packetBody).toContain("### CP Observation Bundle");
+  });
+
+  test("verify.record keeps prior observation behavior without packet-only guards", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const docObs = writeText(path.join(f.root, "doc-obs.txt"), "Documentation checkpoint notes.\n");
+    const verdictObs = writeText(path.join(f.root, "verdict-obs.txt"), "Verdict: on-track\nscore: 5/5\nQC Verdict: Approve\n");
+    const res = await executeCommand("verify.record", {
+      workflow: "wf-record-prior",
+      cp: "CP1",
+      verdict: "on-track",
+      baseObservation: docObs,
+      cpObservation: verdictObs,
+      harness: f.harness,
+    }, ctx);
+    expect(res.status).toBe("ok");
+    expect(warningsOf(res).some((warning) => warning.includes("Observation contains no test output"))).toBe(false);
   });
 
   test("ordinary test output containing pass and fail words is not treated as a prior verdict", async () => {
