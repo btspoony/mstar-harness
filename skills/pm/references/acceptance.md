@@ -13,8 +13,8 @@ Extends `skills/pm/SKILL.md`; read before acceptance or `Done` on every route. `
 7. Land the supplied report and keep its compact AC mapping in the plan's `## PM Acceptance Summary`, then run ordinary coordinator completion with QC and declared-route proof; row Done does not discharge delivery.
 
 ## Independent evidence
-+
-+Async verdicts: `on-track`, `impl-drift`, `prototype-drift`, `goal-or-assumption-break`, `evidence-missing`. Blind `verifier` sessions are independent (no design/implementation/advisory contribution). Packet inputs/exclusions/eligibility/missingness → `mstar-verification/references/shared/evidence-contract.md` § Blind packet and `mstar-roles/references/verifier-methods.md` § Blind packet; async shadow-diff → `mstar-verification/references/shared/async-sidecar.md` § Blind diff verification.
+
+Async verdicts: `on-track`, `impl-drift`, `prototype-drift`, `goal-or-assumption-break`, `evidence-missing`. Blind `verifier` sessions are independent (no design/implementation/advisory contribution). Packet inputs/exclusions/eligibility/missingness → `mstar-verification/references/shared/evidence-contract.md` § Blind packet and `mstar-roles/references/verifier-methods.md` § Blind packet; async shadow-diff → `mstar-verification/references/shared/async-sidecar.md` § Blind diff verification.
 
 Supply only the dispatch envelope; record eligibility out of band (family, cross-family limit, session independence, truncation); unobservable independence yields a named gap, never a blind pass. Build via `mstar verify`.
 

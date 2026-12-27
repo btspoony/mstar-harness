@@ -7,8 +7,8 @@ QC dispatch, consolidation and findings. L1–L4 SSOT → `mstar-review-qc/refer
 ## SDD path: plan QC over selected seats (L3)
 
 **When:** `Execution mode: sdd` (single plan or `mstar-iteration` Phase 2). Seat selection (single owner, incl. `--pr-bot`, Seat-2 risks, `--dual`, L2 opt-in, inline/hotfix) → **`mstar-review-qc`** § 分派时机 + **`mstar-dispatch-gates`**.
-+
-+Bounded low-risk fixes use `mstar-core` → PM Acceptance; expanded plans retain full dual-seat QC → **`skills/pm/references/routing-and-dev-allocation.md`** § Verification Tier.
+
+Bounded low-risk fixes use `mstar-core` → PM Acceptance; expanded plans retain full dual-seat QC → **`skills/pm/references/routing-and-dev-allocation.md`** § Verification Tier.
 
 Checklist when seats > 0:
 

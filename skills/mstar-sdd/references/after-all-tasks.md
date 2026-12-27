@@ -7,5 +7,5 @@
 3. Expanded QC: dispatch **plan QC (L3)** with `mstar review seats`; write `qc-consolidated.md` + main-plan summary (`mstar-review-qc/references/review-responsibility-boundaries.md`).
 4. QC findings → owned fixes + targeted re-review; unverified rounds count; round ≥2 attaches capped prior findings; non-convergence discloses open findings/disposition.
 5. Before acceptance/Done: `mstar verify status --workflow <id>`; resolve memos via `mstar verify resolve-memo`. Acceptance → `skills/pm/references/acceptance.md`; Done does not discharge delivery → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`.
-+   - **Yellow:** absent/imperfect QC or acceptance reports and incomplete verification (`verification.incomplete`) → `recovery.warnings[]`.
-+   - **Red:** an open, undisposed Steering Memo (`coordination.steering-unresolved`) refuses `plan done`.
+   - **Yellow:** absent/imperfect QC or acceptance reports and incomplete verification (`verification.incomplete`) → `recovery.warnings[]`.
+   - **Red:** an open, undisposed Steering Memo (`coordination.steering-unresolved`) refuses `plan done`.

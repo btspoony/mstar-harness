@@ -19,11 +19,11 @@ Set one `Primary` route in Assignment; others are additional gates. Priority:
 ## Size Heuristics
 
 Large: >=3 modules or independent subsystem; Medium: 1–2 modules, new API/page/major workflow; Small: limited files or micro UI/config update; Hotfix: urgent production issue, fastest safe path.
-+
-+## Verification Tier
-+
-++- **`mstar-core` default:** bounded single-issue / single-module low-risk fix → Goal Contract + locked failing contract test + fast read-only independent `verifier` → PM Acceptance; no mandatory blocking dual-seat QC.
-+- **Expanded:** multi-task, cross-domain, high-risk and security-sensitive plans retain full dual-seat QC; protected risk overrides the lightweight default.
+
+## Verification Tier
+
+- **`mstar-core` default:** bounded single-issue / single-module low-risk fix → Goal Contract + locked failing contract test + fast read-only independent `verifier` → PM Acceptance; no mandatory blocking dual-seat QC.
+- **Expanded:** multi-task, cross-domain, high-risk and security-sensitive plans retain full dual-seat QC; protected risk overrides the lightweight default.
 
 ## Dev Allocation Rules
 

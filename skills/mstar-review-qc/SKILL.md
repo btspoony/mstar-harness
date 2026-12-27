@@ -12,13 +12,13 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 ## L3 是什么（派发前对齐）
 
 - Plan QC seats are **reviewers**: assigned changed **diff / logic / risk** lenses and directly affected interfaces — same family as PR review, not a parallel PM Acceptance test lane.
-+- QC does not run suites/builds/lints on shared cwd: contention causes peer `Blocked` and collapses L3 into L4.
-+- Runtime proof → implementer/CI/ops evidence consumed by PM Acceptance. `full dual-review` describes seats, not scope; QC neither broadens exploration nor repeats unchanged L2 evidence → **`mstar-harness-core`** § 定向执行与验证边界.
-+- Logs inform code/coverage review; integrity alone is not acceptance → `mstar-sdd/references/file-handoffs.md` § Optional retained output.
+- QC does not run suites/builds/lints on shared cwd: contention causes peer `Blocked` and collapses L3 into L4.
+- Runtime proof → implementer/CI/ops evidence consumed by PM Acceptance. `full dual-review` describes seats, not scope; QC neither broadens exploration nor repeats unchanged L2 evidence → **`mstar-harness-core`** § 定向执行与验证边界.
+- Logs inform code/coverage review; integrity alone is not acceptance → `mstar-sdd/references/file-handoffs.md` § Optional retained output.
 
 ## 分派时机（与 plan / batch 对齐）
-+
-++- **`mstar-core` default:** bounded low-risk single-issue/module fix → fast read-only independent `verifier` → PM Acceptance, no mandatory blocking dual-seat QC; expanded plans retain full dual-seat QC → `skills/pm/references/routing-and-dev-allocation.md` § Verification Tier.
+
+- **`mstar-core` default:** bounded low-risk single-issue/module fix → fast read-only independent `verifier` → PM Acceptance, no mandatory blocking dual-seat QC; expanded plans retain full dual-seat QC → `skills/pm/references/routing-and-dev-allocation.md` § Verification Tier.
 
 - **`Execution mode: sdd`**：全部 task 后选席（`mstar verify` 行为盲审，L2 `code-reviewer` opt-in，L3 `mstar review seats` 集成审查）。`--pr-bot` + `risks: []` 选 0 席；具名 risk 追加 lens（1–2 席）；否则默认 `qc-specialist` → `qc1.md`，Seat-2 risk（含 `concurrency`）追加 `qc-specialist-2`；`--dual "<owner>: <reason>"` 强制两席。非空选择写 `{SDD_DIR}/review/qc-consolidated.md` + 主 plan summary。
 - **`Execution mode: inline`**：单席 `qc-specialist`（N=1）→ `{SDD_DIR}/review/qc.md` + `qc-consolidated.md`，或按 hotfix 路由跳过；`QC report path` 由 Assignment 具名指定（`N/A` 仅限显式 conversation-only review），coordinator 不代写报告。

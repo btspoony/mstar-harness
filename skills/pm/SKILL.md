@@ -28,7 +28,7 @@ Pick one `Primary` route per Assignment; attach gates as needed; conflicts/dev a
 | --- | --- |
 | Large / medium feature | `explore -> (architect optional) -> dev (SDD) -> QC -> PM Acceptance (-> ops-engineer)` |
 | Small feature | `dev (SDD) -> QC -> PM Acceptance` |
-+| Bounded single-issue / single-module low-risk fix | `dev -> fast read-only verifier (mstar-core) -> PM Acceptance`; tier rule → `references/routing-and-dev-allocation.md` |
+| Bounded single-issue / single-module low-risk fix | `dev -> fast read-only verifier (mstar-core) -> PM Acceptance`; tier rule → `references/routing-and-dev-allocation.md` |
 | Bug fix / high-ambiguity bug | `explore -> RCA (-> architect optional) -> dev (SDD) -> QC -> PM Acceptance` |
 | Hotfix | `single dev -> QC single-review -> pm-acceptance` |
 | Product docs / tech spec / prompt-rules | `pm` / `architect` / `prompt-engineer` |
