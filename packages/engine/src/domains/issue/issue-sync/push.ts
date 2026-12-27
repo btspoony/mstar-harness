@@ -82,7 +82,9 @@ export function selectPushCandidates(db: StoreDb): PushCandidate[] {
 
 /** Stable hash of the planned title and body (which carries the marker and optional bundle pointer). */
 export function requestHash(payload: ProviderWritePayload): string {
-  return createHash("sha256").update(JSON.stringify([payload.title, payload.body])).digest("hex");
+  // Provider round-trips may append a trailing newline (e.g. GitHub issue bodies); compare normalized bodies.
+  const body = payload.body.replace(/\r\n/g, "\n").replace(/\n+$/, "");
+  return createHash("sha256").update(JSON.stringify([payload.title, body])).digest("hex");
 }
 
 function bodyFor(candidate: PushCandidate, marker: string): string {
