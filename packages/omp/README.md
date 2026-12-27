@@ -12,6 +12,8 @@ omp plugin install @mstar-harness/omp
 
 Restart / new session to pick up skills, commands, and agents.
 
+Default installs expose the **core** tier only. For the full `mstar-*` topic skill set, select it explicitly: `mstar init --target omp --level full` (or `mstar setup --level full`) registers the installed package's `skills-full` directory in the project `.omp/settings.json` `skills.customDirectories`; core keeps that directory unregistered. The user-global `~/.omp` settings are never written.
+
 Or use the installer CLI. It installs the published plugin for the selected CLI release, replacing a local link. For a prerelease, specify the exact CLI version and pass `--no-global-cli`:
 
 ```bash
@@ -29,7 +31,8 @@ Maintainers / local checkouts: `omp plugin link /path/to/mstar-harness/packages/
 | `extensions/goal-verification.js` | Opt-in Goal + Verification routing hints: a `before_subagent_spawn` `note` for `verifier` spawns reporting configured candidate model-family status (different family or `cross-family unavailable`). Because omp 19.6 retains a spawn `note` when `model` is present, the handler echoes the already-configured `event.patterns` unchanged as `model`; it never selects a different model, returns `block`/`reason`, or overrides native configuration. The native plugin setting `prepareSlow` (default `false`) switches a top-level session to `@slow` while `mstar-prepare` runs and restores the prior model once a plan Goal Contract is owner-confirmed (`goal_contract_confirmation: owner-confirmed` with equal non-empty revisions). No notices, advisories, or automatic continuation turns; pending state is in-memory and a reload keeps the current model until `/model` |
 | `extensions/mcp-identity.js` | Injects the host session id into eligible Morning Star MCP calls (see the `mcp.json` row) |
 | `mcp.json` | Launch configuration for `npx -y @mstar-harness/cli@<version> mcp --trust-caller-session-id` (uses the same published version as this plugin). The flag is omp's explicit opt-in: the `mcp-identity` extension injects this host's own session id per call, which only an opted-in connection publishes, and it REPLACES any caller-supplied `sessionId` (the host is the only identity authority on that connection). Injection is per selected `action` — an action of a folded family that declares no session selector is left untouched. A host that does NOT inject identity should launch without it. |
-| `skills/` | `mstar-harness-core`, `mstar-iteration`, `mstar-sdd`, roles, phase/dispatch gates, …, plus the `pm`, `pm-iteration` and `drt` entry skills |
+| `skills/` | Default **core** tier exposed to omp: the nine core `mstar` entry/high-signal skills (`orche`, `pm`, `pm-iteration`, `mgr`, `drt`, `mstar-prepare`, `mstar-verification`, `mstar-coding-behavior`, `mstar-harness-core`) plus all nine companion skills (`bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`) |
+| `skills-full/` | Explicit **full** tier: every remaining `mstar-*` topic skill (shipped in the package and readable by path, not loaded by default) |
 | `commands/` | `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` |
 | `agents/` | Subagent role shells (`fullstack-dev`, `qc-specialist`, …) — no `orche`/`mgr`/`pm`/`drt` shell; `pm`, `pm-iteration`, `mgr` and `drt` run as entry skills, and the `mode: primary` `orchestrator` seat is OpenCode-only |
 
@@ -48,7 +51,7 @@ The `pm-iteration` skill resumes the coordinator's workflow; it takes intent, no
 
 For one bounded unit instead of a lifecycle, invoke the **`drt`** skill entry or an `/amazing-*` / `/codebase-*` command: direct work ends at a report or an AC evidence report, with no plan row, Done or delivery chain.
 
-Entry skills: **`pm`**, **`pm-iteration`**, **`mgr`**, and **`drt`** (each resolves its own role closure; **`orche`** supervises across sessions).
+Entry skills: **`pm`**, **`pm-iteration`**, **`mgr`**, and **`drt`** (each resolves its own role closure; **`orche`** supervises across sessions). All nine curated companion skills are exposed in both core and full tiers.
 
 ### Identity declaration
 
@@ -58,6 +61,7 @@ Set `MSTAR_SESSION_IDENTITY=<orche|mgr|pm|drt|pm+orche>` to declare the calling 
 
 - [Monorepo README](https://github.com/btspoony/mstar-harness#readme) — cross-host overview
 - Host adapter: `mstar-host` → `references/hosts/omp.md` (`skill://mstar-host/references/hosts/omp.md`)
+- Skill tiers: default `core` is exposed from `skills/`; select `--level full` at init/setup for the `skills-full/` topic skills, which remain readable by path on disk.
 
 ## Development (this monorepo)
 
