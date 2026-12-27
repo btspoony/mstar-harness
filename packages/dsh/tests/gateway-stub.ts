@@ -10,6 +10,8 @@
  * {@link GatewayStub.calls} records every literal call so a spec can assert the
  * request shape, and the reply helpers build the transport envelopes exactly as
  * the host half produces them.
+ *
+ * see packages/dsh/src/client/panel/view-mount-client.ts
  */
 
 import type { SessionId } from '@deepseek-ai/dsh-session'

@@ -36,7 +36,7 @@ import type { MstarViewMountConnection } from './panel/view-mount-client.ts'
 export const inject = ['slots', 'sessions', 'locale', 'connection', 'sidebarRightTabs', 'theme']
 
 export function apply(ctx: ClientContext): void {
-  // The connection service is injected by the host row; its structural face is declared in view-mount-client.ts.
+  // see packages/dsh/src/client/panel/view-mount-client.ts — connection is injected by the host row; its structural face is declared there.
   const connection = Reflect.get(ctx, 'connection') as MstarViewMountConnection | undefined
   const theme = createHostThemeFace(ctx.theme, (listener) => ctx.on('theme/change', listener))
   ctx.effect(() => () => theme.dispose(), 'ui-mstar-panel: theme bridge')

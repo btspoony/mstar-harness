@@ -6,6 +6,8 @@
  * path is composed from them, and the client calls exactly that path on exactly
  * that channel (asserted through the real `connection.rpc.call` arguments, not
  * against a re-declared constant).
+ *
+ * see packages/dsh/src/engine-status-wire.ts
  */
 import { describe, expect, it } from 'bun:test'
 import {

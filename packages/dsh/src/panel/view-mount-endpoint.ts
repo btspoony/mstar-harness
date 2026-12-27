@@ -19,6 +19,7 @@
  * listener and answer `{ status: "ready", url }`. Every failure is an explicit
  * `unavailable` value carrying a reason and an actionable recovery.
  *
+ * see packages/dsh/tests/view-mount-endpoint.spec.ts
  * @module @mstar-harness/dsh/panel/view-mount-endpoint
  */
 
@@ -49,7 +50,6 @@ const ENDPOINT_LOGGER = 'mstar-view-mount-endpoint'
 export interface ViewMountEndpointOptions {
   readonly resolver: Pick<HarnessResolver, 'forWorkspace'>
   readonly bootHarnessDir: string | null
-  /** Starts the embedded listener; injectable for tests. */
   readonly startView?: typeof startView
 }
 
@@ -69,7 +69,6 @@ export type ViewMountUnavailable = {
 /** The `viewMount` wire result. */
 export type ViewMountResult = ViewMountReady | ViewMountUnavailable
 
-/** The running listener reused for one `(harnessDir, origin, lang)` mount. */
 type RunningView = { readonly url: string; readonly port: number; close(): Promise<void> }
 
 interface SessionsView {

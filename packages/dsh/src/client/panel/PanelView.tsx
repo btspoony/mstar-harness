@@ -191,7 +191,7 @@ export function PanelView(props: MstarPanelBodyProps): React.ReactElement | null
         : { kind: 'unavailable', reason: answer.reason, recovery: answer.recovery })
     })
     return () => { cancelled = true }
-    // theme/lang select the initial mount only; later switches update the iframe src.
+    // see packages/dsh/tests/panel-iframe-shell.spec.ts — theme/lang select the initial mount only; later switches update the iframe src.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt, visible, sessionId, cwd, connection])
 

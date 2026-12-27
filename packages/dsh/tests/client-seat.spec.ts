@@ -256,11 +256,6 @@ describe('workflow panel — sidebar seat registration (plugin entry)', () => {
 })
 
 describe('workflow panel — sidebar body visibility gate', () => {
-  /**
-   * Render the thin shell body directly with a stub `useTabInfo`. The initial
-   * server render is the loading phase; the visibility gate itself only reads
-   * `tab.visible`.
-   */
   function renderBody(visible: boolean): string {
     const locale = new LocaleRuntimeCtor(new Context())
     locale.register(NS, { zh, en })

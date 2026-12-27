@@ -9,6 +9,8 @@
  * - the thin shell's plugin styles arrive through the `data-plugin-css` tag;
  * - the package no longer depends on `@mstar-harness/ui`;
  * - the size ceiling (500 KB) holds, and the measured size is reported.
+ *
+ * see packages/dsh/scripts/build-client-bundle.ts
  */
 
 import { describe, expect, it } from 'bun:test'

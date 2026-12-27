@@ -3,6 +3,8 @@
  * the thin iframe shell. The workbench's own product strings come from the
  * embedded `mstar view` page; what remains here is the sidebar tab name, the
  * guide capsule, and the shell's loading / ready / recovery states.
+ *
+ * see packages/dsh/tests/theme-locale.spec.ts
  */
 
 import type { LocaleDictOf } from '@deepseek-ai/dsh-client-ui-slots'
