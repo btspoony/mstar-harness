@@ -34,7 +34,7 @@ const SYNTHETIC_DRIFT_VERSION = '0.0.0-drifted'
 const ROLE_PRESET = 'mstar-execute'
 
 const skipReason = await (async (): Promise<string | undefined> => {
-  let dshProbe: ReturnType<typeof Bun.spawnSync> | undefined
+  let dshProbe: { exitCode: number | null } | undefined
   try {
     dshProbe = Bun.spawnSync(['dsh', '--version'], { stdout: 'pipe', stderr: 'pipe' })
   } catch {

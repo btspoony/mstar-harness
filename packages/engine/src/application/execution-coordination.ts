@@ -16,7 +16,7 @@
  * Nothing here is a public surface: the package index publishes only
  * `mutateExecutionPlan`.
  */
-import type { DeliveryRoute } from "../kernel/contracts.js";
+import { StoreError, type DeliveryRoute } from "../kernel/contracts.js";
 export type { DeliveryRoute };
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
@@ -134,20 +134,15 @@ import {
 import { canonicalizeNearestExisting } from "../kernel/path.js";
 import {
   openCollaborationStore,
-  readRemoteCacheAuthority,
   type CollaborationStamp,
   type CollaborationStoreHandle,
 } from "../kernel/collaboration-store.js";
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
-import { frozenIntent, prepareRemoteIssueWrite, type RemoteIntent } from "../domains/collaboration/collaboration-remote.js";
 import {
   advanceCollaborationRevision,
   assertNoPendingCompositeReservation,
   hasPreparedCompositeIntent,
   noteOutstandingAcknowledgement,
-  remoteCompositeEntryOperationId,
-  remoteCompositeOperationId,
-  remoteCompositePreparationPartial,
   repairCompositeAcknowledgement,
   reserveCompositeIntent,
   runCollaborationComposite,
@@ -1404,10 +1399,6 @@ export function deriveResidualEntries(entries: readonly unknown[]): CaptureInput
 }
 
 async function collaborationTarget(context: ExecutionContext): Promise<CollaborationStamp> {
-  if (resolveCollaborationLocation(context).mode === "remote") {
-    const authority = await readRemoteCacheAuthority(context);
-    return { repoKey: authority.repoKey, mode: "remote", storeId: authority.storeId, epoch: authority.epoch };
-  }
   const handle = await openCollaborationStore(context, "write");
   try {
     return {
@@ -1426,8 +1417,6 @@ type ResidualComposite = {
   actor: string;
   freeze(witness: ExecutionPlanWitness): string;
   apply(handle: CollaborationStoreHandle): string;
-  remote?(context: StoreContext, intent: CompositeIntent): Promise<RemoteIntent | readonly RemoteIntent[]>;
-  remoteIds?(intent: CompositeIntent): readonly string[];
 };
 
 function residualPartialRefusal(input: {
@@ -1469,6 +1458,18 @@ async function runResidualComposite(
   requestHash: string,
   composite: ResidualComposite,
 ): Promise<ExecutionReceipt<ExecutionPlanView>> {
+  if (resolveCollaborationLocation(context).mode === "remote") {
+    throw new StoreError(
+      "collaboration.mode-unavailable",
+      "Plan residual writes nothing in a read-only provider observation cache. Edit the issues directly in GitHub or " +
+        "Linear and import them with `mstar issue-sync ingest --records <file|->`, or switch this checkout to local or " +
+        "mirror collaboration and retry the same verb. Nothing was written.",
+      {
+        recovery:
+          "Edit the issues directly in GitHub or Linear and import them with `mstar issue-sync ingest --records <file|->`, or switch this checkout to local or mirror collaboration and retry the same verb.",
+      },
+    );
+  }
   const operationId = resolved.call.operationId;
   const keyOf = (storeId: string, epoch: number): CompositeKey => ({
     executionStoreId: storeId,
@@ -1545,8 +1546,6 @@ async function runResidualComposite(
   return runCollaborationComposite<ExecutionReceipt<ExecutionPlanView>>(context, prepared.intent, {
     apply: composite.apply,
     ...(pinProof === null ? {} : { verify: () => assertExecutionInputPin(pinProof.root, pinProof.pin) }),
-    ...(composite.remote === undefined ? {} : { remote: composite.remote }),
-    ...(composite.remoteIds === undefined ? {} : { remoteIds: composite.remoteIds }),
     finalize: (tx, receipt) =>
       finalizeResidualComposite(tx, resolved, prepared.intent, prepared.reservedRevision, requestHash, composite.kind, receipt),
   });
@@ -1680,32 +1679,6 @@ export async function residualAddExecutionPlan(
       }
       return serializeExecutionValue({ planId, issues: captured });
     },
-    async remote(context, intent) {
-      const at = new Date().toISOString();
-      const planId = address.planId;
-      const intents: RemoteIntent[] = [];
-      try {
-        for (const [index, input] of derived.entries()) {
-          const operationId = remoteCompositeEntryOperationId(intent.key, index);
-          const frozen = frozenIntent(
-            await prepareRemoteIssueWrite(context, {
-              operationId,
-              kind: "issue-create",
-              executionKey: { ...intent.key, operationId },
-              reservation: intent.key,
-              next: () => residualGenesisSubject(input, planId, at),
-              origin: { verb: "residual-add", request: { planId, input } },
-            }),
-          );
-          intents.push(frozen);
-        }
-      } catch (error) {
-        if (intents.length > 0) throw remoteCompositePreparationPartial(intent, intents, error);
-        throw error;
-      }
-      return intents;
-    },
-    remoteIds: (intent) => derived.map((_, index) => remoteCompositeEntryOperationId(intent.key, index)),
   });
 }
 
@@ -1772,72 +1745,6 @@ export async function residualCloseExecutionPlan(
       });
       return serializeExecutionValue({ issueId: operation.issueId, revision: closed.revision });
     },
-    async remote(context, intent) {
-      const at = new Date().toISOString();
-      return frozenIntent(
-        await prepareRemoteIssueWrite(context, {
-          operationId: remoteCompositeOperationId(intent.key),
-          kind: "issue-replace",
-          issueId: operation.issueId,
-          executionKey: { ...intent.key, operationId: remoteCompositeOperationId(intent.key) },
-          reservation: intent.key,
-          next: (current, observed) => {
-            const subject = current as Record<string, unknown>;
-            const fields = subject.fields as Record<string, unknown>;
-            const linked = (subject.provenance as Array<Record<string, unknown>>).some(
-              (row) => row.kind === "plan" && row.target === intent.scope.planId && row.origin === "scoped",
-            );
-            if (!linked) {
-              throw new IssueError(
-                "issue.scope-refused",
-                `Issue ${operation.issueId} is not linked to plan ${String(intent.scope.planId)} in the observed project, ` +
-                  `so a residual-close never addresses it. Nothing was enqueued.`,
-              );
-            }
-            if (fields.revision !== operation.expectedIssueRevision) {
-              throw new IssueError(
-                "issue.revision-conflict",
-                `Issue ${operation.issueId} is observed at revision ${String(fields.revision)}, not the admitted ` +
-                  `${operation.expectedIssueRevision}; nothing was enqueued.`,
-              );
-            }
-            if (fields.disposition !== "open") {
-              throw terminalTransitionRefusal(String(fields.disposition), operation.disposition, {
-                issueId: operation.issueId,
-              });
-            }
-            const canonicalRef = resolveObservedCanonicalTarget(
-              observed,
-              operation.issueId,
-              operation.disposition,
-              operation.evidence,
-            );
-            if (operation.disposition === "resolved") {
-              assertObservedMultiPlanAcceptance(observedPlanTargets(subject), operation.evidence);
-            }
-            return closedRemoteSubject(
-              subject,
-              operation.disposition,
-              canonicalRef === null ? operation.evidence : { ...operation.evidence, canonicalIssueId: canonicalRef },
-              actor,
-              at,
-            );
-          },
-          origin: {
-            verb: "residual-close",
-            request: {
-              issueId: operation.issueId,
-              disposition: operation.disposition,
-              evidence: operation.evidence,
-              expectedIssueRevision: operation.expectedIssueRevision,
-              planId: intent.scope.planId,
-              actor,
-            },
-          },
-        }),
-      );
-    },
-    remoteIds: (intent) => [remoteCompositeOperationId(intent.key)],
   });
 }
 

@@ -1047,14 +1047,25 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
         return answer;
       };
       mustOk(["store", "init", "--harness", harness]);
-      mustOk(["store", "collaboration", "bind", "--provider", "linear", "--remote-project", "Team Roadmap", "--operation", "matrix-rebind-bind-a", "--harness", harness]);
-      const carrier = cli(["store", "collaboration", "bind", "--provider", "linear", "--remote-project", "Other Roadmap", "--operation", "matrix-rebind-bind-wrong", "--harness", harness], repo);
+      const workspaceId = "11111111-1111-4111-8111-111111111111";
+      const teamId = "22222222-2222-4222-8222-222222222222";
+      const projectId = "33333333-3333-4333-8333-333333333333";
+      mustOk([
+        "store", "collaboration", "bind", "--provider", "linear",
+        "--workspace-id", workspaceId, "--team-id", teamId, "--project-id", projectId,
+        "--operation", "matrix-rebind-bind-a", "--harness", harness,
+      ]);
+      const carrier = cli([
+        "store", "collaboration", "bind", "--provider", "linear",
+        "--workspace-id", workspaceId, "--team-id", teamId, "--project-id", "44444444-4444-4444-8444-444444444444",
+        "--operation", "matrix-rebind-bind-wrong", "--harness", harness,
+      ], repo);
       return {
         carrier, seen: carrier.code === "linear.rebind-refused",
         facts: { "<harness>": harness },
         cleared: () => {
           const shown = cli(["store", "collaboration", "show", "--harness", harness], repo);
-          return shown.status === "ok" && JSON.stringify(shown.data ?? {}).includes("Team Roadmap");
+          return shown.status === "ok" && JSON.stringify(shown.data ?? {}).includes(projectId);
         },
       };
     },

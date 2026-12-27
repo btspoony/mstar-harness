@@ -10,6 +10,7 @@ import {
   initializeStore,
   ISSUE_ACTION_NAMES,
   openStore,
+  withCollaborationWrite,
   writeCollaborationStage,
 } from "@mstar-harness/engine/kernel";
 import { admitCommandInput, executeCommand, getCommandDefinitions, getCommandSchemas, getPayloadSchema } from "../src/index.js";
@@ -267,24 +268,38 @@ describe("issue command family", () => {
     }
   });
 
-  test("remote effect-pending recovery routes by outbox state", () => {
-    const op = "11111111-1111-4111-8111-111111111111";
-    const moveConflict = issueRecoveryFor("issue.move", "remote.effect-pending", "blocked", "issue-1", op, "conflict");
-    expect(moveConflict).toContain(`outbox-resolve --harness <abs> --operation ${op} --input <file>`);
-    expect(moveConflict).not.toContain("outbox-dispatch");
-    const moveUnconfirmed = issueRecoveryFor("issue.move", "remote.effect-pending", "blocked", "issue-1", op, "unconfirmed");
-    expect(moveUnconfirmed).toContain("outbox-reconcile --harness <abs> --input <file|->");
-    expect(moveUnconfirmed).not.toContain("outbox-dispatch");
-    const moveEnqueued = issueRecoveryFor("issue.move", "remote.effect-pending", "blocked", "issue-1", op, "enqueued");
-    expect(moveEnqueued).toContain("outbox-abandon");
-    expect(moveEnqueued).toContain("outbox-dispatch");
-    expect(issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1", op, "conflict")).toContain("outbox-resolve");
-    expect(issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1", op, "conflict")).not.toContain("outbox-dispatch");
-    expect(issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1", op, "unconfirmed")).toContain("outbox-reconcile");
-    expect(issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1", op, "unconfirmed")).not.toContain("outbox-dispatch");
-    expect(issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1", op, "enqueued")).toContain("outbox-show");
-    expect(String(milestoneFailure("milestone.add", Object.assign(new Error("blocked"), { code: "remote.effect-pending", details: { operationId: op, state: "conflict" } })).details?.recovery)).toContain("outbox-resolve");
-    expect(String(milestoneFailure("milestone.add", Object.assign(new Error("blocked"), { code: "remote.effect-pending", details: { operationId: op, state: "unconfirmed" } })).details?.recovery)).toContain("outbox-reconcile");
+  test("milestone mode-unavailable and provider-managed recoveries name local or mirror ingest", () => {
+    const modeUnavailable = String(
+      milestoneFailure("milestone.add", Object.assign(new Error("remote"), { code: "collaboration.mode-unavailable" })).details?.recovery,
+    );
+    expect(modeUnavailable).toContain("mstar issue-sync ingest --records <file|->");
+    expect(modeUnavailable).toContain("from a local or mirror checkout");
+    const managed = String(
+      milestoneFailure("milestone.update", Object.assign(new Error("managed"), { code: "milestone.provider-managed" })).details?.recovery,
+    );
+    expect(managed).toContain("mstar issue-sync ingest --records <file|->");
+    expect(managed).toContain("from a local or mirror checkout");
+  });
+
+  test("remote effect-pending recovery describes the legacy cache rebuild route without retired outbox verbs", () => {
+    const recovery = issueRecoveryFor("issue.move", "remote.effect-pending", "blocked", "issue-1");
+    expect(recovery).toContain("mstar store collaboration remote bind --harness <abs> --input <file|->");
+    expect(recovery).toContain("mstar store collaboration remote observe --input <file|->");
+    expect(recovery).toContain("retained name");
+    expect(recovery).not.toContain("outbox");
+    expect(recovery).not.toContain("issue-sync ingest");
+    const addRecovery = issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1");
+    expect(addRecovery).toBe(recovery);
+    const milestoneRecovery = String(
+      milestoneFailure("milestone.add", Object.assign(new Error("blocked"), {
+        code: "remote.effect-pending",
+        details: { condition: "remote-unsafe-rewrite", reasons: ["remote_outbox_receipts present"], counts: {} },
+      })).details?.recovery,
+    );
+    expect(milestoneRecovery).toContain("mstar store collaboration remote bind --harness <abs> --input <file|->");
+    expect(milestoneRecovery).toContain("mstar store collaboration remote observe --input <file|->");
+    expect(milestoneRecovery).not.toContain("outbox");
+    expect(milestoneRecovery).not.toContain("issue-sync ingest");
   });
 
   test("issue read commands omit and reject the retired project selector", () => {
@@ -325,6 +340,23 @@ describe("issue command family", () => {
     expect(await definition("issue.show").execute({ id: seed.issueId }, context)).toMatchObject({ status: "ok", data: { id: seed.issueId, revision: seed.revision, severity: "high" } });
     expect((await definition("issue.close").execute({ id: seed.issueId, payload: { reason: "done", references: ["qa.md"], alignmentRef: "QA approved" }, operationId: "actor-only-close", actor: "pm", expect: seed.revision }, context)).status).toBe("ok");
     expect(await definition("issue.show").execute({ id: seed.issueId }, context)).toMatchObject({ status: "ok", data: { id: seed.issueId, revision: seed.revision + 1, disposition: "resolved" } });
+  });
+
+  test("provider-backed cached issues refuse local triage and close with ingest recovery", async () => {
+    const context = await testContext();
+    const seed = await seedIssue(context, {}, { operationId: "capture-cached-issue" });
+    await withCollaborationWrite({ harnessDir: context.controlRoot! }, ({ db }) => {
+      db.prepare("update issues set provider = 'linear', external_id = 'linear-ext-1' where id = ?").run(seed.issueId);
+    });
+    const triage = await definition("issue.triage").execute({ id: seed.issueId, payload: { reason: "reclassify", severity: "low" }, operationId: "cached-triage", actor: "pm", expect: seed.revision }, context);
+    expect(triage).toMatchObject({ status: "refused", code: "issue.provider-managed" });
+    expect(triage.status === "refused" ? triage.details?.recovery : undefined).toContain("mstar issue-sync ingest");
+    expect(triage.status === "refused" ? triage.details?.recovery : undefined).toContain("from a local or mirror checkout");
+    const close = await definition("issue.close").execute({ id: seed.issueId, payload: { reason: "done", references: ["qa.md"], alignmentRef: "QA approved" }, operationId: "cached-close", actor: "pm", expect: seed.revision }, context);
+    expect(close).toMatchObject({ status: "refused", code: "issue.provider-managed" });
+    expect(close.status === "refused" ? close.details?.recovery : undefined).toContain("read-only cache row");
+    expect(close.status === "refused" ? close.details?.recovery : undefined).toContain("from a local or mirror checkout");
+    expect(await definition("issue.show").execute({ id: seed.issueId }, context)).toMatchObject({ status: "ok", data: { id: seed.issueId, revision: seed.revision, severity: "high", disposition: "open" } });
   });
 
   test("payload JSON strings decode and expose domain schema links", async () => {
@@ -557,12 +589,12 @@ describe("issue command family", () => {
     expect(leafRefused).toMatchObject({ status: "refused", code: "issue.scope-refused" });
     if (leafRefused.status === "refused") {
       for (const seat of ["pm", "mgr", "orche"]) expect(leafRefused.message).toContain(seat);
-      const rec = issueRecoveryFor("issue.move", "issue.scope-refused", leafRefused.message, "I-000001", "<id>");
+      const rec = issueRecoveryFor("issue.move", "issue.scope-refused", leafRefused.message, "I-000001");
       for (const seat of ["--actor pm", "--actor mgr", "--actor orche"]) expect(rec).toContain(seat);
     }
-    const reopenRec = issueRecoveryFor("issue.reopen", "issue.scope-refused", "refused", "I-000001", "<id>");
+    const reopenRec = issueRecoveryFor("issue.reopen", "issue.scope-refused", "refused", "I-000001");
     for (const seat of ["--actor pm", "--actor mgr", "--actor orche"]) expect(reopenRec).toContain(seat);
-    for (const token of ["--to-authority", "mgr", "orche"]) expect(issueRecoveryFor("issue.move", "issue.scope-refused", "requires --to-authority", "I-000001", "<id>")).toContain(token);
+    for (const token of ["--to-authority", "mgr", "orche"]) expect(issueRecoveryFor("issue.move", "issue.scope-refused", "requires --to-authority", "I-000001")).toContain(token);
     for (const id of ["issue.add", "issue.occurrence", "issue.batch"]) {
       const cmd = definition(id);
       for (const seat of ["pm", "mgr", "orche"]) expect(cmd.description).toContain(seat);
@@ -624,11 +656,11 @@ describe("issue command family", () => {
   });
 
   test("issueRecoveryFor handles collaboration.upgrade-required, collaboration.not-initialized, and batch store.revision-conflict explicitly", () => {
-    expect(issueRecoveryFor("issue.list", "collaboration.upgrade-required", "schema behind", "<id>", "<id>")).toContain("mstar store upgrade --operator <name>");
-    const notInit = issueRecoveryFor("issue.list", "collaboration.not-initialized", "no store", "<id>", "<id>");
+    expect(issueRecoveryFor("issue.list", "collaboration.upgrade-required", "schema behind", "<id>")).toContain("mstar store upgrade --operator <name>");
+    const notInit = issueRecoveryFor("issue.list", "collaboration.not-initialized", "no store", "<id>");
     expect(notInit).toContain("mstar store init");
     expect(notInit).toContain("remote bind");
-    const batchConflict = issueRecoveryFor("issue.batch", "store.revision-conflict", "stale store", "<id>", "<id>");
+    const batchConflict = issueRecoveryFor("issue.batch", "store.revision-conflict", "stale store", "<id>");
     expect(batchConflict).toContain("expectStore");
     expect(batchConflict).toContain("mstar issue list");
   });

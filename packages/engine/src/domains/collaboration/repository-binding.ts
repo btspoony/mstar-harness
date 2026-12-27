@@ -17,6 +17,7 @@ import {
   withCollaborationWrite,
   type CollaborationObservation,
 } from "../../kernel/collaboration-store.js";
+import { githubId, githubOwner, githubRepo, uuidId } from "../../kernel/move-handoff-document.js";
 
 export { BindingError, REPOSITORY_BINDING_ID };
 export type {
@@ -28,7 +29,7 @@ export type {
   RepositoryBindingTarget,
 };
 
-/** Read the singleton Linear mirror binding; absence is the named `linear.binding-absent`. */
+/** Read the singleton provider binding; absence is the named `linear.binding-absent`. */
 export async function readRepositoryBinding(
   context: StoreContext,
 ): Promise<RepositoryBindingRead & { collaboration: CollaborationObservation }> {
@@ -44,8 +45,10 @@ export async function readRepositoryBinding(
       kind: "absent",
       code: "linear.binding-absent",
       message:
-        "This repository mirrors no Linear project yet. Bind one with " +
-        "`mstar store collaboration bind --provider linear --remote-project <name-or-id> --operation <id>`.",
+        "This repository mirrors no external provider project yet. Bind one with " +
+        "`mstar store collaboration bind --harness <abs> --provider linear --workspace-id <uuid> --team-id <uuid> " +
+        "--project-id <uuid> --operation <id>` or `--provider github --owner <owner> --repo <repo> " +
+        "--repository-id <id> --audience-policy private-required|public-opt-in --operation <id>`.",
       collaboration,
     };
   } catch (error) {
@@ -59,27 +62,54 @@ export async function readRepositoryBinding(
   }
 }
 
+type BindingRow = {
+  provider: unknown;
+  workspace_id: unknown;
+  team_id: unknown;
+  project_id: unknown;
+  owner: unknown;
+  repo: unknown;
+  repository_id: unknown;
+  audience_policy: unknown;
+  revision: unknown;
+  updated_at: unknown;
+};
+
 function bindingRow(db: StoreDb): RepositoryBinding | null {
   const row = db
-    .prepare("select provider, workspace, team, remote_project, revision, updated_at from repository_binding where id = 1")
-    .get() as
-    | { provider: "linear"; workspace: string; team: string; remote_project: string; revision: number; updated_at: string }
-    | undefined;
+    .prepare(
+      "select provider, workspace_id, team_id, project_id, owner, repo, repository_id, audience_policy, revision, updated_at " +
+        "from repository_binding where id = 1",
+    )
+    .get() as BindingRow | undefined;
   if (row === undefined) return null;
+  const revision = typeof row.revision === "number" ? row.revision : 0;
+  const updatedAt = typeof row.updated_at === "string" ? row.updated_at : "";
+  if (row.provider === "github") {
+    return {
+      provider: "github",
+      owner: String(row.owner ?? ""),
+      repo: String(row.repo ?? ""),
+      repositoryId: String(row.repository_id ?? ""),
+      audiencePolicy: row.audience_policy === "public-opt-in" ? "public-opt-in" : "private-required",
+      revision,
+      updatedAt,
+    };
+  }
   return {
-    provider: row.provider,
-    workspace: row.workspace,
-    team: row.team,
-    remoteProject: row.remote_project,
-    revision: row.revision,
-    updatedAt: row.updated_at,
+    provider: "linear",
+    workspaceId: String(row.workspace_id ?? ""),
+    teamId: String(row.team_id ?? ""),
+    projectId: String(row.project_id ?? ""),
+    revision,
+    updatedAt,
   };
 }
 
 /**
- * Record (or re-confirm) the singleton external Linear project this repository
- * mirrors. The identical pair is a no-op success; a different remote project is
- * `linear.rebind-refused`; reusing an operationId for another request is
+ * Record (or re-confirm) the singleton external provider scope this repository
+ * mirrors. The identical scope is a no-op success; a different scope or provider
+ * is `linear.rebind-refused`; reusing an operationId for another request is
  * `store.operation-conflict`; a stale expected store revision is
  * `linear.revision-conflict`.
  */
@@ -88,11 +118,20 @@ export function bindRepositoryBinding(
   target: RepositoryBindingTarget,
   mutation: RepositoryBindingMutation,
 ): Promise<RepositoryBindingReceipt> {
-  const clean = (value: unknown, label: string): string => {
+  const canonical = (
+    value: unknown,
+    label: string,
+    schema: { safeParse(input: string): { success: boolean } },
+    rule: string,
+  ): string => {
     if (typeof value !== "string" || value.trim() === "") {
       throw new BindingError("linear.binding-invalid", `${label} must be a non-empty string.`);
     }
-    return value.trim();
+    const trimmed = value.trim();
+    if (!schema.safeParse(trimmed).success) {
+      throw new BindingError("linear.binding-invalid", `${label} must be ${rule}.`);
+    }
+    return trimmed;
   };
   if (target === undefined || target === null) {
     return Promise.reject(new BindingError("linear.binding-invalid", "A binding target is required."));
@@ -102,15 +141,62 @@ export function bindRepositoryBinding(
   }
   return withCollaborationWrite(context, (handle) => {
     const db = handle.db;
-    const provider = clean(target.provider, "provider");
-    if (provider !== "linear") {
-      throw new BindingError("linear.binding-invalid", 'provider must be "linear"; the repository mirror binding is Linear-only.');
+    const raw = target as unknown as Record<string, unknown>;
+    const provider = raw.provider;
+    let normalized: RepositoryBindingTarget;
+    if (provider === "linear") {
+      for (const forbidden of ["owner", "repo", "repositoryId"]) {
+        if (raw[forbidden] !== undefined) {
+          throw new BindingError("linear.binding-invalid", `A linear binding must not carry GitHub field ${forbidden}.`);
+        }
+      }
+      if (raw.audiencePolicy !== undefined && raw.audiencePolicy !== "private-required") {
+        throw new BindingError(
+          "linear.binding-invalid",
+          'audiencePolicy "public-opt-in" applies only to GitHub bindings; Linear bindings are "private-required".',
+        );
+      }
+      normalized = {
+        provider: "linear",
+        workspaceId: canonical(raw.workspaceId, "workspaceId", uuidId, "a lowercase UUID"),
+        teamId: canonical(raw.teamId, "teamId", uuidId, "a lowercase UUID"),
+        projectId: canonical(raw.projectId, "projectId", uuidId, "a lowercase UUID"),
+      };
+    } else if (provider === "github") {
+      for (const forbidden of ["workspaceId", "teamId", "projectId"]) {
+        if (raw[forbidden] !== undefined) {
+          throw new BindingError("linear.binding-invalid", `A github binding must not carry Linear field ${forbidden}.`);
+        }
+      }
+      const audiencePolicy = raw.audiencePolicy;
+      if (audiencePolicy !== "private-required" && audiencePolicy !== "public-opt-in") {
+        throw new BindingError(
+          "linear.binding-invalid",
+          'audiencePolicy must be "private-required" or "public-opt-in" for GitHub bindings.',
+        );
+      }
+      normalized = {
+        provider: "github",
+        owner: canonical(raw.owner, "owner", githubOwner, "a normalized lowercase GitHub owner login"),
+        repo: canonical(
+          raw.repo,
+          "repo",
+          githubRepo,
+          "a normalized lowercase GitHub repository name (must not be '.', '..', or end with '.git')",
+        ),
+        repositoryId: canonical(
+          raw.repositoryId,
+          "repositoryId",
+          githubId,
+          "a canonical base-10 GitHub numeric id (rejecting '#number', leading zeros, and node IDs)",
+        ),
+        audiencePolicy,
+      };
+    } else {
+      throw new BindingError("linear.binding-invalid", 'provider must be "linear" or "github".');
     }
-    const workspace = clean(target.workspace, "workspace");
-    const team = clean(target.team, "team");
-    const remoteProject = clean(target.remoteProject, "remoteProject");
     const hash = createHash("sha256")
-      .update(JSON.stringify({ domain: "repository-binding", provider, workspace, team, remoteProject }))
+      .update(JSON.stringify({ domain: "repository-binding", ...normalized }))
       .digest("hex");
     const prior = db
       .prepare("select request_hash, result_json from collaboration_operations where key_space = 'standalone' and operation_id = ?")
@@ -143,41 +229,54 @@ export function bindRepositoryBinding(
     let changed = true;
     if (existing === null) {
       revision = 1;
-      db.prepare(
-        "insert into repository_binding(id, provider, workspace, team, remote_project, revision, updated_at) values (1,?,?,?,?,?,?)",
-      ).run(provider, workspace, team, remoteProject, revision, now);
-    } else if (
-      existing.provider === provider &&
-      existing.workspace === workspace &&
-      existing.remoteProject === remoteProject
-    ) {
+      if (normalized.provider === "linear") {
+        db.prepare(
+          "insert into repository_binding(id, provider, workspace_id, team_id, project_id, owner, repo, repository_id, " +
+            "audience_policy, revision, updated_at) values (1, 'linear', ?, ?, ?, null, null, null, 'private-required', ?, ?)",
+        ).run(normalized.workspaceId, normalized.teamId, normalized.projectId, revision, now);
+      } else {
+        db.prepare(
+          "insert into repository_binding(id, provider, workspace_id, team_id, project_id, owner, repo, repository_id, " +
+            "audience_policy, revision, updated_at) values (1, 'github', null, null, null, ?, ?, ?, ?, ?, ?)",
+        ).run(normalized.owner, normalized.repo, normalized.repositoryId, normalized.audiencePolicy, revision, now);
+      }
+    } else if (sameTarget(existing, normalized)) {
       revision = existing.revision;
       changed = false;
-      if (existing.team !== team) {
-        revision = existing.revision + 1;
-        changed = true;
-        db.prepare("update repository_binding set team = ?, revision = ?, updated_at = ? where id = 1").run(
-          team,
-          revision,
-          now,
-        );
-      }
     } else {
+      const describe = (binding: RepositoryBinding | RepositoryBindingTarget): string =>
+        binding.provider === "linear"
+          ? `linear project ${binding.projectId} (workspace ${binding.workspaceId}, team ${binding.teamId})`
+          : `github repository ${binding.owner}/${binding.repo} (id ${binding.repositoryId}, ${binding.audiencePolicy})`;
       throw new BindingError(
         "linear.rebind-refused",
-        `This repository already mirrors ${existing.provider} project ${existing.remoteProject} (workspace ${existing.workspace}); ` +
-          `re-binding it to ${remoteProject} is refused. Use a repository configured for the intended remote project instead.`,
+        `This repository already mirrors ${describe(existing)}; re-binding it to ${describe(normalized)} is refused. ` +
+          `Use a repository configured for the intended remote scope instead.`,
       );
     }
     if (changed) db.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
     const revisionRow = db.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number };
-    const receipt: RepositoryBindingReceipt = {
-      provider: "linear",
-      remoteProject,
-      revision,
-      changed,
-      storeRevision: revisionRow.revision,
-    };
+    const receipt: RepositoryBindingReceipt =
+      normalized.provider === "linear"
+        ? {
+            provider: "linear",
+            workspaceId: normalized.workspaceId,
+            teamId: normalized.teamId,
+            projectId: normalized.projectId,
+            revision,
+            changed,
+            storeRevision: revisionRow.revision,
+          }
+        : {
+            provider: "github",
+            owner: normalized.owner,
+            repo: normalized.repo,
+            repositoryId: normalized.repositoryId,
+            audiencePolicy: normalized.audiencePolicy,
+            revision,
+            changed,
+            storeRevision: revisionRow.revision,
+          };
     db.prepare(
       "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) values ('standalone', ?, ?, ?, ?)",
     ).run(mutation.operationId.trim(), hash, JSON.stringify(receipt), now);
@@ -185,3 +284,22 @@ export function bindRepositoryBinding(
   });
 }
 
+function sameTarget(binding: RepositoryBinding, target: RepositoryBindingTarget): boolean {
+  if (binding.provider !== target.provider) return false;
+  if (binding.provider === "linear" && target.provider === "linear") {
+    return (
+      binding.workspaceId === target.workspaceId &&
+      binding.teamId === target.teamId &&
+      binding.projectId === target.projectId
+    );
+  }
+  if (binding.provider === "github" && target.provider === "github") {
+    return (
+      binding.owner === target.owner &&
+      binding.repo === target.repo &&
+      binding.repositoryId === target.repositoryId &&
+      binding.audiencePolicy === target.audiencePolicy
+    );
+  }
+  return false;
+}

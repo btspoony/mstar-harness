@@ -14,7 +14,6 @@ import {
   type CollaborationSelectorBinding,
 } from "../../kernel/collaboration-identity.js";
 import {
-  conflictMerged,
   REMOTE_SCOPE_TTL_MS,
   type ProviderProjectScope,
   type RemoteIssue,
@@ -51,7 +50,6 @@ export function setRemoteReadSampleGapForTest(callback: (() => void | Promise<vo
 /** note: The repository binding as this cache serves it, or why it cannot serve. */
 export type RemoteEvidence = Readonly<{
   scope: ProviderProjectScope,
-  journalIssueId: string;
   revision: number;
   asOf: string | null;
   completeness: "complete" | "partial" | "unavailable";
@@ -81,7 +79,6 @@ type StoredEvidenceRow = {
   github_owner: string | null;
   github_repo: string | null;
   github_repository_id: string | null;
-  journal_issue_id: string;
   verified_at: string;
   verification_json: string;
   revision: number | null;
@@ -102,10 +99,6 @@ type StoredEvidenceRow = {
  * A missing/unbound checkout keeps the store's own refusal
  * (`collaboration.stale-binding`); the returned view is only built from the
  * exact generation the checkout is bound to.
- *
- * A project with an unresolved outbox fork is served as `unavailable`
- * (`remote.effect-conflict`), so no count, rollup or gate decides on a base a
- * recorded conflict still disputes.
  *
  * A caller that has already resolved this checkout's location passes it in, so
  * one request resolves the published selector ONCE and the cache lane is opened
@@ -152,50 +145,20 @@ export async function openRemoteReadView(
     const rows = handle.db
       .prepare(
         "select b.provider, b.workspace_id, b.team_id, b.provider_project_id, b.github_owner, b.github_repo, " +
-          "b.github_repository_id, b.journal_issue_id, b.verified_at, b.verification_json, " +
+          "b.github_repository_id, b.verified_at, b.verification_json, " +
           "o.revision, o.as_of, o.completeness, o.code, o.snapshot_json " +
           "from remote_bindings b left join remote_observations o on o.generation = b.generation " +
           "where b.generation = ?",
       )
       .all(binding.generation) as StoredEvidenceRow[];
-    const outbox = handle.db
-      .prepare(
-        "select operation_id, state, resolved_by from remote_outbox where generation = ?",
-      )
-      .all(binding.generation) as Array<{
-      operation_id?: unknown;
-      state?: unknown;
-      resolved_by?: unknown;
-    }>;
     handle.db.exec("commit");
     assertSelectionUnchanged(context, location);
-    const links = new Map<string, { state: string; resolvedBy: string | null }>();
-    for (const entry of outbox) {
-      if (typeof entry.operation_id !== "string" || typeof entry.state !== "string") continue;
-      links.set(entry.operation_id, {
-        state: entry.state,
-        resolvedBy: typeof entry.resolved_by === "string" ? entry.resolved_by : null,
-      });
-    }
     const row = rows[0];
-    const unresolved = [...links].some(([operationId, link]) => {
-      if (link.state !== "conflict") return false;
-      let snapshot: RemoteSnapshot | null = null;
-      if (typeof row?.snapshot_json === "string") {
-        try {
-          snapshot = JSON.parse(row.snapshot_json) as RemoteSnapshot;
-        } catch {
-          snapshot = null;
-        }
-      }
-      return !conflictMerged(handle.db, links, operationId, snapshot);
-    });
     const now = Date.now();
-    const evidence: RemoteEvidence = row === undefined || unresolved
-      ? unavailableEvidence(selection.binding, unresolved ? "remote.effect-conflict" : undefined)
+    const evidence: RemoteEvidence = row === undefined
+      ? unavailableEvidence(selection.binding)
       : {
           scope: scopeFromEvidenceRow(row),
-          journalIssueId: row.journal_issue_id,
           revision: typeof row.revision === "number" ? row.revision : 0,
           asOf: row.as_of,
           completeness: row.completeness === "complete" || row.completeness === "partial" || row.completeness === "unavailable"
@@ -291,7 +254,6 @@ function unavailableEvidence(
           teamId: selected.teamId,
           projectId: selected.projectId,
         },
-    journalIssueId: selected.journalIssueId,
     revision: 0,
     asOf: null,
     completeness: "unavailable",

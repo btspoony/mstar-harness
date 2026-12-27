@@ -1,6 +1,6 @@
 /**
  * Built-CLI proof for remote plan admission: `plan run` commits the local
- * workflow with exit 0 and an empty provider outbox even where a remote project
+ * workflow with exit 0 and no retired outbox table even where a remote project
  * is bound, and it keeps working when the collaboration cache disappears after
  * execution-store initialization.
  * see docs/specs/architecture/collaboration-authority.md
@@ -50,11 +50,11 @@ function rowCount(sandbox: RemoteSandbox, sql: string): number {
   }
 }
 
-function outboxRows(fixture: RemoteCollaborationFixture, sandbox: RemoteSandbox): number {
+function hasRetiredOutbox(fixture: RemoteCollaborationFixture, sandbox: RemoteSandbox): boolean {
   const db = new DatabaseSync(fixture.cachePath(sandbox));
   try {
-    const row = db.prepare("select count(*) as n from remote_outbox").get();
-    return row !== null && typeof row === "object" && "n" in row && typeof row.n === "number" ? row.n : -1;
+    const row = db.prepare("select name from sqlite_master where type = 'table' and name = 'remote_outbox'").get();
+    return row !== undefined;
   } finally {
     db.close();
   }
@@ -81,7 +81,7 @@ describe("built CLI remote workflow registration", () => {
     return sandbox;
   }
 
-  test("registers a remote workflow with exit 0 and an empty outbox", () => {
+  test("registers a remote workflow with exit 0 and no retired outbox table", () => {
     const fixture = host("remote-workflow-registration");
     const sandbox = initializedSandbox(fixture);
     const file = writePlan(sandbox);
@@ -92,7 +92,7 @@ describe("built CLI remote workflow registration", () => {
     expect(rowCount(sandbox, "select count(*) as n from execution_workflows")).toBe(1);
     expect(rowCount(sandbox, "select count(*) as n from execution_collaboration_intents")).toBe(0);
     expect(rowCount(sandbox, "select count(*) as n from execution_plans")).toBe(1);
-    expect(outboxRows(fixture, sandbox)).toBe(0);
+    expect(hasRetiredOutbox(fixture, sandbox)).toBe(false);
   });
 
   test("does not read the collaboration database after execution-store initialization", () => {

@@ -1,27 +1,44 @@
-/** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md */
-import { readFileSync } from "node:fs";
-import { hostname } from "node:os";
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync } from "node:fs";
+import { resolve as resolvePath } from "node:path";
+import { pathToFileURL } from "node:url";
 import { refusalEnvelope } from "../envelope.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import { acquireRun, adoptItem, assertReleaseTargets, externalIdOf, identityConflict, ingestRecords, isOlderInstant, PUSH_DIRECTION, planPushItem, readItem, readRepoIdentity, readRun, reconcileWith, recordResults, releaseRun, selectPushCandidates, SyncError, withSyncWrite } from "@mstar-harness/engine/issue";
-import type { IngestReport, PlanOutcome, PushContext, PushPlan, PushResult, RunLease } from "@mstar-harness/engine/issue";
+import {
+  ingestRecords,
+  planPushItem,
+  recordResults,
+  selectPushCandidates,
+  SyncError,
+  withSyncWrite,
+} from "@mstar-harness/engine/issue";
+import type {
+  IngestReport,
+  MarkerBundle,
+  NativeRecord,
+  PlanOutcome,
+  PushContext,
+  PushPlan,
+  PushResult,
+  SyncProvider,
+} from "@mstar-harness/engine/issue";
 import { readRepositoryBinding } from "@mstar-harness/engine/collaboration";
-import { classifyUnexpectedCommandError, REPOSITORY_BINDING_ID, readRepoLinearBinding, resolveProcessHarnessDir, resolveRepoRoot } from "@mstar-harness/engine/kernel";
-import type { CollaborationAuthority, LinearBinding, RepositoryBinding, StoreDb } from "@mstar-harness/engine/kernel";
+import {
+  classifyUnexpectedCommandError,
+  resolveCollaborationLocation,
+  resolveProcessHarnessDir,
+} from "@mstar-harness/engine/kernel";
+import type { RepositoryBinding, StoreDb } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
 
 const pendingSchema = z.object({
+  bundle: z.string().optional(),
   harness: z.string().optional(),
 }).strict();
 const applySchema = z.object({
   results: z.string().optional(),
-  adopt: z.array(z.string()).optional(),
-  forceAdopt: z.array(z.string()).optional(),
-  release: z.array(z.string()).optional(),
-  takeRun: z.boolean().optional(),
-  run: z.string().optional(),
   harness: z.string().optional(),
 }).strict();
 const ingestSchema = z.object({
@@ -36,18 +53,14 @@ type Verb = (typeof verbs)[number];
 
 const flags: Record<keyof Input, string> = {
   harness: "--harness <root>",
+  bundle: "--bundle <bundle.tar.gz>",
   results: "--results <file|->",
   records: "--records <file|->",
-  adopt: "--adopt <localId>=<issueUrl|externalId>",
-  forceAdopt: "--force-adopt <localId>",
-  release: "--release <localId>",
-  takeRun: "--take-run",
-  run: "--run <runId>",
 };
 
 const options: Record<Verb, (keyof Input)[]> = {
-  pending: ["harness"],
-  apply: ["results", "adopt", "forceAdopt", "release", "takeRun", "run", "harness"],
+  pending: ["bundle", "harness"],
+  apply: ["results", "harness"],
   ingest: ["records", "harness"],
 };
 const required: Record<Verb, (keyof Input)[]> = {
@@ -55,8 +68,6 @@ const required: Record<Verb, (keyof Input)[]> = {
   apply: ["results"],
   ingest: ["records"],
 };
-
-const variadicOptions: Partial<Record<keyof Input, true>> = { adopt: true, forceAdopt: true, release: true };
 
 class UsageError extends Error {}
 
@@ -69,35 +80,67 @@ function envelope(id: string, data: unknown): CommandEnvelope {
   return { version: 1, command: id, status: "ok", code: id + ".ok", exitCode: 0, data };
 }
 
-function refused(code: string, message: string, recovery?: string, details?: Record<string, unknown>): Error {
+function refused(code: string, message: string, recovery?: string): Error {
   const error = Object.assign(new Error("[" + code + "] " + message), { code });
-  return recovery === undefined && details === undefined
-    ? error
-    : Object.assign(error, { ...(recovery === undefined ? {} : { recovery }), ...(details === undefined ? {} : { details }) });
+  return recovery === undefined ? error : Object.assign(error, { recovery });
 }
 
+const REMOTE_MODE_RECOVERY =
+  "Remote collaboration is a read-only provider observation cache, so issue-sync cannot write the ledger or cache here. " +
+  "Edit the issue or milestone directly in GitHub or Linear, then run `mstar issue-sync ingest --records <file|->` from a " +
+  "local or mirror checkout (a remote checkout only reads the observation cache). Nothing was written.";
+
+const BINDING_ABSENT_RECOVERY =
+  "Bind the repository's external scope first: `mstar store collaboration bind --harness <abs> --provider linear " +
+  "--workspace-id <uuid> --team-id <uuid> --project-id <uuid> --operation <id>` or `--provider github --owner <owner> " +
+  "--repo <repo> --repository-id <id> --audience-policy private-required|public-opt-in --operation <id>`, then re-run.";
+
 function recoveryTextFor(code: string): string {
-  if (code === "linear.provider-disabled") return "The Linear mirror is not enabled for this repository. Set enabled=true in the .mstarc [linear] block (with workspace and team), then re-run `mstar issue-sync pending`.";
-  if (code === "linear.binding-absent") return "This repository mirrors no Linear project yet. Bind one first: `mstar store collaboration bind --provider linear --remote-project <name-or-id> --operation <id> --harness <abs>`, or declare the [linear] block in the repository's .mstarc, then re-run.";
-  if (code === "linear.binding-invalid") return "A [linear] value in .mstarc cannot be read. Read the cause, fix that key in .mstarc, and re-run. Nothing was written. Run `mstar issue-sync pending`.";
-  if (code === "linear.binding-incomplete") return "The [linear] block is missing a required value. Set workspace and team (and enabled=true), then re-run. Nothing was written. Run `mstar issue-sync pending`.";
-  if (code === "linear.mode-refused") return "The only supported [linear] mode is mirror. Set mode=mirror in .mstarc, then re-run. Nothing was written. Run `mstar issue-sync pending`.";
-  if (code === "linear.repo-unresolved") return "The correlation marker needs a repository identity. Add one with `git remote add origin <url>`, or declare `[linear] repo=<owner/name>` in .mstarc, then re-run. Nothing was written. Run `mstar issue-sync pending`.";
-  if (code === "linear.author-unresolved") return "The correlation marker needs this checkout's git author. Set it with `git config user.name \"Your Name\"` and `git config user.email \"you@example.com\"`, then re-run. Nothing was written. Run `mstar issue-sync pending`.";
-  if (code === "sync.run-held") return "Another issue-sync run holds this binding; its start time, pid and host are in the message. Wait for that agent to run `mstar issue-sync apply --results <file|->`, which ends the run. If you confirmed that holder is dead, take the run over with `mstar issue-sync apply --results <file|-> --take-run` (send `[]` when you have no results to record).";
-  if (code === "sync.run-taken") return "This run was taken over while it was working, so it wrote nothing further and stopped. Its earlier writes stand, and a create it had already sent may still land: re-run `mstar issue-sync ingest --records <file|->` with a listing that shows the current remote issues, so an unconfirmed create is associated by its marker before anything creates again.";
-  if (code === "sync.identity-conflict") return "This item already points at a remote issue and `--adopt` named a different one. Replacing an established identity is not an ordinary edit: re-run with `--force-adopt <localId>` beside that `--adopt <localId>=<issueUrl>` entry only if the new reference is the right one. Nothing was written. Run `mstar issue-sync apply --results <file|->`.";
-  if (code === "sync.operator-conflict") return "The run's own flags contradict each other: one local item cannot be adopted and released in the same run, `--adopt` names one identity per local id, and a `--force-adopt` id must also appear in `--adopt`. Re-run with one verb per item. Nothing was written. Run `mstar issue-sync apply --results <file|->`.";
-  if (code === "sync.illegal-transition") return "Read the cause, which names the row it refused. `--release` clears only a pending create with no remote id: when the ledger already records a remote issue for that item (an `ingest` associated it), its recovery is `--adopt <localId>=<issueUrl|externalId>` or a normal `pending`/`apply` update. Nothing was written. Run `mstar issue-sync pending`.";
-  if (code === "sync.not-found") return "This local id has no push ledger row, so this run never planned it. Run `mstar issue-sync pending` first and apply the results that run produced.";
-  if (code === "sync.local-issue-missing") return "This local id is not an issue in this store. Capture it first, then re-run `mstar issue-sync pending`.";
-  if (code === "linear.write-refused") return "The remote refused this item; the cause is the tool's own words. Nothing was recorded as applied, so the item stays retryable: address the cause in Linear (a missing label, state or permission) and re-run `mstar issue-sync pending`.";
-  if (code === "collaboration.mode-unavailable") return "This verb delivers to Linear, and the repository holds local authority only. Set mode=mirror in the repository's .mstarc [collaboration] block, initialize/activate that collaboration store through the reviewed cutover, then re-run. Nothing was written. Run `mstar store init --harness <abs>`.";
-  if (code === "collaboration.stale-binding") return "The repository binding or the repository's .mstarc changed after this command read it, or the run it names was opened under a different binding. Nothing was written. Re-run the same issue-sync verb: `pending` opens a run under the binding in force. A run a rebind superseded is retired with `mstar issue-sync apply --results <file|-> --take-run` and an empty result list.";
-  if (code === "store.not-active") return "Activate the store first: `mstar harness init` then `mstar store init` (use the 5.x release line bridge in docs/migration-6.0.md for a staged file-era lane), then re-run.";
-  if (code === "store.not-initialized") return "Create the store first: `mstar harness init` then `mstar store init`; retrying cannot create it.";
+  if (code === "linear.binding-absent") return BINDING_ABSENT_RECOVERY;
+  if (code === "collaboration.repo-identity-unresolved") {
+    return "Set the repository identity in the checkout's .mstarc: [collaboration] mode=local|mirror|remote (an absent mode selects local), plus repo_id=<lower-case-id> for a genuinely origin-less repository, then re-run the same issue-sync verb.";
+  }
+  if (code === "collaboration.mode-unavailable") return REMOTE_MODE_RECOVERY;
+  if (code === "remote.selector-unavailable") {
+    return "This checkout selects remote collaboration, but no reviewed collaboration selector could be read from the canonical origin. " +
+      "Inspect the checkout and cache with `mstar store collaboration remote status --harness <abs>`, restore Git access to the canonical origin and its published selector ref, or switch this checkout to local or mirror collaboration; " +
+      "from a local or mirror checkout, edit the issue or milestone natively in GitHub or Linear and run `mstar issue-sync ingest --records <file|->`. Nothing was written.";
+  }
+  if (code === "collaboration.stale-binding") {
+    return "The repository binding or collaboration authority changed after this command read it. Nothing was written. Re-run the same issue-sync verb against the binding now in force.";
+  }
+  if (code === "sync.invalid-input") {
+    return "Read the cause, fix the named input (marker field, bundle path or record field), then re-run the same issue-sync verb. For a bundle path, pass an existing regular .tar.gz file produced by `mstar artifact pack --out <path>.tar.gz` with `mstar issue-sync pending --bundle <bundle.tar.gz>`. Nothing was written.";
+  }
+  if (code === "sync.not-found") {
+    return "This local id has no push ledger row, so it was never planned. Run `mstar issue-sync pending` first and apply the results that run produced.";
+  }
+  if (code === "sync.local-issue-missing") {
+    return "This local id is not an issue in this store. Capture it first, then re-run `mstar issue-sync pending`.";
+  }
+  if (code === "sync.identity-conflict") {
+    return "This item already points at another remote issue. Run `mstar issue-sync ingest --records <file|->` from a local or mirror checkout so the remote issue is associated by its marker, or correct the remote marker; nothing was written.";
+  }
+  if (code === "sync.illegal-transition") {
+    return "Read the cause, which names the row it refused. Re-run `mstar issue-sync pending` to plan the item again, or run `mstar issue-sync ingest --records <file|->` from a local or mirror checkout to associate an unconfirmed create by its marker. Nothing was written.";
+  }
+  if (code === "sync.write-refused") {
+    return "The remote refused this item; the cause is the tool's own words. Nothing was recorded as applied, so the item stays retryable: address the cause in GitHub or Linear and re-run `mstar issue-sync pending`.";
+  }
+  if (code === "sync.operation-conflict") {
+    return "The same operation id was reused with a different request. Re-run the same issue-sync verb; mstar derives a fresh operation id from the current content.";
+  }
+  if (code === "sync.revision-conflict") {
+    return "A concurrent writer advanced the ledger row. Re-read the item with `mstar issue-sync pending` and retry.";
+  }
+  if (code === "store.not-active") {
+    return "Activate the store first: `mstar harness init` then `mstar store init`, then re-run.";
+  }
+  if (code === "store.not-initialized") {
+    return "Create the store first: `mstar harness init` then `mstar store init`; retrying cannot create it.";
+  }
   if (code === "usage") return "Run `mstar issue-sync pending --help` for the accepted flags and payload shapes.";
-  return "Read the cause, resolve it, then re-run the same issue-sync verb: `mstar issue-sync pending` plans the work, `apply` records results, and `ingest` associates a listing.";
+  return "Read the cause, resolve it, then re-run the same issue-sync verb: `pending` plans the work, `apply` records results, and `ingest` imports native records.";
 }
 
 function refusalFor(id: string, code: string, message: string, details?: Record<string, unknown>): CommandEnvelope<never> {
@@ -124,7 +167,6 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
       recovery: recoveryTextFor("usage"),
     });
   }
-  // see packages/commands/src/families/family-refusal.ts (engineErrorFacts)
   const facts = engineErrorFacts(error);
   const code = facts.code ?? id + ".internal-error";
   const message = error instanceof Error ? error.message : String(error);
@@ -136,9 +178,6 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
       ...classifyUnexpectedCommandError({ command: id, error }),
     };
   }
-  const recovery = code === "sync.run-held" && message.includes("earlier run")
-    ? "Record the identity this result is about, then re-run the apply. `mstar issue-sync apply --results <file|-> --adopt <localId>=<issueUrl|externalId>` names it in the same invocation, and `mstar issue-sync ingest --records <file|->` associates the issue by its marker first. `--take-run` is not the repair here: it would bypass the ownership check that refused this batch."
-    : recoveryTextFor(code);
   return refusalEnvelope({
     command: id,
     status: "refused",
@@ -146,163 +185,101 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
     exitCode: 1,
     message,
     details: { operation: id, ...facts.details },
-    recovery,
+    recovery: recoveryTextFor(code),
   });
 }
 
 type Target = {
   harnessDir: string;
-  linear: LinearBinding;
   binding: RepositoryBinding;
-  repoRoot: string;
-  remoteProject: string;
-  identity: { repo: string; author: string };
+  provider: SyncProvider;
 };
-
-/**
- * Read the two declarations this family runs on, in order, before any store or
- * ledger write: the repository's `.mstarc` `[linear]` block (is the mirror on,
- * and for which team) and the store's repository binding (which remote project).
- * The git identity comes last, because it is the fact the marker is stamped
- * with and its refusal names the config command that supplies it.
- * why: the order matters - the cheaper refusal answers first, before any store write.
- *
- * see docs/specs/architecture/collaboration-authority.md
- */
-async function resolveTarget(invocation: InvocationContext, input: Input): Promise<Target> {
-  const harnessDir =
-    resolveProcessHarnessDir(invocation.cwd, input.harness) ?? input.harness ?? invocation.controlRoot ?? invocation.cwd;
-  const repoRoot = resolveRepoRoot(harnessDir) ?? resolveRepoRoot(invocation.cwd) ?? invocation.cwd;
-  const repo = readRepoLinearBinding(repoRoot);
-  if (repo.kind === "absent") throw refused(repo.code, stripCode(repo.message));
-  if (repo.kind === "invalid") throw refused(repo.code, stripCode(repo.message));
-  if (!repo.binding.enabled) {
-    throw refused(
-      "linear.provider-disabled",
-      "a [linear] block exists in " + repo.file + " but enabled is not true, so this repository mirrors nothing",
-    );
-  }
-  const repository = await readRepositoryBinding({ harnessDir });
-  if (repository.kind === "absent") throw refused(repository.code, stripCode(repository.message));
-  const binding = repository.binding;
-  const identity = readRepoIdentity(repoRoot, repo.binding.repo);
-  if (!identity.ok) throw refused(identity.code, stripCode(identity.message));
-  return {
-    harnessDir,
-    linear: repo.binding,
-    binding,
-    repoRoot,
-    remoteProject: binding.remoteProject,
-    identity: { repo: identity.repo, author: identity.author },
-  };
-}
 
 function stripCode(message: string): string {
   return message.replace(/^\[[^\]]+\]\s*/, "");
 }
 
-function pushContextFor(target: Target, runId: string | undefined): PushContext {
-  return {
-    identity: target.identity,
-    mapping: target.linear.mapping,
-    ...(runId === undefined ? {} : { runId }),
-  };
+// see skills/mstar-collaboration/references/linear-mirror.md — resolve mode and binding before any store or ledger write.
+async function resolveTarget(invocation: InvocationContext, input: Input): Promise<Target> {
+  const harnessDir =
+    resolveProcessHarnessDir(invocation.cwd, input.harness) ?? input.harness ?? invocation.controlRoot ?? invocation.cwd;
+  const remoteMode = resolveCollaborationLocation({ harnessDir }).mode === "remote";
+  if (remoteMode) {
+    throw refused(
+      "collaboration.mode-unavailable",
+      "this repository's collaboration mode is \"remote\", a read-only provider observation cache, so issue-sync cannot write the ledger or cache here",
+    );
+  }
+  let repository;
+  try {
+    repository = await readRepositoryBinding({ harnessDir });
+  } catch (error) {
+    const code = engineErrorFacts(error).code;
+    if (code === "collaboration.not-initialized" || code === "store.not-initialized") {
+      throw refused(
+        "linear.binding-absent",
+        "this repository has no initialized collaboration store or repository binding, so issue-sync has no provider destination",
+      );
+    }
+    throw error;
+  }
+  if (repository.kind === "absent") throw refused(repository.code, stripCode(repository.message));
+  return { harnessDir, binding: repository.binding, provider: repository.binding.provider };
 }
 
 const BINDING_SQL =
-  "select provider, workspace, team, remote_project, revision, updated_at from repository_binding where id = 1";
+  "select provider, workspace_id, team_id, project_id, owner, repo, repository_id, audience_policy, revision, updated_at " +
+  "from repository_binding where id = 1";
 
-function bindingOf(row: Record<string, unknown>): RepositoryBinding {
+function bindingOn(db: StoreDb): RepositoryBinding | null {
+  const row = db.prepare(BINDING_SQL).get() as Record<string, unknown> | undefined;
+  if (row === undefined) return null;
+  if (row.provider === "github") {
+    return {
+      provider: "github",
+      owner: String(row.owner ?? ""),
+      repo: String(row.repo ?? ""),
+      repositoryId: String(row.repository_id ?? ""),
+      audiencePolicy: row.audience_policy === "public-opt-in" ? "public-opt-in" : "private-required",
+      revision: row.revision as number,
+      updatedAt: row.updated_at as string,
+    };
+  }
   return {
-    provider: row.provider as "linear",
-    workspace: row.workspace as string,
-    team: row.team as string,
-    remoteProject: row.remote_project as string,
+    provider: "linear",
+    workspaceId: String(row.workspace_id ?? ""),
+    teamId: String(row.team_id ?? ""),
+    projectId: String(row.project_id ?? ""),
     revision: row.revision as number,
     updatedAt: row.updated_at as string,
   };
 }
 
-function bindingOn(db: StoreDb): RepositoryBinding | null {
-  const row = db.prepare(BINDING_SQL).get() as Record<string, unknown> | undefined;
-  return row === undefined ? null : bindingOf(row);
-}
-
 function repositoryStampOf(binding: RepositoryBinding): string {
-  return JSON.stringify([binding.provider, binding.workspace, binding.team, binding.remoteProject, binding.revision]);
+  return binding.provider === "linear"
+    ? JSON.stringify([binding.provider, binding.workspaceId, binding.teamId, binding.projectId, binding.revision])
+    : JSON.stringify([binding.provider, binding.owner, binding.repo, binding.repositoryId, binding.audiencePolicy, binding.revision]);
 }
 
-function linearStampOf(linear: LinearBinding): string {
-  return JSON.stringify([linear.enabled, linear.mode, linear.workspace, linear.team, linear.repo, linear.mapping]);
-}
-
-function runStampOf(target: Target, authority: CollaborationAuthority): string {
-  return (
-    "binding=" +
-    JSON.stringify({
-      storeId: authority.storeId,
-      epoch: authority.epoch,
-      marker: { repo: target.identity.repo, author: target.identity.author },
-      linear: linearStampOf(target.linear),
-      repository: repositoryStampOf(target.binding),
-    })
-  );
-}
-
-async function syncWrite<T>(
-  target: Target,
-  apply: (db: StoreDb, authority: CollaborationAuthority) => T,
-): Promise<T> {
-  return withSyncWrite({ harnessDir: target.harnessDir }, (db, authority) => {
-    requireBindingUnderLock(db, target);
-    return apply(db, authority);
+async function syncWrite<T>(target: Target, apply: (db: StoreDb) => T): Promise<T> {
+  return withSyncWrite({ harnessDir: target.harnessDir }, (db) => {
+    const current = bindingOn(db);
+    if (current === null) {
+      throw refused(
+        "linear.binding-absent",
+        "this repository mirrors no external provider project in its collaboration store, so this ledger write has no destination",
+      );
+    }
+    if (repositoryStampOf(current) !== repositoryStampOf(target.binding)) {
+      throw refused(
+        "collaboration.stale-binding",
+        "the repository's provider binding changed after this command read it, so this ledger write would target a different remote destination",
+      );
+    }
+    return apply(db);
   });
 }
 
-function requireBindingUnderLock(db: StoreDb, target: Target): void {
-  const current = bindingOn(db);
-  if (current === null) {
-    throw refused(
-      "linear.binding-absent",
-      "this repository mirrors no external project in its collaboration store, so this ledger write has no " +
-        "destination. Bind one with `mstar store collaboration bind --provider linear --remote-project <name-or-id> --operation <id>`",
-    );
-  }
-  const repo = readRepoLinearBinding(target.repoRoot);
-  const linear = repo.kind === "bound" ? linearStampOf(repo.binding) : null;
-  if (repositoryStampOf(current) !== repositoryStampOf(target.binding) || linear !== linearStampOf(target.linear)) {
-    throw refused(
-      "collaboration.stale-binding",
-      "the repository's Linear binding changed after this command read it, so this ledger write would target a " +
-        "different remote destination",
-    );
-  }
-}
-
-function requireRunBinding(run: RunLease, target: Target, authority: CollaborationAuthority): void {
-  const stamp = runStampOf(target, authority);
-  if (!run.reason.endsWith(stamp)) {
-    throw refused(
-      "collaboration.stale-binding",
-      "run " + run.runId + " was opened under a different destination or collaboration generation than the one in force for " +
-        "this repository, so its results cannot be recorded here. Retire that run with `mstar issue-sync apply " +
-        "--results <file|-> --take-run` and an empty result list, then run `mstar issue-sync pending` to open a run under " +
-        "the current one",
-    );
-  }
-}
-
-function requireMirror(authority: CollaborationAuthority): void {
-  if (authority.mode !== "mirror") {
-    throw refused(
-      "collaboration.mode-unavailable",
-      "this repository's collaboration mode is " + JSON.stringify(authority.mode) + ", and issue-sync is the one-way mirror " +
-        "delivery lane only: it never pushes to or ingests from Linear for local or remote authority",
-    );
-  }
-}
-
-/** see docs/specs/architecture/collaboration-authority.md (Mirror delivery and replay) */
 async function readJsonArgument(invocation: InvocationContext, value: string | undefined, flag: string): Promise<unknown> {
   const source = requireValue(value, flag);
   let raw: string;
@@ -325,44 +302,63 @@ async function readJsonArgument(invocation: InvocationContext, value: string | u
   }
 }
 
+function bundlePointerOf(invocation: InvocationContext, value: string | undefined): MarkerBundle | undefined {
+  if (value === undefined) return undefined;
+  const raw = value.trim();
+  if (raw === "") throw new UsageError("--bundle <bundle.tar.gz> is required when the flag is supplied");
+  const abs = resolvePath(invocation.cwd, raw);
+  let stat;
+  try {
+    stat = lstatSync(abs);
+  } catch (error) {
+    throw refused(
+      "sync.invalid-input",
+      "--bundle " + raw + " cannot be read: " + (error instanceof Error ? error.message : String(error)) + "; nothing was written",
+      "Pass an existing regular .tar.gz bundle file produced by `mstar artifact pack --out <path>.tar.gz`, then re-run `mstar issue-sync pending --bundle <bundle.tar.gz>`.",
+    );
+  }
+  if (stat.isSymbolicLink()) {
+    throw refused(
+      "sync.invalid-input",
+      "--bundle " + raw + " is a symbolic link; a bundle pointer must name a regular .tar.gz file and nothing was written",
+      "Replace the symbolic link with the regular bundle file, then re-run `mstar issue-sync pending --bundle <bundle.tar.gz>`.",
+    );
+  }
+  if (!stat.isFile()) {
+    throw refused(
+      "sync.invalid-input",
+      "--bundle " + raw + " is not a regular file; a bundle pointer must name a regular .tar.gz file and nothing was written",
+      "Pass the regular .tar.gz file produced by `mstar artifact pack --out <path>.tar.gz`, then re-run `mstar issue-sync pending --bundle <bundle.tar.gz>`.",
+    );
+  }
+  if (!abs.endsWith(".tar.gz")) {
+    throw refused(
+      "sync.invalid-input",
+      "--bundle " + raw + " is not a .tar.gz file; nothing was written",
+      "Pass the .tar.gz file produced by `mstar artifact pack --out <path>.tar.gz`, then re-run `mstar issue-sync pending --bundle <bundle.tar.gz>`.",
+    );
+  }
+  const sha256 = createHash("sha256").update(readFileSync(abs)).digest("hex");
+  return { uri: pathToFileURL(abs).href, sha256 };
+}
+
 type PendingReport = {
-  binding: { provider: "linear"; workspace: string; team: string; remoteProject: string };
-  identity: { repo: string; author: string };
-  runId: string;
+  provider: SyncProvider;
+  binding: RepositoryBinding;
   items: PushPlan[];
   skipped: Array<{ localId: string; reason: string }>;
-  unresolved: Array<{ localId: string; cause: string }>;
 };
 
 async function runPending(id: string, input: Input, invocation: InvocationContext): Promise<CommandEnvelope> {
   const target = await resolveTarget(invocation, input);
-  return syncWrite(target, (db, authority) => {
-    requireMirror(authority);
-    const run = acquireRun(db, {
-      direction: PUSH_DIRECTION,
-      holderPid: process.pid,
-      holderHost: hostname(),
-      reason: "issue-sync pending " + runStampOf(target, authority),
-    });
-    const push = pushContextFor(target, run.runId);
-    const report: PendingReport = {
-      binding: {
-        provider: "linear",
-        workspace: target.linear.workspace,
-        team: target.linear.team,
-        remoteProject: target.remoteProject,
-      },
-      identity: target.identity,
-      runId: run.runId,
-      items: [],
-      skipped: [],
-      unresolved: [],
-    };
+  const bundle = bundlePointerOf(invocation, input.bundle);
+  return syncWrite(target, (db) => {
+    const context: PushContext = { provider: target.provider, ...(bundle === undefined ? {} : { bundle }) };
+    const report: PendingReport = { provider: target.provider, binding: target.binding, items: [], skipped: [] };
     for (const candidate of selectPushCandidates(db)) {
-      const outcome: PlanOutcome = planPushItem(db, push, candidate);
+      const outcome: PlanOutcome = planPushItem(db, context, candidate);
       if (outcome.outcome === "planned") report.items.push(outcome.plan);
-      else if (outcome.outcome === "skipped") report.skipped.push({ localId: outcome.localId, reason: outcome.reason });
-      else report.unresolved.push({ localId: outcome.localId, cause: outcome.cause });
+      else report.skipped.push({ localId: outcome.localId, reason: outcome.reason });
     }
     return envelope(id, report);
   });
@@ -377,95 +373,38 @@ type ApplyItem = {
   cause?: string;
 };
 type ApplyReport = {
-  bindingId: string;
-  runId: string;
-  adopted: Array<{ localId: string; externalId: string | null }>;
-  released: string[];
-  lease: "released" | "left-to-the-holder";
+  provider: SyncProvider;
   items: ApplyItem[];
   counts: { applied: number; unconfirmed: number; refused: number };
 };
 
-function adoptPairs(values: readonly string[] | undefined): Array<{ localId: string; reference: string }> {
-  return (values ?? []).map((value) => {
-    const split = value.indexOf("=");
-    if (split <= 0 || split === value.length - 1) {
-      throw new UsageError("--adopt expects <localId>=<issueUrl|externalId>; received " + JSON.stringify(value));
-    }
-    return { localId: value.slice(0, split).trim(), reference: value.slice(split + 1).trim() };
-  });
-}
-
-function assertOperatorVerbsAgree(
-  adoptions: ReadonlyArray<{ localId: string; reference: string }>,
-  released: ReadonlySet<string>,
-  forcedAdopt: ReadonlySet<string>,
-): void {
-  const adopted = new Map<string, string>();
-  for (const { localId, reference } of adoptions) {
-    const first = adopted.get(localId);
-    if (first !== undefined) {
-      throw new SyncError(
-        "sync.operator-conflict",
-        "--adopt names " + localId + " twice (" + first + ", " + reference + "), but one local item has one remote identity; " +
-          "keep the pair that is the right issue and re-run; nothing was written",
-      );
-    }
-    adopted.set(localId, reference);
-  }
-  for (const localId of adopted.keys()) {
-    if (released.has(localId)) {
-      throw new SyncError(
-        "sync.operator-conflict",
-        "--adopt and --release both name " + localId + "; adopting records a remote identity for the item, releasing " +
-          "clears a pending create that has none, so they cannot describe one item in one run. Keep the verb that " +
-          "matches what you saw and re-run; nothing was written",
-      );
-    }
-  }
-  for (const localId of forcedAdopt) {
-    if (!adopted.has(localId)) {
-      throw new SyncError(
-        "sync.operator-conflict",
-        "--force-adopt names " + localId + ", but --adopt does not; the flag only relaxes the identity replacement for " +
-          "one --adopt entry. Add --adopt " + localId + "=<issueUrl|externalId> with the reference that is really right, " +
-          "or drop --force-adopt, and re-run; nothing was written",
-      );
-    }
-  }
-}
-
-function refusedItem(localId: string, cause: string): ApplyItem {
-  return { localId, outcome: "refused", externalId: null, cause };
-}
-
 function parseResults(raw: unknown): { results: PushResult[]; refused: ApplyItem[] } {
   if (!Array.isArray(raw)) {
-    throw new UsageError("--results must be a JSON array of {localId, outcome, externalId?, remoteUpdatedAt?, cause?} entries");
+    throw new UsageError("--results must be a JSON array of {localId, outcome, externalId?, url?, remoteUpdatedAt?, cause?} entries");
   }
   const results: PushResult[] = [];
   const refused: ApplyItem[] = [];
   raw.forEach((entry, index) => {
     const name = "(entry " + index + ")";
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
-      refused.push(refusedItem(name, "not a JSON object"));
+      refused.push({ localId: name, outcome: "refused", externalId: null, cause: "not a JSON object" });
       return;
     }
     const record = entry as Record<string, unknown>;
     const localId = typeof record.localId === "string" ? record.localId.trim() : "";
     if (localId === "") {
-      refused.push(refusedItem(name, "no localId"));
+      refused.push({ localId: name, outcome: "refused", externalId: null, cause: "no localId" });
       return;
     }
     const outcome = record.outcome;
     if (outcome !== "confirmed" && outcome !== "refused" && outcome !== "ambiguous") {
-      refused.push(refusedItem(localId, 'outcome must be "confirmed", "refused" or "ambiguous"'));
+      refused.push({ localId, outcome: "refused", externalId: null, cause: 'outcome must be "confirmed", "refused" or "ambiguous"' });
       return;
     }
     const externalId =
       typeof record.externalId === "string" && record.externalId.trim() !== "" ? record.externalId.trim() : null;
     if (outcome === "confirmed" && externalId === null) {
-      refused.push(refusedItem(localId, "a confirmed result must name the remote issue in externalId"));
+      refused.push({ localId, outcome: "refused", externalId: null, cause: "a confirmed result must name the remote issue in externalId" });
       return;
     }
     results.push({
@@ -480,199 +419,16 @@ function parseResults(raw: unknown): { results: PushResult[]; refused: ApplyItem
   return { results, refused };
 }
 
-function normalizedOrNull(externalId: string): string | null {
-  try {
-    return externalIdOf(externalId);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Refuse an apply whose results were planned BEFORE the run it would continue.
- *
- * A continuation borrows the held run's token, so an old retry must not continue a
- * run that a later `pending` opened: it would write under that holder's token. The
- * evidence is the claim timestamp of every create cycle in the results — a cycle
- * claimed before the held run started cannot have been planned by it.
- *
- * why: an explicit `--adopt` in this same invocation is not that stale retry: it
- * validates and records the identity before the results are read, so a stale
- * result it covers is admitted, and the return value says so - that batch runs
- * under a lease it did NOT acquire, so its caller must leave the lease alone. A
- * stale result no adoption covers, or a confirmed one naming an identity the
- * adoption does not record, is still refused: nothing makes that write sane.
- *
- * shortcut: the check needs a create cycle to compare, so an empty `--results`
- * (or one naming only updates) has no evidence and continues the held run; and a
- * `--take-run` replacement keeps the original start by design, so a retry racing
- * a takeover is not detectable this way. upgrade: add an explicit run token to
- * `apply` when either bound starts to matter.
- */
-function assertApplyOwnsHeldRun(
-  db: StoreDb,
-  target: Target,
-  held: RunLease | null,
-  takeRun: boolean,
-  results: readonly PushResult[],
-  adoptedIdentities: ReadonlyMap<string, string>,
-): void {
-  if (takeRun || held === null) return;
-  const unadopted = results.find((result) => {
-    const row = readItem(db, { direction: PUSH_DIRECTION, localId: result.localId });
-    const stale =
-      row !== null && row.itemState === "pending" && row.externalId === null && isOlderInstant(row.updatedAt, held.startedAt);
-    if (!stale) return false;
-    const adopted = adoptedIdentities.get(result.localId);
-    if (adopted === undefined) return true;
-    const named = result.externalId === null || result.externalId === undefined ? null : normalizedOrNull(result.externalId);
-    if (result.outcome === "confirmed" && named !== adopted) return true;
-    return false;
-  });
-  if (unadopted !== undefined) {
-    throw refused(
-      "sync.run-held",
-      "these results belong to an earlier run: " + JSON.stringify(unadopted.localId) + " was claimed before the run now holding " +
-        REPOSITORY_BINDING_ID + " started (" + held.startedAt + "), so this apply cannot continue it and the lease is untouched. Name the " +
-        "remote identity the result is about with `mstar issue-sync apply --adopt <localId>=<issueUrl|externalId>`, " +
-        "or associate it by its marker with `mstar issue-sync ingest --records <file|->`, then re-run this apply",
-      "Record the identity this result is about, then re-run the apply. " +
-        "`mstar issue-sync apply --results <file|-> --adopt <localId>=<issueUrl|externalId>` names it in the same " +
-        "invocation, and `mstar issue-sync ingest --records <file|->` associates the issue by its marker first. " +
-        "`--take-run` is not the repair here: it would bypass the ownership check that refused this batch",
-      // This cause's text is the precise one; the registry's take-run step is a
-      // different cause of the same code, so the family's own text is authoritative.
-      // see packages/engine/src/kernel/refusal-recovery.ts (sync.run-held)
-      { recovery_authoritative: true },
-    );
-  }
-}
-
 async function runApply(id: string, input: Input, invocation: InvocationContext): Promise<CommandEnvelope> {
-  const adoptions = adoptPairs(input.adopt);
-  const forcedAdopt = new Set((input.forceAdopt ?? []).map((value) => value.trim()).filter((value) => value !== ""));
-  const released = new Set((input.release ?? []).map((value) => value.trim()).filter((value) => value !== ""));
-  const takeRun = input.takeRun === true;
-  assertOperatorVerbsAgree(adoptions, released, forcedAdopt);
-  const namedRun = typeof input.run === "string" ? input.run.trim() : undefined;
-  if (namedRun !== undefined && takeRun) {
-    throw new UsageError(
-      "--run names the run these results continue; --take-run replaces the holder instead. Pass one of them",
-    );
-  }
-
   const target = await resolveTarget(invocation, input);
   const parsed = parseResults(await readJsonArgument(invocation, input.results, "--results"));
-  const recordsResults = parsed.results.length > 0;
-  if (recordsResults && takeRun) {
-    throw refused(
-      "sync.run-held",
-      "a takeover records no results: it only replaces a holder you confirmed dead. Take the run over with an empty " +
-        "result list (\`--results -\` carrying \`[]\`), then record these results under the run id the takeover returns",
-    );
-  }
-  if (!recordsResults && adoptions.length === 0 && released.size === 0 && !takeRun && namedRun === undefined) {
-    throw new UsageError(
-      "--results carries no entries and no operator verb was given, so there is nothing to record. Pass the results your " +
-        "Linear tools returned, `--adopt <localId>=<issueUrl|externalId>` / `--release <localId>`, or `--run <runId>` with " +
-        "an empty list to complete the run `pending` returned when it planned no work",
-    );
-  }
-  if (recordsResults && namedRun === undefined) {
-    throw refused(
-      "sync.run-held",
-      "these results are unattributed: pass \`--run <runId>\` with the id the \`pending\` report returned for them. A result " +
-        "from an earlier attempt is not attributable to any run \u2014 reconcile it with \`mstar issue-sync ingest " +
-        "--records <file|->\`, or name the remote issue it is about with \`--adopt <localId>=<issueUrl|externalId>\`",
-    );
-  }
-  return syncWrite(target, (db, authority) => {
-    requireMirror(authority);
-    const adoptedIdentities = new Map<string, string>();
-    for (const { localId, reference } of adoptions) {
-      const externalId = externalIdOf(reference);
-      const existing = readItem(db, { direction: PUSH_DIRECTION, localId });
-      const conflict = identityConflict(existing, localId, externalId);
-      if (conflict !== null && !forcedAdopt.has(localId)) throw conflict;
-      adoptedIdentities.set(localId, externalId);
-    }
-    assertReleaseTargets(db, released);
-
-    const held = readRun(db, { direction: PUSH_DIRECTION });
-    if (recordsResults) {
-      assertApplyOwnsHeldRun(db, target, held, takeRun, parsed.results, adoptedIdentities);
-    }
-    let active: RunLease;
-    if (namedRun !== undefined) {
-      if (held === null) {
-        throw refused(
-          "sync.run-held",
-          "no run holds " + REPOSITORY_BINDING_ID + " now, so --run " + JSON.stringify(namedRun) +
-            " continues nothing. Run `mstar issue-sync pending` and pass the runId it returns",
-        );
-      }
-      if (held.runId !== namedRun) {
-        throw refused(
-          "sync.run-held",
-          "--run " + JSON.stringify(namedRun) + " does not name the run holding " + REPOSITORY_BINDING_ID + " now (" +
-            JSON.stringify(held.runId) + ", started " + held.startedAt + "). These results belong to another run: apply the " +
-            "runId the current `pending` returned, or end that run with `--take-run` and an empty result list once you " +
-            "confirmed its holder is dead, then re-plan",
-        );
-      }
-      requireRunBinding(held, target, authority);
-      active = held;
-    } else if (takeRun) {
-      if (held === null) {
-        throw refused(
-          "sync.run-held",
-          "no run holds " + REPOSITORY_BINDING_ID + ", so there is nothing to take over. Run `mstar issue-sync pending` to open one",
-        );
-      }
-      active = acquireRun(db, {
-        direction: PUSH_DIRECTION,
-        holderPid: process.pid,
-        holderHost: hostname(),
-        reason: "operator took the run over with --take-run " + runStampOf(target, authority),
-        takeRun: true,
-      });
-    } else if (held === null) {
-      active = acquireRun(db, {
-        direction: PUSH_DIRECTION,
-        holderPid: process.pid,
-        holderHost: hostname(),
-        reason: "issue-sync apply " + runStampOf(target, authority),
-      });
-    } else {
-      requireRunBinding(held, target, authority);
-      active = held;
-    }
-    const ownsRun = namedRun !== undefined || takeRun || held === null;
-    const push = pushContextFor(target, active.runId);
+  return syncWrite(target, (db) => {
     const report: ApplyReport = {
-      bindingId: REPOSITORY_BINDING_ID,
-      runId: active.runId,
-      adopted: [],
-      released: [],
-      lease: ownsRun ? "released" : "left-to-the-holder",
+      provider: target.provider,
       items: [...parsed.refused],
       counts: { applied: 0, unconfirmed: 0, refused: parsed.refused.length },
     };
-
-    for (const { localId, reference } of adoptions) {
-      const adopted = adoptItem(db, localId, reference, {
-        force: forcedAdopt.has(localId),
-        runId: active.runId,
-      });
-      report.adopted.push({ localId, externalId: adopted.externalId });
-    }
-
-    if (released.size > 0) {
-      reconcileWith(db, push, [], { release: released });
-      report.released = [...released];
-    }
-
-    const outcomes = recordResults(db, push, parsed.results);
+    const outcomes = recordResults(db, parsed.results);
     for (let index = 0; index < outcomes.length; index += 1) {
       const outcome = outcomes[index]!;
       const submitted = parsed.results[index];
@@ -689,26 +445,13 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
       else if (outcome.outcome === "unconfirmed") report.counts.unconfirmed += 1;
       else report.counts.refused += 1;
     }
-    if (ownsRun) {
-      releaseRun(db, { direction: PUSH_DIRECTION, runId: active.runId });
-    }
     return envelope(id, report);
   });
 }
-function parseRecords(raw: unknown): Array<{
-  externalId: string;
-  url: string;
-  title: string;
-  description: string;
-  state: string;
-  priority: string | null;
-  labels: string[];
-  updatedAt: string;
-}> {
+
+function parseRecords(raw: unknown): NativeRecord[] {
   if (!Array.isArray(raw)) {
-    throw new UsageError(
-      "--records must be a JSON array of {externalId, title, description, state, priority, labels, updatedAt} entries",
-    );
+    throw new UsageError("--records must be a JSON array of native issue or milestone records");
   }
   return raw.map((entry, index) => {
     const name = "--records[" + index + "]";
@@ -716,60 +459,76 @@ function parseRecords(raw: unknown): Array<{
       throw new UsageError(name + " is not a JSON object");
     }
     const record = entry as Record<string, unknown>;
+    const kind = record.kind === undefined ? "issue" : record.kind;
+    if (kind !== "issue" && kind !== "milestone") throw new UsageError(name + ' kind must be "issue" or "milestone"');
+    const rawProvider = record.provider;
+    if (rawProvider !== undefined && rawProvider !== "github" && rawProvider !== "linear") {
+      throw new UsageError(name + ' provider must be "github" or "linear"');
+    }
+    const provider: SyncProvider | undefined = rawProvider;
     const externalId = typeof record.externalId === "string" ? record.externalId.trim() : "";
     if (externalId === "") throw new UsageError(name + " has no externalId");
     const updatedAt = typeof record.updatedAt === "string" ? record.updatedAt.trim() : "";
     if (updatedAt === "" || Number.isNaN(Date.parse(updatedAt))) {
       throw new UsageError(name + " needs an ISO-8601 updatedAt; the ledger records it as the remote revision");
     }
+    const state = typeof record.state === "string" ? record.state.trim() : "";
+    if (state === "") throw new UsageError(name + " has no state; mstar never guesses remote content");
+    const url = typeof record.url === "string" ? record.url.trim() : "";
+    if (kind === "milestone") {
+      const milestoneName = typeof record.name === "string" ? record.name.trim() : "";
+      if (milestoneName === "") throw new UsageError(name + " has no name; mstar never guesses remote content");
+      return {
+        kind: "milestone" as const,
+        ...(provider === undefined ? {} : { provider }),
+        externalId,
+        ...(url === "" ? {} : { url }),
+        name: milestoneName,
+        state,
+        updatedAt,
+      };
+    }
     const title = typeof record.title === "string" ? record.title.trim() : "";
     if (title === "") throw new UsageError(name + " has no title; mstar never guesses remote content");
-    const state = typeof record.state === "string" ? record.state.trim() : "";
-    if (state === "") throw new UsageError(name + " has no state; the drift check compares it with the pushed payload");
-    const text = (value: unknown): string => (typeof value === "string" ? value : "");
+    const body = typeof record.body === "string" ? record.body : "";
     const labels = Array.isArray(record.labels)
       ? record.labels.filter((label): label is string => typeof label === "string")
-      : [];
+      : undefined;
+    const milestoneId =
+      typeof record.milestoneId === "string" && record.milestoneId.trim() !== "" ? record.milestoneId.trim() : undefined;
     return {
+      kind: "issue" as const,
+      ...(provider === undefined ? {} : { provider }),
       externalId,
-      url: text(record.url),
+      ...(url === "" ? {} : { url }),
       title,
-      description: text(record.description),
+      body,
       state,
-      priority: typeof record.priority === "string" ? record.priority : null,
-      labels,
       updatedAt,
+      ...(labels === undefined ? {} : { labels }),
+      ...(milestoneId === undefined ? {} : { milestoneId }),
     };
   });
 }
 
 type IngestEnvelope = IngestReport & {
-  bindingId: string;
-  identity: { repo: string; author: string };
-  counts: { associated: number; drift: number; foreign: number; orphan: number; unmanaged: number };
+  provider: SyncProvider;
+  counts: { associated: number; cached: number; milestones: number; drift: number; unmanaged: number };
 };
 
 async function runIngest(id: string, input: Input, invocation: InvocationContext): Promise<CommandEnvelope> {
   const target = await resolveTarget(invocation, input);
   const records = parseRecords(await readJsonArgument(invocation, input.records, "--records"));
-  return syncWrite(target, (db, authority) => {
-    requireMirror(authority);
-    const held = readRun(db, { direction: PUSH_DIRECTION });
-    if (held !== null) requireRunBinding(held, target, authority);
-    const report = ingestRecords(
-      db,
-      { identity: target.identity, mapping: target.linear.mapping },
-      records,
-    );
+  return syncWrite(target, (db) => {
+    const report = ingestRecords(db, { provider: target.provider }, records);
     const data: IngestEnvelope = {
-      bindingId: REPOSITORY_BINDING_ID,
-      identity: target.identity,
+      provider: target.provider,
       ...report,
       counts: {
         associated: report.associated.length,
+        cached: report.cached.length,
+        milestones: report.milestones.length,
         drift: report.drift.length,
-        foreign: report.foreign.length,
-        orphan: report.orphan.length,
         unmanaged: report.unmanaged.length,
       },
     };
@@ -780,11 +539,25 @@ async function runIngest(id: string, input: Input, invocation: InvocationContext
 export function getIssueSyncCommandDefinitions(): readonly CommandDefinition[] {
   const descriptions: Record<Verb, string> = {
     pending:
-      "Plan this repository's local issues for the host's Linear tools. NOTHING IS SENT: mstar makes no Linear call, holds no Linear credential and opens no socket. Run this first, then write each item with your own Linear MCP tools (discover their names at runtime) and finish with `issue-sync apply`. Each item carries localId, operation (create when the ledger holds no remote identity yet, update when it does), externalId, the payload to write, and the marker that must stay the LAST line of the description verbatim - it is how a later listing is associated with this local issue. `requestHash` is the skip key: an item whose ledger hash equals it is under `skipped` because the remote already says this, so it costs no tool call; `unresolved` names an unconfirmed earlier create that reconciliation must associate before anything creates again.",
+      "Plan one-step create/update/close/reopen payloads for this repository's local issues against the bound GitHub or Linear repository. " +
+      "NOTHING IS SENT: mstar makes no network call, holds no credential and opens no socket. Run this first, then write each item " +
+      "with your own GitHub or Linear tools and finish with `issue-sync apply`. Each item carries localId, action, externalId, title, " +
+      "body (human-readable Markdown ending with the marker as its last line), marker, optional bundle pointer, and requestHash. " +
+      "Pass --bundle <bundle.tar.gz> to append a Portable Artifact Bundle pointer with a locally computed sha256; unchanged items are " +
+      "reported under skipped and need no tool call.",
     apply:
-      "Record what your Linear tools reported for the items `issue-sync pending` planned, one entry per item: {localId, outcome, externalId?, remoteUpdatedAt?, cause?}. outcome `confirmed` proves delivery and names the remote issue (externalId) plus its revision when the tool returns one; `refused` means provably NOT delivered (a validation or permission error), so the item stays retryable; `ambiguous` means sent but unconfirmed - a create keeps its pending residue and the next ingest associates it by marker, never by guessing a second create. An unknown localId, an entry this run never planned, or a missing field is that entry's refusal in the report, not a failed run. The report echoes your word: `items[].outcome` is the `confirmed`/`refused`/`ambiguous` you sent, while `counts` groups the LEDGER states each produced (`applied`/`unconfirmed`/`refused`) - the two vocabularies are never mixed in one field. `--results` takes a file path or `-` for stdin, and [] records nothing. --adopt <localId>=<issueUrl|externalId> records an identity you confirmed yourself, BEFORE your results are recorded - so for an item named in both, the adopt wins and the entry's `confirmed` must repeat the adopted id or it is refused as a conflict; --force-adopt allows replacing one the row already records; --release <localId> clears a pending create with no remote id after ingest showed no issue carrying its marker (an associated issue records an id, which makes the flag refuse). ONE run per binding, continued from pending and ended here; --take-run replaces a holder you confirmed dead.",
+      "Record what your GitHub or Linear tools reported for the items `issue-sync pending` planned. --results takes a file path or - for " +
+      "stdin with [{localId, outcome, externalId?, url?, remoteUpdatedAt?, cause?}]. outcome `confirmed` proves delivery and names the " +
+      "remote issue in externalId; `refused` records a retryable failure; `ambiguous` keeps a create pending with no external id so the " +
+      "next `issue-sync ingest` associates it by marker and never plans a duplicate create. Returns items and counts of applied, " +
+      "unconfirmed and refused.",
     ingest:
-      "Associate a listing your Linear tools returned with the local issues those remote issues mirror. --records takes a file path or - for stdin: [{externalId, url, title, description, state, priority, labels, updatedAt}]. The key is the marker in the description - repo=<owner/name>, local=<issue-id>, author=<Name <email>> - and repo must be this repository, local must exist here, and author must be this checkout's git author. Five buckets, one entry each (localId, externalId, url, and a cause when it is not a clean association): associated (recorded in the ledger, converged), drift (needs your judgement, nothing rewritten: the remote record differs from what mstar last pushed - the change may be local and awaiting push, or remote and needing correction in Linear so it matches what mstar last pushed - two remote issues claim one local issue, or the ledger row cannot take the association because a released create left it failed - the cause names the recovery), foreign (another operator's clone of this repository pushed it), orphan (the local issue is gone), unmanaged (no marker, a marker of the retired format, or another repository's - never adopted by title). No local issue is created, updated or closed.",
+      "Import native GitHub or Linear issues and milestones into this store's local read-only cache and associate marked issues with " +
+      "their local ledger rows. --records takes a file path or - for stdin: [{kind?: \"issue\"|\"milestone\", provider?, externalId, url?, " +
+      "title, body?, state, updatedAt, labels?, milestoneId?, name?}]. Issues are cached by identity_key <provider>:<externalId> and " +
+      "milestones for `mstar milestone list` and `mstar view`; the last body line marker " +
+      "`<!-- mstar:issue id=<id> [bundle=<uri> sha256=<hex>] -->` drives association, bundle pointers stay readable in the cache, and " +
+      "content drift is reported without rewriting local issues.",
   };
   return verbs.map((verb) => {
     const id = "issue-sync." + verb;
@@ -794,7 +567,6 @@ export function getIssueSyncCommandDefinitions(): readonly CommandDefinition[] {
         ownership: "caller" as const,
         route,
         required: required[verb].includes(key),
-        ...(variadicOptions[key] === true ? { constraint: "optional, repeatable: one local item per value" } : {}),
       })),
     );
     return {
@@ -806,7 +578,6 @@ export function getIssueSyncCommandDefinitions(): readonly CommandDefinition[] {
           key,
           flags: flags[key],
           required: required[verb].includes(key),
-          ...(variadicOptions[key] === true ? { variadic: true } : {}),
         })),
       },
       input: schemas[verb],
@@ -822,7 +593,6 @@ export function getIssueSyncCommandDefinitions(): readonly CommandDefinition[] {
           return await runIngest(id, value, invocation);
         } catch (error) {
           if (error instanceof SyncError) return refusalFor(id, error.code, stripCode(error.message));
-          // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
           return !(error instanceof UsageError) && engineErrorFacts(error).code === undefined
             ? unexpectedThrowFailure(id, error, invocation)
             : failure(id, error);
@@ -831,4 +601,3 @@ export function getIssueSyncCommandDefinitions(): readonly CommandDefinition[] {
     } satisfies CommandDefinition;
   });
 }
-

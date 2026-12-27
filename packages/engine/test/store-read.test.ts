@@ -8,9 +8,13 @@ import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { resolveCollaborationLocation } from "../src/kernel/collaboration-identity.js";
 import { initializeCollaborationStore, mintIssueRef, writeCollaborationBinding } from "../src/kernel/collaboration-store.js";
-import { bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, type RemoteSnapshot } from "../src/domains/collaboration/collaboration-remote.js";
-import type { RemoteMilestone } from "../src/domains/collaboration/collaboration-manifest.js";
+import { bindRemoteAuthority, ingestRemoteObservation, type RemoteSnapshot } from "../src/domains/collaboration/collaboration-remote.js";
 import { openRemoteReadView, setRemoteReadSampleGapForTest } from "../src/domains/collaboration/collaboration-remote-read.js";
+type RemoteMilestone = RemoteSnapshot["project"]["milestones"][number];
+const SECOND_IDS = {
+  markedIssueId: "88888888-8888-4888-8888-888888888888",
+  issueRef: REMOTE_IDS.secondIssueRef,
+} as const;
 import { remoteObserveDocumentSchema } from "../src/domains/collaboration/remote-documents.js";
 import { closeIssue, getIssue, listIssues, showIssue, type Disposition, type Severity } from "../src/application/issue-use-cases.js";
 import { MAX_DOCUMENT_BYTES } from "../src/kernel/documents.js";
@@ -28,7 +32,6 @@ import {
   partialSnapshot,
   positiveCheck,
   REMOTE_IDS,
-  SECOND_IDS,
   submission,
 } from "../src/remote-scope.fixture.js";
 import {
@@ -908,10 +911,10 @@ describe("issue views", () => {
       const ref = db.prepare("select issue_ref from issues where id = 'I-000001'").get() as { issue_ref: string };
       db.prepare(
         "insert into issue_moves(operation_id, role, request_hash, issue_ref, source_issue_id, destination_issue_id, " +
-          "source_authority, destination_authority, actor, reason, phase, payload_json, payload_digest, " +
+          "source_authority, destination_authority, actor, reason, phase, payload_json, " +
           "staged_counts, source_store_id, source_epoch, created_at, updated_at, route) " +
           "values ('move-switched', 'source', 'hash', ?, 'I-000001', 'I-000001', ?, 'github.com/acme/elsewhere', " +
-          "'project-manager', 'moved on', 'switched', '{}', 'digest', '{}', 'store-one', 1, ?, ?, 'local-remote')",
+          "'project-manager', 'moved on', 'switched', '{}', '{}', 'store-one', 1, ?, ?, 'local-remote')",
       ).run(ref.issue_ref, resolveCollaborationLocation(context).repoKey, RECORDED_AT, RECORDED_AT);
     });
     await expect(withStoreRead(context, queryDashboard("issue-detail", { id: "I-000001" }))).rejects.toMatchObject({
@@ -1414,7 +1417,7 @@ describe("remote read boundary", () => {
         { reason: "native done", references: ["native-status"], alignmentRef: "fixture" },
         { operationId: randomUUID(), actor: "pm" },
       ),
-    ).rejects.toMatchObject({ code: "issue.revision-conflict" });
+    ).rejects.toMatchObject({ code: "collaboration.mode-unavailable" });
     await expect(
       closeIssue(
         context,
@@ -1423,7 +1426,7 @@ describe("remote read boundary", () => {
         { reason: "native done", references: ["native-status"], alignmentRef: "fixture" },
         { operationId: randomUUID(), actor: "pm", expectedRevision: 1 },
       ),
-    ).rejects.toMatchObject({ code: "remote.effect-pending" });
+    ).rejects.toMatchObject({ code: "collaboration.mode-unavailable" });
   });
 
   test("a partial, negative or stale scope refuses required views instead of answering zero", async () => {
@@ -1496,53 +1499,6 @@ describe("remote read boundary", () => {
       milestones: { state: "read", data: milestones.data },
       issueFlow: { state: "read", data: flow.data },
     });
-  });
-
-  test("adoption validates the exact unmarked issue into the outbox without a cache write", async () => {
-    const { context } = await boundScope("remote-read-adopt");
-    const dbPath = resolveCollaborationLocation(context).dbPath;
-    const before = cacheState(dbPath);
-    const capture = {
-      kind: "bug",
-      severity: "high",
-      impact: "i",
-      acceptance: "a",
-      sourceIdentity: "review:adoption",
-      rootCauseKey: "remote.adoption",
-      acceptanceKey: "remote.adoption.stored",
-      occurrenceKey: "adoption-occurrence",
-      sourceKind: "review",
-      location: "packages/engine/src/collaboration-remote.ts",
-      observedBehavior: "The cache refused an adoption intent.",
-      evidence: ["fixture"],
-      discoveredAt: FIXTURE_AT,
-    };
-    const adoption = { version: 1, kind: "new", capture };
-
-    expect(
-      await prepareRemoteAdoption(context, {
-        issueId: REMOTE_IDS.providerOnlyIssueId,
-        operationId: randomUUID(),
-        adoption,
-      }),
-    ).toMatchObject({ state: "enqueued", target: REMOTE_IDS.providerOnlyIssueId });
-
-    await expect(
-      prepareRemoteAdoption(context, {
-        issueId: REMOTE_IDS.markedIssueId,
-        operationId: randomUUID(),
-        adoption,
-      }),
-    ).rejects.toMatchObject({ code: "remote.scope-mismatch" });
-    await expect(
-      prepareRemoteAdoption(context, {
-        issueId: REMOTE_IDS.providerOnlyIssueId,
-        operationId: randomUUID(),
-        adoption: { ...adoption, capture: { ...capture, title: "forged title" } },
-      }),
-    ).rejects.toMatchObject({ code: "remote.input-invalid" });
-
-    expect(cacheState(dbPath)).toEqual(before);
   });
 
   test("a native issue detail resolves relation titles within the repository evidence", async () => {
@@ -1660,7 +1616,6 @@ describe("remote read boundary", () => {
           mstar: {
             ...template,
             issueRef: "mstar:issue:cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-            head: ["4".repeat(64)],
             fields: { ...template.fields, title: "Second finding", severity: "critical" },
           },
         },

@@ -20,7 +20,6 @@ import {
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { isDeepStrictEqual } from "node:util";
 import {
   AUTHORITY_REF,
   COLLABORATION_BINDING_FILE,
@@ -56,10 +55,15 @@ import {
   BLOCKING_MOVE_PHASES_SQL,
   COLLABORATION_BASELINE_SQL,
   ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL,
-  REMOTE_OUTBOX_UNSETTLED_INDEX_SQL,
-  REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL,
+  REPOSITORY_BINDING_PROVIDER_COLUMNS_CHECK,
 } from "./collaboration-baseline.js";
 export { BLOCKING_MOVE_PHASES_SQL };
+import {
+  COLLABORATION_LIGHTWEIGHT_NAME,
+  COLLABORATION_LIGHTWEIGHT_SQL,
+  COLLABORATION_LIGHTWEIGHT_VERSION,
+  applyCollaborationLightweight,
+} from "./collaboration-v14.js";
 import {
   READ_OPEN_ATTEMPTS,
   READ_OPEN_BACKOFF_MS,
@@ -1037,7 +1041,13 @@ const COLLABORATION_GITHUB_PROVIDER_SCHEMA: Migration = {
   sql: COLLABORATION_GITHUB_PROVIDER_SQL,
 };
 
-/** note: The lane's ordered migrations: v1 is immutable; v2 through v13 (the GitHub provider widening) are appended. */
+const COLLABORATION_LIGHTWEIGHT_SCHEMA: Migration = {
+  version: COLLABORATION_LIGHTWEIGHT_VERSION,
+  name: COLLABORATION_LIGHTWEIGHT_NAME,
+  sql: COLLABORATION_LIGHTWEIGHT_SQL,
+};
+
+/** note: The lane's ordered migrations: v1 is immutable; v2 through v14 (the lightweight remote clean cut) are appended. */
 export const COLLABORATION_MIGRATIONS: readonly Migration[] = [
   COLLABORATION_SCHEMA,
   COLLABORATION_REMOTE_SCHEMA,
@@ -1052,6 +1062,7 @@ export const COLLABORATION_MIGRATIONS: readonly Migration[] = [
   COLLABORATION_CATALOG_FREE_SCHEMA,
   COLLABORATION_REPOSITORY_SCOPE_SCHEMA,
   COLLABORATION_GITHUB_PROVIDER_SCHEMA,
+  COLLABORATION_LIGHTWEIGHT_SCHEMA,
 ];
 
 const COLLABORATION_REMOTE_TABLES: readonly string[] = [
@@ -1123,11 +1134,24 @@ const COLLABORATION_DROPPED_TABLES: readonly string[] = [
   "issue_project_moves",
 ];
 
-const COLLABORATION_TABLES: readonly string[] = [
+const COLLABORATION_RETIRED_TABLES: readonly string[] = [
+  "remote_outbox",
+  "remote_outbox_receipts",
+  "remote_outbox_batches",
+  "sync_cursor",
+  "sync_runs",
+];
+
+// see packages/engine/src/kernel/collaboration-v14.ts — exact v13 inventory before the v14 clean cut retired the remote outbox and sync tables.
+const COLLABORATION_V13_TABLES: readonly string[] = [
   ...COLLABORATION_V11_TABLES.filter((table) => !COLLABORATION_DROPPED_TABLES.includes(table)),
   "repository_binding",
   "milestones",
 ];
+
+const COLLABORATION_TABLES: readonly string[] = COLLABORATION_V13_TABLES.filter(
+  (table) => !COLLABORATION_RETIRED_TABLES.includes(table),
+);
 
 /**
  * The exact v1 inventory, unchanged: the shape a v1 upgrade proves, a v1 lane
@@ -1331,14 +1355,31 @@ export const COLLABORATION_V12_COLUMNS: Readonly<Record<string, readonly string[
   issue_moves: COLLABORATION_V11_COLUMNS.issue_moves!.filter((column) => column !== "destination_project"),
 };
 
-/** The current v13 inventory: v12 with explicit GitHub scope columns and `audience_policy` on `remote_bindings`. */
-export const COLLABORATION_CURRENT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+/** The exact v13 inventory: v12 with explicit GitHub scope columns and `audience_policy` on `remote_bindings`. */
+export const COLLABORATION_V13_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ...COLLABORATION_V12_COLUMNS,
   remote_bindings: [
     "generation", "selector_commit", "provider", "workspace_id", "team_id", "provider_project_id",
     "github_owner", "github_repo", "github_repository_id",
     "journal_issue_id", "writer_id", "audience_policy", "verified_at", "verification_json",
   ],
+};
+
+/** The current v14 inventory: v13 without the retired outbox/sync tables, journal/writer/digest/kind-label columns, with the provider-discriminated binding and milestone cache columns. */
+export const COLLABORATION_CURRENT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  ...Object.fromEntries(
+    Object.entries(COLLABORATION_V13_COLUMNS).filter(([table]) => !COLLABORATION_RETIRED_TABLES.includes(table)),
+  ),
+  issue_moves: COLLABORATION_V13_COLUMNS.issue_moves!.filter((column) => column !== "payload_digest"),
+  issue_sync_state: COLLABORATION_V13_COLUMNS.issue_sync_state!.filter((column) => column !== "last_kind_label"),
+  milestones: [...COLLABORATION_V13_COLUMNS.milestones!, "provider", "external_id", "url"],
+  repository_binding: [
+    "id", "provider", "workspace_id", "team_id", "project_id", "owner", "repo", "repository_id",
+    "audience_policy", "revision", "updated_at",
+  ],
+  remote_bindings: COLLABORATION_V13_COLUMNS.remote_bindings!.filter(
+    (column) => column !== "journal_issue_id" && column !== "writer_id",
+  ),
 };
 
 type ForeignKeyLayout = readonly (readonly [column: string, table: string, target: string])[];
@@ -1673,6 +1714,51 @@ const COLLABORATION_KEY_LAYOUT_V13: readonly KeyLayout[] = COLLABORATION_KEY_LAY
   },
 );
 
+const COLLABORATION_KEY_LAYOUT_V14: readonly KeyLayout[] = COLLABORATION_KEY_LAYOUT_V13
+  .filter((layout) => !COLLABORATION_RETIRED_TABLES.includes(layout.table))
+  .map((layout) => {
+    if (layout.table === "repository_binding") {
+      return {
+        table: "repository_binding",
+        notNull: ["provider", "audience_policy", "revision", "updated_at"],
+        primaryKey: ["id"],
+        foreignKeys: [],
+        uniqueIndexes: [
+          {
+            columns: ["provider", "workspace_id", "team_id", "project_id", "owner", "repo", "repository_id"],
+            where: null,
+          },
+        ],
+        checks: [
+          "check (id = 1)",
+          "check (provider in ('linear', 'github'))",
+          "check (audience_policy in ('private-required', 'public-opt-in'))",
+          "check (revision > 0)",
+          REPOSITORY_BINDING_PROVIDER_COLUMNS_CHECK,
+        ],
+      };
+    }
+    if (layout.table === "remote_bindings") {
+      return {
+        ...layout,
+        notNull: ["generation", "selector_commit", "provider", "audience_policy", "verified_at", "verification_json"],
+      };
+    }
+    if (layout.table === "milestones") {
+      return {
+        ...layout,
+        uniqueIndexes: [
+          ...layout.uniqueIndexes,
+          { columns: ["provider", "external_id"], where: "where external_id is not null" },
+        ],
+      };
+    }
+    if (layout.table === "issue_moves") {
+      return { ...layout, notNull: layout.notNull.filter((column) => column !== "payload_digest") };
+    }
+    return layout;
+  });
+
 const COLLABORATION_KEY_LAYOUT_REMOTE_BATCH: readonly KeyLayout[] = [
   ...COLLABORATION_KEY_LAYOUT_V2,
   {
@@ -1986,12 +2072,36 @@ function assertAdmittedTarget(dbPath: string): void {
 
 function assertCurrentSchema(db: StoreDb, dbPath: string): void {
   assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_CURRENT_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_V14);
+}
+
+/** see packages/engine/src/kernel/collaboration-store.ts - The exact v13 shape an upgrade from v13 proves before the v14 clean cut: a partial v14 refuses. */
+function assertGitHubProviderSchema(db: StoreDb, dbPath: string): void {
+  assertInventory(db, dbPath, COLLABORATION_V13_TABLES, COLLABORATION_V13_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_V13);
+}
+
+function assertVersionInventory(db: StoreDb, dbPath: string, version: number): void {
+  const inventory = collaborationInventoryOf(version);
+  if (inventory === COLLABORATION_CURRENT_COLUMNS) assertCurrentSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V13_COLUMNS) assertGitHubProviderSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V12_COLUMNS) assertRepositoryScopeSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V11_COLUMNS) assertCatalogFreeSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V10_COLUMNS) assertBatchStateSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V9_COLUMNS) assertRemoteBatchSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V8_COLUMNS) assertCatalogHomeSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V7_COLUMNS) assertCatalogSourceSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V6_COLUMNS) assertMilestoneEffortSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V5_ROUTE_COLUMNS) assertMoveRouteSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V4_COLUMNS) assertMoveSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V3_COLUMNS) assertOutboxSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V2_COLUMNS) assertRemoteCacheSchema(db, dbPath);
+  else assertLegacySchema(db, dbPath);
 }
 
 /** see packages/engine/src/kernel/collaboration-store.ts - The exact v12 shape an upgrade from v12 proves before the GitHub provider widening: a partial v13 refuses. */
 function assertRepositoryScopeSchema(db: StoreDb, dbPath: string): void {
-  assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V12_COLUMNS, true);
+  assertInventory(db, dbPath, COLLABORATION_V13_TABLES, COLLABORATION_V12_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE);
 }
 
@@ -2053,22 +2163,6 @@ function assertCatalogHomeSchema(db: StoreDb, dbPath: string): void {
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_CATALOG_HOME);
 }
 
-function assertVersionInventory(db: StoreDb, dbPath: string, version: number): void {
-  const inventory = collaborationInventoryOf(version);
-  if (inventory === COLLABORATION_CURRENT_COLUMNS) assertCurrentSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V12_COLUMNS) assertRepositoryScopeSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V11_COLUMNS) assertCatalogFreeSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V10_COLUMNS) assertBatchStateSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V9_COLUMNS) assertRemoteBatchSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V8_COLUMNS) assertCatalogHomeSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V7_COLUMNS) assertCatalogSourceSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V6_COLUMNS) assertMilestoneEffortSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V5_ROUTE_COLUMNS) assertMoveRouteSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V4_COLUMNS) assertMoveSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V3_COLUMNS) assertOutboxSchema(db, dbPath);
-  else if (inventory === COLLABORATION_V2_COLUMNS) assertRemoteCacheSchema(db, dbPath);
-  else assertLegacySchema(db, dbPath);
-}
 
 function assertInventory(
   db: StoreDb,
@@ -2283,19 +2377,12 @@ function admit(
   location: CollaborationLocation,
   expected: CollaborationStamp | undefined,
   requirement: "active" | "any",
-  options: RemoteCacheAdmission = {},
 ): CollaborationAuthority {
   try {
     const schemaVersion = validateCollaborationMigrations(readAppliedMigrations(db, false));
     const current = COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version;
-    const settlesOutbox =
-      options.settleOutbox === true &&
-      location.mode === "remote" &&
-      schemaVersion >= COLLABORATION_OUTBOX_SCHEMA.version &&
-      schemaVersion < current;
-    if (schemaVersion < current && !settlesOutbox) throw upgradeRequired(location, schemaVersion);
-    if (settlesOutbox) assertVersionInventory(db, location.dbPath, schemaVersion);
-    else assertCurrentSchema(db, location.dbPath);
+    if (schemaVersion < current) throw upgradeRequired(location, schemaVersion);
+    assertCurrentSchema(db, location.dbPath);
     const meta = readMeta(db);
     if (meta.repoKey !== location.repoKey || meta.mode !== location.mode) {
       throw staleBinding(location.dbPath, meta, `this checkout's ${location.repoKey} (${location.mode})`);
@@ -2436,14 +2523,13 @@ async function openAdmission(
   requirement: "active" | "any",
   expected: CollaborationStamp | undefined,
   timeout: number,
-  options: RemoteCacheAdmission = {},
 ): Promise<CollaborationStoreHandle> {
   const dbPath = location.dbPath;
   assertAdmittedTarget(dbPath);
   if (!existsSync(dbPath)) throw notInitialized(dbPath);
   const db = await connectAt(dbPath, "read", timeout);
   try {
-    return handleFor(db, admit(db, location, expected, requirement, options));
+    return handleFor(db, admit(db, location, expected, requirement));
   } catch (error) {
     db.close();
     throw error;
@@ -2478,219 +2564,6 @@ async function continueExisting(location: CollaborationLocation, timeout: number
   return authority;
 }
 
-type CarriedRow = ReadonlyArray<string | number | null>;
-
-type CarriedOutboxLedger = Readonly<{
-  bindings: readonly CarriedRow[];
-  intents: readonly CarriedRow[];
-  receipts: readonly CarriedRow[];
-  moves: Readonly<{ columns: readonly string[]; rows: readonly CarriedRow[] }>;
-  predecessorMode: string | null;
-}>;
-
-const CARRIED_BINDING_COLUMNS =
-  "generation, selector_commit, provider, workspace_id, team_id, provider_project_id, github_owner, github_repo, " +
-  "github_repository_id, journal_issue_id, writer_id, audience_policy, verified_at, verification_json";
-const CARRIED_INTENT_COLUMNS =
-  "operation_id, generation, request_hash, request_json, execution_key_json, state, attempt_id, created_at, " +
-  "updated_at, abandon_reason, resolves, resolved_by";
-const CARRIED_RECEIPT_COLUMNS = "operation_id, receipt_hash, source, outcome, evidence_json, recorded_at";
-
-async function readSettledOutboxLedger(dbPath: string, timeout: number): Promise<CarriedOutboxLedger> {
-  const db = await connectAt(dbPath, "read", timeout);
-  try {
-    const tables = tableNamesOn(db);
-    const rows = (sql: string): CarriedRow[] =>
-      (db.prepare(sql).all() as Array<Record<string, string | number | null>>).map((row) => Object.values(row));
-    const moveColumns = tables.has("issue_moves")
-      ? (db.prepare("pragma table_info(issue_moves)").all() as Array<{ name?: unknown }>)
-          .map((column) => (typeof column?.name === "string" ? column.name : ""))
-          .filter((name) => name.length > 0 && name !== "destination_project")
-      : [];
-    const moves =
-      moveColumns.length > 0
-        ? { columns: moveColumns, rows: rows(`select ${moveColumns.join(", ")} from issue_moves order by operation_id`) }
-        : { columns: [], rows: [] as CarriedRow[] };
-    const metaMode = tables.has("collaboration_meta")
-      ? (db.prepare("select mode from collaboration_meta where id = 1").get() as { mode?: unknown } | undefined)?.mode
-      : undefined;
-    const predecessorMode = typeof metaMode === "string" ? metaMode : null;
-    if (!tables.has("remote_outbox")) return { bindings: [], intents: [], receipts: [], moves, predecessorMode };
-    const bindingColumns = (db.prepare("pragma table_info(remote_bindings)").all() as Array<{ name?: unknown }>)
-      .map((column) => (typeof column?.name === "string" ? column.name : ""));
-    const bindingSelect = CARRIED_BINDING_COLUMNS.split(", ")
-      .map((column) => {
-        if (bindingColumns.includes(column)) return column;
-        if (column === "audience_policy") return "'private-required' as audience_policy";
-        return `null as ${column}`;
-      })
-      .join(", ");
-    return {
-      moves,
-      predecessorMode,
-      bindings: rows(
-        `select ${bindingSelect} from remote_bindings b where exists ` +
-          `(select 1 from remote_outbox o where o.generation = b.generation) order by generation`,
-      ),
-      intents: rows(`select ${CARRIED_INTENT_COLUMNS} from remote_outbox order by operation_id`),
-      receipts: tables.has("remote_outbox_receipts")
-        ? rows(`select ${CARRIED_RECEIPT_COLUMNS} from remote_outbox_receipts order by operation_id, receipt_hash`)
-        : [],
-    };
-  } finally {
-    db.close();
-  }
-}
-
-/**
- * invariant: The v5 generation's own label for one unrouted ledger half: a lane holds only its
- * own half of a move, so an unrouted row is an exchange half and the LANE'S OWN mode names its
- * side - `role 'source'` is `remote-unknown` on a remote lane and `local-remote` otherwise, and
- * `role 'destination'` is `local-remote` on a remote lane and `remote-local` otherwise. The
- * carry and the ladder never invent a different derivation.
- */
-export function unroutedMoveHalfRoute(role: unknown, mode: string | null): string {
-  const remote = mode === "remote";
-  return role === "source" ? (remote ? "remote-unknown" : "local-remote") : remote ? "local-remote" : "remote-local";
-}
-
-function carrySettledOutbox(db: StoreDb, carried: CarriedOutboxLedger): void {
-  if (carried.intents.length === 0 && carried.moves.rows.length === 0) return;
-  db.exec("pragma defer_foreign_keys = ON");
-  const copy = (sql: string, rows: readonly CarriedRow[]): void => {
-    const insert = db.prepare(sql);
-    for (const row of rows) insert.run(...row);
-  };
-  copy(
-    "insert into remote_bindings(" + CARRIED_BINDING_COLUMNS + ") values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    carried.bindings,
-  );
-  copy(
-    "insert into remote_outbox(" + CARRIED_INTENT_COLUMNS + ") values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    carried.intents,
-  );
-  copy(
-    "insert into remote_outbox_receipts(" + CARRIED_RECEIPT_COLUMNS + ") values (?, ?, ?, ?, ?, ?)",
-    carried.receipts,
-  );
-  if (carried.moves.columns.length > 0 && carried.moves.rows.length > 0) {
-    if (carried.moves.columns.includes("route")) {
-      copy(
-        `insert into issue_moves(${carried.moves.columns.join(", ")}) values (${carried.moves.columns.map(() => "?").join(", ")})`,
-        carried.moves.rows,
-      );
-    } else {
-      const roleIndex = carried.moves.columns.indexOf("role");
-      if (roleIndex < 0) {
-        throw new StoreError("store.corrupt", "the carried move ledger declares no role column; its rows cannot be labelled");
-      }
-      const columns = [...carried.moves.columns, "route"];
-      const rows = carried.moves.rows.map((row) => {
-        return [...row, unroutedMoveHalfRoute(row[roleIndex], carried.predecessorMode)];
-      });
-      copy(
-        `insert into issue_moves(${columns.join(", ")}) values (${columns.map(() => "?").join(", ")})`,
-        rows,
-      );
-    }
-  }
-}
-
-type ConflictRepairHop =
-  | Readonly<{ kind: "absent" }>
-  | Readonly<{ kind: "damaged" }>
-  | Readonly<{
-      kind: "repair";
-      state: string;
-      resolvedBy: string | null;
-      launderingRefused: boolean;
-    }>;
-
-function conflictRepairHop(
-  db: StoreDb,
-  conflict: { generation: unknown },
-  parentId: string,
-  cursor: string | null,
-  receiptsPresent: boolean,
-): ConflictRepairHop {
-  if (cursor === null) return { kind: "absent" };
-  const linked = db
-    .prepare("select generation, state, resolved_by, resolves from remote_outbox where operation_id = ?")
-    .get(cursor) as
-    | { generation?: unknown; state?: unknown; resolved_by?: unknown; resolves?: unknown }
-    | undefined;
-  if (linked === undefined || typeof linked.state !== "string") return { kind: "damaged" };
-  if (linked.generation !== conflict.generation || linked.resolves !== parentId) {
-    return { kind: "damaged" };
-  }
-  const resolvedBy = typeof linked.resolved_by === "string" ? linked.resolved_by : null;
-  const launderingRefused =
-    receiptsPresent &&
-    linked.state === "confirmed" &&
-    !hasConfirmedReceipt(db, cursor) &&
-    db
-      .prepare("select 1 as found from remote_outbox_receipts where operation_id = ? and outcome = 'conflict' limit 1")
-      .get(cursor) !== undefined;
-  return { kind: "repair", state: linked.state, resolvedBy, launderingRefused };
-}
-
-/**
- * note: Recorded confirmation of one operation: the receipt row a `confirmed` state rests on.
- * Only `recordReceiptEvidence` writes that state, and it records this receipt in the same
- * transaction, so a confirmed row without one is a damaged or foreign cache.
- */
-export function hasConfirmedReceipt(db: StoreDb, operationId: string): boolean {
-  return (
-    db
-      .prepare("select 1 as found from remote_outbox_receipts where operation_id = ? and outcome = 'confirmed' limit 1")
-      .get(operationId) !== undefined
-  );
-}
-
-/**
- * note: The settle rule reads the receipts table, so bytes without one prove no confirmation:
- * nothing there is settled, and no statement runs against a missing table.
- */
-export function hasReceiptLedger(db: StoreDb): boolean {
-  return (
-    db
-      .prepare("select 1 as found from sqlite_master where type = 'table' and name = 'remote_outbox_receipts' limit 1")
-      .get() !== undefined
-  );
-}
-
-/**
- * note: The settle rule for one conflict row: it is settled exactly when its `resolved_by`
- * repair chain reaches a `confirmed` repair that HOLDS RECORDED EVIDENCE - a
- * `remote_outbox_receipts` row with outcome `confirmed` for that operation id. The state column
- * is not proof by itself. `abandonRemoteIntent` refuses a conflict row, so the parent itself can
- * never be abandoned, and `prepareRemoteResolution` refuses a second resolution while the linked
- * one is live, so the single `resolved_by` pointer names the only repair that could have
- * confirmed. An abandoned, missing, unproven or non-confirmed link therefore leaves the parent
- * unsettled: a withdrawn review (the linked repair abandoned) blocks the replacement again until
- * a new reviewed resolution is prepared and confirmed.
- */
-export function conflictRepairSettled(
-  db: StoreDb,
-  row: { operation_id: string; generation: unknown; state: string; resolved_by: unknown },
-  receiptsPresent: boolean,
-): boolean {
-  if (row.state !== "conflict") return false;
-  let parentId = row.operation_id;
-  let cursor = typeof row.resolved_by === "string" ? row.resolved_by : null;
-  const visited = new Set<string>();
-  while (cursor !== null && !visited.has(cursor)) {
-    visited.add(cursor);
-    const hop = conflictRepairHop(db, row, parentId, cursor, receiptsPresent);
-    if (hop.kind !== "repair") return false;
-    if (hop.state === "confirmed") return hasConfirmedReceipt(db, cursor);
-    if (hop.state !== "conflict") return false;
-    parentId = cursor;
-    cursor = hop.resolvedBy;
-  }
-  return false;
-}
-
 async function replaceDerivedLaneBelow(
   location: CollaborationLocation,
   below: number,
@@ -2699,82 +2572,11 @@ async function replaceDerivedLaneBelow(
 ): Promise<RetainedLaneIdentity | undefined> {
   const dbPath = location.dbPath;
   const db = await connectAt(dbPath, "read", timeout);
-  type OutboxRow = {
-    operation_id: string;
-    generation: unknown;
-    state: string;
-    created_at: string;
-    resolved_by: unknown;
-  };
-  type UnsettledRow = OutboxRow & Readonly<{ repair: ConflictRepairHop }>;
-  let recorded: { version: number; meta: CollaborationMeta; unsettledCount: number; unsettled: UnsettledRow[] };
+  let recorded: { version: number; meta: CollaborationMeta };
   try {
     const version = validateCollaborationMigrations(readAppliedMigrations(db, false));
     if (version >= below) return undefined;
-    const outboxPresent =
-      db
-        .prepare("select 1 as found from sqlite_master where type = 'table' and name = 'remote_outbox' limit 1")
-        .get() !== undefined;
-    const receiptsPresent = hasReceiptLedger(db);
-    let unsettledCount = 0;
-    const unsettled: UnsettledRow[] = [];
-    if (outboxPresent) {
-      const oldestOfState = db.prepare(
-        "select operation_id, generation, state, created_at, resolved_by " +
-          `from remote_outbox where state = ? and ${REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL} order by created_at, operation_id limit 1`,
-      );
-      const countOfState = db.prepare(
-        `select count(*) as n from remote_outbox where state = ? and ${REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL}`,
-      );
-      for (const state of ["enqueued", "unconfirmed"] as const) {
-        const count = Number((countOfState.get(state) as { n?: unknown } | undefined)?.n ?? 0);
-        if (count === 0) continue;
-        unsettledCount += count;
-        const oldest = oldestOfState.get(state) as OutboxRow | undefined;
-        if (oldest !== undefined) unsettled.push({ ...oldest, repair: { kind: "absent" } });
-      }
-      const conflicts = db
-        .prepare(
-          "select operation_id, generation, state, created_at, resolved_by " +
-            `from remote_outbox where state = 'conflict' and ${REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL} order by created_at, operation_id`,
-        )
-        .all() as OutboxRow[];
-      let oldestConflict: OutboxRow | undefined;
-      for (const row of conflicts) {
-        if (receiptsPresent && conflictRepairSettled(db, row, receiptsPresent)) continue;
-        unsettledCount += 1;
-        if (oldestConflict === undefined) oldestConflict = row;
-      }
-      if (oldestConflict !== undefined) {
-        unsettled.push({
-          ...oldestConflict,
-          repair: conflictRepairHop(
-            db,
-            oldestConflict,
-            oldestConflict.operation_id,
-            typeof oldestConflict.resolved_by === "string" ? oldestConflict.resolved_by : null,
-            receiptsPresent,
-          ),
-        });
-      }
-      unsettled.sort((a, b) =>
-        a.created_at < b.created_at
-          ? -1
-          : a.created_at > b.created_at
-            ? 1
-            : a.operation_id < b.operation_id
-              ? -1
-              : a.operation_id > b.operation_id
-                ? 1
-                : 0,
-      );
-    }
-    recorded = {
-      version,
-      meta: readMeta(db),
-      unsettledCount,
-      unsettled,
-    };
+    recorded = { version, meta: readMeta(db) };
   } finally {
     db.close();
   }
@@ -2790,97 +2592,6 @@ async function replaceDerivedLaneBelow(
       dbPath,
       recorded.meta,
       `this checkout's recorded cache store ${expected.storeId} epoch ${String(expected.epoch)}`,
-    );
-  }
-  if (recorded.unsettled.length > 0) {
-    const cli = (verb: string): string => `mstar store collaboration remote ${verb}`;
-    const showCommand = (operation: string): string =>
-      "`" + cli("outbox-show") + " --harness <abs> --operation " + operation + "`";
-    const shown = (operation: string): string => "read it with " + showCommand(operation);
-    const resolved = (): string =>
-      "`" + cli("outbox-resolve") + " --harness <abs> --operation <conflicted-uuid> --input <file>`";
-    const dispatched = (operation: string): string =>
-      "`" + cli("outbox-dispatch") + " --harness <abs> --operation " + operation + " --input <file|->`";
-    const withdrawn = (operation: string): string =>
-      "`" + cli("outbox-abandon") + " --harness <abs> --operation " + operation + " --reason <text>`";
-    const evidenced = (): string =>
-      "`" + cli("outbox-receipt") + " --harness <abs> --input <file|->`";
-    const rebuild = REMOTE_CACHE_REBUILD_ROUTE;
-    const conflictStep = (repair: ConflictRepairHop): string => {
-      if (repair.kind === "damaged") {
-        return shown("<uuid>") + ". Its recorded resolvedBy link is damaged - the operation it names is missing, " +
-          "belongs to another generation or project, or carries no reverse resolves pointer - so a reviewed resolve " +
-          "refuses while that link stands and no receipt or fresh reviewed bind can settle it in this scope: " + rebuild;
-      }
-      if (repair.kind === "absent") {
-        return shown("<uuid>") + ". It carries no live repair, so prepare one with " + resolved() +
-          " - a resolve only enqueues the repair - then dispatch it with " + dispatched("<new-uuid>") +
-          " and record its confirming receipt with " + evidenced();
-      }
-      const follow = "follow the repair its resolvedBy names with " + showCommand("<repair-uuid>");
-      if (repair.state === "confirmed") {
-        if (repair.launderingRefused) {
-          return shown("<uuid>") + "; its repair is marked confirmed but holds only a recorded conflict receipt, so " +
-            "its recorded state contradicts its recorded evidence and this scope cannot settle it in place: " + rebuild;
-        }
-        return shown("<uuid>") + "; its repair is marked confirmed but holds no recorded confirmed receipt, so that " +
-          "effect is not proven and the settle rule does not count it: record that receipt with " + evidenced() +
-          " (a reconcile under the original binding records the same evidence)";
-      }
-      if (repair.state === "enqueued") {
-        return shown("<uuid>") + "; its repair is enqueued, so " + follow + ", then either withdraw it with " +
-          withdrawn("<repair-uuid>") + " or dispatch it with " + dispatched("<repair-uuid>") +
-          " and record its confirming receipt with " + evidenced();
-      }
-      if (repair.state === "unconfirmed") {
-        return shown("<uuid>") + "; its repair is unconfirmed, so " + follow +
-          ". An unconfirmed repair is withdrawable only behind its ORIGINAL dispatching host's own not-sent receipt: " +
-          "record it with " + evidenced() + " (a reconcile records no not-sent outcome) and only then withdraw it with " +
-          withdrawn("<repair-uuid>");
-      }
-      if (repair.state === "conflict") {
-        return shown("<uuid>") + "; its repair is itself a conflict row, so prepare the reviewed replacement of " +
-          "THAT repair row with `" + cli("outbox-resolve") + " --harness <abs> --operation <repair-uuid> --input <file>`" +
-          " - a resolve only enqueues the repair - then dispatch it with " + dispatched("<new-uuid>") +
-          " and record its confirming receipt with " + evidenced() +
-          "; the parent settles once its repair chain reaches a confirmed repair that holds its recorded receipt";
-      }
-      return shown("<uuid>") + ". It carries no live repair, so prepare one with " + resolved() +
-        " - a resolve only enqueues the repair - then dispatch it with " + dispatched("<new-uuid>") +
-        " and record its confirming receipt with " + evidenced();
-    };
-    const firstStep = (row: UnsettledRow): string =>
-      row.state === "enqueued"
-        ? "list it with `" + cli("outbox-pending") + " --harness <abs>`, then dispatch an " +
-          "ordinary intent with `" + cli("outbox-dispatch") + " --harness <abs> --operation <uuid>`; a reviewed resolution " +
-          "needs its host fork observation through --input, so dispatch it as `" + cli("outbox-dispatch") +
-          " --harness <abs> --operation <uuid> --input <file|->`. A dispatch issues only a send permit: record what the " +
-          "send observed with `" + cli("outbox-receipt") + " --harness <abs> --input <file|->`, and a row proven unsent " +
-          "can instead be abandoned with `" + cli("outbox-abandon") + " --harness <abs> --operation <uuid> --reason <text>`"
-        : row.state === "unconfirmed"
-          ? "read it with `" + cli("outbox-show") + " --harness <abs> --operation <uuid>`, then record that attempt's " +
-            "evidence with `" + cli("outbox-receipt") + " --harness <abs> --input <file|->` or `" + cli("outbox-reconcile") +
-            " --harness <abs> --input <file|->`"
-          : conflictStep(row.repair);
-    const lines: string[] = [];
-    const named = new Set<string>();
-    for (const row of recorded.unsettled) {
-      if (named.has(row.state)) continue;
-      named.add(row.state);
-      lines.push(`- state ${row.state}: oldest operation ${row.operation_id}; ${firstStep(row)}`);
-    }
-    const oldest = recorded.unsettled[0]!;
-    throw new StoreError(
-      "remote.effect-pending",
-      `The remote cache at ${dbPath} holds ${String(recorded.unsettledCount)} unsettled outbox intent(s); such an
-        intent may already have taken effect at the provider, so the cache is not replaced. Settle every state
-        listed below, then rerun the same bind. The lines are in row-age order, which is not a dispatch order:
-        dispatch blocking is scoped to the same generation, and a reviewed repair is exempt from its own
-        CONFLICT ancestor only (an unconfirmed ancestor still blocks), so a newer intent does not always block an
-        older dispatch; a blocked dispatch names the intent that blocks it:
-        ${lines.join("\n        ")}
-        Nothing was replaced.`,
-      { oldestOperationId: oldest.operation_id, unsettledCount: recorded.unsettledCount },
     );
   }
   return { storeId: recorded.meta.storeId, epoch: recorded.meta.epoch };
@@ -3009,7 +2720,6 @@ async function stageCompleteStore(
   location: CollaborationLocation,
   retained: RetainedLaneIdentity | undefined,
   timeout: number,
-  carried: CarriedOutboxLedger = { bindings: [], intents: [], receipts: [], moves: { columns: [], rows: [] }, predecessorMode: null },
 ): Promise<StagedStore> {
   const dbPath = location.dbPath;
   const dir = dirname(dbPath);
@@ -3051,7 +2761,6 @@ async function stageCompleteStore(
         "insert into collaboration_meta(id, repository_key, mode, store_id, authority_state, authority_epoch, " +
           "revision, created_at) values (1, ?, ?, ?, 'staged', ?, 0, ?)",
       ).run(location.repoKey, location.mode, retained?.storeId ?? randomUUID(), retained?.epoch ?? 1, at);
-      if (carried.intents.length > 0 || carried.moves.rows.length > 0) carrySettledOutbox(db, carried);
       db.exec("commit");
     } catch (error) {
       try {
@@ -3113,9 +2822,8 @@ async function replaceDerivedLane(
   const dbPath = location.dbPath;
   const retained = await replaceDerivedLaneBelow(location, below, timeout, expected);
   if (retained === undefined) return continueExisting(location, timeout);
-  const carried = await readSettledOutboxLedger(dbPath, timeout);
   await remoteCacheReplacementLedgerGapForTest?.();
-  const staged = await stageCompleteStore(location, retained, timeout, carried);
+  const staged = await stageCompleteStore(location, retained, timeout);
   const preservedPath = join(dirname(dbPath), `.replaced-${process.pid}-${randomUUID()}.db`);
   try {
     linkSync(dbPath, preservedPath);
@@ -3129,11 +2837,6 @@ async function replaceDerivedLane(
       guard.exec("begin immediate");
       const proven = await replaceDerivedLaneBelow(location, below, timeout, expected);
       if (proven === undefined || proven.storeId !== retained.storeId || proven.epoch !== retained.epoch) {
-        discardStaging(staged.stagingDir, staged.stagingPath);
-        rmSync(preservedPath, { force: true });
-        return continueExisting(location, timeout);
-      }
-      if (!isDeepStrictEqual(await readSettledOutboxLedger(dbPath, timeout), carried)) {
         discardStaging(staged.stagingDir, staged.stagingPath);
         rmSync(preservedPath, { force: true });
         return continueExisting(location, timeout);
@@ -3220,6 +2923,7 @@ export function collaborationInventoryOf(version: number): Readonly<Record<strin
   if (version < COLLABORATION_CATALOG_FREE_SCHEMA.version) return COLLABORATION_V10_COLUMNS;
   if (version < COLLABORATION_REPOSITORY_SCOPE_VERSION) return COLLABORATION_V11_COLUMNS;
   if (version < COLLABORATION_GITHUB_PROVIDER_VERSION) return COLLABORATION_V12_COLUMNS;
+  if (version < COLLABORATION_LIGHTWEIGHT_VERSION) return COLLABORATION_V13_COLUMNS;
   return COLLABORATION_CURRENT_COLUMNS;
 }
 
@@ -3311,7 +3015,6 @@ export function applyCollaborationLadder(
   if (appliedMax === current) {
     assertCurrentSchema(db, dbPath);
     db.exec(ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL);
-    db.exec(REMOTE_OUTBOX_UNSETTLED_INDEX_SQL);
     return { fromVersion: current, issuesBackfilled: 0, repositoryScope: null };
   }
   let issuesBackfilled = 0;
@@ -3459,9 +3162,18 @@ export function applyCollaborationLadder(
       nowRfc3339(),
     );
   }
+  if (appliedMax < COLLABORATION_LIGHTWEIGHT_SCHEMA.version) {
+    assertGitHubProviderSchema(db, dbPath);
+    applyCollaborationLightweight(db, dbPath);
+    db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
+      COLLABORATION_LIGHTWEIGHT_SCHEMA.version,
+      COLLABORATION_LIGHTWEIGHT_SCHEMA.name,
+      migrationChecksum(COLLABORATION_LIGHTWEIGHT_SCHEMA),
+      nowRfc3339(),
+    );
+  }
   assertCurrentSchema(db, dbPath);
   db.exec(ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL);
-  db.exec(REMOTE_OUTBOX_UNSETTLED_INDEX_SQL);
   return { fromVersion: appliedMax, issuesBackfilled, repositoryScope };
 }
 
@@ -4401,13 +4113,10 @@ export async function retireLocalPredecessorLane(
 
 /**
  * note: Admission options for opening the remote cache. A draining selector keeps
- * serving its PINNED previous binding so recovery reads and reconciliation of intents
- * frozen under it stay possible; preparing or dispatching a new intent is refused by
- * those verbs themselves, never by this gate.
+ * serving its PINNED previous binding so reads stay possible until the successor binds.
  */
 export type RemoteCacheAdmission = Readonly<{
   previousDuringDraining?: boolean;
-  settleOutbox?: boolean;
 }>;
 
 function drainingPreviousBinding(
@@ -4815,30 +4524,6 @@ export async function withRemoteCacheWrite<T>(
   return withWriteLane(context, apply, undefined, "remote-cache", admission);
 }
 
-/**
- * invariant: The remote-cache write lane HELD across an awaited effect. The composite decline and
- * the provider freeze are one pair of decisions over the same outbox: a decline must observe every
- * intent that froze before it, and a freeze must observe a decline that committed before it. Both
- * therefore take this one lane, and the decline commits its durable phase while holding it, so
- * neither ordering can leave a durable intent under a released reservation. Every other effect
- * stays synchronous — the synchronous-effect refusal of `withRemoteCacheWrite` is unchanged.
- */
-export async function withRemoteCacheWriteHeld<T>(
-  context: StoreContext,
-  apply: (handle: CollaborationStoreHandle) => Promise<T>,
-  admission: RemoteCacheAdmission = {},
-): Promise<T> {
-  return withWriteLane(context, apply, undefined, "remote-cache", admission, true);
-}
-
-export async function withRemoteCacheRecoveryWrite<T>(
-  context: StoreContext,
-  apply: (handle: CollaborationStoreHandle) => T,
-  admission: RemoteCacheAdmission = {},
-): Promise<T> {
-  return withWriteLane(context, apply, undefined, "remote-cache", admission, false, true);
-}
-
 async function withWriteLane<T>(
   context: StoreContext,
   apply: (handle: CollaborationStoreHandle) => T | Promise<T>,
@@ -4846,7 +4531,6 @@ async function withWriteLane<T>(
   lane: "domain" | "remote-cache",
   admission: RemoteCacheAdmission = {},
   holdAsync = false,
-  recovery = false,
 ): Promise<T> {
   assertStoreRuntimeSupported();
   let location: CollaborationLocation;
@@ -4866,7 +4550,7 @@ async function withWriteLane<T>(
 
   const probe = await connectAt(dbPath, "read", timeout);
   try {
-    const admitted = admit(probe, location, expected, "active", recovery ? { ...admission, settleOutbox: true } : admission);
+    const admitted = admit(probe, location, expected, "active");
     if (lane === "remote-cache") assertRemoteCacheIdentity(admitted, remoteBinding!);
     else await assertControlBinding(context, location, admitted, "write");
   } finally {
@@ -4883,10 +4567,10 @@ async function withWriteLane<T>(
   try {
     db.exec("begin immediate");
     try {
-      const authority = admit(db, location, expected, "active", recovery ? { ...admission, settleOutbox: true } : admission);
+      const authority = admit(db, location, expected, "active");
       if (lane === "remote-cache") assertRemoteCacheIdentity(authority, remoteBinding!);
       const effect = apply({
-        db: guardedWriteDb(recovery ? recoverySurfaceDb(db) : db),
+        db: guardedWriteDb(db),
         authority,
         close(): never {
           throw transactionOwnershipRefusal();
@@ -4943,31 +4627,6 @@ export async function openRemoteCache(
   resolved?: { location: CollaborationLocation; binding: CollaborationBinding },
   admission: RemoteCacheAdmission = {},
 ): Promise<CollaborationStoreHandle> {
-  return openRemoteCacheAdmission(context, mode, resolved, admission, false);
-}
-
-/**
- * note: The outbox recovery open: the ONLY admission that may serve a below-current cache whose
- * recorded version this build still declares an inventory for, and it is constructed here alone —
- * no caller-passed flag on the ordinary open. The handle it returns is restricted to the outbox
- * surface, so the lane can be settled but is never read or written as a current store.
- */
-export async function openRemoteCacheRecovery(
-  context: StoreContext,
-  mode: "read" | "write",
-  resolved?: { location: CollaborationLocation; binding: CollaborationBinding },
-  admission: RemoteCacheAdmission = {},
-): Promise<CollaborationStoreHandle> {
-  return openRemoteCacheAdmission(context, mode, resolved, admission, true);
-}
-
-async function openRemoteCacheAdmission(
-  context: StoreContext,
-  mode: "read" | "write",
-  resolved: { location: CollaborationLocation; binding: CollaborationBinding } | undefined,
-  admission: RemoteCacheAdmission,
-  recovery: boolean,
-): Promise<CollaborationStoreHandle> {
   assertStoreRuntimeSupported();
   const { location, binding } = remoteCacheScope(context, resolved, admission);
   if (mode === "write" && existsSync(location.dbPath)) {
@@ -4977,97 +4636,14 @@ async function openRemoteCacheAdmission(
       throw unreadable(location.dbPath, `the store file is not writable (${publicationCause(error)})`);
     }
   }
-  const handle = await openAdmission(
-    location,
-    "active",
-    undefined,
-    busyTimeoutMs(),
-    recovery ? { ...admission, settleOutbox: true } : admission,
-  );
+  const handle = await openAdmission(location, "active", undefined, busyTimeoutMs());
   try {
     assertRemoteCacheIdentity(handle.authority, binding);
   } catch (error) {
     handle.close();
     throw error;
   }
-  if (!recovery) return handle;
-  try {
-    assertRecoverySurfaceIsolated(handle.db);
-  } catch (error) {
-    handle.close();
-    throw error;
-  }
-  return { db: recoverySurfaceDb(handle.db), authority: handle.authority, close: handle.close };
-}
-
-const REMOTE_CACHE_RECOVERY_TABLES: ReadonlySet<string> = new Set([
-  ...COLLABORATION_REMOTE_TABLES,
-  ...COLLABORATION_OUTBOX_TABLES,
-]);
-
-function recoverySurfaceRefusal(reason: string): StoreError {
-  return new StoreError(
-    "collaboration.upgrade-required",
-    `The recovery open of a below-current remote cache serves only the outbox surface; ${reason} is outside this admission. Settle every unsettled outbox intent, rerun the reviewed remote bind to replace the cache, and retry the domain verb against the current cache. Nothing was read or modified.`,
-  );
-}
-
-const RECOVERY_FORBIDDEN_FORM = /\b(pragma|attach|detach|vacuum|create|drop|alter|temp)\b/;
-const RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
-
-function recoverySurfaceGuard(sql: string): void {
-  const text = sql.toLowerCase();
-  for (const table of COLLABORATION_TABLES) {
-    if (REMOTE_CACHE_RECOVERY_TABLES.has(table)) continue;
-    if (new RegExp(`\\b${table}\\b`).test(text)) throw recoverySurfaceRefusal(`the domain table "${table}"`);
-  }
-  if (RECOVERY_FORBIDDEN_REPLACE.test(text)) throw recoverySurfaceRefusal("a replace statement form");
-  const forbidden = RECOVERY_FORBIDDEN_FORM.exec(text);
-  if (forbidden !== null) throw recoverySurfaceRefusal(`a ${forbidden[1]} statement form`);
-  if (![...REMOTE_CACHE_RECOVERY_TABLES].some((table) => new RegExp(`\\b${table}\\b`).test(text))) {
-    throw recoverySurfaceRefusal("a statement over no recovery-surface table");
-  }
-}
-
-function assertRecoverySurfaceIsolated(db: StoreDb): void {
-  const tables: string[] = [];
-  for (const row of db.prepare("select name from sqlite_master where type = 'table'").all() as Array<{ name?: unknown }>) {
-    if (typeof row.name === "string" && !row.name.startsWith("sqlite_")) tables.push(row.name.toLowerCase());
-  }
-  const outside = tables.filter((table) => !REMOTE_CACHE_RECOVERY_TABLES.has(table));
-  const objects = db
-    .prepare("select type, name, tbl_name, sql from sqlite_master where type in ('trigger','view')")
-    .all() as Array<{ type?: unknown; name?: unknown; tbl_name?: unknown; sql?: unknown }>;
-  for (const row of objects) {
-    const type = typeof row.type === "string" ? row.type : "";
-    const name = typeof row.name === "string" ? row.name : "";
-    const table = typeof row.tbl_name === "string" ? row.tbl_name.toLowerCase() : "";
-    const body = (typeof row.sql === "string" ? row.sql : "").toLowerCase();
-    if (type === "trigger" && REMOTE_CACHE_RECOVERY_TABLES.has(table)) {
-      throw recoverySurfaceRefusal(`the trigger "${name}" on the recovery table "${table}"`);
-    }
-    if (type === "trigger" && ![...REMOTE_CACHE_RECOVERY_TABLES].some((t) => new RegExp(`\\b${t}\\b`).test(body))) {
-      continue;
-    }
-    const reached = outside.find((t) => new RegExp(`\\b${t}\\b`).test(body));
-    if (reached !== undefined) throw recoverySurfaceRefusal(`the ${type} "${name}" reaching the table "${reached}"`);
-  }
-}
-
-function recoverySurfaceDb(db: StoreDb): StoreDb {
-  return {
-    exec(sql: string): void {
-      recoverySurfaceGuard(sql);
-      db.exec(sql);
-    },
-    prepare(sql: string) {
-      recoverySurfaceGuard(sql);
-      return db.prepare(sql);
-    },
-    close(): void {
-      db.close();
-    },
-  };
+  return handle;
 }
 
 /** note: The active remote cache identity alone; nothing is created. */

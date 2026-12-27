@@ -426,8 +426,38 @@ describe("occurrence replay and recurrence", () => {
     const context = await freshActive("occurrence-mirrored-");
     const created = await captureIssue(context, baseInput(), mut("cap-mirrored"));
     await seedCollab(context, (db) => db.prepare("update issues set provider = 'linear' where id = ?").run(created.issueId));
-    await expect(appendOccurrence(context, created.issueId, occInput({ occurrenceKey: "run-onto-mirror" }), mut("occ-onto-mirror"))).rejects.toMatchObject({ code: "issue.scope-refused" });
+    await expect(appendOccurrence(context, created.issueId, occInput({ occurrenceKey: "run-onto-mirror" }), mut("occ-onto-mirror"))).rejects.toMatchObject({
+      code: "issue.provider-managed",
+      message: expect.stringContaining("mstar issue-sync ingest"),
+    });
     expect(await readCollab(context, (db) => db.prepare("select revision, provider from issues where id = ?").get(created.issueId))).toEqual({ revision: created.revision, provider: "linear" });
+  });
+
+  test("a provider-backed cached issue refuses every local write verb", async () => {
+    const context = await freshActive("provider-managed-issue-");
+    const cached = await captureIssue(context, baseInput(), mut("cap-provider-managed"));
+    const other = await captureIssue(context, baseInput({ rootCauseKey: "provider-other", acceptanceKey: "provider-other-accept", occurrenceKey: "run-other", title: "Other" }), mut("cap-provider-other"));
+    await seedCollab(context, (db) => db.prepare("update issues set provider = 'github', external_id = '9001' where id = ?").run(cached.issueId));
+    const before = await readCollab(context, (db) => db.prepare("select revision, title, disposition, milestone_id, provider from issues where id = ?").get(cached.issueId));
+    const storeRevision = await collaborationRevision(context);
+    const expected = { code: "issue.provider-managed", message: expect.stringContaining("mstar issue-sync ingest") };
+    await expect(triageIssue(context, cached.issueId, { severity: "low", reason: "local edit" }, mut("pm-triage", "pm", { expectedRevision: cached.revision }))).rejects.toMatchObject(expected);
+    await expect(closeIssue(context, cached.issueId, "resolved", { reason: "done", references: ["qa.md"], alignmentRef: "QA gate: Approve" }, mut("pm-close", "pm", { expectedRevision: cached.revision }))).rejects.toMatchObject(expected);
+    await expect(reopenIssue(context, cached.issueId, { reason: "reopen" }, mut("pm-reopen", "pm", { expectedRevision: cached.revision }))).rejects.toMatchObject(expected);
+    await expect(appendOccurrence(context, cached.issueId, occInput({ occurrenceKey: "run-cached" }), mut("pm-occ"))).rejects.toMatchObject(expected);
+    await expect(linkIssue(context, cached.issueId, { relation: "related", issueId: other.issueId }, mut("pm-link", "pm", { expectedRevision: cached.revision }))).rejects.toMatchObject(expected);
+    await expect(linkIssue(context, other.issueId, { relation: "related", issueId: cached.issueId }, mut("pm-link-to-cached", "pm", { expectedRevision: other.revision }))).rejects.toMatchObject(expected);
+    await expect(assignIssueMilestone(context, cached.issueId, { milestoneId: null, reason: "clear" }, { ...mut("pm-assign", "pm", { expectedRevision: cached.revision }), expectedStoreRevision: storeRevision })).rejects.toMatchObject(expected);
+    const destination = ctx("provider-managed-destination-");
+    const destinationLocation = resolveCollaborationLocation(destination);
+    mkdirSync(join(destinationLocation.dbPath, ".."), { recursive: true, mode: 0o700 });
+    await initializeCollaborationStore(destinationLocation);
+    await writeCollaborationStage(destinationLocation, ({ db }) => {
+      db.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run();
+    });
+    await expect(moveAcrossAuthorities(context, { operationId: "pm-move", actor: "pm", sourceIssueId: cached.issueId, destinationAuthority: destinationLocation.repoKey, reason: "move" })).rejects.toMatchObject(expected);
+    expect(await readCollab(context, (db) => db.prepare("select revision, title, disposition, milestone_id, provider from issues where id = ?").get(cached.issueId))).toEqual(before);
+    expect(await readCollab(context, (db) => db.prepare("select count(*) as n from relations where from_issue = ? or to_issue = ?").get(cached.issueId, cached.issueId))).toEqual({ n: 0 });
   });
 
   test("exact and cross-operation identical replays return the existing occurrence and receipt", async () => {
@@ -827,8 +857,11 @@ describe("remote issue reads", () => {
     expect(await showIssue(context, REMOTE_IDS.providerOnlyIssueId)).toMatchObject({ kind: "provider-only", issueRef: null, nativeStatus: "Done" });
     await expect(getIssue(context, REMOTE_IDS.providerOnlyIssueId)).rejects.toMatchObject({ code: "issue.scope-refused" });
     await expect(showIssue(context, "I-000001")).rejects.toMatchObject({ code: "issue.scope-refused" });
-    await expect(closeIssue(context, REMOTE_IDS.issueRef, "resolved", { reason: "native done", references: ["native-status"], alignmentRef: "fixture" }, mut(crypto.randomUUID()))).rejects.toMatchObject({ code: "issue.revision-conflict" });
-    await expect(closeIssue(context, REMOTE_IDS.issueRef, "resolved", { reason: "native done", references: ["native-status"], alignmentRef: "fixture" }, mut(crypto.randomUUID(), "pm", { expectedRevision: 1 }))).rejects.toMatchObject({ code: "remote.effect-pending" });
+    await expect(closeIssue(context, REMOTE_IDS.issueRef, "resolved", { reason: "native done", references: ["native-status"], alignmentRef: "fixture" }, mut(crypto.randomUUID()))).rejects.toMatchObject({
+      code: "collaboration.mode-unavailable",
+      details: { recovery: expect.stringContaining("mstar issue-sync ingest") },
+    });
+    await expect(closeIssue(context, REMOTE_IDS.issueRef, "resolved", { reason: "native done", references: ["native-status"], alignmentRef: "fixture" }, mut(crypto.randomUUID(), "pm", { expectedRevision: 1 }))).rejects.toMatchObject({ code: "collaboration.mode-unavailable" });
   });
 
   test.each([
@@ -918,10 +951,10 @@ describe("cross-authority relations", () => {
     await seedCollab(context, (db) => {
       db.prepare(
         "insert into issue_moves(operation_id, role, request_hash, issue_ref, source_issue_id, destination_issue_id, " +
-          "source_authority, destination_authority, actor, reason, phase, payload_json, payload_digest, " +
+          "source_authority, destination_authority, actor, reason, phase, payload_json, " +
           "staged_counts, source_store_id, source_epoch, created_at, updated_at, route) " +
           "values ('move-refusal', 'source', 'hash', ?, ?, 'I-000001', ?, 'github.com/acme/elsewhere', " +
-          "'project-manager', 'moved on', 'switched', '{}', 'digest', '{}', 'store-one', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'local-remote')",
+          "'project-manager', 'moved on', 'switched', '{}', '{}', 'store-one', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'local-remote')",
       ).run(aRef, a.issueId, repoKey);
     });
     const refused = await getIssue(context, a.issueId).then(() => null, (error: unknown) => error as { code?: string; details?: Record<string, unknown> });

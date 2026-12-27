@@ -5,7 +5,7 @@ export type RepoIdentity =
   | { ok: true; repo: string; author: string }
   | { ok: false; code: "linear.repo-unresolved" | "linear.author-unresolved"; message: string };
 
-/** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - One bounded git read; `null` when git cannot answer (not a repo, timeout, no key). */
+// see packages/engine/src/kernel/git-probe.ts — one bounded git read; null when git cannot answer.
 function gitRead(repoRoot: string, args: string[]): string | null {
   try {
     const out = execFileSync("git", ["-C", repoRoot, ...args], {
@@ -20,11 +20,7 @@ function gitRead(repoRoot: string, args: string[]): string | null {
   }
 }
 
-/**
- * `owner/name` from any remote spelling: `git@host:owner/name.git`,
- * `https://host/owner/name.git`, `ssh://host/owner/name`, or a local path. The
- * last two path segments are the identity; a remote with fewer is not one.
- */
+/** `owner/name` from any remote spelling: `git@host:owner/name.git`, `https://host/owner/name.git`, `ssh://host/owner/name`. */
 export function normalizeRepoRemote(remote: string): string | null {
   const value = remote.trim();
   if (value === "") return null;
@@ -36,7 +32,6 @@ export function normalizeRepoRemote(remote: string): string | null {
       return null;
     }
   } else if (value.includes(":")) {
-    // see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - scp-like `user@host:owner/name`: everything after the last colon is the path.
     path = value.slice(value.lastIndexOf(":") + 1);
   }
   const segments = path
@@ -50,14 +45,8 @@ export function normalizeRepoRemote(remote: string): string | null {
   return owner + "/" + name;
 }
 
-/**
- * This checkout's repository identity and git author.
- *
- * `override` is the `[linear] repo=` value, used only when the checkout has no
- * usable `origin`: an existing remote is the fact, and the key is the fallback
- * the refusal names.
- */
-export function readRepoIdentity(repoRoot: string, override?: string): RepoIdentity {
+/** This checkout's repository identity and git author, read for reports and diagnostics. */
+export function readRepoIdentity(repoRoot: string): RepoIdentity {
   const name = gitRead(repoRoot, ["config", "--get", "user.name"]);
   const email = gitRead(repoRoot, ["config", "--get", "user.email"]);
   if (name === null || email === null) {
@@ -66,20 +55,19 @@ export function readRepoIdentity(repoRoot: string, override?: string): RepoIdent
       ok: false,
       code: "linear.author-unresolved",
       message:
-        "linear.author-unresolved: this checkout has no git author to stamp the marker with (missing " + missing + " in " +
+        "linear.author-unresolved: this checkout has no git author to report (missing " + missing + " in " +
         repoRoot + "). Set it with 'git config user.name \"Your Name\"' and 'git config user.email \"you@example.com\"', then re-run",
     };
   }
   const origin = gitRead(repoRoot, ["remote", "get-url", "origin"]);
-  const repo = (origin === null ? null : normalizeRepoRemote(origin)) ?? normalizeRepoRemote(override ?? "");
+  const repo = origin === null ? null : normalizeRepoRemote(origin);
   if (repo === null) {
     return {
       ok: false,
       code: "linear.repo-unresolved",
       message:
-        "linear.repo-unresolved: this checkout has no origin remote to derive owner/name from, and no [linear] repo= override is set (" +
-        repoRoot + "). Add one with 'git remote add origin <url>', or declare the repository in " +
-        ".mstarc as '[linear] repo=<owner/name>', then re-run",
+        "linear.repo-unresolved: this checkout has no origin remote to derive owner/name from (" + repoRoot +
+        "). Add one with 'git remote add origin <url>', then re-run",
     };
   }
   return { ok: true, repo, author: name + " <" + email + ">" };

@@ -3,7 +3,6 @@ import {
   withCollaborationWrite,
   withCollaborationWriteHeld,
   withRemoteCacheWrite,
-  withRemoteCacheWriteHeld,
   type CollaborationStoreHandle,
 } from "./collaboration-store.js";
 import {
@@ -44,7 +43,6 @@ export interface UnitOfWork {
     stamp?: CollaborationStamp,
   ): Promise<T>;
   runRemoteCache<T>(context: StoreContext, fn: (handle: CollaborationStoreHandle) => T): Promise<T>;
-  runRemoteCacheHeld<T>(context: StoreContext, fn: (handle: CollaborationStoreHandle) => Promise<T>): Promise<T>;
 }
 
 const ownedTransactions = new AsyncLocalStorage<ReadonlySet<string>>();
@@ -256,7 +254,6 @@ export {
   withCollaborationWrite as runCollaboration,
   withCollaborationWriteHeld as runCollaborationHeld,
   withRemoteCacheWrite as runRemoteCache,
-  withRemoteCacheWriteHeld as runRemoteCacheHeld,
 };
 
 /** Create a `UnitOfWork` adapter backed by the shared SQLite execution and collaboration lanes. */
@@ -267,7 +264,6 @@ export function createUnitOfWork(): UnitOfWork {
     runCollaboration: withCollaborationWrite,
     runCollaborationHeld: withCollaborationWriteHeld,
     runRemoteCache: withRemoteCacheWrite,
-    runRemoteCacheHeld: withRemoteCacheWriteHeld,
   };
 }
 

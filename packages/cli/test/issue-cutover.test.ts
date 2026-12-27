@@ -282,7 +282,7 @@ describe("mstar status — the issue authority is never read as an empty rollup 
 });
 
 describe("remote collaboration CLI", () => {
-  test("status|bind|observe admit evidence, native detail is visible, and the outbox loop settles an adoption", () => {
+  test("status|bind|observe admit evidence, native detail is visible, and business writes refuse in the read-only cache", () => {
     const fixture = new RemoteCollaborationFixture("issue-cutover-remote-cli");
     try {
       const { commit } = fixture.publish(3);
@@ -315,37 +315,12 @@ describe("remote collaboration CLI", () => {
       expect(listed.data.providerIssues).toHaveLength(1);
       expect(sandbox.runJson(["issue", "show", "--id", FIXTURE_ISSUE_ID, "--harness", sandbox.harness]).data).toMatchObject({ kind: "provider-only", issueRef: null, nativeStatus: "Done" });
       expect(sandbox.runJson(["issue", "show", "--id", "not-an-issue-ref", "--harness", sandbox.harness])).toMatchObject({ exitCode: 1, code: "issue.scope-refused" });
-      expect(sandbox.runJson(["issue", "close", "--id", FIXTURE_ISSUE_ID, "--operation-id", "88888888-8888-4888-8888-888888888888", "--actor", "pm", "--expect", "1", "--payload", JSON.stringify({ reason: "native done", references: ["native-status"], alignmentRef: "fixture" }), "--harness", sandbox.harness]).code).toBe("issue.not-found");
-
-      const operation = "99999999-9999-4999-8999-999999999999";
-      const adoptInput = sandbox.writeJson("adopt", {
-        version: 1, kind: "new",
-        capture: { kind: "bug", severity: "high", impact: "i", acceptance: "a", sourceIdentity: "review:cli-adoption", rootCauseKey: "remote.adoption", acceptanceKey: "remote.adoption.stored", occurrenceKey: "cli-adoption-occurrence", sourceKind: "review", location: "fixture", observedBehavior: "The cache refused the adoption.", evidence: ["fixture"], discoveredAt: new Date(Date.now() - 1_000).toISOString() },
-      });
-      const adopted = sandbox.runJson([...remote, "adopt-issue", "--issue", FIXTURE_ISSUE_ID, "--operation", operation, "--input", adoptInput, "--harness", sandbox.harness]);
-      expect(adopted.exitCode).toBe(0);
-      expect(adopted.data).toMatchObject({ operationId: operation, state: "enqueued", replayed: false });
-      expect(sandbox.runJson([...remote, "outbox-pending", "--harness", sandbox.harness]).data.intents).toEqual([expect.objectContaining({ operationId: operation, state: "enqueued", kind: "issue-adopt", target: FIXTURE_ISSUE_ID })]);
-
-      const dispatched = sandbox.runJson([...remote, "outbox-dispatch", "--harness", sandbox.harness, "--operation", operation]);
-      expect(dispatched.exitCode).toBe(0);
-      const permit = dispatched.data.permit as Record<string, any>;
-      expect(permit.operationId).toBe(operation);
-      expect(typeof permit.attemptId).toBe("string");
-      expect(typeof permit.requestHash).toBe("string");
-
-      const receipt = { version: 1, selectorCommit: commit, generation: 3, operationId: operation, attemptId: permit.attemptId, requestHash: permit.requestHash, observedAt: new Date().toISOString(), outcome: { kind: "unconfirmed", reason: "no-response" } };
-      expect(sandbox.runJson([...remote, "outbox-receipt", "--harness", sandbox.harness, "--input", sandbox.writeJson("receipt", receipt)]).data).toMatchObject({ state: "unconfirmed" });
-      expect(sandbox.runJson([...remote, "outbox-show", "--harness", sandbox.harness, "--operation", operation]).data).toMatchObject({ state: "unconfirmed", attemptId: permit.attemptId, disclosure: "full" });
-      expect(sandbox.status().data.project).toEqual(expect.objectContaining({ revision: 1, completeness: "complete" }));
-      expect(sandbox.runJson(["issue", "list", "--harness", sandbox.harness]).data.providerIssues).toHaveLength(1);
-
-      const confirmed = sandbox.runJson([...remote, "outbox-receipt", "--harness", sandbox.harness, "--input", sandbox.writeJson("confirmed", {
-        ...receipt, observedAt: new Date().toISOString(),
-        outcome: { kind: "confirmed", identity: { provider: "linear", workspaceId: REMOTE_PROJECT.workspaceId, teamId: REMOTE_PROJECT.teamId, projectId: REMOTE_PROJECT.projectId, issueId: FIXTURE_ISSUE_ID }, recordId: "abababab-abab-4bab-8bab-abababababab", event: permit.frozenRequest.event },
-      })]);
-      expect(confirmed.exitCode).toBe(0);
-      expect(confirmed.data).toMatchObject({ state: "confirmed" });
+      const close = sandbox.runJson(["issue", "close", "--id", FIXTURE_ISSUE_ID, "--operation-id", "88888888-8888-4888-8888-888888888888", "--actor", "pm", "--expect", "1", "--payload", JSON.stringify({ reason: "native done", references: ["native-status"], alignmentRef: "fixture" }), "--harness", sandbox.harness]);
+      expect(close).toMatchObject({ exitCode: 1, code: "collaboration.mode-unavailable" });
+      expect(close.recovery).toContain("mstar issue-sync ingest");
+      expect(close.recovery).toContain("from a local or mirror checkout");
+      const retired = sandbox.runJson([...remote, "outbox-pending", "--harness", sandbox.harness]);
+      expect(retired.exitCode).not.toBe(0);
     } finally {
       fixture.dispose();
     }
