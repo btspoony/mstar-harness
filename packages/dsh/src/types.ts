@@ -18,7 +18,7 @@ import type { EnforcementFlag } from '@mstar-harness/engine/kernel'
  *
  * see docs/knowledge/conventions/dsh-plugin-authoring.md
  */
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /**
      * Engine-status catalog attribution; readers preserve the content without this producer,

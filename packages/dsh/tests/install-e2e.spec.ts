@@ -28,13 +28,13 @@ const DSH_PROFILE = 'web'
 let packRoot: string | undefined
 let localTarball: string | undefined
 const skipReason = await (async (): Promise<string | undefined> => {
-  let dshProbe: { exitCode: number } | undefined
+  let dshProbe: ReturnType<typeof Bun.spawnSync> | undefined
   try {
     dshProbe = Bun.spawnSync(['dsh', '--version'], { stdout: 'pipe', stderr: 'pipe' })
   } catch {
     return 'dsh CLI not found on PATH (install @deepseek-ai/dsh first)'
   }
-  if (dshProbe.exitCode !== 0) return 'dsh CLI not found on PATH (install @deepseek-ai/dsh first)'
+  if (dshProbe === undefined || dshProbe.exitCode !== 0) return 'dsh CLI not found on PATH (install @deepseek-ai/dsh first)'
   try {
     const response = await fetch('https://registry.npmjs.org/@mstar-harness%2Fdsh/latest', {
       signal: AbortSignal.timeout(10_000),

@@ -1,7 +1,7 @@
 ---
 module: dsh-private
 date: 2026-08-08
-last_updated: 2026-12-16
+last_updated: 2026-12-27
 problem_type: convention
 category: conventions
 severity: medium
@@ -31,7 +31,7 @@ Conventions verified against dsh-private (read-only) while building `@mstar-harn
 - `tools/pre-execute`: `PreToolDecision {kind:'allow'|'deny'; reason} | {kind:'ask'}`; deny without `next()`.
 - `agent/pre-step`: waterfall returning `PreStepDecision`; advisory listeners MUST call `next()`.
 - `subagent/start`: `@mode` emit (observation only) — not a gate.
-- `MessageSourceMap`: merge-extensible via `declare module '@deepseek-ai/dsh-llm'`; catalog-form sources are durable (model-visible ⟺ logged).
+- `MessageSourceMap`: merge-extensible via `declare module '@deepseek-ai/dsh-llm/types'`; catalog-form sources are durable (model-visible ⟺ logged).
 - `defineTool`: `DefineToolOptions<S,O>` with `ParameterSchemaSpec`/`ValueSchemaSpec`; `presentCall` card generic; `isConcurrencySafe` explicit.
 - skill-local Config: `customSkillDirs?: string[]`; `bundledSkillDir` default `$DSH_BUNDLED_SKILL_DIR`; REQUIRED frontmatter name (kebab) + description.
 
