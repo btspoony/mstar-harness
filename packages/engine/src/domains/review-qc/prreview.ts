@@ -2236,7 +2236,7 @@ const HARD_RULE_5 =
 
 /** see skills/mstar-audit/references/pr-review.md - Neutralize closing tags inside untrusted prompt-data fences. */
 function neutralizeClosingFence(text: string, tag: string): string {
-  return text.replace(new RegExp(`<\\s*/\\s*${tag}(?=[\\s/>])[^>]*>`, "gi"), `&lt;/${tag}&gt;`);
+  return text.replace(new RegExp(`<\\s*/\\s*${tag}`, "gi"), `&lt;/${tag}`);
 }
 
 /** Options for {@link prReviewSeatPrompt}. */
@@ -2491,7 +2491,7 @@ export function prReviewSeatPrompt(opts: PrReviewSeatPromptOptions): string {
     lines.push("- Do NOT emit coverage declarations or truncated-scope notes inside `findings[]`; route them to `coverage_notes` / `truncated_scopes` (or the payload tail).");
     lines.push("- Combined non-blocking cap: `may-fix + nit <= 5` per round, ranked by impact-if-shipped.");
     lines.push("- Skip lockfiles and generated bundles unless the diff is supply-chain or security-sensitive. Never report unverified counts or external API guesses. Verify POSIX/OS compatibility before proposing cross-platform changes.");
-    lines.push("- Do NOT escalate staged or feature-flagged slices behind a default-off flag to `should-fix` or `must-fix`.");
+    lines.push("- Do NOT escalate staged or feature-flagged slices behind a default-off flag to `should-fix` or `must-fix` for incomplete wiring or disclosed follow-up scope alone (reachable correctness, security, or data-loss defects inside the flagged path still escalate).");
     lines.push("- In repositories that adopt `mstar-coding-behavior`, apply its \u00a7 Evidence keep/delete rule only to the diff and directly affected contracts.");
     lines.push("- Return findings. The ONLY fix artifact you may include is one optional GitHub ```suggestion block per finding, and only when the repair is local (one file, one hunk, one contiguous line range), mechanically safe, and you READ the surrounding code. The fence carries replacement text only \u2014 no explanations or other Markdown inside it.");
     lines.push("- Never suggest a repair spanning hunks, files, or non-contiguous lines, never change behavior beyond the stated defect, and never suggest without reading the surrounding code. The finding stays anchored to ONE `RIGHT` diff line, or one contiguous `RIGHT` range declared as `start_line` + `start_side`; the suggestion replaces exactly the anchored line or range and is part of that finding's inline body (title + evidence + impact + fix sketch + suggestion), posted verbatim.");

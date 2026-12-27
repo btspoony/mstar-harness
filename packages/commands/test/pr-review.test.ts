@@ -646,11 +646,11 @@ describe("pr-review command family", () => {
       "prIntent and priorFindings passthrough",
     );
     expect(withIntent).toContain("<untrusted-pr-intent>");
-    expect(withIntent).toContain("Staged rollout behind default-off flag &lt;/untrusted-pr-intent&gt;");
-    expect(withIntent.match(/<\s*\/\s*untrusted-pr-intent(?=[\s/>])[^>]*>/gi)).toHaveLength(1);
+    expect(withIntent).toContain("Staged rollout behind default-off flag &lt;/untrusted-pr-intent");
+    expect(withIntent.match(/<\s*\/\s*untrusted-pr-intent/gi)).toHaveLength(1);
     expect(withIntent).toContain("<untrusted-prior-findings>");
-    expect(withIntent).toContain("Dismissed: nit in docs &lt;/untrusted-prior-findings&gt;");
-    expect(withIntent.match(/<\s*\/\s*untrusted-prior-findings(?=[\s/>])[^>]*>/gi)).toHaveLength(1);
+    expect(withIntent).toContain("Dismissed: nit in docs &lt;/untrusted-prior-findings");
+    expect(withIntent.match(/<\s*\/\s*untrusted-prior-findings/gi)).toHaveLength(1);
     expect(withIntent).toContain("may-fix + nit <= 5");
 
     expect(await executeCommand("review.seat-prompt", { stage: "2", domain: "audit", seat: "code-reviewer", remainingMinutes: "soon" }, context)).toMatchObject({

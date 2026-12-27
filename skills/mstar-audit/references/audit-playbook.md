@@ -87,7 +87,7 @@ For deep method (value bar, authoring gate, junk-pattern sweep, retention bar, e
 - Public-but-one-caller: a public method on a generic service with a single internal caller is a private-capability closure candidate.
 - Unjustified defaults/public options: flag defaults or public operations/formats with no current-consumer evidence or prior art.
 - Speculative hardening: validation, gates, limits, fallbacks, or options added for conditions unreachable under declared load or contracts — delete back (`finding-format.md` § What disqualifies a finding); a production caller or contract makes it behavior, not debt.
-- **Staged / Feature-Flagged Slice:** do not escalate intentionally staged scaffolding behind a default-off feature flag or disclosed follow-up slice to `should-fix`/`must-fix`.
+- **Staged / Feature-Flagged Slice:** do not escalate intentionally staged scaffolding behind a default-off feature flag or disclosed follow-up slice to `should-fix`/`must-fix` for incomplete wiring alone (reachable correctness, security, or data-loss defects still escalate).
 
 ### Prove-or-reject before reporting DEBT (`simplify` scope)
 
