@@ -37,7 +37,7 @@ Morning Star 6.0 是一款面向已支持 AI 编程工具的确定性多代理�
 
 ## 安装
 
-可通过各宿主原生插件管理器安装，或在支持 CLI 初始化的宿主上运行 `@mstar-harness/cli init`；前置要求、作用域与完整校验步骤见 [`INSTALL.md`](INSTALL.md)。
+可通过各宿主原生插件管理器安装，或在支持 CLI 初始化的宿主上运行 `@mstar-harness/cli init`。完成宿主安装后，运行 `@mstar-harness/cli setup` 获取仓库本地就绪报告，并将宿主无关的 Git hooks 安装到 `.mstar/hooks`。技能默认使用 `core` 层级（18 个技能：9 个核心入口技能与 9 个精选辅助技能）；`--level full` 暴露全部 46 个内置技能目录，仅在 full 层级可用的主题技能仍可在包内读取。前置要求、作用域与完整校验步骤见 [`INSTALL.md`](INSTALL.md)。
 
 | 宿主 | MCP | 角色子代理 | 运行时门禁与 Hooks | 跨会话 `orche` | UI |
 | --- | :---: | :---: | :---: | :---: | :---: |
@@ -171,7 +171,7 @@ lead 审查轮次在获得 Owner 明确授权时发布 GitHub `COMMENT` 审查�
 
 ### 审查工作台（`mstar view`）
 
-在单个本地、Tailscale 或局域网端口审阅 `Goal Contract`、沙箱交互原型、`Base` 与 `CP` 并排视觉证据以及 Steering Memo。聚焦链接 `/p/...` 只打开目标包，仅列出该包内的 Markdown、图片和 HTML 原型文件。Owner 决策追加写入 `owner-decisions.md`，再由 Agent 经 `mstar view decisions` 读取。
+在单个本地、Tailscale 或局域网端口审阅 `Goal Contract`、沙箱交互原型、`Base` 与 `CP` 并排视觉证据以及 Steering Memo。统一顶栏模式段可在 `Review & Artifacts`、`Issues` 与 `Milestones` 之间切换，其中 Issues 与 Milestones 面板为只读。`view serve --embed=sidebar|panel` 为宿主渲染紧凑嵌入界面，`--frame-ancestors <origins>` 将可嵌入框架限制为 `'self'` 或显式同站来源，`--bundle <path>` 以只读方式提供已验证的 artifact bundle。聚焦链接 `/p/...` 只打开目标包，仅列出该包内的 Markdown、图片和 HTML 原型文件。Owner 决策追加写入 `owner-decisions.md`，再由 Agent 经 `mstar view decisions` 读取。
 
 | 决策与修订审批 | 并排视觉证据对比 |
 | :---: | :---: |
@@ -196,11 +196,11 @@ mstar-harness harness config --scope global --process-lang zh
 
 ## 计划看板、多模式 Issues 与本地工作台
 
-辅助跟踪机制与 `orche` 及 Goal/Checkpoints/Verification 协同运行：`planboard.md` 维护短期优先级指针，仓库级 Issues 与里程碑协同支持 `local`、`mirror`（GitHub/Linear issue 同步）与 `remote`（只读 provider 观察缓存）三种模式。运行 `mstar-harness view serve` 并打开输出的 `127.0.0.1` URL，即可查看工作台与只读协作视图（Issues 与 Milestones）（[`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)）。
+辅助跟踪机制与 `orche` 及 Goal/Checkpoints/Verification 协同运行：`planboard.md` 维护短期优先级指针，仓库级 Issues 与里程碑协同支持 `local`、`mirror` 与 `remote` 三种模式。GitHub 或 Linear 同步由 `mstar issue-sync pending|apply|ingest` 为 `local` 与 `mirror` 检出执行宿主中介的一步式同步，`pending --bundle <bundle.tar.gz>` 可在 issue 标记中追加可选的 Artifact Bundle 指针。在 `remote` 模式下，绑定的 provider 是权威来源，本地数据库只是只读观察缓存。运行 `mstar-harness view serve` 并打开输出的 `127.0.0.1` URL，即可查看工作台与只读协作视图（Issues 与 Milestones）（[`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)）。
 
 ## 命令行、MCP 与 CI Lint
 
-通过 `--help` 与机器可读 schema 直接查看命令参数与恢复路径，使用 `harness report` 生成脱敏问题草稿，并接入 stdio MCP 服务（[`INSTALL.md#installing-the-mcp-tools`](INSTALL.md#installing-the-mcp-tools)、[`docs/runtime-reference.md#mcp`](docs/runtime-reference.md#mcp)）：
+通过 `--help` 与机器可读 schema 直接查看命令参数与恢复路径，使用 `harness report` 生成脱敏问题草稿，并接入 stdio MCP 服务。默认的 `runtime` MCP profile 将五个控制平面族 `status`、`plan`、`verify`、`view` 与 `schema` 发布为五个折叠工具（`mstar_status`、`mstar_plan`、`mstar_verify`、`mstar_view`、`mstar_schema`）；`mstar mcp --profile full` 在此基础上增加其余命令族与维护动作。见 [`INSTALL.md#installing-the-mcp-tools`](INSTALL.md#installing-the-mcp-tools) 与 [`docs/runtime-reference.md#mcp`](docs/runtime-reference.md#mcp)：
 
 ```text
 mstar-harness --help                        # 命令族
@@ -235,6 +235,7 @@ jobs:
 - [`docs/runtime-reference.md`](docs/runtime-reference.md) — 组件、存储布局、角色与技能、CLI 及 MCP 参考。
 - [`INSTALL.md`](INSTALL.md) — 已支持宿主的安装与校验说明，以及 `harness report` 用法。
 - [`docs/commands.md`](docs/commands.md) — 直接命令（`amazing-*`、`codebase-*`）与 skill 入口（`orche`、`mgr`、`pm`、`pm-iteration`、`drt`）。
+- 可移植 Artifact Bundle（`mstar artifact pack|verify|unpack`）、只读偏移挖掘器（`mstar audit drift`）与提示词转技能草稿（`mstar skill-draft generate|promote`）见 [`docs/commands.md`](docs/commands.md)。
 - [`docs/reusable-lint-workflow.md`](docs/reusable-lint-workflow.md) — 完整调用工作流、输入参考、检查命令与故障排查。
 - [`CONCEPTS.md`](CONCEPTS.md) — 跨 skills 与文档共享的 harness 术语表。
 - 更新说明：[`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md)。CLI 参数：**`mstar-use-cli`** skill。维护者：[`AGENTS.md`](AGENTS.md)。

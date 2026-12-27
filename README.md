@@ -36,7 +36,7 @@ Morning Star 6.0 is a deterministic multi-agent delivery harness for supported A
 
 ## Install
 
-Install through each host's native plugin manager, or run `@mstar-harness/cli init` where CLI initialization applies; see [`INSTALL.md`](INSTALL.md) for prerequisites, scopes, and full verification steps.
+Install through each host's native plugin manager, or run `@mstar-harness/cli init` where CLI initialization applies. After host install, run `@mstar-harness/cli setup` for the repo-local readiness report and host-agnostic Git hooks in `.mstar/hooks`. Skills default to the `core` tier (18 skills: nine core entry skills and nine curated companion skills); `--level full` exposes all 46 bundled skill directories, and full-only topic skills remain package-readable. See [`INSTALL.md`](INSTALL.md) for prerequisites, scopes, and full verification steps.
 
 | Host | MCP | Role Subagents | Runtime Hooks & Gates | Cross-Session `orche` | UI |
 | --- | :---: | :---: | :---: | :---: | :---: |
@@ -170,7 +170,7 @@ See [`ATTRIBUTION.md`](ATTRIBUTION.md) for third-party provenance (including `ps
 
 ### Review Workbench (`mstar view`)
 
-Review `Goal Contract`, sandboxed interactive prototypes, side-by-side `Base` and `CP` visual evidence, and Steering Memos on one local, Tailscale, or LAN port. Shareable `/p/...` links open one focused packet and list only Markdown, image, and HTML prototype files in that bundle. Owner decisions append to `owner-decisions.md`, and agents read them back through `mstar view decisions`.
+Review `Goal Contract`, sandboxed interactive prototypes, side-by-side `Base` and `CP` visual evidence, and Steering Memos on one local, Tailscale, or LAN port. The unified topbar mode segment switches between `Review & Artifacts`, `Issues`, and `Milestones`, with read-only Issues and Milestones panels. `view serve --embed=sidebar|panel` renders compact embed chrome for a host, `--frame-ancestors <origins>` limits framing to `'self'` or explicit same-site origins, and `--bundle <path>` serves a verified artifact bundle read-only. Shareable `/p/...` links open one focused packet and list only Markdown, image, and HTML prototype files in that bundle. Owner decisions append to `owner-decisions.md`, and agents read them back through `mstar view decisions`.
 
 | Decision & revision approval | Side-by-side visual evidence |
 | :---: | :---: |
@@ -195,11 +195,11 @@ Read [`docs/commands.md#process-language-configuration-mstar-harness-config`](do
 
 ## Planning, Issues & Views
 
-Supporting tracking runs alongside `orche` and Goal/Checkpoints/Verification: `planboard.md` holds short-term priority pointers, and repository-scoped Issues support `local`, `mirror` (with GitHub/Linear issue sync), and `remote` (read-only provider observation cache) modes alongside milestones. Run `mstar-harness view serve` and open the printed URL on `127.0.0.1` for the workbench and read-only collaboration views (Issues and Milestones) ([`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)).
+Supporting tracking runs alongside `orche` and Goal/Checkpoints/Verification: `planboard.md` holds short-term priority pointers, and repository-scoped Issues support `local`, `mirror`, and `remote` modes alongside milestones. For GitHub or Linear sync, `mstar issue-sync pending|apply|ingest` runs host-mediated one-step sync for `local` and `mirror` checkouts, and `pending --bundle <bundle.tar.gz>` appends an optional Artifact Bundle pointer to the issue marker. Under `remote`, the bound provider is the authority and the local database is a read-only observation cache. Run `mstar-harness view serve` and open the printed URL on `127.0.0.1` for the workbench and read-only collaboration views (Issues and Milestones) ([`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)).
 
 ## CLI, MCP & CI Lint
 
-Inspect command flags and machine-readable schemas directly via `--help`, draft redacted issue reports with `harness report`, and attach the stdio MCP server ([`INSTALL.md#installing-the-mcp-tools`](INSTALL.md#installing-the-mcp-tools), [`docs/runtime-reference.md#mcp`](docs/runtime-reference.md#mcp)):
+Inspect command flags and machine-readable schemas directly via `--help`, draft redacted issue reports with `harness report`, and attach the stdio MCP server. The default `runtime` MCP profile publishes the five control-plane families `status`, `plan`, `verify`, `view`, and `schema` as five folded tools (`mstar_status`, `mstar_plan`, `mstar_verify`, `mstar_view`, `mstar_schema`); `mstar mcp --profile full` adds the remaining command families and maintenance actions. See [`INSTALL.md#installing-the-mcp-tools`](INSTALL.md#installing-the-mcp-tools) and [`docs/runtime-reference.md#mcp`](docs/runtime-reference.md#mcp):
 
 ```text
 mstar-harness --help                        # command families
@@ -234,6 +234,7 @@ jobs:
 - [`docs/runtime-reference.md`](docs/runtime-reference.md) — components, storage layout, roles, skills, CLI, and MCP reference.
 - [`INSTALL.md`](INSTALL.md) — installation and verification across supported hosts, plus `harness report` usage.
 - [`docs/commands.md`](docs/commands.md) — direct commands (`amazing-*`, `codebase-*`) and skill entries (`orche`, `mgr`, `pm`, `pm-iteration`, `drt`).
+- Portable artifact bundles (`mstar artifact pack|verify|unpack`), the read-only drift miner (`mstar audit drift`), and prompt-to-skill drafts (`mstar skill-draft generate|promote`) are documented in [`docs/commands.md`](docs/commands.md).
 - [`docs/reusable-lint-workflow.md`](docs/reusable-lint-workflow.md) — complete caller workflow, input table, check commands, and troubleshooting.
 - [`CONCEPTS.md`](CONCEPTS.md) — shared harness vocabulary across skills and documentation.
 - Release notes: [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md). CLI flags: the **`mstar-use-cli`** skill. Maintainers: [`AGENTS.md`](AGENTS.md).
