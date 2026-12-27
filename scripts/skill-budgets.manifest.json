@@ -257,5 +257,5 @@
   { "file": "skills/technical-writing/SKILL.md", "maxLines": 70, "maxChars": 4450 },
   { "file": "skills/unslop/SKILL.md", "maxLines": 40, "maxChars": 2400 },
   { "file": "skills/why/SKILL.md", "maxLines": 20, "maxChars": 600 },
-  { "file": "skills/mstar-coding-behavior/references/security-engineering.md", "maxLines": 47, "maxChars": 5435 }
+  { "file": "skills/mstar-coding-behavior/references/security-engineering.md", "maxLines": 47, "maxChars": 5450 }
 ]

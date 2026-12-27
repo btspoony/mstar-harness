@@ -203,7 +203,7 @@ Require **input → cost path + absent effective upper bound + harm to another p
 ## 11. Security anti-patterns
 
 Avoid: unproven OWASP deviations · HIGH defense-in-depth gaps · ignored CDN/WAF/mesh layers · LOW-padding · unproven "potential" (§§2, 12) · omitted strengths · unverified parser/runtime assumptions · skipped business logic · clean-bill claims ignoring escape hatches/dynamic SQL · hardening in findings.
-- Fix sketches — theater checks (regex/blacklist stripping, fail-open defaults, client-state trust, topology-mismatched guards, bypassable app-layer patches) → `mstar-coding-behavior` § Security engineering.
+- Fix sketches → `mstar-coding-behavior/references/security-engineering.md`.
 
 ## 12. Verification & reporting
 

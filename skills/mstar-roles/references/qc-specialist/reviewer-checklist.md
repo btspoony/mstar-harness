@@ -19,7 +19,7 @@ Apply affected items by **reading the assigned diff and directly related source*
 - [ ] Sensitive data is handled appropriately.
 - [ ] Invariants and state transitions are coherent.
 - [ ] LLM/Agent boundary: untrusted input does not drive privileged ops; prompt-injection surfaces identified.
-- [ ] Security-sensitive diffs → `mstar-coding-behavior` § Security engineering: structural sink isolation, fail-closed paths, resource-level authz, deployment-matched guards, honest infra boundaries.
+- [ ] Security-sensitive diffs → `mstar-coding-behavior/references/security-engineering.md`.
 
 ## Performance and reliability
 
