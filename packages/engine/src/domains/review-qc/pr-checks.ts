@@ -59,6 +59,8 @@ export interface EvaluatePrChecksInput {
   lineComments?: readonly PrLineCommentInput[];
   compare?: PrCompareInput | null;
   botChecks?: readonly PrBotCheckSpec[];
+  /** Marker-prefix override for the implicit default bot when botChecks is omitted. */
+  defaultBotMarkerPrefix?: string;
 }
 
 export interface ParsedBotReviewComment {
@@ -416,7 +418,10 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
   const warnings: string[] = checks.length === 0 ? [REQUIRED_CI_NONE_WARNING] : [];
 
   const explicitBots = input.botChecks !== undefined;
-  const botSpecs = input.botChecks ?? [{ name: DEFAULT_PR_BOT_CHECK }];
+  const botSpecs = input.botChecks ?? [{
+    name: DEFAULT_PR_BOT_CHECK,
+    ...(input.defaultBotMarkerPrefix === undefined ? {} : { markerPrefix: input.defaultBotMarkerPrefix }),
+  }];
   const activityPrefixes = [...new Set(botSpecs.map((spec) => botActivityPrefix(spec.name)))];
   const activeBotRuns = input.checkRuns.filter(
     (run) => activityPrefixes.some((prefix) => run.name.startsWith(prefix)) && run.status.toLowerCase() !== "completed",

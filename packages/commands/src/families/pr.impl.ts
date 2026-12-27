@@ -724,6 +724,11 @@ async function prChecks(input: ChecksInput, context: InvocationContext): Promise
       recovery: "Rerun the probe against the new head. Run mstar pr checks --pr <n>, passing details.provider.",
     });
   }
+  const botSelection = explicitBotChecks
+    ? { botChecks }
+    : input.markerPrefix === undefined
+      ? {}
+      : { defaultBotMarkerPrefix: input.markerPrefix };
   const data = evaluatePrChecks({
     head,
     requiredChecks: snapshot.value.requiredChecks,
@@ -731,7 +736,7 @@ async function prChecks(input: ChecksInput, context: InvocationContext): Promise
     issueComments: snapshot.value.issueComments,
     lineComments: snapshot.value.lineComments,
     compare: snapshot.value.compare,
-    ...(explicitBotChecks ? { botChecks } : {}),
+    ...botSelection,
   });
   return { version: 1, command: checksId, status: "ok", code: `${checksId}.ok`, exitCode: 0, data };
 }

@@ -180,6 +180,49 @@ describe("pr checks multi-bot contract", () => {
     });
   });
 
+  test("applies --marker-prefix to the omitted default bot instead of reverting to the default marker", async () => {
+    const { context } = fixture();
+    const checks = command("pr.checks");
+    const base = {
+      head: HEAD,
+      requiredChecks: [green],
+      checkRuns: [inspectorRun],
+      lineComments: [],
+      compare: null,
+    };
+    const customMarker = "<!-- custom-review:review:v1";
+    const customComment = (sha: string, verdict: string) =>
+      `${customMarker} publication:v1 mode=review sha=${sha} -->\nVerdict: \`${verdict}\`\n`;
+
+    registerChecksProvider({
+      ...base,
+      issueComments: [{ body: customComment(HEAD, "ship it"), updatedAt: "2026-12-19T10:00:01Z", id: 1 }],
+    });
+    const customOnly = await checks.execute({ pr: "12", provider: "checks-contract-stub", markerPrefix: customMarker }, context);
+    expect(customOnly).toMatchObject({ status: "ok", code: "pr.checks.ok", exitCode: 0 });
+    const customOnlyData = dataOf<ChecksData>(customOnly);
+    expect(customOnlyData).toMatchObject({
+      settled: true,
+      bots: [{ name: "mstar-inspector review", state: "settled", settled: true }],
+    });
+    expect(customOnlyData.activeBlockers).not.toContain("bot:mstar-inspector review:comment-missing");
+
+    registerChecksProvider({
+      ...base,
+      issueComments: [
+        { body: comment(PREV, "needs fixes"), updatedAt: "2026-12-19T09:00:00Z", id: 1 },
+        { body: customComment(HEAD, "ship it"), updatedAt: "2026-12-19T10:00:01Z", id: 2 },
+      ],
+    });
+    const preferred = await checks.execute({ pr: "12", provider: "checks-contract-stub", markerPrefix: customMarker }, context);
+    const preferredData = dataOf<ChecksData>(preferred);
+    expect(preferredData.settled).toBe(true);
+    expect(preferredData.bots).toEqual([
+      expect.objectContaining({ name: "mstar-inspector review", state: "settled", settled: true }),
+    ]);
+    expect(preferredData.activeBlockers).toEqual([]);
+  });
+
   test("refuses multi-bot --marker-prefix with a named cause and executable recovery", async () => {
     const { context } = fixture();
     const checks = command("pr.checks");
