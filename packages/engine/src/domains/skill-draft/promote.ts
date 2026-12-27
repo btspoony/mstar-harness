@@ -165,7 +165,7 @@ export function promoteSkillDraft(input: { draftDir: string; targetDir: string; 
       );
     }
   }
-  const directoryMode = targetStat !== null && (targetStat.mode & 0o077) !== 0 ? targetStat.mode & 0o777 : 0o755;
+  const directoryMode = targetStat !== null ? targetStat.mode & 0o777 : 0o755;
   const parent = dirname(resolve(input.targetDir));
   let tempDir: string | null = null;
   let backupDir: string | null = null;

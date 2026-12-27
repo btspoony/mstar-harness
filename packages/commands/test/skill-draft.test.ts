@@ -675,6 +675,9 @@ describe("skill-draft.promote", () => {
     chmodSync(target, 0o750);
     okData(await executeCommand("skill-draft.promote", { draft, target, force: true }, context()));
     expect(statSync(target).mode & 0o777).toBe(0o750);
+    chmodSync(target, 0o700);
+    okData(await executeCommand("skill-draft.promote", { draft, target, force: true }, context()));
+    expect(statSync(target).mode & 0o777).toBe(0o700);
   });
 
   test("keeps an existing target intact when a destination replacement cannot be staged", async () => {
