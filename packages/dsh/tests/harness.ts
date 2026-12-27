@@ -485,7 +485,7 @@ export class FakeAgentRegistry extends Service {
     super(ctx, 'agents')
   }
 
-  /** Record one live agent (the real registry's `enter` contract). */
+  /** Record one live agent (the real registry's `enter` contract); see docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md. */
   enter(agent: Agent): () => void {
     this.live.set(agent.id, agent)
     return () => {
