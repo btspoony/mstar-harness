@@ -319,6 +319,35 @@ const SOFT_CONTAMINATED_TEXT_MARKERS: ReadonlyArray<{ label: string; test: (text
   { label: "mstar-feedback", test: (text) => text.includes("mstar-feedback") },
   { label: "PM Acceptance Report", test: (text) => text.includes("PM Acceptance Report") },
 ];
+const HARD_PRIOR_VERDICT_TEXT_MARKERS: ReadonlyArray<{ label: string; pattern: RegExp }> = [
+  { label: "prior verdict", pattern: /\bprior\s+verdict\b/i },
+  { label: "Verification Verdict", pattern: /\bverification\s+verdict\b/i },
+  {
+    label: "Verdict: <verdict>",
+    pattern: /^\s*(?:[-*]\s*)?(?:[A-Za-z][A-Za-z-]*\s+)?verdict\s*:\s*(?:on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing|\d+(?:\.\d+)?\s*\/\s*\d+)\b/im,
+  },
+  {
+    label: "score: <n>/<n>",
+    pattern: /^\s*(?:[-*]\s*)?(?:[A-Za-z][A-Za-z-]*\s+)?score\s*:\s*\d+(?:\.\d+)?\s*\/\s*\d+/im,
+  },
+  {
+    label: "N/N score line",
+    pattern: /^\s*(?:[-*]\s*)?\d+(?:\.\d+)?\s*\/\s*\d+\s*(?:verdict|on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing)?\s*$/im,
+  },
+];
+const TEST_OUTPUT_EVIDENCE_PATTERNS: readonly RegExp[] = [
+  /\b(?:bun|npm|pnpm|yarn|npx|node|deno|pytest|python3?|cargo|go|make|vitest|jest)\b[^\r\n]*\b(?:test|check|build|run|exec|spec)\b/i,
+  /^\s*(?:[-*]\s*)?(?:command|cmd)\s*[:=]\s*\S+/im,
+  /^\s*\$\s+\S+/m,
+  /\bexit(?:\s+code)?\s*(?:is|was|=|:)?\s*-?\d+\b/i,
+  /\bexited\s+with\s+(?:code\s+)?-?\d+\b/i,
+  /\bexitCode\s*[:=]\s*-?\d+\b/i,
+  /\b\d+\s+(?:passed|failed|pass|fail|passing|failing|skipped|todo)\b/i,
+  /\b(?:passed|failed|passing|failing|pass|fail)\s*[:=]\s*\d+\b/i,
+  /\b\d+\s*\/\s*\d+\s+(?:tests?\s+)?(?:passed|passing|ok)\b/i,
+];
+const MISSING_TEST_OUTPUT_WARNING =
+  "Observation contains no test output (command, exit code, or pass/fail counts); confirm this checkpoint is non-executable or add the test run.";
 
 
 function validateBaseStatusInput(
@@ -947,9 +976,9 @@ function renderDiffIndex(manifest: VerificationManifest, lang: ProcessLanguage =
 
 function observationRecoveryHint(field: string): string {
   if (field === "baseObservationPath" || field === "cpObservationPath") {
-    return "Capture clean observation files without source files, diff headers, or review reports, and retry mstar verify packet --workflow <workflow-id> --cp <CPk> --base-observation <abs-path> --cp-observation <abs-path>.";
+    return "Remove the prior verdict/score lines and capture clean observation files without source files, diff headers, or review reports, then retry mstar verify packet --workflow <workflow-id> --cp <CPk> --base-observation <abs-path> --cp-observation <abs-path>.";
   }
-  return "Capture a clean observation file or inline text without source files, diff headers, or review reports, and retry mstar verify packet --workflow <workflow-id> --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path>).";
+  return "Remove the prior verdict/score lines and capture a clean observation file or inline text without source files, diff headers, or review reports, then retry mstar verify packet --workflow <workflow-id> --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path>).";
 }
 
 function checkObservationPathRules(
@@ -998,10 +1027,22 @@ function checkObservationTextRules(
       { field, ...(resolvedPath === null ? {} : { path: resolvedPath, real_path: realPath }), matched_marker: "diff --git " },
     );
   }
+  for (const marker of HARD_PRIOR_VERDICT_TEXT_MARKERS) {
+    if (marker.pattern.test(content)) {
+      throw new VerificationError(
+        "verify.packet-contaminated",
+        `Observation content is contaminated with a prior verdict/score marker ("${marker.label}"). ${recovery}`,
+        { field, ...(resolvedPath === null ? {} : { path: resolvedPath, real_path: realPath }), matched_marker: marker.label },
+      );
+    }
+  }
   for (const marker of SOFT_CONTAMINATED_TEXT_MARKERS) {
     if (marker.test(content)) {
       warnings.push(`Observation content contains borderline marker "${marker.label}"; double-check blind-packet cleanliness.`);
     }
+  }
+  if (!TEST_OUTPUT_EVIDENCE_PATTERNS.some((pattern) => pattern.test(content))) {
+    warnings.push(MISSING_TEST_OUTPUT_WARNING);
   }
 }
 
@@ -2088,7 +2129,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
       goal_contract_revision: manifest.goal_contract_revision,
       prototype_revision: effectivePrototypeRevision,
       prototype_file: effectivePrototypeFile,
-      warnings,
+      warnings: [...new Set(warnings)],
     };
   });
 }
