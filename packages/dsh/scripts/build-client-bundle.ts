@@ -28,7 +28,6 @@
 import { build } from 'bun'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { generateIssueVocabulary } from '../../ui/scripts/generate-issue-vocabulary.ts'
 
 const ID = '@mstar-harness/dsh'
 const PACKAGE_ROOT = resolve(import.meta.dir, '..')
@@ -288,10 +287,10 @@ export function clientBundleDefine(
 ): Record<string, string> {
   return {
     'process.env.NODE_ENV': JSON.stringify(mode),
-    // The panel's overview states which package built it and at which version, for the
-    // prototype's identity line. Passed in rather than read here: this function stays a
-    // pure function of its inputs, and the caller owns the manifest read.
-    // see packages/dsh/src/client/panel/destinations.tsx
+    // The plugin identity constants compiled into the bundle. Passed in rather than
+    // read here: this function stays a pure function of its inputs, and the caller
+    // owns the manifest read.
+    // see packages/dsh/tests/build-client-bundle.spec.ts
     __MSTAR_PACKAGE__: JSON.stringify(identity.packageName),
     __MSTAR_VERSION__: JSON.stringify(identity.version),
     'import.meta.env': JSON.stringify({
@@ -324,11 +323,6 @@ export async function buildClientBundle(options: {
   outdir: string
   mode: ClientBundleMode
 }): Promise<{ path: string; kind: string; bytes: number }> {
-  // The panel's disposition filter consumes the UI's generated vocabulary, which
-  // is projected from the engine tuple: regenerate before bundling so this host
-  // can never inline a stale set of dispositions.
-  // see packages/ui/scripts/generate-issue-vocabulary.ts
-  generateIssueVocabulary()
   const outdir = isAbsolute(options.outdir) ? options.outdir : resolve(PACKAGE_ROOT, options.outdir)
   const priorCwd = process.cwd()
   process.chdir(PACKAGE_ROOT)
@@ -384,14 +378,13 @@ async function buildInPackageRoot(outdir: string, mode: ClientBundleMode): Promi
         },
       },
       {
-        // Plain-`.css` sheets arrive from the shared layer (`@mstar-harness/ui`
-        // ships `tokens.css` + `base.css` as global sheets: `:root` custom
-        // properties and element rules, where a class-hash pass would buy
-        // nothing). They become the same `<style data-plugin>` tag the module
-        // transform emits, so the product's tokens/base layer reach the panel
-        // with one mechanism instead of a second stylesheet path. The more
-        // specific `\.module\.css$` plugin above still wins for module files;
-        // the guard keeps that true even if loader order ever changes.
+        // Plain-`.css` sheets (global custom properties and element rules,
+        // where a class-hash pass would buy nothing) become the same
+        // `<style data-plugin>` tag the module transform emits, so any global
+        // sheet reaches the plugin with one mechanism instead of a second
+        // stylesheet path. The more specific `\.module\.css$` plugin above
+        // still wins for module files; the guard keeps that true even if
+        // loader order ever changes.
         // see docs/knowledge/architecture-patterns/dsh-client-plugin-mechanism.md
         name: 'dsh-plain-css-inline',
         setup(build) {

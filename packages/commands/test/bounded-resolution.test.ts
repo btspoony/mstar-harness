@@ -186,9 +186,6 @@ function testContext(root: string, options: { answer?: string; stderr?: string[]
       async spawn() {
         throw new Error("unexpected process effect");
       },
-      async startDashboard() {
-        throw new Error("unexpected service effect");
-      },
       async startView() {
         throw new Error("unexpected service effect");
       },

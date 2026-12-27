@@ -1,4 +1,4 @@
-/* Web-view derived tokens layered on top of packages/ui/src/styles/tokens.css (concatenated by build.ts). */
+/* Web-view derived tokens layered on top of design-system/tokens.css (concatenated by build.ts). */
 :root {
   --ms-success-soft: rgba(23, 120, 74, 0.1);
   --ms-warning-soft: rgba(150, 89, 10, 0.12);

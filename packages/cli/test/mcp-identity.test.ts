@@ -61,7 +61,6 @@ function foldedTool(commandId: string): { name: string; action: string } {
 const effects = {
   async readInput() { return ""; },
   async spawn() { throw new Error("unused"); },
-  async startDashboard() { throw new Error("unused"); },
   async startView() { throw new Error("unused"); },
   async openBrowser() { throw new Error("unused"); },
 };

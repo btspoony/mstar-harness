@@ -1,12 +1,10 @@
 /**
- * `mstar-panel` locale namespace: the HOST-ONLY chrome this plugin owns. Every
- * product string comes from `@mstar-harness/ui`'s bilingual dictionary, keyed by
- * the host's locale; what remains here is the seat chrome the shared layer cannot
- * know — the panel's own name (tab type, guide capsule, nav landmark, sidebar
- * row), the host affordance that opens the full page, and the seat's four
- * transport states that exist before any product screen does.
+ * `mstar-panel` locale namespace: the host-only chrome this plugin owns for
+ * the thin iframe shell. The workbench's own product strings come from the
+ * embedded `mstar view` page; what remains here is the sidebar tab name, the
+ * guide capsule, and the shell's loading / ready / recovery states.
  *
- * see packages/ui/src/locale/index.ts
+ * see packages/dsh/tests/theme-locale.spec.ts
  */
 
 import type { LocaleDictOf } from '@deepseek-ai/dsh-client-ui-slots'
@@ -14,24 +12,27 @@ import type { LocaleDictOf } from '@deepseek-ai/dsh-client-ui-slots'
 /** Locale namespace id for the workflow panel. */
 export const NS = 'mstar-panel'
 
-/** Panel dictionary keys: the host-only chrome above, and nothing else. */
+/** The host's locale id mapped onto the two product locales. */
+export type ProductLocale = 'zh' | 'en'
+
+export function productLocale(active: string): ProductLocale {
+  return /^zh/i.test(active) ? 'zh' : 'en'
+}
+
+/** Panel dictionary keys: the thin shell chrome, and nothing else. */
 export type PanelKey =
   | 'view.mstar-workflow'
   | 'guide.description'
-  | 'empty.waiting'
-  | 'empty.loading'
-  | 'empty.no-harness'
-  | 'empty.no-harness-hint'
-  | 'state.failure.heading'
-  | 'state.failure.session-absent'
-  | 'state.failure.session-cwd-absent'
-  | 'state.failure.session-inspect-failed'
-  | 'state.failure.cwd-mismatch'
-  | 'state.failure.malformed-answer'
-  | 'state.failure.unknown'
-  | 'state.pick.pending'
-  | 'state.pick.selected'
-  | 'state.pick.failed'
+  | 'shell.loading'
+  | 'shell.ready'
+  | 'shell.unavailable.heading'
+  | 'shell.unavailable.hint'
+  | 'shell.unavailable.retry'
+  | 'shell.unavailable.popout'
+  | 'shell.unavailable.no-harness'
+  | 'shell.unavailable.invalid-origin'
+  | 'shell.unavailable.malformed-answer'
+  | 'shell.unavailable.start-failed'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -43,38 +44,30 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 export const zh: LocaleDictOf<'mstar-panel'> = {
   'view.mstar-workflow': '晨星工作流',
   'guide.description': '查看工作区状态、计划与迭代进度',
-  'empty.waiting': '等待工作区快照…',
-  'empty.loading': '正在读取工作区快照…',
-  'state.failure.heading': '暂时无法读取',
-  'state.failure.session-absent': '这个会话尚未运行，因此还没有可读取的工作区。',
-  'state.failure.session-cwd-absent': '这个会话还没有工作区目录，所以现在没有内容可读；在某个仓库里打开会话后即可看到数据。',
-  'state.failure.session-inspect-failed': '无法读取这个会话的工作区信息，因此没有展示数据，也没有猜测值。',
-  'state.failure.cwd-mismatch': '面板与该会话对工作区的判断不一致，因此本次没有读取任何内容。',
-  'state.failure.malformed-answer': '工作区返回了本面板无法识别的数据格式，因此没有展示内容。',
-  'state.failure.unknown': '刚才无法读取这个工作区；为避免猜测，本次没有展示内容。',
-  'empty.no-harness': '未检测到工作区 harness',
-  'empty.no-harness-hint': '此工作区未声明 {HARNESS_DIR}，因此没有可读取的内容。',
-  'state.pick.pending': '正在提交选择…',
-  'state.pick.selected': '已绑定 {workflowId}',
-  'state.pick.failed': '选择失败：{reason}',
+  'shell.loading': '正在加载晨星工作台…',
+  'shell.ready': '晨星工作台已就绪',
+  'shell.unavailable.heading': '暂时无法加载晨星工作台',
+  'shell.unavailable.hint': '在仓库的 harness 根目录运行以下命令，或重试以重新连接：',
+  'shell.unavailable.retry': '重试',
+  'shell.unavailable.popout': '在新标签页打开完整页面',
+  'shell.unavailable.no-harness': '此工作区未检测到 harness。',
+  'shell.unavailable.invalid-origin': '无法确认当前页面的来源，因此没有加载工作台。',
+  'shell.unavailable.malformed-answer': '宿主返回了无法识别的加载结果。',
+  'shell.unavailable.start-failed': '工作台服务启动失败。',
 }
 
 /** en dictionary (the host's fallback locale). */
 export const en: LocaleDictOf<'mstar-panel'> = {
   'view.mstar-workflow': 'Morning Star Workflow',
   'guide.description': 'See the workspace state, plans and iteration progress',
-  'empty.waiting': 'Waiting for the workspace snapshot…',
-  'empty.loading': 'Reading this workspace’s snapshot…',
-  'state.failure.heading': 'Could not read just now',
-  'state.failure.session-absent': 'This session is not running yet, so there is no workspace to read.',
-  'state.failure.session-cwd-absent': 'This session has no workspace directory yet, so there is nothing to read; open a session inside a repository and the data appears.',
-  'state.failure.session-inspect-failed': 'This session’s workspace could not be inspected, so nothing is shown — and no value is guessed.',
-  'state.failure.cwd-mismatch': 'The panel and the session disagree about the workspace, so nothing was read.',
-  'state.failure.malformed-answer': 'The workspace answered in a shape this panel cannot read, so nothing is shown.',
-  'state.failure.unknown': 'This workspace could not be read just now; nothing is shown rather than a guessed value.',
-  'empty.no-harness': 'No workspace harness detected',
-  'empty.no-harness-hint': 'This workspace declares no {HARNESS_DIR}, so there is nothing to read.',
-  'state.pick.pending': 'Committing your pick…',
-  'state.pick.selected': 'Bound to {workflowId}',
-  'state.pick.failed': 'Pick failed: {reason}',
+  'shell.loading': 'Loading the Morning Star workbench…',
+  'shell.ready': 'Morning Star workbench ready',
+  'shell.unavailable.heading': 'Could not load the Morning Star workbench',
+  'shell.unavailable.hint': 'Run the command below from the workspace harness root, or retry to reconnect:',
+  'shell.unavailable.retry': 'Retry',
+  'shell.unavailable.popout': 'Open the full page in a new tab',
+  'shell.unavailable.no-harness': 'No workspace harness was detected.',
+  'shell.unavailable.invalid-origin': 'The current page origin could not be verified, so the workbench was not loaded.',
+  'shell.unavailable.malformed-answer': 'The host answered in a shape this shell cannot read.',
+  'shell.unavailable.start-failed': 'The workbench server failed to start.',
 }

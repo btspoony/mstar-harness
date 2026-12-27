@@ -167,12 +167,18 @@ surface). The body + its chip title register as keyed seats under the same
 id (`sidebar.right.pane.tab` + `sidebar.right.pane.tab.title`; the chip is
 the glyph + the title captured at open — it does not follow a mid-session
 locale switch), and a docked body renders NOTHING while `tab.visible ===
-false` (collapsed column or another pane tab active). The tab renders the
-**control-root `store.db`**, not the latest catalog anchor row: the panel's
-browser half reads the session digest from `/api/mstar/panelSnapshot`
-(`connection.rpc.call('/api', 'mstar/panelSnapshot', { args: { sessionId, cwd } })`)
-and one engine `DashboardView` per screen from `/api/mstar/dashboardView`, and
-renders the answer or an explicit unavailable reason.
+false` (collapsed column or another pane tab active). The body renders a thin
+iframe shell rather than reading panel data itself: it asks the host's
+`mstar/viewMount` typert endpoint
+(`connection.rpc.call('/api', 'mstar/viewMount', { args: { sessionId, cwd, origin, theme, lang } })`)
+to start or reuse an embedded `mstar view serve --embed=sidebar` workbench for
+the session workspace and returns its URL, then loads that URL in an iframe
+with the host theme and locale passed through the query (`theme`, `lang`). A
+pop-out link opens the same workbench full-page (`?full=1`). When the host
+refuses or the workbench is unreachable — no `.mstar` harness, invalid frame
+origin, failed start, transport error or timeout — the shell renders an
+explicit unavailable card with the reason, actionable recovery guidance and a
+retry button.
 
 Build step: `bun run
 build-client` (`packages/dsh/scripts/build-client-bundle.ts` — closure-factory CJS,

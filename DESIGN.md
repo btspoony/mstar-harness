@@ -1,7 +1,7 @@
 ---
 version: 1.0.0
 name: "Morning Star Unified Design System"
-description: "One design system for the Morning Star harness: the standalone dashboard and the DeepSeek Harness panel render the same tokens, type ramp, density and status treatments. One name set, two value sets — light and dark are declared under the same names, never as a second file."
+description: "One design system for the Morning Star harness: the unified mstar view workbench and the DeepSeek Harness panel render the same tokens, type ramp, density and status treatments. One name set, two value sets — light and dark are declared under the same names, never as a second file."
 
 colors:
   # Surface roles. bg-canvas is the page ground; bg-surface is a panel or table;
@@ -85,27 +85,26 @@ rounded:
 
 # Morning Star Unified Design System
 
-> **This file summarizes `packages/ui/design-system/`; it is not a second source.**
+> **This file summarizes `design-system/`; it is not a second source.**
 > The prototype (`design-system/prototype.html`) is the design. The fixture
 > (`design-system/snapshot.json`) is the machine-readable part of it, derived by
 > `design-system/snapshot.ts`. This document states in prose what those two establish, and the
 > decisions taken where the prototype is silent.
 >
 > Keep them in step, in this order: **change the prototype → run
-> `bun run --cwd packages/ui snapshot:write` → bring this file in line.**
-> `check:snapshot` fails when the fixture lags the prototype. **Nothing fails when this file
-> lags both** — that direction is a review obligation, and the reason this note exists.
+> `bun run design-system:snapshot:write` → bring this file in line.**
+> `bun run design-system:snapshot:check` fails when the fixture lags the prototype. **Nothing
+> fails when this file lags both** — that direction is a review obligation, and the reason
+> this note exists.
 
-One product, one implementation, two hosts. This document is the **single token
-authority** for both the standalone dashboard (`mstar dashboard`) and the DeepSeek
-Harness panel. `packages/ui/src/styles/tokens.css` is its only CSS implementation and
-`packages/ui/src/styles/base.css` its only element layer; a token that exists in one and
-not the other is a defect, and `packages/ui/src/styles/tokens.test.ts` fails on it.
+One product, one implementation. This document is the **single token authority** for the
+unified `mstar view` workbench, whether served standalone or embedded in the DeepSeek
+Harness panel. `design-system/tokens.css` is its only CSS implementation.
 
 The register is a **restrained developer tool** — the company of Linear, Vercel and
 Raycast internals. Compact rows, strong typographic hierarchy, almost no decoration,
 tables and lists doing the work, colour reserved for status. Not a marketing page and not
-a spacious card dashboard.
+a spacious card layout.
 
 ## One name set, two value sets
 
@@ -113,18 +112,18 @@ The light values are the frontmatter above. The dark values live **in the same f
 `tokens.css` declares the same names in a `[data-ms-theme="dark"]` block — and there is
 deliberately **no `DESIGN.dark.md`**. Two files would let the two value sets drift apart
 name by name, which is exactly the failure this system exists to prevent; the parity
-guarantee is a test (`dark redeclares exactly the colour roles and no non-colour token`)
-instead of a convention two files must remember.
+requirement is that the dark block redeclares exactly the colour roles and no non-colour
+token, instead of a convention two files must remember.
 
 The scheme reaches the tree as an **attribute, never a media query**. A host sets
-`data-ms-theme="light|dark"` on the product wrapper from whatever it resolved — the dsh
-host passes its own `ctx.theme`, the dashboard passes its stored preference or the OS
-preference. There is no `"system"` value and no `prefers-color-scheme` rule anywhere in
-the package: a component never asks which theme it is in, and a host that offers "follow
-the OS" resolves it itself before setting the attribute.
+`data-ms-theme="light|dark"` on the product wrapper from whatever it resolved — the view
+workbench resolves its stored preference or the OS preference, and an embedding host
+passes its own resolved scheme. There is no `"system"` value and no `prefers-color-scheme`
+rule in `design-system/tokens.css`: a component never asks which theme it is in, and a host
+that offers "follow the OS" resolves it itself before setting the attribute.
 
 No `--ms-*` value may alias a host token (`--dsw-*` or any other). The token sheet is the
-same file in both builds; the only thing that differs is who computed the attribute.
+same file for every host; the only thing that differs is who computed the attribute.
 
 ## Colour roles
 
@@ -235,10 +234,8 @@ value or adding a tone means re-checking the gaps, not just the hue.
 
 The tone values are the prototype's, verbatim. Under those values some adjacent pairs sit
 below the 3.0 L\* floor of Rule 1; the floor is kept for every other pair, and the pairs the
-prototype puts below it are recorded per scheme in `tokens.test.ts` with the value they
-actually have. A pair is never allowed to get worse than its record, and a recorded pair that
-stops being crowded fails the test as a stale record. `tokens.test.ts` enforces the floor and
-asserts this document quotes the same number.
+prototype puts below it are recorded per scheme in the table below with the value they
+actually have. A pair is never allowed to get worse than its record.
 
 | Tone | Light | L\* | Dark | L\* |
 | --- | --- | ---: | --- | ---: |
@@ -267,13 +264,13 @@ The trade is deliberate: the prototype is the acceptance criterion for this inte
 its colours win where the two disagree. The reader's channel for the listed pairs is **hue**
 — `purple` is the only violet in the set, and the status word is always spelled out beside
 the dot — never lightness alone. Anyone changing a tone value has to update this table and
-the test record in the same change.
+the recorded exceptions in the same change.
 
 ### Rule 2 — forced colors
 
 In forced-colors mode every background is replaced by the system palette and five coloured
-dots become five identical dots. `base.css` restores the second channel by giving each tone
-a distinct **shape** under `@media (forced-colors: active)`:
+dots become five identical dots. The view stylesheet restores the second channel by giving
+each tone a distinct **shape** under `@media (forced-colors: active)`:
 
 | Tone | Shape |
 | --- | --- |
@@ -309,43 +306,38 @@ nothing", and a dash with a reason means "not known".
 
 **Product layout responds to the width a view is given, never to the viewport.** The
 viewport describes the window chrome; a screen describes its column. Every page body and
-every host pane declares `container: pane / inline-size` (the `.ms-container` hook in
-`base.css`), and components write `@container (…)` against it — **unnamed**.
+every host pane declares `container-type: inline-size`, and components write
+`@container (…)` against it — **unnamed**.
 
 The name is deliberately absent from the query. A CSS-module bundler rewrites a named
 query's prelude into a per-module hash (`@container pane_8f31a`), while the single
 declaration stays in the global sheet as `pane`; nothing then matches and every narrow rule
 in the product is silently dead. That is not a hypothetical: it is why the 400–900px pane
-rendered the wide layout squeezed through two review rounds. `build-web.test.ts` asserts the
-emitted artifact contains no named container query, and the component-layer test asserts no
-module writes one.
+rendered the wide layout squeezed through two review rounds. The unified view stylesheet
+writes only unnamed `@container (…)` queries.
 
 A container query condition cannot read a custom property, so the breakpoints are
 **documented constants**, stated here and written literally in `tokens.css` and in the
-rules that use them. The token contract test proves the two lists agree.
+rules that use them.
 
 | Constant | Value | What changes below it |
 | --- | --- | --- |
-| `reflow-2col` | **900px** | Two-column detail compositions fold to one column; the overview's `1.85fr : 1fr` grid folds into the sidebar's single run, and the wide-only list columns (the milestone) appear above it |
+| `reflow-2col` | **900px** | Two-column detail compositions fold to one column (`.ev-pair`, `.evid-grid`, and the `doc-p1`/`doc-p2`/`compare` `.proto-grid-surface` layouts) and `.doc-toc` hides |
 | `reflow-table` | **620px** | Table columns collapse into a two-line row: primary cell on line 1, secondary facts as inline meta on line 2. Filters wrap to full-width fields |
 | `reflow-stack` | **480px** | Chrome stacks, navigation wraps, panel heads stack |
 | `table-floor` | **300px** | Below this a table scrolls inside its own labelled container, never the page |
 | `chart-floor` | **220px** | Below this the chart is omitted; its tabular alternative stands alone |
 
-- The dashboard's product area is the 1440px case; the dsh right Sidebar is the same
+- The view workbench's product area is the 1440px case; the dsh right Sidebar is the same
   components at **720px** (its push default) and **400px** (dragged narrow). Same tree,
   different container, no second implementation.
-- **The pane's head band is inset, and shared.** `.ms-pane-head` is the surface + closing
-  hairline (`prototype.html:482`) plus the prototype's nav inset `padding-inline: 12px`
-  (`prototype.html:487`). The dsh pane inherits both. The dashboard's window header mounts the
-  same class and overrides the padding with its own 20px gutter — the prototype's window header
-  is `0 20px` while its pane nav is `0 12px`, so neither host invents its edge. The host's own
-  tab strip stays the pane's top edge; the band starts below it.
 
-- The standalone dashboard and the dsh host share **three collaboration destinations**:
-  `Overview`, `Issues`, and `Milestones` (plus the `IssueDetail` record view). Execution
-  views (`Runtime`, `Workflows`, `WorkflowDetail`, `Iterations`, `IterationDetail`, and
-  `Focus`) are retired and removed from the prototype, navigation bars, and `@mstar-harness/ui`.
+- The `mstar view` workbench and the dsh host share **two read-only collaboration panels**:
+  `Issues` and `Milestones`, backed by `/api/issues`, `/api/issues/<id>`, and
+  `/api/milestones` (issue detail loads inline through `/api/issues/<id>`). The engine
+  `overview` and `issue-flow` reads are engine API reads, not `mstar view` serve routes.
+  Execution views (`Runtime`, `Workflows`, `WorkflowDetail`, `Iterations`, `IterationDetail`,
+  and `Focus`) are retired and removed from the prototype and navigation bars.
 
 ### Narrow list treatment (the prototype is silent here)
 
@@ -427,16 +419,19 @@ a squeezed head set a two-glyph title as one glyph per line (measured: a 30.4px,
   the floor, 360px at 400px, 580px at 620px), the smallest title box is still a readable
   measure; the gate asserts a floor of 120px on it.
 
-- **The Overview has two forms, and the wide one is two columns.** Above 900px of container it
-  is the prototype's grid, `minmax(0, 1.85fr) minmax(0, 1fr)` (`prototype.html:317-318`, measured
-  898/486 at a 1400px content width): the issue-flow trend on the left, open residual issues
-  then milestones on the right. Below the floor it is the sidebar's single run in the same
-  reading order, where each card is full width (694px in the prototype's 720px shell; 680px in
-  the product's, after its own 20px gutters).
+- **The prototype's Overview is two columns above 900px; the product does not render it.** Above
+  900px of container the prototype's Overview screen uses `minmax(0, 1.85fr) minmax(0, 1fr)`
+  (`prototype.html:317-318`, measured 898/486 at a 1400px content width): the issue-flow trend
+  on the left, open residual issues then milestones on the right. Below the floor it is the
+  sidebar's single run in the same reading order, where each card is full width (694px in the
+  prototype's 720px shell; 680px in the product's, after its own 20px gutters). The current
+  `mstar view` serves only the `Issues` and `Milestones` collaboration panels; the engine
+  `overview` and `issue-flow` reads are engine API reads, not serve routes, so the Overview
+  rules below describe the prototype and the engine read, not a live screen.
   Reading the sidebar presentation alone is how this became one column: the prototype folds
   nothing, and its narrow form is a different *presentation*, not a breakpoint of the same one.
 
-- **The trend is the read's, and it degrades through the shared arms.** The issue-flow card draws
+- **The trend is the read's, and it degrades through the shared arms.** The prototype's issue-flow card draws
   two cumulative step lines from `overview.issueFlow` — captured solid, retired dashed, so
   greyscale keeps the distinction — with first/middle/last date labels, the legend's two open
   counts, and the dated-history gap note. Nothing is recomputed in the view layer. Fewer than
@@ -457,46 +452,28 @@ a squeezed head set a two-glyph title as one glyph per line (measured: a 30.4px,
 
 ## Where the component styles come from
 
-The product's component styles are **the approved prototype's own stylesheet**, generated
-into `packages/ui/src/styles/product.css` and shipped whole. Generation does two mechanical
-things and changes no value: every selector is scoped under `.ms-container` so the sheet
-cannot leak into a host that reuses a class name, and the container queries lose their name
-(Bundler renaming makes a named query dead — see § Container width). The token blocks and
-the `html`/`body` resets are **excluded**, because the package owns those in `tokens.css`
-and `base.css`; shipping a second copy breaks the page.
+The unified `mstar view` consumes `design-system/tokens.css` and assembles it ahead of
+`packages/cli/web-view/styles.css` at build time. The view stylesheet supplies its own
+component rules over those tokens with its own class vocabulary (`collab-*`, `issue-*`,
+`milestone-*`, `table-wrap`, `sdot`/`status` tones, `evid-*`, `dock-*`, `sheet-panel`),
+not the prototype's selectors.
 
-This is the design decision, not a shortcut. Hand-translating the prototype screen by screen
-produced three rounds of "close but not the same": column widths that were plausible rather
-than the declared ones, a second line as a spanning row, a title one step too large. The
-sheet is the only artefact that cannot drift from itself, so the implementation renders the
-prototype's own class names (`.panel`, `.panel-head`, `.table`, `.table-wrap`, `colgroup`,
-`.row-meta`, `.status tone-*`, `.nav-btn`, `.filters`, `.filter-field`, `.search`,
-`.res-*`, `.chart-*`) against it.
-
-Consequence for edits: a surface is changed by changing the prototype and regenerating the
-sheet, not by adding a rule here. When a product-only surface has no prototype counterpart
-(the absence block, the pager, the generic `.row`), `base.css` carries a minimal rule in the
-prototype's own vocabulary and says so.
+Consequence for edits: a shared surface is changed by changing the prototype first, then the
+token sheet and the view stylesheet — not by adding a competing design source.
 
 ## Token surface and how to change it
 
-The `--ms-*` custom properties are the whole contract; `packages/ui/src/index.ts` exports
-the scheme attribute, the tone vocabulary and the container name so no host re-types a
-string.
+The `--ms-*` custom properties are the whole contract; `design-system/tokens.css` declares
+them and the unified `mstar view` consumes them.
 
-Adding, renaming or removing a token is a **four-part change**, because each part is a
-check the others cannot make:
+Adding, renaming or removing a token is a **three-part change**:
 
 1. `DESIGN.md` frontmatter (this document is the authority) — `colors` / `typography` /
    `spacing` / `rounded`.
-2. `packages/ui/src/styles/tokens.css` — the same name in `:root` and, if it is a colour,
-   in `[data-ms-theme="dark"]` under the same name.
-3. A consumer, or an entry in `CONSUMED_BY_LATER_TASK` in `tokens.test.ts` naming the task
-   that will consume it. A token nobody consumes and nobody claims is deleted, not kept
-   "for later".
-4. `bun test packages/ui` — parity, consumption, **the Rule 1 tone-gap guard**, no bare
-   colour literal, no `prefers-color-scheme`, the forced-colors block, and `DESIGN.md` ↔
-   `tokens.css` name-set equality.
+2. `design-system/tokens.css` — the same name in `:root` and, if it is a colour, in
+   `[data-ms-theme="dark"]` under the same name.
+3. The consumer in the unified `mstar view` stylesheet. A token nobody consumes is deleted,
+   not kept "for later".
 
 ## Predecessors — what this supersedes
 

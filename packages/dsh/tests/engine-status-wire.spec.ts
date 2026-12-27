@@ -1,34 +1,23 @@
 /**
- * Wire-address parity spec for the panel's channels: the host registers ONE
+ * Wire-address parity spec for the sidebar's channels: the host registers ONE
  * endpoint descriptor per method and the browser half calls the same address.
- * Both halves previously declared their own literals (`MSTAR_*_NAMESPACE` on the
- * host, `'mstar/engineStatus'` in the client) and each spec pinned only its own
- * copy — so renaming either side kept both suites green while the panel
- * silently degraded to `transport-error`.
  *
  * Covered: the literals live in exactly one module, each descriptor's endpoint
  * path is composed from them, and the client calls exactly that path on exactly
  * that channel (asserted through the real `connection.rpc.call` arguments, not
  * against a re-declared constant).
  *
- * The READ channel is `mstar/panelSnapshot` (its own spec:
- * `panel-snapshot-endpoint.spec.ts`); what remains in the `mstar` gateway
- * contribution is the picker's durable WRITE, pinned below.
+ * see packages/dsh/src/engine-status-wire.ts
  */
 import { describe, expect, it } from 'bun:test'
 import {
-  DASHBOARD_VIEW_ENDPOINT,
   ENGINE_STATUS_CHANNEL,
-  PANEL_SNAPSHOT_ENDPOINT,
-  MILESTONE_ADD_ENDPOINT,
-  MILESTONE_ASSIGN_ENDPOINT,
-  MILESTONE_REMOVE_ENDPOINT,
-  MILESTONE_UPDATE_ENDPOINT,
   SELECT_WORKFLOW_ENDPOINT,
+  VIEW_MOUNT_ENDPOINT,
 } from '../src/engine-status-wire.ts'
 import { mstarEngineStatusContribution } from '../src/engine-status-endpoint.ts'
-import { MstarPanelSnapshotClient } from '../src/client/panel/panel-snapshot-client.ts'
-import { stubGateway } from './gateway-stub.ts'
+import { requestViewMount } from '../src/client/panel/view-mount-client.ts'
+import { gatewayOk, stubGateway } from './gateway-stub.ts'
 
 /** Every endpoint path the package's one host contribution declares. */
 function contributedEndpoints(): string[] {
@@ -36,27 +25,25 @@ function contributedEndpoints(): string[] {
 }
 
 describe('panel wire addresses — one declaration, both halves', () => {
-  it('the host contribution serves the picker write, the store-backed read, the per-view read and the milestone writes', () => {
-    expect(contributedEndpoints()).toEqual([
-      SELECT_WORKFLOW_ENDPOINT,
-      PANEL_SNAPSHOT_ENDPOINT,
-      DASHBOARD_VIEW_ENDPOINT,
-      MILESTONE_ADD_ENDPOINT,
-      MILESTONE_UPDATE_ENDPOINT,
-      MILESTONE_ASSIGN_ENDPOINT,
-      MILESTONE_REMOVE_ENDPOINT,
-    ])
+  it('the host contribution serves the picker write and the sidebar view mount', () => {
+    expect(contributedEndpoints()).toEqual([SELECT_WORKFLOW_ENDPOINT, VIEW_MOUNT_ENDPOINT])
   })
 
-  it('the snapshot client calls the shared panelSnapshot and dashboardView literals on the host /api channel', async () => {
-    const gateway = stubGateway()
-    const client = new MstarPanelSnapshotClient(gateway.connection)
-    await client.readDigest({ sessionId: 's-wire', cwd: '/proj' })
-    await client.readView({ sessionId: 's-wire', cwd: '/proj', view: 'overview' })
-    expect(gateway.calls).toHaveLength(2)
+  it('the sidebar client calls the shared viewMount literal on the host /api channel', async () => {
+    const gateway = stubGateway(gatewayOk({ status: 'ready', url: 'http://127.0.0.1:1234/?token=t' }))
+    const answer = await requestViewMount(gateway.connection, {
+      sessionId: 's-wire',
+      cwd: '/proj',
+      origin: 'http://127.0.0.1:3000',
+      theme: 'dark',
+      lang: 'zh',
+    })
+    expect(answer).toEqual({ status: 'ready', url: 'http://127.0.0.1:1234/?token=t' })
+    expect(gateway.calls).toHaveLength(1)
     expect(gateway.calls[0]!.channel).toBe(ENGINE_STATUS_CHANNEL)
-    expect(gateway.calls[0]!.endpoint).toBe(PANEL_SNAPSHOT_ENDPOINT)
-    expect(gateway.calls[1]!.channel).toBe(ENGINE_STATUS_CHANNEL)
-    expect(gateway.calls[1]!.endpoint).toBe(DASHBOARD_VIEW_ENDPOINT)
+    expect(gateway.calls[0]!.endpoint).toBe(VIEW_MOUNT_ENDPOINT)
+    expect(gateway.calls[0]!.payload).toEqual({
+      args: { sessionId: 's-wire', cwd: '/proj', origin: 'http://127.0.0.1:3000', theme: 'dark', lang: 'zh' },
+    })
   })
 })

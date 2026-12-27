@@ -4,7 +4,6 @@ import { refusalEnvelope, safeReceivedValue, admitCommandInput, isCoordinatorSea
 import {
   getCommandSchemas,
   spawnProcess,
-  startDashboard,
   startView,
   type CommandDefinition,
   type CommandSchemaDescriptor,
@@ -983,12 +982,6 @@ function cliEffects(services: Array<{ close(): Promise<void> }>, signal: AbortSi
     spawn: spawnProcess,
     writeStderr(message: string) {
       process.stderr.write(`${message}\n`);
-    },
-    async startDashboard(request) {
-      const running = await startDashboard(request);
-      const handle = { url: running.url, async close() { await running.close(); } };
-      services.push(handle);
-      return handle;
     },
     async startView(request) {
       const running = await startView(request);

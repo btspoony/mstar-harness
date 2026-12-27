@@ -54,7 +54,7 @@ Morning Star 6.0 是一款面向已支持 AI 编程工具的确定性多代理�
 | **Qoder** | ✅ | ✅ | ✅ CLI Hooks | 🔧 外部渠道 | — |
 | **Claude Code** | 🔧 手动配置 | 🧪 待实测 | — | 🔧 外部渠道 | — |
 
-图例：✅ 原生内置 · 🔧 需初始化 / 手动配置 / 外部 `orche` 渠道（见下表） · 🧪 待实测 · — 共享本地 Dashboard 与 CI 兜底。
+图例：✅ 原生内置 · 🔧 需初始化 / 手动配置 / 外部 `orche` 渠道（见下表） · 🧪 待实测 · — 共享 `mstar view` 工作台与 CI 兜底。
 
 ### 跨会话 `orche` 渠道
 
@@ -194,9 +194,9 @@ mstar-harness harness config --scope global --process-lang zh
 
 优先级链、`harness paths` 输出和写入安全规则见 [`docs/commands.md#process-language-configuration-mstar-harness-config`](docs/commands.md#process-language-configuration-mstar-harness-config)。
 
-## 计划看板、多模式 Issues 与本地 Dashboard
+## 计划看板、多模式 Issues 与本地工作台
 
-辅助跟踪机制与 `orche` 及 Goal/Checkpoints/Verification 协同运行：`planboard.md` 维护短期优先级指针，仓库级 Issues 与里程碑协同支持 `local`、`mirror`（可选 Linear 同步）与 `remote` 三种模式。运行 `mstar-harness dashboard` 并打开输出的 `127.0.0.1` `data.url`，即可查看 Overview、Issues 与 Milestones（[`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)）。
+辅助跟踪机制与 `orche` 及 Goal/Checkpoints/Verification 协同运行：`planboard.md` 维护短期优先级指针，仓库级 Issues 与里程碑协同支持 `local`、`mirror`（可选 Linear 同步）与 `remote` 三种模式。运行 `mstar-harness view serve` 并打开输出的 `127.0.0.1` URL，即可查看工作台与只读协作视图（Issues 与 Milestones）（[`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)）。
 
 ## 命令行、MCP 与 CI Lint
 

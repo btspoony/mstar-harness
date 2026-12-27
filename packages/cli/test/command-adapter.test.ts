@@ -75,7 +75,6 @@ function context(): InvocationContext {
     effects: {
       async readInput() { return ""; },
       async spawn() { throw new Error("unused"); },
-      async startDashboard() { throw new Error("unused"); },
       async startView() { throw new Error("unused"); },
       async openBrowser() { throw new Error("unused"); },
     },
@@ -1700,8 +1699,8 @@ describe("owning-skill pointer renderings", () => {
   });
 
   test("an unmapped command's CLI help has no Skill: line", () => {
-    const definition = getCommandDefinitions().find((candidate) => candidate.id === "dashboard");
-    if (definition === undefined) throw new Error("dashboard definition missing");
+    const definition = getCommandDefinitions().find((candidate) => candidate.id === "doctor");
+    if (definition === undefined) throw new Error("doctor definition missing");
     expect(renderCommandContract(definition, "cli")).not.toContain("Skill:");
   });
 
@@ -1848,7 +1847,6 @@ test("registry exposes schema descriptors for supported operations", async () =>
     effects: {
       async readInput() { return ""; },
       async spawn() { return { exitCode: 0, signal: null, stdout: "", stderr: "" }; },
-      async startDashboard() { throw new Error("unused"); },
       async startView() { throw new Error("unused"); },
       async openBrowser() { throw new Error("unused"); },
     },

@@ -6,7 +6,6 @@ import { owningSkillFor } from "./owning-skills.js";
 // per the skill table, or surfaces with no documented owner. A new family must
 // be named here or given a table entry — never an invented default.
 const NO_SINGLE_OWNER_FAMILIES = [
-  "dashboard",
   "doctor",
 ] as const;
 
@@ -15,7 +14,6 @@ const NO_SINGLE_OWNER_FAMILIES = [
 // this list — silence is always a decision, never an oversight.
 const NO_OWNER_COMMANDS: Readonly<Record<string, string>> = {
   // no documented owner
-  dashboard: "read-only loopback surface; its help owns the flags",
   doctor: "host environment probe; no topical skill owns its output",
   migrate: "standalone file-staging migrate is retired; execution state is never imported",
   // retired verb: never publishes a pointer

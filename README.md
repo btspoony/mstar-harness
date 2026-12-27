@@ -53,7 +53,7 @@ Install through each host's native plugin manager, or run `@mstar-harness/cli in
 | **Qoder** | ✅ | ✅ | ✅ CLI hooks | 🔧 External | — |
 | **Claude Code** | 🔧 Manual | 🧪 Pending | — | 🔧 External | — |
 
-Legend: ✅ built-in/native · 🔧 setup/CLI/external `orche` channel (table below) · 🧪 pending verification · — shared Local Dashboard & CI backstop.
+Legend: ✅ built-in/native · 🔧 setup/CLI/external `orche` channel (table below) · 🧪 pending verification · — shared `mstar view` workbench & CI backstop.
 
 ### Cross-Session `orche` Channels
 
@@ -193,9 +193,9 @@ mstar-harness harness config --scope global --process-lang zh
 
 Read [`docs/commands.md#process-language-configuration-mstar-harness-config`](docs/commands.md#process-language-configuration-mstar-harness-config) for the precedence chain, `harness paths` output, and write safety rules.
 
-## Planning, Issues & Dashboard
+## Planning, Issues & Views
 
-Supporting tracking runs alongside `orche` and Goal/Checkpoints/Verification: `planboard.md` holds short-term priority pointers, and repository-scoped Issues support `local`, `mirror` (with optional Linear sync), and `remote` modes alongside milestones. Run `mstar-harness dashboard` and open the printed `data.url` on `127.0.0.1` for Overview, Issues, and Milestones ([`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)).
+Supporting tracking runs alongside `orche` and Goal/Checkpoints/Verification: `planboard.md` holds short-term priority pointers, and repository-scoped Issues support `local`, `mirror` (with optional Linear sync), and `remote` modes alongside milestones. Run `mstar-harness view serve` and open the printed URL on `127.0.0.1` for the workbench and read-only collaboration views (Issues and Milestones) ([`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)).
 
 ## CLI, MCP & CI Lint
 

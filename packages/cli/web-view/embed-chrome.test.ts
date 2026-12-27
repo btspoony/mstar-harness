@@ -22,7 +22,7 @@ import {
 import type { AppState, PacketItem } from "./types";
 
 const webViewDir = import.meta.dir;
-const tokensPath = path.resolve(webViewDir, "../../ui/src/styles/tokens.css");
+const tokensPath = path.resolve(webViewDir, "../../../design-system/tokens.css");
 const globalScope = globalThis as unknown as { document?: unknown };
 const originalDocument = globalScope.document;
 

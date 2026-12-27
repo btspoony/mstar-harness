@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 const webViewDir = import.meta.dir;
-const tokensPath = path.resolve(webViewDir, "../../ui/src/styles/tokens.css");
+const tokensPath = path.resolve(webViewDir, "../../../design-system/tokens.css");
 
 function makeManifest(patch: Partial<ArtifactManifest> = {}): ArtifactManifest {
   return {

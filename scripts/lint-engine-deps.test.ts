@@ -132,7 +132,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         "packages/engine/src/kernel/escape-cli.ts": 'export async function load() { return import("../../../cli/src/index.js"); }\n',
         "packages/engine/src/kernel/escape-pkg.ts": 'import { c } from "@mstar-harness/commands"; export const b = c;\n',
         "packages/engine/src/domains/issue/escape.ts": 'import { cli } from "../../../cli/src/index.js"; export const d = cli;\n',
-        "packages/engine/src/application/escape.ts": 'import { ui } from "@mstar-harness/ui"; export const e = ui;\n',
+        "packages/engine/src/application/escape.ts": 'import { omp } from "@mstar-harness/omp"; export const e = omp;\n',
         "packages/engine/src/legacy-escape.ts": 'import { x } from "../../commands/src/index.js"; export const f = x;\n',
         "packages/commands/src/index.ts": "export const cmd = 1;\n",
         "packages/cli/src/index.ts": "export const cli = 1;\n",
@@ -150,7 +150,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
 
         const engineOutward = report.violations.filter((v) => v.kind === "engine-outward-import");
         expect(engineOutward.map((v) => [v.file, v.specifier]).sort()).toEqual([
-          ["application/escape.ts", "@mstar-harness/ui"],
+          ["application/escape.ts", "@mstar-harness/omp"],
           ["domains/issue/escape.ts", "../../../cli/src/index.js"],
           ["legacy-escape.ts", "../../commands/src/index.js"],
         ]);
@@ -363,7 +363,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
     withTempRepo(
       {
         "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
-        "packages/ui/src/view.ts": 'import type { core } from "@mstar-harness/engine"; export type C = typeof core;\n',
+        "packages/omp/src/view.ts": 'import type { core } from "@mstar-harness/engine"; export type C = typeof core;\n',
         "packages/dsh/src/gates/seams.ts": 'import { s } from "@mstar-harness/engine/src/audit"; export { s };\n',
         "scripts/dsh-contract-lint.ts": 'import { core } from "../packages/engine/src/index.ts"; export { core };\n',
       },
@@ -377,7 +377,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
             .sort(),
         ).toEqual([
           "packages/dsh/src/gates/seams.ts",
-          "packages/ui/src/view.ts",
+          "packages/omp/src/view.ts",
           "scripts/dsh-contract-lint.ts",
         ]);
       },
@@ -392,19 +392,19 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
           'import { core } from "../src/index.js"; export const c = core;\n',
         "packages/engine/src/application/issue.test.ts":
           'import { core } from "../index.js"; export const c = core;\n',
-        "packages/ui/src/view.ts": 'import { core } from "../../engine/src/index.js"; export const v = core;\n',
+        "packages/omp/src/view.ts": 'import { core } from "../../engine/src/index.js"; export const v = core;\n',
       },
       (root) => {
         const report = analyzeEngineDeps(root);
         expect(report.rootBarrelImports.map((r) => r.file)).toEqual([
           "packages/engine/src/application/issue.test.ts",
           "packages/engine/test/domain-isolation.test.ts",
-          "packages/ui/src/view.ts",
+          "packages/omp/src/view.ts",
         ]);
         expect(report.violations.filter((v) => v.kind === "root-barrel-import").map((v) => v.file)).toEqual([
           "packages/engine/src/application/issue.test.ts",
           "packages/engine/test/domain-isolation.test.ts",
-          "packages/ui/src/view.ts",
+          "packages/omp/src/view.ts",
         ]);
         expect(report.engineFileCount).toBe(1);
       },

@@ -2,7 +2,7 @@
 
 ## Scope
 
-This page describes the current operational-risk classification for canonical commands: the three declared tiers, the read-tier ceremony-free contract, reversible-local-write receipt surfaces, destructive-or-privileged gate metadata, selector proof obligations, and checker behavior. It includes the dashboard service classification. Engine authorization guards, CAS and transaction boundaries remain the enforcement authority and are not restated here; review-seat selection and general envelope navigation are separate contracts in [agent-navigation.md](agent-navigation.md).
+This page describes the current operational-risk classification for canonical commands: the three declared tiers, the read-tier ceremony-free contract, reversible-local-write receipt surfaces, destructive-or-privileged gate metadata, selector proof obligations, and checker behavior. It includes the `view.serve` service classification. Engine authorization guards, CAS and transaction boundaries remain the enforcement authority and are not restated here; review-seat selection and general envelope navigation are separate contracts in [agent-navigation.md](agent-navigation.md).
 
 ## Current state
 
@@ -31,7 +31,7 @@ The tier is **declared per command**, not inferred from `effects`: an effect lis
 - An optional `expect` with no token kind or `tokenKind: "none"` is allowed.
 - A read that declares a `write` or `service` effect is refused; `process` is deliberately allowed because a read-only spawn such as a secret scan is still a read.
 
-The dashboard command is the explicit service case. `packages/commands/src/families/dashboard.ts` declares `effects: ["service"]` and starts a loopback listener whose lifetime is the host connection, exposing read views plus one bounded milestone write route with revision CAS. That combination is not a read. In `packages/commands/src/gate-registry.ts` the `dashboard` record is classified `destructive-or-privileged` (in `ELEVATED`, because it is a service listener rather than a file writer) with owner `ops-engineer`, a trigger naming the listener and bounded milestone write route, a protected risk naming the long-lived local service that accepts state writes after the operator believed the dashboard was read-only, recovery registration `dashboard.harness-unavailable` (the shared guard specified in [refusal-recovery.md](refusal-recovery.md)), and a test selector in `packages/commands/src/families/dashboard.test.ts` whose test initializes a real Git checkout with no `.mstar` and no `--harness` and proves the refusal happens before a listener starts. The kernel read validator rejects any future read declaring a `write` or `service` effect, so a service surface cannot be silently reclassified as read by adding a token or by omitting `effects`.
+The `view.serve` command is the explicit service case. `packages/commands/src/families/view.ts` declares `effects: ["service"]` and starts a workbench listener whose lifetime is the host connection, exposing packet review, owner-decision append and read-only collaboration routes. That combination is not a read. In `packages/commands/src/gate-registry.ts` the `view.serve` record is classified `destructive-or-privileged` (in `ELEVATED`, because it is a service listener rather than a file writer) with owner `ops-engineer`, a trigger naming the listener and owner-decision append route, a protected risk naming the long-lived local service that appends owner decisions after the operator believed the workbench was read-only or narrowed to another target, recovery registration `view.harness-unavailable` (the shared guard specified in [refusal-recovery.md](refusal-recovery.md)), and a test selector in `packages/commands/test/view.test.ts` whose test proves the refusal happens before any effect starts. The kernel read validator rejects any future read declaring a `write` or `service` effect, so a service surface cannot be silently reclassified as read by adding a token or by omitting `effects`.
 
 ### Receipt tier and elevated gate metadata
 
@@ -74,7 +74,7 @@ Full-surface outcome classification in `packages/commands/src/navigation-coverag
 - An elevated gate's recovery id is registered in the refusal-recovery registry and carries no second copy of argv.
 - A selected test must exist, be declared under that exact name, and assert the gate's recovery code in its own bounded body; comments and unrelated tests never prove a gate.
 - Every recovery step is judged per step and must resolve to argv or a typed action; published argv uses only the allowed programs and passes the live CLI grammar.
-- A service or writing surface — including the dashboard listener with its bounded milestone write route — is never classified as read.
+- A service or writing surface — including the `view.serve` workbench listener and its owner-decision append route — is never classified as read.
 - Missing, blank, duplicate or unknown fields fail at catalogue construction; broken recovery joins and selector proofs fail the checker in CI.
 
 ## Where it lives
@@ -84,7 +84,7 @@ Full-surface outcome classification in `packages/commands/src/navigation-coverag
 | Tier vocabulary, record shapes, kernel validation, risk lookup | `packages/engine/src/kernel/gate-registry.ts` |
 | Canonical command risk data | `packages/commands/src/gate-registry.ts` |
 | Catalogue-load validation | `packages/commands/src/definitions.ts` |
-| Dashboard service declaration and refusal test | `packages/commands/src/families/dashboard.ts`, `packages/commands/src/families/dashboard.test.ts` |
+| Service declaration and refusal test | `packages/commands/src/families/view.ts`, `packages/commands/test/view.test.ts` |
 | Gate-registry checker and recovery shape check | `scripts/lint-gate-registry.ts` |
 | Recovery registry joined by elevated gates | `packages/engine/src/kernel/refusal-recovery.ts`, `packages/commands/src/refusal-recovery.ts` |
 | Kernel and live-registry tests | `packages/engine/src/kernel/gate-registry.test.ts`, `scripts/lint-gate-registry.test.ts` |

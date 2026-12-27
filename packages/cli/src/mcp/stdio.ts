@@ -50,7 +50,7 @@ const NULL_ROOT_BOOTSTRAP_COMMANDS = new Set(["harness.init"]);
  * Excluded on purpose, each because it derives something from a root:
  * - every command whose `harness` input or flag is its ROOT selector (the root
  *   is its own input, and admission requires it on an unpinned connection);
- * - commands that read `invocation.controlRoot` (`persist.*`, `dashboard`,
+ * - commands that read `invocation.controlRoot` (`persist.*`,
  *   `worktree.verify`, …) or derive an
  *   implicit harness path from the invocation workspace (harness.commands'
  *   `{REVIEW_DIR}`, `review.report-path`'s default review dir, `sdd.workspace`,

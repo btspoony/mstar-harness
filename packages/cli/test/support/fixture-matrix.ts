@@ -68,7 +68,6 @@ export function ctxOf(f: Fixture, opts: { sessionId?: string; cwd?: string; cont
     effects: {
       readInput: async () => "",
       spawn: opts.spawn ?? (async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" })),
-      startDashboard: async () => ({ url: "http://127.0.0.1:0/", close: async () => {} }) as never,
       startView: opts.startView ?? (async () => { throw new Error("unused"); }),
       openBrowser: async () => undefined,
     },
@@ -576,10 +575,6 @@ PROBES["doctor"] = {
 PROBES["host.plugin"] = {
   ok: async (f) => { const root = join(f.scratch, "plugin"); mkdirSync(root, { recursive: true }); writeFileSync(join(root, "plugin.json"), JSON.stringify({ "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: "fixture-plugin" })); return ok(run(f, "host.plugin", { root }, { cwd: f.root })); },
   refused: (f) => refused(run(f, "host.plugin", { root: join(f.scratch, "missing-plugin") }, { cwd: f.root })),
-};
-PROBES["dashboard"] = {
-  ok: (f) => ok(run(f, "dashboard", { harness: f.harness, port: 0 }, { cwd: f.root })),
-  refused: (f) => refused(run(f, "dashboard", {}, { cwd: f.scratch, controlRoot: null })),
 };
 PROBES["harness.report"] = {
   ok: (f) => ok(run(f, "harness.report", { title: "Fixture report" }, { cwd: f.root })),

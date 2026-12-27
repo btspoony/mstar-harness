@@ -47,7 +47,6 @@ function baseContext(cwd: string): InvocationContext {
     effects: {
       async readInput() { return ""; },
       async spawn() { throw new Error("unused"); },
-      async startDashboard() { throw new Error("unused"); },
       async startView() { throw new Error("unused"); },
       async openBrowser() { throw new Error("unused"); },
     },
@@ -530,8 +529,6 @@ describe("folded MCP command families", () => {
     expect(FAMILY_PURPOSE.audit).toContain("validate");
     expect(FAMILY_PURPOSE.harness).toContain("harness.config");
     expect(FAMILY_PURPOSE.doctor).toContain("auto-detected");
-    expect(FAMILY_PURPOSE.dashboard).not.toMatch(/read-only/i);
-    expect(FAMILY_PURPOSE.dashboard).toContain("milestone write");
   });
 
   test("store publishes no MCP tool or actions", async () => {

@@ -43,7 +43,6 @@ const CONSUMED: Record<string, readonly string[]> = {
 const UNUSED_EFFECTS: CommandEffects = {
   async readInput() { return ""; },
   async spawn() { throw new Error("issue contracts must not spawn a process"); },
-  async startDashboard() { throw new Error("unused"); },
   async startView() { throw new Error("unused"); },
   async openBrowser() { throw new Error("unused"); },
 };

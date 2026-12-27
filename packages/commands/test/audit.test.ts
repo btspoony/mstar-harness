@@ -52,7 +52,6 @@ function context(cwd: string, spawnOverride?: InvocationContext["effects"]["spaw
           return { exitCode: failure.status ?? 1, signal: failure.signal ?? null, stdout: String(failure.stdout ?? ""), stderr: String(failure.stderr ?? failure.message) };
         }
       },
-      async startDashboard() { throw new Error("not available"); },
       async startView() { throw new Error("not available"); },
       async openBrowser() { throw new Error("not available"); },
     },

@@ -1,18 +1,16 @@
 /**
  * Task 7: the shipped client bundle's contract.
  *
- * The plain-`.css` loader landed early (Task 2 needed it to import
- * `@mstar-harness/ui` at all); this suite VERIFIES the artifact rather than
- * adding anything:
+ * This suite VERIFIES the artifact rather than adding anything:
  *
  * - the purity gate passes (a build that reaches the assertions has passed it);
  * - no `@deepseek-ai/*` VALUE import survived outside the loader table;
  * - no remote reference (offline, single artifact);
- * - both shared global sheets (`tokens.css`, `base.css`) are inlined exactly
- *   once — one `<style data-plugin>` per sheet, never duplicated by a second
- *   import path;
- * - the size ceiling (500 KB, compass constraint 8) holds, and the measured
- *   size is reported.
+ * - the thin shell's plugin styles arrive through the `data-plugin-css` tag;
+ * - the package no longer depends on `@mstar-harness/ui`;
+ * - the size ceiling (500 KB) holds, and the measured size is reported.
+ *
+ * see packages/dsh/scripts/build-client-bundle.ts
  */
 
 import { describe, expect, it } from 'bun:test'
@@ -31,6 +29,10 @@ if (!existsSync(BUNDLE)) {
 }
 const text = readFileSync(BUNDLE, 'utf8')
 const bytes = statSync(BUNDLE).size
+const pkg = JSON.parse(readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf8')) as {
+  devDependencies?: Record<string, string>
+  dependencies?: Record<string, string>
+}
 
 describe('client bundle — the shipped artifact', () => {
   it('stays under the 500 KB ceiling', () => {
@@ -47,16 +49,13 @@ describe('client bundle — the shipped artifact', () => {
     expect(/https?:\/\//.test(text)).toBe(false)
   })
 
-  it('inlines both shared global sheets exactly once', () => {
-    // One marker per sheet: a token role from `tokens.css`, a base-layer rule
-    // from `base.css`. Twice would mean two import paths inlined one sheet.
-    const occurrences = (marker: string): number => text.split(marker).length - 1
-    // Declarations (not usages): a role declaration exists only in `tokens.css`,
-    // and the reset rule only in `base.css`.
-    expect(occurrences('--ms-font-sans: system-ui')).toBe(1)
-    expect(occurrences('--ms-fs-11: 11px')).toBe(1)
-    expect(occurrences('box-sizing: border-box')).toBe(1)
-    // And the sheets arrive through the plugin-tag mechanism the module files use.
+  it('inlines the thin shell styles through the plugin-tag mechanism', () => {
     expect(text).toContain('data-plugin-css')
+  })
+
+  it('carries no @mstar-harness/ui dependency or bundle reference', () => {
+    expect(text).not.toContain('@mstar-harness/ui')
+    expect(pkg.dependencies?.['@mstar-harness/ui']).toBeUndefined()
+    expect(pkg.devDependencies?.['@mstar-harness/ui']).toBeUndefined()
   })
 })

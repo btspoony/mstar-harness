@@ -37,7 +37,7 @@ permissions:
 # deliberate — it is what buys the parallelism. No check was dropped or
 # weakened: every non-CLI job keeps its pre-split `run:` line byte-identical,
 # and the CLI suite's former single `bun run --cwd packages/cli test` step is
-# replaced by six plain `bun test` shard steps (see the CLI test shard block
+# replaced by five plain `bun test` shard steps (see the CLI test shard block
 # below) that together run the same files.
 #
 # Push and pull-request workflows run for every path so Markdown-only edits
@@ -46,9 +46,9 @@ permissions:
 # job. Measured on CI run 37018503961 (main): job `test-cli` was 594s total —
 # ~49s of setup/build preamble plus a 544.8s `bun test` phase (1065 tests
 # across 62 files) — while the next-slowest job, `test-engine`, was 249s. The
-# CLI suite now runs as six independent shards (test-cli-coordination,
-# test-cli-ops-a, test-cli-ops-b, test-cli-suite-a, test-cli-suite-b,
-# test-cli-web) so wall clock is the slowest shard, not the sum; no shard
+# CLI suite now runs as five independent shards (test-cli-coordination,
+# test-cli-ops-a, test-cli-ops-b, test-cli-suite-a, test-cli-suite-b)
+# so wall clock is the slowest shard, not the sum; no shard
 # declares `needs:`. Its own share of the
 # duplicated setup is a few seconds of bun builds (engine, judgment, commands,
 # CLI), while a shared `prepare` job would add ITS whole duration — ~40s of
@@ -60,20 +60,20 @@ permissions:
 # installs); `validate` as a gate = 294s wall / 17.0 runner-min. Sharing wins
 # only when the shared prefix costs more than the longest consumer — with bun
 # the builds are 1-4s each, so it does not, on either metric (the argument is
-# only stronger with six shards).
+# only stronger with five shards).
 #
 # Keeping every job independent also preserves the property this change exists
 # for: one failing surface never skips another (first run: 9 pass / 1 fail from
 # a single run, instead of 1 fail + 10 skipped steps).
 #
-# ── CLI test shards (6 jobs, no `needs:`) ──────────────────────────────────
+# ── CLI test shards (5 jobs, no `needs:`) ──────────────────────────────────
 # Per-file durations, log-timestamp diffing of the `bun test` phase:
 #   • run 37018503961 (main): 544.8s across 62 files, split into four shards.
 #   • run 37791505748 (PR #421): the two heaviest shards had drifted past
 #     5 minutes each — test-cli-ops 5.2min (~260s of tests, +37% vs its
 #     ~190.4s baseline) and test-cli-suite 5.0min (~245s across 54 files) —
 #     while every non-CLI-shard job stayed under 2 minutes, so they set the
-#     wall clock. Re-split into six shards; measured/expected balance:
+#     wall clock. Re-split into five shards; measured/expected balance:
 #   • test-cli-coordination — plan-coordination 13.7 plus cross-authority-move-remote
 #     54.6, collaboration-acceptance 29.8, remote-issue-batch 23.0
 #     (~121.2s modelled from run 51239607911).
@@ -89,7 +89,6 @@ permissions:
 #     fixed locale makes the two halves deterministic and complementary per
 #     runner: their union is the full remainder and their intersection is
 #     empty.
-#   • test-cli-web — the `web/` batch, carved out per owner decision.
 # The remainder is computed in the suite jobs themselves (see the
 # `Test CLI (suite shard — dynamic remainder)` steps), so a newly added test
 # file shifts its neighbours' sorted positions and lands in exactly one suite
@@ -103,21 +102,18 @@ permissions:
 # skipped or double-run test.
 # Rebalancing = move a path between the explicit lists (the coordination job's
 # explicit paths or the ops-a/ops-b paths); the remainder follows automatically.
-# Discovery note (at this rebalance, 2026-12-23): `bun test` discovers 124
-# files — 90 under `test/`, 16 under `src/`, 4 under `web-view/`, and 14 under
-# `web/`. Every CLI
+# Discovery note (at this rebalance, 2026-12-27): `bun test` discovers 115
+# files — 93 under `test/`, 11 under `src/`, and 11 under `web-view/`. Every CLI
 # discovery step mirrors that: `find` from the package root over bun's four documented
 # filename classes — `*.test.*`, `*_test.*`, `*.spec.*`, `*_spec.*`, any
 # extension — pruning `node_modules` (bun skips it), `dist` and `.git`
-# (generated / metadata, defensive), and `web` in the suite shards (the `web/`
-# batch owns those files, so pruning prevents a double run). A nested or
+# (generated / metadata, defensive). A nested or
 # spec/underscore-named suite therefore reaches exactly one shard instead of
 # being skipped by all of them. `find` does not error on a pattern that matches
 # nothing, so a missing pattern class is harmless; only an empty suite-a half
-# is refused (an empty `web/` batch or suite-b half is legitimate and passes
-# with a notice).
+# is refused (an empty suite-b half is legitimate and passes with a notice).
 # Coverage at this rebalance = coordination (4) + ops-a (5) + ops-b (5) +
-# remainder (96) + web (14) = 124 discovered files.
+# remainder (101) = 115 discovered files.
 # Evidence sources: CI runs 37018503961, 37791505748, and 51239607911.
 jobs:
   # ── Delivery-form gate (ordered, cheap) ───────────────────────────────────
@@ -186,12 +182,11 @@ jobs:
 
       # `bun run --cwd packages/cli check` loads packages/cli/src/index.ts,
       # whose static graph reaches the commands package's
-      # packages/commands/src/dashboard/assets.generated.ts and
-      # packages/commands/src/view/assets.generated.ts. Those modules are
-      # emitted by scripts/build-web.ts and web-view/build.ts, which the "Typecheck"
+      # packages/commands/src/view/assets.generated.ts. That module is
+      # emitted by web-view/build.ts, which the "Typecheck"
       # step above runs (`--cwd packages/cli typecheck:src`) — keep this step
       # after typecheck. packages/cli/tsconfig.json documents the same contract.
-      # Regenerating the modules here is enough: their bytes are never compared.
+      # Regenerating the module here is enough: its bytes are never compared.
       - name: CLI smoke check
         run: bun run --cwd packages/cli check
 
@@ -234,7 +229,7 @@ jobs:
       - name: Test engine
         run: bun run --cwd packages/engine test
 
-  # ── CLI suite, shard 1/6: plan-coordination + the heaviest cross-authority
+  # ── CLI suite, shard 1/5: plan-coordination + the heaviest cross-authority
   # and collaboration suites (measured on run 51239607911). Kept off the other
   # shards' critical path instead of dominating one combined run.
   test-cli-coordination:
@@ -277,11 +272,11 @@ jobs:
       # `bun run --cwd packages/cli build`, which already builds engine and
       # commands first (engine build + commands build + `rm -rf dist` +
       # `bun build src/index.ts` + escape-dist-literals). Same single build step
-      # in all six shards.
+      # in all five shards.
       - name: Build CLI
         run: bun run cli:build
 
-      # Shard 1/6 — a file moved between shards? See the CLI test shard
+      # Shard 1/5 — a file moved between shards? See the CLI test shard
       # block in the header for the remainder semantics; rebalancing is moving
       # a path between the explicit lists.
       - name: Test CLI (coordination shard)
@@ -293,7 +288,7 @@ jobs:
             test/collaboration-acceptance.test.ts \
             test/remote-issue-batch.test.ts
 
-  # ── CLI suite, shards 2/6 + 3/6: the next-heaviest files, listed ──────────
+  # ── CLI suite, shards 2/5 + 3/5: the next-heaviest files, listed ──────────
   # explicitly in two balanced halves (measured/modelled seconds in the header
   # block): ~151s vs ~100s of tests.
   test-cli-ops-a:
@@ -335,7 +330,7 @@ jobs:
       - name: Build CLI
         run: bun run cli:build
 
-      # Shard 2/6 — worktree-cleanup, issue, plus the next heaviest files
+      # Shard 2/5 — worktree-cleanup, issue, plus the next heaviest files
       # moved off the dynamic remainder.
       - name: Test CLI (ops-a shard)
         working-directory: packages/cli
@@ -386,7 +381,7 @@ jobs:
       - name: Build CLI
         run: bun run cli:build
 
-      # Shard 3/6 — the next five explicit files after ops-a.
+      # Shard 3/5 — the next five explicit files after ops-a.
       - name: Test CLI (ops-b shard)
         working-directory: packages/cli
         run: |
@@ -397,7 +392,7 @@ jobs:
             test/audit-cli.test.ts \
             test/sdd-cli.test.ts
 
-  # ── CLI suite, shards 4/6 + 5/6: the dynamic remainder, split in halves ───
+  # ── CLI suite, shards 4/5 + 5/5: the dynamic remainder, split in halves ───
   # Every other test file under packages/cli, computed here rather than listed,
   # so a newly added test file is picked up automatically and full-suite
   # coverage is preserved by construction. The remainder is `LC_ALL=C`-sorted
@@ -407,8 +402,7 @@ jobs:
   # full remainder, intersection = empty. Worst case: an unlisted file makes
   # one half slower, never silently skipped or double-run. The globs cover
   # `test/` (the cross-module suites, including the `.node.test.mjs` package
-  # regression) and `src/` (colocated module suites) — `packages/cli/web/` has
-  # its own batch (test-cli-web) per owner decision.
+  # regression) and `src/` (colocated module suites).
   test-cli-suite-a:
     runs-on: ubuntu-latest
     env:
@@ -448,16 +442,14 @@ jobs:
       - name: Build CLI
         run: bun run cli:build
 
-      # Shard 4/6 — odd rows of the sorted remainder (the exclusion list is
+      # Shard 4/5 — odd rows of the sorted remainder (the exclusion list is
       # the union of the coordination, ops-a and ops-b explicit paths).
       # Discovery mirrors bare `bun test`: `find .` from the package root over
       # bun's four documented filename classes — `*.test.*`, `*_test.*`,
       # `*.spec.*`, `*_spec.*`, any extension — so a nested or spec/underscore-
       # named suite is picked up here instead of being skipped by every shard
       # while CI stays green. Pruned: `node_modules` (bun skips it), `dist` and
-      # `.git` (generated / metadata, defensive), and `web` — the `web/` batch
-      # is owned exclusively by test-cli-web, so pruning it here keeps web files
-      # from being run twice. `sed 's|^\./||'` strips find's `./` prefix so the
+      # `.git` (generated / metadata, defensive). `sed 's|^\./||'` strips find's `./` prefix so the
       # paths match the exclusion-list format below. `LC_ALL=C sort` pins the
       # row order so both suite halves see the same sequence on every runner;
       # with `set -o pipefail` the pipeline keeps grep's distinction between
@@ -476,7 +468,7 @@ jobs:
       #   • any other non-zero pipeline status is re-raised as-is.
       # The empty case must never degrade to a bare `bun test`: that would
       # silently re-discover and re-run every file, double-running the other
-      # five shards instead of failing. An empty odd half means the remainder
+      # four shards instead of failing. An empty odd half means the remainder
       # itself is empty (the first sorted row is always odd) — structural
       # anomaly, fails.
       - name: Test CLI (suite-a shard — odd rows of the dynamic remainder)
@@ -484,7 +476,7 @@ jobs:
         run: |
           set -euo pipefail
           remainder=$(find . \
-              \( -path ./node_modules -o -path ./dist -o -path ./.git -o -path ./web \) -prune \
+              \( -path ./node_modules -o -path ./dist -o -path ./.git \) -prune \
               -o -type f \( -name '*.test.*' -o -name '*_test.*' -o -name '*.spec.*' -o -name '*_spec.*' \) -print \
               | sed 's|^\./||' \
               | grep -vxFf <(printf '%s\n' \
@@ -511,7 +503,7 @@ jobs:
             fi
           }
           if [ -z "$remainder" ]; then
-            echo "::error::suite shard discovered zero files — refusing to fall back to bare 'bun test' (would double-run the explicit and web shards)"
+            echo "::error::suite shard discovered zero files — refusing to fall back to bare 'bun test' (would double-run the explicit shards)"
             exit 1
           fi
           half=$(printf '%s\n' "$remainder" | awk 'NR%2==1')
@@ -556,7 +548,7 @@ jobs:
       - name: Build CLI
         run: bun run cli:build
 
-      # Shard 5/6 — even rows of the same sorted remainder (see suite-a for
+      # Shard 5/5 — even rows of the same sorted remainder (see suite-a for
       # the discovery and failure semantics). An empty even half is legitimate
       # when exactly one file remains (it sits on the odd rows) and passes
       # with a notice; an empty remainder overall is suite-a's fail-closed
@@ -566,7 +558,7 @@ jobs:
         run: |
           set -euo pipefail
           remainder=$(find . \
-              \( -path ./node_modules -o -path ./dist -o -path ./.git -o -path ./web \) -prune \
+              \( -path ./node_modules -o -path ./dist -o -path ./.git \) -prune \
               -o -type f \( -name '*.test.*' -o -name '*_test.*' -o -name '*.spec.*' -o -name '*_spec.*' \) -print \
               | sed 's|^\./||' \
               | grep -vxFf <(printf '%s\n' \
@@ -593,7 +585,7 @@ jobs:
             fi
           }
           if [ -z "$remainder" ]; then
-            echo "::error::suite shard discovered zero files — refusing to fall back to bare 'bun test' (would double-run the explicit and web shards)"
+            echo "::error::suite shard discovered zero files — refusing to fall back to bare 'bun test' (would double-run the explicit shards)"
             exit 1
           fi
           half=$(printf '%s\n' "$remainder" | awk 'NR%2==0')
@@ -602,65 +594,6 @@ jobs:
             exit 0
           fi
           bun test $half
-
-  # ── CLI suite, shard 6/6: the `web/` view-model batch ─────────────────────
-  # `packages/cli/web/` suites run as their own batch per owner decision, and
-  # the suite shards prune `web` so these files never run twice. Discovery is
-  # the same recursive set of bun filename classes, so a future
-  # `web/e2e/x.spec.ts` joins this batch automatically. An empty web batch is a
-  # legitimate state and passes with a notice (unlike an empty suite remainder,
-  # which is a structural anomaly and fails).
-  test-cli-web:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.4
-
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24.18"
-
-      - name: Cache bun install cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-install-${{ hashFiles('bun.lock', 'bun.lockb') }}
-          restore-keys: |
-            ${{ runner.os }}-bun-install-
-
-      - name: Install dependencies
-        run: bun install
-
-      # Same setup as every other CLI shard — `cli:build` already compiles
-      # engine and commands before bundling the CLI entry; see
-      # test-cli-coordination for the build chain.
-      - name: Build CLI
-        run: bun run cli:build
-
-      # Shard 4/4 — the `web/` view-model batch. `web/view-model.test.ts`
-      # imports the web view modules, which pull `preact` and `htm/preact` (both
-      # packages/cli devDependencies) and take engine types only; it needs no
-      # generated artifact, so the shared setup chain above already covers it.
-      # An empty batch is by design: notice and pass. Word splitting on the
-      # unquoted `$web_files` is safe — no repo path contains whitespace.
-      - name: Test CLI (web shard)
-        working-directory: packages/cli
-        run: |
-          set -euo pipefail
-          web_files=$(find web -type f \( -name '*.test.*' -o -name '*_test.*' -o -name '*.spec.*' -o -name '*_spec.*' \))
-          if [ -z "$web_files" ]; then
-            echo "No web test files — web batch is empty by design; passing."
-            exit 0
-          fi
-          bun test $web_files
 
   test-opencode:
     runs-on: ubuntu-latest
@@ -702,11 +635,10 @@ jobs:
       # The execution-session specs spawn the checkout's real CLI entry
       # (`bun run packages/cli/src/index.ts …`); loading it resolves the whole
       # static import graph, which reaches the commands package's
-      # packages/commands/src/dashboard/assets.generated.ts and
-      # packages/commands/src/view/assets.generated.ts — modules only
+      # packages/commands/src/view/assets.generated.ts — a module only
       # the CLI and commands builds emit. Build the CLI here, keeping the
       # single-job order (Build CLI → … → Test OpenCode) those specs relied on.
-      - name: Build CLI (generated dashboard module for the CLI-entry specs)
+      - name: Build CLI (generated view module for the CLI-entry specs)
         run: bun run cli:build
 
       # Bundles the harness asset mirrors (harness-skills/agents/commands) the
@@ -802,9 +734,9 @@ jobs:
       # The install e2e specs spawn the same real CLI entry (`init|doctor
       # --target dsh`). They skip when no `dsh` bin is on PATH, but when they do
       # run (a `dsh` bin on the runner) they load packages/cli/src/index.ts and
-      # need the generated dashboard module — build the CLI, as the single-job
+      # need the generated view module — build the CLI, as the single-job
       # pipeline did before "Test dsh".
-      - name: Build CLI (generated dashboard module for the CLI-entry specs)
+      - name: Build CLI (generated view module for the CLI-entry specs)
         run: bun run cli:build
 
       # Runs bundle-assets first, which syncs the harness-skills /
@@ -813,7 +745,7 @@ jobs:
       # package build is required.
       # Order matters: the host build records a content fingerprint of every
       # reachable input, and `cli:build` is a producer of `commands/dist` (it
-      # regenerates the dashboard module the commands bundle inlines). A dsh
+      # regenerates the view module the commands bundle inlines). A dsh
       # build before it would stamp a `commands/dist` that this step then
       # rewrites, and the packed-artifact test would read the bundle as stale.
       - name: Build dsh (last writer of its recorded inputs)
@@ -873,67 +805,13 @@ jobs:
 
       # The commands tests import the engine dist plus the package's own built
       # index, and spawn the real CLI entry whose graph needs the generated
-      # dashboard module; the CLI build also builds the commands package, so
+      # view module; the CLI build also builds the commands package, so
       # this chain covers every prerequisite.
       - name: Build prerequisites (engine, CLI + commands)
         run: bun run engine:build && bun run cli:build
 
       - name: Test commands
         run: bun run --cwd packages/commands test
-
-  # The one test job that skips `engine:build`: in `packages/ui/src`'s non-test files, the
-  # scan face of `src/purity.test.ts`, every `@mstar-harness/engine` import is `import type`,
-  # so the package's suite and checks run against the workspace package without its dist.
-  test-ui:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.4
-
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24.18"
-
-      - name: Cache bun install cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-install-${{ hashFiles('bun.lock', 'bun.lockb') }}
-          restore-keys: |
-            ${{ runner.os }}-bun-install-
-
-      - name: Install dependencies
-        run: bun install
-
-      - name: Test packages/ui
-        run: bun run --cwd packages/ui test
-
-      # One step per design-system check: the comparator that fails is named in
-      # the CI log, and each reads the tracked design-system/prototype.html and
-      # fails when it cannot.
-      - name: Check the design snapshot
-        run: bun run --cwd packages/ui check:snapshot
-
-      - name: Check shared declarations
-        run: bun run --cwd packages/ui check:declarations
-
-      - name: Check prototype selectors
-        run: bun run --cwd packages/ui check:selectors
-
-      - name: Check tone colours
-        run: bun run --cwd packages/ui check:tones
-
-      # Component class names must exist in tokens.css, base.css, or product.css.
-      - name: Check class names
-        run: bun run --cwd packages/ui check:classes
 
   lint-scripts-hooks:
     runs-on: ubuntu-latest
@@ -974,10 +852,10 @@ jobs:
         run: bun run engine:build
 
       # The ASCII lint below scans packages/cli/src recursively, so the
-      # single-job pipeline always linted the generated dashboard module (the
+      # single-job pipeline always linted the generated view module (the
       # CLI build ran before the lint). Build the CLI here so this job scans the
       # exact same file set — dropping it would silently narrow the lint.
-      - name: Build CLI (generated dashboard module for the ASCII lint scan)
+      - name: Build CLI (generated view module for the ASCII lint scan)
         run: bun run cli:build
 
       - name: Generate host mirrors for shell parity

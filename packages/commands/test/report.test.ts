@@ -12,7 +12,6 @@ const context = {
   effects: {
     readInput: async () => { throw new Error("report must not read input"); },
     spawn: async () => { throw new Error("report must not spawn"); },
-    startDashboard: async () => { throw new Error("report must not start services"); },
     startView: async () => { throw new Error("report must not start a viewer"); },
     openBrowser: async () => { throw new Error("report must not open browser"); },
   },

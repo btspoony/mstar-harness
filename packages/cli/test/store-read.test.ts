@@ -1,10 +1,10 @@
-/**
- * CLI store-read transport -- the dashboard API surface (P6).
+/** see packages/engine/src/application/store-read.ts — Store-read transport: the
+ * collaboration view API surface (P6).
  *
  * Every case runs the real adapter against the real engine read boundary and a
  * real temporary store (`node:sqlite`), asserting observable contracts: the
- * route table, the query-parameter refusals, and the envelopes each view
- * answers with. No mocked database exists anywhere in this proof.
+ * query-parameter refusals and the envelopes each view answers with. No mocked
+ * database exists anywhere in this proof.
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
@@ -18,12 +18,7 @@ import { RemoteCollaborationFixture, REMOTE_PROJECT, TRACKED_BRANCH } from "./su
 import { ensureCollaborationAuthority, type IssueFlow } from "@mstar-harness/engine/application";
 import { captureIssue, closeIssue, getIssue } from "@mstar-harness/engine/application/issue";
 import { initializeCollaborationStore, initializeStore, openCollaborationStore, resolveCollaborationLocation, type CaptureInput, type IssueDetail, type IssuePage, type StoreContext } from "@mstar-harness/engine/kernel";
-import {
-  dashboardFailure,
-  dashboardFilters,
-  readDashboardView,
-  resolveDashboardRoute,
-} from "../../commands/src/dashboard/store-read";
+import { dashboardFailure, dashboardFilters, readDashboardView } from "@mstar-harness/engine/application";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-store-read-cli-"));
 const RECORDED_AT = "2026-09-18T02:00:00.000Z";
@@ -84,44 +79,6 @@ async function seedIssue(context: StoreContext, title: string, severity: Capture
   }
   return captured;
 }
-
-describe("route table", () => {
-  test("resolves exactly the fixed collaboration API routes", () => {
-    expect(resolveDashboardRoute("/api/issues")).toEqual({ view: "issues" });
-    expect(resolveDashboardRoute("/api/issue-flow")).toEqual({ view: "issue-flow" });
-    expect(resolveDashboardRoute("/api/milestones")).toEqual({ view: "milestones" });
-    // see packages/engine/src/application/store-read.ts — The aggregated read is a list-shaped route with no detail form, so its path takes no id decode.
-    expect(resolveDashboardRoute("/api/overview")).toEqual({ view: "overview" });
-    expect(resolveDashboardRoute("/api/issues/I-000001")).toEqual({ view: "issue-detail", id: "I-000001" });
-    expect(resolveDashboardRoute("/api/issues/I%2D1")).toEqual({ view: "issue-detail", id: "I-1" });
-  });
-
-  test("refuses or ignores retired and unknown routes instead of guessing a view", () => {
-    for (const pathname of [
-      "/",
-      "/api",
-      "/api/",
-      "/api/issues/",
-      "/api/issue-flow/I-1",
-      "/api/workflows",
-      "/api/workflows/wf-read",
-      "/api/iterations",
-      "/api/iterations/iter-read",
-      "/api/runtime",
-      "/api/roadmap/deep/path",
-      "/api/overview/proj-a",
-      "/api/project",
-      "/api/projects",
-      "/api/issues/../../etc/passwd",
-      "//api/issues",
-    ]) {
-      expect(resolveDashboardRoute(pathname)).toBeNull();
-    }
-    // A single segment that decodes to a traversal id is refused, not mapped.
-    expect(() => resolveDashboardRoute("/api/issues/%2e%2e")).toThrow(/single safe id/);
-    expect(() => resolveDashboardRoute("/api/issues/a%2Fb")).toThrow(/single safe id/);
-  });
-});
 
 describe("query-parameter refusals", () => {
   test("accepts the contract's fields with the contract's defaults", () => {

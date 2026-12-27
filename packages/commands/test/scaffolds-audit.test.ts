@@ -23,7 +23,6 @@ function invocation(cwd: string, overrides: Partial<InvocationContext> = {}): In
     effects: {
       async readInput() { return ""; },
       async spawn() { throw new Error("unused"); },
-      async startDashboard() { throw new Error("unused"); },
       async startView() { throw new Error("unused"); },
       async openBrowser() { throw new Error("unused"); },
     },

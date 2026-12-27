@@ -80,7 +80,6 @@ try {
       effects: {
         async readInput() { return ""; },
         async spawn() { throw new Error("the built-in adapter was selected"); },
-        async startDashboard() { throw new Error("unused"); },
         async startView() { throw new Error("unused"); },
         async openBrowser() { throw new Error("unused"); },
       },

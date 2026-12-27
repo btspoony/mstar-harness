@@ -50,7 +50,7 @@ const ELLIPSIS_RE = /\.\.\./;
  * `scripts/**` maps to that script's own test or its own run — never to
  * `lint:ascii-literals`, which scans nothing under `scripts/`. The
  * `scripts/` surface is the repository root only: a package-local script
- * under `packages/ui` is package-local code whose tests live beside it. A repository-root script
+ * under `packages/omp` is package-local code whose tests live beside it. A repository-root script
  * path is a path whose left boundary is not a name character or `/`, so a
  * nested `scripts/` directory yields no match. */
 const ROOT_SCRIPT_PATH_RE = /(?<![\w/.-])scripts\/[\w.-]+?\.ts\b/;

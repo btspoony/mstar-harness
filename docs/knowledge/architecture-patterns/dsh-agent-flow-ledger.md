@@ -1,7 +1,7 @@
 ---
 module: @mstar-harness/dsh
 date: 2026-08-10
-last_updated: 2026-11-09
+last_updated: 2026-12-27
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: medium
@@ -100,11 +100,11 @@ A `subagent-link` row is an IDENTITY record, NOT a completion: it carries no `ou
 - No rc.3 delegation tool feeds the child-identity join: both return `activation`, whose resolved child id is paired by the activation branch; the reservation and live observer stay wired for a deployment that lists another `Config.dispatchTools` name.
 - The async gate's selected workflow target and store generation are required; a record is written only with them.
 
-**Panel consumer (historical)**: the retired client-side pipeline constants (`EXPECTED_ROLE_FLOW`, `projectFlowEvents`, `eventLogEntries`, `pairSettleIndexes`) lived in the retired panel graph directory under `packages/dsh/src/client/panel/`, which no longer exists — the panel is now view-screen based (`packages/ui/src/screens/`) and reads `DashboardView` DTOs. The rules that still bind a future projection: client-side schema constants stay strictly separated from catalog evidence; a projection function is TOTAL (per-field degradation, never throws); settle pairing is EXACT identity `(agent, role, planId, taskId)` with no owner+time guessing, and an unpaired settle stays unpaired; a `subagent-link` is identity, not completion (no `outcome`, no `paired`), so `link-only` is never relabelled `settle-only`.
+**Panel consumer (historical)**: the retired client-side pipeline constants (`EXPECTED_ROLE_FLOW`, `projectFlowEvents`, `eventLogEntries`, `pairSettleIndexes`) lived in the retired panel graph directory under `packages/dsh/src/client/panel/`, which no longer exists — the sidebar is now a thin iframe shell around the `mstar view` workbench (`mstar/viewMount` starts or reuses `mstar view serve --embed=sidebar`), so the panel itself renders no ledger projections. The rules that still bind a future projection: client-side schema constants stay strictly separated from catalog evidence; a projection function is TOTAL (per-field degradation, never throws); settle pairing is EXACT identity `(agent, role, planId, taskId)` with no owner+time guessing, and an unpaired settle stays unpaired; a `subagent-link` is identity, not completion (no `outcome`, no `paired`), so `link-only` is never relabelled `settle-only`.
 
 ## Why This Matters
 
-The ledger is the only durable record of what actually happened during an iteration (who was dispatched, to what, with what result, and — new — which child session that dispatch started). It feeds both the model (compact catalog line) and the panel (pipeline + event log), closing the "expected vs actual" loop the user asked for and letting the DSH GUI answer "which role is this subagent row" without waiting for a settle. Honest degradation (empty vs degraded vs garbage) and real-completion pairing (foreground post-execute + background `jobs.onJobDone`; unpaired → no settle; no catalog match → no link) keep the evidence trustworthy: an identity row is never fabricated, and an unknown identity is omitted rather than guessed.
+The ledger is the only durable record of what actually happened during an iteration (who was dispatched, to what, with what result, and — new — which child session that dispatch started). It feeds the model (compact catalog line) and previously fed the panel's pipeline + event log (that consumer is retired; the current sidebar mounts `mstar view` in an iframe), closing the "expected vs actual" loop the user asked for and letting the DSH GUI answer "which role is this subagent row" without waiting for a settle. Honest degradation (empty vs degraded vs garbage) and real-completion pairing (foreground post-execute + background `jobs.onJobDone`; unpaired → no settle; no catalog match → no link) keep the evidence trustworthy: an identity row is never fabricated, and an unknown identity is omitted rather than guessed.
 
 ## When to Apply
 

@@ -121,7 +121,6 @@ function effects(): FakeViewEffects {
     browsers,
     async readInput() { return ""; },
     async spawn() { throw new Error("must not spawn"); },
-    async startDashboard() { throw new Error("must not start a dashboard"); },
     async startView(request: Record<string, unknown>) {
       starts.push(request);
       const port = 4100 + starts.length;
@@ -276,6 +275,15 @@ describe("view family discovery and navigation", () => {
     expect(ids).toEqual(["view.serve", "view.decisions", "view.list", "view.decide"]);
     assertFamilyInventory(ids);
     for (const id of ids) assertWrapperOutcome(id);
+  });
+
+  test("the retired dashboard command is absent while view serve stays published", () => {
+    const definitions = getCommandDefinitions();
+    expect(definitions.some((entry) => entry.id === "dashboard")).toBe(false);
+    expect(definitions.some((entry) => entry.cli.path.join(" ") === "dashboard")).toBe(false);
+    const serve = definitions.find((entry) => entry.id === "view.serve");
+    expect(serve?.cli.path).toEqual(["view", "serve"]);
+    expect(serve?.cli.options.some((option) => option.flags.includes("--embed"))).toBe(true);
   });
 });
 
