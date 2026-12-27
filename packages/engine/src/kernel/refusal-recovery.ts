@@ -51,7 +51,6 @@ export const RECOVERY_INTENTS = [
   "persist.write",
   "pr.rerun",
   "iteration.run",
-  "issue-sync.resume",
   "sdd.context-repair",
   "ledger.coverage-recover",
   "sdd.check-context",
@@ -68,9 +67,6 @@ export const RECOVERY_INTENTS = [
   "collab.adopt",
   "remote.bind",
   "remote.retry-verb",
-  "linear.fix-mstarc",
-  "sync.apply-adopt",
-  "sync.apply-take-run",
   "pr.merge-gate",
   "pr.review.post",
   "harness.paths",
@@ -379,9 +375,6 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   sharedGuard("remote.revoked", "packages/commands/src/families/store.ts", "remote-operation", "remote.retry-verb"),
   sharedGuard("remote.scope-mismatch", "packages/commands/src/families/store.ts", "remote-scope", "remote.retry-verb"),
 
-  sharedGuard("linear.binding-incomplete", "packages/commands/src/families/issue-sync.ts", "provider-binding", "linear.fix-mstarc"),
-  sharedGuard("sync.illegal-transition", "packages/commands/src/families/issue-sync.ts", "sync-transition", "sync.apply-adopt"),
-  sharedGuard("sync.run-held", "packages/commands/src/families/issue-sync.ts", "sync-run", "sync.apply-take-run"),
   // see packages/commands/src/refusal-recovery.ts (pr.merge-gate) — threads stay unresolved until resolved or waived; a gate rerun reproduces the refusal.
   sharedGuard("pr.merge-gate.unresolved", "packages/commands/src/families/pr.impl.ts", "merge-gate", "pr.merge-gate"),
   sharedGuard("pr.review.post.wrong-target", "packages/commands/src/families/pr-review.impl.ts", "review-target", "pr.review.post"),

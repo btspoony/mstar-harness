@@ -278,7 +278,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     prose: "This store or staged lane already holds a cutover publication from another release, so nothing here overwrites it. Complete the reviewed collaboration cutover with the release that wrote the combined source, as described in docs/migration-6.0.md, then upgrade on this build. Nothing was written.",
   }),
   "sync.apply-run": () => ({
-    argv: [["mstar", "issue-sync", "apply", "--results", "<results-file>", "--run", "<run-id>", "--harness", "<harness>"]],
+    argv: [["mstar", "issue-sync", "apply", "--results", "<results-file>", "--harness", "<harness>"]],
     prose: "Apply the settled sync run so the cutover is quiescent, then retry the refused command.",
   }),
   // The combined store carries no project identity, which only the release that
@@ -329,18 +329,6 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   "remote.bind": ({ details }) => ({
     argv: [["mstar", "store", "collaboration", "remote", "bind", "--input", text(details?.input, "<input>"), "--harness", text(details?.harness, "<harness>")]],
     prose: "Correct the document or the verified remote scope, then resubmit the bind.",
-  }),
-  "linear.fix-mstarc": () => ({
-    argv: [["cp", "<fixed-mstarc>", "<mstarc>"]],
-    prose: "Repair the repository .mstarc provider binding, then rerun the refused command.",
-  }),
-  "sync.apply-adopt": () => ({
-    argv: [["mstar", "issue-sync", "apply", "--results", "<results-file>", "--adopt", "<adopt-pair>", "--harness", "<harness>"]],
-    prose: "Adopt the matching external issue identity, then rerun the refused command.",
-  }),
-  "sync.apply-take-run": () => ({
-    argv: [["mstar", "issue-sync", "apply", "--results", "<results-file>", "--take-run", "--harness", "<harness>"]],
-    prose: "Take the held sync run, then rerun the refused command.",
   }),
   // Re-running the gate with the same unresolved threads reproduces the refusal;
   // the threads themselves must change (or a recorded waiver must cover them).
@@ -568,10 +556,6 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       "--session-id", text(details?.session_id, "<session-id>"),
     ]],
     prose: "Pass the missing anchor with the documented flag or author it into the compass frontmatter, then rerun the iteration.",
-  }),
-  "issue-sync.resume": ({ details }) => ({
-    argv: [["mstar", "issue-sync", "ingest", "--file", text(details?.path, "<absolute-json>")]],
-    prose: "Settle the sync run the message names, then rerun the refused command.",
   }),
   "sdd.context-repair": ({ details }) => ({
     argv: [["mstar", "sdd", "workspace", "--context", text(details?.context, "<absolute-json>")]],

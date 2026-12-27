@@ -1,286 +1,279 @@
-/**
- * ingest.ts — associate remote issues with the local rows they mirror, from a
- * listing the caller fetched with its own tools.
- *
- * It writes NOTHING outside the sync ledger: no local issue is created, updated
- * or closed, and no remote issue is touched. The association key is
- * `(repo, local)` read from the correlation marker (`marker.ts`), so the same
- * local id in two different repositories never collides:
- *
- * 1. the marker decodes, its `repo` is this repository's, its `author` is this
- *    checkout's, and `local` exists here → ASSOCIATE: the push row takes the
- *    remote id when it has none, takes the remote revision watermark, and the
- *    remote content is compared with the hash mstar last confirmed for it. A
- *    difference is DRIFT: reported, never repaired (mstar does not write back).
- * 2. ... its `author` differs from this checkout's → FOREIGN: another
- *    operator's clone of the same repository pushed it. Reported, no write.
- * 3. ... `local` is unknown in this store → ORPHAN.
- *    Reported, no write.
- * 4. no marker, a marker of the deleted format, or another repository's marker
- *    → UNMANAGED. Never adopted by title or description, and never written.
- *
- * shortcut: association is repo + local + git author, not a store id, so two
- * stores of the same repository used by one author can both hold `I-000123`; a
- * content difference then shows up as drift for the operator to resolve.
- * upgrade: carry a store id in the marker when same-author multi-clone drift
- * becomes common.
- *
- * This ingest deliberately bypasses the run lease. Association is not a send
- * right: it records a FACT about the remote (this issue carries this marker),
- * so two concurrent ingests associate the same fact and nothing races. What
- * protects a residue from being claimed by a run that did not plan it is the
- * unclaimed-row guard in `push.ts` `recordResults`, not this lease - which is
- * also why the association must never be recorded after an identity-conflict
- * refusal.
- */
 import type { StoreDb } from "../../../kernel/store-db.js";
-import type { LinearFacetMapping } from "../../../kernel/mstarc.js";
-import {
-  PUSH_DIRECTION,
-  requestHash,
-} from "./push.js";
-import { priorityOfSeverity, severityOfPriority, labelOfKind } from "./field-mapping.js";
-import { ISSUE_KINDS, REPOSITORY_BINDING_ID, type IssueKind } from "../../../kernel/contracts.js";
-import { decodeMarker } from "./marker.js";
-import type { ProviderItem, ProviderWritePayload } from "./provider.js";
-import { isNewerInstant, SyncError, markApplied, planItem as openLedgerCycle, readItem, type SyncItem } from "../issue-sync.js";
+import { mintIssueRef } from "../../../kernel/collaboration-store.js";
+import { dispositionOfState, milestoneStatusOfState } from "./field-mapping.js";
+import { decodeMarker, type MarkerBundle, type MarkerFields } from "./marker.js";
+import { PUSH_DIRECTION, requestHash } from "./push.js";
+import type { NativeIssueRecord, NativeMilestoneRecord, NativeRecord, SyncProvider } from "./provider.js";
+import { associateItem, readItem, SyncError } from "../issue-sync.js";
 
-/** What one associated (or refused) record says, in one shape per bucket. */
 export type IngestEntry = {
-  /** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - The local issue the marker names; null when the record carries no usable marker. */
   localId: string | null;
   externalId: string;
-  url: string;
-  /** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - Why the record landed in this bucket; absent on a clean association. */
+  url?: string;
+  milestoneId?: string;
+  bundle?: MarkerBundle;
   cause?: string;
 };
 
 export type IngestReport = {
-  /** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - Associated and converged: the ledger now knows this remote issue. */
   associated: IngestEntry[];
+  cached: IngestEntry[];
+  milestones: IngestEntry[];
   drift: IngestEntry[];
-  /** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - Another git author's push of a local id in this same repository. */
-  foreign: IngestEntry[];
-  /** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - A marker naming a local issue this store does not have. */
-  orphan: IngestEntry[];
-  /** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - No usable marker, or one from another repository. */
   unmanaged: IngestEntry[];
 };
 
-/** Everything one ingest needs that is not the listing. */
-export type IngestContext = {
-  /** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - This checkout's repository identity and git author. */
-  identity: { repo: string; author: string };
-  /** see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - The `.mstarc` mapping the pushed payload was built with. */
-  mapping?: LinearFacetMapping;
-};
+export type IngestContext = { provider: SyncProvider };
 
-/**
- * The label set mstar owns on this remote issue: the ledger row's recorded
- * `lastKindLabels` — the labels mstar actually wrote — or, with no row, the
- * label the current kind would write. A human label never enters it.
- *
- * `lastKindLabels` is the whole reason a stale label is caught: after an
- * unconfirmed update it still names the earlier label `push.ts` plans to remove
- * (`planOf` sends every recorded label but the desired one as `removeLabels`),
- * so a remote still carrying it is COMPARED instead of being dropped before the
- * hash and reported associated.
- * see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
- */
-function ownedLabels(ledger: SyncItem | null, kind: IssueKind, mapping?: LinearFacetMapping): readonly string[] {
-  if (ledger !== null && ledger.lastKindLabels.length > 0) return ledger.lastKindLabels;
-  return [labelOfKind(kind, mapping)];
+type CachedIssue = { id: string; provider: string; url: string | null; milestone_id: string | null };
+
+function bodyTextOf(body: string, markerPresent: boolean): string {
+  const normalized = body.replace(/\r\n/g, "\n").replace(/[ \t]+$/gm, "").replace(/\n+$/, "");
+  if (!markerPresent) return normalized;
+  const at = normalized.lastIndexOf("\n");
+  return at === -1 ? "" : normalized.slice(0, at).replace(/\n+$/, "");
 }
 
-/**
- * The payload hash a remote record describes, in the same shape `requestHash`
- * hashes, so it is comparable with the ledger's `last_request_hash`.
- *
- * `labels` is exactly the mstar-owned label set the remote currently carries,
- * in remote order, so a human label mstar never wrote (another kind's name, a
- * differently-cased copy) cannot report drift.
- * see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
- *
- * shortcut: the priority band is recovered through the severity round trip, so
- * an absent or unrecognized remote priority reads as the medium band (3) rather
- * than as "no priority". upgrade: carry the priority band explicitly when the
- * remote starts omitting it.
- */
-function remoteHash(record: ProviderItem, labels: readonly string[], mapping?: LinearFacetMapping): string {
-  const payload: ProviderWritePayload = {
-    title: record.title,
-    description: record.description,
-    priority: priorityOfSeverity(severityOfPriority(record.priority, mapping), mapping),
-    state: record.state,
-    labels: [...labels],
-  };
-  return requestHash(payload);
+function sectionsOf(text: string): { impact: string; acceptance: string } {
+  const impactMatch = /(?:^|\n)##\s*Impact\s*\n([\s\S]*?)(?=\n##\s|$)/i.exec(text);
+  const acceptanceMatch = /(?:^|\n)##\s*Acceptance\s*\n([\s\S]*?)(?=\n##\s|$)/i.exec(text);
+  if (impactMatch === null && acceptanceMatch === null) return { impact: text.trim(), acceptance: "" };
+  return { impact: (impactMatch?.[1] ?? "").trim(), acceptance: (acceptanceMatch?.[1] ?? "").trim() };
 }
 
-/**
- * Does the remote carry exactly the label the push would write now?
- * see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
- */
-function labelsConverged(presentOwned: readonly string[], desired: string): boolean {
-  return presentOwned.length === 1 && presentOwned[0] === desired;
+function withBundlePointer(acceptance: string, bundle: MarkerBundle | undefined): string {
+  if (bundle === undefined) return acceptance;
+  const pointer = "Bundle: " + bundle.uri + " (sha256 " + bundle.sha256 + ")";
+  return acceptance === "" ? pointer : acceptance + "\n\n" + pointer;
 }
 
-/**
- * The local row's kind — the one field that decides which remote label mstar
- * owns. `undefined` when this store has no such issue, which is the orphan
- * case: no local row means no owned label, so no hash is compared at all.
- * see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
- */
-function localKindOf(db: StoreDb, localId: string): IssueKind | undefined {
-  const row = db.prepare("select kind from issues where id = ?").get(localId) as
-    | { kind?: unknown }
-    | undefined;
-  // The column's CHECK constraint keeps this enum-valid; the guard keeps a store
-  // written before the constraint from reaching `labelOfKind` as an unknown kind.
-  // see packages/engine/src/kernel/store-db.ts
-  const kind = row?.kind;
-  return typeof kind === "string" && (ISSUE_KINDS as readonly string[]).includes(kind) ? (kind as IssueKind) : undefined;
+function cachedIssueOf(db: StoreDb, provider: SyncProvider, externalId: string): CachedIssue | undefined {
+  return db
+    .prepare(
+      "select id, provider, url, milestone_id from issues where identity_key = ? or (provider = ? and external_id = ?) limit 1",
+    )
+    .get(provider + ":" + externalId, provider, externalId) as CachedIssue | undefined;
 }
 
-function associate(db: StoreDb, context: IngestContext, localId: string, record: ProviderItem): void {
-  const key = { direction: PUSH_DIRECTION, localId };
-  const ledger = readItem(db, key);
-  if (
-    ledger !== null &&
-    ledger.itemState === "applied" &&
-    ledger.externalId === record.externalId &&
-    !isNewerInstant(record.updatedAt, ledger.lastRemoteUpdatedAt)
-  ) {
+function upsertCachedIssue(
+  db: StoreDb,
+  provider: SyncProvider,
+  record: NativeIssueRecord,
+  marker: MarkerFields | null,
+): { id: string; url: string | null } | null {
+  const existing = cachedIssueOf(db, provider, record.externalId);
+  if (existing !== undefined && existing.provider === "local") return null;
+  const body = record.body ?? "";
+  const text = bodyTextOf(body, marker !== null);
+  const sections = sectionsOf(text);
+  const acceptance = withBundlePointer(sections.acceptance, marker?.bundle);
+  const disposition = dispositionOfState(record.state);
+  const url = record.url?.trim() || existing?.url || null;
+  const identityKey = provider + ":" + record.externalId;
+  let milestoneId = existing?.milestone_id ?? null;
+  if (record.milestoneId !== undefined && record.milestoneId !== "") {
+    const found = db
+      .prepare("select milestone_id from milestones where provider = ? and external_id = ?")
+      .get(provider, record.milestoneId) as { milestone_id: string } | undefined;
+    milestoneId = found?.milestone_id ?? null;
+  }
+  if (existing !== undefined) {
+    db.prepare(
+      "update issues set title = ?, disposition = ?, impact = ?, acceptance = ?, url = ?, updated_at = ?, milestone_id = ?, revision = revision + 1 where id = ?",
+    ).run(record.title, disposition, sections.impact, acceptance, url, record.updatedAt, milestoneId, existing.id);
+    return { id: existing.id, url };
+  }
+  const counter = db.prepare("select next_value as nextValue from issue_counter where id = 1").get() as { nextValue: number };
+  const id = "I-" + String(counter.nextValue).padStart(6, "0");
+  db.prepare("update issue_counter set next_value = next_value + 1 where id = 1").run();
+  db.prepare(
+    "insert into issues(id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, revision, provider, external_id, url, identity_key, issue_ref, milestone_id)" +
+      " values (?, ?, 'request', 'medium', ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)",
+  ).run(
+    id,
+    record.title,
+    disposition,
+    sections.impact,
+    acceptance,
+    record.updatedAt,
+    record.updatedAt,
+    provider,
+    record.externalId,
+    url,
+    identityKey,
+    mintIssueRef(),
+    milestoneId,
+  );
+  return { id, url };
+}
+
+function uniqueMilestoneName(db: StoreDb, desired: string, excludeId: string, provider: SyncProvider, externalId: string): string {
+  const taken = (name: string): boolean =>
+    db.prepare("select 1 as ok from milestones where name = ? and milestone_id != ?").get(name, excludeId) !== undefined;
+  if (!taken(desired)) return desired;
+  const suffixed = desired + " (" + provider + ":" + externalId + ")";
+  if (!taken(suffixed)) return suffixed;
+  for (let suffix = 2; ; suffix += 1) {
+    const candidate = suffixed + " #" + suffix;
+    if (!taken(candidate)) return candidate;
+  }
+}
+
+function nextFreeOrdinal(db: StoreDb): number {
+  const used = new Set((db.prepare("select ordinal from milestones").all() as Array<{ ordinal: number }>).map((row) => row.ordinal));
+  for (let ordinal = 0; ; ordinal += 1) {
+    if (!used.has(ordinal)) return ordinal;
+  }
+}
+
+function upsertMilestone(db: StoreDb, provider: SyncProvider, record: NativeMilestoneRecord): string {
+  const derivedId = "ms-" + provider + "-" + record.externalId;
+  const existing = db
+    .prepare(
+      "select milestone_id, ordinal from milestones where milestone_id = ? or (provider = ? and external_id = ?) limit 1",
+    )
+    .get(derivedId, provider, record.externalId) as { milestone_id: string; ordinal: number } | undefined;
+  const status = milestoneStatusOfState(record.state);
+  const url = record.url?.trim() || null;
+  if (existing !== undefined) {
+    const name = uniqueMilestoneName(db, record.name.trim(), existing.milestone_id, provider, record.externalId);
+    db.prepare(
+      "update milestones set name = ?, status = ?, url = ?, provider = ?, external_id = ?, updated_at = ?, revision = revision + 1 where milestone_id = ?",
+    ).run(name, status, url, provider, record.externalId, record.updatedAt, existing.milestone_id);
+    return existing.milestone_id;
+  }
+  const name = uniqueMilestoneName(db, record.name.trim(), derivedId, provider, record.externalId);
+  db.prepare(
+    "insert into milestones(milestone_id, name, effort_sessions, status, ordinal, revision, created_at, updated_at, provider, external_id, url)" +
+      " values (?, ?, null, ?, ?, 1, ?, ?, ?, ?, ?)",
+  ).run(derivedId, name, status, nextFreeOrdinal(db), record.updatedAt, record.updatedAt, provider, record.externalId, url);
+  return derivedId;
+}
+
+function associateMarker(
+  db: StoreDb,
+  provider: SyncProvider,
+  record: NativeIssueRecord,
+  marker: MarkerFields | null,
+  report: IngestReport,
+  url: string | null,
+): void {
+  if (marker === null) {
+    report.unmanaged.push({
+      localId: null,
+      externalId: record.externalId,
+      ...(url === null ? {} : { url }),
+      cause: "carries no mstar:issue marker on its last body line; it was cached only and is never associated by title or prose",
+    });
     return;
   }
-  const step = "linear-ingest:" + REPOSITORY_BINDING_ID + ":" + record.externalId + ":" + record.updatedAt;
-  if (ledger === null) {
-    openLedgerCycle(db, { ...key, externalId: record.externalId, operationId: step + ":plan" });
+  const bundle = marker.bundle;
+  const entry: IngestEntry = {
+    localId: marker.localId,
+    externalId: record.externalId,
+    ...(url === null ? {} : { url }),
+    ...(bundle === undefined ? {} : { bundle }),
+  };
+  const local = db.prepare("select id, provider from issues where id = ?").get(marker.localId) as
+    | { id: string; provider: string }
+    | undefined;
+  if (local === undefined) {
+    report.drift.push({
+      ...entry,
+      cause:
+        "names local issue " + JSON.stringify(marker.localId) + ", which this store does not hold; nothing was associated. " +
+        "Capture that issue here, or correct the remote marker",
+    });
+    return;
   }
-  markApplied(db, {
-    ...key,
-    // see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - Only a row with no identity takes this one: an identity mstar already
-    // confirmed is a fact, and overwriting it would move the mirror silently.
-    ...(ledger?.externalId == null ? { externalId: record.externalId } : {}),
-    remoteUpdatedAt: record.updatedAt,
-    operationId: step + ":applied",
-  });
+  if (local.provider !== "local") {
+    report.drift.push({
+      ...entry,
+      cause:
+        "names issue " + JSON.stringify(marker.localId) + ", which is a cached " + JSON.stringify(local.provider) +
+        " row rather than a local issue; nothing was associated",
+    });
+    return;
+  }
+  const ledger = readItem(db, { direction: PUSH_DIRECTION, localId: marker.localId });
+  if (ledger?.externalId != null && ledger.externalId !== record.externalId) {
+    report.drift.push({
+      ...entry,
+      cause:
+        "the ledger holds " + JSON.stringify(ledger.externalId) + " for this local issue while this remote issue carries its marker; " +
+        "two remote issues claim one local issue - correct the remote marker. Nothing was written for this association",
+    });
+    return;
+  }
+  const priorHash = ledger?.lastRequestHash ?? null;
+  try {
+    associateItem(db, {
+      localId: marker.localId,
+      externalId: record.externalId,
+      remoteUpdatedAt: record.updatedAt,
+      operationId:
+        "issue-sync:ingest:" + provider + ":" + record.externalId + ":" + marker.localId + ":" + record.updatedAt,
+    });
+  } catch (error) {
+    if (!(error instanceof SyncError)) throw error;
+    report.drift.push({ ...entry, cause: error.message });
+    return;
+  }
+  if (priorHash !== null && priorHash !== requestHash({ title: record.title, body: record.body ?? "" })) {
+    report.drift.push({
+      ...entry,
+      cause:
+        "the remote record differs from the payload mstar last confirmed for this local issue; nothing was rewritten locally. " +
+        "If the local issue changed, run `mstar issue-sync pending` and apply the new payload; if the remote changed, correct it in the remote provider or converge it with `mstar issue-sync pending`",
+    });
+    return;
+  }
+  report.associated.push(entry);
 }
 
-/** Ingest one listing. Records are independent: one bucket entry each, in order. */
+/** Import native provider records into the local read-only cache and associate marked issues. */
 export function ingestRecords(
   db: StoreDb,
   context: IngestContext,
-  records: readonly ProviderItem[],
+  records: readonly NativeRecord[],
 ): IngestReport {
-  const report: IngestReport = { associated: [], drift: [], foreign: [], orphan: [], unmanaged: [] };
+  const report: IngestReport = { associated: [], cached: [], milestones: [], drift: [], unmanaged: [] };
   for (const record of records) {
-    const entry: IngestEntry = { localId: null, externalId: record.externalId, url: record.url };
-    const marker = decodeMarker(record.description);
-    if (marker === null) {
-      report.unmanaged.push({
-        ...entry,
+    if (record.kind === "milestone") {
+      const provider = record.provider ?? context.provider;
+      const milestoneId = upsertMilestone(db, provider, record);
+      report.milestones.push({
+        localId: null,
+        externalId: record.externalId,
+        milestoneId,
+        ...(record.url?.trim() ? { url: record.url.trim() } : {}),
+      });
+    }
+  }
+  for (const record of records) {
+    if (record.kind === "milestone") continue;
+    const provider = record.provider ?? context.provider;
+    const marker = decodeMarker(record.body ?? "");
+    const cached = upsertCachedIssue(db, provider, record, marker);
+    const url = cached?.url ?? (record.url?.trim() || null);
+    if (cached === null) {
+      report.drift.push({
+        localId: null,
+        externalId: record.externalId,
+        ...(url === null ? {} : { url }),
         cause:
-          "carries no mstar correlation marker (or one of the deleted format); mstar never adopts a remote issue by title or description - name its local issue with 'issue-sync apply --adopt <localId>=<issueUrl|externalId>' if it belongs to this repository",
+          "the identity key " + JSON.stringify(provider + ":" + record.externalId) +
+          " belongs to a local issue; the local row was left untouched and nothing was cached for this record",
       });
       continue;
     }
-    if (marker.repo !== context.identity.repo) {
-      report.unmanaged.push({
-        ...entry,
-        localId: marker.localId,
-        cause:
-          "carries a marker for repository " + JSON.stringify(marker.repo) + ", not this checkout's " +
-          JSON.stringify(context.identity.repo) + "; nothing was associated",
-      });
-      continue;
-    }
-    if (marker.author !== context.identity.author) {
-      report.foreign.push({
-        ...entry,
-        localId: marker.localId,
-        cause:
-          "was pushed by " + JSON.stringify(marker.author) + ", not this checkout's " + JSON.stringify(context.identity.author) +
-          "; another operator's clone of this repository owns it, so nothing was written here",
-      });
-      continue;
-    }
-    const localKind = localKindOf(db, marker.localId);
-    if (localKind === undefined) {
-      report.orphan.push({
-        ...entry,
-        localId: marker.localId,
-        cause:
-          "names local issue " + JSON.stringify(marker.localId) + ", which this store does not hold; nothing was written. Capture that issue here, or close the remote one yourself if it is obsolete",
-      });
-      continue;
-    }
-    try {
-      const ledger = readItem(db, { direction: PUSH_DIRECTION, localId: marker.localId });
-      // see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - The identity conflict is decided BEFORE anything is written: associating
-      // first and then reporting the mismatch would still have moved the row's
-      // watermark to a revision the ledger refuses to own.
-      if (ledger?.externalId != null && ledger.externalId !== record.externalId) {
-        report.drift.push({
-          ...entry,
-          localId: marker.localId,
-          cause:
-            "the ledger holds " + JSON.stringify(ledger.externalId) + " for this item while this remote issue carries its marker; " +
-            "two remote issues claim one local issue - keep the right one with 'issue-sync apply --adopt <localId>=<issueUrl|externalId>'. Nothing was written for this record",
-        });
-        continue;
-      }
-      // see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md - A row that cannot take an association is a TARGETED refusal, not a
-      // whole-run abort: a `failed` row is where a released create lands, and the
-      // remote request that created the issue can still arrive after the release.
-      if (ledger !== null && ledger.itemState !== "applied" && ledger.itemState !== "pending") {
-        report.drift.push({
-          ...entry,
-          localId: marker.localId,
-          cause:
-            "the push ledger row for this item is " + JSON.stringify(ledger.itemState) +
-            ", so this association cannot be recorded and nothing was written. When the remote issue is the right one, record it with " +
-            "'issue-sync apply --adopt <localId>=<issueUrl|externalId>'; if the create never reached Linear, the next 'issue-sync pending' already plans it again",
-        });
-        continue;
-      }
-      const desired = labelOfKind(localKind, context.mapping);
-      const owned = ownedLabels(ledger, localKind, context.mapping);
-      const presentOwned = (record.labels ?? []).filter((label) => owned.includes(label));
-      // see docs/specs/architecture/collaboration-authority.md — an absent hash is still checked against label convergence: an
-      // unconfirmed push clears the hash but keeps the label ownership.
-      const stale =
-        !labelsConverged(presentOwned, desired) ||
-        (ledger?.lastRequestHash != null &&
-          remoteHash(record, presentOwned, context.mapping) !== ledger.lastRequestHash);
-      if (stale) {
-        // see docs/specs/architecture/collaboration-authority.md — a first ingest with no ledger row must not bind an identity while reporting no local write; an existing row still advances its watermark.
-        if (ledger !== null) associate(db, context, marker.localId, record);
-        report.drift.push({
-          ...entry,
-          localId: marker.localId,
-          cause:
-            ledger === null
-              ? "this remote issue does not carry the mstar-owned kind label " + JSON.stringify(desired) +
-                " for its local issue, and mstar has no prior push record for this item - nothing was rewritten locally. " +
-                "Run 'mstar issue-sync pending' and push it, or add that owned label in Linear, then re-run 'mstar issue-sync ingest' to confirm"
-              : "the remote record differs from the payload mstar last pushed for this issue, and the difference may be on either side - " +
-                "nothing was rewritten locally. If the local issue changed, run 'mstar issue-sync pending' and push it; if the remote changed, " +
-                "correct it in Linear so it matches what mstar last pushed, then re-run 'mstar issue-sync ingest' to confirm",
-        });
-        continue;
-      }
-      associate(db, context, marker.localId, record);
-      report.associated.push({ ...entry, localId: marker.localId });
-    } catch (error) {
-      if (!(error instanceof SyncError)) throw error;
-      const cause = error.message;
-      throw new SyncError(
-        "sync.illegal-transition",
-        "associating remote issue " + record.externalId + " with local issue " + marker.localId +
-          " was refused by the ledger: " + cause + ". Nothing else was written for it",
-      );
-    }
+    report.cached.push({
+      localId: cached.id,
+      externalId: record.externalId,
+      ...(url === null ? {} : { url }),
+      ...(marker?.bundle === undefined ? {} : { bundle: marker.bundle }),
+    });
+    associateMarker(db, provider, record, marker, report, url);
   }
   return report;
 }

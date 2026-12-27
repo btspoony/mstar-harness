@@ -20,7 +20,6 @@ import {
 } from "../../../packages/engine/src/remote-scope.fixture.js";
 import { ACTIVATION_PROTOCOL_VERSION, readHarnessVersion } from "../../../packages/engine/src/kernel/core.js";
 import { initializeStore, openStore } from "../../../packages/engine/src/kernel/store-db.js";
-import { acquireRun, releaseRun } from "../../../packages/engine/src/domains/issue/issue-sync.js";
 import { REFUSAL_RECOVERIES } from "../../../packages/engine/src/kernel/refusal-recovery.js";
 import { recoveryAction, recoveryArgv } from "../../../packages/commands/src/refusal-recovery.js";
 import { createHistoricalCombinedSourceSchema } from "./combined-source.fixture.js";
@@ -306,10 +305,13 @@ function captureIssue(space: Workspace, title: string, operationId: string): Env
   ], space.env);
 }
 
-function registerAndBind(space: Workspace, remoteProject = "Remote"): void {
+function registerAndBind(space: Workspace, _remoteProject = "Remote"): void {
   const bound = cli(space.repo, [
     "store", "collaboration", "bind", "--provider", "linear",
-    "--remote-project", remoteProject, "--operation", "op-bind", "--harness", space.harness,
+    "--workspace-id", REMOTE_IDS.workspaceId,
+    "--team-id", REMOTE_IDS.teamId,
+    "--project-id", REMOTE_IDS.providerProjectId,
+    "--operation", "op-bind", "--harness", space.harness,
   ], space.env);
   if (bound.status !== "ok") throw new Error(`fixture: collaboration bind refused: ${bound.code} ${bound.message ?? ""}`);
 }
@@ -675,89 +677,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         };
       },
     },
-    "linear.binding-incomplete": {
-      "provider-binding": async (state) => {
-        const space = mirrorSetup(state.scratch, "linear-incomplete");
-        registerAndBind(space);
-        const valid = "[linear]\nenabled=true\nmode=mirror\nworkspace=acme\nteam=ENG\n[collaboration]\nmode=mirror\n";
-        const incomplete = "[linear]\nenabled=true\nmode=mirror\nworkspace=acme\n[collaboration]\nmode=mirror\n";
-        const mstarc = join(space.repo, ".mstarc");
-        writeFileSync(mstarc, incomplete);
-        const carrier = cli(space.repo, ["issue-sync", "pending", "--harness", space.harness], space.env);
-        const fixed = join(space.base, "fixed-mstarc");
-        writeFileSync(fixed, valid);
-        return {
-          carrier,
-          seen: carrier.status === "refused" && carrier.code === "linear.binding-incomplete",
-          facts: { "<fixed-mstarc>": fixed, "<mstarc>": mstarc, "<harness>": space.harness },
-          env: { HOME: space.home },
-          cleared: () => {
-            const retried = cli(space.repo, ["issue-sync", "pending", "--harness", space.harness], space.env);
-            return retried.status === "ok";
-          },
-        };
-      },
-    },
-    "sync.run-held": {
-      "sync-run": async (state) => {
-        const space = mirrorSetup(state.scratch, "sync-held");
-        registerAndBind(space);
-        const added = captureIssue(space, "Held run issue", "op-add-1");
-        if (added.status !== "ok") throw new Error(`fixture: issue add refused: ${added.code} ${added.message ?? ""}`);
-        const first = cli(space.repo, ["issue-sync", "pending", "--harness", space.harness], space.env);
-        if (first.status !== "ok") throw new Error(`fixture: first pending refused: ${first.code} ${first.message ?? ""}`);
-        const carrier = cli(space.repo, ["issue-sync", "pending", "--harness", space.harness], space.env);
-        const empty = writeJson(space.base, "empty-results", []);
-        return {
-          carrier,
-          seen: carrier.status === "refused" && carrier.code === "sync.run-held",
-          facts: { "<results-file>": empty, "<harness>": space.harness },
-          env: { HOME: space.home },
-          cleared: () => cli(space.repo, ["issue-sync", "pending", "--harness", space.harness], space.env).status === "ok",
-        };
-      },
-    },
-    "sync.illegal-transition": {
-      "sync-transition": async (state) => {
-        const space = mirrorSetup(state.scratch, "sync-illegal");
-        registerAndBind(space);
-        const added = captureIssue(space, "Illegal transition issue", "op-add-2");
-        if (added.status !== "ok") throw new Error(`fixture: issue add refused: ${added.code} ${added.message ?? ""}`);
-        const localId = String(added.data?.issueId ?? "");
-        const first = cli(space.repo, ["issue-sync", "pending", "--harness", space.harness], space.env);
-        if (first.status !== "ok") throw new Error(`fixture: first pending refused: ${first.code}`);
-        const runId = String(first.data?.runId ?? "");
-        const confirmedResults = writeJson(space.base, "confirmed-results", [{ localId, outcome: "confirmed", externalId: "LIN-1" }]);
-        const applied = cli(space.repo, [
-          "issue-sync", "apply", "--results", confirmedResults, "--run", runId, "--harness", space.harness,
-        ], space.env);
-        if (applied.status !== "ok") throw new Error(`fixture: apply failed: ${applied.code} ${applied.message ?? ""}`);
-        const empty = writeJson(space.base, "empty", []);
-        const carrier = cli(space.repo, [
-          "issue-sync", "apply", "--results", empty, "--release", localId, "--harness", space.harness,
-        ], space.env);
-        return {
-          carrier,
-          seen: carrier.status === "refused" && carrier.code === "sync.illegal-transition",
-          facts: {
-            "<local-id>": localId,
-            "<external-id>": "LIN-1",
-            "<adopt-pair>": `${localId}=LIN-1`,
-            "<results-file>": empty,
-            "<harness>": space.harness,
-          },
-          env: { HOME: space.home },
-          cleared: () => {
-            const retried = cli(space.repo, ["issue-sync", "pending", "--harness", space.harness], space.env);
-            if (retried.status !== "ok") return false;
-            const skipped = (retried.data?.skipped ?? []) as Array<{ localId?: unknown; reason?: unknown }>;
-            const items = (retried.data?.items ?? []) as Array<{ localId?: unknown; externalId?: unknown }>;
-            return skipped.some((entry) => entry.localId === localId && entry.reason === "unchanged")
-              || items.some((entry) => entry.localId === localId && entry.externalId === "LIN-1");
-          },
-        };
-      },
-    },
     "pr.merge-gate.unresolved": {
       "merge-gate": async (state) => {
         const stub = ghStub(state.scratch, { unresolved: true });
@@ -821,7 +740,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         const localId = String(added.data?.issueId ?? "");
         const pending = cli(source.repo, ["issue-sync", "pending", "--harness", source.harness], source.env);
         if (pending.status !== "ok") throw new Error(`fixture: pending refused: ${pending.code} ${pending.message ?? ""}`);
-        const runId = String(pending.data?.runId ?? "");
         const destination = workspace(state.scratch, "move-dest", "[collaboration]\nmode=local\n");
         const destinationEnv = { ...destination.env, HOME: source.home };
         const destInit = cli(destination.repo, ["store", "init", "--harness", destination.harness], destinationEnv);
@@ -847,11 +765,12 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           seen: carrier.status === "refused" && carrier.code === "collaboration.cutover-not-quiescent",
           facts: {
             "<results-file>": results,
-            "<run-id>": runId,
             "<harness>": source.harness,
           },
           env: { HOME: source.home },
           cleared: () => {
+            const applied = cli(source.repo, ["issue-sync", "apply", "--results", results, "--harness", source.harness], source.env);
+            if (applied.status !== "ok") return false;
             const now = cli(source.repo, ["issue", "show", "--id", localId, "--harness", source.harness], source.env);
             const page = cli(source.repo, ["issue", "list", "--harness", source.harness], source.env);
             const revision = Number(now.data?.revision);
@@ -870,23 +789,7 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
     "collaboration.cutover-required": {
       cutover: async (state) => {
         const space = await combinedWorkspace(state.scratch, "cutover-required");
-        const planning = await openStore({ harnessDir: space.harness, checkoutRoot: space.repo }, "write");
-        let runId = "";
-        try {
-          runId = acquireRun(planning.db, {
-            bindingId: "linear:p-one", direction: "push", holderPid: 4242, holderHost: "host-a",
-            reason: "fixture open mirror run",
-          }).runId;
-        } finally {
-          planning.close();
-        }
         const carrier = cli(space.repo, ["store", "upgrade", "--operator", "ops-engineer", "--harness", space.harness], space.env);
-        const settling = await openStore({ harnessDir: space.harness, checkoutRoot: space.repo }, "write");
-        try {
-          releaseRun(settling.db, { bindingId: "linear:p-one", direction: "push", runId });
-        } finally {
-          settling.close();
-        }
         return {
           carrier,
           seen: carrier.status === "refused" && carrier.code === "collaboration.cutover-required",

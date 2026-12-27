@@ -93,8 +93,8 @@ export function issueRecoveryFor(id: string, code: string, message: string, issu
         ? "The collaboration store schema is behind this release. Run `mstar store upgrade --operator <name>` (with `--harness <abs>` when selecting a non-default control harness), then retry the issue command."
         : code === "remote.effect-pending"
     ? id === "issue.move"
-      ? `The move is blocked by a remote outbox intent (${remoteEffectState ?? "pending"}, operation ${remoteEffectOperationId}). Edit the issue directly in GitHub or Linear and import it with \`mstar issue-sync ingest --records <file|->\`, then reissue this move with the same --operation-id once it is settled.`
-      : `The write is blocked by a remote outbox intent (${remoteEffectState ?? "pending"}, operation ${remoteEffectOperationId}). Edit the issue directly in GitHub or Linear and import it with \`mstar issue-sync ingest --records <file|->\`, then reissue this same command with the same --operation-id once it is settled.`
+      ? `The move is blocked by a remote outbox intent (operation ${remoteEffectOperationId}). Edit the issue directly in GitHub or Linear and import it with \`mstar issue-sync ingest --records <file|->\`, then reissue this move with the same --operation-id once it is settled.`
+      : `The write is blocked by a remote outbox intent (operation ${remoteEffectOperationId}). Edit the issue directly in GitHub or Linear and import it with \`mstar issue-sync ingest --records <file|->\`, then reissue this same command with the same --operation-id once it is settled.`
     : code === "issue.revision-conflict"
     ? `Run \`mstar issue show --id ${issueRecoveryIssueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`
     : id === "issue.move" && code === "issue.scope-refused"

@@ -566,7 +566,7 @@ const PROOFS: readonly CommandProof[] = [
     ok: () => withFixture(() => makeIssueSyncFixture("nav-issue-pending-ok-"), (f) => {
       proveOutcome(f, "issue-sync.pending", ["issue-sync", "pending", "--harness", f.harness], "ok", {
         evidence: (out) => {
-          expect(typeof out.data.runId).toBe("string");
+          expect(out.data.provider).toBe("linear");
           expect(Array.isArray(out.data.items)).toBe(true);
         },
       });
@@ -578,9 +578,9 @@ const PROOFS: readonly CommandProof[] = [
   {
     id: "issue-sync.apply",
     ok: () => withFixture(() => makeIssueSyncFixture("nav-issue-apply-ok-"), (f) => {
-      const planned = proveOutcome(f, "issue-sync.pending", ["issue-sync", "pending", "--harness", f.harness], "ok");
+      proveOutcome(f, "issue-sync.pending", ["issue-sync", "pending", "--harness", f.harness], "ok");
       proveOutcome(f, "issue-sync.apply", [
-        "issue-sync", "apply", "--results", path.join(f.root, "empty.json"), "--run", String(planned.data.runId), "--harness", f.harness,
+        "issue-sync", "apply", "--results", path.join(f.root, "empty.json"), "--harness", f.harness,
       ], "ok", { evidence: (out) => expect(out.data.counts).toBeDefined() });
     }),
     refused: () => withFixture(() => makeIssueSyncFixture("nav-issue-apply-ref-", { bound: false }), (f) => {

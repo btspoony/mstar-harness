@@ -46,21 +46,17 @@ export * from "./issue-sync/identity.js";
 export * from "./issue-sync/field-mapping.js";
 export {
   PUSH_DIRECTION,
-  adoptItem,
-  assertReleaseTargets,
-  externalIdOf,
-  identityConflict,
+  SYNC_BINDING_ID,
   planItem as planPushItem,
-  reconcileWith,
   recordResults,
   requestHash,
   selectPushCandidates,
   type PlanOutcome,
+  type PushAction,
   type PushCandidate,
   type PushContext,
   type PushOutcome,
   type PushPlan,
   type PushResult,
-  type ReconcileReport,
 } from "./issue-sync/push.js";
 export * from "./issue-sync/ingest.js";
