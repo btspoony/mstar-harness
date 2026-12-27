@@ -308,7 +308,7 @@ Check base-vs-branch before blaming the diff for red CI; pre-existing failures a
 
 ## Comment triage
 
-Validate bot/peer comments before acting. At Stage 3, the main agent folds valid minimal fixes into Fix sketch and disagrees concisely on invalid ones; seats never reply or post.
+Validate bot/peer comments before acting. At Stage 3, the main agent folds valid minimal fixes into the finding envelope's `fix` field (rendered as `- **Fix**:`) and disagrees concisely on invalid ones; seats never reply or post.
 
 ## Batch sibling PRs
 

@@ -37,8 +37,9 @@ the inline `summary_md`, and the always-present `### Findings` section with one 
 `RenderReviewMarkdownOptions` only carries publication metadata or empty-findings text, never a channel layout variant.
 A report composer (`mstar-inspector` or the local main agent) assembles surrounding agent/channel sections around this body
 and uses the exported `renderVerdictHead` / `renderTallyTable` / `renderFindingBlock` helpers to compose sections without
-regex-editing rendered output. Agent-owned sections (revalidated findings, AC summary, verified checks, considered & rejected,
-or a fix plan) are appended after `### Findings`; channel framing and upsert markers stay outside the body.
+regex-editing rendered output. Agent-owned sections follow the Gate Card V1 placement: AC summary and verified checks sit
+before `### Findings`; revalidated findings and considered & rejected sit after `### Findings`. Channel framing, upsert
+markers, byte-budget clamping, and marker stripping stay outside the core body.
 
 Because both bodies are Markdown that demonstrably contains the verdict, the tally, the
 `cause:` / `unscanned:` pair and every finding, a consumer is tempted to regex them back out. That
@@ -58,24 +59,34 @@ emphasis markers that the renderer is free to change, and it fails open when a s
 If a consumer needs a fact, it reads the envelope field that carries that fact — never the body's
 rendering of it.
 
-### The engine owns the body layout; consumers own only channel mechanics
+### The engine owns the core body; composers add surrounding sections and consumers own only channel mechanics
 
-The posted comment and the archived report are both the engine's one rendered body, from the same
-envelope, so the two can never drift apart in the facts they state. What remains outside the renderer is exactly what is *around* the body
-and belongs to the channel:
+The posted comment and the archived report are both the engine's one rendered core body, from the same
+envelope, so the two can never drift apart in the facts they state. The verdict head and its optional
+metadata line (`round`, `headSha`, `gateFloor` → `Round N · \`<sha7>\` · Gate <floor>[ passed]`) are
+renderer-owned: `renderVerdictHead` and `renderReviewMarkdown` accept those values as options and format
+them, so round framing is not a channel-side rewrite of the rendered head.
+
+A report composer (`mstar-inspector` or the local main agent) may assemble agent-owned sections around
+the core body using the exported `renderVerdictHead` / `renderTallyTable` / `renderFindingBlock` helpers
+or the whole `renderReviewMarkdown` body: AC summary and verified checks sit before `### Findings`;
+revalidated findings and considered & rejected sit after `### Findings`. The renderer still owns the core
+body's sections (verdict head/meta, incomplete pair, tally, inline summary, `### Findings`), and the
+composer must not regex-edit them. What remains outside the renderer and composer core is exactly what
+is *around* the body and belongs to the channel:
 
 - **Upsert markers** — the consumer's identity convention for finding and replacing its own previous
   comment; the engine has no notion of a comment id.
-- **Round headers** — re-review framing (`report-r2.md`, the prior-head increment) that names the
-  target of the publication, not the content of the review.
+- **External framing** — publication markers or link lines that name the channel or comment identity
+  rather than review content (round metadata is renderer-owned, as above).
 - **Byte-budget clamping** — the channel's size limit, applied to the assembled payload after the
   body is rendered.
 - **Marker stripping** — removing the consumer's own markers when handing the body to a channel that
   must not see them (for example the local report copy).
 
-None of those four may reach into the body's sections, and the renderer must not learn about them.
-`skills/mstar-audit/references/pr-review.md` (§ Report template, § Local report archive) states the
-same split from the consumer side.
+None of these channel mechanics may reach into the core body's sections, and the renderer must not
+learn about them. `skills/mstar-audit/references/pr-review.md` (§ Report template, § Local report
+archive) states the same split from the consumer side.
 
 ### `summary_md` is an optional seat narrative, never an engine-authored header copy
 
