@@ -315,9 +315,9 @@ export async function serveMcpStdioOver(transport: Transport, options: McpStdioO
   // connection publishes, before any descriptor exists.
   const profile = options.profile ?? DEFAULT_TOOL_PROFILE;
   const selection = selectToolProfile(definitions, profile);
-  // A family whose every action is withheld publishes no tool, so the SDK
-  // rejects the name before any handler: the correction transport owns that
-  // error and must name the profile or CLI recovery that actually exists.
+  // see packages/cli/src/mcp/correction.ts (ToolRecoveryHints): a family whose
+  // every action is withheld publishes no tool, so the SDK rejects the name
+  // before any handler and the correction transport must name the recovery.
   const publishedFamilies = new Set(selection.published
     .filter((definition) => !isCliOnlyCommand(definition.id))
     .map((definition) => familyToolName(familyOf(definition))));

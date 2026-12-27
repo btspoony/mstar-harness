@@ -81,8 +81,8 @@ describe("tool profile declaration", () => {
     expect(MAINTENANCE_TOOL_PROFILE).not.toContain("schema");
   });
 
-  // Executing-unit procedures call `status.validate` (the coordinator's CAS
-  // read); the acceptance/close corpus gates are full-profile maintenance.
+  // see packages/commands/src/tool-profiles.ts (RUNTIME_TOOL_PROFILE): the CAS
+  // read stays runtime while acceptance/close corpus gates are full-profile.
   test("the executing-unit CAS read stays runtime while the corpus gates are full-profile", () => {
     expect(RUNTIME_TOOL_PROFILE).toContain("status.validate");
     expect(toolProfileOf("status.validate")).toBe("runtime");
