@@ -1,8 +1,8 @@
 /**
- * Read-only drift miner: clusters recurring drift signals (Steering Memos,
- * issue occurrences, operator-supplied PR findings) by root cause and maps
- * each confirmed class to a constraint-ladder carrier. No writes, no network,
- * no child processes.
+ * see skills/mstar-knowledge/references/regression-promotion-loop.md — read-only drift miner:
+ * clusters recurring drift signals (Steering Memos, issue occurrences, operator-supplied PR
+ * findings) by root cause and maps each confirmed class to a constraint-ladder carrier.
+ * No writes, no network, no child processes.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";

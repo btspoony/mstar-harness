@@ -1173,7 +1173,7 @@ function gitConfigPathWithoutProbe(mainRoot: string): string | null {
   return join(commonDir, "config");
 }
 
-/** Read `remote.origin.url` from the checkout's Git config file without launching git. */
+/** see docs/specs/architecture/collaboration-authority.md — read remote.origin.url from the checkout's Git config file without launching git. */
 function readOriginFromConfigFile(mainRoot: string): string | null {
   const configPath = gitConfigPathWithoutProbe(mainRoot);
   if (configPath === null) return null;
