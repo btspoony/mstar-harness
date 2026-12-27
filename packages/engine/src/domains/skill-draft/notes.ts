@@ -93,15 +93,19 @@ export function resolveSkillDraftNotesDir(cwd: string): string | null {
   const start = resolve(cwd);
   const checkout = checkoutRootOf(start);
   const candidates: string[] = [];
-  if (checkout !== null) {
+  if (checkout === null) {
+    for (let dir = start; ; ) {
+      candidates.push(join(dir, ".mstar"));
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  } else {
     const mainRoot = mainWorktreeRootOf(checkout);
     candidates.push(join(mainRoot, ".mstar"), join(checkout, ".mstar"));
-  }
-  for (let dir = start; ; ) {
-    candidates.push(join(dir, ".mstar"));
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
+    for (let dir = start; dir !== checkout && isAtOrBelow(dir, checkout); dir = dirname(dir)) {
+      candidates.push(join(dir, ".mstar"));
+    }
   }
   const harnessDir = candidates.find((candidate) => isDirectory(candidate));
   if (harnessDir === undefined) return null;

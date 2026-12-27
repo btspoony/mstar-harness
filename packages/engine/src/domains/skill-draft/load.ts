@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
+import { fencedCodeTracker } from "../../kernel/document-frontmatter.js";
 import {
   SKILL_DRAFT_INPUT_EXTENSIONS,
   SkillDraftError,
@@ -26,12 +27,16 @@ function firstLineOf(text: string): string {
 
 function markdownSections(text: string): string[] {
   const lines = text.split("\n");
+  const inFence = fencedCodeTracker();
   const headingStarts: number[] = [];
   lines.forEach((line, index) => {
-    if (line.startsWith("## ")) headingStarts.push(index);
+    const fenced = inFence(line);
+    if (!fenced && line.startsWith("## ")) headingStarts.push(index);
   });
   if (headingStarts.length === 0) return paragraphSections(text);
   const sections: string[] = [];
+  const leading = lines.slice(0, headingStarts[0]!).join("\n").trim();
+  if (leading !== "") sections.push(leading);
   for (let index = 0; index < headingStarts.length; index += 1) {
     const start = headingStarts[index]!;
     const end = index + 1 < headingStarts.length ? headingStarts[index + 1]! : lines.length;

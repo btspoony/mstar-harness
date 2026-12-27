@@ -1634,6 +1634,12 @@
       },
       "artifact.unpack": {
         "excluded": "deterministic filesystem bundle unpacking coverage lives in packages/engine/test/artifact-bundle.test.ts, packages/commands/test/artifact.test.ts, and packages/cli/test/artifact-cli.test.ts"
+      },
+      "skill-draft.generate": {
+        "excluded": "CLI-only operator command writing local draft files; deterministic coverage lives in packages/commands/test/skill-draft.test.ts"
+      },
+      "skill-draft.promote": {
+        "excluded": "CLI-only operator command writing local project skill files; deterministic coverage lives in packages/commands/test/skill-draft.test.ts"
       }
     },
     "slashDispositions": {

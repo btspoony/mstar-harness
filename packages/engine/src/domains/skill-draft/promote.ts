@@ -1,4 +1,5 @@
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "../../kernel/document-frontmatter.js";
 import { isValidSkillDraftName } from "./render.js";
@@ -124,7 +125,9 @@ export type PromotedSkillDraft = {
 
 export function promoteSkillDraft(input: { draftDir: string; targetDir: string; force?: boolean }): PromotedSkillDraft {
   const draft = readSkillDraft(input.draftDir);
-  if (isAtOrBelow(canonicalPath(draft.draftDir), canonicalPath(input.targetDir))) {
+  const canonicalDraft = canonicalPath(draft.draftDir);
+  const canonicalTarget = canonicalPath(input.targetDir);
+  if (isAtOrBelow(canonicalDraft, canonicalTarget) || isAtOrBelow(canonicalTarget, canonicalDraft)) {
     throw new SkillDraftError(
       "skill-draft.target-invalid",
       `target directory ${input.targetDir} overlaps the draft directory ${draft.draftDir}; choose another --target`,
@@ -134,8 +137,9 @@ export function promoteSkillDraft(input: { draftDir: string; targetDir: string; 
   const files = collectDraftFiles(draft.draftDir);
   const staged = files.map((relativePath) => {
     const segments = relativePath.split("/");
+    const sourcePath = join(draft.draftDir, ...segments);
     try {
-      return { segments, bytes: readFileSync(join(draft.draftDir, ...segments)) };
+      return { segments, bytes: readFileSync(sourcePath), mode: lstatSync(sourcePath).mode & 0o777 };
     } catch (error) {
       throw new SkillDraftError(
         "skill-draft.draft-invalid",
@@ -160,13 +164,51 @@ export function promoteSkillDraft(input: { draftDir: string; targetDir: string; 
         { targetDir: input.targetDir },
       );
     }
-    rmSync(input.targetDir, { recursive: true, force: true });
   }
-  mkdirSync(input.targetDir, { recursive: true });
-  for (const file of staged) {
-    const destination = join(input.targetDir, ...file.segments);
-    mkdirSync(dirname(destination), { recursive: true });
-    writeFileSync(destination, file.bytes);
+  const parent = dirname(resolve(input.targetDir));
+  let tempDir: string | null = null;
+  let backupDir: string | null = null;
+  try {
+    mkdirSync(parent, { recursive: true });
+    tempDir = mkdtempSync(join(parent, `.${basename(input.targetDir)}.tmp-`));
+    for (const file of staged) {
+      const destination = join(tempDir, ...file.segments);
+      mkdirSync(dirname(destination), { recursive: true });
+      writeFileSync(destination, file.bytes);
+      chmodSync(destination, file.mode);
+    }
+    if (targetStat !== null) {
+      backupDir = join(parent, `.${basename(input.targetDir)}.old-${randomUUID()}`);
+      renameSync(input.targetDir, backupDir);
+      try {
+        renameSync(tempDir, input.targetDir);
+        tempDir = null;
+      } catch (error) {
+        renameSync(backupDir, input.targetDir);
+        backupDir = null;
+        throw error;
+      }
+      try {
+        rmSync(backupDir, { recursive: true, force: true });
+      } catch {}
+      backupDir = null;
+    } else {
+      renameSync(tempDir, input.targetDir);
+      tempDir = null;
+    }
+  } catch (error) {
+    if (tempDir !== null) rmSync(tempDir, { recursive: true, force: true });
+    if (backupDir !== null && lstatOrNull(input.targetDir) === null) {
+      try {
+        renameSync(backupDir, input.targetDir);
+      } catch {}
+    }
+    if (error instanceof SkillDraftError) throw error;
+    throw new SkillDraftError(
+      "skill-draft.target-invalid",
+      `target directory ${input.targetDir} could not be written (${error instanceof Error ? error.message : String(error)}); the previous target was left unchanged`,
+      { draftDir: draft.draftDir, targetDir: input.targetDir },
+    );
   }
   return { targetDir: input.targetDir, name: draft.name, files };
 }

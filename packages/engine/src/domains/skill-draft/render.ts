@@ -1,3 +1,4 @@
+import { quoteFrontmatterScalar } from "../../kernel/document-frontmatter.js";
 import { redactSkillDraftText } from "./redact.js";
 import { SkillDraftError, type SkillDraftRedactionCounts, type SkillDraftSample } from "./types.js";
 
@@ -60,7 +61,7 @@ export function renderSkillDraft(input: { name: string; samples: readonly SkillD
   const title = titleFromName(input.name);
   const lines: string[] = [
     "---",
-    `name: ${input.name}`,
+    `name: ${quoteFrontmatterScalar(input.name)}`,
     `description: Use when a repeated prompt workflow matches the trigger draft for ${input.name}; load it only after human review and promotion.`,
     "---",
     "",

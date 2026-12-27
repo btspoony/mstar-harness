@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CLI_ONLY_COMMANDS, isCliOnlyCommand } from "../src/cli-only.js";
@@ -399,6 +399,42 @@ describe("skill-draft.generate", () => {
     expect(existsSync(path.join(budgetTarget, "SKILL.md"))).toBe(true);
   });
 
+  test("preserves markdown content before the first heading and ignores headings inside fenced code blocks", async () => {
+    const md = writeText(
+      path.join(tempRoot, "inputs", "fenced.md"),
+      [
+        "Lead instructions before any heading.",
+        "",
+        "## First section",
+        "Body for the first section.",
+        "",
+        "```markdown",
+        "## Not a heading",
+        "example body",
+        "```",
+        "",
+        "~~~text",
+        "## Tilde heading",
+        "~~~",
+        "",
+        "## Second section",
+        "Body for the second section.",
+        "",
+      ].join("\n"),
+    );
+    const generated = okData<{ skillPath: string; sampleCount: number }>(
+      await executeCommand("skill-draft.generate", { name: NAME, input: [md], date: DATE }, context()),
+    );
+    expect(generated.sampleCount).toBe(3);
+    const content = readFileSync(generated.skillPath, "utf8");
+    expect(content).toContain("Lead instructions before any heading.");
+    expect(content).toContain("## Not a heading");
+    expect(content).toContain("## Tilde heading");
+    expect(content).toContain("Body for the first section.");
+    expect(content).toContain("Body for the second section.");
+    expect(content).toContain("- Sample 3 (`fenced.md`): Second section");
+  });
+
   test("resolves notes without spawning git, including linked worktrees and .mstarc overrides", async () => {
     const decoyBin = path.join(tempRoot, "decoy-bin");
     const marker = path.join(tempRoot, "git-spawned");
@@ -439,6 +475,20 @@ describe("skill-draft.generate", () => {
       if (savedMarker === undefined) delete process.env.DECOY_GIT_MARKER;
       else process.env.DECOY_GIT_MARKER = savedMarker;
     }
+  });
+
+  test("refuses a nested repository without its own harness instead of writing into the parent project's notes", async () => {
+    const nested = path.join(repo, "nested");
+    mkdirSync(nested, { recursive: true });
+    gitIn(nested, "init", "-q", "-b", "main");
+    gitIn(nested, "commit", "-q", "--allow-empty", "-m", "init");
+    const input = writeText(path.join(tempRoot, "inputs", "nested.md"), "## Nested sample\nSummarize the merged release.\n");
+    const refused = refusalOf(
+      await executeCommand("skill-draft.generate", { name: NAME, input: [input], date: DATE }, context(nested)),
+    );
+    expect(refused).toMatchObject({ status: "refused", code: "path.harness-not-found", exitCode: 1 });
+    expect(existsSync(draftDirOf(NAME))).toBe(false);
+    expect(existsSync(path.join(nested, ".mstar"))).toBe(false);
   });
 });
 
@@ -586,6 +636,78 @@ describe("skill-draft.promote", () => {
     } finally {
       chmodSync(nested, 0o644);
     }
+  });
+
+  test("round-trips numeric and boolean-like slugs through generate and promote", async () => {
+    for (const name of ["123", "true"]) {
+      const input = writeText(path.join(tempRoot, "inputs", `slug-${name}.md`), "## Slug sample\nSummarize the merged release.\n");
+      const generated = okData<{ draftPath: string; skillPath: string }>(
+        await executeCommand("skill-draft.generate", { name, input: [input], date: DATE }, context()),
+      );
+      expect(readFileSync(generated.skillPath, "utf8")).toContain(`name: "${name}"`);
+      const target = path.join(tempRoot, "promoted", name);
+      const promoted = okData<{ name: string }>(
+        await executeCommand("skill-draft.promote", { draft: generated.draftPath, target }, context()),
+      );
+      expect(promoted.name).toBe(name);
+      expect(readFileSync(path.join(target, "SKILL.md"), "utf8")).toContain(`name: "${name}"`);
+    }
+  });
+
+  test("preserves executable permissions when copying a draft script", async () => {
+    const headings = ["Load Order", "Workflow", "Decision Rules", "Evidence", "References"];
+    const draft = path.join(tempRoot, "drafts", "exec-draft");
+    writeText(path.join(draft, "SKILL.md"), draftWith(headings).replace("name: handcrafted-draft", "name: exec-draft"));
+    const script = writeText(path.join(draft, "scripts", "run.sh"), "#!/bin/sh\necho ok\n");
+    chmodSync(script, 0o755);
+    const target = path.join(tempRoot, "promoted", "exec-target");
+    okData(await executeCommand("skill-draft.promote", { draft, target }, context()));
+    expect(statSync(path.join(target, "scripts", "run.sh")).mode & 0o777).toBe(0o755);
+  });
+
+  test("keeps an existing target intact when a destination replacement cannot be staged", async () => {
+    const headings = ["Load Order", "Workflow", "Decision Rules", "Evidence", "References"];
+    const draft = path.join(tempRoot, "drafts", "atomic-draft");
+    writeText(path.join(draft, "SKILL.md"), draftWith(headings).replace("name: handcrafted-draft", "name: atomic-draft"));
+    const parent = path.join(tempRoot, "promoted");
+    const target = path.join(parent, "t".repeat(250));
+    writeText(path.join(target, "SKILL.md"), "previous SKILL.md content\n");
+    writeText(path.join(target, "keep.txt"), "previous target content\n");
+    const refused = refusalOf(
+      await executeCommand("skill-draft.promote", { draft, target, force: true }, context()),
+    );
+    expect(refused).toMatchObject({ status: "refused", code: "skill-draft.target-invalid" });
+    expect(readFileSync(path.join(target, "SKILL.md"), "utf8")).toBe("previous SKILL.md content\n");
+    expect(readFileSync(path.join(target, "keep.txt"), "utf8")).toBe("previous target content\n");
+    expect(readdirSync(parent)).toEqual(["t".repeat(250)]);
+  });
+
+  test("refuses a target inside the draft directory and keeps repeated promotions stable", async () => {
+    const generated = okData<{ draftPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ overwrite: true }), context()),
+    );
+    const draftPath = generated.draftPath;
+    const nested = writeText(path.join(draftPath, "references", "notes.md"), "draft reference\n");
+    const skillContent = readFileSync(path.join(draftPath, "SKILL.md"), "utf8");
+    const insideRefused = refusalOf(
+      await executeCommand("skill-draft.promote", { draft: draftPath, target: path.join(draftPath, "out"), force: true }, context()),
+    );
+    expect(insideRefused).toMatchObject({ status: "refused", code: "skill-draft.target-invalid" });
+    expect(existsSync(path.join(draftPath, "out"))).toBe(false);
+    expect(readFileSync(path.join(draftPath, "SKILL.md"), "utf8")).toBe(skillContent);
+    expect(readFileSync(nested, "utf8")).toBe("draft reference\n");
+
+    const parent = path.join(tempRoot, "promoted");
+    const target = path.join(parent, "stable-target");
+    const first = okData<{ files: string[] }>(await executeCommand("skill-draft.promote", { draft: draftPath, target }, context()));
+    const second = okData<{ files: string[] }>(
+      await executeCommand("skill-draft.promote", { draft: draftPath, target, force: true }, context()),
+    );
+    expect(second.files).toEqual(first.files);
+    expect([...second.files].sort()).toEqual(["SKILL.md", "references/notes.md"]);
+    expect(readdirSync(target).sort()).toEqual(["SKILL.md", "references"]);
+    expect(readdirSync(parent)).toEqual(["stable-target"]);
+    expect(readFileSync(path.join(draftPath, "SKILL.md"), "utf8")).toBe(skillContent);
   });
 });
 
