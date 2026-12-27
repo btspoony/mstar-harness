@@ -6,6 +6,8 @@ import { spawnSync } from "node:child_process";
 import {
   COMPANION_SKILLS,
   CORE_ENTRY_SKILLS,
+  SKILL_CATALOG,
+  TOPIC_SKILLS,
   exposedSkillNames,
   resolveSkillLevel,
   type SkillLevel,
@@ -172,6 +174,12 @@ describe("skill tier SSOT", () => {
     expect(() => resolveSkillLevel("bogus")).toThrow(/core/);
   });
 
+  test("bundled catalog matches the repository skills directory", () => {
+    expect([...SKILL_CATALOG].sort()).toEqual(repoSkillNames().sort());
+    expect(TOPIC_SKILLS).toContain("mstar-audit");
+    expect(TOPIC_SKILLS).toContain("mstar-sdd");
+  });
+
   test("exposedSkillNames keeps core entries, companions and non-mstar skills in core, all in full", () => {
     const all = [
       ...CORE_ENTRY_SKILLS,
@@ -219,6 +227,19 @@ describe("mstar setup skill tier report", () => {
       expect(report.skills.level).toBe("full");
       expect(report.skills.exposed).toEqual(repoSkillNames().sort());
       for (const name of COMPANION_SKILLS) expect(report.skills.exposed).toContain(name);
+    });
+  });
+
+  test("--level full reports bundled topic skills in an isolated project and ignores unrelated skills/ dirs", { timeout: 30_000 }, () => {
+    withFixture((fixture) => {
+      mkdirSync(join(fixture.repo, "skills", "unrelated-project-skill"), { recursive: true });
+      writeFileSync(join(fixture.repo, "skills", "unrelated-project-skill", "SKILL.md"), "project skill\n");
+      const result = runCli(fixture.repo, fixture.env, ["setup", "--no-hooks", "--level", "full"]);
+      expect(result.status, result.stderr).toBe(0);
+      const report = parseSetupReport(result.stdout);
+      expect(report.skills.exposed).toEqual([...SKILL_CATALOG].sort());
+      for (const name of TOPIC_SKILLS) expect(report.skills.exposed).toContain(name);
+      expect(report.skills.exposed).not.toContain("unrelated-project-skill");
     });
   });
 
@@ -299,6 +320,9 @@ describe("omp project-level full selection", () => {
       `echo "$@" >> ${JSON.stringify(logFile)}`,
       'if [ "$1" = "plugin" ] && [ "$2" = "install" ]; then',
       `  mkdir -p ${JSON.stringify(entry)}`,
+      '  if [ "$FAKE_OMP_SKIP_SKILLS_FULL" != "1" ]; then',
+      `    mkdir -p ${JSON.stringify(join(entry, "skills-full"))}`,
+      "  fi",
       "  exit 0",
       "fi",
       'if [ "$1" = "plugin" ] && [ "$2" = "list" ]; then',
@@ -334,6 +358,36 @@ describe("omp project-level full selection", () => {
       expect(skills?.customDirectories).toContain(expected);
       expect(existsSync(join(fixture.home, ".omp", "settings.json"))).toBe(false);
       expect(existsSync(join(fixture.home, ".omp", "agent", "settings.json"))).toBe(false);
+    });
+  });
+
+  test("--level full from a project subdirectory writes project .omp/settings.json at the project root", { timeout: 30_000 }, () => {
+    withFixture((fixture) => {
+      writeFileSync(join(fixture.repo, "package.json"), JSON.stringify({ name: "consumer-app" }));
+      const nested = join(fixture.repo, "src", "nested");
+      mkdirSync(nested, { recursive: true });
+      const env = withFakeOmp(fixture);
+      delete env.MSTAR_CLI_PROJECT_ROOT;
+      delete env.PWD;
+      delete env.INIT_CWD;
+      const result = runCli(nested, env, ["init", "--target", "omp", "--level", "full", "--no-global-cli"]);
+      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+      const settingsPath = join(fixture.repo, ".omp", "settings.json");
+      expect(existsSync(settingsPath)).toBe(true);
+      const expected = join(fixture.home, ".omp", "plugins", "node_modules", "@mstar-harness", "omp", "skills-full");
+      expect(skillsField(readObject(settingsPath))?.customDirectories).toContain(expected);
+      expect(existsSync(join(nested, ".omp", "settings.json"))).toBe(false);
+    });
+  });
+
+  test("--level full skips customDirectories when the installed plugin lacks skills-full", { timeout: 30_000 }, () => {
+    withFixture((fixture) => {
+      const env = { ...withFakeOmp(fixture), FAKE_OMP_SKIP_SKILLS_FULL: "1" };
+      const result = runCli(fixture.repo, env, ["init", "--target", "omp", "--level", "full", "--no-global-cli"]);
+      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+      expect(result.stdout).toContain("missing");
+      expect(result.stdout).toContain("skills-full");
+      expect(existsSync(join(fixture.repo, ".omp", "settings.json"))).toBe(false);
     });
   });
 

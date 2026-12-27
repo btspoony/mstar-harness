@@ -32,6 +32,10 @@ function configureProjectSkillLevel(
       notes.push(`Would register full skill directory in project .omp/settings.json: ${fullDir}`);
       return;
     }
+    if (!fs.existsSync(fullDir)) {
+      notes.push(`Skipped project .omp/settings.json skill-level update: installed omp plugin is missing ${fullDir}. Reinstall @mstar-harness/omp and re-run init.`);
+      return;
+    }
     const settings = readJson(settingsPath);
     const existingSkills = settings.skills;
     if (existingSkills !== undefined && existingSkills !== null && (typeof existingSkills !== "object" || Array.isArray(existingSkills))) {
@@ -303,19 +307,16 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
   }
   const version = initFlags?.pluginVersion ?? readHarnessVersion();
   const spec = `${OMP_PLUGIN_NAME}@${version}`;
-  const location = ompPluginsRoot();
-  const pinnedRoot = process.env.MSTAR_CLI_PROJECT_ROOT;
-  const projectRoot = pinnedRoot !== undefined && pinnedRoot.trim() !== ""
-    ? path.resolve(pinnedRoot)
-    : path.resolve(process.cwd());
+  const projectRoot = resolveProjectRoot();
   if (dryRun) {
+    const location = ompEntryRoots(scope, projectRoot)[0] ?? ompPluginsRoot();
     notes.push("omp CLI presence is unchecked under --dry-run (would-run preview); install Oh My Pi (`omp`) before executing init.");
     notes.push(`Would run: omp plugin install ${spec}`);
     configureProjectSkillLevel(projectRoot, location, level, true, notes);
     return { location, notes };
   }
   await ensureHostPresent("omp");
-  for (const root of ompEntryRoots(scope, resolveProjectRoot())) {
+  for (const root of ompEntryRoots(scope, projectRoot)) {
     const entry = path.join(root, "node_modules", OMP_PLUGIN_NAME);
     if (fs.lstatSync(entry, { throwIfNoEntry: false })?.isSymbolicLink()) clearOmpEntry(root, notes, spec, scope);
   }
@@ -325,6 +326,7 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
     throw ompRefusal(`omp plugin install ${spec} failed`, String(error), `run \`omp plugin install ${spec}\` and inspect its output`);
   }
   verifyOmpInstall(notes, version);
+  const location = ompEntryRoots(scope, projectRoot)[0] ?? ompPluginsRoot();
   configureProjectSkillLevel(projectRoot, location, level, false, notes);
   const levelNote = fullSkillLevelNote(level);
   if (levelNote !== null) notes.push(levelNote);

@@ -13,7 +13,7 @@ type SmokeResult = {
   nodeVersion: string;
   id: string;
   lifecycle: "effect";
-  assets: { agent: true; command: true; skill: true; nestedReference: true; bootstrap: true };
+  assets: { agent: true; command: true; skill: true; nestedReference: true; fullSkill: true; bootstrap: true };
   engines: { node: string; bun: string };
 };
 
@@ -40,15 +40,16 @@ if (plugin?.id !== "morning-star-harness") throw new Error("installed entry plug
 if (typeof plugin.effect !== "function") throw new Error("installed entry is missing the Effect lifecycle function");
 requireFile("harness-agents/orchestrator.md", "agent asset");
 requireFile("harness-commands/amazing-audit.md", "command asset");
-requireFile("harness-skills/mstar-roles/SKILL.md", "skill asset");
-requireFile("harness-skills/mstar-roles/references/architect.md", "nested reference asset");
+requireFile("harness-skills/mstar-harness-core/SKILL.md", "skill asset");
+requireFile("harness-skills/mstar-harness-core/references/entry-contract.md", "nested reference asset");
+requireFile("harness-skills-full/mstar-roles/SKILL.md", "full skill asset");
 requireFile("AGENTS.md", "bootstrap asset");
 process.stdout.write(JSON.stringify({
   runtime: "node",
   nodeVersion: process.version,
   id: plugin.id,
   lifecycle: "effect",
-  assets: { agent: true, command: true, skill: true, nestedReference: true, bootstrap: true },
+  assets: { agent: true, command: true, skill: true, nestedReference: true, fullSkill: true, bootstrap: true },
   engines: { node: engines.node, bun: engines.bun },
 }));
 `;
@@ -92,7 +93,7 @@ export async function runSmoke(): Promise<void> {
     const installedPackage = join(installRoot, "node_modules", ...PACKAGE_NAME.split("/"));
     const result = await inspectInstalledPackage(installedPackage);
     console.log(`opencode-v2-smoke: OK — exercised packed artifact ${tarballName}`);
-    console.log(`opencode-v2-smoke: OK — Node ${result.nodeVersion} imported ${result.id} Effect lifecycle; agent, command, skill, nested reference, and AGENTS.md bootstrap resolved from installed package`);
+    console.log(`opencode-v2-smoke: OK — Node ${result.nodeVersion} imported ${result.id} Effect lifecycle; agent, command, core/full skill assets, nested reference, and AGENTS.md bootstrap resolved from installed package`);
     console.log(`opencode-v2-smoke: engines node=${result.engines.node} bun=${result.engines.bun}`);
     console.log(`opencode-v2-smoke: temp-dir receipt=${receiptRoot} (removed after run)`);
     console.log("opencode-v2-smoke: installed-host behavior unverified");

@@ -23,7 +23,7 @@ If you were dispatched as an SDD implementer or task reviewer, skip PM orchestra
 
 **Default:** fresh implementer per ready task. Bounded single-issue / single-module low-risk fixes use `mstar-core` → PM Acceptance; other plans get one plan QC pass over the **integrated deliverable** and affected interfaces. Task review follows declared handoff/protected risk (`mstar review seats`).
 
-Verification tier (`mstar-core`: Goal Contract + locked failing contract test + fast read-only independent `verifier`, no mandatory blocking dual-seat QC; expanded plans retain full dual-seat QC) → **`skills/pm/references/routing-and-dev-allocation.md`** § Verification Tier. Scope/gates → **`mstar-harness-core`** / **`mstar-phase-gates`**.
+Verification tier (`mstar-core`: Goal Contract + locked failing contract test + fast read-only independent `verifier`; expanded plans keep full QC via `mstar review seats`) → **`skills/pm/references/routing-and-dev-allocation.md`** § Verification Tier. Scope/gates → **`mstar-harness-core`** / **`mstar-phase-gates`**.
 
 **Optional sticky implementer** (`{SDD_DIR}/implementer-session.json`, not an Assignment frontmatter key): same implementer across sequential tasks on one plan/branch; a selected task reviewer stays fresh → **`references/sticky-implementer-session.md`**.
 

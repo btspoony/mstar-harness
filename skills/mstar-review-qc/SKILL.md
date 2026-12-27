@@ -18,7 +18,7 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 
 ## 分派时机（与 plan / batch 对齐）
 
-- **`mstar-core` default:** bounded low-risk single-issue/module fix → fast read-only independent `verifier` → PM Acceptance, no mandatory blocking dual-seat QC; expanded plans retain full dual-seat QC → `skills/pm/references/routing-and-dev-allocation.md` § Verification Tier.
+- **`mstar-core` default:** bounded single-issue / single-module low-risk fix → fast read-only independent `verifier` → PM Acceptance; expanded plans keep full QC per `mstar review seats` below → `skills/pm/references/routing-and-dev-allocation.md` § Verification Tier.
 
 - **`Execution mode: sdd`**：全部 task 后选席（`mstar verify` 行为盲审，L2 `code-reviewer` opt-in，L3 `mstar review seats` 集成审查）。`--pr-bot` + `risks: []` 选 0 席；具名 risk 追加 lens（1–2 席）；否则默认 `qc-specialist` → `qc1.md`，Seat-2 risk（含 `concurrency`）追加 `qc-specialist-2`；`--dual "<owner>: <reason>"` 强制两席。非空选择写 `{SDD_DIR}/review/qc-consolidated.md` + 主 plan summary。
 - **`Execution mode: inline`**：单席 `qc-specialist`（N=1）→ `{SDD_DIR}/review/qc.md` + `qc-consolidated.md`，或按 hotfix 路由跳过；`QC report path` 由 Assignment 具名指定（`N/A` 仅限显式 conversation-only review），coordinator 不代写报告。

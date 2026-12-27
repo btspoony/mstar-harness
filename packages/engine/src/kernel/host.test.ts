@@ -10,6 +10,22 @@
 import { describe, expect, test } from "bun:test";
 import { detectHost, resolveSkillRoot } from "./host.js";
 
+describe("opencode skill-root tiering", () => {
+  test("core and companion skills resolve under harness-skills/", () => {
+    expect(resolveSkillRoot("opencode", { skill: "drt" })).toBe("harness-skills/drt");
+    expect(resolveSkillRoot("opencode", { skill: "mstar-harness-core", rel: "references/entry-contract.md" }))
+      .toBe("harness-skills/mstar-harness-core/references/entry-contract.md");
+    expect(resolveSkillRoot("opencode", { skill: "bro", rel: "SKILL.md" })).toBe("harness-skills/bro/SKILL.md");
+  });
+
+  test("full-only mstar-* topic skills resolve under harness-skills-full/", () => {
+    expect(resolveSkillRoot("opencode", { skill: "mstar-host", rel: "references/hosts/opencode.md" }))
+      .toBe("harness-skills-full/mstar-host/references/hosts/opencode.md");
+    expect(resolveSkillRoot("opencode", { skill: "mstar-roles" })).toBe("harness-skills-full/mstar-roles");
+    expect(resolveSkillRoot("opencode", { skill: "mstar-sdd", rel: "" })).toBe("harness-skills-full/mstar-sdd");
+  });
+});
+
 describe("explicit host identity", () => {
   test("StepCode identity and unique tool shapes win over shared delegation and planning tools", () => {
     expect(detectHost(["stepcode", "subagent", "goal"])).toBe("stepcode");

@@ -18,7 +18,7 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load.
 - **默认方向**：Red 阻断；Yellow 前进；CI、`mstar-inspector`、Steering Memo 兜底。
 
 - **A. Prepare：`specify → clarify → plan`** — 意图、Goal Contract、六列 AC + task `Satisfies`、verification、Tracked Follow-up、Recall、ADR、Verify confirmation → **`references/prepare-gates.md`**。plan lint 为 Yellow，不阻断锁 plan。
-- **B. Execute：`plan(locked) → tasks → implement`** — bounded low-risk single-issue/module fix 默认 `mstar-core` → fast read-only independent `verifier` → PM Acceptance，无强制阻断 dual-seat QC；expanded plan 保留 full dual-seat QC → **`skills/pm/references/routing-and-dev-allocation.md`** § Verification Tier。多 task 默认 `mstar-sdd`；`sync-checkpoint` / `async-sidecar` 按声明运行，缺失登记 CP / `manifest.json` 软着陆；实现遵循 `mstar-coding-behavior`、tamper-lock 与可验证编辑纪律 → **`references/execute-gates.md`**。
+- **B. Execute：`plan(locked) → tasks → implement`** — bounded single-issue/module low-risk fix 默认 `mstar-core` → fast read-only independent `verifier` → PM Acceptance；expanded plan 保留 full QC（`mstar review seats`）→ **`skills/pm/references/routing-and-dev-allocation.md`** § Verification Tier。多 task 默认 `mstar-sdd`；`sync-checkpoint` / `async-sidecar` 按声明运行，缺失登记 CP / `manifest.json` 软着陆；实现遵循 `mstar-coding-behavior`、tamper-lock 与可验证编辑纪律 → **`references/execute-gates.md`**。
 - **Hotfix** — 既有分支几行修复走最小 workflow/plan 压缩路径；`visual` + `final` 前端修复按普通发布顺序 → **`references/hotfix-and-evidence.md`** · **`references/playbook-vs-hotfix.md`**。
 - **角色与审查证据** — PM 判定；Execute 后开发；`{SDD_DIR}/review/` + durable summary、issue 捕获 → **`references/roles-and-review-evidence.md`**。
 - **快速判定（PM）** — 仅核对 Red 红线与需要语义判断的 Yellow 提示；Yellow 不写 `Gate decision: blocked` → **`references/quick-judgment-checklist.md`**。

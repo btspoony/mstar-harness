@@ -3,39 +3,48 @@
  * exposes (default) versus an explicit `full` selection.
  * see packages/cli/src/setup/index.ts (runSetup) and packages/cli/src/adapters/omp.ts
  */
+import { COMPANION_SKILLS, CORE_ENTRY_SKILLS, isCoreTierSkill } from "@mstar-harness/engine/kernel";
+
+export { COMPANION_SKILLS, CORE_ENTRY_SKILLS };
 
 export type SkillLevel = "core" | "full";
 
 export const SKILL_LEVELS = ["core", "full"] as const;
 
-/** Entry and high-signal skills always exposed in the default `core` tier. */
-export const CORE_ENTRY_SKILLS = [
-  "orche",
-  "pm",
-  "pm-iteration",
-  "mgr",
-  "drt",
-  "mstar-prepare",
-  "mstar-verification",
-  "mstar-coding-behavior",
-  "mstar-harness-core",
+/** Full-only `mstar-*` topic skills bundled in the CLI catalog. */
+export const TOPIC_SKILLS = [
+  "mstar-artifacts",
+  "mstar-audit",
+  "mstar-blast-radius",
+  "mstar-branch-worktree",
+  "mstar-collaboration",
+  "mstar-conventions",
+  "mstar-delivery",
+  "mstar-design-md",
+  "mstar-design-system",
+  "mstar-dispatch-gates",
+  "mstar-doc-corpus",
+  "mstar-e2e",
+  "mstar-feedback",
+  "mstar-host",
+  "mstar-iteration",
+  "mstar-knowledge",
+  "mstar-man",
+  "mstar-perf",
+  "mstar-phase-gates",
+  "mstar-pr-loop",
+  "mstar-prose",
+  "mstar-review-qc",
+  "mstar-roles",
+  "mstar-sdd",
+  "mstar-skill-authoring",
+  "mstar-solution-options",
+  "mstar-use-cli",
+  "mstar-wish",
 ] as const;
 
-/** Curated non-`mstar-*` companion skills kept intact and exposed in both tiers. */
-export const COMPANION_SKILLS = [
-  "bro",
-  "grill-me",
-  "ketchup",
-  "reframe",
-  "sharpen",
-  "teach",
-  "technical-writing",
-  "unslop",
-  "why",
-] as const;
-
-const CORE_ENTRY_SET = new Set<string>(CORE_ENTRY_SKILLS);
-const COMPANION_SET = new Set<string>(COMPANION_SKILLS);
+/** Complete bundled skill catalog reported by `mstar setup`. */
+export const SKILL_CATALOG = [...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS, ...TOPIC_SKILLS] as const;
 
 export function isSkillLevel(value: string): value is SkillLevel {
   return value === "core" || value === "full";
@@ -55,14 +64,7 @@ export function resolveSkillLevel(value: string | undefined): SkillLevel {
 export function exposedSkillNames(allSkillNames: readonly string[], level: SkillLevel): string[] {
   const exposed = new Set<string>();
   for (const name of allSkillNames) {
-    if (
-      level === "full" ||
-      CORE_ENTRY_SET.has(name) ||
-      COMPANION_SET.has(name) ||
-      !name.startsWith("mstar-")
-    ) {
-      exposed.add(name);
-    }
+    if (level === "full" || isCoreTierSkill(name)) exposed.add(name);
   }
   return [...exposed].sort();
 }
