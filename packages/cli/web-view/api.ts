@@ -1,3 +1,4 @@
+import type { ArtifactManifest } from "../../engine/src/domains/artifact/types";
 import type {
   OwnerDecisionRecord,
   ViewRefusal,
@@ -6,9 +7,85 @@ import type {
 } from "../../engine/src/domains/view/types";
 import { decisionListsFromResponse } from "./decisions";
 import { bootFailureRefusal, parsePacketsResponse, type BootPacketsOutcome } from "./state";
-import type { DecisionItem } from "./types";
+import type {
+  CollabIssue,
+  CollabIssueDetail,
+  CollabMilestone,
+  CollabMilestoneIssue,
+  DecisionItem,
+  ProviderOnlyIssue,
+} from "./types";
+
+export type IssuesQueryParams = {
+  disposition?: string;
+  kind?: string;
+  severity?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+};
+
+export type LoadIssuesOutcome =
+  | {
+      ok: true;
+      available: true;
+      items: CollabIssue[];
+      total: number;
+      storeRevision?: number;
+      providerIssues: ProviderOnlyIssue[];
+    }
+  | { ok: true; available: false; items: []; total: 0 }
+  | { ok: false; status: number; error?: string };
+
+export type LoadIssueDetailOutcome =
+  | { ok: true; available: true; issue: CollabIssueDetail }
+  | { ok: true; available: false }
+  | { ok: false; status: number; error?: string };
+
+export type LoadMilestonesOutcome =
+  | {
+      ok: true;
+      available: true;
+      milestones: CollabMilestone[];
+      issues: CollabMilestoneIssue[];
+      unassignedIssues: number;
+    }
+  | { ok: true; available: false; milestones: []; issues: []; unassignedIssues: 0 }
+  | { ok: false; status: number; error?: string };
+
+export function buildIssuesPath(params: IssuesQueryParams = {}): string {
+  const query = new URLSearchParams();
+  for (const key of ["disposition", "kind", "severity", "q"] as const) {
+    const value = params[key]?.trim();
+    if (value && !(key !== "q" && value === "all")) query.set(key, value);
+  }
+  for (const key of ["limit", "offset"] as const) {
+    const value = params[key];
+    if (typeof value === "number" && Number.isInteger(value) && value >= 0 && (key === "offset" || value >= 1)) {
+      query.set(key, String(value));
+    }
+  }
+  const search = query.toString();
+  return search ? `/api/issues?${search}` : "/api/issues";
+}
 
 export const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
+
+function isScopeLockedRequest(): boolean {
+  if (typeof window !== "undefined" && window.location) {
+    if (window.location.pathname.startsWith("/p/")) return true;
+    if (new URLSearchParams(window.location.search).get("scope") === "locked") return true;
+  }
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement?.dataset.msLocked === "1"
+  );
+}
+
+function withScopeLockParam(path: string): string {
+  if (!isScopeLockedRequest()) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}scope=locked`;
+}
 
 function csrfToken(): string {
   if (typeof document === "undefined") return "";
@@ -25,9 +102,11 @@ async function fetchWithTimeout(
   timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
 ): Promise<Response> {
   const controller = new AbortController();
+  const external = init?.signal ?? undefined;
+  const signal = external ? AbortSignal.any([controller.signal, external]) : controller.signal;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: controller.signal, credentials: "same-origin" });
+    return await fetch(url, { ...init, signal, credentials: "same-origin" });
   } finally {
     clearTimeout(timer);
   }
@@ -35,7 +114,7 @@ async function fetchWithTimeout(
 
 export async function bootPackets(): Promise<BootPacketsOutcome> {
   try {
-    const res = await fetchWithTimeout("/api/packets");
+    const res = await fetchWithTimeout(withScopeLockParam("/api/packets"));
     const body = await res.json().catch(() => null);
     return parsePacketsResponse(res.status, res.ok, body);
   } catch (error) {
@@ -157,6 +236,102 @@ export async function loadDocument(root: ViewRoot, relPath: string): Promise<Loa
       status: 0,
       error: error instanceof Error ? error.message : String(error),
     };
+  }
+}
+
+function errorMessageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function loadIssues(params: IssuesQueryParams = {}, signal?: AbortSignal): Promise<LoadIssuesOutcome> {
+  try {
+    const res = await fetchWithTimeout(withScopeLockParam(buildIssuesPath(params)), signal ? { signal } : undefined);
+    const body = await res.json().catch(() => null);
+    if (!res.ok) return { ok: false, status: res.status };
+    if (!body || body.available !== true || !Array.isArray(body.items)) {
+      return { ok: true, available: false, items: [], total: 0 };
+    }
+    return {
+      ok: true,
+      available: true,
+      items: body.items as CollabIssue[],
+      total: typeof body.total === "number" ? body.total : body.items.length,
+      ...(typeof body.storeRevision === "number" ? { storeRevision: body.storeRevision } : {}),
+      providerIssues: Array.isArray(body.providerIssues)
+        ? (body.providerIssues as ProviderOnlyIssue[])
+        : [],
+    };
+  } catch (error) {
+    return { ok: false, status: 0, error: errorMessageOf(error) };
+  }
+}
+
+export async function loadIssueDetail(id: string): Promise<LoadIssueDetailOutcome> {
+  if (!id || id === "." || id === ".." || /[/\\\u0000]/.test(id)) {
+    return { ok: false, status: 400, error: "invalid issue id" };
+  }
+  try {
+    const res = await fetchWithTimeout(withScopeLockParam(`/api/issues/${encodeURIComponent(id)}`));
+    const body = await res.json().catch(() => null);
+    if (!res.ok) return { ok: false, status: res.status };
+    if (!body || body.available !== true || !body.issue || typeof body.issue !== "object") {
+      return { ok: true, available: false };
+    }
+    return { ok: true, available: true, issue: body.issue as CollabIssueDetail };
+  } catch (error) {
+    return { ok: false, status: 0, error: errorMessageOf(error) };
+  }
+}
+
+export type LoadBundleManifestOutcome =
+  | { ok: true; manifest: ArtifactManifest }
+  | { ok: false; status: number; error?: string };
+
+export async function loadBundleManifest(): Promise<LoadBundleManifestOutcome> {
+  try {
+    const res = await fetchWithTimeout(withScopeLockParam("/api/bundle"));
+    const body = await res.json().catch(() => null);
+    if (!res.ok) {
+      const refusalCode =
+        body?.refusal && typeof body.refusal.code === "string" ? body.refusal.code : undefined;
+      const message = typeof body?.error === "string" ? body.error : refusalCode;
+      return { ok: false, status: res.status, ...(message ? { error: message } : {}) };
+    }
+    if (
+      !body ||
+      typeof body !== "object" ||
+      typeof body.bundleId !== "string" ||
+      (body.role !== "owner-full" && body.role !== "blind-verifier") ||
+      !body.sections ||
+      typeof body.sections !== "object" ||
+      !Array.isArray(body.entries) ||
+      !Array.isArray(body.strippedEntries)
+    ) {
+      return { ok: false, status: res.status, error: "invalid bundle manifest" };
+    }
+    return { ok: true, manifest: body as ArtifactManifest };
+  } catch (error) {
+    return { ok: false, status: 0, error: errorMessageOf(error) };
+  }
+}
+
+export async function loadMilestones(): Promise<LoadMilestonesOutcome> {
+  try {
+    const res = await fetchWithTimeout(withScopeLockParam("/api/milestones"));
+    const body = await res.json().catch(() => null);
+    if (!res.ok) return { ok: false, status: res.status };
+    if (!body || body.available !== true || !Array.isArray(body.milestones)) {
+      return { ok: true, available: false, milestones: [], issues: [], unassignedIssues: 0 };
+    }
+    return {
+      ok: true,
+      available: true,
+      milestones: body.milestones as CollabMilestone[],
+      issues: Array.isArray(body.issues) ? (body.issues as CollabMilestoneIssue[]) : [],
+      unassignedIssues: typeof body.unassignedIssues === "number" ? body.unassignedIssues : 0,
+    };
+  } catch (error) {
+    return { ok: false, status: 0, error: errorMessageOf(error) };
   }
 }
 

@@ -16,7 +16,7 @@ import {
   sortPrototypesByRank,
 } from "../../engine/src/domains/view/helpers";
 import type { ClientPacket } from "../../commands/src/view/decisions";
-import type { KeyValueStorage } from "./locale";
+import { detectLocale, saveLocale, type KeyValueStorage, type Locale } from "./locale";
 import { classifyDecisionActionTone, isDecisionDecided, selectActiveReceipt } from "./decisions";
 import { buildQuickNotes, type QuickNotesReceiptInput } from "./quick-notes";
 import type { PacketDecisionStats, PinAnchor } from "./types";
@@ -362,7 +362,184 @@ export function reconcileViewRefresh<
 
 export type ViewScope =
   | { mode: "all" }
-  | { mode: "target"; bundleId: string; file?: string };
+  | { mode: "target"; bundleId: string; file?: string }
+  | { mode: "bundle"; bundleName?: string };
+
+export type ViewCapabilities = {
+  collaboration: boolean;
+  issues: boolean;
+  milestones: boolean;
+};
+
+export type NavTab = "review" | "issues" | "milestones";
+
+export type IssueFilters = {
+  disposition: string;
+  severity: string;
+  provider: string;
+  milestone: string;
+  query: string;
+};
+
+export type CollabGateInput = {
+  scopeMode: ViewScope["mode"] | string;
+  pathname?: string;
+  locked?: boolean;
+  capabilities: Partial<ViewCapabilities>;
+};
+
+export function createDefaultIssueFilters(): IssueFilters {
+  return { disposition: "open", severity: "all", provider: "all", milestone: "all", query: "" };
+}
+
+/** OD-004: targeted, bundle, deeplink, or locked scopes never expose collaboration tabs. */
+export function isCollabScopeLocked(
+  input: Pick<CollabGateInput, "scopeMode" | "pathname" | "locked">,
+): boolean {
+  return (
+    input.scopeMode !== "all" ||
+    input.locked === true ||
+    (typeof input.pathname === "string" && input.pathname.startsWith("/p/"))
+  );
+}
+
+export function resolveCollabTabAllowed(
+  input: CollabGateInput & { tab: string },
+): boolean {
+  if (input.tab === "review") return true;
+  if (input.tab !== "issues" && input.tab !== "milestones") return false;
+  if (isCollabScopeLocked(input)) return false;
+  if (input.capabilities.collaboration !== true) return false;
+  return input.tab === "issues"
+    ? input.capabilities.issues === true
+    : input.capabilities.milestones === true;
+}
+
+export function resolveNavigationTabs(input: CollabGateInput): NavTab[] {
+  const tabs: NavTab[] = ["review"];
+  if (
+    !isCollabScopeLocked(input) &&
+    input.capabilities.collaboration === true &&
+    input.capabilities.issues === true &&
+    input.capabilities.milestones === true
+  ) {
+    tabs.push("issues", "milestones");
+  }
+  return tabs;
+}
+
+export type PaneVisibility = {
+  bundle: boolean;
+  proto: boolean;
+  markdown: boolean;
+  evidence: boolean;
+  history: boolean;
+  refusal: boolean;
+  issues: boolean;
+  milestones: boolean;
+};
+
+/** Exactly one top-level stage pane is visible for any navTab, stageView and bundle-primary pair. */
+export function resolvePaneVisibility(input: {
+  navTab: string;
+  stageView: string;
+  bundleInspectorPrimary?: boolean;
+}): PaneVisibility {
+  const hiddenAll: PaneVisibility = {
+    bundle: false,
+    proto: false,
+    markdown: false,
+    evidence: false,
+    history: false,
+    refusal: false,
+    issues: false,
+    milestones: false,
+  };
+  if (input.navTab === "issues") return { ...hiddenAll, issues: true };
+  if (input.navTab === "milestones") return { ...hiddenAll, milestones: true };
+  if (input.bundleInspectorPrimary) return { ...hiddenAll, bundle: true };
+  const key =
+    input.stageView === "markdown"
+      ? "markdown"
+      : input.stageView === "evidence"
+        ? "evidence"
+        : input.stageView === "history"
+          ? "history"
+          : input.stageView === "refusal"
+            ? "refusal"
+            : "proto";
+  return { ...hiddenAll, [key]: true };
+}
+
+export function shouldLoadBundleManifest(input: {
+  scopeMode: ViewScope["mode"] | string;
+  locked?: boolean;
+  pathname?: string;
+  bundleLoaded?: boolean;
+  bundleLoading?: boolean;
+}): boolean {
+  if (input.scopeMode !== "bundle" || input.locked === true) return false;
+  if (typeof input.pathname === "string" && input.pathname.startsWith("/p/")) return false;
+  return input.bundleLoaded !== true && input.bundleLoading !== true;
+}
+
+export function isBundlePaneVisible(input: {
+  scopeMode: string;
+  navTab: string;
+  lockedScope?: boolean;
+  scopeLocked?: boolean;
+  pathname?: string;
+  bundleFileSelected?: boolean;
+}): boolean {
+  return (
+    input.scopeMode === "bundle" &&
+    input.navTab === "review" &&
+    input.lockedScope !== true &&
+    input.scopeLocked !== true &&
+    input.bundleFileSelected !== true &&
+    !(input.pathname ?? "").startsWith("/p/")
+  );
+}
+
+export function shouldLazyLoadCollab(
+  tab: string,
+  state: {
+    issuesLoaded?: boolean;
+    milestonesLoaded?: boolean;
+    issuesLoading?: boolean;
+    milestonesLoading?: boolean;
+    allowed?: boolean;
+  },
+): boolean {
+  if ((tab !== "issues" && tab !== "milestones") || state.allowed === false) return false;
+  const loaded = tab === "issues" ? state.issuesLoaded : state.milestonesLoaded;
+  const loading = tab === "issues" ? state.issuesLoading : state.milestonesLoading;
+  return !loaded && !loading;
+}
+
+export function planCollabTabSwitch(
+  input: CollabGateInput & {
+    tab: string;
+    issuesLoaded?: boolean;
+    milestonesLoaded?: boolean;
+    issuesLoading?: boolean;
+    milestonesLoading?: boolean;
+  },
+): { tab: NavTab; fetchIssues: boolean; fetchMilestones: boolean } {
+  const requested: NavTab =
+    input.tab === "issues" || input.tab === "milestones" ? input.tab : "review";
+  const allowed =
+    requested === "review" ||
+    (resolveCollabTabAllowed({ ...input, tab: requested }) &&
+      resolveNavigationTabs(input).includes(requested));
+  const nextTab: NavTab = allowed ? requested : "review";
+  return {
+    tab: nextTab,
+    fetchIssues: nextTab === "issues" && shouldLazyLoadCollab("issues", { ...input, allowed }),
+    fetchMilestones:
+      nextTab === "milestones" && shouldLazyLoadCollab("milestones", { ...input, allowed }),
+  };
+}
 
 export type DeeplinkRoute = {
   root: ViewRoot;
@@ -437,6 +614,52 @@ export function parseDeeplinkLocation(pathname: string, search: string): ParsedD
   return { route, file, decision, scopeLocked };
 }
 
+/** Applies URL scope lock at boot, before any bundle manifest load can run. */
+export function applyBootScopeLock(
+  state: { scopeLocked: boolean },
+  pathname: string,
+  search: string,
+): void {
+  state.scopeLocked = parseDeeplinkLocation(pathname, search).scopeLocked;
+}
+
+export type DeeplinkPacketResolution<P> = {
+  packet: P;
+  file: string | null;
+};
+
+/** Match `/p/...` route to an exact packet or its longest packet relPath prefix, deriving the trailing file. */
+export function resolveDeeplinkPacket<P extends { root: ViewRoot; relPath: string }>(
+  packets: readonly P[],
+  route: DeeplinkRoute,
+  queryFile: string | null = null,
+): DeeplinkPacketResolution<P> | null {
+  const exact = packets.find((p) => p.root === route.root && p.relPath === route.relPath);
+  if (exact) return { packet: exact, file: queryFile };
+  let best: P | undefined;
+  for (const p of packets) {
+    if (p.root !== route.root || !route.relPath.startsWith(`${p.relPath}/`)) continue;
+    if (!best || p.relPath.length > best.relPath.length) best = p;
+  }
+  if (!best) return null;
+  return {
+    packet: best,
+    file: queryFile ?? route.relPath.slice(best.relPath.length + 1),
+  };
+}
+
+type NavTabClickElement = {
+  dataset: { navTab?: string };
+};
+
+/** Resolve a click to a NavTab only when a `button[data-nav-tab]` ancestor matches. */
+export function resolveNavTabClickTarget(
+  target: { closest: (selector: string) => NavTabClickElement | null } | null | undefined,
+): NavTab | null {
+  const tab = target?.closest('button[data-nav-tab]')?.dataset.navTab;
+  return tab === "review" || tab === "issues" || tab === "milestones" ? tab : null;
+}
+
 /** Build a canonical token-free `/p/<root>/<encoded-relPath>` deeplink, optionally pinned to a file. */
 export function buildCanonicalPacketPath(
   packet: { root: ViewRoot; relPath: string },
@@ -498,7 +721,7 @@ export function stripTokenFromSearch(pathname: string, search: string, hash = ""
 }
 
 export type BootPacketsOutcome =
-  | { kind: "api"; packets: ClientPacket[]; readOnly: boolean; scope: ViewScope }
+  | { kind: "api"; packets: ClientPacket[]; readOnly: boolean; scope: ViewScope; capabilities: ViewCapabilities }
   | { kind: "error"; refusal: ViewRefusal };
 
 function parseViewScope(raw: unknown): ViewScope {
@@ -509,8 +732,26 @@ function parseViewScope(raw: unknown): ViewScope {
         ? { mode: "target", bundleId: obj.bundleId, file: obj.file }
         : { mode: "target", bundleId: obj.bundleId };
     }
+    if (obj.mode === "bundle") {
+      return typeof obj.bundleName === "string" && obj.bundleName.trim() !== ""
+        ? { mode: "bundle", bundleName: obj.bundleName }
+        : { mode: "bundle" };
+    }
   }
   return { mode: "all" };
+}
+
+function parseViewCapabilities(raw: unknown): ViewCapabilities {
+  const obj =
+    raw !== null && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+  const collaboration = obj.collaboration === true;
+  return {
+    collaboration,
+    issues: typeof obj.issues === "boolean" ? obj.issues : collaboration,
+    milestones: typeof obj.milestones === "boolean" ? obj.milestones : collaboration,
+  };
 }
 
 function refusalFromResponse(status: number, body: unknown, path: string): ViewRefusal {
@@ -560,6 +801,7 @@ export function parsePacketsResponse(status: number, ok: boolean, body: unknown)
     packets: packets as ClientPacket[],
     readOnly: typeof envelope?.readOnly === "boolean" ? envelope.readOnly : false,
     scope: parseViewScope(envelope?.scope),
+    capabilities: parseViewCapabilities(envelope?.capabilities),
   };
 }
 
@@ -809,6 +1051,107 @@ export function resolveInitialTheme(
 ): "light" | "dark" {
   if (savedPref === "light" || savedPref === "dark") return savedPref;
   return prefersDark ? "dark" : "light";
+}
+
+export type EmbedBootInput = {
+  search: string;
+  dataset: { msEmbed?: string; msLang?: string };
+  savedTheme?: string | null;
+  savedLocale?: string | null;
+  prefersDark: boolean;
+  autoLocale: string;
+};
+
+export type EmbedBootResolution = {
+  fullPage: boolean;
+  embedMode: "sidebar" | "panel" | null;
+  theme: "light" | "dark";
+  locale: Locale;
+  persistTheme: boolean;
+  persistLocale: boolean;
+};
+
+export const THEME_STORAGE_KEY = "mstar-view-theme";
+
+/** Persist theme to host storage unless running inside an embed host. */
+export function applyThemePreference(input: {
+  embedMode: "sidebar" | "panel" | null;
+  storage: KeyValueStorage;
+  theme: "light" | "dark";
+}): void {
+  if (input.embedMode !== null) return;
+  input.storage.setItem(THEME_STORAGE_KEY, input.theme);
+}
+
+/** Persist locale to host storage unless running inside an embed host. */
+export function applyLocalePreference(input: {
+  embedMode: "sidebar" | "panel" | null;
+  storage: KeyValueStorage;
+  locale: Locale;
+}): void {
+  if (input.embedMode !== null) return;
+  saveLocale(input.storage, input.locale);
+}
+
+/** Resolve embed/full boot flags and host-inherited theme/locale without mutating storage. */
+export function resolveEmbedBoot(input: EmbedBootInput): EmbedBootResolution {
+  const params = new URLSearchParams(input.search);
+  const fullPage = params.get("full") === "1";
+  const embedMode: "sidebar" | "panel" | null =
+    !fullPage && (input.dataset.msEmbed === "sidebar" || input.dataset.msEmbed === "panel")
+      ? input.dataset.msEmbed
+      : null;
+  const queryTheme = params.get("theme");
+  const queryLang = params.get("lang");
+  const savedLocale =
+    input.savedLocale === "zh" || input.savedLocale === "en" ? input.savedLocale : null;
+  if (embedMode !== null) {
+    return {
+      fullPage,
+      embedMode,
+      theme:
+        queryTheme === "light" || queryTheme === "dark"
+          ? queryTheme
+          : resolveInitialTheme(input.savedTheme, input.prefersDark),
+      locale:
+        queryLang === "zh" || queryLang === "en"
+          ? queryLang
+          : input.dataset.msLang === "zh" || input.dataset.msLang === "en"
+            ? input.dataset.msLang
+            : detectLocale(input.autoLocale),
+      persistTheme: false,
+      persistLocale: false,
+    };
+  }
+  if (fullPage) {
+    return {
+      fullPage,
+      embedMode: null,
+      theme:
+        queryTheme === "light" || queryTheme === "dark"
+          ? queryTheme
+          : resolveInitialTheme(input.savedTheme, input.prefersDark),
+      locale:
+        queryLang === "zh" || queryLang === "en"
+          ? queryLang
+          : input.dataset.msLang === "zh" || input.dataset.msLang === "en"
+            ? input.dataset.msLang
+            : savedLocale ?? detectLocale(input.autoLocale),
+      persistTheme: true,
+      persistLocale: true,
+    };
+  }
+  return {
+    fullPage,
+    embedMode: null,
+    theme: resolveInitialTheme(input.savedTheme, input.prefersDark),
+    locale:
+      input.dataset.msLang === "zh" || input.dataset.msLang === "en"
+        ? input.dataset.msLang
+        : savedLocale ?? detectLocale(input.autoLocale),
+    persistTheme: true,
+    persistLocale: true,
+  };
 }
 
 /** Compute true CSS transform scale and HUD percentage readout for the prototype viewport. */

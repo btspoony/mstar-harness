@@ -176,7 +176,7 @@ describe("view family definitions", () => {
   test("serve publishes its bind, port, target, file, lang, switch, and harness options with defaults and choices", () => {
     const serve = definition("view.serve");
     expect(serve.cli.options.map((option) => option.key).sort()).toEqual(
-      ["bind", "file", "harness", "lang", "open", "port", "qr", "readOnly", "target", "trustProxy"].sort(),
+      ["bind", "bundle", "embed", "file", "frameAncestors", "harness", "lang", "open", "port", "qr", "readOnly", "target", "trustProxy"].sort(),
     );
     const flags = Object.fromEntries(serve.cli.options.map((option) => [option.key, option.flags]));
     for (const [key, flag] of [

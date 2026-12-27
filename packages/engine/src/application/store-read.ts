@@ -777,7 +777,7 @@ function readIssuePage(db: StoreDb, filter: IssueFilter): IssuePage {
     .prepare(
       `select issues.id, issues.title, issues.kind, issues.severity, issues.disposition,
               issues.registered_at as registeredAt, issues.revision, issues.milestone_id as milestoneId,
-              (${ISSUE_LAST_ACTIVITY_SQL}) as lastActivity
+              issues.provider, (${ISSUE_LAST_ACTIVITY_SQL}) as lastActivity
        from issues ${where} ${ISSUE_ORDER_SQL} limit ? offset ?`,
     )
     .all(...params, limit, offset) as Array<{
@@ -790,6 +790,7 @@ function readIssuePage(db: StoreDb, filter: IssueFilter): IssuePage {
     revision: number;
     lastActivity: string | null;
     milestoneId: string | null;
+    provider: string | null;
   }>;
   return {
     items: rows.map((row) => ({
@@ -802,6 +803,7 @@ function readIssuePage(db: StoreDb, filter: IssueFilter): IssuePage {
       lastActivity: row.lastActivity,
       revision: row.revision,
       milestoneId: row.milestoneId,
+      ...(row.provider !== null && row.provider.trim() !== "" ? { provider: row.provider } : {}),
     })),
     total: totalRow.n,
     storeRevision,

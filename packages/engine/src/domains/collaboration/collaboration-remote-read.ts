@@ -569,6 +569,7 @@ export function remoteIssuePage(view: RemoteReadView, filter: IssueFilter): Issu
     revision: numberField(issue, "revision"),
     milestoneId: nullableTextField(issue, "milestoneId"),
     nativeStatus: issue.nativeStatus,
+    provider: issue.identity.provider,
   }));
   const providerIssues: ProviderOnlyIssue[] = disposition === "open"
     ? (evidence.snapshot?.issues ?? [])

@@ -21,6 +21,11 @@ import {
   selectExactViewBundle,
   selectViewTarget,
 } from "../view/decisions.js";
+import {
+  BUNDLE_SCOPE_CONFLICT_MESSAGE,
+  BUNDLE_SCOPE_CONFLICT_RECOVERY,
+  parseFrameAncestors,
+} from "../view/unified.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { callHarness } from "./root-selector.js";
 
@@ -36,6 +41,9 @@ const serveInputSchema = z.object({
   port: z.coerce.number().int().min(0).max(65535).default(0),
   target: z.string().min(1).optional(),
   file: z.string().min(1).optional(),
+  embed: z.enum(["sidebar", "panel"]).optional(),
+  frameAncestors: z.string().optional(),
+  bundle: z.string().min(1).optional(),
   lang: z.enum(["auto", "zh", "en"]).default("auto"),
   open: z.boolean().default(false),
   qr: z.boolean().default(false),
@@ -89,6 +97,9 @@ function viewKey(request: StartViewRequest): string {
     request.bind,
     request.target ?? null,
     request.file ?? null,
+    request.embed ?? null,
+    request.frameAncestors ?? null,
+    request.bundle ?? null,
     request.lang ?? "auto",
     request.readOnly ?? false,
     request.trustProxy ?? false,
@@ -209,6 +220,27 @@ function targetFailure(command: string, code: string, error: unknown): CommandEn
   });
 }
 
+function bundleFailure(command: string, error: unknown): CommandEnvelope<never> {
+  const { details } = engineErrorFacts(error);
+  const message = error instanceof Error ? error.message : String(error);
+  const errorRecovery =
+    error !== null && typeof error === "object" && "recovery" in error && typeof error.recovery === "string" && error.recovery.trim().length > 0
+      ? error.recovery.trim()
+      : undefined;
+  const fallbackRecovery =
+    "Run mstar artifact verify <bundle> to inspect the bundle refusal, repack it with mstar artifact pack --out <bundle>, then rerun mstar view serve --bundle <path>.";
+  const envelope = refusalEnvelope({
+    command,
+    status: "refused",
+    code: "view.bundle-refused",
+    exitCode: 1,
+    message,
+    details: { operation: command, ...(details ?? {}), ...(errorRecovery !== undefined ? { hint: errorRecovery } : {}) },
+    recovery: fallbackRecovery,
+  });
+  return { ...envelope, recovery: errorRecovery ?? fallbackRecovery } as CommandEnvelope<never>;
+}
+
 function resolveHarnessFor(command: string, harness: string | undefined, context: InvocationContext):
   | { ok: true; harnessDir: string }
   | { ok: false; envelope: CommandEnvelope<never> } {
@@ -242,14 +274,46 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
   if (context.signal.aborted) return cancelled(SERVE_ID);
   const parsed = serveInputSchema.safeParse(input);
   if (!parsed.success) return invalidInput(SERVE_ID, parsed.error, input);
-  const root = resolveHarnessFor(SERVE_ID, parsed.data.harness, context);
-  if (!root.ok) return root.envelope;
+  if (parsed.data.bundle !== undefined && (parsed.data.target !== undefined || parsed.data.file !== undefined)) {
+    const envelope = refusalEnvelope({
+      command: SERVE_ID,
+      status: "usage",
+      code: "command.invalid-input",
+      exitCode: 2,
+      message: BUNDLE_SCOPE_CONFLICT_MESSAGE,
+      recovery: BUNDLE_SCOPE_CONFLICT_RECOVERY,
+    });
+    return { ...envelope, recovery: BUNDLE_SCOPE_CONFLICT_RECOVERY } as CommandEnvelope<never>;
+  }
+  let root: { ok: true; harnessDir: string } | undefined;
+  if (parsed.data.bundle === undefined || parsed.data.harness !== undefined) {
+    const resolved = resolveHarnessFor(SERVE_ID, parsed.data.harness, context);
+    if (!resolved.ok) return resolved.envelope;
+    root = resolved;
+  }
+
+  let frameAncestors: readonly string[] | undefined;
+  if (parsed.data.frameAncestors !== undefined) {
+    const parsedAncestors = parseFrameAncestors(parsed.data.frameAncestors);
+    if (!parsedAncestors.ok) {
+      return refusalEnvelope({
+        command: SERVE_ID,
+        status: "usage",
+        code: "command.invalid-input",
+        exitCode: 2,
+        message: parsedAncestors.message,
+        recovery:
+          "Run mstar view serve --frame-ancestors 'self' or a comma-separated list of explicit http(s) origins such as https://app.example.com, then restart the listener.",
+      });
+    }
+    frameAncestors = parsedAncestors.value.split(" ");
+  }
 
   let effectiveLang: "auto" | "zh" | "en" = parsed.data.lang;
   if (effectiveLang === "auto") {
     try {
       effectiveLang = resolveLanguagePreferences({
-        harnessDir: root.harnessDir,
+        ...(root !== undefined ? { harnessDir: root.harnessDir } : {}),
         explicitProcess: "auto",
         userHome: localUserHome(),
         env: process.env,
@@ -270,7 +334,7 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
   }
 
   const request: StartViewRequest = {
-    harnessDir: root.harnessDir,
+    ...(root !== undefined ? { harnessDir: root.harnessDir } : {}),
     port: parsed.data.port,
     bind: parsed.data.bind,
     lang: effectiveLang,
@@ -278,6 +342,9 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
     trustProxy: parsed.data.trustProxy,
     ...(parsed.data.target !== undefined ? { target: parsed.data.target } : {}),
     ...(parsed.data.file !== undefined ? { file: parsed.data.file } : {}),
+    ...(parsed.data.embed !== undefined ? { embed: parsed.data.embed } : {}),
+    ...(frameAncestors !== undefined ? { frameAncestors } : {}),
+    ...(parsed.data.bundle !== undefined ? { bundle: parsed.data.bundle } : {}),
   };
   const started = serviceFor(context, request);
   const { slot } = started;
@@ -290,6 +357,9 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
     if (code === undefined) return unexpectedThrowFailure(SERVE_ID, error, context);
     if (code === "view.target-not-found" || code === "view.target-ambiguous" || code === "view.file-not-found") {
       return targetFailure(SERVE_ID, code, error);
+    }
+    if (code === "view.bundle-refused") {
+      return bundleFailure(SERVE_ID, error);
     }
     return failure(SERVE_ID, code, error);
   } finally {
@@ -608,6 +678,9 @@ export function getViewCommandDefinitions(): readonly CommandDefinition[] {
           { key: "port", flags: "--port <port>", required: false, defaultValue: 0, help: "Bind port 0 to request an available local port; values 0-65535 are accepted." },
           { key: "target", flags: "--target <selector>", required: false, help: "Narrow the view to an exact bundle id, exact relPath, file path under {HARNESS_DIR}/{notes,iterations,evidence}/, or unique title substring." },
           { key: "file", flags: "--file <subPath>", required: false, help: "Open this packet-relative file path inside the --target packet; requires --target and overrides a file path passed to --target." },
+          { key: "embed", flags: "--embed <mode>", required: false, help: "Render compact embed chrome for a sidebar or panel host: sidebar or panel; defaults to off." },
+          { key: "frameAncestors", flags: "--frame-ancestors <origins>", required: false, help: "Comma-separated CSP frame-ancestors allowlist of 'self' or explicit http(s) origins; defaults to 'self' with --embed and 'none' otherwise." },
+          { key: "bundle", flags: "--bundle <path>", required: false, help: "Serve a verified Portable Artifact Bundle unpacked into a temporary directory (read-only)." },
           { key: "lang", flags: "--lang <lang>", required: false, defaultValue: "auto", help: "Workbench chrome language: auto, zh, or en; auto resolves from language preferences (defaults to auto)." },
           { key: "open", flags: "--open", required: false, defaultValue: false, help: "Open the workbench URL in a browser; defaults to false." },
           { key: "qr", flags: "--qr", required: false, defaultValue: false, help: "Write a terminal QR code for the workbench URL to stderr; defaults to false." },

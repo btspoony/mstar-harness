@@ -1003,7 +1003,7 @@ export async function listIssuesLocal(
       .prepare(
         `select issues.id, issues.title, issues.kind, issues.severity, issues.disposition,
                 issues.registered_at as registeredAt, issues.revision, issues.milestone_id as milestoneId,
-                (${LAST_ACTIVITY_SQL}) as lastActivity
+                issues.provider, (${LAST_ACTIVITY_SQL}) as lastActivity
          from issues ${where} ${order} limit ? offset ?`,
       )
       .all(...params, limit, offset) as Array<{
@@ -1016,6 +1016,7 @@ export async function listIssuesLocal(
       revision: number;
       milestoneId?: string | null;
       lastActivity: string | null;
+      provider: string | null;
     }>;
     db.exec("commit");
     return {
@@ -1029,6 +1030,7 @@ export async function listIssuesLocal(
         lastActivity: row.lastActivity,
         revision: row.revision,
         milestoneId: row.milestoneId ?? null,
+        ...(row.provider !== null && row.provider.trim() !== "" ? { provider: row.provider } : {}),
       })),
       total: totalRow.n,
       storeRevision,

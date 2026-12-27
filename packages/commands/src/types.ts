@@ -55,7 +55,7 @@ export type CommandRequirement = Readonly<{
 export type CommandEffect = "read" | "validate" | "write" | "stdin" | "process" | "service" | "browser";
 
 export type StartViewRequest = Readonly<{
-  harnessDir: string;
+  harnessDir?: string;
   port: number;
   bind: string;
   lang?: "auto" | "zh" | "en";
@@ -63,6 +63,9 @@ export type StartViewRequest = Readonly<{
   trustProxy?: boolean;
   target?: string;
   file?: string;
+  embed?: "sidebar" | "panel";
+  frameAncestors?: readonly string[];
+  bundle?: string;
 }>;
 
 export type RunningViewHandle = Readonly<{ url: string; port: number; close(): Promise<void> }>;

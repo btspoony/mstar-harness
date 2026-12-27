@@ -1288,6 +1288,7 @@ export type IssueSummary = {
   milestoneId: string | null;
   issueRef?: string;
   nativeStatus?: string;
+  provider?: string;
 };
 
 export type ProviderOnlyIssue = {

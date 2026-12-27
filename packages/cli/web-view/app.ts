@@ -9,9 +9,12 @@ import {
   connectEvents,
   loadDecisions,
   loadDocument,
+  loadIssueDetail,
   postDecision,
   type SseController,
 } from "./api";
+import { bundleInspectorOptionsFromState, ensureBundleManifest, renderBundleInspector } from "./bundle-inspector";
+import { createCollabLoader } from "./collab-loader";
 import {
   buildResolveMemoCommand,
   createSelfWriteWindow,
@@ -22,6 +25,7 @@ import {
   supersedeDecision,
 } from "./decisions";
 import { renderDecisionDock, placeDockShell } from "./decision-dock";
+import { issueFiltersForMilestone, renderIssuesPanel } from "./issues-panel";
 import {
   $,
   autoGrowTextarea,
@@ -35,7 +39,9 @@ import {
   splitPair,
   trapFocus,
 } from "./dom";
-import { dictionaries, formatCount, resolveSessionLocale, saveLocale, type Locale } from "./locale";
+import { LOCALE_STORAGE_KEY, dictionaries, formatCount, type Locale } from "./locale";
+import { renderEmbedChrome, renderNavigationSeg } from "./navigation";
+import { renderMilestonesPanel } from "./milestones-panel";
 import { applyDecisionRefresh, parseViewLinkHref } from "./prototype";
 import { renderSidebar } from "./sidebar";
 import { renderDocumentCardHtml, renderMarkdownPane } from "./stage-doc";
@@ -53,18 +59,24 @@ import {
 } from "./stage-proto";
 import {
   SIDEBAR_PAGE_SIZE,
+  THEME_STORAGE_KEY,
   addPin,
   adjacentFilteredPacket,
+  applyBootScopeLock,
+  applyLocalePreference,
   applyPacketFilterChange,
+  applyThemePreference,
   buildCanonicalPacketPath,
   buildPendingInboxItems,
   clearPins,
   computeSpotlightState,
+  createDefaultIssueFilters,
   filterPackets,
   filterPinsForPacket,
   filterVisiblePacketFiles,
   formatOrcheSummary,
   isFocusedTargetMode,
+  isBundlePaneVisible,
   loadPins,
   matchPacketFile,
   nextPendingDecision,
@@ -72,17 +84,29 @@ import {
   pickArtifactFirstFile,
   reconcileViewRefresh,
   removePin,
+  resolveDeeplinkPacket,
   resolveExpandSidebarForBundle,
-  resolveInitialTheme,
+  resolveCollabTabAllowed,
+  resolveEmbedBoot,
+  resolveNavTabClickTarget,
+  resolveNavigationTabs,
+  resolvePaneVisibility,
   shouldShowBackToAll,
   stripTokenFromSearch,
+  type NavTab,
   type PacketFilter,
   type ParsedDeeplinkLocation,
   type ProtoWidth,
 } from "./state";
-import type { AppState, DecisionItem, PacketItem, PopoverId, RootFilter, SplitMode } from "./types";
+import type {
+  DecisionItem,
+  PacketItem,
+  PopoverId,
+  RootFilter,
+  SplitMode,
+  WorkbenchAppState,
+} from "./types";
 
-const THEME_KEY = "mstar-view-theme";
 const AUTO_REFRESH_KEY = "mstar-view-auto-refresh";
 const SELF_WRITE_WINDOW_MS = 2_000;
 const PINS_STORAGE_KEY = "mstar-view-pins";
@@ -104,7 +128,7 @@ for (const pin of initialPins) {
   }
 }
 
-const state: AppState = {
+const state: WorkbenchAppState = {
   locale: "en",
   theme: "light",
   packets: [],
@@ -166,6 +190,34 @@ const state: AppState = {
   scope: { mode: "all" },
   route: null,
   scopeLocked: false,
+  navTab: "review",
+  embedMode: null,
+  lockedScope: false,
+  capabilities: { collaboration: false, issues: false, milestones: false },
+  collabIssues: [],
+  providerIssues: [],
+  collabMilestones: [],
+  milestoneIssues: [],
+  unassignedIssues: 0,
+  issueFilters: createDefaultIssueFilters(),
+  issuesLoaded: false,
+  issuesLoadedKey: null,
+  issuesLoading: false,
+  issuesAvailable: null,
+  issuesPartial: false,
+  issuesTruncated: false,
+  issuesTotal: 0,
+  milestonesLoaded: false,
+  milestonesLoading: false,
+  milestonesAvailable: null,
+  issueDetail: {},
+  expandedIssueId: null,
+  issueDetailLoadingId: null,
+  issueDetailFailedIds: new Set(),
+  bundleManifest: null,
+  bundleLoaded: false,
+  bundleLoading: false,
+  bundleLoadError: null,
   copyLinkActive: false,
   copyOrcheActive: false,
   toastMessage: null,
@@ -178,6 +230,119 @@ let copyLinkTimer: ReturnType<typeof setTimeout> | undefined;
 let copyOrcheTimer: ReturnType<typeof setTimeout> | undefined;
 let curtainDragging = false;
 let lastFocusBeforeOverlay: HTMLElement | null = null;
+let navSegHtmlCache = "";
+
+function navGateInput() {
+  return {
+    scopeMode: state.scope.mode,
+    pathname: window.location.pathname,
+    locked: state.lockedScope || state.scopeLocked,
+    capabilities: state.capabilities,
+  };
+}
+
+function allowedNavTabs(): NavTab[] {
+  return resolveNavigationTabs(navGateInput());
+}
+
+function isCollabTabAllowed(tab: "issues" | "milestones"): boolean {
+  return resolveCollabTabAllowed({ ...navGateInput(), tab }) && allowedNavTabs().includes(tab);
+}
+
+function renderIssuesPane(): void {
+  const pane = $("pane-issues");
+  const active = document.activeElement as HTMLInputElement | null;
+  const filterKey = active && pane.contains(active) ? active.dataset.issueFilter : undefined;
+  const selStart = filterKey === "query" ? active?.selectionStart ?? null : null;
+  const selEnd = filterKey === "query" ? active?.selectionEnd ?? null : null;
+
+  pane.innerHTML = renderIssuesPanel({
+    locale: state.locale,
+    items: state.collabIssues,
+    providerIssues: state.providerIssues,
+    total: state.issuesTotal,
+    filters: state.issueFilters,
+    expandedIssueId: state.expandedIssueId,
+    details: state.issueDetail,
+    detailLoadingId: state.issueDetailLoadingId,
+    detailFailedIds: state.issueDetailFailedIds,
+    available: state.issuesAvailable !== false,
+    loading: state.issuesLoading,
+    partial: state.issuesPartial,
+    truncated: state.issuesTruncated,
+    milestones: state.collabMilestones,
+  });
+
+  if (filterKey) {
+    const next = pane.querySelector<HTMLElement>(`[data-issue-filter="${filterKey}"]`);
+    if (next) {
+      next.focus();
+      if (next.tagName === "INPUT" && selStart !== null && selEnd !== null) {
+        (next as HTMLInputElement).setSelectionRange(selStart, selEnd);
+      }
+    }
+  }
+}
+
+function renderMilestonesPane(): void {
+  $("pane-milestones").innerHTML = renderMilestonesPanel({
+    locale: state.locale,
+    milestones: state.collabMilestones,
+    issues: state.milestoneIssues,
+    unassignedIssues: state.unassignedIssues,
+    available: state.milestonesAvailable !== false,
+    loading: state.milestonesLoading,
+    issuesTabAllowed: isCollabTabAllowed("issues"),
+  });
+}
+
+let bundleHtmlCache = "";
+let bundleFileExplicitlySelected = false;
+
+function renderBundlePane(visible: boolean): void {
+  const pane = $("pane-bundle");
+  pane.hidden = !visible;
+  if (!visible) return;
+  pane.setAttribute("aria-label", t().bundleTitle);
+  const html = renderBundleInspector(
+    state.bundleManifest,
+    bundleInspectorOptionsFromState(state, state.locale),
+  );
+  if (html !== bundleHtmlCache) {
+    pane.innerHTML = html;
+    bundleHtmlCache = html;
+  }
+}
+
+const collabLoader = createCollabLoader({
+  state,
+  getGateInput: navGateInput,
+  renderIssues: renderIssuesPane,
+  renderMilestones: renderMilestonesPane,
+});
+
+async function ensureIssueDetailLoaded(id: string): Promise<void> {
+  if (!id || state.issueDetail[id] || !isCollabTabAllowed("issues") || !state.apiMode) return;
+  state.issueDetailLoadingId = id;
+  if (state.navTab === "issues") renderIssuesPane();
+  const result = await loadIssueDetail(id);
+  if (state.issueDetailLoadingId === id) state.issueDetailLoadingId = null;
+  if (result.ok && result.available) {
+    state.issueDetail = { ...state.issueDetail, [id]: result.issue };
+    state.collabIssues = state.collabIssues.map((item) =>
+      item.id === id ? { ...item, provider: result.issue.provider } : item,
+    );
+    state.issueDetailFailedIds.delete(id);
+  } else {
+    state.issueDetailFailedIds.add(id);
+  }
+  if (state.navTab === "issues") renderIssuesPane();
+}
+
+function setNavTab(next: NavTab): void {
+  if (next === "review") bundleFileExplicitlySelected = false;
+  void collabLoader.switchTab(next, () => renderAll());
+}
 
 function t(): Record<string, string> {
   return dictionaries[state.locale];
@@ -463,19 +628,73 @@ function renderChrome(): void {
 
   document.title = dict.appTitle;
   document.documentElement.lang = state.locale === "zh" ? "zh-CN" : "en";
+  document.documentElement.dataset.msLang = state.locale;
   document.documentElement.dataset.msTheme = state.theme;
   wb.dataset.msTheme = state.theme;
   wb.dataset.dockMode = state.dockMode;
   wb.dataset.compactTop = String(state.compactTop);
   wb.dataset.sidebarOpen = String(state.sidebarOpen);
   wb.dataset.zen = String(state.zenMode);
+  if (state.embedMode) wb.dataset.embedMode = state.embedMode;
+  else delete wb.dataset.embedMode;
+  $("topbar").hidden = state.embedMode !== null;
+  const navTabs = allowedNavTabs();
+  if (!navTabs.includes(state.navTab)) state.navTab = "review";
+  wb.dataset.activeNavTab = state.navTab;
+
+  const embedSlot = $("embed-chrome-slot");
+  embedSlot.hidden = state.embedMode === null;
+  if (state.embedMode) {
+    embedSlot.innerHTML = renderEmbedChrome({
+      mode: state.embedMode,
+      tabs: navTabs,
+      active: state.navTab,
+      theme: state.theme,
+      locale: state.locale,
+      pathname: window.location.pathname,
+      search: window.location.search,
+    });
+  } else if (embedSlot.innerHTML !== "") {
+    embedSlot.innerHTML = "";
+  }
+
+  const reviewActive = state.navTab === "review";
+  const navSlot = $("topbar-mode-seg-slot");
+  const segHtml = renderNavigationSeg({
+    tabs: navTabs,
+    active: state.navTab,
+    mobile: state.compactTop,
+    locale: state.locale,
+  });
+  if (segHtml !== navSegHtmlCache) {
+    navSlot.innerHTML = segHtml;
+    navSlot.querySelector(".topbar-mode-seg")?.setAttribute("aria-label", dict.navModeAria);
+    navSegHtmlCache = segHtml;
+  }
+
+  const collabNote = $("collab-inline-note");
+  const showCollabNote =
+    reviewActive &&
+    state.scope.mode === "all" &&
+    !state.lockedScope &&
+    !state.scopeLocked &&
+    !window.location.pathname.startsWith("/p/") &&
+    state.capabilities.collaboration === false;
+  collabNote.hidden = !showCollabNote;
+  collabNote.textContent = showCollabNote ? dict.collabUnavailableNote : "";
+  $("pane-issues").setAttribute("aria-label", dict.navIssues);
+  $("pane-milestones").setAttribute("aria-label", dict.navMilestones);
+  $("topbar-tools-slot").hidden = !reviewActive;
+  $("crumbs").hidden = !reviewActive;
+  $("sidebar").hidden = !reviewActive;
 
   const sidebarToggle = $("sidebar-toggle");
+  sidebarToggle.hidden = !reviewActive;
   sidebarToggle.innerHTML = iconSvg("sidebar");
   sidebarToggle.setAttribute("aria-label", dict.sidebarToggle);
   sidebarToggle.setAttribute("title", dict.sidebarToggle);
   sidebarToggle.setAttribute("aria-expanded", String(state.sidebarOpen && !state.zenMode));
-  $("sidebar-backdrop").hidden = !(state.dockMode === "bottom" && state.sidebarOpen && !state.zenMode);
+  $("sidebar-backdrop").hidden = !(reviewActive && state.dockMode === "bottom" && state.sidebarOpen && !state.zenMode);
 
   $("crumbs").setAttribute("aria-label", dict.breadcrumbAria);
   if (state.adhocDoc) {
@@ -598,11 +817,45 @@ function renderStage(): void {
     state.stageView = "refusal";
   }
 
-  protoSurface.hidden = state.stageView !== "proto";
-  mdPane.hidden = state.stageView !== "markdown";
-  evPane.hidden = state.stageView !== "evidence";
-  histPane.hidden = state.stageView !== "history";
-  refusalPane.hidden = state.stageView !== "refusal";
+  const activeNavTab =
+    state.navTab !== "review" && isCollabTabAllowed(state.navTab) ? state.navTab : "review";
+  const bundlePrimary = !state.refusal && isBundlePaneVisible({
+    scopeMode: state.scope.mode,
+    navTab: activeNavTab,
+    lockedScope: state.lockedScope,
+    scopeLocked: state.scopeLocked,
+    pathname: window.location.pathname,
+    bundleFileSelected: bundleFileExplicitlySelected,
+  });
+  const visibility = resolvePaneVisibility({
+    navTab: activeNavTab,
+    stageView: state.stageView,
+    bundleInspectorPrimary: bundlePrimary,
+  });
+  renderBundlePane(visibility.bundle);
+  protoSurface.hidden = !visibility.proto;
+  mdPane.hidden = !visibility.markdown;
+  evPane.hidden = !visibility.evidence;
+  histPane.hidden = !visibility.history;
+  refusalPane.hidden = !visibility.refusal;
+  const issuesPane = $("pane-issues");
+  const milestonesPane = $("pane-milestones");
+  issuesPane.hidden = !visibility.issues;
+  milestonesPane.hidden = !visibility.milestones;
+  if (visibility.bundle) $("stage").dataset.bundlePrimary = "1";
+  else delete $("stage").dataset.bundlePrimary;
+
+  if (visibility.bundle) {
+    renderProtoStage(state, pkt);
+    return;
+  }
+
+  if (activeNavTab !== "review") {
+    if (visibility.issues) renderIssuesPane();
+    if (visibility.milestones) renderMilestonesPane();
+    renderProtoStage(state, pkt);
+    return;
+  }
 
   if (state.stageView === "refusal" && state.refusal) {
     renderRefusalPane(state.refusal);
@@ -733,10 +986,12 @@ function setPacketFilter(patch: Partial<PacketFilter>): void {
 }
 
 function selectPacket(bundleId: string): void {
+  bundleFileExplicitlySelected = true;
   state.refusal = null;
   state.adhocDoc = null;
   const pkt = state.packets.find((p) => p.bundleId === bundleId);
   if (!pkt) return;
+  state.navTab = "review";
   state.activePacketId = pkt.bundleId;
   state.slotP1Rel = null;
   state.slotP2Rel = null;
@@ -764,6 +1019,8 @@ async function selectFile(bundleId: string, relPath: string): Promise<void> {
   state.adhocDoc = null;
   const pkt = state.packets.find((p) => p.bundleId === bundleId) ?? activePacket();
   if (!pkt) return;
+  state.navTab = "review";
+  bundleFileExplicitlySelected = true;
   state.activePacketId = pkt.bundleId;
   state.activeFileRel = relPath;
   state.pinDraft = null;
@@ -943,6 +1200,7 @@ async function refreshFromServer(): Promise<void> {
     state.packets = pOutcome.packets;
     state.readOnly = pOutcome.readOnly;
     state.scope = pOutcome.scope;
+    state.capabilities = pOutcome.capabilities;
   } else if (inFocusedMode() && pOutcome.refusal.status === 404) {
     state.packets = [];
     state.refusal = pOutcome.refusal;
@@ -1163,6 +1421,49 @@ function bindEvents(): void {
       window.location.href = "/";
       return;
     }
+    const clickedNavTab = resolveNavTabClickTarget(target);
+    if (clickedNavTab) {
+      setNavTab(clickedNavTab);
+      return;
+    }
+    const issueToggle = closest("[data-toggle-issue]");
+    if (issueToggle) {
+      const id = issueToggle.dataset.toggleIssue!;
+      state.expandedIssueId = state.expandedIssueId === id ? null : id;
+      renderIssuesPane();
+      if (state.expandedIssueId) void ensureIssueDetailLoaded(id);
+      return;
+    }
+    if (closest("[data-reset-issue-filters]")) {
+      state.issueFilters = createDefaultIssueFilters();
+      state.expandedIssueId = null;
+      renderIssuesPane();
+      void collabLoader.ensureIssuesLoaded();
+      return;
+    }
+    if (closest("[data-retry-issues]")) {
+      void collabLoader.ensureIssuesLoaded(true);
+      return;
+    }
+    if (closest("[data-retry-milestones]")) {
+      void collabLoader.ensureMilestonesLoaded(true);
+      return;
+    }
+    if (closest("[data-retry-bundle]")) {
+      void ensureBundleManifest({
+        state,
+        pathname: window.location.pathname,
+        force: true,
+        onUpdate: () => renderStage(),
+      });
+      return;
+    }
+    const milestoneIssuesBtn = closest("[data-milestone-issues]");
+    if (milestoneIssuesBtn && isCollabTabAllowed("issues")) {
+      state.issueFilters = issueFiltersForMilestone(milestoneIssuesBtn.dataset.milestoneIssues!);
+      setNavTab("issues");
+      return;
+    }
     if (closest("#sse-btn")) {
       setPopover("sse");
       return;
@@ -1179,10 +1480,15 @@ function bindEvents(): void {
       jumpNextPending();
       return;
     }
-    if (closest("#theme-toggle-btn")) {
+    if (closest("#theme-toggle-btn") || closest("[data-embed-theme-toggle]")) {
       state.theme = state.theme === "dark" ? "light" : "dark";
-      localStore.setItem(THEME_KEY, state.theme);
+      applyThemePreference({ embedMode: state.embedMode, storage: localStore, theme: state.theme });
       renderChrome();
+      return;
+    }
+    if (closest("[data-embed-locale-toggle]")) {
+      state.locale = state.locale === "zh" ? "en" : "zh";
+      renderAll();
       return;
     }
     if (closest("#dock-toggle-btn") || closest("#dock-rail")) {
@@ -1231,12 +1537,14 @@ function bindEvents(): void {
       return;
     }
     if (closest("#owner-decisions-btn")) {
+      state.navTab = "review";
       state.stageView = "history";
       if (state.dockMode === "bottom") state.sidebarOpen = false;
       renderAll();
       return;
     }
     if (closest("[data-open-evidence-compare]")) {
+      state.navTab = "review";
       state.stageView = "evidence";
       const pkt = activePacket();
       if (pkt?.files.some((f) => f.kind === "image" && f.relPath === state.activeFileRel)) {
@@ -1251,7 +1559,7 @@ function bindEvents(): void {
     if (localeBtn) {
       const next = localeBtn.dataset.setLocale as Locale;
       state.locale = next;
-      saveLocale(localStore, next);
+      applyLocalePreference({ embedMode: state.embedMode, storage: localStore, locale: next });
       renderAll();
       return;
     }
@@ -1296,6 +1604,7 @@ function bindEvents(): void {
       if (pkt) {
         syncProtoSlotsForPacket(state, pkt, protoRevBtn.dataset.protoRev!);
         state.activeFileRel = protoRevBtn.dataset.protoRev!;
+        state.navTab = "review";
         state.stageView = "proto";
         renderAll();
       }
@@ -1521,7 +1830,10 @@ function bindEvents(): void {
 
   document.addEventListener("input", (event) => {
     const el = event.target as HTMLInputElement | HTMLTextAreaElement;
-    if (el.id === "search-input") {
+    if (el.dataset.issueFilter === "query") {
+      state.issueFilters = { ...state.issueFilters, query: el.value };
+      renderIssuesPane();
+    } else if (el.id === "search-input") {
       setPacketFilter({ search: el.value });
       renderSidebar(state, activePacket());
     } else if (el.dataset.dNote) {
@@ -1542,6 +1854,13 @@ function bindEvents(): void {
 
   document.addEventListener("change", (event) => {
     const el = event.target as HTMLInputElement | HTMLSelectElement;
+    if (el.dataset.issueFilter && el.dataset.issueFilter !== "query") {
+      const key = el.dataset.issueFilter;
+      state.issueFilters = { ...state.issueFilters, [key]: el.value };
+      renderIssuesPane();
+      if (key === "disposition" || key === "severity") void collabLoader.ensureIssuesLoaded();
+      return;
+    }
     if (el.id === "split-doc-select") {
       state.splitDocRel = el.value;
       void ensureSplitMarkdown(activePacket());
@@ -1687,14 +2006,14 @@ function bindEvents(): void {
     if (key === "n") {
       event.preventDefault();
       jumpNextPending();
-    } else if (key === "/" && !inFocusedMode()) {
+    } else if (key === "/" && !inFocusedMode() && state.navTab === "review") {
       event.preventDefault();
       if (state.dockMode === "bottom") {
         state.sidebarOpen = true;
         renderChrome();
       }
       ($("search-input") as HTMLInputElement).focus();
-    } else if ((key === "j" || key === "k") && !inFocusedMode()) {
+    } else if ((key === "j" || key === "k") && !inFocusedMode() && state.navTab === "review") {
       const inbox = buildPendingInboxItems(
         state.packets,
         state.decisions,
@@ -1716,17 +2035,16 @@ function bindEvents(): void {
 
 function applyInitialTargetResolution(parsedLoc: ParsedDeeplinkLocation): void {
   state.route = parsedLoc.route;
-  state.scopeLocked = parsedLoc.scopeLocked;
   state.focusedDecisionId = null;
 
   let targetPacket: PacketItem | undefined;
+  let routeFile: string | null = null;
   const scope = state.scope;
   if (scope.mode === "target") {
     targetPacket = state.packets.find((p) => p.bundleId === scope.bundleId) ?? state.packets[0];
   } else if (parsedLoc.route !== null) {
-    const expectedBundleId = `${parsedLoc.route.root}:${parsedLoc.route.relPath}`;
-    targetPacket = state.packets.find((p) => p.bundleId === expectedBundleId);
-    if (!targetPacket) {
+    const resolved = resolveDeeplinkPacket(state.packets, parsedLoc.route, parsedLoc.file);
+    if (!resolved) {
       const dict = t();
       state.activePacketId = "";
       state.activeFileRel = "";
@@ -1739,6 +2057,8 @@ function applyInitialTargetResolution(parsedLoc: ParsedDeeplinkLocation): void {
       };
       return;
     }
+    targetPacket = resolved.packet;
+    routeFile = resolved.file;
   } else {
     targetPacket = state.packets[0];
   }
@@ -1752,7 +2072,7 @@ function applyInitialTargetResolution(parsedLoc: ParsedDeeplinkLocation): void {
   state.activePacketId = targetPacket.bundleId;
   const scopeFile = state.scope.mode === "target" ? state.scope.file : undefined;
   const explicitFile =
-    matchPacketFile(targetPacket, parsedLoc.file) ?? matchPacketFile(targetPacket, scopeFile);
+    matchPacketFile(targetPacket, routeFile ?? parsedLoc.file) ?? matchPacketFile(targetPacket, scopeFile);
   const chosen = explicitFile ?? pickArtifactFirstFile(targetPacket);
   if (chosen) {
     state.activeFileRel = chosen.relPath;
@@ -1787,12 +2107,26 @@ async function boot(): Promise<void> {
     typeof window.matchMedia === "function"
       ? window.matchMedia("(prefers-color-scheme: dark)").matches
       : false;
-  state.locale = resolveSessionLocale(document.documentElement.dataset.msLang, localStore, navigator.language);
-  state.theme = resolveInitialTheme(localStore.getItem(THEME_KEY), prefersDark);
-  state.autoRefresh = localStore.getItem(AUTO_REFRESH_KEY) === "1";
-
   const loc = window.location;
+  const dataset = document.documentElement.dataset;
+  const embedBoot = resolveEmbedBoot({
+    search: loc.search,
+    dataset,
+    savedTheme: localStore.getItem(THEME_STORAGE_KEY),
+    savedLocale: localStore.getItem(LOCALE_STORAGE_KEY),
+    prefersDark,
+    autoLocale: navigator.language || "en",
+  });
+  state.locale = embedBoot.locale;
+  state.theme = embedBoot.theme;
+  state.embedMode = embedBoot.embedMode;
+  document.documentElement.dataset.msTheme = state.theme;
+  document.documentElement.lang = state.locale === "zh" ? "zh-CN" : "en";
+  document.documentElement.dataset.msLang = state.locale;
+  state.autoRefresh = localStore.getItem(AUTO_REFRESH_KEY) === "1";
+  state.lockedScope = loc.pathname.startsWith("/p/") || dataset.msLocked === "1";
   const parsedLoc = parseDeeplinkLocation(loc.pathname, loc.search);
+  applyBootScopeLock(state, loc.pathname, loc.search);
   if (window.history?.replaceState) {
     const cleaned = stripTokenFromSearch(loc.pathname, loc.search, loc.hash ?? "");
     if (cleaned !== null) window.history.replaceState(null, "", cleaned);
@@ -1819,6 +2153,12 @@ async function boot(): Promise<void> {
     state.apiMode = true;
     state.readOnly = pOutcome.readOnly;
     state.scope = pOutcome.scope;
+    state.capabilities = pOutcome.capabilities;
+    void ensureBundleManifest({
+      state,
+      pathname: window.location.pathname,
+      onUpdate: () => renderStage(),
+    });
     const dOutcome = await loadDecisions();
     if (dOutcome.ok) {
       state.decisions = dOutcome.all;
