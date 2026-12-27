@@ -81,8 +81,9 @@ export interface PrChecksSnapshot {
 /**
  * A named forge adapter for `pr checks`. `resolve` proves the requested pull
  * request exists and returns its head SHA, host, owner, repo, and commit OIDs;
- * `readChecks` returns the required CI checks, check-runs, comments, and any
- * empty-increment compare payload pinned to that host.
+ * `readChecks` returns the required CI checks, every check-run and comment
+ * needed to settle each requested review bot, and any empty-increment compare
+ * payload pinned to that host.
  */
 export interface PrChecksProvider {
   resolve(
@@ -97,7 +98,6 @@ export interface PrChecksProvider {
       pr: number;
       head: string;
       commitShas: string[];
-      botCheck: string;
       markerPrefix: string;
       maxPages: number;
     },

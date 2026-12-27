@@ -711,7 +711,7 @@ async function prChecks(input: ChecksInput, context: InvocationContext): Promise
   if (!resolved.ok) return resolved.refusal;
   const { head, host, owner, repo, commitShas } = resolved.value;
   const snapshot = await provider.readChecks(
-    { host, owner, repo, pr, head, commitShas, botCheck: botNames[0]!, markerPrefix, maxPages },
+    { host, owner, repo, pr, head, commitShas, markerPrefix, maxPages },
     context,
   );
   if (!snapshot.ok) return snapshot.refusal;
