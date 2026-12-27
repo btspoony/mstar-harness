@@ -5,12 +5,13 @@
  *
  * ## What is real, and what the test supplies
  *
- * - THE BUILT CLI BUNDLE spawned as `mcp --profile full --trust-caller-session-id`
- *   - the omp deployment shape (its `mcp.json` sets the same flag), addressed
- *   with newline-delimited JSON-RPC from this process. `--profile full` keeps
- *   this suite scoped to the stdio identity-injection contract over the full
- *   family surface
- *   (see packages/cli/test/mcp-transport.test.ts — default runtime inventory).
+ * - THE BUILT CLI BUNDLE spawned as `mcp`, addressed with newline-delimited
+ *   JSON-RPC from this process. This suite opts into `--profile full` only to
+ *   exercise the identity-injection chain across the workflow/session/worktree
+ *   tools; the shipped omp launchers (`packages/omp/mcp.json`,
+ *   `.omp-plugin/mcp.json`) pass only `mcp --trust-caller-session-id` (no
+ *   `--profile`) and therefore run the default runtime profile, whose inventory
+ *   is owned by packages/cli/test/mcp-transport.test.ts.
  *   The connection carries no identity of its own:
  *   `MSTAR_HOST_SESSION_ID` / `MSTAR_EXECUTION_IDENTITY` are stripped, so the
  *   only session identity on the wire is the per-call `sessionId` parameter the
@@ -108,16 +109,15 @@ async function makeActiveWorkspace(label) {
  * ------------------------------------------------------------------------ */
 
 /**
- * The stdio child, always on `--profile full` (see
- * packages/commands/src/tool-profiles.ts TOOL_PROFILES) so the identity contract
- * is exercised over the full family surface
- * (see packages/cli/test/mcp-transport.test.ts — default runtime inventory).
- * `trustCallerSessionId` is the ONE launcher
- * difference between the deployed omp shape (opted in) and the shipped default
- * connection (off, the shape a shared host row launches), so the identity
- * contract is proven on both.
+ * The stdio child. `profile: "full"` (the default) adds `--profile full` so the
+ * identity contract is exercised across the workflow/session/worktree tools;
+ * `profile: "runtime"` omits the flag and runs the shipped default runtime
+ * profile (see packages/cli/test/mcp-transport.test.ts — default runtime
+ * inventory). `trustCallerSessionId` is the ONE launcher difference between
+ * the deployed omp shape (opted in) and the shipped default connection (off, the
+ * shape a shared host row launches), so the identity contract is proven on both.
  */
-function startMcpServer(fixture, { trustCallerSessionId = true } = {}) {
+function startMcpServer(fixture, { trustCallerSessionId = true, profile = "full" } = {}) {
   const env = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (STRIPPED_ENV.includes(key)) continue;
@@ -126,7 +126,8 @@ function startMcpServer(fixture, { trustCallerSessionId = true } = {}) {
   // why: The server carries no connection root, and the engine derives the fixed
   // `<git main worktree>/.mstar` from the child's cwd (fixture.root), so no
   // root pin is set or honored here.
-  const child = spawn(process.execPath, [CLI_ENTRY, "mcp", "--profile", "full", ...(trustCallerSessionId ? ["--trust-caller-session-id"] : [])], { cwd: fixture.root, env, stdio: ["pipe", "pipe", "pipe"] });
+  const profileArgs = profile === "full" ? ["--profile", "full"] : [];
+  const child = spawn(process.execPath, [CLI_ENTRY, "mcp", ...profileArgs, ...(trustCallerSessionId ? ["--trust-caller-session-id"] : [])], { cwd: fixture.root, env, stdio: ["pipe", "pipe", "pipe"] });
   const pending = [];
   let buffer = "";
   let stderr = "";
@@ -339,14 +340,14 @@ test("T4: stdio MCP chain - identity-free shared connection, per-call injected i
 });
 
 test("default connection: a real child publishes no identity and refuses a caller-declared session id", { timeout: 120_000 }, async () => {
-  // The shipped, default identity connection: no `--trust-caller-session-id`,
-  // still on `--profile full` so this proves the refusal over the full family
-  // surface (see packages/cli/test/mcp-transport.test.ts — default runtime
-  // inventory). A host that mounts one generic stdio row for the whole profile gets exactly
-  // this shape, so the in-memory proof is not enough — the published surface and
-  // the refusal have to hold on the process boundary a real host sees.
+  // The shipped default connection: no `--profile` (the runtime profile) and no
+  // `--trust-caller-session-id`. The runtime inventory is owned by
+  // packages/cli/test/mcp-transport.test.ts; a host that mounts one generic
+  // stdio row gets exactly this shape, so the in-memory proof is not enough —
+  // the published surface and the refusal have to hold on the process boundary
+  // a real host sees.
   const fixture = await makeActiveWorkspace("mstar-t4-mcp-default");
-  const server = startMcpServer(fixture, { trustCallerSessionId: false });
+  const server = startMcpServer(fixture, { trustCallerSessionId: false, profile: "runtime" });
   try {
     const initialized = await server.request("initialize", {
       protocolVersion: "2025-06-18",
@@ -359,10 +360,12 @@ test("default connection: a real child publishes no identity and refuses a calle
     // The per-call selector is not published: a caller reading `tools/list`
     // learns that this connection carries no identity channel.
     const listed = await server.request("tools/list", {});
-    const sessionTool = listed.result.tools.find((tool) => tool.name === "mstar_session");
-    assert.ok(sessionTool, "mstar_session is published");
+    const tools = listed.result.tools;
+    const planTool = tools.find((tool) => tool.name === "mstar_plan");
+    assert.ok(planTool, "mstar_plan is published on the runtime profile");
+    assert.equal(tools.some((tool) => tool.name === "mstar_session"), false, "mstar_session is not published on the runtime profile");
     assert.equal(
-      Object.hasOwn(sessionTool.inputSchema.properties ?? {}, "sessionId"),
+      Object.hasOwn(planTool.inputSchema.properties ?? {}, "sessionId"),
       false,
       "the default connection publishes no sessionId selector",
     );
@@ -371,8 +374,8 @@ test("default connection: a real child publishes no identity and refuses a calle
     // opt-in that would admit it, and the claimed value is never echoed.
     const claimed = "live-coordinator-session";
     const refused = await server.request("tools/call", {
-      name: "mstar_workflow",
-      arguments: { action: "resume", workflow: "wf-default-identity", operation: "identity-probe", sessionId: claimed },
+      name: "mstar_plan",
+      arguments: { action: "progress", sessionId: claimed },
     });
     const text = (refused.result?.content ?? []).map((block) => block.text ?? "").join("\n");
     assert.equal(refused.result?.isError, true, `the call is refused:\n${text}`);
