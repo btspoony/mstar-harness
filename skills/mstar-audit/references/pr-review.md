@@ -370,12 +370,12 @@ Gate Card V1: `renderReviewMarkdown(review, options?)` emits the body; consumers
 
 Round <n> · `<head-sha7>` · Gate <floor>[ passed]
 
+cause: <reason>
+unscanned: <csv | none>
+
 | 🔴 Must-fix | 🟠 Should-fix | 🟡 May-fix | ⚪ Nit |
 | :---: | :---: | :---: | :---: |
 | **<n>** | <n> | <n> | <n> |
-
-cause: <reason>
-unscanned: <csv | none>
 
 <summary_md — seat narrative, inline, no heading>
 

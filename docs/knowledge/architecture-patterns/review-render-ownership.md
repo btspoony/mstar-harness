@@ -30,11 +30,15 @@ reads. Confusing the second for the first is the recurring defect.
 
 ## Context
 
-`renderReviewMarkdown(review, options?)` in `packages/engine/src/domains/review-qc/prreview.ts` turns an envelope into the one
-complete review body, published verbatim to a GitHub Review comment and archived verbatim in the local
-report. The body carries the verdict heading with the score, an optional metadata line (`round`, `headSha`, `gateFloor`), a
-centered one-row severity tally with `⚪ Nit`, and one `####` Why/Fix block per finding;
+`renderReviewMarkdown(review, options?)` in `packages/engine/src/domains/review-qc/prreview.ts` returns the engine-owned
+core review body: the verdict head (`## <emoji> Verdict: \`<token>\` · <scorePct> / 100`, no band name) with its optional
+metadata line (`round`, `headSha`, `gateFloor`), the `incomplete` fact pair, the centered one-row severity tally with `⚪ Nit`,
+the inline `summary_md`, and the always-present `### Findings` section with one `####` Why/Fix block per finding.
 `RenderReviewMarkdownOptions` only carries publication metadata or empty-findings text, never a channel layout variant.
+A report composer (`mstar-inspector` or the local main agent) assembles surrounding agent/channel sections around this body
+and uses the exported `renderVerdictHead` / `renderTallyTable` / `renderFindingBlock` helpers to compose sections without
+regex-editing rendered output. Agent-owned sections (revalidated findings, AC summary, verified checks, considered & rejected,
+or a fix plan) are appended after `### Findings`; channel framing and upsert markers stay outside the body.
 
 Because both bodies are Markdown that demonstrably contains the verdict, the tally, the
 `cause:` / `unscanned:` pair and every finding, a consumer is tempted to regex them back out. That
@@ -95,9 +99,9 @@ a channel-specific prop or a second pass over the body does not create data the 
 fact must enter through the envelope's own contract (a validated field) or the consumer must derive
 it from the durable report rather than from the rendered prose.
 
-Note where the boundary already sits correctly: the body displays a score band, but
-`scorePct` and the band are envelope/tally facts; the renderer formats them, and the report
-frontmatter stores `score_pct` with the band explicitly *derived, never stored*.
+Note where the boundary already sits correctly: the verdict head displays `<scorePct> / 100` (no band name), but
+`scorePct` is an envelope/tally fact; the renderer formats it, and the report frontmatter stores `score_pct`
+with the band explicitly *derived, never stored*.
 
 ### The failure mode this prevents
 

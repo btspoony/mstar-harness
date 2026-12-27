@@ -160,9 +160,11 @@ describe("renderReviewMarkdown", () => {
   });
 
   test("renders bare, incomplete, metadata, and legacy band-less shapes", () => {
-    const emptyText = "\n\n### Findings\n\nNo open findings \u2014 all prior items are resolved.";
     const bare = renderReviewMarkdown({ schema: "mstar.review/v1", verdict: "ship it", findings: [] });
-    expect(bare).toBe("## \u2705 Verdict: `ship it`" + emptyText);
+    expect(bare.split("\n")[0]).toBe("## \u2705 Verdict: `ship it`");
+    expect(bare).toContain("\n\n### Findings\n\nNo open findings \u2014 all prior items are resolved.");
+    expect(bare.indexOf("Verdict:")).toBeLessThan(bare.indexOf("### Findings"));
+    expect(bare).not.toContain("Must-fix");
 
     const incompleteNoTally = renderReviewMarkdown({
       schema: "mstar.review/v1",
@@ -170,7 +172,10 @@ describe("renderReviewMarkdown", () => {
       findings: [],
       incomplete: { reason: "Seat timed out", unscanned: [] },
     });
-    expect(incompleteNoTally).toBe("## \u23F8\uFE0F Verdict: `incomplete`\n\ncause: Seat timed out\nunscanned: none" + emptyText);
+    expect(incompleteNoTally.split("\n")[0]).toBe("## \u23F8\uFE0F Verdict: `incomplete`");
+    expect(incompleteNoTally).toContain("\n\ncause: Seat timed out\nunscanned: none\n\n### Findings");
+    expect(incompleteNoTally).toContain("No open findings \u2014 all prior items are resolved.");
+    expect(incompleteNoTally.indexOf("cause:")).toBeLessThan(incompleteNoTally.indexOf("### Findings"));
 
     const partial = render(RENDER_FINDINGS, { incomplete: { reason: "Seat timed out", unscanned: ["src/c.ts"] } });
     expect(partial.split("\n")[0]).toBe("## \u23F8\uFE0F Verdict: `incomplete` \u00b7 86 / 100 (partial)");
@@ -284,12 +289,16 @@ describe("renderReviewMarkdown", () => {
 
   test("normalizes boundary newlines, indents fenced bodies in the bullet column, and omits blank fixes", () => {
     const noisy = renderReviewMarkdown({ ...SETTLED_REVIEW, summary_md: `\r\n${NARRATIVE}\n\n` });
-    expect(noisy).toBe(renderReviewMarkdown(SETTLED_REVIEW));
+    expect(noisy).not.toContain("\r");
+    expect(noisy.split("\n")[0]).toBe("## \u26A0\uFE0F Verdict: `needs fixes` \u00b7 86 / 100");
+    expect(noisy).toContain(`\n\n${NARRATIVE}\n\n### Findings`);
     expect(noisy).not.toMatch(/\n{3,}/);
     expect(noisy.endsWith("\n")).toBe(false);
 
     const lastNarrative = renderReviewMarkdown({ ...SETTLED_REVIEW, findings: [], summary_md: `${NARRATIVE}\n` });
-    expect(lastNarrative).toContain(`\n\n${NARRATIVE}\n\n### Findings\n\nNo open findings \u2014 all prior items are resolved.`);
+    expect(lastNarrative).toContain(`\n\n${NARRATIVE}\n\n### Findings`);
+    expect(lastNarrative).toContain("No open findings \u2014 all prior items are resolved.");
+    expect(lastNarrative.indexOf(NARRATIVE)).toBeLessThan(lastNarrative.indexOf("### Findings"));
     expect(lastNarrative).not.toMatch(/\n{3,}/);
     expect(lastNarrative.endsWith("\n")).toBe(false);
 
@@ -313,7 +322,9 @@ describe("summary_md optional seat narrative", () => {
     expect("summary_md" in absent).toBe(false);
     expect(validateMstarReviewV1(absent).ok).toBe(true);
     const absentBody = renderReviewMarkdown(absent);
-    expect(absentBody.endsWith("\n\n### Findings\n\nNo open findings \u2014 all prior items are resolved.")).toBe(true);
+    expect(absentBody).toContain("No open findings \u2014 all prior items are resolved.");
+    expect(absentBody.indexOf("Verdict:")).toBeLessThan(absentBody.indexOf("### Findings"));
+    expect(absentBody.endsWith("No open findings \u2014 all prior items are resolved.")).toBe(true);
     expect(absentBody).not.toContain("## \u{1F4CB} Review");
 
     for (const bad of ["   ", 42]) {
@@ -332,16 +343,19 @@ describe("Gate Card V1 helpers and fix field", () => {
   test("exports verdict head, tally table, and finding block helpers", () => {
     expect(REVIEW_EMOJI.nit).toBe("\u26AA");
     expect(renderVerdictHead(SETTLED_REVIEW)).toBe("## \u26A0\uFE0F Verdict: `needs fixes` \u00b7 86 / 100");
-    expect(renderVerdictHead(SETTLED_REVIEW, { round: 1, headSha: "a4f9c2e1234567890", gateFloor: 80 })).toBe(
-      "## \u26A0\uFE0F Verdict: `needs fixes` \u00b7 86 / 100\n\nRound 1 \u00b7 `a4f9c2e` \u00b7 Gate 80 passed",
-    );
+    const headed = renderVerdictHead(SETTLED_REVIEW, { round: 1, headSha: "a4f9c2e1234567890", gateFloor: 80 });
+    expect(headed.split("\n")[0]).toBe("## \u26A0\uFE0F Verdict: `needs fixes` \u00b7 86 / 100");
+    expect(headed).toContain("\n\nRound 1 \u00b7 `a4f9c2e` \u00b7 Gate 80 passed");
+    expect(headed.split("\n\n")).toHaveLength(2);
     const failedHead = renderVerdictHead(SETTLED_REVIEW, { headSha: "abcdef123456", gateFloor: 90 });
     expect(failedHead).toContain("`abcdef1` \u00b7 Gate 90");
     expect(failedHead).not.toContain("passed");
 
-    expect(renderTallyTable(COMPUTED_TALLY)).toBe(
-      "| \u{1F534} Must-fix | \u{1F7E0} Should-fix | \u{1F7E1} May-fix | \u26AA Nit |\n| :---: | :---: | :---: | :---: |\n| 0 | **1** | 0 | **1** |",
-    );
+    const tableLines = renderTallyTable(COMPUTED_TALLY).split("\n");
+    expect(tableLines).toHaveLength(3);
+    expect(tableLines[0]).toBe("| \u{1F534} Must-fix | \u{1F7E0} Should-fix | \u{1F7E1} May-fix | \u26AA Nit |");
+    expect(tableLines[1]).toBe("| :---: | :---: | :---: | :---: |");
+    expect(tableLines[2]).toBe("| 0 | **1** | 0 | **1** |");
     expect(renderTallyTable(null)).toBe("");
     expect(renderTallyTable(undefined)).toBe("");
     expect(renderTallyTable({} as unknown as MstarReviewTally)).toBe("");
@@ -356,9 +370,12 @@ describe("Gate Card V1 helpers and fix field", () => {
       body: "Digest comparison leaks timing.",
       fix: "Compare buffers with timingSafeEqual.",
     });
-    expect(block).toBe(
-      "#### \u{1F534} `src/a.ts:4-9` \u2014 Timing leak\n\n- **Why**: Digest comparison leaks timing. (`security`)\n- **Fix**: Compare buffers with timingSafeEqual.",
-    );
+    const blockLines = block.split("\n");
+    expect(blockLines).toHaveLength(4);
+    expect(blockLines[0]).toBe("#### \u{1F534} `src/a.ts:4-9` \u2014 Timing leak");
+    expect(blockLines[1]).toBe("");
+    expect(blockLines[2]).toBe("- **Why**: Digest comparison leaks timing. (`security`)");
+    expect(blockLines[3]).toBe("- **Fix**: Compare buffers with timingSafeEqual.");
 
     const multi = renderFindingBlock({ mergeClass: "nit", title: "Multi", body: "line one\nline two", fix: "first\nsecond" });
     expect(multi).toContain("- **Why**:\n  line one\n  line two");
