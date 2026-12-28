@@ -190,6 +190,10 @@ describe("resolveSkillRoot", () => {
     expect(resolveSkillRoot("opencode", { skill: "mstar-roles" })).toBe(
       "harness-skills-full/mstar-roles",
     );
+    for (const skill of ["orche", "pm", "pm-iteration", "mgr"]) {
+      expect(resolveSkillRoot("opencode", { skill })).toBe(`harness-skills-full/${skill}`);
+    }
+    expect(resolveSkillRoot("opencode", { skill: "custom-skill" })).toBe("harness-skills/custom-skill");
   });
 
   test("kimi, zcode, and stepcode resolve via the plugin mount ./skills/<name>/ root", () => {

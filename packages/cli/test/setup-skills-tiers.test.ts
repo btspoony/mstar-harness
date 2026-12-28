@@ -180,9 +180,9 @@ describe("skill tier SSOT", () => {
 
   test("exposedSkillNames keeps core entries and companions in core, all in full", () => {
     const fullOnly = ["mstar-audit", "mstar-sdd", "orche", "pm", "pm-iteration", "mgr", "mstar-harness-core"];
-    const all = [...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS, ...fullOnly];
+    const all = [...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS, ...fullOnly, "custom-skill"];
     const core = exposedSkillNames(all, "core");
-    expect(core).toEqual([...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS].sort());
+    expect(core).toEqual([...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS, "custom-skill"].sort());
     for (const name of fullOnly) expect(core).not.toContain(name);
 
     const full = exposedSkillNames(all, "full");

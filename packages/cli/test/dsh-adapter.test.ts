@@ -498,6 +498,40 @@ describe("CLI doctor --target dsh (fake dsh on PATH)", () => {
     });
   });
 
+  test("re-init preserves operator-added mstar-mcp keys while updating managed args", { timeout: 30_000 }, () => {
+    withFakeDsh(DUMP_EMPTY, (fake) => {
+      const patchPath = join(fake.dshHome, "profiles", "web", "cordis.patch.yml");
+      mkdirSync(join(fake.dshHome, "profiles", "web"), { recursive: true });
+      const customized = [
+        "- insert:",
+        "    - id: mstar-mcp",
+        "      when: session.starts",
+        "      name: '@deepseek-ai/dsh-mcp-client'",
+        "      config:",
+        "        serverName: mstar",
+        "        transport: stdio",
+        "        command: npx",
+        '        args: ["stale","--profile","full"]',
+        "        timeout: 30",
+        "        env:",
+        "          MSTAR_DEBUG: '1'",
+        "",
+      ].join("\n");
+      writeFileSync(patchPath, customized, "utf8");
+      expect(runCli([...INIT_ARGS, "--with-mcp"], { env: fakePathEnv(fake) }).exitCode).toBe(0);
+      const once = readFileSync(patchPath, "utf8");
+      expect(once).toContain("when: session.starts");
+      expect(once).toContain("timeout: 30");
+      expect(once).toContain("env:");
+      expect(once).toContain("MSTAR_DEBUG: '1'");
+      expect(once).toContain(`args: ${JSON.stringify(["-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", "--trust-caller-session-id"])}`);
+      expect(once).not.toContain("--profile");
+      expect(once.match(/-\s+id:\s*mstar-mcp/g)).toHaveLength(1);
+      expect(runCli([...INIT_ARGS, "--with-mcp"], { env: fakePathEnv(fake) }).exitCode).toBe(0);
+      expect(readFileSync(patchPath, "utf8")).toBe(once);
+    });
+  });
+
   test.each([
     { label: "fallbacks disabled: exit 1 and the disabled issue is printed", dump: DUMP_FALLBACKS_DISABLED, opts: {}, notes: [`${FALLBACKS_SPEC}: disabled`], error: `${FALLBACKS_SPEC} is disabled`, unhealthy: false },
     { label: "disabled: true standalone row: exit 1 and the disabled issue is printed", dump: DUMP_FALLBACKS_DISABLED_TRUE, opts: {}, notes: [`${FALLBACKS_SPEC}: disabled`], error: `${FALLBACKS_SPEC} is disabled`, unhealthy: false },

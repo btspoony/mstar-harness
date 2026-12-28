@@ -1708,6 +1708,32 @@ exit 1
     });
   });
 
+  test("re-init with existing --profile full and omitted --mcp-profile prints and writes runtime", () => {
+    const root = tempProject();
+    const binDir = stubOpencode("opencode v2.0.24");
+    const pathValue = `${binDir}:${ISOLATED_PATH}`;
+    const seed = {
+      plugins: [`@mstar-harness/opencode-v2@${readHarnessVersion()}`],
+      mcp: { servers: { "morning-star": { type: "local", command: ["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", "--profile", "full"] } } },
+    };
+    writeFileSync(join(root, "opencode.json"), JSON.stringify(seed, null, 2), "utf8");
+    const result = runInit(
+      ["--target", "opencode", "--scope", "project", "--no-global-cli", "--with-mcp"],
+      pathValue,
+      root,
+    );
+    expect(result.stderr).toBe("");
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("MCP: enabled (profile runtime)");
+    expect(result.stdout).toContain("opt-in profile runtime");
+    const config = JSON.parse(readFileSync(join(root, "opencode.json"), "utf8")) as Record<string, unknown>;
+    const servers = recordValue(recordValue(config, "mcp"), "servers");
+    expect(recordValue(servers, "morning-star")).toEqual({
+      type: "local",
+      command: ["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp"],
+    });
+  });
+
   test("--mcp-profile without --with-mcp is refused with a usage error", () => {
     const root = tempProject();
     const result = runInit(

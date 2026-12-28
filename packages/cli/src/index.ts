@@ -168,7 +168,7 @@ async function runInit(options: InitOptions) {
       pluginVersion: chosenCli,
       level,
       withMcp,
-      ...(options.mcpProfile === undefined ? {} : { mcpProfile: options.mcpProfile }),
+      ...(mcpProfile === undefined ? {} : { mcpProfile }),
     });
     if (!installResult) throw new Error(`Adapter ${target} does not implement install init flow.`);
     console.log(pc.green(`Status: ${options.dryRun ? "ready (dry-run)" : "configured"} (${scope})`));
@@ -222,7 +222,7 @@ async function runInit(options: InitOptions) {
     pluginVersion: chooseCliVersion(packageVersion, latest),
     level,
     withMcp,
-    ...(options.mcpProfile === undefined ? {} : { mcpProfile: options.mcpProfile }),
+    ...(mcpProfile === undefined ? {} : { mcpProfile }),
   };
   const configPath = adapter.resolveConfigPath?.(scope, options.output);
   if (!configPath) throw new Error(`Adapter ${target} does not implement config path resolution.`);

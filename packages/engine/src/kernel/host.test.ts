@@ -8,7 +8,7 @@
  * ahead of it.
  */
 import { describe, expect, test } from "bun:test";
-import { detectHost, resolveSkillRoot } from "./host.js";
+import { detectHost, isCoreTierSkill, resolveSkillRoot } from "./host.js";
 
 describe("opencode skill-root tiering", () => {
   test("core and companion skills resolve under harness-skills/", () => {
@@ -25,6 +25,16 @@ describe("opencode skill-root tiering", () => {
       .toBe("harness-skills-full/mstar-host/references/hosts/opencode.md");
     expect(resolveSkillRoot("opencode", { skill: "mstar-roles" })).toBe("harness-skills-full/mstar-roles");
     expect(resolveSkillRoot("opencode", { skill: "mstar-sdd", rel: "" })).toBe("harness-skills-full/mstar-sdd");
+  });
+
+  test("full-only orchestrator skills resolve under harness-skills-full/ while custom skills stay core", () => {
+    for (const skill of ["orche", "pm", "pm-iteration", "mgr"]) {
+      expect(isCoreTierSkill(skill)).toBe(false);
+      expect(resolveSkillRoot("opencode", { skill })).toBe(`harness-skills-full/${skill}`);
+    }
+    expect(isCoreTierSkill("custom-skill")).toBe(true);
+    expect(resolveSkillRoot("opencode", { skill: "custom-skill", rel: "SKILL.md" }))
+      .toBe("harness-skills/custom-skill/SKILL.md");
   });
 });
 

@@ -63,6 +63,60 @@ function dshMcpRowLines(indent: string, args: string[]): string[] {
   ];
 }
 
+function updateDshMcpRow(block: string[], indent: string, args: string[]): string[] {
+  const next = [...block];
+  const configIndent = `${indent}  config:`;
+  const managed: Record<string, string> = {
+    serverName: "mstar",
+    transport: "stdio",
+    command: "npx",
+    args: JSON.stringify(args),
+  };
+  const configIndex = next.findIndex((line) => {
+    if (!line.startsWith(configIndent)) return false;
+    const rest = line.slice(configIndent.length).trim();
+    return rest === "" || rest === "{}";
+  });
+  if (configIndex === -1) {
+    next.push(
+      configIndent,
+      `${indent}    serverName: mstar`,
+      `${indent}    transport: stdio`,
+      `${indent}    command: npx`,
+      `${indent}    args: ${JSON.stringify(args)}`,
+    );
+    return next;
+  }
+  if (next[configIndex] !== configIndent) next[configIndex] = configIndent;
+  const childIndent = indent.length + 2;
+  let end = configIndex + 1;
+  while (end < next.length) {
+    const line = next[end]!;
+    if (line.trim() === "" || /^(\s*)/.exec(line)![1]!.length <= childIndent) break;
+    end += 1;
+  }
+  const found = new Set<string>();
+  for (let index = configIndex + 1; index < end; index += 1) {
+    const line = next[index]!;
+    const match = /^(\s*)([A-Za-z][A-Za-z0-9]*):/.exec(line);
+    if (!match) continue;
+    const key = match[2]!;
+    if (!(key in managed)) continue;
+    next[index] = `${match[1]}${key}: ${managed[key]}`;
+    found.add(key);
+  }
+  const insertIndent = next
+    .slice(configIndex + 1, end)
+    .map((line) => /^(\s*)/.exec(line)![1]!)
+    .find((spaces) => spaces.length > childIndent) ?? `${indent}    `;
+  for (const [key, value] of Object.entries(managed)) {
+    if (found.has(key)) continue;
+    next.splice(end, 0, `${insertIndent}${key}: ${value}`);
+    end += 1;
+  }
+  return next;
+}
+
 // see docs/adr/implemented/architecture/2026-12-29-core-pure-method-and-cli-first.md
 function writeDshMcpRow(profileDir: string, version: string, profile: McpProfile, dryRun: boolean, notes: string[]): void {
   const patchPath = path.join(profileDir, "cordis.patch.yml");
@@ -86,7 +140,7 @@ function writeDshMcpRow(profileDir: string, version: string, profile: McpProfile
     }
     const updated = [
       ...lines.slice(0, rowIndex),
-      ...dshMcpRowLines(indent, args),
+      ...updateDshMcpRow(lines.slice(rowIndex, end), indent, args),
       ...lines.slice(end),
     ].join("\n");
     fs.writeFileSync(patchPath, updated, "utf8");
