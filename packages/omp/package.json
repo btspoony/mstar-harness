@@ -51,7 +51,7 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@oh-my-pi/pi-coding-agent": "^19.8.14"
+    "@oh-my-pi/pi-coding-agent": "^19.8.15"
   },
   "peerDependenciesMeta": {
     "@oh-my-pi/pi-coding-agent": {
@@ -60,6 +60,6 @@
   },
   "devDependencies": {
     "@mstar-harness/engine": "workspace:*",
-    "@oh-my-pi/pi-coding-agent": "19.8.14"
+    "@oh-my-pi/pi-coding-agent": "19.8.15"
   }
 }
