@@ -444,6 +444,56 @@ describe("R10: trust-proxy ports and default-port Origin normalization", () => {
     expect(defaultPort.status).toBe(200);
   });
 
+  test("forwarded scheme selects between matching http and https entries without a forwarded port", async () => {
+    for (const trustProxy of [
+      "http://review.example.com,https://review.example.com",
+      "https://review.example.com,http://review.example.com",
+    ]) {
+      const session = await openSession(makeHarness(), { trustProxy });
+      const secure = await decide(session, "timeout-ux", "select", { selectedOption: "A" }, {
+        headers: {
+          host: `127.0.0.1:${session.port}`,
+          "x-forwarded-host": "review.example.com",
+          "x-forwarded-proto": "https",
+          origin: "https://review.example.com",
+        },
+      });
+      expect(secure.status, trustProxy).toBe(200);
+      const insecure = await decide(session, "approve", "approve", {}, {
+        headers: {
+          host: `127.0.0.1:${session.port}`,
+          "x-forwarded-host": "review.example.com",
+          "x-forwarded-proto": "http",
+          origin: "http://review.example.com",
+        },
+      });
+      expect(insecure.status, trustProxy).toBe(200);
+    }
+  });
+
+  test("a sole configured scheme stays authoritative over a conflicting forwarded scheme", async () => {
+    const session = await openSession(makeHarness(), { trustProxy: "https://review.example.com" });
+    const matched = await decide(session, "timeout-ux", "select", { selectedOption: "A" }, {
+      headers: {
+        host: `127.0.0.1:${session.port}`,
+        "x-forwarded-host": "review.example.com",
+        "x-forwarded-proto": "http",
+        origin: "https://review.example.com",
+      },
+    });
+    expect(matched.status).toBe(200);
+    const mismatched = await decide(session, "approve", "approve", {}, {
+      headers: {
+        host: `127.0.0.1:${session.port}`,
+        "x-forwarded-host": "review.example.com",
+        "x-forwarded-proto": "http",
+        origin: "http://review.example.com",
+      },
+    });
+    expect(mismatched.status).toBe(403);
+    expect(field(field(bodyOf(mismatched), "refusal"), "code")).toBe("view.origin-mismatch");
+  });
+
   test("scheme-specific proxy entries outrank bare hosts regardless of allowlist input order", async () => {
     for (const trustProxy of [
       "review.example.com,https://review.example.com",

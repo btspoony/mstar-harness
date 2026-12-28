@@ -202,6 +202,47 @@ describe("session auth and Host/Origin guards", () => {
     }
   });
 
+  test("forwarded scheme picks between matching http and https entries while a sole entry stays authoritative", () => {
+    for (const allowlist of [
+      "http://review.example.com,https://review.example.com",
+      "https://review.example.com,http://review.example.com",
+    ]) {
+      const parsed = parseTrustProxy(allowlist);
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) continue;
+      expect(matchTrustedProxy(parsed.value, "review.example.com", "https")?.entry, allowlist).toEqual({
+        host: "review.example.com",
+        port: 443,
+        scheme: "https",
+      });
+      expect(matchTrustedProxy(parsed.value, "review.example.com", "http")?.entry, allowlist).toEqual({
+        host: "review.example.com",
+        port: 80,
+        scheme: "http",
+      });
+      expect(matchTrustedProxy(parsed.value, "review.example.com")?.entry, allowlist).toEqual({
+        host: "review.example.com",
+        port: 80,
+        scheme: "http",
+      });
+    }
+    const httpsOnly = parseTrustProxy("https://review.example.com");
+    const httpOnly = parseTrustProxy("http://review.example.com");
+    expect(httpsOnly.ok && httpOnly.ok).toBe(true);
+    if (httpsOnly.ok && httpOnly.ok) {
+      expect(matchTrustedProxy(httpsOnly.value, "review.example.com", "http")?.entry).toEqual({
+        host: "review.example.com",
+        port: 443,
+        scheme: "https",
+      });
+      expect(matchTrustedProxy(httpOnly.value, "review.example.com", "https")?.entry).toEqual({
+        host: "review.example.com",
+        port: 80,
+        scheme: "http",
+      });
+    }
+  });
+
   test("Origin must exactly match the same origin, and Origin: null is refused", () => {
     const origin = "http://127.0.0.1:4321";
     expect(isAllowedOrigin(origin, origin)).toBe(true);

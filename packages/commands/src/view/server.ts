@@ -502,10 +502,10 @@ function expectedOrigin(ctx: RequestContext): string {
   const hostHeader = ctx.req.headers.host ?? "";
   if (ctx.trustedProxies.length > 0 && isLoopbackPeer(ctx.req)) {
     const forwardedHost = firstHeader(ctx.req.headers["x-forwarded-host"])?.split(",")[0]?.trim();
-    const matched = matchTrustedProxy(ctx.trustedProxies, forwardedHost);
+    const forwardedProto = firstHeader(ctx.req.headers["x-forwarded-proto"])?.split(",")[0]?.trim();
+    const validatedProto = forwardedProto === "http" || forwardedProto === "https" ? forwardedProto : undefined;
+    const matched = matchTrustedProxy(ctx.trustedProxies, forwardedHost, validatedProto);
     if (matched !== null) {
-      const forwardedProto = firstHeader(ctx.req.headers["x-forwarded-proto"])?.split(",")[0]?.trim();
-      const validatedProto = forwardedProto === "http" || forwardedProto === "https" ? forwardedProto : null;
       const scheme = matched.entry.scheme ?? validatedProto ?? "https";
       return new URL(`${scheme}://${forwardedHost}`).origin;
     }

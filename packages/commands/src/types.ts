@@ -1,6 +1,5 @@
 import type { ZodType } from "zod";
 import type { CommandFailureFacts, ExecutionIdentity } from "@mstar-harness/engine/kernel";
-import type { TrustedProxy } from "./view/security.js";
 
 /**
  * `next` is the lawful continuation of an envelope as argv: one inner array per
@@ -54,6 +53,12 @@ export type CommandRequirement = Readonly<{
   }>;
 }>;
 export type CommandEffect = "read" | "validate" | "write" | "stdin" | "process" | "service" | "browser";
+
+export type TrustedProxy = Readonly<{
+  host: string;
+  port: number | null;
+  scheme: "http" | "https" | null;
+}>;
 
 export type StartViewRequest = Readonly<{
   harnessDir?: string;

@@ -10,16 +10,13 @@ import {
   type ViewResourceResult,
   type ViewRoot,
 } from "@mstar-harness/engine/view";
+import type { TrustedProxy } from "../types.js";
+
+export type { TrustedProxy } from "../types.js";
 
 export type SecurityRoots = { notes: string; iterations: string; evidence: string };
 
 export type ViewSession = { token: string; csrf: string };
-
-export type TrustedProxy = Readonly<{
-  host: string;
-  port: number | null;
-  scheme: "http" | "https" | null;
-}>;
 
 export type TrustProxyParseResult =
   | { ok: true; value: readonly TrustedProxy[] }
@@ -235,21 +232,27 @@ export function trustProxyKey(entries: readonly TrustedProxy[] | undefined): rea
 export function matchTrustedProxy(
   entries: readonly TrustedProxy[],
   hostHeader: string | undefined,
+  forwardedProto?: "http" | "https",
 ): { entry: TrustedProxy; port: number | null } | null {
   if (typeof hostHeader !== "string") return null;
   const parsed = parseHostHeader(hostHeader);
   if (!parsed) return null;
   if (parsed.port === 0) return null;
   const hostname = normalizeHostname(parsed.hostname);
-  for (const entry of [...entries].sort(compareTrustedProxies)) {
+  const matches: { entry: TrustedProxy; port: number | null }[] = [];
+  for (const entry of entries) {
     if (entry.host !== hostname) continue;
-    if (entry.port === null) return { entry, port: parsed.port };
-    if (parsed.port === entry.port) return { entry, port: parsed.port };
-    if (parsed.port === null && entry.scheme !== null && entry.port === defaultPortFor(entry.scheme)) {
-      return { entry, port: null };
+    if (entry.port === null) matches.push({ entry, port: parsed.port });
+    else if (parsed.port === entry.port) matches.push({ entry, port: parsed.port });
+    else if (parsed.port === null && entry.scheme !== null && entry.port === defaultPortFor(entry.scheme)) {
+      matches.push({ entry, port: null });
     }
   }
-  return null;
+  if (matches.length === 0) return null;
+  const schemeMatches = forwardedProto === undefined ? [] : matches.filter((match) => match.entry.scheme === forwardedProto);
+  const pool = schemeMatches.length > 0 ? schemeMatches : matches;
+  pool.sort((a, b) => compareTrustedProxies(a.entry, b.entry));
+  return pool[0]!;
 }
 
 /** Same-site origins implied by startup-configured trusted proxies for frame-ancestors validation. */
