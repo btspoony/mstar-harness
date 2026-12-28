@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { appendOwnerDecision, readOwnerDecisions } from "@mstar-harness/engine/view";
+import { parseTrustProxy } from "../src/view/security";
 import { startView, type RunningView } from "../src/view/server";
 import {
   field,
@@ -66,15 +67,17 @@ type Session = ViewSession;
 
 async function openSession(
   harnessDir: string,
-  options: { lang?: "auto" | "zh" | "en"; target?: string; trustProxy?: boolean } = {},
+  options: { lang?: "auto" | "zh" | "en"; target?: string; trustProxy?: string } = {},
 ): Promise<Session> {
+  const parsedTrustProxy = options.trustProxy === undefined ? undefined : parseTrustProxy(options.trustProxy);
+  if (parsedTrustProxy !== undefined && !parsedTrustProxy.ok) throw new Error(parsedTrustProxy.message);
   return openViewSession(running, {
     harnessDir,
     port: 0,
     bind: "127.0.0.1",
     lang: options.lang ?? "en",
     ...(options.target !== undefined ? { target: options.target } : {}),
-    ...(options.trustProxy !== undefined ? { trustProxy: options.trustProxy } : {}),
+    ...(parsedTrustProxy?.ok === true ? { trustProxy: parsedTrustProxy.value } : {}),
   });
 }
 
@@ -393,8 +396,33 @@ decisions:
 });
 
 describe("R10: trust-proxy ports and default-port Origin normalization", () => {
+  test("refuses loopback self-signed Host and X-Forwarded-Host without a matching allowlist entry", async () => {
+    const session = await openSession(makeHarness());
+    const forged = await decide(session, "timeout-ux", "select", { selectedOption: "A" }, {
+      headers: {
+        host: "evil.example:8443",
+        "x-forwarded-host": "evil.example:8443",
+        "x-forwarded-proto": "https",
+        origin: "https://evil.example:8443",
+      },
+    });
+    expect(forged.status).toBe(403);
+    expect(field(field(bodyOf(forged), "refusal"), "code")).toBe("view.host-refused");
+
+    const spoofedOrigin = await decide(session, "timeout-ux", "select", { selectedOption: "A" }, {
+      headers: {
+        host: `127.0.0.1:${session.port}`,
+        "x-forwarded-host": "review.tailnet.ts.net:8443",
+        "x-forwarded-proto": "https",
+        origin: "https://review.tailnet.ts.net:8443",
+      },
+    });
+    expect(spoofedOrigin.status).toBe(403);
+    expect(field(field(bodyOf(spoofedOrigin), "refusal"), "code")).toBe("view.origin-mismatch");
+  });
+
   test("accepts explicit forwarded ports and a default :443 Origin without a port", async () => {
-    const session = await openSession(makeHarness(), { trustProxy: true });
+    const session = await openSession(makeHarness(), { trustProxy: "review.tailnet.ts.net:8443, review.tailnet.ts.net:443" });
     const forwardedPort = await decide(session, "timeout-ux", "select", { selectedOption: "A" }, {
       headers: {
         host: "review.tailnet.ts.net:8443",

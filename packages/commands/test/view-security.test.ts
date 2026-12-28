@@ -6,8 +6,12 @@ import {
   createSession,
   isAllowedHost,
   isAllowedOrigin,
+  matchTrustedProxy,
+  parseTrustProxy,
   resolveSandboxPath,
   resolveViewDocumentRequest,
+  trustedProxyOrigins,
+  trustProxyKey,
   verifyCsrf,
   type SecurityRoots,
 } from "../src/view/security";
@@ -80,7 +84,7 @@ describe("session auth and Host/Origin guards", () => {
   });
 
   test("strict Host check accepts the configured host:port, loopback aliases on a loopback bind, and rejects rebinding hosts", () => {
-    const allowed = { host: "127.0.0.1", port: 4321, trustProxy: false };
+    const allowed = { host: "127.0.0.1", port: 4321, trustedProxies: [] };
     expect(isAllowedHost(allowed, "127.0.0.1:4321")).toBe(true);
     expect(isAllowedHost(allowed, "evil.example:4321")).toBe(false);
     expect(isAllowedHost(allowed, "127.0.0.1:9999")).toBe(false);
@@ -90,12 +94,12 @@ describe("session auth and Host/Origin guards", () => {
     expect(isAllowedHost(allowed, "[::1]:9999")).toBe(false);
     expect(isAllowedHost(allowed, "")).toBe(false);
     expect(isAllowedHost({ ...allowed, host: "100.101.102.103" }, "100.101.102.103:4321")).toBe(true);
-    expect(isAllowedHost({ host: "100.101.102.103", port: 4321, trustProxy: false }, "127.0.0.1:4321")).toBe(false);
-    expect(isAllowedHost({ host: "100.101.102.103", port: 4321, trustProxy: false }, "localhost:4321")).toBe(false);
+    expect(isAllowedHost({ host: "100.101.102.103", port: 4321, trustedProxies: [] }, "127.0.0.1:4321")).toBe(false);
+    expect(isAllowedHost({ host: "100.101.102.103", port: 4321, trustedProxies: [] }, "localhost:4321")).toBe(false);
   });
 
   test("accepts compressed and expanded IPv6 loopback Host spellings while keeping the port check", () => {
-    const allowed = { host: "::1", port: 4321, trustProxy: false };
+    const allowed = { host: "::1", port: 4321, trustedProxies: [] };
     for (const host of [
       "[::1]:4321",
       "[0:0:0:0:0:0:0:1]:4321",
@@ -107,19 +111,82 @@ describe("session auth and Host/Origin guards", () => {
     expect(isAllowedHost(allowed, "[0:0:0:0:0:0:0:1]:9999")).toBe(false);
     expect(isAllowedHost({ ...allowed, host: "0:0:0:0:0:0:0:1" }, "[::1]:4321")).toBe(true);
 
-    const mapped = { host: "::ffff:127.0.0.1", port: 4321, trustProxy: false };
+    const mapped = { host: "::ffff:127.0.0.1", port: 4321, trustedProxies: [] };
     expect(isAllowedHost(mapped, "[::ffff:7f00:1]:4321")).toBe(true);
     expect(isAllowedHost(mapped, "[::ffff:7f00:1]:9999")).toBe(false);
   });
 
-  test("trust-proxy accepts the reverse-proxied Host only when explicitly enabled", () => {
-    const proxied = { host: "127.0.0.1", port: 4321, trustProxy: true, proxyHost: "review.tailnet.ts.net" };
-    expect(isAllowedHost(proxied, "review.tailnet.ts.net")).toBe(true);
-    expect(isAllowedHost(proxied, "review.tailnet.ts.net:443")).toBe(true);
+  test("trust-proxy accepts only startup-configured proxy hosts and never derives them from request headers", () => {
+    const parsed = parseTrustProxy("review.tailnet.ts.net:8443, https://review.example.com");
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const proxied = { host: "127.0.0.1", port: 4321, trustedProxies: parsed.value };
     expect(isAllowedHost(proxied, "review.tailnet.ts.net:8443")).toBe(true);
-    expect(isAllowedHost(proxied, "review.tailnet.ts.net:80")).toBe(true);
+    expect(isAllowedHost(proxied, "review.tailnet.ts.net:9999")).toBe(false);
+    expect(isAllowedHost(proxied, "review.tailnet.ts.net")).toBe(false);
+    expect(isAllowedHost(proxied, "review.example.com")).toBe(true);
+    expect(isAllowedHost(proxied, "review.example.com:443")).toBe(true);
+    expect(isAllowedHost(proxied, "review.example.com:8443")).toBe(false);
     expect(isAllowedHost(proxied, "evil.example")).toBe(false);
-    expect(isAllowedHost({ ...proxied, trustProxy: false }, "review.tailnet.ts.net")).toBe(false);
+    expect(isAllowedHost({ ...proxied, trustedProxies: [] }, "review.tailnet.ts.net:8443")).toBe(false);
+    expect(isAllowedHost({ ...proxied, trustedProxies: [] }, "review.example.com")).toBe(false);
+
+    const matched = matchTrustedProxy(parsed.value, "review.example.com:443");
+    expect(matched?.entry).toEqual({ host: "review.example.com", port: 443, scheme: "https" });
+    expect(matchTrustedProxy(parsed.value, "review.example.com")).not.toBeNull();
+    expect(matchTrustedProxy(parsed.value, "review.example.com:8443")).toBeNull();
+    expect(matchTrustedProxy(parsed.value, "evil.example:8443")).toBeNull();
+    expect(matchTrustedProxy(parsed.value, "review.tailnet.ts.net:8443")).not.toBeNull();
+    expect(matchTrustedProxy(parsed.value, "review.tailnet.ts.net:444")).toBeNull();
+    expect(trustedProxyOrigins(parsed.value)).toContain("https://review.example.com");
+    expect(trustedProxyOrigins(parsed.value)).toContain("http://review.tailnet.ts.net:8443");
+    expect(trustedProxyOrigins(parsed.value)).toContain("https://review.tailnet.ts.net:8443");
+  });
+
+  test("parseTrustProxy accepts bare host[:port] and http(s) origins, normalizes defaults, and rejects invalid entries", () => {
+    expect(parseTrustProxy("")).toEqual({ ok: true, value: [] });
+    expect(parseTrustProxy("   ")).toEqual({ ok: true, value: [] });
+    const bare = parseTrustProxy(" review.example.com , [::1]:8443, http://review.example.com ");
+    expect(bare.ok).toBe(true);
+    if (bare.ok) {
+      expect(bare.value).toEqual([
+        { host: "review.example.com", port: null, scheme: null },
+        { host: "0:0:0:0:0:0:0:1", port: 8443, scheme: null },
+        { host: "review.example.com", port: 80, scheme: "http" },
+      ]);
+      expect(trustProxyKey(bare.value)).toEqual([
+        "[0:0:0:0:0:0:0:1]:8443",
+        "http://review.example.com:80",
+        "review.example.com",
+      ]);
+    }
+    const forwardOrder = parseTrustProxy("b.example,a.example");
+    const reverseOrder = parseTrustProxy("a.example,b.example");
+    expect(forwardOrder.ok && reverseOrder.ok).toBe(true);
+    if (forwardOrder.ok && reverseOrder.ok) {
+      expect(trustProxyKey(forwardOrder.value)).toEqual(trustProxyKey(reverseOrder.value));
+    }
+    for (const invalid of [
+      ",",
+      "a.example,",
+      "*,a.example",
+      "review.example.com/path",
+      "https://review.example.com/path",
+      "review.example.com?x=1",
+      "review.example.com#frag",
+      "https://user:pass@review.example.com",
+      "ftp://review.example.com",
+      "review.example.com:0",
+      "review.example.com:70000",
+      "review.example.com:abc",
+    ]) {
+      const refused = parseTrustProxy(invalid);
+      expect(refused.ok, invalid).toBe(false);
+      if (!refused.ok) {
+        expect(refused.message.length).toBeGreaterThan(0);
+        expect(refused.recovery).toContain("--trust-proxy");
+      }
+    }
   });
 
   test("Origin must exactly match the same origin, and Origin: null is refused", () => {

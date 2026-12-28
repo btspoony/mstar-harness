@@ -201,9 +201,11 @@ describe("view family definitions", () => {
       open: false,
       qr: false,
       readOnly: false,
-      trustProxy: false,
     });
     expect(defaults.harness).toBeUndefined();
+    expect(defaults.trustProxy).toBeUndefined();
+    expect(serve.input.safeParse({ trustProxy: "review.example.com" }).success).toBe(true);
+    expect(serve.input.safeParse({ trustProxy: true }).success).toBe(false);
     for (const bind of ["127.0.0.1", "tailscale", "lan", "100.64.1.20"]) {
       expect(serve.input.safeParse({ bind }).success).toBe(true);
     }
@@ -377,24 +379,63 @@ describe("view serve service handle", () => {
     expect(fake.starts).toHaveLength(3);
     expect(fake.starts[2]).toMatchObject({ harnessDir: harness, readOnly: true });
 
-    const targetedArgs = { target: "notes:2026-12-23/alpha", file: "goal-contract.md", lang: "en", trustProxy: true };
+    const targetedArgs = { target: "notes:2026-12-23/alpha", file: "goal-contract.md", lang: "en", trustProxy: "review.example.com" };
     const targeted = await serve(targetedArgs);
     expect(targeted.status).toBe("ok");
     expect(fake.starts).toHaveLength(4);
-    expect(fake.starts[3]).toMatchObject({ harnessDir: harness, ...targetedArgs });
+    expect(fake.starts[3]).toMatchObject({
+      harnessDir: harness,
+      target: "notes:2026-12-23/alpha",
+      file: "goal-contract.md",
+      lang: "en",
+      trustProxy: [{ host: "review.example.com", port: null, scheme: null }],
+    });
 
     const reused = await serve(targetedArgs);
     expect(reused.status).toBe("ok");
     expect(fake.starts).toHaveLength(4);
 
+    const reordered = await serve({ ...targetedArgs, trustProxy: "review.example.com,review.example.com" });
+    expect(reordered.status).toBe("ok");
+    expect(fake.starts).toHaveLength(4);
+
+    const differentProxy = await serve({ ...targetedArgs, trustProxy: "other.example.com" });
+    expect(differentProxy.status).toBe("ok");
+    expect(fake.starts).toHaveLength(5);
+
     const differentFile = await serve({ ...targetedArgs, file: "prototypes/p2.html" });
     expect(differentFile.status).toBe("ok");
-    expect(fake.starts).toHaveLength(5);
+    expect(fake.starts).toHaveLength(6);
 
     const other = effects();
     const fresh = await serve({}, invocation(process.cwd(), other));
     expect(fresh.status).toBe("ok");
     expect(other.starts).toHaveLength(1);
+  });
+
+  test("refuses bare --trust-proxy and invalid allowlist entries before starting a listener", async () => {
+    const harness = harnessRoot();
+    const fake = effects();
+    const context = invocation(process.cwd(), fake);
+    const bare = await executeCommand("view.serve", { harness, trustProxy: true }, context);
+    expect(bare.status).toBe("usage");
+    expect(Reflect.get(bare, "code")).toBe("command.invalid-input");
+    expect(String(record(record(bare).details).recovery)).toMatch(/--trust-proxy|--help/);
+    for (const trustProxy of ["*,review.example.com", "review.example.com/path", "ftp://review.example.com", "review.example.com:70000"]) {
+      const result = await executeCommand("view.serve", { harness, trustProxy }, context);
+      expect(result.status, JSON.stringify(trustProxy)).toBe("usage");
+      expect(Reflect.get(result, "code")).toBe("command.invalid-input");
+      const details = record(result).details;
+      const recovery = record(details).recovery;
+      expect(typeof recovery).toBe("string");
+      expect(String(recovery)).toContain("--trust-proxy");
+    }
+    expect(fake.starts).toHaveLength(0);
+
+    const disabled = await executeCommand("view.serve", { harness, trustProxy: "" }, context);
+    expect(disabled.status).toBe("ok");
+    expect(fake.starts).toHaveLength(1);
+    expect(fake.starts[0]).toMatchObject({ trustProxy: [] });
   });
 
   test("a reused delivered listener survives openBrowser failure and stays reusable", async () => {

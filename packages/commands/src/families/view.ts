@@ -21,6 +21,7 @@ import {
   selectExactViewBundle,
   selectViewTarget,
 } from "../view/decisions.js";
+import { parseTrustProxy, trustProxyKey } from "../view/security.js";
 import {
   BUNDLE_SCOPE_CONFLICT_MESSAGE,
   BUNDLE_SCOPE_CONFLICT_RECOVERY,
@@ -48,7 +49,7 @@ const serveInputSchema = z.object({
   open: z.boolean().default(false),
   qr: z.boolean().default(false),
   readOnly: z.boolean().default(false),
-  trustProxy: z.boolean().default(false),
+  trustProxy: z.string().optional(),
   harness: z.string().optional(),
 }).strict();
 type ServeInput = z.infer<typeof serveInputSchema>;
@@ -102,7 +103,7 @@ function viewKey(request: StartViewRequest): string {
     request.bundle ?? null,
     request.lang ?? "auto",
     request.readOnly ?? false,
-    request.trustProxy ?? false,
+    trustProxyKey(request.trustProxy),
   ]);
 }
 
@@ -274,6 +275,17 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
   if (context.signal.aborted) return cancelled(SERVE_ID);
   const parsed = serveInputSchema.safeParse(input);
   if (!parsed.success) return invalidInput(SERVE_ID, parsed.error, input);
+  const parsedTrustProxy = parseTrustProxy(parsed.data.trustProxy ?? "");
+  if (!parsedTrustProxy.ok) {
+    return refusalEnvelope({
+      command: SERVE_ID,
+      status: "usage",
+      code: "command.invalid-input",
+      exitCode: 2,
+      message: parsedTrustProxy.message,
+      recovery: parsedTrustProxy.recovery,
+    });
+  }
   if (parsed.data.bundle !== undefined && (parsed.data.target !== undefined || parsed.data.file !== undefined)) {
     const envelope = refusalEnvelope({
       command: SERVE_ID,
@@ -339,7 +351,7 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
     bind: parsed.data.bind,
     lang: effectiveLang,
     readOnly: parsed.data.readOnly,
-    trustProxy: parsed.data.trustProxy,
+    trustProxy: parsedTrustProxy.value,
     ...(parsed.data.target !== undefined ? { target: parsed.data.target } : {}),
     ...(parsed.data.file !== undefined ? { file: parsed.data.file } : {}),
     ...(parsed.data.embed !== undefined ? { embed: parsed.data.embed } : {}),
@@ -666,6 +678,22 @@ async function executeDecisions(input: DecisionsInput, context: InvocationContex
   };
 }
 
+const SERVE_OPTIONS: CommandDefinition["cli"]["options"] = [
+  { key: "bind", flags: "--bind <address>", required: false, defaultValue: "127.0.0.1", help: "Bind address: 127.0.0.1, tailscale, lan, or a specific IP address; defaults to 127.0.0.1." },
+  { key: "port", flags: "--port <port>", required: false, defaultValue: 0, help: "Bind port 0 to request an available local port; values 0-65535 are accepted." },
+  { key: "target", flags: "--target <selector>", required: false, help: "Narrow the view to an exact bundle id, exact relPath, file path under {HARNESS_DIR}/{notes,iterations,evidence}/, or unique title substring." },
+  { key: "file", flags: "--file <subPath>", required: false, help: "Open this packet-relative file path inside the --target packet; requires --target and overrides a file path passed to --target." },
+  { key: "embed", flags: "--embed <mode>", required: false, help: "Render compact embed chrome for a sidebar or panel host: sidebar or panel; defaults to off." },
+  { key: "frameAncestors", flags: "--frame-ancestors <origins>", required: false, help: "Comma-separated CSP frame-ancestors allowlist of 'self' or explicit http(s) origins; defaults to 'self' with --embed and 'none' otherwise." },
+  { key: "bundle", flags: "--bundle <path>", required: false, help: "Serve a verified Portable Artifact Bundle unpacked into a temporary directory (read-only)." },
+  { key: "lang", flags: "--lang <lang>", required: false, defaultValue: "auto", help: "Workbench chrome language: auto, zh, or en; auto resolves from language preferences (defaults to auto)." },
+  { key: "open", flags: "--open", required: false, defaultValue: false, help: "Open the workbench URL in a browser; defaults to false." },
+  { key: "qr", flags: "--qr", required: false, defaultValue: false, help: "Write a terminal QR code for the workbench URL to stderr; defaults to false." },
+  { key: "readOnly", flags: "--read-only", required: false, defaultValue: false, help: "Refuse owner decision writes and serve the catalog read-only; defaults to false." },
+  { key: "trustProxy", flags: "--trust-proxy <host-or-origin[,...]>", required: false, help: "Comma-separated startup allowlist of trusted proxy hosts or http(s) origins (bare host[:port] or http(s)://host[:port]); forwarded headers are trusted only from loopback peers when X-Forwarded-Host matches an entry; omit to disable." },
+  { key: "harness", flags: "--harness <path>", required: false, help: "Use this harness root instead of the root discovered from the working directory." },
+];
+
 export function getViewCommandDefinitions(): readonly CommandDefinition[] {
   return [
     {
@@ -673,21 +701,7 @@ export function getViewCommandDefinitions(): readonly CommandDefinition[] {
       cli: {
         path: ["view", "serve"],
         arguments: [],
-        options: [
-          { key: "bind", flags: "--bind <address>", required: false, defaultValue: "127.0.0.1", help: "Bind address: 127.0.0.1, tailscale, lan, or a specific IP address; defaults to 127.0.0.1." },
-          { key: "port", flags: "--port <port>", required: false, defaultValue: 0, help: "Bind port 0 to request an available local port; values 0-65535 are accepted." },
-          { key: "target", flags: "--target <selector>", required: false, help: "Narrow the view to an exact bundle id, exact relPath, file path under {HARNESS_DIR}/{notes,iterations,evidence}/, or unique title substring." },
-          { key: "file", flags: "--file <subPath>", required: false, help: "Open this packet-relative file path inside the --target packet; requires --target and overrides a file path passed to --target." },
-          { key: "embed", flags: "--embed <mode>", required: false, help: "Render compact embed chrome for a sidebar or panel host: sidebar or panel; defaults to off." },
-          { key: "frameAncestors", flags: "--frame-ancestors <origins>", required: false, help: "Comma-separated CSP frame-ancestors allowlist of 'self' or explicit http(s) origins; defaults to 'self' with --embed and 'none' otherwise." },
-          { key: "bundle", flags: "--bundle <path>", required: false, help: "Serve a verified Portable Artifact Bundle unpacked into a temporary directory (read-only)." },
-          { key: "lang", flags: "--lang <lang>", required: false, defaultValue: "auto", help: "Workbench chrome language: auto, zh, or en; auto resolves from language preferences (defaults to auto)." },
-          { key: "open", flags: "--open", required: false, defaultValue: false, help: "Open the workbench URL in a browser; defaults to false." },
-          { key: "qr", flags: "--qr", required: false, defaultValue: false, help: "Write a terminal QR code for the workbench URL to stderr; defaults to false." },
-          { key: "readOnly", flags: "--read-only", required: false, defaultValue: false, help: "Refuse owner decision writes and serve the catalog read-only; defaults to false." },
-          { key: "trustProxy", flags: "--trust-proxy", required: false, defaultValue: false, help: "Trust X-Forwarded-Host from a loopback proxy peer; defaults to false." },
-          { key: "harness", flags: "--harness <path>", required: false, help: "Use this harness root instead of the root discovered from the working directory." },
-        ],
+        options: SERVE_OPTIONS,
       },
       input: serveInputSchema,
       output: commandEnvelopeSchema,

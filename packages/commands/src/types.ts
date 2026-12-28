@@ -1,5 +1,6 @@
 import type { ZodType } from "zod";
 import type { CommandFailureFacts, ExecutionIdentity } from "@mstar-harness/engine/kernel";
+import type { TrustedProxy } from "./view/security.js";
 
 /**
  * `next` is the lawful continuation of an envelope as argv: one inner array per
@@ -60,7 +61,7 @@ export type StartViewRequest = Readonly<{
   bind: string;
   lang?: "auto" | "zh" | "en";
   readOnly?: boolean;
-  trustProxy?: boolean;
+  trustProxy?: readonly TrustedProxy[];
   target?: string;
   file?: string;
   embed?: "sidebar" | "panel";

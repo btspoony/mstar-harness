@@ -47,9 +47,12 @@ import {
   isAllowedHost,
   isAllowedOrigin,
   makeRefusal,
+  matchTrustedProxy,
   resolveSandboxPath,
   resolveViewDocumentRequest,
+  trustedProxyOrigins,
   verifyCsrf,
+  type TrustedProxy,
   type ViewSession,
 } from "./security.js";
 
@@ -60,7 +63,7 @@ export type StartViewOptions = {
   lang?: "auto" | "zh" | "en";
   open?: boolean;
   readOnly?: boolean;
-  trustProxy?: boolean;
+  trustProxy?: readonly TrustedProxy[];
   target?: string;
   file?: string;
   embed?: "sidebar" | "panel";
@@ -419,7 +422,7 @@ type RequestContext = {
   url: URL;
   bindHost: string;
   port: number;
-  trustProxy: boolean;
+  trustedProxies: readonly TrustedProxy[];
   session: ViewSession;
   roots: ViewRoots;
   readOnly: boolean;
@@ -458,16 +461,14 @@ function lockedRequestScope(ctx: RequestContext): boolean {
 
 function expectedOrigin(ctx: RequestContext): string {
   const hostHeader = ctx.req.headers.host ?? "";
-  if (ctx.trustProxy && isLoopbackPeer(ctx.req)) {
-    const forwardedHost = firstHeader(ctx.req.headers["x-forwarded-host"]);
-    const forwardedProto = firstHeader(ctx.req.headers["x-forwarded-proto"])?.split(",")[0]?.trim();
-    if (forwardedHost) {
-      const scheme = forwardedProto === "http" || forwardedProto === "https" ? forwardedProto : "https";
-      try {
-        return new URL(`${scheme}://${forwardedHost}`).origin;
-      } catch {
-        return `${scheme}://${forwardedHost}`;
-      }
+  if (ctx.trustedProxies.length > 0 && isLoopbackPeer(ctx.req)) {
+    const forwardedHost = firstHeader(ctx.req.headers["x-forwarded-host"])?.split(",")[0]?.trim();
+    const matched = matchTrustedProxy(ctx.trustedProxies, forwardedHost);
+    if (matched !== null) {
+      const forwardedProto = firstHeader(ctx.req.headers["x-forwarded-proto"])?.split(",")[0]?.trim();
+      const validatedProto = forwardedProto === "http" || forwardedProto === "https" ? forwardedProto : null;
+      const scheme = matched.entry.scheme ?? validatedProto ?? "https";
+      return new URL(`${scheme}://${forwardedHost}`).origin;
     }
   }
   return `http://${hostHeader}`;
@@ -831,7 +832,7 @@ function createViewHandler(
   bundleManifest: ArtifactManifest | undefined,
   bundleName: string | undefined,
 ): (req: IncomingMessage, res: ServerResponse) => void {
-  const trustProxy = options.trustProxy === true;
+  const trustedProxies = options.trustProxy ?? [];
   const cookieName = cookieNameFor(port);
   const lockedCookieName = lockedCookieNameFor(port);
   const lockedCookieSet = `${lockedCookieName}=1; Path=/; HttpOnly; SameSite=Lax`;
@@ -844,8 +845,7 @@ function createViewHandler(
       sendRefusal(res, makeRefusal(403, "view.invalid-request", req.url ?? "/", "request URL is malformed", "reload the workbench from its printed URL"));
       return;
     }
-    const proxyHost = trustProxy && isLoopbackPeer(req) ? firstHeader(req.headers["x-forwarded-host"])?.split(":")[0] : undefined;
-    if (!isAllowedHost({ host: bindHost, port, trustProxy, ...(proxyHost ? { proxyHost } : {}) }, req.headers.host)) {
+    if (!isAllowedHost({ host: bindHost, port, trustedProxies }, req.headers.host)) {
       sendRefusal(res, makeRefusal(403, "view.host-refused", url.pathname, "Host header does not match the workbench listener", "open the workbench from the exact URL printed at startup"));
       return;
     }
@@ -855,7 +855,7 @@ function createViewHandler(
       url,
       bindHost,
       port,
-      trustProxy,
+      trustedProxies,
       session,
       roots,
       readOnly: options.readOnly === true,
@@ -1181,10 +1181,18 @@ function resolveFrameAncestorsCsp(options: StartViewOptions): string {
 const CROSS_SITE_FRAME_ANCESTORS_RECOVERY =
   "Run mstar view serve --frame-ancestors 'self' or a comma-separated list of same-site http origins matching the workbench host (same scheme and host, any port); cross-site ancestors cannot send the SameSite=Lax session cookie, then restart the listener.";
 
-function assertSameSiteFrameAncestors(frameAncestors: string, bindHost: string): void {
+function assertSameSiteFrameAncestors(
+  frameAncestors: string,
+  bindHost: string,
+  trustedProxies: readonly TrustedProxy[],
+): void {
+  const proxyOrigins = trustedProxyOrigins(trustedProxies);
   for (const token of frameAncestors.split(" ")) {
     if (token === "'self'" || token === "'none'") continue;
-    if (!isSameSiteFrameAncestor(bindHost, token)) {
+    const sameSite =
+      isSameSiteFrameAncestor(bindHost, token) ||
+      proxyOrigins.some((origin) => isSameSiteOriginPair(origin, token));
+    if (!sameSite) {
       throw Object.assign(
         new Error(`frame-ancestors origin ${token} is cross-site to the workbench host and cannot authenticate with the SameSite=Lax session cookie`),
         { code: "command.invalid-input", status: 400, recovery: CROSS_SITE_FRAME_ANCESTORS_RECOVERY },
@@ -1246,7 +1254,7 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
     const bind = resolveBindAddress(options.bind, networkInterfaces());
     if (!bind.ok) throw new Error(`${bind.reason}; ${bind.recovery}`);
     const bindHost = bind.host;
-    if (options.trustProxy !== true) assertSameSiteFrameAncestors(frameAncestors, bindHost);
+    assertSameSiteFrameAncestors(frameAncestors, bindHost, options.trustProxy ?? []);
     const resolvedBundlePath = options.bundle !== undefined ? resolve(options.bundle) : undefined;
     bundle = resolvedBundlePath !== undefined ? openArtifactBundle(resolvedBundlePath) : undefined;
     const bundleName = resolvedBundlePath !== undefined ? basename(resolvedBundlePath) : undefined;
@@ -1312,7 +1320,7 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
       session,
       bindHost,
       actualPort,
-      { ...options, readOnly: bundle !== undefined ? true : options.readOnly === true, lang: effectiveLang },
+      { ...options, readOnly: bundle !== undefined ? true : options.readOnly === true, lang: effectiveLang, trustProxy: options.trustProxy ?? [] },
       targetLock,
       hub,
       sseClients,

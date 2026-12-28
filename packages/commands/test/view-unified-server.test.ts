@@ -26,6 +26,7 @@ import {
 import { resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
 import { executeCommand } from "../src/definitions.js";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
+import { parseTrustProxy } from "../src/view/security.js";
 import { startView, type RunningView, type StartViewOptions } from "../src/view/server.js";
 import { isSameSiteFrameAncestor, openArtifactBundle, parseFrameAncestors, probeCollaboration } from "../src/view/unified.js";
 import {
@@ -366,14 +367,17 @@ describe("embed shell and frame-ancestors CSP", () => {
     expect(sandboxCsp).not.toContain("frame-ancestors 'none'");
   });
 
-  test("trust-proxy validates explicit frame-ancestors against the forwarded public origin", async () => {
+  test("trust-proxy validates explicit frame-ancestors against the configured public origin", async () => {
+    const trusted = parseTrustProxy("https://review.example.com");
+    expect(trusted.ok).toBe(true);
+    if (!trusted.ok) return;
     const view = await startView({
       harnessDir: makeHarness(),
       port: 0,
       bind: "127.0.0.1",
       lang: "en",
       embed: "panel",
-      trustProxy: true,
+      trustProxy: trusted.value,
       frameAncestors: ["https://review.example.com"],
     });
     running.push(view);
@@ -391,29 +395,55 @@ describe("embed shell and frame-ancestors CSP", () => {
     expect(shell.status).toBe(200);
     expect(String(shell.headers["content-security-policy"])).toContain("frame-ancestors https://review.example.com");
 
-    const crossSite = await startView({
+    const crossSite = await startViewError({
       harnessDir: makeHarness(),
       port: 0,
       bind: "127.0.0.1",
       lang: "en",
       embed: "panel",
-      trustProxy: true,
+      trustProxy: trusted.value,
       frameAncestors: ["https://other.example.com"],
     });
-    running.push(crossSite);
-    const crossParsed = new URL(crossSite.url);
-    const crossHost = `127.0.0.1:${crossSite.port}`;
-    const crossExchange = await request(crossSite.port, {
-      path: `${crossParsed.pathname}${crossParsed.search}`,
-      headers: { host: crossHost },
+    expect(field(crossSite, "code")).toBe("command.invalid-input");
+  });
+
+  test("frame-ancestors startup validation accepts the bound host or a configured trusted proxy origin", async () => {
+    const trusted = parseTrustProxy("https://review.example.com");
+    expect(trusted.ok).toBe(true);
+    if (!trusted.ok) return;
+    const boundHost = await startView({
+      harnessDir: makeHarness(),
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+      embed: "panel",
+      trustProxy: trusted.value,
+      frameAncestors: ["http://127.0.0.1:3000"],
     });
-    const crossCookie = cookieFor(crossExchange.headers["set-cookie"]);
-    const refused = await request(crossSite.port, {
-      path: crossExchange.headers.location ?? "/",
-      headers: { host: crossHost, cookie: crossCookie, "x-forwarded-host": "review.example.com", "x-forwarded-proto": "https" },
+    running.push(boundHost);
+    expect(boundHost.url.startsWith("http://127.0.0.1:")).toBe(true);
+
+    const refused = await startViewError({
+      harnessDir: makeHarness(),
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+      embed: "panel",
+      trustProxy: trusted.value,
+      frameAncestors: ["https://untrusted.example.com"],
     });
-    expect(refused.status).toBe(403);
-    expect(field(parseJson(refused.body).refusal, "code")).toBe("view.frame-ancestors-cross-site");
+    expect(field(refused, "code")).toBe("command.invalid-input");
+    expect(field(refused, "recovery")).toEqual(expect.stringContaining("same-site"));
+
+    const noProxy = await startViewError({
+      harnessDir: makeHarness(),
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+      embed: "panel",
+      frameAncestors: ["https://review.example.com"],
+    });
+    expect(field(noProxy, "code")).toBe("command.invalid-input");
   });
 
   test("refuses cross-site frame-ancestors origins with same-site recovery", async () => {

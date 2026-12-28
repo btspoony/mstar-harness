@@ -15,7 +15,17 @@ export type SecurityRoots = { notes: string; iterations: string; evidence: strin
 
 export type ViewSession = { token: string; csrf: string };
 
-type HostCheck = { host: string; port: number; trustProxy?: boolean; proxyHost?: string };
+export type TrustedProxy = Readonly<{
+  host: string;
+  port: number | null;
+  scheme: "http" | "https" | null;
+}>;
+
+export type TrustProxyParseResult =
+  | { ok: true; value: readonly TrustedProxy[] }
+  | { ok: false; message: string; recovery: string };
+
+type HostCheck = { host: string; port: number; trustedProxies?: readonly TrustedProxy[] };
 
 export type SandboxCapability = {
   capability: string;
@@ -118,7 +128,139 @@ function isLoopbackHostname(hostname: string): boolean {
   return normalized === "localhost" || normalized === "127.0.0.1" || normalized === normalizeHostname("::1");
 }
 
-/** Strict Host allowlist: the configured host:port, a loopback alias of a loopback bind host at the same port, plus an explicit proxy host when trustProxy is on. */
+const PROXY_HOST_PATTERN =
+  /^(?:\[([0-9a-fA-F:.]+)\]|([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*))(?::(\d{1,5}))?$/;
+const TRUST_PROXY_RECOVERY =
+  "Run mstar view serve --trust-proxy <host-or-origin[,...]> with explicit hosts such as review.example.com or https://review.example.com (no wildcard, path, query, fragment, credentials, or non-http(s) scheme), then restart the listener.";
+
+function formatHost(host: string): string {
+  return host.includes(":") ? `[${host}]` : host;
+}
+
+function defaultPortFor(scheme: "http" | "https"): number {
+  return scheme === "https" ? 443 : 80;
+}
+
+function trustProxyEntryKey(entry: TrustedProxy): string {
+  const host = formatHost(entry.host);
+  if (entry.scheme !== null) return `${entry.scheme}://${host}:${entry.port}`;
+  return entry.port === null ? host : `${host}:${entry.port}`;
+}
+
+function parseTrustProxyEntry(raw: string): { ok: true; entry: TrustedProxy } | { ok: false; reason: string } {
+  const schemeMatch = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(raw);
+  let scheme: "http" | "https" | null = null;
+  let authority = raw;
+  if (schemeMatch !== null) {
+    const candidate = schemeMatch[1]!.toLowerCase();
+    if (candidate !== "http" && candidate !== "https") {
+      return { ok: false, reason: "non-http(s) scheme is not allowed" };
+    }
+    scheme = candidate;
+    authority = raw.slice(schemeMatch[0].length);
+  }
+  if (raw.includes("*")) return { ok: false, reason: "wildcard '*' is not allowed" };
+  if (authority.length === 0) return { ok: false, reason: "host is missing" };
+  if (/[?#]/.test(authority)) return { ok: false, reason: "path, query, fragment, and credentials are not allowed" };
+  if (authority.includes("@")) return { ok: false, reason: "userinfo credentials are not allowed" };
+  if (authority.includes("/")) return { ok: false, reason: "path is not allowed" };
+  const match = PROXY_HOST_PATTERN.exec(authority);
+  if (match === null) {
+    return { ok: false, reason: "entry must be host[:port] or http(s)://host[:port] with a valid port" };
+  }
+  const bracketed = match[1];
+  const plain = match[2];
+  const rawPort = match[3];
+  if (bracketed !== undefined && ipv6Groups(bracketed) === null) {
+    return { ok: false, reason: "IPv6 literal is malformed" };
+  }
+  const host = normalizeHostname(bracketed ?? plain!);
+  const explicitPort = rawPort !== undefined ? Number(rawPort) : null;
+  if (explicitPort !== null && (explicitPort < 1 || explicitPort > 65535)) {
+    return { ok: false, reason: "port must be between 1 and 65535" };
+  }
+  if (scheme !== null) {
+    return { ok: true, entry: { host, port: explicitPort ?? defaultPortFor(scheme), scheme } };
+  }
+  return { ok: true, entry: { host, port: explicitPort, scheme } };
+}
+
+/** Parse a comma-separated startup trust-proxy allowlist; an empty value disables proxy trust. */
+export function parseTrustProxy(raw: string): TrustProxyParseResult {
+  if (raw.trim().length === 0) return { ok: true, value: [] };
+  const entries: TrustedProxy[] = [];
+  const seen = new Set<string>();
+  const failures: string[] = [];
+  for (const part of raw.split(",")) {
+    const token = part.trim();
+    if (token.length === 0) {
+      failures.push("empty entry is not allowed");
+      continue;
+    }
+    const parsed = parseTrustProxyEntry(token);
+    if (!parsed.ok) {
+      failures.push(`${JSON.stringify(token)}: ${parsed.reason}`);
+      continue;
+    }
+    const key = trustProxyEntryKey(parsed.entry);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push(parsed.entry);
+  }
+  if (failures.length > 0) {
+    return {
+      ok: false,
+      message: `invalid --trust-proxy allowlist: ${failures.join("; ")}`,
+      recovery: TRUST_PROXY_RECOVERY,
+    };
+  }
+  return { ok: true, value: entries };
+}
+
+/** Canonical, order-insensitive listener configuration key for the startup trust-proxy allowlist. */
+export function trustProxyKey(entries: readonly TrustedProxy[] | undefined): readonly string[] {
+  return [...new Set((entries ?? []).map(trustProxyEntryKey))].sort();
+}
+
+/** Match a Host-style header against startup-configured trusted proxy entries; never derives entries from request headers. */
+export function matchTrustedProxy(
+  entries: readonly TrustedProxy[],
+  hostHeader: string | undefined,
+): { entry: TrustedProxy; port: number | null } | null {
+  if (typeof hostHeader !== "string") return null;
+  const parsed = parseHostHeader(hostHeader);
+  if (!parsed) return null;
+  if (parsed.port === 0) return null;
+  const hostname = normalizeHostname(parsed.hostname);
+  for (const entry of entries) {
+    if (entry.host !== hostname) continue;
+    if (entry.port === null) return { entry, port: parsed.port };
+    if (parsed.port === entry.port) return { entry, port: parsed.port };
+    if (parsed.port === null && entry.scheme !== null && entry.port === defaultPortFor(entry.scheme)) {
+      return { entry, port: null };
+    }
+  }
+  return null;
+}
+
+/** Same-site origins implied by startup-configured trusted proxies for frame-ancestors validation. */
+export function trustedProxyOrigins(entries: readonly TrustedProxy[]): readonly string[] {
+  const origins: string[] = [];
+  for (const entry of entries) {
+    const host = formatHost(entry.host);
+    const schemes: readonly ("http" | "https")[] = entry.scheme !== null ? [entry.scheme] : ["http", "https"];
+    for (const scheme of schemes) {
+      const port = entry.port ?? defaultPortFor(scheme);
+      try {
+        origins.push(new URL(`${scheme}://${host}:${port}`).origin);
+      } catch {
+      }
+    }
+  }
+  return origins;
+}
+
+/** Strict Host allowlist: the bound host:port, loopback aliases on a loopback bind, plus startup-configured trusted proxy hosts. */
 export function isAllowedHost(allowed: HostCheck, hostHeader: string | undefined): boolean {
   if (typeof hostHeader !== "string") return false;
   const parsed = parseHostHeader(hostHeader);
@@ -130,9 +272,8 @@ export function isAllowedHost(allowed: HostCheck, hostHeader: string | undefined
   if (isLoopbackHostname(hostname) && isLoopbackHostname(allowed.host)) {
     return parsed.port === allowed.port;
   }
-  if (allowed.trustProxy === true && allowed.proxyHost) {
-    const proxy = normalizeHostname(allowed.proxyHost);
-    if (hostname === proxy) return parsed.port === null || parsed.port > 0;
+  if (allowed.trustedProxies !== undefined && allowed.trustedProxies.length > 0) {
+    return matchTrustedProxy(allowed.trustedProxies, hostHeader) !== null;
   }
   return false;
 }
