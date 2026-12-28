@@ -239,6 +239,31 @@ describe("shared file-lock primitive", () => {
     expect(existsSync(lockPath)).toBe(false);
   });
 
+  test("a custom host option treats same-host dead owners as local and stale", () => {
+    const dir = makeLockDir("custom-host");
+    const lockPath = join(dir, ".manifest.lock");
+    const host = "custom-build-host";
+    writeFileSync(lockPath, ownerRecord("stale-token", DEAD_PID, host), "utf8");
+
+    const result = withFileLockSync(lockPath, testOptions({ host }), () => {
+      expect(readFileLockOwner(lockPath)?.host).toBe(host);
+      return "acquired";
+    });
+    expect(result).toBe("acquired");
+    expect(existsSync(lockPath)).toBe(false);
+
+    writeFileSync(lockPath, ownerRecord("foreign-token", DEAD_PID, "other-host"), "utf8");
+    expect(() => withFileLockSync(lockPath, testOptions({ host }), () => "never")).toThrow(
+      `held ${lockPath}: foreign-token`,
+    );
+    expect(readFileLockOwner(lockPath)?.token).toBe("foreign-token");
+
+    rmSync(lockPath, { force: true });
+    writeFileSync(lockPath, ownerRecord("default-stale-token", DEAD_PID), "utf8");
+    expect(withFileLockSync(lockPath, testOptions(), () => "acquired")).toBe("acquired");
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
   test("a short owner write fails without leaving a malformed lock file", () => {
     const dir = makeLockDir("short-write");
     const lockPath = join(dir, ".manifest.lock");

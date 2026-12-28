@@ -43,6 +43,13 @@ describe("redactVerificationSecrets", () => {
     expect(verification).not.toContain("[REDACTED ");
   });
 
+  test("leaves username-only URL userinfo untouched in shared and diagnostic redaction", () => {
+    const sshUrl = "remote=ssh://git@github.com/org/repo.git";
+    expect(redactSecrets(sshUrl)).toEqual({ text: sshUrl, findings: [] });
+    expect(redactVerificationSecrets(sshUrl)).toBe(sshUrl);
+    expect(redactDiagnosticText(sshUrl)).toBe(sshUrl);
+  });
+
   test("keeps prose mention of Bearer tokens outside shared redaction findings", () => {
     const prose = "Bearer tokens must be redacted";
     expect(redactSecrets(prose)).toEqual({ text: prose, findings: [] });

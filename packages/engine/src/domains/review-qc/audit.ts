@@ -119,8 +119,8 @@ const CONTEXT_PLACEHOLDER_SENTINEL = "${{P}}";
 /** see skills/mstar-audit/SKILL.md - separators allowed alongside placeholders in an all-placeholder credential. */
 const CONTEXT_SEPARATOR_ONLY_RE = /^[\s:;,./"'()[\]{}]*$/;
 
-/** see skills/mstar-audit/SKILL.md - a context match is exempt only when every non-placeholder character is a separator. */
-function isPlaceholderOnlyCredential(value: string): boolean {
+/** see skills/mstar-audit/SKILL.md - a context match is exempt when every non-placeholder character is a separator. */
+function isPlaceholderOnlySpan(value: string): boolean {
   let withoutPlaceholders = value.replace(CONTEXT_PLACEHOLDER_RE, "");
   for (const valueShape of SAFE_PLACEHOLDER_VALUES) {
     withoutPlaceholders = withoutPlaceholders.replace(new RegExp(valueShape.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "");
@@ -129,6 +129,15 @@ function isPlaceholderOnlyCredential(value: string): boolean {
     withoutPlaceholders = withoutPlaceholders.replace(new RegExp(shape.source, "g"), "");
   }
   return withoutPlaceholders !== value && CONTEXT_SEPARATOR_ONLY_RE.test(withoutPlaceholders);
+}
+
+/** see skills/mstar-audit/SKILL.md - URL userinfo is exempt when its password component after the last `:` is placeholder-only; bearer headers keep the whole-value rule. */
+function isPlaceholderOnlyCredential(type: string, value: string): boolean {
+  if (type === "url-userinfo") {
+    const colon = value.lastIndexOf(":");
+    return colon !== -1 && isPlaceholderOnlySpan(value.slice(colon + 1));
+  }
+  return isPlaceholderOnlySpan(value);
 }
 
 /** see skills/mstar-audit/SKILL.md
@@ -288,7 +297,7 @@ export function scanSecrets(files: readonly string[]): ScanSecretsResult {
       // see packages/engine/src/kernel/redaction.ts - context patterns run on the raw line so a placeholder beside a literal credential cannot mask the literal; placeholders are normalized to a whitespace-free sentinel so matches can span spaced ${{ ... }}.
       const contextLine = rawLine.replace(CONTEXT_PLACEHOLDER_RE, CONTEXT_PLACEHOLDER_SENTINEL);
       for (const pattern of CONTEXT_MATCH_PATTERNS) {
-        if ([...contextLine.matchAll(pattern.re)].some((match) => !isPlaceholderOnlyCredential(match[0]))) {
+        if ([...contextLine.matchAll(pattern.re)].some((match) => !isPlaceholderOnlyCredential(pattern.type, match[0]))) {
           findings.push({ file, line: i + 1, type: pattern.type });
         }
       }

@@ -852,6 +852,41 @@ describe("redactSecrets extended credential forms", () => {
     }
   });
 
+  test("scanSecrets accepts env-placeholder URL passwords and ignores username-only URLs", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "engine-audit-url-userinfo-"));
+    try {
+      const safe = join(tmp, "safe.txt");
+      writeFileSync(
+        safe,
+        "remote=https://git:${GIT_PASS}@github.com/org/repo.git\n" +
+          "remote=https://user:process.env.GIT_PASS@github.com/org/repo.git\n" +
+          "remote=https://${GIT_USER}:${GIT_PASS}@github.com/org/repo.git\n" +
+          "remote=https://${{ secrets.GIT_USER }}:${{ secrets.GIT_PASS }}@github.com/org/repo.git\n" +
+          "remote=ssh://git@github.com/org/repo.git\n",
+      );
+      expect(scanSecrets([safe]).findings).toEqual([]);
+
+      const mixed = join(tmp, "mixed.txt");
+      writeFileSync(
+        mixed,
+        "remote=https://${GIT_USER}:hunter2@github.com/org/repo.git\n" +
+          "remote=https://${{ secrets.GIT_USER }}:hunter2@github.com/org/repo.git\n",
+      );
+      expect(scanSecrets([mixed]).findings).toEqual([
+        { file: mixed, line: 1, type: "url-userinfo" },
+        { file: mixed, line: 2, type: "url-userinfo" },
+      ]);
+
+      const sshUrl = "remote=ssh://git@github.com/org/repo.git";
+      expect(redactSecrets(sshUrl)).toEqual({ text: sshUrl, findings: [] });
+      expect(redactSecrets("https://user:pass@example.com/x").text).toBe(
+        "https://[REDACTED url-userinfo@1]@example.com/x",
+      );
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   test("does not flag prose or short assignment examples as secrets", () => {
     const prose = "Bearer tokens must be redacted";
     expect(redactSecrets(prose)).toEqual({ text: prose, findings: [] });

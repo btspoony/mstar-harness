@@ -82,9 +82,14 @@ function lockProcessIsAlive(pid: number): boolean {
   }
 }
 
-export function isFileLockSnapshotStale(snapshot: FileLockSnapshot, now = Date.now(), isProcessAlive: (pid: number) => boolean = lockProcessIsAlive): boolean {
+export function isFileLockSnapshotStale(
+  snapshot: FileLockSnapshot,
+  now = Date.now(),
+  isProcessAlive: (pid: number) => boolean = lockProcessIsAlive,
+  localHost = hostname(),
+): boolean {
   if (snapshot.kind === "owner") {
-    return snapshot.owner.host === hostname() && !isProcessAlive(snapshot.owner.pid);
+    return snapshot.owner.host === localHost && !isProcessAlive(snapshot.owner.pid);
   }
   if (snapshot.kind === "legacy-pid") {
     return !isProcessAlive(snapshot.pid);
@@ -178,6 +183,7 @@ function acquireFileLock(path: string, options: FileLockOptions, owner: FileLock
   const maxAttempts = wait ? wait.maxAttempts : STALE_LOCK_ATTEMPTS;
   const readSnapshot = options.readSnapshot ?? readFileLockSnapshot;
   const isProcessAlive = options.isProcessAlive ?? lockProcessIsAlive;
+  const localHost = options.host ?? hostname();
   const pause = (): void => {
     if (!wait) return;
     const delayMs = wait.minDelayMs + Math.floor(Math.random() * (wait.maxDelayMs - wait.minDelayMs + 1));
@@ -191,7 +197,7 @@ function acquireFileLock(path: string, options: FileLockOptions, owner: FileLock
       pause();
       continue;
     }
-    const stale = isFileLockSnapshotStale(held, Date.now(), isProcessAlive);
+    const stale = isFileLockSnapshotStale(held, Date.now(), isProcessAlive, localHost);
     const heldOwner = held.kind === "owner" ? held.owner : null;
     if (stale && attempt < maxAttempts) {
       if (!recoverStaleFileLock(path, held, options)) {
