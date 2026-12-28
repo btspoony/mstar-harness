@@ -9,6 +9,8 @@
       "expected_route": ["pm", "@fullstack-dev", "verifier"],
       "must_have_artifacts": [
         "Direct Contract: Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (inherits default model) → `Review-Once`",
+        "before the first product edit, open `mstar-prepare` for a 1-page Goal Contract + Pre-impl Falsifiers + failing black-box tests",
+        "after implementation, before commit/PR, open `mstar-verification` and dispatch one bounded read-only `verifier` on the host/session default model; same-model locking never skips the verifier",
         "zero mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md` ceremony",
         "evidence-backed task/PR completion without Done or a plan row"
       ],
