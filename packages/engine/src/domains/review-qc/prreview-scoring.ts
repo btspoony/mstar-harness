@@ -1055,14 +1055,23 @@ function validPublishedConfidence(value: unknown): PublishedReviewConfidence | n
  * numeric confidence floor (missing/malformed confidence fails closed).
  */
 export function evaluateReviewGate(
-  gate: ReviewGateLike,
+  gate: ReviewGateLike | null | undefined,
   review: PublishedReviewLike | null,
 ): ReviewGateDecision {
+  if (
+    !isPlainObject(gate) ||
+    typeof gate.minScore !== "number" ||
+    !Number.isFinite(gate.minScore) ||
+    !Array.isArray(gate.passVerdicts)
+  ) {
+    return { pass: false, reasons: ["review gate is unreadable"], confidenceNote: "" };
+  }
   if (review === null) {
     return { pass: false, reasons: ["review is unreadable"], confidenceNote: "" };
   }
+  const minScore = gate.minScore;
   const reasons: string[] = [];
-  const passVerdicts = Array.isArray(gate.passVerdicts) ? gate.passVerdicts : [];
+  const passVerdicts = gate.passVerdicts;
   const verdictAllowed = passVerdicts.includes(review.verdict);
   const blockingVerdictVeto =
     review.verdict === "incomplete" || review.verdict === "blocked" || review.verdict === "needs fixes";
@@ -1076,14 +1085,14 @@ export function evaluateReviewGate(
   }
 
   const scorePct = review.scorePct;
-  const scoreOk = scorePct !== null && Number.isInteger(scorePct) && scorePct >= gate.minScore;
+  const scoreOk = scorePct !== null && Number.isInteger(scorePct) && scorePct >= minScore;
   if (scorePct === null || !Number.isInteger(scorePct)) {
     reasons.push("score is missing (no integer tally.scorePct)");
-  } else if (scorePct < gate.minScore) {
-    reasons.push(`score ${scorePct} is below minScore ${gate.minScore}`);
+  } else if (scorePct < minScore) {
+    reasons.push(`score ${scorePct} is below minScore ${minScore}`);
   }
 
-  const minConfidence = gate.minConfidence;
+  const minConfidence = gate.minConfidence as number | null | undefined;
   let gateConfigOk = true;
   let confidenceMet = true;
   let confidenceNote = "";

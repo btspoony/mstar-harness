@@ -43,6 +43,7 @@ import type {
   DeliveryDimensionsBreakdown,
   MstarReviewTally,
   MstarReviewV1,
+  ReviewGateDecision,
   ReviewGateLike,
   ReviewSeatCoverage,
   ScoringV2Signals,
@@ -832,7 +833,7 @@ describe("evaluateReviewGate — 22-row truth table and Override Invariant", () 
   test("22-row truth table with bounded ASCII confidenceNote", () => {
     const rows: Array<{
       label: string;
-      gate: ReviewGateLike;
+      gate: ReviewGateLike | null;
       review: Parameters<typeof evaluateReviewGate>[1];
       pass: boolean;
       note: string;
@@ -856,7 +857,7 @@ describe("evaluateReviewGate — 22-row truth table and Override Invariant", () 
       { label: "17 legacy incomplete verdict not in passVerdicts", gate: G0, review: { verdict: "incomplete", scorePct: 86 }, pass: false, note: "" },
       { label: "18 G70 needs fixes low score missing confidence", gate: G70, review: { verdict: "needs fixes", scorePct: 60 }, pass: false, note: ", confidence missing (min 70)" },
       { label: "19 G70 null score early unreadable branch", gate: G70, review: { verdict: "ship it", scorePct: null }, pass: false, note: ", confidence missing (min 70)" },
-      { label: "20 unreadable review input fails closed", gate: G0, review: null, pass: false, note: "" },
+      { label: "20 unreadable stored gate fails closed", gate: null, review: { verdict: "ship it", scorePct: 95, confidence: { pct: 95, tier: "high" } }, pass: false, note: "" },
       { label: "21 invalid runtime minConfidence 120 fails closed", gate: { minScore: 80, passVerdicts: ["ship it"], minConfidence: 120 }, review: { verdict: "ship it", scorePct: 95, confidence: { pct: 95, tier: "high" } }, pass: false, note: ", invalid minConfidence gate" },
       { label: "22 inherited baseline confidence 60 below min 70", gate: G70, review: { verdict: "ship it", scorePct: 85, confidence: { pct: 60, tier: "medium" } }, pass: false, note: ", confidence 60% (medium) below min 70" },
     ];
@@ -877,6 +878,26 @@ describe("evaluateReviewGate — 22-row truth table and Override Invariant", () 
     );
     expect(invalidRuntime.pass).toBe(false);
     expect(invalidRuntime.confidenceNote).toBe(", invalid minConfidence gate");
+
+    const unreadableReview = evaluateReviewGate(G0, null);
+    expect(unreadableReview.pass).toBe(false);
+    expect(unreadableReview.reasons).toEqual(["review is unreadable"]);
+    expect(unreadableReview.confidenceNote).toBe("");
+  });
+
+  test("null/undefined/malformed gate fails closed without throwing", () => {
+    const review = { verdict: "ship it", scorePct: 95, confidence: { pct: 95, tier: "high" as const } };
+    for (const gate of [null, undefined, {}, { minScore: 80 }, { passVerdicts: ["ship it"] }]) {
+      let decision: ReviewGateDecision | undefined;
+      expect(() => {
+        decision = evaluateReviewGate(gate as never, review);
+      }, String(gate)).not.toThrow();
+      expect(decision, String(gate)).toEqual({
+        pass: false,
+        reasons: ["review gate is unreadable"],
+        confidenceNote: "",
+      });
+    }
   });
 
   test("isCheckMinConfidenceValue boundary matrix", () => {
