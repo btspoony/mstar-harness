@@ -1,6 +1,6 @@
 # Plan Management Reference
 
-Use for `{HARNESS_DIR}` / `{PLAN_DIR}` initialization, status syncing and plan lifecycle operations. Delivery-kind declarations, lifecycle stages, evidence contracts, failure semantics and engine seams are owned by `references/plan-workflow-lifecycle-contract.md`; this reference keeps the PM operational sequence and command surface.
+Use for `{HARNESS_DIR}` / `{PLAN_DIR}` initialization, status syncing and lifecycle operations. Delivery-kind declarations, stages, evidence, failure semantics and engine seams → `references/plan-workflow-lifecycle-contract.md`. Direct Contract skips this machinery (`skills/pm/references/operating-contract.md` § Direct Contract dispatch and publication).
 
 ## Directory Discovery
 
@@ -28,12 +28,12 @@ Default-tracked vs default-gitignored sets → **`mstar-conventions`** SKILL.md�
 ## PM Operations
 
 - On plan create/update: use `mstar plan run` or the appropriate `mstar plan` verb to maintain the store-backed registry and workflow/plan rows in the same coordination round; keep the authored main plan aligned. File synchronization is not a state route.
-- Before first non-trivial implement dispatch: ensure the authored main plan exists with front matter `plan_id`, and that id is registered.
-- After each Completion Report: sync status before the next dispatch (`report-to-status` is Yellow advisory per `mstar-phase-gates/SKILL.md` — lag warns rather than hard-blocks).
+- Before first non-trivial implement dispatch under an activated lifecycle: ensure the authored main plan exists with front matter `plan_id`, and that id is registered.
+- After each Completion Report: sync status before the next dispatch (`report-to-status` is Yellow per `mstar-phase-gates/SKILL.md`).
 - On entering `InReview`: ensure the review bundle path (`{SDD_DIR}/review/`) and aligned review metadata are set; write durable gate summaries back to the main plan/status artifacts.
 - On `Done`: ensure every confirmed finding is captured as an issue linked to the plan, with closures carrying disposition and evidence (capture contract → `mstar-collaboration`「Issue capture」).
-- At plan commitment: register the workflow through the authorized producer (`mstar plan run`, command shape below) under an independently acquired identity; it takes no `--session-ref` (no session row exists before the workflow does). No verb imports or lifts a retired execution source.
-- Record compound disposition and, when needed, `merge.commit` (or `merge.commits` in landing order when the delivery landed as several squashes) through `mstar workflow evidence --workflow <id> --file <payload.json>`; PR identity derives from registered branch anchors.
+- At plan commitment: register via `mstar plan run` (below) under an independent identity; no `--session-ref` exists yet. No verb imports a retired execution source.
+- Record compound disposition and any `merge.commit`/ordered `merge.commits` via `mstar workflow evidence --workflow <id> --file <payload.json>`; PR identity uses registered branch anchors.
 
 ```text
 mstar plan run --plan-file plans/<id>.md
@@ -81,6 +81,6 @@ Delivery kind is declared here, never inferred: `development` requires `--branch
 
 ## Hard Blocks
 
-Red/Yellow authority → `mstar-phase-gates` (SSOT). Core hard stops include safety, merge and store-integrity boundaries (no direct feature commits to `main`, no unauthorized PR merges, no bypassed write locks or path constraints); explicit blind-packet contamination (`verify.packet-contaminated`), undisposed Steering Memos (`coordination.steering-unresolved`), unresolved blocking findings (`coordination.findings-open`), scope mismatch (`coordination.scope-mismatch`); and missing plan file/status registration before first implement.
+Red/Yellow authority → `mstar-phase-gates` (SSOT). Core hard stops include safety, merge and store-integrity boundaries (no direct feature commits to `main`, no unauthorized PR merges, no bypassed write locks or path constraints); explicit blind-packet contamination (`verify.packet-contaminated`), undisposed Steering Memos (`coordination.steering-unresolved`), unresolved blocking findings (`coordination.findings-open`), scope mismatch (`coordination.scope-mismatch`); and, for an activated lifecycle, missing plan file/status registration before first implement.
 
 Ceremony gaps (task board, report-to-status sync, absent/imperfect local QC or acceptance reports, plan-quality lints) soft-land as Yellow advisory `recovery.warnings[]`.

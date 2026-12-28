@@ -158,7 +158,7 @@ async function expectPrepareRejected(config: Record<string, unknown>, cases: (ca
 }
 
 describe("prepare — frozen baseline manifest (Task 1)", () => {
-  test("prepare accepts the frozen 30-case set: exit 0, dev20/heldout10, per-route dev4/heldout2, exactly 3 smoke dev cases", async () => {
+  test("prepare accepts the retained corpus: exit 0, per-route dev4/heldout2, exactly 3 smoke dev cases", async () => {
     const mem = setupMemory();
     const spy = makeSubprocessSpy();
     const result = await prepareManifest(prepareArgs(mem, spy));
@@ -168,13 +168,10 @@ describe("prepare — frozen baseline manifest (Task 1)", () => {
     const manifest = result.manifest!;
     expect(manifest.schemaVersion).toBe(MANIFEST_SCHEMA_VERSION);
     expect(manifest.cases.length).toBe(TOTAL_CASES);
-    expect(manifest.cases.length).toBe(30);
     const dev = manifest.cases.filter((c) => c.split === "dev");
     const heldout = manifest.cases.filter((c) => c.split === "heldout");
     expect(dev.length).toBe(TOTAL_DEV_CASES);
     expect(heldout.length).toBe(TOTAL_HELDOUT_CASES);
-    expect(dev.length).toBe(20);
-    expect(heldout.length).toBe(10);
     for (const route of ROUTES) {
       const bucket = manifest.cases.filter((c) => c.route === route);
       expect(bucket.filter((c) => c.split === "dev").length).toBe(DEV_CASES_PER_ROUTE);
@@ -210,7 +207,7 @@ describe("prepare — frozen baseline manifest (Task 1)", () => {
       expect(path.startsWith(`${FIXTURE_ROOT}/`)).toBe(true);
     }
     const manifest = readManifestFile(mem);
-    expect(manifest.cases.length).toBe(30);
+    expect(manifest.cases.length).toBe(TOTAL_CASES);
     for (const c of manifest.cases) {
       for (const f of c.fixture.files) {
         expect(mem.files.has(resolve(OUT_DIR, "fixtures", c.id, f.path))).toBe(true);

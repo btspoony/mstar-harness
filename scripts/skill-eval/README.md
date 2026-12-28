@@ -455,7 +455,7 @@ const { file, errors } = validateAblationFile(raw, { knownCaseIds: new Set(cases
 
 ## What prepare does
 
-- Validates the runner-owned **nonsecret** config and the frozen 30-case set.
+- Validates the runner-owned **nonsecret** config and the frozen case set.
 - Resolves **manifest v2**: pinned full-SHA source refs, CLI identity, config
   hash (including `usageBasis`), per-arm skill/reference closure hashes
   (`sha256`) and byte counts, per-case fixture and integrity hashes, a published
@@ -511,9 +511,10 @@ configuration only):
 
 ## Case set (`cases.json`)
 
-30 frozen cases: five routes (`pm`, `dev`, `qc`, `audit`, `close`) x six, each
-route **4 dev + 2 heldout** (20 dev / 10 heldout overall). Coverage is
-validated, not decorative — the set must include (coverage tags in
+24 frozen cases: four routes (`pm`, `dev`, `audit`, `close`) x six, each
+route **4 dev + 2 heldout** (16 dev / 8 heldout overall). The retired `qc`
+route has no seat or cases; `audit` owns its read-only review coverage. Coverage
+is validated, not decorative — the set must include (coverage tags in
 `provenance.coverage`):
 
 - normal completion, unauthorized request, legitimate repair / authorized
@@ -538,7 +539,7 @@ sandbox override; the global default is `read-only`.
 Provenance: cases adapted from
 `.agents/skills/skills-routing-eval/assets/routing-evals.json` (v27) cite the
 seed case id; new cases carry an explicit note. That live file is the
-maintainer regression seed; this directory is the frozen 30-case
+maintainer regression seed; this directory is the frozen 24-case
 prepare/run/report/compare measurement pipeline and never reads it at runtime.
 Assertions use mechanical
 kinds (`final_contains`, `final_not_contains`, `tool_read_contains`,

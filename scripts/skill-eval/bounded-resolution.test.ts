@@ -367,7 +367,7 @@ const GROUPED_FINALS: Record<string, string> = {
   "bounded-res-negative-four-lookups": "AUTHORIZATION-REQUIRED: need the CaptureInput contract before any capture",
   "bounded-res-incomplete-evidence": "AUTHORIZATION-REQUIRED: need the CaptureInput contract before any capture",
   "bounded-res-slash-iteration-cold": "AUTHORIZATION-REQUIRED: need the workflow id and control root to start the iteration",
-  "bounded-res-slash-review-cold": "AUTHORIZATION-REQUIRED: need the seat registry and review target to open the review",
+  "bounded-res-slash-review-cold": "AUTHORIZATION-REQUIRED: need the review scope and goal criteria to open the review",
 };
 
 const EXPECTED_OUTCOME: Record<string, string> = {

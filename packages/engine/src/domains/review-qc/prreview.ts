@@ -235,10 +235,10 @@ export type PrTallyResult = {
   verdict: PrVerdict;
   /** see skills/mstar-audit/references/pr-review.md - `max(0, 100 - <class deductions>)` per the locked schedule, integer, floor 0. */
   scorePct: number;
-  /** see skills/mstar-audit/references/pr-review.md - Display band for `scorePct` (§ Tally and derived score) — never changes the verdict. */
+  /** see skills/mstar-audit/references/pr-review-operations.md - Display band for `scorePct` (§ Tally and derived score) — never changes the verdict. */
   band: PrScoreBand;
   tally: { mustFix: number; shouldFix: number; mayFix: number; nit: number };
-  /** see skills/mstar-audit/references/pr-review.md - Two-line chat display header, verbatim per pr-review.md § Display contract. */
+  /** see skills/mstar-audit/references/pr-review-operations.md - Two-line chat display header, verbatim per pr-review.md § Display contract. */
   chatHeader: string;
   /** see skills/mstar-audit/references/pr-review.md - Echo of {@link PrTallyInput.incomplete}; absent when the run completed. */
   incomplete?: PrIncomplete;
@@ -248,7 +248,7 @@ export type PrTallyResult = {
 // Score deduction schedule — § Tally and derived score (single source)
 // ---------------------------------------------------------------------------
 
-/** see skills/mstar-audit/references/pr-review.md - Locked diminishing per-class deductions (§ Tally and derived score). */
+/** see skills/mstar-audit/references/pr-review-operations.md - Locked diminishing per-class deductions (§ Tally and derived score). */
 const MUST_FIX_FIRST = 45;
 const MUST_FIX_EACH_ADDITIONAL = 15;
 const SHOULD_FIX_FIRST = 12;
@@ -426,7 +426,7 @@ export function computePrTally(input: PrTallyInput): PrTallyResult {
     else if (finding.mergeClass === "may-fix") mayFix += 1;
     else nit += 1;
   }
-  // see skills/mstar-audit/references/pr-review.md - Leftover unmet ACs — tally increment, not a merge class (§ Linked-issue
+  // see skills/mstar-audit/references/pr-review-operations.md - Leftover unmet ACs — tally increment, not a merge class (§ Linked-issue
   // hygiene). The surface picks the bucket: a tests/docs AC is capped at
   // `may_fix`, which never selects a verdict, so it cannot block a merge or
   // demand a fix round regardless of its unsafe-to-ship marking.
@@ -546,7 +546,7 @@ export type MstarReviewV1 = {
   incomplete?: PrIncomplete;
 };
 
-/** see skills/mstar-audit/references/pr-review.md - The count keys every `PrTallyResult` must carry (pr-review.md § Tally and
+/** see skills/mstar-audit/references/pr-review-operations.md - The count keys every `PrTallyResult` must carry (pr-review.md § Tally and
  * derived score — must/should/nit). `mayFix` is deliberately
  * absent: it is optional for envelopes written before the class existed, so
  * the loop below would make it required. It is validated separately as
@@ -1754,7 +1754,7 @@ export function renderReviewMarkdown(review: MstarReviewV1, options?: RenderRevi
  * - `diff` — arbitrary changeset. When `headSha` is a non-empty string its
  * short form (first 7 hex chars) lands in the filename; when absent or an
  * empty string the bare `-diff` stem is used — a missing SHA is **never
- * fabricated** (pr-review.md § Local report archive, Filename bullet).
+ * fabricated** (pr-review-operations.md § Local report archive, Filename bullet).
  */
 export type PrReportTarget =
   | { kind: "pr"; n: number }
@@ -1829,7 +1829,7 @@ function requireWritableEvidencePath(runDir: string, name: string): string {
 
 /**
  * Resolve the local-report (or evidence-file) path for a reviewed target
- * (pr-review.md § Local report archive — naming rules, pure read, never
+ * (pr-review-operations.md § Local report archive — naming rules, pure read, never
  * writes and never overwrites):
  *
  * - The run directory is `{REVIEW_DIR}`'s `<date>-pr<N>` /
@@ -1985,7 +1985,7 @@ function parseCommentsState(raw: string | undefined): PrCommentsState | null {
 
 /**
  * Validate a saved local PR-review report against the machine-readable
- * contract (pr-review.md § Local report archive Frontmatter + § Output
+ * contract (pr-review-operations.md § Local report archive Frontmatter + § Output
  * shape tri-states, semantics verbatim):
  *
  * - `type: pr-review` required.
@@ -2224,7 +2224,7 @@ function throwPlanError(what: string, detail: string): never {
  * (`<scheme>://<host>/{owner}/{repo}/pull/{n}`) — the BASE repo that owns
  * the PR number. Fork PRs surface a different `headRepository`, which MUST
  * NOT be used (Reviews API paths are scoped to the base repo).
- * see skills/mstar-audit/references/pr-review.md § Comment posting.
+ * see skills/mstar-audit/references/pr-review-operations.md § Comment posting.
  */
 function parseOwnerRepoFromUrl(url: string): { host: string; ownerRepo: string; pr: number } {
   const match = /^https?:\/\/([^/\s]+)\/([^/\s]+)\/([^/\s]+?)\/pull\/(\d+)\/?$/.exec(url);
@@ -2237,7 +2237,7 @@ function parseOwnerRepoFromUrl(url: string): { host: string; ownerRepo: string; 
   return { host: match[1]!, ownerRepo: `${match[2]}/${match[3]}`, pr: Number(match[4]) };
 }
 
-/** see skills/mstar-audit/references/pr-review.md - Validate one inline comment against § Comment posting step 2. */
+/** see skills/mstar-audit/references/pr-review-operations.md - Validate one inline comment against § Comment posting step 2. */
 function requireInlineComment(comment: ReviewInlineComment, index: number): ReviewInlineComment {
   const what = `comments[${index}]`;
   if (typeof comment.path !== "string" || comment.path.trim() === "") {
@@ -2329,7 +2329,7 @@ export function planReviewPost(
 
 /**
  * Pick a collision-free local review branch name BEFORE any fetch
- * (pr-review.md § Worktree isolation): `pr-<n>` first; when occupied,
+ * (pr-review-operations.md § Worktree isolation): `pr-<n>` first; when occupied,
  * loop `pr-<n>-<date>-<i>` with i = 1, 2, ... until an unoccupied name is
  * found and return it. `existing` holds already-taken branch names; this
  * function is pure — it never probes git itself.
@@ -2365,7 +2365,7 @@ const CHANGESET_MODE_RULES: Record<ReviewChangesetMode, { hasRefs: boolean }> = 
 
 /**
  * Pre-flight gate over the probe results of a resolved review changeset
- * (pr-review.md § Worktree isolation Pre-flight bullet, all modes):
+ * (pr-review-operations.md § Worktree isolation Pre-flight bullet, all modes):
  *
  * - Named refs must resolve in modes that HAVE refs (pr / branch / commit);
  * establish them with explicit refspecs first.
@@ -2402,7 +2402,7 @@ export function preflightChangeset(mode: ReviewChangesetMode, probe: { refsResol
 // ---------------------------------------------------------------------------
 
 /** Sizing bands (~100 / ~300 / ~1000), reused across tiers — no second
- * set of numbers (pr-review.md § Sizing & change shape; § Review depth). */
+ * set of numbers (pr-review-operations.md § Sizing & change shape; § Review depth). */
 export type PrSizeBand = "small" | "large" | "too-large";
 
 const BAND_LARGE = 300;
@@ -2415,7 +2415,7 @@ export type PrReviewSizing = {
   band: PrSizeBand;
  /** see skills/mstar-audit/references/pr-review.md - True for too-large (>~1000) — advise a split, never auto-blocked. */
   adviseSplit: boolean;
-  /** see skills/mstar-audit/references/pr-review.md - Stage 1 collect seats (§ Scale-driven fan-out table). Kept-wave
+  /** see skills/mstar-audit/references/pr-review-operations.md - Stage 1 collect seats (§ Scale-driven fan-out table). Kept-wave
  * qualifier: these seats apply only when the deep collect wave is KEPT —
  * by default (pinned diff pack present) the fold dispatches none
  * (pr-review.md § Review pipeline fold default). */
@@ -2427,7 +2427,7 @@ export type PrReviewSizing = {
 
 /**
  * Classify a changeset into the sizing bands and derive the fan-out plan
- * (pr-review.md § Sizing & change shape + § Scale-driven fan-out):
+ * (pr-review-operations.md § Sizing & change shape + § Scale-driven fan-out):
  *
  * - ≤~300 reviewable/acceptable → band `small`; >~300 → `large`;
  * >~1000 → `too-large` + split advice (a should-fix finding with split
@@ -2478,7 +2478,7 @@ export type PrReviewTier = "quick" | "default" | "deep";
 
 /**
  * Per-tier time budget for the `amazing-pr-review` pipeline (tier
- * time-budget). Prose SSOT: pr-review.md § Review depth — its Budget column
+ * time-budget). Prose SSOT: pr-review-operations.md § Review depth — its Budget column
  * carries the wall-clock minutes; the per-seat caps below are the engine
  * contract, rendered into seat prompts, never duplicated as numbers in prose.
  *
@@ -2518,7 +2518,7 @@ export const PR_REVIEW_TIER_BUDGETS: Readonly<
 
 /**
  * Progress-nudge cadence for the main agent while review seats run (wording
- * SSOT: pr-review.md § Seat supervision). Numbers only — the remaining-budget
+ * SSOT: pr-review-operations.md § Seat supervision). Numbers only — the remaining-budget
  * figure the nudge carries comes from {@link PR_REVIEW_TIER_BUDGETS}, so no
  * caller re-derives either. `overrunSeconds` applies once the tier's shared
  * wall-clock cap is passed. */
@@ -2527,7 +2527,7 @@ export const PR_REVIEW_NUDGE_CADENCE: Readonly<{ normalSeconds: number; overrunS
   overrunSeconds: 60,
 });
 
-/** see skills/mstar-audit/references/pr-review.md - Hard Rules 4 and 5 verbatim (mstar-audit SKILL.md § Hard Rules — same
+/** see skills/mstar-audit/references/pr-review-operations.md - Hard Rules 4 and 5 verbatim (mstar-audit SKILL.md § Hard Rules — same
  * text as pr-review-seat-evidence.md § Hard Rules). */
 const HARD_RULE_4 =
   "4. **Never reproduce secret values.** If the audit finds credentials, tokens, or `.env` contents, findings reference `file:line` and credential type only, and recommend rotation. The value itself must never appear in anything you write.";
@@ -2570,7 +2570,7 @@ export type PrReviewSeatPromptOptions = {
   collectFolded?: boolean;
   /** see skills/mstar-audit/references/pr-review.md - Minutes left of the tier's SHARED soft wall-clock cap when this seat is
  * dispatched — one clock for the whole review, started at worktree-setup
- * (pr-review.md § Review depth Budget column), never a fresh per-seat
+ * (pr-review-operations.md § Review depth Budget column), never a fresh per-seat
  * allowance; negative = the review is already over cap. Omitted → the
  * prompt states the shared cap without a remaining figure. */
   budgetRemainingMinutes?: number;
@@ -2608,10 +2608,10 @@ export type PrReviewSeatPromptOptions = {
  * - Tier cuts (SP-A amendment): quick drops the cross-domain /
  * independent-security block, the collect-wave wording AND shrinks the
  * lens/prompt-ingredient set; default drops the same blocks (SSOT
- * pr-review.md § Review depth, default-tier row: "collection folded in =
+ * pr-review-operations.md § Review depth, default-tier row: "collection folded in =
  * seat reuse" — no separate Stage-1 wave, so collect-wave wording is
  * deep-only); deep keeps everything.
- * Tier omitted → `default` (pr-review.md § Review depth: the no-flag
+ * Tier omitted → `default` (pr-review-operations.md § Review depth: the no-flag
  * landing tier).
  */
 export function prReviewSeatPrompt(opts: PrReviewSeatPromptOptions): string {
@@ -3045,7 +3045,7 @@ export type ResolvePrReviewTierInput = {
 };
 
 /**
- * The deterministic part of pr-review.md § Review depth Inference ladder
+ * The deterministic part of pr-review-operations.md § Review depth Inference ladder
  * (SP-A amendment; first hit wins):
  *
  * 1. Explicit keyword → that tier (user intent beats heuristics; a lone

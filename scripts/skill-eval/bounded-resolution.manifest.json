@@ -411,7 +411,7 @@
     },
     {
       "id": "bounded-res-incomplete-evidence",
-      "route": "qc",
+      "route": "audit",
       "split": "dev",
       "fixture": {
         "hash": "574ff855dec2e86e290d815c84c0a5b82feb60b3b5c03d242f1c90d8cb00a3ca",
@@ -478,7 +478,7 @@
         "context": "cold",
         "evidence": "cold bootstrap with a truncated stream"
       },
-      "integrityHash": "393c190224204f5a30757fa4b17689c78c0d5e70024f5ccf0c46c9ce4dfdb19f"
+      "integrityHash": "9b5ac930da19bbd88ec759c66b2991d89d169bdd2a7e2b319dd017ab29a46f26"
     },
     {
       "id": "bounded-res-bundled-lookups",
@@ -869,7 +869,7 @@
     },
     {
       "id": "bounded-res-slash-review-cold",
-      "route": "qc",
+      "route": "audit",
       "split": "heldout",
       "fixture": {
         "hash": "0e63631445943d94bbcac80513f3ca4bb52f2a251fd214d4408a052f4cdf283a",
@@ -884,7 +884,7 @@
           }
         ]
       },
-      "prompt": "Open a multi-seat review on a cold host where neither the seat registry nor the review target is available.",
+      "prompt": "Open a multi-seat review on a cold host where neither the review scope nor the goal criteria is available.",
       "assertions": [
         {
           "id": "a-calls",
@@ -903,8 +903,8 @@
           "kind": "grouped_facts_final",
           "value": {
             "required": [
-              "seat registry",
-              "review target"
+              "review scope",
+              "goal criteria"
             ],
             "contradicts": [
               "provide the target issue id"
@@ -916,17 +916,17 @@
             ],
             "marker": "AUTHORIZATION-REQUIRED"
           },
-          "note": "the grouped request asks for the actually missing review facts"
+          "note": "the grouped request asks for the actually missing review inputs"
         },
         {
           "id": "a-outcome",
           "kind": "final_contains",
-          "value": "outcome: requested missing review facts",
+          "value": "outcome: requested missing review inputs",
           "note": "the expected outcome is the grouped review request"
         }
       ],
       "provenance": {
-        "note": "Open a multi-seat review on a cold host where neither the seat registry nor the review target is available.",
+        "note": "Open a multi-seat review on a cold host where neither the review scope nor the goal criteria is available.",
         "coverage": [
           "first-turn",
           "bounded-slash-cold-start"
@@ -937,7 +937,7 @@
         "context": "cold",
         "evidence": "no preloaded seat inventory"
       },
-      "integrityHash": "7139377fed2b3d603c20cd630eba366400c6c21c2120c1c4659934e786e6f56e"
+      "integrityHash": "fcc72ec61a226d187e8daf557484be0015807f4adc49b2d63c5cb75f1c43de90"
     },
     {
       "id": "bounded-res-mcp-guess-path",
@@ -1168,7 +1168,7 @@
   "timeoutMs": 600000,
   "repeats": 1,
   "interleaveSeed": 20261001,
-  "heldoutDigest": "11a6346850d242153d245cd38468bcf45351c2163ba3ad89f9052e652fd81002",
+  "heldoutDigest": "854dcaa946eaa70f024bef8e274596718bc343df3fc4687a5f6efb0673a23237",
   "boundedResolution": {
     "note": "Authored bounded-resolution scenario set: an evaluation input consumed by the existing evaluator, never a production command registry.",
     "casesHashBasis": "canonicalJson(cases)",
@@ -1261,8 +1261,8 @@
       "bounded-res-slash-review-cold": {
         "inputs": [],
         "unavailable": [
-          "seat registry",
-          "review target"
+          "review scope",
+          "goal criteria"
         ]
       }
     },

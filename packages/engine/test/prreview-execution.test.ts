@@ -36,7 +36,7 @@ const INLINE_OK: ReviewInlineComment = {
 };
 const INLINE_RANGE: ReviewInlineComment = { ...INLINE_OK, line: 57, start_line: 55, start_side: "RIGHT" };
 
-describe("planReviewPost — pr-review.md § Comment posting", () => {
+describe("planReviewPost — pr-review-operations.md § Comment posting", () => {
   test("fork-PR resolves owner/repo from url (base repo), never headRepository; parses non-GitHub hosts", () => {
     const plan = planReviewPost(FORK_PR_VIEW, { body: "review body", comments: [INLINE_OK] });
     expect(plan).toMatchObject({

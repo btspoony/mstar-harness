@@ -6,7 +6,7 @@ Read-only, evidence-first review of a PR, branch, or diff producing exactly one 
 
 ## Review pipeline (three-stage)
 
-Three stages: collect → domain review → synthesis. An authorized local multi-seat round produces exactly **one verdict and one GitHub Review**, published only by the owning identity (`mgr`/`pm`, per `mstar-dispatch-gates`) with Owner posting authorization. Strict Review-Once permits this only without a PR bot/offline; direct `/amazing-pr-review` runs one read-only seat. Execution details → `pr-review-operations.md` § Review pipeline.
+Three stages: collect → domain review → synthesis. An authorized local round produces **one verdict and one GitHub Review**, posted only by the owning identity (`mgr`/`pm`, per `mstar-dispatch-gates`) with Owner authorization. Strict Review-Once permits this only without a PR bot/offline; direct `/amazing-pr-review` runs one read-only seat. Execution → `pr-review-operations.md` §§ Strict Review-Once through Local report archive.
 
 With a pinned diff pack (`worktree-setup` `diffFile`), `deep` runs **two waves by default**: Stage 1 folds into Stage 2 (`collectFolded` — each domain seat collects then reviews its own domain). Stage 1 runs separately only when kept (no snapshot, as in `--diff`/`--working-tree`, or unfamiliar sprawling surface). Declare either under `- notes:` (`collect wave folded (pack)` / `collect wave kept (<reason>)`).
 
@@ -258,4 +258,4 @@ Follow with ranked findings and leftover AC summary. Never put `score_pct%` on t
 
 ## Operational references
 
-Execution, re-review, worktree isolation, sizing, budget, posting, and archival → `pr-review-operations.md` §§ Review pipeline through Local report archive. Structured concern checks → `deep-review-lenses.md` and `overdesign-judge.md`. Loading them never adds scope or a review seat.
+Execution, re-review, worktree isolation, sizing, budget, posting, and archival → `pr-review-operations.md` §§ Strict Review-Once through Local report archive. Structured concern checks → `deep-review-lenses.md` and `overdesign-judge.md`. Loading them never adds scope or a review seat.

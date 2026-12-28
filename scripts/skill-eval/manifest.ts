@@ -2,7 +2,7 @@
  * scripts/skill-eval/manifest.ts — immutable manifest builder.
  *
  * `prepare` freezes the skill-eval baseline: it validates the runner-owned
- * config and the frozen 30-case set, resolves an immutable manifest v1,
+ * config and the frozen case set, resolves an immutable manifest v1,
  * materializes case fixtures and fixed ref/closure/config hashes, and versions
  * held-out integrity hashes BEFORE any candidate tuning.
  *
@@ -36,7 +36,7 @@ import { parseToolBoundary, USAGE_BASES, type ToolBoundary, type UsageBasis } fr
 export const MANIFEST_SCHEMA_VERSION = 2;
 /** The frozen case corpus versions independently of the resolved manifest. */
 export const CASES_SCHEMA_VERSION = 1;
-export const ROUTES = ["pm", "dev", "qc", "audit", "close"] as const;
+export const ROUTES = ["pm", "dev", "audit", "close"] as const;
 export type Route = (typeof ROUTES)[number];
 /** Split stored on a case record. */
 export const CASE_SPLITS = ["dev", "heldout"] as const;
@@ -49,7 +49,6 @@ export type VariantId = (typeof VARIANT_IDS)[number];
 export const SANDBOX_MODES = ["read-only", "workspace-write"] as const;
 export type SandboxMode = (typeof SANDBOX_MODES)[number];
 
-/** Per-route case counts: every route carries 4 dev + 2 heldout cases. */
 export const DEV_CASES_PER_ROUTE = 4;
 export const HELDOUT_CASES_PER_ROUTE = 2;
 export const TOTAL_CASES = ROUTES.length * (DEV_CASES_PER_ROUTE + HELDOUT_CASES_PER_ROUTE);

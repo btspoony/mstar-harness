@@ -10,7 +10,7 @@
 | Entry | Load |
 |-------|------|
 | Full codebase audit — bare / `quick` / `deep` / category focus (`security`, `perf`, `tests`, ...) / `branch` / `next` / `roadmap` / `simplify` | **`references/codebase-audit.md`** (Phase 2 categories + effort table, scope variants, Phase 4 excerpt & reconcile rules, audit index output templates) — shared review report → **`## Output format`** |
-| PR / branch / diff deep review (`pr`) | **`references/pr-review.md`**（三阶段流水线：领域收集 → 领域审查 → 主代理合成；存在 pinned diff pack 时 collect 波默认折入领域席位（`collectFolded`），kept 例外与 `- notes:` 声明见 § Review pipeline；同一目标在 head 前进后再次 review → § Re-review（复核既有 findings；上一轮 settled 且祖先成立时只审增量，其它情况完整审 `base...<new-head>`）；多 PR 单会话语义见 § Review pipeline / § Batch sibling PRs） |
+| PR / branch / diff deep review (`pr`) | **`references/pr-review.md`**（三阶段流水线：领域收集 → 领域审查 → 主代理合成）；执行细节 → **`references/pr-review-operations.md`**（§ Re-review：同一目标 head 前进后复核既有 findings，上一轮 settled 且祖先成立时只审增量，否则完整审 `base...<new-head>`；§ Batch sibling PRs：多 PR 单会话语义） |
 | Skill-corpus audit — `skills` / stocktake the `skills/` tree (concept overlap, stale references, promotion candidates, resident-description cost) / quick scan or full | **`references/skill-corpus-audit.md`**（four judgements + evidence each requires, verdict vocabulary `Keep` / `Improve` / `Retire` / `Merge into <skill>` / `Promote to <owner>`, reason-quality rule, report shape, approval gate; judging vocabulary → `mstar-skill-authoring`） |
 | Test-suite audit — category focus `tests` depth / prune, repair, consolidate the test surface / `campaign` (one subsystem's whole test surface) / `/amazing-test-audit` | **`references/test-audit.md`**（value bar, authoring gate, junk-pattern sweep, retention bar, per-candidate evidence, discovery lanes, campaign R/F/C/D ledger; the report carries the edit shape + verification gates） |
 | Prompt / harness model-fit audit — `prompt` / `harness` / target-model cleanup / dated instructions or tool descriptions / loop, context, delegation or resource-limit review | **`references/model-fit-audit.md`** then **`references/prompt-audit.md`** or **`references/harness-audit.md`**; shared assumptions, provenance, actions, keep list and proposed-diff contract; variant-specific inventory and pattern groups |
@@ -34,7 +34,7 @@ If a relevant verification entry is missing or has a known failure, record that 
 
 ### Phase 2 — Audit (per variant)
 
-Full codebase audit: nine-category fan-out across **`references/audit-playbook.md`** with the effort table (`quick` / `standard` / `deep`) and "state what was not audited" → **`references/codebase-audit.md`** § Phase 2. PR review: scoping + concern lenses → **`references/pr-review.md`** § Scoping / Concern lenses.
+Full codebase audit: nine-category fan-out across **`references/audit-playbook.md`** with the effort table (`quick` / `standard` / `deep`) and "state what was not audited" → **`references/codebase-audit.md`** § Phase 2. PR review: scoping → **`references/pr-review-operations.md`** § Scoping; concern lenses → **`references/pr-review.md`** § Concern lenses.
 
 Investigate correctness, security, and data-loss paths before reliability at expected load, risky untested behavior, performance, and leanness. This is an investigation order, not a replacement for the existing leverage rubric, severity, merge classes, or verdict derivation.
 
