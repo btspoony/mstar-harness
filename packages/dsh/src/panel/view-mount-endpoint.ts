@@ -46,11 +46,20 @@ export const VIEW_MOUNT_SERVICE = 'mstarViewMount'
 
 const ENDPOINT_LOGGER = 'mstar-view-mount-endpoint'
 
+/**
+ * Maximum cached `viewMount` listeners per gateway. Eviction is FIFO by first
+ * start and closes the oldest settled listener when the cap is exceeded.
+ * see packages/dsh/tests/view-mount-endpoint.spec.ts
+ */
+export const VIEW_MOUNT_CACHE_CAPACITY = 32
+
 /** Options the endpoint needs from the plugin's apply scope. */
 export interface ViewMountEndpointOptions {
   readonly resolver: Pick<HarnessResolver, 'forWorkspace'>
   readonly bootHarnessDir: string | null
   readonly startView?: typeof startView
+  /** Overrides {@link VIEW_MOUNT_CACHE_CAPACITY} for the gateway's listener cache. */
+  readonly viewCacheCapacity?: number
 }
 
 /** A mounted workbench listener: the browser loads this URL in the sidebar iframe. */
@@ -70,6 +79,12 @@ export type ViewMountUnavailable = {
 export type ViewMountResult = ViewMountReady | ViewMountUnavailable
 
 type RunningView = { readonly url: string; readonly port: number; close(): Promise<void> }
+
+type ViewCacheEntry = {
+  readonly promise: Promise<RunningView>
+  /** Set once the listener resolves; pending entries are never evicted. */
+  running: RunningView | null
+}
 
 interface SessionsView {
   get(id: string): unknown
@@ -150,7 +165,8 @@ export class MstarViewMountGateway extends TypertRemoteService {
   private readonly resolver: Pick<HarnessResolver, 'forWorkspace'>
   private readonly bootHarnessDir: string | null
   private readonly startView: typeof startView
-  private readonly views = new Map<string, Promise<RunningView>>()
+  private readonly views = new Map<string, ViewCacheEntry>()
+  private readonly capacity: number
   private closed = false
 
   constructor(ctx: Context, options: ViewMountEndpointOptions) {
@@ -158,6 +174,7 @@ export class MstarViewMountGateway extends TypertRemoteService {
     this.resolver = options.resolver
     this.bootHarnessDir = options.bootHarnessDir
     this.startView = options.startView ?? startView
+    this.capacity = Math.max(1, options.viewCacheCapacity ?? VIEW_MOUNT_CACHE_CAPACITY)
     ctx.effect(() => () => this.closeAll(), 'mstar-view-mount: close listeners')
   }
 
@@ -212,7 +229,7 @@ export class MstarViewMountGateway extends TypertRemoteService {
     if (existing === undefined && this.closed) return refused('start-failed')
 
     try {
-      const pending = existing ?? this.startOrReuse(key, {
+      const pending = existing?.promise ?? this.startOrReuse(key, {
         harnessDir,
         port,
         bind: target.bind,
@@ -232,22 +249,39 @@ export class MstarViewMountGateway extends TypertRemoteService {
 
   private startOrReuse(key: string, options: Parameters<typeof startView>[0]): Promise<RunningView> {
     const existing = this.views.get(key)
-    if (existing !== undefined) return existing
-    let pending!: Promise<RunningView>
-    pending = this.startView(options)
+    if (existing !== undefined) return existing.promise
+    this.evictToCapacity()
+    let entry: ViewCacheEntry | undefined
+    const pending = this.startView(options)
       .then(async (running) => {
         if (this.closed) {
           await running.close().catch(() => {})
           throw new Error('view-mount gateway disposed')
         }
+        if (entry !== undefined) entry.running = running
         return running
       })
       .catch((error: unknown) => {
-        if (this.views.get(key) === pending) this.views.delete(key)
+        if (entry !== undefined && this.views.get(key) === entry) this.views.delete(key)
         throw error
       })
-    this.views.set(key, pending)
+    entry = { promise: pending, running: null }
+    this.views.set(key, entry)
     return pending
+  }
+
+  private evictToCapacity(): void {
+    for (const [key, entry] of this.views) {
+      if (this.views.size < this.capacity) return
+      // shortcut: pending starts stay tracked so size can transiently exceed capacity, upgrade: cancel pending starts when eviction needs a hard bound
+      if (entry.running === null) continue
+      this.views.delete(key)
+      void entry.running.close().catch((error: unknown) => {
+        this.ctx.logger(ENDPOINT_LOGGER).warn(
+          `viewMount evicted listener close failed: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      })
+    }
   }
 
   private async resolveSessionCwd(sessionId: string): Promise<SessionCwdResolution> {
@@ -262,7 +296,7 @@ export class MstarViewMountGateway extends TypertRemoteService {
 
   private async closeAll(): Promise<void> {
     this.closed = true
-    const pending = [...this.views.values()]
+    const pending = [...this.views.values()].map((entry) => entry.promise)
     this.views.clear()
     const running = await Promise.all(pending.map((view) => view.catch(() => undefined)))
     await Promise.all(

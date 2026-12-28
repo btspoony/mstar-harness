@@ -71,6 +71,7 @@ type FakeStartView = NonNullable<ViewMountEndpointOptions['startView']>
 function gatewayWithFakeStart(
   root: string,
   startView: FakeStartView,
+  viewCacheCapacity?: number,
 ): { ctx: Context; gateway: MstarViewMountGateway } {
   const ctx = new Context()
   ctx.provide('sessions', {
@@ -80,6 +81,7 @@ function gatewayWithFakeStart(
     resolver: { forWorkspace: () => root },
     bootHarnessDir: null,
     startView,
+    ...(viewCacheCapacity === undefined ? {} : { viewCacheCapacity }),
   })
   return { ctx, gateway }
 }
@@ -357,6 +359,118 @@ describe('viewMount endpoint — same-site aliases and cache isolation', () => {
       }
       expect(starts).toHaveLength(3)
       expect(await gateway.viewMount('ses_mount', root, 'http://localhost:5173', 'dark', 'zh')).toEqual(local)
+    } finally {
+      await ctx.fiber.dispose().catch(() => {})
+    }
+  })
+})
+
+
+describe('viewMount endpoint — bounded listener cache', () => {
+  it('evicts and closes the oldest listener when exceeding capacity while the new request succeeds', async () => {
+    const root = await bareWorkspace()
+    let starts = 0
+    const closes: string[] = []
+    const { ctx, gateway } = gatewayWithFakeStart(root, async () => {
+      starts += 1
+      const index = starts
+      return {
+        url: `http://127.0.0.1:${4400 + index}/?token=t${index}`,
+        port: 4400 + index,
+        close: async () => {
+          closes.push(`close-${index}`)
+          if (index === 1) throw new Error('already closed')
+        },
+      }
+    }, 2)
+    try {
+      const first = await gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'en')
+      const second = await gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'zh')
+      expect(second.status).toBe('ready')
+      const reused = await gateway.viewMount('ses_mount', root, ORIGIN, 'light', 'en')
+      expect(reused).toEqual(first)
+      expect(closes).toEqual([])
+
+      const third = await gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'auto')
+      expect(third.status).toBe('ready')
+      expect(starts).toBe(3)
+      expect(closes).toEqual(['close-1'])
+
+      const fourth = await gateway.viewMount('ses_mount', root, 'http://localhost:5173', 'dark', 'en')
+      expect(fourth.status).toBe('ready')
+      expect(closes).toEqual(['close-1', 'close-2'])
+      expect((await gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'en')).status).toBe('ready')
+      expect(starts).toBe(5)
+    } finally {
+      await ctx.fiber.dispose().catch(() => {})
+    }
+  })
+
+  it('does not break an in-flight start when eviction passes over it and closes settled listeners', async () => {
+    const root = await bareWorkspace()
+    const { promise: pendingStart, resolve: resolveStart } = Promise.withResolvers<FakeRunningView>()
+    const closes: string[] = []
+    let starts = 0
+    const { ctx, gateway } = gatewayWithFakeStart(root, () => {
+      starts += 1
+      if (starts === 1) return pendingStart
+      const index = starts
+      return Promise.resolve({
+        url: `http://127.0.0.1:${4410 + index}/?token=t${index}`,
+        port: 4410 + index,
+        close: async () => { closes.push(`close-${index}`) },
+      })
+    }, 1)
+    try {
+      const inFlight = gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'en')
+      const settled = await gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'zh')
+      expect(settled.status).toBe('ready')
+      expect(closes).toEqual([])
+      resolveStart({
+        url: 'http://127.0.0.1:4411/?token=t1',
+        port: 4411,
+        close: async () => { closes.push('close-1') },
+      })
+      const first = await inFlight
+      expect(first).toEqual({ status: 'ready', url: 'http://127.0.0.1:4411/?token=t1' })
+      expect(closes).toEqual([])
+      await gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'auto')
+      expect(closes).toEqual(['close-1', 'close-2'])
+    } finally {
+      await ctx.fiber.dispose().catch(() => {})
+    }
+  })
+
+  it('shares one start across concurrent same-key requests and disposes every cached listener once', async () => {
+    const root = await bareWorkspace()
+    const { promise: pendingStart, resolve: resolveStart } = Promise.withResolvers<FakeRunningView>()
+    const closes: string[] = []
+    let starts = 0
+    const { ctx, gateway } = gatewayWithFakeStart(root, () => {
+      starts += 1
+      if (starts === 1) return pendingStart
+      const index = starts
+      return Promise.resolve({
+        url: `http://127.0.0.1:${4420 + index}/?token=t${index}`,
+        port: 4420 + index,
+        close: async () => { closes.push(`close-${index}`) },
+      })
+    }, 2)
+    try {
+      const first = gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'en')
+      const second = gateway.viewMount('ses_mount', root, ORIGIN, 'light', 'en')
+      resolveStart({
+        url: 'http://127.0.0.1:4420/?token=t0',
+        port: 4420,
+        close: async () => { closes.push('close-0') },
+      })
+      expect(await first).toEqual({ status: 'ready', url: 'http://127.0.0.1:4420/?token=t0' })
+      expect(await second).toEqual({ status: 'ready', url: 'http://127.0.0.1:4420/?token=t0' })
+      expect(starts).toBe(1)
+      await gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'zh')
+      expect(closes).toEqual([])
+      await ctx.fiber.dispose()
+      expect(closes.sort()).toEqual(['close-0', 'close-2'])
     } finally {
       await ctx.fiber.dispose().catch(() => {})
     }
