@@ -71,7 +71,23 @@ export type StartViewOptions = {
   bundle?: string;
   userHome?: string;
   env?: Record<string, string | undefined>;
+  maxSseClients?: number;
+  serverTimeouts?: Partial<ViewServerTimeouts>;
 };
+
+export type ViewServerTimeouts = {
+  headersTimeout: number;
+  keepAliveTimeout: number;
+  requestTimeout: number;
+};
+
+export const VIEW_SERVER_TIMEOUTS: Readonly<ViewServerTimeouts> = {
+  headersTimeout: 60_000,
+  keepAliveTimeout: 5_000,
+  requestTimeout: 60_000,
+};
+
+export const MAX_SSE_CLIENTS = 64;
 
 type TargetLock = {
   bundleId: string;
@@ -95,6 +111,9 @@ const COLLAB_MILESTONES_QUERY_RECOVERY =
   "request /api/milestones without query parameters, then reload the workbench page";
 const COLLAB_ISSUE_ID_RECOVERY =
   "request /api/issues/<id> with a single issue id such as I-000001, then reload the workbench page";
+const SSE_LIMIT_RECOVERY =
+  "close another workbench tab or wait for an existing event stream to disconnect, then reload the workbench page";
+const SSE_LIMIT_STATUS = 429;
 
 export { encodeViewRelPath };
 
@@ -332,14 +351,23 @@ function baseHeaders(extra: Record<string, string | string[]>): Record<string, s
   };
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  extra: Record<string, string | string[]> = {},
+): void {
   const payload = JSON.stringify(body);
-  res.writeHead(status, baseHeaders({ "content-type": "application/json; charset=utf-8" }));
+  res.writeHead(status, baseHeaders({ "content-type": "application/json; charset=utf-8", ...extra }));
   res.end(payload);
 }
 
-function sendRefusal(res: ServerResponse, refusal: { status: number; [key: string]: unknown }): void {
-  sendJson(res, refusal.status, { refusal });
+function sendRefusal(
+  res: ServerResponse,
+  refusal: { status: number; [key: string]: unknown },
+  extra: Record<string, string | string[]> = {},
+): void {
+  sendJson(res, refusal.status, { refusal }, extra);
 }
 
 function sendInternalError(res: ServerResponse, path: string): void {
@@ -366,23 +394,34 @@ function sendText(res: ServerResponse, status: number, contentType: string, body
 }
 
 function readBodyCapped(req: IncomingMessage, cap: number): Promise<{ ok: true; body: Buffer } | { ok: false }> {
-  return new Promise((resolvePromise) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let tooLarge = false;
-    req.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > cap) {
-        tooLarge = true;
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => {
-      resolvePromise(tooLarge ? { ok: false } : { ok: true, body: Buffer.concat(chunks) });
-    });
-    req.on("error", () => resolvePromise({ ok: false }));
-  });
+  const { promise, resolve } = Promise.withResolvers<{ ok: true; body: Buffer } | { ok: false }>();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let settled = false;
+  const finish = (result: { ok: true; body: Buffer } | { ok: false }): void => {
+    if (settled) return;
+    settled = true;
+    req.off("data", onData);
+    req.off("end", onEnd);
+    req.off("error", onError);
+    resolve(result);
+  };
+  const onData = (chunk: Buffer): void => {
+    size += chunk.length;
+    if (size > cap) {
+      chunks.length = 0;
+      req.pause();
+      finish({ ok: false });
+      return;
+    }
+    chunks.push(chunk);
+  };
+  const onEnd = (): void => finish({ ok: true, body: Buffer.concat(chunks) });
+  const onError = (): void => finish({ ok: false });
+  req.on("data", onData);
+  req.on("end", onEnd);
+  req.on("error", onError);
+  return promise;
 }
 
 function decodeSegmentPath(raw: string): string | null {
@@ -692,13 +731,23 @@ async function handlePostDecision(ctx: RequestContext): Promise<void> {
   const { req, res } = ctx;
   const capped = await readBodyCapped(req, MAX_BODY_BYTES);
   if (!capped.ok) {
-    sendRefusal(res, {
-      status: 413,
-      code: "view.body-too-large",
-      path: "/api/decisions",
-      reason: "decision payload exceeds the 16KB request cap",
-      recovery: "shorten the note and resubmit the decision from the workbench",
+    res.once("finish", () => {
+      const socket = req.socket;
+      if (!socket) return;
+      socket.end();
+      socket.once("finish", () => socket.destroy());
     });
+    sendRefusal(
+      res,
+      {
+        status: 413,
+        code: "view.body-too-large",
+        path: "/api/decisions",
+        reason: "decision payload exceeds the 16KB request cap",
+        recovery: "shorten the note and resubmit the decision from the workbench",
+      },
+      { connection: "close" },
+    );
     return;
   }
   const contentType = (firstHeader(req.headers["content-type"]) ?? "").split(";")[0]?.trim().toLowerCase();
@@ -792,8 +841,26 @@ function handleDocument(ctx: RequestContext): void {
   sendJson(res, 200, { document });
 }
 
-function handleEvents(ctx: RequestContext, hub: ViewEventHub, clients: Set<ServerResponse>): void {
+function handleEvents(
+  ctx: RequestContext,
+  hub: ViewEventHub,
+  clients: Set<ServerResponse>,
+  maxClients: number,
+): void {
   const { req, res } = ctx;
+  if (clients.size >= maxClients) {
+    sendRefusal(
+      res,
+      makeRefusal(
+        SSE_LIMIT_STATUS,
+        "view.sse-limit-reached",
+        "/api/events",
+        "too many concurrent SSE clients are connected to this workbench",
+        SSE_LIMIT_RECOVERY,
+      ),
+    );
+    return;
+  }
   const unsubscribe = hub.subscribe((payload) => {
     if (!res.writableEnded) res.write(payload);
   });
@@ -831,6 +898,7 @@ function createViewHandler(
   frameAncestors: string,
   bundleManifest: ArtifactManifest | undefined,
   bundleName: string | undefined,
+  maxSseClients: number,
 ): (req: IncomingMessage, res: ServerResponse) => void {
   const trustedProxies = options.trustProxy ?? [];
   const cookieName = cookieNameFor(port);
@@ -1145,7 +1213,7 @@ function createViewHandler(
           sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET is allowed for events", "reload the workbench page"));
           return;
         }
-        handleEvents(ctx, hub, sseClients);
+        handleEvents(ctx, hub, sseClients, maxSseClients);
         return;
       }
       sendRefusal(res, makeRefusal(403, "view.not-found", pathname, "unknown workbench API route", "reload the workbench page"));
@@ -1290,6 +1358,10 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
     let actualPort = options.port ?? 0;
     let handler: ((req: IncomingMessage, res: ServerResponse) => void) | undefined;
     const server = createServer((req, res) => handler?.(req, res));
+    const timeouts = { ...VIEW_SERVER_TIMEOUTS, ...options.serverTimeouts };
+    server.headersTimeout = timeouts.headersTimeout;
+    server.keepAliveTimeout = timeouts.keepAliveTimeout;
+    server.requestTimeout = timeouts.requestTimeout;
     server.on("connection", (socket) => {
       sockets.add(socket);
       socket.on("close", () => sockets.delete(socket));
@@ -1329,6 +1401,7 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
       frameAncestors,
       bundle?.manifest,
       bundleName,
+      options.maxSseClients ?? MAX_SSE_CLIENTS,
     );
 
     const urlHost = bindHost.includes(":") ? `[${bindHost}]` : bindHost;

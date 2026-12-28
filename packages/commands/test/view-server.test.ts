@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { LanguageConfigError, resolveLanguagePreferences } from "@mstar-harness/engine/kernel";
@@ -503,6 +504,48 @@ describe("POST /api/decisions", () => {
     expect(field(body, "refusal") ?? field(body, "error")).toBeDefined();
     const logPath = join(session.harnessDir, "notes/2026-12-23/demo/owner-decisions.md");
     expect(existsSync(logPath)).toBe(false);
+  });
+
+  test("closes an oversized streaming POST with 413 without waiting for the client to end the body", async () => {
+    const session = await openSession();
+    const result = Promise.withResolvers<{ status: number; body: string }>();
+    const closed = Promise.withResolvers<void>();
+    const req = http.request(
+      {
+        host: "127.0.0.1",
+        port: session.port,
+        method: "POST",
+        path: "/api/decisions",
+        headers: {
+          host: `127.0.0.1:${session.port}`,
+          cookie: session.cookie,
+          "content-type": "application/json",
+          "x-mstar-view-token": session.csrf,
+          origin: `http://127.0.0.1:${session.port}`,
+          "transfer-encoding": "chunked",
+        },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => {
+          result.resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
+        });
+        res.on("close", () => closed.resolve());
+      },
+    );
+    req.on("error", () => result.resolve({ status: 0, body: "" }));
+    req.write(Buffer.alloc(17_500, "x"));
+    try {
+      const res = await result.promise;
+      expect(res.status).toBe(413);
+      const refusal = field(JSON.parse(res.body), "refusal");
+      expect(field(refusal, "code")).toBe("view.body-too-large");
+      expect(typeof field(refusal, "recovery")).toBe("string");
+      await closed.promise;
+    } finally {
+      req.destroy();
+    }
   });
 
   test("refuses an unknown bundle or stale decision server-side", async () => {
