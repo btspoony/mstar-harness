@@ -303,7 +303,6 @@ export async function inspectBackupCopy(backupPath: string): Promise<BackupInspe
 }
 
 function assertSafeBackupLabel(label: string): void {
-  // Whitelist keeps drive letters, separators, NUL, and absolute paths out of the joined name.
   if (label === "" || label === "." || label === ".." || !/^[A-Za-z0-9._-]+$/.test(label)) {
     throw new StoreActivationError(
       "store.activation-stale",
