@@ -443,6 +443,29 @@ describe("R10: trust-proxy ports and default-port Origin normalization", () => {
     });
     expect(defaultPort.status).toBe(200);
   });
+
+  test("scheme-specific proxy entries outrank bare hosts regardless of allowlist input order", async () => {
+    for (const trustProxy of [
+      "review.example.com,https://review.example.com",
+      "https://review.example.com,review.example.com",
+    ]) {
+      const session = await openSession(makeHarness(), { trustProxy });
+      const headers = {
+        host: `127.0.0.1:${session.port}`,
+        "x-forwarded-host": "review.example.com:443",
+        "x-forwarded-proto": "http",
+      };
+      const secureOrigin = await decide(session, "timeout-ux", "select", { selectedOption: "A" }, {
+        headers: { ...headers, origin: "https://review.example.com" },
+      });
+      expect(secureOrigin.status, trustProxy).toBe(200);
+      const insecureOrigin = await decide(session, "approve", "approve", {}, {
+        headers: { ...headers, origin: "http://review.example.com" },
+      });
+      expect(insecureOrigin.status, trustProxy).toBe(403);
+      expect(field(field(bodyOf(insecureOrigin), "refusal"), "code")).toBe("view.origin-mismatch");
+    }
+  });
 });
 
 describe("R11: manifest-less evidence packets over HTTP", () => {

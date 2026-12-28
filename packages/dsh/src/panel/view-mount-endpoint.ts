@@ -48,7 +48,8 @@ const ENDPOINT_LOGGER = 'mstar-view-mount-endpoint'
 
 /**
  * Maximum cached `viewMount` listeners per gateway. Eviction is FIFO by first
- * start and closes the oldest settled listener when the cap is exceeded.
+ * start, closes the oldest settled listener, and waits for the oldest pending
+ * start to settle when every cached entry is still in flight.
  * see packages/dsh/tests/view-mount-endpoint.spec.ts
  */
 export const VIEW_MOUNT_CACHE_CAPACITY = 32
@@ -82,7 +83,7 @@ type RunningView = { readonly url: string; readonly port: number; close(): Promi
 
 type ViewCacheEntry = {
   readonly promise: Promise<RunningView>
-  /** Set once the listener resolves; pending entries are never evicted. see packages/dsh/tests/view-mount-endpoint.spec.ts */
+  /** Set once the listener resolves. see packages/dsh/tests/view-mount-endpoint.spec.ts */
   running: RunningView | null
 }
 
@@ -168,6 +169,7 @@ export class MstarViewMountGateway extends TypertRemoteService {
   private readonly views = new Map<string, ViewCacheEntry>()
   private readonly capacity: number
   private closed = false
+  private admission: Promise<void> = Promise.resolve()
 
   constructor(ctx: Context, options: ViewMountEndpointOptions) {
     super(ctx, VIEW_MOUNT_SERVICE, { namespace: MSTAR_VIEW_MOUNT_NAMESPACE })
@@ -250,7 +252,41 @@ export class MstarViewMountGateway extends TypertRemoteService {
   private startOrReuse(key: string, options: Parameters<typeof startView>[0]): Promise<RunningView> {
     const existing = this.views.get(key)
     if (existing !== undefined) return existing.promise
-    this.evictToCapacity()
+    const admitted = this.admission.then(() => this.admit(key, options))
+    this.admission = admitted.then(() => undefined, () => undefined)
+    return admitted.then((entry) => entry.promise)
+  }
+
+  private async admit(key: string, options: Parameters<typeof startView>[0]): Promise<ViewCacheEntry> {
+    const existing = this.views.get(key)
+    if (existing !== undefined) return existing
+    if (this.closed) throw new Error('view-mount gateway disposed')
+    while (this.views.size >= this.capacity) {
+      let victimKey: string | undefined
+      let victim: ViewCacheEntry | undefined
+      let oldestPending: ViewCacheEntry | undefined
+      for (const [candidateKey, candidate] of this.views) {
+        if (candidate.running !== null) {
+          victimKey = candidateKey
+          victim = candidate
+          break
+        }
+        oldestPending ??= candidate
+      }
+      if (victim !== undefined && victimKey !== undefined) {
+        this.views.delete(victimKey)
+        const running = victim.running!
+        void running.close().catch((error: unknown) => {
+          this.ctx.logger(ENDPOINT_LOGGER).warn(
+            `viewMount evicted listener close failed: ${error instanceof Error ? error.message : String(error)}`,
+          )
+        })
+        continue
+      }
+      if (oldestPending === undefined) break
+      await oldestPending.promise.catch(() => undefined)
+      if (this.closed) throw new Error('view-mount gateway disposed')
+    }
     let entry: ViewCacheEntry | undefined
     const pending = this.startView(options)
       .then(async (running) => {
@@ -267,21 +303,7 @@ export class MstarViewMountGateway extends TypertRemoteService {
       })
     entry = { promise: pending, running: null }
     this.views.set(key, entry)
-    return pending
-  }
-
-  private evictToCapacity(): void {
-    for (const [key, entry] of this.views) {
-      if (this.views.size < this.capacity) return
-      // shortcut: pending starts stay tracked so size can transiently exceed capacity, upgrade: cancel pending starts when eviction needs a hard bound
-      if (entry.running === null) continue
-      this.views.delete(key)
-      void entry.running.close().catch((error: unknown) => {
-        this.ctx.logger(ENDPOINT_LOGGER).warn(
-          `viewMount evicted listener close failed: ${error instanceof Error ? error.message : String(error)}`,
-        )
-      })
-    }
+    return entry
   }
 
   private async resolveSessionCwd(sessionId: string): Promise<SessionCwdResolution> {

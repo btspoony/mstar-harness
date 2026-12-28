@@ -147,6 +147,15 @@ function trustProxyEntryKey(entry: TrustedProxy): string {
   return entry.port === null ? host : `${host}:${entry.port}`;
 }
 
+function compareTrustedProxies(a: TrustedProxy, b: TrustedProxy): number {
+  const aScheme = a.scheme !== null ? 0 : 1;
+  const bScheme = b.scheme !== null ? 0 : 1;
+  if (aScheme !== bScheme) return aScheme - bScheme;
+  const aKey = trustProxyEntryKey(a);
+  const bKey = trustProxyEntryKey(b);
+  return aKey < bKey ? -1 : aKey > bKey ? 1 : 0;
+}
+
 function parseTrustProxyEntry(raw: string): { ok: true; entry: TrustedProxy } | { ok: false; reason: string } {
   const schemeMatch = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(raw);
   let scheme: "http" | "https" | null = null;
@@ -214,7 +223,7 @@ export function parseTrustProxy(raw: string): TrustProxyParseResult {
       recovery: TRUST_PROXY_RECOVERY,
     };
   }
-  return { ok: true, value: entries };
+  return { ok: true, value: entries.sort(compareTrustedProxies) };
 }
 
 /** Canonical, order-insensitive listener configuration key for the startup trust-proxy allowlist. */
@@ -222,7 +231,7 @@ export function trustProxyKey(entries: readonly TrustedProxy[] | undefined): rea
   return [...new Set((entries ?? []).map(trustProxyEntryKey))].sort();
 }
 
-/** Match a Host-style header against startup-configured trusted proxy entries; never derives entries from request headers. */
+/** Match a Host-style header against startup-configured trusted proxy entries in canonical order; never derives entries from request headers. */
 export function matchTrustedProxy(
   entries: readonly TrustedProxy[],
   hostHeader: string | undefined,
@@ -232,7 +241,7 @@ export function matchTrustedProxy(
   if (!parsed) return null;
   if (parsed.port === 0) return null;
   const hostname = normalizeHostname(parsed.hostname);
-  for (const entry of entries) {
+  for (const entry of [...entries].sort(compareTrustedProxies)) {
     if (entry.host !== hostname) continue;
     if (entry.port === null) return { entry, port: parsed.port };
     if (parsed.port === entry.port) return { entry, port: parsed.port };

@@ -406,14 +406,18 @@ describe('viewMount endpoint — bounded listener cache', () => {
     }
   })
 
-  it('does not break an in-flight start when eviction passes over it and closes settled listeners', async () => {
+  it('waits for a pending start when every cached entry is pending, keeps its result intact, and closes it once', async () => {
     const root = await bareWorkspace()
     const { promise: pendingStart, resolve: resolveStart } = Promise.withResolvers<FakeRunningView>()
+    const { promise: started, resolve: markStarted } = Promise.withResolvers<void>()
     const closes: string[] = []
     let starts = 0
     const { ctx, gateway } = gatewayWithFakeStart(root, () => {
       starts += 1
-      if (starts === 1) return pendingStart
+      if (starts === 1) {
+        markStarted()
+        return pendingStart
+      }
       const index = starts
       return Promise.resolve({
         url: `http://127.0.0.1:${4410 + index}/?token=t${index}`,
@@ -423,8 +427,12 @@ describe('viewMount endpoint — bounded listener cache', () => {
     }, 1)
     try {
       const inFlight = gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'en')
-      const settled = await gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'zh')
-      expect(settled.status).toBe('ready')
+      const second = gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'zh')
+      await started
+      const { promise: tick, resolve: onTick } = Promise.withResolvers<void>()
+      setTimeout(onTick, 0)
+      await tick
+      expect(starts).toBe(1)
       expect(closes).toEqual([])
       resolveStart({
         url: 'http://127.0.0.1:4411/?token=t1',
@@ -433,9 +441,12 @@ describe('viewMount endpoint — bounded listener cache', () => {
       })
       const first = await inFlight
       expect(first).toEqual({ status: 'ready', url: 'http://127.0.0.1:4411/?token=t1' })
-      expect(closes).toEqual([])
+      expect(await second).toEqual({ status: 'ready', url: 'http://127.0.0.1:4412/?token=t2' })
+      expect(starts).toBe(2)
+      expect(closes).toEqual(['close-1'])
       await gateway.viewMount('ses_mount', root, ORIGIN, 'dark', 'auto')
       expect(closes).toEqual(['close-1', 'close-2'])
+      expect(starts).toBe(3)
     } finally {
       await ctx.fiber.dispose().catch(() => {})
     }

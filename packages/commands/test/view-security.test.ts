@@ -150,9 +150,9 @@ describe("session auth and Host/Origin guards", () => {
     expect(bare.ok).toBe(true);
     if (bare.ok) {
       expect(bare.value).toEqual([
-        { host: "review.example.com", port: null, scheme: null },
-        { host: "0:0:0:0:0:0:0:1", port: 8443, scheme: null },
         { host: "review.example.com", port: 80, scheme: "http" },
+        { host: "0:0:0:0:0:0:0:1", port: 8443, scheme: null },
+        { host: "review.example.com", port: null, scheme: null },
       ]);
       expect(trustProxyKey(bare.value)).toEqual([
         "[0:0:0:0:0:0:0:1]:8443",
@@ -165,6 +165,19 @@ describe("session auth and Host/Origin guards", () => {
     expect(forwardOrder.ok && reverseOrder.ok).toBe(true);
     if (forwardOrder.ok && reverseOrder.ok) {
       expect(trustProxyKey(forwardOrder.value)).toEqual(trustProxyKey(reverseOrder.value));
+    }
+    const bareFirst = parseTrustProxy("review.example.com,https://review.example.com");
+    const schemeFirst = parseTrustProxy("https://review.example.com,review.example.com");
+    expect(bareFirst.ok && schemeFirst.ok).toBe(true);
+    if (bareFirst.ok && schemeFirst.ok) {
+      expect(trustProxyKey(bareFirst.value)).toEqual(trustProxyKey(schemeFirst.value));
+      expect(bareFirst.value).toEqual(schemeFirst.value);
+      for (const host of ["review.example.com", "review.example.com:443"]) {
+        const a = matchTrustedProxy(bareFirst.value, host);
+        const b = matchTrustedProxy(schemeFirst.value, host);
+        expect(a?.entry, host).toEqual({ host: "review.example.com", port: 443, scheme: "https" });
+        expect(b?.entry, host).toEqual(a?.entry);
+      }
     }
     for (const invalid of [
       ",",
