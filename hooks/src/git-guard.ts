@@ -52,10 +52,14 @@ type GitInvocation = {
 };
 
 type ShellEvent =
-  | { kind: "segment"; tokens: string[] }
+  | { kind: "segment"; tokens: string[]; offset: number }
   | { kind: "sep"; sep: string }
   | { kind: "subshell-open" }
   | { kind: "subshell-close" };
+
+type Substitution = { index: number; inner: string };
+
+type ParseSnapshot = { offset: number; cwds: CwdEntry[]; env: Map<string, EnvEntry> };
 
 type GitTarget =
   | { unresolvedReason: string; hasExplicit: boolean }
@@ -309,8 +313,8 @@ function parseStackBuiltinArgs(args: string[]): { noCd: boolean; target: string 
   return { noCd, target, hasIndex };
 }
 
-function extractCommandSubstitutions(command: string): string[] {
-  const found: string[] = [];
+function extractCommandSubstitutions(command: string): Substitution[] {
+  const found: Substitution[] = [];
   let quote: string | null = null;
   for (let i = 0; i < command.length; i += 1) {
     const ch = command[i];
@@ -348,7 +352,7 @@ function extractCommandSubstitutions(command: string): string[] {
         if (c === "`") break;
         buffer += c;
       }
-      found.push(buffer);
+      found.push({ index: i, inner: buffer });
       i = j;
       continue;
     }
@@ -377,8 +381,8 @@ function extractCommandSubstitutions(command: string): string[] {
         if (c === "(") depth += 1;
         else if (c === ")") depth -= 1;
       }
-      if (depth === 0) found.push(command.slice(i + 2, j - 1));
-      else found.push(command.slice(i + 2));
+      if (depth === 0) found.push({ index: i, inner: command.slice(i + 2, j - 1) });
+      else found.push({ index: i, inner: command.slice(i + 2) });
       i = j - 1;
     }
   }
@@ -394,6 +398,11 @@ function splitShellSegments(command: string): ShellEvent[] {
   let quote: string | null = null;
   let hasToken = false;
   let inMagicPathspec = false;
+  let segStart = -1;
+
+  const markSegmentStart = (index: number) => {
+    if (segStart < 0) segStart = index;
+  };
 
   const flushToken = () => {
     if (hasToken) {
@@ -407,9 +416,10 @@ function splitShellSegments(command: string): ShellEvent[] {
   const flushSegment = () => {
     flushToken();
     if (tokens.length > 0) {
-      events.push({ kind: "segment", tokens });
+      events.push({ kind: "segment", tokens, offset: segStart < 0 ? 0 : segStart });
       tokens = [];
     }
+    segStart = -1;
   };
 
   const flushSep = (sep: string) => {
@@ -460,6 +470,7 @@ function splitShellSegments(command: string): ShellEvent[] {
       continue;
     }
     if (ch === "'" || ch === '"') {
+      markSegmentStart(i);
       quote = ch;
       hasToken = true;
       continue;
@@ -512,6 +523,7 @@ function splitShellSegments(command: string): ShellEvent[] {
       flushToken();
       continue;
     }
+    markSegmentStart(i);
     current += ch;
     hasToken = true;
   }
@@ -588,20 +600,24 @@ function resolveCdTarget(entries: CwdEntry[], args: string[], env: Record<string
 
 function parseSegments(
   command: string,
-  initialCwd: string,
+  initialCwds: string | readonly CwdEntry[],
   inheritedEnv?: Map<string, EnvEntry>,
 ): Segment[] {
   const parsed: Segment[] = [];
-  const initialEntry: CwdEntry = { resolved: path.resolve(initialCwd), prev: null, explicit: false };
+  const initialEntries: CwdEntry[] = typeof initialCwds === "string"
+    ? [{ resolved: path.resolve(initialCwds), prev: null, explicit: false }]
+    : dedupCwds(initialCwds.map((entry) => ({ ...entry })));
+  const initialEnv = inheritedEnv ? new Map(inheritedEnv) : createInitialShellEnv();
   let frame: ShellFrame = {
-    cwds: [initialEntry],
-    preChain: [initialEntry],
+    cwds: initialEntries,
+    preChain: initialEntries,
     orCarry: [],
     dirStack: [],
     preDirStack: [],
-    shellEnv: inheritedEnv ? new Map(inheritedEnv) : createInitialShellEnv(),
+    shellEnv: new Map(initialEnv),
   };
   const stack: ShellFrame[] = [];
+  const snapshots: ParseSnapshot[] = [];
 
   for (const event of splitShellSegments(command)) {
     if (event.kind === "subshell-open") {
@@ -636,6 +652,11 @@ function parseSegments(
     }
 
     const tokens = event.tokens;
+    snapshots.push({
+      offset: event.offset,
+      cwds: dedupCwds([...frame.cwds, ...frame.orCarry]).map((entry) => ({ ...entry })),
+      env: new Map(frame.shellEnv),
+    });
     const curEnv = new Map(frame.shellEnv);
     let i = 0;
     while (i < tokens.length && (tokens[i] === "{" || tokens[i] === "}")) {
@@ -694,8 +715,7 @@ function parseSegments(
           const inner = [value, ...rest].filter((part) => part !== "").join(" ");
           const baseCwds = dedupCwds([...frame.cwds, ...frame.orCarry]);
           const nestedCwds = envChdirs.length > 0 ? applyDirOverrides(baseCwds, envChdirs) : baseCwds;
-          const nestedCwd = nestedCwds.find((entry) => entry.unresolved === undefined)?.resolved ?? initialCwd;
-          parsed.push(...parseSegments(inner, nestedCwd, curEnv));
+          parsed.push(...parseSegments(inner, nestedCwds, curEnv));
           expandedSplit = true;
         };
         while (i < tokens.length && tokens[i].startsWith("-")) {
@@ -874,8 +894,7 @@ function parseSegments(
     if (SHELL_PROGS[prog]) {
       const nested = extractShellCCommand(tokens.slice(i));
       if (nested !== null) {
-        const nestedCwd = cwds.find((entry) => entry.unresolved === undefined)?.resolved ?? initialCwd;
-        parsed.push(...parseSegments(nested, nestedCwd, curEnv));
+        parsed.push(...parseSegments(nested, cwds, curEnv));
       }
       continue;
     }
@@ -884,8 +903,7 @@ function parseSegments(
       if (args[0] === "--") args.shift();
       const inner = args.join(" ");
       if (inner.trim()) {
-        const nestedCwd = cwds.find((entry) => entry.unresolved === undefined)?.resolved ?? initialCwd;
-        parsed.push(...parseSegments(inner, nestedCwd, curEnv));
+        parsed.push(...parseSegments(inner, cwds, curEnv));
       }
       continue;
     }
@@ -897,9 +915,17 @@ function parseSegments(
       cwds,
     });
   }
-  for (const inner of extractCommandSubstitutions(command)) {
-    if (!inner.trim()) continue;
-    parsed.push(...parseSegments(inner, initialCwd, frame.shellEnv));
+  const snapshotAt = (index: number): { cwds: readonly CwdEntry[]; env: Map<string, EnvEntry> } => {
+    let chosen: ParseSnapshot | null = null;
+    for (const snapshot of snapshots) {
+      if (snapshot.offset <= index) chosen = snapshot;
+    }
+    return chosen ?? { cwds: initialEntries, env: initialEnv };
+  };
+  for (const substitution of extractCommandSubstitutions(command)) {
+    if (!substitution.inner.trim()) continue;
+    const snapshot = snapshotAt(substitution.index);
+    parsed.push(...parseSegments(substitution.inner, snapshot.cwds, snapshot.env));
   }
   return parsed;
 }

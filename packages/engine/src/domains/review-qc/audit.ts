@@ -21,6 +21,7 @@ import type { GateResult, ValidationResult } from "../../kernel/core.js";
 import { resolveReviewRunDir, type ReviewRunLevel } from "../../kernel/path.js";
 import {
   CI_IAC_LEAK_SHAPES,
+  CONTEXT_MATCH_PATTERNS,
   NEVER_COMMIT_FILENAMES,
   VALUE_PATTERNS,
   WHOLE_MATCH_PATTERNS,
@@ -153,8 +154,9 @@ function maskSafePlaceholders(line: string): string {
  * Read-only per-line secret scan over the given files. Report-only by
  * design — it never redacts, never writes, and its findings carry
  * `file:line` + credential type only (Hard Rule 4). Patterns come from the
- * D-2 SSOT tables above (`WHOLE_MATCH_PATTERNS`, `VALUE_PATTERNS`) plus the
- * never-commit filename list (`NEVER_COMMIT_FILENAMES`) and CI/IaC leak
+ * D-2 SSOT tables above (`WHOLE_MATCH_PATTERNS`, `CONTEXT_MATCH_PATTERNS`,
+ * `VALUE_PATTERNS`) plus the never-commit filename list
+ * (`NEVER_COMMIT_FILENAMES`) and CI/IaC leak
  * shapes (`CI_IAC_LEAK_SHAPES`). Safe-placeholder spans are masked before
  * pattern evaluation (only the span — a key beside it still fires). Files
  * that cannot be read are counted in `unreadableFiles` instead of being
@@ -261,6 +263,9 @@ export function scanSecrets(files: readonly string[]): ScanSecretsResult {
  // see skills/mstar-audit/SKILL.md - str.match never leaks lastIndex between calls; the VALUE_PATTERNS
  // exec below resets it explicitly because /g exec advances it.
       for (const pattern of WHOLE_MATCH_PATTERNS) {
+        if (line.match(pattern.re) !== null) findings.push({ file, line: i + 1, type: pattern.type });
+      }
+      for (const pattern of CONTEXT_MATCH_PATTERNS) {
         if (line.match(pattern.re) !== null) findings.push({ file, line: i + 1, type: pattern.type });
       }
       for (const pattern of VALUE_PATTERNS) {

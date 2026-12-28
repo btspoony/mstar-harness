@@ -369,6 +369,26 @@ describe("git-guard default branch commit", () => {
     }
   }
 
+  test("propagates every possible cwd into nested shell, eval, and env -S checks", () => {
+    withBypassRepos(({ featureRepo, invokeAt, assertDeny3Key }) => {
+      assertDeny3Key(invokeAt(featureRepo, "cd ../main || cd ../feature-2 && bash -c 'git commit -m x'"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "cd ../main || cd ../feature-2 && eval 'git commit -m x'"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "cd ../main || cd ../feature-2 && env -S 'git commit -m x'"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "cd ../main || cd ../feature-2 && env --split-string='git commit -m x'"), "default protected branch");
+      expect(invokeAt(featureRepo, "cd ../feature-2 || cd ../feature && bash -c 'git commit -m x'")).toEqual({});
+    });
+  });
+
+  test("evaluates command substitutions with the environment and cwd at their own position", () => {
+    withBypassRepos(({ featureRepo, invokeAt, assertDeny3Key }) => {
+      assertDeny3Key(invokeAt(featureRepo, 'echo "$(pnpm publish)"; export MSTAR_ALLOW_PUBLISH=1'), "MSTAR_ALLOW_PUBLISH=1");
+      expect(invokeAt(featureRepo, 'export MSTAR_ALLOW_PUBLISH=1; echo "$(pnpm publish)"')).toEqual({});
+      assertDeny3Key(invokeAt(featureRepo, 'cd ../main && echo "$(git commit -m x)"'), "default protected branch");
+      expect(invokeAt(featureRepo, 'cd ../feature-2 && echo "$(git commit -m x)"')).toEqual({});
+      expect(invokeAt(featureRepo, 'echo "$(git commit -m x)"; cd ../main')).toEqual({});
+    });
+  });
+
   test("blocks ambient process.env.GIT_DIR / GIT_WORK_TREE bypasses while honoring explicit clears and opt-outs", () => {
     withBypassRepos(({ featureRepo, featureRepo2, mainRepo, missing, invokeAt, assertDeny3Key }) => {
       assertDeny3Key(

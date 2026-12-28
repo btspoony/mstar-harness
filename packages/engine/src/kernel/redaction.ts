@@ -68,7 +68,7 @@ export const DIAGNOSTIC_CONTEXT_PATTERNS: readonly { type: string; re: RegExp }[
 export const DIAGNOSTIC_ASSIGNMENT_PATTERNS: readonly { typeOf: (key: string) => string; re: RegExp; preserveValueQuotes?: boolean }[] = [
   {
     typeOf: valueTypeOf,
-    re: /(\b[A-Za-z0-9_]*(?:TOKEN|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD))(\s*=\s*)("[^"\n]*"|'[^'\n]*'|[^\s]+)/gi,
+    re: /(\b[A-Za-z0-9_]*(?:TOKEN|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD))(\s*=\s*)("[^"]*"|'[^']*'|[^\s]+)/gi,
     preserveValueQuotes: true,
   },
 ];

@@ -351,7 +351,7 @@ function extractCommandSubstitutions(command) {
           break;
         buffer += c;
       }
-      found.push(buffer);
+      found.push({ index: i, inner: buffer });
       i = j;
       continue;
     }
@@ -385,9 +385,9 @@ function extractCommandSubstitutions(command) {
           depth -= 1;
       }
       if (depth === 0)
-        found.push(command.slice(i + 2, j - 1));
+        found.push({ index: i, inner: command.slice(i + 2, j - 1) });
       else
-        found.push(command.slice(i + 2));
+        found.push({ index: i, inner: command.slice(i + 2) });
       i = j - 1;
     }
   }
@@ -400,6 +400,11 @@ function splitShellSegments(command) {
   let quote = null;
   let hasToken = false;
   let inMagicPathspec = false;
+  let segStart = -1;
+  const markSegmentStart = (index) => {
+    if (segStart < 0)
+      segStart = index;
+  };
   const flushToken = () => {
     if (hasToken) {
       tokens.push(current);
@@ -411,9 +416,10 @@ function splitShellSegments(command) {
   const flushSegment = () => {
     flushToken();
     if (tokens.length > 0) {
-      events.push({ kind: "segment", tokens });
+      events.push({ kind: "segment", tokens, offset: segStart < 0 ? 0 : segStart });
       tokens = [];
     }
+    segStart = -1;
   };
   const flushSep = (sep) => {
     flushSegment();
@@ -468,6 +474,7 @@ function splitShellSegments(command) {
       continue;
     }
     if (ch === "'" || ch === '"') {
+      markSegmentStart(i);
       quote = ch;
       hasToken = true;
       continue;
@@ -523,6 +530,7 @@ function splitShellSegments(command) {
       flushToken();
       continue;
     }
+    markSegmentStart(i);
     current += ch;
     hasToken = true;
   }
@@ -593,18 +601,20 @@ function resolveCdTarget(entries, args, env) {
   }
   return dedupCwds(next);
 }
-function parseSegments(command, initialCwd, inheritedEnv) {
+function parseSegments(command, initialCwds, inheritedEnv) {
   const parsed = [];
-  const initialEntry = { resolved: path.resolve(initialCwd), prev: null, explicit: false };
+  const initialEntries = typeof initialCwds === "string" ? [{ resolved: path.resolve(initialCwds), prev: null, explicit: false }] : dedupCwds(initialCwds.map((entry) => ({ ...entry })));
+  const initialEnv = inheritedEnv ? new Map(inheritedEnv) : createInitialShellEnv();
   let frame = {
-    cwds: [initialEntry],
-    preChain: [initialEntry],
+    cwds: initialEntries,
+    preChain: initialEntries,
     orCarry: [],
     dirStack: [],
     preDirStack: [],
-    shellEnv: inheritedEnv ? new Map(inheritedEnv) : createInitialShellEnv()
+    shellEnv: new Map(initialEnv)
   };
   const stack = [];
+  const snapshots = [];
   for (const event of splitShellSegments(command)) {
     if (event.kind === "subshell-open") {
       stack.push({
@@ -639,6 +649,11 @@ function parseSegments(command, initialCwd, inheritedEnv) {
       continue;
     }
     const tokens = event.tokens;
+    snapshots.push({
+      offset: event.offset,
+      cwds: dedupCwds([...frame.cwds, ...frame.orCarry]).map((entry) => ({ ...entry })),
+      env: new Map(frame.shellEnv)
+    });
     const curEnv = new Map(frame.shellEnv);
     let i = 0;
     while (i < tokens.length && (tokens[i] === "{" || tokens[i] === "}")) {
@@ -700,8 +715,7 @@ function parseSegments(command, initialCwd, inheritedEnv) {
           const inner = [value, ...rest].filter((part) => part !== "").join(" ");
           const baseCwds = dedupCwds([...frame.cwds, ...frame.orCarry]);
           const nestedCwds = envChdirs.length > 0 ? applyDirOverrides(baseCwds, envChdirs) : baseCwds;
-          const nestedCwd = nestedCwds.find((entry) => entry.unresolved === undefined)?.resolved ?? initialCwd;
-          parsed.push(...parseSegments(inner, nestedCwd, curEnv));
+          parsed.push(...parseSegments(inner, nestedCwds, curEnv));
           expandedSplit = true;
         };
         while (i < tokens.length && tokens[i].startsWith("-")) {
@@ -889,8 +903,7 @@ function parseSegments(command, initialCwd, inheritedEnv) {
     if (SHELL_PROGS[prog]) {
       const nested = extractShellCCommand(tokens.slice(i));
       if (nested !== null) {
-        const nestedCwd = cwds.find((entry) => entry.unresolved === undefined)?.resolved ?? initialCwd;
-        parsed.push(...parseSegments(nested, nestedCwd, curEnv));
+        parsed.push(...parseSegments(nested, cwds, curEnv));
       }
       continue;
     }
@@ -900,8 +913,7 @@ function parseSegments(command, initialCwd, inheritedEnv) {
         args.shift();
       const inner = args.join(" ");
       if (inner.trim()) {
-        const nestedCwd = cwds.find((entry) => entry.unresolved === undefined)?.resolved ?? initialCwd;
-        parsed.push(...parseSegments(inner, nestedCwd, curEnv));
+        parsed.push(...parseSegments(inner, cwds, curEnv));
       }
       continue;
     }
@@ -913,10 +925,19 @@ function parseSegments(command, initialCwd, inheritedEnv) {
       cwds
     });
   }
-  for (const inner of extractCommandSubstitutions(command)) {
-    if (!inner.trim())
+  const snapshotAt = (index) => {
+    let chosen = null;
+    for (const snapshot of snapshots) {
+      if (snapshot.offset <= index)
+        chosen = snapshot;
+    }
+    return chosen ?? { cwds: initialEntries, env: initialEnv };
+  };
+  for (const substitution of extractCommandSubstitutions(command)) {
+    if (!substitution.inner.trim())
       continue;
-    parsed.push(...parseSegments(inner, initialCwd, frame.shellEnv));
+    const snapshot = snapshotAt(substitution.index);
+    parsed.push(...parseSegments(substitution.inner, snapshot.cwds, snapshot.env));
   }
   return parsed;
 }

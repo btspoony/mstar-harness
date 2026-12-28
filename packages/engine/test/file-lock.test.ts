@@ -221,6 +221,33 @@ describe("shared file-lock primitive", () => {
     rmdirSync(lockPath);
   });
 
+  test("a failed owner write removes the lock file created by this attempt", () => {
+    const dir = makeLockDir("write-fail");
+    const lockPath = join(dir, ".manifest.lock");
+    let caught: unknown;
+    try {
+      withFileLockSync(
+        lockPath,
+        testOptions({
+          createError: (_path, error) => new Error(`create: ${(error as Error).message}`),
+          writeOwnerFile: (fd) => {
+            writeFileSync(fd, "partial");
+            throw new Error("disk full");
+          },
+        }),
+        () => "never",
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toBe("create: disk full");
+    expect(existsSync(lockPath)).toBe(false);
+    expect(withFileLockSync(lockPath, testOptions(), () => "acquired")).toBe("acquired");
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
   test("non-owner release does not delete another owner's lock", () => {
     const dir = makeLockDir("release");
     const lockPath = join(dir, "owner.lock");

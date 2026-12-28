@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { redactSecrets } from "../src/kernel/redaction.js";
+import { redactDiagnosticText, redactSecrets } from "../src/kernel/redaction.js";
 import { redactVerificationSecrets } from "../src/domains/workflow/verification-shared.js";
 
 const LINEAR_KEY = `lin_api_${"a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0"}`;
@@ -46,6 +46,20 @@ describe("redactVerificationSecrets", () => {
   test("keeps prose mention of Bearer tokens outside shared redaction findings", () => {
     const prose = "Bearer tokens must be redacted";
     expect(redactSecrets(prose)).toEqual({ text: prose, findings: [] });
+  });
+
+  test.each([
+    ['PASSWORD="first-line\nsecond-line"', ["first-line", "second-line"]],
+    ["TOKEN='alpha\nbeta'", ["alpha", "beta"]],
+  ])("redacts multiline quoted diagnostic assignments for %s", (input, secrets) => {
+    const verification = redactVerificationSecrets(input);
+    const diagnostic = redactDiagnosticText(input);
+    for (const secret of secrets) {
+      expect(verification).not.toContain(secret);
+      expect(diagnostic).not.toContain(secret);
+    }
+    expect(verification).toContain("[REDACTED]");
+    expect(diagnostic).toBe(verification);
   });
 
   test("keeps surrounding diagnostic text while redacting credentials", () => {

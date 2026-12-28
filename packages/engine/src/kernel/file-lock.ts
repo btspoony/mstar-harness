@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 
 export type FileLockOwner = Readonly<{ pid: number; host: string; startedAt: string; token: string }>;
@@ -18,6 +18,7 @@ export type FileLockOptions = Readonly<{
   wait?: FileLockWait;
   isProcessAlive?: (pid: number) => boolean;
   readSnapshot?: (path: string) => FileLockSnapshot | null;
+  writeOwnerFile?: (fd: number) => void;
 }>;
 
 const LOCK_RECOVERY_SUFFIX = ".recover";
@@ -151,13 +152,30 @@ function acquireFileLock(path: string, options: FileLockOptions, owner: FileLock
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
   };
   for (let attempt = 1; ; attempt++) {
+    let fd: number | null = null;
     try {
-      writeFileSync(path, `${JSON.stringify(owner)}\n`, { flag: "wx", mode: 0o600 });
-      return;
+      fd = openSync(path, "wx", 0o600);
     } catch (error) {
       if ((error as { code?: string }).code !== "EEXIST") {
         throw options.createError?.(path, error) ?? error;
       }
+    }
+    if (fd !== null) {
+      try {
+        (options.writeOwnerFile ?? ((handle) => { writeSync(handle, `${JSON.stringify(owner)}\n`); }))(fd);
+        closeSync(fd);
+      } catch (error) {
+        try {
+          closeSync(fd);
+        } catch {
+        }
+        try {
+          unlinkSync(path);
+        } catch {
+        }
+        throw options.createError?.(path, error) ?? error;
+      }
+      return;
     }
     const held = readSnapshot(path);
     if (held === null) {

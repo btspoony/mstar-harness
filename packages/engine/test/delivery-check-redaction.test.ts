@@ -52,6 +52,17 @@ describe("deliveryTreeCheck diagnostic redaction", () => {
     });
   }, { timeout: 30_000 });
 
+  test("a failing command redacts multiline quoted assignments in its output tail", async () => {
+    await withRepo("delivery-redact-multiline-", async ({ repo }) => {
+      const result = await deliveryTreeCheck(input(repo, `printf 'PASSWORD="first-line\\nsecond-line"\\n'; exit 1`));
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.failed"]);
+      const message = result.violations[0]!.message;
+      expect(message).not.toContain("first-line");
+      expect(message).not.toContain("second-line");
+      expect(message).toContain("[REDACTED");
+    });
+  }, { timeout: 30_000 });
+
   test("a timed-out command redacts its output tail", async () => {
     await withRepo("delivery-redact-timeout-", async ({ repo }) => {
       const bearer = "tok-timeout-7c6d5e4f3a2b1c0d";

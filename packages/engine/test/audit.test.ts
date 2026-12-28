@@ -805,6 +805,29 @@ describe("redactSecrets extended credential forms", () => {
     ]);
   });
 
+  test("scanSecrets reports Authorization Bearer headers and URL userinfo from the shared context table", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "engine-audit-context-"));
+    try {
+      const token = `tok-${randomBytes(12).toString("hex")}`;
+      const content = `Authorization: Bearer ${token}\nremote=https://alice:hunter2@example.com/repo.git\n`;
+      const file = join(tmp, "log.txt");
+      writeFileSync(file, content);
+      expect(scanSecrets([file]).findings).toEqual([
+        { file, line: 1, type: "authorization-bearer" },
+        { file, line: 2, type: "url-userinfo" },
+      ]);
+      const redacted = redactSecrets(content, "log.txt");
+      expect(redacted.text).not.toContain(token);
+      expect(redacted.text).not.toContain("alice:hunter2");
+      expect(redacted.findings).toEqual([
+        { line: 1, type: "authorization-bearer" },
+        { line: 2, type: "url-userinfo" },
+      ]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   test("does not flag prose or short assignment examples as secrets", () => {
     const prose = "Bearer tokens must be redacted";
     expect(redactSecrets(prose)).toEqual({ text: prose, findings: [] });
