@@ -147,13 +147,10 @@ var AMBIENT_MSTAR_ENV_KEYS = [
   "MSTAR_BRANCH_GUARD"
 ];
 var ENV_VALUE_OPTS = new Set([
-  "-S",
-  "--split-string",
   "--block-signal",
   "--default-signal",
   "--ignore-signal"
 ]);
-var ENV_SHORT_VALUE_OPTS = new Set(["S"]);
 var GH_API_VALUE_OPTS = new Set([
   "-H",
   "--header",
@@ -174,6 +171,39 @@ var GH_API_VALUE_OPTS = new Set([
 var GH_API_SHORT_VALUE_OPTS = new Set(["H", "f", "F", "q", "t", "p"]);
 var GH_LEADING_VALUE_OPTS = new Set(["-R", "--repo", ...GH_API_VALUE_OPTS]);
 var GH_LEADING_SHORT_VALUE_OPTS = new Set(["R", ...GH_API_SHORT_VALUE_OPTS]);
+var PNPM_VALUE_OPTS = new Set([
+  "-C",
+  "--dir",
+  "-F",
+  "--filter",
+  "--workspace-concurrency",
+  "--reporter",
+  "--registry",
+  "--tag",
+  "--access",
+  "--otp",
+  "--userconfig",
+  "--cache",
+  "--loglevel"
+]);
+var YARN_VALUE_OPTS = new Set([
+  "--cwd",
+  "--registry",
+  "--tag",
+  "--access",
+  "--otp",
+  "--userconfig",
+  "--cache",
+  "--loglevel"
+]);
+var SHELL_PROGS = { sh: true, bash: true, zsh: true };
+var WRAPPER_PROGS = {
+  exec: true,
+  nohup: true,
+  timeout: true,
+  nice: true,
+  stdbuf: true
+};
 var NPM_VALUE_OPTS = new Set([
   "-C",
   "--prefix",
@@ -277,6 +307,152 @@ function parseStackBuiltinArgs(args) {
     break;
   }
   return { noCd, target, hasIndex };
+}
+function splitShellWords(input) {
+  const words = [];
+  let current = "";
+  let hasWord = false;
+  let quote = null;
+  for (let i = 0;i < input.length; i += 1) {
+    const ch = input[i];
+    if (quote === "'") {
+      if (ch === "'")
+        quote = null;
+      else
+        current += ch;
+      hasWord = true;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === "\\") {
+        const next = input[i + 1];
+        if (next === '"' || next === "\\" || next === "$" || next === "`") {
+          current += next;
+          i += 1;
+        } else if (next !== `
+`) {
+          current += ch;
+        }
+        hasWord = true;
+        continue;
+      }
+      if (ch === '"')
+        quote = null;
+      else
+        current += ch;
+      hasWord = true;
+      continue;
+    }
+    if (ch === "\\") {
+      const next = input[i + 1];
+      if (next !== undefined) {
+        if (next !== `
+`) {
+          current += next;
+          hasWord = true;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasWord = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (hasWord) {
+        words.push(current);
+        current = "";
+        hasWord = false;
+      }
+      continue;
+    }
+    current += ch;
+    hasWord = true;
+  }
+  if (hasWord)
+    words.push(current);
+  return words;
+}
+function extractCommandSubstitutions(command) {
+  const found = [];
+  let quote = null;
+  for (let i = 0;i < command.length; i += 1) {
+    const ch = command[i];
+    if (quote === "'") {
+      if (ch === "'")
+        quote = null;
+      continue;
+    }
+    if (ch === "\\") {
+      i += 1;
+      continue;
+    }
+    if (ch === "'" && quote !== '"') {
+      quote = "'";
+      continue;
+    }
+    if (ch === '"') {
+      quote = quote === '"' ? null : '"';
+      continue;
+    }
+    if (ch === "`") {
+      let buffer = "";
+      let j = i + 1;
+      for (;j < command.length; j += 1) {
+        const c = command[j];
+        if (c === "\\" && j + 1 < command.length) {
+          const next = command[j + 1];
+          buffer += next === "`" || next === "$" || next === "\\" ? next : c + next;
+          j += 1;
+          continue;
+        }
+        if (c === "`")
+          break;
+        buffer += c;
+      }
+      found.push(buffer);
+      i = j;
+      continue;
+    }
+    if (ch === "$" && command[i + 1] === "(") {
+      let j = i + 2;
+      let depth = 1;
+      let innerQuote = null;
+      for (;j < command.length && depth > 0; j += 1) {
+        const c = command[j];
+        if (innerQuote === "'") {
+          if (c === "'")
+            innerQuote = null;
+          continue;
+        }
+        if (c === "\\") {
+          j += 1;
+          continue;
+        }
+        if (innerQuote === '"') {
+          if (c === '"')
+            innerQuote = null;
+          continue;
+        }
+        if (c === "'" || c === '"') {
+          innerQuote = c;
+          continue;
+        }
+        if (c === "(")
+          depth += 1;
+        else if (c === ")")
+          depth -= 1;
+      }
+      if (depth === 0)
+        found.push(command.slice(i + 2, j - 1));
+      else
+        found.push(command.slice(i + 2));
+      i = j - 1;
+    }
+  }
+  return found;
 }
 function splitShellSegments(command) {
   const events = [];
@@ -478,7 +654,7 @@ function resolveCdTarget(entries, args, env) {
   }
   return dedupCwds(next);
 }
-function parseSegments(command, initialCwd) {
+function parseSegments(command, initialCwd, inheritedEnv) {
   const parsed = [];
   const initialEntry = { resolved: path.resolve(initialCwd), prev: null, explicit: false };
   let frame = {
@@ -487,7 +663,7 @@ function parseSegments(command, initialCwd) {
     orCarry: [],
     dirStack: [],
     preDirStack: [],
-    shellEnv: createInitialShellEnv()
+    shellEnv: inheritedEnv ? new Map(inheritedEnv) : createInitialShellEnv()
   };
   const stack = [];
   for (const event of splitShellSegments(command)) {
@@ -612,6 +788,15 @@ function parseSegments(command, initialCwd) {
             i += 1;
             continue;
           }
+          if (opt === "-S" || opt === "--split-string") {
+            const value = tokens[i + 1] ?? "";
+            tokens.splice(i, 2, ...splitShellWords(value));
+            continue;
+          }
+          if (opt.startsWith("--split-string=")) {
+            tokens.splice(i, 1, ...splitShellWords(opt.slice("--split-string=".length)));
+            continue;
+          }
           if (ENV_VALUE_OPTS.has(opt)) {
             i += 2;
             continue;
@@ -640,9 +825,13 @@ function parseSegments(command, initialCwd) {
                   i += 1;
                 }
                 break;
-              } else if (ENV_SHORT_VALUE_OPTS.has(ch)) {
-                if (k + 1 === opt.length)
-                  i += 1;
+              } else if (ch === "S") {
+                const rest = opt.slice(k + 1);
+                if (rest) {
+                  tokens.splice(i, 1, ...splitShellWords(rest));
+                } else {
+                  tokens.splice(i, 2, ...splitShellWords(tokens[i + 1] ?? ""));
+                }
                 break;
               }
             }
@@ -678,6 +867,10 @@ function parseSegments(command, initialCwd) {
         if (lookupOnly)
           break;
         i = j;
+        continue;
+      }
+      if (WRAPPER_PROGS[name]) {
+        i = skipWrapperArgs(name, tokens, i + 1);
         continue;
       }
       break;
@@ -738,15 +931,118 @@ function parseSegments(command, initialCwd) {
     if (env.MSTAR_BRANCH_GUARD === "off")
       continue;
     const baseCwds = dedupCwds([...frame.cwds, ...frame.orCarry]);
+    const cwds = envChdirs.length > 0 ? applyDirOverrides(baseCwds, envChdirs) : baseCwds;
+    if (SHELL_PROGS[prog]) {
+      const nested = extractShellCCommand(tokens.slice(i));
+      if (nested !== null) {
+        const nestedCwd = cwds.find((entry) => entry.unresolved === undefined)?.resolved ?? initialCwd;
+        parsed.push(...parseSegments(nested, nestedCwd, curEnv));
+      }
+      continue;
+    }
+    if (prog === "eval") {
+      const args = tokens.slice(i + 1);
+      if (args[0] === "--")
+        args.shift();
+      const inner = args.join(" ");
+      if (inner.trim()) {
+        const nestedCwd = cwds.find((entry) => entry.unresolved === undefined)?.resolved ?? initialCwd;
+        parsed.push(...parseSegments(inner, nestedCwd, curEnv));
+      }
+      continue;
+    }
     parsed.push({
       env,
       envEntries: curEnv,
       prog,
       argv: tokens.slice(i),
-      cwds: envChdirs.length > 0 ? applyDirOverrides(baseCwds, envChdirs) : baseCwds
+      cwds
     });
   }
+  for (const inner of extractCommandSubstitutions(command)) {
+    if (!inner.trim())
+      continue;
+    parsed.push(...parseSegments(inner, initialCwd, frame.shellEnv));
+  }
   return parsed;
+}
+function skipWrapperArgs(prog, tokens, start) {
+  let i = start;
+  while (i < tokens.length && tokens[i].startsWith("-")) {
+    const opt = tokens[i];
+    if (opt === "--")
+      return i + 1;
+    if (prog === "exec") {
+      if (opt === "-a") {
+        i += 2;
+        continue;
+      }
+      if (!/^-[cl]+$/.test(opt))
+        return i;
+      i += 1;
+      continue;
+    }
+    if (prog === "timeout") {
+      if (opt === "-s" || opt === "--signal" || opt === "-k" || opt === "--kill-after") {
+        i += 2;
+        continue;
+      }
+      if (opt.startsWith("--signal=") || opt.startsWith("--kill-after=") || /^-s.+|^-k.+/.test(opt)) {
+        i += 1;
+        continue;
+      }
+      if (opt === "--preserve-status" || opt === "--foreground" || opt === "-v" || opt === "--verbose") {
+        i += 1;
+        continue;
+      }
+      return i;
+    }
+    if (prog === "nice") {
+      if (opt === "-n" || opt === "--adjustment") {
+        i += 2;
+        continue;
+      }
+      if (opt.startsWith("-n") || opt.startsWith("--adjustment=")) {
+        i += 1;
+        continue;
+      }
+      return i;
+    }
+    if (prog === "stdbuf") {
+      if (opt === "-i" || opt === "-o" || opt === "-e") {
+        i += 2;
+        continue;
+      }
+      if (/^-(i|o|e)|^--(input|output|error)/.test(opt)) {
+        i += 1;
+        continue;
+      }
+      return i;
+    }
+    return i;
+  }
+  if (prog === "timeout" && i < tokens.length)
+    i += 1;
+  if (prog === "nice" && i < tokens.length && /^-?\d+$/.test(tokens[i]))
+    i += 1;
+  return i;
+}
+function extractShellCCommand(argv) {
+  for (let i = 1;i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === "--")
+      return null;
+    if (token === "-c" || token === "--command") {
+      return argv[i + 1] ?? null;
+    }
+    if (/^-[A-Za-z]+$/.test(token) && token.includes("c")) {
+      const rest = token.slice(token.indexOf("c") + 1);
+      return rest || argv[i + 1] || null;
+    }
+    if (!token.startsWith("-"))
+      return null;
+  }
+  return null;
 }
 function analyzeGitSegment(segment) {
   const tokens = segment.argv;
@@ -1184,9 +1480,9 @@ function inspectGhMerge(segment) {
   return null;
 }
 function inspectPublish(segment) {
-  const valueOpts = segment.prog === "npm" ? NPM_VALUE_OPTS : BUN_VALUE_OPTS;
+  const valueOpts = segment.prog === "npm" ? NPM_VALUE_OPTS : segment.prog === "pnpm" ? PNPM_VALUE_OPTS : segment.prog === "yarn" ? YARN_VALUE_OPTS : BUN_VALUE_OPTS;
   const args = segment.argv.slice(1);
-  let sub = null;
+  const positionals = [];
   for (let i = 0;i < args.length; i += 1) {
     const token = args[i];
     if (token === "--")
@@ -1197,9 +1493,9 @@ function inspectPublish(segment) {
     }
     if (token.startsWith("-"))
       continue;
-    sub = token;
-    break;
+    positionals.push(token);
   }
+  const sub = segment.prog === "yarn" && positionals[0] === "npm" ? positionals[1] ?? null : positionals[0] ?? null;
   if (sub === "publish") {
     return `Morning Star publish guard (mstar-branch-worktree): direct package publishing via \`${segment.prog} publish\` is blocked because the release workflow owns publishing. ` + "Safe alternative: preview package contents with `npm pack --dry-run` or prepare a release through the release workflow. " + "If intentionally authorized, re-run with MSTAR_ALLOW_PUBLISH=1 " + "(in the session environment or prefixed to the command: MSTAR_ALLOW_PUBLISH=1 <command>), " + "or disable this guard with MSTAR_BRANCH_GUARD=off.";
   }
@@ -1333,7 +1629,7 @@ try {
         if (mergeReason)
           deny(mergeReason);
       }
-    } else if (segment.prog === "npm" || segment.prog === "bun") {
+    } else if (segment.prog === "npm" || segment.prog === "bun" || segment.prog === "pnpm" || segment.prog === "yarn") {
       if (!isEnvEnabled(segment.env, "MSTAR_ALLOW_PUBLISH")) {
         const publishReason = inspectPublish(segment);
         if (publishReason)

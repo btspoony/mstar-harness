@@ -769,6 +769,74 @@ describe("git-guard multi-segment and quoting", () => {
   });
 });
 
+describe("git-guard wrappers, recursive commands, substitutions, and publish managers", () => {
+  test.each([
+    "env -S 'git push --force origin main'",
+    "env --split-string='git push --force origin main'",
+    "eval \"git push --force\"",
+    "exec git push --force origin main",
+    "nohup git reset --hard",
+    "timeout 5 git reset --hard",
+    "timeout -s SIGTERM 5 git reset --hard",
+    "nice -n 10 git reset --hard",
+    "stdbuf -oL git reset --hard",
+    "\"$(git push --force)\"",
+    "`git push --force`",
+  ])("denies wrapped, nested, or substituted command %s", (command) => {
+    expectDenied(command);
+  });
+
+  test.each([
+    "sh -c 'git push --force origin main'",
+    "bash -c 'git push --force origin main'",
+    "zsh -c 'git push --force origin main'",
+  ])("denies shell -c nested command %s", (command) => {
+    expectDenied(command);
+  });
+
+  test("denies sh -c commit on default branch", () => {
+    expectDenied("sh -c 'git commit -m x'", ["MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1"], { withCommit: true });
+  });
+
+  test.each([
+    "bash -c 'pnpm publish'",
+    "sh -c 'yarn publish'",
+    "zsh -c 'yarn npm publish'",
+  ])("denies nested package publish %s", (command) => {
+    expectDenied(command, ["MSTAR_ALLOW_PUBLISH=1", "MSTAR_BRANCH_GUARD=off"], { gitInit: false });
+  });
+
+  test.each([
+    "pnpm publish",
+    "pnpm --filter @mstar-harness/cli publish",
+    "yarn publish",
+    "yarn --cwd packages/cli publish",
+    "yarn npm publish",
+  ])("denies package publish via %s with recovery text", (command) => {
+    expectDenied(command, ["MSTAR_ALLOW_PUBLISH=1", "MSTAR_BRANCH_GUARD=off"], { gitInit: false });
+  });
+
+  test.each([
+    'echo "git push --force"',
+    "git push origin main",
+    "MSTAR_ALLOW_PUBLISH=1 pnpm publish",
+    "MSTAR_ALLOW_PUBLISH=1 yarn npm publish",
+    "echo '$(git push --force)'",
+    "echo '`git push --force`'",
+    'echo "\\$(git push --force)"',
+    "echo ok | git status",
+    "timeout 5 git status",
+    "MSTAR_ALLOW_DESTRUCTIVE_GIT=1 timeout 5 git reset --hard",
+    "MSTAR_ALLOW_DESTRUCTIVE_GIT=1 nice -n 10 git reset --hard",
+  ])("allows safe command or literal text %s", (command) => {
+    expect(runGuard(command, { gitInit: false })).toEqual({});
+  });
+
+  test("propagates publish escape into nested shell commands", () => {
+    expect(runGuard("MSTAR_ALLOW_PUBLISH=1 bash -c 'pnpm publish'", { gitInit: false })).toEqual({});
+  });
+});
+
 describe("git-guard Rex status", () => {
   const cases = [
     ["enabled", { REX_BLOCK: "block-test", MSTAR_REX_STATUS: "1" }, ["blocked"]],
