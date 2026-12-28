@@ -1456,6 +1456,8 @@ export function synthesizeReview(input: {
     }
     const resolvedUnmetAc = input.unmetAc ?? scoring.unmetAc;
     const resolvedIncomplete = input.incomplete ?? scoring.incomplete;
+    // see skills/mstar-audit/references/pr-review.md - Union both truncated-scope sources so an empty scoring list never erases declared caps.
+    const resolvedTruncatedScopes = [...new Set([...(scoring.truncatedScopes ?? []), ...(input.truncated_scopes ?? [])])];
     const v1Tally = computePrTally({
       findings: input.findings,
       ...(resolvedUnmetAc === undefined ? {} : { unmetAc: resolvedUnmetAc }),
@@ -1474,7 +1476,7 @@ export function synthesizeReview(input: {
       ...scoring,
       sensitiveSurface: resolvedSensitive,
       verdict: v1Tally.verdict,
-      truncatedScopes: scoring.truncatedScopes ?? input.truncated_scopes ?? [],
+      truncatedScopes: resolvedTruncatedScopes,
       ...(resolvedUnmetAc === undefined ? {} : { unmetAc: resolvedUnmetAc }),
       ...(resolvedIncomplete === undefined ? {} : { incomplete: resolvedIncomplete }),
     };
@@ -1502,7 +1504,7 @@ export function synthesizeReview(input: {
       ...(resolvedIncomplete === undefined ? {} : { incomplete: resolvedIncomplete }),
       ...(input.target !== undefined ? { target: input.target } : {}),
       ...(input.coverage_notes === undefined ? {} : { coverage_notes: [...input.coverage_notes] }),
-      ...(input.truncated_scopes === undefined ? {} : { truncated_scopes: [...input.truncated_scopes] }),
+      ...(resolvedTruncatedScopes.length === 0 ? {} : { truncated_scopes: resolvedTruncatedScopes }),
     };
   }
   return {

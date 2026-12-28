@@ -383,6 +383,38 @@ describe("computeDeliveryScore — beta.2 anchors and dimensions", () => {
       computeDeliveryScore({ ...before, findings: [] }).scorePct,
     );
   });
+
+  test("two must-fix findings deduct 45 then 15 each (not compounded)", () => {
+    const result = computeDeliveryScore({
+      findings: [
+        { mergeClass: "must-fix", confidence: "high", evidence_tier: "executed" },
+        { mergeClass: "must-fix", confidence: "high", evidence_tier: "executed" },
+      ],
+      sensitiveSurface: false,
+      hasSpec: false,
+      ciStatus: "green",
+    });
+    expect(result.dimensions.correctness.score).toBe(40);
+    expect(result.weightedMeanScore).toBe(55);
+    expect(result.scorePct).toBe(40);
+  });
+
+  test("deductions are independent of finding array order within each class", () => {
+    const base = { sensitiveSurface: false, hasSpec: false, ciStatus: "green" as const };
+    const high = { mergeClass: "may-fix" as const, confidence: "high" as const, evidence_tier: "executed" as const };
+    const low = { mergeClass: "may-fix" as const, confidence: "low" as const, evidence_tier: "executed" as const };
+    const mayFixForward = computeDeliveryScore({ ...base, findings: [high, low] });
+    const mayFixReverse = computeDeliveryScore({ ...base, findings: [low, high] });
+    expect(mayFixReverse.scorePct).toBe(mayFixForward.scorePct);
+    expect(mayFixReverse.dimensions).toEqual(mayFixForward.dimensions);
+
+    const mustFixHigh = { mergeClass: "must-fix" as const, confidence: "high" as const, evidence_tier: "executed" as const };
+    const mustFixLow = { mergeClass: "must-fix" as const, confidence: "low" as const, evidence_tier: "executed" as const };
+    const mustFixForward = computeDeliveryScore({ ...base, findings: [mustFixHigh, mustFixLow] });
+    const mustFixReverse = computeDeliveryScore({ ...base, findings: [mustFixLow, mustFixHigh] });
+    expect(mustFixReverse.scorePct).toBe(mustFixForward.scorePct);
+    expect(mustFixReverse.dimensions).toEqual(mustFixForward.dimensions);
+  });
 });
 
 describe("computeReviewConfidence — factors, caps, and 64-combination invariants", () => {
@@ -682,6 +714,22 @@ describe("synthesizeReview and validateMstarReviewV1 — Scoring V2 compatibilit
     ]);
     expect(validateMstarReviewV1(incomplete)).toEqual({ ok: true, violations: [] });
 
+    const mergedTruncated = synthesizeReview({
+      findings: [],
+      truncated_scopes: ["src/a.ts"],
+      scoring: {
+        truncatedScopes: [],
+        coverage: FULL_COVERAGE,
+        reviewLevel: "default",
+        ciStatus: "green",
+        hasSpec: true,
+      },
+    });
+    expect(mergedTruncated.tally?.caps).toContain("truncated-scopes");
+    expect(mergedTruncated.tally!.confidence!.pct).toBeLessThanOrEqual(65);
+    expect(mergedTruncated.tally!.confidence!.tier).not.toBe("high");
+    expect(mergedTruncated.truncated_scopes).toEqual(["src/a.ts"]);
+
     expect(() =>
       synthesizeReview({
         findings: [],
@@ -910,6 +958,13 @@ describe("evaluateReviewGate — 22-row truth table and Override Invariant", () 
     expect(unreadableReview.pass).toBe(false);
     expect(unreadableReview.reasons).toEqual(["review is unreadable"]);
     expect(unreadableReview.confidenceNote).toBe("");
+
+    const incoherentConfidence = evaluateReviewGate(
+      { minScore: 80, passVerdicts: ["ship it"], minConfidence: 80 },
+      { verdict: "ship it", scorePct: 95, confidence: { pct: 85, tier: "low" } },
+    );
+    expect(incoherentConfidence.pass).toBe(false);
+    expect(incoherentConfidence.confidenceNote).toBe(", confidence missing (min 80)");
   });
 
   test("null/undefined/malformed review fails closed without throwing", () => {

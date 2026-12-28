@@ -577,7 +577,7 @@ export function confidenceTierForPct(pct: number): ReviewConfidenceTier {
 }
 
 function classBaseDeduction(mergeClass: MergeClass, nth: number): number {
-  if (mergeClass === "must-fix") return 45 + 15 * (nth - 1);
+  if (mergeClass === "must-fix") return nth === 1 ? 45 : 15;
   if (mergeClass === "should-fix") return Math.max(12 - 3 * (nth - 1), 2);
   if (mergeClass === "may-fix") return Math.max(6 - 2 * (nth - 1), 1);
   return nth === 1 ? 2 : 1;
@@ -606,18 +606,34 @@ type WeightedOutcome = {
 };
 
 function weightedDeductions(findings: readonly NormalizedFinding[]): WeightedOutcome {
-  const nthByClass: Record<MergeClass, number> = { "must-fix": 0, "should-fix": 0, "may-fix": 0, nit: 0 };
+  const groupedByClass: Record<MergeClass, NormalizedFinding[]> = {
+    "must-fix": [],
+    "should-fix": [],
+    "may-fix": [],
+    nit: [],
+  };
+  for (const finding of findings) {
+    groupedByClass[finding.mergeClass].push(finding);
+  }
   const rawByClass: Record<MergeClass, number> = { "must-fix": 0, "should-fix": 0, "may-fix": 0, nit: 0 };
   const countByClass: Record<MergeClass, number> = { "must-fix": 0, "should-fix": 0, "may-fix": 0, nit: 0 };
-  for (const finding of findings) {
-    nthByClass[finding.mergeClass] += 1;
-    countByClass[finding.mergeClass] += 1;
-    const base = classBaseDeduction(finding.mergeClass, nthByClass[finding.mergeClass]);
-    const numerator =
-      base *
-      EVIDENCE_TIER_MULTIPLIER_PERMILLE[finding.evidenceTier] *
-      FINDING_CONFIDENCE_MULTIPLIER_PERMILLE[finding.confidence];
-    rawByClass[finding.mergeClass] += numerator;
+  for (const mergeClass of MERGE_CLASSES_LOCAL as readonly MergeClass[]) {
+    // see skills/mstar-audit/references/pr-review.md - strongest findings take the largest early-class deduction, independent of input order.
+    const sorted = groupedByClass[mergeClass].sort(
+      (a, b) =>
+        EVIDENCE_TIER_MULTIPLIER_PERMILLE[b.evidenceTier] * FINDING_CONFIDENCE_MULTIPLIER_PERMILLE[b.confidence] -
+        EVIDENCE_TIER_MULTIPLIER_PERMILLE[a.evidenceTier] * FINDING_CONFIDENCE_MULTIPLIER_PERMILLE[a.confidence],
+    );
+    let nth = 0;
+    for (const finding of sorted) {
+      nth += 1;
+      countByClass[mergeClass] += 1;
+      const base = classBaseDeduction(mergeClass, nth);
+      rawByClass[mergeClass] +=
+        base *
+        EVIDENCE_TIER_MULTIPLIER_PERMILLE[finding.evidenceTier] *
+        FINDING_CONFIDENCE_MULTIPLIER_PERMILLE[finding.confidence];
+    }
   }
   let totalNumerator = 0;
   const byClass = {} as Record<MergeClass, WeightedClassBucket>;
@@ -1037,6 +1053,7 @@ function validPublishedConfidence(value: unknown): PublishedReviewConfidence | n
   const tier = value.tier;
   if (typeof pct !== "number" || !Number.isInteger(pct) || pct < 0 || pct > 100) return null;
   if (typeof tier !== "string" || !(REVIEW_CONFIDENCE_TIERS as readonly string[]).includes(tier)) return null;
+  if (tier !== confidenceTierForPct(pct)) return null;
   return { pct, tier: tier as ReviewConfidenceTier };
 }
 
