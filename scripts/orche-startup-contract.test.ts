@@ -126,7 +126,7 @@ describe("orche anchor-prepare and bounded prototyper contract", () => {
     expect(prepareDescription).not.toMatch(/Excludes direct units/i);
     expect(prepareDescription).toMatch(/non-trivial feature, change or fix/i);
     expect(prepareDescription).toMatch(/standalone core Direct Contract/i);
-    expect(prepareSkill).toMatch(/Later comments or suggestions refine scope but never silently drop/i);
+    expect(prepareSkill).toMatch(/Later comments refine scope but never silently drop/i);
     expect(verificationSkill).toMatch(/after implementing a non-trivial change, before commit or PR/i);
     expect(verificationSkill).toMatch(/Model locking never skips the verifier/i);
   });
