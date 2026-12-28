@@ -7,8 +7,8 @@ import {
   parseBotReviewComment,
 } from "./pr-checks.js";
 import type { EvaluatePrChecksInput } from "./pr-checks.js";
-import { computePrTally, renderReviewMarkdown } from "./prreview.js";
-import type { MstarReviewV1 } from "./prreview.js";
+import { computePrTally, renderReviewMarkdown, SCORING_V2_SCORE_VERSION } from "./prreview.js";
+import type { MstarReviewTally, MstarReviewV1 } from "./prreview.js";
 
 const HEAD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PREV = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -410,5 +410,84 @@ describe("evaluatePrChecks — Gate Card V1 contract", () => {
     expect(r2Body).toMatch(threadLifecycleCandidate);
     expect(r1Body.startsWith("## \u26A0\uFE0F Verdict: `needs fixes`")).toBe(true);
     expect(r2Body.startsWith("## \u2705 Verdict: `ship it`")).toBe(true);
+  });
+});
+
+describe("evaluatePrChecks — Gate Card V1.1 contract", () => {
+  const publish = (body: string, sha: string) =>
+    `${DEFAULT_INSPECTOR_MARKER_PREFIX} publication:v1 mode=review sha=${sha} -->\n${body}`;
+
+  const cardEnvelope = (verdict: "ship it" | "needs fixes", confidence: { pct: number; tier: "high" | "low" }): MstarReviewV1 => {
+    const tally: MstarReviewTally = {
+      verdict,
+      scorePct: verdict === "ship it" ? 94 : 43,
+      band: verdict === "ship it" ? "mergeable" : "fail",
+      tally:
+        verdict === "ship it"
+          ? { mustFix: 0, shouldFix: 0, mayFix: 1, nit: 0 }
+          : { mustFix: 1, shouldFix: 1, mayFix: 0, nit: 0 },
+      chatHeader: `${verdict} \u00b7 ${verdict === "ship it" ? 94 : 43}% (${verdict === "ship it" ? "mergeable" : "fail"})`,
+      confidence,
+      dimensions: {
+        correctness: {
+          applicable: true,
+          weight: 45,
+          score: verdict === "ship it" ? 94 : 43,
+          factors: verdict === "ship it" ? ["may-fix-finding"] : ["must-fix-finding", "should-fix-finding"],
+        },
+        security_contracts: { applicable: false, weight: 25, score: null, factors: [] },
+        spec_alignment: { applicable: verdict !== "ship it", weight: 15, score: verdict !== "ship it" ? 100 : null, factors: [] },
+        verification_hygiene: { applicable: true, weight: 15, score: 100, factors: [] },
+      },
+      calibration_status: "beta",
+      score_version: SCORING_V2_SCORE_VERSION,
+    };
+    return { schema: "mstar.review/v1", verdict, tally, findings: [] };
+  };
+
+  test("parses V1.1 head/meta bodies and settles ship it while blocking needs fixes", () => {
+    const shipBody = renderReviewMarkdown(cardEnvelope("ship it", { pct: 87, tier: "high" }), {
+      round: 2,
+      headSha: HEAD,
+      gateFloor: 80,
+    });
+    const needsBody = renderReviewMarkdown(cardEnvelope("needs fixes", { pct: 34, tier: "low" }), {
+      round: 1,
+      headSha: HEAD,
+      gateFloor: 80,
+    });
+
+    expect(shipBody).toMatch(/^## \u2705 Verdict: `ship it` \u00b7 \d+ \/ 100 \u00b7 High confidence \(87%\)/);
+    expect(needsBody).toMatch(/^## \u26A0\uFE0F Verdict: `needs fixes` \u00b7 \d+ \/ 100 \u00b7 Low confidence \(34%\)/);
+    expect(shipBody).toContain("Round 2 \u00b7 `" + HEAD.slice(0, 7) + "` \u00b7 Gate 80 \u00b7 Confidence 87% (High)");
+    expect(shipBody).toContain("<details><summary>Score breakdown</summary>");
+    expect(shipBody).toContain("### Findings");
+
+    expect(parseBotReviewComment(publish(shipBody, HEAD), DEFAULT_INSPECTOR_MARKER_PREFIX)).toEqual({
+      sha: HEAD,
+      verdict: "ship it",
+      omittedFindingsCount: 0,
+    });
+    expect(parseBotReviewComment(publish(needsBody, HEAD), DEFAULT_INSPECTOR_MARKER_PREFIX)).toEqual({
+      sha: HEAD,
+      verdict: "needs fixes",
+      omittedFindingsCount: 0,
+    });
+
+    const green = [{ name: "ci", status: "completed", conclusion: "success", headSha: HEAD }];
+    const settled = evaluate({
+      requiredChecks: green,
+      issueComments: [{ body: publish(shipBody, HEAD), updatedAt: "2026-12-19T10:00:01Z", id: 1 }],
+    });
+    expect(settled.settled).toBe(true);
+    expect(settled.bots[0]).toMatchObject({ state: "settled", verdict: "ship it" });
+
+    const blocking = evaluate({
+      requiredChecks: green,
+      issueComments: [{ body: publish(needsBody, HEAD), updatedAt: "2026-12-19T10:00:01Z", id: 1 }],
+    });
+    expect(blocking.settled).toBe(false);
+    expect(blocking.bots[0]).toMatchObject({ state: "unsettled", verdict: "needs fixes" });
+    expect(blocking.activeBlockers).toContain(`bot:${DEFAULT_PR_BOT_CHECK}:verdict-mismatch:needs fixes`);
   });
 });

@@ -28,6 +28,35 @@ import { isAbsolute, join } from "node:path";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
 import { resolveReviewRunDir } from "../../kernel/path.js";
 import { AUDIT_CATEGORIES, AUDIT_CONFIDENCES, AUDIT_EFFORTS, AUDIT_RISKS } from "./audit.js";
+import {
+  CALIBRATION_STATUSES,
+  confidenceTierForPct,
+  confidenceTitleTier,
+  computeDeliveryScore,
+  computeReviewConfidence,
+  DELIVERY_DIMENSION_KEYS,
+  DELIVERY_FACTOR_CODES,
+  DIMENSION_DETAIL_KEYS,
+  ENVELOPE_CONFIDENCE_KEYS,
+  FINDING_CONFIDENCES,
+  FINDING_EVIDENCE_TIERS,
+  isSecurityContractFinding,
+  renderScoreBreakdown,
+  readTallyConfidence,
+  REVIEW_CONFIDENCE_TIERS,
+  SCORING_V2_CAPS_MAX_ITEMS,
+  SCORING_V2_CAP_CODES,
+  type CalibrationStatus,
+  type DeliveryDimensionsBreakdown,
+  type DeliveryFactorCode,
+  type FindingConfidence,
+  type FindingEvidenceTier,
+  type MstarReviewConfidence,
+  type ReviewConfidenceTier,
+  type ScoringV2CapCode,
+  type ScoringV2Signals,
+} from "./prreview-scoring.js";
+export * from "./prreview-scoring.js";
 
 /** Merge classes for accepted PR-review findings (pr-review.md § Merge class). */
 export const MERGE_CLASSES = ["must-fix", "should-fix", "may-fix", "nit"] as const;
@@ -274,6 +303,27 @@ const PR_SCORE_SCHEDULE_HINT =
   `may-fix max(${MAY_FIX_FIRST}-${MAY_FIX_STEP}*(n-1), ${MAY_FIX_MIN}), cap ${MAY_FIX_CAP}; ` +
   `nit ${NIT_FIRST} then ${NIT_EACH_ADDITIONAL} each, cap ${NIT_CAP}; floor 0)`;
 
+/** see skills/mstar-audit/references/pr-review.md - V1 chat header builder shared by computePrTally and V2 synthesizeReview. */
+function formatPrChatHeader(
+  verdict: PrVerdict,
+  scorePct: number,
+  band: PrScoreBand,
+  counts: { mustFix: number; shouldFix: number; mayFix: number; nit: number },
+  incomplete: PrIncomplete | undefined,
+): string {
+  const tallyLine = `must-fix=${counts.mustFix} should-fix=${counts.shouldFix} may-fix=${counts.mayFix} nit=${counts.nit}`;
+  // see skills/mstar-audit/references/pr-review.md - The incomplete header keeps the same score/band/tally facts, marks the
+  // grade `partial` (it is not a whole-review grade) and states the two
+  // facts the token alone cannot carry: why the run stopped and what it
+  // never scanned. An empty scope renders the explicit `none`.
+  return incomplete === undefined
+    ? `${verdict} \u00b7 ${scorePct}% (${band})\n${tallyLine}`
+    : `${verdict} \u00b7 ${scorePct}% (${band}, partial)\n` +
+      `${tallyLine}\n` +
+      `cause: ${incomplete.reason}\n` +
+      `unscanned: ${incomplete.unscanned.length === 0 ? "none" : incomplete.unscanned.join(", ")}`;
+}
+
 /**
  * Compute the PR-review tally, score, band and verdict from accepted
  * findings and leftover unmet ACs (pr-review.md
@@ -392,17 +442,7 @@ export function computePrTally(input: PrTallyInput): PrTallyResult {
     ? "incomplete"
     : mustFix >= 1 ? "blocked" : shouldFix >= 1 ? "needs fixes" : "ship it";
   const band = scoreBand(scorePct);
-  const tallyLine = `must-fix=${mustFix} should-fix=${shouldFix} may-fix=${mayFix} nit=${nit}`;
- // see skills/mstar-audit/references/pr-review.md - The incomplete header keeps the same score/band/tally facts, marks the
- // grade `partial` (it is not a whole-review grade) and states the two
- // facts the token alone cannot carry: why the run stopped and what it
- // never scanned. An empty scope renders the explicit `none`.
-  const chatHeader = input.incomplete === undefined
-    ? `${verdict} \u00b7 ${scorePct}% (${band})\n${tallyLine}`
-    : `${verdict} \u00b7 ${scorePct}% (${band}, partial)\n` +
-      `${tallyLine}\n` +
-      `cause: ${input.incomplete.reason}\n` +
-      `unscanned: ${input.incomplete.unscanned.length === 0 ? "none" : input.incomplete.unscanned.join(", ")}`;
+  const chatHeader = formatPrChatHeader(verdict, scorePct, band, tally, input.incomplete);
 
   return {
     verdict,
@@ -447,6 +487,10 @@ export type MstarReviewFinding = {
   body: string;
   fix?: string;
   fingerprint_hint?: string;
+  /** see skills/mstar-audit/references/pr-review.md - scoring V2 optional; absent falls back to DEFAULT_FINDING_CONFIDENCE ("medium"). */
+  confidence?: FindingConfidence;
+  /** see skills/mstar-audit/references/pr-review.md - scoring V2 optional; absent falls back to DEFAULT_FINDING_EVIDENCE_TIER ("single-file-static"). */
+  evidence_tier?: FindingEvidenceTier;
 };
 
 /**
@@ -465,6 +509,13 @@ export type MstarReviewTally = Omit<PrTallyResult, "band" | "tally"> & {
   band?: PrScoreBand;
   /** see skills/mstar-audit/references/pr-review.md - `mayFix` is absent on envelopes written before the class existed; readers treat absent as 0. */
   tally: Omit<PrTallyResult["tally"], "mayFix"> & { mayFix?: number };
+  /** see skills/mstar-audit/references/pr-review.md - scoring V2 optional axis 2 snapshot. */
+  confidence?: MstarReviewConfidence;
+  /** see skills/mstar-audit/references/pr-review.md - scoring V2 optional 4-dimension delivery breakdown. */
+  dimensions?: DeliveryDimensionsBreakdown;
+  calibration_status?: CalibrationStatus;
+  score_version?: string;
+  caps?: ScoringV2CapCode[];
 };
 
 /**
@@ -513,7 +564,7 @@ const ENVELOPE_TALLY_COUNT_KEYS = [...TALLY_COUNT_KEYS, "mayFix"] as const;
  * contract, so a stray key (a tally-output fact, an inspector field) would
  * persist as an unreadable claim.
  */
-const ENVELOPE_KEYS = [
+export const ENVELOPE_KEYS = [
   "schema",
   "verdict",
   "summary_md",
@@ -527,11 +578,23 @@ const ENVELOPE_KEYS = [
 
 /** see skills/mstar-audit/references/pr-review.md - The envelope `tally` key set — the {@link PrTallyResult} members
  * {@link checkProvidedTallyShape} governs. */
-const ENVELOPE_TALLY_KEYS = ["verdict", "scorePct", "tally", "chatHeader", "band", "incomplete"] as const;
+export const ENVELOPE_TALLY_KEYS = [
+  "verdict",
+  "scorePct",
+  "tally",
+  "chatHeader",
+  "band",
+  "incomplete",
+  "confidence",
+  "dimensions",
+  "calibration_status",
+  "score_version",
+  "caps",
+] as const;
 
 /** see skills/mstar-audit/references/pr-review.md - The `findings[]` entry key set — the {@link MstarReviewFinding} members the
  * validator reads and {@link synthesizeReview} carries. */
-const ENVELOPE_FINDING_KEYS = [
+export const ENVELOPE_FINDING_KEYS = [
   "mergeClass",
   "category",
   "file_path",
@@ -541,6 +604,8 @@ const ENVELOPE_FINDING_KEYS = [
   "body",
   "fix",
   "fingerprint_hint",
+  "confidence",
+  "evidence_tier",
 ] as const;
 
 /** see skills/mstar-audit/references/pr-review.md - The `target` key set — the {@link MstarReviewV1} target members. */
@@ -620,6 +685,102 @@ function checkIncompleteShape(fact: unknown, label: string, violations: Validati
       "review.incomplete-malformed",
       `${label}.unscanned must be an array of single-line non-blank strings (an empty array states nothing was left unscanned)`,
     ));
+  }
+}
+
+/** see skills/mstar-audit/references/pr-review.md - Shape-only Scoring V2 tally checks (no arithmetic recompute, never rejects legacy V1). */
+function checkScoringV2TallyShape(tally: Record<string, unknown>, violations: ValidationResult[]): void {
+  const v2 = (message: string): void => {
+    violations.push(violation("high", "review.tally-malformed", message));
+  };
+  if (tally.confidence !== undefined) {
+    const confidence = tally.confidence;
+    if (!isPlainObject(confidence)) {
+      v2("tally.confidence must be an object with pct and tier");
+    } else {
+      checkUnknownKeys(confidence, ENVELOPE_CONFIDENCE_KEYS, "tally.confidence.", violations, "review.tally-malformed");
+      const pct = confidence.pct;
+      const pctOk = typeof pct === "number" && Number.isInteger(pct) && pct >= 0 && pct <= 100;
+      if (!Object.hasOwn(confidence, "pct") || !pctOk) {
+        v2(`tally.confidence.pct must be an integer in [0, 100] - got ${String(pct)}`);
+      }
+      const tier = confidence.tier;
+      const tierOk = typeof tier === "string" && (REVIEW_CONFIDENCE_TIERS as readonly string[]).includes(tier);
+      if (!Object.hasOwn(confidence, "tier") || !tierOk) {
+        v2(`tally.confidence.tier is not one of ${JSON.stringify(REVIEW_CONFIDENCE_TIERS)}`);
+      }
+      if (pctOk && tierOk && confidenceTierForPct(pct as number) !== tier) {
+        v2(`tally.confidence.tier "${String(tier)}" does not match pct ${String(pct)} (80..100 high, 60..79 medium, lower low)`);
+      }
+    }
+  }
+  if (tally.dimensions !== undefined) {
+    const dimensions = tally.dimensions;
+    if (!isPlainObject(dimensions)) {
+      v2("tally.dimensions must be an object with the four dimension keys");
+    } else {
+      checkUnknownKeys(dimensions, DELIVERY_DIMENSION_KEYS, "tally.dimensions.", violations, "review.tally-malformed");
+      for (const key of DELIVERY_DIMENSION_KEYS) {
+        const label = `tally.dimensions.${key}`;
+        if (!Object.hasOwn(dimensions, key)) {
+          v2(`${label} is required on tally.dimensions`);
+          continue;
+        }
+        const detail = dimensions[key];
+        if (!isPlainObject(detail)) {
+          v2(`${label} must be an object with applicable, weight, score, factors`);
+          continue;
+        }
+        checkUnknownKeys(detail, DIMENSION_DETAIL_KEYS, `${label}.`, violations, "review.tally-malformed");
+        if (typeof detail.applicable !== "boolean") {
+          v2(`${label}.applicable must be a boolean`);
+        } else if (detail.applicable) {
+          const score = detail.score;
+          if (typeof score !== "number" || !Number.isInteger(score) || score < 0 || score > 100) {
+            v2(`${label}.score must be an integer in [0, 100] when applicable`);
+          }
+        } else if (detail.score !== null) {
+          v2(`${label}.score must be null when applicable is false`);
+        }
+        const weight = detail.weight;
+        if (typeof weight !== "number" || !Number.isInteger(weight) || weight < 1 || weight > 100) {
+          v2(`${label}.weight must be an integer in [1, 100] - got ${String(weight)}`);
+        }
+        const factors = detail.factors;
+        if (
+          !Array.isArray(factors) ||
+          factors.length > DELIVERY_FACTOR_CODES.length ||
+          !factors.every((factor) => typeof factor === "string" && (DELIVERY_FACTOR_CODES as readonly string[]).includes(factor)) ||
+          new Set(factors).size !== factors.length
+        ) {
+          v2(`${label}.factors must be a deduped array of ${JSON.stringify(DELIVERY_FACTOR_CODES)}`);
+        }
+      }
+    }
+  }
+  if (
+    tally.calibration_status !== undefined &&
+    (typeof tally.calibration_status !== "string" ||
+      !(CALIBRATION_STATUSES as readonly string[]).includes(tally.calibration_status))
+  ) {
+    v2(`tally.calibration_status is not one of ${JSON.stringify(CALIBRATION_STATUSES)}`);
+  }
+  if (
+    tally.score_version !== undefined &&
+    (typeof tally.score_version !== "string" || !/^[a-z0-9][a-z0-9._-]{0,31}$/.test(tally.score_version))
+  ) {
+    v2("tally.score_version must be a lowercase ASCII version token of 1..32 chars");
+  }
+  if (tally.caps !== undefined) {
+    const caps = tally.caps;
+    if (
+      !Array.isArray(caps) ||
+      caps.length > SCORING_V2_CAPS_MAX_ITEMS ||
+      !caps.every((cap) => typeof cap === "string" && (SCORING_V2_CAP_CODES as readonly string[]).includes(cap)) ||
+      new Set(caps).size !== caps.length
+    ) {
+      v2(`tally.caps must be a deduped array of at most ${SCORING_V2_CAPS_MAX_ITEMS} codes from ${JSON.stringify(SCORING_V2_CAP_CODES)}`);
+    }
   }
 }
 
@@ -740,6 +901,7 @@ function checkProvidedTallyShape(tally: Record<string, unknown>, violations: Val
       'remove tally.incomplete, or set tally.verdict: incomplete',
     ));
   }
+  checkScoringV2TallyShape(tally, violations);
 }
 
 /**
@@ -1010,6 +1172,28 @@ export function validateMstarReviewV1(doc: unknown): GateResult {
       if (finding.fingerprint_hint !== undefined && typeof finding.fingerprint_hint !== "string") {
         violations.push(violation("high", "review.invalid-fingerprint-hint", `findings[${index}].fingerprint_hint must be a string`));
       }
+      if (
+        finding.confidence !== undefined &&
+        (typeof finding.confidence !== "string" || !(FINDING_CONFIDENCES as readonly string[]).includes(finding.confidence))
+      ) {
+        violations.push(violation(
+          "high",
+          "review.invalid-finding-confidence",
+          `findings[${index}].confidence ${JSON.stringify(finding.confidence)} is not one of ${JSON.stringify(FINDING_CONFIDENCES)}`,
+          `use one of: ${FINDING_CONFIDENCES.join(" | ")} or omit confidence`,
+        ));
+      }
+      if (
+        finding.evidence_tier !== undefined &&
+        (typeof finding.evidence_tier !== "string" || !(FINDING_EVIDENCE_TIERS as readonly string[]).includes(finding.evidence_tier))
+      ) {
+        violations.push(violation(
+          "high",
+          "review.invalid-evidence-tier",
+          `findings[${index}].evidence_tier ${JSON.stringify(finding.evidence_tier)} is not one of ${JSON.stringify(FINDING_EVIDENCE_TIERS)}`,
+          `use one of: ${FINDING_EVIDENCE_TIERS.join(" | ")} or omit evidence_tier`,
+        ));
+      }
     });
   }
 
@@ -1148,6 +1332,8 @@ export function synthesizeReview(input: {
   target?: MstarReviewV1["target"];
   coverage_notes?: readonly string[];
   truncated_scopes?: readonly string[];
+  /** see skills/mstar-audit/references/pr-review.md - optional scoring V2 opt-in signals; omitted keeps the exact legacy tally, present (including {}) computes axis 1 + axis 2 and attaches additive V2 tally fields. */
+  scoring?: ScoringV2Signals;
 }): MstarReviewV1 {
   const tally = computePrTally({
     findings: input.findings,
@@ -1198,6 +1384,26 @@ export function synthesizeReview(input: {
       }
       next.category = category;
     }
+    if (finding.confidence !== undefined) {
+      if (
+        typeof finding.confidence !== "string" ||
+        !(FINDING_CONFIDENCES as readonly string[]).includes(finding.confidence)
+      ) {
+        throw new TypeError(
+          `synthesizeReview: findings[${index}].confidence must be one of ${FINDING_CONFIDENCES.join(" | ")} when present - got ${JSON.stringify(finding.confidence)}`,
+        );
+      }
+    }
+    if (finding.evidence_tier !== undefined) {
+      if (
+        typeof finding.evidence_tier !== "string" ||
+        !(FINDING_EVIDENCE_TIERS as readonly string[]).includes(finding.evidence_tier)
+      ) {
+        throw new TypeError(
+          `synthesizeReview: findings[${index}].evidence_tier must be one of ${FINDING_EVIDENCE_TIERS.join(" | ")} when present - got ${JSON.stringify(finding.evidence_tier)}`,
+        );
+      }
+    }
     const blankFilePath =
       finding.file_path === undefined ||
       finding.file_path === null ||
@@ -1219,6 +1425,91 @@ export function synthesizeReview(input: {
     }
     return next;
   });
+  if (input.scoring !== undefined) {
+    const scoring = input.scoring;
+    if (!isPlainObject(scoring)) {
+      throw new TypeError(`synthesizeReview: scoring must be an object when present - got ${JSON.stringify(scoring)}`);
+    }
+    const sameUnmetAc = (
+      left: PrTallyInput["unmetAc"],
+      right: PrTallyInput["unmetAc"],
+    ): boolean =>
+      left !== undefined &&
+      right !== undefined &&
+      left.length === right.length &&
+      left.every(
+        (entry, index) =>
+          entry.unsafeToShip === right[index]!.unsafeToShip && entry.surface === right[index]!.surface,
+      );
+    if (input.unmetAc !== undefined && scoring.unmetAc !== undefined && !sameUnmetAc(input.unmetAc, scoring.unmetAc)) {
+      throw new TypeError("synthesizeReview: unmetAc and scoring.unmetAc disagree - pass the same value or only one");
+    }
+    const sameIncomplete = (left: PrIncomplete, right: PrIncomplete): boolean =>
+      left.reason === right.reason &&
+      left.unscanned.length === right.unscanned.length &&
+      left.unscanned.every((entry, index) => entry === right.unscanned[index]);
+    if (
+      input.incomplete !== undefined &&
+      scoring.incomplete !== undefined &&
+      !sameIncomplete(input.incomplete, scoring.incomplete)
+    ) {
+      throw new TypeError("synthesizeReview: incomplete and scoring.incomplete disagree - pass the same value or only one");
+    }
+    const resolvedUnmetAc = input.unmetAc ?? scoring.unmetAc;
+    const resolvedIncomplete = input.incomplete ?? scoring.incomplete;
+    if (
+      scoring.truncatedScopes !== undefined &&
+      (!Array.isArray(scoring.truncatedScopes) ||
+        !scoring.truncatedScopes.every(isSingleLineFact))
+    ) {
+      throw new TypeError(
+        `synthesizeReview: scoring.truncatedScopes must be an array of single-line non-empty strings - got ${JSON.stringify(scoring.truncatedScopes)}`,
+      );
+    }
+    // see skills/mstar-audit/references/pr-review.md - Union both truncated-scope sources so an empty scoring list never erases declared caps.
+    const resolvedTruncatedScopes = [...new Set([...(scoring.truncatedScopes ?? []), ...(input.truncated_scopes ?? [])])];
+    const v1Tally = computePrTally({
+      findings: input.findings,
+      ...(resolvedUnmetAc === undefined ? {} : { unmetAc: resolvedUnmetAc }),
+      ...(resolvedIncomplete === undefined ? {} : { incomplete: resolvedIncomplete }),
+    });
+    const resolvedSensitive =
+      scoring.sensitiveSurface ?? normalizedFindings.some(isSecurityContractFinding);
+    const commonSignals: ScoringV2Signals = {
+      ...scoring,
+      sensitiveSurface: resolvedSensitive,
+      verdict: v1Tally.verdict,
+      truncatedScopes: resolvedTruncatedScopes,
+      ...(resolvedUnmetAc === undefined ? {} : { unmetAc: resolvedUnmetAc }),
+      ...(resolvedIncomplete === undefined ? {} : { incomplete: resolvedIncomplete }),
+    };
+    const delivery = computeDeliveryScore({ ...commonSignals, findings: normalizedFindings });
+    const confidence = computeReviewConfidence(commonSignals);
+    const scorePct = delivery.scorePct;
+    const band = delivery.band;
+    const tallyV2: MstarReviewTally = {
+      ...v1Tally,
+      scorePct,
+      band,
+      chatHeader: formatPrChatHeader(v1Tally.verdict, scorePct, band, v1Tally.tally, resolvedIncomplete),
+      confidence: { pct: confidence.pct, tier: confidence.tier },
+      dimensions: delivery.dimensions,
+      calibration_status: delivery.calibration_status,
+      score_version: delivery.scoreVersion,
+      ...(confidence.caps.length === 0 ? {} : { caps: [...confidence.caps] }),
+    };
+    return {
+      schema: "mstar.review/v1",
+      verdict: v1Tally.verdict,
+      tally: tallyV2,
+      findings: normalizedFindings,
+      ...(input.summary_md === undefined ? {} : { summary_md: input.summary_md }),
+      ...(resolvedIncomplete === undefined ? {} : { incomplete: resolvedIncomplete }),
+      ...(input.target !== undefined ? { target: input.target } : {}),
+      ...(input.coverage_notes === undefined ? {} : { coverage_notes: [...input.coverage_notes] }),
+      ...(resolvedTruncatedScopes.length === 0 ? {} : { truncated_scopes: resolvedTruncatedScopes }),
+    };
+  }
   return {
     schema: "mstar.review/v1",
     verdict: tally.verdict,
@@ -1308,12 +1599,14 @@ function readTally(tally: unknown): RenderedTally | null {
   };
 }
 
-/** see skills/mstar-audit/references/pr-review.md - Renderer options: publication metadata line and the empty-findings text. */
+/** see skills/mstar-audit/references/pr-review.md - Renderer options: publication metadata line, empty-findings text, and breakdown toggle. */
 export type RenderReviewMarkdownOptions = {
   round?: number;
   headSha?: string;
   gateFloor?: number;
   emptyFindingsText?: string;
+  /** see skills/mstar-audit/references/pr-review.md - default (undefined) auto-renders the collapsed Score breakdown when tally carries readable scoring V2 fields; false suppresses the section. */
+  scoreBreakdown?: boolean;
 };
 
 /**
@@ -1326,9 +1619,13 @@ export function renderVerdictHead(review: MstarReviewV1, options?: RenderReviewM
   const token = typeof review.verdict === "string" ? singleLine(review.verdict) : "";
   const emoji = Object.hasOwn(VERDICT_EMOJI, review.verdict) ? VERDICT_EMOJI[review.verdict] : "\u2022";
   const tally = readTally(review.tally);
+  const confidence = readTallyConfidence(review.tally);
   let head = `## ${emoji} Verdict: \`${token}\``;
   if (tally !== null) {
     head += ` \u00b7 ${tally.scorePct} / 100${review.incomplete !== undefined ? " (partial)" : ""}`;
+  }
+  if (confidence !== null) {
+    head += ` \u00b7 ${confidenceTitleTier(confidence.tier)} confidence (${confidence.pct}%)`;
   }
   const segments: string[] = [];
   if (options !== undefined) {
@@ -1339,8 +1636,15 @@ export function renderVerdictHead(review: MstarReviewV1, options?: RenderReviewM
     }
     if (typeof options.gateFloor === "number") {
       const passed = tally !== null && tally.scorePct >= options.gateFloor;
-      segments.push(`Gate ${options.gateFloor}${passed ? " passed" : ""}`);
+      segments.push(
+        confidence !== null
+          ? `Gate ${options.gateFloor}`
+          : `Gate ${options.gateFloor}${passed ? " passed" : ""}`,
+      );
     }
+  }
+  if (confidence !== null) {
+    segments.push(`Confidence ${confidence.pct}% (${confidenceTitleTier(confidence.tier)})`);
   }
   if (segments.length > 0) head += `\n\n${segments.join(" \u00b7 ")}`;
   return head;
@@ -1418,6 +1722,10 @@ export function renderReviewMarkdown(review: MstarReviewV1, options?: RenderRevi
   if (review.incomplete !== undefined) sections.push(renderIncompleteFacts(review.incomplete));
   const table = renderTallyTable(review.tally);
   if (table !== "") sections.push(table);
+  if (options?.scoreBreakdown !== false) {
+    const breakdown = renderScoreBreakdown(review.tally);
+    if (breakdown !== "") sections.push(breakdown);
+  }
   const narrative =
     typeof review.summary_md === "string" && review.summary_md.trim() !== ""
       ? trimBoundaryNewlines(review.summary_md)
@@ -2480,6 +2788,7 @@ export function prReviewSeatPrompt(opts: PrReviewSeatPromptOptions): string {
   } else {
     lines.push("- Return FINDINGS in your result payload following finding-format.md, each citing code you OPENED YOURSELF.");
     lines.push(`- Every accepted finding carries a repo-relative \`file_path\`, lowercase \`category\` from \`${PR_REVIEW_CATEGORIES.join(" | ")}\`, and \`- **Merge class**: ${MERGE_CLASSES.join(" | ")}\` immediately after \`- **Confidence**\`.`);
+    lines.push("- In finding JSON payloads, optional lowercase `confidence` (`high | medium | low`) and `evidence_tier` (`executed | cross-file-trace | single-file-static`) may accompany each finding.");
     lines.push("- Do NOT emit coverage declarations or truncated-scope notes inside `findings[]`; route them to `coverage_notes` / `truncated_scopes` (or the payload tail).");
     lines.push("- Combined non-blocking cap: `may-fix + nit <= 5` per round, ranked by impact-if-shipped.");
     lines.push("- Skip lockfiles and generated bundles unless the diff is supply-chain or security-sensitive. Never report unverified counts or external API guesses. Verify POSIX/OS compatibility before proposing cross-platform changes.");
