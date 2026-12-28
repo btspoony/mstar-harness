@@ -63,6 +63,8 @@ function dshMcpRowLines(indent: string, args: string[]): string[] {
   ];
 }
 
+const lineIndent = (line: string): number => /^(\s*)/.exec(line)![1]!.length;
+
 function updateDshMcpRow(block: string[], indent: string, args: string[]): string[] {
   const next = [...block];
   const configIndent = `${indent}  config:`;
@@ -87,32 +89,49 @@ function updateDshMcpRow(block: string[], indent: string, args: string[]): strin
     );
     return next;
   }
-  if (next[configIndex] !== configIndent) next[configIndex] = configIndent;
-  const childIndent = indent.length + 2;
-  let end = configIndex + 1;
-  while (end < next.length) {
-    const line = next[end]!;
-    if (line.trim() === "" || /^(\s*)/.exec(line)![1]!.length <= childIndent) break;
-    end += 1;
+  next[configIndex] = configIndent;
+  const configIndentLen = lineIndent(configIndent);
+  // see packages/cli/test/dsh-adapter.test.ts
+  let configEnd = configIndex + 1;
+  for (let scan = configIndex + 1; scan < next.length; scan += 1) {
+    const line = next[scan]!;
+    if (line.trim() !== "" && lineIndent(line) <= configIndentLen) break;
+    if (line.trim() !== "") configEnd = scan + 1;
+  }
+  const childIndent = next
+    .slice(configIndex + 1, configEnd)
+    .filter((line) => line.trim() !== "")
+    .map(lineIndent)
+    .find((length) => length > configIndentLen) ?? indent.length + 4;
+  const childPrefix = " ".repeat(childIndent);
+  const spans: { key: string; start: number; end: number }[] = [];
+  for (let index = configIndex + 1; index < configEnd; index += 1) {
+    const match = /^(\s*)([A-Za-z][A-Za-z0-9]*):/.exec(next[index]!);
+    if (!match || match[1]!.length !== childIndent || !(match[2]! in managed)) continue;
+    let end = index + 1;
+    while (end < configEnd) {
+      const probe = next[end]!;
+      if (probe.trim() !== "" && lineIndent(probe) <= childIndent) break;
+      end += 1;
+    }
+    while (end > index + 1 && next[end - 1]!.trim() === "") end -= 1;
+    spans.push({ key: match[2]!, start: index, end });
+    index = end - 1;
   }
   const found = new Set<string>();
-  for (let index = configIndex + 1; index < end; index += 1) {
-    const line = next[index]!;
-    const match = /^(\s*)([A-Za-z][A-Za-z0-9]*):/.exec(line);
-    if (!match) continue;
-    const key = match[2]!;
-    if (!(key in managed)) continue;
-    next[index] = `${match[1]}${key}: ${managed[key]}`;
-    found.add(key);
+  let insertAt = configEnd;
+  for (let index = spans.length - 1; index >= 0; index -= 1) {
+    const span = spans[index]!;
+    const replacement = found.has(span.key) ? [] : [`${childPrefix}${span.key}: ${managed[span.key]}`];
+    found.add(span.key);
+    next.splice(span.start, span.end - span.start, ...replacement);
+    const delta = replacement.length - (span.end - span.start);
+    if (insertAt >= span.end) insertAt += delta;
   }
-  const insertIndent = next
-    .slice(configIndex + 1, end)
-    .map((line) => /^(\s*)/.exec(line)![1]!)
-    .find((spaces) => spaces.length > childIndent) ?? `${indent}    `;
   for (const [key, value] of Object.entries(managed)) {
     if (found.has(key)) continue;
-    next.splice(end, 0, `${insertIndent}${key}: ${value}`);
-    end += 1;
+    next.splice(insertAt, 0, `${childPrefix}${key}: ${value}`);
+    insertAt += 1;
   }
   return next;
 }
@@ -132,11 +151,10 @@ function writeDshMcpRow(profileDir: string, version: string, profile: McpProfile
   if (rowIndex !== -1) {
     const indent = /^(\s*)/.exec(lines[rowIndex]!)![1]!;
     let end = rowIndex + 1;
-    while (end < lines.length) {
-      const line = lines[end]!;
-      const leading = /^(\s*)/.exec(line)![1]!.length;
-      if (line.trim() === "" || leading <= indent.length) break;
-      end += 1;
+    for (let scan = rowIndex + 1; scan < lines.length; scan += 1) {
+      const line = lines[scan]!;
+      if (line.trim() !== "" && lineIndent(line) <= indent.length) break;
+      if (line.trim() !== "") end = scan + 1;
     }
     const updated = [
       ...lines.slice(0, rowIndex),

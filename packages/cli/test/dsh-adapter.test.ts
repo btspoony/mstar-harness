@@ -3,6 +3,7 @@
  * see packages/cli/src/adapters/dsh.ts
  */
 import { describe, expect, test } from "bun:test";
+import { parse as parseYaml } from "yaml";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -495,6 +496,52 @@ describe("CLI doctor --target dsh (fake dsh on PATH)", () => {
       expect(patch.match(/-\s+id:\s*mstar-mcp/g)).toHaveLength(1);
       expect(patch.match(/-\s+insert:/g)).toHaveLength(1);
       expect(patch).not.toContain("--profile");
+    });
+  });
+
+  test("re-init over block-list args, blank lines, and nested same-named keys yields valid YAML", { timeout: 30_000 }, () => {
+    withFakeDsh(DUMP_EMPTY, (fake) => {
+      const patchPath = join(fake.dshHome, "profiles", "web", "cordis.patch.yml");
+      mkdirSync(join(fake.dshHome, "profiles", "web"), { recursive: true });
+      const customized = [
+        "- insert:",
+        "    - id: mstar-mcp",
+        "      when: session.starts",
+        "      name: '@deepseek-ai/dsh-mcp-client'",
+        "      config:",
+        "        serverName: mstar",
+        "        transport: stdio",
+        "        args:",
+        "          - -y",
+        "          - '@mstar-harness/cli'",
+        "",
+        "          - mcp",
+        "        timeout: 30",
+        "        env:",
+        "          command: keep-me",
+        "          args:",
+        "            - keep",
+        "        when: nested",
+        "",
+      ].join("\n");
+      writeFileSync(patchPath, customized, "utf8");
+      expect(runCli([...INIT_ARGS, "--with-mcp"], { env: fakePathEnv(fake) }).exitCode).toBe(0);
+      const once = readFileSync(patchPath, "utf8");
+      const parsed = parseYaml(once) as { insert: { id?: string; when?: string; config?: Record<string, unknown> }[] }[];
+      const row = parsed[0]!.insert.find((entry) => entry.id === "mstar-mcp");
+      expect(row).toBeDefined();
+      const config = row!.config!;
+      expect(row.when).toBe("session.starts");
+      expect(config.timeout).toBe(30);
+      expect(config.env).toEqual({ command: "keep-me", args: ["keep"] });
+      expect(config.when).toBe("nested");
+      expect(config.command).toBe("npx");
+      expect(config.args).toEqual(["-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", "--trust-caller-session-id"]);
+      expect(config.serverName).toBe("mstar");
+      expect(config.transport).toBe("stdio");
+      expect(once.match(/args:/g)).toHaveLength(2);
+      expect(runCli([...INIT_ARGS, "--with-mcp"], { env: fakePathEnv(fake) }).exitCode).toBe(0);
+      expect(readFileSync(patchPath, "utf8")).toBe(once);
     });
   });
 

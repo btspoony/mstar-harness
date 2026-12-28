@@ -440,9 +440,12 @@ export function diagnoseMcpTarget(
               return diagnoseMcpTarget(target, configRoot, runtime, { ...options, configFilePath: bundled });
             }
             if (!entries.some((entry) => isNpxMstarLaunch(entry, options.expectedCliVersion))) {
-              if (!hasNamedMstar) return offByDefault();
-              const spec = options.expectedCliVersion ? `@mstar-harness/cli@${options.expectedCliVersion}` : "@mstar-harness/cli";
-              errors.push(`MCP config ${configDisplay} has no mstar server entry launching \`npx -y ${spec} mcp\`. Update the launcher to use this command and restart ${target}.`);
+              if (!hasNamedMstar) {
+                if (errors.length === 0) return offByDefault();
+              } else {
+                const spec = options.expectedCliVersion ? `@mstar-harness/cli@${options.expectedCliVersion}` : "@mstar-harness/cli";
+                errors.push(`MCP config ${configDisplay} has no mstar server entry launching \`npx -y ${spec} mcp\`. Update the launcher to use this command and restart ${target}.`);
+              }
             }
           }
         }

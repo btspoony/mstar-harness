@@ -226,6 +226,18 @@ describe("MCP doctor health", () => {
     }
   });
 
+  test("mixed-format opencode config without a Morning Star entry still reports the format error", () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-health-mixed-"));
+    roots.push(root);
+    mkdirSync(path.join(root, ".config", "opencode"), { recursive: true });
+    const opencodeConfig = path.join(root, ".config", "opencode", "opencode.json");
+    writeFileSync(opencodeConfig, JSON.stringify({ mcp: { servers: {}, context7: { type: "local", command: ["other"] } } }), "utf8");
+    const result = diagnoseMcpTarget("opencode", root, currentRuntime, { requireNestedV2Shape: true });
+    expect(result.status).toBe("mismatch");
+    expect(result.errors.join(" ")).toContain("mixes legacy flat MCP rows");
+    expect(result.notes.join(" ")).not.toContain("off by default");
+  });
+
   test("dsh health reads the effective dump through dsh itself", () => {
     const dshHome = mkdtempSync(path.join(os.tmpdir(), "mcp-health-dsh-"));
     roots.push(dshHome);
