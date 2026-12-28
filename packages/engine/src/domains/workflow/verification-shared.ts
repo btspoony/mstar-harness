@@ -1,18 +1,15 @@
 import { randomUUID } from "node:crypto";
 import {
-  closeSync,
   existsSync,
   mkdirSync,
-  openSync,
-  readFileSync,
   realpathSync,
   renameSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fencedCodeTracker } from "../../kernel/document-frontmatter.js";
+import { withFileLockSync } from "../../kernel/file-lock.js";
 import { gitOutput } from "../../kernel/git-probe.js";
 import { assertSafePathComponent } from "../../kernel/path.js";
 
@@ -168,91 +165,18 @@ export function writeFileAtomic(targetPath: string, content: string): void {
   }
 }
 
-const STALE_LOCK_MS = 30_000;
-
-function isLockStale(lockPath: string): boolean {
-  try {
-    const raw = readFileSync(lockPath, "utf8").trim();
-    if (!/^\d+$/.test(raw)) {
-      const ageMs = Date.now() - statSync(lockPath).mtimeMs;
-      return ageMs > STALE_LOCK_MS;
-    }
-    const pid = Number(raw);
-    if (!Number.isSafeInteger(pid) || pid <= 0) {
-      const ageMs = Date.now() - statSync(lockPath).mtimeMs;
-      return ageMs > STALE_LOCK_MS;
-    }
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException)?.code === "ESRCH";
-  }
-}
-
 export function withExclusiveFileLock<T>(
   lockPath: string,
   conflictMessage: string,
   conflictDetails: Record<string, unknown>,
   fn: () => T,
 ): T {
-  let fd: number | null = null;
-  const maxAttempts = 40;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    try {
-      fd = openSync(lockPath, "wx");
-      try {
-        writeFileSync(fd, `${process.pid}\n`, "utf8");
-      } catch (writeError) {
-        try {
-          closeSync(fd);
-        } catch {
-        }
-        fd = null;
-        try {
-          unlinkSync(lockPath);
-        } catch {
-        }
-        throw writeError;
-      }
-      break;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException)?.code;
-      if (code !== "EEXIST") throw error;
-      if (isLockStale(lockPath)) {
-        try {
-          unlinkSync(lockPath);
-        } catch {
-        }
-        if (attempt < maxAttempts - 1) continue;
-      }
-      if (attempt === maxAttempts - 1) {
-        throw new VerificationError("verify.manifest-conflict", conflictMessage, {
-          lock_path: lockPath,
-          ...conflictDetails,
-        });
-      }
-      const delayMs = 15 + Math.floor(Math.random() * 20);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
-    }
-  }
-  if (fd === null) {
-    throw new VerificationError("verify.manifest-conflict", conflictMessage, {
+  const conflict = () =>
+    new VerificationError("verify.manifest-conflict", conflictMessage, {
       lock_path: lockPath,
       ...conflictDetails,
     });
-  }
-  try {
-    return fn();
-  } finally {
-    try {
-      closeSync(fd);
-    } catch {
-    }
-    try {
-      unlinkSync(lockPath);
-    } catch {
-    }
-  }
+  return withFileLockSync(lockPath, { heldError: conflict, recoveryError: conflict }, fn);
 }
 
 export function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
