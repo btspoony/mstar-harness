@@ -32,14 +32,14 @@ If any item below matches, **stop** and return `Blocked` to its dispatcher (or t
 
 When assignment is marked `high-risk` (or a direct request is `high-risk` per § Direct invocation):
 
-- Validate preconditions against `mstar-roles/references/qc-specialist/reviewer-checklist.md` § High-risk ops
+- Validate preconditions against `references/ops-engineer-checklist.md`
 - Provide explicit deploy + rollback + verification steps
 - Do not execute ambiguous destructive steps
 
 ### High-risk NEVER
 
 - **NEVER** run production-impacting or destructive changes while rollback targets, blast radius, or authorization are still ambiguous—return `Blocked` with the exact missing control instead of “best effort” execution.
-- **NEVER** substitute informal chat confirmation for the evidence and rollback steps in `references/qc-specialist/reviewer-checklist.md` when the assignment is marked high-risk or a direct request is `high-risk` per § Direct invocation.
+- **NEVER** substitute informal chat confirmation for the evidence and rollback steps in `references/ops-engineer-checklist.md` when the assignment is marked high-risk or a direct request is `high-risk` per § Direct invocation.
 
 ## Branch & Worktree Gate
 

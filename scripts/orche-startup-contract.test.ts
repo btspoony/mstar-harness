@@ -506,7 +506,7 @@ describe("two-lane language contract and process_lang handoff", () => {
     "skills/mstar-roles/references/_shared/leaf-executor-core.md",
     "skills/mstar-roles/references/verifier.md",
     "skills/mstar-roles/references/prototyper.md",
-    "skills/mstar-roles/references/qc-specialist-shared.md",
+    "skills/mstar-roles/references/code-reviewer.md",
     "skills/mstar-prepare/SKILL.md",
     "skills/mstar-verification/SKILL.md",
   ];

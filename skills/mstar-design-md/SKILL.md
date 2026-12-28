@@ -29,7 +29,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 
 **YAML frontmatter is the SSOT for token values.** Colors, typography, spacing, rounded, and components live in the frontmatter as structured, machine-readable data. The Markdown body is supplementary documentation (rules, intent, usage guidance). When reading DESIGN.md, always parse the YAML frontmatter first; when writing, keep frontmatter and body in sync.
 
-**Out of scope:** rendered UI preview tooling outside the repo; frontend implementation that consumes DESIGN.md tokens (use `@frontend-dev` / `@fullstack-dev`); QC review verdict rules (→ **`mstar-review-qc`**).
+**Out of scope:** rendered UI preview tooling outside the repo; frontend implementation that consumes DESIGN.md tokens (use `@frontend-dev` / `@fullstack-dev`); review rules (→ `mstar-audit`).
 
 ## Location
 
@@ -63,7 +63,7 @@ In Prepare phase, PM decides whether the project needs a DESIGN.md and states th
 ### Consumers
 
 - `@frontend-dev` / `@fullstack-dev` — read DESIGN.md before implementing styled components; map tokens to CSS/theme variables
-- `@qc-specialist` — verify UI implementation aligns with DESIGN.md tokens
+- `code-reviewer` — optional unified round: check DESIGN.md token alignment
 - `pm` — map relevant supplied visual/design evidence to the ACs through `skills/pm/references/acceptance.md`; no automatic real-environment gate
 
 ## Phase gate integration

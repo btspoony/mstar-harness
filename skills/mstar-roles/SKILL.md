@@ -41,7 +41,7 @@ Summary only — each role reference owns its named member list and triggers (se
 | `code-reviewer` | `mstar-sdd`, `mstar-audit`, `mstar-coding-behavior`, `mstar-conventions`, `mstar-prose`, `mstar-branch-worktree`, `mstar-use-cli` |
 | `ops-engineer` | `mstar-coding-behavior`, `mstar-conventions`, `mstar-branch-worktree`, `mstar-phase-gates`, `mstar-verification`, `mstar-e2e`, `mstar-solution-options`, `mstar-use-cli` |
 | `writing-specialist` | `mstar-prose` (on demand), `mstar-conventions`, `mstar-doc-corpus`, `mstar-artifacts`, `mstar-skill-authoring`, `mstar-use-cli` |
-| `prompt-engineer` | `mstar-phase-gates`, `mstar-conventions`, `mstar-artifacts`, `mstar-branch-worktree`, `mstar-review-qc`, `mstar-skill-authoring`, `mstar-use-cli` (not `mstar-coding-behavior`) |
+| `prompt-engineer` | `mstar-phase-gates`, `mstar-conventions`, `mstar-artifacts`, `mstar-branch-worktree`, `mstar-skill-authoring`, `mstar-use-cli` (not `mstar-coding-behavior`) |
 
 Layer 0 identities (`orche`/`mgr`/`pm`/`drt`) enter through their own skills (`orche`, `mgr`, `pm`/`pm-iteration`, `drt`) and `mstar-harness-core/references/entry-contract.md`; this hub maps only the 10 leaf roles.
 

@@ -1,6 +1,6 @@
 # Worktree isolation layers (L1 vs L2)
 
-Two complementary **worktree** isolation layers coexist. Do **not** conflate them with SDD **review** layers (L1–L4 in `mstar-review-qc/references/review-responsibility-boundaries.md`).
+Two complementary **worktree** isolation layers coexist. Do **not** conflate them with SDD **review** layers (implementation, bounded verification, optional unified review, and activated acceptance).
 
 | Layer | Scope | When | Mechanism |
 |-------|-------|------|-----------|

@@ -10,7 +10,7 @@ description: "Iteration entry: start, resume or drive a multi-plan iteration lif
 - Mode: `lead`
 - View: `none`
 - Boot: `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `skills/pm-iteration/SKILL.md` + `skills/pm-iteration/references/*` on demand (`mstar-iteration` and active host refs on demand)
-- Authority: full iteration lifecycle — direction lock, plan rows, QC, PM Acceptance, delivery chain, Done, Workflow Close Out
+- Authority: full iteration lifecycle — direction lock, plan rows, Strict Review-Once, activated PM Acceptance, delivery chain, Done, Workflow Close Out
 - Exit: iteration closed and Workflow Close Out complete, or resumable Phase 1 stop after lock
 - Escalation: single plan/hotfix → `pm`; bounded direct work → `drt`
 
@@ -40,7 +40,7 @@ Follow `## Entry` Boot; contract semantics → `mstar-harness-core/references/en
 Iteration id, mode, direction, branch policy, `pr_merge_policy`, plan list, role selection, Phase 1 lock/resume/delivery evidence, layer PRs, whole-chain proof, and Workflow Close Out evidence.
 
 ## Evidence
-Entry selects the `pm` identity via the iteration entry and executes its gates; loading this skill is not completion. Correct result = traceable Phase 1 lock, plan rows, independent QC, PM Acceptance, whole-chain proof, and Workflow Close Out. On conflict, `mstar-harness-core` wins.
+Entry selects `pm`; loading is not completion. Result = Phase 1 lock, Coordination Ledger, verifier evidence, Strict Review-Once, activated acceptance, whole-chain proof and Workflow Close Out. On conflict, `mstar-harness-core` wins.
 
 ## References
 

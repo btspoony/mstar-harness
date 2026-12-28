@@ -23,8 +23,9 @@ Large: >=3 modules or independent subsystem; Medium: 1–2 modules, new API/page
 
 ## Verification Tier
 
-- **`mstar-core` default:** bounded single-issue / single-module low-risk fix → Goal Contract + locked failing contract test + fast read-only independent `verifier` → PM Acceptance; no mandatory blocking dual-seat QC.
-- **Expanded:** multi-task / cross-domain / high-risk / security-sensitive plans run `mstar review seats <assignment-file> --dual "<owner>: <reason>"` (both seats, even with `--pr-bot`); other/PR-bot-only flows follow seat rules (0 with `--pr-bot` + `risks: none`).
+- **Direct Contract:** Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`; zero mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md`.
+- **Coordination Ledger:** `N >= 2` writers, stacked iterations, or recovery only; records ownership, interfaces, merge order, Steering Memos, checkpoints.
+- **Strict Review-Once:** PR-bot repos: zero local static seats after writing; no local re-review of bot-fix deltas. No-bot/offline: one unified `code-reviewer` is optional.
 
 ## Dev Allocation Rules
 
@@ -32,7 +33,7 @@ UI/a11y/styling → `frontend-dev`; API/DB/business or default → `fullstack-de
 
 ## Dev Triangle Balance
 
-- **Parallel:** >=2 parallelizable backend/fullstack units use `fullstack-dev` + `fullstack-dev-2` (disjoint boundaries, worktree isolation); dependent work stays on one id.
+- **Parallel:** use `fullstack-dev` + `fullstack-dev-2` for independent backend work with disjoint worktrees; dependent work stays on one id.
 - **`frontend-dev`:** `visual` production or page/component/a11y/performance dependencies (trials are not production); UI-bearing fullstack splits `frontend-dev` UI + `fullstack-dev` API/domain.
 - **`fullstack-dev-2`:** >=2 parallelizable units, medium+ fullstack acceleration, or an overloaded track with another module.
 - **`single-stream`:** one write track from dependency, owner lock, module continuity or hotfix containment.
@@ -40,7 +41,7 @@ UI/a11y/styling → `frontend-dev`; API/DB/business or default → `fullstack-de
 ## Parallel Execution Rules
 
 - Tracks run in parallel once interfaces/boundaries are clear; multi-writer work needs branch + worktree isolation.
-- **SDD implement** (`Execution mode: sdd`, default multi-task): selected L2 task reviewer + L3 plan QC (expanded: `mstar review seats <assignment-file> --dual "<owner>: <reason>"`; other flows → `mstar-review-qc` § 分派时机). **Inline/hotfix**: single-seat QC; acceptance → `references/acceptance.md`.
+- **Activated SDD implement:** dispatch implementers by dependency/ownership. Do not add an L2/L3 static-review ladder; apply Strict Review-Once. **Inline/hotfix:** Direct Contract plus required safety; acceptance → `references/acceptance.md` only when lifecycle authority is active.
 
 ## Routing / allocation NEVER (PM)
 

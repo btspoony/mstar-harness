@@ -5,7 +5,7 @@ description: harness 路径约定：`{HARNESS_DIR}`/`{PLAN_DIR}`/`{SDD_DIR}`/`{A
 
 ## Load order（必读顺序）
 
-Lifecycle-independent (Layer 3 pure domain method). Load on demand from any identity or method resolving harness/corpus paths and `.mstarc`; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. Optional: `mstar-artifacts`, `mstar-collaboration`, `mstar-branch-worktree`, `mstar-review-qc`, `mstar-sdd`.
+Lifecycle-independent (Layer 3). Load for harness/corpus paths or `.mstarc`; read `mstar-harness-core` only for lifecycle/authorization conflict. Optional: `mstar-artifacts`, `mstar-collaboration`, `mstar-branch-worktree`, `mstar-audit`.
 
 ## Workflow
 
@@ -99,7 +99,7 @@ Plans are written to **`{PLAN_DIR}`** when persistent plan tracking is enabled. 
 
 ## 状态与权限（摘要）
 
-`Todo` | `InProgress` | `InReview` | `Blocked` | `Done` — **`Done` 仅 primary PM**。字段与 residual → **`mstar-artifacts`**；QC/PM Acceptance 门禁 → **`mstar-review-qc`**。
+`Todo` | `InProgress` | `InReview` | `Blocked` | `Done` — **`Done` 仅 primary PM**。字段与 residual → **`mstar-artifacts`**；Review-Once → **`mstar-audit`**；生命周期 acceptance → **`pm`**。
 
 ## 未启用 Plan 时
 

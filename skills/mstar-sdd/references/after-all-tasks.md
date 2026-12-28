@@ -2,10 +2,10 @@
 
 ## After all tasks
 
-1. Choose tier → `skills/pm/references/routing-and-dev-allocation.md` § Verification Tier. Bounded single-issue / single-module low-risk fix: `mstar-core` (Goal Contract + locked failing contract test + fast read-only independent `verifier`) → PM Acceptance, no mandatory blocking dual-seat QC. Multi-task/cross-domain/high-risk/security-sensitive plan: `mstar review seats <assignment-file> --dual "<owner>: <reason>"` runs both seats even with `--pr-bot`; other/PR-bot-only flows follow seat rules.
+1. Apply the Direct Contract: one bounded read-only `verifier` (default model) after implementation. Strict Review-Once gives PR-bot repositories zero local static seats after writing and prohibits local static re-review of bot-fix deltas after PR open; no-PR-bot/offline repositories may optionally run one unified `code-reviewer` (`mstar-audit/references/pr-review-operations.md`).
 2. Package code: run affected `typecheck`/`typecheck:src` (else `bunx tsc --noEmit`); build only if it runs tsc; record command/result.
-3. Expanded QC: dispatch **plan QC (L3)** with both seats; write `qc-consolidated.md` + main-plan summary (`mstar-review-qc/references/review-responsibility-boundaries.md`).
-4. QC findings → owned fixes + targeted re-review; unverified rounds count; round ≥2 attaches capped prior findings; non-convergence discloses open findings/disposition.
+3. Do not dispatch formal plan QC or dual seats. Record the verifier evidence and any optional unified review in the activated lifecycle bundle (`mstar-artifacts/references/plan-files-and-reports.md`).
+4. Author-owned fixes address findings. PR-bot fix deltas go back to the bot/CI; never start a local static re-review after PR open.
 5. Before acceptance/Done: `mstar verify status --workflow <id>`; resolve memos via `mstar verify resolve-memo`. Acceptance → `skills/pm/references/acceptance.md`; Done does not discharge delivery → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`.
-   - **Yellow:** absent/imperfect QC or acceptance reports and incomplete verification (`verification.incomplete`) → `recovery.warnings[]`.
+   - **Yellow:** absent/imperfect optional review or acceptance reports and incomplete verification (`verification.incomplete`) → `recovery.warnings[]`.
    - **Red:** an open, undisposed Steering Memo (`coordination.steering-unresolved`) refuses `plan done`.

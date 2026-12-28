@@ -7,7 +7,7 @@ description: "Iteration lifecycle semantics — direction lock, autonomous execu
 
 ## Load order
 
-Read `mstar-harness-core` first. Load only the current phase topic: paths → `mstar-conventions`; gates → `mstar-phase-gates`; implement → `mstar-sdd` + `mstar-dispatch-gates`; QC → `mstar-review-qc`; Git/worktree → `mstar-branch-worktree`; roadmap → `mstar-collaboration`; compound → `mstar-knowledge`; preflight → `references/command-shared-invariants.md`.
+Read `mstar-harness-core` first. Load only the current phase topic: paths → `mstar-conventions`; gates → `mstar-phase-gates`; implement → `mstar-sdd` + `mstar-dispatch-gates`; review → `mstar-audit` (Strict Review-Once); Git/worktree → `mstar-branch-worktree`; roadmap → `mstar-collaboration`; compound → `mstar-knowledge`; preflight → `references/command-shared-invariants.md`.
 
 ## Authority
 

@@ -34,7 +34,6 @@ export const TOPIC_SKILLS = [
   "mstar-phase-gates",
   "mstar-pr-loop",
   "mstar-prose",
-  "mstar-review-qc",
   "mstar-roles",
   "mstar-sdd",
   "mstar-skill-authoring",

@@ -174,7 +174,6 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-conventions", trigger: "paths" },
     { target: "mstar-artifacts", trigger: "harness-text" },
     { target: "mstar-branch-worktree", trigger: "harness-text" },
-    { target: "mstar-review-qc", trigger: "harness-text" },
     { target: "mstar-skill-authoring", trigger: "skill-authoring" },
     { target: "mstar-use-cli", trigger: "cli" },
     { target: "mstar-feedback", trigger: "feedback-export" },

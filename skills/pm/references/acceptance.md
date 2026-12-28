@@ -4,13 +4,13 @@ Extends `skills/pm/SKILL.md`; read before acceptance/`Done`. `pm` signs off; spe
 
 ## Evidence-first procedure
 
-1. Confirm route: bounded single-issue / single-module low-risk fixes use `mstar-core` (Goal Contract + locked failing contract test + fast read-only independent `verifier`) → PM Acceptance, no mandatory blocking dual-seat QC. Multi-task / cross-domain / high-risk / security-sensitive plans run `mstar review seats <assignment-file> --dual "<owner>: <reason>"` (both seats, even with `--pr-bot`); other/PR-bot-only flows follow seat rules. Tier → `references/routing-and-dev-allocation.md`. Report-only skips plan QC only without committed artifacts.
-2. Verify `plan_id`, `Review cwd`/`Worktree path`, `Working branch`, `Review range / Diff basis` against locked QC scope and checkout with text-identical fields; fix scope or integrate via coordinator, never switch tracks.
+1. Direct Contract is the default: Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`; zero mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md`. This report is for activated lifecycles only. Strict Review-Once: PR-bot repos have zero local static seats after writing and no local static re-review of bot-fix deltas after PR open; no-bot/offline repos may optionally run one unified `code-reviewer`. High-risk designs may take one pre-write challenge.
+2. Verify `plan_id`, `Review cwd`/`Worktree path`, `Working branch`, `Review range / Diff basis` against locked review scope and checkout with text-identical fields; fix scope or integrate via coordinator, never switch tracks.
 3. Read L1/verifier reports, SDD evidence, CI and prior acceptance/QA reports; verdicts are not runtime logs; scores or approval never satisfy an AC or replace missing/failed/stale observations.
 4. Map each required AC (goal -> AC -> task -> evidence) with revisions and coverage state/reason, never inferred. Reuse evidence with input identity (`scoped-check` per `mstar-sdd/references/file-handoffs.md`); surfaces/CP per `mstar-phase-gates/references/verification.md`; later HEADs invalidate only affected claims.
 5. Fill named gaps only under § Narrow acceptance-execution exception or return a bounded evidence task to its owning session; before `Done`/close run `mstar verify status --workflow <id> [--plan <id>]` and resolve memos via `mstar verify resolve-memo`. Incomplete verification soft-lands as `recovery.warnings` (`verification.incomplete`); preserve failures and mark unsupported ACs unverified.
-6. Findings cleanup/disposition → `mstar-artifacts/references/status-and-residuals.md`; `Approve with residuals`/open issues disclose severity, tracking, owner/target and blocker-defer status; close only with verified disposition; waivers keep `pm` + user/architect alignment; QC reviewers never close issues or mark Done.
-7. Land the report and AC mapping in the plan's `## PM Acceptance Summary`, then run completion with QC and route proof; Done does not discharge delivery.
+6. Findings cleanup/disposition → `mstar-artifacts/references/status-and-residuals.md`; `Approve with residuals`/open issues disclose severity, tracking, owner/target and blocker-defer status; close only with verified disposition; waivers keep `pm` + user/architect alignment; reviewers never close issues or mark Done.
+7. Land the report and AC mapping in the plan's `## PM Acceptance Summary`, then run completion with review and route proof; Done does not discharge delivery.
 
 ## Independent evidence
 
@@ -37,9 +37,9 @@ Required AC scope only: out-of-scope evidence (e.g. optional usage/counters) is 
 - Witnessed failure, review missing/truncated/cross-family/contaminated/unobservable, or `abstained` without human rating → retain failure/finding; unresolved coverage, never blind pass, `missing` stays unmet; human rating reads `human-rated` + reference, covering that dimension only.
 - Clean subset (`findings: []`) with required ACs unverified → not pass/Done; finish uncovered scope.
 
-## Report landing and durable summary
+## Report landing and durable summary (activated lifecycle only)
 
-Write `{SDD_DIR}/review/pm-acceptance.md` by default or same-directory basename (gate-named, not seat); retain raw report while active; keep per-AC evidence/result, applicability, coverage/gaps, reuse, issue dispositions and report pointer in the plan's `## PM Acceptance Summary` (`mstar-artifacts/references/plan-files-and-reports.md`). `mstar lint <report> --type acceptance --profile mstar` validates front matter (`completion.acceptance-advisory`).
+When a lifecycle/ledger is active, write `{SDD_DIR}/review/pm-acceptance.md`; retain raw evidence and per-AC result, applicability, gaps, reuse, issue dispositions and report pointer in the plan's `## PM Acceptance Summary` (`mstar-artifacts/references/plan-files-and-reports.md`). `mstar lint <report> --type acceptance --profile mstar` validates it. Direct Contract records equivalent evidence in its task/PR completion.
 
 Map honestly: `goal items`/`evidence type` from criterion row, `task(s)` from naming tasks, `evidence record`/`result` from the actual record (never prose); `applicability and gaps` names revisions, coverage state/reason, reviewer limit and gaps; `report-only` accepts the scoped specialist report under its completion policy.
 

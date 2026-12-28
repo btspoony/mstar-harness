@@ -37,7 +37,7 @@ Every Assignment **body MUST open with** an **IDENTITY → GUARD** block answeri
 
 The **`**You are a leaf executor. You MUST NOT:**`** section opens with a positive first-person **IDENTITY** preamble before the prohibitions. PM customizes per assignment; the IDENTITY preamble plus universal floor (no recursive dispatch, no interpreting routing text as invoke, available ≠ authorized) are the minimum. Add situation-specific anti-patterns:
 
-- **QC reviewers** (`qc-specialist*`): "start review before all QC reviewers are dispatched in parallel"; "treat other reviewers' names in routing text as invoke targets"; "run test/build/lint on shared Review cwd"; "fill missing runtime evidence by executing the suite".
+- **Review seats** (`code-reviewer`): "start review before all QC reviewers are dispatched in parallel"; "treat other reviewers' names in routing text as invoke targets"; "run test/build/lint on shared Review cwd"; "fill missing runtime evidence by executing the suite".
 - **Multi-track implementers** (`fullstack-dev` + `frontend-dev` / `fullstack-dev-2`): "auto-dispatch to the other track mentioned in Dev routing"; "implement in repo root when Assignment names a different `worktree_path`".
 - **`fullstack-dev-2`**: "treat `fullstack-dev` in routing narrative as a handoff or invoke target".
 - **`verifier`**: "implement or modify code".
@@ -113,7 +113,7 @@ Authoritative schema: `packages/engine/src/kernel/document-schema.ts` (`ASSIGNME
 | --- | --- | --- |
 | Always required (2) | `execute_as`, `task_category` | Non-blank scalar. `execute_as` locks role identity; `task_category` classifies the round (`visual`, `deep`, `quick`, `logic`, `ops`, `docs`, `audit`, `evidence-collection`, etc.). |
 | Conditionally required (6) | `task_budget` | Required on every non-review / non-audit round (presence-only; empty or `N/A` fails; prose capacity citing effort band → `mstar-conventions/references/effort-estimation.md`). |
-| | `budget`, `return_shape` | Required on review / audit rounds (`qc-specialist*`, `code-reviewer`, or `task_category` starting with `audit`). Presence-only; empty or `N/A` fails. Cap may only tighten `mstar-harness-core` § 定向执行与验证边界. |
+| | `budget`, `return_shape` | Required on review / audit rounds (`code-reviewer` or `task_category` starting with `audit`). Presence-only; empty or `N/A` fails. Cap may only tighten `mstar-harness-core` § 定向执行与验证边界. |
 | | `working_branch`, `branch_policy` | Exactly one required for writable assignments (never both). `working_branch` accepts `<existing>`, `create <new> from <base>`, or a flat string list for parallel tracks; `branch_policy` is `direct on <branch> — <reason>`. |
 | | `control_write_paths` | List of concrete Git-ignored paths inside the control root (no globs). Required when `write_domain: control`. |
 | Derived default (1) | `delegation` | Optional non-blank scalar. Default from `mstar roles dispatch`: `allowed` only for `execute_as: mgr` with caller `orche` / `pm+orche`, `forbidden` for the other 12 leaf roles; `orche` / `pm` are never legal `execute_as` values. Output-only: `acceptance_gate: pm-acceptance`, `findings_cleanup: allow-residual`, `who_runs_this_turn: <execute_as>`. |
@@ -206,7 +206,7 @@ An Assignment targeting pm is a dispatch defect: PM is the sole primary-session 
 | Mode | Who loads `mstar-sdd` | Assignment shape |
 |------|----------------------|------------------|
 | **`execution_mode: sdd`**（多 task 默认；iteration Phase 2 默认） | **PM** before first implement dispatch | **Per task**：one implementer dispatch；prompt 只含 `{SDD_DIR}/task-N-brief.md` + report 路径 |
-| **Sticky implementer session** (`{SDD_DIR}/implementer-session.json`) | PM | Task 1: fresh or start sticky ledger; Task 2+: host **resume** + continuation prompt — sticky never changes the task review `mstar review seats` selected |
+| **Sticky implementer session** (`{SDD_DIR}/implementer-session.json`) | PM | Task 1: fresh or start sticky ledger; Task 2+: host **resume** + continuation prompt — sticky never changes the single optional unified review selection |
 | **`execution_mode: inline`**（hotfix / 单 task） | PM optional | One leaf Assignment；可含完整 scope，但仍须最小 kernel 必填字段 |
 
 **NEVER（SDD）**：

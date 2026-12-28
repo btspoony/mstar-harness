@@ -213,11 +213,10 @@ function engineOf(c: EvalCase): "absent" | "advisory" | "blocking" | "unspecifie
   return "unspecified";
 }
 
-const ROUTES = ["pm", "dev", "qc", "audit", "close"] as const;
+const ROUTES = ["pm", "dev", "audit", "close"] as const;
 const ROUTE_ROLE_REF: Record<(typeof ROUTES)[number], string> = {
   pm: PM_SKILL_NODE,
   dev: "references/fullstack-dev-shared.md",
-  qc: "references/qc-specialist-shared.md",
   audit: "references/code-reviewer.md",
   close: PM_SKILL_NODE,
 };
@@ -229,18 +228,13 @@ const PM_ROLE_OWNED = [
 const ROLE_OWNED_UNDER_NONE: Record<(typeof ROUTES)[number], string[]> = {
   pm: PM_ROLE_OWNED,
   dev: [],
-  qc: [
-    "references/qc-specialist/reviewer-workflow.md",
-    "references/qc-specialist/reviewer-checklist.md",
-    "references/qc-specialist/report-template.md",
-  ],
-  audit: [],
+  audit: ["references/ops-engineer-checklist.md"],
   close: PM_ROLE_OWNED,
 };
 const DEFAULT_PRESET_MEMBERS: Record<(typeof ROUTES)[number], string[]> = {
   pm: ["mstar-dispatch-gates", "mstar-phase-gates", "mstar-conventions"],
   dev: ["mstar-coding-behavior", "mstar-dispatch-gates", "mstar-branch-worktree"],
-  qc: ["mstar-branch-worktree", "mstar-artifacts"],
+  review: ["mstar-branch-worktree", "mstar-artifacts"],
   audit: ["mstar-sdd", "mstar-audit", "mstar-conventions", "mstar-artifacts"],
   close: ["mstar-artifacts", "mstar-iteration"],
 };
@@ -266,7 +260,7 @@ describe("skill load closure", () => {
     }
     const refOf = (id: string) => mapping.find((m) => m.agentId === id)?.reference;
     expect(refOf("fullstack-dev")).toBe(refOf("fullstack-dev-2"));
-    expect(refOf("qc-specialist")).toBe(refOf("qc-specialist-2"));
+    expect(refOf("code-reviewer")).toBe("references/code-reviewer.md");
   });
 
   test("AC3 anchors: load-bearing blocks of the shared leaf block and hubs are present", () => {
@@ -282,7 +276,7 @@ describe("skill load closure", () => {
     expect(coreText.includes("## 状态机")).toBe(true);
   });
 
-  test("case route matrix: 5 routes x first/resume, none + default present, engine absent/advisory/blocking present", () => {
+  test("case route matrix: 4 routes x first/resume, none + default present, engine absent/advisory/blocking present", () => {
     expect(cases.length).toBe(30);
     for (const route of ROUTES) {
       const routeCases = cases.filter((c) => c.route === route);
@@ -303,7 +297,7 @@ describe("skill load closure", () => {
     }
   });
 
-  test("none closure: identity chain + role-owned PM/QC obligations reachable for every route", () => {
+  test("none closure: identity chain + role-owned PM/audit obligations reachable for every route", () => {
     for (const route of ROUTES) {
       const closure = closureOf(realGraph, ["SKILL.md", ROUTE_ROLE_REF[route]]);
       if (route === "pm" || route === "close") {
@@ -322,10 +316,10 @@ describe("skill load closure", () => {
   });
 
   test("A2 pin (C3 flipped): the none closure does NOT pass through mstar-harness-core — leaf boundary is none-coherent", () => {
-    const qcClosure = closureOf(realGraph, ["SKILL.md", ROUTE_ROLE_REF.qc]);
-    expect(qcClosure.has("../mstar-harness-core/SKILL.md")).toBe(false);
-    expect(qcClosure.has("references/_shared/leaf-executor-core.md")).toBe(true);
-    expect(qcClosure.has("references/qc-specialist/reviewer-checklist.md")).toBe(true);
+    const auditClosure = closureOf(realGraph, ["SKILL.md", ROUTE_ROLE_REF.audit]);
+    expect(auditClosure.has("../mstar-harness-core/SKILL.md")).toBe(false);
+    expect(auditClosure.has("references/_shared/leaf-executor-core.md")).toBe(true);
+    expect(auditClosure.has("references/ops-engineer-checklist.md")).toBe(true);
   });
 
   /**

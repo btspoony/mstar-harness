@@ -369,7 +369,6 @@
     {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-conventions","trigger":"paths","delegation":"forbidden"},
     {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-artifacts","trigger":"harness-text","delegation":"forbidden"},
     {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"harness-text","delegation":"forbidden"},
-    {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-review-qc","trigger":"harness-text","delegation":"forbidden"},
     {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-skill-authoring","trigger":"skill-authoring","delegation":"forbidden"},
     {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
     {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-feedback","trigger":"feedback-export","delegation":"forbidden"},

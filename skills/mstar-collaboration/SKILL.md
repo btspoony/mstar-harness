@@ -29,7 +29,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 
 ## Issue capture（collaboration lane）
 
-**本节是 capture duty 的唯一权威**：下方两段是 issue-store contract §6 的规范文本（逐字）；其余 skill（`mstar-artifacts` / `mstar-audit` / `mstar-review-qc` / `mstar-audit/references/pr-review.md` / `mstar-harness-core`）只做指针引用，**不复述**本契约。引文中的 §4 / §7 指该契约的「Lifecycle and closure authority」与「Migration, activation and retirement」两节。
+**本节是 capture duty 的唯一权威**：下方两段是 issue-store contract §6 的规范文本（逐字）；其余 skill（`mstar-artifacts` / `mstar-audit` / `mstar-audit/references/pr-review.md` / `mstar-harness-core`）只做指针引用，**不复述**本契约。引文中的 §4 / §7 指该契约的「Lifecycle and closure authority」与「Migration, activation and retirement」两节。
 
 > A confirmed finding becomes an issue in the collaboration lane (`collaboration.db`, or the bound provider under `remote`) at the moment it is confirmed — before, and independently of, any decision to plan it. Capture records **evidence** (source identity, location, observed behaviour, discovery time) and never a disposition; **disposition is a separate authorized act** per §4. A recurrence of a confirmed finding **appends an occurrence** to the existing issue — deduplication is by source identity + root cause, never by title — and never opens a second issue. Issues are plan-independent: they exist before, during and after any plan; only the closure authorities in §4 retire one.
 
@@ -86,4 +86,4 @@ Live capture and closure use § Issue capture and contract §4 closure authority
 - `references/linear-mirror.md` — 运行 GitHub/Linear `mstar issue-sync pending|apply|ingest`（marker 与可选 bundle 指针）或配置宿主 provider 工具时打开
 - `references/remote-provider.md` — 进入 `remote`（`linear | github`）只读观察缓存，运行 `remote status|bind|observe` 时打开
 - **`mstar-conventions`** — `{NOTES_DIR}` / `{WORKFLOW_DIR}` 路径符号、`.mstarc` 声明、gitignore 策略
-- **`mstar-review-qc`** — PM QC 编排与 findings 捕获 / QC gate（PM 同轮必读）
+- **`mstar-audit`** — Strict Review-Once；仅无 PR bot/离线仓库可选一轮统一 `code-reviewer`

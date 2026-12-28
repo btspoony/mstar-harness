@@ -4,14 +4,14 @@ Selected task review: spec compliance + code quality (`mstar-sdd`). Dispatched o
 
 ```
 Dispatch:
-  Role: code-reviewer                 # L2 SDD task reviewer; NOT qc-specialist*
+  Role: code-reviewer                 # optional unified review under Strict Review-Once
                                       # omp: agent = "code-reviewer" (when listed) or "reviewer"/"task" + C5b; Cursor: subagent_type = "generalPurpose" fallback → mstar-host C5
   Name: <CamelCaseId>                 # omp/Cursor name; Assignment = materialized normalized file at an absolute path (`mstar roles direct --assignment <file>`); inline text is not a selector input
   Prompt body:
     <SUBAGENT-STOP> Skip PM orchestration. Read-only review.</SUBAGENT-STOP>
 
     Review one task implementation: spec compliance first, then quality.
-    Task-scoped gate — later plan QC checks changed interfaces across tasks, reusing this report.
+    This is the single optional unified round, never an L2/L3 review ladder.
 
     ## What was requested
 
@@ -71,7 +71,7 @@ Dispatch:
     because coverage ended.
 
     Apply the default finding bar
-    (`mstar-review-qc/references/review-responsibility-boundaries.md` § Default finding bar):
+    (`mstar-audit/references/finding-format.md` § What disqualifies a finding):
     name a reachable normal-path trigger and the observable wrong outcome; extremely rare
     edge cases, theoretical race windows and hypothetical callers are advisory or omitted
     unless the Assignment explicitly requests edge-case/concurrency hardening.

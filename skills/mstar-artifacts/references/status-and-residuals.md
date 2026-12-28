@@ -61,19 +61,19 @@ Only these five, **lowercase English**:
 
 | `severity` | Meaning |
 | ---------- | ------- |
-| `critical` | **Unsafe to ship, reachable on the normal path in this change/merge** — correctness bug, security hole, data loss, or broken public contract whose unsafe outcome can be triggered there; merge-blocking. Maps to QC **Critical** findings. |
+| `critical` | **Unsafe to ship, reachable on the normal path in this change/merge** — correctness bug, security hole, data loss, or broken public contract whose unsafe outcome can be triggered there; merge-blocking. Maps to review **Critical** findings. |
 | `high` | Not blocking — a **concrete** unsafe-to-ship defect with narrow reach or already mitigated, **or significant tech debt**; never a theoretical or rare-edge candidate the default finding bar excludes. Fix, escalate, or open a residual with PM follow-up. |
 | `medium` | Should address this or next milestone; a substantive non-blocking normal-path issue, or another concrete non-blocking item; may be open residual. |
 | `low` | Small impact, cheap fix; may be open residual. |
 | `nit` | Informational, non-blocking findings. |
 
-Summary vs `mstar-review-qc`: unresolved **`critical`** → usually `Request Changes`; **`high`** often “fix or explicit decision before merge”; **`medium` / `low` / `nit`** may ship with residual tracking (final **Verdict** = PM consolidation).
+Summary vs unified review: unresolved **`critical`** → usually `Request Changes`; **`high`** often “fix or explicit decision before merge”; **`medium` / `low` / `nit`** may ship with residual tracking (final verdict belongs to the selected review round or activated acceptance owner).
 
-### 4. QC report section → JSON `severity`
+### 4. Review report section → JSON `severity`
 
-Grade by **what would happen if the finding is true**, never by how uncertain you are. Whether a finding blocks turns on whether its unsafe outcome is **reachable on the normal path in this change/merge** — the axis defined in §3 — and not on the report section (Critical / Warning / Suggestion) it was filed under; the filing is a routing hint, not a severity decision. Two classes reach `high` or above: (a) **unsafe to ship** — correctness, security, data loss, broken public contract → `critical` / `high` even at low confidence; (b) **significant tech debt** → `high`. Everything else stays below: documentation accuracy, citations/line numbers, naming, wording, and test polish are `low` / `nit` — including inside a normative document — **unless the defect would itself drive an unsafe outcome**, in which case it follows the same reachability axis. Reportability comes first: the default finding bar (`mstar-review-qc/references/review-responsibility-boundaries.md` § Default finding bar) excludes theoretical and rare-edge candidates before any band is assigned.
+Grade by **what would happen if the finding is true**, never by how uncertain you are. Whether a finding blocks turns on whether its unsafe outcome is **reachable on the normal path in this change/merge** — the axis defined in §3 — and not on the report section (Critical / Warning / Suggestion) it was filed under; the filing is a routing hint, not a severity decision. Two classes reach `high` or above: (a) **unsafe to ship** — correctness, security, data loss, broken public contract → `critical` / `high` even at low confidence; (b) **significant tech debt** → `high`. Everything else stays below: documentation accuracy, citations/line numbers, naming, wording, and test polish are `low` / `nit` — including inside a normative document — **unless the defect would itself drive an unsafe outcome**, in which case it follows the same reachability axis. Reportability comes first: the default finding bar (`mstar-audit/references/finding-format.md` § What disqualifies a finding) excludes theoretical and rare-edge candidates before any band is assigned.
 
-When capturing an issue from a QC report:
+When capturing an issue from a review report:
 
 | Report Findings section | JSON `severity` |
 | ----------------------- | --------------- |
@@ -85,9 +85,9 @@ When capturing an issue from a QC report:
 
 ### 5. Cross-chain vocabulary (one axis, five severity values)
 
-The blocking judgement is decided **once**, on the §3 axis, and reportability comes first: the default finding bar (`mstar-review-qc/references/review-responsibility-boundaries.md` § Default finding bar) excludes theoretical and rare-edge candidates before any band is assigned. Each chain's label set is a different projection of that one decision — map by **axis band**, never by label shape:
+The blocking judgement is decided **once**, on the §3 axis, and reportability comes first: the default finding bar (`mstar-audit/references/finding-format.md` § What disqualifies a finding) excludes theoretical and rare-edge candidates before any band is assigned. Each chain's label set is a different projection of that one decision — map by **axis band**, never by label shape:
 
-| Blocking judgement (§3 axis) | issue `severity` | PR-review merge class | plan-QC report section | L2 task review |
+| Blocking judgement (§3 axis) | issue `severity` | PR-review merge class | unified review report section | L2 task review |
 | ---------------------------- | ------------------- | ----------------- | ---------------------- | -------------- |
 | **Blocking** — unsafe outcome reachable on the normal path in this change/merge | `critical` | `must-fix` (implementation) · `may-fix` (tests / docs) | **Critical** | `Critical` |
 | High impact, non-blocking — concrete unsafe-to-ship defect with narrow reach or already mitigated, or significant tech debt (never a theoretical/rare-edge candidate) | `high` | `should-fix` (implementation) · `may-fix` (tests / docs) | **Warning** | `Important` |

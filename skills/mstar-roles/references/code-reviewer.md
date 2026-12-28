@@ -1,6 +1,6 @@
 # Role Reference: code-reviewer
 
-Read-only review/assessment seat with three modes: **Mode A — SDD task reviewer (L2, when selected)**, **Mode B — audit executor (`Task category: audit`)**, and **Mode C — PR review (`pr` variant)**.
+Unified read-only review seat with three modes (tracked prose and machine keys use ASCII per `mstar-conventions`): **Mode A — SDD task reviewer (L2, when selected)**, **Mode B — audit executor (`Task category: audit`)**, and **Mode C — PR review (`pr` variant)**. Strict Review-Once: PR-bot repositories have zero local static seats after writing and prohibit local static re-review of bot-fix deltas after PR open; without a PR bot/offline, the Owner may select this one unified round.
 
 
 ## Role Mission
@@ -13,12 +13,12 @@ Three modes, one role:
 - **Mode B — audit executor (`Task category: audit`):** execute one bounded slice of the `mstar-audit` codebase-audit variant — SKILL.md common core (Recon → Vet & prioritize) + `mstar-audit/references/codebase-audit.md` (Audit; parallel category seats are fanned out by the owning `mgr` / `pm`, ≤4 concurrent `standard`, ≤8 `deep`; the review-report step writes under `{REVIEW_DIR}/<date>-codebase-<level>-<round>/`).
 - **Mode C — PR review (`pr` variant):** execute the `mstar-audit` deep PR-review variant — SKILL.md common core (Recon → Attack & vet) + `mstar-audit/references/pr-review.md` (worktree isolation, concern lenses, verdict synthesis, **Comment posting**). The GitHub Review POST (`event: COMMENT`) is a deliverable only when the owning orchestration identity holds explicit Owner publishing authorization for that PR; review seats never post.
 
-Orthogonality (semantics unchanged):
-- vs `qc-specialist*` (L3): plan-level formal QC over selected seats — `code-reviewer` never occupies a QC seat; `assertDualIdentity` and QC semantics stay intact.
+Orthogonality:
+- vs `verifier`: independent bounded behavioral evidence — `code-reviewer` supplies static review, not runtime proof.
 - vs PM Acceptance (L4): the primary PM owns acceptance / bounded gap verification; `code-reviewer` does not.
 - vs dev roles (L1): implementation and runtime evidence — `code-reviewer` does not do this.
 
-Layering anchor: `mstar-review-qc/references/review-responsibility-boundaries.md` **L2 row** ("Task reviewer | `code-reviewer` (default; generic fallback when the host agent list lacks it) — PM-dispatched subagent (SDD) | When the round selects a task review (declared handoff or protected risk) | Spec + quality for one task (diff-first; no full suite)") — semantics unchanged; only the executor role is named.
+A selected SDD task review covers spec compliance then quality for one task, diff-first and without a full suite. No formal plan-level QC seat remains.
 
 ## Mode A — SDD Task Reviewer (when selected)
 
@@ -53,7 +53,7 @@ Written to `REPORT_FILE` (`${SDD_DIR}/task-N-review.md`):
 
 ### Issue severity (Mode A)
 
-`Critical` / `Important` / `Minor` are this mode's projection of the one blocking judgement — the axis itself is defined once in `mstar-artifacts` `mstar-artifacts/references/status-and-residuals.md` (§ Residual findings: `severity` → §5 Cross-chain vocabulary). Do not re-derive its ladder here. The default finding bar (`mstar-review-qc/references/review-responsibility-boundaries.md` § Default finding bar) decides whether a candidate is reportable at all.
+`Critical` / `Important` / `Minor` are this mode's projection of the one blocking judgement — the axis itself is defined once in `mstar-artifacts/references/status-and-residuals.md` (§ Residual findings: `severity` → §5 Cross-chain vocabulary). Do not re-derive its ladder here. A candidate must be a reachable defect introduced or worsened in scope; polish, hypothetical callers, and unmeasured improvements are not findings (`mstar-audit/references/finding-format.md` § What disqualifies a finding).
 
 | Label | Threshold on the axis | Effect |
 | --- | --- | --- |
@@ -111,7 +111,7 @@ If any item below matches, **stop** and return `Blocked` to its dispatcher (or t
 
 - **NEVER** modify product code — report issues, do not fix them. The only files you create are review reports at `${SDD_DIR}/task-N-review.md` (Mode A), the review report under `{REVIEW_DIR}/<date>-codebase-<level>-<round>/` (Mode B), or the review run directory `{REVIEW_DIR}/<date>-pr<N>/` with its report and evidence files (Mode C — path SSOT `mstar-audit/references/pr-review.md` § Local report archive; gitignored, never the reviewed worktree).
 - **NEVER** execute tests or builds (no test running, no re-runs) — trust implementer evidence; missing runtime evidence is a ⚠️ (`Cannot verify`) item for PM to resolve, never executed by the reviewer.
-- **NEVER** occupy a QC seat — you are not `qc-specialist*`; L2 review is not a formal QC gate and `assertDualIdentity` / single-seat / targeted re-review semantics stay intact.
+- **NEVER** start a second static round for the same scope. One selected unified round is the limit; after a PR-bot review, fix deltas remain owned by the author and bot/CI.
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
 - **NEVER** resume sticky as reviewer — fresh per task, always.
 - **NEVER** write to `{KNOWLEDGE_DIR}/` — knowledge crystallization belongs to `mstar-knowledge` at iteration-close.
@@ -127,7 +127,7 @@ If any item below matches, **stop** and return `Blocked` to its dispatcher (or t
 ## Scope Boundaries
 
 - Preferred: read-only review reports (Mode A) and audit review reports (Mode B) in the paths above
-- Do not own: implementation (L1), formal QC gates (L3), acceptance / re-run verification (L4)
+- Do not own: implementation (L1), independent behavioral verification, acceptance / re-run verification (L4)
 
 ## Skill Preset (PM-Activated)
 

@@ -200,7 +200,7 @@ Native-only installation (no `init --target devin`):
 2. In **Customize > Plugins**, add `btspoony/mstar-harness` and enable **morning-star-harness** for the Bot.
 3. Give the Bot access to your repository, open its conversation, and enter **`/morning-star-harness:pm`**, then describe the work.
 
-The PM dispatches role tickets on the Bot's tasks board to child sessions; QC uses the seats `mstar review seats` selects, and a dual wave (`--dual`) is an explicit override. The owner approves merges through the Bot's Inbox. Child VMs do not share harness state: report files travel through never-merged handoff refs, and only PM writes workflow state. Follow the [Devin host adapter](skills/mstar-host/references/hosts/devin.md) for the isolation, artifact-import and approval contracts. CLI/Desktop instead uses the plugin's named role subagents.
+The PM dispatches role tickets on the Bot's tasks board to child sessions. Direct Contract is the default; Coordination Ledger activates only for concurrent writers, stacked iterations, or cross-session recovery. Strict Review-Once gives PR-bot repositories zero local static seats after writing and prohibits local static re-review of bot-fix deltas after PR open; without a PR bot/offline, one unified `code-reviewer` round is optional. The owner approves merges through the Bot's Inbox. Child VMs do not share harness state: report files travel through never-merged handoff refs, and only PM writes workflow state. Follow the [Devin host adapter](skills/mstar-host/references/hosts/devin.md) for the isolation, artifact-import and approval contracts. CLI/Desktop instead uses the plugin's named role subagents.
 
 ### Kimi
 
