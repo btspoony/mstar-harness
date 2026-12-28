@@ -391,6 +391,10 @@ function extractCommandSubstitutions(command: string): string[] {
       quote = quote === '"' ? null : '"';
       continue;
     }
+    if (quote === null && ch === "#" && (i === 0 || /[\s;|&(){}]/.test(command[i - 1]))) {
+      while (i + 1 < command.length && command[i + 1] !== "\n") i += 1;
+      continue;
+    }
     if (ch === "`") {
       let buffer = "";
       let j = i + 1;
@@ -744,6 +748,17 @@ function parseSegments(
       if (name === "env") {
         envUsed = true;
         i += 1;
+        let expandedSplit = false;
+        const expandEnvSplit = (value: string, consumed: number): void => {
+          const quoteRest = (token: string): string => `'${token.replace(/'/g, `'\\''`)}'`;
+          const rest = tokens.slice(i + consumed).map(quoteRest);
+          const inner = [value, ...rest].filter((part) => part !== "").join(" ");
+          const baseCwds = dedupCwds([...frame.cwds, ...frame.orCarry]);
+          const nestedCwds = envChdirs.length > 0 ? applyDirOverrides(baseCwds, envChdirs) : baseCwds;
+          const nestedCwd = nestedCwds.find((entry) => entry.unresolved === undefined)?.resolved ?? initialCwd;
+          parsed.push(...parseSegments(inner, nestedCwd, curEnv));
+          expandedSplit = true;
+        };
         while (i < tokens.length && tokens[i].startsWith("-")) {
           const opt = tokens[i];
           if (opt === "--") {
@@ -777,13 +792,12 @@ function parseSegments(
             continue;
           }
           if (opt === "-S" || opt === "--split-string") {
-            const value = tokens[i + 1] ?? "";
-            tokens.splice(i, 2, ...splitShellWords(value));
-            continue;
+            expandEnvSplit(tokens[i + 1] ?? "", 2);
+            break;
           }
           if (opt.startsWith("--split-string=")) {
-            tokens.splice(i, 1, ...splitShellWords(opt.slice("--split-string=".length)));
-            continue;
+            expandEnvSplit(opt.slice("--split-string=".length), 1);
+            break;
           }
           if (ENV_VALUE_OPTS.has(opt)) {
             i += 2;
@@ -814,18 +828,20 @@ function parseSegments(
                 break;
               } else if (ch === "S") {
                 const rest = opt.slice(k + 1);
-                if (rest) {
-                  tokens.splice(i, 1, ...splitShellWords(rest));
-                } else {
-                  tokens.splice(i, 2, ...splitShellWords(tokens[i + 1] ?? ""));
-                }
+                if (rest) expandEnvSplit(rest, 1);
+                else expandEnvSplit(tokens[i + 1] ?? "", 2);
                 break;
               }
             }
+            if (expandedSplit) break;
             i += 1;
             continue;
           }
           i += 1;
+        }
+        if (expandedSplit) {
+          i = tokens.length;
+          continue;
         }
         while (i < tokens.length) {
           const match = ENV_ASSIGN_RE.exec(tokens[i]);
@@ -990,11 +1006,11 @@ function skipWrapperArgs(prog: string, tokens: string[], start: number): number 
       return i;
     }
     if (prog === "stdbuf") {
-      if (opt === "-i" || opt === "-o" || opt === "-e") {
+      if (opt === "-i" || opt === "-o" || opt === "-e" || opt === "--input" || opt === "--output" || opt === "--error") {
         i += 2;
         continue;
       }
-      if (/^-(i|o|e)|^--(input|output|error)/.test(opt)) {
+      if (/^--(input|output|error)=/.test(opt) || /^-(i|o|e).+/.test(opt)) {
         i += 1;
         continue;
       }
@@ -1014,11 +1030,27 @@ function extractShellCCommand(argv: string[]): string | null {
     if (token === "-c" || token === "--command") {
       return argv[i + 1] ?? null;
     }
-    if (/^-[A-Za-z]+$/.test(token) && token.includes("c")) {
-      const rest = token.slice(token.indexOf("c") + 1);
-      return rest || argv[i + 1] || null;
+    if (token === "-o" || token === "+o" || token === "-O" || token === "+O" || token === "--rcfile" || token === "--init-file") {
+      i += 1;
+      continue;
     }
-    if (!token.startsWith("-")) return null;
+    if (token.startsWith("--")) {
+      if (token.startsWith("--rcfile=") || token.startsWith("--init-file=")) continue;
+      return null;
+    }
+    if (/^[+-]/.test(token) && token.length > 1) {
+      const body = token.slice(1);
+      const cIndex = body.indexOf("c");
+      if (cIndex !== -1) {
+        const rest = body.slice(cIndex + 1);
+        if (rest === "") return argv[i + 1] ?? null;
+        if (/^[A-Za-z]+$/.test(rest) && i + 1 < argv.length) return argv[i + 1] ?? null;
+        return rest;
+      }
+      if (/[oO]$/.test(body)) i += 1;
+      continue;
+    }
+    return null;
   }
   return null;
 }

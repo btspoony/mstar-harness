@@ -6,18 +6,25 @@ const LINEAR_KEY = `lin_api_${"a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0"}`;
 const BEARER = "tok-9f8e7d6c5b4a3210";
 const USERINFO = "svc-user:s3cr3t-pass";
 
-const cases: ReadonlyArray<{ name: string; input: string; secrets: readonly string[] }> = [
+const sharedCases: ReadonlyArray<{ name: string; input: string; secrets: readonly string[] }> = [
   { name: "authorization bearer", input: `curl -H "Authorization: Bearer ${BEARER}" https://api.example.com`, secrets: [BEARER] },
-  { name: "bare bearer", input: `request failed Bearer ${BEARER}`, secrets: [BEARER] },
-  { name: "env assignments", input: `API_KEY=topsecret MY_TOKEN="a b" TOKEN="abc" PASSWORD='xyz'`, secrets: ["topsecret", "a b", "abc", "xyz"] },
+  { name: "quoted authorization bearer", input: `Authorization: Bearer "${BEARER}"`, secrets: [BEARER] },
+  { name: "single-quoted authorization bearer", input: `Authorization: Bearer '${BEARER}'`, secrets: [BEARER] },
   { name: "url userinfo", input: `https://${USERINFO}@example.com/hook`, secrets: [USERINFO] },
   { name: "linear api key", input: `found ${LINEAR_KEY} in logs`, secrets: [LINEAR_KEY] },
+];
+
+const diagnosticOnlyCases: ReadonlyArray<{ name: string; input: string; secrets: readonly string[] }> = [
+  { name: "bare bearer", input: `request failed Bearer ${BEARER}`, secrets: [BEARER] },
+  { name: "quoted bare bearer", input: `request failed Bearer "${BEARER}"`, secrets: [BEARER] },
+  { name: "short env assignments", input: `API_KEY=topsecret MY_TOKEN="a b" TOKEN="abc" PASSWORD='xyz'`, secrets: ["topsecret", "a b", "abc", "xyz"] },
+  { name: "lowercase and mixed-case assignments", input: `api_key=shortval token=abc123 password="xyz" myToken=short`, secrets: ["shortval", "abc123", "xyz", "short"] },
 ];
 
 const stripMarkers = (text: string): string => text.replace(/\[REDACTED[^\]]*\]/g, "");
 
 describe("redactVerificationSecrets", () => {
-  test.each(cases)("matches kernel redaction for %s without leaking raw secrets", ({ input, secrets }) => {
+  test.each(sharedCases)("matches kernel redaction for %s without leaking raw secrets", ({ input, secrets }) => {
     const unified = redactSecrets(input);
     const verification = redactVerificationSecrets(input);
     for (const secret of secrets) {
@@ -27,6 +34,18 @@ describe("redactVerificationSecrets", () => {
     expect(verification).toContain("[REDACTED]");
     expect(verification).not.toContain("[REDACTED ");
     expect(stripMarkers(verification)).toBe(stripMarkers(unified.text));
+  });
+
+  test.each(diagnosticOnlyCases)("restores verification redaction for %s without leaking raw secrets", ({ input, secrets }) => {
+    const verification = redactVerificationSecrets(input);
+    for (const secret of secrets) expect(verification).not.toContain(secret);
+    expect(verification).toContain("[REDACTED]");
+    expect(verification).not.toContain("[REDACTED ");
+  });
+
+  test("keeps prose mention of Bearer tokens outside shared redaction findings", () => {
+    const prose = "Bearer tokens must be redacted";
+    expect(redactSecrets(prose)).toEqual({ text: prose, findings: [] });
   });
 
   test("keeps surrounding diagnostic text while redacting credentials", () => {

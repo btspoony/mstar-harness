@@ -308,73 +308,6 @@ function parseStackBuiltinArgs(args) {
   }
   return { noCd, target, hasIndex };
 }
-function splitShellWords(input) {
-  const words = [];
-  let current = "";
-  let hasWord = false;
-  let quote = null;
-  for (let i = 0;i < input.length; i += 1) {
-    const ch = input[i];
-    if (quote === "'") {
-      if (ch === "'")
-        quote = null;
-      else
-        current += ch;
-      hasWord = true;
-      continue;
-    }
-    if (quote === '"') {
-      if (ch === "\\") {
-        const next = input[i + 1];
-        if (next === '"' || next === "\\" || next === "$" || next === "`") {
-          current += next;
-          i += 1;
-        } else if (next !== `
-`) {
-          current += ch;
-        }
-        hasWord = true;
-        continue;
-      }
-      if (ch === '"')
-        quote = null;
-      else
-        current += ch;
-      hasWord = true;
-      continue;
-    }
-    if (ch === "\\") {
-      const next = input[i + 1];
-      if (next !== undefined) {
-        if (next !== `
-`) {
-          current += next;
-          hasWord = true;
-        }
-        i += 1;
-      }
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      hasWord = true;
-      continue;
-    }
-    if (/\s/.test(ch)) {
-      if (hasWord) {
-        words.push(current);
-        current = "";
-        hasWord = false;
-      }
-      continue;
-    }
-    current += ch;
-    hasWord = true;
-  }
-  if (hasWord)
-    words.push(current);
-  return words;
-}
 function extractCommandSubstitutions(command) {
   const found = [];
   let quote = null;
@@ -395,6 +328,12 @@ function extractCommandSubstitutions(command) {
     }
     if (ch === '"') {
       quote = quote === '"' ? null : '"';
+      continue;
+    }
+    if (quote === null && ch === "#" && (i === 0 || /[\s;|&(){}]/.test(command[i - 1]))) {
+      while (i + 1 < command.length && command[i + 1] !== `
+`)
+        i += 1;
       continue;
     }
     if (ch === "`") {
@@ -754,6 +693,17 @@ function parseSegments(command, initialCwd, inheritedEnv) {
       if (name === "env") {
         envUsed = true;
         i += 1;
+        let expandedSplit = false;
+        const expandEnvSplit = (value, consumed) => {
+          const quoteRest = (token) => `'${token.replace(/'/g, `'\\''`)}'`;
+          const rest = tokens.slice(i + consumed).map(quoteRest);
+          const inner = [value, ...rest].filter((part) => part !== "").join(" ");
+          const baseCwds = dedupCwds([...frame.cwds, ...frame.orCarry]);
+          const nestedCwds = envChdirs.length > 0 ? applyDirOverrides(baseCwds, envChdirs) : baseCwds;
+          const nestedCwd = nestedCwds.find((entry) => entry.unresolved === undefined)?.resolved ?? initialCwd;
+          parsed.push(...parseSegments(inner, nestedCwd, curEnv));
+          expandedSplit = true;
+        };
         while (i < tokens.length && tokens[i].startsWith("-")) {
           const opt = tokens[i];
           if (opt === "--") {
@@ -789,13 +739,12 @@ function parseSegments(command, initialCwd, inheritedEnv) {
             continue;
           }
           if (opt === "-S" || opt === "--split-string") {
-            const value = tokens[i + 1] ?? "";
-            tokens.splice(i, 2, ...splitShellWords(value));
-            continue;
+            expandEnvSplit(tokens[i + 1] ?? "", 2);
+            break;
           }
           if (opt.startsWith("--split-string=")) {
-            tokens.splice(i, 1, ...splitShellWords(opt.slice("--split-string=".length)));
-            continue;
+            expandEnvSplit(opt.slice("--split-string=".length), 1);
+            break;
           }
           if (ENV_VALUE_OPTS.has(opt)) {
             i += 2;
@@ -827,18 +776,23 @@ function parseSegments(command, initialCwd, inheritedEnv) {
                 break;
               } else if (ch === "S") {
                 const rest = opt.slice(k + 1);
-                if (rest) {
-                  tokens.splice(i, 1, ...splitShellWords(rest));
-                } else {
-                  tokens.splice(i, 2, ...splitShellWords(tokens[i + 1] ?? ""));
-                }
+                if (rest)
+                  expandEnvSplit(rest, 1);
+                else
+                  expandEnvSplit(tokens[i + 1] ?? "", 2);
                 break;
               }
             }
+            if (expandedSplit)
+              break;
             i += 1;
             continue;
           }
           i += 1;
+        }
+        if (expandedSplit) {
+          i = tokens.length;
+          continue;
         }
         while (i < tokens.length) {
           const match = ENV_ASSIGN_RE.exec(tokens[i]);
@@ -1009,11 +963,11 @@ function skipWrapperArgs(prog, tokens, start) {
       return i;
     }
     if (prog === "stdbuf") {
-      if (opt === "-i" || opt === "-o" || opt === "-e") {
+      if (opt === "-i" || opt === "-o" || opt === "-e" || opt === "--input" || opt === "--output" || opt === "--error") {
         i += 2;
         continue;
       }
-      if (/^-(i|o|e)|^--(input|output|error)/.test(opt)) {
+      if (/^--(input|output|error)=/.test(opt) || /^-(i|o|e).+/.test(opt)) {
         i += 1;
         continue;
       }
@@ -1035,12 +989,31 @@ function extractShellCCommand(argv) {
     if (token === "-c" || token === "--command") {
       return argv[i + 1] ?? null;
     }
-    if (/^-[A-Za-z]+$/.test(token) && token.includes("c")) {
-      const rest = token.slice(token.indexOf("c") + 1);
-      return rest || argv[i + 1] || null;
+    if (token === "-o" || token === "+o" || token === "-O" || token === "+O" || token === "--rcfile" || token === "--init-file") {
+      i += 1;
+      continue;
     }
-    if (!token.startsWith("-"))
+    if (token.startsWith("--")) {
+      if (token.startsWith("--rcfile=") || token.startsWith("--init-file="))
+        continue;
       return null;
+    }
+    if (/^[+-]/.test(token) && token.length > 1) {
+      const body = token.slice(1);
+      const cIndex = body.indexOf("c");
+      if (cIndex !== -1) {
+        const rest = body.slice(cIndex + 1);
+        if (rest === "")
+          return argv[i + 1] ?? null;
+        if (/^[A-Za-z]+$/.test(rest) && i + 1 < argv.length)
+          return argv[i + 1] ?? null;
+        return rest;
+      }
+      if (/[oO]$/.test(body))
+        i += 1;
+      continue;
+    }
+    return null;
   }
   return null;
 }

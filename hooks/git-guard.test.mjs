@@ -773,6 +773,15 @@ describe("git-guard wrappers, recursive commands, substitutions, and publish man
   test.each([
     "env -S 'git push --force origin main'",
     "env --split-string='git push --force origin main'",
+    "env -S'git push --force origin main'",
+    'env -S"git push --force origin main"',
+    "env -iS 'git push --force origin main'",
+    "env -S 'git status; git push --force origin main'",
+    "env -S 'git status && git reset --hard'",
+    "env --split-string='git status; npm publish'",
+    "stdbuf --output L git push --force origin main",
+    "stdbuf --input L git reset --hard",
+    "stdbuf --error L git reset --hard",
     "eval \"git push --force\"",
     "exec git push --force origin main",
     "nohup git reset --hard",
@@ -792,6 +801,21 @@ describe("git-guard wrappers, recursive commands, substitutions, and publish man
     "zsh -c 'git push --force origin main'",
   ])("denies shell -c nested command %s", (command) => {
     expectDenied(command);
+  });
+
+  test.each([
+    "sh -c'git push --force origin main'",
+    "bash -c'git push --force origin main'",
+    "zsh -c'git push --force origin main'",
+    "bash -lc'git push --force origin main'",
+    "bash -lc 'git push --force origin main'",
+    "bash -o errexit -c 'git push --force origin main'",
+  ])("denies attached shell -c nested command %s", (command) => {
+    expectDenied(command);
+  });
+
+  test("preserves env prefix escapes across env -S expansion", () => {
+    expect(runGuard("MSTAR_ALLOW_PUBLISH=1 env -S 'pnpm publish'", { gitInit: false })).toEqual({});
   });
 
   test("denies sh -c commit on default branch", () => {
@@ -824,6 +848,12 @@ describe("git-guard wrappers, recursive commands, substitutions, and publish man
     "echo '$(git push --force)'",
     "echo '`git push --force`'",
     'echo "\\$(git push --force)"',
+    "# $(git push --force)",
+    "echo ok # `git push --force`",
+    "echo ok # $(git reset --hard)",
+    "env -S 'git status'",
+    "bash -lc 'git status'",
+    "bash -o errexit -c 'git status'",
     "echo ok | git status",
     "timeout 5 git status",
     "MSTAR_ALLOW_DESTRUCTIVE_GIT=1 timeout 5 git reset --hard",

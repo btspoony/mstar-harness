@@ -323,7 +323,7 @@ export async function takeVerifiedBackup(
   context: StoreContext,
   options: { out?: string; label?: string; reuseMatchingIdentity: boolean },
 ): Promise<BackupReceipt> {
-  if (options.label !== undefined) assertSafeBackupLabel(options.label);
+  if (options.out === undefined && options.label !== undefined) assertSafeBackupLabel(options.label);
   const dbPath = storeDbPath(context);
   const handle = await openStore(context, "write");
   try {

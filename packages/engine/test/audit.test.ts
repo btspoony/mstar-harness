@@ -792,16 +792,23 @@ describe("redactSecrets extended credential forms", () => {
     ]);
   });
 
-  test("redacts Authorization Bearer headers and bare Bearer tokens", () => {
+  test("redacts Authorization Bearer headers including quoted values", () => {
     const token = `tok-${"A1b2C3d4".repeat(4)}`;
-    const input = `Authorization: Bearer ${token}\nrequest failed Bearer ${token}`;
+    const input = `Authorization: Bearer ${token}\nAuthorization: Bearer "${token}"`;
     const result = redactSecrets(input, "log.txt");
     expect(result.text).not.toContain(token);
     expect(result.text).toContain(`Authorization: Bearer [REDACTED authorization-bearer@1 in log.txt]`);
-    expect(result.text).toContain(`request failed Bearer [REDACTED bearer-token@2 in log.txt]`);
+    expect(result.text).toContain(`Authorization: Bearer [REDACTED authorization-bearer@2 in log.txt]`);
     expect(result.findings).toEqual([
       { line: 1, type: "authorization-bearer" },
-      { line: 2, type: "bearer-token" },
+      { line: 2, type: "authorization-bearer" },
     ]);
+  });
+
+  test("does not flag prose or short assignment examples as secrets", () => {
+    const prose = "Bearer tokens must be redacted";
+    expect(redactSecrets(prose)).toEqual({ text: prose, findings: [] });
+    const short = "token=abc api_key=shortval";
+    expect(redactSecrets(short)).toEqual({ text: short, findings: [] });
   });
 });

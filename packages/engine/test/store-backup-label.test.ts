@@ -57,6 +57,17 @@ describe("store backup label validation", () => {
     expect(existsSync(out)).toBe(true);
   });
 
+  test("options.out ignores an invalid label because default naming is not used", async () => {
+    for (const label of ["", "../escape", "a/b"]) {
+      const context = await freshContext();
+      const out = join(context.harnessDir, "archived", "custom-label.db");
+      mkdirSync(join(context.harnessDir, "archived"), { recursive: true });
+      const receipt = await takeVerifiedBackup(context, { out, label, reuseMatchingIdentity: false });
+      expect(receipt.backupPath).toBe(out);
+      expect(existsSync(out)).toBe(true);
+    }
+  });
+
   const badLabels = ["", ".", "..", "../escape", "a/b", "a\\b", "C:evil", "/abs", "a\0b"];
 
   const backupsOf = (context: StoreContext) => join(context.harnessDir, "archived", "store-migration", "backups");

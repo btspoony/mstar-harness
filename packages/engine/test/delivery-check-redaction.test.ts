@@ -75,4 +75,71 @@ describe("deliveryTreeCheck diagnostic redaction", () => {
       expect(message).not.toContain(bearer);
     });
   }, { timeout: 30_000 });
+
+  test("a failed checkout redacts short lowercase assignments in git stderr", async () => {
+    await withRepo("delivery-redact-checkout-assign-", async ({ root, repo }) => {
+      const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "add" ]; then echo "fatal: api_key=shortval token=abc123" >&2; exit 1; fi`);
+      const result = await deliveryTreeCheck(input(repo, "true"), { gitPath });
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.checkout-failed"]);
+      const message = result.violations[0]!.message;
+      expect(message).not.toContain("shortval");
+      expect(message).not.toContain("abc123");
+    });
+  }, { timeout: 30_000 });
+
+  test("a repo probe failure redacts git stderr", async () => {
+    await withRepo("delivery-redact-repo-", async ({ root, repo }) => {
+      const bearer = "tok-repo-1a2b3c4d5e6f7a8b";
+      const gitPath = fakeGit(root, `if [ "$3" = "rev-parse" ] && [ "$4" = "--show-toplevel" ]; then echo "fatal: Authorization: Bearer ${bearer}" >&2; exit 1; fi`);
+      const result = await deliveryTreeCheck(input(repo, "true"), { gitPath });
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.repo-invalid"]);
+      const message = result.violations[0]!.message;
+      expect(message).toContain("[REDACTED");
+      expect(message).not.toContain(bearer);
+    });
+  }, { timeout: 30_000 });
+
+  test("a head probe failure redacts git stderr", async () => {
+    await withRepo("delivery-redact-head-", async ({ root, repo }) => {
+      const bearer = "tok-head-9f8e7d6c5b4a3210";
+      const gitPath = fakeGit(root, `if [ "$3" = "rev-parse" ] && [ "$4" = "--verify" ]; then echo "fatal: Authorization: Bearer ${bearer}" >&2; exit 1; fi`);
+      const result = await deliveryTreeCheck(input(repo, "true"), { gitPath });
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.head-invalid"]);
+      const message = result.violations[0]!.message;
+      expect(message).toContain("[REDACTED");
+      expect(message).not.toContain(bearer);
+    });
+  }, { timeout: 30_000 });
+
+  test("a cleanup failure redacts git stderr in its diagnostic", async () => {
+    await withRepo("delivery-redact-cleanup-", async ({ root, repo }) => {
+      const bearer = "tok-cleanup-6d5c4b3a2f1e0d9c";
+      const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then echo "fatal: Authorization: Bearer ${bearer}" >&2; exit 1; fi`);
+      const result = await deliveryTreeCheck(input(repo, "true"), { gitPath });
+      const cleanup = result.violations.find((entry) => entry.code === "worktree.delivery.cleanup-failed");
+      expect(cleanup).toBeDefined();
+      expect(cleanup!.message).toContain("[REDACTED");
+      expect(cleanup!.message).not.toContain(bearer);
+    });
+  }, { timeout: 30_000 });
+
+  test("a spawn error redacts the executable path in its diagnostic", async () => {
+    await withRepo("delivery-redact-spawn-", async ({ root, repo }) => {
+      const bearer = "tok-spawn-2c3d4e5f6a7b8c9d";
+      const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+      const dir = join(root, `Authorization: Bearer ${bearer}`);
+      mkdirSync(dir);
+      const gitPath = join(dir, "fake-git");
+      writeFileSync(
+        gitPath,
+        `#!/bin/sh\nREAL=${JSON.stringify(realGit)}\nif [ "$1" = "rev-parse" ] && [ "$2" = "--local-env-vars" ]; then rm -f "$0"; fi\nexec "$REAL" "$@"\n`,
+        { mode: 0o755 },
+      );
+      chmodSync(gitPath, 0o755);
+      const result = await deliveryTreeCheck(input(repo, "true"), { gitPath });
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.repo-invalid"]);
+      const message = result.violations[0]!.message;
+      expect(message).not.toContain(bearer);
+    });
+  }, { timeout: 30_000 });
 });

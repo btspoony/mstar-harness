@@ -12,7 +12,7 @@ import { fencedCodeTracker } from "../../kernel/document-frontmatter.js";
 import { withFileLockSync } from "../../kernel/file-lock.js";
 import { gitOutput } from "../../kernel/git-probe.js";
 import { assertSafePathComponent } from "../../kernel/path.js";
-import { redactSecrets } from "../../kernel/redaction.js";
+import { redactDiagnosticText } from "../../kernel/redaction.js";
 
 export const VERIFICATION_VERDICTS = [
   "on-track",
@@ -323,5 +323,5 @@ export function isPlaceholder(value: string): boolean {
 
 /** Redact bearer tokens, secret env assignments, and URL credentials from persisted verification text. */
 export function redactVerificationSecrets(text: string): string {
-  return redactSecrets(text).text.replace(/\[REDACTED[^\]]*\]/g, "[REDACTED]");
+  return redactDiagnosticText(text);
 }

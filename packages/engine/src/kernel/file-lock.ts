@@ -16,6 +16,8 @@ export type FileLockOptions = Readonly<{
   heldError: (path: string, owner: FileLockOwner | null) => Error;
   recoveryError: (path: string, holder: FileLockOwner | null) => Error;
   wait?: FileLockWait;
+  isProcessAlive?: (pid: number) => boolean;
+  readSnapshot?: (path: string) => FileLockSnapshot | null;
 }>;
 
 const LOCK_RECOVERY_SUFFIX = ".recover";
@@ -78,12 +80,12 @@ function lockProcessIsAlive(pid: number): boolean {
   }
 }
 
-export function isFileLockSnapshotStale(snapshot: FileLockSnapshot, now = Date.now()): boolean {
+export function isFileLockSnapshotStale(snapshot: FileLockSnapshot, now = Date.now(), isProcessAlive: (pid: number) => boolean = lockProcessIsAlive): boolean {
   if (snapshot.kind === "owner") {
-    return snapshot.owner.host === hostname() && !lockProcessIsAlive(snapshot.owner.pid);
+    return snapshot.owner.host === hostname() && !isProcessAlive(snapshot.owner.pid);
   }
   if (snapshot.kind === "legacy-pid") {
-    return !lockProcessIsAlive(snapshot.pid);
+    return !isProcessAlive(snapshot.pid);
   }
   return now - snapshot.mtimeMs > STALE_LOCK_MS;
 }
@@ -141,6 +143,13 @@ export function recoverStaleFileLock(path: string, observed: FileLockSnapshot, o
 function acquireFileLock(path: string, options: FileLockOptions, owner: FileLockOwner): void {
   const wait = options.wait;
   const maxAttempts = wait ? wait.maxAttempts : STALE_LOCK_ATTEMPTS;
+  const readSnapshot = options.readSnapshot ?? readFileLockSnapshot;
+  const isProcessAlive = options.isProcessAlive ?? lockProcessIsAlive;
+  const pause = (): void => {
+    if (!wait) return;
+    const delayMs = wait.minDelayMs + Math.floor(Math.random() * (wait.maxDelayMs - wait.minDelayMs + 1));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+  };
   for (let attempt = 1; ; attempt++) {
     try {
       writeFileSync(path, `${JSON.stringify(owner)}\n`, { flag: "wx", mode: 0o600 });
@@ -150,9 +159,13 @@ function acquireFileLock(path: string, options: FileLockOptions, owner: FileLock
         throw options.createError?.(path, error) ?? error;
       }
     }
-    const held = readFileLockSnapshot(path);
-    if (held === null) throw options.heldError(path, null);
-    const stale = isFileLockSnapshotStale(held);
+    const held = readSnapshot(path);
+    if (held === null) {
+      if (!wait || attempt >= maxAttempts) throw options.heldError(path, null);
+      pause();
+      continue;
+    }
+    const stale = isFileLockSnapshotStale(held, Date.now(), isProcessAlive);
     const heldOwner = held.kind === "owner" ? held.owner : null;
     if (stale && attempt < maxAttempts) {
       if (!recoverStaleFileLock(path, held, options)) {
@@ -161,8 +174,7 @@ function acquireFileLock(path: string, options: FileLockOptions, owner: FileLock
       continue;
     }
     if (stale || !wait || attempt >= maxAttempts) throw options.heldError(path, heldOwner);
-    const delayMs = wait.minDelayMs + Math.floor(Math.random() * (wait.maxDelayMs - wait.minDelayMs + 1));
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+    pause();
   }
 }
 

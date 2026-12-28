@@ -32,8 +32,7 @@ export const WHOLE_MATCH_PATTERNS: readonly { type: string; re: RegExp }[] = [
  * see skills/mstar-audit/SKILL.md
  */
 export const CONTEXT_MATCH_PATTERNS: readonly { type: string; re: RegExp }[] = [
-  { type: "authorization-bearer", re: /(?<=\bAuthorization\s*:\s*Bearer\s+)[^\s"']+/gi },
-  { type: "bearer-token", re: /(?<=\bBearer\s+)[^\s"']+/gi },
+  { type: "authorization-bearer", re: /(?<=\bAuthorization\s*:\s*Bearer\s+)("[^"\n]+"|'[^'\n]+'|[^\s"']{8,})/gi },
   { type: "url-userinfo", re: /(?<=[a-z][a-z0-9+.-]*:\/\/)[^@\s/]+(?=@)/gi },
 ];
 
@@ -53,9 +52,23 @@ export const VALUE_PATTERNS: readonly { typeOf: (key: string) => string; re: Reg
     typeOf: valueTypeOf,
     re: /(["']?)\b(password|passwd|api[_-]?key|access[_-]?token|auth[_-]?token|secret|token)\b(["']?)(\s*[:=]\s*)("[^"\n]{8,}"|'[^'\n]{8,}'|[A-Za-z0-9_./+\-=]{16,})/gi,
   },
+];
+
+/**
+ * Diagnostic-only patterns used by verification and delivery diagnostics: they
+ * keep the stricter legacy semantics (any short value, quoted bearer tokens,
+ * case-insensitive keys) without widening the shared audit/scan tables.
+ */
+export const DIAGNOSTIC_CONTEXT_PATTERNS: readonly { type: string; re: RegExp }[] = [
+  { type: "authorization-bearer", re: /(?<=\bAuthorization\s*:\s*Bearer\s+)("[^"\n]+"|'[^'\n]+'|[^\s"']+)/gi },
+  { type: "bearer-token", re: /(?<=\bBearer\s+)("[^"\n]+"|'[^'\n]+'|[^\s"']+)/gi },
+  { type: "url-userinfo", re: /(?<=[a-z][a-z0-9+.-]*:\/\/)[^@\s/]+(?=@)/gi },
+];
+
+export const DIAGNOSTIC_ASSIGNMENT_PATTERNS: readonly { typeOf: (key: string) => string; re: RegExp; preserveValueQuotes?: boolean }[] = [
   {
     typeOf: valueTypeOf,
-    re: /()(\b[A-Z0-9_]*(?:TOKEN|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD)\b)()(\s*=\s*)("[^"\n]*"|'[^'\n]*'|[^\s]+)/g,
+    re: /(\b[A-Za-z0-9_]*(?:TOKEN|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD))(\s*=\s*)("[^"\n]*"|'[^'\n]*'|[^\s]+)/gi,
     preserveValueQuotes: true,
   },
 ];
@@ -128,14 +141,31 @@ function lineStartOf(text: string, index: number): number {
  * `[REDACTED <type>@<line> in <file>]` marker (file omitted when `filePath`
  * is not provided).
  */
-export function redactSecrets(text: string, filePath?: string): RedactResult {
+type RedactSpan = { start: number; end: number; priority: number; text: string; type: string };
+
+function redactInternal(text: string, filePath: string | undefined, diagnostics: boolean): RedactResult {
   // simplify: single linear scan with bounded regex segments, upgrade: precompute per-pattern match tables if redaction profiling warrants it.
   const starts = buildLineStarts(text);
   const marker = (type: string, index: number) =>
     `[REDACTED ${type}@${lineAt(starts, index)}${filePath === undefined ? "" : ` in ${filePath}`}]`;
-
-  type RedactSpan = { start: number; end: number; priority: number; text: string; type: string };
   const spans: RedactSpan[] = [];
+  const pushValueSpans = (
+    patterns: readonly { typeOf: (key: string) => string; re: RegExp; preserveValueQuotes?: boolean }[],
+    valueGroup: number,
+    prefixGroups: readonly number[],
+  ): void => {
+    for (const pattern of patterns) {
+      for (const match of text.matchAll(pattern.re)) {
+        if (match.index === undefined) continue;
+        const type = pattern.typeOf(match[2]);
+        const value = match[valueGroup] ?? "";
+        const quoted = pattern.preserveValueQuotes === true && value.length >= 2 && (value[0] === '"' || value[0] === "'") && value.endsWith(value[0]!);
+        const prefix = prefixGroups.map((group) => match[group] ?? "").join("");
+        const replacement = `${prefix}${quoted ? value[0] : ""}${marker(type, match.index)}${quoted ? value[0] : ""}`;
+        spans.push({ start: match.index, end: match.index + match[0].length, priority: 1, text: replacement, type });
+      }
+    }
+  };
 
   for (const pattern of WHOLE_MATCH_PATTERNS) {
     for (const match of text.matchAll(pattern.re)) {
@@ -161,15 +191,21 @@ export function redactSecrets(text: string, filePath?: string): RedactResult {
       });
     }
   }
-  for (const pattern of VALUE_PATTERNS) {
-    for (const match of text.matchAll(pattern.re)) {
-      if (match.index === undefined) continue;
-      const type = pattern.typeOf(match[2]);
-      const value = match[5] ?? "";
-      const quoted = pattern.preserveValueQuotes === true && value.length >= 2 && (value[0] === '"' || value[0] === "'") && value.endsWith(value[0]!);
-      const replacement = `${match[1]}${match[2]}${match[3]}${match[4]}${quoted ? value[0] : ""}${marker(type, match.index)}${quoted ? value[0] : ""}`;
-      spans.push({ start: match.index, end: match.index + match[0].length, priority: 1, text: replacement, type });
+  pushValueSpans(VALUE_PATTERNS, 5, [1, 2, 3, 4]);
+  if (diagnostics) {
+    for (const pattern of DIAGNOSTIC_CONTEXT_PATTERNS) {
+      for (const match of text.matchAll(pattern.re)) {
+        if (match.index === undefined) continue;
+        spans.push({
+          start: match.index,
+          end: match.index + match[0].length,
+          priority: 0,
+          text: marker(pattern.type, match.index),
+          type: pattern.type,
+        });
+      }
     }
+    pushValueSpans(DIAGNOSTIC_ASSIGNMENT_PATTERNS, 3, [1, 2]);
   }
   for (const shape of CI_IAC_LEAK_SHAPES) {
     const lineScoped = new RegExp(shape.re.source, shape.re.ignoreCase ? "gim" : "gm");
@@ -220,4 +256,18 @@ export function redactSecrets(text: string, filePath?: string): RedactResult {
   out.push(text.slice(cursor));
   findings.sort((a, b) => a.line - b.line || a.type.localeCompare(b.type));
   return { text: out.join(""), findings };
+}
+
+/**
+ * Scan text for credential patterns and replace every occurrence with a
+ * `[REDACTED <type>@<line> in <file>]` marker (file omitted when `filePath`
+ * is not provided).
+ */
+export function redactSecrets(text: string, filePath?: string): RedactResult {
+  return redactInternal(text, filePath, false);
+}
+
+/** Unified diagnostic redaction entry: shared rules plus legacy verification semantics. */
+export function redactDiagnosticText(text: string, filePath?: string): string {
+  return redactInternal(text, filePath, true).text.replace(/\[REDACTED[^\]]*\]/g, "[REDACTED]");
 }

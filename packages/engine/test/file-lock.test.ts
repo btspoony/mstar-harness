@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -29,11 +29,15 @@ function ownerRecord(token: string, pid: number = process.pid, host: string = ho
   return `${JSON.stringify({ pid, host, startedAt: "2026-01-01T00:00:00.000Z", token })}\n`;
 }
 
-function testOptions(): FileLockOptions {
+const DEAD_PID = 424242;
+
+function testOptions(overrides: Partial<FileLockOptions> = {}): FileLockOptions {
   return {
     createError: (path, error) => new Error(`create ${path}: ${String(error)}`),
     heldError: (path, owner) => new Error(`held ${path}: ${owner?.token ?? "legacy"}`),
     recoveryError: (path, holder) => new Error(`recovery ${path}: ${holder?.token ?? "unknown"}`),
+    isProcessAlive: (pid) => pid === process.pid,
+    ...overrides,
   };
 }
 
@@ -45,7 +49,7 @@ describe("shared file-lock primitive", () => {
   test("concurrent stale recovery never deletes a replacement live lock", () => {
     const dir = makeLockDir("recover-race");
     const lockPath = join(dir, ".manifest.lock");
-    writeFileSync(lockPath, ownerRecord("stale-token", 999999), "utf8");
+    writeFileSync(lockPath, ownerRecord("stale-token", DEAD_PID), "utf8");
     const observed = readFileLockSnapshot(lockPath);
     expect(observed).not.toBeNull();
     expect(observed?.kind).toBe("owner");
@@ -59,11 +63,30 @@ describe("shared file-lock primitive", () => {
     expect(readFileSync(lockPath, "utf8")).toBe(ownerRecord("live-token"));
   });
 
+  test("two recoverers sharing one stale snapshot: only the slot holder deletes it and a replacement live lock survives", () => {
+    const dir = makeLockDir("recover-contention");
+    const lockPath = join(dir, ".manifest.lock");
+    const recoveryPath = `${lockPath}.recover`;
+    writeFileSync(lockPath, ownerRecord("stale-token", DEAD_PID), "utf8");
+    const observed = readFileLockSnapshot(lockPath);
+    expect(observed?.kind).toBe("owner");
+
+    writeFileSync(recoveryPath, ownerRecord("recoverer-a"), "utf8");
+    expect(recoverStaleFileLock(lockPath, observed!, testOptions())).toBe(false);
+    expect(readFileLockOwner(lockPath)?.token).toBe("stale-token");
+    expect(existsSync(recoveryPath)).toBe(true);
+
+    releaseFileLock(recoveryPath, "recoverer-a");
+    writeFileSync(lockPath, ownerRecord("live-token"), "utf8");
+    expect(recoverStaleFileLock(lockPath, observed!, testOptions())).toBe(true);
+    expect(readFileLockOwner(lockPath)?.token).toBe("live-token");
+  });
+
   test("a busy recovery slot preserves the stale lock and reports a recovery error", () => {
     const dir = makeLockDir("recover-slot");
     const lockPath = join(dir, "held.lock");
     const recoveryPath = `${lockPath}.recover`;
-    writeFileSync(lockPath, ownerRecord("stale-token", 999999), "utf8");
+    writeFileSync(lockPath, ownerRecord("stale-token", DEAD_PID), "utf8");
     writeFileSync(recoveryPath, ownerRecord("recoverer-token"), "utf8");
 
     expect(() => withFileLockSync(lockPath, testOptions(), () => "never")).toThrow(
@@ -71,6 +94,48 @@ describe("shared file-lock primitive", () => {
     );
     expect(existsSync(lockPath)).toBe(true);
     expect(existsSync(recoveryPath)).toBe(true);
+  });
+
+  test("bounded wait retries when a lock disappears before its snapshot can be read", () => {
+    const dir = makeLockDir("wait-vanish");
+    const lockPath = join(dir, ".manifest.lock");
+    writeFileSync(lockPath, ownerRecord("vanished-token"), "utf8");
+    let vanished = false;
+    const result = withFileLockSync(
+      lockPath,
+      testOptions({
+        wait: { maxAttempts: 3, minDelayMs: 1, maxDelayMs: 1 },
+        readSnapshot: (path) => {
+          if (!vanished) {
+            vanished = true;
+            rmSync(path, { force: true });
+            return null;
+          }
+          return readFileLockSnapshot(path);
+        },
+      }),
+      () => "acquired",
+    );
+    expect(result).toBe("acquired");
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  test("bounded wait reports the held error after maxAttempts when the lock stays unreadable", () => {
+    const dir = makeLockDir("wait-unreadable");
+    const lockPath = join(dir, ".manifest.lock");
+    mkdirSync(lockPath);
+    expect(() =>
+      withFileLockSync(lockPath, testOptions({ wait: { maxAttempts: 2, minDelayMs: 1, maxDelayMs: 1 } }), () => "never"),
+    ).toThrow(`held ${lockPath}: legacy`);
+    rmdirSync(lockPath);
+  });
+
+  test("without wait an unreadable lock refuses immediately", () => {
+    const dir = makeLockDir("nowait-unreadable");
+    const lockPath = join(dir, ".manifest.lock");
+    mkdirSync(lockPath);
+    expect(() => withFileLockSync(lockPath, testOptions(), () => "never")).toThrow(`held ${lockPath}: legacy`);
+    rmdirSync(lockPath);
   });
 
   test("non-owner release does not delete another owner's lock", () => {
@@ -89,7 +154,7 @@ describe("shared file-lock primitive", () => {
   test("legacy PID-only dead lock older than the stale threshold is cleaned", () => {
     const dir = makeLockDir("legacy");
     const lockPath = join(dir, ".locked-paths.lock");
-    writeFileSync(lockPath, "999999\n", "utf8");
+    writeFileSync(lockPath, `${DEAD_PID}\n`, "utf8");
     const oldTime = new Date(Date.now() - 60_000);
     utimesSync(lockPath, oldTime, oldTime);
 
