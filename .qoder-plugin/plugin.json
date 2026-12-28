@@ -10,7 +10,11 @@
   "homepage": "https://github.com/btspoony/mstar-harness",
   "repository": "https://github.com/btspoony/mstar-harness.git",
   "license": "MIT",
-  "keywords": ["qoder-plugin", "morning-star", "harness", "workflow"],
-  "hooks": "./.qoder-plugin/hooks.json",
-  "mcpServers": "./.qoder-plugin/mcp.json"
+  "keywords": [
+    "qoder-plugin",
+    "morning-star",
+    "harness",
+    "workflow"
+  ],
+  "hooks": "./.qoder-plugin/hooks.json"
 }

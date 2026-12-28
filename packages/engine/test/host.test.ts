@@ -178,8 +178,11 @@ describe("resolveSkillRoot", () => {
     expect(resolveSkillRoot("opencode", { skill: "drt", rel: "SKILL.md" })).toBe(
       "harness-skills/drt/SKILL.md",
     );
+    expect(resolveSkillRoot("opencode", { skill: "mstar-verification", rel: "references/shared/evidence-contract.md" })).toBe(
+      "harness-skills/mstar-verification/references/shared/evidence-contract.md",
+    );
     expect(resolveSkillRoot("opencode", { skill: "mstar-harness-core", rel: "references/entry-contract.md" })).toBe(
-      "harness-skills/mstar-harness-core/references/entry-contract.md",
+      "harness-skills-full/mstar-harness-core/references/entry-contract.md",
     );
     expect(resolveSkillRoot("opencode", { skill: "mstar-host", rel: "references/opencode.md" })).toBe(
       "harness-skills-full/mstar-host/references/opencode.md",
@@ -187,6 +190,10 @@ describe("resolveSkillRoot", () => {
     expect(resolveSkillRoot("opencode", { skill: "mstar-roles" })).toBe(
       "harness-skills-full/mstar-roles",
     );
+    for (const skill of ["orche", "pm", "pm-iteration", "mgr"]) {
+      expect(resolveSkillRoot("opencode", { skill })).toBe(`harness-skills-full/${skill}`);
+    }
+    expect(resolveSkillRoot("opencode", { skill: "custom-skill" })).toBe("harness-skills/custom-skill");
   });
 
   test("kimi, zcode, and stepcode resolve via the plugin mount ./skills/<name>/ root", () => {

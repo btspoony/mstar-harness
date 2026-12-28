@@ -14,6 +14,7 @@ import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
 import { readHarnessVersion, resolveProjectRoot } from "../utils";
 import { ensureAgyAgentFiles, retireAgyProductAgent, retireAgyQaAgent, retireAgyQc3Agent, retireAgyQcAgent } from "./agy-agent-files";
 import { ensureHostPresent } from "./host-presence";
+import { writeMcpServersFile } from "./mcp-config";
 import {
   HARNESS_REPO_PATH,
   PROJECT_COMMAND_NAMES,
@@ -121,6 +122,14 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
   notes.push(...retireAgyQc3Agent(path.join(agyAgentTargetDir(scope), "qc-specialist-3.md"), dryRun));
   notes.push(...retireAgyQcAgent(path.join(agyAgentTargetDir(scope), "qc-specialist.md"), dryRun));
   notes.push(...retireAgyQcAgent(path.join(agyAgentTargetDir(scope), "qc-specialist-2.md"), dryRun));
+  if (initFlags?.withMcp === true) {
+    writeMcpServersFile(
+      path.join(os.homedir(), ".gemini", "config", "mcp_config.json"),
+      expectedVersion,
+      initFlags.mcpProfile ?? "runtime",
+      { dryRun, notes },
+    );
+  }
 
   const pluginVersion = dryRun
     ? undefined

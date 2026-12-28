@@ -19,8 +19,7 @@
     "AGENTS.md",
     "INSTALL.md",
     "README.md",
-    "CHANGELOG.md",
-    "mcp.json"
+    "CHANGELOG.md"
   ],
   "scripts": {
     "bundle-assets": "bun run scripts/bundle-harness-assets.ts",

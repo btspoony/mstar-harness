@@ -11,8 +11,9 @@ export type SkillLevel = "core" | "full";
 
 export const SKILL_LEVELS = ["core", "full"] as const;
 
-/** Full-only `mstar-*` topic skills bundled in the CLI catalog. */
+/** Full-only skills bundled in the CLI catalog: orchestration entries plus topic skills. */
 export const TOPIC_SKILLS = [
+  "mgr",
   "mstar-artifacts",
   "mstar-audit",
   "mstar-blast-radius",
@@ -26,6 +27,7 @@ export const TOPIC_SKILLS = [
   "mstar-doc-corpus",
   "mstar-e2e",
   "mstar-feedback",
+  "mstar-harness-core",
   "mstar-host",
   "mstar-iteration",
   "mstar-knowledge",
@@ -40,6 +42,9 @@ export const TOPIC_SKILLS = [
   "mstar-solution-options",
   "mstar-use-cli",
   "mstar-wish",
+  "orche",
+  "pm",
+  "pm-iteration",
 ] as const;
 
 /** Complete bundled skill catalog reported by `mstar setup`. */
@@ -57,8 +62,9 @@ export function resolveSkillLevel(value: string | undefined): SkillLevel {
 
 /**
  * Deterministic sorted names exposed for `level`.
- * `full` exposes every supplied skill; `core` exposes the nine core entry
- * skills, every curated companion skill, and any non-`mstar-*` skill.
+ * `full` exposes every supplied skill; `core` exposes the core entry skills,
+ * curated companion skills, and custom non-`mstar-*` skills (the kernel
+ * predicate excludes full-only `mstar-*` topic and orchestrator skills).
  */
 export function exposedSkillNames(allSkillNames: readonly string[], level: SkillLevel): string[] {
   const exposed = new Set<string>();

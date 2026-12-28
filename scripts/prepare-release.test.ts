@@ -455,16 +455,15 @@ describe("marketplace manifest surfaces (nested version locator)", () => {
     const manifest = JSON.parse(readFileSync(new URL(".qoder-plugin/plugin.json", root), "utf8"));
     expect(manifest.version).toBe(rootVersion);
     expect(VERSION_SURFACES.some((surface) => surface.path === ".qoder-plugin/plugin.json")).toBe(true);
-    for (const component of [manifest.hooks, manifest.mcpServers]) {
-      expect(existsSync(new URL(component, root))).toBe(true);
-    }
+    expect(existsSync(new URL(manifest.hooks, root))).toBe(true);
+    expect(manifest.mcpServers).toBeUndefined();
   });
   test("Devin native manifest participates in release version alignment", () => {
     const manifest = JSON.parse(readFileSync(new URL(".devin-plugin/plugin.json", root), "utf8"));
     expect(manifest.version).toBe(rootVersion);
     expect(VERSION_SURFACES.some((surface) => surface.path === ".devin-plugin/plugin.json")).toBe(true);
     expect(manifest.skills).toBe(JSON.parse(readFileSync(new URL(".kimi-plugin/plugin.json", root), "utf8")).skills);
-    expect(manifest.mcpServers["morning-star"].args).toContain("mcp");
+    expect(manifest.mcpServers).toBeUndefined();
     expect(manifest.hooks).toBeUndefined();
   });
   test("all marketplace manifests are version surfaces located at plugins.0.version", () => {

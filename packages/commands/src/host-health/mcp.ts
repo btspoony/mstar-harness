@@ -102,20 +102,22 @@ function isNpxMstarLaunch(entry: unknown, expectedVersion?: string | null): bool
   return cli !== -1 && (!expectedVersion || argv[cli] === `@mstar-harness/cli@${expectedVersion}`) && argv[cli + 1] === "mcp";
 }
 
-function codexMstarServerPresent(content: string): boolean {
+function codexMstarServerState(content: string): "absent" | "valid" | "invalid" {
   const active = content.split("\n").filter((line) => !/^\s*#/.test(line)).join("\n");
   const table = /\[mcp_servers\.([A-Za-z0-9_-]+)\]([\s\S]*?)(?=\n\[|$)/g;
+  let present = false;
   for (const match of active.matchAll(table)) {
     if (match[1] !== "mstar") continue;
+    present = true;
     const body = stripTomlInlineComments(match[2] ?? "");
     const command = tomlString(body, "command");
     const args = tomlStringArray(body, "args");
     const argv = [command ?? "", ...args];
     if (argv[0] !== "npx") continue;
     const cli = argv.findIndex(isCliSpec);
-    if (cli !== -1 && argv.slice(cli + 1).includes("mcp")) return true;
+    if (cli !== -1 && argv.slice(cli + 1).includes("mcp")) return "valid";
   }
-  return false;
+  return present ? "invalid" : "absent";
 }
 
 function tomlString(body: string, key: string): string | null {
@@ -257,8 +259,8 @@ function diagnoseDshMcp(profileDir: string, runtimeFloor: string, runtimeError: 
       status: "unavailable",
       location: profileDir,
       ...runtimePrefix,
-      errors: withError([`MCP client configuration unavailable for dsh; the composed configuration has no mstar-mcp row (checked via \`dsh ${DSH_DUMP_FLAG}\`).`]),
-      notes: [],
+      errors: [],
+      notes: ["MCP is off by default for dsh (0 MCP tools); opt in with `mstar init --target dsh --with-mcp` (optional `--mcp-profile full`)."],
     };
   }
   if (/^\s+disabled:\s*true\s*$/m.test(rowBlock)) {
@@ -345,20 +347,18 @@ export function diagnoseMcpTarget(
   const configPath = options.configFilePath ?? path.join(configRoot, relativeConfig);
   const configDisplay = options.configFilePath ?? relativeConfig;
   const bundled = target === "omp" && !options.configFilePath ? options.ompPluginConfig : undefined;
+  const offByDefault = (): McpTargetHealth => ({
+    target,
+    status: "unavailable",
+    location: configPath,
+    runtimeFloor,
+    errors: [],
+    notes: [`MCP is off by default for ${target} (0 MCP tools); opt in with \`mstar init --target ${target} --with-mcp\` (optional \`--mcp-profile full\`).`],
+  });
 
   if (!fs.existsSync(configPath)) {
     if (bundled) return diagnoseMcpTarget(target, configRoot, runtime, { ...options, configFilePath: bundled });
-    return {
-      target,
-      status: "unavailable",
-      location: configPath,
-      runtimeFloor,
-      errors: [
-        `MCP configuration not found for ${target}; expected ${configDisplay}.`,
-        ...(runtimeError === null ? [] : [runtimeError]),
-      ],
-      notes: [],
-    };
+    return offByDefault();
   }
 
   const content = fs.readFileSync(configPath, "utf8");
@@ -379,65 +379,82 @@ export function diagnoseMcpTarget(
     // see packages/commands/test/mcp-health.test.ts
     if (!parseFailed && parsed === null) errors.push(`MCP config ${configDisplay} is not a JSON object.`);
     if (parsed !== null) {
-      const mcpConfig = format === "mcp" ? record(parsed.mcp) : null;
-      const nestedServers = mcpConfig === null ? null : record(mcpConfig.servers);
-      const serversValueIsLaunchEntry = nestedServers !== null && (
-        typeof nestedServers.command === "string"
-        || Array.isArray(nestedServers.command)
-        || Array.isArray(nestedServers.args)
-      );
-      const hasNestedV2Shape = target === "opencode"
-        && mcpConfig !== null
-        && Object.hasOwn(mcpConfig, "servers")
-        && !serversValueIsLaunchEntry;
-      // The pinned V2 schema allows only `timeout` and `servers` at the `mcp`
-      // level: a config mixing nested rows with legacy flat rows is rejected
-      // by OpenCode itself, so doctor must never report it aligned.
-      // see packages/cli/test/command-adapter.test.ts
-      const mixedMcpShapes = target === "opencode"
-        && hasNestedV2Shape
-        && Object.keys(mcpConfig!).some((key) => key !== "timeout" && key !== "servers");
-            if (mixedMcpShapes) {
-        const flatRows = Object.keys(mcpConfig!).filter((key) => key !== "timeout" && key !== "servers");
-        const flatList = flatRows.map((row) => `mcp.${row}`).join(", ");
-        errors.push(`MCP config ${configDisplay} mixes legacy flat MCP rows (${flatList}) with the V2 ` + "`mcp.servers`" + ' shape; OpenCode V2 rejects the mixed config. Move the rows into one dialect (or separate the generations across scopes).');
+      const rawServersRoot = format === "mcpServers" ? parsed.mcpServers : parsed.mcp;
+      if (rawServersRoot === undefined) {
+        if (bundled) return diagnoseMcpTarget(target, configRoot, runtime, { ...options, configFilePath: bundled });
+        return offByDefault();
       }
-      // A resolved V2 generation must see the nested V2 shape: OpenCode V2
-      // decodes the server only from `mcp.servers`, so a legacy flat
-      // `mcp.<server>` row can never be healthy under v2 even though the
-      // V1-tolerant fallback would read it as aligned.
-      // see packages/commands/test/opencode-v2-health.test.ts
-      const legacyFlatBlocked = options.requireNestedV2Shape === true
-        && target === "opencode"
-        && !hasNestedV2Shape;
-      const servers = legacyFlatBlocked
-        ? null
-        : format === "mcpServers"
-          ? parsed.mcpServers
-          : hasNestedV2Shape
-            ? mcpConfig!.servers
-            : mcpConfig;
-      if (legacyFlatBlocked) {
-        errors.push(`MCP config ${configDisplay} uses the legacy flat \`mcp.<server>\` shape; OpenCode V2 reads the server only from \`mcp.servers\`. Move the server rows under \`mcp.servers\` in this file, or run "${otherScopeInitCommand}" for the other scope's config file (init refuses to write mixed configs in this file by design).`);
+      const mcpConfig = format === "mcp" ? record(rawServersRoot) : null;
+      if (format === "mcp" && mcpConfig === null) {
+        errors.push(`MCP config ${configDisplay} has no valid server entries.`);
       } else {
-        const serverRecord = record(servers);
-        if (serverRecord === null) {
-          errors.push(`MCP config ${configDisplay} has no valid server entries.`);
+        const nestedServers = mcpConfig === null ? null : record(mcpConfig.servers);
+        const serversValueIsLaunchEntry = nestedServers !== null && (
+          typeof nestedServers.command === "string"
+          || Array.isArray(nestedServers.command)
+          || Array.isArray(nestedServers.args)
+        );
+        const hasNestedV2Shape = target === "opencode"
+          && mcpConfig !== null
+          && Object.hasOwn(mcpConfig, "servers")
+          && !serversValueIsLaunchEntry;
+        const flatRows = mcpConfig === null ? [] : Object.keys(mcpConfig).filter((key) => key !== "timeout" && key !== "servers");
+        // see packages/commands/test/mcp-health.test.ts
+        if (target === "opencode" && mcpConfig !== null && !Object.hasOwn(mcpConfig, "servers") && flatRows.length === 0) {
+          return offByDefault();
+        }
+        // The pinned V2 schema allows only `timeout` and `servers` at the `mcp`
+        // level: a config mixing nested rows with legacy flat rows is rejected
+        // by OpenCode itself, so doctor must never report it aligned.
+        // see packages/cli/test/command-adapter.test.ts
+        const mixedMcpShapes = target === "opencode" && hasNestedV2Shape && flatRows.length > 0;
+        if (mixedMcpShapes) {
+          const flatList = flatRows.map((row) => `mcp.${row}`).join(", ");
+          errors.push(`MCP config ${configDisplay} mixes legacy flat MCP rows (${flatList}) with the V2 ` + "`mcp.servers`" + ' shape; OpenCode V2 rejects the mixed config. Move the rows into one dialect (or separate the generations across scopes).');
+        }
+        // A resolved V2 generation must see the nested V2 shape: OpenCode V2
+        // decodes the server only from `mcp.servers`, so a legacy flat
+        // `mcp.<server>` row can never be healthy under v2 even though the
+        // V1-tolerant fallback would read it as aligned.
+        // see packages/commands/test/opencode-v2-health.test.ts
+        const legacyFlatBlocked = options.requireNestedV2Shape === true
+          && target === "opencode"
+          && !hasNestedV2Shape;
+        const servers = legacyFlatBlocked
+          ? null
+          : format === "mcpServers"
+            ? rawServersRoot
+            : hasNestedV2Shape
+              ? mcpConfig!.servers
+              : mcpConfig;
+        if (legacyFlatBlocked) {
+          errors.push(`MCP config ${configDisplay} uses the legacy flat \`mcp.<server>\` shape; OpenCode V2 reads the server only from \`mcp.servers\`. Move the server rows under \`mcp.servers\` in this file, or run "${otherScopeInitCommand}" for the other scope's config file (init refuses to write mixed configs in this file by design).`);
         } else {
-          const entries = Object.values(serverRecord);
-          if (bundled && !Object.hasOwn(serverRecord, "morning-star") && !Object.hasOwn(serverRecord, "mstar")
-            && !entries.some((entry) => isNpxMstarLaunch(entry))) {
-            return diagnoseMcpTarget(target, configRoot, runtime, { ...options, configFilePath: bundled });
-          }
-          if (!entries.some((entry) => isNpxMstarLaunch(entry, options.expectedCliVersion))) {
-            const spec = options.expectedCliVersion ? `@mstar-harness/cli@${options.expectedCliVersion}` : "@mstar-harness/cli";
-            errors.push(`MCP config ${configDisplay} has no mstar server entry launching \`npx -y ${spec} mcp\`. Update the launcher to use this command and restart ${target}.`);
+          const serverRecord = record(servers);
+          if (serverRecord === null) {
+            errors.push(`MCP config ${configDisplay} has no valid server entries.`);
+          } else {
+            const entries = Object.values(serverRecord);
+            const hasNamedMstar = Object.hasOwn(serverRecord, "morning-star") || Object.hasOwn(serverRecord, "mstar");
+            if (bundled && !hasNamedMstar && !entries.some((entry) => isNpxMstarLaunch(entry))) {
+              return diagnoseMcpTarget(target, configRoot, runtime, { ...options, configFilePath: bundled });
+            }
+            if (!entries.some((entry) => isNpxMstarLaunch(entry, options.expectedCliVersion))) {
+              if (!hasNamedMstar) {
+                if (errors.length === 0) return offByDefault();
+              } else {
+                const spec = options.expectedCliVersion ? `@mstar-harness/cli@${options.expectedCliVersion}` : "@mstar-harness/cli";
+                errors.push(`MCP config ${configDisplay} has no mstar server entry launching \`npx -y ${spec} mcp\`. Update the launcher to use this command and restart ${target}.`);
+              }
+            }
           }
         }
       }
     }
   } else if (format === "toml") {
-    if (!codexMstarServerPresent(content)) errors.push(`Codex config ${configDisplay} has no \`[mcp_servers.mstar]\` entry launching \`npx @mstar-harness/cli mcp\`.`);
+    const state = codexMstarServerState(content);
+    if (state === "absent") return offByDefault();
+    if (state === "invalid") errors.push(`Codex config ${configDisplay} has no \`[mcp_servers.mstar]\` entry launching \`npx @mstar-harness/cli mcp\`.`);
   }
 
   if (runtimeError !== null) errors.push(runtimeError);

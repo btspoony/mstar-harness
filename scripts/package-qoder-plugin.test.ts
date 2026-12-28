@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { parse } from "yaml";
 import { HOST_IDS } from "../packages/engine/src/kernel/host.ts";
 import { HOOK_ENTRIES } from "./build-zcode-hooks.ts";
-import { FOREIGN_HOST_NAME_RE, FOREIGN_HOST_REFERENCE_RE, FOREIGN_HOST_SENSITIVE_RE, hookFiles, isQoderSharedFile, packageQoderHooks, packageQoderPlugin, pinQoderMcp, qoderCapabilityProtocol, qoderEnforcementMatrix, qoderHostSkill, qoderRunOriginDisclosure, qoderSkillDocument } from "./package-qoder-plugin.ts";
+import { FOREIGN_HOST_NAME_RE, FOREIGN_HOST_REFERENCE_RE, FOREIGN_HOST_SENSITIVE_RE, hookFiles, isQoderSharedFile, packageQoderHooks, packageQoderPlugin, qoderCapabilityProtocol, qoderEnforcementMatrix, qoderHostSkill, qoderRunOriginDisclosure, qoderSkillDocument } from "./package-qoder-plugin.ts";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -39,11 +39,8 @@ describe("Qoder release package", () => {
       expect(runtime.name).toBe(project.name);
       expect(runtime.engines.node).toBe(engine.engines.node);
       expect(existsSync(join(unpacked, manifest.hooks))).toBe(true);
-      expect(existsSync(join(unpacked, manifest.mcpServers))).toBe(true);
-      const mcp = JSON.parse(readFileSync(join(unpacked, manifest.mcpServers), "utf8"));
-      expect(mcp.mcpServers["morning-star"].args).toContain("mcp");
-      expect(mcp.mcpServers["morning-star"].args).toContain("-y");
-      expect(mcp.mcpServers["morning-star"].args.includes(`@mstar-harness/cli@${manifest.version}`)).toBe(true);
+      expect(manifest.mcpServers).toBeUndefined();
+      expect(entries).not.toContain(".qoder-plugin/mcp.json");
       const hooks = JSON.parse(readFileSync(join(unpacked, manifest.hooks), "utf8"));
       for (const groups of Object.values(hooks.hooks) as Array<Array<{ hooks: Array<{ command: string }> }>>) {
         for (const hook of groups.flatMap((group) => group.hooks)) {
@@ -209,18 +206,6 @@ describe("Qoder release package", () => {
   test("rejects hooks whose source bundle is not packaged", () => {
     const source = JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: 'node "${QODER_PLUGIN_ROOT}/.qoder-plugin/hooks/unknown.mjs"' }] }] } });
     expect(() => packageQoderHooks(source)).toThrow(/supported shared bundle/);
-  });
-
-  test("pins prerelease MCP launches to the plugin version", () => {
-    const version = "1.2.3-alpha.4";
-    const config = JSON.stringify({ mcpServers: { "morning-star": { command: "npx", args: ["-y", "@mstar-harness/cli", "mcp"] } } });
-    const args = JSON.parse(pinQoderMcp(config, version)).mcpServers["morning-star"].args;
-    expect(args.includes(`@mstar-harness/cli@${version}`)).toBe(true);
-    expect(args).toContain("-y");
-    expect(args).toContain("mcp");
-    const repinned = JSON.parse(pinQoderMcp(JSON.stringify({ mcpServers: { "morning-star": { command: "npx", args: ["-y", "@mstar-harness/cli@0.0.1", "mcp"] } } }), version)).mcpServers["morning-star"].args;
-    expect(repinned).toEqual(["-y", `@mstar-harness/cli@${version}`, "mcp"]);
-    expect(() => pinQoderMcp(JSON.stringify({ mcpServers: {} }), version)).toThrow(/repair/);
   });
 
   test("refuses foreign host content in every projected skill", () => {

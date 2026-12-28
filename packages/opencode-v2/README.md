@@ -30,7 +30,7 @@ See [`INSTALL.md`](./INSTALL.md) for the full setup flow and the installer's wri
 
 | Path in package | Contents |
 |-----------------|----------|
-| `harness-skills/` | Default **core** tier registered at startup: the nine core `mstar` entry/high-signal skills (`orche`, `pm`, `pm-iteration`, `mgr`, `drt`, `mstar-prepare`, `mstar-verification`, `mstar-coding-behavior`, `mstar-harness-core`) plus all nine companion skills (`bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`) |
+| `harness-skills/` | Default **core** tier registered at startup: the four method-core skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `drt`) plus all nine companion skills (`bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`) |
 | `harness-skills-full/` | Explicit **full** tier: every remaining `mstar-*` topic skill, shipped in the package and readable by path; registered only when full selection is set |
 | `harness-agents/` | Role shells (`fullstack-dev`, `code-reviewer`, …); the single OpenCode-only primary overlay (`orchestrator`) is merged in at build |
 | `harness-commands/` | The 11 bundled commands — `/amazing-*` and `/codebase-*`; iteration is the `pm-iteration` skill entry; full set → `docs/commands.md` |
@@ -39,13 +39,13 @@ The plugin resolves **only paths inside this package** — never `process.cwd()/
 
 ## Skill tiers
 
-Default registration exposes the **core** tier from `harness-skills/`: the nine core `mstar` entry/high-signal skills plus all nine companion skills. Full-only `mstar-*` topic skills live in `harness-skills-full/` and stay readable by path without being registered.
+Default registration exposes the **core** tier from `harness-skills/`: the four method-core skills plus all nine companion skills. The orchestration entries (`orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`) and full-only `mstar-*` topic skills live in `harness-skills-full/` and stay readable by path without being registered.
 
 Select the full tier explicitly with `MSTAR_SKILL_LEVEL=full` in the OpenCode host environment (the plugin also accepts `MSTAR_SKILL_LEVEL=core` or unset for the core default); an invalid value fails closed naming `core` and `full`. `mstar init --target opencode --level full` prints the same hint because `opencode.json` has no skill-directory surface.
 
 ## Default agent and entries
 
-On registration the plugin selects `orchestrator` as the default agent when no explicit `default_agent` is configured in the project or global `opencode.json`. The bundled overlay is `orchestrator.md` (id `orchestrator`, `name: Orchestrator`, `mode: primary`, `instructions: "Use the orche skill."`), so the default entry loads the `orche` skill while keeping OpenCode's default system prompt.
+On registration the plugin selects `orchestrator` as the default agent when no explicit `default_agent` is configured in the project or global `opencode.json`. The bundled overlay is `orchestrator.md` (id `orchestrator`, `name: Orchestrator`, `mode: primary`, `instructions: "Use the orche skill."`), so in `--level full` the default entry loads the `orche` skill while keeping OpenCode's default system prompt; in the default `core` tier `orche` is not exposed, so invoke `drt` or another core skill, or set `MSTAR_SKILL_LEVEL=full`.
 
 Other entries use OpenCode's native `Build` agent with `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, and `/skill:drt`.
 
@@ -57,7 +57,7 @@ One `init` pass writes:
 
 - **`plugins`** — the canonical `@mstar-harness/opencode-v2@<version>` entry, appended after owned-slot dedupe. Owned slots are the V2 npm entries (string and `{package}` object forms); every other entry keeps its position and shape.
 - **`agents.<role>.model`** — only for model overrides you supplied (`--orche-model`, `--dev-models`, …): the plural `agents` key, other keys preserved; `--orche-model` writes `agents.orchestrator.model`.
-- **`mcp.servers["morning-star"]`** — the installer adds or refreshes the managed command `["npx","-y","@mstar-harness/cli@<version>","mcp"]` to match the selected release. It preserves custom launchers, unrelated servers and other `mcp` keys.
+- **`mcp.servers["morning-star"]`** — only with explicit `--with-mcp` (optional `--mcp-profile runtime|full`): the installer adds or refreshes the managed command `["npx","-y","@mstar-harness/cli@<version>","mcp"]` to match the selected release. Default installs write no `mcp` row (0 MCP tools) and preserve unrelated servers and other `mcp` keys.
 - **`$schema`** — preserved when present, never invented: the pinned schema tag publishes no V2 `$schema` id, so the installer writes none.
 
 Preservation guarantees: repeat initialization is idempotent; unrelated plugin entries — **including V2 `{package, options}` objects, not just strings** — keep their positions and shapes.
@@ -66,7 +66,7 @@ The retired `agents.project-manager.model` key is not auto-mapped: `mstar-harnes
 
 ## MCP server entry
 
-[`mcp.json`](./mcp.json) ships the matching reference row for OpenCode's `mcp.servers` config. The installer merges that row into `opencode.json` as described above — this package has no runtime config hook, so the installer write set is the delivery path. `mstar-harness doctor --target opencode` reports the result (`aligned`, `mismatch`, or `unavailable`).
+Default installs expose 0 MCP tools: this package ships no `mcp.json` launcher. Run `mstar init --target opencode --with-mcp [--mcp-profile runtime|full]` to merge the generated `mcp.servers["morning-star"]` row into `opencode.json` — this package has no runtime config hook, so the installer write set is the delivery path. `mstar-harness doctor --target opencode` reports the result (`aligned`, `mismatch`, or `unavailable`).
 
 ## Runtime gates: coverage and refusal
 

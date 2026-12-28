@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { HOOK_ENTRIES } from "./build-zcode-hooks.ts";
 import { hookFiles, isQoderSharedFile, packageQoderPlugin } from "./package-qoder-plugin.ts";
 import { sourceAgents as dshSourceAgents, sourceCommands as dshSourceCommands, sourceSkills as dshSourceSkills } from "../packages/dsh/scripts/bundle-harness-assets.ts";
+import { readBundlePatch } from "../packages/dsh/tests/bundle-patch.ts";
 import { sourceAgents as ocSourceAgents, sourceCommands as ocSourceCommands, sourceSkills as ocSourceSkills } from "../packages/opencode-v2/scripts/bundle-harness-assets.ts";
 
 const root = resolve(import.meta.dir, "..");
@@ -78,6 +79,29 @@ describe("cross-host packaging completeness", () => {
     }
   });
 
+  test("default host plugin packages expose zero MCP tools (no shipped mcp.json or mcpServers wiring)", () => {
+    const removedLaunchers = [
+      ".codex-plugin/mcp.json", ".cursor-plugin/mcp.json", ".kimi-plugin/mcp.json",
+      ".omp-plugin/mcp.json", ".qoder-plugin/mcp.json", ".zcode-plugin/mcp.json",
+      "mcp_config.json", "packages/omp/mcp.json", "packages/opencode-v2/mcp.json",
+    ];
+    for (const file of removedLaunchers) {
+      expect(existsSync(join(root, file))).toBe(false);
+    }
+    const manifests = [
+      ".qoder-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json",
+      ".kimi-plugin/plugin.json", ".zcode-plugin/plugin.json", ".devin-plugin/plugin.json",
+      ".omp-plugin/plugin.json", "step.plugin.json",
+    ];
+    for (const file of manifests) {
+      const manifest = JSON.parse(readFileSync(join(root, file), "utf8")) as Record<string, unknown>;
+      expect(manifest.mcpServers).toBeUndefined();
+    }
+    const dshRows = readBundlePatch().flatMap((op) => op.insert ?? []);
+    expect(dshRows.map((row) => row.id)).toEqual(["mstar"]);
+    expect(dshRows.some((row) => row.name === "@deepseek-ai/dsh-mcp-client")).toBe(false);
+  });
+
   test("packaged Qoder ZIP ships skills/orche/SKILL.md and every expected hook bundle", () => {
     const temp = mkdtempSync(join(tmpdir(), "mstar-packaging-complete-"));
     try {
@@ -86,6 +110,7 @@ describe("cross-host packaging completeness", () => {
         execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" }).split("\n").filter(Boolean),
       );
       expect(entries.has("skills/orche/SKILL.md")).toBe(true);
+      expect(entries.has(".qoder-plugin/mcp.json")).toBe(false);
       for (const file of expectedHooks) {
         expect(entries.has(`.qoder-plugin/hooks/${file}`)).toBe(true);
       }

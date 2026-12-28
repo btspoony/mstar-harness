@@ -3,6 +3,7 @@
  * see packages/cli/src/adapters/dsh.ts
  */
 import { describe, expect, test } from "bun:test";
+import { parse as parseYaml } from "yaml";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -449,15 +450,134 @@ describe("CLI init --target dsh (fake dsh on PATH)", () => {
 });
 
 describe("CLI doctor --target dsh (fake dsh on PATH)", () => {
-  test("both plugins mounted: DSH MCP is unavailable until Cordis config exists", { timeout: 30_000 }, () => {
+  const INIT_ARGS = ["init", "--target", "dsh", "--no-global-cli"];
+  test("both plugins mounted: DSH MCP is off by default and does not fail doctor", { timeout: 30_000 }, () => {
     withFakeDsh(DUMP_BOTH, (fake) => {
       seedProfileFallbacksPkg(fake.dshHome, dshFallbacksVersion());
       const result = runCli(["doctor", "--target", "dsh"], { env: fakePathEnv(fake) });
       const data = responseData(result);
-      expect(result.exitCode).toBe(1);
+      expect(result.exitCode).toBe(0);
       expect((data.mcpHealth as { status: string }).status).toBe("unavailable");
-      expect(data.errors).toEqual(expect.arrayContaining([expect.stringContaining("no mstar-mcp row")]));
-      expect(data.notes).toEqual(expect.arrayContaining([expect.stringContaining(`${MSTAR_ROW}: mounted`), expect.stringContaining(`${FALLBACKS_SPEC}: mounted`)]));
+      expect(data.notes).toEqual(expect.arrayContaining([
+        expect.stringContaining("off by default"),
+        expect.stringContaining(`${MSTAR_ROW}: mounted`),
+        expect.stringContaining(`${FALLBACKS_SPEC}: mounted`),
+      ]));
+    });
+  });
+
+  test("init --with-mcp --mcp-profile runtime writes the profile-layer mstar-mcp row", { timeout: 30_000 }, () => {
+    withFakeDsh(DUMP_EMPTY, (fake) => {
+      const result = runCli([...INIT_ARGS, "--with-mcp"], { env: fakePathEnv(fake) });
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain("MCP: enabled (profile runtime)");
+      const patch = readFileSync(join(fake.dshHome, "profiles", "web", "cordis.patch.yml"), "utf8");
+      expect(patch).toContain("id: mstar-mcp");
+      expect(patch).toContain("@mstar-harness/cli@");
+      expect(patch).toContain("--trust-caller-session-id");
+      expect(patch).not.toContain("--profile");
+    });
+  });
+
+  test("init --with-mcp --mcp-profile full writes the full MCP profile tail", { timeout: 30_000 }, () => {
+    withFakeDsh(DUMP_EMPTY, (fake) => {
+      const result = runCli([...INIT_ARGS, "--with-mcp", "--mcp-profile", "full"], { env: fakePathEnv(fake) });
+      expect(result.exitCode).toBe(0);
+      const patch = readFileSync(join(fake.dshHome, "profiles", "web", "cordis.patch.yml"), "utf8");
+      expect(patch).toContain('"mcp","--profile","full"');
+    });
+  });
+
+  test("repeated init --with-mcp updates the existing mstar-mcp row in place instead of appending", { timeout: 30_000 }, () => {
+    withFakeDsh(DUMP_EMPTY, (fake) => {
+      expect(runCli([...INIT_ARGS, "--with-mcp", "--mcp-profile", "full"], { env: fakePathEnv(fake) }).exitCode).toBe(0);
+      expect(runCli([...INIT_ARGS, "--with-mcp"], { env: fakePathEnv(fake) }).exitCode).toBe(0);
+      const patch = readFileSync(join(fake.dshHome, "profiles", "web", "cordis.patch.yml"), "utf8");
+      expect(patch.match(/-\s+id:\s*mstar-mcp/g)).toHaveLength(1);
+      expect(patch.match(/-\s+insert:/g)).toHaveLength(1);
+      expect(patch).not.toContain("--profile");
+    });
+  });
+
+  test("re-init over same-indent block-list args, blank lines, and nested same-named keys yields valid YAML", { timeout: 30_000 }, () => {
+    withFakeDsh(DUMP_EMPTY, (fake) => {
+      const patchPath = join(fake.dshHome, "profiles", "web", "cordis.patch.yml");
+      mkdirSync(join(fake.dshHome, "profiles", "web"), { recursive: true });
+      const customized = [
+        "- insert:",
+        "    - id: mstar-mcp",
+        "      when: session.starts",
+        "      name: '@deepseek-ai/dsh-mcp-client'",
+        "      config:",
+        "        serverName: mstar",
+        "        transport: stdio",
+        "        args:",
+        "        - -y",
+        "        - '@mstar-harness/cli'",
+        "",
+        "        - mcp",
+        "        timeout: 30",
+        "        env:",
+        "          command: keep-me",
+        "          args:",
+        "            - keep",
+        "        when: nested",
+        "",
+      ].join("\n");
+      writeFileSync(patchPath, customized, "utf8");
+      expect(runCli([...INIT_ARGS, "--with-mcp"], { env: fakePathEnv(fake) }).exitCode).toBe(0);
+      const once = readFileSync(patchPath, "utf8");
+      const parsed = parseYaml(once) as { insert: { id?: string; when?: string; config?: Record<string, unknown> }[] }[];
+      const row = parsed[0]!.insert.find((entry) => entry.id === "mstar-mcp");
+      expect(row).toBeDefined();
+      const config = row!.config!;
+      expect(row.when).toBe("session.starts");
+      expect(config.timeout).toBe(30);
+      expect(config.env).toEqual({ command: "keep-me", args: ["keep"] });
+      expect(config.when).toBe("nested");
+      expect(config.command).toBe("npx");
+      expect(config.args).toEqual(["-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", "--trust-caller-session-id"]);
+      expect(config.serverName).toBe("mstar");
+      expect(config.transport).toBe("stdio");
+      expect(once.match(/args:/g)).toHaveLength(2);
+      expect(once).not.toMatch(/^\s*-\s+-y$/m);
+      expect(once).not.toMatch(/^\s*-\s+mcp$/m);
+      expect(runCli([...INIT_ARGS, "--with-mcp"], { env: fakePathEnv(fake) }).exitCode).toBe(0);
+      expect(readFileSync(patchPath, "utf8")).toBe(once);
+    });
+  });
+
+  test("re-init preserves operator-added mstar-mcp keys while updating managed args", { timeout: 30_000 }, () => {
+    withFakeDsh(DUMP_EMPTY, (fake) => {
+      const patchPath = join(fake.dshHome, "profiles", "web", "cordis.patch.yml");
+      mkdirSync(join(fake.dshHome, "profiles", "web"), { recursive: true });
+      const customized = [
+        "- insert:",
+        "    - id: mstar-mcp",
+        "      when: session.starts",
+        "      name: '@deepseek-ai/dsh-mcp-client'",
+        "      config:",
+        "        serverName: mstar",
+        "        transport: stdio",
+        "        command: npx",
+        '        args: ["stale","--profile","full"]',
+        "        timeout: 30",
+        "        env:",
+        "          MSTAR_DEBUG: '1'",
+        "",
+      ].join("\n");
+      writeFileSync(patchPath, customized, "utf8");
+      expect(runCli([...INIT_ARGS, "--with-mcp"], { env: fakePathEnv(fake) }).exitCode).toBe(0);
+      const once = readFileSync(patchPath, "utf8");
+      expect(once).toContain("when: session.starts");
+      expect(once).toContain("timeout: 30");
+      expect(once).toContain("env:");
+      expect(once).toContain("MSTAR_DEBUG: '1'");
+      expect(once).toContain(`args: ${JSON.stringify(["-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", "--trust-caller-session-id"])}`);
+      expect(once).not.toContain("--profile");
+      expect(once.match(/-\s+id:\s*mstar-mcp/g)).toHaveLength(1);
+      expect(runCli([...INIT_ARGS, "--with-mcp"], { env: fakePathEnv(fake) }).exitCode).toBe(0);
+      expect(readFileSync(patchPath, "utf8")).toBe(once);
     });
   });
 

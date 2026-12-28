@@ -5,7 +5,7 @@ description: "Use when an operator asks how Morning Star works, which entry or s
 
 # Morning Star Manual (`mstar-man`)
 
-State-aware, read-only manual and entry router for Morning Star 6.0. Routes questions to the owning skill, doc, or CLI/MCP contract with at most one copy-ready prompt.
+State-aware, read-only manual and entry router for Morning Star. Routes questions to the owning skill, doc, or CLI/MCP contract with at most one copy-ready prompt.
 
 ## Load Order
 

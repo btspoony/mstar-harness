@@ -12,16 +12,16 @@
 # cwd-anchored default is needed. An absolute `bundledSkillDir` override in
 # the profile layer still wins when a deployment wants a different mirror.
 #
-# The `mstar-mcp` row launches the host-neutral MCP server
-# (`npx -y @mstar-harness/cli@<version> mcp`, stdio) through Cordis's `mcp-client` bridge.
-# It requires that bridge package in the profile's dependencies
-# (`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`); app-boot
-# tolerates the row failing to load without it, in which case no mstar MCP
-# tools appear and `mstar-harness doctor --target dsh` reports the mismatch.
+# Default installs expose 0 MCP tools: this bundle ships NO `mstar-mcp` row.
+# `mstar init --target dsh --with-mcp [--mcp-profile runtime|full]` writes the
+# profile-layer `mstar-mcp` row (`@deepseek-ai/dsh-mcp-client`, stdio launch of
+# `npx -y @mstar-harness/cli mcp`) into `$DSH_HOME/profiles/web/cordis.patch.yml`
+# when the operator opts in. The bridge package must then resolve from the
+# profile's dependencies (`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`).
 #
-# Shared-only contract: this ONE row is the whole MCP channel for the host.
-# The plugin registers no MCP client of its own — a per-agent MCP instance
-# could not be given per-call arguments (`PreToolDecision` has no
+# Shared-only contract when opted in: that ONE row is the whole MCP channel for
+# the host. The plugin registers no MCP client of its own — a per-agent MCP
+# instance could not be given per-call arguments (`PreToolDecision` has no
 # argument-rewrite arm), so it would buy nothing but one Node process per
 # agent. Everything a caller needs is on this connection.
 #
@@ -66,10 +66,3 @@
     - id: mstar
       name: '@mstar-harness/dsh'
       config: {}
-    - id: mstar-mcp
-      name: '@deepseek-ai/dsh-mcp-client'
-      config:
-        serverName: mstar
-        transport: stdio
-        command: npx
-        args: ['-y', '@mstar-harness/cli@7.0.0-rc.2', 'mcp', '--trust-caller-session-id']

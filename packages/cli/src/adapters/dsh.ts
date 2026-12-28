@@ -12,10 +12,13 @@ import {
   parseDshLoaderEntries,
   resolveDshProfileDir,
 } from "@mstar-harness/commands/lazy";
+import fs from "node:fs";
+import path from "node:path";
 import { runCliCommand } from "../exec";
 import { fullSkillLevelNote } from "../setup/skill-tiers";
 import { readHarnessVersion } from "../utils";
-import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
+import type { AgentAdapter, InstallInitFlags, McpProfile, Scope } from "../types";
+import { mcpLauncherArgs } from "./mcp-config";
 
 
 // see docs/knowledge/tooling-decisions/dsh-cli-install-surface-orchestration.md
@@ -48,6 +51,129 @@ const DSH_ALLOW_VERSION_RE = /dsh\s+plugin\s+--profile\s+\S+\s+allow-version\s+[
 const DSH_VERSION_FLAG_RE = /--dsh-version\s+([^\s"'`,]+)/;
 const DSH_INCOMPATIBLE_PHRASE_RE = /incompatible with dsh\s+([^\s:,.]+)/i;
 
+function dshMcpRowLines(indent: string, args: string[]): string[] {
+  return [
+    `${indent}- id: mstar-mcp`,
+    `${indent}  name: '@deepseek-ai/dsh-mcp-client'`,
+    `${indent}  config:`,
+    `${indent}    serverName: mstar`,
+    `${indent}    transport: stdio`,
+    `${indent}    command: npx`,
+    `${indent}    args: ${JSON.stringify(args)}`,
+  ];
+}
+
+const lineIndent = (line: string): number => /^(\s*)/.exec(line)![1]!.length;
+
+function updateDshMcpRow(block: string[], indent: string, args: string[]): string[] {
+  const next = [...block];
+  const configIndent = `${indent}  config:`;
+  const managed: Record<string, string> = {
+    serverName: "mstar",
+    transport: "stdio",
+    command: "npx",
+    args: JSON.stringify(args),
+  };
+  const configIndex = next.findIndex((line) => {
+    if (!line.startsWith(configIndent)) return false;
+    const rest = line.slice(configIndent.length).trim();
+    return rest === "" || rest === "{}";
+  });
+  if (configIndex === -1) {
+    next.push(
+      configIndent,
+      `${indent}    serverName: mstar`,
+      `${indent}    transport: stdio`,
+      `${indent}    command: npx`,
+      `${indent}    args: ${JSON.stringify(args)}`,
+    );
+    return next;
+  }
+  next[configIndex] = configIndent;
+  const configIndentLen = lineIndent(configIndent);
+  // see packages/cli/test/dsh-adapter.test.ts
+  let configEnd = configIndex + 1;
+  for (let scan = configIndex + 1; scan < next.length; scan += 1) {
+    const line = next[scan]!;
+    if (line.trim() !== "" && lineIndent(line) <= configIndentLen) break;
+    if (line.trim() !== "") configEnd = scan + 1;
+  }
+  const childIndent = next
+    .slice(configIndex + 1, configEnd)
+    .filter((line) => line.trim() !== "")
+    .map(lineIndent)
+    .find((length) => length > configIndentLen) ?? indent.length + 4;
+  const childPrefix = " ".repeat(childIndent);
+  const spans: { key: string; start: number; end: number }[] = [];
+  for (let index = configIndex + 1; index < configEnd; index += 1) {
+    const match = /^(\s*)([A-Za-z][A-Za-z0-9]*):/.exec(next[index]!);
+    if (!match || match[1]!.length !== childIndent || !(match[2]! in managed)) continue;
+    let end = index + 1;
+    while (end < configEnd) {
+      const probe = next[end]!;
+      if (probe.trim() !== "") {
+        const probeIndent = lineIndent(probe);
+        const isBlockSequenceItem = /^\s*-(?:\s|$)/.test(probe);
+        if (probeIndent < childIndent || (probeIndent === childIndent && !isBlockSequenceItem)) break;
+      }
+      end += 1;
+    }
+    while (end > index + 1 && next[end - 1]!.trim() === "") end -= 1;
+    spans.push({ key: match[2]!, start: index, end });
+    index = end - 1;
+  }
+  const found = new Set<string>();
+  let insertAt = configEnd;
+  for (let index = spans.length - 1; index >= 0; index -= 1) {
+    const span = spans[index]!;
+    const replacement = found.has(span.key) ? [] : [`${childPrefix}${span.key}: ${managed[span.key]}`];
+    found.add(span.key);
+    next.splice(span.start, span.end - span.start, ...replacement);
+    const delta = replacement.length - (span.end - span.start);
+    if (insertAt >= span.end) insertAt += delta;
+  }
+  for (const [key, value] of Object.entries(managed)) {
+    if (found.has(key)) continue;
+    next.splice(insertAt, 0, `${childPrefix}${key}: ${value}`);
+    insertAt += 1;
+  }
+  return next;
+}
+
+// see docs/adr/implemented/architecture/2026-12-29-core-pure-method-and-cli-first.md
+function writeDshMcpRow(profileDir: string, version: string, profile: McpProfile, dryRun: boolean, notes: string[]): void {
+  const patchPath = path.join(profileDir, "cordis.patch.yml");
+  if (dryRun) {
+    notes.push(`Would write MCP config: ${patchPath}`);
+    return;
+  }
+  const args = mcpLauncherArgs(version, profile, ["--trust-caller-session-id"]);
+  const existing = fs.existsSync(patchPath) ? fs.readFileSync(patchPath, "utf8") : "";
+  const lines = existing.split(/\r?\n/);
+  const rowIndex = lines.findIndex((line) => /^(\s*)-\s+id:\s*mstar-mcp\s*$/.test(line));
+  fs.mkdirSync(profileDir, { recursive: true });
+  if (rowIndex !== -1) {
+    const indent = /^(\s*)/.exec(lines[rowIndex]!)![1]!;
+    let end = rowIndex + 1;
+    for (let scan = rowIndex + 1; scan < lines.length; scan += 1) {
+      const line = lines[scan]!;
+      if (line.trim() !== "" && lineIndent(line) <= indent.length) break;
+      if (line.trim() !== "") end = scan + 1;
+    }
+    const updated = [
+      ...lines.slice(0, rowIndex),
+      ...updateDshMcpRow(lines.slice(rowIndex, end), indent, args),
+      ...lines.slice(end),
+    ].join("\n");
+    fs.writeFileSync(patchPath, updated, "utf8");
+    notes.push(`Updated MCP config: ${patchPath}`);
+    return;
+  }
+  const row = ["- insert:", ...dshMcpRowLines("    ", args), ""].join("\n");
+  fs.writeFileSync(patchPath, existing.trim() === "" ? row : `${existing.trimEnd()}\n${row}`, "utf8");
+  notes.push(`Wrote MCP config: ${patchPath}`);
+}
+
 function addTimeoutMs(): number {
   const raw = process.env[DSH_ADD_TIMEOUT_ENV];
   if (raw === undefined || raw.trim() === "") return DSH_ADD_TIMEOUT_MS;
@@ -75,6 +201,15 @@ function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
   const levelNote = fullSkillLevelNote(initFlags?.level ?? "core");
   if (levelNote !== null) notes.push(levelNote);
   const profileDir = resolveDshProfileDir();
+  if (initFlags?.withMcp === true) {
+    writeDshMcpRow(
+      profileDir,
+      initFlags.pluginVersion ?? readHarnessVersion(),
+      initFlags.mcpProfile ?? "runtime",
+      dryRun,
+      notes,
+    );
+  }
 
   // Fail-loud when the dsh bin is absent: without it there is nothing an
   // init can complete (deliberate divergence from omp's note-and-continue,

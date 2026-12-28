@@ -40,22 +40,16 @@ One `init` pass produces, in the resolved `opencode.json` (the `agents` block ap
   "plugins": ["@mstar-harness/opencode-v2@latest"],
   "agents": {
     "orchestrator": { "model": "<your override>" }
-  },
-  "mcp": {
-    "servers": {
-      "morning-star": {
-        "type": "local",
-        "command": ["npx", "-y", "@mstar-harness/cli@<version>", "mcp"]
-      }
-    }
   }
 }
 ```
 
+Default installs write no `mcp` row (0 MCP tools). With `--with-mcp` (optional `--mcp-profile runtime|full`), the installer also writes:
+
 - `plugins` — the owned `@mstar-harness/opencode-v2@latest` slot is appended after dedupe; every unrelated entry keeps its position and shape.
 - `agents.<role>.model` — written **only** for overrides you supplied (`--orche-model`, `--strategic-models`, `--dev-models`, `--qc-models`, `--other-models`); `--orche-model` writes `agents.orchestrator.model`; without an override the key is left to OpenCode's default model.
 - The retired `agents.project-manager.model` key is neither written nor auto-mapped; `doctor` warns about it and recovery is to rename it to `agents.orchestrator.model` or remove it.
-- `mcp.servers["morning-star"]` — the installer adds or refreshes the managed command `["npx","-y","@mstar-harness/cli@<version>","mcp"]` to match the selected release (a custom launcher tail and other fields are kept); unrelated servers and other `mcp` keys survive.
+- `mcp.servers["morning-star"]` — only with explicit `--with-mcp` (optional `--mcp-profile runtime|full`): the installer adds or refreshes the managed command `["npx","-y","@mstar-harness/cli@<version>","mcp"]` to match the selected release (a custom launcher tail and other fields are kept); default installs write no `mcp` row and preserve unrelated servers and other `mcp` keys.
 - **`default_agent`** — never forced into config. When absent from the project and global `opencode.json`, the plugin selects `orchestrator`; when you set it explicitly it is respected. Recover the bundled default with `"default_agent": "orchestrator"`, or keep the native entry with `"default_agent": "build"`.
 - `$schema` — preserved if your config already has one and never invented (the pinned schema tag publishes no V2 `$schema` id).
 
@@ -74,7 +68,7 @@ npx @mstar-harness/cli doctor --target opencode
 - Keep your role models and permissions in `opencode.json` (`agents.<role>`); model overrides live at `agents.orchestrator.model`.
 - The plugin selects the `orchestrator` primary overlay as the default entry when no explicit `default_agent` is configured; set `"default_agent": "orchestrator"` to restore it or `"default_agent": "build"` for the native entry and `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, `/skill:drt`.
 - The plugin loads **only paths inside the `@mstar-harness/opencode-v2` package**:
-  - **`harness-skills/`** — copy of repo `skills/` from the release build (`prepublishOnly` runs `bundle-assets` before `bun build`), including **`mstar-host`** and the `pm`, `pm-iteration`, `mgr`, `drt` entries.
+  - **`harness-skills/`** — core-tier copy of repo `skills/` from the release build (`prepublishOnly` runs `bundle-assets` before `bun build`): the four method-core skills plus nine companion skills (orchestration entries and full-only topics live in `harness-skills-full/`).
   - **`harness-agents/`** — copy of repo `agents/` from the same build, plus this package's single OpenCode-only primary overlay (`orchestrator.md`).
   - **`harness-commands/`** — copy of repo `commands/`.
 - It does **not** read `<cwd>/skills` or `<cwd>/agents`, so OpenCode's `process.cwd()` (your app project root) does not affect harness resolution.

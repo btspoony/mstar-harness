@@ -40,12 +40,14 @@ node node_modules/@mstar-harness/cli/dist/mstar-harness.js init
 
 `init` reads and writes no `.gitignore`: host-specific install paths (`.cursor/plugins/morning-star-harness`, `.codex/agents/*.toml`, `.agents/skills/<name>`, `.zcode/plugin-checkout`) stay untracked until you ignore them yourself. Add the entries you want by hand, or run `npx @mstar-harness/cli harness init` to create the harness tree and append the canonical `.mstar/` snippet.
 
-`init` also accepts `--level core|full` (default `core`, listed in `init --help`) for skill exposure level. `core` exposes 18 skills: the 9 core entry skills (`orche`, `pm`, `pm-iteration`, `mgr`, `drt`, `mstar-prepare`, `mstar-verification`, `mstar-coding-behavior`, `mstar-harness-core`) and the 9 curated companion skills (`bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`). `--level full` exposes all 46 bundled skill directories in `skills/` (those 18 plus 28 `mstar-*` topic skills). Full-only topic skills remain package-readable in either tier.
+`init` also accepts `--level core|full` (default `core`, listed in `init --help`) for skill exposure level. `core` exposes the pure method core: the 4 core entry skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `drt`) plus the 9 curated companion skills (`bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`). `--level full` exposes all bundled skill directories in `skills/`, including the orchestration entries (`orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`) and the remaining `mstar-*` topic skills. Full-only topic skills remain package-readable in either tier.
 
 Hosts apply the level as follows:
 - `omp` registers the plugin's `skills-full` directory in project `.omp/settings.json` `skills.customDirectories` under `--level full` and removes it again under `--level core` (`core` keeps the entry unchanged when no settings file exists). It never writes global `~/.omp` settings.
 - `opencode` resolves core-tier skills under `harness-skills/` and full-only skills under `harness-skills-full/`; `init` prints the hint that `opencode-v2` reads `MSTAR_SKILL_LEVEL=full` for explicit full selection.
 - Other CLI targets (`cursor`, `codex`, `dsh`, `kimi`, `zcode`, `agy`) record `--level full` in `init` notes and keep their plugin skill mirror. The dsh plugin's `harness-skills/` mirror already contains the whole `skills/` tree, so `--level` does not split what dsh mounts.
+
+`init` and `setup` are CLI-First: default installs expose 0 MCP tools and write no host MCP configuration. `mstar init --with-mcp` writes the host launch config mounting the Morning Star MCP server, optionally with `--mcp-profile runtime|full` (default `runtime`); `--mcp-profile` without `--with-mcp` exits `2`. `mstar setup --with-mcp` records the opt-in in its readiness report (`mcp.enabled` / profile) without writing host files. `mstar mcp` itself remains available on demand regardless of the install flags. See [Installing the MCP tools](#installing-the-mcp-tools).
 
 The native command installs the plugin only and bypasses this CLI entirely — use it when `init` is blocked. Run `npx @mstar-harness/cli@latest init …` when the CLI that runs must itself be the newest release. The published binary is `mstar-harness`; the short alias `mstar` exists only where this package is installed, and an unrelated npm package claims the same name — use the long form when in doubt.
 
@@ -227,11 +229,11 @@ StepCode uses its native plugin market; there is no `mstar-harness init --target
 /plugin install morning-star-harness
 ```
 
-Restart StepCode after installation, then run `/mcp` and verify the `morning-star` server. The MCP launch uses `npx @mstar-harness/cli mcp`, so the [Node.js floor prerequisite](#prerequisites) still applies.
+Restart StepCode after installation. Default installs expose 0 MCP tools; StepCode is not a CLI target, so opt in by adding the standard stdio server `npx @mstar-harness/cli mcp` manually (see [Installing the MCP tools](#installing-the-mcp-tools)). The [Node.js floor prerequisite](#prerequisites) applies to that launch.
 
-- Enter with `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, or `/skill:drt` (do not cold-start with `/skill:mstar-harness-core`).
-- `step.plugin.json` declares `skills/`, `agents/`, `commands/`, and the MCP server; `.step-plugin/marketplace.json` points at the repository root.
-- StepCode plugin `entry` is record-only and the host has no file-style hooks. This package provides declarative resources and MCP, not a runtime hard-gate extension.
+- Enter with `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, or `/skill:drt` after `--level full` (do not cold-start with `/skill:mstar-harness-core`).
+- `step.plugin.json` declares `skills/`, `agents/`, and `commands/`; `.step-plugin/marketplace.json` points at the repository root.
+- StepCode plugin `entry` is record-only and the host has no file-style hooks. This package provides declarative resources, not a runtime hard-gate extension.
 - Host adapter: **`mstar-host`** → `references/hosts/stepcode.md`.
 
 ### omp
@@ -302,7 +304,7 @@ qoder plugins install /path/to/extracted-plugin
 # In the Qoder CLI session: /plugins reload
 ```
 
-The ZIP contains Qoder's manifest, hooks, MCP configuration, shared skills, commands, and agents, but not other hosts' plugin packages. Node at the declared `packages/cli/package.json#engines` floor and `npx` must be on PATH. Install the CLI matching the ZIP's version with `npm install -g @mstar-harness/cli@<version>` (replace `<version>` with the version without `v`); coordinated workflows use `mstar` on PATH. The ZIP's MCP launch uses the same version and may need network access to npm. Select `/morning-star-harness:{orche,pm,pm-iteration,mgr,drt}` after installation; named roles are registered as `morning-star-harness:<role-id>`. Qoder uses native installation only: `mstar-harness init` and `doctor` have no Qoder target. Plugin discovery does not prove hook or MCP execution.
+The ZIP contains Qoder's manifest, hooks, shared skills, commands, and agents, but not other hosts' plugin packages, and ships no default MCP configuration. Node at the declared `packages/cli/package.json#engines` floor and `npx` must be on PATH. Install the CLI matching the ZIP's version with `npm install -g @mstar-harness/cli@<version>` (replace `<version>` with the version without `v`); coordinated workflows use `mstar` on PATH. Select `/morning-star-harness:{orche,pm,pm-iteration,mgr,drt}` after `--level full`; named roles are registered as `morning-star-harness:<role-id>`. Qoder uses native installation only: `mstar-harness init` and `doctor` have no Qoder target. Plugin discovery does not prove hook execution.
 
 Maintainers can build the ZIP from a checkout with Bun, Git, and `zip` installed:
 
@@ -336,9 +338,9 @@ agy plugin install https://github.com/btspoony/mstar-harness
 
 **Notes:**
 
-- Antigravity native plugins load `.antigravity-plugin/plugin.json`, `skills/`, `agents/`, and `mcp_config.json` (not `commands/`), so `--scope project` links `commands/*.md` into `.agents/skills/` for `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, and `/codebase-skills-improve`; the Layer 0 entries are the `orche`, `pm`, `pm-iteration`, `mgr`, and `drt` skills.
+- Antigravity native plugins load `.antigravity-plugin/plugin.json`, `skills/`, and `agents/` (not `commands/`), so `--scope project` links `commands/*.md` into `.agents/skills/` for `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, and `/codebase-skills-improve`; the Layer 0 entries are the `orche`, `pm`, `pm-iteration`, `mgr`, and `drt` skills.
 - Bare `agy plugin install` mounts plugin `agents/*.md` without explicit `tools:` declarations (read-only fallback), so run `mstar-harness init --target agy --scope <global|project>` on first install and after plugin updates that add or update agent shells. `mstar-harness doctor --target agy --scope <global|project>` verifies the installed active agent shells.
-- No Antigravity lifecycle hooks (`hooks.json`) ship; skills, agents, MCP, and the CLI carry the workflow.
+- No Antigravity lifecycle hooks (`hooks.json`) ship; skills, agents, and the CLI carry the workflow. Default installs write no `mcp_config.json`; opt in with `npx @mstar-harness/cli init --target agy --with-mcp` or `agy mcp add morning-star npx -y @mstar-harness/cli mcp`.
 - Enter via the `orche`, `pm`, `pm-iteration`, `mgr`, or `drt` skill (skill entries, not slash commands). Host adapter: **`mstar-host`** → `references/hosts/agy.md`.
 
 ### Claude Code
@@ -353,7 +355,7 @@ Native marketplace installation only (no `mstar-harness init --target claude` or
 **Notes:**
 
 - `.claude-plugin/marketplace.json` registers the `mstar-local` marketplace and `.claude-plugin/plugin.json` bundles `skills/`, `commands/`, and `agents/` only.
-- Configure MCP manually with the standard stdio JSON (`npx @mstar-harness/cli mcp`); see [Installing the MCP tools](#installing-the-mcp-tools).
+- MCP is opt-in: configure it manually with the standard stdio JSON (`npx @mstar-harness/cli mcp`); see [Installing the MCP tools](#installing-the-mcp-tools).
 - Plugin skill, command, and agent loading in Claude Code is **unverified** by mstar checks. No runtime write-gate hooks ship, so local enforcement stays advisory backed by CI and `.github/CODEOWNERS`.
 - Host adapter: **`mstar-host`** → [`skills/mstar-host/references/hosts/claude.md`](skills/mstar-host/references/hosts/claude.md).
 
@@ -379,26 +381,26 @@ Or re-run `npx @mstar-harness/cli init --target cursor --scope global`.
 
 ## Installing the MCP tools
 
-Managed MCP launchers use the plugin release, `npx -y @mstar-harness/cli@<version> mcp`: host-native configs (Devin declares its map inline in the plugin manifest; OpenCode's installer writes `mcp.servers["morning-star"]` into `opencode.json`) or DSH's shipped Cordis profile row (see the dsh row below). The published bin is a Node-shebang entry, so the runner executes it on the Node already on PATH and needs **the Node floor declared in `packages/cli/package.json#engines`** ([Prerequisites](#prerequisites)).
+CLI-First is the default: `init`/`setup` and every default host plugin package expose **0 MCP tools** and ship no `mcp.json`/`mcpServers` wiring. Opt in explicitly with `npx @mstar-harness/cli init --with-mcp` (optional `--mcp-profile runtime|full`, default `runtime`), which writes the host-specific launch config at the plugin release `npx -y @mstar-harness/cli@<version> mcp`. The published bin is a Node-shebang entry, so the runner executes it on the Node already on PATH and needs **the Node floor declared in `packages/cli/package.json#engines`** ([Prerequisites](#prerequisites)). `mstar mcp` remains directly available on demand regardless of install flags.
 
-| Host | Native install | MCP configuration |
-|------|----------------|-------------------|
-| omp | `omp plugin install @mstar-harness/omp` (or `npx @mstar-harness/cli init --target omp --scope global`) | Plugin `mcp.json` runs `command: "npx"` with args `["-y", "@mstar-harness/cli@<version>", "mcp", "--trust-caller-session-id"]`. |
-| OpenCode | Install `@mstar-harness/opencode-v2` using the OpenCode plugin entry in `opencode.json` (see [OpenCode manual install](#opencode)). | The installer writes `mcp.servers["morning-star"]` with args `["npx","-y","@mstar-harness/cli@<version>","mcp"]`; `packages/opencode-v2/mcp.json` is the reference template. Custom launchers, unrelated servers and other `mcp` keys are preserved. |
-| dsh | `dsh plugin --profile web add @mstar-harness/dsh` (or `npx @mstar-harness/cli init --target dsh`). The optional `dsh-llm-fallbacks` plugin is separate. | DSH ships a Cordis profile row (`mstar-mcp`, server name `mstar`) that launches `npx -y @mstar-harness/cli@<version> mcp` through the `@deepseek-ai/dsh-mcp-client` bridge plugin; the row is inert unless that plugin is installed in the profile (`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`). |
-| Cursor | Install the Morning Star plugin (see [Cursor](#cursor)). | `.cursor-plugin/mcp.json` runs `command: "npx"` with args `["-y", "@mstar-harness/cli@<version>", "mcp"]`. |
-| Codex | `codex plugin marketplace add btspoony/mstar-harness --ref main`, then `codex plugin add morning-star-harness@mstar-repo` (or use `init --target codex`). | `.codex-plugin/mcp.json` runs `command: "npx"` with args `["-y", "@mstar-harness/cli@<version>", "mcp"]`. |
-| Kimi | Kimi TUI: `/plugins install https://github.com/btspoony/mstar-harness`, then `/plugins reload`. | `.kimi-plugin/mcp.json` runs `command: "npx"` with args `["-y", "@mstar-harness/cli@<version>", "mcp"]`. |
-| StepCode | `/plugin marketplace add btspoony/mstar-harness`, then `/plugin install morning-star-harness`; restart StepCode. | `step.plugin.json` declares `mcpServers.morning-star` with `command: "npx"` and args `["-y", "@mstar-harness/cli@<version>", "mcp"]`; verify with `/mcp`. |
-| Devin | Web Customize > Plugins: add `btspoony/mstar-harness`, or `devin plugins install btspoony/mstar-harness`. | `.devin-plugin/plugin.json` inline `mcpServers` runs `npx -y @mstar-harness/cli@<version> mcp`. |
-| ZCode | Install **morning-star-harness** from the `mstar-local` marketplace (see [ZCode](#zcode)). | `.zcode-plugin/mcp.json` runs `command: "npx"` with args `["-y", "@mstar-harness/cli@<version>", "mcp"]`. |
-| Qoder | Install the ZIP as described in [Qoder](#qoder). | The packaged `.qoder-plugin/mcp.json` launches the CLI version matching the ZIP through `npx`. |
-| Antigravity CLI (`agy`) | `agy plugin install https://github.com/btspoony/mstar-harness` (or `npx @mstar-harness/cli init --target agy`). | Root `mcp_config.json` (active with plugin) or `agy mcp add morning-star npx -y @mstar-harness/cli@<version> mcp` (`~/.gemini/config/mcp_config.json`). |
+| Host | Native install | Opt-in `--with-mcp` MCP configuration |
+|------|----------------|---------------------------------------|
+| omp | `omp plugin install @mstar-harness/omp` (or `npx @mstar-harness/cli init --target omp --scope global`) | `~/.omp/mcp.json` written by `--with-mcp`, running `npx` with args `["-y", "@mstar-harness/cli@<version>", "mcp", "--trust-caller-session-id"]`. |
+| OpenCode | Install `@mstar-harness/opencode-v2` using the OpenCode plugin entry in `opencode.json` (see [OpenCode manual install](#opencode)). | `--with-mcp` merges `mcp.servers["morning-star"]` into `opencode.json` with args `["npx","-y","@mstar-harness/cli@<version>","mcp"]`. Custom launchers, unrelated servers and other `mcp` keys are preserved. |
+| dsh | `dsh plugin --profile web add @mstar-harness/dsh` (or `npx @mstar-harness/cli init --target dsh`). The optional `dsh-llm-fallbacks` plugin is separate. | `--with-mcp` writes a profile-layer `cordis.patch.yml` row (`mstar-mcp`, server name `mstar`) launching `npx -y @mstar-harness/cli@<version> mcp` through the `@deepseek-ai/dsh-mcp-client` bridge plugin; install that bridge in the profile (`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`). |
+| Cursor | Install the Morning Star plugin (see [Cursor](#cursor)). | `--with-mcp` writes `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (project) with `command: "npx"` and args `["-y", "@mstar-harness/cli@<version>", "mcp"]`. |
+| Codex | `codex plugin marketplace add btspoony/mstar-harness --ref main`, then `codex plugin add morning-star-harness@mstar-repo` (or use `init --target codex`). | `--with-mcp` writes `[mcp_servers.mstar]` in `~/.codex/config.toml`. |
+| Kimi | Kimi TUI: `/plugins install https://github.com/btspoony/mstar-harness`, then `/plugins reload`. | `--with-mcp` writes `~/.kimi-code/mcp.json` with `command: "npx"` and args `["-y", "@mstar-harness/cli@<version>", "mcp"]`. |
+| StepCode | `/plugin marketplace add btspoony/mstar-harness`, then `/plugin install morning-star-harness`; restart StepCode. | No default MCP wiring ships; add a standard stdio `morning-star` server (`npx @mstar-harness/cli mcp`) manually when opted in. |
+| Devin | Web Customize > Plugins: add `btspoony/mstar-harness`, or `devin plugins install btspoony/mstar-harness`. | Plugin manifest ships no `mcpServers`; add a standard stdio `morning-star` server (`npx @mstar-harness/cli mcp`) when opted in. |
+| ZCode | Install **morning-star-harness** from the `mstar-local` marketplace (see [ZCode](#zcode)). | `--with-mcp` writes `~/.zcode/config.json` with `command: "npx"` and args `["-y", "@mstar-harness/cli@<version>", "mcp"]`. |
+| Qoder | Install the ZIP as described in [Qoder](#qoder). | The ZIP ships no MCP configuration; add a standard stdio `morning-star` server (`npx @mstar-harness/cli mcp`) when opted in. |
+| Antigravity CLI (`agy`) | `agy plugin install https://github.com/btspoony/mstar-harness` (or `npx @mstar-harness/cli init --target agy`). | `--with-mcp` writes `~/.gemini/config/mcp_config.json`; alternatively `agy mcp add morning-star npx -y @mstar-harness/cli mcp`. |
 | Claude Code | `/plugin marketplace add btspoony/mstar-harness`, then `/plugin install morning-star-harness@mstar-local` | Manual stdio config (`npx @mstar-harness/cli mcp`); `.claude-plugin/plugin.json` bundles `skills/`, `commands/`, and `agents/` only. |
 
 There is no separate MCP package, committed per-host stdio bundle, or native bridge.
 
-**Tool profiles.** Every launcher above starts `mcp` with the default `runtime` tool profile, which publishes the five core control-plane families — `status`, `plan`, `verify`, `view` and `schema` — as `mstar_status`, `mstar_plan`, `mstar_verify`, `mstar_view` and `mstar_schema` (`mstar_store` is not published). Append `--profile full` to the args array (`"mcp", "--profile", "full"`) to publish every other MCP command family and the maintenance actions, including `lint`, `workflow.*`, `persist.*`, `issue-sync.*`, `artifact.*` and `plan.findings-cleanup`; the CLI command surface is unchanged on both profiles. A hidden action inside a runtime family tool (`plan.findings-cleanup` in `mstar_plan`) refuses as `<id>.profile-hidden`; a wholly hidden family tool name answers with an unknown-tool error naming `mstar mcp --profile full`; CLI-only `store.*` commands stay CLI-only on both profiles and point at the CLI route and `mstar schema --family store`. For OpenCode, edit `mcp.servers["morning-star"].command` in `opencode.json` — rerunning `mstar init --target opencode` refreshes only the pinned CLI spec and keeps any appended tail, so the reconnect survives a plugin upgrade. Nothing else changes: the shipped host manifests launch without the flag and inherit `runtime`, the `store.*` commands stay CLI-only on both profiles, and a host's own native tools are unaffected by this flag.
+**Tool profiles.** `mstar mcp --profile <runtime|full>` selects which command ids the connection publishes; the default is `runtime`. The runtime profile publishes the five core control-plane families — `status`, `plan`, `verify`, `view` and `schema` — as `mstar_status`, `mstar_plan`, `mstar_verify`, `mstar_view` and `mstar_schema` (`mstar_store` is not published). `--profile full` publishes every other MCP command family and the maintenance actions, including `lint`, `workflow.*`, `persist.*`, `issue-sync.*`, `artifact.*` and `plan.findings-cleanup`; the CLI command surface is unchanged on both profiles. `--with-mcp --mcp-profile full` writes the launcher with the `--profile full` tail. A hidden action inside a runtime family tool (`plan.findings-cleanup` in `mstar_plan`) refuses as `<id>.profile-hidden`; a wholly hidden family tool name answers with an unknown-tool error naming `mstar mcp --profile full`; CLI-only `store.*` commands stay CLI-only on both profiles and point at the CLI route and `mstar schema --family store`. For OpenCode, edit `mcp.servers["morning-star"].command` in `opencode.json` — rerunning `mstar init --target opencode` refreshes only the pinned CLI spec and keeps any appended tail, so the reconnect survives a plugin upgrade. The `store.*` commands stay CLI-only on both profiles, and a host's own native tools are unaffected by this flag.
 
 The MCP context contract is host-neutral: optional `host` selects context validated against existing supported-host definitions; it is not a role or authority grant. `sessionId` denotes the main conversation session. The interface neither requires nor provides per-call child-agent attribution; existing shared-handler workflow ownership, path, state-transition, and CAS checks remain authoritative.
 
@@ -506,7 +508,7 @@ Kimi plugin source in this repository:
 
 Install through [StepCode native installation](#stepcode). StepCode plugin source in this repository:
 
-- Manifest: `step.plugin.json` (plugin root is repo root; path arrays for `./skills/`, `./agents/`, `./commands/`; inline MCP launch)
+- Manifest: `step.plugin.json` (plugin root is repo root; path arrays for `./skills/`, `./agents/`, `./commands/`; no default MCP wiring)
 - Marketplace: `.step-plugin/marketplace.json` (local source `.`)
 - Skills: `skills/` → `/skill:<name>`; Layer 0 entries `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, `/skill:drt` (do not cold-start with `/skill:mstar-harness-core`)
 - Commands: `commands/`
@@ -517,7 +519,7 @@ Install through [StepCode native installation](#stepcode). StepCode plugin sourc
 
 Install through [Devin native installation](#devin). Devin plugin source in this repository:
 
-- Manifest: `.devin-plugin/plugin.json` (plugin root is repo root; skills `./skills/`, inline MCP launch)
+- Manifest: `.devin-plugin/plugin.json` (plugin root is repo root; skills `./skills/`, no default MCP wiring)
 - Skills: `skills/` → `/morning-star-harness:<skill>`; Layer 0 entries `/morning-star-harness:{orche,pm,pm-iteration,mgr,drt}`
 - CLI/Desktop agents: shared `agents/*.md`; cloud uses separate child sessions
 - Host adapter: **`mstar-host`** → `references/hosts/devin.md`
@@ -626,7 +628,7 @@ npx @mstar-harness/cli host plugin --root ~/.mstar/harness
 
 ### Readiness report and flags
 
-Every run that reaches the readiness report prints one JSON readiness report with `level`, `ready`, `repoRoot`, `hosts` (detected host list and per-host detection records), `hooks` (hook status plus the action taken), `skills` (`level` and the sorted `exposed` skill names for that level), and a `checks` array whose entries carry `status` (`pass`, `fail`, or `missing`), `detail`, and `nextStep`. The checks cover:
+Every run that reaches the readiness report prints one JSON readiness report with `level`, `ready`, `repoRoot`, `mcp` (`enabled` and `profile`), `hosts` (detected host list and per-host detection records), `hooks` (hook status plus the action taken), `skills` (`level` and the sorted `exposed` skill names for that level), and a `checks` array whose entries carry `status` (`pass`, `fail`, or `missing`), `detail`, and `nextStep`. The checks cover:
 
 - **Git root** (`git-root`): resolves the repository root with Git. Outside a Git repository, readiness is not complete and the remaining repository checks report `missing` with creation steps.
 - **Detected hosts** (`hosts`): probes host binaries and host markers in the repository and home directory. Under `--level full` an extra `host` check also requires at least one supported host to be detected for `ready` to be `true`; under default `core` detection is reported without gating readiness on it.
@@ -638,7 +640,9 @@ By default, running `@mstar-harness/cli setup` without flags installs the Git ho
 
 | Flag | Behavior |
 | --- | --- |
-| `--level core\|full` | Readiness and skill-report level, default `core`. Selects the 18 `core` skills or all 46 catalog skills in `skills.exposed`; `full` also adds the supported-host readiness check. It does not change which skills a host loads. Invalid values exit with code `2`. |
+| `--level core\|full` | Readiness and skill-report level, default `core`. Selects the pure-method `core` skills (4 method-core + 9 companion) or all catalog skills in `skills.exposed`; `full` also adds the supported-host readiness check. It does not change which skills a host loads. Invalid values exit with code `2`. |
+| `--with-mcp` | Reports MCP opt-in as enabled in the `mcp` check (default off, 0 MCP tools). |
+| `--mcp-profile runtime\|full` | MCP tool profile reported for `--with-mcp` (default `runtime`); refused without `--with-mcp`. |
 | `--hooks` | Install the repo-local Git hooks into `.mstar/hooks` (already the default write behavior). |
 | `--no-hooks` | Do not install or change Git hooks. Report readiness and current hook status only. |
 | `--check` | Read-only readiness and hook status check. Writes no hooks and changes no Git config; emits deterministic JSON and exits `1` when `ready` is `false` or a hook error occurred. |
@@ -735,7 +739,7 @@ Restart the host and run `doctor --target <host>` with the matching CLI and the 
 | Codex | the shared `~/.mstar/harness` checkout (the agent `.toml` source, which `init` does **not** pull) and codex's own marketplace snapshot | `git -C ~/.mstar/harness pull --ff-only`, then `codex plugin marketplace upgrade`, then `codex plugin add morning-star-harness@mstar-repo`, then re-run `npx @mstar-harness/cli init --target codex --scope <global\|project>` to re-copy the agent files — re-running `init` alone keeps the old sources ([Codex: agent files](#codex-agent-files)) |
 | ZCode | the plugin copy installed from the `mstar-local` marketplace (a 3-series snapshot) | re-run `npx @mstar-harness/cli init --target zcode` to rewrite the marketplace catalogs, then reinstall **morning-star-harness** in ZCode (**Settings → Plugin Management → Discover**); ZCode refreshes a `github`-source marketplace itself |
 | omp | published `@mstar-harness/omp` package (replaces a maintainer link) | run `npx -y @mstar-harness/cli@latest init --target omp --scope global`, then restart omp |
-| OpenCode | versioned plugin entry and managed MCP command | run `npx -y @mstar-harness/cli@latest init --target opencode` in the installed scope, then restart OpenCode |
+| OpenCode | versioned plugin entry (MCP is opt-in via `--with-mcp`) | run `npx -y @mstar-harness/cli@latest init --target opencode` in the installed scope, then restart OpenCode |
 | dsh | the profile row installed at the 3-series version | re-run `npx @mstar-harness/cli init --target dsh`: the adapter now pins both rows to the version the run selected and re-adds a row whose installed version differs, so the 3-series row is realigned instead of reported `skipped-existing`. To do it by hand: `dsh plugin --profile web add @mstar-harness/dsh@<selected version>`, and the same for `dsh-llm-fallbacks@<pinned>` if that row has drifted |
 | Kimi | the managed copy under `$KIMI_CODE_HOME/plugins/managed/` | in the Kimi TUI: `/plugins install https://github.com/btspoony/mstar-harness`, then `/plugins reload` |
 | Antigravity CLI (`agy`) | `~/.gemini/config/plugins/morning-star-harness` | `npx @mstar-harness/cli init --target agy --scope <global\|project>` (or `agy plugin install https://github.com/btspoony/mstar-harness`), then start a new `agy` session |
@@ -751,7 +755,7 @@ The complete list of 4-series entry changes is the release's entry in [CHANGELOG
 
 5.0 moves issues, findings, projects, roadmaps, milestones, and portable catalog identity out of `{HARNESS_DIR}/store.db` into one user-level database per repository, and adds `[collaboration]` mode selection in `.mstarc` (an absent mode selects `local`; `mirror` and `remote` are declared). The move is a reviewed cutover — `store upgrade`, then `store collaboration plan`, `apply`, and `activate` with the operator's stop attestation — not an ordinary upgrade, and a combined store refuses runtime collaboration traffic until it runs. The last released 4.9-series CLI cannot read a cut-over repository's collaboration data: install and reload the 5.0 CLI before you activate.
 
-A combined store at an earlier generation (the last 4.9-series CLI refuses it only after the fence; the current CLI refuses it before) is not published by this build at all. Use the published 5.0 bridge line named in [the migration record](docs/migration-5.0.md) for the upgrade and the cutover, then this build to adopt and upgrade the lane, and finish with `store init` when no file-era input remains. Leftover file-era inputs block a fresh `store init`: bridge them on the 5.0 release line or move them aside deliberately first — the 6.0 build retires no legacy inputs itself. See [Migrating to Morning Star 6.0](docs/migration-6.0.md) and [the versioned runbook](docs/migration-5.0.md#bridge-from-a-legacy-combined-store).
+A combined store at an earlier generation (the last 4.9-series CLI refuses it only after the fence; the current CLI refuses it before) is not published by this build at all. Use the published 5.0 bridge line named in [the migration record](docs/migration-5.0.md) for the upgrade and the cutover, then this build to adopt and upgrade the lane, and finish with `store init` when no file-era input remains. Leftover file-era inputs block a fresh `store init`: bridge them on the 5.0 release line or move them aside deliberately first — the 6.0 build retires no legacy inputs itself. See [the 6.0 migration guide](docs/migration-6.0.md) and [the versioned runbook](docs/migration-5.0.md#bridge-from-a-legacy-combined-store).
 
 Step-by-step guide, including remote binding, rebind, backup and restore, and the recovery path for the refusal classes the migration can produce: [docs/migration-5.0.md](docs/migration-5.0.md).
 

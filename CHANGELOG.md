@@ -4,7 +4,7 @@ Chinese summary: [CHANGELOG_CN.md](CHANGELOG_CN.md).
 
 All notable changes to this repository are documented here. Every published harness surface ships the same version.
 
-Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG.md), [`packages/opencode/CHANGELOG.md`](packages/opencode/CHANGELOG.md), [`packages/engine/CHANGELOG.md`](packages/engine/CHANGELOG.md).
+Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG.md), [`packages/opencode-v2/CHANGELOG.md`](packages/opencode-v2/CHANGELOG.md), [`packages/engine/CHANGELOG.md`](packages/engine/CHANGELOG.md).
 
 ## [Unreleased]
 

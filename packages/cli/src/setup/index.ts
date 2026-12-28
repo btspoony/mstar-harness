@@ -4,7 +4,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { HOST_PRESENCE_BINARIES } from "../adapters/host-presence";
 import { checkGitHooks, installGitHooks, resolveGitRoot, uninstallGitHooks, type GitHooksCheck } from "../git-hooks";
-import { SUPPORTED_TARGETS, type Target } from "../types";
+import { SUPPORTED_TARGETS, type McpProfile, type Target } from "../types";
 import { SKILL_CATALOG, exposedSkillNames, type SkillLevel } from "./skill-tiers";
 
 export type SetupLevel = SkillLevel;
@@ -13,6 +13,8 @@ export type SetupHooksAction = "installed" | "would-install" | "uninstalled" | "
 
 export type SetupOptions = {
   level?: SetupLevel;
+  withMcp?: boolean;
+  mcpProfile?: McpProfile;
   hooks?: boolean;
   ci?: boolean;
   check?: boolean;
@@ -43,6 +45,7 @@ export type SetupSkillsSummary = {
 export type SetupReport = {
   command: "setup";
   level: SetupLevel;
+  mcp: { enabled: boolean; profile: McpProfile | null };
   ci: boolean;
   check: boolean;
   dryRun: boolean;
@@ -282,11 +285,12 @@ function check(id: string, label: string, status: SetupCheckStatus, detail: stri
 function buildChecks(input: {
   repoRoot: string | null;
   level: SetupLevel;
+  mcp: { enabled: boolean; profile: McpProfile | null };
   hosts: HostDetection[];
   hooks: GitHooksCheck;
   hooksError: string | null;
 }): SetupCheck[] {
-  const { repoRoot, level, hosts, hooks, hooksError } = input;
+  const { repoRoot, level, mcp, hosts, hooks, hooksError } = input;
   const checks: SetupCheck[] = [];
   checks.push(repoRoot === null
     ? check("git-root", "Git repository root", "missing", "Not inside a git repository.", "Run `git init` in the project directory, then re-run `mstar setup`.")
@@ -347,6 +351,10 @@ function buildChecks(input: {
     checks.push(check("git-hooks", "Git hooks (.mstar/hooks)", "missing", `Git hooks are not installed (core.hooksPath=${hooks.hooksPath ?? "unset"}).`, "Run `mstar setup --hooks` to install pre-commit and pre-push hooks."));
   }
 
+  checks.push(mcp.enabled
+    ? check("mcp", "MCP tool exposure", "pass", `MCP opt-in enabled (profile ${mcp.profile ?? "runtime"}).`, null)
+    : check("mcp", "MCP tool exposure", "pass", "MCP disabled (default 0 MCP tools); opt in with `mstar init --with-mcp` or `mstar setup --with-mcp`.", null));
+
   if (level === "full") {
     const detected = hosts.filter((entry) => entry.detected).map((entry) => entry.host);
     const supported = SUPPORTED_TARGETS.join(", ");
@@ -360,6 +368,11 @@ function buildChecks(input: {
 
 export function runSetup(options: SetupOptions = {}): SetupReport {
   const level: SetupLevel = options.level ?? "core";
+  const mcpEnabled = options.withMcp === true;
+  if (options.mcpProfile !== undefined && !mcpEnabled) {
+    throw new Error("--mcp-profile requires --with-mcp");
+  }
+  const mcp = { enabled: mcpEnabled, profile: mcpEnabled ? options.mcpProfile ?? "runtime" : null };
   const ci = options.ci === true;
   const check = options.check === true;
   const checkMode = ci || check;
@@ -410,12 +423,13 @@ export function runSetup(options: SetupOptions = {}): SetupReport {
   } else {
     hooks = checkGitHooks(repoRoot);
   }
-  const checks = buildChecks({ repoRoot, level, hosts, hooks, hooksError });
+  const checks = buildChecks({ repoRoot, level, mcp, hosts, hooks, hooksError });
   const ready = checks.every((entry) => entry.status === "pass");
   const exposed = exposedSkillNames(SKILL_CATALOG, level);
   return {
     command: "setup",
     level,
+    mcp,
     ci,
     check,
     dryRun,

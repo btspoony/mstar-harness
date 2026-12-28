@@ -1021,12 +1021,28 @@ describe("opencode adapter — V2-only config write set", () => {
     }
   });
 
-  test("a present binary writes the V2 plugin and MCP row without a version probe", async () => {
+  test("default init writes the V2 plugin and exposes 0 MCP tools (no MCP row)", async () => {
     const updated = await mutate({}, {}, { dryRun: false });
+    expect(updated.plugins).toContain(`@mstar-harness/opencode-v2@${readHarnessVersion()}`);
+    expect(updated.plugin).toBeUndefined();
+    expect(updated.mcp).toBeUndefined();
+  });
+
+  test("--with-mcp writes the V2 plugin and MCP row without a version probe", async () => {
+    const updated = await mutate({}, {}, { dryRun: false, withMcp: true });
     expect(updated.plugins).toContain(`@mstar-harness/opencode-v2@${readHarnessVersion()}`);
     expect(updated.plugin).toBeUndefined();
     const servers = recordValue(recordValue(updated, "mcp"), "servers");
     expect(recordValue(servers, "morning-star")).toEqual({ type: "local", command: ["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp"] });
+  });
+
+  test("--with-mcp --mcp-profile full pins the full MCP tool profile", async () => {
+    const updated = await mutate({}, {}, { dryRun: false, withMcp: true, mcpProfile: "full" });
+    const servers = recordValue(recordValue(updated, "mcp"), "servers");
+    expect(recordValue(servers, "morning-star")).toEqual({
+      type: "local",
+      command: ["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", "--profile", "full"],
+    });
   });
 
   test("dry-run with a missing binary is a pure preview: no presence probe, no refusal", async () => {
@@ -1047,10 +1063,10 @@ describe("opencode adapter — V2-only config write set", () => {
     expect(opencodeAdapter.validateConfig!({ $schema: "https://opencode.ai/config.json", plugin: ["some-legacy-plugin@latest"] }).length).toBeGreaterThan(0);
   });
 
-  test("upgrades an unversioned server to the selected plugin release", async () => {
+  test("with --with-mcp upgrades an unversioned server to the selected plugin release", async () => {
     const pluginVersion = "8.0.0-alpha.3";
     const server = { type: "local", command: ["npx", "@mstar-harness/cli", "mcp"], enabled: false };
-    const written = await mutate({ mcp: { servers: { "morning-star": server } } }, {}, { pluginVersion });
+    const written = await mutate({ mcp: { servers: { "morning-star": server } } }, {}, { pluginVersion, withMcp: true });
     expect(written.plugins).toContain(`@mstar-harness/opencode-v2@${pluginVersion}`);
     expect(server.command).toContain(`@mstar-harness/cli@${pluginVersion}`);
     expect(server.enabled).toBe(false);
@@ -1060,18 +1076,33 @@ describe("opencode adapter — V2-only config write set", () => {
   // only own the version spec and the `mcp` subcommand: a `--profile full` tail
   // an operator added is the same keep-tail rule the plugin applies.
   test.each([["--profile", "full"], ["--profile=full"]])(
-    "init keeps an existing launcher tail (%s)",
+    "with --with-mcp init keeps an existing launcher tail (%s)",
     async (...tail: string[]) => {
       const server = { type: "local", command: ["npx", "-y", "@mstar-harness/cli@0.0.0", "mcp", ...tail] };
-      const written = await mutate({ mcp: { servers: { "morning-star": server } } }, {});
+      const written = await mutate({ mcp: { servers: { "morning-star": server } } }, {}, { withMcp: true });
       expect(server.command).toEqual(["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", ...tail]);
       expect(written.plugins).toContain(`@mstar-harness/opencode-v2@${readHarnessVersion()}`);
     },
   );
 
+  test("with --with-mcp preserves an existing custom non-npx launcher", async () => {
+    const custom = { type: "local", command: ["node", "/opt/custom-mcp.js", "--watch"] };
+    const written = await mutate({ mcp: { servers: { "morning-star": custom } } }, {}, { withMcp: true, mcpProfile: "full" });
+    const servers = recordValue(recordValue(written, "mcp"), "servers");
+    expect(recordValue(servers, "morning-star")).toEqual(custom);
+  });
+
+  test("with --with-mcp applies an explicit profile change to the managed command and keeps unrelated args", async () => {
+    const server = { type: "local", command: ["npx", "-y", "@mstar-harness/cli@0.0.0", "mcp", "--profile", "runtime", "--watch"] };
+    await mutate({ mcp: { servers: { "morning-star": server } } }, {}, { withMcp: true, mcpProfile: "full" });
+    expect(server.command).toEqual(["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", "--profile", "full", "--watch"]);
+    await mutate({ mcp: { servers: { "morning-star": server } } }, {}, { withMcp: true, mcpProfile: "runtime" });
+    expect(server.command).toEqual(["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", "--watch"]);
+  });
+
   test("the seeded MCP server command is a copy: mutating a written entry leaves later writes intact", async () => {
     const readSeededCommand = async (): Promise<unknown> => {
-      const written = await mutate({}, {}, { dryRun: false });
+      const written = await mutate({}, {}, { dryRun: false, withMcp: true });
       const servers = recordValue(written, "mcp") as Record<string, unknown>;
       const morningStar = recordValue(servers, "servers") as Record<string, unknown>;
       return recordValue(morningStar["morning-star"], "command");
@@ -1099,7 +1130,7 @@ describe("opencode adapter — V2-only config write set", () => {
       },
       $schema: "https://example.invalid/user-pinned.json",
     };
-    const opts = { dryRun: false };
+    const opts = { dryRun: false, withMcp: true };
     const once = await mutate(structuredClone(existing), {}, opts);
     const twice = await mutate(structuredClone(once), {}, opts);
     expect(JSON.parse(JSON.stringify(twice))).toEqual(JSON.parse(JSON.stringify(once)));
@@ -1158,11 +1189,11 @@ describe("opencode adapter — V2-only config write set", () => {
     expect(untouched.agents).toBeUndefined();
   });
 
-  test("a V1-flat MCP row refuses with executable migration recovery and preserves the config", async () => {
+  test("with --with-mcp a V1-flat MCP row refuses with executable migration recovery and preserves the config", async () => {
     const existing = { mcp: { context7: { type: "remote", url: "https://mcp.context7.com/mcp" } } };
     const before = JSON.stringify(existing);
     try {
-      await mutate(structuredClone(existing), {}, { dryRun: false });
+      await mutate(structuredClone(existing), {}, { dryRun: false, withMcp: true });
       expect.unreachable();
     } catch (error) {
       expect(errorMessage(error)).toContain("V1-flat MCP rows");
@@ -1256,7 +1287,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     expect(existsSync(join(root, "opencode.json"))).toBe(false);
   });
 
-  test("REAL init refuses a V1-flat mcp row without touching the config", () => {
+  test("REAL init --with-mcp refuses a V1-flat mcp row without touching the config", () => {
     const root = tempProject();
     // see packages/cli/src/adapters/opencode.ts
     const original = JSON.stringify({
@@ -1266,7 +1297,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     writeFileSync(join(root, "opencode.json"), original, "utf8");
     const binDir = stubOpencode("opencode v2.0.24");
     const result = runInit(
-      ["--target", "opencode", "--scope", "project", "--no-global-cli"],
+      ["--target", "opencode", "--scope", "project", "--no-global-cli", "--with-mcp"],
       `${binDir}:${ISOLATED_PATH}`,
       root,
     );
@@ -1654,9 +1685,64 @@ exit 1
     expect(result.exitCode).toBe(0);
     const config = JSON.parse(readFileSync(join(root, "opencode.json"), "utf8")) as Record<string, unknown>;
     expect(Array.isArray(config.plugins) && config.plugins.includes(`@mstar-harness/opencode-v2@${readHarnessVersion()}`)).toBe(true);
-    const servers = recordValue(recordValue(config, "mcp"), "servers");
-    expect(recordValue(servers, "morning-star")).toEqual({ type: "local", command: ["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp"] });
+    expect(config.mcp).toBeUndefined();
     expect(config.plugin).toBeUndefined();
+  });
+
+  test("REAL init --with-mcp --mcp-profile full writes the MCP row at the selected profile", () => {
+    const root = tempProject();
+    const binDir = stubOpencode("opencode v2.0.24");
+    const result = runInit(
+      ["--target", "opencode", "--scope", "project", "--no-global-cli", "--with-mcp", "--mcp-profile", "full"],
+      `${binDir}:${ISOLATED_PATH}`,
+      root,
+    );
+    expect(result.stderr).toBe("");
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("MCP: enabled (profile full)");
+    const config = JSON.parse(readFileSync(join(root, "opencode.json"), "utf8")) as Record<string, unknown>;
+    const servers = recordValue(recordValue(config, "mcp"), "servers");
+    expect(recordValue(servers, "morning-star")).toEqual({
+      type: "local",
+      command: ["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", "--profile", "full"],
+    });
+  });
+
+  test("re-init with existing --profile full and omitted --mcp-profile prints and writes runtime", () => {
+    const root = tempProject();
+    const binDir = stubOpencode("opencode v2.0.24");
+    const pathValue = `${binDir}:${ISOLATED_PATH}`;
+    const seed = {
+      plugins: [`@mstar-harness/opencode-v2@${readHarnessVersion()}`],
+      mcp: { servers: { "morning-star": { type: "local", command: ["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", "--profile", "full"] } } },
+    };
+    writeFileSync(join(root, "opencode.json"), JSON.stringify(seed, null, 2), "utf8");
+    const result = runInit(
+      ["--target", "opencode", "--scope", "project", "--no-global-cli", "--with-mcp"],
+      pathValue,
+      root,
+    );
+    expect(result.stderr).toBe("");
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("MCP: enabled (profile runtime)");
+    expect(result.stdout).toContain("opt-in profile runtime");
+    const config = JSON.parse(readFileSync(join(root, "opencode.json"), "utf8")) as Record<string, unknown>;
+    const servers = recordValue(recordValue(config, "mcp"), "servers");
+    expect(recordValue(servers, "morning-star")).toEqual({
+      type: "local",
+      command: ["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp"],
+    });
+  });
+
+  test("--mcp-profile without --with-mcp is refused with a usage error", () => {
+    const root = tempProject();
+    const result = runInit(
+      ["--target", "opencode", "--scope", "project", "--no-global-cli", "--mcp-profile", "full"],
+      ISOLATED_PATH,
+      root,
+    );
+    expect(result.exitCode).not.toBe(0);
+    expect(`${result.stdout}\n${result.stderr}`).toContain("--mcp-profile requires --with-mcp");
   });
 
   test("dry-run without opencode on PATH previews the V2 write set without presence probe or refusal", () => {

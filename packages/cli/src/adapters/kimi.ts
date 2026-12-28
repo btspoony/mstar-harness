@@ -1,7 +1,11 @@
+import os from "node:os";
+import path from "node:path";
 import { kimiManagedRoot } from "@mstar-harness/commands/lazy";
 import { fullSkillLevelNote } from "../setup/skill-tiers";
 import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
+import { readHarnessVersion } from "../utils";
 import { ensureHostPresent } from "./host-presence";
+import { writeMcpServersFile } from "./mcp-config";
 
 /**
  * Kimi manages the plugin through its TUI. The CLI is nevertheless a required
@@ -12,8 +16,16 @@ import { ensureHostPresent } from "./host-presence";
 
 const KIMI_INSTALL_HINT = "Install via Kimi TUI: /plugins install";
 
-function runInit(_scope: Scope, _dryRun: boolean, initFlags?: InstallInitFlags): { location: string; notes: string[] } {
+function runInit(_scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags): { location: string; notes: string[] } {
   const notes = [KIMI_INSTALL_HINT];
+  if (initFlags?.withMcp === true) {
+    writeMcpServersFile(
+      path.join(os.homedir(), ".kimi-code", "mcp.json"),
+      initFlags.pluginVersion ?? readHarnessVersion(),
+      initFlags.mcpProfile ?? "runtime",
+      { dryRun, notes },
+    );
+  }
   const levelNote = fullSkillLevelNote(initFlags?.level ?? "core");
   if (levelNote !== null) notes.push(levelNote);
   return {

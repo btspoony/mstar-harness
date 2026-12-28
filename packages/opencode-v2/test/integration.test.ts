@@ -155,12 +155,13 @@ describe("built OpenCode V2 package integration", () => {
     expect(fixture.defaultCalls).toEqual(["orchestrator"]);
   });
 
-  test("registers pm and pm-iteration entry skills alongside the orchestrator primary entry", async () => {
+  test("default core exposes drt and keeps pm/pm-iteration full-only", async () => {
     const fixture = hostFixture();
     await setup(fixture);
     expect(fixture.agents["orchestrator"]).toMatchObject({ mode: "primary", name: "Orchestrator" });
-    expect(fixture.skills.pm).toBeDefined();
-    expect(fixture.skills["pm-iteration"]).toBeDefined();
+    expect(fixture.skills.drt).toBeDefined();
+    expect(fixture.skills.pm).toBeUndefined();
+    expect(fixture.skills["pm-iteration"]).toBeUndefined();
     expect(fixture.agents["project-manager"]).toBeUndefined();
   });
 
@@ -184,22 +185,18 @@ describe("built OpenCode V2 package integration", () => {
     expect(fixture.prompts[0]?.agents).toEqual([{ name: "code-reviewer" }]);
   });
 
-  test("iterations route through the pm-iteration entry skill and no iteration-* command ships", async () => {
+  test("no iteration-* command ships alongside the registered skills", async () => {
     const fixture = hostFixture();
     await setup(fixture);
     expect(fixture.commands["iteration-start"]).toBeUndefined();
     expect(fixture.commands["iteration-drive"]).toBeUndefined();
     expect(fixture.commands["iteration-loop"]).toBeUndefined();
-    const skill = fixture.skills["pm-iteration"];
-    expect(skill).toBeDefined();
-    if (!skill) return;
-    expect(skill.content).toContain("name: pm-iteration");
   });
 
   test("resolves and reads nested role references from the registered skill location", async () => {
     const fixture = hostFixture();
     await setup(fixture);
-    const skill = fixture.skills["mstar-harness-core"];
+    const skill = fixture.skills["mstar-verification"];
     expect(skill).toBeDefined();
     if (!skill) return;
 
@@ -207,7 +204,7 @@ describe("built OpenCode V2 package integration", () => {
     // Only a reference this skill owns: a path preceded by another skill's name
     // (`mstar-harness-core/references/…`) is a cross-skill citation and does not
     // resolve under this skill's directory.
-    // see skills/mstar-harness-core/SKILL.md
+    // see skills/mstar-verification/SKILL.md
     const reference = [...skillSource.matchAll(/(?:^|[^/\w-])(references\/[\w./-]+\.md)/gm)]
       .map((match) => match[1]!)
       .find((candidate) => existsSync(resolve(dirname(skill.path), candidate)));
@@ -297,13 +294,11 @@ describe("built OpenCode V2 package integration", () => {
       if (typeof commandText !== "string") return;
       expect(commandText.endsWith("\n\npost-refusal audit")).toBe(true);
 
-      const pmSkill = fixture.skills.pm;
-      expect(pmSkill).toBeDefined();
-      if (!pmSkill) return;
-      const pmSource = readFileSync(pmSkill.path, "utf8");
-      const pmDescription = pmSource.match(/^description:\s*"?(.+?)"?$/m)?.[1];
-      expect(pmSource).toContain("name: pm");
-      expect(pmDescription).toMatch(/\bpm\b/i);
+      const drtSkill = fixture.skills.drt;
+      expect(drtSkill).toBeDefined();
+      if (!drtSkill) return;
+      const drtSource = readFileSync(drtSkill.path, "utf8");
+      expect(drtSource).toContain("name: drt");
     } finally {
       process.chdir(previousCwd);
       rmSync(root, { recursive: true, force: true });

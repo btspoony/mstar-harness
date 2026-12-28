@@ -115,15 +115,11 @@ export function diagnoseAgyHost(
     location = pluginPath;
     const agentsDir = path.join(pluginPath, "agents");
     const skillsDir = path.join(pluginPath, "skills");
-    const mcpConfig = path.join(pluginPath, "mcp_config.json");
     if (!fs.existsSync(skillsDir)) {
       errors.push(`Missing installed plugin skills directory: ${skillsDir}`);
     }
     if (!fs.existsSync(agentsDir)) {
       errors.push(`Missing installed plugin agents directory: ${agentsDir}`);
-    }
-    if (!fs.existsSync(mcpConfig)) {
-      errors.push(`Missing installed plugin MCP config: ${mcpConfig}`);
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
