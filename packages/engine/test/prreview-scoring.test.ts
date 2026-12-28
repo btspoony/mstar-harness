@@ -169,7 +169,6 @@ describe("computeDeliveryScore — beta.2 anchors and dimensions", () => {
   });
 
   test("worked deduction, class caps, revalidation leftovers, D2/D3/D4 applicability", () => {
-    // may-fix 6 x cross-file-trace 950 x high 1000 = 5.7 -> D1 94.
     const worked = computeDeliveryScore({
       findings: [{ mergeClass: "may-fix", confidence: "high", evidence_tier: "cross-file-trace" }],
       sensitiveSurface: false,
@@ -211,7 +210,6 @@ describe("computeDeliveryScore — beta.2 anchors and dimensions", () => {
       count: 5,
     });
 
-    // Findings without an explicit sensitive surface leave D2 N/A.
     const d2Na = computeDeliveryScore({ findings: [], sensitiveSurface: false });
     expect(d2Na.dimensions.security_contracts).toEqual({
       applicable: false,
@@ -220,7 +218,6 @@ describe("computeDeliveryScore — beta.2 anchors and dimensions", () => {
       factors: [],
     });
 
-    // Auto-detected sensitive surface via finding category activates D2.
     const d2Active = computeDeliveryScore({
       findings: [{ mergeClass: "should-fix", category: "security" }],
       hasSpec: false,
@@ -230,7 +227,6 @@ describe("computeDeliveryScore — beta.2 anchors and dimensions", () => {
     expect(d2Active.dimensions.security_contracts.score).toBe(91);
     expect(d2Active.dimensions.correctness.score).toBe(91);
 
-    // D3: absent spec is N/A; present spec and unmet ACs deduct 25/15/6 by surface.
     const d3Na = computeDeliveryScore({ findings: [], hasSpec: false, sensitiveSurface: false });
     expect(d3Na.dimensions.spec_alignment).toEqual({ applicable: false, weight: 15, score: null, factors: [] });
     const d3Active = computeDeliveryScore({
@@ -251,7 +247,6 @@ describe("computeDeliveryScore — beta.2 anchors and dimensions", () => {
       "unmet-ac-non-code",
     ]);
 
-    // D4: N/A when no executable changes; CI/hygiene/sizing/test-defect penalties.
     const d4Na = computeDeliveryScore({ findings: [], hasExecutableChanges: false });
     expect(d4Na.dimensions.verification_hygiene).toEqual({ applicable: false, weight: 15, score: null, factors: [] });
     const d4Penalties = computeDeliveryScore({
@@ -265,7 +260,6 @@ describe("computeDeliveryScore — beta.2 anchors and dimensions", () => {
       ciStatus: "pending",
       changeSize: { changedLines: 1200 },
     });
-    // pending 5 + oversized 10 + test-defect capped at 16 = 31.
     expect(d4Penalties.dimensions.verification_hygiene.score).toBe(69);
     expect(d4Penalties.factors.find((f) => f.code === "test-defect")?.points).toBe(16);
 
@@ -363,15 +357,12 @@ describe("computeDeliveryScore — beta.2 anchors and dimensions", () => {
     const deliveryBefore = computeDeliveryScore(before);
     const confBefore = computeReviewConfidence(before);
 
-    // The only change inputs accept are reviewable executable lines, never test/comment
-    // line counts: appending useless test/comment lines keeps both axes identical.
     const deliveryAfter = computeDeliveryScore(before);
     const confAfter = computeReviewConfidence(before);
     expect(deliveryAfter.scorePct - deliveryBefore.scorePct).toBe(0);
     expect(confAfter.pct - confBefore.pct).toBe(0);
     expect(confAfter.tier).toBe(confBefore.tier);
 
-    // And test-category findings only deduct; they can never add score.
     const withTestDefect = computeDeliveryScore({
       ...before,
       findings: [{ mergeClass: "nit", category: "tests" }],
@@ -423,7 +414,6 @@ describe("computeReviewConfidence — factors, caps, and 64-combination invarian
     expect(highRisk.tier).toBe("medium");
     expect(highRisk.caps).toEqual(["high-risk-unverified"]);
 
-    // Zero preserved non-null: unreadable diff basis + quick incomplete run caps at 40 with a low tier.
     const incomplete = computeReviewConfidence({
       verdict: "incomplete",
       incomplete: { reason: "stopped", unscanned: [] },
@@ -471,7 +461,6 @@ describe("computeReviewConfidence — factors, caps, and 64-combination invarian
         truncatedScopes: active.includes("truncated-scopes") ? ["src/auth"] : [],
         contextIncomplete: active.includes("context-incomplete"),
         reviewLevel: active.includes("quick-depth") ? "quick" : "deep",
-        // Force the high-risk unverified predicate through explicit override.
         highRiskUnverified: active.includes("high-risk-unverified"),
         ciStatus: "green",
         hasSpec: true,
@@ -630,7 +619,6 @@ describe("synthesizeReview and validateMstarReviewV1 — Scoring V2 compatibilit
     expect(envelope.findings[1]).not.toHaveProperty("evidence_tier", undefined);
     expect(validateMstarReviewV1(envelope)).toEqual({ ok: true, violations: [] });
 
-    // Override invariant with incomplete fact and caps.
     const incomplete = synthesizeReview({
       findings: [{ mergeClass: "may-fix", category: "perf", file_path: "src/a.ts", title: "T", body: "B" }],
       incomplete: { reason: "seat timed out", unscanned: ["src/auth"] },
@@ -648,7 +636,6 @@ describe("synthesizeReview and validateMstarReviewV1 — Scoring V2 compatibilit
     ]);
     expect(validateMstarReviewV1(incomplete)).toEqual({ ok: true, violations: [] });
 
-    // Conflicting explicit duplicates throw.
     expect(() =>
       synthesizeReview({
         findings: [],
@@ -733,11 +720,9 @@ describe("synthesizeReview and validateMstarReviewV1 — Scoring V2 compatibilit
       tally: { ...base.tally!, ...patch } as MstarReviewTally,
     });
 
-    // null rejected for every optional V2 tally field.
     for (const key of ["confidence", "dimensions", "calibration_status", "score_version", "caps"]) {
       expect(codesOf(withTally({ [key]: null })), key).toContain("review.tally-malformed");
     }
-    // Incoherent or malformed confidence.
     expect(codesOf(withTally({ confidence: { pct: 85, tier: "low" } }))).toContain("review.tally-malformed");
     expect(codesOf(withTally({ confidence: { pct: 84.5, tier: "high" } }))).toContain("review.tally-malformed");
     expect(codesOf(withTally({ confidence: { pct: -1, tier: "low" } }))).toContain("review.tally-malformed");
@@ -746,7 +731,6 @@ describe("synthesizeReview and validateMstarReviewV1 — Scoring V2 compatibilit
     expect(codesOf(withTally({ confidence: { pct: 0, tier: "low" } }))).toEqual([]);
     expect(codesOf(withTally({ confidence: { pct: 85, tier: "high", extra: 1 } }))).toContain("review.tally-malformed");
 
-    // Dimensions shape.
     const dims = base.tally!.dimensions!;
     expect(codesOf(withTally({ dimensions: { ...dims, extra: dims.correctness } }))).toContain("review.tally-malformed");
     const { correctness: _dropped, ...missingDim } = dims;
@@ -759,7 +743,6 @@ describe("synthesizeReview and validateMstarReviewV1 — Scoring V2 compatibilit
     expect(codesOf(withDim({ factors: ["unknown-code"] }))).toContain("review.tally-malformed");
     expect(codesOf(withDim({ factors: ["nit-finding", "nit-finding"] }))).toContain("review.tally-malformed");
 
-    // Enum and bounded fields.
     expect(codesOf(withTally({ calibration_status: "experimental" }))).toContain("review.tally-malformed");
     expect(codesOf(withTally({ score_version: "Bad Version!" }))).toContain("review.tally-malformed");
     expect(codesOf(withTally({ score_version: "a".repeat(33) }))).toContain("review.tally-malformed");
@@ -768,7 +751,6 @@ describe("synthesizeReview and validateMstarReviewV1 — Scoring V2 compatibilit
     expect(codesOf(withTally({ caps: Array.from({ length: 7 }, () => "quick-depth") }))).toContain("review.tally-malformed");
     expect(codesOf(withTally({ caps: [] }))).toEqual([]);
 
-    // Finding fields.
     const withFinding = (patch: Record<string, unknown>): MstarReviewV1 => ({
       ...base,
       findings: [{ ...base.findings[0], ...patch }],
@@ -782,7 +764,6 @@ describe("synthesizeReview and validateMstarReviewV1 — Scoring V2 compatibilit
     expect(codesOf(withFinding({ evidence_tier: null }))).toContain("review.invalid-evidence-tier");
     expect(codesOf({ ...base, confidence: { pct: 85, tier: "high" } })).toContain("review.unknown-key");
 
-    // Legacy V1 envelopes stay valid.
     expect(
       validateMstarReviewV1({
         schema: "mstar.review/v1",

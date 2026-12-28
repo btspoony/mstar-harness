@@ -1,17 +1,12 @@
 /**
+ * see skills/mstar-audit/references/pr-review.md
  * Scoring V2 (`scoring-v2.0-beta.2`): deterministic dual-axis PR-review scoring,
  * finding vocabulary, gate primitives, and the collapsed Gate Card breakdown
  * renderer. Pure and synchronous — integer/permille arithmetic only, no clock,
  * randomness, network, store, or LLM access.
- *
- * Type-only imports from `./prreview.js` keep the module graph acyclic; local
- * pure copies of the tiny shared predicates (`scoreBand`, category
- * normalization, unmet-AC validation, sizing thresholds) mirror the pr-review
- * contract without a runtime cycle.
  */
-// Local structural mirrors of the shared pr-review vocabulary keep this module
-// free of any import edge to prreview.ts (the engine-deps lint counts type-only
-// imports as edges, so a type import here would form a two-node cycle).
+// see scripts/lint-engine-deps.ts - import-type edges count toward the cycle check, so local
+// mirrors replace a type import from prreview.ts.
 type MergeClass = "must-fix" | "should-fix" | "may-fix" | "nit";
 type PrVerdict = "ship it" | "needs fixes" | "blocked" | "incomplete";
 type PrScoreBand = "mergeable" | "good" | "pass" | "fail";
@@ -750,7 +745,6 @@ export function computeDeliveryScore(input: ComputeDeliveryScoreInput): Delivery
 
   const factors: DeliveryScoreFactor[] = [];
 
-  // D1 Correctness — always applicable.
   const d1Outcome = weightedDeductions(findings);
   pushClassFactors("correctness", d1Outcome, factors);
   const leftoverPoints = Math.min(6 * leftovers, 18);
@@ -771,7 +765,6 @@ export function computeDeliveryScore(input: ComputeDeliveryScoreInput): Delivery
       .map((factor) => factor.code),
   };
 
-  // D2 Security & contracts — active only on sensitive surfaces or matching findings.
   let securityContracts: DeliveryDimensionDetail;
   if (!sensitiveResolved) {
     securityContracts = {
@@ -799,7 +792,6 @@ export function computeDeliveryScore(input: ComputeDeliveryScoreInput): Delivery
     };
   }
 
-  // D3 Spec / AC alignment — active only when a spec is anchored or unmet ACs remain.
   let specAlignment: DeliveryDimensionDetail;
   if (!hasSpecResolved) {
     specAlignment = {
@@ -837,7 +829,6 @@ export function computeDeliveryScore(input: ComputeDeliveryScoreInput): Delivery
     };
   }
 
-  // D4 Verification & change hygiene — executable changes only.
   let verificationHygiene: DeliveryDimensionDetail;
   if (!d4Applicable) {
     verificationHygiene = {
