@@ -327,7 +327,8 @@ const PR_REVIEW_CATEGORIES_LOCAL: readonly string[] = [
   "docs",
 ];
 
-const SENSITIVE_SURFACE_RE = /(?:^|[^A-Za-z])(?:security|auth|store|schema|hook|contract)s?(?![A-Za-z])/i;
+const SENSITIVE_SURFACE_RE =
+  /(?:^|[^A-Za-z])(?:security|auth(?:entication|orization|enticate|orize|enticator)?|store|schema|hook|contract)s?(?![A-Za-z])/i;
 const BAND_MERGEABLE_MIN = 90;
 const BAND_GOOD_MIN = 80;
 const BAND_PASS_MIN = 60;

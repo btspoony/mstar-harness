@@ -32,6 +32,7 @@ import {
   confidenceTierForPct,
   evaluateReviewGate,
   isCheckMinConfidenceValue,
+  isSecurityContractFinding,
   isReviewSeatCoverage,
   normalizeReviewDepth,
   renderReviewMarkdown,
@@ -1298,5 +1299,48 @@ describe("renderScoreBreakdown and Gate Card V1.1 rendering", () => {
     });
     expect(titleOnly.tally?.caps).toContain("high-risk-unverified");
     expect(titleOnly.tally?.dimensions?.security_contracts.applicable).toBe(true);
+  });
+
+  test("sensitive-surface matcher recognizes auth terms and excludes author-family words", () => {
+    for (const file_path of [
+      "src/authentication/session.ts",
+      "src/authorization/policy.ts",
+      "src/auth/verify.ts",
+      "src/authenticate.ts",
+      "src/authorize.ts",
+      "src/authenticator.ts",
+      "src/security/session.ts",
+      "src/store/index.ts",
+      "src/schema/user.ts",
+      "src/hook/dispatch.ts",
+      "src/contract/api.ts",
+    ]) {
+      expect(isSecurityContractFinding({ category: "bug", file_path, title: "T" })).toBe(true);
+    }
+    for (const file_path of [
+      "src/author/profile.ts",
+      "src/authority/policy.ts",
+      "src/restore/backup.ts",
+      "src/storefront/catalog.ts",
+    ]) {
+      expect(isSecurityContractFinding({ category: "bug", file_path, title: "T" })).toBe(false);
+    }
+
+    const review = synthesizeReview({
+      findings: [
+        {
+          mergeClass: "should-fix",
+          category: "bug",
+          file_path: "src/authentication/session.ts",
+          title: "Stale session accepted",
+          body: "B",
+        },
+      ],
+      scoring: { coverage: FULL_COVERAGE, reviewLevel: "deep", ciStatus: "none", hasSpec: true },
+    });
+    expect(review.tally?.caps).toContain("high-risk-unverified");
+    expect(review.tally!.confidence!.pct).toBeLessThanOrEqual(79);
+    expect(review.tally!.confidence!.tier).not.toBe("high");
+    expect(review.tally?.dimensions?.security_contracts.applicable).toBe(true);
   });
 });
