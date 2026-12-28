@@ -499,7 +499,7 @@ describe("CLI doctor --target dsh (fake dsh on PATH)", () => {
     });
   });
 
-  test("re-init over block-list args, blank lines, and nested same-named keys yields valid YAML", { timeout: 30_000 }, () => {
+  test("re-init over same-indent block-list args, blank lines, and nested same-named keys yields valid YAML", { timeout: 30_000 }, () => {
     withFakeDsh(DUMP_EMPTY, (fake) => {
       const patchPath = join(fake.dshHome, "profiles", "web", "cordis.patch.yml");
       mkdirSync(join(fake.dshHome, "profiles", "web"), { recursive: true });
@@ -512,10 +512,10 @@ describe("CLI doctor --target dsh (fake dsh on PATH)", () => {
         "        serverName: mstar",
         "        transport: stdio",
         "        args:",
-        "          - -y",
-        "          - '@mstar-harness/cli'",
+        "        - -y",
+        "        - '@mstar-harness/cli'",
         "",
-        "          - mcp",
+        "        - mcp",
         "        timeout: 30",
         "        env:",
         "          command: keep-me",
@@ -540,6 +540,8 @@ describe("CLI doctor --target dsh (fake dsh on PATH)", () => {
       expect(config.serverName).toBe("mstar");
       expect(config.transport).toBe("stdio");
       expect(once.match(/args:/g)).toHaveLength(2);
+      expect(once).not.toMatch(/^\s*-\s+-y$/m);
+      expect(once).not.toMatch(/^\s*-\s+mcp$/m);
       expect(runCli([...INIT_ARGS, "--with-mcp"], { env: fakePathEnv(fake) }).exitCode).toBe(0);
       expect(readFileSync(patchPath, "utf8")).toBe(once);
     });

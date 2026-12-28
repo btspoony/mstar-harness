@@ -111,7 +111,11 @@ function updateDshMcpRow(block: string[], indent: string, args: string[]): strin
     let end = index + 1;
     while (end < configEnd) {
       const probe = next[end]!;
-      if (probe.trim() !== "" && lineIndent(probe) <= childIndent) break;
+      if (probe.trim() !== "") {
+        const probeIndent = lineIndent(probe);
+        const isBlockSequenceItem = /^\s*-(?:\s|$)/.test(probe);
+        if (probeIndent < childIndent || (probeIndent === childIndent && !isBlockSequenceItem)) break;
+      }
       end += 1;
     }
     while (end > index + 1 && next[end - 1]!.trim() === "") end -= 1;
