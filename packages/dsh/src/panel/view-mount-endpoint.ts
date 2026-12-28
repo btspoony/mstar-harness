@@ -58,7 +58,7 @@ export interface ViewMountEndpointOptions {
   readonly resolver: Pick<HarnessResolver, 'forWorkspace'>
   readonly bootHarnessDir: string | null
   readonly startView?: typeof startView
-  /** Overrides {@link VIEW_MOUNT_CACHE_CAPACITY} for the gateway's listener cache. */
+  /** Overrides {@link VIEW_MOUNT_CACHE_CAPACITY} for the gateway's listener cache; see packages/dsh/tests/view-mount-endpoint.spec.ts */
   readonly viewCacheCapacity?: number
 }
 
@@ -82,7 +82,7 @@ type RunningView = { readonly url: string; readonly port: number; close(): Promi
 
 type ViewCacheEntry = {
   readonly promise: Promise<RunningView>
-  /** Set once the listener resolves; pending entries are never evicted. */
+  /** Set once the listener resolves; pending entries are never evicted. see packages/dsh/tests/view-mount-endpoint.spec.ts */
   running: RunningView | null
 }
 
