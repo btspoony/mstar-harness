@@ -1314,16 +1314,32 @@ describe("renderScoreBreakdown and Gate Card V1.1 rendering", () => {
       "src/schema/user.ts",
       "src/hook/dispatch.ts",
       "src/contract/api.ts",
+      "src/securityReview.ts",
+      "src/authService.ts",
+      "src/useAuth.ts",
+      "src/SchemaValidator.ts",
+      "src/contractTypes.ts",
+      "src/hooks.ts",
+      "src/contracts.ts",
+      "src/schemas.ts",
+      "src/stores.ts",
     ]) {
-      expect(isSecurityContractFinding({ category: "bug", file_path, title: "T" })).toBe(true);
+      expect(isSecurityContractFinding({ category: "bug", file_path, title: "T" }), file_path).toBe(true);
+      const result = computeDeliveryScore({
+        findings: [{ mergeClass: "should-fix", category: "bug", file_path, title: "T" }],
+        hasSpec: false,
+        ciStatus: "green",
+      });
+      expect(result.dimensions.security_contracts.applicable, file_path).toBe(true);
     }
     for (const file_path of [
       "src/author/profile.ts",
       "src/authority/policy.ts",
       "src/restore/backup.ts",
+      "src/storefront/cart.ts",
       "src/storefront/catalog.ts",
     ]) {
-      expect(isSecurityContractFinding({ category: "bug", file_path, title: "T" })).toBe(false);
+      expect(isSecurityContractFinding({ category: "bug", file_path, title: "T" }), file_path).toBe(false);
     }
 
     const review = synthesizeReview({
@@ -1331,7 +1347,7 @@ describe("renderScoreBreakdown and Gate Card V1.1 rendering", () => {
         {
           mergeClass: "should-fix",
           category: "bug",
-          file_path: "src/authentication/session.ts",
+          file_path: "src/securityReview.ts",
           title: "Stale session accepted",
           body: "B",
         },
@@ -1342,5 +1358,20 @@ describe("renderScoreBreakdown and Gate Card V1.1 rendering", () => {
     expect(review.tally!.confidence!.pct).toBeLessThanOrEqual(79);
     expect(review.tally!.confidence!.tier).not.toBe("high");
     expect(review.tally?.dimensions?.security_contracts.applicable).toBe(true);
+
+    const titleCase = synthesizeReview({
+      findings: [
+        {
+          mergeClass: "should-fix",
+          category: "bug",
+          file_path: "src/a.ts",
+          title: "Auth token check",
+          body: "B",
+        },
+      ],
+      scoring: { coverage: FULL_COVERAGE, reviewLevel: "deep", ciStatus: "none", hasSpec: true },
+    });
+    expect(titleCase.tally?.caps).toContain("high-risk-unverified");
+    expect(titleCase.tally?.dimensions?.security_contracts.applicable).toBe(true);
   });
 });

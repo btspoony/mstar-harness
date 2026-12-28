@@ -327,8 +327,19 @@ const PR_REVIEW_CATEGORIES_LOCAL: readonly string[] = [
   "docs",
 ];
 
-const SENSITIVE_SURFACE_RE =
-  /(?:^|[^A-Za-z])(?:security|auth(?:entication|orization|enticate|orize|enticator)?|store|schema|hook|contract)s?(?![A-Za-z])/i;
+const SENSITIVE_SURFACE_TOKENS: Readonly<Record<string, true>> = Object.freeze({
+  security: true,
+  auth: true,
+  authentication: true,
+  authorization: true,
+  authenticate: true,
+  authorize: true,
+  authenticator: true,
+  store: true,
+  schema: true,
+  hook: true,
+  contract: true,
+});
 const BAND_MERGEABLE_MIN = 90;
 const BAND_GOOD_MIN = 80;
 const BAND_PASS_MIN = 60;
@@ -380,15 +391,32 @@ const CAP_CEILINGS: Readonly<Record<ScoringV2CapCode, number>> = Object.freeze({
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-/** see skills/mstar-audit/references/pr-review.md - Sensitive-surface findings share one boundary-aware predicate across delivery scoring and envelope synthesis. */
+function isSensitiveSurfaceToken(token: string): boolean {
+  if (Object.hasOwn(SENSITIVE_SURFACE_TOKENS, token)) return true;
+  return token.endsWith("s") && Object.hasOwn(SENSITIVE_SURFACE_TOKENS, token.slice(0, -1));
+}
+
+function isSensitiveSurfaceText(text: string): boolean {
+  for (const word of text.split(/[^A-Za-z0-9]+/)) {
+    if (word.length === 0) continue;
+    const parts = word
+      .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .split(" ");
+    if (parts.some((part) => isSensitiveSurfaceToken(part.toLowerCase()))) return true;
+  }
+  return false;
+}
+
+/** see skills/mstar-audit/references/pr-review.md - Sensitive-surface findings share one token-aware predicate across delivery scoring and envelope synthesis. */
 export function isSecurityContractFinding(finding: {
   category?: string;
   file_path?: string | null;
   title?: string;
 }): boolean {
   if (finding.category === "security" || finding.category === "migration") return true;
-  if (typeof finding.file_path === "string" && SENSITIVE_SURFACE_RE.test(finding.file_path)) return true;
-  return typeof finding.title === "string" && SENSITIVE_SURFACE_RE.test(finding.title);
+  if (typeof finding.file_path === "string" && isSensitiveSurfaceText(finding.file_path)) return true;
+  return typeof finding.title === "string" && isSensitiveSurfaceText(finding.title);
 }
 
 
