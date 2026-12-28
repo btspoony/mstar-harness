@@ -51,6 +51,18 @@ const DSH_ALLOW_VERSION_RE = /dsh\s+plugin\s+--profile\s+\S+\s+allow-version\s+[
 const DSH_VERSION_FLAG_RE = /--dsh-version\s+([^\s"'`,]+)/;
 const DSH_INCOMPATIBLE_PHRASE_RE = /incompatible with dsh\s+([^\s:,.]+)/i;
 
+function dshMcpRowLines(indent: string, args: string[]): string[] {
+  return [
+    `${indent}- id: mstar-mcp`,
+    `${indent}  name: '@deepseek-ai/dsh-mcp-client'`,
+    `${indent}  config:`,
+    `${indent}    serverName: mstar`,
+    `${indent}    transport: stdio`,
+    `${indent}    command: npx`,
+    `${indent}    args: ${JSON.stringify(args)}`,
+  ];
+}
+
 // see docs/adr/implemented/architecture/2026-12-29-core-pure-method-and-cli-first.md
 function writeDshMcpRow(profileDir: string, version: string, profile: McpProfile, dryRun: boolean, notes: string[]): void {
   const patchPath = path.join(profileDir, "cordis.patch.yml");
@@ -60,22 +72,28 @@ function writeDshMcpRow(profileDir: string, version: string, profile: McpProfile
   }
   const args = mcpLauncherArgs(version, profile, ["--trust-caller-session-id"]);
   const existing = fs.existsSync(patchPath) ? fs.readFileSync(patchPath, "utf8") : "";
-  if (/^\s*id:\s*mstar-mcp\s*$/m.test(existing)) {
-    notes.push(`MCP config already declares the mstar-mcp row: ${patchPath}`);
+  const lines = existing.split(/\r?\n/);
+  const rowIndex = lines.findIndex((line) => /^(\s*)-\s+id:\s*mstar-mcp\s*$/.test(line));
+  fs.mkdirSync(profileDir, { recursive: true });
+  if (rowIndex !== -1) {
+    const indent = /^(\s*)/.exec(lines[rowIndex]!)![1]!;
+    let end = rowIndex + 1;
+    while (end < lines.length) {
+      const line = lines[end]!;
+      const leading = /^(\s*)/.exec(line)![1]!.length;
+      if (line.trim() === "" || leading <= indent.length) break;
+      end += 1;
+    }
+    const updated = [
+      ...lines.slice(0, rowIndex),
+      ...dshMcpRowLines(indent, args),
+      ...lines.slice(end),
+    ].join("\n");
+    fs.writeFileSync(patchPath, updated, "utf8");
+    notes.push(`Updated MCP config: ${patchPath}`);
     return;
   }
-  const row = [
-    "- insert:",
-    "    - id: mstar-mcp",
-    "      name: '@deepseek-ai/dsh-mcp-client'",
-    "      config:",
-    "        serverName: mstar",
-    "        transport: stdio",
-    "        command: npx",
-    `        args: ${JSON.stringify(args)}`,
-    "",
-  ].join("\n");
-  fs.mkdirSync(profileDir, { recursive: true });
+  const row = ["- insert:", ...dshMcpRowLines("    ", args), ""].join("\n");
   fs.writeFileSync(patchPath, existing.trim() === "" ? row : `${existing.trimEnd()}\n${row}`, "utf8");
   notes.push(`Wrote MCP config: ${patchPath}`);
 }

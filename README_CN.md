@@ -49,9 +49,9 @@ Morning Star 是一款面向已支持 AI 编程工具的确定性多代理交付
 | **Codex** | ✅ | 🔧 CLI 初始化 | — | 🔧 外部渠道 | — |
 | **Antigravity（agy）** | ✅ | 🔧 CLI 初始化 | — | 🔧 外部渠道 | — |
 | **Kimi Code** | ✅ | 🔧 内置 + Swarm | — | 🔧 外部渠道 | — |
-| **StepCode** | ✅ | 🔧 角色 / 通用 | — | 🔧 外部渠道 | — |
-| **Devin** | ✅ | ✅ CLI / 云端 | ✅ VM 隔离（无 manifest hooks） | 🔧 外部渠道 | — |
-| **Qoder** | ✅ | ✅ | ✅ CLI Hooks | 🔧 外部渠道 | — |
+| **StepCode** | 🔧 手动配置 | 🔧 角色 / 通用 | — | 🔧 外部渠道 | — |
+| **Devin** | 🔧 手动配置 | ✅ CLI / 云端 | ✅ VM 隔离（无 manifest hooks） | 🔧 外部渠道 | — |
+| **Qoder** | 🔧 手动配置 | ✅ | ✅ CLI Hooks | 🔧 外部渠道 | — |
 | **Claude Code** | 🔧 手动配置 | 🧪 待实测 | — | 🔧 外部渠道 | — |
 
 图例：✅ 宿主支持 opt-in MCP（`--with-mcp`；默认安装暴露 0 个 MCP tools） · 🔧 需初始化 / 手动配置 / 外部 `orche` 渠道（见下表） · 🧪 待实测 · — 共享 `mstar view` 工作台与 CI 兜底。

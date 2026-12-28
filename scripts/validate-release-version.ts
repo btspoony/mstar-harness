@@ -22,7 +22,6 @@ import {
   RELEASE_VERSION_RE,
   VERSION_SURFACES,
   ENGINE_RANGE_SURFACES,
-  MCP_LAUNCHERS,
   lockfileReleaseGate,
   readVersionAt,
 } from "./release-surfaces.ts";

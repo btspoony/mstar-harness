@@ -487,6 +487,17 @@ describe("CLI doctor --target dsh (fake dsh on PATH)", () => {
     });
   });
 
+  test("repeated init --with-mcp updates the existing mstar-mcp row in place instead of appending", { timeout: 30_000 }, () => {
+    withFakeDsh(DUMP_EMPTY, (fake) => {
+      expect(runCli([...INIT_ARGS, "--with-mcp", "--mcp-profile", "full"], { env: fakePathEnv(fake) }).exitCode).toBe(0);
+      expect(runCli([...INIT_ARGS, "--with-mcp"], { env: fakePathEnv(fake) }).exitCode).toBe(0);
+      const patch = readFileSync(join(fake.dshHome, "profiles", "web", "cordis.patch.yml"), "utf8");
+      expect(patch.match(/-\s+id:\s*mstar-mcp/g)).toHaveLength(1);
+      expect(patch.match(/-\s+insert:/g)).toHaveLength(1);
+      expect(patch).not.toContain("--profile");
+    });
+  });
+
   test.each([
     { label: "fallbacks disabled: exit 1 and the disabled issue is printed", dump: DUMP_FALLBACKS_DISABLED, opts: {}, notes: [`${FALLBACKS_SPEC}: disabled`], error: `${FALLBACKS_SPEC} is disabled`, unhealthy: false },
     { label: "disabled: true standalone row: exit 1 and the disabled issue is printed", dump: DUMP_FALLBACKS_DISABLED_TRUE, opts: {}, notes: [`${FALLBACKS_SPEC}: disabled`], error: `${FALLBACKS_SPEC} is disabled`, unhealthy: false },

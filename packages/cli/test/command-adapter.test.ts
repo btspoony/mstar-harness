@@ -1085,6 +1085,21 @@ describe("opencode adapter — V2-only config write set", () => {
     },
   );
 
+  test("with --with-mcp preserves an existing custom non-npx launcher", async () => {
+    const custom = { type: "local", command: ["node", "/opt/custom-mcp.js", "--watch"] };
+    const written = await mutate({ mcp: { servers: { "morning-star": custom } } }, {}, { withMcp: true, mcpProfile: "full" });
+    const servers = recordValue(recordValue(written, "mcp"), "servers");
+    expect(recordValue(servers, "morning-star")).toEqual(custom);
+  });
+
+  test("with --with-mcp applies an explicit profile change to the managed command and keeps unrelated args", async () => {
+    const server = { type: "local", command: ["npx", "-y", "@mstar-harness/cli@0.0.0", "mcp", "--profile", "runtime", "--watch"] };
+    await mutate({ mcp: { servers: { "morning-star": server } } }, {}, { withMcp: true, mcpProfile: "full" });
+    expect(server.command).toEqual(["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", "--profile", "full", "--watch"]);
+    await mutate({ mcp: { servers: { "morning-star": server } } }, {}, { withMcp: true, mcpProfile: "runtime" });
+    expect(server.command).toEqual(["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", "--watch"]);
+  });
+
   test("the seeded MCP server command is a copy: mutating a written entry leaves later writes intact", async () => {
     const readSeededCommand = async (): Promise<unknown> => {
       const written = await mutate({}, {}, { dryRun: false, withMcp: true });

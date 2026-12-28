@@ -48,9 +48,9 @@ Install through each host's native plugin manager, or run `@mstar-harness/cli in
 | **Codex** | ✅ | 🔧 CLI init | — | 🔧 External | — |
 | **Antigravity (`agy`)** | ✅ | 🔧 CLI init | — | 🔧 External | — |
 | **Kimi Code** | ✅ | 🔧 Built-in + Swarm | — | 🔧 External | — |
-| **StepCode** | ✅ | 🔧 Roles / generic | — | 🔧 External | — |
-| **Devin** | ✅ | ✅ CLI / Cloud | ✅ VM isolation (no manifest hooks) | 🔧 External | — |
-| **Qoder** | ✅ | ✅ | ✅ CLI hooks | 🔧 External | — |
+| **StepCode** | 🔧 Manual | 🔧 Roles / generic | — | 🔧 External | — |
+| **Devin** | 🔧 Manual | ✅ CLI / Cloud | ✅ VM isolation (no manifest hooks) | 🔧 External | — |
+| **Qoder** | 🔧 Manual | ✅ | ✅ CLI hooks | 🔧 External | — |
 | **Claude Code** | 🔧 Manual | 🧪 Pending | — | 🔧 External | — |
 
 Legend: ✅ host supports opt-in MCP (`--with-mcp`; default installs expose 0 MCP tools) · 🔧 setup/CLI/external `orche` channel (table below) · 🧪 pending verification · — shared `mstar view` workbench & CI backstop.

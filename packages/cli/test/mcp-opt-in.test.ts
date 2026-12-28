@@ -132,6 +132,44 @@ console.log(JSON.stringify(await zcodeAdapter.runInstallInit("global", true, ${f
     }
   });
 
+  test("codex repeated init --with-mcp replaces the whole mcp_servers.mstar table and leaves valid TOML", { timeout: 30_000 }, () => {
+    const root = tempDir("mstar-mcp-codex-repeat-");
+    const home = join(root, "home");
+    const binDir = join(root, "bin");
+    mkdirSync(home, { recursive: true });
+    mkdirSync(binDir, { recursive: true });
+    seedHarnessRepo(home);
+    const repoRoot = resolve(import.meta.dir, "../../..");
+    mkdirSync(join(home, ".mstar", "harness", "codex"), { recursive: true });
+    Bun.spawnSync(["cp", "-R", join(repoRoot, "codex", "agents"), join(home, ".mstar", "harness", "codex", "agents")]);
+    stubBinary(binDir, "git", "exit 0");
+    stubBinary(binDir, "codex", `printf '%s\\n' '{"marketplaces":[{"name":"mstar-repo"}]}'`);
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    const configPath = join(home, ".codex", "config.toml");
+    writeFileSync(configPath, 'model = "gpt-5"\n\n[mcp_servers.other]\ncommand = "npx"\nargs = ["other"]\n');
+    const env = { PATH: `${binDir}:${process.env.PATH ?? ""}`, MSTAR_CLI_PROJECT_ROOT: root };
+    try {
+      const script = `import os from "node:os";
+os.homedir = () => ${JSON.stringify(home)};
+const { codexAdapter } = await import(${JSON.stringify(adapterUrl("codex"))});
+console.log(JSON.stringify(await codexAdapter.runInstallInit("global", false, { withMcp: true, mcpProfile: "full", pluginVersion: "9.9.9-synthetic" })));`;
+      runAdapterScript(root, home, script, env);
+      const once = readFileSync(configPath, "utf8");
+      runAdapterScript(root, home, script, env);
+      const twice = readFileSync(configPath, "utf8");
+      expect(twice).toBe(once);
+      const parsed = Bun.TOML.parse(twice) as { model?: string; mcp_servers?: Record<string, { command?: string; args?: string[] }> };
+      expect(parsed.model).toBe("gpt-5");
+      expect(parsed.mcp_servers?.other?.args).toEqual(["other"]);
+      expect(parsed.mcp_servers?.mstar).toEqual({
+        command: "npx",
+        args: ["-y", "@mstar-harness/cli@9.9.9-synthetic", "mcp", "--profile", "full"],
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("codex previews MCP config only with --with-mcp and never writes config.toml in dry-run", { timeout: 30_000 }, () => {
     const root = tempDir("mstar-mcp-codex-");
     const home = join(root, "home");

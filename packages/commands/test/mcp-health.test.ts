@@ -171,20 +171,59 @@ describe("MCP doctor health", () => {
     writeFileSync(cursorConfig, JSON.stringify({ mcpServers: { mstar: { command: "node", args: ["npx", "@mstar-harness/cli", "mcp"] } } }), "utf8");
     expect(diagnoseMcpTarget("cursor", root, currentRuntime).status).toBe("mismatch");
 
-    // A foreign codex table (not `[mcp_servers.mstar]`) launching the server does not count.
+    // see packages/commands/src/host-health/mcp.ts
+    writeFileSync(cursorConfig, JSON.stringify({ mcpServers: { "morning-star": { command: "node" } } }), "utf8");
+    expect(diagnoseMcpTarget("cursor", root, currentRuntime).status).toBe("mismatch");
     mkdirSync(path.join(root, ".codex"), { recursive: true });
-    writeFileSync(path.join(root, ".codex", "config.toml"), "[mcp_servers.other]\ncommand = \"npx\"\nargs = [\"-y\", \"@mstar-harness/cli\", \"mcp\"]\n", "utf8");
-    expect(diagnoseMcpTarget("codex", root, currentRuntime).status).toBe("mismatch");
-
-    // A commented-out mstar table cannot launch anything — comment lines are
-    // stripped before the table scan.
-    writeFileSync(path.join(root, ".codex", "config.toml"), "# [mcp_servers.mstar]\n# command = \"npx\"\n# args = [\"-y\", \"@mstar-harness/cli\", \"mcp\"]\n", "utf8");
+    writeFileSync(path.join(root, ".codex", "config.toml"), "[mcp_servers.mstar]\ncommand = \"node\"\nargs = [\"mcp\"]\n", "utf8");
     expect(diagnoseMcpTarget("codex", root, currentRuntime).status).toBe("mismatch");
 
     // An inline comment cannot supply the argv either: empty args plus a
     // comment mentioning the launcher stays a mismatch.
     writeFileSync(path.join(root, ".codex", "config.toml"), "[mcp_servers.mstar]\ncommand = \"npx\" # run args = [\"@mstar-harness/cli\", \"mcp\"]\nargs = [] # from \"@mstar-harness/cli\"\n", "utf8");
     expect(diagnoseMcpTarget("codex", root, currentRuntime).status).toBe("mismatch");
+  });
+
+  test("an absent Morning Star MCP entry is off by default across opencode, codex, and other JSON hosts", () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-health-absent-"));
+    roots.push(root);
+    mkdirSync(path.join(root, ".config", "opencode"), { recursive: true });
+    mkdirSync(path.join(root, ".cursor"), { recursive: true });
+    mkdirSync(path.join(root, ".codex"), { recursive: true });
+
+    const opencodeConfig = path.join(root, ".config", "opencode", "opencode.json");
+    for (const config of [
+      { plugins: ["@mstar-harness/opencode-v2@latest"] },
+      { mcp: {} },
+      { mcp: { servers: {} } },
+      { mcp: { servers: { other: { type: "local", command: ["other"] } } } },
+    ]) {
+      writeFileSync(opencodeConfig, JSON.stringify(config), "utf8");
+      const result = diagnoseMcpTarget("opencode", root, currentRuntime, { requireNestedV2Shape: true });
+      expect(result.status).toBe("unavailable");
+      expect(result.errors).toEqual([]);
+      expect(result.notes.join(" ")).toContain("off by default");
+    }
+
+    const cursorConfig = path.join(root, ".cursor", "mcp.json");
+    writeFileSync(cursorConfig, JSON.stringify({ mcpServers: { other: { command: "other" } } }), "utf8");
+    const cursor = diagnoseMcpTarget("cursor", root, currentRuntime);
+    expect(cursor.status).toBe("unavailable");
+    expect(cursor.errors).toEqual([]);
+    expect(cursor.notes.join(" ")).toContain("off by default");
+
+    const codexConfig = path.join(root, ".codex", "config.toml");
+    for (const content of [
+      "[mcp_servers.other]\ncommand = \"npx\"\nargs = [\"-y\", \"@mstar-harness/cli\", \"mcp\"]\n",
+      "# [mcp_servers.mstar]\n# command = \"npx\"\n# args = [\"-y\", \"@mstar-harness/cli\", \"mcp\"]\n",
+      "model = \"gpt-5\"\n",
+    ]) {
+      writeFileSync(codexConfig, content, "utf8");
+      const result = diagnoseMcpTarget("codex", root, currentRuntime);
+      expect(result.status).toBe("unavailable");
+      expect(result.errors).toEqual([]);
+      expect(result.notes.join(" ")).toContain("off by default");
+    }
   });
 
   test("dsh health reads the effective dump through dsh itself", () => {

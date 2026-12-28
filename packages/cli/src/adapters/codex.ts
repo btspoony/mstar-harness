@@ -105,8 +105,15 @@ function writeCodexMcpConfig(dryRun: boolean, version: string, profile: "runtime
   const args = mcpLauncherArgs(version, profile);
   const block = `[mcp_servers.mstar]\ncommand = "npx"\nargs = ${JSON.stringify(args)}\n`;
   const existing = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
-  const tablePattern = /^\[mcp_servers\.mstar\][\s\S]*?(?=^\[[^\]]+\]|\s*$)/m;
-  const withoutMstar = existing.replace(tablePattern, "").trim();
+  const kept: string[] = [];
+  let inMstarTable = false;
+  for (const line of existing.split(/\r?\n/)) {
+    if (/^\s*\[/.test(line)) {
+      inMstarTable = /^\s*\[mcp_servers\.mstar\]\s*(?:#.*)?$/.test(line);
+    }
+    if (!inMstarTable) kept.push(line);
+  }
+  const withoutMstar = kept.join("\n").trim();
   const next = withoutMstar === "" ? block : `${withoutMstar}\n\n${block}`;
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, next, "utf8");
