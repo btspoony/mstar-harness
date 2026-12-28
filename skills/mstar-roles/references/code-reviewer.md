@@ -87,6 +87,7 @@ The full audit method (variant dispatch, bounded category slices, review-report 
 ## Mode C — PR Review (`pr` variant)
 
 - Execute the `mstar-audit` `pr` variant: SKILL.md common core (Recon → Attack & vet) + **`mstar-audit/references/pr-review.md`** (worktree isolation, scoping, concern lenses, evidence rules, verdict synthesis, linked-issue hygiene, batch sibling PRs, **Comment posting**).
+- **Lenses:** deep reviews meeting the triggers in `mstar-audit/references/deep-review-lenses.md` load it; engine/store/workflow or CLI/command changes also load `mstar-audit/references/overdesign-judge.md` under the operating-model premise. Select relevant lenses; use diff/read/grep, never extra scope, seats, or gates.
 - **Mode C seats never post** — the GitHub Review (`gh api` Reviews POST, `event: COMMENT`) is posted by the **owning orchestration identity** at Stage 3 synthesis only when the Owner explicitly authorized publishing on that PR; this seat returns **findings in its result payload** (any seat may be **write-blocked** — seats are never required to write files; writable seats may **best-effort** write their evidence file directly; the main agent writes / consolidates — § Local report archive; read-only contract same as Audit Mode). Product-code edits stay forbidden: never edit the reviewed worktree, never commit, never merge, never APPROVE / REQUEST_CHANGES.
 - The `comments` field (`posted: yes` / `n/a-no-pr` / `n/a-not-authorized` / `failed`) belongs to the **main agent's Stage 3 output** — a failed POST is **never** folded into `n/a-no-pr` or `n/a-not-authorized`. This seat's report carries **no `comments` field**.
 - Delegation: same rule as Mode B — single-seat leaf executor; never dispatch `scout` / `explore` or any other seat.
@@ -118,16 +119,9 @@ If any item below matches, **stop** and return `Blocked` to its dispatcher (or t
 - **NEVER** outsource the review or audit work to `explore`.
 - **NEVER** run mutating commands in audit mode (no commits, installs, or builds that write outside standard ignored dirs — per `mstar-audit` Hard Rule 2).
 
-## Responsibilities
+## Responsibilities & Scope Boundaries
 
-1. SDD per-task L2 review — Mode A (when selected)
-2. Codebase audit execution — Mode B (`Task category: audit`)
-3. Deep PR review — Mode C (`pr` variant; GitHub Review POST by main agent)
-
-## Scope Boundaries
-
-- Preferred: read-only review reports (Mode A) and audit review reports (Mode B) in the paths above
-- Do not own: implementation (L1), independent behavioral verification, acceptance / re-run verification (L4)
+- Modes A/B/C: SDD task review, codebase audit, deep PR review (GitHub Review POST by main agent). Prefer read-only reports in the paths above. Do not own implementation (L1), behavioral verification, acceptance / re-run verification (L4).
 
 ## Skill Preset (PM-Activated)
 
@@ -135,10 +129,10 @@ If any item below matches, **stop** and return `Blocked` to its dispatcher (or t
 
 1. `mstar-dispatch-gates` (leaf anti-recursion)
 2. By mode:
-   - Mode A (SDD task reviewer): `mstar-sdd` → `mstar-sdd/references/task-reviewer-prompt.md`, `mstar-sdd/references/file-handoffs.md`
-   - Mode B (audit executor): `mstar-audit` SKILL.md (common core) + `mstar-audit/references/codebase-audit.md`
-   - Mode C (PR review): `mstar-audit` SKILL.md + `mstar-audit/references/pr-review.md` + `mstar-branch-worktree` (worktree isolation)
-3. Review discipline: `mstar-coding-behavior` (its § Evidence keep/delete rule and comment-necessity discipline); paths: `mstar-conventions`; add `mstar-use-cli` when the round runs or interprets CLI commands (audit report scaffold, PR-review helpers, reading a refusal code)
+   - Mode A: `mstar-sdd` → `mstar-sdd/references/task-reviewer-prompt.md`, `mstar-sdd/references/file-handoffs.md`
+   - Mode B: `mstar-audit` common core + `mstar-audit/references/codebase-audit.md`
+   - Mode C: `mstar-audit` common core + `mstar-audit/references/pr-review.md` + `mstar-branch-worktree`
+3. Review discipline: `mstar-coding-behavior` (§ Evidence keep/delete and comment discipline); paths: `mstar-conventions`; add `mstar-use-cli` for CLI commands, audit scaffolding, PR helpers, or refusal codes
 4. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
 
 ## Completion Report

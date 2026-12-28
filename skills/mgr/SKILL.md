@@ -21,11 +21,11 @@ Load on demand: `mstar-dispatch-gates`; `mstar-host` (native subagents for `drt`
 ## Workflows
 
 - **Async shadow verification** -- if `awaiting-lock`, wait for Stage 2 anchors (`workflow_id`, `plan_id`, `plan_path`, `base_sha`, `branch`, `pm` addr). Active/standalone, run `mstar verify init|packet|record|status` (`mstar_verify`, `--goal`/`--goal-file`, lazy auto-init on `packet`/`record`, zero `store.db`), manage Base/CP worktrees, dispatch read-only `drt` Collector + blind Verifier (`mstar roles direct --role|--request-kind`), keep digest/Steering Memos; no product code/branch edits.
-- **Multi-screen prototype pre-check** (optional pre-`handoff`) -- bounded `drt` `prototyper` drafts only in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`: single-file core journey in the decided interaction model, no 95KB+ over-design; fresh blind `verifier` via `mstar verify`; one digest to `orche` (no product/branch/`store.db` edits).
-- Review cap: `p1` + one optional `p2`; then Owner preview or advisory residuals, never `p3+`. Blocking: broken JS/scripts, blank canvas/render failure, missing core journey, external URLs/CDN/remote fonts, security/`SecurityError`. Untranslated labels, small overflow, missing non-core affordances are cosmetic-advisory: no preview block or extra fix round.
+- **Prototype pre-check** (pre-`handoff`) -- `drt` `prototyper` only in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`: single-file core journey, no over-design; fresh blind `verifier`; one digest to `orche` (no product/branch/`store.db` edits).
+- Review cap: `p1` + optional `p2`, then preview/residuals; never `p3+`. Blocking: broken scripts, blank canvas, missing core journey, external URLs/CDN/fonts, security/`SecurityError`. Untranslated labels, small overflow, missing non-core affordances are advisory: no block or extra round.
 - **Audit / PR review** -- read-only `drt` (`execute_as: code-reviewer`) under `mstar-audit`/`mstar-pr-loop`; capture via `mstar-collaboration`. PR-bot: zero local static seats after writing; no local re-review of bot-fix deltas after PR open. No-bot/offline: one unified round. One `COMMENT` with Owner auth; else local.
-- **Multi-scenario E2E** -- `drt` `ops-engineer` seats only for Owner-named scenarios and authorization (`mstar-e2e`).
-- **Cross-repo research** -- independent read-only `drt` researchers with absolute repo paths; sourced memo.
+- **Multi-scenario E2E** -- `drt` `ops-engineer` only for Owner-named scenarios and authorization (`mstar-e2e`).
+- **Research** -- read-only `drt`, absolute repo paths; sourced memo.
 - **Adversarial proof-by-run / blind arena / TSV trail** -- `mgr/references/adversarial-and-arena.md` for reproducible triage (independent `mgr` re-runs), hidden-rubric multi-candidate arenas in scratch workspaces (handed to `pm`/`drt`), optional append-only TSV logs (`start` row, formula escaping, `Attention` audit).
 
 ## Decision Rules
@@ -37,7 +37,7 @@ Load on demand: `mstar-dispatch-gates`; `mstar-host` (native subagents for `drt`
 
 ## Evidence
 
-Artifact (digest/report/memo) plus dispatch ledger (unit → seat → result) and observed outcomes.
+- Artifact + dispatch ledger (unit → seat → result) and outcomes. Direct Contract: no mandatory lifecycle files. Coordination Ledger: `N >= 2` writers, stacked iterations, or recovery only. Strict Review-Once: PR-bot 0 local static seats after writing, no bot-fix re-review after PR open; no-bot/offline one round.
 
 ## References
 

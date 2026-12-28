@@ -10,7 +10,7 @@ description: "Direct leaf entry: one View completes one bounded unit and ends wi
 - Mode: `direct · read-only` | `direct · writable` | `direct · verification`
 - View: dynamic leaf role; explicit binding wins (a PM Assignment names it), else request shape selects one role
 - Boot: entry → `skills/drt/SKILL.md`; cold start never loads `mstar-harness-core`, `mstar-roles`, `mstar-host`, `mstar-dispatch-gates`, `mstar-phase-gates`; zero delegation
-- Authority: read-only report / scoped tracked writes / authorized environment checks
+- Authority: read-only report / scoped tracked writes / authorized environment checks. Direct Contract: one unit, no mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md`. Coordination Ledger only for `N >= 2` writers, stacked iterations, or recovery; Strict Review-Once: PR-bot zero local static seats after writing and no bot-fix re-review after PR open, no-bot/offline one optional unified round.
 - Exit: read-only report (dispatched permitted review writes its report path), `AC | Evidence | Result` table, or verification evidence report; no Done, plan row or formal QC ownership
 - Escalation: `pm` for a plan/hotfix; `pm-iteration` for iteration work; `mgr` for persistent multi-`drt` non-delivery orchestration
 
@@ -23,7 +23,7 @@ description: "Direct leaf entry: one View completes one bounded unit and ends wi
 ## Decision Rules
 `mstar roles direct --assignment <file>|--role <id>|--request-kind <kind> [--trigger <token>] [--preset direct|none] [--mode read-only|writable|verification] [--host <host-id>]` resolves the role, prints loaded entries and exit artifact, or refuses with recovery; `--facts` prints the SSOT vocabulary. Flag details → `references/closure-and-request-kinds.md`.
 
-The default corpus is the checkout's `skills/`; `--host omp|opencode|dsh|cursor|agy|codex|qoder` resolves that host's corpus to a concrete root: `omp`, `opencode`, `dsh` and `codex` serve a checkout `skills/` corpus first only when every selected closure target is a readable regular file there; only a selected target that is missing, unreadable or not a regular file permits fallback to an installed corpus that passes the same check, while a readable target whose declared chapter is absent keeps the checkout authoritative and refuses `roles.closure.chapter.missing`; `cursor`, `agy` and `qoder` resolve only their install and refuse when it is absent, even when the invocation directory has skills; the served tree is labelled `host:<id>:checkout` or `host:<id>:installed`; an explicitly selected corpus is never retried; explicit root flags outrank `--host`, and the response names the effective roots and their source.
+Default corpus: checkout `skills/`. `--host omp|opencode|dsh|cursor|agy|codex|qoder`: `omp`/`opencode`/`dsh`/`codex` prefer checkout only when every selected target is readable; otherwise fall back to an installed corpus passing that check. A readable target with a missing chapter keeps checkout authority and refuses `roles.closure.chapter.missing`. `cursor`/`agy`/`qoder` use only their install and refuse if absent. Label the served tree `host:<id>:checkout|installed`; never retry an explicit corpus. Explicit roots outrank `--host`; report effective roots and source.
 
 ## Evidence
 The read-only report (or the Assignment's review report path), the `AC | Evidence | Result` table with a real check per AC (writable units publish the AC list before the first edit), or the verification evidence report.
