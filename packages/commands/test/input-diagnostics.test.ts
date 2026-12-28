@@ -48,6 +48,7 @@ describe("executeCommand input diagnostics", () => {
   // `report.versionOverrides` and `workflow.verify.tracks` are rejected by
   // definition.input.safeParse itself, so these cases prove the canonical
   // admission envelope — not a handler's own recovery path.
+  // see packages/commands/src/definitions.ts
   test("enum schema rejection names the CLI flag, accepted values, and received value", async () => {
     const envelope = await executeCommand("plan.run", { deliveryKind: "pr" }, context());
     expect(envelope.status).toBe("usage");

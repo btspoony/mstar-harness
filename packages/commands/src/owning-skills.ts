@@ -19,7 +19,7 @@ const FAMILY_OWNING_SKILL: Readonly<Record<string, string>> = {
   sdd: "mstar-sdd",
   verify: "mstar-verification",
   audit: "mstar-audit",
-  review: "mstar-review-qc",
+  review: "mstar-audit",
   pr: "mstar-delivery",
   roles: "mstar-roles",
   harness: "mstar-conventions",

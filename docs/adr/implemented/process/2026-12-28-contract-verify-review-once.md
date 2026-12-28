@@ -1,0 +1,45 @@
+# ADR: Retire the QC seat stack and enforce Direct Contract, Coordination Ledger, and Strict Review-Once
+
+Status: implemented — direct single-track delivery, threshold-activated coordination ledgers, and PR-bot-aware review-once are the standing delivery contract; the two-seat QC model is retired with no compatibility aliases.
+Date: 2026-12-28
+Supersedes: section 4 of [RC7 light-ceremony convergence](2026-12-21-rc7-light-ceremony-convergence.md) (the two-seat QC seat model; all other sections of that record stand)
+Scope: `mstar` CLI command surface, `@mstar-harness/engine` review-qc and workflow exports, host retired-agent shells, `agents/` and `codex/agents/` role shells, `packages/dsh/workflows/`, and the shipped skill corpus.
+
+## Problem
+
+The two-seat plan QC stack outlived its purpose after PR review bots and the Scoring V2 `mstar-inspector` contract became the routine review channel:
+
+1. **Duplicate local review loops.** `mstar review seats` scaled local QC seats by declared risks even in PR-bot repositories, and the skill corpus still directed plans through dual-seat QC waves and consolidated reports. The local seats duplicated the PR bot while adding seat dispatch, identity, and report-consolidation overhead.
+2. **Ceremony on single-track work.** Single-PR, single-writer changes were routed through L3 QC machinery, mandatory plan/store steps, and acceptance files even when Goal Contract, failing black-box tests, and one independent read-only `verifier` round were sufficient evidence.
+3. **Cross-host drift from duplicate roles.** `qc-specialist` and `qc-specialist-2` carried dedicated role shells across `agents/`, `agy/agents/`, and `codex/agents/`, a dedicated `mstar-review-qc` skill, separate role references, and a DSH dual-seat workflow, all overlapping the unified `code-reviewer` role.
+4. **Stale command surface.** `mstar review seats`, `mstar review validate-qc-report`, and `mstar worktree qc-alignment` encoded the retired seat-selection, QC-report, and alignment contracts, while `mstar review` scoring, tally, budget, and cleanup commands remain valuable for optional unified `code-reviewer` rounds.
+
+Without a single recorded decision, the corpus would keep offering two incompatible review models and future contributors could reintroduce local static re-review loops or mandatory QC ceremony.
+
+## Decision
+
+- **Direct Contract is the single-track default.** Work proceeds as Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`. Single-track work carries zero mandatory `store.db`, `plan run`, `sdd workspace`, or `pm-acceptance.md` ceremony.
+- **Coordination Ledger activates only at concurrency or recovery thresholds.** `N >= 2` concurrent writers, stacked iterations, or cross-session recovery use `plan`, `iteration`, `worktree`, `verify`, `issue`, `milestone`, `view`, and `artifact` for path ownership, interface splits, merge order, Steering Memos, and checkpoints. The ledger adds no L3 QC bureaucracy.
+- **Strict Review-Once (2A).** In a PR-bot repository, writing ends with zero local static review seats: push a Draft/Ready PR early for `mstar-inspector` and CI review. After the PR opens, local static re-review of bot-fix deltas is prohibited. High-risk or irreversible designs may receive one pre-implementation challenge in `mstar-prepare` Step 5. Without a PR bot or offline, one unified `code-reviewer` round using the Scoring V2 engine is optional, not mandatory.
+- **The `qc-specialist` stack is retired in a clean cut.** Removed with no shims or aliases: `qcreview.ts` (`validateQcReport`, `QC_VERDICTS`), `QC_SEAT_IDS`, `QC_REVIEWER_PARAMS`, `selectReview`, `REVIEW_RISKS`, `RISK_LENS`, `REVIEW_HANDOFFS`, `PROTECTED_CONTROL_OWNERS`, `assertDualIdentity`, `executionModeToN`, `assertQcAlignment`, the commands `review.seats`, `review.validate-qc-report`, and `worktree.qc-alignment`, the `qc-specialist`/`qc-specialist-2` role shells in `agents/`, `agy/agents/`, and `codex/agents/`, the DSH workflow `mstar-qc-dual.js`, `skills/mstar-review-qc/`, `skills/mstar-roles/references/qc-specialist-shared.md`, `skills/mstar-roles/references/qc-specialist/`, and the `mstar-review-qc` row in `TOPIC_SKILLS`. `decideDelegation` is retained and its callers migrate.
+- **Host retirement cleans old shells automatically.** `retired-agents.ts` registers managed retirement for the old Codex and Agy `qc-specialist`/`qc-specialist-2` shells behind the host adapters, and the `cursor`/`zcode` smoke checks use `code-reviewer`.
+- **The `mstar-inspector` contract is preserved.** `MSTAR_REVIEW_V1_PAYLOAD_SCHEMA` remains exported from `@mstar-harness/engine/review-qc` via an explicit re-export from `../../kernel/qcreview-schema.js`; `prreview.ts`, `prreview-scoring.ts`, `pr-checks.ts`, `audit.ts`, and every `mstar review` command in `packages/commands/src/families/review.ts` remain unchanged. `FAMILY_PURPOSE.review` reflects the retained review family.
+- **Review lenses move, not vanish.** `deep-review-lenses.md`, `deep-module-vocabulary.md`, and `overdesign-judge.md` move under `skills/mstar-audit/references/` and are wired into `skills/mstar-roles/references/code-reviewer.md` and `skills/mstar-audit/references/pr-review.md`; `pr-review.md` is compressed to release character headroom, and no existing ceiling in `scripts/skill-budgets.manifest.json` is raised. `capability-declarations.json` and the routing evals follow the new role and semantic set.
+- **Hosts and docs describe one static review role.** `agents/code-reviewer.md` is the unified static review role; `mstar-pr-seats.js`, `mstar-review-single.js`, and `mstar-audit-fanout.js` remain; `docs/runtime-reference.md`, `INSTALL.md`, and the dsh README pair describe Direct Contract, Coordination Ledger, and Strict Review-Once.
+
+## Alternatives considered
+
+- **Keep two-seat QC behind `--pr-bot` gating.** Rejected: the selection path still required dual-seat identity machinery, dedicated role shells across hosts, a whole skill directory, and local re-review waves after PR bots had reviewed. The maintenance and ceremony cost exceeded the marginal coverage.
+- **Leave `mstar-review-qc`, `qc-specialist*`, or the retired commands as deprecated aliases or stubs.** Rejected: stale role shells and commands would keep the old workflow executable, contradict the new corpus, and force every host adapter to keep handling retired surfaces.
+- **Retain `mstar review seats` and `validate-qc-report` for external scripts.** Rejected: those commands encode the retired seat-selection and QC-report contracts. Downstream consumers such as `mstar-inspector` depend only on the Scoring V2 `review-qc` exports and `mstar review` run/tally/report commands, which all remain unchanged.
+- **Delete the lenses together with `mstar-review-qc`.** Rejected: the deep-review lenses, deep-module vocabulary, and overdesign judge are reusable review depth for `code-reviewer` and PR review; relocating them under `mstar-audit/references/` keeps the value without the QC seat layer.
+- **Make a coordination ledger mandatory for every change.** Rejected: single-track work would again pay ledger setup cost it does not need. Threshold activation keeps the ledger where concurrent writers, stacked iterations, or cross-session recovery need path ownership and checkpoints.
+
+## Consequences
+
+- Single-track delivery stops paying mandatory store, plan-run, SDD-workspace, and acceptance-file ceremony; evidence is the Goal Contract, locked failing tests, one bounded read-only `verifier` round, and review-once.
+- PR-bot repositories stop paying local static review loops, concentrating review capacity in `mstar-inspector` and CI. The cost is that defects a local second pair of eyes would have caught must be caught by bots, CI, the bounded verifier, or a pre-implementation design challenge for high-risk work; reconsider if security or cross-domain defects pass PR bots and Steering Memos.
+- Removed commands, role names, and shells fail immediately; callers migrate to `code-reviewer`, `mstar-audit/references/`, and `mstar-inspector` with no compatibility shim. The `mstar-inspector` export surface and Scoring V2 tests stay intact.
+- The corpus shrinks and `pr-review.md` gains headroom without raising skill budgets; generated capability declarations and routing evals follow.
+- Risk: the three semantics live in skill prose and routing evals, so drift back to mandatory L3 ceremony or post-PR local re-review is guarded by eval and routing tests rather than runtime refusal. Reconsider if Direct Contract loses acceptance evidence or concurrent tracks regress without the ledger.
+- Relationship to earlier records: [bounded review seats](2026-09-17-bounded-review-seats.md) keeps its seat-budget and truncation rules for the remaining `code-reviewer` and `verifier` seats, while its QC-seat selection clauses are superseded by this record. In [RC7 light-ceremony convergence](2026-12-21-rc7-light-ceremony-convergence.md), section 4 is superseded and the remaining sections stand.

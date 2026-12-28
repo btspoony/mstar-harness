@@ -5,7 +5,7 @@ description: harness 路径约定：`{HARNESS_DIR}`/`{PLAN_DIR}`/`{SDD_DIR}`/`{A
 
 ## Load order（必读顺序）
 
-Lifecycle-independent (Layer 3). Load for harness/corpus paths or `.mstarc`; read `mstar-harness-core` only for lifecycle/authorization conflict. Optional: `mstar-artifacts`, `mstar-collaboration`, `mstar-branch-worktree`, `mstar-audit`.
+Lifecycle-independent (Layer 3 pure domain method). Load for harness/corpus paths or `.mstarc`; read `mstar-harness-core` only for lifecycle/authorization conflict. Optional: `mstar-artifacts`, `mstar-collaboration`, `mstar-branch-worktree`, `mstar-audit`.
 
 ## Workflow
 

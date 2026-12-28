@@ -1,6 +1,7 @@
 /**
  * Pure delegation decision rules: whether a unit runs in the lead or in a
  * child, and why.
+ * see docs/adr/implemented/process/2026-12-28-contract-verify-review-once.md
  *
  * No I/O, no host fact and no configuration: every rule reads its input only.
  */
