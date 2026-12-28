@@ -1,23 +1,11 @@
 /** see packages/dsh/bundle/cordis.patch.yml */
 import { describe, expect, it } from 'bun:test'
-import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as plugin from '../src/index.ts'
 import { readBundlePatch, type EntryRow, type PatchOp } from './bundle-patch.ts'
 
 const PKG_DIR = join(import.meta.dir, '..')
-const REPO_ROOT = join(PKG_DIR, '..', '..')
-const CLI_ENTRY = join(REPO_ROOT, 'packages', 'cli', 'src', 'index.ts')
-const STRIPPED_ENV = [
-  'MSTAR_HARNESS_DIR',
-  'MSTAR_CONTROL_ROOT',
-  'SDD_DIR',
-  'MSTAR_HOST_SESSION_ID',
-  'MSTAR_EXECUTION_IDENTITY',
-  'MSTAR_WRITE_GATE',
-]
 
 function readPkg(): Record<string, unknown> {
   return JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8')) as Record<string, unknown>
@@ -77,6 +65,7 @@ describe('profile bundle layer (Task 4)', () => {
   it('ships no MCP row, Linear row, or mcp-client dependency', () => {
     const pkg = readPkg() as { dependencies?: Record<string, string>; devDependencies?: Record<string, string>; peerDependencies?: Record<string, string> }
     const rows = bundleRows()
+    expect(rows.some((entry) => entry.id === 'mstar-mcp')).toBe(false)
     expect(JSON.stringify(rows)).not.toContain('@deepseek-ai/dsh-mcp-client')
     expect(JSON.stringify(rows)).not.toContain('linear-mcp')
     expect(JSON.stringify(rows)).not.toContain('MSTAR_LINEAR_TOKEN')
@@ -115,95 +104,3 @@ describe('profile bundle layer (Task 4)', () => {
   })
 })
 
-type JsonRpcResponse = {
-  id?: number
-  result?: { content?: Array<{ text?: string }>; structuredContent?: unknown; isError?: boolean }
-  error?: unknown
-}
-
-function startRowServer(argv: readonly string[], cwd: string) {
-  const env: Record<string, string> = {}
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined || STRIPPED_ENV.includes(key)) continue
-    env[key] = value
-  }
-  const child = spawn(process.execPath, ['run', CLI_ENTRY, ...argv], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
-  const waiters = new Map<number, (response: JsonRpcResponse) => void>()
-  let buffer = ''
-  let stderr = ''
-  let nextId = 0
-  child.stdout.setEncoding('utf8')
-  child.stderr.setEncoding('utf8')
-  child.stdout.on('data', (chunk: string) => {
-    buffer += chunk
-    while (true) {
-      const newline = buffer.indexOf('\n')
-      if (newline === -1) break
-      const line = buffer.slice(0, newline).trim()
-      buffer = buffer.slice(newline + 1)
-      if (line === '') continue
-      const response = JSON.parse(line) as JsonRpcResponse
-      const waiter = response.id === undefined ? undefined : waiters.get(response.id)
-      if (waiter !== undefined) {
-        waiters.delete(response.id!)
-        waiter(response)
-      }
-    }
-  })
-  child.stderr.on('data', (chunk: string) => { stderr += chunk })
-  return {
-    request(method: string, params: unknown): Promise<JsonRpcResponse> {
-      const id = nextId++
-      return new Promise((resolve, reject) => {
-        waiters.set(id, resolve)
-        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
-        setTimeout(() => reject(new Error(`mcp ${method} timed out\n${stderr}`)), 60_000).unref?.()
-      })
-    },
-    notify(method: string, params: unknown): void {
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`)
-    },
-    stop(): void {
-      child.stdin.end()
-      child.kill()
-    },
-    stderr: (): string => stderr,
-  }
-}
-
-describe.skip('retired shipped mstar-mcp row', () => {
-  it('answers a root-free call and refuses a root consumer when no root is declared', async () => {
-    const cwd = mkdtempSync(join(tmpdir(), 'mstar-dsh-row-'))
-    const server = startRowServer(rowServerArgv(), cwd)
-    try {
-      const handshake = await server.request('initialize', {
-        protocolVersion: '2025-06-18',
-        capabilities: {},
-        clientInfo: { name: 'dsh-row-test', version: '0.0.0' },
-      })
-      expect((handshake.result as unknown as { serverInfo?: { name?: string } }).serverInfo?.name).toBe('mstar-harness')
-      server.notify('notifications/initialized', {})
-
-      const listed = await server.request('tools/list', {})
-      const names = ((listed.result as unknown as { tools?: Array<{ name: string }> }).tools ?? []).map((tool) => tool.name)
-      expect(names).toContain('mstar_status')
-      expect(names).toContain('mstar_schema')
-
-      const discovery = await server.request('tools/call', { name: 'mstar_schema', arguments: { family: 'plan' } })
-      expect(discovery.result?.isError).toBe(false)
-
-      // see packages/cli/src/mcp/stdio.ts
-      const refused = await server.request('tools/call', { name: 'mstar_status', arguments: { action: 'validate' } })
-      expect(refused.result?.isError).toBe(true)
-      const text = (refused.result?.content ?? []).map((block) => block.text ?? '').join('\n')
-      expect(text).toContain('mcp.control-root-unresolved')
-      expect(text).toContain('retry this call with the absolute')
-      expect(text).toContain('mstar harness paths')
-      expect(text).not.toContain('pinned')
-      expect(text).not.toContain('`harness`')
-    } finally {
-      server.stop()
-      rmSync(cwd, { recursive: true, force: true })
-    }
-  }, 120_000)
-})
