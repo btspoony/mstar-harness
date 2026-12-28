@@ -50,6 +50,8 @@ export const TOPIC_SKILLS = [
 /** Complete bundled skill catalog reported by `mstar setup`. */
 export const SKILL_CATALOG = [...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS, ...TOPIC_SKILLS] as const;
 
+const TOPIC_SKILL_SET = new Set<string>(TOPIC_SKILLS);
+
 export function isSkillLevel(value: string): value is SkillLevel {
   return value === "core" || value === "full";
 }
@@ -62,13 +64,14 @@ export function resolveSkillLevel(value: string | undefined): SkillLevel {
 
 /**
  * Deterministic sorted names exposed for `level`.
- * `full` exposes every supplied skill; `core` exposes the core entry skills
- * and every curated companion skill.
+ * `full` exposes every supplied skill; `core` exposes the core entry skills,
+ * curated companion skills, and custom non-`mstar-*` skills, excluding
+ * declared full-only topic skills.
  */
 export function exposedSkillNames(allSkillNames: readonly string[], level: SkillLevel): string[] {
   const exposed = new Set<string>();
   for (const name of allSkillNames) {
-    if (level === "full" || isCoreTierSkill(name)) exposed.add(name);
+    if (level === "full" || (isCoreTierSkill(name) && !TOPIC_SKILL_SET.has(name))) exposed.add(name);
   }
   return [...exposed].sort();
 }

@@ -7,7 +7,7 @@ description: "Use to collect product evidence or independently judge supplied ev
 
 ## Load Order
 
-Layer 3 pure domain method. Load on demand from the dispatching identity; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. The dispatching workflow names the actor, target and permitted actions. Methods only; no execution authority.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand from the dispatching identity; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. The dispatching workflow names the actor, target and permitted actions. Methods only; no execution authority.
 
 ## Scope
 
