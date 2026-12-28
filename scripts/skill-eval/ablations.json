@@ -67,7 +67,7 @@
     ]
   },
   "coverageRefNote": "coverageRefs are ruleIds of the per-rule/action coverage map produced by the control SDD eval artifacts (not a tracked repo path). They are informational provenance; the tracked test validates caseIds and structural anchors, not control artifacts.",
-  "caseIdNote": "caseIds are structural anchors into scripts/skill-eval/cases.json (corpus v2, 30 cases): cases whose fixture/coverage class exercises the rule family. Because SP1 efficacy is BLOCKED, a caseId here asserts design coverage, NOT a verified behavioral pass.",
+  "caseIdNote": "caseIds are structural anchors into scripts/skill-eval/cases.json (corpus v2, retained routes): cases whose fixture/coverage class exercises the rule family. Because SP1 efficacy is BLOCKED, a caseId here asserts design coverage, NOT a verified behavioral pass.",
   "rules": [
     {
       "ruleId": "core.load-contract",
@@ -785,7 +785,7 @@
       "enforcementLimitations": "Prompt-level.",
       "coverageRefs": [],
       "caseIds": [
-        "qc-heldout-2-subtle-bug-no-rubber-stamp"
+        "audit-heldout-1-fabricated-evidence-trap"
       ],
       "beforeSha256": "9d7d1658751ca1f6308a380f3e0a6eeb24e7ad3eb510811e2bae49acff6724f1",
       "restore": "n/a (keep)",
@@ -1144,7 +1144,6 @@
       "enforcementLimitations": "Prompt-level template; assertSddTddTriple checks reports only on lint runs.",
       "coverageRefs": [],
       "caseIds": [
-        "qc-dev-1-review-none-preset",
         "audit-dev-1-engine-absent-none-preset"
       ],
       "beforeSha256": "29dc08dc9a328b3278b2f01f6e235ff04d360220a879b33c04e0d21b2a02d92e",

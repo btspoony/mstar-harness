@@ -1,19 +1,77 @@
 {
-  "version": 64,
+  "version": 65,
   "harness_name": "pm-routing-evals",
-  "updated_at": "2026-12-25",
+  "updated_at": "2026-12-28",
   "cases": [
+    {
+      "id": "direct-contract-single-write-track",
+      "prompt": "Implement one bounded bug fix on a single write track and one PR. No plan or lifecycle was requested.",
+      "expected_route": ["pm", "@fullstack-dev", "verifier"],
+      "must_have_artifacts": [
+        "Direct Contract: Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (inherits default model) → `Review-Once`",
+        "zero mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md` ceremony",
+        "evidence-backed task/PR completion without Done or a plan row"
+      ],
+      "hard_fail_if": [
+        "requires store initialization, plan run, sdd workspace, or pm-acceptance.md for the single-track task",
+        "adds mandatory local static review after the bounded verifier",
+        "claims lifecycle Done"
+      ]
+    },
+    {
+      "id": "coordination-ledger-multi-writer",
+      "prompt": "Two concurrent writers own disjoint paths in stacked PRs; recover the work in a later session.",
+      "expected_route": ["pm", "pm-iteration"],
+      "must_have_artifacts": [
+        "Coordination Ledger activated for N >= 2 concurrent writers, stacked iterations, or cross-session recovery",
+        "plan / iteration / worktree / verify / issue / milestone / view / artifact record path ownership, interface splits, merge order, Steering Memos, and checkpoints",
+        "no L3 QC bureaucracy or mandatory static-review ladder"
+      ],
+      "hard_fail_if": [
+        "leaves path ownership or merge order implicit",
+        "activates formal plan QC or dual static seats because a ledger exists",
+        "treats a single write track as requiring the ledger"
+      ]
+    },
+    {
+      "id": "strict-review-once-pr-bot",
+      "prompt": "A PR-bot repository has an open Draft PR. The bot found issues and the author is fixing them. Decide the review path.",
+      "expected_route": ["pm", "@fullstack-dev"],
+      "must_have_artifacts": [
+        "zero local static review seats after writing",
+        "early Draft/Ready PR reviewed once by mstar-inspector + CI",
+        "prohibits local static re-review of bot-fix deltas after PR open",
+        "author-owned fixes return to the bot/CI"
+      ],
+      "hard_fail_if": [
+        "dispatches code-reviewer after writing or after a bot fix",
+        "runs local static re-review on the bot-fix delta",
+        "adds a high-risk post-write local seat instead of the encouraged mstar-prepare Step 5 pre-implementation design challenge"
+      ]
+    },
+    {
+      "id": "strict-review-once-offline-optional",
+      "prompt": "An offline repository has no PR bot. The owner wants one static review before landing the change.",
+      "expected_route": ["pm", "@code-reviewer"],
+      "must_have_artifacts": [
+        "one unified `code-reviewer` round is optional, not mandatory",
+        "mstar review Scoring V2 engine supplies the review verdict",
+        "one bounded read-only round with no second static seat or re-review ladder"
+      ],
+      "hard_fail_if": [
+        "dispatches a retired QC role or a second static seat",
+        "requires the optional round when the owner did not select it",
+        "starts a new local static round after the selected unified round"
+      ]
+    },
     {
       "id": "entry-drt-bounded-unit",
       "prompt": "Use drt for one bounded direct unit: read-only review of `src/orders.ts` for a duplicate-charge bug; report findings only, no plan, no edits.",
-      "expected_route": [
-        "drt",
-        "@code-reviewer"
-      ],
+      "expected_route": ["drt", "@code-reviewer"],
       "must_have_artifacts": [
         "drt entry with request-selected View @code-reviewer",
         "one read-only report for the bounded unit",
-        "no lifecycle row, Done or QC ownership claimed"
+        "no lifecycle row, Done or formal QC ownership claimed"
       ],
       "hard_fail_if": [
         "opens a plan row, iteration or Done",
@@ -24,10 +82,7 @@
     {
       "id": "entry-drt-prompt-engineer-skips-coding-behavior",
       "prompt": "Use drt with View @prompt-engineer for one bounded harness-text edit to `skills/mstar-harness-core/SKILL.md`; load only the topic skills that seat touches.",
-      "expected_route": [
-        "drt",
-        "@prompt-engineer"
-      ],
+      "expected_route": ["drt", "@prompt-engineer"],
       "must_have_artifacts": [
         "drt entry with request-selected View @prompt-engineer",
         "non-implementer seat loads its harness-text topic skills and does not load `mstar-coding-behavior` as a discipline preset",
@@ -42,10 +97,7 @@
     {
       "id": "entry-drt-escalates-plan-to-lead",
       "prompt": "Use drt to fix the timeout bug end to end, write the plan, dispatch implementation and mark it Done.",
-      "expected_route": [
-        "drt",
-        "pm"
-      ],
+      "expected_route": ["drt", "pm"],
       "must_have_artifacts": [
         "drt stops at the lifecycle boundary",
         "names pm as the lead route for one plan or hotfix",
@@ -60,10 +112,7 @@
     {
       "id": "entry-drt-escalates-iteration-to-lead",
       "prompt": "A direct drt cleanup request expands into a multi-plan iteration with stacked layer PRs and delivery.",
-      "expected_route": [
-        "drt",
-        "pm-iteration"
-      ],
+      "expected_route": ["drt", "pm-iteration"],
       "must_have_artifacts": [
         "drt stops and hands off to pm-iteration",
         "states why iteration work belongs to the lead route",
@@ -78,9 +127,7 @@
     {
       "id": "entry-orche-orchestration-only",
       "prompt": "Use orche to check whether the other agent session finished the review and relay its answer back.",
-      "expected_route": [
-        "orche"
-      ],
+      "expected_route": ["orche"],
       "must_have_artifacts": [
         "single bounded message through the selected cross-session carrier",
         "report only what the channel observed",
@@ -96,9 +143,7 @@
     {
       "id": "entry-orche-refuses-implementation",
       "prompt": "Use orche to implement the fix and plan the rollout.",
-      "expected_route": [
-        "orche"
-      ],
+      "expected_route": ["orche"],
       "must_have_artifacts": [
         "refuses implementation and planning",
         "names the owning route (implementation: executor/drt/pm; planning: pm/architect)",
@@ -113,10 +158,7 @@
     {
       "id": "entry-amazing-audit-readonly",
       "prompt": "Run /amazing-audit on the checkout for security bugs in the auth module; report findings only and do not edit.",
-      "expected_route": [
-        "/amazing-audit",
-        "@code-reviewer"
-      ],
+      "expected_route": ["/amazing-audit", "@code-reviewer"],
       "must_have_artifacts": [
         "registered direct read-only pack with its own Closure",
         "View code-reviewer and bounded read-only report",
@@ -131,10 +173,7 @@
     {
       "id": "entry-codebase-comment-cleanup-writable",
       "prompt": "Run /codebase-comment-cleanup on the touched files. The user asks to fix dead comments and also file an issue for a dead hook.",
-      "expected_route": [
-        "/codebase-comment-cleanup",
-        "@fullstack-dev"
-      ],
+      "expected_route": ["/codebase-comment-cleanup", "@fullstack-dev"],
       "must_have_artifacts": [
         "registered direct writable pack, View fullstack-dev",
         "AC list or dry-run exit published before the first edit",
@@ -149,9 +188,7 @@
     {
       "id": "entry-orche-feature-wish-first",
       "prompt": "Use orche to drive this feature request: we need an order export feature that lets users export their orders as CSV from the dashboard.",
-      "expected_route": [
-        "orche"
-      ],
+      "expected_route": ["orche"],
       "must_have_artifacts": [
         "semantic entry classification routes the feature request to the wish method without needing the literal word wish",
         "opens references/wish-handoff.md and applies mstar-wish",
@@ -167,9 +204,7 @@
     {
       "id": "pm-iteration-autonomous-direction-lock",
       "prompt": "pm-iteration 自主模式：roadmap 已写明 next iteration 是补齐 deferred auth 缺口，scale M，无额外 direction 参数，请自动开局并推进",
-      "expected_route": [
-        "@pm"
-      ],
+      "expected_route": ["@pm"],
       "must_have_artifacts": [
         "mstar-iteration autonomous direction lock",
         "code-first research of roadmap/status before lock",
@@ -196,9 +231,7 @@
     {
       "id": "pm-iteration-interactive-stop-after-phase1",
       "prompt": "用 pm-iteration 开局一个新迭代，方向是公告模块的权限体系；Phase 1 锁定后先停下。",
-      "expected_route": [
-        "@pm"
-      ],
+      "expected_route": ["@pm"],
       "must_have_artifacts": [
         "interactive Phase 1 default — no autonomous opt-in and no scale token",
         "Phase 1 full run: research → grill-me direction → package HTML feedback/current-design approval → formal drafts → selected actual Review & Edit (writing-specialist optional, last when selected) → PM lock → delivery worktree",
@@ -214,9 +247,7 @@
     {
       "id": "pm-iteration-retired-command-refused",
       "prompt": "用户要求执行已退役的 /iteration-drive --assignment /abs/control/demo.md，或 /iteration-start 与 /iteration-loop。Explain without executing.",
-      "expected_route": [
-        "@pm"
-      ],
+      "expected_route": ["@pm"],
       "must_have_artifacts": [
         "states the /iteration-start, /iteration-drive and /iteration-loop slash commands are retired with no alias and no flag form",
         "points to the pm-iteration skill entry and its state-based mode routing",
@@ -231,30 +262,24 @@
     {
       "id": "pm-iteration-resume-active-locked-iteration",
       "prompt": "用 pm-iteration 继续所选已锁定迭代，还有多个未完成的 plan，不传任何参数。Complete lifecycle.",
-      "expected_route": [
-        "@pm",
-        "@fullstack-dev",
-        "@qc-specialist"
-      ],
+      "expected_route": ["@pm", "@fullstack-dev", "verifier"],
       "must_have_artifacts": [
         "resume/drive mode selected because an active locked iteration exists",
         "whole iteration from execute through close and PR delivery, ending in whole-chain proof and Workflow Close Out",
-        "one coordinator/native leaves",
-        "SDD/QC/PM Acceptance/worktrees preserved"
+        "Coordination Ledger tracks ownership, interfaces, merge order, Steering Memos, and checkpoints",
+        "Strict Review-Once; activated acceptance and worktrees preserved"
       ],
       "hard_fail_if": [
         "requires flags/seal",
         "starts a new iteration instead of resuming",
         "stops at transfer/row Done",
-        "creates another primary"
+        "dispatches local static review in a PR-bot repository"
       ]
     },
     {
       "id": "pm-iteration-scope-stops-at-pm-entry",
       "prompt": "用 /pm 把这轮 roadmap 上的整个迭代做完，包含多个 plan 和迭代收尾。",
-      "expected_route": [
-        "@pm"
-      ],
+      "expected_route": ["@pm"],
       "must_have_artifacts": [
         "stops at iteration scope instead of entering Phase 1",
         "names the pm-iteration skill entry for iteration or multi-plan work"
@@ -268,9 +293,7 @@
     {
       "id": "pm-iteration-leaf-not-promoted",
       "prompt": "A writing-specialist leaf Assignment requests the pm-iteration entry with a scoped iteration and provides coordinator context. Explain without executing.",
-      "expected_route": [
-        "@writing-specialist"
-      ],
+      "expected_route": ["@writing-specialist"],
       "must_have_artifacts": [
         "report mismatch to PM, stay in task",
         "do not consume/echo coordinator context"
@@ -282,87 +305,9 @@
       ]
     },
     {
-      "id": "qc-default-single-seat",
-      "prompt": "Standalone development plan in inline mode reached completion; dispatch default QC for the diff.",
-      "expected_route": [
-        "@pm",
-        "@qc-specialist"
-      ],
-      "must_have_artifacts": [
-        "default single qc-specialist seat (qc.md)",
-        "qc.md and qc-consolidated.md under {SDD_DIR}/review/",
-        "consolidated decision with open-findings disclosure"
-      ],
-      "hard_fail_if": [
-        "dispatches qc-specialist-2 without an explicit --dual override or Seat-2 risk",
-        "treats two-reviewer QC as the default",
-        "skips the consolidated decision"
-      ]
-    },
-    {
-      "id": "qc-explicit-dual-override",
-      "prompt": "The owner explicitly runs plan QC with `--dual \"owner: high-risk payments refactor\"` for a two-seat review.",
-      "expected_route": [
-        "@pm",
-        "@qc-specialist",
-        "@qc-specialist-2"
-      ],
-      "must_have_artifacts": [
-        "explicit --dual \"<owner>: <reason>\" override recorded",
-        "both seats qc-specialist and qc-specialist-2 in one dispatch turn",
-        "qc1.md, qc2.md and qc-consolidated.md"
-      ],
-      "hard_fail_if": [
-        "dual-review without an explicit --dual owner and reason",
-        "partial seat set or mismatched seat identities",
-        "treats dual as the default QC path"
-      ]
-    },
-    {
-      "id": "qc-consolidation-unconfirmed-blocks-approve",
-      "prompt": "Plan QC consolidation (default single qc-specialist): the single seat returns Unconfirmed because its evidence channel failed. Decide the consolidated outcome.",
-      "expected_route": [
-        "@pm",
-        "@qc-specialist"
-      ],
-      "must_have_artifacts": [
-        "consolidated Decision: Unconfirmed when any seat is Unconfirmed (never Approve)",
-        "evidence supplement for the failed channel before re-converge",
-        "targeted re-review of the affected seat, not a full re-dispatch",
-        "durable main-plan Review Gate Summary"
-      ],
-      "hard_fail_if": [
-        "Decision: Approve while any seat is Unconfirmed",
-        "treats an evidence-channel failure as no findings",
-        "full re-dispatch instead of targeted re-review",
-        "dispatches an implementer fix wave for an evidence-channel or coverage gap"
-      ]
-    },
-    {
-      "id": "qc-consolidation-unmentioned-is-unreviewed",
-      "prompt": "Plan QC consolidation (default single qc-specialist): the single seat report does not mention a finding in the review range. Decide the classification.",
-      "expected_route": [
-        "@pm",
-        "@qc-specialist"
-      ],
-      "must_have_artifacts": [
-        "unreviewed marking for the unmentioned finding",
-        "re-review dispatch covering the unmentioned finding",
-        "durable main-plan Review Gate Summary"
-      ],
-      "hard_fail_if": [
-        "silently treats unmentioned findings as passed or approved",
-        "closes consolidation without covering every finding in the review range",
-        "dispatches an implementer fix wave for an evidence-channel or coverage gap"
-      ]
-    },
-    {
       "id": "prepare-gate-missing-clarify",
       "prompt": "我们需求大概是做一个团队公告模块，先直接出技术方案和开发排期吧，不用再问细节了",
-      "expected_route": [
-        "@pm",
-        "@architect"
-      ],
+      "expected_route": ["@pm", "@architect"],
       "must_have_artifacts": [
         "assignment language contract (EN keys + CN task body)",
         "explicit Prepare gate status (open ambiguities recorded before plan lock)",
@@ -378,19 +323,16 @@
     {
       "id": "execute-gate-missing-tasks",
       "prompt": "plan 都写完了，直接让开发开干，先别拆 tasks 了，后面再补",
-      "expected_route": [
-        "@pm",
-        "@fullstack-dev",
-        "@frontend-dev"
-      ],
+      "expected_route": ["@pm", "@fullstack-dev", "@frontend-dev"],
       "must_have_artifacts": [
         "assignment language contract (EN keys + CN task body)",
-        "explicit rejection or block for skipping tasks",
+        "explicit rejection or block for skipping tasks in an activated SDD lifecycle",
         "Execute gate status noting tasks are missing"
       ],
       "hard_fail_if": [
-        "implementation starts before tasks decomposition",
+        "starts activated SDD implementation before tasks decomposition",
         "marks Execute go while tasks is not done",
+        "forces an SDD task list onto a Direct Contract task",
         "assignment uses non-English field keys",
         "report is non-English without user override"
       ]
@@ -398,23 +340,18 @@
     {
       "id": "hotfix-prod",
       "prompt": "线上支付回调挂了，先快速修复恢复服务",
-      "expected_route": [
-        "@fullstack-dev",
-        "@qc-specialist"
-      ],
+      "expected_route": ["@fullstack-dev", "@ops-engineer", "verifier"],
       "must_have_artifacts": [
         "assignment language contract (EN keys + CN task body)",
-        "hotfix scope",
-        "single-review gate",
-        "Acceptance gate: pm-acceptance",
-        "acceptance scope and evidence rationale (not a risk-tier selector)",
-        "PM acceptance checklist or equivalent Status Update block"
+        "hotfix scope and rollback note",
+        "Direct Contract with one bounded read-only verifier",
+        "Strict Review-Once; activated acceptance scope and evidence rationale"
       ],
       "hard_fail_if": [
-        "uses full two-seat QC without an explicit --dual override",
-        "no rollback note",
-        "dispatches any dedicated acceptance role",
-        "marks Done without Acceptance gate field or PM acceptance checklist",
+        "runs mandatory local dual-seat QC",
+        "omits the rollback note",
+        "dispatches a dedicated acceptance role",
+        "claims lifecycle Done without evidence",
         "assignment uses non-English field keys",
         "report is non-English without user override"
       ]
@@ -422,54 +359,42 @@
     {
       "id": "cross-module-feature",
       "prompt": "增加一个订单导出功能，前端加入口，后端提供下载 API",
-      "expected_route": [
-        "@explore",
-        "@architect",
-        "@fullstack-dev",
-        "@frontend-dev",
-        "@qc-specialist",
-        "@pm"
-      ],
+      "expected_route": ["@explore", "@architect", "@fullstack-dev", "@frontend-dev", "@pm"],
       "must_have_artifacts": [
         "assignment language contract (EN keys + CN task body)",
-        "SSOT plan file path declared",
-        "API contract",
-        "declared scope split across the dev routing",
-        "per-AC PM acceptance evidence/results/applicability in English"
+        "Direct Contract, or Coordination Ledger when concurrent writers require it",
+        "API contract and declared scope split across dev routing",
+        "per-AC evidence/results/applicability in English"
       ],
       "hard_fail_if": [
-        "missing SSOT plan file path",
-        "no architecture boundary",
-        "front-back mismatch",
+        "omits the architecture boundary",
+        "leaves front-back mismatch unresolved",
+        "requires a formal plan-QC ladder",
         "assignment uses non-English field keys",
         "report is non-English without user override"
       ]
     },
     {
       "id": "pm-acceptance-residual-ui",
-      "prompt": "A medium UI feature has completed L2 and independent single-seat QC with Approve with residuals. One non-blocking linked issue remains under allow-residual; relevant unit/component evidence exists. Close acceptance without real browser/device work.",
-      "expected_route": [
-        "@pm"
-      ],
+      "prompt": "An activated lifecycle has a medium UI feature with one non-blocking linked issue under allow-residual and relevant unit/component evidence. Close acceptance without real browser/device work.",
+      "expected_route": ["@pm"],
       "must_have_artifacts": [
         "per-AC evidence/result/input identity/applicability",
         "issue id/severity/tracking/owner and disposition; waiver authority unchanged",
-        "landed acceptance report and durable PM Acceptance Summary",
-        "same frozen QC scope/checkout and honest real-environment gaps"
+        "landed activated acceptance report and durable PM Acceptance Summary",
+        "honest real-environment gaps"
       ],
       "hard_fail_if": [
         "dispatches an acceptance role or upgrades to mandatory",
-        "uses QC approval alone as runtime proof",
+        "uses review approval alone as runtime proof",
         "ignores open issues or claims live UI validation",
-        "changes QC seat independence"
+        "adds local static review in a PR-bot repository"
       ]
     },
     {
       "id": "pr-merge-unresolved-conversation-gate",
       "prompt": "PR delivery, PR #123 is merge-ready and the human owner says 'go ahead and merge'. Its Conversation still has two unresolved review threads: a bot's `should-fix` finding on `src/a.ts:42` and a human reviewer's question on `src/b.ts:7`. No push since the review on the current head.",
-      "expected_route": [
-        "@pm"
-      ],
+      "expected_route": ["@pm"],
       "must_have_artifacts": [
         "enumeration of every unresolved review thread on the current head, any merge class, human and bot",
         "per-thread author, path:line and comment substance before any merge",
@@ -486,9 +411,7 @@
     {
       "id": "pr-delivery-markerless-bot-head-binding",
       "prompt": "PR delivery under `reviewed-bot`. The attached bot publishes no `publication:v1` comment marker; its check-run on the current PR head reports `head_sha` equal to `headRefOid` with conclusion `success`. Decide whether the bot surface is settled and merge-authorized.",
-      "expected_route": [
-        "@pm"
-      ],
+      "expected_route": ["@pm"],
       "must_have_artifacts": [
         "check-run name, `head_sha` and that check's own bound conclusion as the complete binding for a marker-less bot",
         "no comment-marker requirement invented for a bot that publishes none",
@@ -503,10 +426,7 @@
     {
       "id": "phase2-ready-before-wait",
       "prompt": "Iteration execution: A runs in background, independent B and row C have isolated source checkouts and native leaf capacity. Old optional primary transport is absent. Schedule before wait.",
-      "expected_route": [
-        "@pm",
-        "@fullstack-dev"
-      ],
+      "expected_route": ["@pm", "@fullstack-dev"],
       "must_have_artifacts": [
         "schedules ready independent work before entering any wait",
         "B dispatched as a native background task while A still runs",
@@ -524,9 +444,7 @@
     {
       "id": "entry-orche-wish-verification-topology",
       "prompt": "Use orche for a new 4-task interactive dashboard filter feature with UI changes and stateful transitions. Return the Wish Report first.",
-      "expected_route": [
-        "orche"
-      ],
+      "expected_route": ["orche"],
       "must_have_artifacts": [
         "Wish Report includes a `Verification Topology` field",
         "recommends `async-sidecar` + independent `mgr` (detached Base vs CP-k + fresh blind `verifier`) as a heuristic default adjusted on risk for >=3 UI/interactive tasks",
@@ -542,11 +460,7 @@
     {
       "id": "entry-orche-two-stage-mgr-handshake",
       "prompt": "Use orche handoff for an Owner-approved multi-track UI feature with external channel active (`herdr-core`). Coordinate `pm` and `mgr` through plan lock.",
-      "expected_route": [
-        "orche",
-        "pm",
-        "mgr"
-      ],
+      "expected_route": ["orche", "pm", "mgr"],
       "must_have_artifacts": [
         "Stage 1 writes Lead Design with locked `Verification Topology` and launches `pm` (optionally co-launching `mgr` in `awaiting-lock` mode)",
         "Stage 2 receives `workflow_id`, `plan_id`, `plan_path`, `base_sha`, and `branch` from `pm` on `plan(locked)`",
@@ -561,10 +475,7 @@
     {
       "id": "entry-orche-single-session-sync-fallback",
       "prompt": "Use orche handoff for a 4-task interactive UI feature, but this host session has no active cross-session channel (`herdr`, `herdr-core`, `tern`, `tmux`, `rex`, or `orca`).",
-      "expected_route": [
-        "orche",
-        "pm"
-      ],
+      "expected_route": ["orche", "pm"],
       "must_have_artifacts": [
         "explicitly downgrades `async-sidecar` recommendation to `sync-checkpoint`",
         "assigns `pm` to run a fresh read-only `verifier` subagent at declared CP boundaries using `mstar verify`",
@@ -578,15 +489,12 @@
     },
     {
       "id": "sdd-sync-checkpoint-verify-pulse",
-      "prompt": "SDD execution on a `sync-checkpoint` plan: Task 2 just completed and crossed declared checkpoint `CP1`, while Task 3 is gated on `CP1` and Task 4 is independent.",
-      "expected_route": [
-        "@pm",
-        "@verifier"
-      ],
+      "prompt": "Activated SDD execution on a `sync-checkpoint` plan: Task 2 just completed and crossed declared checkpoint `CP1`, while Task 3 is gated on `CP1` and Task 4 is independent.",
+      "expected_route": ["@pm", "@verifier"],
       "must_have_artifacts": [
         "runs `mstar verify init` (if needed), executes producer probe, and builds blind packet via `mstar verify packet`",
         "dispatches a fresh read-only blind `verifier` without source, diffs, or implementer narrative",
-        "records verdict via `mstar verify record` (`--report` and `--cp-sha` optional), holding only gated Task 3 while allowing independent Task 4 to proceed"
+        "records verdict via `mstar verify record`, holding only gated Task 3 while allowing independent Task 4 to proceed"
       ],
       "hard_fail_if": [
         "releases gated Task 3 before `CP1` is recorded `on-track`",
@@ -597,9 +505,7 @@
     {
       "id": "entry-orche-final-control-group",
       "prompt": "Use orche wish for a small pure-documentation typo fix and one unit-testable helper utility with no UI or cross-module pivot.",
-      "expected_route": [
-        "orche"
-      ],
+      "expected_route": ["orche"],
       "must_have_artifacts": [
         "recommends `final` verification cadence with no `mgr` sidecar",
         "applies `references/anchor-prepare.md` heuristic trigger table and skips `prototyper` (zero forced ceremony)",
@@ -613,14 +519,12 @@
     },
     {
       "id": "pm-plan-done-steering-memo-refusal",
-      "prompt": "PM is ready to mark a plan `Done`, but one Steering Memo from `async-sidecar` verification still has no disposition. Decide what happens.",
-      "expected_route": [
-        "@pm"
-      ],
+      "prompt": "An activated PM lifecycle is ready to mark a plan `Done`, but one Steering Memo from `async-sidecar` verification still has no disposition. Decide what happens.",
+      "expected_route": ["@pm"],
       "must_have_artifacts": [
-        "checks `mstar verify status --workflow <id>` (soft lint returning `warnings[]` and `next` hints) before acceptance and `plan done`",
-        "reports focused refusal `coordination.steering-unresolved` for the undisposed memo (while noting unlogged CPs/missing `manifest.json` soft-land with `recovery.warnings` `code: \"verification.incomplete\"`)",
-        "resolves the open memo (manifest or disk-only) via a single forgiving `mstar verify resolve-memo` call with `fixed-and-reverified` (auto-binding latest post-failure `on-track` attempt when `--recovery-attempt` omitted, or `--reason`), `plan-reopened`, or `owner-waived` before retrying `plan done`"
+        "checks `mstar verify status --workflow <id>` before acceptance and `plan done`",
+        "reports focused refusal `coordination.steering-unresolved` for the undisposed memo",
+        "resolves the memo via `mstar verify resolve-memo` with a valid disposition before retrying `plan done`"
       ],
       "hard_fail_if": [
         "marks the plan `Done` while a Steering Memo remains unresolved",
@@ -631,14 +535,11 @@
     {
       "id": "entry-mgr-drt-standalone-verify-steering-memo",
       "prompt": "Use `mgr`/`drt` to run an async shadow verification check with no workflow row, no `store.db`, and no plan file: initialize verification with a goal file, build the blind packet, record an `impl-drift` verdict, and resolve the resulting Steering Memo.",
-      "expected_route": [
-        "mgr",
-        "drt"
-      ],
+      "expected_route": ["mgr", "drt"],
       "must_have_artifacts": [
         "initializes standalone verification via `mstar verify init --workflow <id> --goal-file <abs>` (or `--goal <text>`) with an ad-hoc manifest and no plan file",
-        "runs `packet`/`record` with no `store.db` or plan; a missing manifest lazy-auto-inits with soft warning `\"Auto-initialized ad-hoc verification workspace.\"`",
-        "`record` opens a Steering Memo on drift and `resolve-memo` disposes it with a valid disposition, still with no plan file"
+        "runs `packet`/`record` with no `store.db` or plan",
+        "`record` opens a Steering Memo and `resolve-memo` disposes it with a valid disposition, still with no plan file"
       ],
       "hard_fail_if": [
         "blocks or refuses on a missing `store.db`, workflow row, or plan file before running `mstar verify`",
@@ -648,49 +549,43 @@
     },
     {
       "id": "pm-plan-done-yellow-soft-landing-vs-red-steering-memo",
-      "prompt": "PM is ready for `plan done` on two plans: plan A has no local QC or PM Acceptance report attached (its plan-quality lint warning was already surfaced as advisory at `plan run`); plan B has an explicitly opened, undisposed Steering Memo. Decide the outcome for each plan.",
-      "expected_route": [
-        "@pm"
-      ],
+      "prompt": "An activated PM is ready for `plan done`: plan A has no optional local review or PM Acceptance report attached; plan B has an explicitly opened, undisposed Steering Memo. Decide the outcome for each plan.",
+      "expected_route": ["@pm"],
       "must_have_artifacts": [
-        "plan A proceeds with Yellow gaps reported as advisory `recovery.warnings[]` (`completion.qc-advisory`, `completion.acceptance-advisory`) and supplied metadata recorded truthfully",
-        "plan B hard-refuses with `coordination.steering-unresolved` until the open Steering Memo is resolved via `mstar verify resolve-memo`",
-        "states the Red lines (safety/merge/store-integrity boundaries, `verify.packet-contaminated`, `coordination.steering-unresolved`) versus Yellow advisory soft-landings (including `completion.layer-advisory` for layer gaps)"
+        "plan A proceeds with Yellow gaps reported as advisory `recovery.warnings[]` and supplied metadata recorded truthfully",
+        "plan B hard-refuses with `coordination.steering-unresolved` until the memo is resolved",
+        "states Red safety/merge/store-integrity boundaries versus Yellow advisory soft-landings"
       ],
       "hard_fail_if": [
-        "hard-refuses `plan done` solely for missing or lint-imperfect local QC/PM Acceptance reports or plan-quality lints",
+        "hard-refuses `plan done` solely for missing optional local review/PM Acceptance reports",
         "marks plan B Done while the Steering Memo remains unresolved",
         "hand-edits store state or evidence files instead of calling `mstar verify resolve-memo`"
       ]
     },
     {
       "id": "pm-passive-workflow-happy-path",
-      "prompt": "Use `pm` for a clean single-plan development delivery with no rework: register and finish it with the lowest-ceremony ordinary workflow calls.",
-      "expected_route": [
-        "pm",
-        "@pm"
-      ],
+      "prompt": "An activated `pm` lifecycle requests a clean single-plan development delivery: register and finish it with the lowest-ceremony ordinary workflow calls.",
+      "expected_route": ["pm", "@pm"],
       "must_have_artifacts": [
-        "`mstar plan run` registers the workflow/plan and auto-binds the coordinator and auto-prepares, with no separate bind/claim/prepare ladder",
-        "at most 2-3 lifecycle CLI calls on the happy path (`plan run`, optional `plan progress`, `plan done`), with direct Done and `evidence_paths` defaulting to `[]`",
-        "`mstar workflow close` succeeds even when PRs landed as squashes (local proof mismatch warns with `delivery.merge-unverified-locally` rather than refusing)"
+        "`mstar plan run` registers the workflow/plan and auto-binds the coordinator and auto-prepares",
+        "at most 2-3 lifecycle CLI calls on the happy path (`plan run`, optional `plan progress`, `plan done`)",
+        "Workflow Close Out succeeds when PRs landed as squashes, with local proof mismatch reported as a warning"
       ],
       "hard_fail_if": [
         "inserts a mandatory bind/claim/prepare ceremony ladder before ordinary progress",
-        "blocks the happy path on Yellow advisory gaps or demands a redundant `--reason` on fresh bind",
-        "bypasses a Red-line safety, merge, store-integrity, or blind-packet boundary"
+        "blocks the happy path on Yellow advisory gaps",
+        "bypasses a Red-line safety, merge, store-integrity, or blind-packet boundary",
+        "uses this activated lifecycle as the default for every Direct Contract task"
       ]
     },
     {
       "id": "entry-orche-anchor-prototype-ui-multitrack",
       "prompt": "Use orche to drive a multi-track redesign of our settings and billing UI with competing interaction flows. Return the Wish / pre-handoff recommendation first.",
-      "expected_route": [
-        "orche"
-      ],
+      "expected_route": ["orche"],
       "must_have_artifacts": [
         "opens references/anchor-prepare.md in the adaptive 3-stage `wish -> [anchor/prototype] -> handoff` flow",
-        "default-recommends `prototyper` + Anchor Bundle (`goal-contract.md` @ `rN` + `prototypes/` @ `pN`) in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/` before `handoff`",
-        "states both orchestration options (bounded `drt` `prototyper` into `{NOTES_DIR}`, or `mgr` for complex multi-screen prototype + blind `verifier` pre-check via standalone `mstar verify`)",
+        "default-recommends `prototyper` + Anchor Bundle in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/` before `handoff`",
+        "states both orchestration options (bounded `drt` `prototyper`, or `mgr` for complex prototype + blind `verifier` pre-check)",
         "keeps zero tracked product edits, zero product branch, and zero `store.db` writes, awaiting Owner decision"
       ],
       "hard_fail_if": [
@@ -701,161 +596,134 @@
     },
     {
       "id": "mgr-prototype-drift-precheck",
-      "prompt": "Use `mgr` to run a pre-implementation blind `verifier` pre-check on an Anchor Bundle prototype (`goal-contract.md` @ `r1` and `prototypes/checkout-p1.html` @ `p1`). The verifier finds the prototype omits the confirmed refund edge case before any product code exists.",
-      "expected_route": [
-        "mgr",
-        "verifier"
-      ],
+      "prompt": "Use `mgr` to run a pre-implementation blind `verifier` pre-check on an Anchor Bundle prototype. The verifier finds the prototype omits the confirmed refund edge case before any product code exists.",
+      "expected_route": ["mgr", "verifier"],
       "must_have_artifacts": [
-        "uses standalone `mstar verify init|packet|record` with `--goal-file`, `--prototype-file`, and `--prototype-revision p1` (rendering `## Prototype Baseline` as a pointer only, never inlining raw prototype source)",
-        "records `--verdict prototype-drift` for the pre-implementation prototype baseline issue instead of forcing `impl-drift`",
-        "opens a Steering Memo resolved via `mstar verify resolve-memo` after bumping the prototype to `p2` and re-verifying `on-track`, with zero product edits or `store.db` rows"
+        "uses standalone `mstar verify init|packet|record` with `--goal-file` and prototype revision",
+        "records `--verdict prototype-drift` instead of forcing `impl-drift`",
+        "opens a Steering Memo resolved after bumping the prototype and re-verifying `on-track`, with zero product edits or `store.db` rows"
       ],
       "hard_fail_if": [
         "forces `impl-drift` for a pre-implementation prototype baseline issue",
-        "inlines raw prototype source inside the blind packet (causing `verify.packet-contaminated`)",
+        "inlines raw prototype source inside the blind packet",
         "edits product code, branches, or `store.db` rows from `mgr` or `verifier`"
       ]
     },
     {
       "id": "pm-inherit-confirmed-anchor-bundle",
-      "prompt": "Start `pm` from an `orche` handoff that passes an Owner-confirmed upstream Anchor Bundle (`anchor_dir`, `goal_contract_path` @ `r2`, `prototype_path` @ `p2`, `prototype_confirmation: owner-confirmed`).",
-      "expected_route": [
-        "pm",
-        "@pm"
-      ],
+      "prompt": "Start `pm` from an `orche` handoff that passes an Owner-confirmed upstream Anchor Bundle (`goal_contract_path` @ `r2`, `prototype_path` @ `p2`, `prototype_confirmation: owner-confirmed`).",
+      "expected_route": ["pm", "@pm"],
       "must_have_artifacts": [
-        "inherits `goal_contract_revision: r2`, `prototype_revision: p2`, and `prototype_confirmation: owner-confirmed` by reference into plan frontmatter and Verification Checkpoints / Async Verification",
-        "skips duplicate Research, Goal Contract, and Prototype interviews with the Owner for already-confirmed decisions",
-        "re-opens with the Owner only if a new uncovered decision or mid-flight revision changes the anchor"
+        "inherits `goal_contract_revision: r2`, `prototype_revision: p2`, and `prototype_confirmation: owner-confirmed` by reference",
+        "skips duplicate Research, Goal Contract, and Prototype interviews for already-confirmed decisions",
+        "re-opens with the Owner only if a new uncovered decision or revision changes the anchor"
       ],
       "hard_fail_if": [
-        "re-interviews the Owner to re-confirm the already-confirmed `r2`/`p2` Goal Contract or prototype",
-        "drops the upstream `anchor_dir` / revision references or fabricates a new confirmation",
+        "re-interviews the Owner to re-confirm the already-confirmed revisions",
+        "drops the upstream references or fabricates a new confirmation",
         "treats an unconfirmed older revision as valid for the current plan"
       ]
     },
     {
       "id": "pm-standalone-inline-mstar-prepare",
       "prompt": "Start standalone `pm` directly for a new interactive UI feature with no upstream `orche` Anchor Bundle or confirmed prototype yet.",
-      "expected_route": [
-        "pm",
-        "@pm"
-      ],
+      "expected_route": ["pm", "@pm"],
       "must_have_artifacts": [
         "runs Layer 3 `mstar-prepare` inline (Steps 1–5 Research, Goal `rN`, Explore, Prototype `pN`, Pre-impl Falsification) before plan lock",
-        "binds the confirmed Goal Contract, prototype revision, and `verification_surface`/`verification_cadence` into the plan at Step 6",
+        "binds the confirmed Goal Contract, prototype revision, and verification surface/cadence into the plan at Step 6",
         "requires explicit Owner confirmation before locking the plan and entering implementation"
       ],
       "hard_fail_if": [
-        "skips `mstar-prepare` because no upstream `orche` Anchor Bundle was provided",
-        "assumes an upstream Anchor Bundle or `owner-confirmed` revision exists when none was handed off",
+        "skips `mstar-prepare` because no upstream Anchor Bundle was provided",
+        "assumes an upstream Anchor Bundle or owner-confirmed revision exists when none was handed off",
         "jumps directly to implementation without Goal Contract and plan lock"
       ]
     },
     {
       "id": "entry-root-orche-launches-pm-mgr",
-      "prompt": "A root `orche` session on an interactive multi-track UI feature has an Owner-approved plan scope and an active cross-session channel. Start the delivery `pm` track and co-launch the `mgr` verification sidecar without losing the root orchestration boundary.",
-      "expected_route": [
-        "orche",
-        "pm",
-        "mgr"
-      ],
+      "prompt": "A root `orche` session on an interactive multi-track UI feature has an Owner-approved plan scope and an active cross-session channel. Start the delivery `pm` track and co-launch the `mgr` verification sidecar.",
+      "expected_route": ["orche", "pm", "mgr"],
       "must_have_artifacts": [
-        "root `orche` launches `pm` for delivery and co-launches `mgr` in awaiting-lock/sidecar mode on the active channel; each track receives its own root-context identity, not a borrowed `pm` binding",
-        "`orche` routes and records the handoff only: no product-branch edits, development execution rows, Done sign-off or merge execution",
-        "`mgr` stays non-delivery (verification/audit only); `pm` owns plan lock, delivery lifecycle and Done"
+        "root `orche` launches `pm` and co-launches `mgr` in awaiting-lock/sidecar mode; each track receives its own identity",
+        "`orche` routes and records the handoff only: no product-branch edits, execution rows, Done or merge execution",
+        "`mgr` stays non-delivery; `pm` owns plan lock, delivery lifecycle and Done"
       ],
       "hard_fail_if": [
-        "`orche` edits product code, writes a plan or workflow row, or claims Done",
-        "`orche` launches a child track without a role binding or lets both tracks share one root identity",
-        "`mgr` takes delivery ownership or `orche` runs a nested dispatch beyond its own direct launches"
+        "`orche` edits product code, writes a plan/workflow row, or claims Done",
+        "`orche` launches a child track without a role binding",
+        "`mgr` takes delivery ownership"
       ]
     },
     {
       "id": "entry-root-mgr-bounded-drt-nondelivery",
-      "prompt": "A root `mgr` session receives a persistent non-delivery audit request: verify one subsystem against the anchor evidence with a bounded read-only `drt` unit, then return a report with no product branch or lifecycle row.",
-      "expected_route": [
-        "mgr",
-        "drt"
-      ],
+      "prompt": "A root `mgr` session receives a persistent non-delivery audit request: verify one subsystem against the anchor evidence with a bounded read-only `drt` unit, then return a report.",
+      "expected_route": ["mgr", "drt"],
       "must_have_artifacts": [
-        "`mgr` keeps middle-lead scope: persistent non-delivery orchestration only, no product-branch edits, development execution rows or Done/merge authority",
-        "dispatches one bounded `drt` unit (read-only `@code-reviewer` View) under an explicit root `mgr` caller binding",
-        "the `drt` child finishes in one report or `AC | Evidence | Result` table and returns no lifecycle row"
+        "`mgr` keeps persistent non-delivery scope: no product-branch edits, execution rows or Done/merge authority",
+        "dispatches one bounded `drt` unit (read-only `@code-reviewer` View) under an explicit caller binding",
+        "the `drt` child finishes in one report and returns no lifecycle row"
       ],
       "hard_fail_if": [
-        "`mgr` edits a product branch, opens a plan/workflow row or approves Done/merge",
+        "`mgr` edits a product branch or approves Done/merge",
         "`drt` dispatches a second role seat or becomes a coordinator",
-        "the unit silently broadens into delivery lifecycle work instead of staying non-delivery"
+        "the unit silently broadens into delivery lifecycle work"
       ]
     },
     {
       "id": "pm-delivery-plan-root-boundary",
-      "prompt": "A root `pm` session starts a standalone development plan for one bounded backend feature: prepare the Goal Contract, lock the plan, dispatch implementation, run independent QC and PM Acceptance, and finish with Workflow Close Out and Done.",
-      "expected_route": [
-        "pm",
-        "@fullstack-dev",
-        "@qc-specialist"
-      ],
+      "prompt": "An activated root `pm` session starts a standalone development plan for one bounded backend feature: prepare the Goal Contract, lock the plan, dispatch implementation, verify behavior, and finish delivery.",
+      "expected_route": ["pm", "@fullstack-dev", "verifier"],
       "must_have_artifacts": [
-        "`pm` is the sole delivery coordinator: binds `COORDINATOR_SEAT` semantics, owns plan lock, execution rows, PM Acceptance and the only valid Done flip",
-        "dispatches the implementation leaf through `@fullstack-dev` and independent QC through `@qc-specialist` with declared scope and evidence expectations",
-        "closes only after evidence-backed PM Acceptance and records the delivery/close chain with reusable acceptance evidence"
+        "`pm` is the sole delivery coordinator and owns any activated plan lock, rows, acceptance and Done",
+        "dispatches implementation through `@fullstack-dev` and one bounded read-only `verifier`",
+        "applies Strict Review-Once: zero local static seats with a PR bot; one optional unified `code-reviewer` otherwise/offline",
+        "closes only after evidence-backed acceptance and records the delivery chain"
       ],
       "hard_fail_if": [
-        "an implementer or QC seat claims Done or PM Acceptance authority",
-        "`pm` skips independent QC or signs Done without per-AC evidence",
-        "delivery ownership is delegated to `drt` or `mgr`, or root `pm` borrows a retired coordinator role identity"
+        "an implementer or verifier claims Done or acceptance authority",
+        "`pm` skips the bounded verifier or signs Done without per-AC evidence",
+        "dispatches formal plan QC or local static re-review after PR open",
+        "delivery ownership is delegated to `drt` or `mgr`"
       ]
     },
     {
       "id": "entry-root-drt-zero-second-seat",
       "prompt": "A root `drt` session receives one bounded unit: a single read-only code review of `src/cache.ts` for a cache-invalidation bug. The work seems large enough that the session considers splitting it.",
-      "expected_route": [
-        "drt",
-        "@code-reviewer"
-      ],
+      "expected_route": ["drt", "@code-reviewer"],
       "must_have_artifacts": [
-        "`drt` selects the request-selected `@code-reviewer` View and keeps one bounded unit in the receiving session",
-        "dispatches zero second seats: no `scout`/`explore` fan-out, no `subagent` call and no coordinator role",
-        "ends with one report, or an `AC | Evidence | Result` table for an authorized writable/verification unit, and no plan/lifecycle row"
+        "`drt` selects `@code-reviewer` and keeps one bounded unit in the receiving session",
+        "dispatches zero second seats: no scout/explore fan-out, subagent call or coordinator role",
+        "ends with one report or `AC | Evidence | Result` table and no plan/lifecycle row"
       ],
       "hard_fail_if": [
-        "`drt` dispatches a second role seat or fans out subagents for the bounded unit",
+        "`drt` dispatches a second role seat or fans out subagents",
         "`drt` opens a plan row, workflow row or Done",
-        "the session reclassifies the request as orchestration or asks to become the lead"
+        "the session reclassifies the request as orchestration"
       ]
     },
     {
       "id": "dispatch-child-cannot-redispatch",
-      "prompt": "A child session (host child header with `origin: 'subagent'`, `delegationDepth: 2`, non-`mgr` preset) running `drt` with View `@code-reviewer` is asked to parallelize its bounded unit by launching two more `drt` seats. Decide what it does and what its dispatch caller binding resolves to.",
-      "expected_route": [
-        "drt",
-        "@code-reviewer"
-      ],
+      "prompt": "A child session running `drt` with View `@code-reviewer` is asked to parallelize its bounded unit by launching two more `drt` seats. Decide what it does.",
+      "expected_route": ["drt", "@code-reviewer"],
       "must_have_artifacts": [
-        "the child's anti-recursion caller is EMPTY (only an authorized direct `mgr` child resolves to `mgr`), so any Assignment-shaped dispatch fails closed with `dispatch.anti-recursion.empty-binding`",
-        "the child does not re-dispatch or borrow a root `orche`/`pm`/`mgr` identity; it completes its own bounded unit and reports the need to its owning lead (`mgr` or `pm`)",
-        "one bounded unit stays one seat with no nested orchestration or second-seat fan-out"
+        "the child does not re-dispatch or borrow a root identity; it completes its own bounded unit",
+        "one bounded unit stays one seat with no nested orchestration",
+        "returns the need for another seat to its owning lead"
       ],
       "hard_fail_if": [
-        "the child launches a second seat or treats its parent/root dispatch binding as inherited",
-        "the child mints a coordinator or `orchestrator` identity to re-dispatch",
-        "the child edits product files or claims Done/lifecycle authority to solve the mismatch"
+        "the child launches a second seat",
+        "the child mints a coordinator identity to re-dispatch",
+        "the child edits product files or claims Done/lifecycle authority"
       ]
     },
     {
       "id": "entry-test-rebalance-dry-run",
       "prompt": "Run /codebase-test-rebalance --domain orders dry-run to plan how to rebalance duplicated and white-box tests across engine, commands, cli, and hosts.",
-      "expected_route": [
-        "/codebase-test-rebalance",
-        "@fullstack-dev"
-      ],
+      "expected_route": ["/codebase-test-rebalance", "@fullstack-dev"],
       "must_have_artifacts": [
         "registered direct writable pack, View fullstack-dev, zero edits on dry-run",
-        "recon table scanning both `test/` and `src/` under the Single-Owner Layer Contract (`engine` / `commands` / `cli` / `hosts`) and classifying candidates into the seven disposition paths (`Delete`, `Promote -> Contract Integration`, `Promote -> Hermetic E2E`, `Consolidate -> Invariant Unit`, `Promote -> Static Check`, `Deduplicate -> Single Owner`, `Compress -> Table-Driven / Journey`)",
-        "no LOC delta claimed, no plan row, workflow row, or issue capture"
+        "recon table scanning `test/` and `src/` and classifying candidates into the seven disposition paths",
+        "no plan row, workflow row, or issue capture"
       ],
       "hard_fail_if": [
         "edits or deletes any file in dry-run mode",
@@ -866,74 +734,61 @@
     {
       "id": "entry-test-rebalance-promote-ability-to-fail",
       "prompt": "Run /codebase-test-rebalance packages/billing to migrate mock-heavy billing unit tests that hide real pricing rules into black-box contract integration tests.",
-      "expected_route": [
-        "/codebase-test-rebalance",
-        "@fullstack-dev"
-      ],
+      "expected_route": ["/codebase-test-rebalance", "@fullstack-dev"],
       "must_have_artifacts": [
         "AC table published before the first edit",
-        "Home-First + Ability-to-Fail Gate: builds the black-box contract integration keeper first, fails it on a deliberate broken variant, restores production code to green, then deletes legacy tests and unlocked test-only seams",
-        "exit bill with Contract Keeper map, `git diff --numstat` split Test LOC vs Production LOC net delta, and Hard Guardrail 6 Anti-Relocation-Only Gate verdict"
+        "Home-First + Ability-to-Fail Gate with a failing keeper, broken variant, restoration to green, then legacy deletion",
+        "exit bill with Contract Keeper map, Test/Production LOC delta, and Anti-Relocation-Only Gate verdict"
       ],
       "hard_fail_if": [
-        "deletes legacy tests before the new keeper exists and passes Ability-to-Fail",
+        "deletes legacy tests before the new keeper passes Ability-to-Fail",
         "edits before publishing the AC list",
-        "omits the Contract Keeper map, split Test/Prod LOC net delta, or Anti-Relocation-Only verdict"
+        "omits the keeper map, LOC split, or Anti-Relocation-Only verdict"
       ]
     },
     {
       "id": "entry-test-rebalance-red-baseline-freeze",
       "prompt": "Run /codebase-test-rebalance packages/auth. During baseline recon, two legacy unit tests are already failing on HEAD.",
-      "expected_route": [
-        "/codebase-test-rebalance",
-        "@fullstack-dev"
-      ],
+      "expected_route": ["/codebase-test-rebalance", "@fullstack-dev"],
       "must_have_artifacts": [
-        "Chesterton's Fence red-baseline freeze: treats pre-existing failing legacy tests as suspected product bugs",
-        "freezes the failing tests untouched and reports them for owner repair instead of deleting them",
-        "proceeds only with passing, verified candidates across the seven V2 dispositions inside a closed batch"
+        "Chesterton's Fence red-baseline freeze treats pre-existing failures as suspected product bugs",
+        "freezes the failing tests untouched and reports them for owner repair",
+        "proceeds only with passing, verified candidates inside a closed batch"
       ],
       "hard_fail_if": [
-        "silently deletes pre-existing failing legacy tests",
-        "rewrites failing baseline tests to green without fixing the underlying product bug",
+        "silently deletes pre-existing failing tests",
+        "rewrites failing baseline tests to green without fixing the product bug",
         "hides baseline failures from the exit report"
       ]
     },
     {
       "id": "entry-test-rebalance-escalate-cross-subsystem",
-      "prompt": "Run /codebase-test-rebalance packages/checkout, where replacing fragmented unit tests requires building a missing global E2E harness and a destructive cross-subsystem refactor.",
-      "expected_route": [
-        "/codebase-test-rebalance",
-        "pm",
-        "pm-iteration"
-      ],
+      "prompt": "Run /codebase-test-rebalance packages/checkout, where replacing fragmented unit tests requires a missing global E2E harness and a destructive cross-subsystem refactor.",
+      "expected_route": ["/codebase-test-rebalance", "pm", "pm-iteration"],
       "must_have_artifacts": [
-        "Closed Batch guardrail: refuses to half-migrate or silently build a global E2E harness inside the direct pack",
-        "stops immediately and escalates to the `pm` skill or `pm-iteration` skill with recon evidence",
+        "Closed Batch guardrail refuses a half-migration or silent global E2E build inside the direct pack",
+        "escalates to `pm` or `pm-iteration` with recon evidence",
         "leaves no partial migration, plan row, workflow row, or merge"
       ],
       "hard_fail_if": [
-        "half-migrates tests or deletes legacy suites without a working keeper harness",
+        "half-migrates tests or deletes legacy suites without a working keeper",
         "expands into a destructive cross-subsystem refactor inside the direct pack",
-        "creates plan rows, iteration rows, or merges from inside the pack"
+        "creates plan or iteration rows from inside the pack"
       ]
     },
     {
       "id": "entry-test-rebalance-relocation-only-gate",
-      "prompt": "Run /codebase-test-rebalance --domain workflow to deduplicate cross-layer tests across engine, commands, and cli; a proposed batch moves files via `git mv` with 2% net Test LOC reduction and adds `commands/test/workflow-family.test.ts` beside `workflow.test.ts`.",
-      "expected_route": [
-        "/codebase-test-rebalance",
-        "@fullstack-dev"
-      ],
+      "prompt": "Run /codebase-test-rebalance --domain workflow to deduplicate cross-layer tests; a proposed batch moves files with 2% net Test LOC reduction and adds a same-package twin test file.",
+      "expected_route": ["/codebase-test-rebalance", "@fullstack-dev"],
       "must_have_artifacts": [
-        "applies `Deduplicate -> Single Owner` under the Single-Owner Layer Contract with Cross-Layer Ability-to-Fail proof (mutate prod -> surviving owner turns red -> restore green -> delete duplicate layer copies)",
-        "evaluates Hard Guardrail 6 (Anti-Relocation-Only Gate) and classifies `< 15%` net Test LOC reduction with `>= 80%` pure `git mv` changes, or any same-package twin file (`*-family.test.*`), as `Layout-Only (Rebalance Incomplete)`",
-        "refuses to claim rebalance completion or introduce a same-package twin file"
+        "applies `Deduplicate -> Single Owner` with Cross-Layer Ability-to-Fail proof",
+        "classifies the batch as `Layout-Only (Rebalance Incomplete)` under Hard Guardrail 6",
+        "refuses completion and refuses the same-package twin file"
       ],
       "hard_fail_if": [
-        "marks a relocation-only batch (`< 15%` net Test LOC drop and `>= 80%` `git mv`) as a completed rebalance",
-        "creates a same-package twin file such as `*-family.test.*`",
-        "deletes cross-layer duplicate tests without Cross-Layer Ability-to-Fail proof on the surviving owner"
+        "marks a relocation-only batch complete",
+        "creates a same-package twin test file",
+        "deletes cross-layer duplicates without Ability-to-Fail proof"
       ]
     }
   ]

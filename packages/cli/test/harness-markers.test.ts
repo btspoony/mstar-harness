@@ -29,7 +29,7 @@ describe("harness checkout markers", () => {
     try {
       mkdirSync(join(harness, ".git"), { recursive: true });
       mkdirSync(join(harness, "agents"), { recursive: true });
-      for (const agent of ["fullstack-dev", "qc-specialist"]) {
+      for (const agent of ["fullstack-dev", "code-reviewer"]) {
         writeFileSync(join(harness, "agents", `${agent}.md`), "agent");
       }
       mkdirSync(join(plugins, "marketplaces", "mstar-local"), { recursive: true });

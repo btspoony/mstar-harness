@@ -30,7 +30,7 @@ const PROBED: Record<string, readonly string[]> = {
   "@mstar-harness/engine/application/issue": ["listIssues"],
   "@mstar-harness/engine/collaboration": ["findingsCleanupGate", "bindRepositoryBinding", "readRemoteStatus", "bindRemoteAuthority", "ingestRemoteObservation"],
   "@mstar-harness/engine/kernel": ["readRepoLinearBinding", "resolveProcessHarnessDir"],
-  "@mstar-harness/engine/review-qc": ["prReviewSeatPrompt", "validateQcReport"],
+  "@mstar-harness/engine/review-qc": ["prReviewSeatPrompt"],
   "@mstar-harness/engine/workflow": ["readExecutionAuthority", "readExecutionState"],
 };
 
@@ -151,27 +151,27 @@ describe("uncoded throws reach the shared classifier from each family", () => {
     expect(aborted).toMatchObject({ status: "error", code: "command.cancelled", ...cancelled, message: "cancelled" });
   });
 
-  test("a missing validation report keeps its expected refusal; an injected unexpected throw classifies", async () => {
+  test("a missing validation file keeps its expected refusal; an injected unexpected throw classifies", async () => {
     // Expected input conditions are the family's own refusal, not command.internal.
     // see packages/commands/src/families/validation.ts (ValidationInputError)
-    const missing = await executeCommand("review.validate-qc-report", { reportFile: "/tmp/mstar-uncoded-missing-report.md" }, fixture().ctx);
+    const missing = await executeCommand("roles.dispatch", { assignmentFile: "/tmp/mstar-uncoded-missing-assignment.md" }, fixture().ctx);
     expect(missing).toMatchObject({
-      status: "refused", code: "review.validate-qc-report.refused", exitCode: 1,
-      message: expect.stringContaining("report file not found"),
+      status: "refused", code: "roles.dispatch.refused", exitCode: 1,
+      message: expect.stringContaining("assignment file not found"),
       details: { recovery: expect.stringContaining("mstar schema") },
     });
     // A genuinely unexpected uncoded throw classifies, in both abort shapes.
     // see packages/commands/src/families/validation.ts (execute catch)
     const { uncoded, aborted } = await (async () => {
       const { root, ctx } = fixture();
-      const report = path.join(root, "report.md");
-      writeFileSync(report, "# report\n");
+      const file = path.join(root, "assignment.md");
+      writeFileSync(file, "---\nexecute_as: fullstack-dev\ntask_category: logic\n---\n");
       await installUncodedProbe();
       uncodedFlag = true;
       try {
         return {
-          uncoded: await executeCommand("review.validate-qc-report", { reportFile: report }, ctx),
-          aborted: await executeCommand("review.validate-qc-report", { reportFile: report }, { ...ctx, signal: AbortSignal.abort() }),
+          uncoded: await executeCommand("roles.dispatch", { assignmentFile: file }, ctx),
+          aborted: await executeCommand("roles.dispatch", { assignmentFile: file }, { ...ctx, signal: AbortSignal.abort() }),
         };
       } finally {
         uncodedFlag = false;

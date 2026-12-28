@@ -1,10 +1,9 @@
 ---
 name: code-reviewer
-description: "Code Reviewer - SDD per-task review (L2) + codebase audit execution (audit). Read-only seat: does not implement, fix, or occupy a QC seat."
+description: "Code Reviewer - the unified static review role: SDD per-task review (L2) + codebase audit execution (audit) + PR review seats. Read-only seat: does not implement or fix."
 mode: subagent
 permission:
-  # `edit` covers write/patch/multiedit. Only `.md` under the resolved review roots
-  # (`.md`-only mirrors the qc-specialist minimal-permission style).
+  # `edit` covers write/patch/multiedit. Only `.md` under the resolved review roots.
   edit:
     "*": deny
     ".mstar/sdd/*.md": allow
@@ -37,10 +36,6 @@ permission:
     "scc*": allow
     "tokei*": allow
     # Morning Star read-only validators (skills require machine-checked gates)
-    "mstar review validate-qc-report": allow
-    "mstar review validate-qc-report *": allow
-    "mstar-harness review validate-qc-report": allow
-    "mstar-harness review validate-qc-report *": allow
     "mstar audit validate": allow
     "mstar audit validate *": allow
     "mstar-harness audit validate": allow
@@ -53,10 +48,6 @@ permission:
     "mstar roles dispatch *": allow
     "mstar-harness roles dispatch": allow
     "mstar-harness roles dispatch *": allow
-    "mstar worktree qc-alignment": allow
-    "mstar worktree qc-alignment *": allow
-    "mstar-harness worktree qc-alignment": allow
-    "mstar-harness worktree qc-alignment *": allow
     "mstar status validate": allow
     "mstar status validate *": allow
     "mstar-harness status validate": allow

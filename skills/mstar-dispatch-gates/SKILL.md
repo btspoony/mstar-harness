@@ -11,13 +11,13 @@ Read `mstar-harness-core` first on `lead`/`standard` loads; `orche`/`mgr` thin e
 
 | Identity | May launch / dispatch | Product feature branch | Store plan / execution row | Issue capture | PR COMMENT review | Done / merge |
 |---|---|---|---|---|---|---|
-| `orche` | `12 canonical leaf roles` + `mgr` (parallel `pm`, `pm`+`mgr` sidecar, `<=3` read-only `drt`, bounded `drt` `prototyper` in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/` — `orche/references/dispatch.md`, `orche/references/anchor-prepare.md`) | no | no | yes (repo-scoped only: owner instruction/confirmed steering/portfolio triage) | no | Done no; merge execution no; Sign-Off denied by default (opt-in Owner delegation, exact PR + head SHA, all merge gates passing; `orche/references/wish-handoff.md`) |
-| `pm+orche` *(dispatch caller only; NOT a wire actor — wire actor remains `pm\|mgr\|orche`)* | `12 canonical leaf roles` + `mgr` (when no separate `orche` session exists) | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | Done yes; merge per recorded policy |
-| `pm` / `pm-iteration` | `12 canonical leaf roles` (NOT `mgr` unless declared `pm+orche`) | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | Done yes; merge per recorded policy |
-| `mgr` | `12 canonical leaf roles` (NOT `mgr`; multi-screen prototype + blind `verifier` pre-check) | no | no | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | no |
+| `orche` | `10 canonical leaf roles` + `mgr` (bounded `drt` `prototyper` in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`; details: `orche/references/dispatch.md`) | no | no | yes (repo-scoped only: owner instruction/confirmed steering/portfolio triage) | no | Done no; merge execution no; Sign-Off denied by default (opt-in Owner delegation, exact PR + head SHA, all merge gates passing; `orche/references/wish-handoff.md`) |
+| `pm+orche` (dispatch caller only) | `10 canonical leaf roles` + `mgr` (when no separate `orche` session exists) | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | Done yes; merge per recorded policy |
+| `pm` / `pm-iteration` | `10 canonical leaf roles` (NOT `mgr` unless declared `pm+orche`) | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | Done yes; merge per recorded policy |
+| `mgr` | `10 canonical leaf roles` (NOT `mgr`; multi-screen prototype + blind `verifier` pre-check) | no | no | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | no |
 | `drt` | none (zero delegation) | scoped unit only | no | no | no | no |
 
-Methods state *how*; this matrix decides *who* may fan out. `execute_as` must be one of the 12 canonical leaf roles; sole exception is `mgr`, allowed only when caller is `orche` or `pm+orche`. `pm` is never a dispatch target; a `drt` needing a second seat returns `Blocked` to its dispatcher.
+`execute_as` must be one of the 10 leaf roles; `mgr` is caller-only from `orche`/`pm+orche`. `pm` is never a dispatch target; `drt` never redispatches.
 
 ## 🚨 承接方：如果你是 leaf executor，先读本节！（身份锁 + 反递归红线）
 
@@ -31,7 +31,7 @@ Methods state *how*; this matrix decides *who* may fan out. `execute_as` must be
   - **Inherited leaf scope:** pass frontmatter `plan_id` and absolute `plan_path` / `sdd_dir` unchanged (control root comes from Git `readMainWorktree`). Children never choose a plan, write workflow/root projections or release integration exclusion. Missing/relative/self-selected scope is dispatch-incomplete.
   - **Coordinator context never goes to a leaf:** session JSON paths/refs, row revisions, full tokens and operation IDs stay with the coordinator. Leaves receive only task scope and paths.
   - **`pm` is never a dispatch target:** PM is the primary-session coordinator, never a subagent. Any invoke targeting `pm` is a dispatch defect (`skills/pm/SKILL.md` § Primary coordinator authority).
-- **调度防串扰**：仅矩阵授权身份可派发 subagent；承接方不得二次分派，`drt` 零二次派发。`execute_as: <role-id>` 意为亲自完成本单。Role 引用默认 plain id；mention hygiene 见 **`mstar-host`**。Per-task informal review 禁用 `qc-specialist*`，用 `code-reviewer`。
+- **调度防串扰**：仅矩阵授权身份可派发 subagent；承接方不得二次分派，`drt` 零二次派发。`execute_as: <role-id>` 意为亲自完成本单。Role 引用默认 plain id；mention hygiene 见 **`mstar-host`**。Static review is selected only under Strict Review-Once; dispatch is not itself review authority.
 - **PR feedback 归属**：记入 PM Task Board、路由 CI/review finding 给 owning session、仅在不可恢复时替换 owner → **`references/pr-feedback-ownership.md`**。
 
 ## 并发分派完整性门禁（PM 强制 · Evidence）
@@ -56,7 +56,7 @@ Methods state *how*; this matrix decides *who* may fan out. `execute_as` must be
 
 ## Workflow
 
-派发顺序：承接方读顶部 IDENTITY 块 → PM 先写 6–8 最小意图键（`execute_as`、`task_category`、`working_branch`、`worktree_path`、`task_budget`、`plan_id`；review 用 `budget`+`return_shape`；schema → `dispatch-and-assignment.md`）→ 同消息发满 N 次 invoke（N = `mstar review seats`）→ L1/L2 写隔离 → SDD 按依赖并行 implement+reviewer → `{SDD_DIR}/review/` → plan QC（`--pr-bot`+`risks: []` 选 0 席，否则单席；dual 需 override；`inline` 单席；→ **`mstar-review-qc`** § 分派时机）。
+派发：读 IDENTITY → 写 6–8 最小意图键（schema → `dispatch-and-assignment.md`）→ 同消息发满 implement invokes → L1/L2 隔离 → 按依赖执行 → bounded read-only `verifier` → Strict `Review-Once`。PR bot 写后本地 0 席且 PR 后不本地重审；无 bot/离线最多一轮统一 `code-reviewer`。
 
 ## Evidence
 
@@ -69,7 +69,7 @@ Methods state *how*; this matrix decides *who* may fan out. `execute_as` must be
 ## References
 
 - **`references/leaf-executor-contract.md`** — when checking leaf identity lock, command reachability, direct boundary, or caller-scoped scope.
-- **`references/parallel-and-qc-dispatch.md`** — when dispatching in parallel, picking QC seats, running SDD waves, or L1/L2/delivery-check.
+- **`references/parallel-and-qc-dispatch.md`** — when dispatching in parallel, applying Strict Review-Once, running SDD waves, or L1/L2/delivery-check.
 - **`references/pr-feedback-ownership.md`** — when tracking PR owners, routing CI/review findings, or replacing an owner.
 - **`references/specialist-review-and-edit.md`** — when dispatching doc-editing specialists, Phase 1 Review & Edit, or anti-patterns.
 - **`mstar-roles/references/_shared/leaf-executor-core.md`** — when self-checking anti-recursion red lines or direct invocation.

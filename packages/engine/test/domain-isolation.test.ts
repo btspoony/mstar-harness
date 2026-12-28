@@ -153,7 +153,6 @@ const COLLABORATION_ONLY_SYMBOLS = [
 ] as const;
 
 const REVIEW_QC_ONLY_SYMBOLS = [
-  "validateQcReport",
   "scanSecrets",
   "scoreBand",
 ] as const;
@@ -368,7 +367,6 @@ describe("engine subpath domain isolation", () => {
           file: "synthetic/decl.js",
           text: [
             "function scoreBand2(x) { return x; }",
-            "const validateQcReport2 = () => true;",
             "let scanSecrets$1 = () => [];",
             "var validateWorkflowSnapshot$2 = () => ({});",
             "class createExecutionWorkflow3 {}",
@@ -378,12 +376,11 @@ describe("engine subpath domain isolation", () => {
         },
         {
           file: "synthetic/reexport.js",
-          text: "export { internalFn as scoreBand, helper as validateQcReport, scoreBandHelper as scoreBandAlias };",
+          text: "export { internalFn as scoreBand, helper as scanSecrets, scoreBandHelper as scoreBandAlias };",
         },
       ],
       [
         "scoreBand",
-        "validateQcReport",
         "scanSecrets",
         "validateWorkflowSnapshot",
         "createExecutionWorkflow",
@@ -392,13 +389,12 @@ describe("engine subpath domain isolation", () => {
     );
     expect(syntheticHits).toEqual([
       "synthetic/decl.js: scoreBand",
-      "synthetic/decl.js: validateQcReport",
       "synthetic/decl.js: scanSecrets",
       "synthetic/decl.js: validateWorkflowSnapshot",
       "synthetic/decl.js: createExecutionWorkflow",
       "synthetic/decl.js: lintIterationCompass",
       "synthetic/reexport.js: scoreBand",
-      "synthetic/reexport.js: validateQcReport",
+      "synthetic/reexport.js: scanSecrets",
     ]);
   });
 });

@@ -33,7 +33,7 @@ const FORBIDDEN = ["workflow", "review-qc", "lint"] as const;
  * one of these carries that domain's implementation, whatever its chunk name. */
 const DOMAIN_SYMBOLS: Readonly<Record<(typeof FORBIDDEN)[number], readonly string[]>> = {
   workflow: ["validateCompassFrontmatter", "createExecutionWorkflow", "validateWorkflowSnapshot", "mutateExecutionPlan"],
-  "review-qc": ["validateQcReport", "scanSecrets", "scoreBand"],
+  "review-qc": ["scanSecrets", "scoreBand"],
   lint: ["validateRoleMapping", "findUnclassifiedComments", "lintIterationCompass"],
 };
 

@@ -1,10 +1,10 @@
-# Parallel dispatch, SDD waves, and QC seats
+# Parallel dispatch, SDD waves, and unified review
 
 ## 并发分派完整性门禁（PM 强制 · Evidence）
 
 当 PM 声明「并发分派」时，须同时满足**文案并发**与**工具并发**；宿主封装限制不构成串行理由，无法真实并发时如实报告限制。批调用与逐次异步启动的差异、count 自检、角色绑定字段自检、准备回合与派发回合分离、未齐不发 → **`mstar-host`** § `1. Delegation & Role Binding`（宿主特定 payload/通道限制见 `mstar-host/references/hosts/<host>.md`）。
 
-- **QC 席位（分派侧）**：`execution_mode: sdd` 且全部 task 完成后 → 按 `mstar review seats` 发满所选席位（`--pr-bot` + `risks: []` 为 0 席；无 PR bot 默认单席 `qc-specialist` 写 `qc1.md`；具名 risk 追加 lens；`--dual "<owner>: <reason>"` 时两席**同一条消息**、写 `qc1.md`/`qc2.md`），非空波次写 consolidated 决策；`inline` → `qc-specialist` ×1 写 `qc.md`；`QC re-review: targeted — reviewers: …` → 同条消息发满所列席位（1–2）。席位选择 → **`mstar-review-qc`** § 分派时机。Assignment 须含 branch **review-package** 与 report paths；PM 汇总 active wave + durable plan summary（命名 → **`mstar-artifacts/references/plan-files-and-reports.md`** § Review bundle）。
+- **Strict Review-Once:** PR-bot 仓库写后本地 0 席静态审查，PR 开启后禁止本地静态重审 bot 修复 delta；无 PR bot/离线仓库可选一轮统一 `code-reviewer`。Assignment 含 scope、budget 与 report path；不得增加 L3 QC 波次或 consolidated 产物。
 
 ### 具名 subagent 宿主：文案分派 ≠ 调度完成
 
@@ -12,7 +12,7 @@
 
 > **Dispatcher channel:** the mounted host layer decides the dispatch channel, not the shape of one task; channel choice, seat budget and wake discipline live in **`mstar-host/references/hosts/<host>.md`** and the active host reference. One Assignment is one delegation on every channel.
 
-> **Engine check:** run `mstar roles dispatch <assignment-file> [--branch <branch>]` (engine `validateAssignmentFields` over the declared `delegation_*`, `review_risks`, `review_handoffs` keys through `decideDelegation` and `selectReview`, plus `assertDefaultBranchProtected`) to validate the Assignment **front matter** — the only field contract; its keys and required sets → `mstar-dispatch-gates/references/dispatch-and-assignment.md` § Assignment Template (Canonical) — including the **`task_budget`** key on non-review / non-audit rounds: presence-only, absent / empty / `N/A` → validation fail — and the default-branch gate (normative default-branch prose: **`mstar-branch-worktree/references/branch-authorization-and-policy.md`** § "Git 功能分支门禁（业务仓库）" — this skill covers dispatch mechanics only). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar roles dispatch <assignment-file> [--branch <branch>]` (engine `validateAssignmentFields` over the declared `delegation_*`, `review_risks`, `review_handoffs` keys through `decideDelegation`, plus `assertDefaultBranchProtected`) to validate the Assignment **front matter** — the only field contract; its keys and required sets → `mstar-dispatch-gates/references/dispatch-and-assignment.md` § Assignment Template (Canonical) — including the **`task_budget`** key on non-review / non-audit rounds: presence-only, absent / empty / `N/A` → validation fail — and the default-branch gate (normative default-branch prose: **`mstar-branch-worktree/references/branch-authorization-and-policy.md`** § "Git 功能分支门禁（业务仓库）" — this skill covers dispatch mechanics only). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## SDD implement 波次（PM only）
 
@@ -23,9 +23,9 @@ When **`execution_mode: sdd`** (`mstar-sdd`):
 - File handoffs only — no pasted plan/diff/history in dispatch prompts.
 - **scope 与凭据边界**：`{SDD_DIR}/task-N-brief.md` 携带继承的 plan 作用域（plan id + 绝对路径）；**不下发** session JSON、`--expect <revision>` 等写凭据，也不得让 implementer/reviewer 自选 plan（见 § Plan 作用域与 credential 不下发）。leaf 不持有行级执行 lease；delivery merge lease 由 coordinator 持有。
 - Record per-task BASE SHA; use `review-package` for diffs — **never `HEAD~1`**.
-- After all tasks: branch `review-package` in `{SDD_DIR}/review/` → plan QC（座位按 `mstar review seats` 选择 → **`mstar-review-qc`** § 分派时机）。
+- After all tasks: one bounded read-only `verifier` (default model), then Strict Review-Once. No formal plan-level QC seat.
 
-> **QC seats Engine-check 唯一规范体：** `mstar-review-qc` `SKILL.md`（Engine-check seats 行）。
+> **Review evidence:** `mstar-audit/references/pr-review-operations.md` and `mstar-roles/references/code-reviewer.md` own the one optional unified round.
 
 ## 并行规则（摘要）
 
@@ -43,7 +43,7 @@ When **`execution_mode: sdd`** (`mstar-sdd`):
 - **Delivery merge lease（store `execution_integration_leases`）**：交付线（`delivery.head_ref`）上的 merge **始终串行**（一次仅一 holder）→ **`mstar-iteration`** · **`mstar-artifacts`**。
 - **`Plan parallelism: serial`** constrains scheduling, not actual checkout isolation, atomic writers or serial delivery-merge safety.
 - **L2 就绪 = 隔离事实 + 最终树事实**：`worktree_path` 唯一与 `working_branch` 对齐只证明隔离，不构成 L2 就绪；已有候选最终树与将要发布的最终 HEAD 须用 `mstar worktree verify --delivery-check <json>` 验证，一次 install/build/scoped-test 命令在临时 detached checkout 中运行。新 wave 的 commit 尚未存在时，派发前只验证已有候选树并把最终树检查记为 **pending**；每个 wave 的最终 HEAD 产生后、任务完成 / 依赖释放 / 发布之前再跑一次。中间 commit 不阻断派发或发布；逐 commit 验证仅限显式本地 bisect/release 诊断。两阶段步骤、环境前置与恢复语义 → **`mstar-branch-worktree/references/parallel-writable-pre-dispatch.md`** § Pre-dispatch checklist。
-- **Plan QC** after SDD task loop；`--pr-bot` + `risks: []` 为 0 席，无 PR bot 默认单席，具名 risk 追加 lens，dual 为显式 override；`inline` 单席例外 → **`mstar-review-qc`** § 分派时机。共用 `worktree_path` / `working_branch` / `plan_id` / `review_range`（**`mstar-branch-worktree`**）。
-- **同消息规则**：所选席位须同一条消息发出；dual override 时两席 **同一条消息**、**同一套** scope 字段。
+- **Strict Review-Once** after the SDD task loop: zero local static seats with a PR bot; one optional unified `code-reviewer` otherwise/offline. Scope fields stay aligned when a round is selected.
+- **同消息规则**：implement invokes 同条消息发满；static review 仍受 Strict Review-Once 限制，不因批量派发自动增设席位。
 
 > **Engine check:** run `mstar worktree verify --workflow <id> --plan <plan-id>` (L1) / `mstar worktree verify --l2 --tracks <json>` (L2) (engine `l1PreDispatchCheck`, `l2PreDispatchCheck`) to verify the 同仓写隔离 gate above (per-track feature worktree, branch alignment) before parallel dispatch. The readiness half is `mstar worktree verify --delivery-check <json>` (engine `deliveryTreeCheck`) — a red final tree blocks the dispatch or publication the same way. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.

@@ -19,7 +19,7 @@
 
 - Both「Sizing」gates — the build probe and the final-PR-tree install/build/test check — pass before the ref, and the row's `Build` cell (the build probe's declaration) is written before the push. Push the layer ref, then open the PR. The first open layer targets `branch.target` after any merged prefix, every other PR targets its live predecessor, and every stacked layer's PR head is its layer ref; a close-delta layer opens only through the serial close-delta gate (「Whole-chain proof and close」). An empty-range same-tree close successor opens no PR, so neither gate applies and only its ref and `PR stack` row are created (「Sizing」).
 - The PR body is `mstar-delivery/references/pr-description.md` plus the stack position: iteration id, layer order, predecessor PR, accountable plan.
-- An open layer is review input, not completion: plan QC, PM Acceptance, row `Done` and compound are unchanged, and nothing merges before its accountable scope's landing prerequisite (「Layer」) is met.
+- An open layer is review input, not completion: verification, Review-Once, PM Acceptance, row `Done` and compound are unchanged, and nothing merges before its accountable scope's landing prerequisite (「Layer」) is met.
 
 ## Retraction
 

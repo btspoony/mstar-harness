@@ -32,7 +32,7 @@ Every leaf executor returns this template (updating `**Agent**` and content fiel
 **Git**: ...
 ```
 
-`{role_id}` is the role's own id (e.g. `fullstack-dev`, `frontend-dev`, `ops-engineer`, `architect`, `code-reviewer`, `prompt-engineer`, `writing-specialist`, `qc-specialist*`).
+`{role_id}` is the role's own id (e.g. `fullstack-dev`, `frontend-dev`, `ops-engineer`, `architect`, `code-reviewer`, `prompt-engineer`, `writing-specialist`, `verifier`, `prototyper`).
 
 For repo/process edits, supply the PM with actual edit time, editor seat, observable model (or `unknown`), iteration/workflow, and scope for the local ignored attribution record (`mstar-artifacts/references/plan-files-and-reports.md`). Leave unknown models as `unknown` and keep real provenance out of tracked files. Prose follows `mstar-conventions` two-lane language (tracked vs process; keys/enums/paths ASCII).
 

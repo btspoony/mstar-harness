@@ -24,7 +24,6 @@ const GROUPED_ROLES = new Set<string>([
   ORCHESTRATOR_OVERLAY_KEY,
   ...ROLE_GROUPS.strategic,
   ...ROLE_GROUPS.dev,
-  ...ROLE_GROUPS.qc,
 ]);
 
 export function buildModelAssignments(selections: ModelSelections) {
@@ -33,7 +32,6 @@ export function buildModelAssignments(selections: ModelSelections) {
   const groups = [
     [ROLE_GROUPS.strategic, selections.strategic],
     [ROLE_GROUPS.dev, selections.dev],
-    [ROLE_GROUPS.qc, selections.qc],
   ] as const;
   for (const [roleIds, models] of groups) {
     if (models.length > 0) Object.assign(assignments, pickByOrder(roleIds, models));

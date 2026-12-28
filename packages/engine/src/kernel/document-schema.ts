@@ -99,7 +99,7 @@ function isReviewOrAuditRound(values: Record<string, unknown>): boolean {
 }
 
 const ROUND_TEXT_FIELDS: Record<string, true> = { task_budget: true, budget: true, return_shape: true };
-const SCALAR_NONE_LIST_FIELDS: Record<string, true> = { review_risks: true, review_handoffs: true };
+const SCALAR_NONE_LIST_FIELDS: Record<string, true> = {};
 
 const ASSIGNMENT_SCHEMA: DocumentSchema = {
   kind: "assignment",
@@ -116,15 +116,11 @@ const ASSIGNMENT_SCHEMA: DocumentSchema = {
     { name: "delegation_reason" },
     { name: "delegation_isolated" },
     { name: "delegation_unit" },
-    { name: "review_risks", type: "list" },
-    { name: "review_handoffs", type: "list" },
     { name: "execution_mode" },
     { name: "sdd_dir" },
     { name: "skill_presets" },
-    { name: "qc_mode" },
     { name: "review_package_path" },
     { name: "review_report_path" },
-    { name: "qc_report_path" },
     { name: "working_branch" },
     { name: "branch_policy" },
     { name: "review_range" },

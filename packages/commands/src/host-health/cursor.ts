@@ -6,7 +6,7 @@ import { resolveProjectRoot } from "./paths.js";
 const CURSOR_PLUGIN_NAME = "morning-star-harness";
 const CURSOR_PLUGIN_MARKER = ".cursor-plugin/plugin.json";
 const CURSOR_PLUGIN_LINK = ".cursor/plugins/morning-star-harness";
-const CURSOR_AGENT_SMOKE_NAMES = ["fullstack-dev", "qc-specialist"];
+const CURSOR_AGENT_SMOKE_NAMES = ["fullstack-dev", "code-reviewer"];
 
 export type CursorScope = "global" | "project";
 export type CursorDoctorResult = { location: string; errors: string[] };

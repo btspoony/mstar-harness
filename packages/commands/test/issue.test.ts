@@ -258,7 +258,7 @@ describe("issue command family", () => {
     for (const [input, mustContain, mustExclude] of [
       [{ payload: { title: "only a title" }, operationId: "bad-capture-fields", actor: "pm" }, "Correct the payload field(s) named in this refusal", "payload.reason"],
       [{ payload: "{not json", operationId: "bad-capture-json", actor: "pm" }, "parses as a JSON object", "Run mstar issue show"],
-      [{ payload: capture(), operationId: "bad-capture-seat", actor: "qc-specialist" }, "As an authorized actor", "payload.reason"],
+      [{ payload: capture(), operationId: "bad-capture-seat", actor: "verifier" }, "As an authorized actor", "payload.reason"],
     ] as const) {
       const refused = await definition("issue.add").execute(input, context);
       expect(refused.status).toBe("refused");

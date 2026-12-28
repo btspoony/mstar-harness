@@ -1948,7 +1948,7 @@ describe("kernel/path, kernel/contracts, and kernel boundary invariants", () => 
     expect(() => requireSemanticKey("rootCauseKey", "unknown")).toThrow();
     expect(() => requireSemanticKey("rootCauseKey", "?")).toThrow();
 
-    expect(classifyReviewOrAuditRound("@QC-Specialist-2 (lens)", "logic").roundBounded).toBe(true);
+    expect(classifyReviewOrAuditRound("@code-reviewer (lens)", "logic").roundBounded).toBe(true);
     expect(classifyReviewOrAuditRound("fullstack-dev", "audit").roundBounded).toBe(true);
     expect(classifyReviewOrAuditRound("fullstack-dev", "logic").roundBounded).toBe(false);
 

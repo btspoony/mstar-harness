@@ -29,13 +29,13 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 
 ## Issue capture（collaboration lane）
 
-**本节是 capture duty 的唯一权威**：下方两段是 issue-store contract §6 的规范文本（逐字）；其余 skill（`mstar-artifacts` / `mstar-audit` / `mstar-review-qc` / `mstar-audit/references/pr-review.md` / `mstar-harness-core`）只做指针引用，**不复述**本契约。引文中的 §4 / §7 指该契约的「Lifecycle and closure authority」与「Migration, activation and retirement」两节。
+**本节是 capture duty 的唯一权威**：下方两段是 issue-store contract §6 的规范文本（逐字）；其余 skill（`mstar-artifacts` / `mstar-audit` / `mstar-audit/references/pr-review.md` / `mstar-harness-core`）只做指针引用，**不复述**本契约。引文中的 §4 / §7 指该契约的「Lifecycle and closure authority」与「Migration, activation and retirement」两节。
 
 > A confirmed finding becomes an issue in the collaboration lane (`collaboration.db`, or the bound provider under `remote`) at the moment it is confirmed — before, and independently of, any decision to plan it. Capture records **evidence** (source identity, location, observed behaviour, discovery time) and never a disposition; **disposition is a separate authorized act** per §4. A recurrence of a confirmed finding **appends an occurrence** to the existing issue — deduplication is by source identity + root cause, never by title — and never opens a second issue. Issues are plan-independent: they exist before, during and after any plan; only the closure authorities in §4 retire one.
 
 **授权（谁捕获）**
 
-> The seat that owns the confirmed outcome captures it: the PM seat (dispatch/consolidation, plan QC, iteration close), the `mgr` non-delivery orchestration lead (confirmed non-delivery audit/PR findings), the `orche` cross-session lead for repository-scoped writes under owner instruction, confirmed steering, or portfolio triage, and the main agent of a PR-review round at Stage 3 synthesis. Leaf audit/QC seats and `drt` **return evidence and never write the store** (survey §7 step 4); `orche` never writes plan-scoped issues. Capture goes through the `mstar issue` verbs; flags live in `--help` and are never restated in skill texts.
+> The seat that owns the confirmed outcome captures it: the PM seat (dispatch/consolidation, bounded verification, iteration close), the `mgr` non-delivery orchestration lead (confirmed non-delivery audit/PR findings), the `orche` cross-session lead for repository-scoped writes under owner instruction, confirmed steering, or portfolio triage, and the main agent of a PR-review round at Stage 3 synthesis. Leaf audit/review seats and `drt` **return evidence and never write the store** (survey §7 step 4); `orche` never writes plan-scoped issues. Capture goes through the `mstar issue` verbs; flags live in `--help` and are never restated in skill texts.
 
 - 计划内（Layer 2 delivery plan 会话内）捕获走 `mstar plan issue-add`（PM-only）；仓库级计划外确认发现走 `mstar issue add`（无需 workflow session）；同一 finding 复发用 `mstar issue occurrence` 追加。所有 `mstar issue` 写动词（含 `link`）均为 actor-only store write（`--actor` 限 `pm`/`mgr`/`orche`，禁叶席位/`drt`，`orche` 仅限仓库级，配 `--operation-id`）；每项写需 `--payload` 或 `--file`，`triage`/终态处置/`link` 的 row-CAS 需 `--expect`（缺则 `issue.revision-conflict`）；选项见各 `--help`。
 - **批量事务（一个 verb）。** `mstar issue batch --file <manifest|-> --actor <pm|mgr|orche> [--operation-id <id>]` 执行七种变更：`add`、`occurrence`、`triage`、`close`、`reopen`、`link`、`assign-milestone`（跨权威 `move` 仅限单条）。`local`/`mirror` 在一个 collaboration 事务提交；`remote` 为只读观察缓存，`issue batch` 以 `collaboration.mode-unavailable` 拒绝（详见 `references/remote-provider.md`）。`id` 为可读 id、`mstar:issue:<uuid>` 或 `$<index>`；`expect` 为逐 issue revision 守卫；含 `assign-milestone` 时 `expectStore` 必填。开 lane 前一次报完结构错误（`details.errors[].index/op/path/code`）；replay 为 batch 级；`operations` 1–100；形状见 `mstar schema --command issue.batch`。
@@ -86,4 +86,4 @@ Live capture and closure use § Issue capture and contract §4 closure authority
 - `references/linear-mirror.md` — 运行 GitHub/Linear `mstar issue-sync pending|apply|ingest`（marker 与可选 bundle 指针）或配置宿主 provider 工具时打开
 - `references/remote-provider.md` — 进入 `remote`（`linear | github`）只读观察缓存，运行 `remote status|bind|observe` 时打开
 - **`mstar-conventions`** — `{NOTES_DIR}` / `{WORKFLOW_DIR}` 路径符号、`.mstarc` 声明、gitignore 策略
-- **`mstar-review-qc`** — PM QC 编排与 findings 捕获 / QC gate（PM 同轮必读）
+- **`mstar-audit`** — Strict Review-Once；仅无 PR bot/离线仓库可选一轮统一 `code-reviewer`

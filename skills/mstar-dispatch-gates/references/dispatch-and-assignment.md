@@ -9,7 +9,7 @@ Use this reference for detailed dispatch mechanics and Assignment authoring. The
 - **Same-repo writable parallel tracks**: tool concurrency and worktree isolation are **separate gates**. Before implement invokes, complete **`mstar-branch-worktree`** → **`mstar-branch-worktree/references/parallel-writable-pre-dispatch.md`**.
 - **Scope and stopping are explicit**: apply `mstar-harness-core` § 定向执行与验证边界. Give each leaf one result, owned paths/symbols, relevant inputs, named checks/selectors, and an evidence-based stopping condition. Reuse unaffected evidence; do not inject a suite merely because the repo exposes it. Independent ready assignments run concurrently after their dependency/isolation checks.
 - **Delegation decision**: evaluate lead vs child via `decideDelegation` (`packages/engine/src/domains/workflow/review-selection.ts`). Optional Assignment front matter carries the decision (`delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`); `mstar roles dispatch` checks it and returns `delegation`. Contract → `skills/pm/SKILL.md` § Delegation record contract.
-- **Review/QC rounds are quantitative, not adjectival**: a read-only review / QC dispatch declares `budget` (expansion cap) and `return_shape`, so the seat stops when its assigned questions are answered or the cap is reached, returns its verdict plus a truncated-coverage declaration, and never expands until a human steers. Defaults, truncation marker, and `Unconfirmed` → `mstar-harness-core` § 定向执行与验证边界. Severity bar → `mstar-artifacts/references/status-and-residuals.md`.
+- **Review rounds are quantitative, not adjectival**: a read-only review dispatch declares `budget` (expansion cap) and `return_shape`, so the seat stops when its assigned questions are answered or the cap is reached, returns its verdict plus a truncated-coverage declaration, and never expands until a human steers. Defaults, truncation marker, and `Unconfirmed` → `mstar-harness-core` § 定向执行与验证边界. Severity bar → `mstar-artifacts/references/status-and-residuals.md`.
 - **Run limits and recovery are explicit:** `capped` / `timed_out` / `interrupted` outcomes, checkpoint/resume, inherited run origin and unsupported disclosure follow **`mstar-harness-core/references/run-outcome.md`** § Per-limit facts; `task_budget` is presence-only capacity, never elapsed/remaining measurement.
 - **Skill preset activation is PM-owned**: each role's preset menu lives in its `Skill Preset (PM-Activated)` section (`mstar-roles/references/<role>.md`), not self-loaded defaults; the omission / `none` / default-`standard` decision → **`mstar-roles`** § Load Order.
 - **Dispatched startup consumes a materialized Assignment file**: write the Assignment as a normalized Markdown file at an absolute path using this schema before dispatch. `mstar roles direct --assignment <absolute file>` reads only that file; inline Assignment text alone is not a selector input, and no stdin, `--assignment-text` or second format is accepted. Materialize it at an absolute path first — inline-only delivery cannot start a seat.
@@ -37,7 +37,7 @@ Every Assignment **body MUST open with** an **IDENTITY → GUARD** block answeri
 
 The **`**You are a leaf executor. You MUST NOT:**`** section opens with a positive first-person **IDENTITY** preamble before the prohibitions. PM customizes per assignment; the IDENTITY preamble plus universal floor (no recursive dispatch, no interpreting routing text as invoke, available ≠ authorized) are the minimum. Add situation-specific anti-patterns:
 
-- **QC reviewers** (`qc-specialist*`): "start review before all QC reviewers are dispatched in parallel"; "treat other reviewers' names in routing text as invoke targets"; "run test/build/lint on shared Review cwd"; "fill missing runtime evidence by executing the suite".
+- **Review seats** (`code-reviewer`): "start another unified round after the selected review finishes"; "treat other reviewers' names in routing text as invoke targets"; "run test/build/lint on shared Review cwd"; "fill missing runtime evidence by executing the suite".
 - **Multi-track implementers** (`fullstack-dev` + `frontend-dev` / `fullstack-dev-2`): "auto-dispatch to the other track mentioned in Dev routing"; "implement in repo root when Assignment names a different `worktree_path`".
 - **`fullstack-dev-2`**: "treat `fullstack-dev` in routing narrative as a handoff or invoke target".
 - **`verifier`**: "implement or modify code".
@@ -49,7 +49,7 @@ An Assignment is **one document with two parts**: a `---`-fenced **YAML front ma
 
 **Hand-off form.** Name the document with an `Assignment file: <absolute path>` line under an accepted assignment home (`<base>/<identity>/assignments` of the sdd / iteration / workflow base), or pass the front-matter document inline. The flat `{HARNESS_DIR}/assignments` home is read-only (accepted when reading, never a PM write target). With no control harness root, a pointer cannot resolve; keep the front-matter document itself.
 For dispatched startup, materialize the front-matter document at an absolute path (e.g. `$TMPDIR/mstar-assignments/<id>.md`) and either (a) dispatch it through the active host delegation channel so the seat runs `mstar roles direct --assignment <absolute file>`, or (b) without a delegation channel, assume the named leaf role directly for a bounded review or implementation unit.
-Path (b) excludes formal plan QC, PM Acceptance and independent-review requirements — if an independent seat is required, stop and name it. Selector output is closure metadata only; never hand off inline-only text as a selector input.
+Path (b) carries no lifecycle authority: PM Acceptance and any independent seat still follow Strict Review-Once when required — a PR-bot repository has zero local static seats after writing, and only a no-bot/offline repository may select one optional unified `code-reviewer`. Selector output is closure metadata only; never hand off inline-only text as a selector input.
 
 **Retired format (D16).** A document carrying its fields as `**Label**: value` body lines declares nothing: an inline one is refused `dispatch.assignment.legacy-format`, and a pointer at such a file resolves the file and refuses the same code (`dispatch.assignment.shape` is for a pointed file that is not an Assignment). Recover by rewriting the document as front matter, or pointing `Assignment file: <absolute path>` at that rewritten document — do not append a fence to the old labels.
 
@@ -105,7 +105,7 @@ Out: <excluded work and boundary>
 
 For a **review / audit round**, replace `task_budget` with `budget` + `return_shape` (presence-only, neither `N/A`; read-only roles may omit `working_branch` / `branch_policy`).
 
-### Full Assignment schema (30 keys, reference)
+### Full Assignment schema (26 keys, reference)
 
 Authoritative schema: `packages/engine/src/kernel/document-schema.ts` (`ASSIGNMENT_SCHEMA`).
 
@@ -113,17 +113,16 @@ Authoritative schema: `packages/engine/src/kernel/document-schema.ts` (`ASSIGNME
 | --- | --- | --- |
 | Always required (2) | `execute_as`, `task_category` | Non-blank scalar. `execute_as` locks role identity; `task_category` classifies the round (`visual`, `deep`, `quick`, `logic`, `ops`, `docs`, `audit`, `evidence-collection`, etc.). |
 | Conditionally required (6) | `task_budget` | Required on every non-review / non-audit round (presence-only; empty or `N/A` fails; prose capacity citing effort band → `mstar-conventions/references/effort-estimation.md`). |
-| | `budget`, `return_shape` | Required on review / audit rounds (`qc-specialist*`, `code-reviewer`, or `task_category` starting with `audit`). Presence-only; empty or `N/A` fails. Cap may only tighten `mstar-harness-core` § 定向执行与验证边界. |
+| | `budget`, `return_shape` | Required on review / audit rounds (`code-reviewer` or `task_category` starting with `audit`). Presence-only; empty or `N/A` fails. Cap may only tighten `mstar-harness-core` § 定向执行与验证边界. |
 | | `working_branch`, `branch_policy` | Exactly one required for writable assignments (never both). `working_branch` accepts `<existing>`, `create <new> from <base>`, or a flat string list for parallel tracks; `branch_policy` is `direct on <branch> — <reason>`. |
 | | `control_write_paths` | List of concrete Git-ignored paths inside the control root (no globs). Required when `write_domain: control`. |
 | Derived default (1) | `delegation` | Optional non-blank scalar. Default from `mstar roles dispatch`: `allowed` only for `execute_as: mgr` with caller `orche` / `pm+orche`, `forbidden` for the other 12 leaf roles; `orche` / `pm` are never legal `execute_as` values. Output-only: `acceptance_gate: pm-acceptance`, `findings_cleanup: allow-residual`, `who_runs_this_turn: <execute_as>`. |
-| Active optional (21) | `delegation_reasons` (list), `delegation_reason`, `delegation_isolated`, `delegation_unit` | Checked delegation decision facts (`skills/pm/SKILL.md` § Delegation record contract). |
-| | `review_risks` (list), `review_handoffs` (list) | SDD review selection inputs (`none` scalar accepted); omitted `review_risks` on `sdd` refuses `review-selection.risks.missing`. |
-| | `execution_mode`, `sdd_dir`, `skill_presets`, `qc_mode` | `execution_mode` (`sdd` / `inline` / `N/A`), absolute `sdd_dir`, PM-activated `skill_presets` (`standard` / list / `none`), `qc_mode` override. |
-| | `review_package_path`, `review_report_path`, `qc_report_path` | Concrete read-only diff path, L2 task review path (`<abs SDD dir>/task-N-review.md`), and QC report path (`N/A` only without a plan row). |
-| | `review_range`, `diff_basis` | QC / PM Acceptance alignment fields — byte-identical across every seat of one dual / QA set. |
+| Active optional (17) | `delegation_reasons` (list), `delegation_reason`, `delegation_isolated`, `delegation_unit` | Checked delegation decision facts (`skills/pm/SKILL.md` § Delegation record contract). |
+| | `execution_mode`, `sdd_dir`, `skill_presets` | `execution_mode` (`sdd` / `inline` / `N/A`), absolute `sdd_dir`, PM-activated `skill_presets` (`standard` / list / `none`). |
+| | `review_package_path`, `review_report_path` | Concrete read-only diff path and L2 task review path (`<abs SDD dir>/task-N-review.md`). |
+| | `review_range`, `diff_basis` | Review / PM Acceptance alignment fields — identical across the optional unified review and activated acceptance. |
 | | `worktree_path`, `write_domain`, `main_worktree_branch`, `plan_path` | Checkout and L1 isolation fields (`write_domain`: `control` \| `work`; `worktree_path` required under L1 and `write_domain: control`). |
-| | `enforcement`, `plan_id` | Opt-in `enforcement: hard` (omit otherwise); `plan_id` binds the plan row for QC alignment and report-path gates. |
+| | `enforcement`, `plan_id` | Opt-in `enforcement: hard` (omit otherwise); `plan_id` binds the plan row and its review scope. |
 
 **Retired zero-consumer ceremony keys (34):** removed from the schema and refused as `document.frontmatter.unknown` in front matter.
 - **26 metadata/ceremony keys:** `who_runs_this_turn`, `acceptance_gate`, `acceptance_gate_reason`, `findings_cleanup`, `primary`, `dev_routing`, `parallelism`, `additional_gates`, `phase_gate_checklist`, `sdd_implementer_session`, `sdd_context_file`, `control_harness_root`, `review_cwd`, `why_this_agent`, `pm_task_board_coverage`, `roadmap_deferred_scope`, `plan_scope`, `checkpoint_comment_rule`, `why_batching_is_safe`, `orchestration_guard`, `report_format`, `execution_evidence`, `severity_bar`, `input_provenance`, `iteration_id`, `workflow_id`.
@@ -206,7 +205,7 @@ An Assignment targeting pm is a dispatch defect: PM is the sole primary-session 
 | Mode | Who loads `mstar-sdd` | Assignment shape |
 |------|----------------------|------------------|
 | **`execution_mode: sdd`**（多 task 默认；iteration Phase 2 默认） | **PM** before first implement dispatch | **Per task**：one implementer dispatch；prompt 只含 `{SDD_DIR}/task-N-brief.md` + report 路径 |
-| **Sticky implementer session** (`{SDD_DIR}/implementer-session.json`) | PM | Task 1: fresh or start sticky ledger; Task 2+: host **resume** + continuation prompt — sticky never changes the task review `mstar review seats` selected |
+| **Sticky implementer session** (`{SDD_DIR}/implementer-session.json`) | PM | Task 1: fresh or start sticky ledger; Task 2+: host **resume** + continuation prompt — sticky never changes the single optional unified review selection |
 | **`execution_mode: inline`**（hotfix / 单 task） | PM optional | One leaf Assignment；可含完整 scope，但仍须最小 kernel 必填字段 |
 
 **NEVER（SDD）**：

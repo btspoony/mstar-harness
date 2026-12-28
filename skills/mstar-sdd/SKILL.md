@@ -1,11 +1,11 @@
 ---
 name: mstar-sdd
-description: "Subagent-driven development (SDD): direct per-task implementer dispatch, file handoffs when useful, optional task review (L2), Goal Checkpoints, plan QC (L3). Read under execution_mode: sdd."
+description: "Subagent-driven development (SDD): direct per-task implementer dispatch, file handoffs when useful, optional task review (L2), Goal Checkpoints, bounded verification and Strict Review-Once. Read under execution_mode: sdd."
 ---
 
 ## Load order
 
-Read `mstar-harness-core` + `mstar-dispatch-gates` first on a `lead` startup or a `standard`-preset load; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol and uses `mstar-conventions` for paths and `mstar-review-qc` for plan QC.
+Read `mstar-harness-core` + `mstar-dispatch-gates` first on a `lead` startup or a `standard`-preset load; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol and uses `mstar-conventions` for paths. Direct Contract is the default; activated SDD adds no mandatory static review.
 
 <SUBAGENT-STOP>
 If you were dispatched as an SDD implementer or task reviewer, skip PM orchestration sections. Follow your dispatch prompt only.
@@ -21,7 +21,7 @@ If you were dispatched as an SDD implementer or task reviewer, skip PM orchestra
 
 **Direct execution first.** PM dispatches ready tasks from the plan slice (owned files, constraints, verification gate); implementers commit on their branch. `mstar sdd workspace|task-brief|review-package`, progress, reports and diffs are **optional helpers**, never ceremony. Report real command/result evidence; durable reports only when PM or a reviewer requires them.
 
-**Default:** fresh implementer per task. Bounded single-issue / single-module low-risk fixes use `mstar-core` (Goal Contract + locked failing contract test + fast read-only independent `verifier`) → PM Acceptance, no mandatory blocking dual-seat QC. Multi-task / cross-domain / high-risk / security-sensitive plans run `mstar review seats <assignment-file> --dual "<owner>: <reason>"` (both seats, even with `--pr-bot`); other/PR-bot-only flows use seat rules. Task review follows handoff/protected risk → **`skills/pm/references/routing-and-dev-allocation.md`** § Verification Tier.
+**Default:** Direct Contract — Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`; zero mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md` ceremony. Fresh implementer per task when SDD is activated. Strict Review-Once gives PR-bot repositories zero local static seats after writing and prohibits local static re-review of bot-fix deltas after PR open; no-PR-bot/offline repositories may optionally run one unified `code-reviewer`.
 
 **Optional sticky implementer** (`{SDD_DIR}/implementer-session.json`, not an Assignment frontmatter key): same implementer across sequential tasks on one plan/branch; a selected task reviewer stays fresh → **`references/sticky-implementer-session.md`**.
 
@@ -41,19 +41,19 @@ If you were dispatched as an SDD implementer or task reviewer, skip PM orchestra
 
 **Per-task loop (PM only)**: record `BASE_SHA` → lock failing contracts via `mstar verify lock-tests --paths <p1,p2,...>` (audited `mstar verify unlock-tests --paths <path>|--all --reason <text>`, `hooks/mstar-write-gate.mjs`, and `mstar lint --type locked-paths --diff-base <ref>`) for non-trivial tasks → dispatch implementer with owned Files and optional brief (`mstar sdd task-brief`) → inspect diff (`review-package BASE HEAD`) → if selected (`--handoffs` or protected risk), dispatch fresh `code-reviewer` L2 → fix loop → release dependents. Detail → **`references/per-task-loop.md`**.
 
-**After all tasks**: bounded `mstar-core` → fast read-only independent `verifier` → PM Acceptance; expanded plans → **plan QC (L3)** via `mstar review seats <assignment-file> --dual "<owner>: <reason>"` (both seats, even with `--pr-bot`); other/PR-bot-only flows follow seat rules → consolidated decision → fix/targeted re-review → PM Acceptance. Procedure → **`references/after-all-tasks.md`**; layers → **`mstar-review-qc/references/review-responsibility-boundaries.md`**; Done → `mstar-harness-core` and `skills/pm/references/acceptance.md`.
+**After all tasks**: one bounded read-only independent `verifier` (default model) → Strict `Review-Once` → evidence-backed acceptance only when lifecycle authority is active. No L3 plan QC, dual seats, consolidated decision, or local re-review after PR open. Procedure → **`references/after-all-tasks.md`**; review → **`mstar-audit/references/pr-review-operations.md`**; Done → `mstar-harness-core` and `skills/pm/references/acceptance.md`.
 
 **CLI**: `mstar sdd workspace|task-brief|review-package|check-context|exec` 为可选引擎助手（`MSTAR_CONTROL_ROOT` / `SDD_DIR` honored，`MSTAR_HARNESS_DIR` retired）；usage and evidence rule → **`references/red-flags-and-cli.md`**。
 
 ## Progress ledger（Evidence）
 
-Optional resume aid, not mandatory per-task ceremony: if `{SDD_DIR}/progress.md` exists, tasks marked complete are DONE — never re-dispatch after compaction. When used, append one row per completed task (`review clean, review: task-N-review.md` after a selected L2 `Approved`, or `review mode: none` when no task review was selected); `mstar sdd resume --task-review` defaults to per-round. Minor findings → `## Minor (for plan QC)`. Full ledger and resume contract → **`references/progress-ledger.md`**.
+Optional resume aid, not mandatory per-task ceremony: if `{SDD_DIR}/progress.md` exists, tasks marked complete are DONE — never re-dispatch after compaction. When used, append one row per completed task (`review clean, review: task-N-review.md` after a selected L2 `Approved`, or `review mode: none` when no task review was selected); `mstar sdd resume --task-review` defaults to per-round. Minor findings → `## Minor`. Full ledger and resume contract → **`references/progress-ledger.md`**.
 
 ## References
 
 - Open **`references/ready-task-scheduling.md`** when scanning the plan, scheduling ready tasks, or checking scope/credential/dependent-task readiness.
 - Open **`references/per-task-loop.md`** when running per-task loop steps, implementer statuses, or reviewer ⚠️ items.
-- Open **`references/after-all-tasks.md`** when dispatching plan QC, running fix rounds, or recording PM Acceptance.
+- Open **`references/after-all-tasks.md`** when running verification, applying Strict Review-Once, running fix rounds, or recording PM Acceptance.
 - Open **`references/progress-ledger.md`** when using a progress ledger, recording minor findings, or checking resume policy.
 - Open **`references/red-flags-and-cli.md`** when checking red flags (NEVER) or `mstar sdd` CLI usage.
 - Open **`references/file-handoffs.md`** when passing artifacts as files, writing `context.json` / `progress.md`, or recording fix-loop evidence.

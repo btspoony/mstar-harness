@@ -349,7 +349,7 @@ const capturePayload = (overrides: Record<string, unknown> = {}) => ({
 });
 PROBES["issue.add"] = {
   ok: (f) => ok(run(f, "issue.add", { payload: capturePayload(), operationId: "op-add", actor: "pm" })),
-  refused: (f) => refused(run(f, "issue.add", { payload: capturePayload(), operationId: "op-refused", actor: "qc-specialist" })),
+  refused: (f) => refused(run(f, "issue.add", { payload: capturePayload(), operationId: "op-refused", actor: "verifier" })),
 };
 PROBES["issue.list"] = {
   ok: (f) => ok(run(f, "issue.list", {})),
@@ -626,14 +626,6 @@ PROBES["roles.validate"] = {
 PROBES["roles.direct"] = {
   ok: (f) => ok(run(f, "roles.direct", { skillsDir: join(REPO, "skills"), role: "frontend-dev", mode: "writable" }, { cwd: f.root })),
   refused: (f) => refused(run(f, "roles.direct", { skillsDir: join(REPO, "skills"), role: "not-a-role" }, { cwd: f.root })),
-};
-PROBES["review.validate-qc-report"] = {
-  ok: async (f) => {
-    const report = join(f.root, "qc-report-valid.md");
-    writeFileSync(report, "---\nreport_kind: qc\nreviewer: qc-specialist\nreviewer_index: 0\nplan_id: plan-a\nverdict: Approve\ngenerated_at: 2026-09-14\n---\n\n**Verdict**: Approve\n\n## Summary\n| Severity | Count |\n|---|---|\n| Critical | 0 |\n| Warning | 0 |\n| Suggestion | 0 |\n| Unconfirmed | 0 |\n\n## Findings\n### Critical\nNone.\n### Warning\nNone.\n### Suggestion\nNone.\n### Unconfirmed\nNone.\n");
-    return ok(run(f, "review.validate-qc-report", { reportFile: report }, { cwd: f.root }));
-  },
-  refused: (f) => refused(run(f, "review.validate-qc-report", { reportFile: join(f.root, "missing-report.md") }, { cwd: f.root })),
 };
 PROBES["review.size"] = {
   ok: (f) => ok(run(f, "review.size", { base: "main", head: "HEAD" }, { cwd: f.root })),

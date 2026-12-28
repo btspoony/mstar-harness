@@ -11,7 +11,7 @@
 ## Leaf 可执行命令契约（leaf 无 coordinator 席位）
 
 leaf 命令集 = `getCommandDefinitions()` 减去 `packages/commands/src/coordinator-seat.ts` 的 `isSeatDefinition(def)`。席位集单点定义，CLI `--seat leaf` 与宿主 `tools/pre-execute` 均从它派生，勿另抄拒绝名单。
-席位集覆盖：`workflow` 全族（除 `workflow.status`）、`workflow.note`、`plan.run`/`plan.done`、`session.run`、`iteration.run`、`worktree.register`。leaf 余下：`workflow.status`；`plan.prepare`/`progress`/`issue-add`/`issue-close`/`status`；`iteration.status`/`next`/`push-check`/`planboard`；`worktree.verify`/`qc-alignment`/`cleanup`；非席位族（`issue`、`milestone`、`store`、`sdd`、`audit`、`review`、`status`、`persist`、`issue-sync`、`roles`、`host`、`schema`、`lint`、`doctor` 等）全程可达。
+席位集覆盖：`workflow` 全族（除 `workflow.status`）、`workflow.note`、`plan.run`/`plan.done`、`session.run`、`iteration.run`、`worktree.register`。leaf 余下：`workflow.status`；`plan.prepare`/`progress`/`issue-add`/`issue-close`/`status`；`iteration.status`/`next`/`push-check`/`planboard`；`worktree.verify`/`cleanup`；非席位族（`issue`、`milestone`、`store`、`sdd`、`audit`、`review`、`status`、`persist`、`issue-sync`、`roles`、`host`、`schema`、`lint`、`doctor` 等）全程可达。
 **CLI/MCP 分歧（刻意）：** `workflow.note` 在 CLI 上放行（`identity-supplies.ts` `withLeafSeat` 不盖章），在 MCP `--seat leaf` 与宿主 `tools/pre-execute` 上拒绝。改动前先读 `coordinator-seat.ts` 与 `withLeafSeat`。
 契约由 `packages/commands/src/coordinator-seat.test.ts` 现算断言钉住（`LEAF_ACTIONS_BY_FAMILY` 与可声明 `--session-id` 的 leaf 命令集）。
 

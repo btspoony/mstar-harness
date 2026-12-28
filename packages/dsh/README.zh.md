@@ -59,7 +59,7 @@ dsh plugin --profile headless add @mstar-harness/dsh
 
 **Headless 使用注意事项**（已在已发布的 dsh 版本上验证）：
 
-- **一次性 turn 模型**——runner 把任务作为一条 user message 提交，agent 转入 idle（`whenIdle()`）后即退出；它**不会**等待 `run_in_background` 子任务。前台 subagent 派发可用（创建子会话、结果回到父会话）；后台 QC-dual 式并行在进程内不会完成——要么前台派发 QC 席（串行墙钟时间），要么让 agent 在结束 turn **之前**用 `tool-subagent-control` 收集完后台结果。
+- **一次性 turn 模型**——runner 把任务作为一条 user message 提交，agent 转入 idle（`whenIdle()`）后即退出；它**不会**等待 `run_in_background` 子任务。前台 subagent 派发可用（创建子会话、结果回到父会话）；后台扇出并行在进程内不会完成——要么前台派发席位（串行墙钟时间），要么让 agent 在结束 turn **之前**用 `tool-subagent-control` 收集完后台结果。
 - **无交互通道**——没有可用应答者时，`ask_user_question` 与审批提示会 fail-closed。无人值守运行应保留受限权限预设（`workspace-write` 搭配 approval `ask`，或使用 `read-only` 进行只读检查），并在开始工作前核实会话实际生效的权限。仅执行该边界内已允许的操作；若某项操作需要审批，停止该操作并通过 web profile 获取审批。不要通过解除沙箱限制来绕过缺失的审批通道。交互式 Prepare 流程（grill-me）属于 web profile。
 - **默认模型解析**——headless 不组合 fallbacks 行，因此 settings 里 `agent-default-model` 钉在 `FallbacksChain` 会以 `NO_ADAPTER` 失败（web profile 的产物）。把默认模型指向真实 provider，或同样把 `dsh-llm-fallbacks` 装进 headless profile（注意：该已发布 dsh 版本上，fallbacks 的 settings 集成早于 `SettingsProvider.installSection` API，虚拟适配器不会注册——随更新的 dsh 版本解决）。
 
@@ -78,9 +78,9 @@ dsh plugin --profile headless add @mstar-harness/dsh
 | `bundledSkillDir` | `string` | 打包的 `harness-skills/` 镜像（包相对路径） | 向 dsh skill-filesystem 提供者注册的打包技能根（`bundledSkillDir` 语义——最后扫描、受信任）。默认取包内自带的 `harness-skills/` 镜像（`bundle-assets` 同步；gitignore）——包相对路径，**非** cwd 锚定。显式值优先。 |
 | `catalogTtlMs` | `number` | `60000` | pre-step catalog 缓存刷新间隔（毫秒）：按工作区缓存的统一 `mstar-engine` 行（迭代闸门 + 工作区摘要）多久重读一次 store.db 执行权威 / compass / 知识索引。刷新间隔之间热路径只是时间戳比较 + Map 命中；会话中 plan/compass/residual 的变化会在一个间隔内落地。 |
 | `workflowGate` | `'off' \| 'warn' \| 'ask' \| 'hard'` | `'warn'` | workflow/ralph 闸门模式（见 Gates → Workflow / ralph gate）。`off` = 直通且不产生 verdict 行；`warn` = 仅咨询；`ask` = 首见名字走审批瀑布（P-c）；`hard` = 策略违规在任何子进程启动前否决。默认 `warn` 不改任何 hard 行为——除非部署显式选入 `ask`/`hard`，闸门仅咨询。 |
-| `workflowNames` | `string[]` | 未设置 | workflow 名字白名单（P-a）：被闸门视为 KNOWN 的 `meta.name` 值。为空或缺省 ⇒ **每个**名字都 unknown（有文档——闸门**绝不**因缺省而"全放行"）。ralph 调用不携带 `meta.name`——P-a 对其永不适用。mstar 只读扇出路径推荐值：`['mstar-qc-dual', 'mstar-audit-fanout', 'mstar-pr-seats']`。 |
+| `workflowNames` | `string[]` | 未设置 | workflow 名字白名单（P-a）：被闸门视为 KNOWN 的 `meta.name` 值。为空或缺省 ⇒ **每个**名字都 unknown（有文档——闸门**绝不**因缺省而"全放行"）。ralph 调用不携带 `meta.name`——P-a 对其永不适用。mstar 只读扇出路径推荐值：`['mstar-audit-fanout', 'mstar-pr-seats', 'mstar-review-single']`。 |
 
-**推荐的 operator 覆盖层。** 上表三个推荐 `workflowNames` 覆盖 mstar 只读扇出路径（plan QC dual、大型仓库 `/amazing-audit`、`/amazing-pr-review deep`）；写入它们是 profile 层的操作者覆盖，绝非 mstar 默认。出厂空列表下每个名字都是 *unknown*，在默认 `workflowGate: 'warn'` 下这只是运行会存活的一条 `workflow.name.unknown` 咨询。生产部署若还要否决 unknown 名字，可设置 `workflowGate: 'hard'`；出厂默认仍为 `'warn'`。
+**推荐的 operator 覆盖层。** 上表三个推荐 `workflowNames` 覆盖 mstar 只读扇出路径（大型仓库 `/amazing-audit`、`/amazing-pr-review deep`、单席 SDD task review）；写入它们是 profile 层的操作者覆盖，绝非 mstar 默认。出厂空列表下每个名字都是 *unknown*，在默认 `workflowGate: 'warn'` 下这只是运行会存活的一条 `workflow.name.unknown` 咨询。生产部署若还要否决 unknown 名字，可设置 `workflowGate: 'hard'`；出厂默认仍为 `'warn'`。
 
 `bundledSkillDir` 默认取包内自带的 `harness-skills/` 镜像（见 Skills mount）——显式 Config 值仍然优先。相对覆盖仍是 **cwd 锚定**（skill-filesystem 以 `join()` 语义相对 dsh **进程 cwd** 解析），因此覆盖默认的部署应在 **profile 层传绝对路径**（见 `bundle/README.md`）。
 
@@ -256,11 +256,10 @@ dsh 上的技能层级：`harness-skills/` 携带完整的 `skills/` 语料，�
 
 ## Workflow scripts
 
-模型交给 dsh **`workflow`** 工具的四个只读扇出脚本以包相对的普通 JavaScript 放在 `workflows/`——不是 TypeScript，也没有 `export const meta` 语句——因此脚本可被原样读取、diff 与回传。`scripts/dsh-workflow-files-contract.test.ts`（仓库根）校验的是交付面而非摘要：每个已发布正文可解析、`package.json` 会发布 `workflows` 目录、且 [`workflows/README.md`](workflows/README.md) 的 `meta` 身份与 `**File**` 锚点正好指向磁盘上的这些文件——重命名、新增脚本或目录未发布都会失败，而一次刻意的改写不会。何时使用、其 `meta` 身份、参数规则、席位数守卫与失败面见 [`workflows/README.md`](workflows/README.md)（以及 skill `mstar-host` → `references/hosts/dsh.md`）；本表是文件清单。
+模型交给 dsh **`workflow`** 工具的三个代表只读扇出脚本以包相对的普通 JavaScript 放在 `workflows/`——不是 TypeScript，也没有 `export const meta` 语句——因此脚本可被原样读取、diff 与回传。`scripts/dsh-workflow-files-contract.test.ts`（仓库根）校验的是交付面而非摘要：每个已发布正文可解析、`package.json` 会发布 `workflows` 目录、且 [`workflows/README.md`](workflows/README.md) 的 `meta` 身份与 `**File**` 锚点正好指向磁盘上的这些文件——重命名、新增脚本或目录未发布都会失败，而一次刻意的改写不会。何时使用、其 `meta` 身份、参数规则、席位数守卫与失败面见 [`workflows/README.md`](workflows/README.md)（以及 skill `mstar-host` → `references/hosts/dsh.md`）；本表是文件清单。
 
 | 文件 | 用途 | 必需 `args` |
 | --- | --- | --- |
-| `workflows/mstar-qc-dual.js` | Plan QC 双席复审：两个独立的只读 QC 席位，各自返回 verdict envelope | `planId`, `planPath`, `range`, `reviewCwd`, `branch`, `sddDir` |
 | `workflows/mstar-audit-fanout.js` | 代码库审计：每个类别一个只读席位，按 8 席 subagent 池分批 | `repo`, `auditRef`, `recon`（可选 `categories`，缺省为全部九类） |
 | `workflows/mstar-pr-seats.js` | PR 审查席位：2-3 个域席位加可选的跨域安全席位，只出 findings | `worktree`, `target`, `diffBase`, `auditRef`, `budgetLine`, `domains`（2–3 个标签）（另有 `security`, `diffFile`） |
 | `workflows/mstar-review-single.js` | 单席 SDD task 审查者；审查者不占自己的席位——没有 roster，持久 teammate 是可续接的 subagent 子代理 | `planId`, `taskId`, `reviewCwd`, `branch`, `briefPath`, `implementerReport`, `diffFile`, `diffBase`, `diffHead`, `globalConstraints` |
@@ -292,10 +291,10 @@ bundle 补丁只插入**一行** `mstar-mcp`，而这一行就是整个宿主的
 **control 根是「声明」出来的，绝不推断。** 它按一条有序规则解析，启动 cwd 从不是候选——那个目录属于**宿主**，它说不出调用方属于哪个工作区，采用它会把写入落到不相干的项目上：
 
 1. 被准入的调用通过工具的 `harness` 字段指名根——绝对 `<main worktree>/.mstar`；没有启动 pin 或环境变量来选择根；
-2. 契约不读取任何根的**无根命令类**以空根运行——`harness.init`（建立根本身就是它的操作），以及 `schema`、`harness.paths`、`host.*`、`doctor` 与 `lint` / `review.validate-qc-report` 之类的只读校验器：它们只按显式输入作答，因此从不解析隐式 harness 路径；
+2. 契约不读取任何根的**无根命令类**以空根运行——`harness.init`（建立根本身就是它的操作），以及 `schema`、`harness.paths`、`host.*`、`doctor` 与 `lint` / `roles.validate` 之类的只读校验器：它们只按显式输入作答，因此从不解析隐式 harness 路径；
 3. 否则该调用以 `[mcp.control-root-unresolved]` 被拒绝，并点名原因与恢复——把 `mstar harness paths` 的 `controlHarnessDir` 作为该次调用的 `harness`。
 
-这次调用实际使用的那个根会把调用工作区锚定在其父目录，因此由 cwd 派生的路径落在那份 harness 下，而不是启动 cwd。凡是根不另有来源的工具，其**声明**的根选择器都是**必填**——用 `harness` 指明根的命令就是该字段，`sdd.workspace` 则是 `controlRoot`——模型无法漏掉解析所需的这唯一事实，`tools/list` 也绝不会把解析器拒绝省去的字段公布为可选。只读校验器（`review.seats`、`worktree.qc-alignment`、`lint`、`roles.validate`、`roles.dispatch`、`review.validate-qc-report`）的相对路径参数按**已声明的工作区**解析，因此 `--workspace /caller` 读的是 `/caller` 下的文件，而不是宿主检出的；未声明工作区时相对路径一律被拒绝。
+这次调用实际使用的那个根会把调用工作区锚定在其父目录，因此由 cwd 派生的路径落在那份 harness 下，而不是启动 cwd。凡是根不另有来源的工具，其**声明**的根选择器都是**必填**——用 `harness` 指明根的命令就是该字段，`sdd.workspace` 则是 `controlRoot`——模型无法漏掉解析所需的这唯一事实，`tools/list` 也绝不会把解析器拒绝省去的字段公布为可选。只读校验器（`lint`、`roles.validate`、`roles.dispatch`）的相对路径参数按**已声明的工作区**解析，因此 `--workspace /caller` 读的是 `/caller` 下的文件，而不是宿主检出的；未声明工作区时相对路径一律被拒绝。
 
 **连接自身不携带身份；随发行的行信任调用方声明的 `sessionId`。** 共享连接自身无身份，且仅属 MCP 的身份接线已移除：没有 `--identity-env`、没有已声明身份锁、没有选择器剥离，也没有连接级默认 session id。按调用的 `sessionId` 选择器只在启动方显式 opt-in（`mstar mcp --trust-caller-session-id`）的连接上发布；随发行的行会传这个开关，未 opt-in 的连接仍以 `mcp.caller-identity-unavailable` 拒绝传入的 id。在 opt-in 连接上该值是 bearer 身份：`executionContextFor` 把它变成 `context.caller`，引擎据此解析调用方**自己**的 coordinator 绑定，因此知道一个活跃会话的 id 就足以以它行事——授权仍是那条绑定行加上可选的 `--expect` CAS 令牌。需要会话身份的**操作**在**本条连接**上传 `sessionId` 运行。默认 `runtime` 配置下，`plan progress`、`plan done` 和 `plan run` 在 `mcp__mstar__mstar_plan` 上可用；`iteration run`、`workflow evidence`、`workflow resume`、`session run` 和 `workflow.note` 需要 `--profile full`（或改用 CLI）。上文列出的两个 dsh 原生工具只留给本 MCP 面做不到的事，那里身份是 `exec.agent.id`——宿主事实，绝不是模型提供的字段。未 opt-in 的连接没有调用方声明通道，那里才走原生工具或 CLI。
 

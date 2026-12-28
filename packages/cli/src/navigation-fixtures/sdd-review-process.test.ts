@@ -36,8 +36,6 @@ export const GROUP_IDS = [
   "verify.doctor",
   "verify.journey",
   "worktree.verify",
-  "worktree.qc-alignment",
-  "review.seats",
   "lint",
   "review.run",
   "review.prepare",
@@ -54,7 +52,7 @@ export const GROUP_IDS = [
 ] as const;
 
 // see docs/specs/architecture/agent-navigation.md — Commands in the same top-level families that belong to other fixture groups.
-const OTHER_GROUP_COMMANDS = ["worktree.register", "review.size", "review.budget", "review.validate-qc-report"] as const;
+const OTHER_GROUP_COMMANDS = ["worktree.register", "review.size", "review.budget"] as const;
 
 type SpawnEffect = InvocationContext["effects"]["spawn"];
 
@@ -149,25 +147,8 @@ function fakePrSpawn(opts: { head: string; nodes?: unknown[]; reviews?: unknown[
   };
 }
 
-const qcAssignment = (planId: string, range: string): string =>
-  `---\nexecute_as: qc-specialist\ntask_category: logic\nplan_id: ${planId}\nreview_range: "${range}"\ndiff_basis: "${range}"\n---\n`;
-
 const prReport = (score: string): string =>
   `---\ntype: pr-review\nverdict: needs fixes\nscore_pct: ${score}\ntally: { must-fix: 0, should-fix: 1, may-fix: 0, nit: 2 }\ncomments: posted\nreview_url: https://github.com/example/repo/pull/134#pullrequestreview-1\ngenerated_at: 2026-08-24\n---\n\nbody\n`;
-
-const writeQcPair = (f: Fixture, secondRange: string): string[] => {
-  const first = join(f.scratch, "qc1.md");
-  const second = join(f.scratch, "qc2.md");
-  writeFileSync(first, qcAssignment(f.planId, "merge-base: main + tip: HEAD"));
-  writeFileSync(second, qcAssignment(f.planId, secondRange));
-  return [first, second];
-};
-
-const writeSeatAssignment = (f: Fixture): string => {
-  const file = join(f.scratch, "assignment.md");
-  writeFileSync(file, "---\nexecute_as: fullstack-dev\ndelegation: forbidden\ntask_category: logic\nexecution_mode: sdd\nworking_branch: feature/walk\n---\n\n## Assignment\n");
-  return file;
-};
 
 export const PROBES: Record<string, Probe> = {
   "sdd.workspace": {
@@ -415,31 +396,6 @@ export const PROBES: Record<string, Probe> = {
     refused: async (f) => {
       const envelope = await refused(run(f, "worktree.verify", { planId: f.planId, workflow: "missing-workflow", harness: f.harness }));
       assert.equal(envelope.code, "worktree.l1.workflow-not-found");
-      return envelope;
-    },
-  },
-  "worktree.qc-alignment": {
-    ok: async (f) => {
-      const envelope = await ok(run(f, "worktree.qc-alignment", { files: writeQcPair(f, "merge-base: main + tip: HEAD") }));
-      assert.equal(dataOf<{ assignments: unknown[] }>(envelope).assignments.length, 2);
-      return envelope;
-    },
-    refused: async (f) => {
-      const envelope = await refused(run(f, "worktree.qc-alignment", { files: writeQcPair(f, "merge-base: main + tip: HEAD~1") }));
-      assert.equal(envelope.code, "qc.alignment.mismatch");
-      assert.match(JSON.stringify(envelope.details ?? {}), /qc\.alignment\.mismatch/);
-      return envelope;
-    },
-  },
-  "review.seats": {
-    ok: async (f) => {
-      const envelope = await ok(run(f, "review.seats", { assignmentFile: writeSeatAssignment(f), risks: ["none"] }));
-      assert.equal(dataOf<{ n: number }>(envelope).n, 1);
-      return envelope;
-    },
-    refused: async (f) => {
-      const envelope = await refused(run(f, "review.seats", { assignmentFile: writeSeatAssignment(f) }));
-      assert.equal(envelope.code, "review-selection.risks.missing");
       return envelope;
     },
   },

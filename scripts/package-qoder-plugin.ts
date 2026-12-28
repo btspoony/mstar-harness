@@ -164,8 +164,6 @@ export function qoderSkillDocument(file: string, source: string, nodeFloor?: str
   result = result.replace(/\(detect; `mstar-host\/references\/hosts\/<host>\.md`\)/g, "(detect; `mstar-host/references/hosts/qoder.md`)");
   if (file === "skills/mstar-harness-core/SKILL.md") {
     result = replaceRequired(result, /^\| `mstar-host` \| .*$/m, "| `mstar-host` | Qoder 宿主适配（`mstar-host/references/hosts/qoder.md` / `plan-mode-bridge.md`） |");
-  } else if (file === "skills/pm/SKILL.md") {
-    result = replaceRequired(result, /^\| Host-hook anchor \|.*$/m, "| Host-hook anchor | Qoder declares no native host-hook action. |");
   } else if (file === "skills/pm/references/operating-contract.md") {
     result = result.replace(" (dsh Agent Teams board protocol → **`mstar-host`** → `mstar-host/references/hosts/dsh.md`)", "");
   } else if (file === "skills/mstar-iteration/references/phase-1-prepare.md") {
@@ -195,8 +193,8 @@ export function qoderSkillDocument(file: string, source: string, nodeFloor?: str
       /^`mux` = `herdr`\/`herdr-core`\/`tern`\/`tmux`\/`rex`\/`orca`;.*$/m,
       "`mux` = `herdr`/`herdr-core`/`tern`/`tmux`/`rex`/`orca`; `qoder` -> own CLI via `mux` (when using Orca, treat `agent installed` as SSOT, else `terminal create --command`); unmapped/GUI -> none (report no channel, never substitute; in-session).",
     );
-  } else if (file === "skills/mstar-audit/references/pr-review.md") {
-    result = result.replace(" (omp: the seat's card / `read agent://<id>`; a result that already reached the main agent is a completion whatever the card says)", " (a result that reached the main agent is complete)");
+  } else if (file === "skills/mstar-audit/references/pr-review-operations.md") {
+    result = replaceRequired(result, /\(omp: the seat's card \/ `read agent:\/\/<id>`; a result that already reached the main agent is a completion whatever the card says\)/, "(a result that already reached the main agent is a completion)");
     result = replaceRequired(result, /^\*\*Host difference\*\* — nudging needs .*$/m, "**Host difference** — nudge a running seat only when the current Qoder session exposes a supported message operation. Otherwise keep the tier, shared cap and remaining budget in the dispatch prompt, and read overrun declarations from the returned result.");
   } else if (file === "skills/mstar-audit/references/command-entries/amazing-pr-review.md") {
     result = result.replace("; on dsh, the `deep` tier's seats run the native `workflow` script `mstar-pr-seats` (`mstar-host/references/hosts/dsh.md`, `packages/dsh/workflows/`)", "");
@@ -220,12 +218,7 @@ export function qoderSkillDocument(file: string, source: string, nodeFloor?: str
   } else if (file === "skills/mstar-artifacts/references/status-and-residuals.md") {
     result = result.replace("dsh-derived findings map their keys per the engine-residual validation verification spec §5; dsh keys never enter the schema.", "Imported findings map their keys per the engine-residual validation verification spec §5; source-specific keys never enter the schema.");
   } else if (file === "skills/drt/SKILL.md") {
-    result = replaceRequired(result, /--host omp\|opencode\|dsh\|cursor\|agy\|codex\|qoder/, "--host qoder");
-    result = replaceRequired(
-      result,
-      /`omp`, `opencode`, `dsh` and `codex` serve a checkout `skills\/` corpus first only when every selected closure target is a readable regular file there; only a selected target that is missing, unreadable or not a regular file permits fallback to an installed corpus that passes the same check, while a readable target whose declared chapter is absent keeps the checkout authoritative and refuses `roles\.closure\.chapter\.missing`; `cursor`, `agy` and `qoder` resolve only their install and refuse when it is absent, even when the invocation directory has skills; the served tree is labelled `host:<id>:checkout` or `host:<id>:installed`; an explicitly selected corpus is never retried; explicit root flags outrank `--host`, and the response names the effective roots and their source\./,
-      "a packaged Qoder plugin root (`$QODER_PLUGIN_ROOT/skills`) is the installed corpus and the source label says `host:qoder:installed`; an explicitly selected corpus is never retried; explicit root flags outrank `--host`, and the response names the effective roots and their source.",
-    );
+    result = replaceRequired(result, /^Default corpus: checkout .*`omp`\/`opencode`\/`dsh`\/`codex` prefer checkout.*$/m, "Default corpus: a packaged Qoder plugin root (`$QODER_PLUGIN_ROOT/skills`) is the installed corpus; `--host qoder` resolves it and labels the served tree `host:qoder:installed`. An explicitly selected corpus is never retried; explicit roots outrank `--host`; report effective roots and source.");
   }
   if (file.startsWith("skills/mstar-sdd/references/") && file.endsWith("-prompt.md")) {
     result = result.replace(/^.*# omp: agent = .*\n/gm, "                                      # Qoder: use the plugin-qualified role or documented generic fallback\n");

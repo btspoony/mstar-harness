@@ -20,9 +20,9 @@ Handoffs: `drt` stops at plan/hotfix (`pm`), iteration (`pm-iteration`), Done or
 
 ## Corpus and scoring
 
-`assets/routing-evals.json` is the maintainer seed. Cases have `id`, `prompt`, `expected_route`, `must_have_artifacts`, `hard_fail_if`; `expected_route` names entry tokens or roles. Select by prefix: `entry-*` entry/pack routing, `pm-iteration` mode cases, `qc-*` QC seats, rest lead/PM gates; whole corpus for cross-cutting changes.
+`assets/routing-evals.json` is the maintainer seed. Cases have `id`, `prompt`, `expected_route`, `must_have_artifacts`, `hard_fail_if`; `expected_route` names entry tokens or roles. Select by prefix: `entry-*` entry/pack routing, `pm-iteration` mode cases, `strict-review-once-*` review policy, `direct-contract-*` and `coordination-ledger-*` delivery contracts; whole corpus for cross-cutting changes; whole corpus for cross-cutting changes.
 
-Score `Pass` (route/artifacts match, no hard failure) / `Borderline` (minor drift, gates preserved) / `Fail` (hard failure or skipped gate). QC is PR-bot-aware (`--pr-bot` + `risks: []` → 0 local seats); without a PR bot, default is single `qc-specialist`, Seat-2 risks add `qc-specialist-2`, and dual-review runs only under explicit `--dual "<owner>: <reason>"` naming `qc-specialist`, `qc-specialist-2`.
+Score `Pass` (route/artifacts match, no hard failure) / `Borderline` (minor drift, gates preserved) / `Fail` (hard failure or skipped gate). Direct Contract is the single-PR/single-write-track default with zero mandatory store/plan/SDD-workspace/acceptance-file ceremony. Coordination Ledger activates only for `N >= 2` writers, stacked iterations, or cross-session recovery. Strict Review-Once gives PR-bot repositories zero local static seats after writing and prohibits local static re-review of bot-fix deltas after PR open; without a PR bot/offline, one unified `code-reviewer` round is optional.
 
 ## Split with scripts/skill-eval
 
@@ -30,14 +30,14 @@ Maintainer seed; `scripts/skill-eval` is the frozen 30-case prepare/run/report/c
 
 ## Validation and exit
 
-- `jq` corpus: ≤50 cases; `drt`, `orche`, `/amazing-*`, `/codebase-*` coverage; no retired terms; single-seat default QC.
+- `jq` corpus: ≤50 cases; `drt`, `orche`, `/amazing-*`, `/codebase-*` coverage; no retired terms; Direct Contract / Coordination Ledger / Strict Review-Once cases present.
 - `rg -n "mstar-routing-eval" -g '!.agents/skills/skills-routing-eval/**' -g '!CHANGELOG*.md' -g '!packages/*/CHANGELOG.md' -g '!.changes/archive/**' -g '!.mstar/**'` → no hit.
 - `bun test scripts/drift-lint.test.ts`, `bun run validation:drift`, `bun run lint:ascii-literals`, `lint:hash-gates`, `lint:refusal-quality`, `lint:help-reachability` pass.
-- CLI markdown lint over changed Markdown; changed-file comment ratchet for touched `scripts/` files.
+- `bun test .agents/skills/skills-routing-eval/assets/routing-evals.test.ts` checks the three core semantics; CLI markdown lint over changed Markdown; changed-file comment ratchet for touched `scripts/` files.
 - Exit on any `Fail` or failed gate: record case id, `hard_fail_if` item, evidence; static checks do not prove it.
 
 ## On-demand references
 
 - Entry registry/closures: `mstar-harness-core/references/entry-inventory.md`
 - Pack loading: `docs/specs/architecture/task-pack-loading.md`
-- QC seats, `--pr-bot`, and `--dual`: `mstar-review-qc`
+- Direct Contract / Coordination Ledger: `mstar-harness-core` § Delivery contracts; Strict Review-Once: `mstar-audit/references/pr-review-operations.md`

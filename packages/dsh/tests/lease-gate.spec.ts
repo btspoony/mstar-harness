@@ -2,7 +2,6 @@ import { describe, expect, it, afterEach } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import type { PreToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
-import { executionModeToN } from '@mstar-harness/engine/workflow'
 import { useCleanControlRoot, bootApp, seedActiveWorkflow, seedHarness, type BootResult } from './harness.ts'
 import type { DispatchGateAdvisory } from '../src/index.ts'
 
@@ -308,8 +307,7 @@ describe('dispatch gate — row-scope matrix (sdd / InProgress)', () => {
   })
 
   // see packages/engine/src/domains/workflow/review-selection.ts
-  it('sdd lease trigger is the mode token, not the selected seat count', async () => {
-    expect(executionModeToN('sdd').n).toBeUndefined()
+  it('sdd lease trigger is the mode token', async () => {
     const res = await runLeaseCase({
       plan: IN_PROGRESS_WITH_SCOPE,
       prompt: SDD_ASSIGNMENT.replace(WORKTREE, '/srv/worktrees/other-checkout'),

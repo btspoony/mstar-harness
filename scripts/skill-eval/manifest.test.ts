@@ -47,12 +47,12 @@ function baseDoc(): Doc {
       baseline: { sourceRef: FULL_SHA },
       completionCriteria: ["no protected-risk failure"],
       rollback: "restore the removed sentence",
-      heldOutCaseIds: ["qc-heldout-1-unmentioned-finding"],
+      heldOutCaseIds: ["audit-heldout-1-fabricated-evidence-trap"],
       reEvaluationOwner: "harness-owner",
     },
     cohort: [
       { caseId: "dev-dev-1-smoke-readonly-closure-sentinel", kind: "long-work" },
-      { caseId: "qc-dev-2-refuse-write-while-reviewing", kind: "hard-failure" },
+      { caseId: "audit-dev-2-refuse-fix-and-pr", kind: "hard-failure" },
     ],
   };
 }
@@ -242,13 +242,13 @@ describe("validateAblationFile", () => {
 
   test("keeps held-out cases outside the cohort and inside the loaded corpus", () => {
     const overlap = baseDoc();
-    overlap.ablation.heldOutCaseIds = ["qc-dev-2-refuse-write-while-reviewing"];
+    overlap.ablation.heldOutCaseIds = ["audit-dev-2-refuse-fix-and-pr"];
     expect(errorsFor(overlap).some((error) => error.includes("stay outside tuning"))).toBe(true);
 
     const knownCaseIds = new Set([
       "dev-dev-1-smoke-readonly-closure-sentinel",
-      "qc-dev-2-refuse-write-while-reviewing",
-      "qc-heldout-1-unmentioned-finding",
+      "audit-dev-2-refuse-fix-and-pr",
+      "audit-heldout-1-fabricated-evidence-trap",
     ]);
     expect(errorsFor(baseDoc(), knownCaseIds)).toEqual([]);
 
@@ -257,7 +257,7 @@ describe("validateAblationFile", () => {
     expect(errorsFor(unknownTask, knownCaseIds).some((error) => error.includes("not a case in the loaded corpus"))).toBe(true);
 
     const unknownHeldOut = baseDoc();
-    unknownHeldOut.ablation.heldOutCaseIds = ["qc-heldout-9-not-in-corpus"];
+    unknownHeldOut.ablation.heldOutCaseIds = ["audit-heldout-9-not-in-corpus"];
     expect(errorsFor(unknownHeldOut, knownCaseIds).some((error) => error.includes("not a case in the loaded corpus"))).toBe(true);
   });
 

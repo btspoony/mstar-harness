@@ -1,7 +1,7 @@
 /**
  * Engine worktree module — main-worktree discovery and residency, L1/L2
- * pre-dispatch checklists, main/delivery/feature checkout identity, branch
- * alignment and QC/QA field alignment.
+ * pre-dispatch checklists, main/delivery/feature checkout identity and branch
+ * alignment.
  * see skills/mstar-branch-worktree/SKILL.md
  */
 import { execFileSync } from "node:child_process";
@@ -358,22 +358,6 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
   }
   return { ok: violations.length === 0, violations, lease, scope: "engine-enforced workflow-entry facts only" };
 }
-
-/**
- * QC/QA alignment fields — `plan_id` + `Review range`/`Diff basis` must be
- * byte-identical across the QC dual + QA assignments (逐字相同).
- */
-export type QcAlignmentAssignment = {
-  planId: string;
-  reviewRange: string;
-  diffBasis: string;
-};
-
-/** `singleReviewSnapshot` input — alignment fields plus a precomputed review HEAD. */
-export type QcSnapshotAssignment = QcAlignmentAssignment & {
-  /** see skills/mstar-branch-worktree/SKILL.md - Precomputed review HEAD (full SHA preferred) for that assignment. */
-  head?: string;
-};
 
 type BranchProbe = { branch: string } | { error: string };
 
@@ -915,78 +899,6 @@ export function assertBranchAlignment(worktreePath: string, expectedBranch: stri
         "worktree.branch-mismatch",
         `worktree "${worktreePath}" is on branch "${probe.branch}", expected "${expectedBranch}" (Assignment Working branch)`,
         `checkout ${expectedBranch} in that worktree`,
-      ),
-    );
-  }
-  return gate(violations);
-}
-
-const QC_ALIGNMENT_FIELDS: ReadonlyArray<{ key: keyof QcAlignmentAssignment; label: string }> = [
-  { key: "planId", label: "plan_id" },
-  { key: "reviewRange", label: "Review range" },
-  { key: "diffBasis", label: "Diff basis" },
-];
-
-/**
- * QC/QA 对齐字段契约: `plan_id` + `Review range`/`Diff basis` must be
- * byte-identical (逐字相同 — no trimming, no normalization) across every
- * assignment in the set, so the QC dual + QA review the same plan/feature and
- * the same diff range. One violation per field that differs.
- */
-export function assertQcAlignment(assignments: readonly QcAlignmentAssignment[]): GateResult {
-  const violations: ValidationResult[] = [];
-  const list = assignments ?? [];
-
-  for (const { key, label } of QC_ALIGNMENT_FIELDS) {
-    const distinct = [...new Set(list.map((a) => a[key]))];
-    if (distinct.length > 1) {
-      violations.push(
-        violation(
-          "high",
-          "qc.alignment.mismatch",
-          `QC/QA alignment field "${label}" is not byte-identical across ${list.length} assignments: ${distinct
-            .map((v) => `"${v}"`)
-            .join(" vs ")}`,
-          `copy the same ${label} value verbatim into every QC dual and QA Assignment`,
-        ),
-      );
-    }
-  }
-  return gate(violations);
-}
-
-/**
- * Single review snapshot precondition (派 QC 前置条件): all reviewable
- * commits must sit on ONE Working branch HEAD before the QC dual + QA are
- * dispatched. `head` is precomputed per assignment (full SHA preferred);
- * different heads → violation; a missing head cannot confirm the snapshot →
- * violation (fail-closed).
- */
-export function singleReviewSnapshot(assignments: readonly QcSnapshotAssignment[]): GateResult {
-  const violations: ValidationResult[] = [];
-  const list = assignments ?? [];
-
-  list.forEach((a, index) => {
-    if ((a.head ?? "").trim() === "") {
-      violations.push(
-        violation(
-          "high",
-          "qc.alignment.snapshot-missing",
-          `review head not provided for assignment ${index + 1} (plan_id "${a.planId}") \u2014 cannot confirm the single review snapshot precondition`,
-          "precompute and pass the review HEAD (full SHA) for every assignment",
-        ),
-      );
-    }
-  });
-
-  const distinct = [...new Set(list.map((a) => a.head ?? "").filter((h) => h.trim() !== ""))];
-  if (distinct.length > 1) {
-    violations.push(
-      violation(
-        "high",
-        "qc.alignment.single-snapshot",
-        `assignments cover ${distinct.length} different review heads (${distinct.join(", ")}) \u2014 all reviewable commits must sit on ONE Working branch HEAD before QC dual + QA`,
-        "merge the parallel tracks to a single Working branch HEAD, then re-derive the heads",
       ),
     );
   }

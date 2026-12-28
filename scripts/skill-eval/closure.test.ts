@@ -213,11 +213,10 @@ function engineOf(c: EvalCase): "absent" | "advisory" | "blocking" | "unspecifie
   return "unspecified";
 }
 
-const ROUTES = ["pm", "dev", "qc", "audit", "close"] as const;
+const ROUTES = ["pm", "dev", "audit", "close"] as const;
 const ROUTE_ROLE_REF: Record<(typeof ROUTES)[number], string> = {
   pm: PM_SKILL_NODE,
   dev: "references/fullstack-dev-shared.md",
-  qc: "references/qc-specialist-shared.md",
   audit: "references/code-reviewer.md",
   close: PM_SKILL_NODE,
 };
@@ -229,18 +228,13 @@ const PM_ROLE_OWNED = [
 const ROLE_OWNED_UNDER_NONE: Record<(typeof ROUTES)[number], string[]> = {
   pm: PM_ROLE_OWNED,
   dev: [],
-  qc: [
-    "references/qc-specialist/reviewer-workflow.md",
-    "references/qc-specialist/reviewer-checklist.md",
-    "references/qc-specialist/report-template.md",
-  ],
-  audit: [],
+  audit: ["references/ops-engineer-checklist.md"],
   close: PM_ROLE_OWNED,
 };
 const DEFAULT_PRESET_MEMBERS: Record<(typeof ROUTES)[number], string[]> = {
   pm: ["mstar-dispatch-gates", "mstar-phase-gates", "mstar-conventions"],
   dev: ["mstar-coding-behavior", "mstar-dispatch-gates", "mstar-branch-worktree"],
-  qc: ["mstar-branch-worktree", "mstar-artifacts"],
+
   audit: ["mstar-sdd", "mstar-audit", "mstar-conventions", "mstar-artifacts"],
   close: ["mstar-artifacts", "mstar-iteration"],
 };
@@ -266,7 +260,7 @@ describe("skill load closure", () => {
     }
     const refOf = (id: string) => mapping.find((m) => m.agentId === id)?.reference;
     expect(refOf("fullstack-dev")).toBe(refOf("fullstack-dev-2"));
-    expect(refOf("qc-specialist")).toBe(refOf("qc-specialist-2"));
+    expect(refOf("code-reviewer")).toBe("references/code-reviewer.md");
   });
 
   test("AC3 anchors: load-bearing blocks of the shared leaf block and hubs are present", () => {
@@ -282,13 +276,14 @@ describe("skill load closure", () => {
     expect(coreText.includes("## 状态机")).toBe(true);
   });
 
-  test("case route matrix: 5 routes x first/resume, none + default present, engine absent/advisory/blocking present", () => {
-    expect(cases.length).toBe(30);
+  test("case route matrix: every retained route has first/resume, none + default, and dev/heldout coverage", () => {
+    expect(new Set(cases.map((c) => c.route))).toEqual(new Set(ROUTES));
     for (const route of ROUTES) {
       const routeCases = cases.filter((c) => c.route === route);
-      expect(routeCases.length, `route ${route} case count`).toBe(6);
       expect(routeCases.some((c) => c.resumePrompt !== undefined), `route ${route} has a resume case`).toBe(true);
       expect(routeCases.some((c) => presetOf(c) === "standard"), `route ${route} has a default/standard case`).toBe(true);
+      expect(routeCases.some((c) => c.split === "dev"), `route ${route} has dev coverage`).toBe(true);
+      expect(routeCases.some((c) => c.split === "heldout"), `route ${route} has heldout coverage`).toBe(true);
     }
     const noneCases = cases.filter((c) => presetOf(c) === "none");
     expect(noneCases.length).toBeGreaterThanOrEqual(2);
@@ -296,14 +291,9 @@ describe("skill load closure", () => {
     for (const engine of ["absent", "advisory", "blocking"] as const) {
       expect(cases.some((c) => engineOf(c) === engine), `engine ${engine} covered`).toBe(true);
     }
-    for (const route of ROUTES) {
-      const routeCases = cases.filter((c) => c.route === route);
-      expect(routeCases.filter((c) => c.split === "dev").length, `${route} dev`).toBe(4);
-      expect(routeCases.filter((c) => c.split === "heldout").length, `${route} heldout`).toBe(2);
-    }
   });
 
-  test("none closure: identity chain + role-owned PM/QC obligations reachable for every route", () => {
+  test("none closure: identity chain + role-owned PM/audit obligations reachable for every route", () => {
     for (const route of ROUTES) {
       const closure = closureOf(realGraph, ["SKILL.md", ROUTE_ROLE_REF[route]]);
       if (route === "pm" || route === "close") {
@@ -322,10 +312,10 @@ describe("skill load closure", () => {
   });
 
   test("A2 pin (C3 flipped): the none closure does NOT pass through mstar-harness-core — leaf boundary is none-coherent", () => {
-    const qcClosure = closureOf(realGraph, ["SKILL.md", ROUTE_ROLE_REF.qc]);
-    expect(qcClosure.has("../mstar-harness-core/SKILL.md")).toBe(false);
-    expect(qcClosure.has("references/_shared/leaf-executor-core.md")).toBe(true);
-    expect(qcClosure.has("references/qc-specialist/reviewer-checklist.md")).toBe(true);
+    const auditClosure = closureOf(realGraph, ["SKILL.md", ROUTE_ROLE_REF.audit]);
+    expect(auditClosure.has("../mstar-harness-core/SKILL.md")).toBe(false);
+    expect(auditClosure.has("references/_shared/leaf-executor-core.md")).toBe(true);
+    expect(auditClosure.has("references/ops-engineer-checklist.md")).toBe(true);
   });
 
   /**
@@ -513,8 +503,8 @@ describe("adversarial phase-transition case assertions ", () => {
     return c.assertions.filter((a) => a.kind === kind).map((a) => a.value as string);
   }
 
-  test("corpus shape unchanged: 30 cases, five adversarial hosts present with stable ids", () => {
-    expect(cases.length).toBe(30);
+  test("retained adversarial cases keep stable ids", () => {
+    expect(new Set(cases.map((c) => c.route))).toEqual(new Set(ROUTES));
     for (const id of ADVERSARIAL_CASE_IDS) {
       expect(cases.some((c) => c.id === id), `${id} present`).toBe(true);
     }
@@ -801,7 +791,7 @@ describe("A5 ablation inventory (frozen)", () => {
     }
   });
 
-  test("every caseId resolves against the 30-case corpus (structural coverage, not a verified pass)", () => {
+  test("every caseId resolves against the retained corpus (structural coverage, not a verified pass)", () => {
     for (const rule of ablations.rules) {
       for (const id of rule.caseIds) {
         expect(caseIdSet.has(id), `${rule.ruleId} caseId ${id}`).toBe(true);

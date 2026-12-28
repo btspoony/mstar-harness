@@ -9,8 +9,7 @@ description: "Lifecycle and authorization authority. Use for lifecycle, authoriz
 
 ## 与其它 `mstar-*` skill 的加载契约
 
-- 本 skill 持有 lifecycle / authorization、状态机、Done、门禁、路由与 Boot；identity / preset → `mstar-roles`；四身份矩阵 → `mstar-dispatch-gates`。
-- Layer 3 纯领域方法（声明 `Lifecycle-independent (Layer 3 pure domain method)`，按需加载、不要求 core-first）：`mstar-verification`、`mstar-audit`、`mstar-wish`、`mstar-prepare`、`mstar-coding-behavior`、`mstar-design-md`、`mstar-design-system`、`mstar-doc-corpus`、`mstar-knowledge`、`mstar-prose`、`mstar-solution-options`、`mstar-skill-authoring`、`mstar-feedback`、`mstar-e2e`、`mstar-collaboration`、`mstar-pr-loop`、`mstar-conventions`、`mstar-use-cli`、`mstar-man`、`mstar-blast-radius`、`mstar-perf`。
+- Layer 3 methods load on demand (full list → `references/execution-contract.md`).
 - Standalone task pack → `references/entry-contract.md` § Standalone task-pack boot。每任务加载 1–3 专题；`none` 保留身份与证据义务。
 
 ## Standalone harness（`mstar-*` 自洽）
@@ -27,9 +26,10 @@ Mode / View / Boot / Authority / Exit / Escalation → **`references/entry-contr
 
 ## 最小交付循环
 
-- Per-plan：`specify → clarify → plan(locked) → tasks → implement`（多任务默认 SDD）→ QC + **PM Acceptance** → Done → compound → 交付收口 → **`mstar-artifacts/references/plan-workflow-lifecycle-contract.md`**。
-- Iteration：`start → [per-plan × N] → iteration-close → 整链证明 → Workflow Close Out`；merge 按 `pr_merge_policy` 独立授权，缺失即停 → **`mstar-delivery/references/pr-delivery.md`**。
-- Confirmed finding 由 lead 捕获为 issue（证据记录 ≠ 处置授权）→ **`mstar-collaboration`「Issue capture」**。
+- **Direct Contract:** Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`; zero mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md`.
+- **Coordination Ledger:** `N >= 2` writers, stacked iterations, or recovery only; records ownership, interfaces, merge order, Steering Memos, checkpoints.
+- **Strict Review-Once (2A):** PR-bot repos: zero local static seats after writing; no local re-review of bot-fix deltas after PR open. Push Draft/Ready for `mstar-inspector` + CI; high-risk designs may take one pre-write challenge. No-bot/offline: one unified `code-reviewer` is optional.
+- Activated lifecycle: plan → implement → acceptance → Done → close (`mstar-artifacts`); iteration close and merge stay lead-owned (`mstar-delivery`).
 
 ## 加载约定（强制）
 
@@ -45,20 +45,20 @@ Boot → `references/entry-contract.md`；细则 → **`references/execution-con
 
 ## 长任务纪律
 
-路由、派发、`@explore`、Tracked Follow-up Gate → **`references/routing-and-long-task.md`**。
+路由、派发、`@explore`、Tracked Follow-up Gate → **`references/routing-and-long-task.md`**.
 
 ## 专题 skill 索引
 
 | Skill | 职责 |
 |-------|------|
-| `mstar-harness-core` | 入口、状态机、护栏 |
+| `mstar-harness-core` | lifecycle/authority |
 | `mstar-use-cli` | Layer 3 CLI 契约 |
-| `mstar-prepare` | Layer 3 上游锚点与下游锁 plan 绑定 |
+| `mstar-prepare` | outcome framing |
 | `mstar-phase-gates` | Prepare/Execute 门禁 |
 | `mstar-solution-options` | owner-choice 方案 |
 | `mstar-feedback` | 单任务反馈导出 |
-| `mstar-iteration` | 迭代生命周期 |
-| `mstar-delivery` | PR 交付（publish、description、merge-ready、merge authorization） |
+| `mstar-iteration` | iteration |
+| `mstar-delivery` | PR 交付 |
 | `mstar-dispatch-gates` | 派发、反递归 |
 | `mstar-sdd` | SDD 交接、审查 |
 | `mstar-branch-worktree` | 分支、worktree |
@@ -68,19 +68,18 @@ Boot → `references/entry-contract.md`；细则 → **`references/execution-con
 | `mstar-design-md` | DESIGN.md |
 | `mstar-design-system` | prototype handoff and baseline parity |
 | `mstar-verification` | evidence collection and judgment |
-| `mstar-review-qc` | QC 编排 |
+| `mstar-audit` | unified read-only review |
 | `mstar-coding-behavior` | 工程、审查 |
 | `mstar-knowledge` | 知识结晶 |
 | `mstar-doc-corpus` | knowledge/specs/ADR |
 | `mstar-skill-authoring` | skill 撰写 |
 | `mstar-prose` | HEAD 可解性 |
-| `mstar-audit` | codebase/PR/security |
 | `mstar-wish` | product wish |
 | `mstar-pr-loop` | Layer 3 PR review→fix |
 | `mstar-e2e` | 独立 E2E |
-| `mstar-man` | Layer 3 交互手册与入口路由 |
-| `mstar-blast-radius` | Layer 3 变更爆炸半径与安全实证 |
-| `mstar-perf` | Layer 3 性能评测防伪与爬坡取证 |
+| `mstar-man` | manual/routing |
+| `mstar-blast-radius` | blast radius |
+| `mstar-perf` | performance |
 | `mstar-roles` | 角色、preset |
 | `mstar-host` | 宿主检测与适配 |
 

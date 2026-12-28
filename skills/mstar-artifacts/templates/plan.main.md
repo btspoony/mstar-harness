@@ -61,7 +61,7 @@ status: Todo
 
 Development AC boundary: [For every task, replace any requirement for live API/provider receipts, a named/authenticated host/account, installed plugin/artifact, a device, or deployed-environment proof with isolated fixtures, `contract-integration`, local `hermetic-e2e`, `invariant-unit` (zero-mock pure-core exception only), locally built CLI/MCP evidence, or the plan's declared local capture. Record real-environment behavior as unverified; only a separately authorized operational/E2E workflow owns real scenarios.]
 
-Edit attribution example (synthetic only): [local ignored record: `2026-01-01T00:00:00Z | editor-seat | unknown | example-iteration | docs/example.md`; use actual local edit time and observable model-or-`unknown` for real work. Plan QC checks the local record and never copies real entries into this tracked template.]
+Edit attribution example (synthetic only): [local ignored record: `2026-01-01T00:00:00Z | editor-seat | unknown | example-iteration | docs/example.md`; use actual local edit time and observable model-or-`unknown` for real work. Bounded verification checks the local record and never copies real entries into this tracked template.]
 
 ## Acceptance Criteria
 
@@ -108,7 +108,7 @@ Satisfies: [criterion ids from ## Acceptance Criteria, e.g. AC-1]
 
 Use the executable path below only for executable behavior; for non-executable docs/policy replace Steps 1–5 with the scoped-check alternative; do not invent tests.
 
-Verification surface map — each code-surface Files entry names its check: `packages/engine/src`, `packages/cli/src`, `hooks/src` literals → `bun run lint:ascii-literals`; `skills/**` → `bun run validation:drift`; `scripts/**` → that script's own test or run; prose → scoped-check. No repo-wide suite for insurance; package-code plans run affected packages' `typecheck`/`typecheck:src` on the integrated branch before plan QC; else generated prereqs + `bunx tsc --noEmit` in each package; build only if it runs tsc after them; record exact command/result (`mstar-artifacts/references/plan-quality-bar.md` items 2 and 6).
+Verification surface map — each code-surface Files entry names its check: `packages/engine/src`, `packages/cli/src`, `hooks/src` literals → `bun run lint:ascii-literals`; `skills/**` → `bun run validation:drift`; `scripts/**` → that script's own test or run; prose → scoped-check. No repo-wide suite for insurance; package-code plans run affected packages' `typecheck`/`typecheck:src` on the integrated branch before bounded verification; else generated prereqs + `bunx tsc --noEmit` in each package; build only if it runs tsc after them; record exact command/result (`mstar-artifacts/references/plan-quality-bar.md` items 2 and 6).
 
 - [ ] **Step 1: Write the failing black-box contract test** (`contract-integration` or `hermetic-e2e`; `invariant-unit` only with zero mocks and noted justification)
 

@@ -7,13 +7,12 @@
 | Mode | Owner | Scope |
 |------|-------|-------|
 | `orchestration` | `orche` | Cross-session control: faces Owner, launches/patrols `pm`/`mgr`/`drt`, pre-handoff `prototyper` Anchor Bundle in `{NOTES_DIR}` (`orche/references/anchor-prepare.md`, zero tracked edits). No product branches, `store.db` plan rows, Done or merge execution (opt-in Owner-delegated PR Merge Sign-Off only). |
-| `lead` | `pm` via `pm` / `pm-iteration` | Delivery lifecycle: Prepare, feature branches, SDD dispatch, QC, PM Acceptance, PR delivery, Workflow Close Out, Done |
+| `lead` | `pm` via `pm` / `pm-iteration` | Activated delivery lifecycle: Prepare, feature branches, SDD dispatch, evidence-backed acceptance, Strict Review-Once, PR delivery, Workflow Close Out, Done |
 | `middle-lead` | `mgr` | Persistent multi-`drt` non-delivery orchestration; no product edits, development rows, Done or merge |
 | `direct` | `drt` (one seat) | `drt` leaf runtime + direct single-seat unit entry, zero delegation, without an orchestrating lead (`read-only` / `writable` / `verification`) |
 
 `orche` never edits product branches, writes `store.db` plan rows, executes merges or approves Done (opt-in Owner-delegated PR Merge Sign-Off only, per **`mstar-dispatch-gates`** § Layer 0); it launches leads, co-launched `pm` + `mgr`, or at most three read-only `drt` seats without nested orchestration.
 
-Direct sub-kinds: **`read-only`** (no tracked writes or state rows, returns report), **`writable`** (scoped writes, ACs published first, ends with `AC | Evidence | Result`), **`verification`** (authorized checks only). Direct leaves dispatch no second seat and claim no Done; delivery lifecycle, merge auth, Done or multi-seat review escalate to `pm`, `pm-iteration`, or `mgr`.
 
 ## Entry contract fields
 
@@ -47,7 +46,7 @@ Discovery list → **`references/entry-inventory.md` § Entry inventory**.
 
 ## Procedure and exit evidence
 
-Resolve Mode/View from `## Entry` (explicit binding wins), then execute the matching boot/protocol. Only `lead` creates development plan/workflow rows, QC review, PM Acceptance, PR delivery or Done.
+Apply Direct Contract by default: Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` → `Review-Once`; no mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md`. Coordination Ledger is only for `N >= 2` writers, stacked iterations, or recovery and records ownership, interfaces, merge order, Steering Memos, and checkpoints. Only activated leads write lifecycle rows, acceptance, delivery or Done.
 
 ## References
 

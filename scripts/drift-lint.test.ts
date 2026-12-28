@@ -348,64 +348,64 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
   });
 
   test("named engine symbols in a collapsed callout are checked like imports", () => {
-    const symbolOpts = opts(undefined, subpathIndex({ kernel: ["assertQcAlignment", "singleReviewSnapshot"] }));
+    const symbolOpts = opts(undefined, subpathIndex({ kernel: ["assertDefaultBranchProtected", "canonicalizeNearestExisting"] }));
     const known = checkEngineCallouts(
-      [{ rel, text: callout("run `mstar status validate` (engine `assertQcAlignment`, `singleReviewSnapshot`)") }],
+      [{ rel, text: callout("run `mstar status validate` (engine `assertDefaultBranchProtected`, `canonicalizeNearestExisting`)") }],
       symbolOpts,
     );
     expect(known.failures).toEqual([]);
     const unknown = checkEngineCallouts(
-      [{ rel, text: callout("run `mstar status validate` (engine `assertQcAlignmnt`)") }],
+      [{ rel, text: callout("run `mstar status validate` (engine `assertDefaultBranchProtectd`)") }],
       symbolOpts,
     );
-    expect(unknown.failures).toEqual([`${rel}:1 callout names unknown engine export "assertQcAlignmnt"`]);
+    expect(unknown.failures).toEqual([`${rel}:1 callout names unknown engine export "assertDefaultBranchProtectd"`]);
   });
 });
 
 describe("engine named imports are validated against the entry they select", () => {
   const index: EngineExportIndex = {
-    union: new Set(["validateQcReport", "assertQcAlignment"]),
-    forSubpath: (subpath: string) => new Set(subpath === "review-qc" ? ["validateQcReport"] : ["assertQcAlignment"]),
+    union: new Set(["validateFindingDoc", "assertDefaultBranchProtected"]),
+    forSubpath: (subpath: string) => new Set(subpath === "review-qc" ? ["validateFindingDoc"] : ["assertDefaultBranchProtected"]),
   };
 
   test("a name the selected subpath does not export fails, even when another subpath exports it", () => {
-    expect(unknownEngineImports('import { validateQcReport } from "@mstar-harness/engine/lint";', index)).toEqual([
-      { specifier: "@mstar-harness/engine/lint", subpath: "lint", name: "validateQcReport" },
+    expect(unknownEngineImports('import { validateFindingDoc } from "@mstar-harness/engine/lint";', index)).toEqual([
+      { specifier: "@mstar-harness/engine/lint", subpath: "lint", name: "validateFindingDoc" },
     ]);
-    expect(unknownEngineImports('import { validateQcReport } from "@mstar-harness/engine/review-qc";', index)).toEqual([]);
+    expect(unknownEngineImports('import { validateFindingDoc } from "@mstar-harness/engine/review-qc";', index)).toEqual([]);
   });
 
   test("an explicit import from the retired root specifier names nothing — even a name another entry exports", () => {
     // see scripts/drift-lint.ts (EngineExportIndex) — the union serves only the
     // bare-symbol callout form; a real import names a specifier.
     withTempDir(
-      { "packages/engine/src/kernel/index.ts": "export const validateQcReport = 1;\n" },
+      { "packages/engine/src/kernel/index.ts": "export const validateFindingDoc = 1;\n" },
       (root) => {
         // see scripts/drift-lint.ts (ENGINE_SUBPATH_ENTRIES) — the entry lives at
         // its published source path, so the real index resolves it.
         const built = buildEngineExportIndex(root);
-        expect([...built.union]).toEqual(["validateQcReport"]);
+        expect([...built.union]).toEqual(["validateFindingDoc"]);
         expect([...built.forSubpath("")]).toEqual([]);
-        expect(unknownEngineImports('import { validateQcReport } from "@mstar-harness/engine";', built)).toEqual([
-          { specifier: "@mstar-harness/engine", subpath: "", name: "validateQcReport" },
+        expect(unknownEngineImports('import { validateFindingDoc } from "@mstar-harness/engine";', built)).toEqual([
+          { specifier: "@mstar-harness/engine", subpath: "", name: "validateFindingDoc" },
         ]);
       },
     );
   });
 
   test("a declaration-level `import type` is validated like a value import", () => {
-    expect(unknownEngineImports('import type { validateQcReport } from "@mstar-harness/engine/lint";', index)).toEqual([
-      { specifier: "@mstar-harness/engine/lint", subpath: "lint", name: "validateQcReport" },
+    expect(unknownEngineImports('import type { validateFindingDoc } from "@mstar-harness/engine/lint";', index)).toEqual([
+      { specifier: "@mstar-harness/engine/lint", subpath: "lint", name: "validateFindingDoc" },
     ]);
-    expect(unknownEngineImports('import type { validateQcReport } from "@mstar-harness/engine/review-qc";', index)).toEqual([]);
+    expect(unknownEngineImports('import type { validateFindingDoc } from "@mstar-harness/engine/review-qc";', index)).toEqual([]);
   });
 
   test("the compact `import{…}from\"…\"` form is read, as a value or a type import", () => {
-    expect(readEngineNamedImports('import{validateQcReport}from"@mstar-harness/engine/review-qc";')).toEqual([
-      { specifier: "@mstar-harness/engine/review-qc", subpath: "review-qc", name: "validateQcReport" },
+    expect(readEngineNamedImports('import{validateFindingDoc}from"@mstar-harness/engine/review-qc";')).toEqual([
+      { specifier: "@mstar-harness/engine/review-qc", subpath: "review-qc", name: "validateFindingDoc" },
     ]);
-    expect(unknownEngineImports('import type{validateQcReport}from"@mstar-harness/engine/lint";', index)).toEqual([
-      { specifier: "@mstar-harness/engine/lint", subpath: "lint", name: "validateQcReport" },
+    expect(unknownEngineImports('import type{validateFindingDoc}from"@mstar-harness/engine/lint";', index)).toEqual([
+      { specifier: "@mstar-harness/engine/lint", subpath: "lint", name: "validateFindingDoc" },
     ]);
   });
 
@@ -426,9 +426,9 @@ describe("engine named imports are validated against the entry they select", () 
   });
 
   test("type modifiers and aliases resolve to the imported name", () => {
-    expect(readEngineNamedImports('import { type validateQcReport, assertQcAlignment as check } from "@mstar-harness/engine/review-qc";')).toEqual([
-      { specifier: "@mstar-harness/engine/review-qc", subpath: "review-qc", name: "validateQcReport" },
-      { specifier: "@mstar-harness/engine/review-qc", subpath: "review-qc", name: "assertQcAlignment" },
+    expect(readEngineNamedImports('import { type validateFindingDoc, assertDefaultBranchProtected as check } from "@mstar-harness/engine/review-qc";')).toEqual([
+      { specifier: "@mstar-harness/engine/review-qc", subpath: "review-qc", name: "validateFindingDoc" },
+      { specifier: "@mstar-harness/engine/review-qc", subpath: "review-qc", name: "assertDefaultBranchProtected" },
     ]);
   });
 
@@ -527,12 +527,12 @@ describe("canonical CLI command inventory", () => {
       "status validate",
       "lint",
       "iteration next",
-      "review seats",
+      "review verify",
       "plan done",
       "persist get",
     ]) expect(cliCommands.has(path)).toBe(true);
 
-    for (const path of ["status validate", "lint", "iteration next", "review seats"]) {
+    for (const path of ["status validate", "lint", "iteration next", "review verify"]) {
       const { failures: citationFailures } = checkCliCitationsInText(
         "fixture.md",
         `run \`mstar ${path}\``,
@@ -1928,12 +1928,12 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
     "skills/mstar-gamma/references/gamma.md": "# gamma\n",
   });
   const nestedCollisionBase = {
-    "skills/mstar-alpha/SKILL.md": "## References\n\n- `references/qc-specialist/report-template.md` - open when writing alpha's QC report.\n",
-    "skills/mstar-alpha/references/qc-specialist/report-template.md": "# alpha qc template\n",
+    "skills/mstar-alpha/SKILL.md": "## References\n\n- `references/reviewer/report-template.md` - open when writing alpha's review report.\n",
+    "skills/mstar-alpha/references/reviewer/report-template.md": "# alpha review template\n",
     "skills/mstar-beta/SKILL.md":
-      "## References\n\n- `references/report-template.md` - open when writing beta's report.\n\n- `references/qc-specialist/report-template.md` - open when writing beta's QC report.\n",
+      "## References\n\n- `references/report-template.md` - open when writing beta's report.\n\n- `references/reviewer/report-template.md` - open when writing beta's review report.\n",
     "skills/mstar-beta/references/report-template.md": "# beta template\n",
-    "skills/mstar-beta/references/qc-specialist/report-template.md": "# beta qc template\n",
+    "skills/mstar-beta/references/reviewer/report-template.md": "# beta review template\n",
   };
 
   const expectPass = (files: Record<string, string>) => expect(failing(files)).toEqual([]);
@@ -2111,7 +2111,7 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
 
   test("a nested colliding child needs the owner prefix from another skill", () =>
     expectFailure(
-      gammaWith(nestedCollisionBase, "- `references/qc-specialist/report-template.md` - open when writing gamma's QC report."),
+      gammaWith(nestedCollisionBase, "- `references/reviewer/report-template.md` - open when writing gamma's review report."),
       "skills/mstar-gamma/SKILL.md:5",
       "matches more than one reference file",
     ));
@@ -2120,7 +2120,7 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
     expectPass(
       gammaWith(
         nestedCollisionBase,
-        "- `mstar-alpha/references/qc-specialist/report-template.md` - open when writing gamma's QC report.",
+        "- `mstar-alpha/references/reviewer/report-template.md` - open when writing gamma's review report.",
       ),
     ));
 

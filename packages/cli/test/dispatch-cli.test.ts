@@ -371,12 +371,11 @@ describe("mstar roles dispatch — pointer resolution (compass D14)", () => {
   }, { timeout: 30_000 });
 });
 
-describe("mstar roles dispatch — delegation & review-selection envelope wiring", () => {
-  test("omits delegation and review when absent, carries them when declared", () => {
+describe("mstar roles dispatch — delegation envelope wiring", () => {
+  test("omits delegation when absent, carries it when declared", () => {
     withAssignment(assignment(), (file) => {
       const envelope = expectEnvelope(runCli(["roles", "dispatch", file]), "ok", "roles.dispatch.ok");
       expect(envelope.data).not.toHaveProperty("delegation");
-      expect(envelope.data).not.toHaveProperty("review");
     });
 
     withAssignment(assignment({
@@ -386,9 +385,6 @@ describe("mstar roles dispatch — delegation & review-selection envelope wiring
       delegation_reason: "two tracks write one package",
       delegation_isolated: "true",
       delegation_unit: "Task 4",
-      execution_mode: "sdd",
-      review_risks: ["security"],
-      review_handoffs: ["interface-handoff"],
     }), (file) => {
       const envelope = expectEnvelope(runCli(["roles", "dispatch", file]), "ok", "roles.dispatch.ok");
       expect(envelope.data).toMatchObject({
@@ -398,7 +394,6 @@ describe("mstar roles dispatch — delegation & review-selection envelope wiring
           reasons: ["parallel-work"],
           reason: "two tracks write one package",
         },
-        review: { taskReview: "selected", seats: expect.arrayContaining(["qc-specialist-2"]) },
       });
     });
 
@@ -420,10 +415,6 @@ describe("mstar roles dispatch — delegation & review-selection envelope wiring
       });
     });
 
-    withAssignment(assignment({ execution_mode: "sdd", review_risks: "none" }), (file) => {
-      const envelope = expectEnvelope(runCli(["roles", "dispatch", file]), "ok", "roles.dispatch.ok");
-      expect(envelope.data).toMatchObject({ review: { taskReview: "none", seats: ["qc-specialist"] } });
-    });
   }, { timeout: 30_000 });
 
   test.each<[Record<string, FixtureValue>, string]>([
@@ -433,10 +424,6 @@ describe("mstar roles dispatch — delegation & review-selection envelope wiring
     [{ delegation_reasons: ["facts-in-context", "parallel-work"], delegation_reason: "contradictory" }, "assignment.field.delegation-reasons-conflict"],
     [{ delegation_reasons: ["made-up"], delegation_reason: "reason" }, "assignment.field.delegation-reason-unknown"],
     [{ delegation_isolated: "yes", delegation_reason: "reason" }, "assignment.field.delegation-isolated-invalid"],
-    [{ execution_mode: "sdd" }, "review-selection.risks.missing"],
-    [{ execution_mode: "sdd", review_risks: ["nonexistent"] }, "review-selection.risk.unknown"],
-    [{ execution_mode: "inline", review_risks: ["security"] }, "review-selection.mode.not-sdd"],
-    [{ execution_mode: "sdd", review_risks: "security" }, "document.frontmatter.invalid"],
   ])("surfaces %s refusal through the CLI envelope", (overrides, code) => {
     withAssignment(assignment(overrides), (file) => {
       const result = runCli(["roles", "dispatch", file]);

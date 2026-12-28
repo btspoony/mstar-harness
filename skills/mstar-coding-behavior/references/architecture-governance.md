@@ -29,9 +29,9 @@ Each property has a question that decides it and an owner file that answers it; 
 |---|---|---|
 | Single source of truth | For this rule, definition, config or state, is there one authority, or does every caller restate it? | `SKILL.md` § Requirement-first simplicity (centralize sources of truth) |
 | Canonical implementation | Does one semantic responsibility have exactly one implementation, or do a legacy path and its replacement both serve live callers? | `mstar-harness-core` § 核心研发守则 (remove obsolete paths, no compatibility layers) |
-| Deep modules | Does this layer hide complexity behind a small interface, or forward calls and leak internals? | `mstar-roles/references/qc-specialist/deep-module-vocabulary.md` § The four tests — its Deletion test measures a candidate module's leverage |
-| High cohesion, low coupling | Does each module own one responsibility, with dependencies pointing one way? | `mstar-roles/references/qc-specialist/deep-review-lenses.md` (Modularity Lens; Depth Lens stays complementary) |
-| Locality of change | Does one business concept live in one place, or does changing it force edits across unrelated files? | `mstar-roles/references/qc-specialist/deep-review-lenses.md` |
+| Deep modules | Does this layer hide complexity behind a small interface, or forward calls and leak internals? | `mstar-audit/references/deep-module-vocabulary.md` § The four tests — its Deletion test measures a candidate module's leverage |
+| High cohesion, low coupling | Does each module own one responsibility, with dependencies pointing one way? | `mstar-audit/references/deep-review-lenses.md` (Modularity Lens; Depth Lens stays complementary) |
+| Locality of change | Does one business concept live in one place, or does changing it force edits across unrelated files? | `mstar-audit/references/deep-review-lenses.md` |
 | Deletion over accumulation | Can the batch delete the replaced path, or does it leave both live? | `mstar-harness-core` § 核心研发守则 (remove obsolete paths) |
 | Enforceable architecture | Is the settled rule held by a constraint a machine can see, or only by prose? | `constraint-ladder.md` |
 
@@ -50,7 +50,7 @@ Every candidate comes from the recon above, not from memory of the last round: g
 
 Reject a governance candidate whose only justification is one of these:
 
-- A speculative seam, as judged by `mstar-roles/references/qc-specialist/deep-module-vocabulary.md` § The four tests and § Label rule — an advisory candidate, never a blocking move.
+- A speculative seam, as judged by `mstar-audit/references/deep-module-vocabulary.md` § The four tests and § Label rule — an advisory candidate, never a blocking move.
 - A directory or file move with no ownership, dependency-direction or responsibility change.
 - Merging semantically different concepts because they now look alike — form symmetry is not a property above.
 - Condensed code that trades readability for a smaller line count.

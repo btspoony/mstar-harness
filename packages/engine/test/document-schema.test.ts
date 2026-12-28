@@ -117,7 +117,7 @@ describe("validateDocumentFrontmatter — missing required fields", () => {
     ["brief missing task", "sdd-brief" as const, "plan_id: p1\ngoal_contract_revision: r1\nsatisfies:\n- GC-1", ["task"]],
     ["brief missing trace fields", "sdd-brief" as const, "plan_id: p1\ntask: 1", ["goal_contract_revision", "satisfies"]],
     ["implement round missing task_budget", "assignment" as const, "execute_as: fullstack-dev\ndelegation: forbidden\ntask_category: logic\nworking_branch: feature/x", ["task_budget"]],
-    ["review seat missing budget/return_shape", "assignment" as const, "execute_as: qc-specialist\ndelegation: forbidden\ntask_category: logic\nworking_branch: feature/x", ["budget", "return_shape"]],
+    ["review seat missing budget/return_shape", "assignment" as const, "execute_as: code-reviewer\ndelegation: forbidden\ntask_category: logic\nworking_branch: feature/x", ["budget", "return_shape"]],
     ["audit category missing budget/return_shape", "assignment" as const, "execute_as: fullstack-dev\ndelegation: forbidden\ntask_category: audit\nworking_branch: feature/x", ["budget", "return_shape"]],
   ])("%s", (_label, kind, fm, expectedFields) => {
     const gate = validateDocumentFrontmatter(kind, doc(fm), kind);
@@ -136,8 +136,8 @@ describe("validateDocumentFrontmatter — unknown fields", () => {
       "retired ceremony assignment keys",
       "assignment" as const,
       `${ASSIGNMENT_FM}\n` + [
-        "sdd_dir: /x", "skill_presets: standard", "qc_mode: N/A", "review_package_path: N/A",
-        "qc_report_path: N/A", "review_range: N/A", "diff_basis: N/A", "write_domain: work",
+        "sdd_dir: /x", "skill_presets: standard", "review_package_path: N/A",
+        "review_range: N/A", "diff_basis: N/A", "write_domain: work",
         "main_worktree_branch: 5.0", "who_runs_this_turn: fullstack-dev",
         "acceptance_gate: pm-acceptance", "phase_gate_checklist: go",
       ].join("\n"),
@@ -311,13 +311,12 @@ describe("documentSchema — field tables", () => {
 
     const allActive = [
       "execute_as: fullstack-dev", "delegation: forbidden", "task_category: logic",
-      "execution_mode: sdd", "sdd_dir: /x/sdd", "skill_presets: standard", "qc_mode: N/A",
-      "review_package_path: N/A", "review_report_path: N/A", "qc_report_path: N/A",
+      "execution_mode: sdd", "sdd_dir: /x/sdd", "skill_presets: standard",
+      "review_package_path: N/A", "review_report_path: N/A",
       "working_branch: feature/synthetic-branch", "branch_policy: direct on feature/synthetic-branch — reason",
       "worktree_path: /x", "plan_id: 20261201-synthetic-plan", "plan_path: /x/plan.md",
       "review_range: abc123def..HEAD", "diff_basis: merge-base", "write_domain: work",
       "main_worktree_branch: 5.0", "budget: M", "task_budget: M — one round", "return_shape: verdict",
-      "review_risks:", "- security", "review_handoffs:", "- interface-handoff",
       "delegation_reasons:", "- parallel-work", "delegation_reason: isolated",
       "delegation_isolated: true", "delegation_unit: Task 1", "enforcement: hard",
       "control_write_paths:", "- .mstar/notes/x.jsonl",
@@ -521,7 +520,7 @@ describe("validateDocumentFrontmatter — branch forms, ISO-8601, usable content
   });
 
   test("review budget/return_shape handle N/A and multiline block scalars", () => {
-    const base = "execute_as: qc-specialist\ndelegation: forbidden\ntask_category: logic\nworking_branch: feature/x";
+    const base = "execute_as: code-reviewer\ndelegation: forbidden\ntask_category: logic\nworking_branch: feature/x";
     expect(validateDocumentFrontmatter("assignment", doc(`${base}\nbudget: M\nreturn_shape: verdict`), "assignment").ok).toBe(true);
     expect(
       validateDocumentFrontmatter("assignment", doc(`${base}\nbudget: N/A\nreturn_shape: verdict`), "assignment").violations.some(
@@ -543,23 +542,4 @@ describe("validateDocumentFrontmatter — branch forms, ISO-8601, usable content
     ).toBe(true);
   });
 
-  test("scalar none works only for review_risks and review_handoffs", () => {
-    for (const line of ["review_risks: none", "review_risks: NONE", "review_handoffs: none", "review_handoffs: None"]) {
-      expect(validateDocumentFrontmatter("assignment", doc(`${ASSIGNMENT_FM}\n${line}`), "assignment")).toEqual({ ok: true, violations: [] });
-    }
-    for (const [line, field] of [
-      ["review_risks: security", "review_risks"],
-      ["review_handoffs: interface-handoff", "review_handoffs"],
-      ["delegation_reasons: none", "delegation_reasons"],
-      ["control_write_paths: none", "control_write_paths"],
-    ] as const) {
-      const invalid = validateDocumentFrontmatter("assignment", doc(`${ASSIGNMENT_FM}\n${line}`), "assignment").violations.find(
-        (v) => v.code === "document.frontmatter.invalid",
-      );
-      expect(invalid?.message).toContain(field);
-      expect(invalid?.message).toContain("a list of items");
-      expect(invalid?.fix).toContain(field);
-      expect(invalid?.fix).toMatch(/"- item"|\[a, b\]/);
-    }
-  });
 });

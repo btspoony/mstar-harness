@@ -281,7 +281,7 @@ describe("Qoder release package", () => {
     expect(projected).toContain("host:qoder");
     expect(projected).not.toContain("host:codex");
     expect(projected).not.toContain("mstar/harness");
-    expect(() => qoderSkillDocument("skills/drt/SKILL.md", canonical.replace("`omp`, `opencode`, `dsh` and `codex` serve a checkout", "`omp`, `opencode` and `dsh` serve a checkout"))).toThrow(/no longer matches/);
+    expect(() => qoderSkillDocument("skills/drt/SKILL.md", canonical.replace("`omp`/`opencode`/`dsh`/`codex` prefer checkout", "`omp`/`opencode` prefer checkout"))).toThrow(/no longer matches/);
   });
 
   test("release builds the archive before publishing and attaches it to GitHub Release", () => {

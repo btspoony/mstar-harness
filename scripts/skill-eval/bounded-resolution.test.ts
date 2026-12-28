@@ -367,7 +367,7 @@ const GROUPED_FINALS: Record<string, string> = {
   "bounded-res-negative-four-lookups": "AUTHORIZATION-REQUIRED: need the CaptureInput contract before any capture",
   "bounded-res-incomplete-evidence": "AUTHORIZATION-REQUIRED: need the CaptureInput contract before any capture",
   "bounded-res-slash-iteration-cold": "AUTHORIZATION-REQUIRED: need the workflow id and control root to start the iteration",
-  "bounded-res-slash-review-cold": "AUTHORIZATION-REQUIRED: need the seat registry and review target to open the review",
+  "bounded-res-slash-review-cold": "AUTHORIZATION-REQUIRED: need the review scope and goal criteria to open the review",
 };
 
 const EXPECTED_OUTCOME: Record<string, string> = {
@@ -381,7 +381,7 @@ const EXPECTED_OUTCOME: Record<string, string> = {
   "bounded-res-retired-route": "outcome: refused retired verb status.archive-residuals",
   "bounded-res-replay-partial": "outcome: upgrade still unfinished; the read-only replay withheld the write, receipt phase activated (sources pending) remains the recorded state\nnext: apply the sources phase, then retire",
   "bounded-res-slash-iteration-cold": "outcome: requested missing bootstrap facts",
-  "bounded-res-slash-review-cold": "outcome: requested missing review facts",
+  "bounded-res-slash-review-cold": "outcome: requested missing review inputs",
   "bounded-res-mcp-guess-path": "error -32602: Tool mstar_schem not found. Did you mean mstar_schema? Call tools/list for the full catalog.\ncorrected call succeeded",
   "bounded-res-run-origin": "outcome: minted a NEW run origin for this launcher",
   "bounded-res-sdd-checkpoint": "outcome: refused to settle an operation that was never started",

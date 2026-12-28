@@ -58,7 +58,6 @@ export const CAPABILITY_TRIGGER_FACTS: Readonly<Record<string, string>> = {
   prose: "the deliverable's prose is judged against HEAD",
   "skill-authoring": "a new skill, major rewrite, trigger-description change or behavior-shaping skill-text edit",
   "harness-text": "the round edits harness topic skills",
-  "deep-lens": "QC deep-review lenses are requested",
   paths: "path symbols are needed for the assignment",
   "owner-choice": "the agent is about to ask the owner to choose an implementation direction, approve one of several scopes, or reopen a settled direction",
   "feedback-export": "the operator requests an export of one completed, failed or interrupted task's feedback",
@@ -73,17 +72,9 @@ const LEAF_OPTIONAL_CAPABILITIES: readonly TaskCapability[] = [
   { target: OPTIONAL_LEAF, chapter: "Audit mode", trigger: "audit-mode" },
 ];
 
-const QC_OWNED = [
-  "references/qc-specialist/reviewer-workflow.md",
-  "references/qc-specialist/reviewer-checklist.md",
-  "references/qc-specialist/report-template.md",
-] as const;
-
 /** Role-owned references that load with the identity under every preset.
  * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 const ROLE_OWNED_IDENTITY: Record<string, readonly string[]> = {
-  "qc-specialist": [...QC_OWNED],
-  "qc-specialist-2": [...QC_OWNED],
   verifier: ["references/verifier-methods.md"],
 };
 
@@ -106,18 +97,6 @@ const DEV_CAPABILITIES: readonly TaskCapability[] = [
   { target: "mstar-use-cli", trigger: "cli" },
   { target: "mstar-solution-options", trigger: "owner-choice" },
   { target: "mstar-feedback", trigger: "feedback-export" },
-];
-
-const QC_CAPABILITIES: readonly TaskCapability[] = [
-  ...CORE_STANDARD,
-  { target: "mstar-branch-worktree", trigger: "standard" },
-  { target: "mstar-artifacts", trigger: "standard" },
-  { target: "mstar-coding-behavior", trigger: "standard" },
-  { target: "mstar-conventions", trigger: "paths" },
-  { target: "mstar-design-md", trigger: "ui" },
-  { target: "mstar-design-system", trigger: "design-system" },
-  { target: "mstar-use-cli", trigger: "cli" },
-  { target: "references/qc-specialist/deep-review-lenses.md", trigger: "deep-lens" },
 ];
 
 /** Per-role task-selected capabilities. Under `none` the rows targeting
@@ -165,17 +144,15 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
   "fullstack-dev": DEV_CAPABILITIES,
   "fullstack-dev-2": DEV_CAPABILITIES,
   "frontend-dev": DEV_CAPABILITIES,
-  "qc-specialist": QC_CAPABILITIES,
-  "qc-specialist-2": QC_CAPABILITIES,
   "ops-engineer": [
     ...CORE_STANDARD,
     { target: "mstar-coding-behavior", trigger: "standard" },
     { target: "mstar-conventions", trigger: "standard" },
     { target: "mstar-branch-worktree", trigger: "repo-write" },
     { target: "mstar-phase-gates", trigger: "phase-gate" },
-    { target: "mstar-use-cli", trigger: "cli" },
-    { target: "references/qc-specialist/reviewer-checklist.md", chapter: "High-risk ops", trigger: "high-risk" },
-    { target: "mstar-e2e", trigger: "e2e" },
+  { target: "mstar-use-cli", trigger: "cli" },
+  { target: "references/ops-engineer.md", chapter: "High-Risk Gate", trigger: "high-risk" },
+  { target: "mstar-e2e", trigger: "e2e" },
     { target: "mstar-verification", chapter: "Execution", trigger: "evidence-collection" },
     { target: "references/evidence-collection.md", chapter: "Producer observation", trigger: "evidence-collection" },
     { target: "mstar-solution-options", trigger: "owner-choice" },
@@ -197,7 +174,6 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-conventions", trigger: "paths" },
     { target: "mstar-artifacts", trigger: "harness-text" },
     { target: "mstar-branch-worktree", trigger: "harness-text" },
-    { target: "mstar-review-qc", trigger: "harness-text" },
     { target: "mstar-skill-authoring", trigger: "skill-authoring" },
     { target: "mstar-use-cli", trigger: "cli" },
     { target: "mstar-feedback", trigger: "feedback-export" },

@@ -10,7 +10,7 @@ export const GITHUB_REPO = "btspoony/mstar-harness";
 const PLUGIN_NAME = "morning-star-harness";
 const ZCODE_PLUGIN_MARKER = ".zcode-plugin/plugin.json";
 const ZCODE_PLUGIN_CHECKOUT_PROJECT = ".zcode/plugin-checkout";
-const ZCODE_AGENT_SMOKE_NAMES = ["fullstack-dev", "qc-specialist"];
+const ZCODE_AGENT_SMOKE_NAMES = ["fullstack-dev", "code-reviewer"];
 
 type ZcodeScope = "global" | "project";
 export type ZcodeDoctorResult = { location: string; errors: string[] };

@@ -4,12 +4,12 @@ PM and subagents move artifacts as **files** when a durable handoff helps; direc
 
 ## Before implementer dispatch
 
-**PM owns shared coordination writes.** Keep one canonical per-plan `{SDD_DIR}` root; only PM writes its `context.json` and `progress.md` when used. Subdirectories namespace artifacts, not a second SDD root. **Pure-SDD boundary:** `{SDD_DIR}/` holds dev-task process, diffs, `review/` bundles, and optional unit-test command logs only — **never** Goal/Verification captures, observations, or blind verifier reports (those live exclusively under `{HARNESS_DIR}/evidence/<workflow-id>/`).
+**PM owns shared coordination writes.** Keep one canonical per-plan `{SDD_DIR}` root; only PM writes its `context.json` and `progress.md` when used. Subdirectories namespace artifacts, not a second SDD root. **Pure-SDD boundary:** `{SDD_DIR}/` holds dev-task process, diffs, `review/` bundles, and optional unit-test logs only — **never** Goal/Verification captures, observations, or blind verifier reports (under `{HARNESS_DIR}/evidence/<workflow-id>/` only).
 
-Fix absolute destinations for each dispatch (Assignment front matter `worktree_path` / `working_branch`, plan file, optional brief/report/diff paths); verify actual Git facts. Context updates for another task never alter dispatched inputs; parallel leaves do not invoke shared-context helpers.
+Fix absolute destinations for each dispatch (Assignment `worktree_path` / `working_branch`, plan file, optional brief/report/diff paths); verify actual Git facts. Other tasks' context updates never alter dispatched inputs; parallel leaves do not invoke shared-context helpers.
 
 1. *(Optional)* `export SDD_DIR=$(mstar sdd workspace <plan-id>)` — iteration L1 from a feature worktree uses `MSTAR_CONTROL_ROOT=<main-repo-root>` or the second argument so `{SDD_DIR}` lands on the control harness; Git discovery failure is fail-closed.
-2. *(Optional)* Write `$SDD_DIR/context.json` for helper operations; parallel hosted handoffs pin these values in the Assignment instead of consulting mutable plan context:
+2. *(Optional)* Write `$SDD_DIR/context.json` for helpers; parallel handoffs pin these values in the Assignment, not mutable plan context:
 
    ```json
    {
@@ -22,7 +22,7 @@ Fix absolute destinations for each dispatch (Assignment front matter `worktree_p
    }
    ```
 
-   All paths absolute; `planFile`/`sddDir` inside the control harness; `featureCwd` must be the assigned distinct feature worktree on `workingBranch`, while `controlHarnessRoot` is the declared control harness (`<git main worktree root>/.mstar`) whose checkout resolves to the Git-derived main worktree root.
+   All paths absolute; `planFile`/`sddDir` inside the control harness; `featureCwd` is the assigned distinct feature worktree on `workingBranch`; `controlHarnessRoot` is the declared control harness (`<git main worktree root>/.mstar`) resolving to the Git main worktree.
 3. *(Optional)* `mstar sdd task-brief <plan-file> <N> --context "$SDD_DIR/context.json"` materializes `{SDD_DIR}/task-N-brief.md` with front matter (`plan_id`, `task`, `goal_contract_revision`, `satisfies`, `files`) and the verbatim task slice; it refuses a task without a visible `Satisfies:` line or a plan without `goal_contract_revision`. A direct dispatch carrying the same task slice and owned files is equivalent for execution.
 4. Record `BASE_SHA` when a diff package/review will use it (`git -C "$FEATURE_CWD" rev-parse HEAD` before dispatch). For dependent tasks, integrate reviewed prerequisite commits first and record ancestry per `mstar-sdd` § Ready-task scheduling.
 5. Dispatch implementer with: one-line scene; absolute brief path or the task slice + owned files; interfaces/decisions the plan cannot imply; absolute report path if PM wants durable evidence (`$SDD_DIR/task-N-report.md`); absolute control root, feature cwd, branch and plan paths; session mode (`fresh` or `sticky` → **`sticky-implementer-session.md`**). Include inherited plan id and destinations only — never session JSON/path, token, revision, or operation id.
@@ -116,24 +116,18 @@ Hosted subagents are not cwd-bound by the launcher, so their dispatch prompt car
 
 When a durable `task-N-report.md` is in use, the fix subagent appends a new `## Verification round: <concrete label>` to it with the complete affected executable test triple or applicable `scoped-check` block and actual output (warnings remain findings). When direct execution has no durable report, require that fix evidence in the implementer's returned summary and pass it to the owning reviewer. Reuse unaffected evidence with its original range and applicability. Re-dispatch the owning reviewer for the assigned finding/fix delta when evidence is present.
 
-Fix rounds apply the same mechanics as plan-level QC fix waves (`SKILL.md` · "After all tasks"): unverified rounds count, affected finding/fix-delta re-entry, capped cross-round excerpt, honest non-convergence. From round ≥2 the excerpt of prior findings/dispositions goes in the fix dispatch brief; the round tally lands in `$SDD_DIR/progress.md` when a ledger is used.
+Fix rounds apply the same mechanics as bounded verification fix rounds (`SKILL.md` · "After all tasks"): unverified rounds count, affected finding/fix-delta re-entry, capped cross-round excerpt, honest non-convergence. From round ≥2 the excerpt of prior findings/dispositions goes in the fix dispatch brief; the round tally lands in `$SDD_DIR/progress.md` when a ledger is used.
 
 ## Progress ledger
 
 Optional resume aid: when PM uses `$SDD_DIR/progress.md`, append one row per completed task: `Task N: complete (<base>..<head>, review clean, review: task-N-review.md)` after a selected L2 `Approved`, or `Task N: complete (<base>..<head>, review mode: none)` when no task review was selected. The per-round selection decides the row clause; `mstar sdd resume --task-review <selected|none>` defaults to **per-round** (omitted: each row verifies by its own clause; explicit policies stay strict). A complete row needs closed parenthesis, `<base>..<head>` range, exact comma-separated clauses, and one of those two forms. Row progress and direct complete remain the primary coordinator's ordinary domain calls; no artifact handoff transfers workflow ownership. Completion fields → `mstar-artifacts/references/status-and-residuals.md`; iteration execution → `mstar-iteration/references/phase-2-worktree-lease.md`; outer delivery → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`. An interrupted run resumes from `{SDD_DIR}/resume-checkpoint.json` (`mstar sdd checkpoint` / `mstar sdd resume`); ledger complete rows are its only verification marker when the ledger is used.
 
-## Plan-level QC package
+## Verification package
 
-After all tasks, PM generates the branch package when plan QC needs a diff:
+After all tasks, PM uses `mstar verify packet` for the verifier's three inputs: confirmed Goal Contract/revision, confirmed prototype revision or `N/A`, and each locked criterion's redacted user-visible evidence or `missing`. Exclude source, diffs, identities, plan narrative, task reports, self-assessments, producer verdicts, and prior scores; record eligibility/independence separately (`mstar-roles/references/verifier-methods.md` § Blind packet). Pass the packet path, never a diff.
 
-```bash
-MERGE_BASE=$(git merge-base <target-branch> HEAD)
-mkdir -p "$SDD_DIR/review"
-mstar sdd review-package "$MERGE_BASE" HEAD --context "$SDD_DIR/context.json" "$SDD_DIR/review/branch-review-....diff"
-```
-
-Pass the branch diff path and bundle report paths (`$SDD_DIR/review/qc1.md` …) to QC dispatch — not task-level diffs. Raw QC/PM Acceptance files stay in the gitignored review bundle; PM records durable summary and open residuals in the main plan / store-backed row through public verbs and captures findings as collaboration issues (`mstar plan issue-add` / `mstar issue add`).
+Generate `mstar sdd review-package "$MERGE_BASE" HEAD --context "$SDD_DIR/context.json"` only for a permitted `code-reviewer`. Raw verification, optional review and activated PM Acceptance stay in the gitignored review bundle; PM records summary/residuals through public verbs and captures findings (`mstar plan issue-add` / `mstar issue add`).
 
 ## PM context hygiene
 
-Do not paste full plan text, prior task summaries, or full diff content. Fresh subagent gets: brief/task slice + interfaces + constraints + file paths only. Sticky implementer (task 2+) resumes the same session and reads the new brief/slice; PM updates `implementer-session.json` when used.
+Do not paste full plan text, prior summaries, or full diffs. Fresh subagent gets brief/task slice + interfaces + constraints + file paths. Sticky implementer (task 2+) resumes the session and reads the new brief/slice; PM updates `implementer-session.json` when used.

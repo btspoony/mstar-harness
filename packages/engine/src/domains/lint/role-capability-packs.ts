@@ -23,7 +23,6 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, resolve } from "node:path";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
 import {
-  QC_SEAT_IDS,
   isAuditTaskCategory,
   isEvidenceCollectionTaskCategory,
   isReadOnlyAssignmentRole,
@@ -34,7 +33,6 @@ import {
   DEV_TRACK_PARAMS,
   LAYER0_IDENTITIES,
   DELEGATING_IDENTITIES,
-  QC_REVIEWER_PARAMS,
   ROLE_MAPPING,
   SHARED_FAMILIES,
   type Layer0Identity,
@@ -144,7 +142,6 @@ function layer0BindingRefusal(roleId: Layer0Identity, code = "roles.binding.laye
 const ROLE_REFERENCE: Record<string, string> = Object.fromEntries(
   ROLE_MAPPING.map((row) => [row.agentId, row.reference]),
 );
-const QC_SEAT_ID_SET = new Set<string>(QC_SEAT_IDS);
 
 function violation(severity: Severity, code: string, message: string, fix: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
@@ -953,20 +950,17 @@ export type AssignmentDispatchInput = {
   executeAs?: string;
   executionMode?: string;
   taskCategory?: string;
-  qcMode?: string;
   reviewPackagePath?: string;
   reviewReportPath?: string;
-  qcReportPath?: string;
-  planId?: string;
   skillPresets?: string;
 };
 
-export type AssignmentMethod = "sdd-review" | "qc-report" | "repo-write" | "inline" | "bounded-unit";
+export type AssignmentMethod = "sdd-review" | "repo-write" | "inline" | "bounded-unit";
 
 export type AssignmentDispatch = {
   roleId: string;
   preset: PresetDecision;
-  executionMode: "sdd" | "inline" | "qc" | "none";
+  executionMode: "sdd" | "inline" | "none";
   method: AssignmentMethod;
   writable: boolean;
   reportPath?: string;
@@ -1095,29 +1089,9 @@ export function resolveAssignmentDispatch(
       "omit execution_mode for goal verification, or assign the work to an implementer",
     );
   }
-  const qcMode = text(fields.qcMode)?.toLowerCase();
-  if (qcMode !== undefined && qcMode !== "full dual-review" && qcMode !== "single") {
-    return refuse(
-      "roles.assignment.qcMode.unknown",
-      `Assignment qc_mode "${qcMode}" is not a QC mode`,
-      "use full dual-review, single, or N/A",
-    );
-  }
-
-  const qcReportPath = text(fields.qcReportPath);
-  const conversationOnlyQc = fields.qcReportPath?.trim().toLowerCase() === "n/a";
-  const planId = text(fields.planId);
   const reviewPackagePath = text(fields.reviewPackagePath);
   const reviewReportPath = text(fields.reviewReportPath);
-  const qcSeat = QC_SEAT_ID_SET.has(binding.roleId);
 
-  if (qcSeat && reviewReportPath !== undefined) {
-    return refuse(
-      "roles.assignment.qc.reviewReport",
-      `QC seat "${binding.roleId}" cannot carry review_report_path, which is the L2 reviewer output`,
-      "use qc_report_path for the QC report and omit review_report_path",
-    );
-  }
   if (reviewReportPath !== undefined && reviewPackagePath === undefined) {
     return refuse(
       "roles.assignment.review.report.orphan",
@@ -1149,66 +1123,21 @@ export function resolveAssignmentDispatch(
     }
     return null;
   };
-  const invalidReport = alias(reviewReportPath, "review.report") ?? alias(qcReportPath, "qcReport");
+  const invalidReport = alias(reviewReportPath, "review.report");
   if (invalidReport !== null) return invalidReport;
 
   if (
-    !qcSeat &&
     executionMode === "inline" &&
-    (reviewPackagePath !== undefined || reviewReportPath !== undefined || qcReportPath !== undefined)
+    (reviewPackagePath !== undefined || reviewReportPath !== undefined)
   ) {
     return refuse(
       "roles.assignment.report.mode",
-      "Assignment execution_mode inline contradicts a supplied review/QC report path",
-      "use sdd for the assigned review/QC method or remove the report fields for an implementation",
+      "Assignment execution_mode inline contradicts a supplied review report path",
+      "use sdd for the assigned review method or remove the report fields for an implementation",
     );
   }
 
-  if (qcSeat) {
-    if (conversationOnlyQc && planId !== undefined) {
-      return refuse(
-        "roles.assignment.qcReport.planRow",
-        `QC seat "${binding.roleId}" belongs to plan "${planId}" and cannot use qc_report_path N/A`,
-        "set qc_report_path to the concrete QC report file for a plan row",
-      );
-    }
-    if (executionMode === "sdd" && qcReportPath !== undefined && reviewPackagePath === undefined) {
-      return refuse(
-        "roles.assignment.qc.reviewPackage.missing",
-        `SDD QC seat "${binding.roleId}" has qc_report_path but no review_package_path diff input`,
-        "set review_package_path to the branch review diff, or use execution_mode inline for file-backed QC",
-      );
-    }
-    if (qcReportPath === undefined && !conversationOnlyQc) {
-      return refuse(
-        "roles.assignment.qcReport.missing",
-        `QC seat "${binding.roleId}" has no qc_report_path`,
-        "set qc_report_path to the QC report file, or N/A for explicit conversation-only review with no plan row",
-      );
-    }
-    return {
-      ok: true,
-      dispatch: {
-        roleId: binding.roleId,
-        preset,
-        executionMode: "qc",
-        method: "qc-report",
-        writable: false,
-        ...(qcReportPath === undefined ? {} : { reportPath: qcReportPath }),
-        ...(skills === undefined ? {} : { skills }),
-        ...(assignmentTriggers.length === 0 ? {} : { triggers: assignmentTriggers }),
-      },
-    };
-  }
-
   if (binding.roleId === "code-reviewer") {
-    if (qcReportPath !== undefined) {
-      return refuse(
-        "roles.assignment.qcReport.role",
-        `Assignment qc_report_path is supplied to "${binding.roleId}" which is not a QC seat`,
-        `bind one of: ${QC_SEAT_IDS.join(", ")}`,
-      );
-    }
     if (executionMode === "inline") {
       return refuse(
         "roles.assignment.review.mode",
@@ -1259,13 +1188,6 @@ export function resolveAssignmentDispatch(
     };
   }
 
-  if (qcReportPath !== undefined) {
-    return refuse(
-      "roles.assignment.qcReport.role",
-      `Assignment qc_report_path is supplied to "${binding.roleId}" which is not a QC seat`,
-      `bind one of: ${QC_SEAT_IDS.join(", ")}`,
-    );
-  }
   if (reviewPackagePath !== undefined) {
     return refuse(
       "roles.assignment.review.role",
@@ -1345,7 +1267,6 @@ export const CAPABILITY_ASSET_METADATA = {
   layer0Identities: LAYER0_IDENTITIES,
   sharedFamilies: SHARED_FAMILIES,
   devTrackParams: DEV_TRACK_PARAMS,
-  qcReviewerParams: QC_REVIEWER_PARAMS,
   presetIndependent: PRESET_INDEPENDENT_CAPABILITIES,
   triggers: CAPABILITY_TRIGGER_FACTS,
   requestKinds: DIRECT_REQUEST_KINDS,

@@ -2,7 +2,7 @@
 
 ## Scope
 
-Role-owned reference of **mstar-roles** → `references/qc-specialist/deep-module-vocabulary.md`, discovered through `references/qc-specialist/deep-review-lenses.md`; never preset-gated. It supplies the shared words and the four tests behind **Depth Lens**, so two seats argue about the same object instead of trading adjectives.
+Review reference of `mstar-audit`, discovered through `deep-review-lenses.md`; never preset-gated. It supplies the shared words and four tests behind **Depth Lens**, so reviews judge the same object instead of trading adjectives.
 
 ## The seven fixed terms
 

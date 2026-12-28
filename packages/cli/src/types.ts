@@ -15,7 +15,6 @@ export type InitOptions = {
   orcheModel?: string;
   strategicModels?: string;
   devModels?: string;
-  qcModels?: string;
   otherModels?: string;
 };
 
@@ -44,7 +43,6 @@ export type ModelSelections = {
   orche: string[];
   strategic: string[];
   dev: string[];
-  qc: string[];
   others: string[];
 };
 

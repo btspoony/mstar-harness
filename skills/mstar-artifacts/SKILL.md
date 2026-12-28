@@ -21,7 +21,7 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 | Plan-level workflow lifecycle: delivery-kind declaration, stages, evidence contracts, engine seams, migration sources | `references/plan-workflow-lifecycle-contract.md` |
 | Open-issue rollup (read-only) | `mstar issue tech-debt` (issue-store rollup; see `references/status-and-residuals.md`) |
 
-**Out of scope:** branch and QC/PM Acceptance checkout alignment → **`mstar-branch-worktree`**; leaf QC checklist and verdict → **`mstar-roles/references/qc-specialist/`**; PM QC orchestration → **`mstar-review-qc`**; `{HARNESS_DIR}` discovery and init → **`mstar-conventions`**.
+**Out of scope:** branch and activated acceptance checkout alignment → **`mstar-branch-worktree`**; unified static review → **`mstar-audit`** and **`mstar-roles/references/code-reviewer.md`**; `{HARNESS_DIR}` discovery and init → **`mstar-conventions`**.
 
 ## Execution authority, migration sources, and open residual (summary)
 

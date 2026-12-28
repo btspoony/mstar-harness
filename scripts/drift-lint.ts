@@ -79,7 +79,7 @@
  * (`<owner>/references/<file>.md`) — tested by path, never by whether the
  * owner name appears elsewhere on the line. References resolve by longest
  * existing suffix over the on-disk reference set, so nested children
- * (`references/qc-specialist/report-template.md`) and colliding basenames
+ * (`references/reviewer/report-template.md`) and colliding basenames
  * (`report-template.md` under two skills) resolve to the file a citation
  * names; an owner prefix disambiguates a collision, then the citing skill's
  * own file, and only a genuinely ambiguous basename fails.
@@ -3302,7 +3302,7 @@ export function checkUserFacingDocReferences(
       .map((id) => `mstar_${id.split(".")[0]!.replace(/-/g, "_")}`),
   );
   // why: packages/dsh/workflows/README.md quotes thrown workflow error prefixes
-  // like `mstar-qc-dual missing args: ...`; derive those module names from disk.
+  // like `mstar-audit-fanout missing args: ...`; derive those module names from disk.
   const dshWorkflowsDir = join(repoRoot, "packages/dsh/workflows");
   const dshWorkflowNames = existsSync(dshWorkflowsDir)
     ? new Set(

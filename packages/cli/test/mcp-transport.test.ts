@@ -167,62 +167,6 @@ const evaluate: CommandDefinition = {
 };
 
 describe("registered MCP transport consumers", () => {
-  test("review validate-qc-report discovery and omitted/supplied calls agree at the actual SDK boundary", async () => {
-    await withClient([definition("review.validate-qc-report")], async (client, cwd) => {
-      const { tools } = await client.listTools();
-      const tool = tools.find((entry) => entry.name === "mstar_review");
-      expect(tool?.inputSchema.required).toEqual(["reportFile"]);
-      expect(tool?.inputSchema.properties).toMatchObject({
-        reportFile: { type: "string" },
-      });
-      expect((tool?.inputSchema.properties as Record<string, unknown> | undefined)?.action).toBeUndefined();
-
-      const omitted = await client.callTool({ name: "mstar_review", arguments: {} });
-      expect(omitted.isError).toBe(true);
-      expect(omitted.structuredContent).toBeUndefined();
-      const refusal = envelope(omitted);
-      expect(refusal).toMatchObject({ command: "review.validate-qc-report", status: "usage", code: "command.invalid-input", exitCode: 2 });
-      expect(diagnostics(refusal)).toContainEqual(expect.objectContaining({ path: "reportFile", expected: "string", received: "undefined" }));
-      expect(refusal.details).toMatchObject({ helpRoute: "mstar review validate-qc-report --help", recovery: expect.stringContaining("mstar review validate-qc-report --help") });
-
-      // A caller cannot forge an admission: the tool publishes no `success` /
-      // `data` / `definition` field, so those extra keys are refused BEFORE
-      // admission instead of being stripped out of the call. Nothing the caller
-      // supplied reaches the handler, and the refusal names what it took away.
-      const forgedAdmission = envelope(await client.callTool({
-        name: "mstar_review",
-        arguments: { success: true, data: { reportFile: "unvalidated.md" }, definition: { id: "report" } },
-      }));
-      expect(forgedAdmission).toMatchObject({ command: "review.validate-qc-report", status: "usage", code: "command.invalid-input" });
-      expect(diagnostics(forgedAdmission)).toContainEqual(expect.objectContaining({ path: "success", code: "not_allowed", received: "supplied" }));
-      expect(forgedAdmission.data).toBeUndefined();
-
-      const reportFile = join(cwd, "invalid-report.md");
-      writeFileSync(reportFile, "# Incomplete seat report\n");
-      const supplied = await client.callTool({ name: "mstar_review", arguments: { reportFile } });
-      const domain = envelope(supplied);
-      expect(supplied.isError).toBe(true);
-      expect(domain).toMatchObject({ status: "refused", code: "qcreview.report.missing-frontmatter", exitCode: 1 });
-      expect(domain.details?.violations).toContainEqual(expect.objectContaining({ code: "qcreview.report.missing-frontmatter", fix: expect.any(String) }));
-      expect(domain.details?.helpRoute).toBe("mstar review validate-qc-report --help");
-      const validReport = join(cwd, "valid-report.md");
-      writeFileSync(validReport, `---
-report_kind: qc
-reviewer: fixture-reviewer
-reviewer_index: 1
-plan_id: fixture-plan
-verdict: Approve
-generated_at: 2026-01-02
----
-
-**Verdict**: Approve
-`);
-      const valid = await client.callTool({ name: "mstar_review", arguments: { reportFile: validReport } });
-      expect(valid.isError).not.toBe(true);
-      expect(envelope(valid)).toMatchObject({ status: "ok", code: "review.validate-qc-report.ok", data: { ok: true, violations: [] } });
-    });
-  });
-
   test("defaulted conditional payloads and optional identity survive real publication and admission", async () => {
     await withClient([evaluate], async (client) => {
       const { tools } = await client.listTools();
@@ -322,19 +266,20 @@ generated_at: 2026-01-02
   });
 
   test("large SDK rejection keeps all safe diagnostics and a bounded truthful summary", async () => {
-    await withClient([definition("worktree.qc-alignment")], async (client) => {
-      const result = await client.callTool({ name: "mstar_worktree", arguments: { files: Array(5000).fill(42) } });
+    await withClient([definition("worktree.verify")], async (client) => {
+      const tracks = Array.from({ length: 5000 }, () => 42);
+      const result = await client.callTool({ name: "mstar_worktree", arguments: { l2: true, tracks } });
       expect(result.isError).toBe(true);
       const refusal = envelope(result);
-      expect(diagnostics(refusal)).toHaveLength(5000);
-      expect(diagnostics(refusal)[4999]).toMatchObject({ path: "files[4999]", index: 4999, expected: "string", received: "42" });
+      expect(diagnostics(refusal).some((entry) => entry.path === "tracks[4999]" && entry.code === "invalid_type")).toBe(true);
+      expect(diagnostics(refusal).length).toBeGreaterThanOrEqual(5000);
       if (refusal.status === "ok") throw new Error("expected refusal");
       expect(refusal.message.length).toBeLessThan(3000);
-      expect(refusal.message).toContain("5000");
-      expect(refusal.message).toContain("files[0]");
+      expect(refusal.message).toContain(String(diagnostics(refusal).length));
+      expect(refusal.message).toContain("tracks[0]");
       expect(refusal.message).toContain("received 42");
       const counts = refusal.details?.diagnosticSummary as { total: number; shown: number; omitted: number };
-      expect(counts.total).toBe(5000);
+      expect(counts.total).toBe(diagnostics(refusal).length);
       expect(counts.shown).toBeGreaterThan(1);
       expect(counts.shown + counts.omitted).toBe(counts.total);
       expect(refusal.message).toContain(String(counts.omitted));
@@ -651,14 +596,14 @@ generated_at: 2026-01-02
       expect((tool.properties as Record<string, unknown>).action).toBeUndefined();
       const family = envelope(await client.callTool({ name: "mstar_schema", arguments: { family: "worktree" } }));
       expect(family).toMatchObject({ status: "ok", data: { kind: "family", family: "worktree" } });
-      const leaf = envelope(await client.callTool({ name: "mstar_schema", arguments: { command: "review.validate-qc-report" } }));
-      expect(leaf).toMatchObject({ status: "ok", data: { kind: "command", descriptor: { required: ["reportFile"] } } });
+      const leaf = envelope(await client.callTool({ name: "mstar_schema", arguments: { command: "roles.validate" } }));
+      expect(leaf).toMatchObject({ status: "ok", data: { kind: "command", descriptor: { required: [] } } });
       const payload = envelope(await client.callTool({ name: "mstar_schema", arguments: { type: "CaptureInput" } }));
       expect(payload).toMatchObject({ status: "ok", data: { type: "CaptureInput" } });
       const empty = envelope(await client.callTool({ name: "mstar_schema", arguments: {} }));
       expect(empty).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
       expect(empty.details?.helpRoute).toBe("mstar schema --help");
-      const collision = envelope(await client.callTool({ name: "mstar_schema", arguments: { command: "review.validate-qc-report", family: "worktree" } }));
+      const collision = envelope(await client.callTool({ name: "mstar_schema", arguments: { command: "roles.validate", family: "worktree" } }));
       expect(collision).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     });
   });

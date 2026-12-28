@@ -322,7 +322,7 @@ function unitUsage(unit: UnitRecord): { usage: TokenTotals | null; reason: strin
   };
 }
 
-const REVIEW_ROLE_PREFIXES = ["code-reviewer", "qc-specialist"] as const;
+const REVIEW_ROLE_PREFIXES = ["code-reviewer"] as const;
 const NO_TURNS_CALLS_REASON = "no recorded turns; review and sub-agent calls are not observed";
 
 function unitDelegation(turns: readonly TurnRecord[]): ReportUnitRow["delegation"] {

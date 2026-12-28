@@ -113,6 +113,8 @@ try {
     ...validators.validateRetiredCodexQaAgent(path.join(target, "qa-engineer.toml"), ${JSON.stringify(scope)}),
     ...validators.validateRetiredCodexProductAgent(path.join(target, "product-manager.toml"), ${JSON.stringify(scope)}),
     ...validators.validateRetiredCodexQc3Agent(path.join(target, "qc-specialist-3.toml"), ${JSON.stringify(scope)}),
+    ...validators.validateRetiredCodexQcAgent(path.join(target, "qc-specialist.toml"), ${JSON.stringify(scope)}),
+    ...validators.validateRetiredCodexQcAgent(path.join(target, "qc-specialist-2.toml"), ${JSON.stringify(scope)}),
   ];
   console.log(JSON.stringify({ errors }));
 } catch (e) { console.log(JSON.stringify({failure: e.message})); }`
@@ -369,6 +371,32 @@ describe("Codex regular agent installation", () => {
         fs.writeFileSync(target, custom);
         expect(run(f.root, scope, true).errors.join(" ")).toContain("Retired QC-3 agent has unknown ownership");
         expect(run(f.root, scope).notes.join(" ")).toContain("Retired QC-3 agent has unknown ownership");
+        expect(fs.readFileSync(target, "utf8")).toBe(custom);
+      });
+    });
+
+    test.each([
+      {
+        fileName: "qc-specialist.toml",
+        managed: 'name = "qc-specialist"\ndescription = "Morning Star QC Reviewer 1: architecture, contracts, maintainability risk, and structured review reporting."\ndeveloper_instructions = "Use the drt skill and act as qc-specialist."\n',
+      },
+      {
+        fileName: "qc-specialist-2.toml",
+        managed: 'name = "qc-specialist-2"\ndescription = "Morning Star QC Reviewer 2: security, correctness, concurrency, reliability risk, and structured review reporting."\ndeveloper_instructions = "Use the drt skill and act as qc-specialist-2."\n',
+      },
+    ])(`${scope}: retires the managed $fileName shell and preserves unknown ones`, { timeout: 30_000 }, ({ fileName, managed }) => {
+      withFixture((f) => {
+        assertRetiresShell(f, scope, fileName, managed, {
+          doctorMatch: "Retired managed QC agent is still selectable",
+          dryMatch: "Would retire managed QC agent",
+          applyMatch: "Retired managed QC agent",
+          expectedName: fileName.slice(0, -".toml".length),
+        });
+        const target = path.join(destFor(f, scope), fileName);
+        const custom = `name = "${fileName.slice(0, -".toml".length)}"\ndeveloper_instructions = "Custom user agent"\n`;
+        fs.writeFileSync(target, custom);
+        expect(run(f.root, scope, true).errors.join(" ")).toContain("Retired QC agent has unknown ownership");
+        expect(run(f.root, scope).notes.join(" ")).toContain("Retired QC agent has unknown ownership");
         expect(fs.readFileSync(target, "utf8")).toBe(custom);
       });
     });
