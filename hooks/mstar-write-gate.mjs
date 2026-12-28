@@ -614,7 +614,7 @@ var init_index_526tdpyn = __esm(() => {
   BARE_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 });
 
-// packages/engine/dist/chunks/index-pnac9bwv.js
+// packages/engine/dist/chunks/index-c3dwv8y9.js
 import { existsSync, mkdirSync, readFileSync as readFileSync3, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname as dirname2, join as join2, resolve as resolve3 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -4708,7 +4708,7 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_pnac9bwv = __esm(() => {
+var init_index_c3dwv8y9 = __esm(() => {
   init_index_526tdpyn();
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
@@ -7689,7 +7689,7 @@ end;
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-s0y6949e.js
+// packages/engine/dist/chunks/index-rpgg61gj.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -7702,7 +7702,7 @@ import { homedir } from "node:os";
 import { basename as basename22, dirname as dirname23, isAbsolute as isAbsolute3, join as join23, resolve as resolve23 } from "node:path";
 import {
   accessSync,
-  closeSync as closeSync22,
+  closeSync as closeSync3,
   constants,
   copyFileSync,
   existsSync as existsSync32,
@@ -7710,16 +7710,16 @@ import {
   lstatSync as lstatSync3,
   mkdirSync as mkdirSync22,
   mkdtempSync,
-  openSync as openSync22,
-  readFileSync as readFileSync22,
+  openSync as openSync3,
+  readFileSync as readFileSync33,
   renameSync as renameSync22,
   rmdirSync,
   rmSync as rmSync2,
-  statSync as statSync22,
-  unlinkSync as unlinkSync22,
+  statSync as statSync32,
+  unlinkSync as unlinkSync32,
   writeFileSync as writeFileSync22
 } from "node:fs";
-import { homedir as homedir2, hostname, tmpdir } from "node:os";
+import { homedir as homedir2, hostname as hostname2, tmpdir } from "node:os";
 import { basename as basename32, dirname as dirname32, join as join32, relative as relative3, resolve as resolve33, sep as sep2 } from "node:path";
 import { setTimeout as sleep2 } from "node:timers/promises";
 function detectStoreRuntime2() {
@@ -9071,7 +9071,7 @@ async function connectAt(dbPath, mode, timeout, options = {}) {
 }
 function laneInodeOf(dbPath) {
   try {
-    return statSync22(dbPath).ino;
+    return statSync32(dbPath).ino;
   } catch {
     return null;
   }
@@ -9085,7 +9085,7 @@ function malformedBinding(context) {
 function readCollaborationBinding2(context) {
   let text;
   try {
-    text = readFileSync22(bindingPath(context), "utf8");
+    text = readFileSync33(bindingPath(context), "utf8");
   } catch (error) {
     const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
     if (code === "ENOENT")
@@ -10320,8 +10320,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_GITHUB_PROVIDER_SCHEMA, COLLABORATION_LIGHTWEIGHT_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_RETIRED_TABLES, COLLABORATION_V13_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_V12_COLUMNS2, COLLABORATION_V13_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_V13, COLLABORATION_KEY_LAYOUT_V14, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, SELECTOR_COMMIT;
-var init_index_s0y6949e = __esm(() => {
-  init_index_pnac9bwv();
+var init_index_rpgg61gj = __esm(() => {
+  init_index_c3dwv8y9();
   init_index_526tdpyn();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
@@ -11849,7 +11849,7 @@ end;
   SELECTOR_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 });
 
-// packages/engine/dist/chunks/index-9qkrhwen.js
+// packages/engine/dist/chunks/index-6gkxkt6y.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -11961,9 +11961,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_9qkrhwen = __esm(() => {
-  init_index_pnac9bwv();
-  init_index_s0y6949e();
+var init_index_6gkxkt6y = __esm(() => {
+  init_index_c3dwv8y9();
+  init_index_rpgg61gj();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -11973,10 +11973,10 @@ var init_index_9qkrhwen = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-p9gn5mr1.js
+// packages/engine/dist/chunks/index-v9b30ver.js
 var uuidId2, githubId2, remoteProviderRecordId2, githubOwner2, githubRepo2, sha256Digest2, issueRef2, moveHandoffDocumentSchema2;
-var init_index_p9gn5mr1 = __esm(() => {
-  init_index_pnac9bwv();
+var init_index_v9b30ver = __esm(() => {
+  init_index_c3dwv8y9();
   uuidId2 = string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
   githubId2 = string().regex(/^[1-9][0-9]{0,19}$/, "a canonical base-10 GitHub numeric id");
   remoteProviderRecordId2 = union([uuidId2, githubId2]);
@@ -12013,12 +12013,12 @@ var init_index_p9gn5mr1 = __esm(() => {
   }).strict();
 });
 
-// packages/engine/dist/chunks/index-tqz72knw.js
+// packages/engine/dist/chunks/index-5b9wbvba.js
 var ZodIssueCode, ZodFirstPartyTypeKind, gitObjectId, rfc3339, audiencePolicy, linearProviderScope, githubProviderScope, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome, scopeCheck, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord, transitionRecord, relationRecord, provenanceKinds, provenanceRecord, subjectHistory, portableSubject, remoteIssue, milestoneDocument, snapshotProjectDocument, remoteSnapshotSchema2, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, TERMINAL, INSTANT_SECONDS_END;
-var init_index_tqz72knw = __esm(() => {
-  init_index_pnac9bwv();
-  init_index_p9gn5mr1();
-  init_index_s0y6949e();
+var init_index_5b9wbvba = __esm(() => {
+  init_index_c3dwv8y9();
+  init_index_v9b30ver();
+  init_index_rpgg61gj();
   ZodIssueCode = {
     invalid_type: "invalid_type",
     too_big: "too_big",
@@ -12259,11 +12259,11 @@ var init_index_tqz72knw = __esm(() => {
   INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 
-// packages/engine/dist/chunks/index-y1z4chje.js
+// packages/engine/dist/chunks/index-e8skg44y.js
 var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, ISSUE_WRITE_SEATS, ISSUE_WRITE_SEAT_LIST, OTHER_RETIRED_DISPOSITION_SQL, MILESTONE_TRANSITIONS2;
-var init_index_y1z4chje = __esm(() => {
-  init_index_pnac9bwv();
-  init_index_s0y6949e();
+var init_index_e8skg44y = __esm(() => {
+  init_index_c3dwv8y9();
+  init_index_rpgg61gj();
   DISPOSITIONS = vocabularyMap2(ISSUE_DISPOSITIONS2);
   ISSUE_KIND_MAP = vocabularyMap2(ISSUE_KINDS2);
   ISSUE_SEVERITY_MAP = vocabularyMap2(ISSUE_SEVERITIES2);
@@ -12279,13 +12279,13 @@ var init_index_y1z4chje = __esm(() => {
   };
 });
 
-// packages/engine/dist/chunks/index-y8rk90a5.js
-var init_index_y8rk90a5 = __esm(() => {
-  init_index_pnac9bwv();
-  init_index_s0y6949e();
-  init_index_tqz72knw();
-  init_index_y1z4chje();
-  init_index_9qkrhwen();
+// packages/engine/dist/chunks/index-9ygtrw5t.js
+var init_index_9ygtrw5t = __esm(() => {
+  init_index_c3dwv8y9();
+  init_index_rpgg61gj();
+  init_index_5b9wbvba();
+  init_index_e8skg44y();
+  init_index_6gkxkt6y();
 });
 
 // hooks/src/mstar-write-gate.ts
@@ -12347,18 +12347,18 @@ function displaySafe(text) {
 }
 
 // packages/engine/dist/domains/workflow/index.js
-init_index_pnac9bwv();
+init_index_c3dwv8y9();
 init_index_526tdpyn();
-init_index_s0y6949e();
+init_index_rpgg61gj();
 
-// packages/engine/dist/chunks/index-h96115vm.js
-init_index_pnac9bwv();
+// packages/engine/dist/chunks/index-rxh0ggrd.js
+init_index_c3dwv8y9();
 init_index_526tdpyn();
-init_index_s0y6949e();
-init_index_9qkrhwen();
+init_index_rpgg61gj();
+init_index_6gkxkt6y();
 
-// packages/engine/dist/chunks/index-694hs7a4.js
-init_index_pnac9bwv();
+// packages/engine/dist/chunks/index-k8r2j011.js
+init_index_c3dwv8y9();
 init_index_526tdpyn();
 var VERIFICATION_SURFACES = ["visual", "behavioral", "none"];
 var PLAN_VERIFICATION_CADENCES2 = ["final", "sync-checkpoint", "async-sidecar", "external-e2e"];
@@ -12493,11 +12493,11 @@ var TRACE_SEPARATOR_REFUSAL = {
   }
 };
 
-// packages/engine/dist/chunks/index-yd0fky9w.js
+// packages/engine/dist/chunks/index-m3d8q340.js
 init_index_526tdpyn();
-init_index_pnac9bwv();
+init_index_c3dwv8y9();
 
-// packages/engine/dist/chunks/index-h96115vm.js
+// packages/engine/dist/chunks/index-rxh0ggrd.js
 import { existsSync as existsSync4, readFileSync as readFileSync5, readdirSync as readdirSync2, realpathSync as realpathSync5 } from "node:fs";
 import { dirname as dirname6, join as join6, resolve as resolve6, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute23, relative as relative4, resolve as resolve24, sep as sep32 } from "node:path";
@@ -13317,7 +13317,7 @@ function validateLockedPathsManifestObject2(parsed) {
 }
 
 // packages/engine/dist/domains/workflow/index.js
-init_index_9qkrhwen();
+init_index_6gkxkt6y();
 
 // packages/engine/dist/chunks/index-t9n7g5z9.js
 var ALIAS = Symbol.for("yaml.alias");
@@ -15926,7 +15926,7 @@ var invalidAnchorChars = new Set(` ,[]{}
 
 // packages/engine/dist/domains/workflow/index.js
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
-import { existsSync as existsSync33, readFileSync as readFileSync23 } from "node:fs";
+import { existsSync as existsSync33, readFileSync as readFileSync22 } from "node:fs";
 var invocation = new AsyncLocalStorage3;
 var MAX_OUTPUT_BYTES = 1024 * 1024;
 var REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);
@@ -16024,7 +16024,7 @@ async function evaluateHostWriteGate(input, deps) {
     if (input.tool === "edit" && content === undefined) {
       try {
         if (existsSync33(requested)) {
-          const current = readFileSync23(requested, "utf8");
+          const current = readFileSync22(requested, "utf8");
           content = provisionalEdit(current, input.edit);
         }
       } catch (error) {
@@ -16064,22 +16064,22 @@ var DROPPED_KEYS = ["bytes", "lines", "records", "historical", "unrecognized"];
 var DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
 
 // packages/engine/dist/application/index.js
-init_index_pnac9bwv();
+init_index_c3dwv8y9();
 init_index_526tdpyn();
-init_index_s0y6949e();
-init_index_tqz72knw();
-init_index_p9gn5mr1();
-init_index_y1z4chje();
-init_index_9qkrhwen();
-init_index_y8rk90a5();
+init_index_rpgg61gj();
+init_index_5b9wbvba();
+init_index_v9b30ver();
+init_index_e8skg44y();
+init_index_6gkxkt6y();
+init_index_9ygtrw5t();
 
-// packages/engine/dist/chunks/index-qr5rve5y.js
-init_index_pnac9bwv();
+// packages/engine/dist/chunks/index-jhmgb03p.js
+init_index_c3dwv8y9();
 init_index_526tdpyn();
 var MAX_DOCUMENT_BYTES2 = 1024 * 1024;
 var NO_PATHS = new Set;
 
-// packages/engine/dist/chunks/index-nk44jwga.js
+// packages/engine/dist/chunks/index-ekasdpwe.js
 init_index_526tdpyn();
 var RULES = [
   { category: "exact-pin", re: new RegExp(String.raw`["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'](v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)["']`, "g"), name: (match) => match[1] },
@@ -16137,14 +16137,14 @@ var SCENARIO_RESULT_FIELDS = ["Contract result", "Prototype result"];
 var SCENARIO_FIELD_NAMES = [...SCENARIO_BASELINE_FIELDS, ...SCENARIO_RESULT_FIELDS, "Artifact"];
 var SCENARIO_FIELD_KEYS = new Map(SCENARIO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
 
-// packages/engine/dist/chunks/index-afaqm8se.js
-init_index_pnac9bwv();
-init_index_s0y6949e();
+// packages/engine/dist/chunks/index-t7251p6t.js
+init_index_c3dwv8y9();
+init_index_rpgg61gj();
 
-// packages/engine/dist/chunks/index-8dtcm854.js
-init_index_pnac9bwv();
-init_index_s0y6949e();
-init_index_tqz72knw();
+// packages/engine/dist/chunks/index-14bv8ef8.js
+init_index_c3dwv8y9();
+init_index_rpgg61gj();
+init_index_5b9wbvba();
 
 // packages/engine/dist/application/index.js
 var COMPASS_READ_LIMIT_BYTES = 1 << 20;
@@ -16193,7 +16193,7 @@ var LANE_REFUSAL_CODES = new Set([
 ]);
 
 // hooks/src/rex-status.mjs
-import { closeSync as closeSync3, openSync as openSync3, writeSync } from "node:fs";
+import { closeSync as closeSync4, openSync as openSync4, writeSync } from "node:fs";
 var CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/g;
 function capUtf8(value, maxBytes) {
   let bytes = 0;
@@ -16222,13 +16222,13 @@ function encodeHookStatus(update) {
   return `\x1B]7501;${pairs.join(":")}\x1B\\`;
 }
 function openTty() {
-  const fd = openSync3("/dev/tty", "w");
+  const fd = openSync4("/dev/tty", "w");
   return {
     write(chunk) {
       writeSync(fd, chunk);
     },
     close() {
-      closeSync3(fd);
+      closeSync4(fd);
     }
   };
 }

@@ -8,6 +8,40 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [7.0.0-rc.2] - 2026-12-28
+
+### Breaking
+
+- **7.0 clean cut for `mstar view serve --trust-proxy`:** the boolean flag is replaced by an explicit startup allowlist, `--trust-proxy <host-or-origin[,...]>` (comma-separated bare `host[:port]` or `http(s)://host[:port]`; omitted or empty disables proxy trust, with no boolean shim). The `Host` allowlist comes only from the bound `host:port` (plus loopback aliases) and startup-configured proxy entries — never from request `X-Forwarded-Host` headers; wildcard, path, query, fragment, credentials, non-http(s) schemes, and a bare flag are refused at startup with actionable recovery. Forwarded headers are honored only from loopback peers when `X-Forwarded-Host` matches a startup entry, and `--frame-ancestors` accepts same-site origins matching the bound host or a configured trusted proxy origin.
+- Fixed Windows browser opening from `mstar view serve --open` and MCP `mstar_view`: URLs are validated to `http:`/`https:` and passed to the system browser without `cmd.exe` splitting query strings at `&`, so `token` parameters reach the workbench intact.
+- Bounded the DSH `mstar/viewMount` listener cache with a per-gateway capacity and FIFO eviction that safely closes the oldest listener without disrupting in-flight starts or concurrent reuse of the same key.
+- Hardened the View Server: oversized decision POST bodies now receive `413` and a closed connection as soon as the 16 KB cap is exceeded instead of draining the request, concurrent SSE streams are capped with a structured refusal that includes recovery guidance, and the HTTP server sets explicit header, keep-alive, and request timeouts while healthy SSE connections stay open.
+
+### Added
+
+- **Scoring V2 dual-axis PR review scoring**: added `packages/engine/src/domains/review-qc/prreview-scoring.ts`, re-exported through `@mstar-harness/engine/review-qc`, with the deterministic integer/permille Delivery Score (`tally.scorePct` with beta.2 anti-dilution `Math.min(weightedMean, minActiveDimScore)`), Review Confidence (`tally.confidence.{pct,tier}` with six independent caps), closed tuples/key sets, and `computeDeliveryScore`, `computeReviewConfidence`, `confidenceTierForPct`, `confidenceTitleTier`, `normalizeReviewDepth`, `isReviewSeatCoverage`, `readTallyConfidence`, and `renderScoreBreakdown`.
+- **Gate primitives for `mstar-inspector` reuse**: exported `evaluateReviewGate`, `isCheckMinConfidenceValue`, `CHECK_MIN_CONFIDENCE_MIN`/`MAX`, and their types from `@mstar-harness/engine/review-qc` — optional integer `minConfidence` (`0..100`, absent/null disabled, missing/malformed confidence fails closed, ASCII `confidenceNote <= 45`), the 22-row truth table, and the Override Invariant (`blocked`, `needs fixes`, `incomplete` never pass).
+- **Additive `mstar.review/v1` fields**: optional `tally.confidence`, `tally.dimensions`, `tally.calibration_status`, `tally.score_version`, `tally.caps`, and `findings[].confidence`/`evidence_tier`; `synthesizeReview` gains optional `scoring` (`ScoringV2Signals`) and is byte-identical when omitted; `validateMstarReviewV1` validates present V2 fields shape-only and still accepts legacy V1 envelopes.
+- **Gate Card V1.1 renderer**: `renderReviewMarkdown` appends ` · <High|Medium|Low> confidence (<pct>%)` to the verdict head and `Confidence <pct>% (<High|Medium|Low>)` to the meta line, inserts a default-collapsed `<details><summary>Score breakdown</summary>` block between the tally table and `summary_md` (suppressible with `scoreBreakdown: false`), keeps `### Findings` last, and falls back to the byte-identical V1 layout when V2 fields are absent. `MSTAR_REVIEW_V1_PAYLOAD_SCHEMA` descriptions mention the optional V2 fields.
+- **Contract docs**: new architecture ADR `docs/adr/implemented/architecture/2026-12-28-pr-review-scoring-v2.md`; synced `skills/mstar-audit/references/pr-review.md` and `docs/knowledge/architecture-patterns/review-render-ownership.md`.
+- **`mstar-inspector` Stage 3 integration notes**: `schema.ts` zod shapes must stay in parity with exported closed key arrays (and stop stripping `fix`/`band`/`coverage_notes`/`truncated_scopes`) and preserve optional V2 fields; runner JSON schemas and every `synthesizeReview` call site pass `scoring` through so re-synthesis does not revert to V1; gate `minConfidence` is optional `number | null` with Stage 3b migration; no D1 migration or extra query wave is required for Stage 3a.
+
+### Changed
+
+- Raised the omp host baseline to @oh-my-pi/pi-coding-agent 19.8.15 in the root and @mstar-harness/omp devDependencies, and moved the optional omp peer to ^19.8.15. bun.lock re-resolves the @oh-my-pi/* stack to 19.8.15. No adapter change was required.
+
+### Fixed
+
+- **Shared owner-token file lock**: `withExclusiveFileLock` and `withCollaborationLockFile` now share a single kernel primitive (`file-lock.ts`) with owner tokens and a `.recover` slot, so stale recovery cannot delete a freshly acquired lock and release only removes a lock owned by the same token (#1470).
+- **git-guard parser and publish coverage**: hardened static parsing for `env -S`/`--split-string`, quoted `$(...)` and backtick inner commands, `sh -c`/`bash -c`/`zsh -c` and static `eval`, wrapper expansion (`exec`, `nohup`, `timeout`, `nice`, `stdbuf`), and publish interception for `pnpm`/`yarn`; `git-guard.mjs` was rebuilt and its header now documents the non-sandbox boundary (#1469).
+- **Unified secret redaction**: the kernel redaction rules now cover `lin_api_*` keys, `Authorization: Bearer` headers and URL userinfo, `redactVerificationSecrets` delegates to the same rules, and `delivery-check` diagnostics redact output before truncation and before writing checkout errors (#1471).
+- **Portable verification journey shell**: journey commands select `sh -c` on POSIX and on `win32` when `sh` is available, falling back to `ComSpec`/`cmd.exe` (`/d /s /c`) (#1471).
+- **Store backup label validation**: `takeVerifiedBackup` rejects empty, `.`/`..`, path-separator, NUL-containing, drive-prefixed or absolute `label` values with an actionable `StoreActivationError` instead of writing outside the backups directory (#1471).
+
+### Version alignment
+
+- Bump every release surface (monorepo root, @mstar-harness/cli, @mstar-harness/engine, @mstar-harness/commands, @mstar-harness/opencode-v2, @mstar-harness/dsh, @mstar-harness/omp, Cursor plugin, Codex plugin, Kimi plugin, Devin plugin, ZCode plugin, omp plugin, Claude plugin, Antigravity plugin, Qoder plugin, StepCode plugin, Agent Plugins manifest, Claude marketplace manifest, ZCode marketplace manifest, StepCode marketplace manifest): **→ 7.0.0-rc.2**
+
 ## [7.0.0-rc.1] - 2026-12-27
 
 ### Breaking

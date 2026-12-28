@@ -6,6 +6,29 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.0.0-rc.2] - 2026-12-28
+
+### Added
+
+- **Scoring V2 dual-axis PR review scoring**: added `packages/engine/src/domains/review-qc/prreview-scoring.ts`, re-exported through `@mstar-harness/engine/review-qc`, with the deterministic integer/permille Delivery Score (`tally.scorePct` with beta.2 anti-dilution `Math.min(weightedMean, minActiveDimScore)`), Review Confidence (`tally.confidence.{pct,tier}` with six independent caps), closed tuples/key sets, and `computeDeliveryScore`, `computeReviewConfidence`, `confidenceTierForPct`, `confidenceTitleTier`, `normalizeReviewDepth`, `isReviewSeatCoverage`, `readTallyConfidence`, and `renderScoreBreakdown`.
+- **Gate primitives for `mstar-inspector` reuse**: exported `evaluateReviewGate`, `isCheckMinConfidenceValue`, `CHECK_MIN_CONFIDENCE_MIN`/`MAX`, and their types from `@mstar-harness/engine/review-qc` — optional integer `minConfidence` (`0..100`, absent/null disabled, missing/malformed confidence fails closed, ASCII `confidenceNote <= 45`), the 22-row truth table, and the Override Invariant (`blocked`, `needs fixes`, `incomplete` never pass).
+- **Additive `mstar.review/v1` fields**: optional `tally.confidence`, `tally.dimensions`, `tally.calibration_status`, `tally.score_version`, `tally.caps`, and `findings[].confidence`/`evidence_tier`; `synthesizeReview` gains optional `scoring` (`ScoringV2Signals`) and is byte-identical when omitted; `validateMstarReviewV1` validates present V2 fields shape-only and still accepts legacy V1 envelopes.
+- **Gate Card V1.1 renderer**: `renderReviewMarkdown` appends ` · <High|Medium|Low> confidence (<pct>%)` to the verdict head and `Confidence <pct>% (<High|Medium|Low>)` to the meta line, inserts a default-collapsed `<details><summary>Score breakdown</summary>` block between the tally table and `summary_md` (suppressible with `scoreBreakdown: false`), keeps `### Findings` last, and falls back to the byte-identical V1 layout when V2 fields are absent. `MSTAR_REVIEW_V1_PAYLOAD_SCHEMA` descriptions mention the optional V2 fields.
+- **Contract docs**: new architecture ADR `docs/adr/implemented/architecture/2026-12-28-pr-review-scoring-v2.md`; synced `skills/mstar-audit/references/pr-review.md` and `docs/knowledge/architecture-patterns/review-render-ownership.md`.
+- **`mstar-inspector` Stage 3 integration notes**: `schema.ts` zod shapes must stay in parity with exported closed key arrays (and stop stripping `fix`/`band`/`coverage_notes`/`truncated_scopes`) and preserve optional V2 fields; runner JSON schemas and every `synthesizeReview` call site pass `scoring` through so re-synthesis does not revert to V1; gate `minConfidence` is optional `number | null` with Stage 3b migration; no D1 migration or extra query wave is required for Stage 3a.
+
+### Fixed
+
+- **Shared owner-token file lock**: `withExclusiveFileLock` and `withCollaborationLockFile` now share a single kernel primitive (`file-lock.ts`) with owner tokens and a `.recover` slot, so stale recovery cannot delete a freshly acquired lock and release only removes a lock owned by the same token (#1470).
+- **git-guard parser and publish coverage**: hardened static parsing for `env -S`/`--split-string`, quoted `$(...)` and backtick inner commands, `sh -c`/`bash -c`/`zsh -c` and static `eval`, wrapper expansion (`exec`, `nohup`, `timeout`, `nice`, `stdbuf`), and publish interception for `pnpm`/`yarn`; `git-guard.mjs` was rebuilt and its header now documents the non-sandbox boundary (#1469).
+- **Unified secret redaction**: the kernel redaction rules now cover `lin_api_*` keys, `Authorization: Bearer` headers and URL userinfo, `redactVerificationSecrets` delegates to the same rules, and `delivery-check` diagnostics redact output before truncation and before writing checkout errors (#1471).
+- **Portable verification journey shell**: journey commands select `sh -c` on POSIX and on `win32` when `sh` is available, falling back to `ComSpec`/`cmd.exe` (`/d /s /c`) (#1471).
+- **Store backup label validation**: `takeVerifiedBackup` rejects empty, `.`/`..`, path-separator, NUL-containing, drive-prefixed or absolute `label` values with an actionable `StoreActivationError` instead of writing outside the backups directory (#1471).
+
+- Version alignment with harness **7.0.0-rc.2**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.0.0-rc.2**.
+
 ## [7.0.0-rc.1] - 2026-12-27
 
 ### Breaking

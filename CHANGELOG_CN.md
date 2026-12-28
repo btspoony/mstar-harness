@@ -6,6 +6,40 @@
 
 ## [Unreleased]
 
+## [7.0.0-rc.2] - 2026-12-28
+
+### Breaking
+
+- **7.0 对 `mstar view serve --trust-proxy` 的 clean cut 契约变更：** 布尔旗标改为显式启动白名单 `--trust-proxy <host-or-origin[,...]>`（逗号分隔的裸 `host[:port]` 或 `http(s)://host[:port]`；省略或空值即关闭，不保留布尔兼容 shim）。`Host` 白名单仅来自绑定的 `host:port`（及回环别名）与启动时配置的代理条目，绝不从请求头 `X-Forwarded-Host` 推导；通配符、路径、query、fragment、凭据、非 http(s) scheme 与裸旗标会在启动时被拒绝并给出可操作恢复步骤。仅当对端为回环地址且 `X-Forwarded-Host` 匹配启动条目时才采信转发头，`--frame-ancestors` 放行匹配绑定 host 或受信代理 origin 的同站来源。
+- 修复 Windows 下由 `mstar view serve --open` 与 MCP `mstar_view` 打开浏览器的行为：URL 仅允许 `http:`/`https:`，且不再经 `cmd.exe` 在 `&` 处截断查询串，`token` 参数可完整送达工作台。
+- 为 DSH `mstar/viewMount` 的 listener 缓存增加每个 gateway 的显式容量上限与 FIFO 淘汰，淘汰时安全关闭最旧 listener，且不影响正在启动或并发复用的条目。
+- 加固 View Server：决策 POST 请求体超过 16 KB 上限时立即返回 `413` 并关闭连接，不再读完超大请求体；并发 SSE 连接数设显式上限，超限返回含恢复引导的结构化拒绝；HTTP server 配置显式 header、keep-alive 与 request 超时，同时保持健康 SSE 长连接可用。
+
+### Added
+
+- **Scoring V2 双轴 PR 评审评分**：新增 `packages/engine/src/domains/review-qc/prreview-scoring.ts`，经 `@mstar-harness/engine/review-qc` 再导出，提供确定性的整数/千分比 Delivery Score（`tally.scorePct`，beta.2 反稀释 `Math.min(weightedMean, minActiveDimScore)`）、Review Confidence（`tally.confidence.{pct,tier}` 含 6 条独立 caps）、封闭词表/键集，以及 `computeDeliveryScore`、`computeReviewConfidence`、`confidenceTierForPct`、`confidenceTitleTier`、`normalizeReviewDepth`、`isReviewSeatCoverage`、`readTallyConfidence`、`renderScoreBreakdown`。
+- **可被 `mstar-inspector` 复用的门禁原语**：从 `@mstar-harness/engine/review-qc` 导出 `evaluateReviewGate`、`isCheckMinConfidenceValue`、`CHECK_MIN_CONFIDENCE_MIN`/`MAX` 及相关类型——可选整数 `minConfidence`（`0..100`，缺省/null 关闭，缺失或畸形置信度 fail-closed，ASCII `confidenceNote <= 45`）、22 行真值表与 Override Invariant（`blocked`、`needs fixes`、`incomplete` 永不通过）。
+- **`mstar.review/v1` 增量可选字段**：`tally.confidence`、`tally.dimensions`、`tally.calibration_status`、`tally.score_version`、`tally.caps` 与 `findings[].confidence`/`evidence_tier`；`synthesizeReview` 新增可选 `scoring`（`ScoringV2Signals`），省略时输出逐字节不变；`validateMstarReviewV1` 仅对出现的 V2 字段做形状校验，继续兼容历史 V1 envelope。
+- **Gate Card V1.1 渲染器**：`renderReviewMarkdown` 在 verdict 头追加 ` · <High|Medium|Low> confidence (<pct>%)`、在元信息行追加 `Confidence <pct>% (<High|Medium|Low>)`，在计数表与 `summary_md` 之间插入默认折叠的 `<details><summary>Score breakdown</summary>` 块（`scoreBreakdown: false` 可关闭），保持 `### Findings` 最后，且在 V2 字段缺失时回退为逐字节一致的 V1 布局。`MSTAR_REVIEW_V1_PAYLOAD_SCHEMA` 描述同步提及可选 V2 字段。
+- **契约文档**：新增架构 ADR `docs/adr/implemented/architecture/2026-12-28-pr-review-scoring-v2.md`；同步更新 `skills/mstar-audit/references/pr-review.md` 与 `docs/knowledge/architecture-patterns/review-render-ownership.md`。
+- **`mstar-inspector` Stage 3 接入说明**：`schema.ts` 的 zod 形状须与导出的封闭键集保持一致（并停止丢弃 `fix`/`band`/`coverage_notes`/`truncated_scopes`）且保留可选 V2 字段；runner JSON schema 及全部 `synthesizeReview` 调用点透传 `scoring`，避免重合成时退回 V1；门禁 `minConfidence` 为可选 `number | null`，持久化配置放到 Stage 3b 迁移；Stage 3a 不需要 D1 迁移或新增查询波次。
+
+### Changed
+
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent 19.8.15（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.8.15。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.8.15。无需适配层改动。
+
+### Fixed
+
+- **共享 owner-token 文件锁**：`withExclusiveFileLock` 与 `withCollaborationLockFile` 现共用 kernel 原语（`file-lock.ts`），使用 owner token 与 `.recover` 恢复槽，stale 恢复不再误删新取得的锁，释放也仅删除同 token 持有的锁（#1470）。
+- **git-guard 解析与 publish 覆盖**：强化对 `env -S`/`--split-string`、引号内 `$(...)` 与反引号内层命令、`sh -c`/`bash -c`/`zsh -c` 与静态 `eval`、包装命令（`exec`、`nohup`、`timeout`、`nice`、`stdbuf`）的静态解析，并拦截 `pnpm`/`yarn` 发布；已重建 `git-guard.mjs`，顶部注释明确非沙箱边界（#1469）。
+- **统一脱敏规则**：kernel 脱敏规则新增 `lin_api_*`、`Authorization: Bearer` 与 URL userinfo，`redactVerificationSecrets` 委托同一规则，`delivery-check` 诊断在截断前与写入 checkout 错误前先脱敏（#1471）。
+- **verification journey 跨平台 shell**：journey 命令在 POSIX 使用 `sh -c`，在 `win32` 上优先使用可用的 `sh`，否则回退到 `ComSpec`/`cmd.exe`（`/d /s /c`）（#1471）。
+- **store backup label 校验**：`takeVerifiedBackup` 拒绝空串、`.`/`..`、含路径分隔符、含 NUL、带盘符或绝对路径的 `label`，抛出可执行的 `StoreActivationError`，不再向 backups 目录之外写入（#1471）。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.0.0-rc.2**。
+
 ## [7.0.0-rc.1] - 2026-12-27
 
 ### Breaking
