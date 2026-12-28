@@ -88,6 +88,7 @@ function resolver(entries: ReadonlyArray<readonly [string, StubModel | undefined
 type Harness = {
   extension: Extension;
   setModelCalls: StubModel[];
+  resolvedSpecs: string[];
   current: () => StubModel | undefined;
   setCurrent: (model: StubModel | undefined) => void;
   setModelResult: (value: boolean | Error) => void;
@@ -122,8 +123,13 @@ async function createHarness(options: {
 
   let currentModel: StubModel | undefined = options.current === undefined ? COORDINATOR : options.current ?? undefined;
   const setModelCalls: StubModel[] = [];
+  const resolvedSpecs: string[] = [];
   let setModelOutcome: boolean | Error = options.setModelResult ?? true;
   const resolveModel = options.resolveModel ?? resolver([["@slow", SLOW]]);
+  const trackedResolve = (spec: string) => {
+    resolvedSpecs.push(spec);
+    return resolveModel(spec);
+  };
   const unsupported = (name: string) => () => {
     throw new Error(`${name} must not be called by the goal-verification extension`);
   };
@@ -173,7 +179,7 @@ async function createHarness(options: {
       models: {
         list: () => [],
         current,
-        resolve: (spec: string) => resolveModel(spec) as never,
+        resolve: (spec: string) => trackedResolve(spec) as never,
         family: (model: never) => (model as unknown as StubModel).provider,
       },
     } as unknown as ExtensionContext;
@@ -182,6 +188,7 @@ async function createHarness(options: {
   return {
     extension,
     setModelCalls,
+    resolvedSpecs,
     current: () => currentModel,
     setCurrent: (model) => {
       currentModel = model;
@@ -327,6 +334,23 @@ describe("goal-verification verifier family hint", () => {
     expect(harness.setModelCalls).toEqual([]);
   });
 
+  test("default settings never substitute a cross-family verifier pattern or switch the session model", async () => {
+    const harness = await createHarness({
+      resolveModel: resolver([
+        ["@slow", OTHER_FAMILY_VERIFIER],
+        ["anthropic/claude-verifier", SAME_FAMILY_VERIFIER],
+        ["openai/gpt-verifier", OTHER_FAMILY_VERIFIER],
+      ]),
+    });
+    pluginSettings = {};
+    const patterns = ["anthropic/claude-verifier", "openai/gpt-verifier"];
+    const result = await spawnVerifier(harness, { patterns });
+
+    expectVerifierEcho(result, patterns);
+    expect(harness.setModelCalls).toEqual([]);
+    expect(harness.current()).toEqual(COORDINATOR);
+  });
+
   test("non-verifier agent returns no spawn result", async () => {
     const harness = await createHarness({
       resolveModel: resolver([["openai/gpt-verifier", OTHER_FAMILY_VERIFIER]]),
@@ -365,7 +389,7 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
     const repo = buildRepo();
     const harness = await createHarness({ cwd: repo.main });
 
-    for (const value of [{ prepareSlow: false }, { prepareSlow: "true" }, null, "malformed"]) {
+    for (const value of [{}, { prepareSlow: false }, { prepareSlow: "true" }, null, "malformed"]) {
       pluginSettings = value;
       await readPrepareSkill(harness);
     }
@@ -378,6 +402,30 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
 
     expect(harness.setModelCalls).toEqual([]);
     expect(harness.current()).toEqual(COORDINATOR);
+  });
+
+  test("default settings never resolve or switch to a cross-family @slow; explicit opt-in does", async () => {
+    const repo = buildRepo();
+    const harness = await createHarness({
+      cwd: repo.main,
+      resolveModel: resolver([["@slow", OTHER_FAMILY_VERIFIER]]),
+    });
+
+    for (const value of [{}, undefined]) {
+      pluginSettings = value;
+      await readPrepareSkill(harness);
+      await inputPrepareSkill(harness);
+      writePlan(repo.plans, "confirmed.md", CONFIRMED_FIELDS);
+      await emitTurnEnd(harness);
+    }
+    expect(harness.setModelCalls).toEqual([]);
+    expect(harness.resolvedSpecs).not.toContain("@slow");
+    expect(harness.current()).toEqual(COORDINATOR);
+
+    pluginSettings = { prepareSlow: true };
+    await readPrepareSkill(harness);
+    expect(harness.setModelCalls).toEqual([OTHER_FAMILY_VERIFIER]);
+    expect(harness.current()).toEqual(OTHER_FAMILY_VERIFIER);
   });
 
   test("top-level prepare read arms @slow once and repeated activation does not re-arm", async () => {
