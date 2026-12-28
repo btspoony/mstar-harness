@@ -371,7 +371,7 @@ Gate Card V1: `renderReviewMarkdown(review, options?)` emits the body; consumers
 ````markdown
 ## <verdict-emoji> Verdict: `<verdict>` · <score_pct> / 100[ (partial)][ · <High|Medium|Low> confidence (<pct>%)]
 
-Round <n> · `<head-sha7>` · Gate <floor>[ passed][ · Confidence <pct>% (<High|Medium|Low>)]
+Round <n> · `<head-sha7>` · Gate <floor>[ passed (V1)][ · Confidence <pct>% (<High|Medium|Low>) (V1.1)]
 
 cause: <reason>
 unscanned: <csv | none>
@@ -394,10 +394,10 @@ unscanned: <csv | none>
 - **Fix**: <concrete fix, when carried>
 ````
 
-- **Slot rules:** metadata line only when options carry `round` / `headSha` / `gateFloor` (` passed` on Gate when a tally exists and `score_pct >= gateFloor`); `(partial)` and `cause:` / `unscanned:` only for `incomplete`; score shows `<score_pct> / 100` when a tally exists.
-- **Gate Card V1.1 (readable `tally.confidence`):** head/meta gain confidence segments; collapsed `<details><summary>Score breakdown</summary>` (no `open`; `scoreBreakdown: false` suppresses) between tally and `summary_md`; `### Findings` last; no `## 📋 Review`.
-- Tally cells are bold when non-zero; `### Findings` is always present (`No open findings — all prior items are resolved.` or `emptyFindingsText` when empty); `- **Fix**:` renders only for a non-empty `fix`; `- **Why**:` appends `` (`<category>`) `` when carried and keeps multi-line continuation.
-- Agent-owned sections (`**What this PR does**`, revalidated findings, AC summary, verified checks, considered & rejected) and frontmatter / `- notes:` stay outside the rendered sections.
+- **Slot rules:** meta line only when options carry `round` / `headSha` / `gateFloor` (` passed` on Gate is V1-only: tally and `score_pct >= gateFloor`); `(partial)`, `cause:`, `unscanned:` only for `incomplete`; score `<score_pct> / 100` only with tally.
+- **Gate Card V1.1 (readable `tally.confidence`):** confidence on head/meta, meta `Confidence <pct>% (<High|Medium|Low>)` omits ` passed`; collapsed `<details><summary>Score breakdown</summary>` (no `open`; `scoreBreakdown: false` suppresses) before `summary_md`; `### Findings` last; no `## 📋 Review`.
+- Tally cells bold when non-zero; `### Findings` is always present (`No open findings — all prior items are resolved.` or `emptyFindingsText` when empty); `- **Fix**:` renders only for non-empty `fix`; `- **Why**:` appends `` (`<category>`) `` when carried and keeps multi-line continuation.
+- Agent-owned sections (`**What this PR does**`, revalidated findings, AC summary, verified checks, considered & rejected) and frontmatter / `- notes:` stay outside it.
 
 > **Engine check:** `renderReviewMarkdown(review, options?)` renders Gate Card V1 (or V1.1 with readable `tally.confidence`) from `mstar.review/v1` verbatim; `renderVerdictHead`, `renderTallyTable`, `renderFindingBlock`, `renderScoreBreakdown` compose anchors. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
