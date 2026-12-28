@@ -808,6 +808,8 @@ describe("git-guard wrappers, recursive commands, substitutions, and publish man
     "timeout 5 git reset --hard",
     "timeout -s SIGTERM 5 git reset --hard",
     "nice -n 10 git reset --hard",
+    "nice -10 git reset --hard",
+    "nice --10 git reset --hard",
     "stdbuf -oL git reset --hard",
     "\"$(git push --force)\"",
     "`git push --force`",
@@ -882,6 +884,8 @@ describe("git-guard wrappers, recursive commands, substitutions, and publish man
     "timeout 5 git status",
     "MSTAR_ALLOW_DESTRUCTIVE_GIT=1 timeout 5 git reset --hard",
     "MSTAR_ALLOW_DESTRUCTIVE_GIT=1 nice -n 10 git reset --hard",
+    "nice -n 10 git push origin main",
+    "nice git status",
   ])("allows safe command or literal text %s", (command) => {
     expect(runGuard(command, { gitInit: false })).toEqual({});
   });

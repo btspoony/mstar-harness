@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fencedCodeTracker } from "../../kernel/document-frontmatter.js";
-import { withFileLockSync } from "../../kernel/file-lock.js";
+import { type FileLockOwner, withFileLockSync } from "../../kernel/file-lock.js";
 import { gitOutput } from "../../kernel/git-probe.js";
 import { assertSafePathComponent } from "../../kernel/path.js";
 import { redactDiagnosticText } from "../../kernel/redaction.js";
@@ -177,9 +177,21 @@ export function withExclusiveFileLock<T>(
       lock_path: lockPath,
       ...conflictDetails,
     });
+  const recovery = (recoveryPath: string, holder: FileLockOwner | null) => {
+    const who =
+      holder === null
+        ? "an unreadable recovery slot"
+        : `pid ${String(holder.pid)} on ${holder.host}, started at ${holder.startedAt}`;
+    return new VerificationError(
+      "verify.manifest-conflict",
+      `Another process is recovering the stale verification lock (recovery slot ${recoveryPath}, ${who}). ` +
+        `Confirm no concurrent mstar verify command is running, remove the recovery slot file, then retry.`,
+      { lock_path: lockPath, recovery_path: recoveryPath, ...conflictDetails },
+    );
+  };
   return withFileLockSync(
     lockPath,
-    { heldError: conflict, recoveryError: conflict, wait: { maxAttempts: 40, minDelayMs: 15, maxDelayMs: 35 } },
+    { heldError: conflict, recoveryError: recovery, wait: { maxAttempts: 40, minDelayMs: 15, maxDelayMs: 35 } },
     fn,
   );
 }

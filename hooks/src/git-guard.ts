@@ -964,6 +964,10 @@ function skipWrapperArgs(prog: string, tokens: string[], start: number): number 
         i += 2;
         continue;
       }
+      if (/^-\d+$/.test(opt) || /^--\d+$/.test(opt)) {
+        i += 1;
+        continue;
+      }
       if (opt.startsWith("-n") || opt.startsWith("--adjustment=")) {
         i += 1;
         continue;
@@ -984,7 +988,6 @@ function skipWrapperArgs(prog: string, tokens: string[], start: number): number 
     return i;
   }
   if (prog === "timeout" && i < tokens.length) i += 1;
-  if (prog === "nice" && i < tokens.length && /^-?\d+$/.test(tokens[i])) i += 1;
   return i;
 }
 

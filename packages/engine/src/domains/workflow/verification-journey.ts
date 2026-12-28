@@ -23,6 +23,7 @@ export const JOURNEY_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
 export type JourneyShell = {
   command: string;
   args: (command: string) => string[];
+  verbatim: boolean;
 };
 
 export type ResolveJourneyShellOptions = {
@@ -43,10 +44,10 @@ export function resolveJourneyShell(options: ResolveJourneyShellOptions = {}): J
   const platform = options.platform ?? process.platform;
   const probe = options.probe ?? probeShOnPath;
   if (platform !== "win32" || probe("sh")) {
-    return { command: "sh", args: (command) => ["-c", command] };
+    return { command: "sh", args: (command) => ["-c", command], verbatim: false };
   }
   const comspec = options.comspec?.trim() || process.env.ComSpec?.trim() || "cmd.exe";
-  return { command: comspec, args: (command) => ["/d", "/s", "/c", command] };
+  return { command: comspec, args: (command) => ["/d", "/s", "/c", `"${command}"`], verbatim: true };
 }
 
 export type JourneyCommandResult = {
@@ -218,6 +219,7 @@ export function recordVerificationJourney(input: RecordVerificationJourneyInput)
         env: buildHermeticJourneyEnv(process.env),
         timeout: JOURNEY_COMMAND_TIMEOUT_MS,
         maxBuffer: JOURNEY_MAX_BUFFER_BYTES,
+        windowsVerbatimArguments: shell.verbatim,
       });
       const err = run.error as (NodeJS.ErrnoException | undefined);
       cmdResult = {

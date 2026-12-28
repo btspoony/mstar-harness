@@ -38,6 +38,7 @@ describe("resolveJourneyShell", () => {
       const shell = resolveJourneyShell({ platform, probe: () => false });
       expect(shell.command).toBe("sh");
       expect(shell.args("echo hello")).toEqual(["-c", "echo hello"]);
+      expect(shell.verbatim).toBe(false);
     }
   });
 
@@ -54,6 +55,7 @@ describe("resolveJourneyShell", () => {
     expect(probed).toEqual(["sh"]);
     expect(shell.command).toBe("sh");
     expect(shell.args("echo hello")).toEqual(["-c", "echo hello"]);
+    expect(shell.verbatim).toBe(false);
   });
 
   test("win32 falls back to ComSpec with cmd flags when sh is unavailable", () => {
@@ -63,19 +65,33 @@ describe("resolveJourneyShell", () => {
       comspec: "C:\\Windows\\System32\\cmd.exe",
     });
     expect(shell.command).toBe("C:\\Windows\\System32\\cmd.exe");
-    expect(shell.args("echo hello")).toEqual(["/d", "/s", "/c", "echo hello"]);
+    expect(shell.args("echo hello")).toEqual(["/d", "/s", "/c", '"echo hello"']);
+    expect(shell.verbatim).toBe(true);
+  });
+
+  test("win32 ComSpec fallback keeps embedded double quotes in one verbatim command argument", () => {
+    const shell = resolveJourneyShell({
+      platform: "win32",
+      probe: () => false,
+      comspec: "C:\\Windows\\System32\\cmd.exe",
+    });
+    const command = 'test "$MSTAR_HERMETIC" = "1" && echo ok';
+    expect(shell.args(command)).toEqual(["/d", "/s", "/c", `"${command}"`]);
+    expect(shell.verbatim).toBe(true);
   });
 
   test("win32 uses ComSpec from env and defaults to cmd.exe", () => {
     process.env.ComSpec = "D:\\Windows\\cmd.exe";
     const fromEnv = resolveJourneyShell({ platform: "win32", probe: () => false });
     expect(fromEnv.command).toBe("D:\\Windows\\cmd.exe");
-    expect(fromEnv.args("echo hello")).toEqual(["/d", "/s", "/c", "echo hello"]);
+    expect(fromEnv.args("echo hello")).toEqual(["/d", "/s", "/c", '"echo hello"']);
+    expect(fromEnv.verbatim).toBe(true);
 
     delete process.env.ComSpec;
     const fallback = resolveJourneyShell({ platform: "win32", probe: () => false });
     expect(fallback.command).toBe("cmd.exe");
-    expect(fallback.args("echo hello")).toEqual(["/d", "/s", "/c", "echo hello"]);
+    expect(fallback.args("echo hello")).toEqual(["/d", "/s", "/c", '"echo hello"']);
+    expect(fallback.verbatim).toBe(true);
   });
 });
 

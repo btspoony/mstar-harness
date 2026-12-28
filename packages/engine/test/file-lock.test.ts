@@ -304,6 +304,39 @@ describe("lock consumers", () => {
     expect(readFileLockOwner(lockPath)?.token).toBe("held-token");
   });
 
+  test("withExclusiveFileLock stale lock with busy recovery slot reports recovery guidance", () => {
+    const dir = makeLockDir("verification-recovery");
+    const lockPath = join(dir, ".manifest.lock");
+    const recoveryPath = `${lockPath}.recover`;
+    const manifestPath = join(dir, "manifest.json");
+    writeFileSync(lockPath, ownerRecord("stale-token", DEAD_PID), "utf8");
+    writeFileSync(recoveryPath, ownerRecord("recovery-token"), "utf8");
+    let ran = false;
+
+    let caught: unknown;
+    try {
+      withExclusiveFileLock(lockPath, "Verification manifest is locked.", { manifest_path: manifestPath }, () => {
+        ran = true;
+        return "never";
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(ran).toBe(false);
+    expect(caught).toBeInstanceOf(VerificationError);
+    const conflict = caught as VerificationError;
+    expect(conflict.code).toBe("verify.manifest-conflict");
+    expect(conflict.message).toContain(".recover");
+    expect(conflict.message).toContain(recoveryPath);
+    expect(conflict.message).toContain("mstar verify");
+    expect(conflict.message).toContain("remove the recovery slot");
+    expect(conflict.message).toContain("retry");
+    expect(conflict.details).toEqual({ lock_path: lockPath, recovery_path: recoveryPath, manifest_path: manifestPath });
+    expect(readFileLockOwner(lockPath)?.token).toBe("stale-token");
+    expect(readFileLockOwner(recoveryPath)?.token).toBe("recovery-token");
+  });
+
   test("withCollaborationLockFile conflict throws collaboration.cutover-conflict", async () => {
     const dir = makeLockDir("collaboration");
     const lockPath = join(dir, "collaboration-cache-replace.lock");
