@@ -151,13 +151,14 @@ function redactInternal(text: string, filePath: string | undefined, diagnostics:
   const spans: RedactSpan[] = [];
   const pushValueSpans = (
     patterns: readonly { typeOf: (key: string) => string; re: RegExp; preserveValueQuotes?: boolean }[],
+    keyGroup: number,
     valueGroup: number,
     prefixGroups: readonly number[],
   ): void => {
     for (const pattern of patterns) {
       for (const match of text.matchAll(pattern.re)) {
         if (match.index === undefined) continue;
-        const type = pattern.typeOf(match[2]);
+        const type = pattern.typeOf(match[keyGroup]);
         const value = match[valueGroup] ?? "";
         const quoted = pattern.preserveValueQuotes === true && value.length >= 2 && (value[0] === '"' || value[0] === "'") && value.endsWith(value[0]!);
         const prefix = prefixGroups.map((group) => match[group] ?? "").join("");
@@ -191,7 +192,7 @@ function redactInternal(text: string, filePath: string | undefined, diagnostics:
       });
     }
   }
-  pushValueSpans(VALUE_PATTERNS, 5, [1, 2, 3, 4]);
+  pushValueSpans(VALUE_PATTERNS, 2, 5, [1, 2, 3, 4]);
   if (diagnostics) {
     for (const pattern of DIAGNOSTIC_CONTEXT_PATTERNS) {
       for (const match of text.matchAll(pattern.re)) {
@@ -205,7 +206,7 @@ function redactInternal(text: string, filePath: string | undefined, diagnostics:
         });
       }
     }
-    pushValueSpans(DIAGNOSTIC_ASSIGNMENT_PATTERNS, 3, [1, 2]);
+    pushValueSpans(DIAGNOSTIC_ASSIGNMENT_PATTERNS, 1, 3, [1, 2]);
   }
   for (const shape of CI_IAC_LEAK_SHAPES) {
     const lineScoped = new RegExp(shape.re.source, shape.re.ignoreCase ? "gim" : "gm");

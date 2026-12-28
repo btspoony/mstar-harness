@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   StoreError,
   type FileLockOptions,
@@ -30,6 +32,60 @@ function ownerRecord(token: string, pid: number = process.pid, host: string = ho
 }
 
 const DEAD_PID = 424242;
+const FILE_LOCK_MODULE = pathToFileURL(resolve(import.meta.dir, "../src/kernel/file-lock.ts")).href;
+
+type RecovererOutcome = { result: boolean; code: number | null; stderr: string };
+
+function readRecovererResult(resultPath: string): boolean {
+  if (!existsSync(resultPath)) return false;
+  const parsed: unknown = JSON.parse(readFileSync(resultPath, "utf8"));
+  if (parsed === null || typeof parsed !== "object" || !("result" in parsed)) return false;
+  return parsed.result === true;
+}
+
+function spawnRecoverer(
+  lockPath: string,
+  observed: unknown,
+  resultPath: string,
+): { child: ChildProcess; ready: Promise<void>; done: Promise<RecovererOutcome> } {
+  const script = `
+import { readFileSync, writeFileSync } from "node:fs";
+import { recoverStaleFileLock } from ${JSON.stringify(FILE_LOCK_MODULE)};
+const lockPath = ${JSON.stringify(lockPath)};
+const observed = ${JSON.stringify(observed)};
+const resultPath = ${JSON.stringify(resultPath)};
+process.stdout.write("ready\\n");
+readFileSync(0, "utf8");
+const result = recoverStaleFileLock(lockPath, observed, {
+  createError: (_path, error) => new Error(String(error)),
+  heldError: () => new Error("held"),
+  recoveryError: () => new Error("recovery"),
+  isProcessAlive: (pid) => pid === process.pid,
+});
+writeFileSync(resultPath, JSON.stringify({ result }));
+`;
+  const child = spawn(process.execPath, ["-e", script], { stdio: ["pipe", "pipe", "pipe"] });
+  const ready = Promise.withResolvers<void>();
+  const done = Promise.withResolvers<RecovererOutcome>();
+  let stdout = "";
+  let stderr = "";
+  child.stdout?.on("data", (chunk) => {
+    stdout += String(chunk);
+    if (stdout.includes("ready")) ready.resolve();
+  });
+  child.stderr?.on("data", (chunk) => {
+    stderr += String(chunk);
+  });
+  child.on("error", (error) => {
+    ready.reject(error);
+    done.resolve({ result: false, code: null, stderr: `${stderr}${String(error)}` });
+  });
+  child.on("close", (code) => {
+    ready.reject(new Error(`recoverer exited before ready: ${stderr}`));
+    done.resolve({ result: readRecovererResult(resultPath), code, stderr });
+  });
+  return { child, ready: ready.promise, done: done.promise };
+}
 
 function testOptions(overrides: Partial<FileLockOptions> = {}): FileLockOptions {
   return {
@@ -81,6 +137,33 @@ describe("shared file-lock primitive", () => {
     expect(recoverStaleFileLock(lockPath, observed!, testOptions())).toBe(true);
     expect(readFileLockOwner(lockPath)?.token).toBe("live-token");
   });
+
+  test("two concurrent recoverers behind a barrier recover the stale lock once and never delete a replacement live lock", async () => {
+    for (let round = 0; round < 3; round += 1) {
+      const dir = makeLockDir(`recover-race-${round}`);
+      const lockPath = join(dir, ".manifest.lock");
+      const recoveryPath = `${lockPath}.recover`;
+      writeFileSync(lockPath, ownerRecord("stale-token", DEAD_PID), "utf8");
+      const observed = readFileLockSnapshot(lockPath);
+      expect(observed?.kind).toBe("owner");
+
+      const resultPaths = [join(dir, "result-a"), join(dir, "result-b")];
+      const recoverers = resultPaths.map((resultPath) => spawnRecoverer(lockPath, observed, resultPath));
+      await Promise.all(recoverers.map((recoverer) => recoverer.ready));
+      for (const recoverer of recoverers) recoverer.child.stdin?.end("go\n");
+
+      const outcomes = await Promise.all(recoverers.map((recoverer) => recoverer.done));
+      for (const outcome of outcomes) expect({ code: outcome.code, stderr: outcome.stderr }).toEqual({ code: 0, stderr: "" });
+      expect(outcomes.some((outcome) => outcome.result)).toBe(true);
+      expect(existsSync(lockPath)).toBe(false);
+      expect(existsSync(recoveryPath)).toBe(false);
+
+      writeFileSync(lockPath, ownerRecord("live-token"), "utf8");
+      expect(recoverStaleFileLock(lockPath, observed!, testOptions())).toBe(true);
+      expect(readFileLockOwner(lockPath)?.token).toBe("live-token");
+      expect(readFileSync(lockPath, "utf8")).toBe(ownerRecord("live-token"));
+    }
+  }, 20_000);
 
   test("a busy recovery slot preserves the stale lock and reports a recovery error", () => {
     const dir = makeLockDir("recover-slot");

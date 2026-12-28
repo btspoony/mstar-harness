@@ -993,11 +993,8 @@ function extractShellCCommand(argv) {
       i += 1;
       continue;
     }
-    if (token.startsWith("--")) {
-      if (token.startsWith("--rcfile=") || token.startsWith("--init-file="))
-        continue;
-      return null;
-    }
+    if (token.startsWith("--"))
+      continue;
     if (/^[+-]/.test(token) && token.length > 1) {
       const body = token.slice(1);
       const cIndex = body.indexOf("c");

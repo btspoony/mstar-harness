@@ -799,6 +799,9 @@ describe("git-guard wrappers, recursive commands, substitutions, and publish man
     "sh -c 'git push --force origin main'",
     "bash -c 'git push --force origin main'",
     "zsh -c 'git push --force origin main'",
+    "bash --login -c 'git push --force origin main'",
+    "bash --norc -c 'git reset --hard'",
+    "bash --noprofile -c 'git push --force origin main'",
   ])("denies shell -c nested command %s", (command) => {
     expectDenied(command);
   });
@@ -853,6 +856,7 @@ describe("git-guard wrappers, recursive commands, substitutions, and publish man
     "echo ok # $(git reset --hard)",
     "env -S 'git status'",
     "bash -lc 'git status'",
+    "bash --norc -c 'git status'",
     "bash -o errexit -c 'git status'",
     "echo ok | git status",
     "timeout 5 git status",

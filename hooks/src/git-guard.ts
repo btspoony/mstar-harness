@@ -309,67 +309,6 @@ function parseStackBuiltinArgs(args: string[]): { noCd: boolean; target: string 
   return { noCd, target, hasIndex };
 }
 
-function splitShellWords(input: string): string[] {
-  const words: string[] = [];
-  let current = "";
-  let hasWord = false;
-  let quote: string | null = null;
-  for (let i = 0; i < input.length; i += 1) {
-    const ch = input[i];
-    if (quote === "'") {
-      if (ch === "'") quote = null;
-      else current += ch;
-      hasWord = true;
-      continue;
-    }
-    if (quote === '"') {
-      if (ch === "\\") {
-        const next = input[i + 1];
-        if (next === '"' || next === "\\" || next === "$" || next === "`") {
-          current += next;
-          i += 1;
-        } else if (next !== "\n") {
-          current += ch;
-        }
-        hasWord = true;
-        continue;
-      }
-      if (ch === '"') quote = null;
-      else current += ch;
-      hasWord = true;
-      continue;
-    }
-    if (ch === "\\") {
-      const next = input[i + 1];
-      if (next !== undefined) {
-        if (next !== "\n") {
-          current += next;
-          hasWord = true;
-        }
-        i += 1;
-      }
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      hasWord = true;
-      continue;
-    }
-    if (/\s/.test(ch)) {
-      if (hasWord) {
-        words.push(current);
-        current = "";
-        hasWord = false;
-      }
-      continue;
-    }
-    current += ch;
-    hasWord = true;
-  }
-  if (hasWord) words.push(current);
-  return words;
-}
-
 function extractCommandSubstitutions(command: string): string[] {
   const found: string[] = [];
   let quote: string | null = null;
@@ -1034,10 +973,7 @@ function extractShellCCommand(argv: string[]): string | null {
       i += 1;
       continue;
     }
-    if (token.startsWith("--")) {
-      if (token.startsWith("--rcfile=") || token.startsWith("--init-file=")) continue;
-      return null;
-    }
+    if (token.startsWith("--")) continue;
     if (/^[+-]/.test(token) && token.length > 1) {
       const body = token.slice(1);
       const cIndex = body.indexOf("c");
