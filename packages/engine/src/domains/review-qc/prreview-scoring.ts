@@ -1057,7 +1057,14 @@ export function evaluateReviewGate(
   ) {
     return { pass: false, reasons: ["review gate is unreadable"], confidenceNote: "" };
   }
-  if (review === null) {
+  if (
+    !isPlainObject(review) ||
+    typeof review.verdict !== "string" ||
+    !(
+      review.scorePct === null ||
+      (typeof review.scorePct === "number" && Number.isInteger(review.scorePct))
+    )
+  ) {
     return { pass: false, reasons: ["review is unreadable"], confidenceNote: "" };
   }
   const minScore = gate.minScore;

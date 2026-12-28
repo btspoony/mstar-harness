@@ -345,7 +345,7 @@ describe("computeDeliveryScore — beta.2 anchors and dimensions", () => {
     expect(confRoundTrip).toEqual(conf);
   });
 
-  test("anti-gaming: 200 useless test/comment changes leave score and confidence unchanged", () => {
+  test("anti-gaming: +200 changed lines stay below the dominant-dimension floor (+0) while oversized changes move the score", () => {
     const before = {
       findings: [{ mergeClass: "should-fix" as const, category: "bug" as const }],
       ciStatus: "green" as const,
@@ -353,15 +353,27 @@ describe("computeDeliveryScore — beta.2 anchors and dimensions", () => {
       sensitiveSurface: false,
       coverage: FULL_COVERAGE,
       reviewLevel: "default" as const,
+      changeSize: { changedLines: 200 },
     };
+    const after = { ...before, changeSize: { changedLines: 400 } };
     const deliveryBefore = computeDeliveryScore(before);
+    const deliveryAfter = computeDeliveryScore(after);
     const confBefore = computeReviewConfidence(before);
-
-    const deliveryAfter = computeDeliveryScore(before);
-    const confAfter = computeReviewConfidence(before);
+    const confAfter = computeReviewConfidence(after);
+    expect(deliveryBefore.dimensions.verification_hygiene.score).toBe(100);
+    expect(deliveryAfter.dimensions.verification_hygiene.score).toBe(97);
+    expect(deliveryAfter.factors.map((factor) => factor.code)).toContain("large-change");
     expect(deliveryAfter.scorePct - deliveryBefore.scorePct).toBe(0);
     expect(confAfter.pct - confBefore.pct).toBe(0);
     expect(confAfter.tier).toBe(confBefore.tier);
+
+    const oversized = computeDeliveryScore({
+      ...before,
+      changeSize: { changedLines: 1200 },
+      isMechanicalOrDocs: false,
+    });
+    expect(oversized.factors.map((factor) => factor.code)).toContain("oversized-change");
+    expect(oversized.scorePct).toBeLessThan(deliveryBefore.scorePct);
 
     const withTestDefect = computeDeliveryScore({
       ...before,
@@ -575,6 +587,40 @@ describe("synthesizeReview and validateMstarReviewV1 — Scoring V2 compatibilit
     expect(envelope.tally?.score_version).toBeUndefined();
     expect(envelope.tally?.caps).toBeUndefined();
     expect(validateMstarReviewV1(envelope)).toEqual({ ok: true, violations: [] });
+  });
+
+  test("scoring-only unmetAc and incomplete drive the authoritative verdict, tally, and envelope", () => {
+    const scoringUnmet = synthesizeReview({
+      findings: [],
+      scoring: { unmetAc: [{ unsafeToShip: true }] },
+    });
+    expect(scoringUnmet.verdict).toBe("blocked");
+    expect(scoringUnmet.tally?.verdict).toBe("blocked");
+    expect(scoringUnmet.tally?.tally.mustFix).toBe(1);
+    expect(validateMstarReviewV1(scoringUnmet)).toEqual({ ok: true, violations: [] });
+    expect(
+      synthesizeReview({
+        findings: [],
+        unmetAc: [{ unsafeToShip: true }],
+        scoring: {},
+      }),
+    ).toEqual(scoringUnmet);
+
+    const scoringIncomplete = synthesizeReview({
+      findings: [],
+      scoring: { incomplete: { reason: "x", unscanned: ["src/a"] } },
+    });
+    expect(scoringIncomplete.verdict).toBe("incomplete");
+    expect(scoringIncomplete.incomplete).toEqual({ reason: "x", unscanned: ["src/a"] });
+    expect(scoringIncomplete.tally?.incomplete).toEqual(scoringIncomplete.incomplete);
+    expect(validateMstarReviewV1(scoringIncomplete)).toEqual({ ok: true, violations: [] });
+    expect(
+      synthesizeReview({
+        findings: [],
+        incomplete: { reason: "x", unscanned: ["src/a"] },
+        scoring: {},
+      }),
+    ).toEqual(scoringIncomplete);
   });
 
   test("synthesizeReview with scoring emits consistent V2 fields and keeps the verdict override invariant", () => {
@@ -864,6 +910,29 @@ describe("evaluateReviewGate — 22-row truth table and Override Invariant", () 
     expect(unreadableReview.pass).toBe(false);
     expect(unreadableReview.reasons).toEqual(["review is unreadable"]);
     expect(unreadableReview.confidenceNote).toBe("");
+  });
+
+  test("null/undefined/malformed review fails closed without throwing", () => {
+    for (const review of [
+      null,
+      undefined,
+      {},
+      { verdict: 7, scorePct: 95 },
+      { verdict: "ship it" },
+      { verdict: "ship it", scorePct: "95" },
+      { verdict: "ship it", scorePct: 95.5 },
+      { verdict: "ship it", scorePct: Number.NaN },
+    ]) {
+      let decision: ReviewGateDecision | undefined;
+      expect(() => {
+        decision = evaluateReviewGate(G70, review as never);
+      }, String(review)).not.toThrow();
+      expect(decision, String(review)).toEqual({
+        pass: false,
+        reasons: ["review is unreadable"],
+        confidenceNote: "",
+      });
+    }
   });
 
   test("null/undefined/malformed gate fails closed without throwing", () => {

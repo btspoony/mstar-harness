@@ -364,7 +364,7 @@ EOF
 
 ### Report template (GitHub Review `body`)
 
-Gate Card V1: `renderReviewMarkdown(review, options?)` emits the body; consumers keep only channel framing outside it. Replace `<...>` descriptive slots.
+Gate Card V1: `renderReviewMarkdown(review, options?)` emits the body; consumers keep only channel framing outside it. Replace `<...>` slots.
 
 **Emoji map:** `ship it` ✅ · `needs fixes` ⚠️ · `blocked` ⛔ · `incomplete` ⏸️ | 🔴 must-fix · 🟠 should-fix · 🟡 may-fix · ⚪ nit.
 
@@ -394,18 +394,18 @@ unscanned: <csv | none>
 - **Fix**: <concrete fix, when carried>
 ````
 
-- **Slot rules:** meta line only when options carry `round` / `headSha` / `gateFloor` (` passed` on Gate is V1-only: tally and `score_pct >= gateFloor`); `(partial)`, `cause:`, `unscanned:` only for `incomplete`; score `<score_pct> / 100` only with tally.
-- **Gate Card V1.1 (readable `tally.confidence`):** confidence on head/meta, meta `Confidence <pct>% (<High|Medium|Low>)` omits ` passed`; collapsed `<details><summary>Score breakdown</summary>` (no `open`; `scoreBreakdown: false` suppresses) before `summary_md`; `### Findings` last; no `## 📋 Review`.
-- Tally cells bold when non-zero; `### Findings` is always present (`No open findings — all prior items are resolved.` or `emptyFindingsText` when empty); `- **Fix**:` renders only for non-empty `fix`; `- **Why**:` appends `` (`<category>`) `` when carried and keeps multi-line continuation.
+- **Slot rules:** V1 meta needs `round`/`headSha`/`gateFloor` options (` passed` on Gate is V1-only: tally and `score_pct >= gateFloor`); V1.1 also emits the meta line with `Confidence <pct>% (<High|Medium|Low>)` when readable `tally.confidence` exists, even without options; `(partial)`, `cause:`, `unscanned:` only for `incomplete`; score `<score_pct> / 100` only with tally.
+- **V1.1 (readable `tally.confidence`):** confidence on head/meta (meta omits ` passed`); collapsed `<details><summary>Score breakdown</summary>` (no `open`; `scoreBreakdown: false` suppresses) before `summary_md`; `### Findings` last; no `## 📋 Review`.
+- Tally cells bold when non-zero; `### Findings` always present (`No open findings — all prior items are resolved.` or `emptyFindingsText`); `- **Fix**:` only for non-empty `fix`; `- **Why**:` appends `` (`<category>`) `` when carried and keeps multi-line continuation.
 - Agent-owned sections (`**What this PR does**`, revalidated findings, AC summary, verified checks, considered & rejected) and frontmatter / `- notes:` stay outside it.
 
-> **Engine check:** `renderReviewMarkdown(review, options?)` renders Gate Card V1 (or V1.1 with readable `tally.confidence`) from `mstar.review/v1` verbatim; `renderVerdictHead`, `renderTallyTable`, `renderFindingBlock`, `renderScoreBreakdown` compose anchors. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** `renderReviewMarkdown(review, options?)` renders Gate Card V1 (or V1.1 with readable confidence) from `mstar.review/v1` verbatim; `renderVerdictHead`, `renderTallyTable`, `renderFindingBlock`, `renderScoreBreakdown` compose anchors. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ### Local report archive
 
-Save at Stage 3 before worktree cleanup in every branch (including posting failure). Direct `/amazing-pr-review` uses a separate minimal frontmatter (`type: direct-pr-review`, `generated_at`, optional `head`/`base` only; never submitted to `mstar review verify`).
+Save at Stage 3 before worktree cleanup in every branch (even posting failure). Direct `/amazing-pr-review` uses separate minimal frontmatter (`type: direct-pr-review`, `generated_at`, optional `head`/`base` only; never submitted to `mstar review verify`).
 
-- **Path & checkout:** `{REVIEW_DIR}/<run-dir>/` (`{HARNESS_DIR}/reviews/`, `.mstarc` `review_dir` overrides). Always write via the **primary checkout** recorded before worktree creation — never inside the review worktree.
+- **Path & checkout:** `{REVIEW_DIR}/<run-dir>/` (`{HARNESS_DIR}/reviews/`, `.mstarc` `review_dir` overrides). Always write via the **primary checkout** recorded pre-worktree — never inside the review worktree.
 - **Run directory & report file:** `<YYYY-MM-DD>-pr<N>`, `<YYYY-MM-DD>-branch-<slug>`, or `<YYYY-MM-DD>-diff-<short-head-sha>` (or `<YYYY-MM-DD>-diff`). Same-day revisions escalate `report.md` → `report-r2.md` → … (never overwrite).
 - **Evidence files:** main agent writes `stage1-<slug>.md`, `stage2-<slug>.md` (unique `<domain>-<seat>` slug), and re-review `increment-<prior-head7>-<new-head7>.diff` in the same run directory.
 - **Frontmatter:**
@@ -434,7 +434,7 @@ Save at Stage 3 before worktree cleanup in every branch (including posting failu
 
 > **Engine check:** run `mstar review report-path [--reviews-dir <dir>] --target pr:<n>|branch:<slug>|diff:<sha>|diff [--stage 1|2 --slug <domain-seat>] [--date <YYYY-MM-DD>]` (engine `prReviewReportPath`) to resolve run directory, `report-rN.md` escalation, and evidence paths without writing. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
-- **Body:** YAML frontmatter + rendered § Report template body (identical to posted body when posted; chat display when `n/a-no-pr` or failed without renderer) + § Output shape bullets.
+- **Body:** YAML frontmatter + § Report template body (identical to posted when posted; chat display when `n/a-no-pr`/failed without renderer) + § Output shape bullets.
 
 ## Output shape
 
