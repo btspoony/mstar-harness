@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import type { ProcessLanguage } from "../../kernel/mstarc.js";
 import { detectUnitOnlyBehavioralProbe } from "./verification-probe.js";
 import {
@@ -19,6 +19,36 @@ export type JourneyOutcome = (typeof JOURNEY_OUTCOMES)[number];
 
 export const JOURNEY_COMMAND_TIMEOUT_MS = 90_000;
 export const JOURNEY_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
+
+export type JourneyShell = {
+  command: string;
+  args: (command: string) => string[];
+  verbatim: boolean;
+};
+
+export type ResolveJourneyShellOptions = {
+  platform?: NodeJS.Platform;
+  probe?: (cmd: string) => boolean;
+  comspec?: string;
+};
+
+function probeShOnPath(): boolean {
+  const pathValue = process.env.PATH ?? process.env.Path ?? "";
+  return pathValue
+    .split(delimiter)
+    .some((dir) => dir !== "" && (existsSync(join(dir, "sh")) || existsSync(join(dir, "sh.exe"))));
+}
+
+/** Select the shell used to execute hermetic journey commands for the current platform. */
+export function resolveJourneyShell(options: ResolveJourneyShellOptions = {}): JourneyShell {
+  const platform = options.platform ?? process.platform;
+  const probe = options.probe ?? probeShOnPath;
+  if (platform !== "win32" || probe("sh")) {
+    return { command: "sh", args: (command) => ["-c", command], verbatim: false };
+  }
+  const comspec = options.comspec?.trim() || process.env.ComSpec?.trim() || "cmd.exe";
+  return { command: comspec, args: (command) => ["/d", "/s", "/c", `"${command}"`], verbatim: true };
+}
 
 export type JourneyCommandResult = {
   exitCode: number | null;
@@ -182,12 +212,14 @@ export function recordVerificationJourney(input: RecordVerificationJourneyInput)
     if (input.commandResult !== undefined) {
       cmdResult = input.commandResult;
     } else {
-      const run = spawnSync("sh", ["-c", trimmedCommand], {
+      const shell = resolveJourneyShell();
+      const run = spawnSync(shell.command, shell.args(trimmedCommand), {
         cwd: input.cwd ?? process.cwd(),
         encoding: "utf8",
         env: buildHermeticJourneyEnv(process.env),
         timeout: JOURNEY_COMMAND_TIMEOUT_MS,
         maxBuffer: JOURNEY_MAX_BUFFER_BYTES,
+        windowsVerbatimArguments: shell.verbatim,
       });
       const err = run.error as (NodeJS.ErrnoException | undefined);
       cmdResult = {

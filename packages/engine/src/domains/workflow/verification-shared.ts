@@ -1,20 +1,18 @@
 import { randomUUID } from "node:crypto";
 import {
-  closeSync,
   existsSync,
   mkdirSync,
-  openSync,
-  readFileSync,
   realpathSync,
   renameSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fencedCodeTracker } from "../../kernel/document-frontmatter.js";
+import { type FileLockOwner, withFileLockSync } from "../../kernel/file-lock.js";
 import { gitOutput } from "../../kernel/git-probe.js";
 import { assertSafePathComponent } from "../../kernel/path.js";
+import { redactDiagnosticText } from "../../kernel/redaction.js";
 
 export const VERIFICATION_VERDICTS = [
   "on-track",
@@ -168,91 +166,34 @@ export function writeFileAtomic(targetPath: string, content: string): void {
   }
 }
 
-const STALE_LOCK_MS = 30_000;
-
-function isLockStale(lockPath: string): boolean {
-  try {
-    const raw = readFileSync(lockPath, "utf8").trim();
-    if (!/^\d+$/.test(raw)) {
-      const ageMs = Date.now() - statSync(lockPath).mtimeMs;
-      return ageMs > STALE_LOCK_MS;
-    }
-    const pid = Number(raw);
-    if (!Number.isSafeInteger(pid) || pid <= 0) {
-      const ageMs = Date.now() - statSync(lockPath).mtimeMs;
-      return ageMs > STALE_LOCK_MS;
-    }
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException)?.code === "ESRCH";
-  }
-}
-
 export function withExclusiveFileLock<T>(
   lockPath: string,
   conflictMessage: string,
   conflictDetails: Record<string, unknown>,
   fn: () => T,
 ): T {
-  let fd: number | null = null;
-  const maxAttempts = 40;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    try {
-      fd = openSync(lockPath, "wx");
-      try {
-        writeFileSync(fd, `${process.pid}\n`, "utf8");
-      } catch (writeError) {
-        try {
-          closeSync(fd);
-        } catch {
-        }
-        fd = null;
-        try {
-          unlinkSync(lockPath);
-        } catch {
-        }
-        throw writeError;
-      }
-      break;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException)?.code;
-      if (code !== "EEXIST") throw error;
-      if (isLockStale(lockPath)) {
-        try {
-          unlinkSync(lockPath);
-        } catch {
-        }
-        if (attempt < maxAttempts - 1) continue;
-      }
-      if (attempt === maxAttempts - 1) {
-        throw new VerificationError("verify.manifest-conflict", conflictMessage, {
-          lock_path: lockPath,
-          ...conflictDetails,
-        });
-      }
-      const delayMs = 15 + Math.floor(Math.random() * 20);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
-    }
-  }
-  if (fd === null) {
-    throw new VerificationError("verify.manifest-conflict", conflictMessage, {
+  const conflict = () =>
+    new VerificationError("verify.manifest-conflict", conflictMessage, {
       lock_path: lockPath,
       ...conflictDetails,
     });
-  }
-  try {
-    return fn();
-  } finally {
-    try {
-      closeSync(fd);
-    } catch {
-    }
-    try {
-      unlinkSync(lockPath);
-    } catch {
-    }
-  }
+  const recovery = (recoveryPath: string, holder: FileLockOwner | null) => {
+    const who =
+      holder === null
+        ? "an unreadable recovery slot"
+        : `pid ${String(holder.pid)} on ${holder.host}, started at ${holder.startedAt}`;
+    return new VerificationError(
+      "verify.manifest-conflict",
+      `Another process is recovering the stale verification lock (recovery slot ${recoveryPath}, ${who}). ` +
+        `Confirm no concurrent mstar verify command is running, remove the recovery slot file, then retry.`,
+      { lock_path: lockPath, recovery_path: recoveryPath, ...conflictDetails },
+    );
+  };
+  return withFileLockSync(
+    lockPath,
+    { heldError: conflict, recoveryError: recovery, wait: { maxAttempts: 40, minDelayMs: 15, maxDelayMs: 35 } },
+    fn,
+  );
 }
 
 export function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
@@ -392,29 +333,7 @@ export function isPlaceholder(value: string): boolean {
   return trimmed === "" || /^<.*>$|^\[.*\]$/.test(trimmed);
 }
 
-const SECRET_REDACTION_PATTERNS: ReadonlyArray<[RegExp, string]> = [
-  [/(Authorization\s*:\s*Bearer\s+)\S+/gi, "$1[REDACTED]"],
-  [/(\bBearer\s+)\S+/gi, "$1[REDACTED]"],
-  [/([a-z][a-z0-9+.-]*:\/\/)[^@\s/]+@/gi, "$1[REDACTED]@"],
-];
-
-const SECRET_ASSIGNMENT_RE =
-  /(\b(?:[A-Z0-9_]*(?:TOKEN|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD)|TOKEN|SECRET|PASSWORD)\s*=\s*)("[^"]*"|'[^']*'|[^\s]+)/gi;
-
 /** Redact bearer tokens, secret env assignments, and URL credentials from persisted verification text. */
 export function redactVerificationSecrets(text: string): string {
-  let redacted = text;
-  redacted = redacted.replace(SECRET_ASSIGNMENT_RE, (_match, prefix: string, value: string) => {
-    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
-      return `${prefix}"[REDACTED]"`;
-    }
-    if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
-      return `${prefix}'[REDACTED]'`;
-    }
-    return `${prefix}[REDACTED]`;
-  });
-  for (const [pattern, replacement] of SECRET_REDACTION_PATTERNS) {
-    redacted = redacted.replace(pattern, replacement);
-  }
-  return redacted;
+  return redactDiagnosticText(text);
 }

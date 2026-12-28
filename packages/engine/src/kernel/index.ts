@@ -54,4 +54,5 @@ export {
 } from "./recovery-intent.js";
 
 export * from "./gate-registry.js";
+export * from "./file-lock.js";
 export * from "./refusal-recovery.js";

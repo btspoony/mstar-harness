@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { GateResult, ValidationResult } from "../../kernel/core.js";
 import { gitProbeTimeoutMs } from "../../kernel/git-probe.js";
+import { redactDiagnosticText } from "../../kernel/redaction.js";
 import { currentDeliveryCommandBoundary, type DeliveryCommandSpawn, type DeliverySignalProcess } from "./delivery-command-boundary.js";
 import { shellQuote } from "./worktree.js";
 
@@ -169,8 +170,14 @@ async function git(gitPath: string, repo: string, env: NodeJS.ProcessEnv, args: 
 }
 
 function outputTail(output: string): string {
-  const trimmed = output.trim();
+  const trimmed = redactDiagnosticText(output).trim();
   return trimmed.length > OUTPUT_TAIL ? `...${trimmed.slice(-OUTPUT_TAIL)}` : trimmed;
+}
+
+/** Redact a child-process failure detail before it enters a diagnostic message.
+ * see packages/engine/src/kernel/redaction.ts (redactDiagnosticText) */
+function diagnosticRunDetail(run: RunResult, fallback: string): string {
+  return redactDiagnosticText(run.stderr.trim() || run.error || fallback);
 }
 
 type TemporaryCheckoutRecord = { locked: boolean };
@@ -265,7 +272,7 @@ function baselineHeld(baseline: CheckoutBaseline, path: string): boolean {
 async function captureCheckoutBaseline(gitPath: string, checkout: string, env: NodeJS.ProcessEnv): Promise<CheckoutBaseline> {
   const run = await runProcess(gitPath, ["-C", checkout, "status", "--porcelain=v1", "-z", "--ignored=matching"], checkout, gitProbeTimeoutMs(), env, new AbortController().signal);
   if (run.status !== 0 || run.timedOut || run.overflowed || run.error !== undefined) {
-    const detail = run.stderr.trim() || run.error || (run.timedOut ? "timed out" : `exited ${run.status}`);
+    const detail = diagnosticRunDetail(run, run.timedOut ? "timed out" : `exited ${run.status}`);
     return { entries: new Map(), detail };
   }
   const entries = new Map<string, CheckoutPathKind>();
@@ -288,7 +295,7 @@ async function clearCheckoutArtifacts(gitPath: string, checkout: string, env: No
   for (const args of steps) {
     const run = await runProcess(gitPath, ["-C", checkout, ...args], checkout, timeoutMs, env, new AbortController().signal);
     if (run.status !== 0 || run.timedOut || run.overflowed || run.error !== undefined) {
-      return `${run.stderr.trim() || run.error || (run.timedOut ? "timed out" : `exited ${run.status}`)} running git ${args[0]} over ${paths.length} run-owned path(s)`;
+      return `${diagnosticRunDetail(run, run.timedOut ? "timed out" : `exited ${run.status}`)} running git ${args[0]} over ${paths.length} run-owned path(s)`;
     }
   }
   return undefined;
@@ -387,7 +394,7 @@ const REFLOG_ENABLED = new Set(["true", "1", "yes", "on", "always"]);
 async function readHeadReflog(gitPath: string, checkout: string, env: NodeJS.ProcessEnv): Promise<HeadReflog> {
   const signal = new AbortController().signal;
   const trouble = (run: RunResult): string | undefined => run.status !== 0 || run.timedOut || run.overflowed || run.error !== undefined
-    ? run.stderr.trim() || run.error || (run.overflowed ? "output overflowed" : run.timedOut ? "timed out" : `exited ${run.status}`)
+    ? diagnosticRunDetail(run, run.overflowed ? "output overflowed" : run.timedOut ? "timed out" : `exited ${run.status}`)
     : undefined;
   // Git's default for a non-bare repository is enabled; an explicit false/0/no/off
   // disables the log silently, which is why a disabled reflog is retained unproven.
@@ -429,7 +436,7 @@ async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.
   const preserved = "The checkout was preserved.";
   const head = await runProcess(gitPath, ["-C", checkout, "rev-parse", "HEAD"], checkout, gitProbeTimeoutMs(), env, signal);
   if (head.status !== 0 || head.timedOut || head.overflowed || head.error !== undefined) {
-    const detail = head.stderr.trim() || head.error || (head.overflowed ? "output overflowed" : head.timedOut ? "timed out" : `exited ${head.status}`);
+    const detail = diagnosticRunDetail(head, head.overflowed ? "output overflowed" : head.timedOut ? "timed out" : `exited ${head.status}`);
     return {
       reason: `its head could not be re-read after cleanup (${detail})`,
       recovery: `Run git -C ${shellQuote(checkout)} rev-parse HEAD, then ${removeStep}; inspect what the checkout holds first. ${preserved}`,
@@ -439,7 +446,7 @@ async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.
   if (currentHead !== headSha) {
     const survivors = await git(gitPath, repo, env, ["for-each-ref", "--contains", currentHead, "--format=%(refname)"], signal);
     if (survivors.status !== 0 || survivors.timedOut || survivors.overflowed || survivors.error !== undefined) {
-      const detail = survivors.stderr.trim() || survivors.error || `exited ${survivors.status}`;
+      const detail = diagnosticRunDetail(survivors, `exited ${survivors.status}`);
       return {
         reason: `its surviving refs could not be re-read after cleanup (${detail})`,
         recovery: `Run git -C ${shellQuote(repo)} for-each-ref --contains ${currentHead}, then ${removeStep}. ${preserved}`,
@@ -479,7 +486,7 @@ async function postCleanReachability(gitPath: string, repo: string, env: NodeJS.
   for (const commit of recorded) {
     const survivors = await git(gitPath, repo, env, ["for-each-ref", "--contains", commit, "--format=%(refname)"], signal);
     if (survivors.status !== 0 || survivors.timedOut || survivors.overflowed || survivors.error !== undefined) {
-      const detail = survivors.stderr.trim() || survivors.error || `exited ${survivors.status}`;
+      const detail = diagnosticRunDetail(survivors, `exited ${survivors.status}`);
       return {
         reason: `its surviving refs for reflog-recorded commit ${commit} could not be read after cleanup (${detail})`,
         recovery: `Run git -C ${shellQuote(repo)} for-each-ref --contains ${commit}, then ${removeStep}. ${preserved}`,
@@ -502,7 +509,7 @@ async function checkoutRetentionBlocker(gitPath: string, repo: string, env: Node
   const signal = new AbortController().signal;
   const probe = (args: readonly string[]): Promise<RunResult> => runProcess(gitPath, ["-C", checkout, ...args], checkout, gitProbeTimeoutMs(), env, signal);
   const trouble = (run: RunResult): string | undefined => run.status !== 0 || run.timedOut || run.overflowed || run.error !== undefined
-    ? run.stderr.trim() || run.error || (run.timedOut ? "timed out" : `exited ${run.status}`)
+    ? diagnosticRunDetail(run, run.timedOut ? "timed out" : `exited ${run.status}`)
     : undefined;
   const removeStep = `run git -C ${shellQuote(repo)} worktree remove ${shellQuote(checkout)}`;
   const bothLeft = `The directory ${shellQuote(checkout)} and ${shellQuote(temp)} were preserved.`;
@@ -588,7 +595,7 @@ export async function deliveryTreeCheckWithPlatform(input: DeliveryTreeInput, op
       const base = error.outcome.some((item) => item.code === "worktree.delivery.cancelled")
         ? error.outcome
         : [...error.outcome, violation("worktree.delivery.cancelled", "the final-tree delivery check was cancelled", "Rerun the final-tree check when the invocation is not being cancelled.")];
-      return gate([...base, violation("worktree.delivery.cleanup-failed", error.message, error.recovery)]);
+      return gate([...base, violation("worktree.delivery.cleanup-failed", redactDiagnosticText(error.message), redactDiagnosticText(error.recovery))]);
     }
     if (error instanceof DeliveryCleanupCancelled) {
       const base = error.outcome.some((item) => item.code === "worktree.delivery.cancelled")
@@ -597,7 +604,7 @@ export async function deliveryTreeCheckWithPlatform(input: DeliveryTreeInput, op
       return gate(base);
     }
     if (error instanceof DeliveryCleanupError) {
-      return gate([...error.outcome, violation("worktree.delivery.cleanup-failed", error.message, error.recovery)]);
+      return gate([...error.outcome, violation("worktree.delivery.cleanup-failed", redactDiagnosticText(error.message), redactDiagnosticText(error.recovery))]);
     }
     throw error;
   }
@@ -641,10 +648,10 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
   const env = await resolveGitEnv(gitPath, repo, signal);
   if (env === null) return gate([signal?.aborted ? cancelled() : violation("worktree.delivery.env-unresolved", "cannot resolve a complete repository-local Git environment", "Use a supported Git that reports git rev-parse --local-env-vars completely, then rerun.")]);
   const top = await git(gitPath, repo, env, ["rev-parse", "--show-toplevel"], signal);
-  if (top.status !== 0 || top.timedOut || top.overflowed) return gate([signal?.aborted ? cancelled() : violation("worktree.delivery.repo-invalid", `cannot use repo as a Git checkout: ${top.stderr.trim() || top.error || "rev-parse failed"}`, "Pass an accessible Git checkout and rerun.")]);
+  if (top.status !== 0 || top.timedOut || top.overflowed) return gate([signal?.aborted ? cancelled() : violation("worktree.delivery.repo-invalid", `cannot use repo as a Git checkout: ${diagnosticRunDetail(top, "rev-parse failed")}`, "Pass an accessible Git checkout and rerun.")]);
   if (head === "" || head.includes("\u0000")) return gate([violation("worktree.delivery.head-invalid", "head is empty or contains NUL", "Pass the final PR head commit or ref.")]);
   const resolved = await git(gitPath, repo, env, ["rev-parse", "--verify", `${head}^{commit}`], signal);
-  if (resolved.status !== 0 || resolved.timedOut || resolved.overflowed) return gate([signal?.aborted ? cancelled() : violation("worktree.delivery.head-invalid", `head ${JSON.stringify(head)} does not resolve to a commit: ${resolved.stderr.trim() || resolved.error || "rev-parse failed"}`, "Pass an existing final PR head commit or ref, then rerun.")]);
+  if (resolved.status !== 0 || resolved.timedOut || resolved.overflowed) return gate([signal?.aborted ? cancelled() : violation("worktree.delivery.head-invalid", `head ${JSON.stringify(head)} does not resolve to a commit: ${diagnosticRunDetail(resolved, "rev-parse failed")}`, "Pass an existing final PR head commit or ref, then rerun.")]);
   const headSha = resolved.stdout.split(/\r?\n/)[0] ?? "";
   const root = realpathSync(top.stdout.replace(/[\r\n]+$/, ""));
   const temp = mkdtempSync(join(tmpdir(), "mstar-delivery-tree-"));
@@ -658,10 +665,11 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
   try {
     addAttempted = true;
     const added = await git(gitPath, repo, env, ["worktree", "add", "--detach", checkout, headSha], signal);
+    const addDetail = diagnosticRunDetail(added, "worktree add failed");
     if (added.cleanupUnknown) {
       preserveCheckout = true;
       outcome = added.status !== 0 || added.timedOut || added.overflowed
-        ? [signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${added.stderr.trim() || added.error || "worktree add failed"}`, "Verify the final head can be checked out in a detached worktree, then rerun.")]
+        ? [signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${addDetail}`, "Verify the final head can be checked out in a detached worktree, then rerun.")]
         : [];
       return gate([
         ...outcome,
@@ -673,7 +681,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       ]);
     }
     if (added.status !== 0 || added.timedOut || added.overflowed) {
-      outcome = [signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${added.stderr.trim() || added.error || "worktree add failed"}`, "Verify the final head can be checked out in a detached worktree, then rerun.")];
+      outcome = [signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${addDetail}`, "Verify the final head can be checked out in a detached worktree, then rerun.")];
       return gate(outcome);
     }
     addSucceeded = true;
@@ -681,14 +689,15 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
     reflog = await readHeadReflog(gitPath, checkout, env);
     const run = await runProcess(testCommand, [], checkout, timeoutMs, env, signal, true, boundary.spawn, boundary.signal);
     const output = outputTail(run.stdout + run.stderr);
+    const diagnosticCommand = redactDiagnosticText(testCommand);
     const commandOutcome = (): ValidationResult[] => {
       const items: ValidationResult[] = [];
       if (run.cancelled) items.push(cancelled());
       if (run.timedOut) items.push(violation("worktree.delivery.timeout", `final head ${headSha.slice(0, 12)} timed out after ${timeoutMs}ms${output === "" ? "" : `; output tail: ${output}`}`, "Raise timeoutMs or narrow the scoped command, then rerun the final-tree check."));
       if (run.overflowed) items.push(violation("worktree.delivery.failed", `final-tree command exceeded the ${MAX_OUTPUT_BYTES}-byte output bound${output === "" ? "" : `; output tail: ${output}`}`, "Make the command quieter or narrow its output, then rerun."));
       if (!run.cancelled && !run.timedOut && !run.overflowed && (run.error !== undefined || run.status !== 0)) {
-        const result = run.error ?? (run.status === null ? `was killed by ${run.signal ?? "a signal"}` : `exited ${run.status}`);
-        items.push(violation("worktree.delivery.failed", `final head ${headSha.slice(0, 12)} is red: testCommand ${JSON.stringify(testCommand)} ${result}${output === "" ? " with no output" : `; output tail: ${output}`}`, "Fix the final PR tree or its install/build/test command, then rerun; intermediate commits do not block publication."));
+        const result = run.error !== undefined ? redactDiagnosticText(run.error) : (run.status === null ? `was killed by ${run.signal ?? "a signal"}` : `exited ${run.status}`);
+        items.push(violation("worktree.delivery.failed", `final head ${headSha.slice(0, 12)} is red: testCommand ${JSON.stringify(diagnosticCommand)} ${result}${output === "" ? " with no output" : `; output tail: ${output}`}`, "Fix the final PR tree or its install/build/test command, then rerun; intermediate commits do not block publication."));
       }
       return items;
     };
@@ -748,7 +757,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
         record = temporaryCheckoutRecord(listed.stdout, checkout);
         registered = record !== undefined;
       } else {
-        registrationDetail = listed.stderr.trim() || listed.error || (listed.timedOut ? "worktree list timed out" : "worktree list failed");
+        registrationDetail = diagnosticRunDetail(listed, listed.timedOut ? "worktree list timed out" : "worktree list failed");
       }
     }
     if (registered && record !== undefined) {
@@ -798,7 +807,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       const removed = await git(gitPath, repo, env, ["worktree", "remove", checkout], new AbortController().signal, cleanupTimeoutMs);
       const checkoutExists = existsSync(checkout);
       if (removed.status !== 0 || removed.timedOut || removed.overflowed || removed.error !== undefined || checkoutExists) {
-        const detail = removed.stderr.trim() || removed.error || (removed.timedOut ? "worktree remove timed out" : "worktree remove failed");
+        const detail = diagnosticRunDetail(removed, removed.timedOut ? "worktree remove timed out" : "worktree remove failed");
         const state = checkoutExists
           ? `temporary checkout ${checkout} still exists`
           : `temporary checkout ${checkout} is no longer on disk but Git may still register it`;

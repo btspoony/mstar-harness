@@ -31,6 +31,7 @@ const PASSWORD = randomBytes(24).toString("hex");
 const RSA_PRIVATE_KEY = createRsaPrivateKey();
 const OPENSSH_PRIVATE_KEY = createOpenSshPrivateKey();
 const STRIPE_LIVE = `sk_${"live_"}${randomBytes(12).toString("hex")}`;
+const LINEAR_API_KEY = `lin_api_${randomBytes(20).toString("hex")}`;
 
 const SECRETS_FIXTURE = `const awsKey = "${AWS_KEY}";
 const ghToken = "${GH_TOKEN}";
@@ -90,6 +91,7 @@ describe("redactSecrets non-leakage invariants", () => {
     ["github-token", GH_TOKEN],
     ["github-pat", GITHUB_PAT],
     ["stripe-live-key", STRIPE_LIVE],
+    ["linear-api-key", LINEAR_API_KEY],
     ["slack-token", SLACK_TOKEN],
     ["api-secret-key", OPENAI_KEY],
     ["private-key", RSA_PRIVATE_KEY],
@@ -774,5 +776,178 @@ describe("supplyChainChecks action-unpinned trailing comment (fix round)", () =>
     expect(check("jobs:\n  b:\n    steps:\n      - uses: some/action@main # pin me\n").some((f) => f.kind === "action-unpinned" && f.line === 4)).toBe(true);
     expect(check("jobs:\n  b:\n    steps:\n      - uses: some/action@8f4b7f84864484a7bf31766abe9204da3cbe65b3 # v4\n").some((f) => f.kind === "action-unpinned")).toBe(false);
     expect(check("jobs:\n  b:\n    steps:\n      - uses: some/action@main\n      - uses: some/other@v4\n").filter((f) => f.kind === "action-unpinned")).toHaveLength(1);
+  });
+});
+describe("redactSecrets extended credential forms", () => {
+  test("redacts Linear API keys and URL userinfo while keeping surrounding text", () => {
+    const input = `api=${LINEAR_API_KEY}\nremote=https://alice:hunter2@example.com/repo.git`;
+    const result = redactSecrets(input, "notes.txt");
+    expect(result.text).not.toContain(LINEAR_API_KEY);
+    expect(result.text).not.toContain("alice:hunter2");
+    expect(result.text).toContain("[REDACTED linear-api-key@1 in notes.txt]");
+    expect(result.text).toContain("https://[REDACTED url-userinfo@2 in notes.txt]@example.com/repo.git");
+    expect(result.findings).toEqual([
+      { line: 1, type: "linear-api-key" },
+      { line: 2, type: "url-userinfo" },
+    ]);
+  });
+
+  test("redacts Authorization Bearer headers including quoted values", () => {
+    const token = `tok-${"A1b2C3d4".repeat(4)}`;
+    const input = `Authorization: Bearer ${token}\nAuthorization: Bearer "${token}"`;
+    const result = redactSecrets(input, "log.txt");
+    expect(result.text).not.toContain(token);
+    expect(result.text).toContain(`Authorization: Bearer [REDACTED authorization-bearer@1 in log.txt]`);
+    expect(result.text).toContain(`Authorization: Bearer [REDACTED authorization-bearer@2 in log.txt]`);
+    expect(result.findings).toEqual([
+      { line: 1, type: "authorization-bearer" },
+      { line: 2, type: "authorization-bearer" },
+    ]);
+  });
+
+  test("scanSecrets reports Authorization Bearer headers and URL userinfo from the shared context table", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "engine-audit-context-"));
+    try {
+      const token = `tok-${randomBytes(12).toString("hex")}`;
+      const content = `Authorization: Bearer ${token}\nremote=https://alice:hunter2@example.com/repo.git\n`;
+      const file = join(tmp, "log.txt");
+      writeFileSync(file, content);
+      expect(scanSecrets([file]).findings).toEqual([
+        { file, line: 1, type: "authorization-bearer" },
+        { file, line: 2, type: "url-userinfo" },
+      ]);
+      const redacted = redactSecrets(content, "log.txt");
+      expect(redacted.text).not.toContain(token);
+      expect(redacted.text).not.toContain("alice:hunter2");
+      expect(redacted.findings).toEqual([
+        { line: 1, type: "authorization-bearer" },
+        { line: 2, type: "url-userinfo" },
+      ]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("scanSecrets reports a literal URL password beside a placeholder component and exempts an all-placeholder URL", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "engine-audit-context-placeholder-"));
+    try {
+      const mixed = join(tmp, "mixed.txt");
+      writeFileSync(mixed, "remote=https://${GIT_USER}:hunter2@example.com/repo.git\n");
+      expect(scanSecrets([mixed]).findings).toEqual([{ file: mixed, line: 1, type: "url-userinfo" }]);
+
+      const spacedMixed = join(tmp, "spaced-mixed.txt");
+      writeFileSync(spacedMixed, "remote=https://${{ secrets.GIT_USER }}:hunter2@example.com/repo.git\n");
+      expect(scanSecrets([spacedMixed]).findings).toEqual([{ file: spacedMixed, line: 1, type: "url-userinfo" }]);
+
+      const safe = join(tmp, "safe.txt");
+      writeFileSync(
+        safe,
+        "remote=https://${GIT_USER}:${GIT_PASS}@example.com/repo.git\n" +
+          "remote=https://${{ secrets.GIT_USER }}:${{ secrets.GIT_PASS }}@example.com/repo.git\n" +
+          "Authorization: Bearer ${GIT_TOKEN}\nAuthorization: Bearer " + "${{ secrets.GIT_TOKEN }}" + "\n",
+      );
+      expect(scanSecrets([safe]).findings).toEqual([]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("scanSecrets accepts env-placeholder URL passwords and ignores username-only URLs", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "engine-audit-url-userinfo-"));
+    try {
+      const safe = join(tmp, "safe.txt");
+      writeFileSync(
+        safe,
+        "remote=https://git:${GIT_PASS}@github.com/org/repo.git\n" +
+          "remote=https://user:process.env.GIT_PASS@github.com/org/repo.git\n" +
+          "remote=https://${GIT_USER}:${GIT_PASS}@github.com/org/repo.git\n" +
+          "remote=https://${{ secrets.GIT_USER }}:${{ secrets.GIT_PASS }}@github.com/org/repo.git\n" +
+          "remote=https://:${GIT_PASS}@github.com/org/repo.git\n" +
+          "remote=ssh://git@github.com/org/repo.git\n",
+      );
+      expect(scanSecrets([safe]).findings).toEqual([]);
+
+      const mixed = join(tmp, "mixed.txt");
+      writeFileSync(
+        mixed,
+        "remote=https://${GIT_USER}:hunter2@github.com/org/repo.git\n" +
+          "remote=https://${{ secrets.GIT_USER }}:hunter2@github.com/org/repo.git\n",
+      );
+      expect(scanSecrets([mixed]).findings).toEqual([
+        { file: mixed, line: 1, type: "url-userinfo" },
+        { file: mixed, line: 2, type: "url-userinfo" },
+      ]);
+
+      const sshUrl = "remote=ssh://git@github.com/org/repo.git";
+      expect(redactSecrets(sshUrl)).toEqual({ text: sshUrl, findings: [] });
+      expect(redactSecrets("https://user:pass@example.com/x").text).toBe(
+        "https://[REDACTED url-userinfo@1]@example.com/x",
+      );
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("scanSecrets flags a literal URL password before a placeholder colon suffix", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "engine-audit-url-colon-"));
+    try {
+      const mixed = join(tmp, "mixed.txt");
+      writeFileSync(
+        mixed,
+        "remote=https://user:hunter2:${GIT_PASS}@example.com/repo.git\n" +
+          "remote=https://${{ secrets.GIT_USER }}:hunter2:${GIT_PASS}@example.com/repo.git\n",
+      );
+      expect(scanSecrets([mixed]).findings).toEqual([
+        { file: mixed, line: 1, type: "url-userinfo" },
+        { file: mixed, line: 2, type: "url-userinfo" },
+      ]);
+
+      const safe = join(tmp, "safe.txt");
+      writeFileSync(safe, "remote=https://user:${GIT_PASS}:${GIT_PASS}@example.com/repo.git\n");
+      expect(scanSecrets([safe]).findings).toEqual([]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("scanSecrets flags username-only HTTPS URL tokens while keeping SSH username-only URLs clean", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "engine-audit-url-username-only-"));
+    try {
+      const token = join(tmp, "token.txt");
+      writeFileSync(token, "registry=https://npm_fixtureToken1234567890@registry.example.com/\n");
+      expect(scanSecrets([token]).findings).toEqual([{ file: token, line: 1, type: "url-userinfo" }]);
+
+      const safe = join(tmp, "safe.txt");
+      writeFileSync(safe, "remote=ssh://git@github.com/org/repo.git\nremote=ssh://git@host\n");
+      expect(scanSecrets([safe]).findings).toEqual([]);
+
+      const redacted = redactSecrets("registry=https://npm_fixtureToken1234567890@registry.example.com/");
+      expect(redacted.text).toBe("registry=https://[REDACTED url-userinfo@1]@registry.example.com/");
+      expect(redacted.findings).toEqual([{ line: 1, type: "url-userinfo" }]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("scanSecrets and redactSecrets flag empty-username HTTPS URL passwords", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "engine-audit-url-empty-username-"));
+    try {
+      const password = join(tmp, "password.txt");
+      writeFileSync(password, "remote=https://:s3cr3t-pass@example.com/x\n");
+      expect(scanSecrets([password]).findings).toEqual([{ file: password, line: 1, type: "url-userinfo" }]);
+
+      const redacted = redactSecrets("https://:s3cr3t-pass@example.com/x");
+      expect(redacted.text).toBe("https://[REDACTED url-userinfo@1]@example.com/x");
+      expect(redacted.findings).toEqual([{ line: 1, type: "url-userinfo" }]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("does not flag prose or short assignment examples as secrets", () => {
+    const prose = "Bearer tokens must be redacted";
+    expect(redactSecrets(prose)).toEqual({ text: prose, findings: [] });
+    const short = "token=abc api_key=shortval";
+    expect(redactSecrets(short)).toEqual({ text: short, findings: [] });
   });
 });

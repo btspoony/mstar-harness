@@ -61,6 +61,7 @@ import {
   REPOSITORY_BINDING_PROVIDER_COLUMNS_CHECK,
 } from "./collaboration-baseline.js";
 export { BLOCKING_MOVE_PHASES_SQL };
+import { withFileLock, type FileLockOptions, type FileLockOwner } from "./file-lock.js";
 import {
   COLLABORATION_LIGHTWEIGHT_NAME,
   COLLABORATION_LIGHTWEIGHT_SQL,
@@ -4850,147 +4851,54 @@ export function writeRemoteCollaborationBinding(
 }
 
 
-type LockOwner = Readonly<{ pid: number; host: string; startedAt: string; token: string }>;
+const COLLABORATION_LOCK_HEADER = "Nothing was inspected, claimed, fenced or published.";
 
-const LOCK_RECOVERY_SUFFIX = ".recover";
-const STALE_LOCK_ATTEMPTS = 3;
-
-function lockRecoveryPath(path: string): string {
-  return `${path}${LOCK_RECOVERY_SUFFIX}`;
+function collaborationLockOptions(label: string): FileLockOptions {
+  return {
+    createError: (path, error) =>
+      new StoreError(
+        "collaboration.cutover-conflict",
+        `The ${label} lock at ${path} could not be created ` +
+          `(${error instanceof Error ? error.message : String(error)}). Fix the control harness directory and retry. ` +
+          COLLABORATION_LOCK_HEADER,
+      ),
+    heldError: (path, owner) => collaborationHeldRefusal(label, path, owner),
+    recoveryError: (recoveryPath, holder) => {
+      const who =
+        holder === null
+          ? "an unreadable recovery slot"
+          : `pid ${String(holder.pid)} on ${holder.host}, started at ${holder.startedAt}`;
+      return new StoreError(
+        "collaboration.cutover-conflict",
+        `Another process is recovering the stale ${label} lock (recovery slot ${recoveryPath}, ${who}). ` +
+          `Wait for it and retry; if that process is gone, confirm no ${label} is running and remove the recovery slot ` +
+          `file, then retry. ${COLLABORATION_LOCK_HEADER}`,
+      );
+    },
+  };
 }
 
-function readLockOwner(path: string): LockOwner | null {
-  let raw: string;
-  try {
-    raw = readFileSync(path, "utf8");
-  } catch {
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-  const record = parsed as Record<string, unknown>;
-  const { pid, host, startedAt, token } = record;
-  if (typeof pid !== "number" || !Number.isFinite(pid) || !Number.isInteger(pid) || pid < 1) return null;
-  if (typeof host !== "string" || host === "" || typeof startedAt !== "string" || startedAt === "" || typeof token !== "string" || token === "") {
-    return null;
-  }
-  return { pid, host, startedAt, token };
-}
-
-function lockProcessIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as { code?: string }).code === "EPERM";
-  }
-}
-
-function lockCreateRefusal(label: string, path: string, error: unknown): StoreError {
-  return new StoreError(
-    "collaboration.cutover-conflict",
-    `The ${label} lock at ${path} could not be created ` +
-      `(${error instanceof Error ? error.message : String(error)}). Fix the control harness directory and retry. ` +
-      `Nothing was inspected, claimed, fenced or published.`,
-  );
-}
-
-function lockHeldRefusal(label: string, path: string, owner: LockOwner | null): StoreError {
-  const header = "Nothing was inspected, claimed, fenced or published.";
+function collaborationHeldRefusal(label: string, path: string, owner: FileLockOwner | null): StoreError {
   if (owner === null) {
     return new StoreError(
       "collaboration.cutover-conflict",
       `The ${label} lock at ${path} is unreadable or malformed. Confirm that no ${label} process is running ` +
-        `on any host that shares this harness, remove that file, and retry. ${header}`,
+        `on any host that shares this harness, remove that file, and retry. ${COLLABORATION_LOCK_HEADER}`,
     );
   }
   if (owner.host === hostname()) {
     return new StoreError(
       "collaboration.cutover-conflict",
       `Another ${label} is running on this host (pid ${String(owner.pid)}, started at ${owner.startedAt}) ` +
-        `and holds ${path}. Wait for it to finish; a stuck run must be stopped before retrying. ${header}`,
+        `and holds ${path}. Wait for it to finish; a stuck run must be stopped before retrying. ${COLLABORATION_LOCK_HEADER}`,
     );
   }
   return new StoreError(
     "collaboration.cutover-conflict",
     `The ${label} lock at ${path} is held on host ${owner.host} (pid ${String(owner.pid)}, started at ` +
       `${owner.startedAt}), which cannot be probed from here. Confirm that the ${label} is not running on that host, ` +
-      `remove the lock file only then, and retry. ${header}`,
+      `remove the lock file only then, and retry. ${COLLABORATION_LOCK_HEADER}`,
   );
-}
-
-function lockRecoveryRefusal(label: string, recoveryPath: string, holder: LockOwner | null): StoreError {
-  const who =
-    holder === null
-      ? "an unreadable recovery slot"
-      : `pid ${String(holder.pid)} on ${holder.host}, started at ${holder.startedAt}`;
-  return new StoreError(
-    "collaboration.cutover-conflict",
-    `Another process is recovering the stale ${label} lock (recovery slot ${recoveryPath}, ${who}). ` +
-      `Wait for it and retry; if that process is gone, confirm no ${label} is running and remove the recovery slot ` +
-      `file, then retry. Nothing was inspected, claimed, fenced or published.`,
-  );
-}
-
-function releaseLockFile(path: string, token: string): void {
-  try {
-    const held = readLockOwner(path);
-    if (held !== null && held.token === token) unlinkSync(path);
-  } catch {
-  }
-}
-
-function recoverStaleLockFile(
-  label: string,
-  path: string,
-  recoveryPath: string,
-  staleOwner: LockOwner,
-  attemptToken: string,
-): boolean {
-  const recoveryOwner: LockOwner = {
-    pid: process.pid,
-    host: hostname(),
-    startedAt: new Date().toISOString(),
-    token: `${attemptToken}:recover:${randomUUID()}`,
-  };
-  try {
-    writeFileSync(recoveryPath, `${JSON.stringify(recoveryOwner)}\n`, { flag: "wx", mode: 0o600 });
-  } catch (error) {
-    if ((error as { code?: string }).code === "EEXIST") return false;
-    throw lockCreateRefusal(label, recoveryPath, error);
-  }
-  try {
-    const current = readLockOwner(path);
-    if (current === null) return true;
-    if (current.token !== staleOwner.token) return true;
-    unlinkSync(path);
-    return true;
-  } finally {
-    releaseLockFile(recoveryPath, recoveryOwner.token);
-  }
-}
-
-function acquireLockFile(label: string, path: string, recoveryPath: string, owner: LockOwner): void {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      writeFileSync(path, `${JSON.stringify(owner)}\n`, { flag: "wx", mode: 0o600 });
-      return;
-    } catch (error) {
-      if ((error as { code?: string }).code !== "EEXIST") throw lockCreateRefusal(label, path, error);
-    }
-    const held = readLockOwner(path);
-    if (held === null) throw lockHeldRefusal(label, path, null);
-    const stale = held.host === owner.host && !lockProcessIsAlive(held.pid);
-    if (!stale || attempt >= STALE_LOCK_ATTEMPTS) throw lockHeldRefusal(label, path, held);
-    if (!recoverStaleLockFile(label, path, recoveryPath, held, owner.token)) {
-      throw lockRecoveryRefusal(label, recoveryPath, readLockOwner(recoveryPath));
-    }
-  }
 }
 
 /** Exclusive file-lock primitive keyed by explicit path with stale-lock recovery. */
@@ -4999,18 +4907,7 @@ export async function withCollaborationLockFile<T>(
   label: string,
   work: () => Promise<T>,
 ): Promise<T> {
-  const owner: LockOwner = {
-    pid: process.pid,
-    host: hostname(),
-    startedAt: new Date().toISOString(),
-    token: randomUUID(),
-  };
-  acquireLockFile(label, path, lockRecoveryPath(path), owner);
-  try {
-    return await work();
-  } finally {
-    releaseLockFile(path, owner.token);
-  }
+  return withFileLock(path, collaborationLockOptions(label), work);
 }
 
 /** Single monotonic collaboration revision advance inside an accepted write transaction. */

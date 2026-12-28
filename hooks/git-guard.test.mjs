@@ -369,6 +369,26 @@ describe("git-guard default branch commit", () => {
     }
   }
 
+  test("propagates every possible cwd into nested shell, eval, and env -S checks", () => {
+    withBypassRepos(({ featureRepo, invokeAt, assertDeny3Key }) => {
+      assertDeny3Key(invokeAt(featureRepo, "cd ../main || cd ../feature-2 && bash -c 'git commit -m x'"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "cd ../main || cd ../feature-2 && eval 'git commit -m x'"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "cd ../main || cd ../feature-2 && env -S 'git commit -m x'"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "cd ../main || cd ../feature-2 && env --split-string='git commit -m x'"), "default protected branch");
+      expect(invokeAt(featureRepo, "cd ../feature-2 || cd ../feature && bash -c 'git commit -m x'")).toEqual({});
+    });
+  });
+
+  test("evaluates command substitutions with the environment and cwd at their own position", () => {
+    withBypassRepos(({ featureRepo, invokeAt, assertDeny3Key }) => {
+      assertDeny3Key(invokeAt(featureRepo, 'echo "$(pnpm publish)"; export MSTAR_ALLOW_PUBLISH=1'), "MSTAR_ALLOW_PUBLISH=1");
+      expect(invokeAt(featureRepo, 'export MSTAR_ALLOW_PUBLISH=1; echo "$(pnpm publish)"')).toEqual({});
+      assertDeny3Key(invokeAt(featureRepo, 'cd ../main && echo "$(git commit -m x)"'), "default protected branch");
+      expect(invokeAt(featureRepo, 'cd ../feature-2 && echo "$(git commit -m x)"')).toEqual({});
+      expect(invokeAt(featureRepo, 'echo "$(git commit -m x)"; cd ../main')).toEqual({});
+    });
+  });
+
   test("blocks ambient process.env.GIT_DIR / GIT_WORK_TREE bypasses while honoring explicit clears and opt-outs", () => {
     withBypassRepos(({ featureRepo, featureRepo2, mainRepo, missing, invokeAt, assertDeny3Key }) => {
       assertDeny3Key(
@@ -766,6 +786,112 @@ describe("git-guard multi-segment and quoting", () => {
     "git status >&2",
   ])("does not false-trigger on quoted text or comments: %s", (command) => {
     expect(runGuard(command, { branch: "feat/demo" })).toEqual({});
+  });
+});
+
+describe("git-guard wrappers, recursive commands, substitutions, and publish managers", () => {
+  test.each([
+    "env -S 'git push --force origin main'",
+    "env --split-string='git push --force origin main'",
+    "env -S'git push --force origin main'",
+    'env -S"git push --force origin main"',
+    "env -iS 'git push --force origin main'",
+    "env -S 'git status; git push --force origin main'",
+    "env -S 'git status && git reset --hard'",
+    "env --split-string='git status; npm publish'",
+    "stdbuf --output L git push --force origin main",
+    "stdbuf --input L git reset --hard",
+    "stdbuf --error L git reset --hard",
+    "eval \"git push --force\"",
+    "exec git push --force origin main",
+    "nohup git reset --hard",
+    "timeout 5 git reset --hard",
+    "timeout -s SIGTERM 5 git reset --hard",
+    "nice -n 10 git reset --hard",
+    "nice -10 git reset --hard",
+    "nice --10 git reset --hard",
+    "stdbuf -oL git reset --hard",
+    "\"$(git push --force)\"",
+    "`git push --force`",
+  ])("denies wrapped, nested, or substituted command %s", (command) => {
+    expectDenied(command);
+  });
+
+  test.each([
+    "sh -c 'git push --force origin main'",
+    "bash -c 'git push --force origin main'",
+    "zsh -c 'git push --force origin main'",
+    "bash --login -c 'git push --force origin main'",
+    "bash --norc -c 'git reset --hard'",
+    "bash --noprofile -c 'git push --force origin main'",
+  ])("denies shell -c nested command %s", (command) => {
+    expectDenied(command);
+  });
+
+  test.each([
+    "sh -c'git push --force origin main'",
+    "bash -c'git push --force origin main'",
+    "zsh -c'git push --force origin main'",
+    "bash -lc'git push --force origin main'",
+    "bash -lc 'git push --force origin main'",
+    "bash -o errexit -c 'git push --force origin main'",
+  ])("denies attached shell -c nested command %s", (command) => {
+    expectDenied(command);
+  });
+
+  test("preserves env prefix escapes across env -S expansion", () => {
+    expect(runGuard("MSTAR_ALLOW_PUBLISH=1 env -S 'pnpm publish'", { gitInit: false })).toEqual({});
+  });
+
+  test("denies sh -c commit on default branch", () => {
+    expectDenied("sh -c 'git commit -m x'", ["MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1"], { withCommit: true });
+  });
+
+  test.each([
+    "bash -c 'pnpm publish'",
+    "sh -c 'yarn publish'",
+    "zsh -c 'yarn npm publish'",
+  ])("denies nested package publish %s", (command) => {
+    expectDenied(command, ["MSTAR_ALLOW_PUBLISH=1", "MSTAR_BRANCH_GUARD=off"], { gitInit: false });
+  });
+
+  test.each([
+    "pnpm publish",
+    "pnpm --filter @mstar-harness/cli publish",
+    "yarn publish",
+    "yarn --cwd packages/cli publish",
+    "yarn npm publish",
+  ])("denies package publish via %s with recovery text", (command) => {
+    expectDenied(command, ["MSTAR_ALLOW_PUBLISH=1", "MSTAR_BRANCH_GUARD=off"], { gitInit: false });
+  });
+
+  test.each([
+    'echo "git push --force"',
+    "git push origin main",
+    "MSTAR_ALLOW_PUBLISH=1 pnpm publish",
+    "MSTAR_ALLOW_PUBLISH=1 yarn npm publish",
+    "echo '$(git push --force)'",
+    "echo '`git push --force`'",
+    'echo "\\$(git push --force)"',
+    "# $(git push --force)",
+    "echo ok # `git push --force`",
+    "echo ok # $(git reset --hard)",
+    "env -S 'git status'",
+    "bash -lc 'git status'",
+    "bash --norc -c 'git status'",
+    "bash -o errexit -c 'git status'",
+    "echo ok | git status",
+    "timeout 5 git status",
+    "MSTAR_ALLOW_DESTRUCTIVE_GIT=1 timeout 5 git reset --hard",
+    "MSTAR_ALLOW_DESTRUCTIVE_GIT=1 nice -n 10 git reset --hard",
+    "nice -n 10 git push origin main",
+    "nice git status",
+  ])("allows safe command or literal text %s", (command) => {
+    expect(runGuard(command, { gitInit: false })).toEqual({});
+  });
+
+  test("propagates publish escape into nested shell commands", () => {
+    expect(runGuard("MSTAR_ALLOW_PUBLISH=1 bash -c 'pnpm publish'", { gitInit: false })).toEqual({});
   });
 });
 

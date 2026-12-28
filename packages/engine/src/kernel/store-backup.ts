@@ -302,7 +302,18 @@ export async function inspectBackupCopy(backupPath: string): Promise<BackupInspe
   }
 }
 
+function assertSafeBackupLabel(label: string): void {
+  if (label === "" || label === "." || label === ".." || !/^[A-Za-z0-9._-]+$/.test(label)) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `invalid backup label ${JSON.stringify(label)}: --label must be a single path segment; ` +
+        `pass --out <path> to choose a different target instead.`,
+    );
+  }
+}
+
 function defaultBackupPath(context: StoreContext, meta: LiveStoreMeta, label?: string): string {
+  if (label !== undefined) assertSafeBackupLabel(label);
   const name = label === undefined ? `${meta.storeId.slice(0, 8)}-e${meta.epoch}-r${meta.revision}.db` : `${label}.db`;
   return join(dirname(storeDbPath(context)), "archived", "store-migration", "backups", name);
 }
@@ -312,6 +323,7 @@ export async function takeVerifiedBackup(
   context: StoreContext,
   options: { out?: string; label?: string; reuseMatchingIdentity: boolean },
 ): Promise<BackupReceipt> {
+  if (options.out === undefined && options.label !== undefined) assertSafeBackupLabel(options.label);
   const dbPath = storeDbPath(context);
   const handle = await openStore(context, "write");
   try {

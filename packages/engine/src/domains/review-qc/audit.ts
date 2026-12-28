@@ -21,6 +21,7 @@ import type { GateResult, ValidationResult } from "../../kernel/core.js";
 import { resolveReviewRunDir, type ReviewRunLevel } from "../../kernel/path.js";
 import {
   CI_IAC_LEAK_SHAPES,
+  CONTEXT_MATCH_PATTERNS,
   NEVER_COMMIT_FILENAMES,
   VALUE_PATTERNS,
   WHOLE_MATCH_PATTERNS,
@@ -111,6 +112,34 @@ const SAFE_PLACEHOLDER_SHAPES: readonly RegExp[] = [
 /** see skills/mstar-audit/SKILL.md - Placeholder literals explicitly listed as safe in security-review.md §6. */
 const SAFE_PLACEHOLDER_VALUES = ["your-api-key-here", "<your_api_key>", "<your-api-key>"] as const;
 
+/** see skills/mstar-audit/SKILL.md - placeholder spans recognized inside a context-anchored credential match. */
+const CONTEXT_PLACEHOLDER_RE = /\$\{\{[^}]*\}\}|\$\{[A-Za-z_][A-Za-z0-9_]*\}/g;
+// see packages/engine/src/kernel/redaction.ts - whitespace-free sentinel used only to let context patterns span recognized placeholders.
+const CONTEXT_PLACEHOLDER_SENTINEL = "${{P}}";
+/** see skills/mstar-audit/SKILL.md - separators allowed alongside placeholders in an all-placeholder credential. */
+const CONTEXT_SEPARATOR_ONLY_RE = /^[\s:;,./"'()[\]{}]*$/;
+
+/** see skills/mstar-audit/SKILL.md - a context match is exempt when every non-placeholder character is a separator. */
+function isPlaceholderOnlySpan(value: string): boolean {
+  let withoutPlaceholders = value.replace(CONTEXT_PLACEHOLDER_RE, "");
+  for (const valueShape of SAFE_PLACEHOLDER_VALUES) {
+    withoutPlaceholders = withoutPlaceholders.replace(new RegExp(valueShape.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "");
+  }
+  for (const shape of SAFE_PLACEHOLDER_SHAPES) {
+    withoutPlaceholders = withoutPlaceholders.replace(new RegExp(shape.source, "g"), "");
+  }
+  return withoutPlaceholders !== value && CONTEXT_SEPARATOR_ONLY_RE.test(withoutPlaceholders);
+}
+
+/** see skills/mstar-audit/SKILL.md - URL userinfo is exempt when its password component after the first `:` (or its whole username-only value) is placeholder-only; bearer headers keep the whole-value rule. */
+function isPlaceholderOnlyCredential(type: string, value: string): boolean {
+  if (type === "url-userinfo") {
+    const colon = value.indexOf(":");
+    if (colon !== -1) return isPlaceholderOnlySpan(value.slice(colon + 1));
+  }
+  return isPlaceholderOnlySpan(value);
+}
+
 /** see skills/mstar-audit/SKILL.md
  * Mask every safe-placeholder occurrence in `line` with spaces before
  * pattern evaluation: only the placeholder span itself is exempted, so a
@@ -153,8 +182,9 @@ function maskSafePlaceholders(line: string): string {
  * Read-only per-line secret scan over the given files. Report-only by
  * design — it never redacts, never writes, and its findings carry
  * `file:line` + credential type only (Hard Rule 4). Patterns come from the
- * D-2 SSOT tables above (`WHOLE_MATCH_PATTERNS`, `VALUE_PATTERNS`) plus the
- * never-commit filename list (`NEVER_COMMIT_FILENAMES`) and CI/IaC leak
+ * D-2 SSOT tables above (`WHOLE_MATCH_PATTERNS`, `CONTEXT_MATCH_PATTERNS`,
+ * `VALUE_PATTERNS`) plus the never-commit filename list
+ * (`NEVER_COMMIT_FILENAMES`) and CI/IaC leak
  * shapes (`CI_IAC_LEAK_SHAPES`). Safe-placeholder spans are masked before
  * pattern evaluation (only the span — a key beside it still fires). Files
  * that cannot be read are counted in `unreadableFiles` instead of being
@@ -254,14 +284,22 @@ export function scanSecrets(files: readonly string[]): ScanSecretsResult {
       findings.push({ file, line: lineNo, type: "actions-plaintext-env" });
     }
     for (let i = 0; i < lines.length; i++) {
-  // see skills/mstar-audit/SKILL.md - the safe-placeholder vocab masks only ITS OWN span —
+      const rawLine = lines[i] ?? "";
+ // see skills/mstar-audit/SKILL.md - the safe-placeholder vocab masks only ITS OWN span —
  // the rest of the line stays live for pattern evaluation, so a real
  // key beside a `process.env.X` reference is still reported.
-      const line = maskSafePlaceholders(lines[i] ?? "");
+      const line = maskSafePlaceholders(rawLine);
  // see skills/mstar-audit/SKILL.md - str.match never leaks lastIndex between calls; the VALUE_PATTERNS
  // exec below resets it explicitly because /g exec advances it.
       for (const pattern of WHOLE_MATCH_PATTERNS) {
         if (line.match(pattern.re) !== null) findings.push({ file, line: i + 1, type: pattern.type });
+      }
+      // see packages/engine/src/kernel/redaction.ts - context patterns run on the raw line so a placeholder beside a literal credential cannot mask the literal; placeholders are normalized to a whitespace-free sentinel so matches can span spaced ${{ ... }}.
+      const contextLine = rawLine.replace(CONTEXT_PLACEHOLDER_RE, CONTEXT_PLACEHOLDER_SENTINEL);
+      for (const pattern of CONTEXT_MATCH_PATTERNS) {
+        if ([...contextLine.matchAll(pattern.re)].some((match) => !isPlaceholderOnlyCredential(pattern.type, match[0]))) {
+          findings.push({ file, line: i + 1, type: pattern.type });
+        }
       }
       for (const pattern of VALUE_PATTERNS) {
         const match = pattern.re.exec(line);

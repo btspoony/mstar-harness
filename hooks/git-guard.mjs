@@ -147,13 +147,10 @@ var AMBIENT_MSTAR_ENV_KEYS = [
   "MSTAR_BRANCH_GUARD"
 ];
 var ENV_VALUE_OPTS = new Set([
-  "-S",
-  "--split-string",
   "--block-signal",
   "--default-signal",
   "--ignore-signal"
 ]);
-var ENV_SHORT_VALUE_OPTS = new Set(["S"]);
 var GH_API_VALUE_OPTS = new Set([
   "-H",
   "--header",
@@ -174,6 +171,39 @@ var GH_API_VALUE_OPTS = new Set([
 var GH_API_SHORT_VALUE_OPTS = new Set(["H", "f", "F", "q", "t", "p"]);
 var GH_LEADING_VALUE_OPTS = new Set(["-R", "--repo", ...GH_API_VALUE_OPTS]);
 var GH_LEADING_SHORT_VALUE_OPTS = new Set(["R", ...GH_API_SHORT_VALUE_OPTS]);
+var PNPM_VALUE_OPTS = new Set([
+  "-C",
+  "--dir",
+  "-F",
+  "--filter",
+  "--workspace-concurrency",
+  "--reporter",
+  "--registry",
+  "--tag",
+  "--access",
+  "--otp",
+  "--userconfig",
+  "--cache",
+  "--loglevel"
+]);
+var YARN_VALUE_OPTS = new Set([
+  "--cwd",
+  "--registry",
+  "--tag",
+  "--access",
+  "--otp",
+  "--userconfig",
+  "--cache",
+  "--loglevel"
+]);
+var SHELL_PROGS = { sh: true, bash: true, zsh: true };
+var WRAPPER_PROGS = {
+  exec: true,
+  nohup: true,
+  timeout: true,
+  nice: true,
+  stdbuf: true
+};
 var NPM_VALUE_OPTS = new Set([
   "-C",
   "--prefix",
@@ -278,6 +308,91 @@ function parseStackBuiltinArgs(args) {
   }
   return { noCd, target, hasIndex };
 }
+function extractCommandSubstitutions(command) {
+  const found = [];
+  let quote = null;
+  for (let i = 0;i < command.length; i += 1) {
+    const ch = command[i];
+    if (quote === "'") {
+      if (ch === "'")
+        quote = null;
+      continue;
+    }
+    if (ch === "\\") {
+      i += 1;
+      continue;
+    }
+    if (ch === "'" && quote !== '"') {
+      quote = "'";
+      continue;
+    }
+    if (ch === '"') {
+      quote = quote === '"' ? null : '"';
+      continue;
+    }
+    if (quote === null && ch === "#" && (i === 0 || /[\s;|&(){}]/.test(command[i - 1]))) {
+      while (i + 1 < command.length && command[i + 1] !== `
+`)
+        i += 1;
+      continue;
+    }
+    if (ch === "`") {
+      let buffer = "";
+      let j = i + 1;
+      for (;j < command.length; j += 1) {
+        const c = command[j];
+        if (c === "\\" && j + 1 < command.length) {
+          const next = command[j + 1];
+          buffer += next === "`" || next === "$" || next === "\\" ? next : c + next;
+          j += 1;
+          continue;
+        }
+        if (c === "`")
+          break;
+        buffer += c;
+      }
+      found.push({ index: i, inner: buffer });
+      i = j;
+      continue;
+    }
+    if (ch === "$" && command[i + 1] === "(") {
+      let j = i + 2;
+      let depth = 1;
+      let innerQuote = null;
+      for (;j < command.length && depth > 0; j += 1) {
+        const c = command[j];
+        if (innerQuote === "'") {
+          if (c === "'")
+            innerQuote = null;
+          continue;
+        }
+        if (c === "\\") {
+          j += 1;
+          continue;
+        }
+        if (innerQuote === '"') {
+          if (c === '"')
+            innerQuote = null;
+          continue;
+        }
+        if (c === "'" || c === '"') {
+          innerQuote = c;
+          continue;
+        }
+        if (c === "(")
+          depth += 1;
+        else if (c === ")")
+          depth -= 1;
+      }
+      if (depth === 0)
+        found.push({ index: i, inner: command.slice(i + 2, j - 1) });
+      else
+        found.push({ index: i, inner: command.slice(i + 2) });
+      i = j - 1;
+    }
+  }
+  return found;
+}
 function splitShellSegments(command) {
   const events = [];
   let tokens = [];
@@ -285,6 +400,11 @@ function splitShellSegments(command) {
   let quote = null;
   let hasToken = false;
   let inMagicPathspec = false;
+  let segStart = -1;
+  const markSegmentStart = (index) => {
+    if (segStart < 0)
+      segStart = index;
+  };
   const flushToken = () => {
     if (hasToken) {
       tokens.push(current);
@@ -296,9 +416,10 @@ function splitShellSegments(command) {
   const flushSegment = () => {
     flushToken();
     if (tokens.length > 0) {
-      events.push({ kind: "segment", tokens });
+      events.push({ kind: "segment", tokens, offset: segStart < 0 ? 0 : segStart });
       tokens = [];
     }
+    segStart = -1;
   };
   const flushSep = (sep) => {
     flushSegment();
@@ -353,6 +474,7 @@ function splitShellSegments(command) {
       continue;
     }
     if (ch === "'" || ch === '"') {
+      markSegmentStart(i);
       quote = ch;
       hasToken = true;
       continue;
@@ -408,6 +530,7 @@ function splitShellSegments(command) {
       flushToken();
       continue;
     }
+    markSegmentStart(i);
     current += ch;
     hasToken = true;
   }
@@ -478,18 +601,20 @@ function resolveCdTarget(entries, args, env) {
   }
   return dedupCwds(next);
 }
-function parseSegments(command, initialCwd) {
+function parseSegments(command, initialCwds, inheritedEnv) {
   const parsed = [];
-  const initialEntry = { resolved: path.resolve(initialCwd), prev: null, explicit: false };
+  const initialEntries = typeof initialCwds === "string" ? [{ resolved: path.resolve(initialCwds), prev: null, explicit: false }] : dedupCwds(initialCwds.map((entry) => ({ ...entry })));
+  const initialEnv = inheritedEnv ? new Map(inheritedEnv) : createInitialShellEnv();
   let frame = {
-    cwds: [initialEntry],
-    preChain: [initialEntry],
+    cwds: initialEntries,
+    preChain: initialEntries,
     orCarry: [],
     dirStack: [],
     preDirStack: [],
-    shellEnv: createInitialShellEnv()
+    shellEnv: new Map(initialEnv)
   };
   const stack = [];
+  const snapshots = [];
   for (const event of splitShellSegments(command)) {
     if (event.kind === "subshell-open") {
       stack.push({
@@ -524,6 +649,11 @@ function parseSegments(command, initialCwd) {
       continue;
     }
     const tokens = event.tokens;
+    snapshots.push({
+      offset: event.offset,
+      cwds: dedupCwds([...frame.cwds, ...frame.orCarry]).map((entry) => ({ ...entry })),
+      env: new Map(frame.shellEnv)
+    });
     const curEnv = new Map(frame.shellEnv);
     let i = 0;
     while (i < tokens.length && (tokens[i] === "{" || tokens[i] === "}")) {
@@ -578,6 +708,16 @@ function parseSegments(command, initialCwd) {
       if (name === "env") {
         envUsed = true;
         i += 1;
+        let expandedSplit = false;
+        const expandEnvSplit = (value, consumed) => {
+          const quoteRest = (token) => `'${token.replace(/'/g, `'\\''`)}'`;
+          const rest = tokens.slice(i + consumed).map(quoteRest);
+          const inner = [value, ...rest].filter((part) => part !== "").join(" ");
+          const baseCwds = dedupCwds([...frame.cwds, ...frame.orCarry]);
+          const nestedCwds = envChdirs.length > 0 ? applyDirOverrides(baseCwds, envChdirs) : baseCwds;
+          parsed.push(...parseSegments(inner, nestedCwds, curEnv));
+          expandedSplit = true;
+        };
         while (i < tokens.length && tokens[i].startsWith("-")) {
           const opt = tokens[i];
           if (opt === "--") {
@@ -612,6 +752,14 @@ function parseSegments(command, initialCwd) {
             i += 1;
             continue;
           }
+          if (opt === "-S" || opt === "--split-string") {
+            expandEnvSplit(tokens[i + 1] ?? "", 2);
+            break;
+          }
+          if (opt.startsWith("--split-string=")) {
+            expandEnvSplit(opt.slice("--split-string=".length), 1);
+            break;
+          }
           if (ENV_VALUE_OPTS.has(opt)) {
             i += 2;
             continue;
@@ -640,16 +788,25 @@ function parseSegments(command, initialCwd) {
                   i += 1;
                 }
                 break;
-              } else if (ENV_SHORT_VALUE_OPTS.has(ch)) {
-                if (k + 1 === opt.length)
-                  i += 1;
+              } else if (ch === "S") {
+                const rest = opt.slice(k + 1);
+                if (rest)
+                  expandEnvSplit(rest, 1);
+                else
+                  expandEnvSplit(tokens[i + 1] ?? "", 2);
                 break;
               }
             }
+            if (expandedSplit)
+              break;
             i += 1;
             continue;
           }
           i += 1;
+        }
+        if (expandedSplit) {
+          i = tokens.length;
+          continue;
         }
         while (i < tokens.length) {
           const match = ENV_ASSIGN_RE.exec(tokens[i]);
@@ -678,6 +835,10 @@ function parseSegments(command, initialCwd) {
         if (lookupOnly)
           break;
         i = j;
+        continue;
+      }
+      if (WRAPPER_PROGS[name]) {
+        i = skipWrapperArgs(name, tokens, i + 1);
         continue;
       }
       break;
@@ -738,15 +899,143 @@ function parseSegments(command, initialCwd) {
     if (env.MSTAR_BRANCH_GUARD === "off")
       continue;
     const baseCwds = dedupCwds([...frame.cwds, ...frame.orCarry]);
+    const cwds = envChdirs.length > 0 ? applyDirOverrides(baseCwds, envChdirs) : baseCwds;
+    if (SHELL_PROGS[prog]) {
+      const nested = extractShellCCommand(tokens.slice(i));
+      if (nested !== null) {
+        parsed.push(...parseSegments(nested, cwds, curEnv));
+      }
+      continue;
+    }
+    if (prog === "eval") {
+      const args = tokens.slice(i + 1);
+      if (args[0] === "--")
+        args.shift();
+      const inner = args.join(" ");
+      if (inner.trim()) {
+        parsed.push(...parseSegments(inner, cwds, curEnv));
+      }
+      continue;
+    }
     parsed.push({
       env,
       envEntries: curEnv,
       prog,
       argv: tokens.slice(i),
-      cwds: envChdirs.length > 0 ? applyDirOverrides(baseCwds, envChdirs) : baseCwds
+      cwds
     });
   }
+  const snapshotAt = (index) => {
+    let chosen = null;
+    for (const snapshot of snapshots) {
+      if (snapshot.offset <= index)
+        chosen = snapshot;
+    }
+    return chosen ?? { cwds: initialEntries, env: initialEnv };
+  };
+  for (const substitution of extractCommandSubstitutions(command)) {
+    if (!substitution.inner.trim())
+      continue;
+    const snapshot = snapshotAt(substitution.index);
+    parsed.push(...parseSegments(substitution.inner, snapshot.cwds, snapshot.env));
+  }
   return parsed;
+}
+function skipWrapperArgs(prog, tokens, start) {
+  let i = start;
+  while (i < tokens.length && tokens[i].startsWith("-")) {
+    const opt = tokens[i];
+    if (opt === "--")
+      return i + 1;
+    if (prog === "exec") {
+      if (opt === "-a") {
+        i += 2;
+        continue;
+      }
+      if (!/^-[cl]+$/.test(opt))
+        return i;
+      i += 1;
+      continue;
+    }
+    if (prog === "timeout") {
+      if (opt === "-s" || opt === "--signal" || opt === "-k" || opt === "--kill-after") {
+        i += 2;
+        continue;
+      }
+      if (opt.startsWith("--signal=") || opt.startsWith("--kill-after=") || /^-s.+|^-k.+/.test(opt)) {
+        i += 1;
+        continue;
+      }
+      if (opt === "--preserve-status" || opt === "--foreground" || opt === "-v" || opt === "--verbose") {
+        i += 1;
+        continue;
+      }
+      return i;
+    }
+    if (prog === "nice") {
+      if (opt === "-n" || opt === "--adjustment") {
+        i += 2;
+        continue;
+      }
+      if (/^-\d+$/.test(opt) || /^--\d+$/.test(opt)) {
+        i += 1;
+        continue;
+      }
+      if (opt.startsWith("-n") || opt.startsWith("--adjustment=")) {
+        i += 1;
+        continue;
+      }
+      return i;
+    }
+    if (prog === "stdbuf") {
+      if (opt === "-i" || opt === "-o" || opt === "-e" || opt === "--input" || opt === "--output" || opt === "--error") {
+        i += 2;
+        continue;
+      }
+      if (/^--(input|output|error)=/.test(opt) || /^-(i|o|e).+/.test(opt)) {
+        i += 1;
+        continue;
+      }
+      return i;
+    }
+    return i;
+  }
+  if (prog === "timeout" && i < tokens.length)
+    i += 1;
+  return i;
+}
+function extractShellCCommand(argv) {
+  for (let i = 1;i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === "--")
+      return null;
+    if (token === "-c" || token === "--command") {
+      return argv[i + 1] ?? null;
+    }
+    if (token === "-o" || token === "+o" || token === "-O" || token === "+O" || token === "--rcfile" || token === "--init-file") {
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("--"))
+      continue;
+    if (/^[+-]/.test(token) && token.length > 1) {
+      const body = token.slice(1);
+      const cIndex = body.indexOf("c");
+      if (cIndex !== -1) {
+        const rest = body.slice(cIndex + 1);
+        if (rest === "")
+          return argv[i + 1] ?? null;
+        if (/^[A-Za-z]+$/.test(rest) && i + 1 < argv.length)
+          return argv[i + 1] ?? null;
+        return rest;
+      }
+      if (/[oO]$/.test(body))
+        i += 1;
+      continue;
+    }
+    return null;
+  }
+  return null;
 }
 function analyzeGitSegment(segment) {
   const tokens = segment.argv;
@@ -1184,9 +1473,9 @@ function inspectGhMerge(segment) {
   return null;
 }
 function inspectPublish(segment) {
-  const valueOpts = segment.prog === "npm" ? NPM_VALUE_OPTS : BUN_VALUE_OPTS;
+  const valueOpts = segment.prog === "npm" ? NPM_VALUE_OPTS : segment.prog === "pnpm" ? PNPM_VALUE_OPTS : segment.prog === "yarn" ? YARN_VALUE_OPTS : BUN_VALUE_OPTS;
   const args = segment.argv.slice(1);
-  let sub = null;
+  const positionals = [];
   for (let i = 0;i < args.length; i += 1) {
     const token = args[i];
     if (token === "--")
@@ -1197,9 +1486,9 @@ function inspectPublish(segment) {
     }
     if (token.startsWith("-"))
       continue;
-    sub = token;
-    break;
+    positionals.push(token);
   }
+  const sub = segment.prog === "yarn" && positionals[0] === "npm" ? positionals[1] ?? null : positionals[0] ?? null;
   if (sub === "publish") {
     return `Morning Star publish guard (mstar-branch-worktree): direct package publishing via \`${segment.prog} publish\` is blocked because the release workflow owns publishing. ` + "Safe alternative: preview package contents with `npm pack --dry-run` or prepare a release through the release workflow. " + "If intentionally authorized, re-run with MSTAR_ALLOW_PUBLISH=1 " + "(in the session environment or prefixed to the command: MSTAR_ALLOW_PUBLISH=1 <command>), " + "or disable this guard with MSTAR_BRANCH_GUARD=off.";
   }
@@ -1333,7 +1622,7 @@ try {
         if (mergeReason)
           deny(mergeReason);
       }
-    } else if (segment.prog === "npm" || segment.prog === "bun") {
+    } else if (segment.prog === "npm" || segment.prog === "bun" || segment.prog === "pnpm" || segment.prog === "yarn") {
       if (!isEnvEnabled(segment.env, "MSTAR_ALLOW_PUBLISH")) {
         const publishReason = inspectPublish(segment);
         if (publishReason)
