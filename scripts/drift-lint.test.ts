@@ -1928,12 +1928,12 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
     "skills/mstar-gamma/references/gamma.md": "# gamma\n",
   });
   const nestedCollisionBase = {
-    "skills/mstar-alpha/SKILL.md": "## References\n\n- `references/qc-specialist/report-template.md` - open when writing alpha's QC report.\n",
-    "skills/mstar-alpha/references/qc-specialist/report-template.md": "# alpha qc template\n",
+    "skills/mstar-alpha/SKILL.md": "## References\n\n- `references/reviewer/report-template.md` - open when writing alpha's review report.\n",
+    "skills/mstar-alpha/references/reviewer/report-template.md": "# alpha review template\n",
     "skills/mstar-beta/SKILL.md":
-      "## References\n\n- `references/report-template.md` - open when writing beta's report.\n\n- `references/qc-specialist/report-template.md` - open when writing beta's QC report.\n",
+      "## References\n\n- `references/report-template.md` - open when writing beta's report.\n\n- `references/reviewer/report-template.md` - open when writing beta's review report.\n",
     "skills/mstar-beta/references/report-template.md": "# beta template\n",
-    "skills/mstar-beta/references/qc-specialist/report-template.md": "# beta qc template\n",
+    "skills/mstar-beta/references/reviewer/report-template.md": "# beta review template\n",
   };
 
   const expectPass = (files: Record<string, string>) => expect(failing(files)).toEqual([]);
@@ -2111,7 +2111,7 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
 
   test("a nested colliding child needs the owner prefix from another skill", () =>
     expectFailure(
-      gammaWith(nestedCollisionBase, "- `references/qc-specialist/report-template.md` - open when writing gamma's QC report."),
+      gammaWith(nestedCollisionBase, "- `references/reviewer/report-template.md` - open when writing gamma's review report."),
       "skills/mstar-gamma/SKILL.md:5",
       "matches more than one reference file",
     ));
@@ -2120,7 +2120,7 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
     expectPass(
       gammaWith(
         nestedCollisionBase,
-        "- `mstar-alpha/references/qc-specialist/report-template.md` - open when writing gamma's QC report.",
+        "- `mstar-alpha/references/reviewer/report-template.md` - open when writing gamma's review report.",
       ),
     ));
 

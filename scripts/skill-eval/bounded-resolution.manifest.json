@@ -1440,12 +1440,6 @@
       "worktree.verify": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
-      "worktree.qc-alignment": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "review.seats": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
       "lint": {
         "excluded": "no concrete instruction input/output pair authored for this route; explicit unverified disposition"
       },
@@ -1453,9 +1447,6 @@
         "excluded": "deterministic route: an explicit role or request kind resolves exactly one closure, so there is no model-bound interaction to grade; its contract is asserted by packages/cli/test/roles-cli.test.ts and packages/engine/test/drt-startup-contract.test.ts"
       },
       "roles.validate": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "review.validate-qc-report": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
       "review.tally": {

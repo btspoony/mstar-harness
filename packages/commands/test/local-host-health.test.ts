@@ -63,7 +63,7 @@ function writeText(root: string, relative: string, value: string): void {
 }
 
 function writeAgents(root: string, format: "frontmatter" | "plain"): void {
-  for (const agent of ["fullstack-dev", "qc-specialist"]) {
+  for (const agent of ["fullstack-dev", "code-reviewer"]) {
     const body = format === "frontmatter" ? `---\nname: ${agent}\ndescription: test\nmodel: test\n---\n` : `agent: ${agent}`;
     writeText(root, `agents/${agent}.md`, body);
   }

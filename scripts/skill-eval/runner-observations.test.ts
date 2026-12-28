@@ -435,13 +435,13 @@ describe("Task 3: sub-agent call observation (synthetic)", () => {
       shape: { subagentItemTypes: ["subagent_call"], roleArgKey: "role" },
       raw: `${[
         itemLine("i1", { type: "subagent_call", role: "code-reviewer" }),
-        itemLine("i2", { type: "subagent_call", role: "qc-specialist-secondary" }),
+        itemLine("i2", { type: "subagent_call", role: "code-reviewer-secondary" }),
         itemLine("i3", { type: "subagent_call", role: "mstar-dev" }),
         itemLine("i4", { type: "command_execution", command: ["ls"] }),
       ].join("\n")}\n`,
       expected: [
         { line: 1, itemType: "subagent_call", role: "code-reviewer" },
-        { line: 2, itemType: "subagent_call", role: "qc-specialist-secondary" },
+        { line: 2, itemType: "subagent_call", role: "code-reviewer-secondary" },
         { line: 3, itemType: "subagent_call", role: "mstar-dev" },
       ],
     },

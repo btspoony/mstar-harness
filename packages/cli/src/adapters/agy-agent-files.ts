@@ -4,12 +4,14 @@ import { randomUUID } from "node:crypto";
 import {
   AGY_RETIRED_PRODUCT,
   AGY_RETIRED_QA,
+  AGY_RETIRED_QC,
   AGY_RETIRED_QC3,
   inspectRetiredShell,
   unknownRetiredShellNote,
   validateRetiredAgyProductAgent,
   validateRetiredAgyQaAgent,
   validateRetiredAgyQc3Agent,
+  validateRetiredAgyQcAgent,
   type RetiredShell,
 } from "@mstar-harness/commands/lazy";
 
@@ -167,4 +169,8 @@ export function retireAgyQc3Agent(target: string, dryRun: boolean): string[] {
   return retireAgyShell(AGY_RETIRED_QC3, target, dryRun);
 }
 
-export { validateRetiredAgyQaAgent, validateRetiredAgyProductAgent, validateRetiredAgyQc3Agent };
+export function retireAgyQcAgent(target: string, dryRun: boolean): string[] {
+  return retireAgyShell(AGY_RETIRED_QC, target, dryRun);
+}
+
+export { validateRetiredAgyQaAgent, validateRetiredAgyProductAgent, validateRetiredAgyQc3Agent, validateRetiredAgyQcAgent };

@@ -91,7 +91,7 @@ const IMPLEMENT_FIELDS_NO_BUDGET = {
   workingBranch: 'feature/typed-budget',
 } satisfies AssignmentFields
 const REVIEW_SEAT_FIELDS = {
-  executeAs: 'qc-specialist',
+  executeAs: 'code-reviewer',
   delegation: 'forbidden',
   taskCategory: 'logic',
   workingBranch: 'feature/typed-budget',
@@ -99,7 +99,7 @@ const REVIEW_SEAT_FIELDS = {
   returnShape: 'verdict + findings; a clean round returns findings: []',
 } satisfies AssignmentFields
 const REVIEW_SEAT_FIELDS_TEXT = assignment([
-  'execute_as: qc-specialist',
+  'execute_as: code-reviewer',
   'delegation: forbidden',
   'task_category: logic',
   'working_branch: feature/typed-budget',
@@ -193,8 +193,8 @@ describe('beforeDispatch — dispatch gate validation path (same codes as tools/
   })
 
   it('read-only role (verifier) skips branch gate; exec-less hook fails closed terminally', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'qc-specialist' })
-    const adapter = makeAdapter({ config: { dispatchBinding: 'qc-specialist' } })
+    const app = booted = await bootApp({ dispatchBinding: 'code-reviewer' })
+    const adapter = makeAdapter({ config: { dispatchBinding: 'code-reviewer' } })
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(VERIFIER_NO_BRANCH), defaultAllow)
     expect(decision.kind).toBe('deny')
     expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.empty-binding')
@@ -206,8 +206,8 @@ describe('beforeDispatch — dispatch gate validation path (same codes as tools/
   })
 
   it('valid writable Assignment on exec-less hook fails closed (configured binding not inherited)', async () => {
-    booted = await bootApp({ dispatchBinding: 'qc-specialist' })
-    const result = await makeAdapter({ config: { dispatchBinding: 'qc-specialist' } }).beforeDispatch(VALID_WRITABLE)
+    booted = await bootApp({ dispatchBinding: 'code-reviewer' })
+    const result = await makeAdapter({ config: { dispatchBinding: 'code-reviewer' } }).beforeDispatch(VALID_WRITABLE)
     expect(result.violations.map((v) => v.code)).toEqual(['dispatch.anti-recursion.empty-binding'])
     expect(result.hardBlocked).toBe(true)
   })
@@ -251,7 +251,7 @@ describe('beforeDispatch — dispatch gate validation path (same codes as tools/
   it.each([
     ['MAIN_FIELDS', undefined, MAIN_FIELDS, MAIN_FIELDS_TEXT, ['dispatch.default-branch.protected']],
     ['BARE_FIELDS', undefined, BARE_FIELDS, BARE_FIELDS_TEXT, ['assignment.field.execute-as']],
-    ['IMPLEMENT_FIELDS_WITH_BUDGET', 'qc-specialist', IMPLEMENT_FIELDS_WITH_BUDGET, IMPLEMENT_FIELDS_WITH_BUDGET_TEXT, ['dispatch.anti-recursion.empty-binding']],
+    ['IMPLEMENT_FIELDS_WITH_BUDGET', 'code-reviewer', IMPLEMENT_FIELDS_WITH_BUDGET, IMPLEMENT_FIELDS_WITH_BUDGET_TEXT, ['dispatch.anti-recursion.empty-binding']],
     ['REVIEW_SEAT_FIELDS', 'fullstack-dev', REVIEW_SEAT_FIELDS, REVIEW_SEAT_FIELDS_TEXT, ['dispatch.anti-recursion.empty-binding']],
   ] as const)('%s fields→text normalization matches canonical text', async (_label, binding, fields, text, expectedCodes) => {
     booted = await bootApp(binding === undefined ? undefined : { dispatchBinding: binding })
@@ -264,8 +264,8 @@ describe('beforeDispatch — dispatch gate validation path (same codes as tools/
   })
 
   it('missing taskBudget in implement fields still fails the gate', async () => {
-    booted = await bootApp({ dispatchBinding: 'qc-specialist' })
-    const result = await makeAdapter({ config: { dispatchBinding: 'qc-specialist' } }).beforeDispatch(IMPLEMENT_FIELDS_NO_BUDGET)
+    booted = await bootApp({ dispatchBinding: 'code-reviewer' })
+    const result = await makeAdapter({ config: { dispatchBinding: 'code-reviewer' } }).beforeDispatch(IMPLEMENT_FIELDS_NO_BUDGET)
     expect(result.ok).toBe(false)
     expect(result.violations.map((v) => v.code)).toContain('assignment.field.task-budget-missing')
   })
@@ -372,7 +372,7 @@ describe('dispatchGate — ONE resolution per dispatch (see docs/knowledge/archi
     writeFileSync(file, SWAP_V1)
     const firstResolution = readAssignmentSource(`Assignment file: ${file}`, { harnessDir: app.harnessDir })
     expect(firstResolution.ok).toBe(true)
-    writeFileSync(file, SWAP_V1.replace('fullstack-dev', 'qc-specialist').replace('working_branch: feature/dsh-host-adapter\n', ''))
+    writeFileSync(file, SWAP_V1.replace('fullstack-dev', 'code-reviewer').replace('working_branch: feature/dsh-host-adapter\n', ''))
 
     const result = await makeAdapter().dispatchGate(
       `Assignment file: ${file}`,

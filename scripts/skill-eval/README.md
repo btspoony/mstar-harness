@@ -101,7 +101,7 @@ represent it (`subagentItemTypes`) and the item argument carrying the role id
 generic tool invocations are never reclassified as agent calls.
 
 - When the host shape is declared, every matching observation counts toward
-  `subagentCalls`; roles starting with `code-reviewer` or `qc-specialist` also
+  `subagentCalls`; roles starting with `code-reviewer` also
   count toward `reviewCalls`. A declared shape with `roleArgKey: null` keeps
   `reviewCalls` `null` with a reason while still counting `subagentCalls`.
 - An undeclared host keeps both counts `null` with `AGENT_CALLS_REASON`;

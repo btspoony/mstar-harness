@@ -136,7 +136,7 @@ describe("dsh-workflow-scripts fan-out pool bound (behaviour, host-core-count-in
 });
 
 /**
- * The four shipped scripts are Assignment PRODUCERS: every prompt they emit
+ * The three shipped scripts are Assignment PRODUCERS: every prompt they emit
  * reaches a child through the dispatch/role gate, where front matter is the
  * only field contract. Each script is executed here with recording doubles,
  * so the assertion reads the prompt bytes the host would send — not the
@@ -145,18 +145,6 @@ describe("dsh-workflow-scripts fan-out pool bound (behaviour, host-core-count-in
  * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
  */
 const SEAT_SCRIPTS = [
-  {
-    name: "mstar-qc-dual",
-    args: {
-      planId: "20260101-example",
-      planPath: "/tmp/control/.mstar/plans/20260101-example.md",
-      range: "aaaa..bbbb",
-      reviewCwd: "/tmp/feature-worktree",
-      branch: "feature/example",
-      sddDir: "/tmp/control/.mstar/sdd/20260101-example",
-    },
-    roles: ["qc-specialist", "qc-specialist-2"],
-  },
   {
     name: "mstar-audit-fanout",
     args: {

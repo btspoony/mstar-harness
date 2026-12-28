@@ -110,6 +110,8 @@ try {
     ...validators.validateRetiredAgyQaAgent(path.join(target, "qa-engineer.md"), ${JSON.stringify(scope)}),
     ...validators.validateRetiredAgyProductAgent(path.join(target, "product-manager.md"), ${JSON.stringify(scope)}),
     ...validators.validateRetiredAgyQc3Agent(path.join(target, "qc-specialist-3.md"), ${JSON.stringify(scope)}),
+    ...validators.validateRetiredAgyQcAgent(path.join(target, "qc-specialist.md"), ${JSON.stringify(scope)}),
+    ...validators.validateRetiredAgyQcAgent(path.join(target, "qc-specialist-2.md"), ${JSON.stringify(scope)}),
   ];
   console.log(JSON.stringify({ errors }));
 } catch (error) { console.log(JSON.stringify({ failure: error instanceof Error ? error.message : String(error) })); }`
@@ -159,7 +161,7 @@ describe("agy/agents shell corpus", () => {
       expect(fenced).toBe(true);
       const parsed = parseDocumentFrontmatter(frontmatter, fileName);
       expect(parsed).toMatchObject({ name: roleName, subagent: true, mainAgent: false, model: "inherit" });
-      const readOnlySeat = isReadOnlyAssignmentRole(roleName) || ["code-reviewer", "qc-specialist", "qc-specialist-2"].includes(roleName);
+      const readOnlySeat = isReadOnlyAssignmentRole(roleName) || roleName === "code-reviewer";
       expect(parsed.tools).toEqual(readOnlySeat ? ["read_file"] : ["read_file", "write_file", "edit_file", "run_command"]);
       expect(parsed.inheritMcp).toBeUndefined();
       expect(parsed.commandExecutionPolicy).toBeUndefined();
@@ -299,6 +301,22 @@ describe("agy regular agent installation and doctor", () => {
         tag: "QC-3",
         managed: '---\nname: qc-specialist-3\ndescription: "Quality Control Specialist (Reviewer #3) - code review (diff, logic, performance/reliability). Not a test runner."\nsubagent: true\nmainAgent: false\nmodel: inherit\ntools:\n  - read_file\n---\n\nUse the drt skill and act as qc-specialist-3.\n',
         custom: "---\nname: qc-specialist-3\ntools:\n  - read_file\n---\n\nCustom user agent\n",
+        checkBackup: false,
+      },
+      {
+        label: "qc-specialist",
+        fileName: "qc-specialist.md",
+        tag: "QC",
+        managed: '---\nname: qc-specialist\ndescription: "Quality Control Specialist (Reviewer #1) - code review (architecture, contracts, maintainability). Not a test runner."\nsubagent: true\nmainAgent: false\nmodel: inherit\ntools:\n  - read_file\n---\n\nUse the drt skill and act as qc-specialist.\n',
+        custom: "---\nname: qc-specialist\ntools:\n  - read_file\n---\n\nCustom user agent\n",
+        checkBackup: false,
+      },
+      {
+        label: "qc-specialist-2",
+        fileName: "qc-specialist-2.md",
+        tag: "QC",
+        managed: '---\nname: qc-specialist-2\ndescription: "Quality Control Specialist (Reviewer #2) - code review (security, correctness, concurrency, reliability). Not a test runner."\nsubagent: true\nmainAgent: false\nmodel: inherit\ntools:\n  - read_file\n---\n\nUse the drt skill and act as qc-specialist-2.\n',
+        custom: "---\nname: qc-specialist-2\ntools:\n  - read_file\n---\n\nCustom user agent\n",
         checkBackup: false,
       },
     ])(`${scope}: detects and retires managed $label shells and preserves unknown ones`, { timeout: 30_000 }, ({ fileName, tag, managed, custom, checkBackup }) => {

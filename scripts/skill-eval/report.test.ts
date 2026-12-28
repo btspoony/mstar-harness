@@ -406,7 +406,7 @@ describe("Task 3: review and sub-agent call observation", () => {
           item: { id, type: "subagent_call", ...(role === null ? {} : { role }) },
         });
       const scan1 = scanEventStream(`${line("i1", "code-reviewer")}\n${line("i2", "mstar-dev")}\n`, host);
-      const scan2 = scanEventStream(`${line("i3", "qc-specialist-extra")}\n${line("i4", null)}\n`, host);
+      const scan2 = scanEventStream(`${line("i3", "code-reviewer-shadow")}\n${line("i4", null)}\n`, host);
       expect(scan1.agentCallsObserved).toBe(true);
       const result = reportFor(
         ["case-a"],

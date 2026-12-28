@@ -7,7 +7,7 @@ import {
   parseCodexMarketplaceNames,
 } from "@mstar-harness/commands/lazy";
 import { CANONICAL_ROLE_IDS } from "@mstar-harness/engine/kernel";
-import { ensureCodexAgentFile, retireCodexProductAgent, retireCodexQaAgent, retireCodexQc3Agent } from "./codex-agent-files";
+import { ensureCodexAgentFile, retireCodexProductAgent, retireCodexQaAgent, retireCodexQc3Agent, retireCodexQcAgent } from "./codex-agent-files";
 import { fullSkillLevelNote } from "../setup/skill-tiers";
 import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
 import { resolveProjectRoot } from "../utils";
@@ -84,6 +84,8 @@ function ensureAgentFiles(scope: Scope, dryRun: boolean) {
   notes.push(...retireCodexQaAgent(scope === "global" ? globalAgentFilePath("qa-engineer") : projectAgentFilePath("qa-engineer"), dryRun));
   notes.push(...retireCodexProductAgent(scope === "global" ? globalAgentFilePath("product-manager") : projectAgentFilePath("product-manager"), dryRun));
   notes.push(...retireCodexQc3Agent(scope === "global" ? globalAgentFilePath("qc-specialist-3") : projectAgentFilePath("qc-specialist-3"), dryRun));
+  notes.push(...retireCodexQcAgent(scope === "global" ? globalAgentFilePath("qc-specialist") : projectAgentFilePath("qc-specialist"), dryRun));
+  notes.push(...retireCodexQcAgent(scope === "global" ? globalAgentFilePath("qc-specialist-2") : projectAgentFilePath("qc-specialist-2"), dryRun));
   return notes;
 }
 

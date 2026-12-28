@@ -1,12 +1,14 @@
 import {
   CODEX_RETIRED_PRODUCT,
   CODEX_RETIRED_QA,
+  CODEX_RETIRED_QC,
   CODEX_RETIRED_QC3,
   inspectRetiredShell,
   unknownRetiredShellNote,
   validateRetiredCodexProductAgent,
   validateRetiredCodexQaAgent,
   validateRetiredCodexQc3Agent,
+  validateRetiredCodexQcAgent,
   type RetiredShell,
 } from "@mstar-harness/commands/lazy";
 import fs from "node:fs";
@@ -151,4 +153,8 @@ export function retireCodexQc3Agent(target: string, dryRun: boolean): string[] {
   return retireShell(CODEX_RETIRED_QC3, target, dryRun);
 }
 
-export { validateRetiredCodexQaAgent, validateRetiredCodexProductAgent, validateRetiredCodexQc3Agent };
+export function retireCodexQcAgent(target: string, dryRun: boolean): string[] {
+  return retireShell(CODEX_RETIRED_QC, target, dryRun);
+}
+
+export { validateRetiredCodexQaAgent, validateRetiredCodexProductAgent, validateRetiredCodexQc3Agent, validateRetiredCodexQcAgent };
