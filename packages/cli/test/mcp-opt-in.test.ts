@@ -1,8 +1,4 @@
-/**
- * CLI-First opt-in contract: `--with-mcp` / `--mcp-profile` across adapters.
- * Default installs expose 0 MCP tools; only an explicit opt-in writes the host
- * MCP configuration, and the profile tail reaches the launcher.
- */
+// see docs/adr/implemented/architecture/2026-12-29-core-pure-method-and-cli-first.md
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

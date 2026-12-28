@@ -60,12 +60,10 @@ config:
 1. `@deepseek-ai/dsh-base` — the shared dsh core.
 2. `@deepseek-ai/dsh-web-app` — the shipped web app layer (the `web` profile
    template the install targets; absent from a hand-made profile).
-3. This bundle — inserts the `mstar` plugin row (`id: mstar`,
-   `name: @mstar-harness/dsh`) and the `mstar-mcp` MCP client row
-   (`id: mstar-mcp`, `name: @deepseek-ai/dsh-mcp-client`, stdio launch of
-   `npx @mstar-harness/cli mcp`; requires the bridge plugin
-   `@deepseek-ai/dsh-mcp-client` in the profile's dependencies — see the
-   patch header).
+3. This bundle — inserts only the `mstar` plugin row (`id: mstar`,
+   `name: @mstar-harness/dsh`). Default installs expose 0 MCP tools;
+   `mstar init --target dsh --with-mcp` writes the `mstar-mcp` MCP client
+   row into the profile-layer `cordis.patch.yml` (see the patch header).
 4. The profile's own `cordis.patch.yml`, then `$DSH_HOME/cordis.patch.yml`
    (the home-level layer outranks the per-profile layer).
 
@@ -104,10 +102,12 @@ recovery.
 
 ## MCP mount contract
 
-The `mstar-mcp` row launches the host-neutral server, and this ONE row is the
-whole MCP channel for the host: the plugin registers no MCP client of its own
-and no per-agent mount exists, so every caller — subagents included — shares
-the one connection. A per-agent instance could not be given per-call arguments
+Default installs expose 0 MCP tools: the shipped bundle carries no `mstar-mcp`
+row. With `mstar init --target dsh --with-mcp` (optional `--mcp-profile
+runtime|full`), the profile-layer `mstar-mcp` row launches the host-neutral
+server and this ONE row is the whole MCP channel for the host: the plugin
+registers no MCP client of its own and no per-agent mount exists, so every
+caller — subagents included — shares the one connection. A per-agent instance could not be given per-call arguments
 (`PreToolDecision` has no argument-rewrite arm), so it would buy no capability,
 only one Node process per agent.
 

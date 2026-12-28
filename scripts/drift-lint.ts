@@ -3111,7 +3111,7 @@ const USER_FACING_ROOT_DOCS = [
 const USER_FACING_PACKAGE_DOCS = ["README.md", "README.zh.md", "INSTALL.md"] as const;
 const SHELL_FENCE_RE = /^\s*```(?:bash|sh|shell|zsh)\b/;
 const FENCE_RE = /^\s*```/;
-const INSTALLER_CLI_COMMANDS = ["init", "mcp"] as const;
+const INSTALLER_CLI_COMMANDS = ["init", "setup", "mcp"] as const;
 const RETIRED_CLI_FLAGS: Readonly<Record<string, true>> = { "--discard-legacy": true };
 const RETIRED_COMMAND_IDS: Readonly<Record<string, true>> = {
   "harness.scaffold": true,

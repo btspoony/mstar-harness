@@ -1,6 +1,8 @@
 # ADR: MCP core tool profile — five control-plane families on the default runtime connection
 
 Status: implemented — the default `mstar mcp` connection publishes only the five core control-plane families, while every other MCP command stays available through `mstar mcp --profile full` or the unchanged CLI.
+Archived: 2026-12-29 — superseded by docs/adr/implemented/architecture/2026-12-29-core-pure-method-and-cli-first.md (CLI-First: default installs expose 0 MCP tools)
+Superseded-by: docs/adr/implemented/architecture/2026-12-29-core-pure-method-and-cli-first.md
 Date: 2026-12-27
 Scope: MCP transport tool profiles, default runtime publication, full-profile recovery, CLI parity
 

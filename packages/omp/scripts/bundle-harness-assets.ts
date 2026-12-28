@@ -62,7 +62,7 @@ if (!fs.existsSync(sourcePluginManifest)) {
   process.exit(1);
 }
 fs.copyFileSync(sourcePluginManifest, path.join(packageRoot, "plugin.json"));
-// Default installs expose 0 MCP tools: never ship the auto-launch mcp.json.
+// see docs/adr/implemented/architecture/2026-12-29-core-pure-method-and-cli-first.md
 fs.rmSync(path.join(packageRoot, "mcp.json"), { force: true });
 
 console.log(

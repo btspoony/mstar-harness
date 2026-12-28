@@ -51,7 +51,7 @@ const DSH_ALLOW_VERSION_RE = /dsh\s+plugin\s+--profile\s+\S+\s+allow-version\s+[
 const DSH_VERSION_FLAG_RE = /--dsh-version\s+([^\s"'`,]+)/;
 const DSH_INCOMPATIBLE_PHRASE_RE = /incompatible with dsh\s+([^\s:,.]+)/i;
 
-/** Profile-layer opt-in row: the shipped bundle carries no MCP client row by default. */
+// see docs/adr/implemented/architecture/2026-12-29-core-pure-method-and-cli-first.md
 function writeDshMcpRow(profileDir: string, version: string, profile: McpProfile, dryRun: boolean, notes: string[]): void {
   const patchPath = path.join(profileDir, "cordis.patch.yml");
   if (dryRun) {

@@ -20,8 +20,7 @@ export type VersionSurface = {
 /** Default version locator when a surface omits `versionPath`. */
 export const DEFAULT_VERSION_PATH = "version";
 
-// Default host packages ship 0 MCP tools; explicit --with-mcp launches pin the
-// CLI version at install time, so there is no shipped MCP launcher list to bump.
+// see docs/adr/implemented/architecture/2026-12-29-core-pure-method-and-cli-first.md
 export const MCP_LAUNCHERS: readonly string[] = [];
 
 /**

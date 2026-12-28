@@ -95,7 +95,7 @@ function ensureIterationSkillLinks(dryRun: boolean) {
   return ensureProjectCommandSkillLinks("codex", "Codex", dryRun);
 }
 
-/** Write `[mcp_servers.mstar]` without disturbing unrelated tables in config.toml. */
+// see docs/adr/implemented/architecture/2026-12-29-core-pure-method-and-cli-first.md
 function writeCodexMcpConfig(dryRun: boolean, version: string, profile: "runtime" | "full", notes: string[]): void {
   const filePath = path.join(os.homedir(), ".codex", "config.toml");
   if (dryRun) {
