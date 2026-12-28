@@ -34,7 +34,7 @@ reads. Confusing the second for the first is the recurring defect.
 core review body: the verdict head (`## <emoji> Verdict: \`<token>\` · <scorePct> / 100`, no band name) with its optional
 metadata line (`round`, `headSha`, `gateFloor`), the `incomplete` fact pair, the centered one-row severity tally with `⚪ Nit`,
 the inline `summary_md`, and the always-present `### Findings` section with one `####` Why/Fix block per finding.
-`RenderReviewMarkdownOptions` only carries publication metadata or empty-findings text, never a channel layout variant.
+When `tally.confidence` is readable (Scoring V2), the same renderer emits Gate Card V1.1: the head appends ` · <High|Medium|Low> confidence (<pct>%)`, the metadata line appends `Confidence <pct>% (<High|Medium|Low>)` and drops ` passed` on `Gate <floor>`, and a default-collapsed `<details><summary>Score breakdown</summary>` block sits between the tally table and `summary_md` (suppressible with `scoreBreakdown: false`); legacy V1 tallies render byte-identically. `RenderReviewMarkdownOptions` only carries publication metadata, `scoreBreakdown?: boolean`, or empty-findings text, never a channel layout variant, and the renderer never emits `## 📋 Review`, keeping `### Findings` last.
 A report composer (`mstar-inspector` or the local main agent) assembles surrounding agent/channel sections around this body
 without regex-editing rendered output. `renderReviewMarkdown(review, options?)` always ends with `### Findings`, so
 composer-owned sections (revalidated findings, AC summary, verified checks, considered & rejected, or a fix plan) are
@@ -66,7 +66,7 @@ rendering of it.
 
 The posted comment and the archived report are both the engine's one rendered core body, from the same
 envelope, so the two can never drift apart in the facts they state. The verdict head and its optional
-metadata line (`round`, `headSha`, `gateFloor` → `Round N · \`<sha7>\` · Gate <floor>[ passed]`) are
+metadata line (`round`, `headSha`, `gateFloor` → `Round N · \`<sha7>\` · Gate <floor>[ passed]`, plus `Confidence <pct>% (<High|Medium|Low>)` under Gate Card V1.1 and the collapsed `Score breakdown` block between tally and `summary_md`) are
 renderer-owned: `renderVerdictHead` and `renderReviewMarkdown` accept those values as options and format
 them, so round framing is not a channel-side rewrite of the rendered head.
 
@@ -78,7 +78,7 @@ let a composer compose surrounding sections without regex-editing rendered secti
 expose the private incomplete-fact pair or `summary_md` trimming / empty-findings default. A composer
 that needs those renderer-owned sections should use `renderReviewMarkdown`, or explicitly own those
 pieces when building a custom layout; `renderReviewMarkdown` has no insertion option. The renderer
-still owns the core body's sections (verdict head/meta, incomplete pair, tally, inline summary,
+still owns the core body's sections (verdict head/meta, incomplete pair, tally, optional V1.1 collapsed score breakdown, inline summary,
 `### Findings`), and the composer must not regex-edit them. What remains outside the renderer and
 composer core is exactly what is *around* the body and belongs to the channel:
 
