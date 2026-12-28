@@ -119,7 +119,13 @@ const CONTEXT_SEPARATOR_ONLY_RE = /^[\s:;,./"'()[\]{}]*$/;
 
 /** see skills/mstar-audit/SKILL.md - a context match is exempt only when every non-placeholder character is a separator. */
 function isPlaceholderOnlyCredential(value: string): boolean {
-  const withoutPlaceholders = value.replace(CONTEXT_PLACEHOLDER_RE, "");
+  let withoutPlaceholders = value.replace(CONTEXT_PLACEHOLDER_RE, "");
+  for (const valueShape of SAFE_PLACEHOLDER_VALUES) {
+    withoutPlaceholders = withoutPlaceholders.replace(new RegExp(valueShape.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "");
+  }
+  for (const shape of SAFE_PLACEHOLDER_SHAPES) {
+    withoutPlaceholders = withoutPlaceholders.replace(new RegExp(shape.source, "g"), "");
+  }
   return withoutPlaceholders !== value && CONTEXT_SEPARATOR_ONLY_RE.test(withoutPlaceholders);
 }
 

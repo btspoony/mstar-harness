@@ -838,7 +838,7 @@ describe("redactSecrets extended credential forms", () => {
       const safe = join(tmp, "safe.txt");
       writeFileSync(
         safe,
-        "remote=https://${GIT_USER}:${GIT_PASS}@example.com/repo.git\nAuthorization: Bearer ${GIT_TOKEN}\n",
+        "remote=https://${GIT_USER}:${GIT_PASS}@example.com/repo.git\nAuthorization: Bearer ${GIT_TOKEN}\nAuthorization: Bearer " + "${{ secrets.GIT_TOKEN }}" + "\n",
       );
       expect(scanSecrets([safe]).findings).toEqual([]);
     } finally {
