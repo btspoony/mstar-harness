@@ -835,10 +835,16 @@ describe("redactSecrets extended credential forms", () => {
       writeFileSync(mixed, "remote=https://${GIT_USER}:hunter2@example.com/repo.git\n");
       expect(scanSecrets([mixed]).findings).toEqual([{ file: mixed, line: 1, type: "url-userinfo" }]);
 
+      const spacedMixed = join(tmp, "spaced-mixed.txt");
+      writeFileSync(spacedMixed, "remote=https://${{ secrets.GIT_USER }}:hunter2@example.com/repo.git\n");
+      expect(scanSecrets([spacedMixed]).findings).toEqual([{ file: spacedMixed, line: 1, type: "url-userinfo" }]);
+
       const safe = join(tmp, "safe.txt");
       writeFileSync(
         safe,
-        "remote=https://${GIT_USER}:${GIT_PASS}@example.com/repo.git\nAuthorization: Bearer ${GIT_TOKEN}\nAuthorization: Bearer " + "${{ secrets.GIT_TOKEN }}" + "\n",
+        "remote=https://${GIT_USER}:${GIT_PASS}@example.com/repo.git\n" +
+          "remote=https://${{ secrets.GIT_USER }}:${{ secrets.GIT_PASS }}@example.com/repo.git\n" +
+          "Authorization: Bearer ${GIT_TOKEN}\nAuthorization: Bearer " + "${{ secrets.GIT_TOKEN }}" + "\n",
       );
       expect(scanSecrets([safe]).findings).toEqual([]);
     } finally {

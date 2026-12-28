@@ -114,6 +114,8 @@ const SAFE_PLACEHOLDER_VALUES = ["your-api-key-here", "<your_api_key>", "<your-a
 
 /** see skills/mstar-audit/SKILL.md - placeholder spans recognized inside a context-anchored credential match. */
 const CONTEXT_PLACEHOLDER_RE = /\$\{\{[^}]*\}\}|\$\{[A-Za-z_][A-Za-z0-9_]*\}/g;
+// see packages/engine/src/kernel/redaction.ts - whitespace-free sentinel used only to let context patterns span recognized placeholders.
+const CONTEXT_PLACEHOLDER_SENTINEL = "${{P}}";
 /** see skills/mstar-audit/SKILL.md - separators allowed alongside placeholders in an all-placeholder credential. */
 const CONTEXT_SEPARATOR_ONLY_RE = /^[\s:;,./"'()[\]{}]*$/;
 
@@ -283,9 +285,10 @@ export function scanSecrets(files: readonly string[]): ScanSecretsResult {
       for (const pattern of WHOLE_MATCH_PATTERNS) {
         if (line.match(pattern.re) !== null) findings.push({ file, line: i + 1, type: pattern.type });
       }
-      // see packages/engine/src/kernel/redaction.ts - context patterns run on the raw line so a placeholder beside a literal credential cannot mask the literal.
+      // see packages/engine/src/kernel/redaction.ts - context patterns run on the raw line so a placeholder beside a literal credential cannot mask the literal; placeholders are normalized to a whitespace-free sentinel so matches can span spaced ${{ ... }}.
+      const contextLine = rawLine.replace(CONTEXT_PLACEHOLDER_RE, CONTEXT_PLACEHOLDER_SENTINEL);
       for (const pattern of CONTEXT_MATCH_PATTERNS) {
-        if ([...rawLine.matchAll(pattern.re)].some((match) => !isPlaceholderOnlyCredential(match[0]))) {
+        if ([...contextLine.matchAll(pattern.re)].some((match) => !isPlaceholderOnlyCredential(match[0]))) {
           findings.push({ file, line: i + 1, type: pattern.type });
         }
       }

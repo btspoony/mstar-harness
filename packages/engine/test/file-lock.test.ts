@@ -222,6 +222,23 @@ describe("shared file-lock primitive", () => {
     rmdirSync(lockPath);
   });
 
+  test("acquires, reads and releases a lock with a non-ASCII owner hostname", () => {
+    const dir = makeLockDir("non-ascii-host");
+    const lockPath = join(dir, ".manifest.lock");
+    const host = "hôte-测试.local";
+    let token = "";
+    const result = withFileLockSync(lockPath, testOptions({ host }), () => {
+      const owner = readFileLockOwner(lockPath);
+      expect(owner?.host).toBe(host);
+      token = owner?.token ?? "";
+      return "acquired";
+    });
+
+    expect(result).toBe("acquired");
+    expect(token).not.toBe("");
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
   test("a short owner write fails without leaving a malformed lock file", () => {
     const dir = makeLockDir("short-write");
     const lockPath = join(dir, ".manifest.lock");

@@ -18,7 +18,8 @@ export type FileLockOptions = Readonly<{
   wait?: FileLockWait;
   isProcessAlive?: (pid: number) => boolean;
   readSnapshot?: (path: string) => FileLockSnapshot | null;
-  writeOwnerFile?: (fd: number, bytes: string) => number | void;
+  writeOwnerFile?: (fd: number, bytes: Buffer) => number | void;
+  host?: string;
 }>;
 
 const LOCK_RECOVERY_SUFFIX = ".recover";
@@ -103,10 +104,10 @@ function sameFileLockSnapshot(current: FileLockSnapshot, observed: FileLockSnaps
   return false;
 }
 
-function newOwner(tokenSuffix = ""): FileLockOwner {
+function newOwner(tokenSuffix = "", host = hostname()): FileLockOwner {
   return {
     pid: process.pid,
-    host: hostname(),
+    host,
     startedAt: new Date().toISOString(),
     token: `${tokenSuffix}${randomUUID()}`,
   };
@@ -131,15 +132,15 @@ function createOwnerFile(path: string, owner: FileLockOwner, options: FileLockOp
     throw options.createError?.(path, error) ?? error;
   }
   try {
-    const bytes = `${JSON.stringify(owner)}\n`;
-    const write = options.writeOwnerFile ?? ((handle: number, data: string) => writeSync(handle, data));
-    let written = 0;
-    while (written < bytes.length) {
-      const remaining = bytes.length - written;
-      const count = write(fd, bytes.slice(written));
+    const bytes = Buffer.from(`${JSON.stringify(owner)}\n`, "utf8");
+    const write = options.writeOwnerFile ?? ((handle: number, data: Buffer) => writeSync(handle, data));
+    let offset = 0;
+    while (offset < bytes.length) {
+      const remaining = bytes.length - offset;
+      const count = write(fd, bytes.subarray(offset));
       const chunk = count === undefined ? remaining : count;
       if (!Number.isInteger(chunk) || chunk <= 0 || chunk > remaining) throw new Error("short write");
-      written += chunk;
+      offset += chunk;
     }
     closeSync(fd);
     return true;
@@ -159,7 +160,7 @@ function createOwnerFile(path: string, owner: FileLockOwner, options: FileLockOp
 /** Recover an observed stale lock through the `${path}.recover` slot; returns false when another recoverer holds the slot. */
 export function recoverStaleFileLock(path: string, observed: FileLockSnapshot, options: FileLockOptions): boolean {
   const recoveryPath = lockRecoveryPath(path);
-  const recoveryOwner = newOwner("recover:");
+  const recoveryOwner = newOwner("recover:", options.host);
   if (!createOwnerFile(recoveryPath, recoveryOwner, options)) return false;
   try {
     const current = readFileLockSnapshot(path);
@@ -205,7 +206,7 @@ function acquireFileLock(path: string, options: FileLockOptions, owner: FileLock
 
 /** Exclusive file lock with owner token, stale detection and serialized recovery slot. */
 export function withFileLockSync<T>(path: string, options: FileLockOptions, work: () => T): T {
-  const owner = newOwner();
+  const owner = newOwner("", options.host);
   acquireFileLock(path, options, owner);
   try {
     return work();
@@ -216,7 +217,7 @@ export function withFileLockSync<T>(path: string, options: FileLockOptions, work
 
 /** Async counterpart sharing the same owner token and recovery protocol. */
 export async function withFileLock<T>(path: string, options: FileLockOptions, work: () => Promise<T>): Promise<T> {
-  const owner = newOwner();
+  const owner = newOwner("", options.host);
   acquireFileLock(path, options, owner);
   try {
     return await work();
