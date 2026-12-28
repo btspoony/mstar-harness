@@ -151,7 +151,6 @@ describe("SSE updates", () => {
     const sse = await openSse(view.port, cookie);
     try {
       expect(sse.status).toBe(200);
-      // Real fs.watch and socket timers require the wall clock; 80ms crosses all three configured timeouts.
       await sleep(80);
       writeFile(harnessDir, "notes/2026-12-23/demo/new-revision.md", "# New Revision\n");
       const buffer = await sse.readUntil((text) => /event:\s*update/.test(text), 5_000);
