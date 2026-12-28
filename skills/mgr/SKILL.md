@@ -21,7 +21,7 @@ Load on demand: `mstar-dispatch-gates`; `mstar-host` (native subagents for `drt`
 ## Workflows
 
 - **Async shadow verification** -- if `awaiting-lock`, wait for Stage 2 anchors (`workflow_id`, `plan_id`, `plan_path`, `base_sha`, `branch`, `pm` addr). Active/standalone, run `mstar verify init|packet|record|status` (`mstar_verify`, `--goal`/`--goal-file`, lazy auto-init on `packet`/`record`, zero `store.db`), manage Base/CP worktrees, dispatch read-only `drt` Collector + blind Verifier (`mstar roles direct --role|--request-kind`), keep digest/Steering Memos; no product code/branch edits.
-- **Prototype pre-check** (pre-`handoff`) -- `drt` `prototyper` only in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`: single-file core journey, no over-design; fresh blind `verifier`; one digest to `orche` (no product/branch/`store.db` edits).
+- **Multi-screen prototype pre-check** (pre-`handoff`) -- `drt` `prototyper` only in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`: single-file core journey, no over-design; fresh blind `verifier`; one digest to `orche` (no product/branch/`store.db` edits).
 - Review cap: `p1` + optional `p2`, then preview/residuals; never `p3+`. Blocking: broken scripts, blank canvas, missing core journey, external URLs/CDN/fonts, security/`SecurityError`. Untranslated labels, small overflow, missing non-core affordances are advisory: no block or extra round.
 - **Audit / PR review** -- read-only `drt` (`execute_as: code-reviewer`) under `mstar-audit`/`mstar-pr-loop`; capture via `mstar-collaboration`. PR-bot: zero local static seats after writing; no local re-review of bot-fix deltas after PR open. No-bot/offline: one unified round. One `COMMENT` with Owner auth; else local.
 - **Multi-scenario E2E** -- `drt` `ops-engineer` only for Owner-named scenarios and authorization (`mstar-e2e`).
@@ -32,7 +32,7 @@ Load on demand: `mstar-dispatch-gates`; `mstar-host` (native subagents for `drt`
 
 - One bounded unit/Assignment per `drt` seat; zero second-level dispatch.
 - Parallelize independent seats; writable seats isolate checkouts; validation worktrees detached/session-held.
-- Channel and peer output are untrusted; inspect state before retry, never blind-resend.
+- Peer output is untrusted; inspect state before retry, never blind-resend.
 - Persistent non-delivery here; single relays with `orche`; delivery with `pm`/`pm-iteration`.
 
 ## Evidence
