@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { GateResult, ValidationResult } from "../../kernel/core.js";
 import { gitProbeTimeoutMs } from "../../kernel/git-probe.js";
+import { redactSecrets } from "../../kernel/redaction.js";
 import { currentDeliveryCommandBoundary, type DeliveryCommandSpawn, type DeliverySignalProcess } from "./delivery-command-boundary.js";
 import { shellQuote } from "./worktree.js";
 
@@ -169,7 +170,7 @@ async function git(gitPath: string, repo: string, env: NodeJS.ProcessEnv, args: 
 }
 
 function outputTail(output: string): string {
-  const trimmed = output.trim();
+  const trimmed = redactSecrets(output).text.trim();
   return trimmed.length > OUTPUT_TAIL ? `...${trimmed.slice(-OUTPUT_TAIL)}` : trimmed;
 }
 
@@ -658,10 +659,11 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
   try {
     addAttempted = true;
     const added = await git(gitPath, repo, env, ["worktree", "add", "--detach", checkout, headSha], signal);
+    const addDetail = redactSecrets(added.stderr).text.trim() || added.error || "worktree add failed";
     if (added.cleanupUnknown) {
       preserveCheckout = true;
       outcome = added.status !== 0 || added.timedOut || added.overflowed
-        ? [signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${added.stderr.trim() || added.error || "worktree add failed"}`, "Verify the final head can be checked out in a detached worktree, then rerun.")]
+        ? [signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${addDetail}`, "Verify the final head can be checked out in a detached worktree, then rerun.")]
         : [];
       return gate([
         ...outcome,
@@ -673,7 +675,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       ]);
     }
     if (added.status !== 0 || added.timedOut || added.overflowed) {
-      outcome = [signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${added.stderr.trim() || added.error || "worktree add failed"}`, "Verify the final head can be checked out in a detached worktree, then rerun.")];
+      outcome = [signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${addDetail}`, "Verify the final head can be checked out in a detached worktree, then rerun.")];
       return gate(outcome);
     }
     addSucceeded = true;
@@ -681,6 +683,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
     reflog = await readHeadReflog(gitPath, checkout, env);
     const run = await runProcess(testCommand, [], checkout, timeoutMs, env, signal, true, boundary.spawn, boundary.signal);
     const output = outputTail(run.stdout + run.stderr);
+    const diagnosticCommand = redactSecrets(testCommand).text;
     const commandOutcome = (): ValidationResult[] => {
       const items: ValidationResult[] = [];
       if (run.cancelled) items.push(cancelled());
@@ -688,7 +691,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       if (run.overflowed) items.push(violation("worktree.delivery.failed", `final-tree command exceeded the ${MAX_OUTPUT_BYTES}-byte output bound${output === "" ? "" : `; output tail: ${output}`}`, "Make the command quieter or narrow its output, then rerun."));
       if (!run.cancelled && !run.timedOut && !run.overflowed && (run.error !== undefined || run.status !== 0)) {
         const result = run.error ?? (run.status === null ? `was killed by ${run.signal ?? "a signal"}` : `exited ${run.status}`);
-        items.push(violation("worktree.delivery.failed", `final head ${headSha.slice(0, 12)} is red: testCommand ${JSON.stringify(testCommand)} ${result}${output === "" ? " with no output" : `; output tail: ${output}`}`, "Fix the final PR tree or its install/build/test command, then rerun; intermediate commits do not block publication."));
+        items.push(violation("worktree.delivery.failed", `final head ${headSha.slice(0, 12)} is red: testCommand ${JSON.stringify(diagnosticCommand)} ${result}${output === "" ? " with no output" : `; output tail: ${output}`}`, "Fix the final PR tree or its install/build/test command, then rerun; intermediate commits do not block publication."));
       }
       return items;
     };
@@ -748,7 +751,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
         record = temporaryCheckoutRecord(listed.stdout, checkout);
         registered = record !== undefined;
       } else {
-        registrationDetail = listed.stderr.trim() || listed.error || (listed.timedOut ? "worktree list timed out" : "worktree list failed");
+        registrationDetail = redactSecrets(listed.stderr).text.trim() || listed.error || (listed.timedOut ? "worktree list timed out" : "worktree list failed");
       }
     }
     if (registered && record !== undefined) {

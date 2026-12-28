@@ -12,6 +12,7 @@ import { fencedCodeTracker } from "../../kernel/document-frontmatter.js";
 import { withFileLockSync } from "../../kernel/file-lock.js";
 import { gitOutput } from "../../kernel/git-probe.js";
 import { assertSafePathComponent } from "../../kernel/path.js";
+import { redactSecrets } from "../../kernel/redaction.js";
 
 export const VERIFICATION_VERDICTS = [
   "on-track",
@@ -320,29 +321,7 @@ export function isPlaceholder(value: string): boolean {
   return trimmed === "" || /^<.*>$|^\[.*\]$/.test(trimmed);
 }
 
-const SECRET_REDACTION_PATTERNS: ReadonlyArray<[RegExp, string]> = [
-  [/(Authorization\s*:\s*Bearer\s+)\S+/gi, "$1[REDACTED]"],
-  [/(\bBearer\s+)\S+/gi, "$1[REDACTED]"],
-  [/([a-z][a-z0-9+.-]*:\/\/)[^@\s/]+@/gi, "$1[REDACTED]@"],
-];
-
-const SECRET_ASSIGNMENT_RE =
-  /(\b(?:[A-Z0-9_]*(?:TOKEN|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD)|TOKEN|SECRET|PASSWORD)\s*=\s*)("[^"]*"|'[^']*'|[^\s]+)/gi;
-
 /** Redact bearer tokens, secret env assignments, and URL credentials from persisted verification text. */
 export function redactVerificationSecrets(text: string): string {
-  let redacted = text;
-  redacted = redacted.replace(SECRET_ASSIGNMENT_RE, (_match, prefix: string, value: string) => {
-    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
-      return `${prefix}"[REDACTED]"`;
-    }
-    if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
-      return `${prefix}'[REDACTED]'`;
-    }
-    return `${prefix}[REDACTED]`;
-  });
-  for (const [pattern, replacement] of SECRET_REDACTION_PATTERNS) {
-    redacted = redacted.replace(pattern, replacement);
-  }
-  return redacted;
+  return redactSecrets(text).text.replace(/\[REDACTED[^\]]*\]/g, "[REDACTED]");
 }

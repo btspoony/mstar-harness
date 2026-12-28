@@ -31,6 +31,7 @@ const PASSWORD = randomBytes(24).toString("hex");
 const RSA_PRIVATE_KEY = createRsaPrivateKey();
 const OPENSSH_PRIVATE_KEY = createOpenSshPrivateKey();
 const STRIPE_LIVE = `sk_${"live_"}${randomBytes(12).toString("hex")}`;
+const LINEAR_API_KEY = `lin_api_${randomBytes(20).toString("hex")}`;
 
 const SECRETS_FIXTURE = `const awsKey = "${AWS_KEY}";
 const ghToken = "${GH_TOKEN}";
@@ -90,6 +91,7 @@ describe("redactSecrets non-leakage invariants", () => {
     ["github-token", GH_TOKEN],
     ["github-pat", GITHUB_PAT],
     ["stripe-live-key", STRIPE_LIVE],
+    ["linear-api-key", LINEAR_API_KEY],
     ["slack-token", SLACK_TOKEN],
     ["api-secret-key", OPENAI_KEY],
     ["private-key", RSA_PRIVATE_KEY],
@@ -774,5 +776,32 @@ describe("supplyChainChecks action-unpinned trailing comment (fix round)", () =>
     expect(check("jobs:\n  b:\n    steps:\n      - uses: some/action@main # pin me\n").some((f) => f.kind === "action-unpinned" && f.line === 4)).toBe(true);
     expect(check("jobs:\n  b:\n    steps:\n      - uses: some/action@8f4b7f84864484a7bf31766abe9204da3cbe65b3 # v4\n").some((f) => f.kind === "action-unpinned")).toBe(false);
     expect(check("jobs:\n  b:\n    steps:\n      - uses: some/action@main\n      - uses: some/other@v4\n").filter((f) => f.kind === "action-unpinned")).toHaveLength(1);
+  });
+});
+describe("redactSecrets extended credential forms", () => {
+  test("redacts Linear API keys and URL userinfo while keeping surrounding text", () => {
+    const input = `api=${LINEAR_API_KEY}\nremote=https://alice:hunter2@example.com/repo.git`;
+    const result = redactSecrets(input, "notes.txt");
+    expect(result.text).not.toContain(LINEAR_API_KEY);
+    expect(result.text).not.toContain("alice:hunter2");
+    expect(result.text).toContain("[REDACTED linear-api-key@1 in notes.txt]");
+    expect(result.text).toContain("https://[REDACTED url-userinfo@2 in notes.txt]@example.com/repo.git");
+    expect(result.findings).toEqual([
+      { line: 1, type: "linear-api-key" },
+      { line: 2, type: "url-userinfo" },
+    ]);
+  });
+
+  test("redacts Authorization Bearer headers and bare Bearer tokens", () => {
+    const token = `tok-${"A1b2C3d4".repeat(4)}`;
+    const input = `Authorization: Bearer ${token}\nrequest failed Bearer ${token}`;
+    const result = redactSecrets(input, "log.txt");
+    expect(result.text).not.toContain(token);
+    expect(result.text).toContain(`Authorization: Bearer [REDACTED authorization-bearer@1 in log.txt]`);
+    expect(result.text).toContain(`request failed Bearer [REDACTED bearer-token@2 in log.txt]`);
+    expect(result.findings).toEqual([
+      { line: 1, type: "authorization-bearer" },
+      { line: 2, type: "bearer-token" },
+    ]);
   });
 });

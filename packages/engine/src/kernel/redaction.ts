@@ -20,9 +20,21 @@ export const WHOLE_MATCH_PATTERNS: readonly { type: string; re: RegExp }[] = [
   { type: "github-token", re: /\bgh[pousr]_[A-Za-z0-9]{36,}\b/g },
   { type: "github-pat", re: /\bgithub_pat_[A-Za-z0-9_]{40,}\b/g },
   { type: "stripe-live-key", re: /\bsk_live_[A-Za-z0-9]{16,}\b/g },
+  { type: "linear-api-key", re: /\blin_api_[A-Za-z0-9]{16,}\b/g },
   { type: "slack-token", re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g },
   { type: "jwt", re: /\beyJ[A-Za-z0-9_-]{10,1024}\.[A-Za-z0-9_-]{10,1024}\.[A-Za-z0-9_-]{10,1024}\b/g },
   { type: "api-secret-key", re: /\bsk-[A-Za-z0-9-]{20,}\b/g },
+];
+
+/**
+ * Context-anchored credential patterns — the match is only the secret value,
+ * so the surrounding header or URL syntax stays readable.
+ * see skills/mstar-audit/SKILL.md
+ */
+export const CONTEXT_MATCH_PATTERNS: readonly { type: string; re: RegExp }[] = [
+  { type: "authorization-bearer", re: /(?<=\bAuthorization\s*:\s*Bearer\s+)[^\s"']+/gi },
+  { type: "bearer-token", re: /(?<=\bBearer\s+)[^\s"']+/gi },
+  { type: "url-userinfo", re: /(?<=[a-z][a-z0-9+.-]*:\/\/)[^@\s/]+(?=@)/gi },
 ];
 
 /**
@@ -30,14 +42,21 @@ export const WHOLE_MATCH_PATTERNS: readonly { type: string; re: RegExp }[] = [
  * is replaced.
  * see skills/mstar-audit/SKILL.md
  */
-export const VALUE_PATTERNS: readonly { typeOf: (key: string) => string; re: RegExp }[] = [
+const valueTypeOf = (key: string): string =>
+  key
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .toLowerCase()
+    .replace(/[_-]+/g, "-");
+
+export const VALUE_PATTERNS: readonly { typeOf: (key: string) => string; re: RegExp; preserveValueQuotes?: boolean }[] = [
   {
-    typeOf: (key) =>
-      key
-        .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
-        .toLowerCase()
-        .replace(/[_-]+/g, "-"),
+    typeOf: valueTypeOf,
     re: /(["']?)\b(password|passwd|api[_-]?key|access[_-]?token|auth[_-]?token|secret|token)\b(["']?)(\s*[:=]\s*)("[^"\n]{8,}"|'[^'\n]{8,}'|[A-Za-z0-9_./+\-=]{16,})/gi,
+  },
+  {
+    typeOf: valueTypeOf,
+    re: /()(\b[A-Z0-9_]*(?:TOKEN|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD)\b)()(\s*=\s*)("[^"\n]*"|'[^'\n]*'|[^\s]+)/g,
+    preserveValueQuotes: true,
   },
 ];
 
@@ -130,11 +149,25 @@ export function redactSecrets(text: string, filePath?: string): RedactResult {
       });
     }
   }
+  for (const pattern of CONTEXT_MATCH_PATTERNS) {
+    for (const match of text.matchAll(pattern.re)) {
+      if (match.index === undefined) continue;
+      spans.push({
+        start: match.index,
+        end: match.index + match[0].length,
+        priority: 0,
+        text: marker(pattern.type, match.index),
+        type: pattern.type,
+      });
+    }
+  }
   for (const pattern of VALUE_PATTERNS) {
     for (const match of text.matchAll(pattern.re)) {
       if (match.index === undefined) continue;
       const type = pattern.typeOf(match[2]);
-      const replacement = `${match[1]}${match[2]}${match[3]}${match[4]}${marker(type, match.index)}`;
+      const value = match[5] ?? "";
+      const quoted = pattern.preserveValueQuotes === true && value.length >= 2 && (value[0] === '"' || value[0] === "'") && value.endsWith(value[0]!);
+      const replacement = `${match[1]}${match[2]}${match[3]}${match[4]}${quoted ? value[0] : ""}${marker(type, match.index)}${quoted ? value[0] : ""}`;
       spans.push({ start: match.index, end: match.index + match[0].length, priority: 1, text: replacement, type });
     }
   }
