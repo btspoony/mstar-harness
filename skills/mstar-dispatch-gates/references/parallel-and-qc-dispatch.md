@@ -1,4 +1,4 @@
-# Parallel dispatch, SDD waves, and QC seats
+# Parallel dispatch, SDD waves, and unified review
 
 ## 并发分派完整性门禁（PM 强制 · Evidence）
 

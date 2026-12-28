@@ -1,10 +1,10 @@
 ## 同仓并发写入与 Git worktree（强制）
 
-**首要场景是开发阶段（L2；迭代多 plan 时另见上文 L1）**：多条可写流 **并发** 改 **同一仓库** 时，用 worktree 做 **写入侧目录隔离**。派发前清单 → **`references/parallel-writable-pre-dispatch.md`**。下列规则针对该类开发并发；**QC / PM Acceptance 阶段的检出约定**见下一小节。
+**首要场景是开发阶段（L2；迭代多 plan 时另见上文 L1）**：多条可写流 **并发** 改 **同一仓库** 时，用 worktree 做 **写入侧目录隔离**。派发前清单 → **`references/parallel-writable-pre-dispatch.md`**。下列规则针对该类开发并发；**统一审查 / PM Acceptance 阶段的检出约定**见下一小节。
 
 当 **`pm` 在同一调度轮次内并发启动多个** subagent（含宿主侧「并行 Task / 并行 subagent」），且 **≥2 个承接方**可能对 **同一 Git 仓库的同一工作区（同一 cwd 检出目录）**产生写文件或 `git commit` 级改动时：
 
-- **必须**为每条并发写流使用 **独立检出目录**：优先使用宿主原生 worktree/checkout 隔离能力；没有原生能力时使用 `git worktree`，并按本 skill 的目录、分支和 QC/PM Acceptance 对齐规则执行。
+- **必须**为每条并发写流使用 **独立检出目录**：优先使用宿主原生 worktree/checkout 隔离能力；没有原生能力时使用 `git worktree`，并按本 skill 的目录、分支和审查/PM Acceptance 对齐规则执行。
 - **必须**与既有分支门禁一致：每个可写承接方的 Assignment 仍须含 PM 已批准的 **`working_branch`** / **`branch_policy`**；在某一 worktree 内 **不得**擅自 `checkout` 到未授权分支或私自新建分支。
 - **PM 须在 Assignment 中写清**各并发写流的 **检出约定**（例如预期 **`worktree_path`** / 命名规则，或「由承接方创建/使用隔离 worktree 并在 Completion Report 回报路径」），避免多代理默认共享同一目录导致互相覆盖、冲突或半写入状态。
 - **同仓、同一 plan、≥2 可写并行轨**：派发各轨实现 Assignment **之前** 确认 **`branch_policy`** 与 plan 集成分支 / topic 分支关系（见下节 **「默认编排」**），并完成 reference 清单中的 worktree 步骤。
@@ -15,9 +15,9 @@
 
 当多个可写 subagent **并发**修改 **同一仓库** 时，**不得**共用同一检出目录作为写入 cwd。PM 在分派前应规划 worktree/checkout 隔离，并在各承接方 Assignment 中写明 **`working_branch`** / **`branch_policy`** 及 **检出路径约定**（或要求回报实际 worktree 路径）。单分支决策权仍仅属 PM；worktree 只解决「目录与工作区隔离」，不替代分支授权。
 
-**同仓、同一 plan、多可写并行轨**：挂齐各轨 worktree **之前** 先确认 plan 集成分支与各轨 topic 分支及 merge 靶；QC 前归并到单一 **`working_branch` `HEAD`**。分步见下节 **「默认编排」**。
+**同仓、同一 plan、多可写并行轨**：挂齐各轨 worktree **之前** 先确认 plan 集成分支与各轨 topic 分支及 merge 靶；验证或统一审查前归并到单一 **`working_branch` `HEAD`**。分步见下节 **「默认编排」**。
 
-**QC and PM Acceptance share one feature scope:** before review, PM records the integrated `worktree_path`, `working_branch`, `plan_id` (or unambiguous scope label) and `review_range` / `diff_basis`. QC Assignments and the acceptance record keep these fields text-identical; acceptance is not a leaf Assignment.
+**Review and PM Acceptance share one feature scope:** before review, PM records the integrated `worktree_path`, `working_branch`, `plan_id` (or unambiguous scope label) and `review_range` / `diff_basis`. Any permitted unified review Assignment and the acceptance record keep these fields text-identical; acceptance is not a leaf Assignment.
 
 ## Activated review checkout alignment
 

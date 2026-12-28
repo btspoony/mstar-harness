@@ -36,7 +36,7 @@ Each rung has a concrete settling test answerable from the artifact in hand:
 - **No silent downgrades.** A plausible narrative stops at rung 1. Any safety fact short of rung 4 carries an explicit note explaining why rung 4 was impractical (including when the active seat is read-only), or stays marked `unproven`.
 - **Separate confirmed risks from cleared items.** Record every search that found nothing as a cleared item with its scope; invent zero callers, APIs, or edge cases.
 - **Real likelihood and impact.** Every confirmed risk names mechanism, `file:line`, likelihood, impact, and cheapest check.
-- **Read-only boundary.** Seats authorized to run commands (such as `drt`, `fullstack-dev*`, `verifier`, or direct invocation) may execute temporary probes outside tracked files; read-only review/QC seats (`code-reviewer`) evaluate supplied rung 4–5 artifacts or stop at rung 3 and hand rung 4–5 execution to an authorized seat. Product edits and PR publication belong to the delivery seat.
+- **Read-only boundary.** Seats authorized to run commands (such as `drt`, `fullstack-dev*`, `verifier`, or direct invocation) may execute temporary probes outside tracked files; read-only review seats (`code-reviewer`) evaluate supplied rung 4–5 artifacts or stop at rung 3 and hand rung 4–5 execution to an authorized seat. Product edits and PR publication belong to the delivery seat.
 - **Feed PR descriptions cleanly.** Hand the resulting summary (and suggested `rollout_safety`: `feature-flagged` | `reversible-migration` | `irreversible-contract` with its ADR gating tier) directly into `Blast radius` under `## Merge danger` (`mstar-delivery/references/pr-description.md`).
 
 ## Evidence

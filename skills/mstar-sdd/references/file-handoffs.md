@@ -116,15 +116,15 @@ Hosted subagents are not cwd-bound by the launcher, so their dispatch prompt car
 
 When a durable `task-N-report.md` is in use, the fix subagent appends a new `## Verification round: <concrete label>` to it with the complete affected executable test triple or applicable `scoped-check` block and actual output (warnings remain findings). When direct execution has no durable report, require that fix evidence in the implementer's returned summary and pass it to the owning reviewer. Reuse unaffected evidence with its original range and applicability. Re-dispatch the owning reviewer for the assigned finding/fix delta when evidence is present.
 
-Fix rounds apply the same mechanics as plan-level QC fix waves (`SKILL.md` · "After all tasks"): unverified rounds count, affected finding/fix-delta re-entry, capped cross-round excerpt, honest non-convergence. From round ≥2 the excerpt of prior findings/dispositions goes in the fix dispatch brief; the round tally lands in `$SDD_DIR/progress.md` when a ledger is used.
+Fix rounds apply the same mechanics as bounded verification fix rounds (`SKILL.md` · "After all tasks"): unverified rounds count, affected finding/fix-delta re-entry, capped cross-round excerpt, honest non-convergence. From round ≥2 the excerpt of prior findings/dispositions goes in the fix dispatch brief; the round tally lands in `$SDD_DIR/progress.md` when a ledger is used.
 
 ## Progress ledger
 
 Optional resume aid: when PM uses `$SDD_DIR/progress.md`, append one row per completed task: `Task N: complete (<base>..<head>, review clean, review: task-N-review.md)` after a selected L2 `Approved`, or `Task N: complete (<base>..<head>, review mode: none)` when no task review was selected. The per-round selection decides the row clause; `mstar sdd resume --task-review <selected|none>` defaults to **per-round** (omitted: each row verifies by its own clause; explicit policies stay strict). A complete row needs closed parenthesis, `<base>..<head>` range, exact comma-separated clauses, and one of those two forms. Row progress and direct complete remain the primary coordinator's ordinary domain calls; no artifact handoff transfers workflow ownership. Completion fields → `mstar-artifacts/references/status-and-residuals.md`; iteration execution → `mstar-iteration/references/phase-2-worktree-lease.md`; outer delivery → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`. An interrupted run resumes from `{SDD_DIR}/resume-checkpoint.json` (`mstar sdd checkpoint` / `mstar sdd resume`); ledger complete rows are its only verification marker when the ledger is used.
 
-## Plan-level QC package
+## Verification package
 
-After all tasks, PM generates the branch package when plan QC needs a diff:
+After all tasks, PM generates the branch package when the bounded verifier needs a diff:
 
 ```bash
 MERGE_BASE=$(git merge-base <target-branch> HEAD)
@@ -132,7 +132,7 @@ mkdir -p "$SDD_DIR/review"
 mstar sdd review-package "$MERGE_BASE" HEAD --context "$SDD_DIR/context.json" "$SDD_DIR/review/branch-review-....diff"
 ```
 
-Pass the branch diff path and bundle report paths (`$SDD_DIR/review/qc1.md` …) to QC dispatch — not task-level diffs. Raw QC/PM Acceptance files stay in the gitignored review bundle; PM records durable summary and open residuals in the main plan / store-backed row through public verbs and captures findings as collaboration issues (`mstar plan issue-add` / `mstar issue add`).
+Pass the branch diff path to the bounded verifier, not task-level diffs. Raw verification, optional unified-review and activated PM Acceptance files stay in the gitignored review bundle; PM records durable summary and open residuals in the main plan / store-backed row through public verbs and captures findings as collaboration issues (`mstar plan issue-add` / `mstar issue add`).
 
 ## PM context hygiene
 

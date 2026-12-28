@@ -20,8 +20,8 @@ Lookup material for closure selection in `drt`. The engine SSOT is `mstar-roles/
 
 - `Skill presets:`: explicit `none` ⇒ `--preset none` (identity, triggered role-owned methods, `owner-choice` advice target); an ordinary leaf baseline (omitted/`standard`) ⇒ `--preset direct`, dropping `mstar-harness-core`, `mstar-roles`, `mstar-host`, `mstar-dispatch-gates`, `mstar-phase-gates`; a named skill list ⇒ omit `--skill-presets` (the selector refuses it because both normalizing to `direct` is not agreement).
 - PM `standard` stays lead-only and the PM identity is refused by the direct loader under every preset. `Skill presets` activates the role's topic methods through the role package, never the PM baseline.
-- A PM Assignment's `Execution mode`, `Task category`, `QC mode` and method fields supply facts (`sdd`, `review-audit`, `pr-review`, `qc`, …); an operator request supplies its own fact (e.g. feedback export adds `feedback-export`). `Execution mode` selects the method; request wording cannot replace it and an optional request fact adds only its declared targets.
-- For an SDD L2 seat, `review_package_path` is the diff input and `review_report_path` the report it writes; a QC seat uses `qc_report_path`, or `qc_report_path: N/A` with no `plan_id` for conversation-only QC (resolver returns no report path: deliver in conversation, never demand a file or ask coordinator transcription). An implementation seat publishes its AC report.
+- A PM Assignment's `Execution mode`, `Task category` and method fields supply facts (`sdd`, `review-audit`, `pr-review`, …); an operator request supplies its own fact (e.g. feedback export adds `feedback-export`). `Execution mode` selects the method; request wording cannot replace it and an optional request fact adds only its declared targets.
+- For an SDD L2 seat, `review_package_path` is the diff input and `review_report_path` the report it writes. An implementation seat publishes its AC report; a `verifier` returns verification evidence. Report paths come from the Assignment or caller, never a retired QC field.
 
 ## Prototype and verifier triggers
 

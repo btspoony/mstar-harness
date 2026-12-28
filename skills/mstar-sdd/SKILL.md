@@ -1,6 +1,6 @@
 ---
 name: mstar-sdd
-description: "Subagent-driven development (SDD): direct per-task implementer dispatch, file handoffs when useful, optional task review (L2), Goal Checkpoints, plan QC (L3). Read under execution_mode: sdd."
+description: "Subagent-driven development (SDD): direct per-task implementer dispatch, file handoffs when useful, optional task review (L2), Goal Checkpoints, bounded verification and Strict Review-Once. Read under execution_mode: sdd."
 ---
 
 ## Load order
@@ -47,7 +47,7 @@ If you were dispatched as an SDD implementer or task reviewer, skip PM orchestra
 
 ## Progress ledger（Evidence）
 
-Optional resume aid, not mandatory per-task ceremony: if `{SDD_DIR}/progress.md` exists, tasks marked complete are DONE — never re-dispatch after compaction. When used, append one row per completed task (`review clean, review: task-N-review.md` after a selected L2 `Approved`, or `review mode: none` when no task review was selected); `mstar sdd resume --task-review` defaults to per-round. Minor findings → `## Minor (for plan QC)`. Full ledger and resume contract → **`references/progress-ledger.md`**.
+Optional resume aid, not mandatory per-task ceremony: if `{SDD_DIR}/progress.md` exists, tasks marked complete are DONE — never re-dispatch after compaction. When used, append one row per completed task (`review clean, review: task-N-review.md` after a selected L2 `Approved`, or `review mode: none` when no task review was selected); `mstar sdd resume --task-review` defaults to per-round. Minor findings → `## Minor`. Full ledger and resume contract → **`references/progress-ledger.md`**.
 
 ## References
 
