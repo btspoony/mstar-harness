@@ -31,7 +31,7 @@ On demand: `references/{channel,carriers,report,wish-handoff,dispatch,anchor-pre
 
 ## Missing channel
 
-Refusal `orche: missing channel -- <host>`. Recover: name hosts, ask Owner, route `pm`/`mgr`, or `sync-checkpoint`.
+Refusal `orche: missing channel -- <host>`. Recovery: name hosts, ask Owner, route `pm`/`mgr`, or `sync-checkpoint`.
 
 ## References
 

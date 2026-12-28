@@ -36,7 +36,7 @@ function withTempRoot(fn: (root: string) => void): void {
   }
 }
 
-const GROUPED = [ORCHESTRATOR_OVERLAY_KEY, ...ROLE_GROUPS.strategic, ...ROLE_GROUPS.dev, ...ROLE_GROUPS.qc];
+const GROUPED = [ORCHESTRATOR_OVERLAY_KEY, ...ROLE_GROUPS.strategic, ...ROLE_GROUPS.dev];
 const UNGROUPED = ALL_ROLES.filter((role) => !(GROUPED as string[]).includes(role));
 
 describe("buildModelAssignments partial overrides", () => {
@@ -45,25 +45,25 @@ describe("buildModelAssignments partial overrides", () => {
   });
 
   test("selections.orche assigns the orchestrator overlay key", () => {
-    const assignments = buildModelAssignments({ orche: ["om"], strategic: [], dev: [], qc: [], others: [] });
+    const assignments = buildModelAssignments({ orche: ["om"], strategic: [], dev: [], others: [] });
     expect(assignments).toEqual({ [ORCHESTRATOR_OVERLAY_KEY]: "om" });
   });
 
   test("others alone fills only the ungrouped roles", () => {
-    const assignments = buildModelAssignments({ orche: [], strategic: [], dev: [], qc: [], others: ["m"] });
+    const assignments = buildModelAssignments({ orche: [], strategic: [], dev: [], others: ["m"] });
     expect(Object.keys(assignments).sort()).toEqual([...UNGROUPED].sort());
     expect(Object.values(assignments)).toEqual(UNGROUPED.map(() => "m"));
     for (const role of GROUPED) expect(assignments[role]).toBeUndefined();
   });
 
   test("dev plus others leaves every other grouped role unassigned", () => {
-    const assignments = buildModelAssignments({ orche: [], strategic: [], dev: ["a", "b"], qc: [], others: ["m"] });
+    const assignments = buildModelAssignments({ orche: [], strategic: [], dev: ["a", "b"], others: ["m"] });
     expect(assignments["fullstack-dev"]).toBe("a");
     expect(assignments["fullstack-dev-2"]).toBe("b");
     expect(assignments["frontend-dev"]).toBe("a");
     expect(Object.keys(assignments).sort()).toEqual([...ROLE_GROUPS.dev, ...UNGROUPED].sort());
     for (const role of UNGROUPED) expect(assignments[role]).toBe("m");
-    for (const role of [ORCHESTRATOR_OVERLAY_KEY, ...ROLE_GROUPS.strategic, ...ROLE_GROUPS.qc]) expect(assignments[role]).toBeUndefined();
+    for (const role of [ORCHESTRATOR_OVERLAY_KEY, ...ROLE_GROUPS.strategic]) expect(assignments[role]).toBeUndefined();
   });
 });
 
@@ -111,29 +111,22 @@ describe("init model override groups", () => {
     });
   });
 
-  test("strategic-models and qc-models bounds match ROLE_GROUPS", () => {
+  test("strategic-models bounds match ROLE_GROUPS", () => {
     withTempRoot((root) => {
       const strategicOk = runInit(root, ["--strategic-models", "s1,s2,s3,s4"]);
       expect(strategicOk.exitCode).toBe(0);
       const strategicRefused = runInit(root, ["--strategic-models", "s1,s2,s3,s4,s5"]);
       expect(strategicRefused.exitCode).toBe(1);
       expect(strategicRefused.output).toContain(`strategic-models: pick at most ${ROLE_GROUPS.strategic.length} model(s).`);
-
-      const qcOk = runInit(root, ["--qc-models", "q1,q2"]);
-      expect(qcOk.exitCode).toBe(0);
-      const qcRefused = runInit(root, ["--qc-models", "q1,q2,q3"]);
-      expect(qcRefused.exitCode).toBe(1);
-      expect(qcRefused.output).toContain(`qc-models: pick at most ${ROLE_GROUPS.qc.length} model(s).`);
     });
   });
 
-  test("init --help lists ROLE_GROUPS.strategic and ROLE_GROUPS.qc members", () => {
+  test("init --help lists ROLE_GROUPS.strategic members", () => {
     withTempRoot((root) => {
       const result = Bun.spawnSync([process.execPath, CLI_DIST, "init", "--help"], { cwd: root, stdout: "pipe", stderr: "pipe" });
       const output = `${result.stdout.toString()}\n${result.stderr.toString()}`;
       expect(result.exitCode).toBe(0);
       expect(output).toContain(ROLE_GROUPS.strategic.join("/"));
-      expect(output).toContain(ROLE_GROUPS.qc.join("/"));
       expect(output).not.toContain("--pm-model");
     });
   });

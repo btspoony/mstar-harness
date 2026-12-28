@@ -546,7 +546,7 @@ describe("folded MCP command families", () => {
       const prTool = tools.find((tool) => tool.name === "mstar_pr");
       expect(reviewTool).toBeDefined();
       expect(prTool).toBeDefined();
-      expect(actionEnum(reviewTool!)).toEqual(expect.arrayContaining(["seats", "run", "prepare", "size", "seat-prompt", "budget", "tally", "report-path", "verify"]));
+      expect(actionEnum(reviewTool!)).toEqual(expect.arrayContaining(["run", "prepare", "size", "seat-prompt", "budget", "tally", "report-path", "verify"]));
       expect(actionEnum(prTool!)).toEqual(expect.arrayContaining(["merge-gate", "review.post"]));
       // see packages/cli/src/mcp/fold.ts (familyToolName) — one tool per family:
       // an action never becomes a tool of its own.

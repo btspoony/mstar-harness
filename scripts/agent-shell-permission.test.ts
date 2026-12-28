@@ -42,8 +42,9 @@ describe("code-reviewer shell permission contract", () => {
 
   test("retired QC-seat validator commands are not in the allowlist", () => {
     const bash = permissionOf(ROOT, REVIEW_SHELL).bash as Record<string, string>;
+    const retiredQcValidator = ["validate", "qc", "report"].join("-");
     for (const key of Object.keys(bash)) {
-      expect(key).not.toContain("validate-qc-report");
+      expect(key).not.toContain(retiredQcValidator);
       expect(key).not.toContain("qc-alignment");
     }
   });

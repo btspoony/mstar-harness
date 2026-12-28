@@ -103,7 +103,7 @@ export const commandFamilyTokens: Readonly<Record<CommandFamily, readonly string
   sdd: ["sdd"],
   verify: ["verify"],
   audit: ["audit"],
-  validation: ["lint", "review", "roles", "worktree"],
+  validation: ["lint", "roles", "worktree"],
   review: ["review"],
   pr: ["pr"],
   process: ["sdd", "worktree"],
