@@ -6,7 +6,7 @@ Operational companion to `pr-review.md`. Load it for execution, re-review, posti
 
 Supported rounds are the authorized multi-seat PR pipeline, the optional no-bot unified `code-reviewer` round, and the explicitly requested `mstar-pr-loop`; these are one continuous local round, not separate rounds on the same head. `## Re-review` governs only a later head inside that round or an authorized fresh loop entry. `code-reviewer` never starts a second static round for the same scope.
 
-In a PR-bot repository, writing ends with zero local static review seats. Push a Draft/Ready PR early and let `mstar-inspector` and CI review once. After the PR opens, local static re-review of bot-fix deltas is prohibited, including a no-bot `mstar-pr-loop` started after fixes; bot findings go back to their author and the attached bot. Without a PR bot or offline, the Owner may request one unified `code-reviewer` round using the Scoring V2 engine; it is not mandatory. High-risk or irreversible designs may receive one pre-implementation challenge in `mstar-prepare` Step 5.
+In a PR-bot repository, writing ends with zero local static review seats. Push a Draft/Ready PR early and let `mstar-inspector` and CI review once. After the PR opens, local static re-review of bot-fix deltas is prohibited, including an explicitly requested `mstar-pr-loop` started after fixes; bot findings go back to their author and the attached bot. Without a PR bot or offline, the Owner may request one unified `code-reviewer` round using the Scoring V2 engine; it is not mandatory. High-risk or irreversible designs may receive one pre-implementation challenge in `mstar-prepare` Step 5.
 
 ## Re-review (same target, later head)
 
