@@ -34,6 +34,7 @@ export const WHOLE_MATCH_PATTERNS: readonly { type: string; re: RegExp }[] = [
 export const CONTEXT_MATCH_PATTERNS: readonly { type: string; re: RegExp }[] = [
   { type: "authorization-bearer", re: /(?<=\bAuthorization\s*:\s*Bearer\s+)("[^"\n]+"|'[^'\n]+'|[^\s"']{8,})/gi },
   { type: "url-userinfo", re: /(?<=[a-z][a-z0-9+.-]*:\/\/)[^@\s/:]+:[^@\s/]+(?=@)/gi },
+  { type: "url-userinfo", re: /(?<=https?:\/\/)[^@\s/:]+(?=@)/gi },
 ];
 
 /**
@@ -63,6 +64,7 @@ export const DIAGNOSTIC_CONTEXT_PATTERNS: readonly { type: string; re: RegExp }[
   { type: "authorization-bearer", re: /(?<=\bAuthorization\s*:\s*Bearer\s+)("(?:\\[^\n]|[^"\\\n])+"|'(?:\\[^\n]|[^'\\\n])+'|[^\s"']+)/gi },
   { type: "bearer-token", re: /(?<=\bBearer\s+)("(?:\\[^\n]|[^"\\\n])+"|'(?:\\[^\n]|[^'\\\n])+'|[^\s"']+)/gi },
   { type: "url-userinfo", re: /(?<=[a-z][a-z0-9+.-]*:\/\/)[^@\s/:]+:[^@\s/]+(?=@)/gi },
+  { type: "url-userinfo", re: /(?<=https?:\/\/)[^@\s/:]+(?=@)/gi },
 ];
 
 export const DIAGNOSTIC_ASSIGNMENT_PATTERNS: readonly { typeOf: (key: string) => string; re: RegExp; preserveValueQuotes?: boolean }[] = [

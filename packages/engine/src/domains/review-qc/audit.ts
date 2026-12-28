@@ -131,11 +131,11 @@ function isPlaceholderOnlySpan(value: string): boolean {
   return withoutPlaceholders !== value && CONTEXT_SEPARATOR_ONLY_RE.test(withoutPlaceholders);
 }
 
-/** see skills/mstar-audit/SKILL.md - URL userinfo is exempt when its password component after the last `:` is placeholder-only; bearer headers keep the whole-value rule. */
+/** see skills/mstar-audit/SKILL.md - URL userinfo is exempt when its password component after the first `:` (or its whole username-only value) is placeholder-only; bearer headers keep the whole-value rule. */
 function isPlaceholderOnlyCredential(type: string, value: string): boolean {
   if (type === "url-userinfo") {
-    const colon = value.lastIndexOf(":");
-    return colon !== -1 && isPlaceholderOnlySpan(value.slice(colon + 1));
+    const colon = value.indexOf(":");
+    if (colon !== -1) return isPlaceholderOnlySpan(value.slice(colon + 1));
   }
   return isPlaceholderOnlySpan(value);
 }

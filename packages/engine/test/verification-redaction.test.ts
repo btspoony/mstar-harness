@@ -11,6 +11,11 @@ const sharedCases: ReadonlyArray<{ name: string; input: string; secrets: readonl
   { name: "quoted authorization bearer", input: `Authorization: Bearer "${BEARER}"`, secrets: [BEARER] },
   { name: "single-quoted authorization bearer", input: `Authorization: Bearer '${BEARER}'`, secrets: [BEARER] },
   { name: "url userinfo", input: `https://${USERINFO}@example.com/hook`, secrets: [USERINFO] },
+  {
+    name: "username-only url userinfo",
+    input: "https://npm_fixtureToken1234567890@registry.example.com/",
+    secrets: ["npm_fixtureToken1234567890"],
+  },
   { name: "linear api key", input: `found ${LINEAR_KEY} in logs`, secrets: [LINEAR_KEY] },
 ];
 
@@ -43,11 +48,18 @@ describe("redactVerificationSecrets", () => {
     expect(verification).not.toContain("[REDACTED ");
   });
 
-  test("leaves username-only URL userinfo untouched in shared and diagnostic redaction", () => {
-    const sshUrl = "remote=ssh://git@github.com/org/repo.git";
-    expect(redactSecrets(sshUrl)).toEqual({ text: sshUrl, findings: [] });
-    expect(redactVerificationSecrets(sshUrl)).toBe(sshUrl);
-    expect(redactDiagnosticText(sshUrl)).toBe(sshUrl);
+  test("leaves username-only SSH URLs untouched in shared and diagnostic redaction", () => {
+    for (const sshUrl of ["remote=ssh://git@github.com/org/repo.git", "remote=ssh://git@host"]) {
+      expect(redactSecrets(sshUrl)).toEqual({ text: sshUrl, findings: [] });
+      expect(redactVerificationSecrets(sshUrl)).toBe(sshUrl);
+      expect(redactDiagnosticText(sshUrl)).toBe(sshUrl);
+    }
+  });
+
+  test("redacts username-only HTTPS tokens in diagnostic redaction", () => {
+    const url = "https://npm_fixtureToken1234567890@registry.example.com/";
+    expect(redactDiagnosticText(`fetch failed for ${url}`)).toBe("fetch failed for https://[REDACTED]@registry.example.com/");
+    expect(redactDiagnosticText(`fetch failed for ${url}`)).not.toContain("npm_fixtureToken1234567890");
   });
 
   test("keeps prose mention of Bearer tokens outside shared redaction findings", () => {

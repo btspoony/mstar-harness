@@ -887,6 +887,47 @@ describe("redactSecrets extended credential forms", () => {
     }
   });
 
+  test("scanSecrets flags a literal URL password before a placeholder colon suffix", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "engine-audit-url-colon-"));
+    try {
+      const mixed = join(tmp, "mixed.txt");
+      writeFileSync(
+        mixed,
+        "remote=https://user:hunter2:${GIT_PASS}@example.com/repo.git\n" +
+          "remote=https://${{ secrets.GIT_USER }}:hunter2:${GIT_PASS}@example.com/repo.git\n",
+      );
+      expect(scanSecrets([mixed]).findings).toEqual([
+        { file: mixed, line: 1, type: "url-userinfo" },
+        { file: mixed, line: 2, type: "url-userinfo" },
+      ]);
+
+      const safe = join(tmp, "safe.txt");
+      writeFileSync(safe, "remote=https://user:${GIT_PASS}:${GIT_PASS}@example.com/repo.git\n");
+      expect(scanSecrets([safe]).findings).toEqual([]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("scanSecrets flags username-only HTTPS URL tokens while keeping SSH username-only URLs clean", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "engine-audit-url-username-only-"));
+    try {
+      const token = join(tmp, "token.txt");
+      writeFileSync(token, "registry=https://npm_fixtureToken1234567890@registry.example.com/\n");
+      expect(scanSecrets([token]).findings).toEqual([{ file: token, line: 1, type: "url-userinfo" }]);
+
+      const safe = join(tmp, "safe.txt");
+      writeFileSync(safe, "remote=ssh://git@github.com/org/repo.git\nremote=ssh://git@host\n");
+      expect(scanSecrets([safe]).findings).toEqual([]);
+
+      const redacted = redactSecrets("registry=https://npm_fixtureToken1234567890@registry.example.com/");
+      expect(redacted.text).toBe("registry=https://[REDACTED url-userinfo@1]@registry.example.com/");
+      expect(redacted.findings).toEqual([{ line: 1, type: "url-userinfo" }]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   test("does not flag prose or short assignment examples as secrets", () => {
     const prose = "Bearer tokens must be redacted";
     expect(redactSecrets(prose)).toEqual({ text: prose, findings: [] });

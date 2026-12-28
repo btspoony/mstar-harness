@@ -63,6 +63,16 @@ describe("deliveryTreeCheck diagnostic redaction", () => {
     });
   }, { timeout: 30_000 });
 
+  test("a failing command redacts username-only HTTPS tokens in its output tail", async () => {
+    await withRepo("delivery-redact-https-token-", async ({ repo }) => {
+      const result = await deliveryTreeCheck(input(repo, `printf 'registry=https://npm_fixtureToken1234567890@registry.example.com/\\n'; exit 1`));
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.failed"]);
+      const message = result.violations[0]!.message;
+      expect(message).not.toContain("npm_fixtureToken1234567890");
+      expect(message).toContain("[REDACTED");
+    });
+  }, { timeout: 30_000 });
+
   test("a timed-out command redacts its output tail", async () => {
     await withRepo("delivery-redact-timeout-", async ({ repo }) => {
       const bearer = "tok-timeout-7c6d5e4f3a2b1c0d";
