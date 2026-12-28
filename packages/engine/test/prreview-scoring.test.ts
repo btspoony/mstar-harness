@@ -333,6 +333,13 @@ describe("computeDeliveryScore — beta.2 anchors and dimensions", () => {
     });
     expect(storefront.dimensions.security_contracts.applicable).toBe(false);
 
+    const author = computeDeliveryScore({
+      findings: [{ mergeClass: "should-fix", category: "bug", file_path: "src/author.ts", title: "Author display" }],
+      hasSpec: false,
+      ciStatus: "green",
+    });
+    expect(author.dimensions.security_contracts.applicable).toBe(false);
+
     for (const sensitive of [
       { file_path: "src/auth/verify.ts", title: "Digest compare" },
       { file_path: "src/store/db.ts", title: "Row lock" },
@@ -340,6 +347,11 @@ describe("computeDeliveryScore — beta.2 anchors and dimensions", () => {
       { file_path: "src/hooks/useSession.ts", title: "Hook order" },
       { file_path: "openapi/contract.yaml", title: "Contract shape" },
       { file_path: "src/a.ts", title: "Auth token check" },
+      { file_path: "src/auth2.ts", title: "Digest compare" },
+      { file_path: "src/schema2.ts", title: "Schema drift" },
+      { file_path: "v2auth", title: "Session verify" },
+      { file_path: "src/auth2fa.ts", title: "Second factor" },
+      { file_path: "src/a.ts", title: "Auth2 token check" },
     ]) {
       const result = computeDeliveryScore({
         findings: [{ mergeClass: "should-fix", category: "bug", ...sensitive }],

@@ -397,7 +397,7 @@ function isSensitiveSurfaceToken(token: string): boolean {
 }
 
 function isSensitiveSurfaceText(text: string): boolean {
-  for (const word of text.split(/[^A-Za-z0-9]+/)) {
+  for (const word of text.split(/[^A-Za-z]+/)) {
     if (word.length === 0) continue;
     const parts = word
       .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
