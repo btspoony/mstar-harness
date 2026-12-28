@@ -52,7 +52,6 @@ const COMMAND_OWNING_SKILL: Readonly<Record<string, string>> = {
   "harness.report": "mstar-use-cli",
   "worktree.verify": "mstar-branch-worktree",
   "session.run": "mstar-iteration",
-  "worktree.qc-alignment": "mstar-branch-worktree",
   "worktree.cleanup": "mstar-branch-worktree",
   "worktree.register": "mstar-branch-worktree",
   "store.collaboration.migrate-export": "mstar-collaboration",

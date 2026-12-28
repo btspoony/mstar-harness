@@ -770,12 +770,9 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "audit.validate": "none",
   "roles.dispatch": "none",
   "worktree.verify": "root",
-  "worktree.qc-alignment": "none",
-  "review.seats": "none",
   "lint": "none",
   "roles.validate": "none",
   "roles.direct": "none",
-  "review.validate-qc-report": "none",
   "review.cleanup": "none",
   "review.run": "none",
   "review.prepare": "none",
@@ -844,12 +841,9 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
   "audit.scan": { args: { kind: "secret-scan" }, subject: "the repository to scan" },
   "audit.validate": { args: { report: "report.md" }, subject: "the report file" },
   "roles.dispatch": { args: { assignmentFile: "assignment.md" }, subject: "the assignment file" },
-  "worktree.qc-alignment": { args: { files: ["qc1.md", "qc2.md"] }, subject: "the assignment file" },
-  "review.seats": { args: { assignmentFile: "assignment.md" }, subject: "the assignment file" },
   "lint": { args: { target: "app.ts" }, subject: "the lint target" },
   "roles.validate": { args: {}, subject: "the role corpus directory" },
   "roles.direct": { args: { role: "code-reviewer" }, subject: "the role corpus directory" },
-  "review.validate-qc-report": { args: { reportFile: "review.md" }, subject: "the report file" },
   "review.cleanup": { args: { worktreePath: "review-wt", branch: "feature/review" }, subject: "the review worktree to remove" },
   "review.run": { args: { target: "branch:main" }, subject: "the review run" },
   "review.prepare": { args: { workingTree: true }, subject: "the review worktree this preparation reads" },
@@ -884,28 +878,17 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
   "schema": null,
 };
 
-  /** An Assignment both `roles.dispatch` and `review.seats` accept; see docs/knowledge/architecture-patterns/assignment-file-carrier.md. */
+  /** An Assignment `roles.dispatch` accepts; see docs/knowledge/architecture-patterns/assignment-file-carrier.md. */
 const LAUNCH_ASSIGNMENT = `---
 execute_as: fullstack-dev
 delegation: forbidden
 task_category: logic
 execution_mode: sdd
-review_risks: [none]
 working_branch: feature/fixture
 task_budget: S - one focused implementer round
 ---
 
 ## Assignment
-`;
-
-/** Two byte-identical QC assignments, so `worktree.qc-alignment` aligns them. */
-const LAUNCH_QC_ASSIGNMENT = `---
-execute_as: qc-specialist
-task_category: logic
-plan_id: plan-fireplace
-review_range: "merge-base: main + tip: HEAD"
-diff_basis: "merge-base: main + tip: HEAD"
----
 `;
 
 /**
@@ -931,8 +914,6 @@ async function launchDirectoryCheckout(): Promise<{ launch: string; workspace: s
     writeFileSync(path.join(checkout, "review.md"), "## Review\n", "utf8");
     writeFileSync(path.join(checkout, "app.ts"), "export const tracked = true;\n", "utf8");
     writeFileSync(path.join(checkout, "assignment.md"), LAUNCH_ASSIGNMENT, "utf8");
-    writeFileSync(path.join(checkout, "qc1.md"), LAUNCH_QC_ASSIGNMENT, "utf8");
-    writeFileSync(path.join(checkout, "qc2.md"), LAUNCH_QC_ASSIGNMENT, "utf8");
     writeFileSync(path.join(checkout, "design", "DESIGN.md"), DESIGN_LEVEL1, "utf8");
     writeFileSync(path.join(checkout, "skills", "mstar-harness-core", "SKILL.md"), SKILL_GOOD, "utf8");
     const git = (args: string[]): void => {
@@ -1167,37 +1148,6 @@ describe("MCP control-root admission class", () => {
     });
   });
 
-  test("an array path input names EVERY relative member in one refusal, and only the relative ones", async () => {
-    const fixture = await launchDirectoryCheckout();
-    await withEnvCwd({ cwd: fixture.launch }, async () => {
-      type Diagnostic = { path?: string; code?: string; expected?: string; received?: string };
-      const diagnosticsOf = (result: Awaited<ReturnType<typeof callRawTool>>): Diagnostic[] =>
-        (rawEnvelope(result).details?.diagnostics ?? []) as Diagnostic[];
-
-      const both = await callRawTool(createContextResolver(), "worktree.qc-alignment", { files: ["qc1.md", "qc2.md"] });
-      expect(both.isError).toBe(true);
-      expect(rawEnvelope(both)).toMatchObject({ status: "usage", code: "command.invalid-input" });
-      expect(diagnosticsOf(both).map((entry) => entry.path)).toEqual(["files[0]", "files[1]"]);
-      expect(diagnosticsOf(both).map((entry) => [entry.code, entry.expected, entry.received])).toEqual([
-        ["invalid_type", "absolute path", "relative path"],
-        ["invalid_type", "absolute path", "relative path"],
-      ]);
-      const bothText = rawText(both);
-      expect(bothText).toContain("the assignment file #1");
-      expect(bothText).toContain("the assignment file #2");
-      expect(bothText).not.toContain(fixture.launch);
-
-      const mixed = await callRawTool(createContextResolver(), "worktree.qc-alignment", {
-        files: [path.join(fixture.launch, "qc1.md"), "qc2.md"],
-      });
-      expect(mixed.isError).toBe(true);
-      expect(diagnosticsOf(mixed).map((entry) => entry.path)).toEqual(["files[1]"]);
-      const mixedText = rawText(mixed);
-      expect(mixedText).toContain("the assignment file #2");
-      expect(mixedText).not.toContain("the assignment file #1");
-    });
-  });
-
   test("a validator's relative path resolves under the DECLARED workspace, and an absolute one needs no declaration", async () => {
     const fixture = await launchDirectoryCheckout();
     await withEnvCwd({ cwd: fixture.launch }, async () => {
@@ -1210,7 +1160,6 @@ describe("MCP control-root admission class", () => {
         ["lint", { type: "design-md", target: "design" }],
         ["lint", { type: "skill", target: "skills/mstar-harness-core" }],
         ["roles.dispatch", { assignmentFile: "assignment.md" }],
-        ["worktree.qc-alignment", { files: ["qc1.md", "qc2.md"] }],
       ] as const) {
         const answered = await callRawTool(createContextResolver({ workspace: fixture.workspace }), id, args);
         expect([id, rawEnvelope(answered).status]).toEqual([id, "ok"]);
@@ -1277,25 +1226,6 @@ describe("MCP control-root admission class", () => {
     // The lint family publishes `{ results: [{ file }] }`; name the shape once.
     const lintData = linted.data as { results: Array<{ file: string }> };
     expect([linted.status, lintData.results[0]?.file]).toEqual(["ok", path.join(root, "app.ts")]);
-  });
-
-  test("a relative reportFile is refused on an unnamed workspace instead of validating the host checkout", async () => {
-    const fixture = await launchDirectoryCheckout();
-    await withEnvCwd({ cwd: fixture.launch }, async () => {
-      const id = "review.validate-qc-report";
-      const relative = await callRawTool(createContextResolver(), id, { reportFile: "review.md" });
-      expect(relative.isError).toBe(true);
-      const envelope = rawEnvelope(relative);
-      expect([envelope.status, envelope.code]).toEqual(["usage", "command.invalid-input"]);
-      expect(envelope.details?.diagnostics).toContainEqual(expect.objectContaining({ path: "reportFile", code: "invalid_type" }));
-      const text = rawText(relative);
-      expect(text).toContain("LAUNCH directory");
-      expect(text).not.toContain(fixture.launch);
-
-      const named = await callRawTool(createContextResolver(), id, { reportFile: path.join(fixture.launch, "review.md") });
-      expect(rawEnvelope(named).status).not.toBe("usage");
-      expect(rawText(named)).not.toContain("LAUNCH directory");
-    });
   });
 
   test("one refusal names every unnamed path a call would resolve from the launch directory", async () => {

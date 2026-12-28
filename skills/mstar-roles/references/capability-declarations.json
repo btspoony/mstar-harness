@@ -68,13 +68,6 @@
         "fullstack-dev",
         "fullstack-dev-2"
       ]
-    },
-    {
-      "family": "qc-specialist",
-      "memberIds": [
-        "qc-specialist",
-        "qc-specialist-2"
-      ]
     }
   ],
   "devTrackParams": [
@@ -85,20 +78,6 @@
     {
       "roleId": "fullstack-dev-2",
       "track": "parallel_secondary"
-    }
-  ],
-  "qcReviewerParams": [
-    {
-      "roleId": "qc-specialist",
-      "reviewerIndex": 1,
-      "focus": "Architecture, contracts, and maintainability risk",
-      "reportSuffix": "qc1"
-    },
-    {
-      "roleId": "qc-specialist-2",
-      "reviewerIndex": 2,
-      "focus": "Security, correctness, concurrency, and reliability risk",
-      "reportSuffix": "qc2"
     }
   ],
   "presetIndependent": [
@@ -127,7 +106,6 @@
     "prose": "the deliverable's prose is judged against HEAD",
     "skill-authoring": "a new skill, major rewrite, trigger-description change or behavior-shaping skill-text edit",
     "harness-text": "the round edits harness topic skills",
-    "deep-lens": "QC deep-review lenses are requested",
     "paths": "path symbols are needed for the assignment",
     "owner-choice": "the agent is about to ask the owner to choose an implementation direction, approve one of several scopes, or reopen a settled direction",
     "feedback-export": "the operator requests an export of one completed, failed or interrupted task's feedback"
@@ -246,8 +224,6 @@
     {"role_id":"fullstack-dev","load_class":"identity-owned","target":"references/fullstack-dev-shared.md","delegation":"forbidden"},
     {"role_id":"fullstack-dev-2","load_class":"identity-owned","target":"references/fullstack-dev-shared.md","delegation":"forbidden"},
     {"role_id":"frontend-dev","load_class":"identity-owned","target":"references/frontend-dev.md","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"identity-owned","target":"references/qc-specialist-shared.md","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"identity-owned","target":"references/qc-specialist-shared.md","delegation":"forbidden"},
     {"role_id":"ops-engineer","load_class":"identity-owned","target":"references/ops-engineer.md","delegation":"forbidden"},
     {"role_id":"writing-specialist","load_class":"identity-owned","target":"references/writing-specialist.md","delegation":"forbidden"},
     {"role_id":"prompt-engineer","load_class":"identity-owned","target":"references/prompt-engineer.md","delegation":"forbidden"},
@@ -258,17 +234,9 @@
     {"role_id":"fullstack-dev","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
     {"role_id":"fullstack-dev-2","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
     {"role_id":"frontend-dev","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
     {"role_id":"ops-engineer","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
     {"role_id":"writing-specialist","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
     {"role_id":"prompt-engineer","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"identity-owned","target":"references/qc-specialist/reviewer-workflow.md","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"identity-owned","target":"references/qc-specialist/reviewer-checklist.md","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"identity-owned","target":"references/qc-specialist/report-template.md","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"identity-owned","target":"references/qc-specialist/reviewer-workflow.md","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"identity-owned","target":"references/qc-specialist/reviewer-checklist.md","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"identity-owned","target":"references/qc-specialist/report-template.md","delegation":"forbidden"},
     {"role_id":"verifier","load_class":"identity-owned","target":"references/verifier-methods.md","delegation":"forbidden"},
     {"role_id":"prototyper","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
     {"role_id":"prototyper","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
@@ -284,10 +252,6 @@
     {"role_id":"fullstack-dev-2","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
     {"role_id":"frontend-dev","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
     {"role_id":"frontend-dev","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
     {"role_id":"ops-engineer","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
     {"role_id":"ops-engineer","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
     {"role_id":"writing-specialist","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
@@ -374,28 +338,6 @@
     {"role_id":"frontend-dev","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
     {"role_id":"frontend-dev","load_class":"task-selected","target":"mstar-solution-options","trigger":"owner-choice","delegation":"forbidden"},
     {"role_id":"frontend-dev","load_class":"task-selected","target":"mstar-feedback","trigger":"feedback-export","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"standard","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-artifacts","trigger":"standard","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-coding-behavior","trigger":"standard","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-conventions","trigger":"paths","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-design-md","trigger":"ui","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-design-system","trigger":"design-system","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"task-selected","target":"references/qc-specialist/deep-review-lenses.md","trigger":"deep-lens","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"standard","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-artifacts","trigger":"standard","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-coding-behavior","trigger":"standard","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-conventions","trigger":"paths","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-design-md","trigger":"ui","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-design-system","trigger":"design-system","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"references/qc-specialist/deep-review-lenses.md","trigger":"deep-lens","delegation":"forbidden"},
     {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
     {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
     {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
@@ -404,7 +346,7 @@
     {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"repo-write","delegation":"forbidden"},
     {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-phase-gates","trigger":"phase-gate","delegation":"forbidden"},
     {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
-    {"role_id":"ops-engineer","load_class":"task-selected","target":"references/qc-specialist/reviewer-checklist.md","chapter":"High-risk ops","trigger":"high-risk","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"task-selected","target":"references/ops-engineer.md","chapter":"High-Risk Gate","trigger":"high-risk","delegation":"forbidden"},
     {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-e2e","trigger":"e2e","delegation":"forbidden"},
     {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-verification","chapter":"Execution","trigger":"evidence-collection","delegation":"forbidden"},
     {"role_id":"ops-engineer","load_class":"task-selected","target":"references/evidence-collection.md","chapter":"Producer observation","trigger":"evidence-collection","delegation":"forbidden"},
@@ -438,8 +380,6 @@
     {"role_id":"fullstack-dev","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
     {"role_id":"fullstack-dev-2","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
     {"role_id":"frontend-dev","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
     {"role_id":"ops-engineer","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
     {"role_id":"writing-specialist","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
     {"role_id":"prompt-engineer","load_class":"escalation-only","target":"pm","delegation":"forbidden"}

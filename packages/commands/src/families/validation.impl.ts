@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import path from "node:path";
 import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, parseDocumentFrontmatterEntries, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, LOCKED_PATHS_FILE, normalizeRepoPath, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines, TestHygieneFileInput } from "@mstar-harness/engine/lint";
@@ -11,9 +11,9 @@ import { VERSION_PIN_BASELINE_PATH, VERSION_PIN_BASELINE_STALE_CODE, readVersion
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, effectiveDirectTriggers, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
-import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
-import { antiRecursionPrecheck, assertDefaultBranchProtected, assertQcAlignment, assertDualIdentity, assignmentRunLimits, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, normalizeAssignmentRole, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment, planDeclaredHeaders, PlanPathError, declaresWriteIntent } from "@mstar-harness/engine/workflow";
-import type { AssignmentSourceResult, ActiveLifecycleBranch, QcAlignmentAssignment, ExecutionState } from "@mstar-harness/engine/workflow";
+import { validateFindingDoc } from "@mstar-harness/engine/review-qc";
+import { antiRecursionPrecheck, assertDefaultBranchProtected, assignmentRunLimits, activeLifecyclePlanId, declaredAssignmentBranches, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, normalizeAssignmentRole, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment, planDeclaredHeaders, PlanPathError, declaresWriteIntent } from "@mstar-harness/engine/workflow";
+import type { AssignmentSourceResult, ActiveLifecycleBranch, ExecutionState } from "@mstar-harness/engine/workflow";
 import { refusalEnvelope } from "../envelope.js";
 import { resolveCliPath } from "../host-health.js";
 import { launchDirectoryRefusal, type LaunchDirectoryField } from "./launch-workspace.js";
@@ -46,28 +46,6 @@ function rejected(id: string, result: GateResult, fallback: string, extra: Recor
   return refusal(id, first?.code ?? fallback, first?.message ?? fallback, { violations: result.violations, ...extra }, "Correct each violation listed in the details as its fix directs, then rerun this command; read this command's contract with mstar schema --command <id>.");
 }
 function gateData(result: GateResult) { return { ok: result.ok, violations: result.violations }; }
-/** see packages/engine/src/domains/workflow/review-selection.ts `selectReview` — `none` is the declared-empty token; a list that mixes it with real names reaches the selector's unknown-name refusal. */
-function declaredSelectionNames(raw: readonly string[] | undefined): string[] | undefined {
-  if (raw === undefined) return undefined;
-  const names = raw.map((name) => name.trim()).filter((name) => name !== "");
-  return names.length === 1 && names[0]!.toLowerCase() === "none" ? [] : names;
-}
-/** see packages/engine/src/domains/workflow/review-selection.ts `review-selection.policy.reason-missing` — a text without a colon stays the owner, so the selector refuses the absent reason by name. */
-function parsePolicyOverride(raw: string | undefined): { owner: string; reason: string } | undefined {
-  const text = raw?.trim() ?? "";
-  if (text === "") return undefined;
-  const colon = text.indexOf(":");
-  return colon < 0
-    ? { owner: text, reason: "" }
-    : { owner: text.slice(0, colon).trim(), reason: text.slice(colon + 1).trim() };
-}
-/** see packages/engine/src/domains/workflow/dispatch.ts `assertDualIdentity` — a reviewer wave is a set: order and repetition never change which seats are dispatched. */
-function isSelectedSeatSet(supplied: readonly string[], selected: readonly string[]): boolean {
-  const distinct = (seats: readonly string[]): string[] => [...new Set(seats.map((seat) => seat.trim().toLowerCase()).filter((seat) => seat !== ""))];
-  const got = distinct(supplied);
-  const want = distinct(selected);
-  return got.length === want.length && got.every((seat) => want.includes(seat));
-}
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -382,8 +360,6 @@ type PathInput = Readonly<{
 const pathInputs: Record<(typeof verbs)[number], readonly PathInput[]> = {
   "roles.dispatch": [{ field: "assignmentFile", subject: "the assignment file" }],
   "worktree.verify": [],
-  "worktree.qc-alignment": [{ field: "files", subject: "the assignment file", each: true }],
-  "review.seats": [{ field: "assignmentFile", subject: "the assignment file" }],
   // `lint` is root-free: an omitted target falls back to --type corpus
   // resolution (and, with no --type, to a usage refusal), and both read the
   // invocation directory. Unlike `skillsDir`, the omission is NOT derived from
@@ -405,7 +381,6 @@ const pathInputs: Record<(typeof verbs)[number], readonly PathInput[]> = {
     { field: "rolesDir", subject: "the role corpus directory", optional: true },
     { field: "skillsDir", subject: "the skills root", optional: true },
   ],
-  "review.validate-qc-report": [{ field: "reportFile", subject: "the report file" }],
 };
 /**
  * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
@@ -883,93 +858,6 @@ function collectTargets(dir: string, accept: (file: string) => boolean = (file) 
   visit(dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`);
   return targets;
 }
-/** One refused front-matter read: the code the verb refuses with, a message
- * naming the RESOLVED source (a pointer's target, not the pointer file) and
- * its line, and the supported correction.
- * see docs/knowledge/architecture-patterns/assignment-file-carrier.md */
-type FrontMatterFailure = { ok: false; code: string; message: string; fix: string };
-
-/** why: D16 — the QC alignment fields are Assignment front matter keys, so
- * this reads the fenced block ONLY; a `**Label**: value` body line is never a
- * declaration and never satisfies the alignment check. One parse for the
- * three keys. A refusal is NOT three missing fields: a duplicate key, a
- * malformed line and an unterminated fence each come back as their own
- * diagnostic naming `source` and the line, while genuinely absent keys still
- * produce the missing rows.
- * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
- */
-function frontMatterScalars(text: string, source: string): { ok: true; planId: string; reviewRange: string; diffBasis: string } | FrontMatterFailure {
-  const { frontmatter, fenced } = extractFrontmatterAndBody(text);
-  // An opening fence that never closes declares an INVALID surface, not an
-  // absent one — the same distinction the plan reader draws.
-  // see docs/knowledge/conventions/plan-frontmatter-declarations.md
-  if (!fenced && (text.startsWith("---\n") || text.startsWith("---\r\n"))) {
-    return {
-      ok: false,
-      code: "qc.alignment.field.malformed",
-      message: `${source}:1: front matter fence is never closed \u2014 the declaration is invalid, not absent`,
-      fix: 'close the front matter with a second "---" line',
-    };
-  }
-  const empty = { ok: true as const, planId: "", reviewRange: "", diffBasis: "" };
-  if (frontmatter === "") return empty;
-  let entries: ReturnType<typeof parseDocumentFrontmatterEntries>;
-  try {
-    entries = parseDocumentFrontmatterEntries(frontmatter, source);
-  } catch (error) {
-    if (error instanceof DocumentFrontmatterError) {
-      const duplicate = error.message.includes("duplicate key");
-      return {
-        ok: false,
-        code: duplicate ? "qc.alignment.field.duplicate" : "qc.alignment.field.malformed",
-        message: duplicate
-          ? `duplicate front matter key blocks the QC alignment read: ${error.message}`
-          : `front matter does not parse: ${error.message}`,
-        fix: error.fix,
-      };
-    }
-    return {
-      ok: false,
-      code: "qc.alignment.field.malformed",
-      message: `${source}: front matter does not parse: ${(error as Error).message}`,
-      fix: "rewrite the reported line as a supported `key: value` front matter line",
-    };
-  }
-  // A present-but-non-scalar key is an invalid DECLARATION, not an absent
-  // one: the plan reader refuses the same shapes, so aligning on a block
-  // scalar's text would pass a pack dispatch then refuses. A bare `key:` is
-  // the exception — its empty container is the parser's tentative shape and
-  // carries no declaration, so it reads as missing exactly as the absent key.
-  // see docs/knowledge/conventions/plan-frontmatter-declarations.md
-  for (const key of ["plan_id", "review_range", "diff_basis"] as const) {
-    const entry = entries.get(key);
-    if (entry === undefined || entry.kind === "scalar") continue;
-    const value = entry.value;
-    const emptyContainer = entry.rawText === "" && typeof value === "object" && value !== null &&
-      (Array.isArray(value) ? value.length === 0 : Object.keys(value).length === 0);
-    if (emptyContainer) continue;
-    return {
-      ok: false,
-      code: "qc.alignment.field.malformed",
-      message: `${source}:${entry.line}: invalid ${key} \u2014 accepted value: a single scalar on the key line, not a ${entry.kind}`,
-      fix: `rewrite the declaration as ${key}: <value> on one line`,
-    };
-  }
-  // The RAW lexeme is the declaration, exactly as the plan reader reads it: a
-  // numeric-looking plan id keeps its written spelling instead of the typed
-  // scalar, and one surrounding quote pair still strips. `null` / `~` / a bare
-  // key carry no declaration, so they read as absent.
-  // see docs/knowledge/conventions/plan-frontmatter-declarations.md
-  const scalar = (key: string): string => {
-    const raw = entries.get(key)?.rawText ?? "";
-    if (raw === "" || raw === "null" || raw === "~") return "";
-    const text = raw.length >= 2 && (raw[0] === '"' || raw[0] === "'") && raw[raw.length - 1] === raw[0]
-      ? raw.slice(1, -1)
-      : raw;
-    return text.trim();
-  };
-  return { ok: true, planId: scalar("plan_id"), reviewRange: scalar("review_range"), diffBasis: scalar("diff_basis") };
-}
 /**
  * why: every validation verb that reads a named assignment file goes through
  * the ONE source resolver (compass D14) instead of a bare `readFileSync`. The
@@ -1280,7 +1168,6 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           resolvedCaller?.known === true && (resolvedCaller.identity === "orche" || resolvedCaller.identity === "pm+orche");
         const validated = validateAssignmentFields(text, {
           writable: readOnly && !(declaredDelegation && declaresWriteIntent(fields)) ? false : undefined,
-          reviewSelection: true,
           unit: path.basename(source.path ?? file),
           caller: envIdentity,
           envIdentity,
@@ -1339,7 +1226,6 @@ export async function executeValidation(id: string, input: Input, context: Invoc
               derivedDefaults,
               runLimits,
               ...(validated.delegation === undefined ? {} : { delegation: validated.delegation }),
-              ...(validated.review === undefined ? {} : { review: validated.review }),
             })
           : rejected(id, gate, "dispatch.assignment.invalid", { runLimits });
       }
@@ -1511,151 +1397,6 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         }
         const gateResult = { ...gateData(gate), lease };
         return gate.ok ? ok(id, gateResult) : refusal(id, gate.violations[0]?.code ?? "worktree.l1.invalid", gate.violations[0]?.message ?? "L1 worktree verification failed", gateResult, `Correct each violation listed in the details as its fix directs, then rerun your original scoped call (same mode, plan and any --main-branch override) with mstar ${verbUsage}.`);
-      }
-      case "worktree.qc-alignment": {
-        const files = input.files ?? [];
-        if (!files.length) {
-          return refusalEnvelope({
-            command: id,
-            status: "usage",
-            code: "command.invalid-input",
-            exitCode: 2,
-            message: "Invalid input.",
-            diagnostics: [{
-              path: "files",
-              code: "required",
-              message: "at least one assignment file is required",
-            }],
-          });
-        }
-        // Each assignment is a FILE the caller named: `launchDirectoryPaths`
-        // already refused every relative one on an unnamed workspace. The
-        // alignment fields are front matter keys — plan_id, review_range and
-        // diff_basis — never body labels, and the file resolves through the
-        // shared source resolver (a pointer-form assignment aligns on the
-        // document it names).
-        // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-        const rows: { file: string; assignment: QcAlignmentAssignment }[] = [];
-        // A refusal is per FILE and every file's refusal is reported: the verb
-        // checks a QC dual pack, so keeping only the first malformed document
-        // would hide the rest of the same round's defects. The source label is
-        // the RESOLVED path — an `Assignment file:` pointer's target, which is
-        // the document that actually failed to parse.
-        // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-        const failures: FrontMatterFailure[] = [];
-        for (const named of files) {
-          const file = absolute(context.cwd, named);
-          if (!existsSync(file)) throw new ValidationInputError(`assignment file not found: ${file}`);
-          const source = resolveAssignmentFile(file, context);
-          if (!source.ok) {
-            return rejected(
-              id,
-              { ok: false, violations: [{ ok: false, severity: source.severity, code: source.code, message: source.message, fix: source.fix }] },
-              source.code,
-            );
-          }
-          const resolved = source.path ?? file;
-          const scalars = frontMatterScalars(source.text, resolved);
-          if (!scalars.ok) {
-            failures.push(scalars);
-            continue;
-          }
-          rows.push({
-            file: resolved,
-            assignment: { planId: scalars.planId, reviewRange: scalars.reviewRange, diffBasis: scalars.diffBasis },
-          });
-        }
-        const assignments = rows.map(({ assignment }) => assignment);
-        // A malformed block blocks validation itself, so naming three absent
-        // fields would send the caller after the wrong defect.
-        // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-        if (failures.length) {
-          const [first] = failures;
-          return refusal(
-            id,
-            first!.code,
-            failures.length === 1
-              ? first!.message
-              : `${failures.length} assignment files declare unreadable front matter \u2014 ${first!.message}`,
-            { failures: failures.map(({ code, message }) => ({ code, message })), assignments },
-            "Fix the front matter of the named assignment file (a `---`-fenced block with plan_id / review_range / diff_basis), then rerun mstar worktree qc-alignment <assignment-file> <assignment-file> with one path per seat so the pack is compared as a whole.",
-          );
-        }
-        const fields: { key: keyof QcAlignmentAssignment; label: string }[] = [
-          { key: "planId", label: "plan_id" }, { key: "reviewRange", label: "review_range" }, { key: "diffBasis", label: "diff_basis" },
-        ];
-        for (const { file, assignment } of rows) {
-          const missing = fields.filter(({ key }) => assignment[key] === "");
-          if (missing.length) return refusal(id, "qc.alignment.field.missing", `${file}: missing "${missing[0]!.label}" front matter field`, { fields: missing.map(({ label }) => label), file, assignments }, "Add the missing keys to the Assignment front matter (a `---`-fenced block declaring plan_id / review_range / diff_basis), then rerun mstar worktree qc-alignment <assignment-file> <assignment-file> with one path per seat.");
-        }
-        const gate = assertQcAlignment(assignments);
-        return gate.ok ? ok(id, { assignments, ...gateData(gate) }) : rejected(id, gate, "qc.alignment.mismatch");
-      }
-      case "review.seats": {
-        const named = required(input.assignmentFile, 'usage: review seats <assignment-file> [--mode sdd|inline|targeted] [--reviewers <list>] [--risks <list>] [--handoffs <list>] [--dual "<owner>: <reason>"] [--pr-bot]');
-        // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — The seat count is read FROM the caller's assignment, whose path the
-        // shared rule already required to be absolute on an unnamed workspace.
-        const file = absolute(context.cwd, named);
-        if (!existsSync(file)) throw new ValidationInputError(`assignment file not found: ${file}`);
-        // why: the seat count is read from the caller's assignment through the
-        // ONE source resolver — `roles dispatch` and this verb must answer
-        // the same for one assignment file, including its pointer form.
-        // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-        const source = resolveAssignmentFile(file, context);
-        if (!source.ok) {
-          return rejected(
-            id,
-            { ok: false, violations: [{ ok: false, severity: source.severity, code: source.code, message: source.message, fix: source.fix }] },
-            source.code,
-          );
-        }
-        const fields = parseAssignmentFields(source.text);
-        const mode = input.mode ?? fields.executionMode ?? "";
-        const reviewers = input.reviewers ?? [];
-        const prBotPresent = input.prBot === true;
-        const result = executionModeToN(mode, {
-          seats: reviewers,
-          risks: declaredSelectionNames(input.risks ?? fields.reviewRisks),
-          handoffs: declaredSelectionNames(input.handoffs ?? fields.reviewHandoffs),
-          policyOverride: parsePolicyOverride(input.dual),
-          prBotPresent,
-        });
-        const { selection } = result;
-        if (!result.ok || selection === undefined) return rejected(id, result, "review.seats.invalid");
-        // see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelection.policyOverride` — the dual wave is the one selection whose composition is fixed by name; every other wave is checked against the selected seats below.
-        if (selection.policyOverride !== undefined) {
-          const dual = assertDualIdentity(reviewers.length === 0 ? selection.seats : reviewers);
-          if (!dual.ok) return rejected(id, dual, "review.seats.dual-identity");
-        }
-        // see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelection.seats` — a supplied wave must be the selection's own seats, in the dispatch namespace so the refusal names the operator action.
-        if (reviewers.length > 0 && !isSelectedSeatSet(reviewers, selection.seats)) {
-          return rejected(
-            id,
-            {
-              ok: false,
-              violations: [{
-                ok: false,
-                severity: "high",
-                code: "dispatch.seat-selection.mismatch",
-                message: `reviewer list "${reviewers.join(", ")}" is not the seats this round selects (${selection.seats.join(", ")})`,
-                fix: "dispatch exactly the selected seats, or declare the risk or policy override that adds the missing seat",
-              }],
-            },
-            "dispatch.seat-selection.mismatch",
-            { reviewers, seats: selection.seats },
-          );
-        }
-        return ok(id, {
-          n: result.n,
-          mode,
-          reviewers,
-          seats: selection.seats,
-          lenses: selection.lenses,
-          taskReview: selection.taskReview,
-          taskReviewReasons: selection.taskReviewReasons,
-          prBotPresent,
-          ...(selection.policyOverride === undefined ? {} : { policyOverride: selection.policyOverride }),
-        });
       }
       case "lint": {
         // see packages/commands/test/validation-lint-git.test.ts "lint --annotations" — this only ADDS stderr workflow
@@ -2451,11 +2192,8 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             executeAs: field("execute_as"),
             executionMode: field("execution_mode"),
             taskCategory: field("task_category"),
-            qcMode: field("qc_mode"),
             reviewPackagePath: field("review_package_path"),
             reviewReportPath: field("review_report_path"),
-            qcReportPath: field("qc_report_path"),
-            planId: field("plan_id"),
             skillPresets: field("skill_presets"),
           });
           if (!dispatch.ok) return refusal(id, dispatch.refusal.code, dispatch.refusal.message, { fix: dispatch.refusal.fix }, "Run mstar roles direct --assignment <file> after correcting the Assignment fields, or pass explicit flags without --assignment.");
@@ -2592,14 +2330,6 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           escalations: selection.escalations,
           exit: unit.exit,
         });
-      }
-      case "review.validate-qc-report": {
-        // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — The report path is required but may still be relative: the shared rule
-        // already refused a relative one on an unnamed workspace.
-        const file = absolute(context.cwd, required(input.reportFile, "report file is required"));
-        if (!existsSync(file)) throw new ValidationInputError(`report file not found: ${file}`);
-        const gate = validateQcReport(readFileSync(file, "utf8"));
-        return gate.ok ? ok(id, gateData(gate)) : rejected(id, gate, "qc.report.invalid");
       }
     default:
       return failed(id, new Error(`unsupported validation command: ${id}`));

@@ -34,7 +34,7 @@ function hasExplicitModelFlags(options: InitOptions): boolean {
   // asked for an override and must not read as "no flag given".
   // see packages/cli/test/init-model-overrides.test.ts
   return options.orcheModel !== undefined || options.strategicModels !== undefined || options.devModels !== undefined
-    || options.qcModels !== undefined || options.otherModels !== undefined;
+    || options.otherModels !== undefined;
 }
 
 function modelFlagValues(raw: string | undefined, csv: boolean): string[] | undefined {
@@ -59,7 +59,6 @@ function resolveExplicitModelAssignments(options: InitOptions): Record<string, s
     orche: allow("orche-model", modelFlagValues(options.orcheModel, false), 1),
     strategic: allow("strategic-models", modelFlagValues(options.strategicModels, true), ROLE_GROUPS.strategic.length),
     dev: allow("dev-models", modelFlagValues(options.devModels, true), ROLE_GROUPS.dev.length),
-    qc: allow("qc-models", modelFlagValues(options.qcModels, true), ROLE_GROUPS.qc.length),
     others: allow("other-models", modelFlagValues(options.otherModels, true), 3),
   });
 }
@@ -307,7 +306,6 @@ program
   .addOption(new Option("--pm-model <model>", "Retired: use --orche-model").hideHelp())
   .option("--strategic-models <a,b,c,d>", `Optional: models for ${ROLE_GROUPS.strategic.join("/")}`)
   .option("--dev-models <a,b,c>", `Optional: models for ${ROLE_GROUPS.dev.join("/")}`)
-  .option("--qc-models <a,b>", `Optional: models for ${ROLE_GROUPS.qc.join("/")}`)
   .option("--other-models <a,b,c>", "Optional: models for remaining roles")
   .action(async (options: Omit<InitOptions, "level"> & { fallbacks?: boolean; globalCli?: boolean; pmModel?: string; level: string }) => {
     const { pmModel, level, ...rest } = options;

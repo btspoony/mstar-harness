@@ -24,7 +24,7 @@ import {
   type PresetDecision,
   type SelectedCapability,
 } from "../src/domains/lint/role-capability-packs.js";
-import { COORDINATOR_SEAT, LAYER0_IDENTITIES, ROLE_MAPPING, SHARED_FAMILIES } from "../src/domains/lint/role-inventory.js";
+import { COORDINATOR_SEAT, LAYER0_IDENTITIES, ROLE_MAPPING } from "../src/domains/lint/role-inventory.js";
 import { extractFrontmatterAndBody, parseSimpleFrontmatter } from "../src/kernel/document-frontmatter.js";
 
 const ROOT = resolve(import.meta.dir, "../../..");
@@ -69,7 +69,6 @@ describe("skill-only capability asset", () => {
     layer0Identities: string[];
     sharedFamilies: Array<{ family: string; memberIds: string[] }>;
     devTrackParams: Array<{ roleId: string; track: string }>;
-    qcReviewerParams: Array<{ roleId: string; reviewerIndex: number; focus: string; reportSuffix: string }>;
   };
   const asset = JSON.parse(readFileSync(join(ROLES_DIR, "references", "capability-declarations.json"), "utf8")) as Asset;
 
@@ -112,11 +111,6 @@ describe("skill-only capability asset", () => {
     expect(asset.coordinatorSeat).toBe(COORDINATOR_SEAT);
     expect(asset.layer0Identities).toEqual([...LAYER0_IDENTITIES]);
     expect([asset.presetRules.standard.leadOnly, asset.presetRules.direct.leadOnly, asset.presetRules.none.leadOnly]).toEqual([true, false, false]);
-    expect(asset.qcReviewerParams.map((row) => row.reviewerIndex).sort()).toEqual([1, 2]);
-    for (const row of asset.qcReviewerParams) {
-      expect(row.reportSuffix).toBe(`qc${row.reviewerIndex}`);
-      expect(row.focus.trim()).not.toBe("");
-    }
     expect(asset.devTrackParams.map((row) => row.track).sort()).toEqual(["parallel_secondary", "primary"]);
     for (const family of asset.sharedFamilies) {
       const refs = family.memberIds.map((member) => {
@@ -129,7 +123,7 @@ describe("skill-only capability asset", () => {
     const request = asset.requestKinds["no-tested-rollback"]!;
     const highRisk = select(request.roleId, request.triggers, "direct");
     expect(highRisk).toContainEqual(expect.objectContaining({ load_class: "identity-owned", target: "references/ops-engineer.md" }));
-    expect(highRisk).toContainEqual(expect.objectContaining({ target: "references/qc-specialist/reviewer-checklist.md", chapter: "High-risk ops" }));
+    expect(highRisk).toContainEqual(expect.objectContaining({ target: "references/ops-engineer.md", chapter: "High-Risk Gate" }));
   });
 });
 
@@ -179,8 +173,8 @@ describe("Assignment preset mapping, role binding, and request kinds", () => {
       expect(closure("ops-engineer", resolved.triggers)).toContainEqual({
         role_id: "ops-engineer",
         load_class: "task-selected",
-        target: "references/qc-specialist/reviewer-checklist.md",
-        chapter: "High-risk ops",
+        target: "references/ops-engineer.md",
+        chapter: "High-Risk Gate",
       });
     }
 
@@ -192,14 +186,14 @@ describe("Assignment preset mapping, role binding, and request kinds", () => {
       for (const trigger of expected.triggers) expect(resolved.triggers).toContain(trigger);
     }
 
-    expect(resolveRoleBinding("qc-specialist", { namedRoleIds: ["fullstack-dev"] })).toEqual({ ok: true, roleId: "qc-specialist", source: "explicit" });
+    expect(resolveRoleBinding("code-reviewer", { namedRoleIds: ["fullstack-dev"] })).toEqual({ ok: true, roleId: "code-reviewer", source: "explicit" });
     expect(resolveRoleBinding(undefined, { namedRoleIds: ["architect"] })).toEqual({ ok: true, roleId: "architect", source: "inferred" });
     const badBinding = resolveRoleBinding("architect-2");
     expect(!badBinding.ok && badBinding.refusal.code).toBe("roles.binding.explicit.unknown");
   });
 
   test("direct-selected methods follow their declared layer at startup", () => {
-    for (const skill of ["mstar-sdd", "mstar-branch-worktree", "mstar-artifacts", "mstar-review-qc"]) {
+    for (const skill of ["mstar-sdd", "mstar-branch-worktree", "mstar-artifacts"]) {
       const text = readFileSync(join(SKILLS_ROOT, skill, "SKILL.md"), "utf8");
       expect(text).toContain("`lead` startup or a `standard`-preset load");
       expect(text).toContain("`drt` § Direct protocol");
@@ -243,28 +237,16 @@ describe("dispatched review context & structured Assignment dispatch", () => {
     for (const excluded of Object.keys(DIRECT_STARTUP_EXCLUSIONS)) expect(loaded).not.toContain(excluded);
     checked("code-reviewer", rows);
 
-    const qc = SHARED_FAMILIES.find((family) => family.family === "qc-specialist");
-    for (const roleId of qc?.memberIds ?? []) {
-      const qcRows = closure(roleId, ["sdd"]);
-      expect(targets(qcRows)).toContain("references/qc-specialist/reviewer-workflow.md");
-      for (const excluded of Object.keys(DIRECT_STARTUP_EXCLUSIONS)) expect(targets(qcRows)).not.toContain(excluded);
-      checked(roleId, qcRows);
-    }
-
     for (const intent of ["plan", "iteration", "done", "delivery"] as const) {
       const result = runBoundedUnit("code-reviewer", rows, { mode: "read-only", intent, taskFacts: { triggers: ["sdd"] }, presetDecision: "direct" }, CORPUS_OPTS);
       expect(!result.ok && result.refusal.code).toBe("roles.direct.escalate");
     }
   });
 
-  test("dispatches review, QC (with/without plan), sdd, inline, bounded-unit, and audit Assignments", () => {
-    expect(resolveAssignmentDispatch({ executeAs: "code-reviewer", executionMode: "sdd", reviewPackagePath: "/tmp/branch.diff", reviewReportPath: "/tmp/review/l2.md", qcReportPath: "N/A", qcMode: "full dual-review", skillPresets: "standard" }))
+  test("dispatches review, sdd, inline, bounded-unit, and audit Assignments", () => {
+    expect(resolveAssignmentDispatch({ executeAs: "code-reviewer", executionMode: "sdd", reviewPackagePath: "/tmp/branch.diff", reviewReportPath: "/tmp/review/l2.md", skillPresets: "standard" }))
       .toEqual({ ok: true, dispatch: { roleId: "code-reviewer", preset: "direct", executionMode: "sdd", method: "sdd-review", writable: false, reportPath: "/tmp/review/l2.md" } });
-    expect(resolveAssignmentDispatch({ executeAs: "qc-specialist", executionMode: "sdd", reviewPackagePath: "/tmp/branch.diff", qcReportPath: "/tmp/review/qc1.md", qcMode: "full dual-review" }))
-      .toEqual({ ok: true, dispatch: { roleId: "qc-specialist", preset: "direct", executionMode: "qc", method: "qc-report", writable: false, reportPath: "/tmp/review/qc1.md" } });
-    expect(resolveAssignmentDispatch({ executeAs: "qc-specialist", qcMode: "single", qcReportPath: "N/A" }))
-      .toEqual({ ok: true, dispatch: { roleId: "qc-specialist", preset: "direct", executionMode: "qc", method: "qc-report", writable: false } });
-    expect(resolveAssignmentDispatch({ executeAs: "fullstack-dev", executionMode: "sdd", taskCategory: "logic", qcMode: "full dual-review", reviewPackagePath: "N/A", qcReportPath: "N/A", skillPresets: "none" }))
+    expect(resolveAssignmentDispatch({ executeAs: "fullstack-dev", executionMode: "sdd", taskCategory: "logic", skillPresets: "none" }))
       .toEqual({ ok: true, dispatch: { roleId: "fullstack-dev", preset: "none", executionMode: "sdd", method: "repo-write", writable: true } });
     expect(resolveAssignmentDispatch({ executeAs: "fullstack-dev", executionMode: "inline" }))
       .toEqual({ ok: true, dispatch: { roleId: "fullstack-dev", preset: "direct", executionMode: "inline", method: "inline", writable: true } });
@@ -290,15 +272,8 @@ describe("dispatched review context & structured Assignment dispatch", () => {
     [{}, "roles.assignment.execute.missing"],
     [{ executeAs: COORDINATOR_SEAT, executionMode: "sdd" }, "roles.binding.layer0-identity"],
     [{ executeAs: "fullstack-dev", executionMode: "turbo" }, "roles.assignment.executionMode.unknown"],
-    [{ executeAs: "fullstack-dev", qcMode: "everything" }, "roles.assignment.qcMode.unknown"],
-    [{ executeAs: "fullstack-dev", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qcReport.role"],
-    [{ executeAs: "qc-specialist", executionMode: "sdd", qcMode: "full dual-review" }, "roles.assignment.qcReport.missing"],
-    [{ executeAs: "qc-specialist", executionMode: "sdd", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qc.reviewPackage.missing"],
-    [{ executeAs: "qc-specialist", qcReportPath: "N/A", planId: "plan-1" }, "roles.assignment.qcReport.planRow"],
-    [{ executeAs: "qc-specialist", reviewPackagePath: "/tmp/d.diff", reviewReportPath: "/tmp/l2.md", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qc.reviewReport"],
     [{ executeAs: "code-reviewer", executionMode: "sdd" }, "roles.assignment.review.package.missing"],
     [{ executeAs: "code-reviewer", executionMode: "inline" }, "roles.assignment.review.mode"],
-    [{ executeAs: "code-reviewer", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qcReport.role"],
     [{ executeAs: "code-reviewer", reviewPackagePath: "/tmp/d.diff" }, "roles.assignment.review.report.missing"],
     [{ executeAs: "code-reviewer", reviewReportPath: "/tmp/review/l2.md" }, "roles.assignment.review.report.orphan"],
     [{ executeAs: "code-reviewer", executionMode: "sdd", reviewPackagePath: "/tmp/d.diff", reviewReportPath: "relative/l2.md" }, "roles.assignment.review.report.absolute"],
@@ -347,20 +322,12 @@ describe("dispatched review context & structured Assignment dispatch", () => {
     expect(review.targets).toContain("mstar-sdd");
     expect(review.targets).not.toContain("references/_shared/leaf-optional-contracts.md");
 
-    const qc = exitOf("---\nexecute_as: qc-specialist\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nqc_report_path: /tmp/review/qc1.md\nqc_mode: full dual-review\n---\n", []);
-    expect(qc.dispatch).toMatchObject({ method: "qc-report", writable: false, reportPath: "/tmp/review/qc1.md" });
-    expect(qc.exit.mode).toBe("read-only");
-    expect(qc.targets).toContain("references/qc-specialist/reviewer-workflow.md");
   });
 });
 
 describe("direct preset boundary & exact closures per role", () => {
   const leaf = "references/_shared/leaf-executor-core.md";
   const sharedOptional = "references/_shared/leaf-optional-contracts.md";
-  const qcWorkflow = "references/qc-specialist/reviewer-workflow.md";
-  const qcChecklist = "references/qc-specialist/reviewer-checklist.md";
-  const qcTemplate = "references/qc-specialist/report-template.md";
-  const qcLens = "references/qc-specialist/deep-review-lenses.md";
 
   const cases: Array<{ role: string; triggers: string[]; preset?: PresetDecision; expected: ExpectedEntry[] }> = [
     { role: "architect", triggers: ["phase-gate", "ui"], preset: "standard", expected: [["references/architect.md", "identity-owned"], [leaf, "identity-owned"], ["mstar-harness-core"], ["mstar-dispatch-gates"], ["mstar-host"], ["mstar-phase-gates"], ["mstar-conventions"], ["mstar-doc-corpus"], ["mstar-artifacts"], ["mstar-design-md"]] },
@@ -372,9 +339,7 @@ describe("direct preset boundary & exact closures per role", () => {
     { role: "fullstack-dev-2", triggers: ["ui", "design-system", "cli", "owner-choice"], expected: [["references/fullstack-dev-shared.md", "identity-owned"], [leaf, "identity-owned"], ["mstar-coding-behavior"], ["mstar-conventions"], ["mstar-design-md"], ["mstar-design-system"], ["mstar-use-cli"], ["mstar-solution-options"]] },
     { role: "frontend-dev", triggers: ["repo-write"], expected: [["references/frontend-dev.md", "identity-owned"], [leaf, "identity-owned"], ["mstar-coding-behavior"], ["mstar-conventions"], ["mstar-branch-worktree"]] },
     { role: "frontend-dev", triggers: ["evidence-collection"], expected: [["references/frontend-dev.md", "identity-owned"], [leaf, "identity-owned"], ["mstar-coding-behavior"], ["mstar-conventions"], ["mstar-verification", "task-selected", "Execution"], ["references/evidence-collection.md", "task-selected", "Producer observation"]] },
-    { role: "qc-specialist", triggers: [], expected: [["references/qc-specialist-shared.md", "identity-owned"], [leaf, "identity-owned"], [qcWorkflow, "identity-owned"], [qcChecklist, "identity-owned"], [qcTemplate, "identity-owned"], ["mstar-branch-worktree"], ["mstar-artifacts"], ["mstar-coding-behavior"]] },
-    { role: "qc-specialist-2", triggers: ["deep-lens"], expected: [["references/qc-specialist-shared.md", "identity-owned"], [leaf, "identity-owned"], [qcWorkflow, "identity-owned"], [qcChecklist, "identity-owned"], [qcTemplate, "identity-owned"], ["mstar-branch-worktree"], ["mstar-artifacts"], ["mstar-coding-behavior"], [qcLens]] },
-    { role: "ops-engineer", triggers: ["high-risk"], expected: [["references/ops-engineer.md", "identity-owned"], [leaf, "identity-owned"], ["mstar-coding-behavior"], ["mstar-conventions"], [qcChecklist, "task-selected", "High-risk ops"]] },
+    { role: "ops-engineer", triggers: ["high-risk"], expected: [["references/ops-engineer.md", "identity-owned"], [leaf, "identity-owned"], ["mstar-coding-behavior"], ["mstar-conventions"], ["references/ops-engineer.md", "task-selected", "High-Risk Gate"]] },
     { role: "writing-specialist", triggers: ["doc-corpus", "cli"], expected: [["references/writing-specialist.md", "identity-owned"], [leaf, "identity-owned"], ["mstar-conventions"], ["mstar-doc-corpus"], ["mstar-use-cli"]] },
     { role: "prompt-engineer", triggers: ["skill-authoring", "paths"], expected: [["references/prompt-engineer.md", "identity-owned"], [leaf, "identity-owned"], ["mstar-conventions"], ["mstar-skill-authoring"]] },
   ];
@@ -402,7 +367,7 @@ describe("direct preset boundary & exact closures per role", () => {
 
     const plan = closure("fullstack-dev", ["plan-documentation"]);
     expect(plan).toContainEqual({ role_id: "fullstack-dev", load_class: "task-selected", target: sharedOptional, chapter: "Plan and documentation" });
-    expect(targets(plan)).not.toContain(qcLens);
+    expect(targets(plan)).not.toContain("mstar-design-md");
     expect(targets(closure("fullstack-dev", []))).not.toContain(sharedOptional);
 
     expect(sortRows(closure("fullstack-dev", ["audit-mode"], "none"))).toEqual(expectedRows("fullstack-dev", [

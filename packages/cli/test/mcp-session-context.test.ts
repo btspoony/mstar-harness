@@ -28,7 +28,7 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 /**
- * An Assignment whose `execution_mode` front matter field drives the QC seat count.
+ * An Assignment whose `execution_mode` front matter field drives role dispatch.
  * see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
  */
 const ASSIGNMENT_SDD = `---
@@ -37,25 +37,11 @@ delegation: forbidden
 task_category: logic
 execution_mode: sdd
 working_branch: feature/foo
+task_budget: S - one round
 ---
 
 ## Assignment
 `;
-
-/**
- * One QC Assignment carrying the three byte-identical alignment front matter keys.
- * see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
- */
-function qcAssignment(planId: string, range: string): string {
-  return `---
-execute_as: qc-specialist
-task_category: logic
-plan_id: ${planId}
-review_range: "${range}"
-diff_basis: "${range}"
----
-`;
-}
 
 /** A STRATEGY.md that passes `lint` with no violations. */
 const STRATEGY_GOOD = ["# Strategy", "", "## Vision", "## What we build", "## What we don't build", "## Guiding Principles", "## Technology Direction", "## Decision Log", ""].join("\n");
@@ -125,23 +111,12 @@ describe("MCP session context", () => {
     // directory would therefore fail to find its subject, and one resolved
     // against A's project root would read A's tree instead.
     writeFileSync(path.join(repoB, "assignment.md"), ASSIGNMENT_SDD, "utf8");
-    writeFileSync(path.join(repoB, "qc1.md"), qcAssignment("plan-b", "merge-base: main + tip: HEAD"), "utf8");
-    writeFileSync(path.join(repoB, "qc2.md"), qcAssignment("plan-b", "merge-base: main + tip: HEAD"), "utf8");
     writeFileSync(path.join(repoB, "STRATEGY.md"), STRATEGY_GOOD, "utf8");
     const previousCwd = process.cwd();
     process.chdir(repoA);
     try {
-      // The seat count is read FROM the assignment and its declared risks: B's
-      // `sdd` round declares none, so the integrated deliverable takes one seat.
-      // see packages/engine/src/domains/workflow/review-selection.ts `selectReview`
-      const seats = await callFolded({ workspace: repoB }, "mstar_review", { action: "seats", assignmentFile: "assignment.md", risks: [] });
-      expect(seats).toMatchObject({ command: "review.seats", status: "ok", code: "review.seats.ok" });
-      expect((seats.data as { n: number }).n).toBe(1);
-
-      // Both alignment subjects are B's files, byte-identical there.
-      const alignment = await callFolded({ workspace: repoB }, "mstar_worktree", { action: "qc-alignment", files: ["qc1.md", "qc2.md"] });
-      expect(alignment).toMatchObject({ command: "worktree.qc-alignment", status: "ok", code: "worktree.qc-alignment.ok" });
-      expect((alignment.data as { assignments: unknown[] }).assignments).toHaveLength(2);
+      const dispatch = await callFolded({ workspace: repoB }, "mstar_roles", { action: "dispatch", assignmentFile: "assignment.md" });
+      expect(dispatch).toMatchObject({ command: "roles.dispatch", status: "ok", code: "roles.dispatch.ok" });
 
       // The same rule covers the rest of the validation family: `lint` resolves
       // its relative target from the workspace, not from this process's root.

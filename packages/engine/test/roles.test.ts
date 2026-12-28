@@ -8,13 +8,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   DEV_TRACK_PARAMS,
-  QC_REVIEWER_PARAMS,
   ROLE_MAPPING,
   SHARED_FAMILIES,
   lintLoadOrder,
   validateRoleMapping,
   type DevTrackParam,
-  type QcReviewerParam,
   type RoleMappingEntry,
 } from "../src/domains/lint/roles.js";
 import { CANONICAL_ROLE_IDS, COORDINATOR_SEAT, DELEGATING_IDENTITIES, LAYER0_IDENTITIES } from "../src/domains/lint/role-inventory.js";
@@ -62,7 +60,7 @@ test("ROLE_MAPPING mirrors mstar-roles SSOT and matches agents/*.md inventory", 
   const agentsDir = join(import.meta.dir, "..", "..", "..", "agents");
   const agentIds = readdirSync(agentsDir).filter((entry) => entry.endsWith(".md")).map((entry) => entry.replace(/\.md$/, "")).sort();
   expect(ROLE_MAPPING.map((row) => row.agentId).sort()).toEqual(agentIds);
-  expect(ROLE_MAPPING).toHaveLength(12);
+  expect(ROLE_MAPPING).toHaveLength(10);
   expect(ROLE_MAPPING.map((row) => row.agentId)).not.toContain("project-manager");
   expect(CANONICAL_ROLE_IDS).toEqual(ROLE_MAPPING.map((row) => row.agentId));
   expect(LAYER0_IDENTITIES).toEqual(["orche", "mgr", "pm", "drt"]);
@@ -85,7 +83,6 @@ describe("validateRoleMapping", () => {
     const dupCases = [
       { name: "role reference", section: "## Role Reference Mapping", anchor: "| `architect` |", row: "| `architect` | `references/nonexistent-role.md` |" },
       { name: "dev track parameter", section: "### Dev track", anchor: "| `fullstack-dev` |", row: "| `fullstack-dev` | `parallel_secondary` |" },
-      { name: "QC parameter", section: "### QC reviewer", anchor: "| `qc-specialist` |", row: "| `qc-specialist` | `9` | Wrong focus | `qc9` |" },
     ];
     for (const fixture of dupCases) {
       withRoot("roles-hub-duplicate-", (dir) => {
@@ -124,7 +121,6 @@ describe("validateRoleMapping", () => {
 
   test.each([
     ["fullstack-dev-2", "references/fullstack-dev-2.md", "fullstack-dev"],
-    ["qc-specialist-2", "references/qc-specialist-2.md", "qc-specialist"],
   ])("shared family %s must resolve to ONE shared file", (agentId, reference, family) => {
     withRoot("roles-family-", (dir) => {
       const diverging = remap((m) => (m.agentId === agentId ? { ...m, reference } : m));
@@ -139,7 +135,7 @@ describe("validateRoleMapping", () => {
 
   test("family member absent from mapping flags member.missing without double-reporting", () => {
     withRoot("roles-family-missing-", (dir) => {
-      const without = ROLE_MAPPING.filter((m) => m.agentId !== "qc-specialist-2");
+      const without = ROLE_MAPPING.filter((m) => m.agentId !== "fullstack-dev-2");
       writeMappedFiles(dir, without);
       const result = validateRoleMapping(dir, { mapping: without });
       expect(violationsOf(result)).toContain("roles.mapping.family.member.missing");
@@ -147,32 +143,17 @@ describe("validateRoleMapping", () => {
     });
   });
 
-  test("defaults and parameter tables validate clean and enforce QC/dev invariants", () => {
+  test("defaults and parameter tables validate clean and enforce dev invariants", () => {
     withRoot("roles-params-", (dir) => {
       writeMappedFiles(dir, ROLE_MAPPING);
       expect(validateRoleMapping(dir).ok).toBe(true);
-      expect(validateRoleMapping(dir, { devTrack: DEV_TRACK_PARAMS, qcReviewers: QC_REVIEWER_PARAMS }).ok).toBe(true);
-      expect(new Set(QC_REVIEWER_PARAMS.map((p) => p.reviewerIndex))).toEqual(new Set([1, 2]));
-      for (const p of QC_REVIEWER_PARAMS) expect(p.reportSuffix).toBe(`qc${p.reviewerIndex}`);
-      expect(SHARED_FAMILIES.map((f) => f.family)).toEqual(["fullstack-dev", "qc-specialist"]);
-
-      for (const indices of [[1, 1], [1], [1, 3]] as Array<Array<QcReviewerParam["reviewerIndex"]>>) {
-        const result = validateRoleMapping(dir, { qcReviewers: QC_REVIEWER_PARAMS.map((p, i) => ({ ...p, reviewerIndex: indices[i] ?? 0 })) });
-        expect(result.violations.find((v) => v.code === "roles.param.qc.index.set")?.severity).toBe("high");
-      }
-      const badSuffix = validateRoleMapping(dir, { qcReviewers: QC_REVIEWER_PARAMS.map((p) => (p.roleId === "qc-specialist" ? { ...p, reportSuffix: "review1" } : p)) });
-      const suffixV = badSuffix.violations.find((x) => x.code === "roles.param.qc.suffix");
-      expect(suffixV?.message).toContain("qc-specialist");
-      expect(suffixV?.message).toContain("qc1");
-
-      expect(violationsOf(validateRoleMapping(dir, { qcReviewers: QC_REVIEWER_PARAMS.map((p) => (p.roleId === "qc-specialist-2" ? { ...p, focus: "   " } : p)) }))).toContain("roles.param.qc.focus.missing");
+      expect(validateRoleMapping(dir, { devTrack: DEV_TRACK_PARAMS }).ok).toBe(true);
+      expect(SHARED_FAMILIES.map((f) => f.family)).toEqual(["fullstack-dev"]);
 
       const unknownParams = validateRoleMapping(dir, {
-        qcReviewers: [...QC_REVIEWER_PARAMS, { roleId: "qc-specialist-9", reviewerIndex: 1, focus: "x", reportSuffix: "qc1" }],
         devTrack: [...DEV_TRACK_PARAMS, { roleId: "fullstack-dev-9", track: "primary" }],
       });
       const missingMsgs = unknownParams.violations.filter((v) => v.code === "roles.param.role.missing").map((v) => v.message);
-      expect(missingMsgs.some((m) => m.includes("qc-specialist-9"))).toBe(true);
       expect(missingMsgs.some((m) => m.includes("fullstack-dev-9"))).toBe(true);
 
       expect(violationsOf(validateRoleMapping(dir, { devTrack: [...DEV_TRACK_PARAMS, { roleId: "fullstack-dev", track: "primary" }] }))).toContain("roles.param.role.duplicate");

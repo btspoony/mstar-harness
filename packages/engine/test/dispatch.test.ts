@@ -16,12 +16,10 @@ import {
   ROOT_CALLER_ALIASES,
   antiRecursionPrecheck,
   assertDefaultBranchProtected,
-  assertDualIdentity,
   assignmentFrontmatterParse,
   assignmentHeaderRegion,
   assignmentRunLimits,
   composeDispatchGate,
-  executionModeToN,
   isReadOnlyAssignmentRole,
   legacyAssignmentShape,
   legacyFormatViolation,
@@ -38,7 +36,7 @@ import {
   validateAssignmentFields,
   validateControlWriteAssignment,
 } from "../src/domains/workflow/dispatch.js";
-import { CANONICAL_ROLE_IDS, QC_SEAT_IDS, REVIEW_SEAT_ROLES } from "../src/kernel/contracts.js";
+import { CANONICAL_ROLE_IDS, REVIEW_SEAT_ROLES } from "../src/kernel/contracts.js";
 import { DocumentFrontmatterError, parseDocumentFrontmatterEntries } from "../src/kernel/document-frontmatter.js";
 import { validateDocumentFrontmatter } from "../src/kernel/document-schema.js";
 import { resolveAssignmentDir } from "../src/kernel/path.js";
@@ -282,16 +280,16 @@ describe("validateAssignmentFields — branch-form, round-bounding, and task_bud
 
   test("read-only skips branch-form gate; body-quoted keys never satisfy gates", () => {
     expect(validateAssignmentFields(assignment({ execute_as: "scout", task_category: "deep", working_branch: undefined, task_budget: "XS — one round" }), { writable: false }).ok).toBe(true);
-    const bodyRound = "---\nexecute_as: qc-specialist\ndelegation: forbidden\ntask_category: review\nworking_branch: feature/x\n---\n\n## Assignment\n\nbudget: <= 12 file opens\nreturn_shape: verdict + findings\n";
+    const bodyRound = "---\nexecute_as: code-reviewer\ndelegation: forbidden\ntask_category: review\nworking_branch: feature/x\n---\n\n## Assignment\n\nbudget: <= 12 file opens\nreturn_shape: verdict + findings\n";
     expect(codesOf(validateAssignmentFields(bodyRound, { writable: false }))).toEqual(["assignment.field.budget-missing", "assignment.field.return-shape-missing"]);
     const bodyBranch = "---\nexecute_as: fullstack-dev\ndelegation: forbidden\ntask_category: logic\ntask_budget: S\n---\n\n## Assignment\n\nworking_branch: feature/foo\n";
     expect(codesOf(validateAssignmentFields(bodyBranch))).toEqual(["assignment.field.branch-missing"]);
   });
 
   test("review-seat / audit round bounding gate and N/A rejection", () => {
-    const noBudget = validateAssignmentFields(assignment({ execute_as: "qc-specialist", ...COMPLETE_ROUND, budget: undefined }));
+    const noBudget = validateAssignmentFields(assignment({ execute_as: "code-reviewer", ...COMPLETE_ROUND, budget: undefined }));
     const bV = noBudget.violations.find((v) => v.code === "assignment.field.budget-missing");
-    expect([bV?.severity, bV?.message.includes("qc-specialist"), bV?.message.includes("the field is absent"), bV?.fix.includes("budget:"), bV?.fix.includes("never loosen it")]).toEqual(["high", true, true, true, true]);
+    expect([bV?.severity, bV?.message.includes("code-reviewer"), bV?.message.includes("the field is absent"), bV?.fix.includes("budget:"), bV?.fix.includes("never loosen it")]).toEqual(["high", true, true, true, true]);
 
     const noShape = validateAssignmentFields(assignment({ execute_as: "code-reviewer", ...COMPLETE_ROUND, return_shape: undefined }), { writable: false });
     expect(codesOf(noShape)).toEqual(["assignment.field.return-shape-missing"]);
@@ -301,7 +299,7 @@ describe("validateAssignmentFields — branch-form, round-bounding, and task_bud
     expect(codesOf(audit)).toEqual(["assignment.field.budget-missing", "assignment.field.return-shape-missing"]);
     expect(audit.violations[0]!.message).toContain("audit round");
     expect(validateAssignmentFields(assignment({ execute_as: "code-reviewer", task_category: "audit", ...COMPLETE_ROUND })).ok).toBe(true);
-    expect(validateAssignmentFields(assignment({ execute_as: "qc-specialist-2", ...COMPLETE_ROUND })).ok).toBe(true);
+    expect(validateAssignmentFields(assignment({ execute_as: "code-reviewer", ...COMPLETE_ROUND })).ok).toBe(true);
     for (const cat of ["audit (secondary)", "audit_secondary"]) {
       expect(codesOf(validateAssignmentFields(assignment({ execute_as: "architect", task_category: cat }), { writable: false }))).toEqual(["assignment.field.budget-missing", "assignment.field.return-shape-missing"]);
     }
@@ -312,9 +310,9 @@ describe("validateAssignmentFields — branch-form, round-bounding, and task_bud
       expect(codesOf(validateAssignmentFields(assignment({ execute_as: "code-reviewer", ...COMPLETE_ROUND, budget: value }), { writable: false }))).toContain("assignment.field.budget-missing");
     }
     expect(validateAssignmentFields(assignment({ execute_as: "code-reviewer", ...COMPLETE_ROUND, return_shape: "n/a" }), { writable: false }).violations[0]!.message).toContain("N/A");
-    expect(codesOf(validateAssignmentFields(assignment({ execute_as: "@QC-Specialist" }), { writable: false }))).toContain("assignment.field.budget-missing");
-    expect(validateAssignmentFields(assignment({ execute_as: "qc-specialist-2 (security lens)", ...COMPLETE_ROUND }), { writable: false }).ok).toBe(true);
-    for (const seat of ["qc-specialist", "qc-specialist-2", "code-reviewer"]) {
+    expect(codesOf(validateAssignmentFields(assignment({ execute_as: "@Code-Reviewer" }), { writable: false }))).toContain("assignment.field.budget-missing");
+    expect(validateAssignmentFields(assignment({ execute_as: "code-reviewer (security lens)", ...COMPLETE_ROUND }), { writable: false }).ok).toBe(true);
+    for (const seat of ["code-reviewer"]) {
       expect(codesOf(validateAssignmentFields(assignment({ execute_as: seat }), { writable: false }))).toEqual(["assignment.field.budget-missing", "assignment.field.return-shape-missing"]);
     }
     for (const role of ["fullstack-dev", "architect", "ops-engineer", "scout"]) {
@@ -332,7 +330,7 @@ describe("validateAssignmentFields — branch-form, round-bounding, and task_bud
     expect(validateAssignmentFields(assignment({ task_budget: "40 file opens / 90 minutes" })).ok).toBe(true);
 
     for (const overrides of [
-      { execute_as: "@QC-Specialist (security lens)" },
+      { execute_as: "@Code-Reviewer (security lens)" },
       { execute_as: "architect", task_category: "audit" },
       { execute_as: "architect", task_category: "audit_secondary" },
     ]) expect(codesOf(validateAssignmentFields(assignment(overrides)))).not.toContain("assignment.field.task-budget-missing");
@@ -345,20 +343,20 @@ describe("validateAssignmentFields — branch-form, round-bounding, and task_bud
     expect(validateAssignmentFields(assignment({ execute_as: "scout", task_category: "deep", task_budget: "XS — one round" }), { writable: false }).ok).toBe(true);
 
     for (const budget of ["12 file opens / 10 minutes", "<= 8 file opens or <= 5 minutes", "6 file opens / 6 minutes", "one narrow pass"]) {
-      expect(validateAssignmentFields(assignment({ execute_as: "qc-specialist", budget, return_shape: "verdict" })).ok).toBe(true);
+      expect(validateAssignmentFields(assignment({ execute_as: "code-reviewer", budget, return_shape: "verdict" })).ok).toBe(true);
     }
     for (const budget of ["20 file opens or 20 minutes", "13 file opens / 2 minutes", "12 file opens / 11 minutes", "2 file opens / 1 hour"]) {
-      const v = validateAssignmentFields(assignment({ execute_as: "qc-specialist", budget, return_shape: "verdict" })).violations.find(({ code }) => code === "assignment.field.budget-widens");
+      const v = validateAssignmentFields(assignment({ execute_as: "code-reviewer", budget, return_shape: "verdict" })).violations.find(({ code }) => code === "assignment.field.budget-widens");
       expect(v?.message).toContain("widens the core cap");
       expect(v?.fix).toContain("12 file opens or 10 minutes");
     }
 
-    const [declaredReview] = assignmentRunLimits(parseAssignmentFields(assignment({ execute_as: "qc-specialist", ...COMPLETE_ROUND })));
+    const [declaredReview] = assignmentRunLimits(parseAssignmentFields(assignment({ execute_as: "code-reviewer", ...COMPLETE_ROUND })));
     expect(declaredReview).toMatchObject({ id: "review-seat-expansion", declared: true, declaration: { field: "budget" }, enforcement: "engine" });
     expect(declaredReview!.observableOutcome.trim()).not.toBe("");
-    const [undeclaredReview] = assignmentRunLimits(parseAssignmentFields(assignment({ execute_as: "qc-specialist" })));
+    const [undeclaredReview] = assignmentRunLimits(parseAssignmentFields(assignment({ execute_as: "code-reviewer" })));
     expect([undeclaredReview!.id, undeclaredReview!.declared, undeclaredReview!.recovery.includes("fresh or tightened reviewer assignment")]).toEqual(["review-seat-expansion", false, true]);
-    const [widenedReview] = assignmentRunLimits(parseAssignmentFields(assignment({ execute_as: "qc-specialist", budget: "20 file opens or 20 minutes", return_shape: "verdict" })));
+    const [widenedReview] = assignmentRunLimits(parseAssignmentFields(assignment({ execute_as: "code-reviewer", budget: "20 file opens or 20 minutes", return_shape: "verdict" })));
     expect([widenedReview!.id, widenedReview!.declared]).toEqual(["review-seat-expansion", false]);
     const [declaredImpl] = assignmentRunLimits(parseAssignmentFields(assignment(TASK_BUDGET)));
     expect(declaredImpl).toMatchObject({ id: "implement-round-capacity", declared: true, declaration: { field: "task_budget" }, enforcement: "engine" });
@@ -367,7 +365,7 @@ describe("validateAssignmentFields — branch-form, round-bounding, and task_bud
   });
 });
 
-describe("default branch, executionModeToN, and dual identity", () => {
+describe("default branch", () => {
   test.each<[string, { directOnException?: boolean; defaultBranches?: string[] } | undefined, boolean, string | undefined]>([
     ["main", undefined, false, "dispatch.default-branch.protected"],
     ["master", undefined, false, undefined],
@@ -382,49 +380,11 @@ describe("default branch, executionModeToN, and dual identity", () => {
     if (code) expect(codesOf(r)).toContain(code);
   });
 
-  test.each<[string, Parameters<typeof executionModeToN>[1], boolean, number | undefined, string | undefined]>([
-    ["sdd", { risks: [] }, true, 1, undefined],
-    ["sdd (Task 1/6)", { risks: [] }, true, 1, undefined],
-    ["sdd", undefined, false, undefined, "review-selection.risks.missing"],
-    ["sdd", { risks: ["concurrency"] }, true, 2, undefined],
-    ["sdd", { risks: [], prBotPresent: true }, true, 0, undefined],
-    ["sdd", { risks: ["concurrency"], prBotPresent: true }, true, 1, undefined],
-    ["sdd", { risks: ["security"] }, true, 2, undefined],
-    ["sdd", { risks: [], policyOverride: { owner: "operator", reason: "release gate" } }, true, 2, undefined],
-    ["inline", undefined, true, 1, undefined],
-    ["targeted", { seats: ["qc-specialist", "qc-specialist-2"] }, true, 2, undefined],
-    ["targeted", { seats: ["qc-specialist-2"] }, true, 1, undefined],
-    ["targeted", { seats: ["qc-specialist", "qc-specialist", "qc-specialist-2"] }, true, 2, undefined],
-    ["targeted", { seats: ["qc-specialist", "qc-specialist", "qc-specialist"] }, true, 1, undefined],
-    ["targeted", { seats: ["qc-specialist", "qc-specialist", "qc-specialist-2", "qc-specialist-2"] }, true, 2, undefined],
-    ["targeted", { seats: ["qc-specialist", "qc-specialist-2", "qc-specialist-3"] }, false, undefined, "dispatch.execution-mode.too-many-seats"],
-    ["targeted", undefined, false, undefined, "dispatch.execution-mode.missing-seats"],
-    ["parallel", undefined, false, undefined, "dispatch.execution-mode.unknown"],
-    ["", undefined, false, undefined, "dispatch.execution-mode.missing"],
-  ])("executionModeToN(%s, %j)", (mode, opts, ok, n, code) => {
-    const r = executionModeToN(mode, opts);
-    expect([r.ok, r.n]).toEqual([ok, n]);
-    if (code) expect(codesOf(r)).toContain(code);
-  });
-
-  test.each<[string[], boolean]>([
-    [["qc-specialist", "qc-specialist-2"], true],
-    [["qc-specialist-2", "qc-specialist"], true],
-    [["qc-specialist"], false],
-    [["qc-specialist", "qc-specialist"], false],
-    [["qc-specialist", "reviewer"], false],
-    [["qc-specialist", "qc-specialist-2", "qc-specialist-3"], false],
-    [[], false],
-  ])("assertDualIdentity(%j) -> %s", (roles, ok) => {
-    const r = assertDualIdentity(roles);
-    expect(r.ok).toBe(ok);
-    if (!ok) expect(codesOf(r)).toContain("dispatch.dual-identity.invalid");
-  });
 });
 
 describe("dispatch matrix, identity parsing, and anti-recursion", () => {
   test("matrix invariants, normalization, and caller resolution", () => {
-    expect(REVIEW_SEAT_ROLES).toEqual([...QC_SEAT_IDS, "code-reviewer"]);
+    expect(REVIEW_SEAT_ROLES).toEqual(["code-reviewer"]);
     expect(Object.isFrozen(DISPATCH_MATRIX)).toBe(true);
     expect(Object.isFrozen(ROOT_CALLER_ALIASES)).toBe(true);
     expect(DISPATCH_CALLER_IDENTITIES).toEqual(["orche", "pm+orche", "mgr", "pm", "drt"]);
@@ -449,16 +409,16 @@ describe("dispatch matrix, identity parsing, and anti-recursion", () => {
     expect(resolveDispatchCaller("build", "pm+orche")).toMatchObject({ known: true, identity: "pm+orche", isLeaf: false });
     expect(resolveDispatchCaller("main", "invalid")).toMatchObject({ known: true, identity: "pm", isLeaf: false });
     expect(resolveDispatchCaller("plan", "drt")).toEqual({ known: true, identity: "drt", allowedTargets: [], isLeaf: true });
-    expect(resolveDispatchCaller("qc-specialist (architecture lens)")).toEqual({ known: true, identity: "qc-specialist", allowedTargets: [], isLeaf: true });
+    expect(resolveDispatchCaller("code-reviewer (architecture lens)")).toEqual({ known: true, identity: "code-reviewer", allowedTargets: [], isLeaf: true });
     expect(resolveDispatchCaller("unknown-agent")).toEqual({ known: false, identity: "unknown-agent" });
     expect(resolveDispatchCaller("toString")).toEqual({ known: false, identity: "tostring" });
   });
 
   test("antiRecursionPrecheck enforces zero-delegation, self-type, invalid targets, mgr auth, unknown, and empty", () => {
     for (const [caller, target] of [
-      ["fullstack-dev", "fullstack-dev"], ["qc-specialist", "qc-specialist"], ["fullstack-dev", "code-reviewer"],
+      ["fullstack-dev", "fullstack-dev"], ["code-reviewer", "code-reviewer"], ["fullstack-dev", "code-reviewer"],
       ["fullstack-dev", "explore"], ["code-reviewer", "scout"], ["  Fullstack-Dev ", "fullstack-dev"],
-      ["@fullstack-dev", "explore"], ["qc-specialist (architecture lens)", "scout"], ["qc-specialist(security)", "fullstack-dev"],
+      ["@fullstack-dev", "explore"], ["code-reviewer (architecture lens)", "scout"], ["code-reviewer(security)", "fullstack-dev"],
       ["@@drt", "explore"], ["@drt", "fullstack-dev"], ["drt", "explore"], ["fullstack-dev", ""], ["drt", "   "],
     ] as const) {
       const r = antiRecursionPrecheck(caller, target);
@@ -581,7 +541,7 @@ describe("branch parsing, read-only roles, front matter, and enforcement", () =>
     expect(parseBranchPolicyDirectOnBranch(bodyQuoted)).toBeUndefined();
 
     expect(isReadOnlyAssignmentRole("  @Verifier (goal check) ")).toBe(true);
-    for (const role of ["scout", "explore", "  Scout ", "EXPLORE", "prototyper", "fullstack-dev", "qc-specialist", ""]) {
+    for (const role of ["scout", "explore", "  Scout ", "EXPLORE", "prototyper", "fullstack-dev", "code-reviewer", ""]) {
       expect(isReadOnlyAssignmentRole(role)).toBe(false);
     }
     for (const execution_mode of ["inline", "sdd"]) {

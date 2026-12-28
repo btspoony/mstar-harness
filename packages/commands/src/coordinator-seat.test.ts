@@ -68,7 +68,7 @@ describe("coordinator-seat derivation", () => {
     plan: ["prepare", "progress", "issue-add", "issue-close", "status", "findings-cleanup"],
     session: ["origin"],
     iteration: ["status", "next", "push-check", "planboard"],
-    worktree: ["verify", "qc-alignment", "cleanup"],
+    worktree: ["verify", "cleanup"],
   };
 
   test("publishes the leaf contract as the complement of the seat set over every seat-bearing family", () => {

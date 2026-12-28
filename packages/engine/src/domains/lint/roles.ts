@@ -4,13 +4,11 @@
  *
  * Source skills (semantic SSOT — this module implements their deterministic
  * rules, it never redefines them; roadmap §8.5 C2):
- * - `mstar-roles` SKILL.md § Role Reference Mapping — the 12 agent ids →
- * `references/<role>.md` table (shared families `fullstack-dev*` /
- * `qc-specialist*` on ONE shared file per § Maintenance Rules).
+ * - `mstar-roles` SKILL.md § Role Reference Mapping — the 10 agent ids →
+ * `references/<role>.md` table (shared family `fullstack-dev*` on ONE shared
+ * file per § Maintenance Rules).
  * - `mstar-roles` SKILL.md § Parameter Table (SSOT) — dev track
- * `primary` / `parallel_secondary`; QC seats `reviewer_index` 1/2,
- * each with a `focus` and a `qc<index>` `report_suffix` landing at
- * `{SDD_DIR}/review/qc1.md`…`qc2.md`.
+ * `primary` / `parallel_secondary`.
  * - `mstar-harness-core` SKILL.md § 与其它 `mstar-*` skill 的加载契约 —
  * core stays the lifecycle/authorization semantic authority and owns
  * entry / Boot resolution; the role-selection authority is `mstar-roles`
@@ -36,11 +34,9 @@ import { join } from "node:path";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
 import {
   DEV_TRACK_PARAMS,
-  QC_REVIEWER_PARAMS,
   ROLE_MAPPING,
   SHARED_FAMILIES,
   type DevTrackParam,
-  type QcReviewerParam,
   type RoleFamily,
   type RoleMappingEntry,
 } from "./role-inventory.js";
@@ -48,11 +44,9 @@ import {
 export {
   CANONICAL_ROLE_IDS,
   DEV_TRACK_PARAMS,
-  QC_REVIEWER_PARAMS,
   ROLE_MAPPING,
   SHARED_FAMILIES,
   type DevTrackParam,
-  type QcReviewerParam,
   type RoleFamily,
   type RoleMappingEntry,
 } from "./role-inventory.js";
@@ -67,7 +61,6 @@ export type RoleMappingOptions = {
   mapping?: readonly RoleMappingEntry[];
   families?: readonly RoleFamily[];
   devTrack?: readonly DevTrackParam[];
-  qcReviewers?: readonly QcReviewerParam[];
 };
 
 /**
@@ -76,13 +69,9 @@ export type RoleMappingOptions = {
  * / § Maintenance Rules):
  * - every mapped agent id resolves to `references/<role>.md` under
  * `rolesDir`;
- * - shared families (`fullstack-dev*`, `qc-specialist*`) resolve to ONE
- * shared reference file each;
+ * - shared families (`fullstack-dev*`) resolve to ONE shared reference file;
  * - every parameter row references a mapped role, exactly once;
- * - dev track values are `primary` / `parallel_secondary`;
- * - the QC parameter table contract holds: reviewer_index is exactly
- * {1, 2} across the two seats, each seat has a focus, and
- * `report_suffix === qc<reviewer_index>`.
+ * - dev track values are `primary` / `parallel_secondary`.
  *
  * Violations:
  * - `roles.mapping.reference.missing` — mapped reference file not on disk
@@ -91,9 +80,6 @@ export type RoleMappingOptions = {
  * - `roles.param.role.missing` — parameter row names an unmapped role
  * - `roles.param.role.duplicate` — role appears in two parameter rows
  * - `roles.param.track` — dev track value not primary/parallel_secondary
- * - `roles.param.qc.index.set` — reviewer_index set ≠ {1, 2} (high)
- * - `roles.param.qc.focus.missing` — QC seat without a focus
- * - `roles.param.qc.suffix` — report_suffix ≠ qc<reviewer_index>
  */
 /** Parse the pipe table under the first heading whose text starts with
  * `prefix`; header and separator rows are skipped.
@@ -128,7 +114,6 @@ function hubViolations(
   text: string,
   mapping: readonly RoleMappingEntry[],
   devTrack: readonly DevTrackParam[],
-  qcReviewers: readonly QcReviewerParam[],
 ): ValidationResult[] {
   const violations: ValidationResult[] = [];
   const compareRows = (
@@ -197,12 +182,6 @@ function hubViolations(
     hubTableRows(text, "Dev track"),
     (cells) => plainCell(cells[1] ?? ""),
   );
-  compareRows(
-    "QC parameter",
-    new Map(qcReviewers.map((row) => [row.roleId, `${row.reviewerIndex} | ${row.focus} | ${row.reportSuffix}`])),
-    hubTableRows(text, "QC reviewer"),
-    (cells) => `${plainCell(cells[1] ?? "")} | ${plainCell(cells[2] ?? "")} | ${plainCell(cells[3] ?? "").split(/\s|\u2192/)[0]}`,
-  );
   return violations;
 }
 
@@ -210,7 +189,6 @@ export function validateRoleMapping(rolesDir: string, options: RoleMappingOption
   const mapping = options.mapping ?? ROLE_MAPPING;
   const families = options.families ?? SHARED_FAMILIES;
   const devTrack = options.devTrack ?? DEV_TRACK_PARAMS;
-  const qcReviewers = options.qcReviewers ?? QC_REVIEWER_PARAMS;
   const violations: ValidationResult[] = [];
 
   const referenceById = new Map(mapping.map((m) => [m.agentId, m.reference]));
@@ -284,7 +262,6 @@ export function validateRoleMapping(rolesDir: string, options: RoleMappingOption
     }
   };
   checkParamRoles(devTrack, "dev track");
-  checkParamRoles(qcReviewers, "QC reviewer");
 
   for (const row of devTrack) {
     if (row.track !== "primary" && row.track !== "parallel_secondary") {
@@ -299,47 +276,10 @@ export function validateRoleMapping(rolesDir: string, options: RoleMappingOption
     }
   }
 
- // see skills/mstar-roles/SKILL.md — QC parameter table contract: reviewer_index exactly {1, 2} with
- // matching focus / report_suffix.
-  const indices = qcReviewers.map((r) => r.reviewerIndex).sort((a, b) => a - b);
-  const unique = new Set(indices);
-  if (indices.length !== 2 || unique.size !== 2 || indices[0] !== 1 || indices[1] !== 2) {
-    violations.push(
-      violation(
-        "high",
-        "roles.param.qc.index.set",
-        `QC reviewer_index must be exactly {1, 2} across the two qc-specialist* seats \u2014 got [${indices.join(", ")}] (mstar-roles \u00a7 Parameter Table (SSOT))`,
-        "assign reviewer_index 1/2 to qc-specialist / qc-specialist-2",
-      ),
-    );
-  }
-  for (const row of qcReviewers) {
-    if (row.focus.trim() === "") {
-      violations.push(
-        violation(
-          "medium",
-          "roles.param.qc.focus.missing",
-          `QC seat "${row.roleId}" (reviewer_index ${row.reviewerIndex}) has an empty focus (mstar-roles \u00a7 Parameter Table (SSOT))`,
-          "add the review focus",
-        ),
-      );
-    }
-    if (row.reportSuffix !== `qc${row.reviewerIndex}`) {
-      violations.push(
-        violation(
-          "medium",
-          "roles.param.qc.suffix",
-          `QC seat "${row.roleId}" report_suffix "${row.reportSuffix}" must equal qc${row.reviewerIndex} \u2014 dual reports land at {SDD_DIR}/review/qc1.md\u2026qc2.md (mstar-roles \u00a7 Parameter Table (SSOT))`,
-          `set report_suffix to qc${row.reviewerIndex}`,
-        ),
-      );
-    }
-  }
-
   const hubFile = join(rolesDir, "SKILL.md");
   if (existsSync(hubFile)) {
     try {
-      violations.push(...hubViolations(readFileSync(hubFile, "utf8"), mapping, devTrack, qcReviewers));
+      violations.push(...hubViolations(readFileSync(hubFile, "utf8"), mapping, devTrack));
     } catch (error) {
       violations.push(
         violation(

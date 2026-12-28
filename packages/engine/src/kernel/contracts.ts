@@ -790,8 +790,6 @@ export type AssignmentFields = {
   delegationReason?: string;
   delegationIsolated?: string;
   delegationUnit?: string;
-  reviewRisks?: string[];
-  reviewHandoffs?: string[];
 };
 
 /** Parsed branch forms of an Assignment. */
@@ -804,11 +802,8 @@ export type AssignmentBranchForms = {
   malformedDirectOn?: string;
 };
 
-/** The two QC seat ids in ascending seat index: seat N is `QC_SEAT_IDS[N - 1]`. */
-export const QC_SEAT_IDS = ["qc-specialist", "qc-specialist-2"] as const;
-
 /** Review seats whose dispatch must declare the round-bounding fields. */
-export const REVIEW_SEAT_ROLES: readonly string[] = [...QC_SEAT_IDS, "code-reviewer"];
+export const REVIEW_SEAT_ROLES: readonly string[] = ["code-reviewer"];
 
 /** Body-label spellings of `Budget (review / QC seats)` / `Budget`. */
 export const BUDGET_LABELS: readonly string[] = ["Budget (review / QC seats)", "Budget"];
@@ -839,8 +834,6 @@ export const ROLE_MAPPING: readonly RoleMappingEntry[] = [
   { agentId: "fullstack-dev", reference: "references/fullstack-dev-shared.md" },
   { agentId: "fullstack-dev-2", reference: "references/fullstack-dev-shared.md" },
   { agentId: "frontend-dev", reference: "references/frontend-dev.md" },
-  { agentId: "qc-specialist", reference: "references/qc-specialist-shared.md" },
-  { agentId: "qc-specialist-2", reference: "references/qc-specialist-shared.md" },
   { agentId: "ops-engineer", reference: "references/ops-engineer.md" },
   { agentId: "writing-specialist", reference: "references/writing-specialist.md" },
   { agentId: "prompt-engineer", reference: "references/prompt-engineer.md" },

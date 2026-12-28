@@ -54,12 +54,12 @@ describe("mstar roles validate — mapping / load-order checks (audit-003)", () 
     withTempDir("mstar-roles-capability-", (dir) => {
       const skillsRoot = join(dir, "skills");
       copySkills(skillsRoot);
-      const checklist = join(skillsRoot, "mstar-roles", "references", "qc-specialist", "reviewer-checklist.md");
-      writeFileSync(checklist, readFileSync(checklist, "utf8").replace("## High-risk ops (when", "## High-risk operations (when"));
+      const checklist = join(skillsRoot, "mstar-roles", "references", "ops-engineer.md");
+      writeFileSync(checklist, readFileSync(checklist, "utf8").replace("## High-Risk Gate", "## High-Risk Operations Gate"));
       const result = runCli(["roles", "validate", "--roles-dir", join(skillsRoot, "mstar-roles"), "--skills-dir", skillsRoot]);
       expect(result.exitCode).toBe(1);
       const envelope = cliEnvelope(result, "refused", "roles.capability.chapter.missing");
-      expect(envelope.message).toContain("High-risk ops");
+      expect(envelope.message).toContain("High-Risk Gate");
       expect((envelope.details?.violations ?? []).filter((row) => row.code === "roles.capability.chapter.missing")).toHaveLength(1);
     });
   });
@@ -85,17 +85,17 @@ describe("mstar roles validate — mapping / load-order checks (audit-003)", () 
       expect(emptyRows.some((row) => row.code === "roles.capability.declarations.empty")).toBe(true);
       expect(emptyRows.some((row) => row.code === "roles.capability.identity.missing")).toBe(true);
 
-      const checklist = join(rolesDir, "references", "qc-specialist", "reviewer-checklist.md");
-      writeFileSync(checklist, readFileSync(checklist, "utf8").replace("## High-risk ops (when", "## High-risk operations (when"));
+      const checklist = join(rolesDir, "references", "ops-engineer.md");
+      writeFileSync(checklist, readFileSync(checklist, "utf8").replace("## High-Risk Gate", "## High-Risk Operations Gate"));
       writeFileSync(assetPath, JSON.stringify({
         ...original,
-        declarations: original.declarations.filter((row) => !(row.role_id === "ops-engineer" && row.target.endsWith("reviewer-checklist.md"))),
+        declarations: original.declarations.filter((row) => !(row.role_id === "ops-engineer" && row.target === "references/ops-engineer.md" && row.chapter === "High-Risk Gate")),
       }));
       const methodRows = violationRows(runCli(["roles", "validate", "--roles-dir", rolesDir, "--skills-dir", skillsRoot]));
       expect(methodRows.some((row) => row.code === "roles.capability.asset.stale")).toBe(true);
       expect(methodRows.some((row) => row.code === "roles.capability.chapter.missing")).toBe(true);
 
-      writeFileSync(checklist, readFileSync(checklist, "utf8").replace("## High-risk operations (when", "## High-risk ops (when"));
+      writeFileSync(checklist, readFileSync(checklist, "utf8").replace("## High-Risk Operations Gate", "## High-Risk Gate"));
       const withoutCoordinator = { ...original };
       delete withoutCoordinator.coordinatorSeat;
       writeFileSync(assetPath, JSON.stringify(withoutCoordinator));
@@ -224,7 +224,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
       label: "harness-text omits lead-only phase gates",
       args: ["--request-kind", "harness-text"],
       match: { roleId: "prompt-engineer", presetDecision: "direct" },
-      includes: ["mstar-review-qc"],
+      includes: ["mstar-artifacts"],
       excludes: ["mstar-phase-gates"],
     },
     {
@@ -264,8 +264,8 @@ describe("mstar roles direct — thin direct startup closure", () => {
     const expectedChapter = {
       role_id: "ops-engineer",
       load_class: "task-selected",
-      target: "references/qc-specialist/reviewer-checklist.md",
-      chapter: "High-risk ops",
+      target: "references/ops-engineer.md",
+      chapter: "High-Risk Gate",
     };
     const explicit = directData<{ roleId: string; source: string; closure: Array<Record<string, unknown>> }>(
       ["--role", "ops-engineer", "--request-kind", "ui", "--trigger", "high-risk", ...DIRECT_ROOTS],
@@ -286,12 +286,12 @@ describe("mstar roles direct — thin direct startup closure", () => {
         writeFileSync(path, body);
         return path;
       };
-      const impl = write("assignment.md", "---\nexecute_as: fullstack-dev\nexecution_mode: sdd\nskill_presets: none\nqc_mode: full dual-review\nreview_package_path: N/A\nqc_report_path: N/A\n---\n\nBody\n");
+      const impl = write("assignment.md", "---\nexecute_as: fullstack-dev\nexecution_mode: sdd\nskill_presets: none\nreview_package_path: N/A\n---\n\nBody\n");
       const implData = directData<{ closure: Array<{ target: string }> }>(["--assignment", impl, ...DIRECT_ROOTS]);
       expect(implData).toMatchObject({ roleId: "fullstack-dev", source: "assignment", presetDecision: "none", mode: "writable", assignment: { method: "repo-write", writable: true }, exit: { mode: "writable" } });
       expect(implData.closure.map((row) => row.target).sort()).toEqual(["references/_shared/leaf-executor-core.md", "references/fullstack-dev-shared.md"]);
 
-      const review = write("review.md", "---\nexecute_as: code-reviewer\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nreview_report_path: /tmp/review/l2.md\nqc_report_path: N/A\n---\n");
+      const review = write("review.md", "---\nexecute_as: code-reviewer\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nreview_report_path: /tmp/review/l2.md\n---\n");
       const reviewData = directData<{ closure: Array<{ target: string }> }>(["--assignment", review, ...DIRECT_ROOTS]);
       expect(reviewData).toMatchObject({ roleId: "code-reviewer", source: "assignment", mode: "read-only", assignment: { method: "sdd-review", writable: false, reportPath: "/tmp/review/l2.md" }, exit: { mode: "read-only" } });
       expect(reviewData.closure.map((row) => row.target)).toContain("mstar-sdd");
@@ -299,20 +299,14 @@ describe("mstar roles direct — thin direct startup closure", () => {
       const directory = join(dir, "assignment-dir");
       mkdirSync(directory);
       const refusals: Array<[string[], string, Parameters<typeof runCli>[1]?]> = [
-        [["--assignment", write("review-missing-report.md", "---\nexecute_as: code-reviewer\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nqc_report_path: N/A\n---\n")], "roles.assignment.review.report.missing"],
+        [["--assignment", write("review-missing-report.md", "---\nexecute_as: code-reviewer\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\n---\n")], "roles.assignment.review.report.missing"],
         [["--assignment", "assignment.md"], "roles.direct.assignment.path", { cwd: dir }],
         [["--assignment", impl, "--trigger", "toString"], "roles.direct.trigger.unknown"],
         [["--assignment", directory], "roles.direct.assignment.file"],
         ...(existsSync("/dev/stdin") ? [[["--assignment", "/dev/stdin"], "roles.direct.assignment.file"] as [string[], string]] : []),
         [["--assignment", write("assignment-plan.md", "---\nexecute_as: fullstack-dev\nplan_id: 123\n---\n")], "roles.direct.assignment.planId"],
-        [["--assignment", write("assignment-plan-qc.md", "---\nexecute_as: qc-specialist\nqc_mode: single\nqc_report_path: N/A\nplan_id: plan-1\n---\n")], "roles.assignment.qcReport.planRow"],
       ];
       for (const [args, code, opts] of refusals) directRefusal([...args, ...DIRECT_ROOTS], code, opts);
-
-      const noPlanQc = write("assignment-no-plan-qc.md", "---\nexecute_as: qc-specialist\nqc_mode: single\nqc_report_path: N/A\n---\n");
-      const noPlanData = directData<{ assignment: { method: string; reportPath?: string } }>(["--assignment", noPlanQc, ...DIRECT_ROOTS]);
-      expect(noPlanData.assignment).toMatchObject({ method: "qc-report" });
-      expect(noPlanData.assignment.reportPath).toBeUndefined();
 
       const listed = write("listed.md", "---\nexecute_as: code-reviewer\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nreview_report_path: /tmp/review/l2.md\nskill_presets: mstar-sdd, mstar-audit\n---\n");
       const listedData = directData<{ assignment: { skills: string[] }; closure: Array<{ target: string }> }>(["--assignment", listed, ...DIRECT_ROOTS]);
@@ -479,8 +473,8 @@ describe("mstar roles direct — thin direct startup closure", () => {
       expect(directData<{ closure: Array<Record<string, unknown>> }>(["--request-kind", "no-tested-rollback", ...qoderArgs], { cwd: dir, env: { HOME: emptyHome, QODER_PLUGIN_ROOT: undefined } }).closure).toContainEqual({
         role_id: "ops-engineer",
         load_class: "task-selected",
-        target: "references/qc-specialist/reviewer-checklist.md",
-        chapter: "High-risk ops",
+        target: "references/ops-engineer.md",
+        chapter: "High-Risk Gate",
       });
       expect(directData<{ corpus: { source: string } }>(["--role", "code-reviewer", "--host", "qoder", ...qoderArgs], { cwd: dir, env: { HOME: emptyHome, QODER_PLUGIN_ROOT: undefined } }).corpus.source).toBe("explicit");
     });
@@ -560,8 +554,8 @@ describe("mstar roles direct — thin direct startup closure", () => {
 
       const fenced = join(dir, "fenced", "skills");
       copySkills(fenced);
-      const checklist = join(fenced, "mstar-roles", "references", "qc-specialist", "reviewer-checklist.md");
-      writeFileSync(checklist, readFileSync(checklist, "utf8").replace(/^## High-risk ops[^\n]*$/m, "```md\n## High-risk ops\n```"));
+      const checklist = join(fenced, "mstar-roles", "references", "ops-engineer.md");
+      writeFileSync(checklist, readFileSync(checklist, "utf8").replace(/^## High-Risk Gate[^\n]*$/m, "```md\n## High-Risk Gate\n```"));
       directRefusal(["--request-kind", "no-tested-rollback"], "roles.closure.chapter.missing", { cwd: join(dir, "fenced"), env });
 
       const badId = join(dir, "bad-id", "skills");

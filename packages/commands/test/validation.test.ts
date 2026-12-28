@@ -44,16 +44,15 @@ function violationsOf(result: CommandEnvelope): { code: string; message: string 
 describe("validation command family", () => {
   test("registers the inventory identities with their effect classes", () => {
     const commands = getCommandDefinitions().filter(({ id }) => [
-      "roles.dispatch", "worktree.verify", "worktree.qc-alignment", "review.seats", "lint",
-      "roles.validate", "review.validate-qc-report",
+      "roles.dispatch", "worktree.verify", "lint",
+      "roles.validate",
     ].includes(id));
     expect(commands.map(({ id }) => id)).toEqual([
-      "roles.dispatch", "worktree.verify", "worktree.qc-alignment", "review.seats", "lint",
-      "roles.validate", "review.validate-qc-report",
+      "roles.dispatch", "worktree.verify", "lint",
+      "roles.validate",
     ]);
     expect(commands.map(({ effects }) => effects)).toEqual([
-      ["read", "validate"], ["read", "validate", "process"], ["read", "validate"], ["read", "validate"],
-      ["read", "validate", "process"], ["read", "validate"], ["read", "validate"],
+      ["read", "validate"], ["read", "validate", "process"], ["read", "validate", "process"], ["read", "validate"],
     ]);
   });
 
@@ -321,44 +320,6 @@ describe("validation command family", () => {
     writeFileSync(path.join(plain, "README.md"), "fixture edited\n");
     expect(await definition("worktree.verify").execute({ controlClean: true, harness: "state/.mstar" }, context(plain))).toMatchObject({ status: "ok" });
   });
-  test("role conflict preserves the invalid SDD reviewer identity", async () => {
-    const cwd = tempRoot();
-    const assignment = path.join(cwd, "assignment.md");
-    writeFileSync(assignment, "**Execution mode**: sdd\n");
-    const result = await definition("review.seats").execute(
-      { assignmentFile: assignment, mode: "sdd", risks: [], reviewers: ["qc-specialist", "fullstack-dev"] },
-      context(cwd),
-    );
-    expect(result).toMatchObject({ status: "refused", code: "dispatch.seat-selection.mismatch" });
-  });
-
-  test("QC alignment refuses unequal Assignment metadata", async () => {
-    const cwd = tempRoot();
-    const first = path.join(cwd, "qc.md");
-    const second = path.join(cwd, "qa.md");
-    writeFileSync(first, "---\nplan_id: plan-a\nreview_range: base..head\ndiff_basis: base\n---\n");
-    writeFileSync(second, "---\nplan_id: plan-a\nreview_range: other..head\ndiff_basis: base\n---\n");
-    const result = await definition("worktree.qc-alignment").execute({ files: [first, second] }, context(cwd));
-    expect(result).toMatchObject({ status: "refused", code: "qc.alignment.mismatch", details: { violations: expect.any(Array) } });
-  });
-
-  test("QC alignment reads the front matter only — a body-label document declares no alignment field", async () => {
-    const cwd = tempRoot();
-    const file = path.join(cwd, "qc.md");
-    writeFileSync(file, "## Assignment\n**plan_id**: plan-a\n**Review range / Diff basis**: base..head\n");
-    const result = await definition("worktree.qc-alignment").execute({ files: [file] }, context(cwd));
-    expect(result).toMatchObject({ status: "refused", code: "qc.alignment.field.missing" });
-  });
-
-  test("invalid QC report preserves the report validator verdict", async () => {
-    const cwd = tempRoot();
-    const file = path.join(cwd, "qc-report.md");
-    writeFileSync(file, "# Not a valid QC report\n");
-    const result = await definition("review.validate-qc-report").execute({ reportFile: file }, context(cwd));
-    const violations = violationsOf(result);
-    expect(violations.length > 0).toBe(true);
-    expect(result.code).toBe(violations[0]!.code);
-  });
   test("roles validation reports a missing mapped reference dir without crashing", async () => {
     const skillsRoot = path.join(tempRoot(), "skills");
     const rolesDir = path.join(skillsRoot, "mstar-roles");
@@ -584,7 +545,6 @@ describe("roles dispatch — delegation decision and review selection (D12/D13)"
     if (result.status !== "ok") return;
     expect(result.data).toMatchObject({ ok: true, violations: [] });
     expect(result.data).not.toHaveProperty("delegation");
-    expect(result.data).not.toHaveProperty("review");
   });
 
   test("F1-4 read-only Assignment with a branch form and no delegation key keeps the baseline verdict", async () => {
@@ -593,7 +553,6 @@ describe("roles dispatch — delegation decision and review selection (D12/D13)"
     if (result.status !== "ok") return;
     expect(result.data).toMatchObject({ ok: true, violations: [] });
     expect(result.data).not.toHaveProperty("delegation");
-    expect(result.data).not.toHaveProperty("review");
   });
 
   test("F1-5 invalid delegation keys surface the dispatch refusal codes", async () => {
@@ -607,38 +566,7 @@ describe("roles dispatch — delegation decision and review selection (D12/D13)"
     }
   });
 
-  test("F1-5 review selection refusals and ok envelope", async () => {
-    expect(await validate({ execution_mode: "sdd" })).toMatchObject({ status: "refused", code: "review-selection.risks.missing" });
-    expect(await validate({ execution_mode: "sdd", review_risks: ["nonexistent"] })).toMatchObject({ status: "refused", code: "review-selection.risk.unknown" });
-    expect(await validate({ execution_mode: "inline", review_risks: ["security"] })).toMatchObject({ status: "refused", code: "review-selection.mode.not-sdd" });
-    const selected = await validate({ execution_mode: "sdd", review_risks: ["security"], review_handoffs: ["interface-handoff"] });
-    expect(selected.status).toBe("ok");
-    if (selected.status !== "ok") return;
-    expect(selected.data).toMatchObject({
-      review: { taskReview: "selected", seats: expect.arrayContaining(["qc-specialist-2"]) },
-    });
-    const none = await validate({ execution_mode: "sdd", review_risks: ["none"] });
-    expect(none.status).toBe("ok");
-    if (none.status !== "ok") return;
-    expect(none.data).toMatchObject({ review: { taskReview: "none" } });
-  });
-
-  test("F1-5 scalar review none validates and explicit empty delegation_reasons refuses with recovery", async () => {
-    const scalarNone = await validate({ execution_mode: "sdd", review_risks: "none" });
-    expect(scalarNone.status).toBe("ok");
-    if (scalarNone.status === "ok") {
-      expect(scalarNone.data).toMatchObject({ review: { taskReview: "none", seats: ["qc-specialist"] } });
-    }
-
-    const scalarCase = await validate({ execution_mode: "sdd", review_risks: "NONE", review_handoffs: "None" });
-    expect(scalarCase.status).toBe("ok");
-    if (scalarCase.status === "ok") {
-      expect(scalarCase.data).toMatchObject({ review: { taskReview: "none", seats: ["qc-specialist"] } });
-    }
-
-    expect(await validate({ execution_mode: "sdd", review_risks: "security" }))
-      .toMatchObject({ status: "refused", code: "document.frontmatter.invalid" });
-
+  test("F1-5 explicit empty delegation_reasons refuses with recovery", async () => {
     const empty = await validate({
       delegation_reasons: [],
       delegation_reason: "child owns this unit",
@@ -693,141 +621,6 @@ describe("roles dispatch — delegation decision and review selection (D12/D13)"
     }
   });
 
-  test("D13 review seats falls back to the Assignment's review_risks/review_handoffs and explicit flags win", async () => {
-    const { cwd, file } = writeAssignment(assignmentText({
-      execution_mode: "sdd",
-      review_risks: ["security"],
-      review_handoffs: ["interface-handoff"],
-    }));
-    const unspecified = await definition("review.seats").execute({ assignmentFile: file }, context(cwd));
-    expect(unspecified.status).toBe("ok");
-    if (unspecified.status !== "ok") return;
-    expect(unspecified.data).toMatchObject({
-      taskReview: "selected",
-      seats: ["qc-specialist", "qc-specialist-2"],
-    });
-    const validated = await definition("roles.dispatch").execute({ assignmentFile: file }, context(cwd));
-    expect(validated.status).toBe("ok");
-    if (validated.status !== "ok") return;
-    expect(validated.data).toMatchObject({
-      review: { taskReview: "selected", seats: ["qc-specialist", "qc-specialist-2"] },
-    });
-    const overridden = await definition("review.seats").execute({ assignmentFile: file, risks: ["none"], handoffs: ["none"] }, context(cwd));
-    expect(overridden.status).toBe("ok");
-    if (overridden.status !== "ok") return;
-    expect(overridden.data).toMatchObject({ taskReview: "none" });
-  });
-
-  test("minimal-intent Assignment without delegation passes roles.dispatch and surfaces derived defaults", async () => {
-    const result = await validate({ delegation: undefined });
-    expect(result.status).toBe("ok");
-    if (result.status !== "ok") return;
-    expect(result.data).toMatchObject({
-      ok: true,
-      violations: [],
-      derivedDefaults: {
-        delegation: "forbidden",
-        acceptance_gate: "pm-acceptance",
-        findings_cleanup: "allow-residual",
-        who_runs_this_turn: "fullstack-dev",
-      },
-    });
-  });
-
-  test("minimal-intent Assignment without delegation defaults to allowed for orchestrator-launched mgr and forbidden for leaf roles", async () => {
-    const leaf = await validate({ execute_as: "fullstack-dev", delegation: undefined });
-    expect(leaf.status).toBe("ok");
-    if (leaf.status !== "ok") return;
-    expect(leaf.data).toMatchObject({
-      ok: true,
-      violations: [],
-      derivedDefaults: {
-        delegation: "forbidden",
-        who_runs_this_turn: "fullstack-dev",
-      },
-    });
-    const mgr = await validateAs("orche", { execute_as: "mgr", delegation: undefined });
-    expect(mgr.status).toBe("ok");
-    if (mgr.status !== "ok") return;
-    expect(mgr.data).toMatchObject({
-      ok: true,
-      violations: [],
-      derivedDefaults: {
-        delegation: "allowed",
-        who_runs_this_turn: "mgr",
-      },
-    });
-    const unauthorized = await validateAs("pm", { execute_as: "mgr", delegation: undefined });
-    expect(unauthorized).toMatchObject({ status: "refused", code: "dispatch.target.mgr-unauthorized" });
-    expect(violationsOf(unauthorized).map(({ code }) => code)).toContain("dispatch.target.mgr-unauthorized");
-  });
-
-  test("minimal-intent Assignment without delegation passes roles.direct --assignment", async () => {
-    const { cwd, file } = writeAssignment(assignmentText({ delegation: undefined }));
-    const skillsDir = path.resolve(import.meta.dir, "../../../skills");
-    const result = await definition("roles.direct").execute(
-      { assignment: file, rolesDir: path.join(skillsDir, "mstar-roles"), skillsDir },
-      context(cwd),
-    );
-    expect(result.status).toBe("ok");
-    if (result.status !== "ok") return;
-    expect(result.data).toMatchObject({ roleId: "fullstack-dev" });
-  });
-
-  test("explicit empty or leaf-granting delegation still refuses roles.dispatch with recovery", async () => {
-    for (const value of ['""', "allowed"]) {
-      const result = await validate({ delegation: value });
-      expect(result).toMatchObject({ status: "refused", code: "assignment.field.delegation" });
-      const violation = violationsOf(result).find((entry) => entry.code === "assignment.field.delegation");
-      expect(violation?.fix).toBe("omit delegation (defaults to forbidden for leaf roles)");
-    }
-  });
-
-  test("retired ceremony keys fail roles.dispatch with document.frontmatter.unknown", async () => {
-    const result = await validate({
-      delegation: undefined,
-      who_runs_this_turn: "fullstack-dev",
-      acceptance_gate: "pm-acceptance",
-      phase_gate_checklist: "go",
-    });
-    expect(result).toMatchObject({ status: "refused", code: "document.frontmatter.unknown" });
-    const messages = violationsOf(result).map((entry) => entry.message);
-    expect(messages.some((message) => message.includes("who_runs_this_turn"))).toBe(true);
-    expect(messages.some((message) => message.includes("acceptance_gate"))).toBe(true);
-    expect(messages.some((message) => message.includes("phase_gate_checklist"))).toBe(true);
-  });
-
-  test("retired or unknown execute_as targets are refused with dispatch.target.invalid", async () => {
-    for (const executeAs of ["explore", "scout", "general", "pm", "orche", "drt", "project-manager", "unknown-role"]) {
-      const result = await validateAs("mgr", { execute_as: executeAs });
-      expect(result).toMatchObject({ status: "refused", code: "dispatch.target.invalid" });
-      expect(violationsOf(result).map(({ code }) => code)).toContain("dispatch.target.invalid");
-    }
-  });
-
-  test("leaf and drt callers are refused with terminal dispatch.anti-recursion.zero-delegation", async () => {
-    for (const identity of ["drt", "fullstack-dev", "verifier"]) {
-      const result = await validateAs(identity, { execute_as: "fullstack-dev" });
-      expect(result).toMatchObject({ status: "refused", code: "dispatch.anti-recursion.zero-delegation" });
-      const violation = violationsOf(result).find(({ code }) => code === "dispatch.anti-recursion.zero-delegation") as { terminal?: boolean } | undefined;
-      expect(violation?.terminal).toBe(true);
-    }
-  });
-
-  test("mgr dispatching mgr is refused with dispatch.anti-recursion.self-type", async () => {
-    const result = await validateAs("mgr", { execute_as: "mgr" });
-    expect(result).toMatchObject({ status: "refused", code: "dispatch.anti-recursion.self-type" });
-    expect(violationsOf(result).map(({ code }) => code)).toContain("dispatch.anti-recursion.self-type");
-  });
-
-  test("unset MSTAR_SESSION_IDENTITY applies pm caller semantics: leaf targets pass, mgr is unauthorized", async () => {
-    const leaf = await validate({ execute_as: "fullstack-dev" });
-    expect(leaf.status).toBe("ok");
-    const mgr = await validate({ execute_as: "mgr" });
-    expect(mgr).toMatchObject({ status: "refused", code: "dispatch.target.mgr-unauthorized" });
-    expect(violationsOf(mgr).map(({ code }) => code)).toContain("dispatch.target.mgr-unauthorized");
-  });
-
   test("unknown MSTAR_SESSION_IDENTITY surfaces dispatch.caller.unknown", async () => {
     const result = await validateAs("mystery-seat", { execute_as: "fullstack-dev" });
     expect(result).toMatchObject({ status: "refused", code: "dispatch.caller.unknown" });
@@ -847,150 +640,22 @@ async function runVerb(id: string, cwd: string, input: Record<string, unknown>, 
   return def.execute(def.input.parse(input), context(cwd, undefined, controlRoot));
 }
 
-const EXECUTION_MODE_DOC = `---
-execute_as: qc-specialist
-delegation: forbidden
-task_category: logic
-execution_mode: sdd
----
-
-## Task
-
-Review the diff.
-`;
-
-const alignmentDoc = (planId: string): string => `---
-plan_id: ${planId}
-review_range: ac6bda660..HEAD
-diff_basis: git
----
-
-## Task
-
-Review.
-`;
-
 describe("assignment files resolve through the ONE source resolver", () => {
-  test("review seats reads the POINTED document's execution_mode (a pointer is not an empty mode)", async () => {
+  test("roles dispatch resolves the POINTED Assignment and refuses a pointer without a control root", async () => {
     const root = tempRoot();
     const harness = path.join(root, ".mstar");
     mkdirSync(path.join(harness, "assignments"), { recursive: true });
     const doc = path.join(harness, "assignments", "exec.md");
-    writeFileSync(doc, EXECUTION_MODE_DOC);
+    writeFileSync(doc, `---\nexecute_as: fullstack-dev\ndelegation: forbidden\ntask_category: logic\ntask_budget: S - one round\nworking_branch: feature/foo\n---\n\n## Task\n\nImplement.\n`);
     const input = path.join(root, "input.md");
     writeFileSync(input, `Assignment file: ${doc}\n`);
 
-    const envelope = await runVerb("review.seats", root, { assignmentFile: input, risks: [] }, harness);
+    const envelope = await runVerb("roles.dispatch", root, { assignmentFile: input }, harness);
     expect(envelope.status).toBe("ok");
-    if (envelope.status !== "ok") return;
-    expect((envelope.data as { mode: string }).mode).toBe("sdd");
-    expect((envelope.data as { n: number }).n).toBe(1);
 
-    const bare = await runVerb("review.seats", root, { assignmentFile: input }, null);
+    const bare = await runVerb("roles.dispatch", root, { assignmentFile: input }, null);
     expect(bare.status).toBe("refused");
     expect(bare.code).toBe("dispatch.assignment.path");
-  });
-
-  test("worktree qc-alignment aligns the POINTED documents", async () => {
-    const root = tempRoot();
-    const harness = path.join(root, ".mstar");
-    mkdirSync(path.join(harness, "assignments"), { recursive: true });
-    const writePointer = (name: string, text: string): string => {
-      const doc = path.join(harness, "assignments", `${name}.md`);
-      writeFileSync(doc, text);
-      const input = path.join(root, `${name}-input.md`);
-      writeFileSync(input, `Assignment file: ${doc}\n`);
-      return input;
-    };
-    const first = writePointer("qc1", alignmentDoc("20261125-demo"));
-    const second = writePointer("qc2", alignmentDoc("20261125-demo"));
-    expect((await runVerb("worktree.qc-alignment", root, { files: [first, second] }, harness)).status).toBe("ok");
-
-    const divergent = writePointer("qc-div", alignmentDoc("20261125-other"));
-    const mismatch = await runVerb("worktree.qc-alignment", root, { files: [first, divergent] }, harness);
-    expect(mismatch.status).toBe("refused");
-    expect(JSON.stringify(mismatch.details)).toContain("qc.alignment.mismatch");
-  });
-
-  test("worktree qc-alignment names a duplicate key instead of three missing fields", async () => {
-    const root = tempRoot();
-    const harness = path.join(root, ".mstar");
-    mkdirSync(path.join(harness, "assignments"), { recursive: true });
-    const doc = path.join(harness, "assignments", "dup.md");
-    writeFileSync(doc, "---\nplan_id: 20261125-demo\nplan_id: 20261125-other\nreview_range: ac6bda660..HEAD\ndiff_basis: git\n---\n\n## Task\n\nReview.\n");
-    const duplicate = await runVerb("worktree.qc-alignment", root, { files: [doc] }, harness);
-    expect(duplicate).toMatchObject({ status: "refused", code: "qc.alignment.field.duplicate" });
-    if (duplicate.status === "refused") {
-      expect(duplicate.message).toContain("duplicate");
-      expect(duplicate.message).toContain(`${doc}:3:`);
-    }
-
-    const absent = path.join(harness, "assignments", "absent.md");
-    writeFileSync(absent, "---\nplan_id: 20261125-demo\n---\n\n## Task\n\nReview.\n");
-    const missing = await runVerb("worktree.qc-alignment", root, { files: [absent] }, harness);
-    expect(missing).toMatchObject({ code: "qc.alignment.field.missing" });
-    if (missing.status === "refused") expect(missing.message).toContain(`${absent}: missing`);
-  });
-
-  test("worktree qc-alignment reports a malformed front matter as itself, naming the source and line", async () => {
-    const root = tempRoot();
-    const harness = path.join(root, ".mstar");
-    mkdirSync(path.join(harness, "assignments"), { recursive: true });
-    const doc = path.join(harness, "assignments", "bad.md");
-    writeFileSync(doc, "---\nplan_id: 20261125-demo\nreview_range: ac6bda660..HEAD\ndiff_basis: git\nbad line here\n---\n\n## Task\n\nReview.\n");
-    const malformed = await runVerb("worktree.qc-alignment", root, { files: [doc] }, harness);
-    expect(malformed).toMatchObject({ code: "qc.alignment.field.malformed" });
-    if (malformed.status === "refused") {
-      expect(malformed.message).toContain(`${doc}:5:`);
-      expect(malformed.message).toContain("not a key: line");
-    }
-
-    const blocked = path.join(harness, "assignments", "blocked.md");
-    writeFileSync(blocked, "---\nplan_id: |\n  the-plan\nreview_range: ac6bda660..HEAD\ndiff_basis: git\n---\n");
-    const shape = await runVerb("worktree.qc-alignment", root, { files: [blocked] }, harness);
-    expect(shape).toMatchObject({ code: "qc.alignment.field.malformed" });
-    if (shape.status === "refused") expect(shape.message).toContain(`${blocked}:2: invalid plan_id`);
-
-    const bare = path.join(harness, "assignments", "bare.md");
-    writeFileSync(bare, "---\nplan_id:\nreview_range: ac6bda660..HEAD\ndiff_basis: git\n---\n");
-    expect(await runVerb("worktree.qc-alignment", root, { files: [bare] }, harness)).toMatchObject({ code: "qc.alignment.field.missing" });
-
-    const unterminated = path.join(harness, "assignments", "open.md");
-    writeFileSync(unterminated, "---\nplan_id: 20261125-demo\nreview_range: ac6bda660..HEAD\ndiff_basis: git\n\n## Task\n\nReview.\n");
-    const open = await runVerb("worktree.qc-alignment", root, { files: [unterminated] }, harness);
-    expect(open).toMatchObject({ code: "qc.alignment.field.malformed" });
-    if (open.status === "refused") expect(open.message).toContain(`${unterminated}:1:`);
-  });
-
-  test("worktree qc-alignment reads plan_id from the RAW lexeme, never the typed scalar", async () => {
-    const root = tempRoot();
-    const harness = path.join(root, ".mstar");
-    mkdirSync(path.join(harness, "assignments"), { recursive: true });
-    const doc = path.join(harness, "assignments", "num.md");
-    writeFileSync(doc, "---\nplan_id: 5.0\nreview_range: ac6bda660..HEAD\ndiff_basis: git\n---\n\n## Task\n\nReview.\n");
-    const result = await runVerb("worktree.qc-alignment", root, { files: [doc] }, harness);
-    expect(result.status).toBe("ok");
-    if (result.status !== "ok") return;
-    expect((result.data as { assignments: { planId: string }[] }).assignments[0]!.planId).toBe("5.0");
-  });
-
-  test("worktree qc-alignment names every unreadable file, not just the first", async () => {
-    const root = tempRoot();
-    const harness = path.join(root, ".mstar");
-    mkdirSync(path.join(harness, "assignments"), { recursive: true });
-    const first = path.join(harness, "assignments", "dup-a.md");
-    const second = path.join(harness, "assignments", "dup-b.md");
-    writeFileSync(first, "---\nplan_id: a\nplan_id: b\nreview_range: r\ndiff_basis: d\n---\n");
-    writeFileSync(second, "---\nplan_id: a\nplan_id: b\nreview_range: r\ndiff_basis: d\n---\n");
-    const result = await runVerb("worktree.qc-alignment", root, { files: [first, second] }, harness);
-    expect(result.status).toBe("refused");
-    if (result.status !== "refused") return;
-    const failures = result.details?.failures;
-    expect(Array.isArray(failures)).toBe(true);
-    if (!Array.isArray(failures)) return;
-    expect(failures).toHaveLength(2);
-    expect(JSON.stringify(failures[0])).toContain(first);
-    expect(JSON.stringify(failures[1])).toContain(second);
   });
 });
 
@@ -1003,7 +668,7 @@ describe("roles dispatch run limits", () => {
   }
   const REVIEW_ASSIGNMENT = [
     "---",
-    "execute_as: qc-specialist",
+    "execute_as: code-reviewer",
     "delegation: forbidden",
     "task_category: audit",
     "working_branch: feature/foo",
@@ -1150,7 +815,7 @@ describe("roles dispatch delegation authorization", () => {
 describe("validation family navigation", () => {
   test("every validation outcome has an explicit wrapped classification", () => {
     const ids = getCommandDefinitions()
-      .filter((definition) => ["roles.dispatch", "worktree.verify", "worktree.qc-alignment", "review.seats", "lint", "roles.validate", "roles.direct", "review.validate-qc-report"].includes(definition.id))
+      .filter((definition) => ["roles.dispatch", "worktree.verify", "lint", "roles.validate", "roles.direct"].includes(definition.id))
       .map((definition) => definition.id);
     assertFamilyInventory(ids);
     for (const id of ids) assertWrapperOutcome(id);

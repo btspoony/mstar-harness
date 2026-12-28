@@ -34,7 +34,7 @@ import {
   type TaskFacts,
 } from "../src/domains/lint/role-capability-packs.js";
 import type { GateResult } from "../src/kernel/core.js";
-import { COORDINATOR_SEAT, LAYER0_IDENTITIES, ROLE_MAPPING, SHARED_FAMILIES } from "../src/domains/lint/role-inventory.js";
+import { COORDINATOR_SEAT, LAYER0_IDENTITIES, ROLE_MAPPING } from "../src/domains/lint/role-inventory.js";
 
 function resolveCorpusRoot(): string | null {
   const fromEnv = process.env.MSTAR_CONTROL_SKILLS;
@@ -173,8 +173,6 @@ describe("canonical inventory and declarations", () => {
     ["code-reviewer", ["review-audit", "prose"], "standard", ["mstar-audit", "mstar-prose"], []],
     ["fullstack-dev", ["standard"], "standard", ["references/fullstack-dev-shared.md", SHARED_LEAF, "mstar-coding-behavior"], ["mstar-branch-worktree", "mstar-design-md", "mstar-phase-gates", "mstar-use-cli", "mstar-verification"]],
     ["fullstack-dev", ["standard", "repo-write", "ui", "phase-gate", "cli"], "standard", ["mstar-branch-worktree", "mstar-design-md", "mstar-phase-gates", "mstar-use-cli"], []],
-    ["qc-specialist", ["standard"], "standard", ["references/qc-specialist/reviewer-workflow.md", "references/qc-specialist/reviewer-checklist.md", "references/qc-specialist/report-template.md", "mstar-artifacts"], ["references/qc-specialist/deep-review-lenses.md", "mstar-design-md"]],
-    ["qc-specialist", ["standard", "deep-lens", "ui"], "standard", ["references/qc-specialist/deep-review-lenses.md", "mstar-design-md"], []],
     ["ops-engineer", [], "standard", ["mstar-coding-behavior"], ["mstar-e2e"]],
     ["ops-engineer", ["e2e"], "standard", ["mstar-e2e", "mstar-verification"], []],
     ["ops-engineer", ["e2e"], "none", [], ["mstar-verification"]],
@@ -199,7 +197,7 @@ describe("canonical inventory and declarations", () => {
     const prose = resolveDirectRequest(undefined, ["prose"]);
     expect(prose.ok && [prose.roleId, prose.triggers.includes("prose")]).toEqual(["writing-specialist", true]);
 
-    const checklist = { role_id: "ops-engineer", load_class: "task-selected" as const, target: "references/qc-specialist/reviewer-checklist.md", chapter: "High-risk ops" };
+    const checklist = { role_id: "ops-engineer", load_class: "task-selected" as const, target: "references/ops-engineer.md", chapter: "High-Risk Gate" };
     expect(selectedClosure("ops-engineer", ["high-risk"])).toContainEqual(checklist);
     expect(selectedClosure("ops-engineer", [])).not.toContainEqual(checklist);
     expect(selectedClosure("ops-engineer", ["high-risk"], "none")).toContainEqual(checklist);
@@ -210,7 +208,6 @@ describe("canonical inventory and declarations", () => {
     expect(auditNone.map((r) => r.target)).not.toContain("mstar-branch-worktree");
     expect(auditNone.map((r) => r.target)).toContain("references/fullstack-dev-shared.md");
     expect(selectedClosure("writing-specialist", ["plan-documentation"], "none")).toContainEqual({ role_id: "writing-specialist", load_class: "task-selected", target: "references/_shared/leaf-optional-contracts.md", chapter: "Plan and documentation" });
-    expect(targetsOf("qc-specialist", ["deep-lens"], "none")).toContain("references/qc-specialist/deep-review-lenses.md");
 
     const revNone = selectedClosure("code-reviewer", ["standard", "review-audit", "pr-review"], "none");
     expect(revNone.every((r) => r.load_class === "identity-owned")).toBe(true);
@@ -255,18 +252,17 @@ describe("canonical inventory and declarations", () => {
     expect(exported.map((r) => r.target)).toContain("mstar-feedback");
     expect(refusalCodes(validateClosure("fullstack-dev", exported, corpus))).toEqual([]);
     expect(targetsOf("fullstack-dev", ["feedback-export"], "none")).not.toContain("mstar-feedback");
-    const qcFamily = SHARED_FAMILIES.find((family) => family.family === "qc-specialist")?.memberIds ?? [];
-    for (const roleId of ["code-reviewer", "verifier", ...qcFamily]) expect(targetsOf(roleId, ["feedback-export"])).not.toContain("mstar-feedback");
+    for (const roleId of ["code-reviewer", "verifier"]) expect(targetsOf(roleId, ["feedback-export"])).not.toContain("mstar-feedback");
     expect(refusalCodes(validateClosure("code-reviewer", [...selectedClosure("code-reviewer", []), { role_id: "code-reviewer", load_class: "task-selected", target: "mstar-feedback" }], corpus))).toContain("roles.closure.target.undeclared");
     const bare = resolveDirectRequest(undefined, ["feedback-export"]);
     expect(bare.ok && [bare.roleId, bare.triggers.includes("feedback-export")]).toEqual(["writing-specialist", true]);
     if (bare.ok) expect(targetsOf(bare.roleId, bare.triggers, "direct")).toContain("mstar-feedback");
 
-    const highRisk = { role_id: "ops-engineer", load_class: "task-selected" as const, target: "references/qc-specialist/reviewer-checklist.md", chapter: "High-risk ops" };
+    const highRisk = { role_id: "ops-engineer", load_class: "task-selected" as const, target: "references/ops-engineer.md", chapter: "High-Risk Gate" };
     const opsSelection = selectedClosure("ops-engineer", ["high-risk"], "standard");
     expect(opsSelection).toContainEqual(highRisk);
     expect(refusalCodes(validateClosure("ops-engineer", opsSelection, corpus))).toEqual([]);
-    expect(refusalCodes(validateClosure("ops-engineer", [highRisk], { declarations: ROLE_CAPABILITY_DECLARATIONS.filter((r) => r.role_id === "qc-specialist") }))).toContain("roles.closure.target.undeclared");
+    expect(refusalCodes(validateClosure("ops-engineer", [highRisk], { declarations: ROLE_CAPABILITY_DECLARATIONS.filter((r) => r.role_id === "code-reviewer") }))).toContain("roles.closure.target.undeclared");
   });
 });
 
@@ -335,7 +331,7 @@ describe("declaration schema", () => {
       }
 
       const asset = JSON.parse(readFileSync(join(ROLES_DIR, "references", "capability-declarations.json"), "utf8")) as { declarations: Array<Record<string, unknown>> };
-      const checklist = asset.declarations.find((row) => row["target"] === "references/qc-specialist/reviewer-checklist.md");
+      const checklist = asset.declarations.find((row) => row["target"] === "references/ops-engineer.md" && row["chapter"] === "High-Risk Gate");
       if (checklist !== undefined) checklist["chapter"] = { toString: null };
       const assetCodes = refusalCodes(validateCapabilityAsset(asset, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT }));
       expect(assetCodes).toContain("roles.capability.chapter.type");
@@ -346,8 +342,8 @@ describe("declaration schema", () => {
 
 describe("resolveRoleBinding & selectCapabilityClosure", () => {
   test("binding precedence, inference, malformed/unknown refusals, and Layer 0 refusal", () => {
-    expect(resolveRoleBinding("qc-specialist", { namedRoleIds: ["fullstack-dev"] })).toEqual({ ok: true, roleId: "qc-specialist", source: "explicit" });
-    expect(resolveRoleBinding("qc-specialist", { namedRoleIds: ["code-reviewer", "architect-2"] })).toEqual({ ok: true, roleId: "qc-specialist", source: "explicit" });
+    expect(resolveRoleBinding("code-reviewer", { namedRoleIds: ["fullstack-dev"] })).toEqual({ ok: true, roleId: "code-reviewer", source: "explicit" });
+    expect(resolveRoleBinding("code-reviewer", { namedRoleIds: ["architect", "frontend-dev"] })).toEqual({ ok: true, roleId: "code-reviewer", source: "explicit" });
     expect(resolveRoleBinding(undefined, { namedRoleIds: ["frontend-dev"] })).toEqual({ ok: true, roleId: "frontend-dev", source: "inferred" });
     expectRefusal(resolveRoleBinding("architect-2"), "roles.binding.explicit.unknown", "architect");
     expectRefusal(resolveRoleBinding("Full Stack Dev"), "roles.binding.malformed");
@@ -582,7 +578,7 @@ describe("Assignment dispatch hardening, chapter types, and prototyper notes wri
     const e2eAbsent = targetsOf("ops-engineer", ["high-risk"], "direct");
     expect(e2eAbsent).not.toContain("mstar-e2e");
     const filtered = selectCapabilityClosure("ops-engineer", { triggers: ["high-risk"], skills: ["mstar-e2e"] }, "direct");
-    expect(filtered.ok && filtered.closure.map((r) => r.target)).toContain("references/qc-specialist/reviewer-checklist.md");
+    expect(filtered.ok && filtered.closure.map((r) => r.target)).toContain("references/ops-engineer.md");
     const present = selectCapabilityClosure("ops-engineer", { triggers: ["e2e"], skills: ["mstar-e2e"] }, "direct");
     expect(present.ok && present.closure.map((r) => r.target)).toContain("mstar-e2e");
 

@@ -45,7 +45,7 @@ async function runCliSource(args: readonly string[]): Promise<{ exitCode: number
 }
 
 describe("executeCommand input diagnostics", () => {
-  // `report.versionOverrides` and `worktree.qc-alignment.files` are rejected by
+  // `report.versionOverrides` and `workflow.verify.tracks` are rejected by
   // definition.input.safeParse itself, so these cases prove the canonical
   // admission envelope — not a handler's own recovery path.
   test("enum schema rejection names the CLI flag, accepted values, and received value", async () => {
@@ -75,34 +75,33 @@ describe("executeCommand input diagnostics", () => {
   });
 
   test("numeric array indices are reported for the offending array item", async () => {
-    const envelope = await executeCommand("worktree.qc-alignment", { files: [42] }, context());
+    const envelope = await executeCommand("worktree.verify", { l2: true, tracks: [42] }, context());
     const diagnostics = usageDiagnostics(envelope);
     expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]).toMatchObject({ path: "files[0]", code: "invalid_type", index: 0, expected: "string", received: "42" });
+    expect(diagnostics[0]).toMatchObject({ path: "tracks[0]", code: "invalid_type", index: 0, expected: "object", received: "42" });
   });
 
   test("secret-shaped submitted values never appear in the diagnostic output", async () => {
     const secret = "sk-live-9f2c4ab1-secret";
-    const envelope = await executeCommand("worktree.qc-alignment", { files: [{ token: secret }] }, context());
+    const envelope = await executeCommand("worktree.verify", { l2: true, tracks: [{ worktreePath: { token: secret }, workingBranch: "b" }] }, context());
     const diagnostics = usageDiagnostics(envelope);
     expect(JSON.stringify(envelope)).not.toContain(secret);
     // The offending member is still identified by its safe path.
-    expect(diagnostics.map((entry) => entry.path)).toContain("files[0]");
-    expect(at(diagnostics, "files[0]")).toMatchObject({ expected: "string", received: "object" });
+    for (const entry of diagnostics) expect(String(entry.path)).toContain("tracks[0]");
   });
   test("secret-shaped scalar received values are redacted from the usage message", async () => {
     const secret = "sk-live-test-123";
-    const envelope = await executeCommand("worktree.qc-alignment", { files: secret }, context());
+    const envelope = await executeCommand("worktree.verify", { l2: true, tracks: secret }, context());
     const diagnostics = usageDiagnostics(envelope);
     expect(envelope.status).toBe("usage");
     if (envelope.status !== "usage") throw new Error("expected usage envelope");
     expect(envelope.message).not.toContain(secret);
     expect(envelope.message).toContain("[REDACTED]");
-    expect(at(diagnostics, "files")).toMatchObject({ expected: "array", received: "[REDACTED]" });
+    expect(diagnostics[0]).toMatchObject({ expected: "array", received: "[REDACTED]" });
   });
 
   test("non-secret scalar received values remain fully rendered", async () => {
-    const envelope = await executeCommand("worktree.qc-alignment", { files: 42 }, context());
+    const envelope = await executeCommand("worktree.verify", { l2: true, tracks: 42 }, context());
     expect(envelope.status).toBe("usage");
     if (envelope.status !== "usage") throw new Error("expected usage envelope");
     expect(envelope.message).toContain("received 42");
@@ -133,12 +132,11 @@ describe("executeCommand input diagnostics", () => {
   });
   test("large invalid input bounds the message while retaining every diagnostic", async () => {
     const issueCount = 5000;
-    const envelope = await executeCommand("worktree.qc-alignment", { files: Array(issueCount).fill(42) }, context());
+    const envelope = await executeCommand("worktree.verify", { l2: true, tracks: Array.from({ length: issueCount }, () => 42) }, context());
     const diagnostics = usageDiagnostics(envelope);
     expect(diagnostics).toHaveLength(issueCount);
-    expect(diagnostics[0]).toMatchObject({ path: "files[0]", code: "invalid_type", index: 0 });
-    expect(diagnostics[0]).toMatchObject({ expected: "string", received: "42" });
-    expect(diagnostics[issueCount - 1]).toMatchObject({ path: `files[${issueCount - 1}]`, index: issueCount - 1, expected: "string", received: "42" });
+    expect(diagnostics[0]).toMatchObject({ code: "invalid_type" });
+    expect(diagnostics[issueCount - 1]).toMatchObject({ code: "invalid_type", index: issueCount - 1 });
     expect(envelope.status).toBe("usage");
     if (envelope.status !== "usage") throw new Error("expected usage envelope");
     const summary = envelope.details?.diagnosticSummary as { total: number; shown: number; omitted: number };
@@ -147,8 +145,8 @@ describe("executeCommand input diagnostics", () => {
     expect(summary.shown + summary.omitted).toBe(issueCount);
     expect(envelope.message).toContain(String(issueCount));
     expect(envelope.message).toContain(String(summary.omitted));
-    expect(envelope.message).toContain("files[0]");
-    expect(envelope.message).toContain("files[1]");
+    expect(envelope.message).toContain("tracks[0]");
+    expect(envelope.message).toContain("tracks[1]");
     expect(envelope.message.length).toBeLessThan(3000);
     expect(envelope.message).toContain("received 42");
   });

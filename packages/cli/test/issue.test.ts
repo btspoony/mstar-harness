@@ -236,7 +236,7 @@ describe("mstar issue CLI bundle", () => {
       expect(incompletePaths).toContain(`payload.${field}`);
     }
 
-    const { result: leaf, file: firstFile } = writeCaptureAndAdd(root, harness, "cap-leaf", {}, "node", "qc-specialist");
+    const { result: leaf, file: firstFile } = writeCaptureAndAdd(root, harness, "cap-leaf", {}, "node", "code-reviewer");
     expect(leaf.exitCode).toBe(1);
     expect(jsonOf(leaf).code).toBe("issue.scope-refused");
     expect(jsonOf(runBundle("shebang", ["issue", "list", "--harness", harness], root)).data).toMatchObject({ total: 0 });

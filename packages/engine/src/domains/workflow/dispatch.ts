@@ -1,6 +1,6 @@
 /**
- * Engine dispatch module — Assignment field validation, default-branch gate,
- * execution-mode → QC seat count, dual identity, anti-recursion precheck.
+ * Engine dispatch module — Assignment field validation, default-branch gate
+ * and anti-recursion precheck.
  *
  * Spec sources (semantic SSOT — the skills stay authoritative; this module
  * implements their deterministic rules without forking semantics):
@@ -19,14 +19,6 @@
  * - Default-protected-branch gate (`main`/`master` unless an explicit
  * `Branch policy: direct on <branch> — <reason>` exception exists):
  * `mstar-branch-worktree` SKILL.md § "Git 功能分支门禁（业务仓库）".
- * - N→seat mapping is the {@link selectReview} projection (`review-selection.ts`):
- * `sdd` dispatches one seat, a declared risk adds its lens seat, a declared
- * handoff or protected control selects a task review, an explicit policy
- * override keeps the full dual wave; `inline` keeps its single seat and
- * `targeted` its listed seats. Dual identity (`qc-specialist` /
- * `qc-specialist-2`) gates the override wave only:
- * `docs/adr/implemented/process/2026-09-17-bounded-review-seats.md` +
- * `mstar-roles` SKILL.md "QC reviewer" 参数表.
  * - Review/audit round-bounding fields (`Budget` + `Return shape`, presence
  * only, neither `N/A`): a dispatch whose `Execute as` names a review seat — or
  * whose `Task category` starts with `audit` (an audit round may name an
@@ -34,9 +26,8 @@
  * `Budget (review / QC seats)` and `Return shape (review / QC seats)`; the cap
  * may only tighten the default, never loosen it:
  * `mstar-harness-core` SKILL.md § "定向执行与验证边界" ("只读审查席位有界")
- * + `mstar-review-qc` SKILL.md § "席位预算与截断（PM）" + the PM Assignment
- * template in dispatch-and-assignment.md (both labels required on review / QC
- * rounds, `N/A` otherwise).
+ * + the PM Assignment template in dispatch-and-assignment.md (both labels
+ * required on review / QC rounds, `N/A` otherwise).
  * - Anti-recursion NEVER red line (dispatching agent's OWN role vs the
  * dispatch's `Execute as` against `DISPATCH_MATRIX`): `mstar-dispatch-gates`
  * SKILL.md § "承接方反递归红线（NEVER / DO NOT；leaf executor 必读）". See
@@ -57,10 +48,8 @@ import { validateDocumentFrontmatterExtraction } from "../../kernel/document-sch
 import { REVIEW_SEAT_BUDGET, RUN_LIMITS, type DeclaredRunLimit } from "./run-outcome.js";
 import {
   decideDelegation,
-  selectReview,
   type DelegationDecision,
   type DelegationReason,
-  type ReviewSelection,
 } from "./review-selection.js";
 import {
   BUDGET_LABELS,
@@ -68,7 +57,6 @@ import {
   DELEGATING_IDENTITIES,
   DISPATCH_CALLER_IDENTITIES,
   DISPATCH_MATRIX,
-  QC_SEAT_IDS,
   RETURN_SHAPE_LABELS,
   REVIEW_SEAT_ROLES,
   ROOT_CALLER_ALIASES,
@@ -138,14 +126,6 @@ export type ValidateAssignmentFieldsOptions = {
  */
   writable?: boolean;
   /**
-   * Opt into the D13 review selection over `review_risks` / `review_handoffs`;
-   * `mstar dispatch validate` enables it while runtime dispatch gates keep the
-   * baseline (no selection refusals).
-   * see packages/engine/src/domains/workflow/review-selection.ts `selectReview`
-   */
-  reviewSelection?: boolean;
-
-  /**
    * True when the text came from a RESOLVED assignment file carrier (compass
    * D14 pointer): an explicit pointer commits to the Assignment contract, so
    * validation must run even when the document carries no recognizable core
@@ -183,23 +163,6 @@ export type DefaultBranchOptions = {
  /** see skills/mstar-dispatch-gates/SKILL.md - True when the Assignment carries an explicit `Branch policy: direct on …` exception. */
   directOnException?: boolean;
 };
-
-/** Options for {@link executionModeToN}: the round's review-selection declaration — see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelectionInput`. */
-export type ExecutionModeToNOptions = {
- /** see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelectionInput.risks` - named risks; `[]` records that the round assessed none. Required for `sdd`. */
-  risks?: readonly string[];
- /** see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelectionInput.handoffs` - reasons to review one task before integration. */
-  handoffs?: readonly string[];
- /** see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelectionInput.policyOverride` - an explicit dual-wave override with its owner and reason. */
-  policyOverride?: { owner: string; reason: string };
- /** see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelectionInput.prBotPresent` - true when an active PR review bot covers routine diff review. */
-  prBotPresent?: boolean;
- /** see skills/mstar-dispatch-gates/SKILL.md - Listed reviewer seats for `targeted` re-review (`QC re-review: targeted — reviewers: …`). */
-  seats?: readonly string[];
-};
-
-/** Result of {@link executionModeToN}: a GateResult carrying the seat count and the selection it came from — see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelection`. */
-export type ExecutionModeToNResult = GateResult & { n?: number; selection?: ReviewSelection };
 
 const REQUIRED_FIELDS: ReadonlyArray<{ key: "executeAs" | "taskCategory"; label: string; code: string }> = [
   { key: "executeAs", label: "execute_as", code: "execute-as" },
@@ -244,19 +207,9 @@ const DELEGATION_REASON_VALUES: readonly DelegationReason[] = [
   "independent-control",
 ];
 
-export type AssignmentReviewSelection = Pick<ReviewSelection, "taskReview" | "taskReviewReasons" | "seats">;
-
 export type ValidateAssignmentFieldsResult = GateResult & {
   delegation?: DelegationDecision;
-  review?: AssignmentReviewSelection;
 };
-
-// see packages/commands/src/families/validation.impl.ts `declaredSelectionNames`
-function normalizeSelectionNames(raw: readonly string[] | undefined): string[] | undefined {
-  if (raw === undefined) return undefined;
-  const names = raw.map((name) => name.trim()).filter((name) => name !== "");
-  return names.length === 1 && names[0]!.toLowerCase() === "none" ? [] : names;
-}
 
 // see packages/engine/src/kernel/contracts.ts — REVIEW_SEAT_ROLES, BUDGET_LABELS, RETURN_SHAPE_LABELS, isAuditTaskCategory, normalizeAssignmentRole, classifyReviewOrAuditRound re-exported above
 
@@ -434,8 +387,6 @@ export function parseAssignmentFieldsFromFrontmatter(frontmatter: string | Map<s
     return single === "" ? [] : [single];
   };
   fields.delegationReasons = listOf("delegation_reasons");
-  fields.reviewRisks = listOf("review_risks");
-  fields.reviewHandoffs = listOf("review_handoffs");
   // Parallel-track declarations (dsh): a `working_branch` / `worktree_path`
   // string list (flow array or `- item` block list) is the schema-owned
   // parallel shape — the scalar field stays for the single value, the flat
@@ -1115,31 +1066,11 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
     }
   }
 
-  let review: AssignmentReviewSelection | undefined;
-  const modeToken = (fields.executionMode ?? "").trim().toLowerCase().split(/\s+/)[0] ?? "";
-  const selectionDeclared = fields.reviewRisks !== undefined || fields.reviewHandoffs !== undefined;
-  if (opts.reviewSelection === true && (modeToken === "sdd" || (modeToken === "inline" && selectionDeclared))) {
-    const result = executionModeToN(modeToken, {
-      risks: normalizeSelectionNames(fields.reviewRisks),
-      handoffs: normalizeSelectionNames(fields.reviewHandoffs),
-    });
-    if (!result.ok) {
-      violations.push(...result.violations);
-    } else if (result.selection !== undefined) {
-      review = {
-        taskReview: result.selection.taskReview,
-        taskReviewReasons: result.selection.taskReviewReasons,
-        seats: result.selection.seats,
-      };
-    }
-  }
-
   const ok = violations.length === 0;
   return {
     ok,
     violations,
     ...(ok && delegationDecision !== undefined ? { delegation: delegationDecision } : {}),
-    ...(ok && review !== undefined ? { review } : {}),
   };
 }
 
@@ -1246,61 +1177,6 @@ export function assertDefaultBranchProtected(branch: string, opts: DefaultBranch
   return { ok: violations.length === 0, violations };
 }
 
-/**
- * Map an Assignment `Execution mode` to its QC seat count N by the ONE
- * selection rule: `sdd` → one seat plus a seat per declared risk (zero when
- * `prBotPresent` is true and no risks are declared), `inline` → 1,
- * `targeted` → the listed reviewer seats, and an explicit policy override → the
- * full dual wave. `n` is the selection's seat count. Missing/unknown modes and a
- * `sdd` round that declares no risk list are violations with the same codes as
- * before.
- * see packages/engine/src/domains/workflow/review-selection.ts `selectReview`
- */
-export function executionModeToN(executionMode: string, opts: ExecutionModeToNOptions = {}): ExecutionModeToNResult {
-  const result = selectReview({
-    executionMode,
-    // why: the option stays optional so an omitted list is refused by the selector for `sdd`; the input type declares it required for ordinary callers.
-    // see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelectionInput.risks`
-    risks: opts.risks as readonly string[],
-    handoffs: opts.handoffs,
-    policyOverride: opts.policyOverride,
-    prBotPresent: opts.prBotPresent,
-    seats: opts.seats,
-  });
-  const { selection } = result;
-  if (!result.ok || selection === undefined) return { ok: false, violations: result.violations };
-  return { ok: true, violations: result.violations, n: selection.seats.length, selection };
-}
-
-/**
- * Assert a reviewer wave is exactly `qc-specialist` / `qc-specialist-2`. It
- * gates the explicit dual-wave override; a default or risk-selected wave is
- * not a dual wave and is checked against the selection instead (`review
- * seats`). Any other composition — missing seat, duplicate, or foreign role —
- * fails.
- * see skills/mstar-roles/SKILL.md § "QC reviewer" 参数表
- */
-export function assertDualIdentity(reviewerRoles: readonly string[]): GateResult {
-  const roles = reviewerRoles.map((r) => r.trim().toLowerCase()).filter((r) => r !== "");
-  const valid =
-    roles.length === QC_SEAT_IDS.length &&
-    new Set(roles).size === QC_SEAT_IDS.length &&
-    roles.every((r) => (QC_SEAT_IDS as readonly string[]).includes(r));
-
-  if (valid) return { ok: true, violations: [] };
-  const got = roles.length > 0 ? roles.join(", ") : "(none)";
-  return {
-    ok: false,
-    violations: [
-      violation(
-        "high",
-        "dispatch.dual-identity.invalid",
-        `dual-review initial wave must be exactly qc-specialist / qc-specialist-2, got: ${got}`,
-        "dispatch qc-specialist and qc-specialist-2 for the initial wave",
-      ),
-    ],
-  };
-}
 /**
  * True when the document declares Assignment front matter: a front matter
  * block carrying at least one core field key (`execute_as` / `delegation` /
