@@ -12,6 +12,7 @@ export type ViewFile = {
   relPath: string;
   kind: ViewFileKind;
   revision?: string;
+  mtimeMs?: number;
 };
 
 export type ViewEvidenceSummary = {
@@ -114,7 +115,10 @@ export type ViewPendingDecision = {
   approvalFile?: "goal-contract.md" | "delivery-compass.md";
   title: string;
   prompt: string;
+  rationale?: string;
   options: ViewDecisionOption[];
+  supersedesDecisionId?: string;
+  priorRevision?: string;
 };
 
 export type OwnerDecisionRecord = {

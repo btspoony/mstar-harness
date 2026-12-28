@@ -85,10 +85,12 @@ function collectFiles(bundleDir: string, baseDir: string): ViewFile[] {
       const kind = kindFor(relPath);
       if (kind === null) continue;
       if (isSensitivePath(relPath)) continue;
+      const mtimeMs = mtimeOf(full);
       files.push({
         relPath,
         kind,
         ...(kind === "prototype" ? { revision: entry.name.replace(/\.[^.]+$/, "") } : {}),
+        ...(Number.isFinite(mtimeMs) && mtimeMs > 0 ? { mtimeMs } : {}),
       });
     }
   };

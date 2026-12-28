@@ -387,7 +387,9 @@ describe("buildPacketIndex", () => {
     expect(standalone?.bundleId).toBe("notes:2026-12-23/lead-design.md");
     expect(standalone?.title).toBe("mstar view v1.1 Polish");
     expect(standalone?.bundleDir).toBe(realpathSync(join(harnessDir, "notes/2026-12-23")));
-    expect(standalone?.files).toEqual([{ relPath: "lead-design.md", kind: "markdown" }]);
+    expect(standalone?.files.map(({ relPath, kind }) => ({ relPath, kind }))).toEqual([
+      { relPath: "lead-design.md", kind: "markdown" },
+    ]);
 
     const directoryBundle = notes.find((packet) => packet.relPath === "2026-12-23/demo");
     expect(directoryBundle?.standalone).toBeUndefined();
@@ -479,6 +481,27 @@ describe("buildPacketIndex", () => {
     expect(packets.some((packet) => packet.relPath.toLowerCase().endsWith("owner-decisions.md"))).toBe(false);
     const bundle = packets.find((packet) => packet.relPath === "2026-12-23/bundle");
     expect(bundle?.files.map((file) => file.relPath)).toEqual(["goal-contract.md"]);
+  });
+
+  test("attaches each collected ViewFile mtimeMs and reflects later file modification", () => {
+    const harnessDir = makeHarness();
+    const relPath = "notes/2026-12-23/mtime-bundle/lead-design.md";
+    writeFixture(harnessDir, relPath, "# Initial\n");
+    const fullPath = join(harnessDir, relPath);
+    const first = new Date(1_700_000_000_000);
+    utimesSync(fullPath, first, first);
+    const roots = resolveViewRoots(harnessDir);
+    const before = packetFor(roots, "notes").files.find((file) => file.relPath === "lead-design.md")?.mtimeMs;
+    expect(before).toBeDefined();
+    expect(before).toBeCloseTo(first.getTime(), 0);
+
+    writeFileSync(fullPath, "# Modified\n", "utf8");
+    const second = new Date(first.getTime() + 60_000);
+    utimesSync(fullPath, second, second);
+    const after = packetFor(roots, "notes").files.find((file) => file.relPath === "lead-design.md")?.mtimeMs;
+    expect(after).toBeDefined();
+    expect(after).toBeCloseTo(second.getTime(), 0);
+    expect(after).toBeGreaterThan(before!);
   });
 
   test("orders packet files so the smart entry document is first", () => {
@@ -804,6 +827,180 @@ describe("extractPendingDecisions", () => {
     expect(steering).toHaveLength(1);
     expect(steering[0].decisionKey).toBe(`steering:${recorded.memo!.memo_id}`);
     expect(steering[0].prompt).toContain(counterexample);
+  });
+
+  test("extracts non-empty rationale and omits absent or blank rationale", () => {
+    const { harnessDir, roots } = seededHarness();
+    writeContract(
+      harnessDir,
+      "rationale-case",
+      `revision: r1
+confirmation_status: owner-confirmed
+decisions:
+  - key: with-rationale
+    title: With Rationale
+    prompt: Pick one.
+    rationale: "  Keep the banner accessible on narrow viewports.  "
+    options:
+      - id: A
+        label: Inline
+  - key: blank-rationale
+    title: Blank Rationale
+    prompt: Pick one.
+    rationale: "   "
+    options:
+      - id: A
+        label: Inline`,
+      "Rationale Contract",
+    );
+    const decisions = extractDecisions(packetFor(roots, "notes"));
+    const withRationale = decisions.find((decision) => decision.decisionKey === "with-rationale");
+    expect(withRationale?.rationale).toBe("Keep the banner accessible on narrow viewports.");
+    const blank = decisions.find((decision) => decision.decisionKey === "blank-rationale");
+    expect(blank).toBeDefined();
+    expect(blank?.rationale).toBeUndefined();
+  });
+
+  test("accepts string options, objects missing id, and drops options with no usable content", () => {
+    const { harnessDir, roots } = seededHarness();
+    writeContract(
+      harnessDir,
+      "lenient-options",
+      `revision: r1
+confirmation_status: owner-confirmed
+decisions:
+  - key: strings-options
+    title: String Options
+    prompt: Pick one.
+    options:
+      - Inline retry banner
+      - Modal dialog!
+      - Inline retry banner
+  - key: missing-id-options
+    title: Missing Id Options
+    prompt: Pick one.
+    options:
+      - label: Compact Layout
+        recommended: true
+      - label: Comfortable Layout
+  - key: empty-options
+    title: Empty Options
+    prompt: This card would be dead.
+    options:
+      - id: ""
+        label: ""
+      - "   "
+  - key: no-options
+    title: No Options Field
+    prompt: Missing options array.`,
+      "Lenient Options Contract",
+    );
+    const decisions = extractDecisions(packetFor(roots, "notes"));
+    const stringOptions = decisions.find((decision) => decision.decisionKey === "strings-options");
+    expect(stringOptions?.options.map((option) => option.id)).toEqual([
+      "inline-retry-banner",
+      "modal-dialog",
+      "inline-retry-banner-2",
+    ]);
+    expect(stringOptions?.options.map((option) => option.label)).toEqual([
+      "Inline retry banner",
+      "Modal dialog!",
+      "Inline retry banner",
+    ]);
+    expect(stringOptions?.options.every((option) => option.recommended === false)).toBe(true);
+    const missingId = decisions.find((decision) => decision.decisionKey === "missing-id-options");
+    expect(missingId?.options).toEqual([
+      { id: "compact-layout", label: "Compact Layout", recommended: true },
+      { id: "comfortable-layout", label: "Comfortable Layout", recommended: false },
+    ]);
+    expect(decisions.some((decision) => decision.decisionKey === "empty-options")).toBe(false);
+    expect(decisions.some((decision) => decision.decisionKey === "no-options")).toBe(false);
+  });
+
+  test("skips terminal authored statuses case-insensitively while keeping locked items", () => {
+    const { harnessDir, roots } = seededHarness();
+    writeContract(
+      harnessDir,
+      "terminal-status",
+      `revision: r1
+confirmation_status: owner-confirmed
+decisions:
+  - key: resolved-item
+    status: resolved
+    title: Resolved
+    prompt: Resolved item.
+    options: [A, B]
+  - key: decided-item
+    status: DeCiDeD
+    title: Decided
+    prompt: Decided item.
+    options: [A, B]
+  - key: closed-item
+    status: Closed
+    title: Closed
+    prompt: Closed item.
+    options: [A, B]
+  - key: archived-item
+    status: ARCHIVED
+    title: Archived
+    prompt: Archived item.
+    options: [A, B]
+  - key: locked-item
+    status: LOCKED
+    title: Locked
+    prompt: Still pending.
+    options: [A, B]
+  - key: open-item
+    status: open
+    title: Open
+    prompt: Still pending.
+    options: [A, B]`,
+      "Terminal Status Contract",
+    );
+    const keys = extractDecisions(packetFor(roots, "notes")).map((decision) => decision.decisionKey);
+    expect(keys).toContain("locked-item");
+    expect(keys).toContain("open-item");
+    for (const terminal of ["resolved-item", "decided-item", "closed-item", "archived-item"]) {
+      expect(keys).not.toContain(terminal);
+    }
+  });
+
+  test("binds per-item revision and target_revision with target_revision taking precedence", () => {
+    const { harnessDir, roots } = seededHarness();
+    writeContract(
+      harnessDir,
+      "item-revision",
+      `revision: r4
+prototype_revision: p5
+confirmation_status: owner-confirmed
+decisions:
+  - key: item-revision-only
+    title: Item Revision Only
+    prompt: Pick one.
+    revision: r2
+    options: [A, B]
+  - key: item-target-revision
+    title: Item Target Revision
+    prompt: Pick one.
+    target_revision: r3+p7
+    options: [A, B]
+  - key: item-both
+    title: Item Both
+    prompt: Pick one.
+    revision: r2
+    target_revision: r3+p8
+    options: [A, B]
+  - key: package-revision
+    title: Package Revision
+    prompt: Pick one.
+    options: [A, B]`,
+      "Item Revision Contract",
+    );
+    const byKey = new Map(extractDecisions(packetFor(roots, "notes")).map((decision) => [decision.decisionKey, decision]));
+    expect(byKey.get("item-revision-only")?.targetRevision).toBe("r2");
+    expect(byKey.get("item-target-revision")?.targetRevision).toBe("r3+p7");
+    expect(byKey.get("item-both")?.targetRevision).toBe("r3+p8");
+    expect(byKey.get("package-revision")?.targetRevision).toBe("r4+p5");
   });
 
   test("honors authored lock kind or type and exposes no option cards", () => {
