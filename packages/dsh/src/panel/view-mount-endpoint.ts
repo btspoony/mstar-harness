@@ -46,11 +46,21 @@ export const VIEW_MOUNT_SERVICE = 'mstarViewMount'
 
 const ENDPOINT_LOGGER = 'mstar-view-mount-endpoint'
 
+/**
+ * Maximum cached `viewMount` listeners per gateway. Eviction is FIFO by first
+ * start, closes the oldest settled listener, and waits for the oldest pending
+ * start to settle when every cached entry is still in flight.
+ * see packages/dsh/tests/view-mount-endpoint.spec.ts
+ */
+export const VIEW_MOUNT_CACHE_CAPACITY = 32
+
 /** Options the endpoint needs from the plugin's apply scope. */
 export interface ViewMountEndpointOptions {
   readonly resolver: Pick<HarnessResolver, 'forWorkspace'>
   readonly bootHarnessDir: string | null
   readonly startView?: typeof startView
+  /** Overrides {@link VIEW_MOUNT_CACHE_CAPACITY} for the gateway's listener cache; see packages/dsh/tests/view-mount-endpoint.spec.ts */
+  readonly viewCacheCapacity?: number
 }
 
 /** A mounted workbench listener: the browser loads this URL in the sidebar iframe. */
@@ -70,6 +80,12 @@ export type ViewMountUnavailable = {
 export type ViewMountResult = ViewMountReady | ViewMountUnavailable
 
 type RunningView = { readonly url: string; readonly port: number; close(): Promise<void> }
+
+type ViewCacheEntry = {
+  readonly promise: Promise<RunningView>
+  /** Set once the listener resolves. see packages/dsh/tests/view-mount-endpoint.spec.ts */
+  running: RunningView | null
+}
 
 interface SessionsView {
   get(id: string): unknown
@@ -150,14 +166,17 @@ export class MstarViewMountGateway extends TypertRemoteService {
   private readonly resolver: Pick<HarnessResolver, 'forWorkspace'>
   private readonly bootHarnessDir: string | null
   private readonly startView: typeof startView
-  private readonly views = new Map<string, Promise<RunningView>>()
+  private readonly views = new Map<string, ViewCacheEntry>()
+  private readonly capacity: number
   private closed = false
+  private admission: Promise<void> = Promise.resolve()
 
   constructor(ctx: Context, options: ViewMountEndpointOptions) {
     super(ctx, VIEW_MOUNT_SERVICE, { namespace: MSTAR_VIEW_MOUNT_NAMESPACE })
     this.resolver = options.resolver
     this.bootHarnessDir = options.bootHarnessDir
     this.startView = options.startView ?? startView
+    this.capacity = Math.max(1, options.viewCacheCapacity ?? VIEW_MOUNT_CACHE_CAPACITY)
     ctx.effect(() => () => this.closeAll(), 'mstar-view-mount: close listeners')
   }
 
@@ -212,7 +231,7 @@ export class MstarViewMountGateway extends TypertRemoteService {
     if (existing === undefined && this.closed) return refused('start-failed')
 
     try {
-      const pending = existing ?? this.startOrReuse(key, {
+      const pending = existing?.promise ?? this.startOrReuse(key, {
         harnessDir,
         port,
         bind: target.bind,
@@ -232,22 +251,59 @@ export class MstarViewMountGateway extends TypertRemoteService {
 
   private startOrReuse(key: string, options: Parameters<typeof startView>[0]): Promise<RunningView> {
     const existing = this.views.get(key)
+    if (existing !== undefined) return existing.promise
+    const admitted = this.admission.then(() => this.admit(key, options))
+    this.admission = admitted.then(() => undefined, () => undefined)
+    return admitted.then((entry) => entry.promise)
+  }
+
+  private async admit(key: string, options: Parameters<typeof startView>[0]): Promise<ViewCacheEntry> {
+    const existing = this.views.get(key)
     if (existing !== undefined) return existing
-    let pending!: Promise<RunningView>
-    pending = this.startView(options)
+    if (this.closed) throw new Error('view-mount gateway disposed')
+    while (this.views.size >= this.capacity) {
+      let victimKey: string | undefined
+      let victim: ViewCacheEntry | undefined
+      let oldestPending: ViewCacheEntry | undefined
+      for (const [candidateKey, candidate] of this.views) {
+        if (candidate.running !== null) {
+          victimKey = candidateKey
+          victim = candidate
+          break
+        }
+        oldestPending ??= candidate
+      }
+      if (victim !== undefined && victimKey !== undefined) {
+        this.views.delete(victimKey)
+        const running = victim.running!
+        void running.close().catch((error: unknown) => {
+          this.ctx.logger(ENDPOINT_LOGGER).warn(
+            `viewMount evicted listener close failed: ${error instanceof Error ? error.message : String(error)}`,
+          )
+        })
+        continue
+      }
+      if (oldestPending === undefined) break
+      await oldestPending.promise.catch(() => undefined)
+      if (this.closed) throw new Error('view-mount gateway disposed')
+    }
+    let entry: ViewCacheEntry | undefined
+    const pending = this.startView(options)
       .then(async (running) => {
         if (this.closed) {
           await running.close().catch(() => {})
           throw new Error('view-mount gateway disposed')
         }
+        if (entry !== undefined) entry.running = running
         return running
       })
       .catch((error: unknown) => {
-        if (this.views.get(key) === pending) this.views.delete(key)
+        if (entry !== undefined && this.views.get(key) === entry) this.views.delete(key)
         throw error
       })
-    this.views.set(key, pending)
-    return pending
+    entry = { promise: pending, running: null }
+    this.views.set(key, entry)
+    return entry
   }
 
   private async resolveSessionCwd(sessionId: string): Promise<SessionCwdResolution> {
@@ -262,7 +318,7 @@ export class MstarViewMountGateway extends TypertRemoteService {
 
   private async closeAll(): Promise<void> {
     this.closed = true
-    const pending = [...this.views.values()]
+    const pending = [...this.views.values()].map((entry) => entry.promise)
     this.views.clear()
     const running = await Promise.all(pending.map((view) => view.catch(() => undefined)))
     await Promise.all(

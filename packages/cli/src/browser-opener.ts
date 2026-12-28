@@ -5,10 +5,43 @@ import { spawn, type ChildProcess } from "node:child_process";
 // see packages/cli/test/mcp-effects.test.ts
 const OPENER_TIMEOUT_MS = 5_000;
 
+export interface BrowserOpenPlan {
+  command: string;
+  args: string[];
+}
+
+function openerError(message: string): Error {
+  return Object.assign(new Error(`cannot open browser: ${message}`), { code: "capability.browser.unavailable" });
+}
+
+/**
+ * Validate the URL and choose a non-shell opener invocation. On Windows
+ * `cmd /c start` splits the URL at `&`, so the URL is passed as one argv entry
+ * straight to the protocol handler; no shell parses it on any platform.
+ */
+export function planBrowserOpen(url: string, platform: NodeJS.Platform): BrowserOpenPlan {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw openerError(`malformed URL (${JSON.stringify(url)}); expected an absolute http: or https: URL`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw openerError(`unsupported URL protocol ${parsed.protocol} (${JSON.stringify(url)}); only http: and https: are allowed`);
+  }
+  if (platform === "darwin") return { command: "open", args: [url] };
+  if (platform === "win32") return { command: "rundll32.exe", args: ["url.dll,FileProtocolHandler", url] };
+  return { command: "xdg-open", args: [url] };
+}
+
 export function openBrowserBounded(url: string, signal?: AbortSignal): Promise<void> {
-  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
-  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
-  return startBounded(command, () => spawn(command, args, { stdio: "ignore", shell: false }), signal, OPENER_TIMEOUT_MS);
+  let plan: BrowserOpenPlan;
+  try {
+    plan = planBrowserOpen(url, process.platform);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  return startBounded(plan.command, () => spawn(plan.command, plan.args, { stdio: "ignore", shell: false }), signal, OPENER_TIMEOUT_MS);
 }
 
 /**

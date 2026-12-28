@@ -47,9 +47,12 @@ import {
   isAllowedHost,
   isAllowedOrigin,
   makeRefusal,
+  matchTrustedProxy,
   resolveSandboxPath,
   resolveViewDocumentRequest,
+  trustedProxyOrigins,
   verifyCsrf,
+  type TrustedProxy,
   type ViewSession,
 } from "./security.js";
 
@@ -60,7 +63,7 @@ export type StartViewOptions = {
   lang?: "auto" | "zh" | "en";
   open?: boolean;
   readOnly?: boolean;
-  trustProxy?: boolean;
+  trustProxy?: readonly TrustedProxy[];
   target?: string;
   file?: string;
   embed?: "sidebar" | "panel";
@@ -68,7 +71,23 @@ export type StartViewOptions = {
   bundle?: string;
   userHome?: string;
   env?: Record<string, string | undefined>;
+  maxSseClients?: number;
+  serverTimeouts?: Partial<ViewServerTimeouts>;
 };
+
+export type ViewServerTimeouts = {
+  headersTimeout: number;
+  keepAliveTimeout: number;
+  requestTimeout: number;
+};
+
+export const VIEW_SERVER_TIMEOUTS: Readonly<ViewServerTimeouts> = {
+  headersTimeout: 60_000,
+  keepAliveTimeout: 5_000,
+  requestTimeout: 60_000,
+};
+
+export const MAX_SSE_CLIENTS = 64;
 
 type TargetLock = {
   bundleId: string;
@@ -92,6 +111,9 @@ const COLLAB_MILESTONES_QUERY_RECOVERY =
   "request /api/milestones without query parameters, then reload the workbench page";
 const COLLAB_ISSUE_ID_RECOVERY =
   "request /api/issues/<id> with a single issue id such as I-000001, then reload the workbench page";
+const SSE_LIMIT_RECOVERY =
+  "close another workbench tab or wait for an existing event stream to disconnect, then reload the workbench page";
+const SSE_LIMIT_STATUS = 429;
 
 export { encodeViewRelPath };
 
@@ -329,14 +351,23 @@ function baseHeaders(extra: Record<string, string | string[]>): Record<string, s
   };
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  extra: Record<string, string | string[]> = {},
+): void {
   const payload = JSON.stringify(body);
-  res.writeHead(status, baseHeaders({ "content-type": "application/json; charset=utf-8" }));
+  res.writeHead(status, baseHeaders({ "content-type": "application/json; charset=utf-8", ...extra }));
   res.end(payload);
 }
 
-function sendRefusal(res: ServerResponse, refusal: { status: number; [key: string]: unknown }): void {
-  sendJson(res, refusal.status, { refusal });
+function sendRefusal(
+  res: ServerResponse,
+  refusal: { status: number; [key: string]: unknown },
+  extra: Record<string, string | string[]> = {},
+): void {
+  sendJson(res, refusal.status, { refusal }, extra);
 }
 
 function sendInternalError(res: ServerResponse, path: string): void {
@@ -363,23 +394,34 @@ function sendText(res: ServerResponse, status: number, contentType: string, body
 }
 
 function readBodyCapped(req: IncomingMessage, cap: number): Promise<{ ok: true; body: Buffer } | { ok: false }> {
-  return new Promise((resolvePromise) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let tooLarge = false;
-    req.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > cap) {
-        tooLarge = true;
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => {
-      resolvePromise(tooLarge ? { ok: false } : { ok: true, body: Buffer.concat(chunks) });
-    });
-    req.on("error", () => resolvePromise({ ok: false }));
-  });
+  const { promise, resolve } = Promise.withResolvers<{ ok: true; body: Buffer } | { ok: false }>();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let settled = false;
+  const finish = (result: { ok: true; body: Buffer } | { ok: false }): void => {
+    if (settled) return;
+    settled = true;
+    req.off("data", onData);
+    req.off("end", onEnd);
+    req.off("error", onError);
+    resolve(result);
+  };
+  const onData = (chunk: Buffer): void => {
+    size += chunk.length;
+    if (size > cap) {
+      chunks.length = 0;
+      req.pause();
+      finish({ ok: false });
+      return;
+    }
+    chunks.push(chunk);
+  };
+  const onEnd = (): void => finish({ ok: true, body: Buffer.concat(chunks) });
+  const onError = (): void => finish({ ok: false });
+  req.on("data", onData);
+  req.on("end", onEnd);
+  req.on("error", onError);
+  return promise;
 }
 
 function decodeSegmentPath(raw: string): string | null {
@@ -419,7 +461,7 @@ type RequestContext = {
   url: URL;
   bindHost: string;
   port: number;
-  trustProxy: boolean;
+  trustedProxies: readonly TrustedProxy[];
   session: ViewSession;
   roots: ViewRoots;
   readOnly: boolean;
@@ -458,16 +500,14 @@ function lockedRequestScope(ctx: RequestContext): boolean {
 
 function expectedOrigin(ctx: RequestContext): string {
   const hostHeader = ctx.req.headers.host ?? "";
-  if (ctx.trustProxy && isLoopbackPeer(ctx.req)) {
-    const forwardedHost = firstHeader(ctx.req.headers["x-forwarded-host"]);
+  if (ctx.trustedProxies.length > 0 && isLoopbackPeer(ctx.req)) {
+    const forwardedHost = firstHeader(ctx.req.headers["x-forwarded-host"])?.split(",")[0]?.trim();
     const forwardedProto = firstHeader(ctx.req.headers["x-forwarded-proto"])?.split(",")[0]?.trim();
-    if (forwardedHost) {
-      const scheme = forwardedProto === "http" || forwardedProto === "https" ? forwardedProto : "https";
-      try {
-        return new URL(`${scheme}://${forwardedHost}`).origin;
-      } catch {
-        return `${scheme}://${forwardedHost}`;
-      }
+    const validatedProto = forwardedProto === "http" || forwardedProto === "https" ? forwardedProto : undefined;
+    const matched = matchTrustedProxy(ctx.trustedProxies, forwardedHost, validatedProto);
+    if (matched !== null) {
+      const scheme = matched.entry.scheme ?? validatedProto ?? "https";
+      return new URL(`${scheme}://${forwardedHost}`).origin;
     }
   }
   return `http://${hostHeader}`;
@@ -691,13 +731,23 @@ async function handlePostDecision(ctx: RequestContext): Promise<void> {
   const { req, res } = ctx;
   const capped = await readBodyCapped(req, MAX_BODY_BYTES);
   if (!capped.ok) {
-    sendRefusal(res, {
-      status: 413,
-      code: "view.body-too-large",
-      path: "/api/decisions",
-      reason: "decision payload exceeds the 16KB request cap",
-      recovery: "shorten the note and resubmit the decision from the workbench",
+    res.once("finish", () => {
+      const socket = req.socket;
+      if (!socket) return;
+      socket.end();
+      socket.once("finish", () => socket.destroy());
     });
+    sendRefusal(
+      res,
+      {
+        status: 413,
+        code: "view.body-too-large",
+        path: "/api/decisions",
+        reason: "decision payload exceeds the 16KB request cap",
+        recovery: "shorten the note and resubmit the decision from the workbench",
+      },
+      { connection: "close" },
+    );
     return;
   }
   const contentType = (firstHeader(req.headers["content-type"]) ?? "").split(";")[0]?.trim().toLowerCase();
@@ -791,8 +841,26 @@ function handleDocument(ctx: RequestContext): void {
   sendJson(res, 200, { document });
 }
 
-function handleEvents(ctx: RequestContext, hub: ViewEventHub, clients: Set<ServerResponse>): void {
+function handleEvents(
+  ctx: RequestContext,
+  hub: ViewEventHub,
+  clients: Set<ServerResponse>,
+  maxClients: number,
+): void {
   const { req, res } = ctx;
+  if (clients.size >= maxClients) {
+    sendRefusal(
+      res,
+      makeRefusal(
+        SSE_LIMIT_STATUS,
+        "view.sse-limit-reached",
+        "/api/events",
+        "too many concurrent SSE clients are connected to this workbench",
+        SSE_LIMIT_RECOVERY,
+      ),
+    );
+    return;
+  }
   const unsubscribe = hub.subscribe((payload) => {
     if (!res.writableEnded) res.write(payload);
   });
@@ -830,8 +898,9 @@ function createViewHandler(
   frameAncestors: string,
   bundleManifest: ArtifactManifest | undefined,
   bundleName: string | undefined,
+  maxSseClients: number,
 ): (req: IncomingMessage, res: ServerResponse) => void {
-  const trustProxy = options.trustProxy === true;
+  const trustedProxies = options.trustProxy ?? [];
   const cookieName = cookieNameFor(port);
   const lockedCookieName = lockedCookieNameFor(port);
   const lockedCookieSet = `${lockedCookieName}=1; Path=/; HttpOnly; SameSite=Lax`;
@@ -844,8 +913,7 @@ function createViewHandler(
       sendRefusal(res, makeRefusal(403, "view.invalid-request", req.url ?? "/", "request URL is malformed", "reload the workbench from its printed URL"));
       return;
     }
-    const proxyHost = trustProxy && isLoopbackPeer(req) ? firstHeader(req.headers["x-forwarded-host"])?.split(":")[0] : undefined;
-    if (!isAllowedHost({ host: bindHost, port, trustProxy, ...(proxyHost ? { proxyHost } : {}) }, req.headers.host)) {
+    if (!isAllowedHost({ host: bindHost, port, trustedProxies }, req.headers.host)) {
       sendRefusal(res, makeRefusal(403, "view.host-refused", url.pathname, "Host header does not match the workbench listener", "open the workbench from the exact URL printed at startup"));
       return;
     }
@@ -855,7 +923,7 @@ function createViewHandler(
       url,
       bindHost,
       port,
-      trustProxy,
+      trustedProxies,
       session,
       roots,
       readOnly: options.readOnly === true,
@@ -1145,7 +1213,7 @@ function createViewHandler(
           sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET is allowed for events", "reload the workbench page"));
           return;
         }
-        handleEvents(ctx, hub, sseClients);
+        handleEvents(ctx, hub, sseClients, maxSseClients);
         return;
       }
       sendRefusal(res, makeRefusal(403, "view.not-found", pathname, "unknown workbench API route", "reload the workbench page"));
@@ -1181,10 +1249,18 @@ function resolveFrameAncestorsCsp(options: StartViewOptions): string {
 const CROSS_SITE_FRAME_ANCESTORS_RECOVERY =
   "Run mstar view serve --frame-ancestors 'self' or a comma-separated list of same-site http origins matching the workbench host (same scheme and host, any port); cross-site ancestors cannot send the SameSite=Lax session cookie, then restart the listener.";
 
-function assertSameSiteFrameAncestors(frameAncestors: string, bindHost: string): void {
+function assertSameSiteFrameAncestors(
+  frameAncestors: string,
+  bindHost: string,
+  trustedProxies: readonly TrustedProxy[],
+): void {
+  const proxyOrigins = trustedProxyOrigins(trustedProxies);
   for (const token of frameAncestors.split(" ")) {
     if (token === "'self'" || token === "'none'") continue;
-    if (!isSameSiteFrameAncestor(bindHost, token)) {
+    const sameSite =
+      isSameSiteFrameAncestor(bindHost, token) ||
+      proxyOrigins.some((origin) => isSameSiteOriginPair(origin, token));
+    if (!sameSite) {
       throw Object.assign(
         new Error(`frame-ancestors origin ${token} is cross-site to the workbench host and cannot authenticate with the SameSite=Lax session cookie`),
         { code: "command.invalid-input", status: 400, recovery: CROSS_SITE_FRAME_ANCESTORS_RECOVERY },
@@ -1246,7 +1322,7 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
     const bind = resolveBindAddress(options.bind, networkInterfaces());
     if (!bind.ok) throw new Error(`${bind.reason}; ${bind.recovery}`);
     const bindHost = bind.host;
-    if (options.trustProxy !== true) assertSameSiteFrameAncestors(frameAncestors, bindHost);
+    assertSameSiteFrameAncestors(frameAncestors, bindHost, options.trustProxy ?? []);
     const resolvedBundlePath = options.bundle !== undefined ? resolve(options.bundle) : undefined;
     bundle = resolvedBundlePath !== undefined ? openArtifactBundle(resolvedBundlePath) : undefined;
     const bundleName = resolvedBundlePath !== undefined ? basename(resolvedBundlePath) : undefined;
@@ -1282,6 +1358,10 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
     let actualPort = options.port ?? 0;
     let handler: ((req: IncomingMessage, res: ServerResponse) => void) | undefined;
     const server = createServer((req, res) => handler?.(req, res));
+    const timeouts = { ...VIEW_SERVER_TIMEOUTS, ...options.serverTimeouts };
+    server.headersTimeout = timeouts.headersTimeout;
+    server.keepAliveTimeout = timeouts.keepAliveTimeout;
+    server.requestTimeout = timeouts.requestTimeout;
     server.on("connection", (socket) => {
       sockets.add(socket);
       socket.on("close", () => sockets.delete(socket));
@@ -1312,7 +1392,7 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
       session,
       bindHost,
       actualPort,
-      { ...options, readOnly: bundle !== undefined ? true : options.readOnly === true, lang: effectiveLang },
+      { ...options, readOnly: bundle !== undefined ? true : options.readOnly === true, lang: effectiveLang, trustProxy: options.trustProxy ?? [] },
       targetLock,
       hub,
       sseClients,
@@ -1321,6 +1401,7 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
       frameAncestors,
       bundle?.manifest,
       bundleName,
+      options.maxSseClients ?? MAX_SSE_CLIENTS,
     );
 
     const urlHost = bindHost.includes(":") ? `[${bindHost}]` : bindHost;

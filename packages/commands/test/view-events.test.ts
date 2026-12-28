@@ -102,6 +102,63 @@ describe("SSE updates", () => {
     });
     expect(anonymous.status).toBe(403);
   });
+
+  test("refuses a concurrent SSE client over the cap with a structured JSON refusal and recovery", async () => {
+    const harnessDir = makeHarness();
+    const view = await startView({ harnessDir, port: 0, bind: "127.0.0.1", lang: "en", maxSseClients: 1 });
+    running.push(view);
+    const parsed = new URL(view.url);
+    const exchange = await request(view.port, {
+      path: `${parsed.pathname}${parsed.search}`,
+      headers: { host: `127.0.0.1:${view.port}` },
+    });
+    const cookie = cookieFor(exchange.headers["set-cookie"]);
+
+    const first = await openSse(view.port, cookie);
+    const second = await openSse(view.port, cookie);
+    try {
+      expect(first.status).toBe(200);
+      expect(second.status).toBe(429);
+      expect(second.headers["content-type"]).toContain("application/json");
+      const body = await second.readUntil((text) => text.includes("view.sse-limit-reached"), 2_000);
+      const refusal = JSON.parse(body).refusal;
+      expect(refusal.code).toBe("view.sse-limit-reached");
+      expect(typeof refusal.reason).toBe("string");
+      expect(typeof refusal.recovery).toBe("string");
+    } finally {
+      first.close();
+      second.close();
+    }
+  });
+
+  test("keeps a healthy SSE connection delivering events under short explicit server timeouts", async () => {
+    const harnessDir = makeHarness();
+    const view = await startView({
+      harnessDir,
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+      serverTimeouts: { headersTimeout: 30, keepAliveTimeout: 20, requestTimeout: 30 },
+    });
+    running.push(view);
+    const parsed = new URL(view.url);
+    const exchange = await request(view.port, {
+      path: `${parsed.pathname}${parsed.search}`,
+      headers: { host: `127.0.0.1:${view.port}` },
+    });
+    const cookie = cookieFor(exchange.headers["set-cookie"]);
+
+    const sse = await openSse(view.port, cookie);
+    try {
+      expect(sse.status).toBe(200);
+      await sleep(80);
+      writeFile(harnessDir, "notes/2026-12-23/demo/new-revision.md", "# New Revision\n");
+      const buffer = await sse.readUntil((text) => /event:\s*update/.test(text), 5_000);
+      expect(buffer).toContain("event: update");
+    } finally {
+      sse.close();
+    }
+  });
 });
 
 describe("scoped SSE updates", () => {

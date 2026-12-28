@@ -54,13 +54,19 @@ export type CommandRequirement = Readonly<{
 }>;
 export type CommandEffect = "read" | "validate" | "write" | "stdin" | "process" | "service" | "browser";
 
+export type TrustedProxy = Readonly<{
+  host: string;
+  port: number | null;
+  scheme: "http" | "https" | null;
+}>;
+
 export type StartViewRequest = Readonly<{
   harnessDir?: string;
   port: number;
   bind: string;
   lang?: "auto" | "zh" | "en";
   readOnly?: boolean;
-  trustProxy?: boolean;
+  trustProxy?: readonly TrustedProxy[];
   target?: string;
   file?: string;
   embed?: "sidebar" | "panel";
