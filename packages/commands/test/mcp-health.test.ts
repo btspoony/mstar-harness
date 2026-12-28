@@ -97,13 +97,16 @@ describe("MCP doctor health", () => {
     expect(result.status).toBe("unavailable");
   });
 
-  test("missing config file reports unavailable", () => {
+  test("missing config file reports MCP off by default with the opt-in recovery", () => {
     for (const target of targets) {
       if (target === "dsh") continue;
       const root = mkdtempSync(path.join(os.tmpdir(), "mcp-health-missing-"));
       roots.push(root);
       const result = diagnoseMcpTarget(target, root, currentRuntime);
       expect(result.status).toBe("unavailable");
+      expect(result.errors).toEqual([]);
+      expect(result.notes.join(" ")).toContain("off by default");
+      expect(result.notes.join(" ")).toContain("--with-mcp");
     }
   });
 
@@ -240,7 +243,9 @@ describe("MCP doctor health", () => {
       writeFileSync(dumpFile, "- id: mstar\n  name: '@mstar-harness/dsh'\n", "utf8");
       const noRow = diagnoseMcpTarget("dsh", profileDir, currentRuntime);
       expect(noRow.status).toBe("unavailable");
-      expect(noRow.errors.join(" ")).toContain("no mstar-mcp row");
+      expect(noRow.errors).toEqual([]);
+      expect(noRow.notes.join(" ")).toContain("off by default");
+      expect(noRow.notes.join(" ")).toContain("--with-mcp");
 
       // A DIFFERENT server reusing the bridge client (serverName not mstar)
       // does not satisfy the mstar row's health.

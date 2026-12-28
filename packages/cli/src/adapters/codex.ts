@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -10,7 +11,8 @@ import { CANONICAL_ROLE_IDS } from "@mstar-harness/engine/kernel";
 import { ensureCodexAgentFile, retireCodexProductAgent, retireCodexQaAgent, retireCodexQc3Agent, retireCodexQcAgent } from "./codex-agent-files";
 import { fullSkillLevelNote } from "../setup/skill-tiers";
 import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
-import { resolveProjectRoot } from "../utils";
+import { readHarnessVersion, resolveProjectRoot } from "../utils";
+import { mcpLauncherArgs } from "./mcp-config";
 import { runCliCommand } from "../exec";
 import {
   HARNESS_REPO_PATH,
@@ -93,8 +95,34 @@ function ensureIterationSkillLinks(dryRun: boolean) {
   return ensureProjectCommandSkillLinks("codex", "Codex", dryRun);
 }
 
+/** Write `[mcp_servers.mstar]` without disturbing unrelated tables in config.toml. */
+function writeCodexMcpConfig(dryRun: boolean, version: string, profile: "runtime" | "full", notes: string[]): void {
+  const filePath = path.join(os.homedir(), ".codex", "config.toml");
+  if (dryRun) {
+    notes.push(`Would write MCP config: ${filePath}`);
+    return;
+  }
+  const args = mcpLauncherArgs(version, profile);
+  const block = `[mcp_servers.mstar]\ncommand = "npx"\nargs = ${JSON.stringify(args)}\n`;
+  const existing = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
+  const tablePattern = /^\[mcp_servers\.mstar\][\s\S]*?(?=^\[[^\]]+\]|\s*$)/m;
+  const withoutMstar = existing.replace(tablePattern, "").trim();
+  const next = withoutMstar === "" ? block : `${withoutMstar}\n\n${block}`;
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, next, "utf8");
+  notes.push(`Wrote MCP config: ${filePath}`);
+}
+
 function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
   const notes: string[] = [];
+  if (initFlags?.withMcp === true) {
+    writeCodexMcpConfig(
+      dryRun,
+      initFlags.pluginVersion ?? readHarnessVersion(),
+      initFlags.mcpProfile ?? "runtime",
+      notes,
+    );
+  }
   const levelNote = fullSkillLevelNote(initFlags?.level ?? "core");
   if (levelNote !== null) notes.push(levelNote);
 

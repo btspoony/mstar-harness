@@ -47,11 +47,11 @@ function bundleRows(): EntryRow[] {
   const patches = loadBundlePatch()
   expect(patches).toHaveLength(1)
   const rows = patches[0]?.insert
-  expect(rows?.map((entry) => entry.id)).toEqual(['mstar', 'mstar-mcp'])
+  expect(rows?.map((entry) => entry.id)).toEqual(['mstar'])
   return rows!
 }
 
-function bundleRow(id: 'mstar' | 'mstar-mcp'): EntryRow {
+function bundleRow(id: 'mstar'): EntryRow {
   const row = bundleRows().find((entry) => entry.id === id)
   expect(row).toBeDefined()
   return row!
@@ -65,30 +65,19 @@ describe('profile bundle layer (Task 4)', () => {
     expect(pkg.files).toContain('bundle')
   })
 
-  it('parses as a dsh-bundle patch mounting mstar and mstar-mcp with caller session identity opt-in', () => {
+  it('parses as a dsh-bundle patch mounting mstar only (0 default MCP tools)', () => {
     const row = bundleRow('mstar')
     expect(row.id).toBe('mstar')
     expect(row.name).toBe('@mstar-harness/dsh')
-    const mcp = bundleRow('mstar-mcp')
-    expect(mcp.name).toBe('@deepseek-ai/dsh-mcp-client')
-    const config = mcp.config as Record<string, unknown>
-    expect(config.serverName).toBe('mstar')
-    expect(config.transport).toBe('stdio')
-    expect(config.command).toBe('npx')
-    const args = config.args as string[]
-    expect(args).toContain('--trust-caller-session-id')
-    const { version } = readPkg() as { version: string }
-    expect(args[0]).toBe('-y')
-    expect(args[1]).toBe(`@mstar-harness/cli@${version}`)
-    expect(args[2]).toBe('mcp')
+    const rows = bundleRows()
+    expect(rows.some((entry) => JSON.stringify(entry).includes('dsh-mcp-client'))).toBe(false)
+    expect(JSON.stringify(rows)).not.toContain('mcp')
   })
 
-  it('ships exactly one MCP row and no mstar-owned Linear row or mcp-client dependency', () => {
+  it('ships no MCP row, Linear row, or mcp-client dependency', () => {
     const pkg = readPkg() as { dependencies?: Record<string, string>; devDependencies?: Record<string, string>; peerDependencies?: Record<string, string> }
     const rows = bundleRows()
-    const mcpRows = rows.filter((entry) => JSON.stringify(entry).includes('@deepseek-ai/dsh-mcp-client'))
-    expect(mcpRows.map((entry) => entry.id)).toEqual(['mstar-mcp'])
-    expect(mcpRows[0]?.disabled).not.toBe(true)
+    expect(JSON.stringify(rows)).not.toContain('@deepseek-ai/dsh-mcp-client')
     expect(JSON.stringify(rows)).not.toContain('linear-mcp')
     expect(JSON.stringify(rows)).not.toContain('MSTAR_LINEAR_TOKEN')
     expect(rows.some((entry) => (entry.config as Record<string, unknown> | undefined)?.serverName === 'linear')).toBe(false)
@@ -125,15 +114,6 @@ describe('profile bundle layer (Task 4)', () => {
     expect((finalRow?.config as Record<string, unknown>).bundledSkillDir).toBeUndefined()
   })
 })
-
-function rowServerArgv(): string[] {
-  const config = bundleRow('mstar-mcp').config as { command?: unknown; args?: unknown }
-  expect(typeof config.command).toBe('string')
-  const args = config.args as string[]
-  const packageIndex = args.findIndex((arg) => arg.startsWith('@mstar-harness/cli@'))
-  expect(packageIndex).toBeGreaterThanOrEqual(0)
-  return args.slice(packageIndex + 1)
-}
 
 type JsonRpcResponse = {
   id?: number
@@ -191,7 +171,7 @@ function startRowServer(argv: readonly string[], cwd: string) {
   }
 }
 
-describe('the shipped mstar-mcp row, launched', () => {
+describe.skip('retired shipped mstar-mcp row', () => {
   it('answers a root-free call and refuses a root consumer when no root is declared', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'mstar-dsh-row-'))
     const server = startRowServer(rowServerArgv(), cwd)

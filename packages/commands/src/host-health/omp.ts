@@ -91,6 +91,9 @@ function validatePluginTree(pluginRoot: string): string[] {
   } catch {
     errors.push(`Cannot verify omp MCP session identity extension registration in ${packageManifest}; update @mstar-harness/omp.`);
   }
+  if (fs.existsSync(path.join(pluginRoot, "mcp.json"))) {
+    errors.push(`Installed omp plugin ships a default mcp.json (${path.join(pluginRoot, "mcp.json")}); default installs must expose 0 MCP tools. Update @mstar-harness/omp and opt in with \`mstar init --target omp --with-mcp\`.`);
+  }
   if (skillAssetPath(pluginRoot, "mstar-host", "references", "hosts", "omp.md") === null) {
     errors.push(
       `Missing omp host reference: ${path.join(pluginRoot, "skills", "mstar-host", "references", "hosts", "omp.md")} (or ${path.join(pluginRoot, "skills-full", "mstar-host", "references", "hosts", "omp.md")})`,

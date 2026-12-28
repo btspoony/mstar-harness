@@ -257,8 +257,8 @@ function diagnoseDshMcp(profileDir: string, runtimeFloor: string, runtimeError: 
       status: "unavailable",
       location: profileDir,
       ...runtimePrefix,
-      errors: withError([`MCP client configuration unavailable for dsh; the composed configuration has no mstar-mcp row (checked via \`dsh ${DSH_DUMP_FLAG}\`).`]),
-      notes: [],
+      errors: [],
+      notes: ["MCP is off by default for dsh (0 MCP tools); opt in with `mstar init --target dsh --with-mcp` (optional `--mcp-profile full`)."],
     };
   }
   if (/^\s+disabled:\s*true\s*$/m.test(rowBlock)) {
@@ -353,11 +353,8 @@ export function diagnoseMcpTarget(
       status: "unavailable",
       location: configPath,
       runtimeFloor,
-      errors: [
-        `MCP configuration not found for ${target}; expected ${configDisplay}.`,
-        ...(runtimeError === null ? [] : [runtimeError]),
-      ],
-      notes: [],
+      errors: [],
+      notes: [`MCP is off by default for ${target} (0 MCP tools); opt in with \`mstar init --target ${target} --with-mcp\` (optional \`--mcp-profile full\`).`],
     };
   }
 

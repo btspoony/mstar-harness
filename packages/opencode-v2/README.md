@@ -57,7 +57,7 @@ One `init` pass writes:
 
 - **`plugins`** — the canonical `@mstar-harness/opencode-v2@<version>` entry, appended after owned-slot dedupe. Owned slots are the V2 npm entries (string and `{package}` object forms); every other entry keeps its position and shape.
 - **`agents.<role>.model`** — only for model overrides you supplied (`--orche-model`, `--dev-models`, …): the plural `agents` key, other keys preserved; `--orche-model` writes `agents.orchestrator.model`.
-- **`mcp.servers["morning-star"]`** — the installer adds or refreshes the managed command `["npx","-y","@mstar-harness/cli@<version>","mcp"]` to match the selected release. It preserves custom launchers, unrelated servers and other `mcp` keys.
+- **`mcp.servers["morning-star"]`** — only with explicit `--with-mcp` (optional `--mcp-profile runtime|full`): the installer adds or refreshes the managed command `["npx","-y","@mstar-harness/cli@<version>","mcp"]` to match the selected release. Default installs write no `mcp` row (0 MCP tools) and preserve unrelated servers and other `mcp` keys.
 - **`$schema`** — preserved when present, never invented: the pinned schema tag publishes no V2 `$schema` id, so the installer writes none.
 
 Preservation guarantees: repeat initialization is idempotent; unrelated plugin entries — **including V2 `{package, options}` objects, not just strings** — keep their positions and shapes.
@@ -66,7 +66,7 @@ The retired `agents.project-manager.model` key is not auto-mapped: `mstar-harnes
 
 ## MCP server entry
 
-[`mcp.json`](./mcp.json) ships the matching reference row for OpenCode's `mcp.servers` config. The installer merges that row into `opencode.json` as described above — this package has no runtime config hook, so the installer write set is the delivery path. `mstar-harness doctor --target opencode` reports the result (`aligned`, `mismatch`, or `unavailable`).
+Default installs expose 0 MCP tools: this package ships no `mcp.json` launcher. Run `mstar init --target opencode --with-mcp [--mcp-profile runtime|full]` to merge the generated `mcp.servers["morning-star"]` row into `opencode.json` — this package has no runtime config hook, so the installer write set is the delivery path. `mstar-harness doctor --target opencode` reports the result (`aligned`, `mismatch`, or `unavailable`).
 
 ## Runtime gates: coverage and refusal
 

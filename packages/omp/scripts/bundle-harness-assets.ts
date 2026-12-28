@@ -21,7 +21,6 @@ const sourceCommands = path.join(repoRoot, "commands");
 const sourceAgents = path.join(repoRoot, "agents");
 const sourceAssets = path.join(repoRoot, "assets");
 const sourcePluginManifest = path.join(repoRoot, ".omp-plugin", "plugin.json");
-const sourceMcpConfig = path.join(repoRoot, ".omp-plugin", "mcp.json");
 
 function copyTree(label: string, from: string, to: string) {
   if (!fs.existsSync(from)) {
@@ -63,12 +62,9 @@ if (!fs.existsSync(sourcePluginManifest)) {
   process.exit(1);
 }
 fs.copyFileSync(sourcePluginManifest, path.join(packageRoot, "plugin.json"));
-if (!fs.existsSync(sourceMcpConfig)) {
-  console.error(`bundle-harness-assets: missing omp MCP config: ${sourceMcpConfig}`);
-  process.exit(1);
-}
-fs.copyFileSync(sourceMcpConfig, path.join(packageRoot, "mcp.json"));
+// Default installs expose 0 MCP tools: never ship the auto-launch mcp.json.
+fs.rmSync(path.join(packageRoot, "mcp.json"), { force: true });
 
 console.log(
-  `bundle-harness-assets: synced skills (${coreSkillNames.size} core -> skills/, ${allSkillNames.length - coreSkillNames.size} full -> skills-full/), commands/agents -> root mirrors, assets -> assets, plugin.json, mcp.json`,
+  `bundle-harness-assets: synced skills (${coreSkillNames.size} core -> skills/, ${allSkillNames.length - coreSkillNames.size} full -> skills-full/), commands/agents -> root mirrors, assets -> assets, plugin.json (0 default MCP)`,
 );

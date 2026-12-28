@@ -17,6 +17,7 @@ import {
   type EnsureGlobalCliResult,
 } from "./global-cli";
 import { SUPPORTED_TARGETS, type InitOptions } from "./types";
+import { MCP_PROFILES, isMcpProfile } from "./adapters/mcp-config";
 import { parseCsv, readHarnessVersion, readJson, reportSurfaceVersions, writeJson } from "./utils";
 import { registerMcpCommand } from "./mcp/command";
 import { runSetup, type SetupLevel } from "./setup";
@@ -144,6 +145,11 @@ async function runInit(options: InitOptions) {
   const adapter = getAdapter(target);
   const scope = options.scope ?? adapter.defaultScope ?? "project";
   const level = resolveSkillLevel(options.level);
+  if (options.mcpProfile !== undefined && options.withMcp !== true) {
+    throw new Error("--mcp-profile requires --with-mcp");
+  }
+  const withMcp = options.withMcp === true;
+  const mcpProfile = withMcp ? options.mcpProfile ?? "runtime" : undefined;
   if (!options.scope && adapter.defaultScope !== undefined && adapter.defaultScope !== "project") {
     console.log(pc.dim(`This target installs host-wide; using --scope ${adapter.defaultScope}.`));
   } else if (!options.scope) {
@@ -161,11 +167,14 @@ async function runInit(options: InitOptions) {
       noFallbacks: options.noFallbacks,
       pluginVersion: chosenCli,
       level,
+      withMcp,
+      ...(mcpProfile === undefined ? {} : { mcpProfile }),
     });
     if (!installResult) throw new Error(`Adapter ${target} does not implement install init flow.`);
     console.log(pc.green(`Status: ${options.dryRun ? "ready (dry-run)" : "configured"} (${scope})`));
     console.log(`Target: ${target}`);
     console.log(`Skill level: ${level}`);
+    console.log(`MCP: ${withMcp ? `enabled (profile ${mcpProfile})` : "off (default 0 MCP tools)"}`);
     console.log(`Install location: ${installResult.location}`);
     for (const note of installResult.notes) console.log(`  - ${note}`);
     const alignment = alignCliAndPlugin({
@@ -212,6 +221,8 @@ async function runInit(options: InitOptions) {
     dryRun: !!options.dryRun,
     pluginVersion: chooseCliVersion(packageVersion, latest),
     level,
+    withMcp,
+    ...(mcpProfile === undefined ? {} : { mcpProfile }),
   };
   const configPath = adapter.resolveConfigPath?.(scope, options.output);
   if (!configPath) throw new Error(`Adapter ${target} does not implement config path resolution.`);
@@ -235,6 +246,7 @@ async function runInit(options: InitOptions) {
   console.log(pc.green(`Status: ${options.dryRun ? "ready (dry-run)" : "configured"} (${scope})`));
   console.log(`Target: ${target}`);
   console.log(`Skill level: ${level}`);
+  console.log(`MCP: ${withMcp ? `enabled (profile ${mcpProfile})` : "off (default 0 MCP tools)"}`);
   console.log(`Config file: ${configPath}`);
   if (adapter.printPostSetupSummary) adapter.printPostSetupSummary(updated, initOpts);
   for (const [roleId, modelId] of Object.entries(assignments)) console.log(`  - ${roleId}: ${modelId}`);
@@ -261,6 +273,8 @@ program
   .command("setup")
   .description("Repo-local readiness setup: detect hosts, harness files, and install host-agnostic Git hooks (prints a JSON readiness report)")
   .addOption(new Option("--level <level>", "Readiness level: core or full").default("core"))
+  .option("--with-mcp", "Opt in to mounting the Morning Star MCP server (default: off, 0 MCP tools)")
+  .addOption(new Option("--mcp-profile <profile>", "MCP tool profile for --with-mcp: runtime (default) or full").choices([...MCP_PROFILES]))
   .option("--hooks", "Install the repo-local Git hooks into .mstar/hooks")
   .option("--no-hooks", "Do not install or change Git hooks")
   .option("--check", "Read-only readiness and hook status check: deterministic JSON output and non-zero exit when readiness is incomplete")
@@ -269,6 +283,8 @@ program
   .option("--uninstall-hooks", "Remove .mstar/hooks scripts and restore the previous core.hooksPath")
   .action(async (options: {
     level: string;
+    withMcp?: boolean;
+    mcpProfile?: string;
     hooks?: boolean;
     ci?: boolean;
     check?: boolean;
@@ -280,8 +296,20 @@ program
       process.exitCode = 2;
       return;
     }
+    if (options.mcpProfile !== undefined && !isMcpProfile(options.mcpProfile)) {
+      console.error(`error: option '--mcp-profile <profile>' argument '${options.mcpProfile}' is invalid. Allowed choices are ${MCP_PROFILES.join(", ")}.`);
+      process.exitCode = 2;
+      return;
+    }
+    if (options.mcpProfile !== undefined && options.withMcp !== true) {
+      console.error("error: --mcp-profile requires --with-mcp.");
+      process.exitCode = 2;
+      return;
+    }
     const report = runSetup({
       level: options.level satisfies SetupLevel,
+      withMcp: options.withMcp,
+      mcpProfile: options.mcpProfile,
       hooks: options.hooks,
       ci: options.ci,
       check: options.check,
@@ -298,6 +326,8 @@ program
   .addOption(new Option("--target <target>", "Install target").choices([...SUPPORTED_TARGETS]).default("opencode"))
   .addOption(new Option("--scope <scope>", "Config scope (default: project, or the target's single supported scope)").choices(["global", "project"]))
   .addOption(new Option("--level <level>", "Skill exposure level: core (default) or full").default("core"))
+  .option("--with-mcp", "Opt in to mounting the Morning Star MCP server (default: off, 0 MCP tools)")
+  .addOption(new Option("--mcp-profile <profile>", "MCP tool profile for --with-mcp: runtime (default) or full").choices([...MCP_PROFILES]))
   .option("--output <path>", "Config file path override, relative to project root")
   .option("--dry-run", "Preview result without writing config")
   .option("--no-fallbacks", "Skip installing the dsh-llm-fallbacks plugin (dsh target only)")
@@ -314,6 +344,16 @@ program
     }
     if (!isSkillLevel(level)) {
       console.error(`error: option '--level <level>' argument '${level}' is invalid. Allowed choices are ${SKILL_LEVELS.join(", ")}.`);
+      process.exitCode = 2;
+      return;
+    }
+    if (rest.mcpProfile !== undefined && !isMcpProfile(rest.mcpProfile)) {
+      console.error(`error: option '--mcp-profile <profile>' argument '${rest.mcpProfile}' is invalid. Allowed choices are ${MCP_PROFILES.join(", ")}.`);
+      process.exitCode = 2;
+      return;
+    }
+    if (rest.mcpProfile !== undefined && rest.withMcp !== true) {
+      console.error("error: --mcp-profile requires --with-mcp.");
       process.exitCode = 2;
       return;
     }

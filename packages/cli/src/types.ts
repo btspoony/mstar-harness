@@ -4,11 +4,15 @@ export const SUPPORTED_TARGETS = ["opencode", "cursor", "codex", "zcode", "omp",
 export type Target = (typeof SUPPORTED_TARGETS)[number];
 export type Scope = "global" | "project";
 
+export type McpProfile = "runtime" | "full";
+
 export type InitOptions = {
   target?: Target;
   scope?: Scope;
   output?: string;
   level?: SkillLevel;
+  withMcp?: boolean;
+  mcpProfile?: McpProfile;
   dryRun?: boolean;
   noFallbacks?: boolean;
   noGlobalCli?: boolean;
@@ -34,6 +38,8 @@ export type MutateConfigForInitOptions = {
   pluginVersion?: string;
   dryRun?: boolean;
   level?: SkillLevel;
+  withMcp?: boolean;
+  mcpProfile?: McpProfile;
   /** Test seam overriding executable-PATH lookup; absent in production.
    *  see packages/cli/test/command-adapter.test.ts */
   presenceRunner?: ProbeCommandRunner;
@@ -59,6 +65,8 @@ type InstallInitResult = {
 export type InstallInitFlags = {
   noFallbacks?: boolean;
   level?: SkillLevel;
+  withMcp?: boolean;
+  mcpProfile?: McpProfile;
   /** Version the host install must pin, resolved by the CLI before any
    *  host mutation (published latest when newer, else the running version).
    *  see packages/cli/test/global-cli.test.ts */

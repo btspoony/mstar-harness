@@ -6,21 +6,22 @@ import {
 } from "@mstar-harness/commands/lazy";
 import type { AgentAdapter, Scope } from "../types";
 import { ensureObject, readHarnessVersion, resolveProjectRoot } from "../utils";
+import type { McpProfile } from "../types";
 import { ensureHostPresent } from "./host-presence";
 
-function pinServer(servers: Record<string, unknown>, version: string, seed: boolean) {
+function pinServer(servers: Record<string, unknown>, version: string, profile: McpProfile) {
  const spec = `@mstar-harness/cli@${version}`;
  const entry = servers["morning-star"];
- if (entry === undefined && seed) {
-  servers["morning-star"] = { type: "local", command: ["npx", "-y", spec, "mcp"] };
-  return;
- }
  const server = ensureObject(entry);
  const command = server.command;
- if (!Array.isArray(command) || command[0] !== "npx") return;
+ if (!Array.isArray(command) || command[0] !== "npx") {
+  servers["morning-star"] = { type: "local", command: ["npx", "-y", spec, "mcp", ...(profile === "full" ? ["--profile", "full"] : [])] };
+  return;
+ }
  const index = command[1] === "-y" ? 2 : 1;
  if (command[index + 1] !== "mcp" || !/^@mstar-harness\/cli(?:@[^/]+)?$/.test(command[index])) return;
- server.command = ["npx", "-y", spec, ...command.slice(index + 1)];
+ const tail = command.slice(index + 2);
+ server.command = ["npx", "-y", spec, "mcp", ...(profile === "full" && !tail.some((arg) => arg === "--profile" || arg.startsWith("--profile=")) ? ["--profile", "full"] : []), ...tail];
 }
 
 function resolveOpencodeConfigPath(scope: Scope, outputPath?: string) {
@@ -88,7 +89,7 @@ function flatV1McpRows(mcp: Record<string, unknown>): string[] {
  return Object.keys(mcp).filter((key) => !V2_MCP_TOP_LEVEL_KEYS.has(key));
 }
 
-function mergeV2McpServer(config: Record<string, unknown>, version: string) {
+function mergeV2McpServer(config: Record<string, unknown>, version: string, profile: McpProfile) {
  const next = ensureObject(config);
  const mcp = ensureObject(next.mcp);
  const flatRows = flatV1McpRows(mcp);
@@ -96,13 +97,13 @@ function mergeV2McpServer(config: Record<string, unknown>, version: string) {
   throw new Error(
    'This opencode.json carries V1-flat MCP rows (' + flatRows.map((row) => 'mcp.' + row).join(', ') + ') that the OpenCode V2 MCP dialect'
    + ' (mcp.servers only) cannot represent. The file was not modified. Supported recovery: move those rows under mcp.servers'
-   + ' (or remove them), then re-run mstar init --target opencode.',
+   + ' (or remove them), then re-run mstar init --target opencode --with-mcp.',
  );
 }
  next.mcp = mcp;
  const servers = ensureObject(mcp.servers);
  mcp.servers = servers;
- pinServer(servers, version, true);
+ pinServer(servers, version, profile);
  return next;
 }
 
@@ -113,8 +114,9 @@ function mergeV2McpServer(config: Record<string, unknown>, version: string) {
  * no write here.
  * see packages/opencode-v2/README.md
  */
-function applyV2Init(config: Record<string, unknown>, assignments: Record<string, string>, version: string) {
- return mergeV2McpServer(applyV2Assignments(updateV2PluginList(config, version), assignments), version);
+function applyV2Init(config: Record<string, unknown>, assignments: Record<string, string>, version: string, withMcp: boolean, profile: McpProfile) {
+ const withPlugin = applyV2Assignments(updateV2PluginList(config, version), assignments);
+ return withMcp ? mergeV2McpServer(withPlugin, version, profile) : withPlugin;
 }
 
 export const opencodeAdapter: AgentAdapter = {
@@ -127,7 +129,7 @@ export const opencodeAdapter: AgentAdapter = {
  // see packages/opencode-v2/INSTALL.md
  if (opts.dryRun !== true) await ensureHostPresent("opencode", opts.presenceRunner);
  const version = opts.pluginVersion ?? readHarnessVersion();
- return applyV2Init(config, assignments, version);
+ return applyV2Init(config, assignments, version, opts.withMcp === true, opts.mcpProfile ?? "runtime");
  },
  validateConfig: (config) => validateOpencodeConfigV2(config),
  printPostSetupSummary: (config, opts) => {
@@ -135,7 +137,7 @@ export const opencodeAdapter: AgentAdapter = {
  if (v2 === undefined) {
   console.log("Plugin: none (re-run mstar init --target opencode)");
  } else {
-  printV2Summary(typeof v2 === "string" ? v2 : v2.package);
+  printV2Summary(typeof v2 === "string" ? v2 : v2.package, opts?.withMcp === true, opts?.mcpProfile ?? "runtime");
  }
  if (opts?.level === "full") {
   console.log("Skill level hint: full \u2014 opencode.json carries no skill-directory surface; opencode-v2 reads explicit full selection from MSTAR_SKILL_LEVEL=full.");
@@ -143,9 +145,11 @@ export const opencodeAdapter: AgentAdapter = {
  },
 };
 
-function printV2Summary(plugin: string) {
+function printV2Summary(plugin: string, withMcp: boolean, profile: McpProfile) {
  console.log("Schema: preserved as-is (the pinned OpenCode V2 schema tag publishes no V2 $schema id \u2014 existing value kept, none invented)");
  console.log(`Plugin: ${plugin}`);
- console.log('MCP: mcp.servers["morning-star"] (custom launchers preserved)');
+ console.log(withMcp
+  ? `MCP: mcp.servers["morning-star"] (opt-in profile ${profile}; custom launchers preserved)`
+  : "MCP: off (default 0 MCP tools; pass --with-mcp to opt in)");
  console.log("Role models: left to OpenCode defaults (set agents.<role>.model in opencode.json only if you want overrides)");
 }

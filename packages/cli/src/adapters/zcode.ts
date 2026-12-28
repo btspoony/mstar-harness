@@ -5,6 +5,7 @@ import { fullSkillLevelNote } from "../setup/skill-tiers";
 import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
 import { ensureObject, readJson, writeJson, resolveProjectRoot, readHarnessVersion } from "../utils";
 import { GITHUB_REPO, MARKETPLACE_ID, MARKETPLACE_NAME } from "@mstar-harness/commands/lazy";
+import { writeMcpServersFile } from "./mcp-config";
 import {
   REPO_URL,
   PLUGIN_NAME,
@@ -181,6 +182,14 @@ function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
   notes.push(`Wrote ZCode marketplace: ${MARKETPLACE_JSON_PATH}`);
   notes.push(`Registered ${MARKETPLACE_ID} marketplace in ${KNOWN_MARKETPLACES_PATH}`);
 
+  if (initFlags?.withMcp === true) {
+    writeMcpServersFile(
+      path.join(os.homedir(), ".zcode", "config.json"),
+      initFlags.pluginVersion ?? readHarnessVersion(),
+      initFlags.mcpProfile ?? "runtime",
+      { dryRun, notes },
+    );
+  }
   notes.push(
     `Then in ZCode: Settings \u2192 Plugin Management \u2192 Discover \u2192 install ${PLUGIN_NAME} from the ${MARKETPLACE_ID} marketplace.`,
   );

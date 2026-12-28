@@ -1279,6 +1279,8 @@ describe("mstar setup", () => {
       const report = parseReport(result.stdout);
       expect(report.command).toBe("setup");
       expect(report.level).toBe("core");
+      expect(report.mcp).toEqual({ enabled: false, profile: null });
+      expect(checkById(report, "mcp").status).toBe("pass");
       expect(report.dryRun).toBe(true);
       expect(report.readOnly).toBe(true);
       expect(report.hooks.action).toBe("would-install");
@@ -1322,6 +1324,27 @@ describe("mstar setup", () => {
       expect(ciReport.ready).toBe(true);
       expect(ciReport.hooks.action).toBe("none");
       expect(snapshotTree(fixture.home)).toEqual(homeBefore);
+    });
+  });
+
+  test("setup --with-mcp --mcp-profile full reports opt-in MCP exposure", { timeout: 30_000 }, () => {
+    withFixture((fixture) => {
+      prepareReadyRepo(fixture);
+      const result = cli(fixture, ["setup", "--with-mcp", "--mcp-profile", "full"]);
+      expect(result.status).toBe(0);
+      const report = parseReport(result.stdout);
+      expect(report.mcp).toEqual({ enabled: true, profile: "full" });
+      expect(checkById(report, "mcp").detail).toContain("profile full");
+    });
+  });
+
+  test("setup refuses --mcp-profile without --with-mcp", { timeout: 30_000 }, () => {
+    withFixture((fixture) => {
+      prepareReadyRepo(fixture);
+      const result = cli(fixture, ["setup", "--mcp-profile", "runtime"]);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain("--mcp-profile");
+      expect(result.stderr).toContain("--with-mcp");
     });
   });
 

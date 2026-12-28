@@ -449,15 +449,41 @@ describe("CLI init --target dsh (fake dsh on PATH)", () => {
 });
 
 describe("CLI doctor --target dsh (fake dsh on PATH)", () => {
-  test("both plugins mounted: DSH MCP is unavailable until Cordis config exists", { timeout: 30_000 }, () => {
+  const INIT_ARGS = ["init", "--target", "dsh", "--no-global-cli"];
+  test("both plugins mounted: DSH MCP is off by default and does not fail doctor", { timeout: 30_000 }, () => {
     withFakeDsh(DUMP_BOTH, (fake) => {
       seedProfileFallbacksPkg(fake.dshHome, dshFallbacksVersion());
       const result = runCli(["doctor", "--target", "dsh"], { env: fakePathEnv(fake) });
       const data = responseData(result);
-      expect(result.exitCode).toBe(1);
+      expect(result.exitCode).toBe(0);
       expect((data.mcpHealth as { status: string }).status).toBe("unavailable");
-      expect(data.errors).toEqual(expect.arrayContaining([expect.stringContaining("no mstar-mcp row")]));
-      expect(data.notes).toEqual(expect.arrayContaining([expect.stringContaining(`${MSTAR_ROW}: mounted`), expect.stringContaining(`${FALLBACKS_SPEC}: mounted`)]));
+      expect(data.notes).toEqual(expect.arrayContaining([
+        expect.stringContaining("off by default"),
+        expect.stringContaining(`${MSTAR_ROW}: mounted`),
+        expect.stringContaining(`${FALLBACKS_SPEC}: mounted`),
+      ]));
+    });
+  });
+
+  test("init --with-mcp --mcp-profile runtime writes the profile-layer mstar-mcp row", { timeout: 30_000 }, () => {
+    withFakeDsh(DUMP_EMPTY, (fake) => {
+      const result = runCli([...INIT_ARGS, "--with-mcp"], { env: fakePathEnv(fake) });
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain("MCP: enabled (profile runtime)");
+      const patch = readFileSync(join(fake.dshHome, "profiles", "web", "cordis.patch.yml"), "utf8");
+      expect(patch).toContain("id: mstar-mcp");
+      expect(patch).toContain("@mstar-harness/cli@");
+      expect(patch).toContain("--trust-caller-session-id");
+      expect(patch).not.toContain("--profile");
+    });
+  });
+
+  test("init --with-mcp --mcp-profile full writes the full MCP profile tail", { timeout: 30_000 }, () => {
+    withFakeDsh(DUMP_EMPTY, (fake) => {
+      const result = runCli([...INIT_ARGS, "--with-mcp", "--mcp-profile", "full"], { env: fakePathEnv(fake) });
+      expect(result.exitCode).toBe(0);
+      const patch = readFileSync(join(fake.dshHome, "profiles", "web", "cordis.patch.yml"), "utf8");
+      expect(patch).toContain('"mcp","--profile","full"');
     });
   });
 

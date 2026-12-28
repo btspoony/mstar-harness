@@ -8,6 +8,7 @@ import { fullSkillLevelNote, type SkillLevel } from "../setup/skill-tiers";
 import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
 import { ensureObject, readHarnessVersion, readJson, resolveProjectRoot, writeJson } from "../utils";
 import { ensureHostPresent } from "./host-presence";
+import { writeMcpServersFile } from "./mcp-config";
 
 const OMP_PLUGIN_NAME = "@mstar-harness/omp";
 const OMP_FULL_SKILLS_DIRNAME = "skills-full";
@@ -308,11 +309,15 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
   const version = initFlags?.pluginVersion ?? readHarnessVersion();
   const spec = `${OMP_PLUGIN_NAME}@${version}`;
   const projectRoot = resolveProjectRoot();
+  const withMcp = initFlags?.withMcp === true;
+  const mcpProfile = initFlags?.mcpProfile ?? "runtime";
+  const mcpConfigPath = path.join(homedir(), ".omp", "mcp.json");
   if (dryRun) {
     const location = ompPluginsRoot();
     notes.push("omp CLI presence is unchecked under --dry-run (would-run preview); install Oh My Pi (`omp`) before executing init.");
     notes.push(`Would run: omp plugin install ${spec}`);
     configureProjectSkillLevel(projectRoot, location, level, true, notes);
+    if (withMcp) writeMcpServersFile(mcpConfigPath, version, mcpProfile, { dryRun: true, notes, extraArgs: ["--trust-caller-session-id"] });
     return { location, notes };
   }
   await ensureHostPresent("omp");
@@ -328,6 +333,7 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
   verifyOmpInstall(notes, version);
   const location = ompEntryRoots(scope, projectRoot)[0] ?? ompPluginsRoot();
   configureProjectSkillLevel(projectRoot, location, level, false, notes);
+  if (withMcp) writeMcpServersFile(mcpConfigPath, version, mcpProfile, { dryRun: false, notes, extraArgs: ["--trust-caller-session-id"] });
   const levelNote = fullSkillLevelNote(level);
   if (levelNote !== null) notes.push(levelNote);
   notes.push("Verify with: omp plugin list", "Enter direct work with /skill:drt; use --level full for /skill:orche, /skill:pm, /skill:pm-iteration, and /skill:mgr");

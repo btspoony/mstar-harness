@@ -12,10 +12,13 @@ import {
   parseDshLoaderEntries,
   resolveDshProfileDir,
 } from "@mstar-harness/commands/lazy";
+import fs from "node:fs";
+import path from "node:path";
 import { runCliCommand } from "../exec";
 import { fullSkillLevelNote } from "../setup/skill-tiers";
 import { readHarnessVersion } from "../utils";
-import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
+import type { AgentAdapter, InstallInitFlags, McpProfile, Scope } from "../types";
+import { mcpLauncherArgs } from "./mcp-config";
 
 
 // see docs/knowledge/tooling-decisions/dsh-cli-install-surface-orchestration.md
@@ -48,6 +51,35 @@ const DSH_ALLOW_VERSION_RE = /dsh\s+plugin\s+--profile\s+\S+\s+allow-version\s+[
 const DSH_VERSION_FLAG_RE = /--dsh-version\s+([^\s"'`,]+)/;
 const DSH_INCOMPATIBLE_PHRASE_RE = /incompatible with dsh\s+([^\s:,.]+)/i;
 
+/** Profile-layer opt-in row: the shipped bundle carries no MCP client row by default. */
+function writeDshMcpRow(profileDir: string, version: string, profile: McpProfile, dryRun: boolean, notes: string[]): void {
+  const patchPath = path.join(profileDir, "cordis.patch.yml");
+  if (dryRun) {
+    notes.push(`Would write MCP config: ${patchPath}`);
+    return;
+  }
+  const args = mcpLauncherArgs(version, profile, ["--trust-caller-session-id"]);
+  const existing = fs.existsSync(patchPath) ? fs.readFileSync(patchPath, "utf8") : "";
+  if (/^\s*id:\s*mstar-mcp\s*$/m.test(existing)) {
+    notes.push(`MCP config already declares the mstar-mcp row: ${patchPath}`);
+    return;
+  }
+  const row = [
+    "- insert:",
+    "    - id: mstar-mcp",
+    "      name: '@deepseek-ai/dsh-mcp-client'",
+    "      config:",
+    "        serverName: mstar",
+    "        transport: stdio",
+    "        command: npx",
+    `        args: ${JSON.stringify(args)}`,
+    "",
+  ].join("\n");
+  fs.mkdirSync(profileDir, { recursive: true });
+  fs.writeFileSync(patchPath, existing.trim() === "" ? row : `${existing.trimEnd()}\n${row}`, "utf8");
+  notes.push(`Wrote MCP config: ${patchPath}`);
+}
+
 function addTimeoutMs(): number {
   const raw = process.env[DSH_ADD_TIMEOUT_ENV];
   if (raw === undefined || raw.trim() === "") return DSH_ADD_TIMEOUT_MS;
@@ -75,6 +107,15 @@ function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
   const levelNote = fullSkillLevelNote(initFlags?.level ?? "core");
   if (levelNote !== null) notes.push(levelNote);
   const profileDir = resolveDshProfileDir();
+  if (initFlags?.withMcp === true) {
+    writeDshMcpRow(
+      profileDir,
+      initFlags.pluginVersion ?? readHarnessVersion(),
+      initFlags.mcpProfile ?? "runtime",
+      dryRun,
+      notes,
+    );
+  }
 
   // Fail-loud when the dsh bin is absent: without it there is nothing an
   // init can complete (deliberate divergence from omp's note-and-continue,

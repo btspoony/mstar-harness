@@ -9,7 +9,7 @@ function readJson(path: string): Record<string, unknown> {
 }
 
 describe("StepCode plugin manifest", () => {
-  test("declares the resources and MCP server StepCode can load", () => {
+  test("declares the resources StepCode can load without a default MCP server", () => {
     const manifest = readJson("step.plugin.json");
     const version = readJson("package.json").version;
 
@@ -21,10 +21,7 @@ describe("StepCode plugin manifest", () => {
     expect(manifest.commands).toEqual(["./commands/"]);
     expect(manifest.entry).toBeUndefined();
 
-    const servers = manifest.mcpServers as Record<string, { command?: string; args?: string[] }>;
-    expect(servers["morning-star"].command).toBe("npx");
-    expect(servers["morning-star"].args).toContain(`@mstar-harness/cli@${version}`);
-    expect(servers["morning-star"].args).toContain("mcp");
+    expect(manifest.mcpServers).toBeUndefined();
     for (const directory of ["skills", "agents", "commands"]) {
       expect(existsSync(new URL(`${directory}/`, root))).toBe(true);
     }

@@ -16,7 +16,6 @@ const hostReferences = new Set([
 const explicitFiles = [
   ".qoder-plugin/plugin.json",
   ".qoder-plugin/hooks.json",
-  ".qoder-plugin/mcp.json",
   "LICENSE",
 ];
 export const hookFiles: readonly string[] = HOOK_ENTRIES.map((entry) => basename(entry.outfile));
@@ -250,15 +249,6 @@ export function packageQoderHooks(content: string): string {
   return `${JSON.stringify(config, null, 2)}\n`;
 }
 
-export function pinQoderMcp(content: string, version: string): string {
-  const mcp = JSON.parse(content) as { mcpServers?: Record<string, { args?: string[] }> };
-  const args = mcp.mcpServers?.["morning-star"]?.args;
-  const cliIndex = args?.findIndex((arg) => arg === "@mstar-harness/cli" || arg.startsWith("@mstar-harness/cli@")) ?? -1;
-  if (!args || cliIndex < 0) throw new Error("The Qoder MCP config does not declare @mstar-harness/cli; repair .qoder-plugin/mcp.json and retry.");
-  args[cliIndex] = `@mstar-harness/cli@${version}`;
-  return `${JSON.stringify(mcp, null, 2)}\n`;
-}
-
 export function isQoderSharedFile(file: string): boolean {
   const parts = file.split("/");
   if (!parts.every((part) => part !== "" && part !== ".." && !part.startsWith("."))) return false;
@@ -274,6 +264,7 @@ function trackedPluginFiles(): string[] {
 
 export function packageQoderPlugin(outputDir: string): string {
   const manifest = JSON.parse(readFileSync(join(root, ".qoder-plugin/plugin.json"), "utf8")) as { name?: string; version?: string; hooks?: string; mcpServers?: string };
+  if (manifest.mcpServers !== undefined) throw new Error("Qoder manifest must not ship a default MCP config; remove mcpServers from .qoder-plugin/plugin.json.");
   const rootPackage = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { name?: string; version?: string };
   const engine = JSON.parse(readFileSync(join(root, "packages/engine/package.json"), "utf8")) as { engines?: { node?: string } };
   if (manifest.name !== "morning-star-harness" || !manifest.version || !RELEASE_VERSION_RE.test(manifest.version) || manifest.version !== rootPackage.version) {
@@ -303,13 +294,9 @@ export function packageQoderPlugin(outputDir: string): string {
     for (const file of hookFiles) copyFileSync(join(root, "hooks", file), join(hookDir, file));
     const hooksPath = join(stage, ".qoder-plugin/hooks.json");
     writeFileSync(hooksPath, packageQoderHooks(readFileSync(hooksPath, "utf8")));
-    const mcpPath = join(stage, ".qoder-plugin/mcp.json");
-    writeFileSync(mcpPath, pinQoderMcp(readFileSync(mcpPath, "utf8"), manifest.version));
-    for (const component of [manifest.hooks, manifest.mcpServers]) {
-      if (!component) throw new Error("Qoder manifest must declare its hooks and MCP configuration.");
-      const target = resolve(stage, component);
-      if (!target.startsWith(stage + sep) || !lstatSync(target).isFile()) throw new Error(`Qoder plugin component is missing or outside the package: ${component}`);
-    }
+    if (!manifest.hooks) throw new Error("Qoder manifest must declare its hooks configuration.");
+    const hooksTarget = resolve(stage, manifest.hooks);
+    if (!hooksTarget.startsWith(stage + sep) || !lstatSync(hooksTarget).isFile()) throw new Error(`Qoder plugin component is missing or outside the package: ${manifest.hooks}`);
     const archive = join(temp, basename(destination));
     execFileSync("zip", ["-q", "-r", archive, ".qoder-plugin", "skills", "commands", "agents", "package.json", "README.md", "LICENSE"], { cwd: stage, stdio: "pipe" });
     if (statSync(archive).size > 20_000_000) throw new Error("Qoder plugin ZIP exceeds 20 MB; reduce the package contents and retry.");
