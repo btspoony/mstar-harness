@@ -60,15 +60,15 @@ export const VALUE_PATTERNS: readonly { typeOf: (key: string) => string; re: Reg
  * case-insensitive keys) without widening the shared audit/scan tables.
  */
 export const DIAGNOSTIC_CONTEXT_PATTERNS: readonly { type: string; re: RegExp }[] = [
-  { type: "authorization-bearer", re: /(?<=\bAuthorization\s*:\s*Bearer\s+)("[^"\n]+"|'[^'\n]+'|[^\s"']+)/gi },
-  { type: "bearer-token", re: /(?<=\bBearer\s+)("[^"\n]+"|'[^'\n]+'|[^\s"']+)/gi },
+  { type: "authorization-bearer", re: /(?<=\bAuthorization\s*:\s*Bearer\s+)("(?:\\[^\n]|[^"\\\n])+"|'(?:\\[^\n]|[^'\\\n])+'|[^\s"']+)/gi },
+  { type: "bearer-token", re: /(?<=\bBearer\s+)("(?:\\[^\n]|[^"\\\n])+"|'(?:\\[^\n]|[^'\\\n])+'|[^\s"']+)/gi },
   { type: "url-userinfo", re: /(?<=[a-z][a-z0-9+.-]*:\/\/)[^@\s/]+(?=@)/gi },
 ];
 
 export const DIAGNOSTIC_ASSIGNMENT_PATTERNS: readonly { typeOf: (key: string) => string; re: RegExp; preserveValueQuotes?: boolean }[] = [
   {
     typeOf: valueTypeOf,
-    re: /(\b[A-Za-z0-9_]*(?:TOKEN|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD))(\s*=\s*)("[^"]*"|'[^']*'|[^\s]+)/gi,
+    re: /(\b[A-Za-z0-9_]*(?:TOKEN|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD))(\s*=\s*)("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|[^\s]+)/gi,
     preserveValueQuotes: true,
   },
 ];

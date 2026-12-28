@@ -51,6 +51,7 @@ describe("redactVerificationSecrets", () => {
   test.each([
     ['PASSWORD="first-line\nsecond-line"', ["first-line", "second-line"]],
     ["TOKEN='alpha\nbeta'", ["alpha", "beta"]],
+    ['PASSWORD="first\\"line\nsecond"', ["first", "line", "second"]],
   ])("redacts multiline quoted diagnostic assignments for %s", (input, secrets) => {
     const verification = redactVerificationSecrets(input);
     const diagnostic = redactDiagnosticText(input);

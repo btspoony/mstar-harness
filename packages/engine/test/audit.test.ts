@@ -828,6 +828,24 @@ describe("redactSecrets extended credential forms", () => {
     }
   });
 
+  test("scanSecrets reports a literal URL password beside a placeholder component and exempts an all-placeholder URL", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "engine-audit-context-placeholder-"));
+    try {
+      const mixed = join(tmp, "mixed.txt");
+      writeFileSync(mixed, "remote=https://${GIT_USER}:hunter2@example.com/repo.git\n");
+      expect(scanSecrets([mixed]).findings).toEqual([{ file: mixed, line: 1, type: "url-userinfo" }]);
+
+      const safe = join(tmp, "safe.txt");
+      writeFileSync(
+        safe,
+        "remote=https://${GIT_USER}:${GIT_PASS}@example.com/repo.git\nAuthorization: Bearer ${GIT_TOKEN}\n",
+      );
+      expect(scanSecrets([safe]).findings).toEqual([]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   test("does not flag prose or short assignment examples as secrets", () => {
     const prose = "Bearer tokens must be redacted";
     expect(redactSecrets(prose)).toEqual({ text: prose, findings: [] });

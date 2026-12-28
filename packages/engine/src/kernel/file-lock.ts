@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 
 export type FileLockOwner = Readonly<{ pid: number; host: string; startedAt: string; token: string }>;
@@ -18,7 +18,7 @@ export type FileLockOptions = Readonly<{
   wait?: FileLockWait;
   isProcessAlive?: (pid: number) => boolean;
   readSnapshot?: (path: string) => FileLockSnapshot | null;
-  writeOwnerFile?: (fd: number) => void;
+  writeOwnerFile?: (fd: number, bytes: string) => number | void;
 }>;
 
 const LOCK_RECOVERY_SUFFIX = ".recover";
@@ -120,16 +120,47 @@ export function releaseFileLock(path: string, token: string): void {
   }
 }
 
+/** see packages/engine/src/kernel/file-lock.ts - create the owner file exclusively, write every byte, and unlink it on any failure; false means the path already exists. */
+function createOwnerFile(path: string, owner: FileLockOwner, options: FileLockOptions): boolean {
+  let fd: number;
+  try {
+    fd = openSync(path, "wx", 0o600);
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : undefined;
+    if (code === "EEXIST") return false;
+    throw options.createError?.(path, error) ?? error;
+  }
+  try {
+    const bytes = `${JSON.stringify(owner)}\n`;
+    const write = options.writeOwnerFile ?? ((handle: number, data: string) => writeSync(handle, data));
+    let written = 0;
+    while (written < bytes.length) {
+      const remaining = bytes.length - written;
+      const count = write(fd, bytes.slice(written));
+      const chunk = count === undefined ? remaining : count;
+      if (!Number.isInteger(chunk) || chunk <= 0 || chunk > remaining) throw new Error("short write");
+      written += chunk;
+    }
+    closeSync(fd);
+    return true;
+  } catch (error) {
+    try {
+      closeSync(fd);
+    } catch {
+    }
+    try {
+      unlinkSync(path);
+    } catch {
+    }
+    throw options.createError?.(path, error) ?? error;
+  }
+}
+
 /** Recover an observed stale lock through the `${path}.recover` slot; returns false when another recoverer holds the slot. */
 export function recoverStaleFileLock(path: string, observed: FileLockSnapshot, options: FileLockOptions): boolean {
   const recoveryPath = lockRecoveryPath(path);
   const recoveryOwner = newOwner("recover:");
-  try {
-    writeFileSync(recoveryPath, `${JSON.stringify(recoveryOwner)}\n`, { flag: "wx", mode: 0o600 });
-  } catch (error) {
-    if ((error as { code?: string }).code === "EEXIST") return false;
-    throw options.createError?.(recoveryPath, error) ?? error;
-  }
+  if (!createOwnerFile(recoveryPath, recoveryOwner, options)) return false;
   try {
     const current = readFileLockSnapshot(path);
     if (current === null) return true;
@@ -152,31 +183,7 @@ function acquireFileLock(path: string, options: FileLockOptions, owner: FileLock
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
   };
   for (let attempt = 1; ; attempt++) {
-    let fd: number | null = null;
-    try {
-      fd = openSync(path, "wx", 0o600);
-    } catch (error) {
-      if ((error as { code?: string }).code !== "EEXIST") {
-        throw options.createError?.(path, error) ?? error;
-      }
-    }
-    if (fd !== null) {
-      try {
-        (options.writeOwnerFile ?? ((handle) => { writeSync(handle, `${JSON.stringify(owner)}\n`); }))(fd);
-        closeSync(fd);
-      } catch (error) {
-        try {
-          closeSync(fd);
-        } catch {
-        }
-        try {
-          unlinkSync(path);
-        } catch {
-        }
-        throw options.createError?.(path, error) ?? error;
-      }
-      return;
-    }
+    if (createOwnerFile(path, owner, options)) return;
     const held = readSnapshot(path);
     if (held === null) {
       if (!wait || attempt >= maxAttempts) throw options.heldError(path, null);

@@ -112,6 +112,17 @@ const SAFE_PLACEHOLDER_SHAPES: readonly RegExp[] = [
 /** see skills/mstar-audit/SKILL.md - Placeholder literals explicitly listed as safe in security-review.md §6. */
 const SAFE_PLACEHOLDER_VALUES = ["your-api-key-here", "<your_api_key>", "<your-api-key>"] as const;
 
+/** see skills/mstar-audit/SKILL.md - placeholder spans recognized inside a context-anchored credential match. */
+const CONTEXT_PLACEHOLDER_RE = /\$\{\{[^}]*\}\}|\$\{[A-Za-z_][A-Za-z0-9_]*\}/g;
+/** see skills/mstar-audit/SKILL.md - separators allowed alongside placeholders in an all-placeholder credential. */
+const CONTEXT_SEPARATOR_ONLY_RE = /^[\s:;,./"'()[\]{}]*$/;
+
+/** see skills/mstar-audit/SKILL.md - a context match is exempt only when every non-placeholder character is a separator. */
+function isPlaceholderOnlyCredential(value: string): boolean {
+  const withoutPlaceholders = value.replace(CONTEXT_PLACEHOLDER_RE, "");
+  return withoutPlaceholders !== value && CONTEXT_SEPARATOR_ONLY_RE.test(withoutPlaceholders);
+}
+
 /** see skills/mstar-audit/SKILL.md
  * Mask every safe-placeholder occurrence in `line` with spaces before
  * pattern evaluation: only the placeholder span itself is exempted, so a
@@ -256,17 +267,21 @@ export function scanSecrets(files: readonly string[]): ScanSecretsResult {
       findings.push({ file, line: lineNo, type: "actions-plaintext-env" });
     }
     for (let i = 0; i < lines.length; i++) {
-  // see skills/mstar-audit/SKILL.md - the safe-placeholder vocab masks only ITS OWN span —
+      const rawLine = lines[i] ?? "";
+ // see skills/mstar-audit/SKILL.md - the safe-placeholder vocab masks only ITS OWN span —
  // the rest of the line stays live for pattern evaluation, so a real
  // key beside a `process.env.X` reference is still reported.
-      const line = maskSafePlaceholders(lines[i] ?? "");
+      const line = maskSafePlaceholders(rawLine);
  // see skills/mstar-audit/SKILL.md - str.match never leaks lastIndex between calls; the VALUE_PATTERNS
  // exec below resets it explicitly because /g exec advances it.
       for (const pattern of WHOLE_MATCH_PATTERNS) {
         if (line.match(pattern.re) !== null) findings.push({ file, line: i + 1, type: pattern.type });
       }
+      // see packages/engine/src/kernel/redaction.ts - context patterns run on the raw line so a placeholder beside a literal credential cannot mask the literal.
       for (const pattern of CONTEXT_MATCH_PATTERNS) {
-        if (line.match(pattern.re) !== null) findings.push({ file, line: i + 1, type: pattern.type });
+        if ([...rawLine.matchAll(pattern.re)].some((match) => !isPlaceholderOnlyCredential(match[0]))) {
+          findings.push({ file, line: i + 1, type: pattern.type });
+        }
       }
       for (const pattern of VALUE_PATTERNS) {
         const match = pattern.re.exec(line);

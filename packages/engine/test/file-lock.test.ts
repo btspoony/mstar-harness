@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -138,7 +138,8 @@ describe("shared file-lock primitive", () => {
     expect(readFileLockOwner(lockPath)?.token).toBe("live-token");
   });
 
-  test("two concurrent recoverers behind a barrier recover the stale lock once and never delete a replacement live lock", async () => {
+  // see packages/engine/test/file-lock.test.ts - deterministic busy-slot and token-recheck tests prove recovery contention; this child-process race is a supplemental smoke test.
+  test("supplemental smoke: two concurrent recoverers behind a barrier recover the stale lock once and never delete a replacement live lock", async () => {
     for (let round = 0; round < 3; round += 1) {
       const dir = makeLockDir(`recover-race-${round}`);
       const lockPath = join(dir, ".manifest.lock");
@@ -219,6 +220,64 @@ describe("shared file-lock primitive", () => {
     mkdirSync(lockPath);
     expect(() => withFileLockSync(lockPath, testOptions(), () => "never")).toThrow(`held ${lockPath}: legacy`);
     rmdirSync(lockPath);
+  });
+
+  test("a short owner write fails without leaving a malformed lock file", () => {
+    const dir = makeLockDir("short-write");
+    const lockPath = join(dir, ".manifest.lock");
+    let caught: unknown;
+    try {
+      withFileLockSync(
+        lockPath,
+        testOptions({
+          createError: (_path, error) => new Error(`create: ${(error as Error).message}`),
+          writeOwnerFile: (fd, bytes) => {
+            writeSync(fd, bytes, 0, 4);
+            return 0;
+          },
+        }),
+        () => "never",
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toBe("create: short write");
+    expect(existsSync(lockPath)).toBe(false);
+    expect(withFileLockSync(lockPath, testOptions(), () => "acquired")).toBe("acquired");
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  test("a failed recovery owner write removes the recovery slot and preserves the stale lock", () => {
+    const dir = makeLockDir("recover-write-fail");
+    const lockPath = join(dir, ".manifest.lock");
+    const recoveryPath = `${lockPath}.recover`;
+    writeFileSync(lockPath, ownerRecord("stale-token", DEAD_PID), "utf8");
+    let caught: unknown;
+    try {
+      withFileLockSync(
+        lockPath,
+        testOptions({
+          createError: (_path, error) => new Error(`create: ${(error as Error).message}`),
+          writeOwnerFile: (fd, bytes) => {
+            writeSync(fd, bytes, 0, 4);
+            throw new Error("recovery disk full");
+          },
+        }),
+        () => "never",
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toBe("create: recovery disk full");
+    expect(existsSync(recoveryPath)).toBe(false);
+    expect(existsSync(lockPath)).toBe(true);
+    expect(withFileLockSync(lockPath, testOptions(), () => "acquired")).toBe("acquired");
+    expect(existsSync(lockPath)).toBe(false);
+    expect(existsSync(recoveryPath)).toBe(false);
   });
 
   test("a failed owner write removes the lock file created by this attempt", () => {
