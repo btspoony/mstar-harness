@@ -62,6 +62,16 @@ describe("redactVerificationSecrets", () => {
     expect(redactDiagnosticText(`fetch failed for ${url}`)).not.toContain("npm_fixtureToken1234567890");
   });
 
+  test("redacts empty-username HTTPS URL passwords in shared and diagnostic redaction", () => {
+    const url = "https://:s3cr3t-pass@example.com/x";
+    expect(redactSecrets(url)).toEqual({
+      text: "https://[REDACTED url-userinfo@1]@example.com/x",
+      findings: [{ line: 1, type: "url-userinfo" }],
+    });
+    expect(redactVerificationSecrets(url)).toBe("https://[REDACTED]@example.com/x");
+    expect(redactDiagnosticText(url)).toBe("https://[REDACTED]@example.com/x");
+  });
+
   test("keeps prose mention of Bearer tokens outside shared redaction findings", () => {
     const prose = "Bearer tokens must be redacted";
     expect(redactSecrets(prose)).toEqual({ text: prose, findings: [] });

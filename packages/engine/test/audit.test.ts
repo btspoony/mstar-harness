@@ -862,6 +862,7 @@ describe("redactSecrets extended credential forms", () => {
           "remote=https://user:process.env.GIT_PASS@github.com/org/repo.git\n" +
           "remote=https://${GIT_USER}:${GIT_PASS}@github.com/org/repo.git\n" +
           "remote=https://${{ secrets.GIT_USER }}:${{ secrets.GIT_PASS }}@github.com/org/repo.git\n" +
+          "remote=https://:${GIT_PASS}@github.com/org/repo.git\n" +
           "remote=ssh://git@github.com/org/repo.git\n",
       );
       expect(scanSecrets([safe]).findings).toEqual([]);
@@ -922,6 +923,21 @@ describe("redactSecrets extended credential forms", () => {
 
       const redacted = redactSecrets("registry=https://npm_fixtureToken1234567890@registry.example.com/");
       expect(redacted.text).toBe("registry=https://[REDACTED url-userinfo@1]@registry.example.com/");
+      expect(redacted.findings).toEqual([{ line: 1, type: "url-userinfo" }]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("scanSecrets and redactSecrets flag empty-username HTTPS URL passwords", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "engine-audit-url-empty-username-"));
+    try {
+      const password = join(tmp, "password.txt");
+      writeFileSync(password, "remote=https://:s3cr3t-pass@example.com/x\n");
+      expect(scanSecrets([password]).findings).toEqual([{ file: password, line: 1, type: "url-userinfo" }]);
+
+      const redacted = redactSecrets("https://:s3cr3t-pass@example.com/x");
+      expect(redacted.text).toBe("https://[REDACTED url-userinfo@1]@example.com/x");
       expect(redacted.findings).toEqual([{ line: 1, type: "url-userinfo" }]);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
