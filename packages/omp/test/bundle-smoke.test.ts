@@ -272,8 +272,12 @@ describe("@mstar-harness/omp packed artifact", () => {
         for (const dir of ["dist", "harness-skills", "harness-commands", "harness-agents"]) {
           expect(existsSync(join(pkgRoot, dir))).toBe(false);
         }
-        for (const skill of ["mstar-harness-core", "pm", "pm-iteration"]) {
+        for (const skill of ["drt", "mstar-verification"]) {
           expect(existsSync(join(pkgRoot, "skills", skill, "SKILL.md"))).toBe(true);
+        }
+        for (const skill of ["orche", "pm", "pm-iteration", "mgr", "mstar-harness-core"]) {
+          expect(existsSync(join(pkgRoot, "skills", skill, "SKILL.md"))).toBe(false);
+          expect(existsSync(join(pkgRoot, "skills-full", skill, "SKILL.md"))).toBe(true);
         }
         for (const cmd of ["amazing-audit", "amazing-e2e-check", "codebase-comment-cleanup"]) {
           expect(existsSync(join(pkgRoot, "commands", `${cmd}.md`))).toBe(true);

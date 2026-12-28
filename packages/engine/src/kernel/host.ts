@@ -81,15 +81,10 @@ export function detectHost(signals: readonly ToolSignal[]): DetectResult {
 
 /** Core entry skills exposed in the default `core` tier. */
 export const CORE_ENTRY_SKILLS = [
-  "orche",
-  "pm",
-  "pm-iteration",
-  "mgr",
-  "drt",
   "mstar-prepare",
-  "mstar-verification",
   "mstar-coding-behavior",
-  "mstar-harness-core",
+  "mstar-verification",
+  "drt",
 ] as const;
 
 /** Curated non-`mstar-*` companion skills exposed in both tiers. */
@@ -109,7 +104,7 @@ const CORE_TIER_SKILL_SET = new Set<string>([...CORE_ENTRY_SKILLS, ...COMPANION_
 
 /** Whether `skill` is exposed in the default `core` tier. */
 export function isCoreTierSkill(skill: string): boolean {
-  return CORE_TIER_SKILL_SET.has(skill) || !skill.startsWith("mstar-");
+  return CORE_TIER_SKILL_SET.has(skill);
 }
 
 /** Skill name + optional skill-relative path for skill-root resolution. */

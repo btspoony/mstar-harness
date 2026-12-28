@@ -13,8 +13,10 @@ import { detectHost, resolveSkillRoot } from "./host.js";
 describe("opencode skill-root tiering", () => {
   test("core and companion skills resolve under harness-skills/", () => {
     expect(resolveSkillRoot("opencode", { skill: "drt" })).toBe("harness-skills/drt");
+    expect(resolveSkillRoot("opencode", { skill: "mstar-verification", rel: "references/shared/evidence-contract.md" }))
+      .toBe("harness-skills/mstar-verification/references/shared/evidence-contract.md");
     expect(resolveSkillRoot("opencode", { skill: "mstar-harness-core", rel: "references/entry-contract.md" }))
-      .toBe("harness-skills/mstar-harness-core/references/entry-contract.md");
+      .toBe("harness-skills-full/mstar-harness-core/references/entry-contract.md");
     expect(resolveSkillRoot("opencode", { skill: "bro", rel: "SKILL.md" })).toBe("harness-skills/bro/SKILL.md");
   });
 

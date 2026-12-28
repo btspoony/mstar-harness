@@ -142,17 +142,12 @@ function repoSkillNames(): string[] {
 }
 
 describe("skill tier SSOT", () => {
-  test("declares the nine core entry skills and nine curated companion skills", () => {
+  test("core tier is the four method-core skills plus the nine curated companion skills", () => {
     expect([...CORE_ENTRY_SKILLS]).toEqual([
-      "orche",
-      "pm",
-      "pm-iteration",
-      "mgr",
-      "drt",
       "mstar-prepare",
-      "mstar-verification",
       "mstar-coding-behavior",
-      "mstar-harness-core",
+      "mstar-verification",
+      "drt",
     ]);
     expect([...COMPANION_SKILLS]).toEqual([
       "bro",
@@ -178,22 +173,17 @@ describe("skill tier SSOT", () => {
     expect([...SKILL_CATALOG].sort()).toEqual(repoSkillNames().sort());
     expect(TOPIC_SKILLS).toContain("mstar-audit");
     expect(TOPIC_SKILLS).toContain("mstar-sdd");
+    for (const name of ["orche", "pm", "pm-iteration", "mgr", "mstar-harness-core"]) {
+      expect(TOPIC_SKILLS).toContain(name);
+    }
   });
 
-  test("exposedSkillNames keeps core entries, companions and non-mstar skills in core, all in full", () => {
-    const all = [
-      ...CORE_ENTRY_SKILLS,
-      ...COMPANION_SKILLS,
-      "mstar-audit",
-      "mstar-sdd",
-      "custom-helper",
-    ];
+  test("exposedSkillNames keeps core entries and companions in core, all in full", () => {
+    const fullOnly = ["mstar-audit", "mstar-sdd", "orche", "pm", "pm-iteration", "mgr", "mstar-harness-core"];
+    const all = [...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS, ...fullOnly];
     const core = exposedSkillNames(all, "core");
-    for (const name of CORE_ENTRY_SKILLS) expect(core).toContain(name);
-    for (const name of COMPANION_SKILLS) expect(core).toContain(name);
-    expect(core).toContain("custom-helper");
-    expect(core).not.toContain("mstar-audit");
-    expect(core).not.toContain("mstar-sdd");
+    expect(core).toEqual([...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS].sort());
+    for (const name of fullOnly) expect(core).not.toContain(name);
 
     const full = exposedSkillNames(all, "full");
     expect(full).toEqual([...all].sort());
@@ -209,12 +199,12 @@ describe("mstar setup skill tier report", () => {
       const report = parseSetupReport(result.stdout);
       expect(report.level).toBe("core");
       expect(report.skills.level).toBe("core");
+      expect(report.skills.exposed).toEqual(exposedSkillNames(SKILL_CATALOG, "core"));
       for (const name of CORE_ENTRY_SKILLS) expect(report.skills.exposed).toContain(name);
       for (const name of COMPANION_SKILLS) expect(report.skills.exposed).toContain(name);
-      for (const name of repoSkillNames().filter((skill) => !skill.startsWith("mstar-"))) {
-        expect(report.skills.exposed).toContain(name);
+      for (const name of ["orche", "pm", "pm-iteration", "mgr", "mstar-harness-core", "mstar-audit"]) {
+        expect(report.skills.exposed).not.toContain(name);
       }
-      expect(report.skills.exposed).not.toContain("mstar-audit");
     });
   });
 

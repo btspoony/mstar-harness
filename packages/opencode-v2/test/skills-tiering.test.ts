@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { COMPANION_SKILLS, CORE_ENTRY_SKILLS } from "@mstar-harness/engine/kernel";
 import { Effect } from "effect";
 import type { Plugin as EffectPlugin } from "@opencode/plugin/effect";
 import type { Context } from "@opencode/plugin/effect/plugin";
@@ -13,30 +14,7 @@ const repoRoot = resolve(packageRoot, "..", "..");
 const repoSkills = join(repoRoot, "skills");
 const coreSkillsDir = join(packageRoot, "harness-skills");
 const fullSkillsDir = join(packageRoot, "harness-skills-full");
-
-const CORE_ENTRY_SKILLS = [
-  "orche",
-  "pm",
-  "pm-iteration",
-  "mgr",
-  "drt",
-  "mstar-prepare",
-  "mstar-verification",
-  "mstar-coding-behavior",
-  "mstar-harness-core",
-];
-const COMPANION_SKILLS = [
-  "bro",
-  "grill-me",
-  "ketchup",
-  "reframe",
-  "sharpen",
-  "teach",
-  "technical-writing",
-  "unslop",
-  "why",
-];
-const CORE_SKILL_SET = new Set([...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS]);
+const CORE_SKILL_SET = new Set<string>([...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS]);
 
 function skillDirs(root: string): string[] {
   if (!existsSync(root)) return [];
@@ -124,7 +102,7 @@ function assertReadableSkill(root: string, name: string) {
 }
 
 describe("opencode-v2 package skill tiering", () => {
-  test("default registration exposes the 9 core entry and 9 companion skills only", async () => {
+  test("default registration exposes the core entry and companion skills only", async () => {
     const skills = await registerWithLevel(undefined);
     const ids = [...skills.keys()].sort();
     expect(ids).toEqual([...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS].sort());
@@ -165,8 +143,11 @@ describe("opencode-v2 package skill tiering", () => {
     expect(packagedFull).toEqual(fullOnly);
     for (const name of fullOnly) {
       expect(packagedCore).not.toContain(name);
-      expect(name.startsWith("mstar-")).toBe(true);
       assertReadableSkill(fullSkillsDir, name);
+    }
+    for (const name of ["orche", "pm", "pm-iteration", "mgr", "mstar-harness-core"]) {
+      expect(packagedFull).toContain(name);
+      expect(packagedCore).not.toContain(name);
     }
     for (const name of COMPANION_SKILLS) {
       expect(packagedCore).toContain(name);

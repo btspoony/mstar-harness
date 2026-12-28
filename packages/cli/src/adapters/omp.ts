@@ -330,7 +330,7 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
   configureProjectSkillLevel(projectRoot, location, level, false, notes);
   const levelNote = fullSkillLevelNote(level);
   if (levelNote !== null) notes.push(levelNote);
-  notes.push("Verify with: omp plugin list", "Enter Layer 0 with /skill:orche, /skill:pm, /skill:pm-iteration, /skill:mgr, or /skill:drt");
+  notes.push("Verify with: omp plugin list", "Enter direct work with /skill:drt; use --level full for /skill:orche, /skill:pm, /skill:pm-iteration, and /skill:mgr");
   return { location, notes, pluginVersion: version };
 }
 
