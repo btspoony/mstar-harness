@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import { resolveViewRoots } from "@mstar-harness/engine/view";
 import { createViewEventHub, matchesScope } from "../src/view/events";
@@ -244,6 +244,49 @@ describe("scoped SSE updates", () => {
       hub.close();
     }
   }, 30_000);
+});
+
+describe("watcher health", () => {
+  test("stays healthy when watchers attach and reports unhealthy when a mount fails", () => {
+    const harnessDir = makeHarness();
+    const healthy = createViewEventHub(resolveViewRoots(harnessDir));
+    try {
+      expect(healthy.isHealthy()).toBe(true);
+    } finally {
+      healthy.close();
+    }
+
+    const failedMount = createViewEventHub(resolveViewRoots(harnessDir), {
+      watchImpl: () => {
+        throw new Error("watch unavailable");
+      },
+    });
+    try {
+      expect(failedMount.isHealthy()).toBe(false);
+    } finally {
+      failedMount.close();
+    }
+  });
+
+  test("marks the hub unhealthy when an attached watcher emits an error", () => {
+    const harnessDir = makeHarness();
+    const errorListeners: Array<(error: Error) => void> = [];
+    const fakeWatcher = {
+      on(event: string, listener: (error: Error) => void) {
+        if (event === "error") errorListeners.push(listener);
+        return fakeWatcher;
+      },
+      close() {},
+    } as unknown as FSWatcher;
+    const hub = createViewEventHub(resolveViewRoots(harnessDir), { watchImpl: () => fakeWatcher });
+    try {
+      expect(hub.isHealthy()).toBe(true);
+      for (const listener of errorListeners) listener(new Error("watch failed"));
+      expect(hub.isHealthy()).toBe(false);
+    } finally {
+      hub.close();
+    }
+  });
 });
 
 describe("missing roots", () => {

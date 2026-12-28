@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { resolveViewRoots } from "@mstar-harness/engine/view";
@@ -71,6 +71,16 @@ function structuredError(error: unknown): Record<string, unknown> {
 }
 
 describe("view target selector filtering", () => {
+  test("client view files pass through mtimeMs from the packet index", () => {
+    const harnessDir = makeHarness();
+    const contractPath = join(harnessDir, "notes/2026-12-23/alpha/goal-contract.md");
+    const catalog = catalogFor(harnessDir);
+    const packet = catalog.packets.find((entry) => entry.bundleId === "notes:2026-12-23/alpha");
+    expect(packet).toBeDefined();
+    const contractFile = packet?.files.find((file) => file.relPath === "2026-12-23/alpha/goal-contract.md");
+    expect(contractFile).toBeDefined();
+    expect(contractFile?.mtimeMs).toBe(statSync(contractPath).mtimeMs);
+  });
   test("an absent target keeps every packet and decision", () => {
     const catalog = catalogFor(makeHarness());
     const selected = selectViewTarget(catalog, undefined);

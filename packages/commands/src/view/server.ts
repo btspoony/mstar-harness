@@ -26,7 +26,7 @@ import {
   selectViewTarget,
   type PacketCatalogCache,
 } from "./decisions.js";
-import { createViewEventHub, type ViewEventHub } from "./events.js";
+import { createViewEventHub, type ViewEventHub, type ViewWatch } from "./events.js";
 import { resolveBindAddress } from "./network.js";
 import {
   BUNDLE_SCOPE_CONFLICT_MESSAGE,
@@ -73,6 +73,7 @@ export type StartViewOptions = {
   env?: Record<string, string | undefined>;
   maxSseClients?: number;
   serverTimeouts?: Partial<ViewServerTimeouts>;
+  watch?: ViewWatch;
 };
 
 export type ViewServerTimeouts = {
@@ -473,7 +474,13 @@ type RequestContext = {
   bundleName: string | undefined;
   targetLock: TargetLock | undefined;
   catalog: PacketCatalogCache;
+  hub: ViewEventHub;
 };
+
+// see packages/commands/src/view/events.ts (ViewEventHub.isHealthy) — a refresh forces a rebuild; an unhealthy watcher bypasses the cache.
+function refreshCatalogForRead(ctx: RequestContext): void {
+  if (ctx.url.searchParams.get("refresh") === "1" || !ctx.hub.isHealthy()) ctx.catalog.invalidate();
+}
 
 function refererIsDeeplink(referer: string | undefined): boolean {
   if (referer === undefined) return false;
@@ -621,6 +628,7 @@ function handleViewAsset(ctx: RequestContext): void {
 }
 
 async function handlePackets(ctx: RequestContext): Promise<void> {
+  refreshCatalogForRead(ctx);
   const { res } = ctx;
   const selected = ctx.targetLock
     ? selectLockedTarget(ctx, ctx.targetLock)
@@ -935,6 +943,7 @@ function createViewHandler(
       bundleName,
       targetLock,
       catalog,
+      hub,
     };
 
     const pathname = url.pathname;
@@ -1122,6 +1131,7 @@ function createViewHandler(
       }
       if (pathname === "/api/decisions") {
         if (method === "GET") {
+          refreshCatalogForRead(ctx);
           const selected = ctx.targetLock
             ? selectLockedTarget(ctx, ctx.targetLock)
             : selectViewTarget(ctx.catalog.get(), undefined);
@@ -1377,10 +1387,10 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
       });
     });
 
-    const hub = createViewEventHub(
-      roots,
-      targetLock ? { scope: { root: targetLock.root, relPath: targetLock.relPath } } : undefined,
-    );
+    const hub = createViewEventHub(roots, {
+      ...(targetLock ? { scope: { root: targetLock.root, relPath: targetLock.relPath } } : {}),
+      ...(options.watch !== undefined ? { watchImpl: options.watch } : {}),
+    });
     const catalog = createPacketCatalogCache(roots, secret, initialCatalog);
     hub.subscribe((payload) => {
       if (payload.startsWith("event: update") || payload.startsWith("event: owner-decision")) {

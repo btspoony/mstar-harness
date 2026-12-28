@@ -779,6 +779,26 @@ describe("view target recovery", () => {
     const pending = await executeCommand("view.decisions", { harness, pending: true }, context);
     expect(dataOf(pending).records).toEqual([]);
   });
+
+  test("view decisions --pending exposes supersedesDecisionId and priorRevision for a revised decision", async () => {
+    const harness = decisionHarness();
+    const alphaDir = join(harness, "notes/2026-12-23/alpha");
+    const first = decisionRecord(alphaDir, "notes:2026-12-23/alpha", "alpha-choice", "select", { selectedOption: "A" });
+    writeFile(
+      harness,
+      "notes/2026-12-23/alpha/goal-contract.md",
+      contractFile("alpha-choice", "alpha choice", "Pick alpha.", "Deciding Shared Review").replace("revision: r1", "revision: r2"),
+    );
+    const context = invocation(process.cwd(), effects());
+    const pending = await executeCommand("view.decisions", { harness, pending: true }, context);
+    expect(pending.status).toBe("ok");
+    const decisions = dataOf(pending).decisions as Array<Record<string, unknown>>;
+    const revised = decisions.find((decision) => decision.decisionKey === "alpha-choice");
+    expect(revised).toBeDefined();
+    expect(revised?.targetRevision).toBe("r2");
+    expect(revised?.supersedesDecisionId).toBe(first.decisionId);
+    expect(revised?.priorRevision).toBe("r1");
+  });
 });
 
 describe("view serve language preference resolution", () => {
@@ -960,6 +980,10 @@ describe("view decide CLI-only command", () => {
         context,
       );
       expect(refused).toMatchObject({ status: "refused", code: "view.unknown-supersedes", exitCode: 1 });
+      const recovery = String(record(refused.details).recovery);
+      expect(recovery).toContain("mstar view decisions --pending");
+      expect(recovery).toContain("supersedesDecisionId");
+      expect(recovery).toContain("--supersedes");
     }
     expect(typeof firstReceipt.decisionId).toBe("string");
   });

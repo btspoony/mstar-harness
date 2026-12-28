@@ -25,6 +25,7 @@ export type ClientViewFile = {
   relPath: string;
   kind: ViewFileKind;
   revision?: string;
+  mtimeMs?: number;
   sandboxCapability?: string;
 };
 
@@ -484,6 +485,7 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
       ? readOwnerDecisions(packet.bundleDir).active.filter((record) => record.bundleId === packet.bundleId)
       : [];
     const pending: ViewPendingDecision[] = [];
+    const decorated = new Map<ViewPendingDecision, ViewPendingDecision>();
     let approvedCount = 0;
     let changesRequestedCount = 0;
     for (const decision of all) {
@@ -494,7 +496,16 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
         }
       }
       if (!matched) {
-        pending.push(decision);
+        const latestSameKey = active.filter((record) => record.decisionKey === decision.decisionKey).at(-1);
+        const revisesPrior =
+          latestSameKey !== undefined &&
+          (latestSameKey.targetRevision === decision.targetRevision ||
+            isOlderTargetRevision(latestSameKey.targetRevision, decision.targetRevision));
+        const enriched = revisesPrior
+          ? { ...decision, supersedesDecisionId: latestSameKey.decisionId, priorRevision: latestSameKey.targetRevision }
+          : decision;
+        decorated.set(decision, enriched);
+        pending.push(enriched);
         continue;
       }
       const outcome = matched.action === "select" ? (matched.selectedOption ?? matched.action) : matched.action;
@@ -502,7 +513,7 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
       else approvedCount += 1;
     }
     for (const decision of pending) decisions.push({ ...decision, id: decisionIdFor(decision) });
-    for (const decision of all) allDecisions.push({ ...decision, id: decisionIdFor(decision) });
+    for (const decision of all) allDecisions.push({ ...(decorated.get(decision) ?? decision), id: decisionIdFor(decision) });
     const directoryCapabilities = new Map<string, string>();
     for (const file of packet.files) {
       if (file.kind !== "prototype") continue;
@@ -699,7 +710,7 @@ export function appendDecision(
       "view.unknown-supersedes",
       `${input.bundleId}/${input.decisionKey}`,
       "an active receipt already exists for this decision; superseding it requires its decision id",
-      "refresh the decision history and resubmit with supersedesDecisionId set to the latest active receipt",
+      "refresh the decision history and resubmit with supersedesDecisionId set to the latest active receipt via --supersedes <decisionId>",
     );
   }
   const decision = extractDecisions(packet).find(
@@ -721,7 +732,7 @@ export function appendDecision(
       "view.stale-decision",
       `${input.bundleId}/${input.decisionKey}`,
       "decision is already decided at the supplied target revision",
-      "submit the revision with supersedesDecisionId set to the active receipt",
+      "submit the revision with supersedesDecisionId set to the active receipt via --supersedes <decisionId>",
     );
   }
   if (!actionAllowed(decision, input.action, input.selectedOption)) {
@@ -741,10 +752,10 @@ export function appendDecision(
         isOlderTargetRevision(target.targetRevision, input.targetRevision));
     if (!target || target !== latest || !validRevision) {
       return refuse(
-        "view.unknown-supersedes",
-        input.supersedesDecisionId,
-        "superseded decision must be the latest active receipt for this bundle decision key at this or an older revision",
-        "refresh the decision history and revise the latest active receipt",
+      "view.unknown-supersedes",
+      input.supersedesDecisionId,
+      "superseded decision must be the latest active receipt for this bundle decision key at this or an older revision",
+      "refresh the decision history and revise the latest active receipt via --supersedes <decisionId>",
       );
     }
   }

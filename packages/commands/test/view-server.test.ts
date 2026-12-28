@@ -410,6 +410,149 @@ decisions:
   });
 });
 
+describe("catalog refresh and watcher health", () => {
+  const quietWatch = () => ({
+    on() {
+      return this;
+    },
+    close() {},
+  }) as never;
+
+  test("refresh=1 rebuilds the catalog for packets and decisions while a quiet watcher keeps the cache", async () => {
+    const harnessDir = makeHarness();
+    const opened = await openViewSession(running, {
+      harnessDir,
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+      watch: quietWatch,
+    });
+    const session = {
+      view: opened.view,
+      port: opened.port,
+      cookie: opened.cookie,
+      csrf: opened.csrf,
+      html: opened.html,
+      harnessDir,
+    };
+    const initial = await sessionRequest(session, { path: "/api/packets" });
+    expect(packetsOf(initial).map((packet) => field(packet, "bundleId"))).toEqual(["notes:2026-12-23/demo"]);
+
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/second/goal-contract.md",
+      `---
+revision: r1
+decisions:
+  - key: second-choice
+    title: Second Choice
+    prompt: Pick second.
+    options:
+      - id: A
+        label: Option A
+        recommended: true
+---
+# Second Review
+`,
+    );
+    const cached = await sessionRequest(session, { path: "/api/packets" });
+    expect(packetsOf(cached).map((packet) => field(packet, "bundleId"))).toEqual(["notes:2026-12-23/demo"]);
+    const cachedDecisions = await sessionRequest(session, { path: "/api/decisions" });
+    expect(decisionsOf(cachedDecisions).some((decision) => field(decision, "decisionKey") === "second-choice")).toBe(false);
+
+    const refreshed = await sessionRequest(session, { path: "/api/packets?refresh=1" });
+    expect(packetsOf(refreshed).map((packet) => field(packet, "bundleId"))).toContain("notes:2026-12-23/second");
+    writeFile(harnessDir, "notes/2026-12-23/third/goal-contract.md", "# Third Review\n");
+    const decisions = await sessionRequest(session, { path: "/api/decisions?refresh=1" });
+    expect(decisions.status).toBe(200);
+    expect(Array.isArray(field(parseJson(decisions.body), "records"))).toBe(true);
+  });
+
+  test("refresh=1 rebuilds a locked target read when the bundle changes on disk", async () => {
+    const harnessDir = makeHarness();
+    const opened = await openViewSession(running, {
+      harnessDir,
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+      target: "notes:2026-12-23/demo",
+      watch: quietWatch,
+    });
+    const session = {
+      view: opened.view,
+      port: opened.port,
+      cookie: opened.cookie,
+      csrf: opened.csrf,
+      html: opened.html,
+      harnessDir,
+    };
+    const initial = packetsOf(await sessionRequest(session, { path: "/api/packets" }));
+    expect(initial).toHaveLength(1);
+    expect(field(initial[0], "pendingCount")).toBe(2);
+
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/demo/goal-contract.md",
+      `---
+revision: r2
+prototype_path: prototypes/p2.html
+prototype_revision: p2
+decisions:
+  - key: timeout-ux
+    title: Timeout UX
+    prompt: Pick one.
+    options:
+      - id: A
+        label: Option A
+        recommended: true
+  - key: extra
+    title: Extra
+    prompt: Pick extra.
+    options:
+      - id: A
+        label: Option A
+        recommended: true
+---
+# Goal Contract
+`,
+    );
+    const cached = packetsOf(await sessionRequest(session, { path: "/api/packets" }));
+    expect(field(cached[0], "pendingCount")).toBe(2);
+    const refreshed = packetsOf(await sessionRequest(session, { path: "/api/packets?refresh=1" }));
+    expect(field(refreshed[0], "pendingCount")).toBe(3);
+    const decisions = decisionsOf(await sessionRequest(session, { path: "/api/decisions?refresh=1" }));
+    expect(decisions.some((decision) => field(decision, "decisionKey") === "extra")).toBe(true);
+  });
+
+  test("a watcher that fails to mount bypasses the packet catalog cache", async () => {
+    const harnessDir = makeHarness();
+    const opened = await openViewSession(running, {
+      harnessDir,
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+      watch: () => {
+        throw new Error("watch unavailable");
+      },
+    });
+    const session = {
+      view: opened.view,
+      port: opened.port,
+      cookie: opened.cookie,
+      csrf: opened.csrf,
+      html: opened.html,
+      harnessDir,
+    };
+    const initial = await sessionRequest(session, { path: "/api/packets" });
+    expect(packetsOf(initial).map((packet) => field(packet, "bundleId"))).toEqual(["notes:2026-12-23/demo"]);
+
+    writeFile(harnessDir, "notes/2026-12-23/second/goal-contract.md", "# Second Review\n");
+    const next = await sessionRequest(session, { path: "/api/packets" });
+    expect(next.status).toBe(200);
+    expect(packetsOf(next).map((packet) => field(packet, "bundleId"))).toContain("notes:2026-12-23/second");
+  });
+});
+
 describe("POST /api/decisions", () => {
   const canonicalBody = {
     bundleId: "notes:2026-12-23/demo",
