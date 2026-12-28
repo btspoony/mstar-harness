@@ -327,7 +327,7 @@ const PR_REVIEW_CATEGORIES_LOCAL: readonly string[] = [
   "docs",
 ];
 
-const SURFACE_RE = /(security|auth|store|schema|hook|contract)/i;
+const SENSITIVE_SURFACE_RE = /(?:^|[^A-Za-z])(?:security|auth|store|schema|hook|contract)s?(?![A-Za-z])/i;
 const BAND_MERGEABLE_MIN = 90;
 const BAND_GOOD_MIN = 80;
 const BAND_PASS_MIN = 60;
@@ -379,6 +379,17 @@ const CAP_CEILINGS: Readonly<Record<ScoringV2CapCode, number>> = Object.freeze({
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+/** see skills/mstar-audit/references/pr-review.md - Sensitive-surface findings share one boundary-aware predicate across delivery scoring and envelope synthesis. */
+export function isSecurityContractFinding(finding: {
+  category?: string;
+  file_path?: string | null;
+  title?: string;
+}): boolean {
+  if (finding.category === "security" || finding.category === "migration") return true;
+  if (typeof finding.file_path === "string" && SENSITIVE_SURFACE_RE.test(finding.file_path)) return true;
+  return typeof finding.title === "string" && SENSITIVE_SURFACE_RE.test(finding.title);
+}
+
 
 function clampScore(value: number): number {
   return value < 0 ? 0 : value > 100 ? 100 : value;
@@ -478,10 +489,12 @@ function assertValidSignals(input: unknown, caller: string): Record<string, unkn
   if (input.truncatedScopes !== undefined) {
     if (
       !Array.isArray(input.truncatedScopes) ||
-      !input.truncatedScopes.every((entry) => typeof entry === "string" && entry.trim() !== "")
+      !input.truncatedScopes.every(
+        (entry) => typeof entry === "string" && entry.trim() !== "" && !/[\r\n]/.test(entry),
+      )
     ) {
       throw new TypeError(
-        `${caller}: truncatedScopes must be an array of non-empty strings when present - got ${JSON.stringify(input.truncatedScopes)}`,
+        `${caller}: truncatedScopes must be an array of single-line non-empty strings when present - got ${JSON.stringify(input.truncatedScopes)}`,
       );
     }
   }
@@ -698,13 +711,13 @@ function normalizeFindingInputs(rawFindings: unknown, caller: string): Normalize
         `${caller}: findings[${index}].category must be a string when present - got ${JSON.stringify(entry.category)}`,
       );
     }
-    const confidence = entry.confidence ?? DEFAULT_FINDING_CONFIDENCE;
+    const confidence = entry.confidence === undefined ? DEFAULT_FINDING_CONFIDENCE : entry.confidence;
     if (typeof confidence !== "string" || !(FINDING_CONFIDENCES as readonly string[]).includes(confidence)) {
       throw new TypeError(
         `${caller}: findings[${index}].confidence must be one of ${FINDING_CONFIDENCES.join(" | ")} when present - got ${JSON.stringify(entry.confidence)}`,
       );
     }
-    const evidenceTier = entry.evidence_tier ?? DEFAULT_FINDING_EVIDENCE_TIER;
+    const evidenceTier = entry.evidence_tier === undefined ? DEFAULT_FINDING_EVIDENCE_TIER : entry.evidence_tier;
     if (typeof evidenceTier !== "string" || !(FINDING_EVIDENCE_TIERS as readonly string[]).includes(evidenceTier)) {
       throw new TypeError(
         `${caller}: findings[${index}].evidence_tier must be one of ${FINDING_EVIDENCE_TIERS.join(" | ")} when present - got ${JSON.stringify(entry.evidence_tier)}`,
@@ -743,14 +756,7 @@ export function computeDeliveryScore(input: ComputeDeliveryScoreInput): Delivery
   const leftovers = (signals.revalidationLeftovers as number | undefined) ?? 0;
 
   const sensitiveResolved =
-    (signals.sensitiveSurface as boolean | undefined) ??
-    findings.some(
-      (finding) =>
-        finding.category === "security" ||
-        finding.category === "migration" ||
-        SURFACE_RE.test(finding.file_path) ||
-        SURFACE_RE.test(finding.title),
-    );
+    (signals.sensitiveSurface as boolean | undefined) ?? findings.some(isSecurityContractFinding);
 
   const unmetEntries = (signals.unmetAc ?? []) as readonly {
     unsafeToShip: boolean;
@@ -790,12 +796,7 @@ export function computeDeliveryScore(input: ComputeDeliveryScoreInput): Delivery
       factors: [],
     };
   } else {
-    const eligible = findings.filter(
-      (finding) =>
-        finding.category === "security" ||
-        finding.category === "migration" ||
-        SURFACE_RE.test(finding.file_path),
-    );
+    const eligible = findings.filter(isSecurityContractFinding);
     const d2Outcome = weightedDeductions(eligible);
     pushClassFactors("security_contracts", d2Outcome, factors);
     securityContracts = {

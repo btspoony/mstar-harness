@@ -251,7 +251,7 @@ score_pct = max(0, 100 - Σ class deductions)
 
 **Score bands** (display annotation only; never stored in frontmatter): `mergeable` ≥ 90 · `good` 80–89 · `pass` 60–79 · `fail` < 60.
 
-- **Scoring V2 (envelope only):** `synthesizeReview({ ..., scoring })` adds `tally` fields: Delivery Score in `scorePct` (4 dims, `min(weightedMean, minActiveDimScore)`), `confidence: { pct, tier }` (`high|medium|low` + caps), `dimensions`, `calibration_status`, `score_version`, `caps`. `computePrTally` and frontmatter `score_pct` keep V1; absent V2 fields stay byte-identical.
+- **Scoring V2 (envelope only):** `synthesizeReview({ ..., scoring })` adds `tally` fields: Delivery Score in `scorePct` (4 dims, `min(weightedMean, minActiveDimScore)`), `confidence: { pct, tier }` (`high|medium|low` + caps), `dimensions`, `calibration_status`, `score_version`, optional `caps` (present only when caps are active). `computePrTally` and frontmatter `score_pct` keep V1; absent V2 fields stay byte-identical.
 - **Exported review gates:** `evaluateReviewGate` (Override Invariant; `minConfidence` 0..100 int, absent/null off, missing confidence fails closed), `isCheckMinConfidenceValue`, `normalizeReviewDepth`, `isReviewSeatCoverage`, `confidenceTierForPct`.
 
 ### Override invariant
@@ -394,12 +394,12 @@ unscanned: <csv | none>
 - **Fix**: <concrete fix, when carried>
 ````
 
-- **Slot rules:** V1 meta needs `round`/`headSha`/`gateFloor` options (` passed` on Gate is V1-only: tally and `score_pct >= gateFloor`); V1.1 also emits the meta line with `Confidence <pct>% (<High|Medium|Low>)` when readable `tally.confidence` exists, even without options; `(partial)`, `cause:`, `unscanned:` only for `incomplete`; score `<score_pct> / 100` only with tally.
-- **V1.1 (readable `tally.confidence`):** confidence on head/meta (meta omits ` passed`); collapsed `<details><summary>Score breakdown</summary>` (no `open`; `scoreBreakdown: false` suppresses) before `summary_md`; `### Findings` last; no `## 📋 Review`.
+- **Slot rules:** V1 meta needs `round`/`headSha`/`gateFloor` (` passed` on Gate V1: `score_pct >= gateFloor`); V1.1 head/meta key on readable `tally.confidence`; `(partial)`/`cause:`/`unscanned:` only for `incomplete`; score `<score_pct> / 100` only with tally.
+- **V1.1 (readable `tally.confidence`):** confidence on head/meta (meta omits ` passed`); collapsed `<details><summary>Score breakdown</summary>` (no `open`; `scoreBreakdown: false` suppresses) before `summary_md` when readable `tally.confidence` or `tally.dimensions` exists (legacy V1 byte-identical when neither); `### Findings` last; no `## 📋 Review`.
 - Tally cells bold when non-zero; `### Findings` always present (`No open findings — all prior items are resolved.` or `emptyFindingsText`); `- **Fix**:` only for non-empty `fix`; `- **Why**:` appends `` (`<category>`) `` when carried and keeps multi-line continuation.
 - Agent-owned sections (`**What this PR does**`, revalidated findings, AC summary, verified checks, considered & rejected) and frontmatter / `- notes:` stay outside it.
 
-> **Engine check:** `renderReviewMarkdown(review, options?)` renders Gate Card V1 (or V1.1 with readable confidence) from `mstar.review/v1` verbatim; `renderVerdictHead`, `renderTallyTable`, `renderFindingBlock`, `renderScoreBreakdown` compose anchors. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** `renderReviewMarkdown(review, options?)` renders Gate Card V1/V1.1 from `mstar.review/v1` verbatim; `renderVerdictHead`, `renderTallyTable`, `renderFindingBlock`, `renderScoreBreakdown` compose anchors. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ### Local report archive
 

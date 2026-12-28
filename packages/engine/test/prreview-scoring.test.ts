@@ -309,6 +309,54 @@ describe("computeDeliveryScore — beta.2 anchors and dimensions", () => {
     expect(() => computeReviewConfidence({ coverage: { seatsTotal: 2 } as never })).toThrow(TypeError);
     expect(() => computeReviewConfidence({ contextIncomplete: "yes" as never })).toThrow(TypeError);
     expect(() => computeDeliveryScore({ findings: "none" as never })).toThrow(TypeError);
+    expect(() =>
+      computeDeliveryScore({ findings: [{ mergeClass: "nit", confidence: null as never }] }),
+    ).toThrow(TypeError);
+    expect(() =>
+      computeDeliveryScore({ findings: [{ mergeClass: "nit", evidence_tier: null as never }] }),
+    ).toThrow(TypeError);
+  });
+
+  test("sensitive-surface detection uses token boundaries and shared predicate for D2", () => {
+    const insensitive = computeDeliveryScore({
+      findings: [{ mergeClass: "should-fix", category: "bug", file_path: "src/restore.ts", title: "authority check" }],
+      hasSpec: false,
+      ciStatus: "green",
+    });
+    expect(insensitive.dimensions.security_contracts.applicable).toBe(false);
+
+    const storefront = computeDeliveryScore({
+      findings: [{ mergeClass: "should-fix", category: "bug", file_path: "src/storefront.ts", title: "Storefront layout" }],
+      hasSpec: false,
+      ciStatus: "green",
+    });
+    expect(storefront.dimensions.security_contracts.applicable).toBe(false);
+
+    for (const sensitive of [
+      { file_path: "src/auth/verify.ts", title: "Digest compare" },
+      { file_path: "src/store/db.ts", title: "Row lock" },
+      { file_path: "src/schema.ts", title: "Schema drift" },
+      { file_path: "src/hooks/useSession.ts", title: "Hook order" },
+      { file_path: "openapi/contract.yaml", title: "Contract shape" },
+      { file_path: "src/a.ts", title: "Auth token check" },
+    ]) {
+      const result = computeDeliveryScore({
+        findings: [{ mergeClass: "should-fix", category: "bug", ...sensitive }],
+        hasSpec: false,
+        ciStatus: "green",
+      });
+      expect(result.dimensions.security_contracts.applicable, JSON.stringify(sensitive)).toBe(true);
+      expect(result.dimensions.security_contracts.factors, JSON.stringify(sensitive)).toContain("should-fix-finding");
+    }
+
+    for (const category of ["security", "migration"] as const) {
+      const result = computeDeliveryScore({
+        findings: [{ mergeClass: "should-fix", category, file_path: "src/a.ts", title: "Plain title" }],
+        hasSpec: false,
+        ciStatus: "green",
+      });
+      expect(result.dimensions.security_contracts.applicable, category).toBe(true);
+    }
   });
 
   test("deterministic across key order and JSON round-trip", () => {
@@ -756,6 +804,22 @@ describe("synthesizeReview and validateMstarReviewV1 — Scoring V2 compatibilit
         scoring: {},
       }),
     ).toThrow(TypeError);
+    expect(() =>
+      synthesizeReview({ findings: [], scoring: { truncatedScopes: ["src/a\nb"] } }),
+    ).toThrow(TypeError);
+    expect(() => computeReviewConfidence({ truncatedScopes: ["src/a\nb"] })).toThrow(TypeError);
+    const multiScope = synthesizeReview({
+      findings: [],
+      scoring: {
+        truncatedScopes: ["src/a", "src/b"],
+        coverage: FULL_COVERAGE,
+        reviewLevel: "default",
+        ciStatus: "green",
+        hasSpec: true,
+      },
+    });
+    expect(multiScope.truncated_scopes).toEqual(["src/a", "src/b"]);
+    expect(validateMstarReviewV1(multiScope)).toEqual({ ok: true, violations: [] });
   });
 
   test(">=100 deterministic signal combinations pass validateMstarReviewV1", () => {
@@ -1210,5 +1274,29 @@ describe("renderScoreBreakdown and Gate Card V1.1 rendering", () => {
     expect(body).not.toContain("<details>");
     expect(body).not.toContain("confidence");
     expect(body.split("\n")[0]).toBe("## \u26A0\uFE0F Verdict: `needs fixes` \u00b7 88 / 100");
+  });
+
+  test("synthesizeReview sensitive-surface detection shares boundary-aware predicate with delivery scoring", () => {
+    const base = {
+      findings: [{ mergeClass: "should-fix" as const, category: "bug" as const, file_path: "src/restore.ts", title: "authority check", body: "B" }],
+      scoring: { coverage: FULL_COVERAGE, reviewLevel: "deep" as const, ciStatus: "none" as const, hasSpec: true },
+    };
+    const insensitive = synthesizeReview(base);
+    expect(insensitive.tally?.confidence?.pct).toBe(88);
+    expect(insensitive.tally?.caps).toBeUndefined();
+
+    const sensitive = synthesizeReview({
+      ...base,
+      findings: [{ ...base.findings[0]!, file_path: "src/auth/verify.ts" }],
+    });
+    expect(sensitive.tally?.caps).toContain("high-risk-unverified");
+    expect(sensitive.tally!.confidence!.pct).toBeLessThanOrEqual(79);
+
+    const titleOnly = synthesizeReview({
+      ...base,
+      findings: [{ ...base.findings[0]!, file_path: "src/a.ts", title: "Auth token check" }],
+    });
+    expect(titleOnly.tally?.caps).toContain("high-risk-unverified");
+    expect(titleOnly.tally?.dimensions?.security_contracts.applicable).toBe(true);
   });
 });

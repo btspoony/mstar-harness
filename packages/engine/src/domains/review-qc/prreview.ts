@@ -40,6 +40,7 @@ import {
   ENVELOPE_CONFIDENCE_KEYS,
   FINDING_CONFIDENCES,
   FINDING_EVIDENCE_TIERS,
+  isSecurityContractFinding,
   renderScoreBreakdown,
   readTallyConfidence,
   REVIEW_CONFIDENCE_TIERS,
@@ -1456,6 +1457,15 @@ export function synthesizeReview(input: {
     }
     const resolvedUnmetAc = input.unmetAc ?? scoring.unmetAc;
     const resolvedIncomplete = input.incomplete ?? scoring.incomplete;
+    if (
+      scoring.truncatedScopes !== undefined &&
+      (!Array.isArray(scoring.truncatedScopes) ||
+        !scoring.truncatedScopes.every(isSingleLineFact))
+    ) {
+      throw new TypeError(
+        `synthesizeReview: scoring.truncatedScopes must be an array of single-line non-empty strings - got ${JSON.stringify(scoring.truncatedScopes)}`,
+      );
+    }
     // see skills/mstar-audit/references/pr-review.md - Union both truncated-scope sources so an empty scoring list never erases declared caps.
     const resolvedTruncatedScopes = [...new Set([...(scoring.truncatedScopes ?? []), ...(input.truncated_scopes ?? [])])];
     const v1Tally = computePrTally({
@@ -1464,14 +1474,7 @@ export function synthesizeReview(input: {
       ...(resolvedIncomplete === undefined ? {} : { incomplete: resolvedIncomplete }),
     });
     const resolvedSensitive =
-      scoring.sensitiveSurface ??
-      normalizedFindings.some(
-        (finding) =>
-          (finding.category ?? "") === "security" ||
-          (finding.category ?? "") === "migration" ||
-          /(security|auth|store|schema|hook|contract)/i.test(finding.file_path ?? "") ||
-          /(security|auth|store|schema|hook|contract)/i.test(finding.title ?? ""),
-      );
+      scoring.sensitiveSurface ?? normalizedFindings.some(isSecurityContractFinding);
     const commonSignals: ScoringV2Signals = {
       ...scoring,
       sensitiveSurface: resolvedSensitive,
