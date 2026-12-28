@@ -176,7 +176,11 @@ export function withExclusiveFileLock<T>(
       lock_path: lockPath,
       ...conflictDetails,
     });
-  return withFileLockSync(lockPath, { heldError: conflict, recoveryError: conflict }, fn);
+  return withFileLockSync(
+    lockPath,
+    { heldError: conflict, recoveryError: conflict, wait: { maxAttempts: 40, minDelayMs: 15, maxDelayMs: 35 } },
+    fn,
+  );
 }
 
 export function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {

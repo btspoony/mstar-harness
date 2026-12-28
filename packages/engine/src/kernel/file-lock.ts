@@ -9,10 +9,13 @@ export type FileLockSnapshot =
   | Readonly<{ kind: "legacy-pid"; pid: number; raw: string }>
   | Readonly<{ kind: "unreadable"; raw: string; mtimeMs: number }>;
 
+export type FileLockWait = Readonly<{ maxAttempts: number; minDelayMs: number; maxDelayMs: number }>;
+
 export type FileLockOptions = Readonly<{
   createError?: (path: string, error: unknown) => Error;
   heldError: (path: string, owner: FileLockOwner | null) => Error;
   recoveryError: (path: string, holder: FileLockOwner | null) => Error;
+  wait?: FileLockWait;
 }>;
 
 const LOCK_RECOVERY_SUFFIX = ".recover";
@@ -136,6 +139,8 @@ export function recoverStaleFileLock(path: string, observed: FileLockSnapshot, o
 }
 
 function acquireFileLock(path: string, options: FileLockOptions, owner: FileLockOwner): void {
+  const wait = options.wait;
+  const maxAttempts = wait ? wait.maxAttempts : STALE_LOCK_ATTEMPTS;
   for (let attempt = 1; ; attempt++) {
     try {
       writeFileSync(path, `${JSON.stringify(owner)}\n`, { flag: "wx", mode: 0o600 });
@@ -149,10 +154,15 @@ function acquireFileLock(path: string, options: FileLockOptions, owner: FileLock
     if (held === null) throw options.heldError(path, null);
     const stale = isFileLockSnapshotStale(held);
     const heldOwner = held.kind === "owner" ? held.owner : null;
-    if (!stale || attempt >= STALE_LOCK_ATTEMPTS) throw options.heldError(path, heldOwner);
-    if (!recoverStaleFileLock(path, held, options)) {
-      throw options.recoveryError(lockRecoveryPath(path), readFileLockOwner(lockRecoveryPath(path)));
+    if (stale && attempt < maxAttempts) {
+      if (!recoverStaleFileLock(path, held, options)) {
+        throw options.recoveryError(lockRecoveryPath(path), readFileLockOwner(lockRecoveryPath(path)));
+      }
+      continue;
     }
+    if (stale || !wait || attempt >= maxAttempts) throw options.heldError(path, heldOwner);
+    const delayMs = wait.minDelayMs + Math.floor(Math.random() * (wait.maxDelayMs - wait.minDelayMs + 1));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
   }
 }
 
