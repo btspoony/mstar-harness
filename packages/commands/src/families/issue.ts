@@ -400,7 +400,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     ...(key === "limit" ? { help: "Maximum number of issue records to return." } : {}),
     ...(key === "offset" ? { help: "Number of issue records to skip before returning results." } : {}),
     ...(key === "id" && verb === "export" ? { help: "Optional issue id to export a single issue instead of a page." } : {}),
-    ...(key === "harness" ? { help: "Control harness root directory containing store.db and issues." } : {}),
+    ...(key === "harness" ? { help: "Control harness root directory containing collaboration.db and issues." } : {}),
     ...(key === "operationId" && mutationOperationHelp !== undefined ? { help: mutationOperationHelp } : {}),
   }));
   const isMutation = payloadType[verb] !== undefined;
@@ -478,7 +478,7 @@ export function getIssueCommandDefinitions(): readonly CommandDefinition[] {
     cliDefinition("issue.batch"),
     {
       id: "issue.tech-debt",
-      cli: { path: ["issue", "tech-debt"], arguments: [], options: [{ key: "harness", flags: "--harness <path>", required: false, help: "Control harness root directory containing store.db and issues." }] },
+      cli: { path: ["issue", "tech-debt"], arguments: [], options: [{ key: "harness", flags: "--harness <path>", required: false, help: "Control harness root directory containing collaboration.db and issues." }] },
       input: techDebtInput,
       output: commandEnvelopeSchema,
       effects: ["read"],

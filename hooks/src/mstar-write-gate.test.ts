@@ -242,7 +242,7 @@ describe("write gate - hard-mode blocks (exit 2 + stderr, stdout empty)", () => 
     const { root } = hardRepo();
     const inner = join(root, "chain-inner");
     const outer = join(root, "chain-outer");
-    symlinkSync(join(root, ".mstar", "collaboration.db-wal"), inner);
+    symlinkSync(join(root, ".mstar", "store.db-wal"), inner);
     symlinkSync("chain-inner", outer);
     expectBlocked(runGate(writeEvent({ file_path: outer, content: "x" })), "[high] store.direct-write-refused:");
   });

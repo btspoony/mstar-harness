@@ -1192,11 +1192,11 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             violations.push(...validateControlWriteAssignment(text, { cwd: context.cwd, assignmentDir: path.dirname(source.path ?? file) }));
           }
         }
-        // see packages/engine/src/domains/workflow/dispatch.ts `antiRecursionPrecheck` - the engine matrix is the ONE role table; an unset identity keeps the ordinary pm terminal pre-check semantics (leaf targets allowed, mgr and retired/unknown targets refused).
+        // see packages/engine/src/domains/run/dispatch.ts `antiRecursionPrecheck` - the engine matrix is the ONE role table; an unset identity keeps the ordinary pm terminal pre-check semantics (leaf targets allowed, mgr and retired/unknown targets refused).
         const caller = envIdentity !== undefined && envIdentity.trim() !== "" ? envIdentity : "pm";
         violations.push(...antiRecursionPrecheck(caller, fields.executeAs ?? "", { envIdentity }).violations);
         const gate = { ok: violations.length === 0, violations };
-        // see packages/engine/src/domains/workflow/run-outcome.ts - both verdicts carry the enforced limit facts, so a refusal names the same recovery the limit declares.
+        // see packages/engine/src/domains/run/run-outcome.ts - both verdicts carry the enforced limit facts, so a refusal names the same recovery the limit declares.
         const runLimits = assignmentRunLimits(fields);
         const derivedDefaults = {
           delegation: fields.delegation !== undefined && fields.delegation.trim() !== ""

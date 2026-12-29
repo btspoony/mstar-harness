@@ -178,7 +178,7 @@ function selectActiveWorkflow(source: ActiveSetSource, hint?: SessionHint): Acti
   return {
     kind: 'error',
     code: 'workflow.selection.unbound-multi-active',
-    message: `${source.entries.length} active lifecycles are registered \u2014 name the one this operation belongs to (a plan row inside it, a worktree under it, --workflow <id>, or a session selection); active ids: ${activeWorkflowIds.join(', ')}`,
+    message: `${source.entries.length} active lifecycles are registered \u2014 name the one this operation belongs to (a plan row inside it, a worktree under it, --run <id>, or a session selection); active ids: ${activeWorkflowIds.join(', ')}`,
     activeWorkflowIds,
   }
 }

@@ -174,7 +174,7 @@ function makeDriftDefinition(): CommandDefinition<DriftInput, unknown> {
       arguments: [],
       options: [
         { key: "prFindings", flags: "--pr-findings <file>", required: false, help: "Optional operator-supplied PR findings JSON file: {findings:[{rootCauseKey, pr, source?, location?, observedBehavior?}]} or a bare array." },
-        { key: "harness", flags: "--harness <path>", required: false, help: "Absolute harness root holding evidence/ and store.db; defaults to the resolved control root or invocation workspace." },
+        { key: "harness", flags: "--harness <path>", required: false, help: "Absolute harness root holding evidence/ and collaboration.db; defaults to the resolved control root or invocation workspace." },
       ],
     },
     input, output: commandEnvelopeSchema, effects: ["read"],

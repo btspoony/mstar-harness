@@ -10788,6 +10788,13 @@ function formatStatusWriteBlockReason(violations, skillPointer) {
   return violations.map((v) => `${violationLine(v)} (${skillPointer})`).join(`
 `);
 }
+var STORE_AUTHORITY_FILES = [
+  "store.db",
+  "store.db-wal",
+  "store.db-shm",
+  "store.db-journal"
+];
+var STORE_AUTHORITY_NAMES = STORE_AUTHORITY_FILES.map((name) => name.toLowerCase());
 var SYMLINK_RESOLUTION_REFUSED_CODE = "write.symlink-resolution-refused";
 var MAX_SYMLINK_HOPS = 8;
 var SYMLINK_RESOLUTION_REFUSED_MESSAGE = "Unable to resolve the write target because its symlink chain exceeds the supported limit; no write was authorized.";
@@ -10798,6 +10805,9 @@ class SymlinkResolutionError extends Error {
     super(message);
     this.name = "SymlinkResolutionError";
   }
+}
+function isStoreAuthorityName(name) {
+  return STORE_AUTHORITY_NAMES.includes(name.toLowerCase());
 }
 var CASE_FOLDED_SHAPES = {
   status: /^status\.json$/i,
@@ -10837,13 +10847,6 @@ function landedPathOf(filePath) {
     }
   }
 }
-var STORE_AUTHORITY_FILES = [
-  "collaboration.db",
-  "collaboration.db-wal",
-  "collaboration.db-shm",
-  "collaboration.db-journal"
-];
-var STORE_AUTHORITY_NAMES = STORE_AUTHORITY_FILES.map((name) => name.toLowerCase());
 var COLLABORATION_AUTHORITY_NAMES = [
   "collaboration.db",
   "collaboration.db-wal",
@@ -10852,7 +10855,11 @@ var COLLABORATION_AUTHORITY_NAMES = [
 ];
 function isStoreAuthorityTarget(target) {
   const name = basename32(target).toLowerCase();
-  return COLLABORATION_AUTHORITY_NAMES.includes(name);
+  if (COLLABORATION_AUTHORITY_NAMES.includes(name))
+    return true;
+  if (!isStoreAuthorityName(name))
+    return false;
+  return isHarnessRootDir(dirname42(target));
 }
 function caseFoldedDocKind(candidate) {
   const target = resolve8(candidate);

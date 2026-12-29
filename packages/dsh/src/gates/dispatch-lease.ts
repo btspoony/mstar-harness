@@ -96,7 +96,7 @@ export async function leaseGateViolations(
   const fields = parseAssignmentFieldsFromFrontmatter(entries)
   // The lease trigger is the MODE, not a seat count: an sdd round may select one
   // seat, so a projection's N must never decide whether the lease runs.
-  // see packages/engine/src/domains/workflow/review-selection.ts `selectReview`
+  // see packages/engine/src/domains/run/review-selection.ts `selectReview`
   const sdd = (fields.executionMode ?? '').trim().toLowerCase().split(/\s+/)[0] === 'sdd'
   if (planId === undefined || planId === '') return []
   let source: ExecutionWorkflowSourceRead

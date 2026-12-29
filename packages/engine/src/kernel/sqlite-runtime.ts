@@ -603,7 +603,7 @@ export function publicationRefusal(step: string, error: unknown, dbPath: string)
  * bytes it writes, but the create-only hard link that PUBLISHES those bytes is
  * an application-created directory entry that no transaction makes durable:
  * until the containing directory is synchronized, a power loss can leave the
- * control root with no `store.db` at all - and, once the only other name for
+ * control root with no `store` database at all - and, once the only other name for
  * that inode is gone, with no fallback name either. Atomicity is not
  * durability. The same primitive the repo's other durable writers use
  * (`execution-ledgers.ts` `fsyncDirectory`); nothing here is a new protocol.
