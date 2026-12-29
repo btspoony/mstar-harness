@@ -267,7 +267,7 @@
       "expected_route": ["@pm", "@fullstack-dev", "verifier"],
       "must_have_artifacts": [
         "resume/drive mode selected because an active locked iteration exists",
-        "whole iteration from execute through close and PR delivery, ending in whole-chain proof and Workflow Close Out",
+        "whole iteration from execute through close and PR delivery, ending in whole-chain proof and Run Close Out",
         "Coordination Ledger tracks ownership, interfaces, merge order, Steering Memos, and checkpoints",
         "Strict Review-Once; activated acceptance and worktrees preserved"
       ],

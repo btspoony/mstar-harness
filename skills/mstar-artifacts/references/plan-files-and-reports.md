@@ -34,7 +34,7 @@ When acceptance is activated, preserve a compact `## Review Gate Summary` and `#
 - **Done 标记方式**：只写 front matter `status`（`Todo` / `InProgress` / `InReview` / `Done` / `Blocked`；无 `done_at`），不重命名文件（`DONE__<name>.md` 无效）。`status` 是 authored 计划状态；交付收口用 `mstar run archive` 写终态 ledger，互不替代。
 
 ## Run Close Out
-前置条件：development 路线已验证 delivery merge（PR 路线由调用方核实远端合并事实，`mergeable` ≠ merged；iteration 全部 layer PR 合并且内容在 target 分支）；report-only 路线满足验收策略下的 QC/PM Acceptance。固定顺序（HARD）：**Terminal write → Projection reconciliation → Cleanup handoff**。可跨会话执行；对已终态 run 重复 archive 拒绝 `run.already-archived`（不改写）。
+前置条件：development 路线已验证 delivery merge（PR 路线由调用方核实远端合并事实，`mergeable` ≠ merged；iteration 全部 layer PR 合并且内容在 target 分支）；report-only 路线满足验收策略下的 PM Acceptance。固定顺序（HARD）：**Terminal write → Projection reconciliation → Cleanup handoff**。可跨会话执行；对已终态 run 重复 archive 拒绝 `run.already-archived`（不改写）。
 
 1. **Terminal write**：`mstar run archive --run <id> --outcome <completed|failed|stopped> --reason <text>` 把 `{RUNS_DIR}/<id>/ledger.json` 标为终态并原子重写 `ledger.md`（记录 outcome/reason/archivedAt）。活跃 `merge.lock` 拒绝 `run.merge-lock-active`（先 `mstar run status --run <id>` 查持有者解决）；`--reason` 非空必填，`completed` 在 reason 写明已核实的合并证据。
 2. **Projection reconciliation**：只把该路线实际拥有的投影对齐到已归档 ledger：① `{PLAN_DIR}` 主 plan front matter `status`（PM 标记；纯 report-only 无 run 时只更新 plan 与 issue）；② 仅 iteration：compass `## Plans` / `delivered` 标记与 milestone rollup（经 `mstar-collaboration`；iteration README 纯散文无登记行）；③ issue 视图如实反映 open/closed。**禁止**伪造 `Done` 或为对齐擅自关闭 open issue，**禁止**夹带新产品 commit（新修复另开 run）。

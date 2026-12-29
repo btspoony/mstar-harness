@@ -39,4 +39,4 @@
 - **有 tracked delta**：按 owner group 分组提交；每组按 `references/pr-stack.md`「Sizing」「Opening」量测、build/final-tree 检查并写 `PR stack`，再开 close-delta layer PR。首个 close PR 以 target 为 base，后续以 live predecessor 为 base；只允许 docs/specs/knowledge/ADR 等 close 产物，产品/测试变化即 STOP。
 - **无 tracked delta**：封存 checklist；不建 successor、不 push、不开 PR。
 - close-delta 仍须逐 PR 过 merge-ready、thread gate 与 merge authorization；merge 后执行 `mstar run land --run <id> --track <close-track>`。
-整链证明 → `references/pr-stack.md`「Whole-chain proof and close」。全部证明通过后进入 Workflow Close Out：按 `mstar-artifacts/references/plan-files-and-reports.md` § Run Close Out 运行 `mstar run archive --run <id> --outcome <completed|failed|stopped> --reason <text>`，对齐 roadmap/milestone 记录并交接清理。
+整链证明 → `references/pr-stack.md`「Whole-chain proof and close」。全部证明通过后进入 Run Close Out：按 `mstar-artifacts/references/plan-files-and-reports.md` § Run Close Out 运行 `mstar run archive --run <id> --outcome <completed|failed|stopped> --reason <text>`，对齐 roadmap/milestone 记录并交接清理。

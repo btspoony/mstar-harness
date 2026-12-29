@@ -7,7 +7,7 @@
 | Mode | Owner | Scope |
 |------|-------|-------|
 | `orchestration` | `orche` | Faces Owner, launches/patrols `pm`/`mgr`/`drt`, pre-handoff `prototyper` Anchor Bundle in `{NOTES_DIR}` (`orche/references/anchor-prepare.md`, zero tracked edits). No product branches, run rows, Done or merge execution (opt-in Owner-delegated PR Merge Sign-Off only). |
-| `lead` | `pm` via `pm` / `pm-iteration` | Activated delivery lifecycle: Prepare, feature branches, SDD dispatch, evidence-backed acceptance, Strict Review-Once, PR delivery, Workflow Close Out, Done |
+| `lead` | `pm` via `pm` / `pm-iteration` | Activated delivery lifecycle: Prepare, feature branches, SDD dispatch, evidence-backed acceptance, Strict Review-Once, PR delivery, Run Close Out, Done |
 | `middle-lead` | `mgr` | Persistent multi-`drt` non-delivery orchestration; no product edits, development rows, Done or merge |
 | `direct` | `drt` (one seat) | `drt` leaf runtime + direct single-seat unit entry, zero delegation, without an orchestrating lead (`read-only` / `writable` / `verification`) |
 

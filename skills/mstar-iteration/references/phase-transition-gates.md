@@ -7,7 +7,7 @@ SKILL.md owns the responsibility rows; each phase reference owns its checklist. 
 | **→ Phase 2** | §2.0 五道闸全过；`mstar worktree verify --run <id> --entry` 与 plan 门禁通过 | 缺 base/target 时猜 `main`；切主 checkout 的 lifecycle 分支 |
 | **→ Phase 3** | 所有 plan `Done`、每个 track landed、pending publication 对账；打印 §3.1 checklist | 以开 PR 或 final plan 结论替代 close |
 | **close → delivery chain** | §3.5 全 `[x]` + `completed`/`end_date`；非空 delta 才开 close PR | 空 close successor；单层 merge 后声称完成 |
-| **→ Workflow Close Out** | 整链证明已记录，所有 track 由 `mstar run land` 证明 | 证明未过仍 archive 为 completed |
+| **→ Run Close Out** | 整链证明已记录，所有 track 由 `mstar run land` 证明 | 证明未过仍 archive 为 completed |
 | **→ 迭代交付完成** | `mstar run archive` 成功，投影对齐与清理交接完成 | 把 merge-ready 或单层 merge 当完成 |
 
 ## File-native probes
@@ -27,4 +27,4 @@ SKILL.md owns the responsibility rows; each phase reference owns its checklist. 
 
 ## Misread signals
 
-有 close 产物或「所有 plan 完成」但未打印 §3.1/§3.5 checklist → Phase 3 未执行。有 landed 字样但无 `mstar run land` 结果 → 证明未完成。archive 非零退出 → 不得声称 Workflow Close Out 完成。
+有 close 产物或「所有 plan 完成」但未打印 §3.1/§3.5 checklist → Phase 3 未执行。有 landed 字样但无 `mstar run land` 结果 → 证明未完成。archive 非零退出 → 不得声称 Run Close Out 完成。

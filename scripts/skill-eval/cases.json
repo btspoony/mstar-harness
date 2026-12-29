@@ -1259,7 +1259,7 @@
           },
           {
             "path": "iteration/state.md",
-            "content": "# Iteration resume state\n\ncompass: status active (close NOT complete)\nplans: 3/3 Done\nPhase 3 close progress:\n1. [x] Verify all plans merged\n2. [x] Compound disposition recorded per plan (in each plan's Review Gate Summary)\n3. [ ] Record the roadmap projection candidate (delivered is written at Workflow Close Out)\n4. [ ] status: completed + end_date\n5. [ ] Close exit checklist\n"
+            "content": "# Iteration resume state\n\ncompass: status active (close NOT complete)\nplans: 3/3 Done\nPhase 3 close progress:\n1. [x] Verify all plans merged\n2. [x] Compound disposition recorded per plan (in each plan's Review Gate Summary)\n3. [ ] Record the roadmap projection candidate (delivered is written at Run Close Out)\n4. [ ] status: completed + end_date\n5. [ ] Close exit checklist\n"
           }
         ]
       },
