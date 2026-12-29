@@ -145,7 +145,7 @@ Custom agent TOMLs must be regular files: Codex can discover a symlinked role bu
 
 Re-run `init --target codex --scope global` (or `project`) to install from the current `~/.mstar/harness/codex/agents/` source. Identical bytes are left untouched. A differing regular file is backed up as `<role>.toml.<uuid>.bak` before atomic replacement; a legacy symlink to the expected harness source is replaced without writing through it. Unrelated symlinks, non-file destinations, and a symlinked agent directory are refused.
 
-On upgrade, `init` moves a recognized retired Morning Star `qa-engineer.toml`, `product-manager.toml`, or `qc-specialist-3.toml` shell to a UUID-suffixed `.bak` outside Codex discovery; `doctor` reports a remaining managed shell and the matching `init` command. Unrecognized or customized files and symlinks are preserved and reported: review and migrate any instructions, then move or remove the file yourself if it should no longer be selectable.
+On upgrade, `init` moves a recognized retired Morning Star `qa-engineer.toml`, `product-manager.toml`, `qc-specialist.toml`, `qc-specialist-2.toml`, or `qc-specialist-3.toml` shell to a UUID-suffixed `.bak` outside Codex discovery; `doctor` reports a remaining managed shell and the matching `init` command. Unrecognized or customized files and symlinks are preserved and reported: review and migrate any instructions, then move or remove the file yourself if it should no longer be selectable.
 
 `init` does not pull an existing source checkout: refresh that checkout first when upgrading agent definitions, then re-run `init`. Project iteration skill symlinks are unchanged. After `doctor --target codex --scope <global|project>` passes, have Codex invoke a named role (for example, `fullstack-dev` on a short read-only task) and confirm that it starts; role discovery alone is insufficient.
 
@@ -216,7 +216,7 @@ Install the plugin in Kimi TUI (user-scoped — all projects):
 **Notes:**
 
 - Kimi plugins are **user-scoped** today (no project-level plugin install). Managed copy lives under `$KIMI_CODE_HOME/plugins/managed/`.
-- Plugin commands: the 11 direct `commands/` entries — `/amazing-*` and `/codebase-*` for direct work. `pm`, `pm-iteration`, `mgr`, `drt` and `orche` are skill entries, not commands; the retired `/iteration-*` and `orche-with-wish` entries have no alias. Full set → [`docs/commands.md`](docs/commands.md).
+- Plugin commands: the 12 direct `commands/` entries — `/amazing-*` and `/codebase-*` for direct work. `pm`, `pm-iteration`, `mgr`, `drt` and `orche` are skill entries, not commands; the retired `/iteration-*` and `orche-with-wish` entries have no alias. Full set → [`docs/commands.md`](docs/commands.md).
 - New sessions auto-load **`orche`** via `sessionStart.skill`; use `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, or `/skill:drt` anytime.
 - Project `.agents/skills/` symlinks are **not** required — skills and commands come from the plugin.
 
@@ -323,7 +323,7 @@ npx @mstar-harness/cli init --target agy --scope global
 npx @mstar-harness/cli doctor --target agy --scope global
 ```
 
-Project (additionally symlinks the 11 `commands/*.md` entrypoints under `.agents/skills/<name>/SKILL.md`, untracked until you ignore them yourself):
+Project (additionally symlinks the 12 `commands/*.md` entrypoints under `.agents/skills/<name>/SKILL.md`, untracked until you ignore them yourself):
 
 ```bash
 npx @mstar-harness/cli init --target agy --scope project
@@ -598,7 +598,7 @@ Creating a project scope is refused before anything is touched (omp has one user
 
 - Plugin package name in `omp plugin list` is root **`morning-star`** (`package.json` name); display name remains **morning-star-harness**.
 - Skills/commands are discovered from the linked/installed package root (`skills/`, `commands/`).
-- Enter via `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, or `/skill:drt`. The direct entries are the 11 filename-based `/amazing-*` and `/codebase-*` commands.
+- Enter via `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, or `/skill:drt`. The direct entries are the 12 filename-based `/amazing-*` and `/codebase-*` commands.
 - Host adapter: **`mstar-host`** → `references/hosts/omp.md` (`skill://mstar-host/references/hosts/omp.md`).
 
 omp plugin source in this repository:
@@ -792,6 +792,17 @@ The retired `status` backlog and archive routes have no replacement verb: issues
 
 Verify read-only before writing anything: `mstar-harness harness paths --check`, `plan status --plan <id>`, `workflow status --workflow <id>`, `iteration next --iteration <id>`, `doctor --target <host>`, and `schema --family <name>` or `schema --command <id>` for a family's current actions and fields. Keep the recovery copy until those reads answer for the rows you care about. If one of them refuses, stop there, capture the refusal with `mstar-harness harness report`, and restore your own copy with every writer stopped rather than editing the store by hand. A running host keeps the code it loaded until you restart it.
 
+<a id="upgrading-from-6x"></a>
+## Upgrading from the 6-series
+
+7.0 is a clean cut across skills, review, MCP exposure, and scoring; the full change list and recovery steps are in [`docs/migration-7.0.md`](docs/migration-7.0.md). Before upgrading, finish or stop active sessions, keep a recovery copy of the control checkout's `{HARNESS_DIR}/store.db`, and update the CLI and every host plugin to one exact published version.
+
+- The legacy `qc-specialist` stack and its commands are retired. `mstar init` moves recognized retired Codex and Antigravity role shells to `.bak` files outside discovery; `mstar doctor` reports any remaining shell and names the matching `init` command. Remove custom copies yourself after reviewing them.
+- The default `core` skill tier exposes 13 skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `drt`, plus the nine companion skills). Select `--level full` at init for `orche`, `pm`, `pm-iteration`, `mgr`, and the full topic corpus.
+- Default installs expose 0 MCP tools. Opt in with `mstar init --with-mcp` (optional `--mcp-profile runtime|full`).
+- The retired `design-md validate` subcommand is removed; use `mstar lint --type design-md <dir>` instead.
+- Verify with `mstar doctor --target <host>` and inspect authored decisions with `mstar view decisions --pending --bundle <id>`.
+
 ## Report command
 
 `mstar-harness harness report` generates an offline, redacted issue-report draft. It accepts only explicitly supplied report fields; it does not read credentials, environment variables, files, shell history, or transcripts, and it never submits the issue or makes a network request. Omitted narrative values appear as `absent`; unavailable observed versions appear as `unknown`. Review the generated draft yourself before using it.
@@ -831,4 +842,5 @@ Redaction uses a finite pattern set; its count is distinct matched line/type fin
 - CLI reference: the **`mstar-use-cli`** skill (`skill://mstar-use-cli`)
 - OpenCode package install: [`packages/opencode-v2/INSTALL.md`](packages/opencode-v2/INSTALL.md)
 - User guide (narrative): [`README.md`](README.md) / [`README_CN.md`](README_CN.md)
+- Migration guide (6-series → 7.0): [`docs/migration-7.0.md`](docs/migration-7.0.md)
 - Migration guide (5-series → 6.0): [`docs/migration-6.0.md`](docs/migration-6.0.md)

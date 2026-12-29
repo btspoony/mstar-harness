@@ -2,7 +2,7 @@
   "schema_version": 2,
   "diagram_type": "workflow",
   "meta": {
-    "title": "Morning Star 6.0：从愿望到多 PR 交付",
+    "title": "Morning Star：从愿望到多 PR 交付",
     "locale": "zh-CN",
     "output": "assets/workflow.zh.html",
     "quality_profile": "showcase"
@@ -112,7 +112,7 @@
       "lane": "subagents",
       "col": 3,
       "type": "security",
-      "label": "Verifier 与风险驱动 QC",
+      "label": "Verifier 与 Review-Once",
       "sublabel": "目标核验 · 差异审查"
     },
     {
@@ -232,7 +232,7 @@
       "title": "检查点与验证",
       "items": [
         "mgr 异步检查点并行跟踪进度并组织多席审计",
-        "独立 Verifier 与风险驱动 QC 核验真实产品证据",
+        "独立 Verifier 与 Review-Once 核验真实产品证据",
         "纠偏反馈直达当前轨道，及时修正偏差"
       ]
     },

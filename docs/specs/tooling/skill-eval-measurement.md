@@ -32,7 +32,7 @@ Run-side writes must resolve strictly inside `<repoRoot>/.tmp/skill-eval/`. Inva
 
 Each `ReportUnitRow` publishes `delegation: { reviewCalls, subagentCalls, reason }`. `runner.ts` exports `AGENT_CALL_SHAPES`, keyed by host id, declaring the verified item types (`subagentItemTypes`) and role argument key (`roleArgKey`, or `null`) of that host's sub-agent calls. The table ships empty: no host shape has been verified against real event streams, and generic invocations are never inferred to be agent calls.
 
-- A declared host shape makes the stream observable and counts matching records as `subagentCalls`. Roles beginning with `code-reviewer` or `qc-specialist` count as `reviewCalls`.
+- A declared host shape makes the stream observable and counts matching records as `subagentCalls`. Roles beginning with `code-reviewer` count as `reviewCalls`.
 - A declared shape with `roleArgKey: null` keeps `reviewCalls` `null` with a reason while `subagentCalls` remains a count.
 - An undeclared host keeps both counts `null` with `AGENT_CALLS_REASON`; zero is never fabricated.
 - `usage.child` / `childTokens` stays `null` with its existing parent/child attribution reason. Call counts do not infer child token cost.

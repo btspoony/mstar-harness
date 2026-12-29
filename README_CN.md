@@ -171,11 +171,11 @@ lead 审查轮次在获得 Owner 明确授权时发布 GitHub `COMMENT` 审查�
 
 ### 审查工作台（`mstar view`）
 
-在单个本地、Tailscale 或局域网端口审阅 `Goal Contract`、沙箱交互原型、`Base` 与 `CP` 并排视觉证据以及 Steering Memo。统一顶栏模式段可在 `Review & Artifacts`、`Issues` 与 `Milestones` 之间切换，其中 Issues 与 Milestones 面板为只读。`view serve --embed=sidebar|panel` 为宿主渲染紧凑嵌入界面，`--frame-ancestors <origins>` 将可嵌入框架限制为 `'self'` 或显式同站来源，`--bundle <path>` 以只读方式提供已验证的 artifact bundle。聚焦链接 `/p/...` 只打开目标包，仅列出该包内的 Markdown、图片和 HTML 原型文件。Owner 决策追加写入 `owner-decisions.md`，再由 Agent 经 `mstar view decisions` 读取。
+在单个本地、Tailscale 或局域网端口审阅 `Goal Contract`、沙箱交互原型、`Base` 与 `CP` 并排视觉证据以及 Steering Memo。统一顶栏模式段可在 `Review & Artifacts`、`Issues` 与 `Milestones` 之间切换，其中 Issues 与 Milestones 面板为只读。`view serve --embed=sidebar|panel` 为宿主渲染紧凑嵌入界面，`--frame-ancestors <origins>` 将可嵌入框架限制为 `'self'` 或显式同站来源，`--bundle <path>` 以只读方式提供已验证的 artifact bundle。聚焦链接 `/p/...` 只打开目标包，仅列出该包内的 Markdown、图片和 HTML 原型文件。作者编写的 Owner 问题以 `goal-contract.md` frontmatter `decisions[]` 为单一事实来源，由 `mstar view decisions --pending --bundle <id>` 镜像；Owner 决策追加写入 `owner-decisions.md`，再由 Agent 经 `mstar view decisions` 读取。
 
 | 决策与修订审批 | 并排视觉证据对比 |
 | :---: | :---: |
-| ![mstar view 中文决策与修订审批面板，展示 notes:2099-01-01/checkout-redesign 的 goal-contract.md、推荐选项、批准 r2+p2、请求修改与仅追加写入 owner-decisions.md 提示](assets/view-approval.zh.png) | ![mstar view 中文 Base 与 CP1 并排视觉证据对比，展示 evidence:2099-01-01-checkout-verify 的 on-track 状态、captured 基线状态、提交 4e8a91c 与摘要预览](assets/view-evidence.zh.png) |
+| ![mstar view 中文决策与修订审批面板，展示 notes:2099-01-01/checkout-redesign 的 goal-contract.md（含 frontmatter decisions）、推荐选项、批准 r2+p2、要求修改与仅追加写入 owner-decisions.md 提示](assets/view-approval.zh.png) | ![mstar view 中文 Base 与 CP1 并排视觉证据对比，展示 evidence:2099-01-01-checkout-verify 的 on-track 状态、captured 基线状态、提交 4e8a91c 与摘要预览](assets/view-evidence.zh.png) |
 
 ```bash
 mstar-harness view serve --bind tailscale --target <bundle-or-file>
@@ -242,7 +242,8 @@ jobs:
 
 ## 版本迁移
 
-升级指南见 [`docs/migration-6.0.md`](docs/migration-6.0.md)（5.0 → 6.0 变更与升级路径）、[从 5.0 升级](INSTALL.md#upgrading-from-the-5-series)（命令对照与升级检查）与 [`docs/migration-5.0.md`](docs/migration-5.0.md)（5.0 之前版本的审查迁移）。
+升级指南见 [`docs/migration-7.0.md`](docs/migration-7.0.md)（6.x → 7.0 clean-cut 变更与升级路径）、[`docs/migration-6.0.md`](docs/migration-6.0.md)（5.0 → 6.0 变更与升级路径）、[从 5.0 升级](INSTALL.md#upgrading-from-the-5-series)（命令对照与升级检查）与 [`docs/migration-5.0.md`](docs/migration-5.0.md)（5.0 之前版本的审查迁移）。
+7.0 升级检查清单见 [从 6 系列升级](INSTALL.md#upgrading-from-the-6-series)。
 
 ## 许可
 

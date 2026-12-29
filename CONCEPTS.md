@@ -16,10 +16,10 @@ An **Engine check callout** is the advisory blockquote (`> **Engine check:** …
 An opt-in declaration that escalates engine validators from warn-only to blocking gates for one dispatch or one iteration. Scope is strict: an Assignment flag is read from the header region only (body examples never count), and a compass flag counts only while the iteration is `active` or `locked` — a completed iteration can never keep the repo hardened. Rollback is always unsetting the flag, and the flag is inert when the engine is absent.
 
 ### Review seat layers (L1–L4)
-The four verification responsibilities in a plan's chain: **L1** implementer (code + affected execution evidence), **L2** task reviewer (`code-reviewer` by default — spec/quality for one task, diff-first and fresh), **L3** independent plan QC (`qc-specialist` / `-2` — branch diff/logic/risk lenses, no suites), **L4** PM Acceptance (primary PM — per-AC evidence/result/applicability and issue disposition). L2/L3 remain independent read-only review seats; QC approval is not runtime proof. PM's only direct execution exception is a named short bounded acceptance check, not implementation, test authoring, long suites or ops.
+The four verification responsibilities in a plan's chain: **L1** implementer (code + affected execution evidence), **L2** task reviewer (`code-reviewer` — spec/quality for one task, diff-first and fresh; one optional unified static review round under Strict Review-Once), **L3** independent review under Strict Review-Once (one bounded read-only `verifier` for functional and visual judgment; PR-bot repositories run zero local static seats after writing), **L4** PM Acceptance (primary PM — per-AC evidence/result/applicability and issue disposition). L2/L3 remain independent read-only review seats; a `verifier` verdict and PM Acceptance are not runtime proof. PM's only direct execution exception is a named short bounded acceptance check, not implementation, test authoring, long suites or ops.
 
 ### Final range alignment
-The per-report declaration that closes QC/acceptance review-basis drift: after a fix wave, each seat appends `## Final range alignment` with the same final `Review range / Diff basis` as the PM acceptance record and accounts for each reviewed segment (initial range plus revalidated fix deltas) as contiguous. The alignment gate compares those fields as text. This is accounting over already-reviewed work, not a re-review or a verdict change.
+The PM acceptance check that closes review-basis drift: the acceptance record states the final `Review range / Diff basis` and matches it text-identically against the locked review scope and checkout, accounting for a fix wave's revalidated range as contiguous with the initial range. This is accounting over already-reviewed work, not a re-review or a verdict change.
 *Avoid:* re-range, range re-baseline.
 
 ### Authority lanes
@@ -59,10 +59,10 @@ Single glossary for Morning Star execution identities, entries, roles, and layer
 One caller identity declared in `DISPATCH_CALLER_IDENTITIES` (`orche`, `pm+orche`, `mgr`, `pm`, `drt`). Distinct from a **runtime entry** (the skill or command a user invokes, such as `pm-iteration` selecting the `pm` identity) and from a **wire actor** (the persisted actor enum `pm | mgr | orche` used on wire and store records).
 
 ### Leaf role
-One of the canonical subagent role IDs listed in `CANONICAL_ROLE_IDS` (for example `architect`, `fullstack-dev`, `code-reviewer`, `qc-specialist`, `verifier`, `writing-specialist`). Leaf roles execute assigned bounded work and never dispatch subagents.
+One of the canonical subagent role IDs listed in `CANONICAL_ROLE_IDS` (for example `architect`, `fullstack-dev`, `code-reviewer`, `verifier`, `writing-specialist`). Leaf roles execute assigned bounded work and never dispatch subagents.
 
 ### Seat
-One dispatched instance of a leaf role or review lens (for example, a single `qc-specialist` review seat or an L1 implementer seat). One leaf role can fill more than one seat across waves or parallel tracks.
+One dispatched instance of a leaf role or review lens (for example, a single `code-reviewer` review seat or an L1 implementer seat). One leaf role can fill more than one seat across waves or parallel tracks.
 
 ### Coordinator
 The `pm` session bound to an active workflow. The wire and store value `role: "coordinator"` is retained as-is and is not renamed.
@@ -105,6 +105,8 @@ Issues bound to a specific plan inside the repository-scoped collaboration lane.
 | `pm-iteration` as a separate identity | `pm-iteration` entry selecting the `pm` identity |
 | hardcoded `Blocked` → `pm` / `mgr` | `Blocked` → `dispatcher` |
 | `orchestrator` in `ALL_ROLES` | OpenCode primary overlay alias loading `orche` |
+| `qc-specialist` / `qc-specialist-2` / `qc-specialist-3` | `Review-Once` (one bounded read-only `verifier`; optional unified `code-reviewer` without a PR bot) |
+| `mstar-review-qc` | `mstar-audit` (`code-reviewer` with the relocated review lenses) |
 
 ## Governance store
 
