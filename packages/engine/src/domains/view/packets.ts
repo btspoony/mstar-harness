@@ -352,13 +352,6 @@ function packetsForRoot(roots: ViewRoots, root: ViewRoot): IndexedPacket[] {
         addStandalone(date, entry.name);
       }
     }
-  } else if (root === "evidence") {
-    for (const bundle of childDirs(rootDir)) {
-      add(bundle);
-      for (const nested of childDirs(join(rootDir, bundle))) {
-        if (existsSync(join(rootDir, bundle, nested, "manifest.json"))) add(`${bundle}/${nested}`);
-      }
-    }
   } else {
     for (const bundle of childDirs(rootDir)) add(bundle);
   }

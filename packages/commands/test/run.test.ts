@@ -268,29 +268,44 @@ describe("run commands", () => {
     expect(landed.track.landed.mergeCommit).toBe(landingCommit);
   }, 60_000);
 
-  test("run.status aggregates pending view decisions from run and plan-level evidence", async () => {
+  test("run.status aggregates view pending decisions and unresolved verification memos separately", async () => {
     const harness = path.join(tempRoot, "harness");
     const ctx = invocation(tempRoot);
     okData(await executeCommand("run.init", { id: "r1", base: "abc123", target: "main", harness }, ctx));
     mkdirSync(path.join(harness, "evidence", "r1", "steering"), { recursive: true });
-    writeFileSync(path.join(harness, "evidence", "r1", "manifest.json"), JSON.stringify({ memos: [] }));
+    writeFileSync(
+      path.join(harness, "evidence", "r1", "manifest.json"),
+      JSON.stringify({ memos: [
+        { memo_id: "memo-open", status: "open" },
+        { memo_id: "memo-resolved", status: "resolved" },
+      ] }),
+    );
     writeFileSync(
       path.join(harness, "evidence", "r1", "steering", "memo-001.md"),
       "---\nmemo_id: memo-001\nstatus: open\n---\n# Memo\n\n## Finding\n\npending\n",
     );
     mkdirSync(path.join(harness, "evidence", "r1", "plan-x", "steering"), { recursive: true });
-    writeFileSync(path.join(harness, "evidence", "r1", "plan-x", "manifest.json"), JSON.stringify({ memos: [] }));
+    writeFileSync(
+      path.join(harness, "evidence", "r1", "plan-x", "manifest.json"),
+      JSON.stringify({ memos: [{ memo_id: "memo-plan-open", status: "open" }] }),
+    );
     writeFileSync(
       path.join(harness, "evidence", "r1", "plan-x", "steering", "memo-002.md"),
       "---\nmemo_id: memo-002\nstatus: open\n---\n# Memo\n\n## Plan Finding\n\nplan pending\n",
     );
-    const status = okData<{ pendingDecisions: Array<{ bundleId: string; decisionKey: string; kind: string }> }>(
-      await executeCommand("run.status", { run: "r1", harness }, ctx),
+    writeFileSync(
+      path.join(harness, "evidence", "r1", "plan-x", "goal-contract.md"),
+      "---\nrevision: r1\nconfirmation_status: draft\ndecisions:\n  - key: pick-db\n    title: Pick DB\n    options:\n      - id: sqlite\n        label: SQLite\n---\n# Goal Contract\n",
     );
+    const status = okData<{
+      pendingDecisions: Array<{ bundleId: string; decisionKey: string; kind: string }>;
+      verification: { openMemos: Array<{ memoId: string }> };
+    }>(await executeCommand("run.status", { run: "r1", harness }, ctx));
     expect(status.pendingDecisions.map((decision) => `${decision.bundleId}:${decision.decisionKey}:${decision.kind}`).sort()).toEqual([
-      "evidence:r1/plan-x:steering:memo-002:steering",
-      "evidence:r1:steering:memo-001:steering",
+      "evidence:r1/plan-x:approve:approval",
+      "evidence:r1/plan-x:pick-db:choice",
     ]);
+    expect(status.verification.openMemos.map((memo) => memo.memoId).sort()).toEqual(["memo-open", "memo-plan-open"]);
   });
 
   test("run.archive refuses an active lock and marks the run terminal", async () => {

@@ -178,6 +178,21 @@ describe("planboard commands", () => {
     expect(after).toContain("keep me");
   }, 60_000);
 
+  test("planboard show reports captured drift against collaboration.db and exits 0", async () => {
+    const { harnessDir } = await liveCollaborationHarness("drift-fixture");
+    const ctx = invocation(tempRoot);
+    writeFileSync(
+      path.join(harnessDir, "planboard.md"),
+      "review_after: 2099-01-01\n\n## Captured\n\n- I-999999 \u2014 never captured\n\n## Candidates\n\n- ? keep me\n",
+    );
+    const shown = await executeCommand("planboard.show", { json: true, harness: harnessDir }, ctx);
+    expect(shown).toMatchObject({ status: "ok", exitCode: 0 });
+    if (shown.status === "ok") {
+      const data = shown.data as { findings: Array<{ code: string; issueId?: string }> };
+      expect(data.findings).toEqual(expect.arrayContaining([expect.objectContaining({ code: "missing", issueId: "I-999999" })]));
+    }
+  });
+
   test("planboard add refuses entries its own grammar would drop", async () => {
     const harness = path.join(tempRoot, "harness");
     const ctx = invocation(tempRoot);
