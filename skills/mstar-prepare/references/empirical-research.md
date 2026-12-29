@@ -24,7 +24,7 @@ Attach these four compact fields before recommending a direction or locking a no
 | Tier | Entry condition | Required behavior |
 | --- | --- | --- |
 | **`L0` — Mandatory Stop** | Security/auth/secrets/billing; merge/publish/GA authorization; irreversible API/schema/data contracts; unresolved `P#` vs `P#` conflicts; guardrail breaches; uncalibrated domains (no close-call eval or `< 85%` agreement). | Stop and ask the Owner before acting. Defaults, confidence scores, or silence never authorize an `L0` action. |
-| **`L1` — Opt-In Reversible Autonomy** | Active **only** when the Owner explicitly delegates that decision class (never silent). Must be reversible with a clean rollback path, unambiguously covered by a `P#` tie-breaker, and backed by a clean live read-only probe. | Proceed without blocking and record an **async Decision Log** citing `P#`, probe pointer, rollback command, and calibration source. |
+| **`L1` — Opt-In Reversible Autonomy** | Active **only** when explicitly delegated by the Owner (never silent). Reversible with clean rollback, unambiguous `P#` tie-breaker, and clean live probe. | Proceed and record an **async Decision Log** (plan/Goal Contract, `{NOTES_DIR}` bundle, or `owner-decisions.md`) citing `P#`, probe, rollback, and calibration source. |
 
 ### Single-Override Revocation (Circuit Breaker)
 
