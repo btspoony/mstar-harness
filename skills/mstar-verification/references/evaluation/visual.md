@@ -4,16 +4,16 @@ Use supplied packets only; report missing views to the producer; do not edit a b
 
 ## Inspect the journey twice
 
-1. **Predict before looking.** From the goal, name what the user must notice first, do next and recognize as success, plus the cue or state that would refute it. At prototype stage, compare before implementation exists.
-2. **Pair like with like.** Bind each case to goal item, criterion, contract/prototype revisions, input, viewport/container, theme, step and build. Changed revisions, unconfirmed baselines or missing artifacts cannot support a delivery match; keep unaffected observations.
-3. **Judge goal fit.** Inspect hierarchy, comprehension of consequences, effort, keyboard reachability, errors and recovery. Record concrete consequences — hidden action, lost data — not taste.
-4. **Judge fidelity.** Compare structure, appearance and interaction at each paired state; name the differing element/transition and consequence. Classify it as a defect against the confirmed baseline, a recorded decision or a phantom from incomparable conditions; unreadable rationale is a gap. Use the declared baseline and revisions, not another layout preference. Parity and triage stay with `mstar-design-system`.
-5. **Challenge coverage.** Count owed, reached and compared states per layer. Reject circular product expectations, zero matches, masks over critical content and tolerances absorbing the defect. Static frames show clipping but not tab order, persistence or announced errors; ask for the smallest missing transition or accessible-state check.
+1. **Predict first.** From the goal, name what the user notices first, does next and reads as success, plus the refuting cue.
+2. **Pair like with like.** Bind each case to goal item, criterion, revisions, input, viewport, theme, step and build; stale revisions or missing artifacts cannot match.
+3. **Judge goal fit.** Check hierarchy, consequences, effort, keyboard reachability, errors and recovery; cite concrete harm, not taste.
+4. **Judge fidelity.** Compare structure, appearance and interaction at each paired state; inspect screenshots plus `visual-compare/index.html` Geometry & Token Diff (`design-metrics.json`, OD-003). Under **`## Live Feature Invariants (Preserve Over Mock Data)`**, split **`R-STYLE`** (style/density/type/radius/border/container matches prototype & DS; zero downgrade without active waiver receipt) from **`R-FUNC`** (preserve existing live columns, features, fields and actions over simplified mock data — live extras are invariants, NOT `impl-drift`). Parity and triage stay with `mstar-design-system`.
+5. **Challenge coverage.** Count owed, reached and compared states. Reject circular expectations, zero matches, masks over key content and tolerances hiding defects. Static frames miss tab order, persistence and announced errors; request the smallest state check.
 
 ## Return independent results
 
-Use the claim rows from `methodology.md`. For a declared visual scenario, the producer owns SDD `Contract result` and `Prototype result`; the verifier judges independently against the packet. For unit-only work, judge declared evidence and state what remains visually unknown; do not require an undeclared capture.
+Use claim rows from `methodology.md`. Producer owns SDD `Contract result` and `Prototype result`; verifier judges independently from the packet. Unit-only work states what stays visually unknown.
 
-**Hard visual refusal.** On any visual deliverable (visual surface or confirmed visual prototype `pN`), a packet lacking rendered captures (`captures/*.png|jpg|webp`) paired with the prototype baseline at matching viewport/theme/state returns `evidence-missing` (`Prototype result: missing`), listing missing captures/states; fixture parity is supplementary only. Never pass (`on-track`/`match`) from source, CSS or unit tests alone. Unattested structural deviation (no active non-superseded Owner waiver receipt in `owner-decisions.md`) is `impl-drift` / `Prototype result: mismatch`. Surface functional uncertainty to Owner/PM.
+**Hard visual refusal.** Visual deliverables lacking rendered captures (`captures/*.png|jpg|webp`) paired with prototype baseline at matching viewport/theme/state return `evidence-missing` (`Prototype result: missing`). Never pass from source, CSS or unit tests alone. Unattested structural deviation (no active receipt in `owner-decisions.md`) is `impl-drift` / `Prototype result: mismatch`.
 
-If confirmed screen and implementation both hide the final price below the pay action, a matching image proves fidelity, not informed choice; when the goal requires the total before committing, report a goal mismatch even with prototype match. A cropped frame supports only the missing observation.
+If both prototype and implementation hide the final price below pay, a matching image proves fidelity, not goal fit. Cropped frames support only the missing observation.

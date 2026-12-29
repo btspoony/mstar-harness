@@ -120,4 +120,72 @@ describe("verify visual surface command contract", () => {
     const status = await executeCommand("verify.status", { run: "wf-vis", harness }, ctx);
     expect(status.status).toBe("ok");
   });
+
+  test("returns verify.design-metrics-failed with recovery and supports --live-invariants on verify.packet", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "mstar-verify-metrics-cmd-"));
+    tempDirs.push(root);
+    const harness = path.join(root, ".mstar");
+    const ctx = invocation(root);
+    const obs = writeText(path.join(root, "obs.txt"), "runtime output: status ok\n");
+    const proto = writeText(path.join(root, "prototype.html"), "<html>prototype</html>");
+
+    expect((await executeCommand("verify.init", { run: "wf-m", surface: "visual", harness }, ctx)).status).toBe("ok");
+    writePng(path.join(harness, "evidence", "wf-m", "cp-1", "att-001", "captures", "cp.png"));
+    writePng(path.join(harness, "evidence", "wf-m", "prototype", "att-001", "captures", "p1.png"));
+    writeText(
+      path.join(harness, "evidence", "wf-m", "prototype", "att-001", "design-metrics.json"),
+      JSON.stringify({ controls: { inputPx: 30 }, card: { borders: ["1px", "1px", "1px", "1px"] }, overflow: { scrollWidth: 1440, innerWidth: 1440 } }),
+    );
+    writeText(
+      path.join(harness, "evidence", "wf-m", "cp-1", "att-001", "design-metrics.json"),
+      JSON.stringify({ controls: { inputPx: 36 }, card: { borders: ["1px", "1px", "1px", "1px"] }, overflow: { scrollWidth: 1440, innerWidth: 1440 } }),
+    );
+
+    const refused = await executeCommand(
+      "verify.packet",
+      {
+        run: "wf-m",
+        cp: "CP1",
+        attemptId: "att-001",
+        observation: obs,
+        baseStatus: "feature-absent",
+        baseReason: "New UI",
+        prototypeFile: proto,
+        prototypeRevision: "p1",
+        liveInvariants: "- Keep live Actions column.",
+        harness,
+      },
+      ctx,
+    );
+    expect(refused.status).toBe("refused");
+    expect(refused.code).toBe("verify.design-metrics-failed");
+    expect(recoveryOf(refused)).toContain("design-metrics.json");
+    expect(recoveryOf(refused)).toContain("--surface visual");
+
+    writeText(
+      path.join(harness, "evidence", "wf-m", "cp-1", "att-001", "design-metrics.json"),
+      JSON.stringify({ controls: { inputPx: 30 }, card: { borders: ["1px", "1px", "1px", "1px"] }, overflow: { scrollWidth: 1440, innerWidth: 1440 } }),
+    );
+    const passed = await executeCommand(
+      "verify.packet",
+      {
+        run: "wf-m",
+        cp: "CP1",
+        attemptId: "att-001",
+        observation: obs,
+        baseStatus: "feature-absent",
+        baseReason: "New UI",
+        prototypeFile: proto,
+        prototypeRevision: "p1",
+        liveInvariants: "- Keep live Actions column.",
+        harness,
+      },
+      ctx,
+    );
+    expect(passed.status).toBe("ok");
+    const packetPath = (passed.data as { packet_path: string }).packet_path;
+    const packetText = (await import("node:fs")).readFileSync(packetPath, "utf8");
+    expect(packetText).toContain("## Live Feature Invariants (Preserve Over Mock Data)");
+    expect(packetText).toContain("- Keep live Actions column.");
+  });
 });

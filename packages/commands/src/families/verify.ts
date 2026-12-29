@@ -72,6 +72,7 @@ type VerifyInput = {
   cpObservation?: string;
   inSlice?: string;
   deferred?: string;
+  liveInvariants?: string;
   attemptId?: string;
   cpSha?: string;
   verdict?: VerificationVerdict;
@@ -132,6 +133,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     baseReason: z.string().optional(),
     inSlice: z.string().optional(),
     deferred: z.string().optional(),
+    liveInvariants: z.string().optional(),
     attemptId: nonBlank.optional(),
     goal: nonBlank.optional(),
     goalFile: absolutePath.optional(),
@@ -348,7 +350,9 @@ function failed(
                 ? "Store the derived fixture as a tracked repository file (not under {HARNESS_DIR} or .mstar/) and retry with --fixture-file <tracked-path> on verify init/packet/record."
                 : error.code === "verify.prototype-waiver-unattested"
                   ? "Record an active Owner decision receipt via mstar view serve / mstar view decide (owner-decisions.md), then retry mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --owner-waiver-receipt <OD-NNN|dec-...> [--owner-decision-file <abs-path>], or remove the waiver claim from --in-slice."
-                  : error.code === "verify.attempt-duplicate"
+                  : error.code === "verify.design-metrics-failed"
+                    ? "Fix the reported overflow, missing card border, or control height delta (> +/-2px), recapture design-metrics.json per mstar-verification/references/execution/browser.md, then retry mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --surface visual."
+                    : error.code === "verify.attempt-duplicate"
             ? "Inspect recorded attempts with mstar verify status --run <id> [--plan <plan-id>], then retry with a fresh --attempt-id or omit --attempt-id to auto-allocate the next sequence id."
             : error.code === "verify.memo-not-found"
               ? "Inspect recorded Steering Memos with mstar verify status --run <id> [--plan <plan-id>], then retry mstar verify resolve-memo --run <id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
@@ -457,6 +461,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.baseReason === undefined ? {} : { baseReason: data.baseReason }),
         ...(data.inSlice === undefined ? {} : { inSliceClaims: data.inSlice }),
         ...(data.deferred === undefined ? {} : { deferredExclusions: data.deferred }),
+        ...(data.liveInvariants === undefined ? {} : { liveFeatureInvariants: data.liveInvariants }),
         ...(data.attemptId === undefined ? {} : { attemptId: data.attemptId }),
         ...(data.goal === undefined ? {} : { goal: data.goal }),
         ...(data.goalFile === undefined ? {} : { goalFile: data.goalFile }),
@@ -711,6 +716,7 @@ const contract: Record<VerifyVerb, {
       { key: "baseReason", flags: "--base-reason <text>", required: false, help: "Required proof when --base-status is feature-absent; optional rationale otherwise." },
       { key: "inSlice", flags: "--in-slice <text>", required: false, help: "Auto-extracted from the matching CP line in the plan when omitted." },
       { key: "deferred", flags: "--deferred <text>", required: false, help: "Auto-extracted from the matching CP line in the plan when omitted." },
+      { key: "liveInvariants", flags: "--live-invariants <text>", required: false, help: "Optional extra R-FUNC live feature invariants appended under ## Live Feature Invariants (Preserve Over Mock Data)." },
       { key: "attemptId", flags: "--attempt-id <id>", required: false, help: "Optional explicit attempt id for the generated blind packet." },
       { key: "goal", flags: "--goal <text>", required: false, help: "Goal Contract for a lazy-init ad-hoc workspace when no plan exists." },
       { key: "goalFile", flags: "--goal-file <abs-path>", required: false, help: "Goal Contract file for a lazy-init ad-hoc workspace; --goal takes precedence." },
