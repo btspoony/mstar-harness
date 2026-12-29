@@ -1,5 +1,3 @@
-import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import { gitRead } from "@mstar-harness/engine/kernel";
 import {
   RUN_MODES,
@@ -16,7 +14,7 @@ import {
   type TrackStatus,
 } from "@mstar-harness/engine/run";
 import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
-import { buildPacketIndex, extractPendingDecisions, resolveViewRoots, type ViewPacket } from "@mstar-harness/engine/view";
+import { buildPacketIndex, extractPendingDecisions, resolveViewRoots } from "@mstar-harness/engine/view";
 import { z } from "zod";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -80,37 +78,14 @@ function resolveHarness(input: { harness?: string }, context: InvocationContext)
   return resolveProcessHarnessDir(context.cwd, input.harness) ?? context.controlRoot ?? null;
 }
 
-function contractFilesFor(bundleDir: string): ViewPacket["files"] {
-  const files: ViewPacket["files"] = [];
-  for (const name of ["goal-contract.md", "delivery-compass.md"]) {
-    if (existsSync(join(bundleDir, name))) files.push({ relPath: name, kind: "markdown" });
-  }
-  return files;
-}
-
 function pendingDecisionsFor(harnessDir: string, runId: string): Array<{ bundleId: string; decisionKey: string; kind: string; title: string }> {
   try {
-    const roots = resolveViewRoots(harnessDir);
     const pending: Array<{ bundleId: string; decisionKey: string; kind: string; title: string }> = [];
-    const collect = (packet: ViewPacket): void => {
+    for (const packet of buildPacketIndex(resolveViewRoots(harnessDir))) {
+      if (packet.root !== "evidence" || packet.relPath !== runId) continue;
       for (const decision of extractPendingDecisions(packet)) {
         if (decision.kind === "steering") continue;
         pending.push({ bundleId: packet.bundleId, decisionKey: decision.decisionKey, kind: decision.kind, title: decision.title });
-      }
-    };
-    for (const packet of buildPacketIndex(roots)) {
-      if (packet.root !== "evidence" || packet.relPath !== runId) continue;
-      collect(packet);
-    }
-    const runEvidenceDir = join(roots.evidence, runId);
-    if (existsSync(runEvidenceDir)) {
-      for (const entry of readdirSync(runEvidenceDir, { withFileTypes: true })) {
-        if (!entry.isDirectory()) continue;
-        const bundleDir = join(runEvidenceDir, entry.name);
-        const files = contractFilesFor(bundleDir);
-        if (files.length === 0) continue;
-        const relPath = `${runId}/${entry.name}`;
-        collect({ root: "evidence", bundleId: `evidence:${relPath}`, title: relPath, relPath, bundleDir, files });
       }
     }
     return pending;

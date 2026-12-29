@@ -294,7 +294,7 @@ describe("run commands", () => {
       "---\nmemo_id: memo-002\nstatus: open\n---\n# Memo\n\n## Plan Finding\n\nplan pending\n",
     );
     writeFileSync(
-      path.join(harness, "evidence", "r1", "plan-x", "goal-contract.md"),
+      path.join(harness, "evidence", "r1", "goal-contract.md"),
       "---\nrevision: r1\nconfirmation_status: draft\ndecisions:\n  - key: pick-db\n    title: Pick DB\n    options:\n      - id: sqlite\n        label: SQLite\n---\n# Goal Contract\n",
     );
     const status = okData<{
@@ -302,8 +302,8 @@ describe("run commands", () => {
       verification: { openMemos: Array<{ memoId: string }> };
     }>(await executeCommand("run.status", { run: "r1", harness }, ctx));
     expect(status.pendingDecisions.map((decision) => `${decision.bundleId}:${decision.decisionKey}:${decision.kind}`).sort()).toEqual([
-      "evidence:r1/plan-x:approve:approval",
-      "evidence:r1/plan-x:pick-db:choice",
+      "evidence:r1:approve:approval",
+      "evidence:r1:pick-db:choice",
     ]);
     expect(status.verification.openMemos.map((memo) => memo.memoId).sort()).toEqual(["memo-open", "memo-plan-open"]);
   });
