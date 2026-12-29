@@ -1,3 +1,5 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { gitRead } from "@mstar-harness/engine/kernel";
 import {
   RUN_MODES,
@@ -14,7 +16,7 @@ import {
   type TrackStatus,
 } from "@mstar-harness/engine/run";
 import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
-import { buildPacketIndex, extractPendingDecisions, resolveViewRoots } from "@mstar-harness/engine/view";
+import { buildPacketIndex, extractPendingDecisions, resolveViewRoots, type ViewEvidenceSummary, type ViewPacket } from "@mstar-harness/engine/view";
 import { z } from "zod";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -78,20 +80,84 @@ function resolveHarness(input: { harness?: string }, context: InvocationContext)
   return resolveProcessHarnessDir(context.cwd, input.harness) ?? context.controlRoot ?? null;
 }
 
-function pendingDecisionsFor(harnessDir: string, runId: string): Array<{ bundleId: string; decisionKey: string; kind: string; title: string }> {
-  try {
-    const pending: Array<{ bundleId: string; decisionKey: string; kind: string; title: string }> = [];
-    for (const packet of buildPacketIndex(resolveViewRoots(harnessDir))) {
-      if (packet.root !== "evidence" || packet.relPath !== runId) continue;
+type PendingDecisionRow = { bundleId: string; decisionKey: string; kind: string; title: string };
+
+function nestedEvidenceManifest(bundleDir: string): ViewEvidenceSummary | undefined {
+  const path = join(bundleDir, "manifest.json");
+  if (!existsSync(path)) return undefined;
+  const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  if (parsed === null || typeof parsed !== "object") return undefined;
+  const goal = typeof parsed.goal_contract_revision === "string" ? parsed.goal_contract_revision : undefined;
+  const prototype = typeof parsed.prototype_revision === "string" ? parsed.prototype_revision : undefined;
+  return {
+    checkpoints: [],
+    ...(goal === undefined ? {} : { goalContractRevision: goal }),
+    ...(prototype === undefined ? {} : { prototypeRevision: prototype }),
+  };
+}
+
+function nestedEvidenceFiles(bundleDir: string): ViewPacket["files"] {
+  const files: ViewPacket["files"] = [];
+  for (const name of ["goal-contract.md", "delivery-compass.md"]) {
+    if (existsSync(join(bundleDir, name))) files.push({ relPath: name, kind: "markdown" });
+  }
+  const steeringDir = join(bundleDir, "steering");
+  if (existsSync(steeringDir)) {
+    for (const entry of readdirSync(steeringDir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith(".md")) files.push({ relPath: `steering/${entry.name}`, kind: "markdown" });
+    }
+  }
+  return files;
+}
+
+function pendingDecisionsFor(harnessDir: string, runId: string): { items: PendingDecisionRow[]; warnings: string[] } {
+  const items: PendingDecisionRow[] = [];
+  const warnings: string[] = [];
+  const collect = (packet: ViewPacket): void => {
+    try {
       for (const decision of extractPendingDecisions(packet)) {
         if (decision.kind === "steering") continue;
-        pending.push({ bundleId: packet.bundleId, decisionKey: decision.decisionKey, kind: decision.kind, title: decision.title });
+        items.push({ bundleId: packet.bundleId, decisionKey: decision.decisionKey, kind: decision.kind, title: decision.title });
+      }
+    } catch (error) {
+      warnings.push(`pending decisions for ${packet.bundleId} could not be read: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  try {
+    const roots = resolveViewRoots(harnessDir);
+    for (const packet of buildPacketIndex(roots)) {
+      if (packet.root !== "evidence" || packet.relPath !== runId) continue;
+      collect(packet);
+    }
+    const runEvidenceDir = join(roots.evidence, runId);
+    if (existsSync(runEvidenceDir)) {
+      for (const entry of readdirSync(runEvidenceDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const bundleDir = join(runEvidenceDir, entry.name);
+        const files = nestedEvidenceFiles(bundleDir);
+        if (files.length === 0) continue;
+        const relPath = `${runId}/${entry.name}`;
+        let evidence: ViewEvidenceSummary | undefined;
+        try {
+          evidence = nestedEvidenceManifest(bundleDir);
+        } catch (error) {
+          warnings.push(`evidence manifest for evidence:${relPath} could not be read: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        collect({
+          root: "evidence",
+          bundleId: `evidence:${relPath}`,
+          title: relPath,
+          relPath,
+          bundleDir,
+          files,
+          ...(evidence === undefined ? {} : { evidence }),
+        });
       }
     }
-    return pending;
-  } catch {
-    return [];
+  } catch (error) {
+    warnings.push(`view packet index could not be read: ${error instanceof Error ? error.message : String(error)}`);
   }
+  return { items, warnings };
 }
 
 function splitList(value: string | undefined): string[] | undefined {
@@ -164,7 +230,12 @@ async function executeRun(id: string, input: RunInput, context: InvocationContex
     if (id === "run.status") {
       const parsed = statusSchema.parse(input);
       const status = runStatus(harnessDir, parsed.run);
-      return ok(id, { ...status, pendingDecisions: pendingDecisionsFor(harnessDir, status.run.id) });
+      const pending = pendingDecisionsFor(harnessDir, status.run.id);
+      return ok(id, {
+        ...status,
+        pendingDecisions: pending.items,
+        ...(pending.warnings.length === 0 ? {} : { pendingDecisionWarnings: pending.warnings }),
+      });
     }
     if (id === "run.land") {
       const parsed = landSchema.parse(input);

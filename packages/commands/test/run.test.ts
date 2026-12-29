@@ -287,7 +287,7 @@ describe("run commands", () => {
     mkdirSync(path.join(harness, "evidence", "r1", "plan-x", "steering"), { recursive: true });
     writeFileSync(
       path.join(harness, "evidence", "r1", "plan-x", "manifest.json"),
-      JSON.stringify({ memos: [{ memo_id: "memo-plan-open", status: "open" }] }),
+      JSON.stringify({ goal_contract_revision: "r2", prototype_revision: "p1", memos: [{ memo_id: "memo-plan-open", status: "open" }] }),
     );
     writeFileSync(
       path.join(harness, "evidence", "r1", "plan-x", "steering", "memo-002.md"),
@@ -295,14 +295,19 @@ describe("run commands", () => {
     );
     writeFileSync(
       path.join(harness, "evidence", "r1", "goal-contract.md"),
-      "---\nrevision: r1\nconfirmation_status: draft\ndecisions:\n  - key: pick-db\n    title: Pick DB\n    options:\n      - id: sqlite\n        label: SQLite\n---\n# Goal Contract\n",
+      "---\nrevision: r1\nconfirmation_status: owner-confirmed\ndecisions:\n  - key: pick-db\n    title: Pick DB\n    options:\n      - id: sqlite\n        label: SQLite\n---\n# Goal Contract\n",
+    );
+    writeFileSync(
+      path.join(harness, "evidence", "r1", "plan-x", "goal-contract.md"),
+      "---\nrevision: r2\nconfirmation_status: draft\ndecisions:\n  - key: plan-mode\n    title: Plan Mode\n    options:\n      - id: full\n        label: Full\n---\n# Plan Goal Contract\n",
     );
     const status = okData<{
       pendingDecisions: Array<{ bundleId: string; decisionKey: string; kind: string }>;
       verification: { openMemos: Array<{ memoId: string }> };
     }>(await executeCommand("run.status", { run: "r1", harness }, ctx));
     expect(status.pendingDecisions.map((decision) => `${decision.bundleId}:${decision.decisionKey}:${decision.kind}`).sort()).toEqual([
-      "evidence:r1:approve:approval",
+      "evidence:r1/plan-x:approve:approval",
+      "evidence:r1/plan-x:plan-mode:choice",
       "evidence:r1:pick-db:choice",
     ]);
     expect(status.verification.openMemos.map((memo) => memo.memoId).sort()).toEqual(["memo-open", "memo-plan-open"]);
