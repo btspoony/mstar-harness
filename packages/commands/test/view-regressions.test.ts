@@ -1012,3 +1012,42 @@ Body stays unchanged.
     });
   });
 });
+
+describe("deeplink ?file= and markdown TOC depths", () => {
+  test("preserves ?file= across /p/ deeplink redirect and returns TOC depths 1-6 from /api/document", async () => {
+    const harnessDir = makeHarness({ prototypes: false });
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/demo/goal-contract.md",
+      `# Root Heading
+
+## Section 2
+
+### Section 3
+
+#### Section 4
+
+##### Section 5
+
+###### Section 6
+`,
+    );
+    const session = await openSession(harnessDir);
+    const deeplink = await request(session.port, {
+      path: `/p/notes/2026-12-23/demo?file=goal-contract.md&token=${encodeURIComponent(session.token)}`,
+    });
+    expect(deeplink.status).toBe(302);
+    expect(deeplink.headers.location).toBe("/p/notes/2026-12-23/demo?file=goal-contract.md");
+    expect(deeplink.headers.location).not.toContain("token=");
+
+    const docRes = await sessionRequest(session, {
+      path: "/api/document?root=notes&relPath=2026-12-23%2Fdemo%2Fgoal-contract.md",
+    });
+    expect(docRes.status).toBe(200);
+    const doc = field(bodyOf(docRes), "document");
+    const toc = field(doc, "toc");
+    if (!Array.isArray(toc)) throw new Error("expected markdown toc array");
+    const depths = toc.map((entry) => field(entry, "depth"));
+    expect(depths).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+});

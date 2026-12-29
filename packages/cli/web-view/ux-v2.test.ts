@@ -1275,3 +1275,58 @@ describe("locale parity and zero hardcoded chrome leaks in index.html", () => {
     expect(html).not.toMatch(/device-switcher|device-frame-bar|sse-banner|tabs-bar|trial-dock/i);
   });
 });
+
+describe("markdown TOC rail layout, stage container query, depth indentation, and receipt wrap", () => {
+  const stylesCss = readFileSync(path.join(webViewDir, "styles.css"), "utf8");
+  const cleanCss = stripCssComments(stylesCss);
+
+  function cssBlocks(selector: string): string[] {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return [...cleanCss.matchAll(new RegExp(`(?:^|[}\\s])${escaped}\\s*\\{([^}]*)\\}`, "g"))].map((m) => m[1]!);
+  }
+
+  function pxValue(block: string, prop: string): number {
+    const match = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*(\\d+(?:\\.\\d+)?)px`, "i").exec(block);
+    return match ? Number(match[1]) : -1;
+  }
+
+  test("doc-wrap and mode-pane.doc-wrap lay out #doc-main and #doc-toc side-by-side in a row", () => {
+    const docWrap = cssBlocks(".doc-wrap").join(";");
+    const modePaneDocWrap = cssBlocks(".mode-pane.doc-wrap").join(";");
+    expect(docWrap).toMatch(/flex-direction\s*:\s*row/i);
+    expect(docWrap).toMatch(/container-type\s*:\s*inline-size/i);
+    expect(modePaneDocWrap).toMatch(/flex-direction\s*:\s*row/i);
+
+    const docToc = cssBlocks(".doc-toc").join(";");
+    expect(docToc).toMatch(/align-self\s*:\s*stretch/i);
+    expect(docToc).toMatch(/max-height\s*:\s*100%/i);
+  });
+
+  test("doc-toc hides via an unnamed <=800px stage/doc container query instead of the 900px workbench block", () => {
+    const block900Start = cleanCss.indexOf("@container (max-width: 900px)");
+    expect(block900Start).toBeGreaterThanOrEqual(0);
+    const block900End = cleanCss.indexOf("\n}\n", block900Start);
+    const block900 = cleanCss.slice(block900Start, block900End === -1 ? undefined : block900End + 3);
+    expect(block900).not.toMatch(/\.doc-toc\s*\{[^}]*display\s*:\s*none/i);
+
+    const block800Match = /@container\s*\(\s*max-width\s*:\s*800px\s*\)\s*\{([\s\S]*?)\n\}/.exec(cleanCss);
+    expect(block800Match).not.toBeNull();
+    expect(block800Match![1]!).toMatch(/\.doc-toc\s*\{\s*display\s*:\s*none\s*;?\s*\}/i);
+  });
+
+  test("doc-toc indents heading depths 5 and 6 progressively beyond depths 3 and 4", () => {
+    const d34 = [...cleanCss.matchAll(/\.doc-toc\s+\[data-depth="3"\][^{]*\{([^}]*)\}/g)].map((m) => m[1]!).join(";");
+    const d5 = [...cleanCss.matchAll(/\.doc-toc\s+\[data-depth="5"\][^{]*\{([^}]*)\}/g)].map((m) => m[1]!).join(";");
+    const d6 = [...cleanCss.matchAll(/\.doc-toc\s+\[data-depth="6"\][^{]*\{([^}]*)\}/g)].map((m) => m[1]!).join(";");
+    expect(pxValue(d34, "padding-left")).toBeGreaterThan(8);
+    expect(pxValue(d5, "padding-left")).toBeGreaterThan(pxValue(d34, "padding-left"));
+    expect(pxValue(d6, "padding-left")).toBeGreaterThan(pxValue(d5, "padding-left"));
+  });
+
+  test("right-dock receipt status lines wrap instead of clipping horizontally", () => {
+    const receiptStatus = cssBlocks(".dcard-foot .status").join(";");
+    expect(receiptStatus).toMatch(/white-space\s*:\s*normal/i);
+    expect(receiptStatus).toMatch(/overflow-wrap\s*:\s*anywhere/i);
+    expect(receiptStatus).toMatch(/min-width\s*:\s*0/i);
+  });
+});
