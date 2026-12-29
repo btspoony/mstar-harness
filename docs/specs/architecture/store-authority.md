@@ -23,7 +23,7 @@ There is no execution-state database. A leftover `{HARNESS_DIR}/store.db` from a
 - `track --run <id> --track <id> [--worktree <abs>] [--branch <branch>] [--paths p1,p2] [--depends-on t1,t2] [--status planned|active|blocked|landed] [--pr <n>] [--head <sha>]` — adds or updates a track and mechanically refuses an overlapping `worktree`, `branch`, or `owned_paths` claim against any non-landed track with `run.ownership-conflict`; predecessor ids are validated (`run.dependency-invalid`, `run.dependency-unknown`).
 - `status --run <id>` — read-only cold resume returning the ledger, the merge-lock state, live Git state per track (worktree presence, HEAD, branch, dirty flag, target head), and open `mstar verify` Steering Memos found under `{HARNESS_DIR}/evidence/<run-id>/`.
 - `land --run <id> --track <id> [--merge-commit <sha>] [--target <branch>]` — acquires `merge.lock`, enforces stacked predecessor order (`run.stack-order-violation`), proves the track landed in Git through `proveLandedDelivery`, and records `{mergeCommit, target, route, landedAt}` on the track. A recorded head that neither the delivery tip contains nor shares a tree with refuses `run.head-rewound`; a failed proof refuses `run.land-unproven`.
-- `archive --run <id> --outcome completed|stopped|failed --reason <text>` — marks the run terminal in `ledger.json` and `ledger.md`; refuses an active live lock with `run.merge-lock-active` and an empty reason with `run.reason-required`.
+- `archive --run <id> --outcome completed|stopped|failed --reason <text>` — marks the run terminal in `ledger.json` and `ledger.md`; an empty `--reason` is refused at admission as `command.invalid-input`, and an active live lock refuses `run.merge-lock-active`.
 
 The ledger shape is `{version: 1, id, createdAt, updatedAt, base, target, mode, plan, status: "active" | outcome, archived, tracks[]}`; each track carries `{id, worktree, branch, ownedPaths, dependsOn, status, pr, head, landed}`. `ledger.md` is a generated summary and is never hand-edited.
 
@@ -49,7 +49,7 @@ A refusal is returned as data (`{blocked: true, code, message, violations, logs}
 
 ### Refusal surface
 
-- Run ledger: `run.invalid-id`, `run.invalid-mode`, `run.invalid-track`, `run.invalid-status`, `run.already-exists`, `run.not-found`, `run.corrupt`, `run.archived`, `run.already-archived`, `run.ownership-conflict`, `run.dependency-invalid`, `run.dependency-unknown`, `run.track-reopen-required`, `run.unknown-track`, `run.stack-order-violation`, `run.merge-lock-active`, `run.merge-lock-live`, `run.worktree-missing`, `run.branch-missing`, `run.head-missing`, `run.head-rewound`, `run.target-missing`, `run.merge-commit-not-on-target`, `run.land-unproven`, `run.reason-required`.
+- Run ledger: `run.invalid-id`, `run.invalid-mode`, `run.invalid-track`, `run.invalid-status`, `run.already-exists`, `run.not-found`, `run.corrupt`, `run.archived`, `run.already-archived`, `run.ownership-conflict`, `run.dependency-invalid`, `run.dependency-unknown`, `run.track-reopen-required`, `run.unknown-track`, `run.stack-order-violation`, `run.merge-lock-active`, `run.merge-lock-live`, `run.worktree-missing`, `run.branch-missing`, `run.head-missing`, `run.head-rewound`, `run.target-missing`, `run.merge-commit-not-on-target`, `run.land-unproven`.
 - Host write gate: `store.direct-write-refused`, `write.symlink-resolution-refused`, plus coordination-document validation codes from `validateStatusWriteDoc`.
 
 Every refusal carries a supported recovery naming the next executable command.
