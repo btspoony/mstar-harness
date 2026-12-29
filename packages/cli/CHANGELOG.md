@@ -6,6 +6,27 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.0.0-rc.6] - 2026-12-29
+
+### Added
+
+- Extended **`DESIGN.md` frontmatter schema** with optional `geometry` (`bodyTypography`, `controlHeights`, `rowHeights`, `tabHeight`), `surfacePatterns`, `primitiveGlobs`, and `designSystem` (`fixture`, `consumerRoots`, `generatedStylesheet`), plus optional `.mstarc` `[config] design_system_check` and dual-theme parity coverage for `geometry`.
+- Added **conditional `.agents/skills/design-system/SKILL.md` seeding** in `mstar harness init` (only when `DESIGN.md` or `design-system/` exists; backend/CLI repos receive zero files) and explicit **`mstar design-md init-skill [--project-dir <abs>] [--force]`** (symlink-safe, refreshes only the interior of an existing root `AGENTS.md` `mstar:repo-skills` marker block with project-local skills, never touches `CLAUDE.md`).
+- Added **four framework-agnostic `mstar lint --type design-md` hard checks**: bidirectional `DESIGN.md` <-> `fixture.json` sync (including `geometry` slots and explicit `unexpressed` counts), per-theme dangling CSS `var(--*)` / Tailwind `bg-(--*)` scanning with fail-safe self-cycle rejection, WCAG AA contrast (`>= 4.5:1` text, `>= 3.0:1` non-text/chart for sRGB hex and `oklch()`), and the single-source guard (`primitiveGlobs` full-repo hard reject plus `--diff-base` consumer ratchet with expiring `.design-system-allowlist.json` entries).
+- Added **`skills/mstar-design-md/references/enforcement-checks.md`** and minimal pointers in `mstar-design-md` / `mstar-design-system`.
+- **Active pre-edit knowledge recall & Direct-Contract Capture/Defer**: upgraded seeded `corpus-discovery` (`scaffold.ts`) to bounded pre-edit pitfall/spec recall (max 2 read-only lookups, zero CLI), added 1-line hooks in `mstar-prepare` and `mstar-coding-behavior` without raising `skill-budgets.manifest.json` ceilings, and removed retired `plan Done` / `store.db` references under `skills/mstar-knowledge/**`.
+- **Knowledge staleness advisory & unified `repo-skills` lint**: added non-blocking `compound.knowledge.stale` warnings for optional `sync_commit` + `affected_paths[]` in `mstar lint --type knowledge` / `compound`, extracted the shared `sync_commit` resolution/diff helper from `verification-cockpit.ts` (`mstar verify doctor` unchanged), and added `mstar lint --type repo-skills` checking structure, `sync_commit` drift, broken relative links, budget, non-blocking `retire-advisory`, and non-blocking `agents-index-drift`.
+- **Root `AGENTS.md` idempotent sync**: added `mstar harness sync-agents [--project-dir <abs>] [--apply]` (dry-run default) managing only the `<!-- mstar:repo-skills:start/end -->` block in repository-root `AGENTS.md` (distinct from `.agents/AGENTS.md`, symlink-safe, zero plugin skills, never touching `CLAUDE.md`).
+- **Managed host project `.agents/skills/` loaders**: verified `omp` native `agents` discovery, added the isolated `mstar-workspace` provider in `dsh` (keeping `mstar` at `includeDefaultRoots: false`), added symlink-safe collision-free workspace skill loading in `opencode-v2`, and updated `docs/specs/architecture/document-corpus.md` with isolated test evidence.
+- Extended **`mstar audit drift`** with `"skill"` as the 6th last-resort constraint-ladder carrier (after `remove | test | lint | runtime | prose`) and optional `--include-curated-knowledge` to emit `curatedCandidates[]` from `{KNOWLEDGE_DIR}` documents carrying `promote_candidate: true`.
+- Extended **`mstar skill-draft generate|promote`** with mutually exclusive `--from-drift [--key]`, `--from-issue`, and `--from-knowledge` structured inputs, `sync_commit`/`kind`/`covered_paths`/`source_refs` frontmatter, paired falsifier bullets in `## Evidence`, and idempotent marker-interior refresh of `AGENTS.md` `<!-- mstar:repo-skills:start/end -->` (repo-local `.agents/skills/*` only; never `CLAUDE.md`).
+- Added **`mstar view` skill-promotion preview & decision cards** projecting `{NOTES_DIR}/**/skill-drafts/<slug>/SKILL.md` with `Approve Promote` / `Keep as Knowledge` / `Dismiss` options backed by append-only `owner-decisions.md`.
+- Documented **OD-4** proactive skill-promotion checkpoints (`ask-first` default; opt-in `skill_promotion_delegated: owner-opted-in` with 6 deterministic gates) and **OD-004** proactive Anchor Bundle + `mstar-harness view serve` launch in `mstar-wish` and `orche`.
+
+- Version alignment with harness **7.0.0-rc.6**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.0.0-rc.6**.
+
 ## [7.0.0-rc.5] - 2026-12-29
 
 ### Added
