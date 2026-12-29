@@ -12,7 +12,7 @@ import {
   shouldShowBackToAll,
   sidebarVisibleWindow,
 } from "./state";
-import { hasPairedEvidence } from "./stage-evidence";
+import { evidenceCompareTitle, hasPairedEvidence } from "./stage-evidence";
 import { $, esc, fileBasename, iconSvg } from "./dom";
 import type { AppState, PacketDecisionStats, PacketItem, RootFilter } from "./types";
 
@@ -195,7 +195,7 @@ export function renderSidebar(state: AppState, activePacket: PacketItem | undefi
         `<div class="sb-sec-head"><span>${esc(dict.evidenceProcessGroup)}</span></div>
         <button type="button" class="tree-row${evSelected ? " is-selected" : ""}" data-open-evidence-compare="1">
           ${iconSvg("compare")}
-          <span class="tree-row-label">${esc(dict.compareTitle)}</span>
+          <span class="tree-row-label">${esc(evidenceCompareTitle(activePacket, state))}</span>
         </button>`,
       );
     }

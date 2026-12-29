@@ -6,7 +6,7 @@ type ParsedEvidenceCapture = {
   attempt?: string;
 };
 
-type PairedCaptures<C extends CaptureLike> = {
+export type PairedCaptures<C extends CaptureLike> = {
   scenario: string;
   prototype: C | null;
   prototypeAttempts: C[];
@@ -192,7 +192,7 @@ export function pairEvidenceCaptures<C extends CaptureLike>(
     }
   }
 
-  return scenarios.map((scenario) => {
+  const paired = scenarios.map((scenario) => {
     const rows = captures.filter((capture) => capture.scenario === scenario);
     const prototypeAttempts = sortAttempts(rows.filter((capture) => capture.checkpoint === "Prototype"));
     const prototype = pickAttempt(prototypeAttempts, lookupSelectedAttempt(selectedAttempts, "Prototype"));
@@ -214,4 +214,12 @@ export function pairEvidenceCaptures<C extends CaptureLike>(
       }),
     };
   });
+  return paired.sort((a, b) => pairPriority(a) - pairPriority(b));
+}
+
+function pairPriority(pair: PairedCaptures<CaptureLike>): number {
+  const hasCp = pair.checkpoints.some((entry) => entry.capture !== null);
+  if (pair.prototype !== null && hasCp) return 0;
+  if (pair.base !== null && hasCp) return 1;
+  return 2;
 }

@@ -1,8 +1,8 @@
 import type { ViewEvidenceSummary } from "../../engine/src/domains/view/types";
 import type { ClientViewFile } from "../../commands/src/view/decisions";
-import { captureAttemptKey, pairEvidenceCaptures, parseEvidenceCapturePath } from "./evidence";
+import { captureAttemptKey, pairEvidenceCaptures, parseEvidenceCapturePath, type PairedCaptures } from "./evidence";
 import { dictionaries, formatEvidenceEnum, type Locale } from "./locale";
-import { clampCurtainPosition } from "./prototype";
+import { buildSandboxUrl, clampCurtainPosition } from "./prototype";
 import { evidenceVerdictClass, isBundlePrototypeFile, sortPrototypesByRank } from "./state";
 import { $, esc, fileBasename } from "./dom";
 import type { AppState, EvidenceCapture, PacketItem } from "./types";
@@ -139,6 +139,95 @@ function renderShot(
   }<figcaption class="mono">${esc(label)}</figcaption></figure>`;
 }
 
+type EvidencePair = PairedCaptures<EvidenceCapture>;
+
+type EvidenceScenarioCategory = "prototype" | "base" | "single";
+
+function scenarioCategoryOfPair(pair: EvidencePair): EvidenceScenarioCategory {
+  const hasCp = pair.checkpoints.some((entry) => entry.capture !== null);
+  if (pair.prototype !== null && hasCp) return "prototype";
+  if (pair.base !== null && hasCp) return "base";
+  return "single";
+}
+
+/** Resolve the compare heading: Prototype vs CP whenever prototype captures exist. */
+export function evidenceCompareTitle(packet: PacketItem, state: AppState): string {
+  const dict = dictionaries[state.locale];
+  const hasPrototypeCapture = packet.files.some(
+    (f) => f.kind === "image" && toEvidenceCapture(packet, f)?.checkpoint === "Prototype",
+  );
+  return hasPrototypeCapture ? dict.compareTitlePrototype : dict.compareTitle;
+}
+
+function filterEvidencePairs(pairs: readonly EvidencePair[], state: AppState): EvidencePair[] {
+  const query = state.evidScenarioQuery.trim().toLowerCase();
+  return pairs.filter((pair) => {
+    if (state.evidScenarioCategory === "prototype" && scenarioCategoryOfPair(pair) !== "prototype") return false;
+    if (state.evidScenarioCategory === "base" && scenarioCategoryOfPair(pair) !== "base") return false;
+    if (query !== "" && !pair.scenario.toLowerCase().includes(query)) return false;
+    return true;
+  });
+}
+
+function renderScenarioSelectorHtml(
+  pairs: readonly EvidencePair[],
+  filtered: readonly EvidencePair[],
+  selectedScenario: string,
+  state: AppState,
+): string {
+  const dict = dictionaries[state.locale];
+  const hasPrototypeCategory = pairs.some((pair) => scenarioCategoryOfPair(pair) === "prototype");
+  const hasBaseCategory = pairs.some((pair) => scenarioCategoryOfPair(pair) === "base");
+  const showCategoryTabs = hasPrototypeCategory && hasBaseCategory;
+  const tabs = showCategoryTabs
+    ? `<div class="seg evid-category-bar" role="group">
+        ${(
+          [
+            ["all", dict.evidScenarioAll],
+            ["prototype", dict.evidScenarioPrototype],
+            ["base", dict.evidScenarioBase],
+          ] as const
+        )
+          .map(
+            ([value, label]) =>
+              `<button type="button" class="seg-btn" data-evid-scenario-cat="${value}" aria-pressed="${state.evidScenarioCategory === value}">${esc(label)}</button>`,
+          )
+          .join("")}
+      </div>`
+    : "";
+  const groups: Array<[EvidenceScenarioCategory, string]> = [
+    ["prototype", dict.evidScenarioPrototype],
+    ["base", dict.evidScenarioBase],
+    ["single", dict.evidScenarioSingle],
+  ];
+  const optionGroups = groups
+    .map(([category, label]) => {
+      const items = filtered.filter((pair) => scenarioCategoryOfPair(pair) === category);
+      if (items.length === 0) return "";
+      return `<optgroup label="${esc(label)}">${items
+        .map(
+          (pair) =>
+            `<option value="${esc(pair.scenario)}"${pair.scenario === selectedScenario ? " selected" : ""}>${esc(pair.scenario)}</option>`,
+        )
+        .join("")}</optgroup>`;
+    })
+    .join("");
+  const index = filtered.findIndex((pair) => pair.scenario === selectedScenario);
+  const countHtml =
+    filtered.length === 0
+      ? `<span class="evid-scenario-name">${esc(dict.evidScenarioNone)}</span>`
+      : `<button type="button" class="btn btn-sm evid-scenario-nav" data-evid-scenario-prev="1" aria-label="${esc(dict.evidScenarioPrev)}">&#8592;</button>
+        <select class="evid-selector-select" data-evid-scenario-select="1" aria-label="${esc(dict.evidScenarioSelectAria)}">${optionGroups}</select>
+        <button type="button" class="btn btn-sm evid-scenario-nav" data-evid-scenario-next="1" aria-label="${esc(dict.evidScenarioNext)}">&#8594;</button>
+        <span class="mono evid-selector-count">${index >= 0 ? index + 1 : 1} / ${filtered.length}</span>`;
+  return `<div class="evid-selector" data-evid-selector="1">${tabs}
+    <div class="evid-selector-row">
+      <input type="search" class="evid-selector-search" data-evid-scenario-search="1" value="${esc(state.evidScenarioQuery)}" placeholder="${esc(dict.evidScenarioSearch)}" aria-label="${esc(dict.evidScenarioSearch)}" />
+      ${countHtml}
+    </div>
+  </div>`;
+}
+
 export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): string {
   const dict = dictionaries[state.locale];
   const isFeatureAbsent = packet.evidence?.baseStatus === "feature-absent";
@@ -157,20 +246,22 @@ export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): 
     return `${metaBar}<section class="evid-panel evid-panel-greenfield" aria-label="${esc(dict.compareTitle)}">${renderGreenfieldCardHtml(packet, state.locale)}</section>`;
   }
 
+  const filteredPairs = filterEvidencePairs(pairs, state);
   const selectedScenario =
-    state.evidScenario && pairs.some((p) => p.scenario === state.evidScenario)
-      ? state.evidScenario
-      : pairs[0]!.scenario;
+    filteredPairs.find((p) => p.scenario === state.evidScenario)?.scenario ??
+    (filteredPairs.length > 0
+      ? filteredPairs[0]!.scenario
+      : (pairs.find((p) => p.scenario === state.evidScenario)?.scenario ?? pairs[0]!.scenario));
   const pair = pairs.find((p) => p.scenario === selectedScenario) ?? pairs[0]!;
   const isGreenfieldNoBase = isFeatureAbsent && pair.base === null;
   const hasCp = pair.checkpoints.length > 0;
   const hasMultiCp = pair.checkpoints.length >= 2;
 
   let defaultLeftSlot = pair.prototype !== null ? "Prototype" : "Base";
+  const capturedCps = pair.checkpoints.filter((e) => e.capture);
   let defaultRightCp =
-    pair.checkpoints.find((e) => e.capture)?.checkpoint ?? pair.checkpoints[0]?.checkpoint ?? "";
+    capturedCps[capturedCps.length - 1]?.checkpoint ?? pair.checkpoints[0]?.checkpoint ?? "";
   if (pair.prototype === null && isGreenfieldNoBase && hasMultiCp) {
-    const capturedCps = pair.checkpoints.filter((e) => e.capture);
     const firstCaptured = capturedCps[0]?.checkpoint ?? pair.checkpoints[0]!.checkpoint;
     const lastCaptured =
       capturedCps[capturedCps.length - 1]?.checkpoint ??
@@ -208,19 +299,17 @@ export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): 
   const rightCapture = cpEntry?.capture ?? null;
   const rightAttempts = cpEntry?.attempts ?? [];
   const mode = hasCp ? state.evidMode : "sbs";
+  const usePrototypeTitle = pairs.some((p) => p.prototype !== null) || leftSlot === "Prototype";
+  const compareTitle = usePrototypeTitle ? dict.compareTitlePrototype : dict.compareTitle;
+  const curtainDrag = compareTitle;
 
   const scenarioBar =
     pairs.length > 1
-      ? `<div class="seg evid-scenario-bar" role="group">${pairs
-          .map(
-            (p) =>
-              `<button type="button" class="seg-btn" data-evid-scenario="${esc(p.scenario)}" aria-pressed="${p.scenario === pair.scenario}">${esc(p.scenario)}</button>`,
-          )
-          .join("")}</div>`
+      ? renderScenarioSelectorHtml(pairs, filteredPairs, pair.scenario, state)
       : `<span class="mono evid-scenario-name">${esc(pair.scenario)}</span>`;
 
   const modeBar = hasCp
-    ? `<div class="seg evid-mode-bar" role="group" aria-label="${esc(dict.compareTitle)}">
+    ? `<div class="seg evid-mode-bar" role="group" aria-label="${esc(compareTitle)}">
         <button type="button" class="seg-btn" data-evid-mode="sbs" aria-pressed="${mode === "sbs"}">${esc(dict.sideBySide)}</button>
         <button type="button" class="seg-btn" data-evid-mode="curtain" aria-pressed="${mode === "curtain"}">${esc(dict.curtainMode)}</button>
       </div>`
@@ -285,9 +374,9 @@ export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): 
         <span class="curtain-tag curtain-tag-left mono">${esc(leftTag)}</span>
         <span class="curtain-tag curtain-tag-right mono">${esc(rightTag)}</span>
         <div class="curtain-divider"></div>
-        <button type="button" class="curtain-handle" data-curtain-handle="1" aria-label="${esc(dict.curtainDrag)}">⇆</button>
+        <button type="button" class="curtain-handle" data-curtain-handle="1" aria-label="${esc(curtainDrag)}">⇆</button>
       </div>
-      <div class="curtain-range-row"><span class="mono">${esc(leftTag)}</span><input type="range" min="0" max="100" step="1" value="${pct}" data-curtain-range="1" aria-label="${esc(dict.curtainDrag)}" /><span class="mono" data-curtain-readout="1">${Math.round(pct)}%</span><span class="mono">${esc(rightTag)}</span></div>
+      <div class="curtain-range-row"><span class="mono">${esc(leftTag)}</span><input type="range" min="0" max="100" step="1" value="${pct}" data-curtain-range="1" aria-label="${esc(curtainDrag)}" /><span class="mono" data-curtain-readout="1">${Math.round(pct)}%</span><span class="mono">${esc(rightTag)}</span></div>
     </div>`;
   } else {
     body = `<div class="evid-grid">${renderShot(packet, leftCapture, leftCaption, state.locale, "", leftMissingHtml)}${
@@ -295,8 +384,8 @@ export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): 
     }</div>`;
   }
 
-  return `${metaBar}<section class="evid-panel" data-evid-left-slot="${esc(leftSlot)}" data-evid-right-slot="${esc(selectedCp)}" aria-label="${esc(dict.compareTitle)}">
-    <div class="evid-panel-head"><strong>${esc(dict.compareTitle)}</strong>${scenarioBar}${modeBar}</div>
+  return `${metaBar}<section class="evid-panel" data-evid-left-slot="${esc(leftSlot)}" data-evid-right-slot="${esc(selectedCp)}" aria-label="${esc(compareTitle)}">
+    <div class="evid-panel-head"><strong>${esc(compareTitle)}</strong>${scenarioBar}${modeBar}</div>
     ${greenfieldBanner}${controlsRow}${body}</section>`;
 }
 
@@ -305,6 +394,17 @@ export function renderSingleImageHtml(packet: PacketItem, file: ClientViewFile):
   const src = fileContentUrl(packet, file.relPath);
   return `<div class="single-image-card"><div class="mono single-image-meta">${esc(file.relPath)}</div>
     <img src="${esc(src)}" alt="${esc(fileBasename(file.relPath))}" data-zoom-image="${esc(src)}" /></div>`;
+}
+
+/** Render a non-prototype report (visual-compare/index.html) inside a contained sandboxed iframe. */
+export function renderReportPane(packet: PacketItem, file: ClientViewFile): void {
+  const iframe = document.getElementById("report-frame") as HTMLIFrameElement | null;
+  if (!iframe) return;
+  const baseSrc = buildSandboxUrl(file.sandboxCapability, bundleRelative(packet, file.relPath));
+  const src = baseSrc && file.mtimeMs !== undefined ? `${baseSrc}?mtime=${file.mtimeMs}` : baseSrc;
+  if (src && iframe.getAttribute("src") !== src) iframe.setAttribute("src", src);
+  else if (!src) iframe.removeAttribute("src");
+  iframe.title = file.relPath;
 }
 
 export function renderEvidencePane(packet: PacketItem, state: AppState, singleImage?: ClientViewFile): void {

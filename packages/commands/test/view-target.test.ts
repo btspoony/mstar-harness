@@ -177,6 +177,29 @@ describe("view target selector filtering", () => {
     }
   });
 
+  test("--file visual-compare/index.html and nested cp visual-compare resolve as report initial files", () => {
+    const harnessDir = makeHarness();
+    writeFile(harnessDir, "evidence/ev-visual/digest.md", "# Digest\n");
+    writeFile(harnessDir, "evidence/ev-visual/visual-compare/index.html", "<!doctype html><html><body>compare</body></html>\n");
+    writeFile(harnessDir, "evidence/ev-visual/cp-2/cp2-a4/visual-compare/index.html", "<!doctype html><html><body>cp compare</body></html>\n");
+    writeFile(harnessDir, "evidence/ev-visual/prototypes/p1.html", "<!doctype html><html><body>p1</body></html>\n");
+    const roots = resolveViewRoots(harnessDir);
+    const catalog = buildPacketCatalog(roots, "synthetic-target-secret");
+
+    for (const file of ["visual-compare/index.html", "cp-2/cp2-a4/visual-compare/index.html"]) {
+      const selected = selectViewTarget(catalog, "evidence:ev-visual", { roots, file });
+      expect(selected.ok).toBe(true);
+      if (!selected.ok) throw new Error(`expected visual-compare ${file} to resolve`);
+      expect(selected.initialFile).toBe(`ev-visual/${file}`);
+      const packet = selected.packets[0]!;
+      const report = packet.files.find((entry) => entry.relPath === `ev-visual/${file}`);
+      expect(report?.kind).toBe("report");
+      expect(typeof report?.sandboxCapability).toBe("string");
+      const prototypeFiles = packet.files.filter((entry) => entry.kind === "prototype");
+      expect(prototypeFiles.map((entry) => entry.relPath)).toEqual(["ev-visual/prototypes/p1.html"]);
+    }
+  });
+
   test("explicit --file overrides derived target file and normalizes packet-relative or root-relative paths", () => {
     const harnessDir = makeHarness();
     writeFile(harnessDir, "notes/2026-12-23/alpha/prototypes/p2.html", "<!doctype html><html><body>p2</body></html>\n");

@@ -496,6 +496,7 @@ export type PaneVisibility = {
   proto: boolean;
   markdown: boolean;
   evidence: boolean;
+  report: boolean;
   history: boolean;
   refusal: boolean;
   issues: boolean;
@@ -513,6 +514,7 @@ export function resolvePaneVisibility(input: {
     proto: false,
     markdown: false,
     evidence: false,
+    report: false,
     history: false,
     refusal: false,
     issues: false,
@@ -526,7 +528,9 @@ export function resolvePaneVisibility(input: {
       ? "markdown"
       : input.stageView === "evidence"
         ? "evidence"
-        : input.stageView === "history"
+        : input.stageView === "report"
+          ? "report"
+          : input.stageView === "history"
           ? "history"
           : input.stageView === "refusal"
             ? "refusal"

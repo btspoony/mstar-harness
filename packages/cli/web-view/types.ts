@@ -77,7 +77,9 @@ export type SplitLayout = "single-p1" | "single-p2" | "doc-p1" | "doc-p2" | "com
 
 type DockMode = "wide" | "bottom";
 
-type StageViewMode = "proto" | "markdown" | "evidence" | "history" | "refusal";
+type StageViewMode = "proto" | "markdown" | "evidence" | "report" | "history" | "refusal";
+
+export type EvidenceScenarioCategory = "all" | "prototype" | "base";
 
 export type PinAnchor = {
   id: string;
@@ -214,6 +216,8 @@ export type AppState = {
   evidAttempts: Map<string, string>;
   curtainPct: number;
   evidScenario: string | null;
+  evidScenarioQuery: string;
+  evidScenarioCategory: EvidenceScenarioCategory;
   sseDirty: boolean;
   sseConnected: boolean;
   sseDisconnectedOnce: boolean;

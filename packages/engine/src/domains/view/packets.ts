@@ -57,7 +57,7 @@ function mtimeOf(path: string): number {
 
 function kindFor(relPath: string): ViewFileKind | null {
   if (relPath.toLowerCase().endsWith(".json")) return null;
-  if (/(?:^|\/)visual-compare\/index\.html?$/i.test(relPath)) return null;
+  if (/(?:^|\/)visual-compare\/index\.html?$/i.test(relPath)) return "report";
   if (MARKDOWN_EXT.test(relPath)) return "markdown";
   if (IMAGE_EXT.test(relPath)) return "image";
   if (/\.html?$/i.test(relPath)) return "prototype";

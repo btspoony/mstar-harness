@@ -16,6 +16,7 @@ import {
   resolveViewRoots,
   type AppendOwnerDecisionInput,
   type OwnerDecisionRecord,
+  isBundlePrototypeFile,
   type ViewFile,
   type ViewPacket,
   type ViewPendingDecision,
@@ -250,14 +251,20 @@ describe("resolveViewRoots", () => {
 });
 
 describe("buildPacketIndex", () => {
-  test("excludes generated visual-compare index.html from packet files", () => {
+  test("indexes visual-compare reports as non-prototype report files", () => {
     const harnessDir = makeHarness();
     writeEvidence(harnessDir, "wf-visual", { verification_surface: "visual" });
     writeFixture(harnessDir, "evidence/wf-visual/visual-compare/index.html", "<!doctype html>");
+    writeFixture(harnessDir, "evidence/wf-visual/cp-2/cp2-a4/visual-compare/index.html", "<!doctype html>");
     writeFixture(harnessDir, "evidence/wf-visual/prototypes/p1.html", "<!doctype html>");
     const packet = buildPacketIndex(resolveViewRoots(harnessDir)).find((entry) => entry.root === "evidence");
-    expect(packet?.files.some((file) => file.relPath.includes("visual-compare"))).toBe(false);
-    expect(packet?.files.find((file) => file.relPath.endsWith("prototypes/p1.html"))?.kind).toBe("prototype");
+    const files = new Map(packet?.files.map((file) => [file.relPath, file]));
+    expect(files.get("visual-compare/index.html")?.kind).toBe("report");
+    expect(files.get("cp-2/cp2-a4/visual-compare/index.html")?.kind).toBe("report");
+    expect(files.get("prototypes/p1.html")?.kind).toBe("prototype");
+    expect(
+      isBundlePrototypeFile("wf-visual", { relPath: "wf-visual/visual-compare/index.html", kind: "report" }),
+    ).toBe(false);
   });
 
   test("assembles the notes anchor packet by convention and hides raw JSON files", () => {
