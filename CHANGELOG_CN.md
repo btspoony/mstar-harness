@@ -6,6 +6,36 @@
 
 ## [Unreleased]
 
+## [7.0.0-rc.6] - 2026-12-29
+
+### Added
+
+- 扩展 **`DESIGN.md` frontmatter schema**：新增可选 `geometry`（`bodyTypography`、`controlHeights`、`rowHeights`、`tabHeight`）、`surfacePatterns`、`primitiveGlobs` 与 `designSystem`（`fixture`、`consumerRoots`、`generatedStylesheet`），以及 `.mstarc` `[config] design_system_check`；双主题对称校验同步覆盖 `geometry`。
+- 新增 **`.agents/skills/design-system/SKILL.md` 条件播种**（`mstar harness init` 仅在存在 `DESIGN.md` 或 `design-system/` 时播种，纯后端/CLI 仓库零写入）与显式 **`mstar design-md init-skill [--project-dir <abs>] [--force]`**（拒绝 symlink，仅在根 `AGENTS.md` 已存在 `mstar:repo-skills` 标记时刷新块内项目本地技能，绝不动 `CLAUDE.md`）。
+- 新增 **4 项框架无关 `mstar lint --type design-md` 硬检查**：`DESIGN.md` ↔ `fixture.json` 双向同步（含 `geometry` 槽位与显式 `unexpressed` 计数）、分主题悬空 CSS `var(--*)` / Tailwind `bg-(--*)` 扫描及自引用环拒绝、WCAG AA 对比度（sRGB hex 与 `oklch()`，文本 `>= 4.5:1` / 非文本与图表 `>= 3.0:1`）、以及单源守卫（`primitiveGlobs` 全仓硬拒 + 消费页默认 `--diff-base` 增量棘轮 + 会过期的 `.design-system-allowlist.json` 豁免）。
+- 新增 **`skills/mstar-design-md/references/enforcement-checks.md`** 并在 `mstar-design-md` / `mstar-design-system` 补齐最小索引。
+- 要求 **`prototyper`** 与视觉交付规范在存在 `DESIGN.md`/`fixture.json` 时注入 resolved tokens 作为 `:root`，对有意变更在原型顶部声明结构化 `Token & Pattern Delta` 表，并按 `CP1` DS-First（通过 `mstar design-md init-skill` 刷新 `.agents/skills/design-system/SKILL.md`）→ `CP2` Consumer Purge 分阶段交付。
+- 在盲包输出与视觉评估/交付规范中新增标准 **`## Live Feature Invariants (Preserve Over Mock Data)`** 段（拆分 `R-STYLE` 与 `R-FUNC`，`mstar verify packet --live-invariants` 追加到 plan 段落之后），同时修复 `extractLevel2SectionRaw` 以匹配带括号后缀的二级标题（如 `## Goal Contract (r1)`）。
+- 补充 **`design-metrics.json`** 采集规范与格式示例（优先 `ego-browser`，回退强制 `close`）、严格类型校验、混合门禁（水平溢出、缺失或零透明度的声明卡片边框、控件高度 `> ±2px` 触发 `verify.design-metrics-failed` 硬拒，其余数值高亮进盲审），并在 `visual-compare/index.html` 中嵌入 Geometry & Token Diff 几何差值表。
+- **编辑前主动知识检索与 Direct-Contract Capture/Defer**：升级播种的 `corpus-discovery`（`scaffold.ts`）为有界编辑前踩坑/规约检索（最多 2 次只读查询、零 CLI），在 `mstar-prepare` 与 `mstar-coding-behavior` 补 1 行轻钩子且保持 `skill-budgets.manifest.json` 上限不变，并清理 `skills/mstar-knowledge/**` 中退役的 `plan Done` / `store.db` 引用。
+- **Knowledge 陈旧提示与统一 `repo-skills` 体检**：在 `mstar lint --type knowledge` / `compound` 中支持可选 `sync_commit` + `affected_paths[]` 非阻塞陈旧告警；从 `verification-cockpit.ts` 抽离共享 `sync_commit` 解析/diff helper（保持 `mstar verify doctor` 回归通过）；新增 `mstar lint --type repo-skills` 覆盖结构、`sync_commit`、相对死链、单文件预算、非阻塞 `retire-advisory` 与 `agents-index-drift`。
+- **根 `AGENTS.md` 幂等同步**：新增 `mstar harness sync-agents [--project-dir <abs>] [--apply]`（默认 dry-run），仅维护根 `AGENTS.md` 的 `<!-- mstar:repo-skills:start/end -->` 标记块（明确区分于 `.agents/AGENTS.md`，拒绝 symlink，零插件技能，绝不动 `CLAUDE.md`）。
+- **受管宿主项目 `.agents/skills/` 加载**：实测确认 `omp` 原生 `agents` 发现能力；在 `dsh` 新增独立 `mstar-workspace` provider（保持 `mstar` `includeDefaultRoots: false` 严格隔离）；在 `opencode-v2` 新增防 symlink、防碰撞的工作区技能加载；并按隔离测试结果诚实更新 `docs/specs/architecture/document-corpus.md`。
+- 扩展 **`mstar audit drift`**：新增 `"skill"` 作为第 6 末位载体（严格位于 `remove | test | lint | runtime | prose` 之后），并新增可选 `--include-curated-knowledge` 扫描 `{KNOWLEDGE_DIR}` 中 `promote_candidate: true` 文档输出独立 `curatedCandidates[]`。
+- 扩展 **`mstar skill-draft generate|promote`**：新增互斥输入 `--from-drift [--key]`、`--from-issue`、`--from-knowledge`，输出 `sync_commit`/`kind`/`covered_paths`/`source_refs` 与 `## Evidence` paired falsifier 骨架；`promote` 成功后仅幂等刷新 `AGENTS.md` 中已有的 `<!-- mstar:repo-skills:start/end -->` 标记块（仅项目 `.agents/skills/*`，零插件技能，不动 `CLAUDE.md`）。
+- 新增 **`mstar view` 技能晋升预览与决策卡片**：识别 `{NOTES_DIR}/**/skill-drafts/<slug>/SKILL.md`，提供 `Approve Promote` / `Keep as Knowledge` / `Dismiss` 选项并复用 append-only `owner-decisions.md`。
+- 更新 **OD-4** 主动晋升发起契约（默认 `ask-first`；显式授权 `skill_promotion_delegated: owner-opted-in` + 6 项确定性门禁）与 **OD-004**（`mstar-wish` / `orche` 主动落 Anchor Bundle 并启动 `mstar-harness view serve`）。
+
+### Changed
+
+- **`mstar-verification` 硬阻断红线、反橡皮图章与无 shell Verifier 处理**：在 `skills/mstar-verification/references/shared/evidence-contract.md` § Hard blockers 收拢权威硬阻断清单（`SKILL.md` 与 `references/evaluation/methodology.md` 仅引用不重复，零上调 `skill-budgets.manifest.json` 上限）：当提供的证据暴露未声明运行时/`peerDependencies`/lockfile 违规、未测核心入口接线、缺少多事件序列与负向 no-op 对照的单事件 happy-path 测试、或无当前需求的投机性 wrapper/死字段/仅测试用开关时，严禁给出 `on-track`/`match`（或 `PASS-WITH-NOTES`/`PASS`），须输出 `impl-drift`/`mismatch`/`evidence-missing`（盲审包不含的纯 diff 检查交由 producer/coordinator）；要求 verifier 先将原始需求/issue（或已确认 Goal Contract）与声明的 `non-goals` 交叉核对；无 shell 工具的只读 verifier 严守只读边界（不派发、不跑测试/构建），将未跑的构建/测试/运行声明标为 `missing`/未验证限制并退回 coordinator。
+- **`mstar-coding-behavior` + `mstar-harness-core` 已落盘历史数据与内部 Clean Cut 边界**：同步更新 `skills/mstar-coding-behavior/SKILL.md` 与 `skills/mstar-harness-core/references/execution-contract.md`，统一区分内部/未发布代码路径、兼容 shim 与退役 CLI/引擎契约（Clean Cut：同变更删除）和已落盘用户数据/历史会话日志（默认保留向后读取兼容性，除非需求明确退役读取）。
+- **零冗余抽象与真实 E2E 黑盒契约锚点**：在 `skills/mstar-coding-behavior/references/evidence-selection.md` 收拢权威状态→输出黑盒契约（`skills/mstar-coding-behavior/SKILL.md` 与 `skills/mstar-prepare/SKILL.md` 仅引用，零上调预算上限），禁止为单一调用点引入新 wrapper 模块、单选项 wrapper bag 或仅测试用生产开关/覆盖，并要求任何桥接宿主/状态变更到可见 UI/CLI/transcript 输出的功能至少具备一条真实黑盒契约，覆盖真实入口接线 + 真实 store/state 流 → 可观测输出，并包含多事件序列、负向 no-op 对照与持久化/恢复正负对照。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.0.0-rc.6**。
+
 ## [7.0.0-rc.5] - 2026-12-29
 
 ### Added
