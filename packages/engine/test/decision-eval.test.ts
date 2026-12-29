@@ -363,4 +363,128 @@ describe("decision-eval engine", () => {
     expect(scored.armB.overall.rate).toBe(1);
     expect(scored.l1Eligible).toBe(false);
   });
+
+  test("init refuses symlinked parent dirs and preserves packets/ when sealed destination is a directory", () => {
+    const root = tempDir();
+    const realParent = path.join(root, "real-evals");
+    mkdirSync(realParent, { recursive: true });
+    const symlinkParent = path.join(root, "evals");
+    symlinkSync(realParent, symlinkParent);
+    expect(() => initDecisionEval({ evalDir: path.join(symlinkParent, "decisions") })).toThrow(DecisionEvalError);
+    try {
+      initDecisionEval({ evalDir: path.join(symlinkParent, "decisions") });
+    } catch (error) {
+      expect((error as DecisionEvalError).code).toBe("audit.decision-eval.symlink-refused");
+    }
+
+    const evalDir = path.join(root, "split-guard");
+    initDecisionEval({ evalDir });
+    const originalPackets = readFileSync(path.join(evalDir, "packets", "cases.json"), "utf8");
+    const gtPath = path.join(evalDir, "sealed", "ground-truth.json");
+    rmSync(gtPath);
+    mkdirSync(gtPath);
+    expect(() => initDecisionEval({ evalDir, force: true })).toThrow(DecisionEvalError);
+    expect(readFileSync(path.join(evalDir, "packets", "cases.json"), "utf8")).toBe(originalPackets);
+  });
+
+  test("lint catches option id hints, unexpected extra fields, and unrounded length ratio overflows", () => {
+    const evalDir = path.join(tempDir(), "extra-hints");
+    mkdirSync(path.join(evalDir, "packets"), { recursive: true });
+    mkdirSync(path.join(evalDir, "sealed"), { recursive: true });
+    writeFileSync(
+      path.join(evalDir, "packets", "cases.json"),
+      JSON.stringify({
+        schema: DECISION_EVAL_PUBLIC_SCHEMA,
+        cases: [
+          {
+            id: "H01",
+            category: "tradeoff",
+            bucket: "discriminating",
+            situation: "Neutral context.",
+            hint: "See docs/adr/example",
+            options: [
+              { id: "A (Recommended)", text: "x".repeat(120) },
+              { id: "B", text: "x".repeat(97) },
+              { id: "C", text: "x".repeat(96) },
+            ],
+          },
+          {
+            id: "H02",
+            category: "tradeoff",
+            bucket: "discriminating",
+            situation: "Neutral context.",
+            options: [
+              { id: "A", text: "x".repeat(98) },
+              { id: "B", text: "x".repeat(115) },
+              { id: "C", text: "x".repeat(87) },
+            ],
+          },
+          {
+            id: "H03",
+            category: "tradeoff",
+            bucket: "regression",
+            situation: "Neutral context.",
+            options: [
+              { id: "A", text: "x".repeat(98) },
+              { id: "B", text: "x".repeat(87) },
+              { id: "C", text: "x".repeat(115) },
+            ],
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      path.join(evalDir, "sealed", "ground-truth.json"),
+      JSON.stringify({
+        schema: DECISION_EVAL_GROUND_TRUTH_SCHEMA,
+        records: [
+          makeTruth("H01", "A (Recommended)"),
+          makeTruth("H02", "B"),
+          makeTruth("H03", "C", "adr"),
+        ],
+      }),
+    );
+    const lint = lintDecisionEval({ evalDir });
+    expect(lint.ok).toBe(false);
+    expect(lint.violations.some((v) => v.code === "decision-eval.unexpected-field" && v.rule === "hint")).toBe(true);
+    expect(lint.violations.some((v) => v.code === "decision-eval.leakage" && v.rule === "adr-path")).toBe(true);
+    expect(lint.violations.some((v) => v.code === "decision-eval.leakage" && v.rule === "recommended-tag")).toBe(true);
+    expect(lint.violations.some((v) => v.code === "decision-eval.length-skew" && v.rule === "meanTrueLenRatio")).toBe(true);
+  });
+
+  test("score refuses under-specified drafts and impossible true_option values", () => {
+    const root = tempDir();
+    const draftDir = path.join(root, "draft-score");
+    const draftCases = [makeCase("U01", "discriminating"), makeCase("U02", "discriminating")];
+    const draftTruth: DecisionEvalGroundTruthRecord[] = [
+      { ...makeTruth("U01", "A"), baseline_status: "under-specified" },
+      makeTruth("U02", "B"),
+    ];
+    writeCohort(draftDir, draftCases, draftTruth);
+    const predDraft = writePredictions(path.join(root, "pred-draft.json"), "arm-b", [
+      { id: "U01", choice: "A" }, { id: "U02", choice: "B" },
+    ]);
+    try {
+      scoreDecisionEval({ evalDir: draftDir, armBFile: predDraft });
+      throw new Error("expected cohort-invalid for under-specified draft");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DecisionEvalError);
+      expect((error as DecisionEvalError).code).toBe("audit.decision-eval.cohort-invalid");
+    }
+
+    const badOptDir = path.join(root, "bad-opt-score");
+    writeCohort(
+      badOptDir,
+      [makeCase("M01", "discriminating")],
+      [{ ...makeTruth("M01", "A"), true_option: "D" }],
+    );
+    const predBad = writePredictions(path.join(root, "pred-bad.json"), "arm-b", [{ id: "M01", choice: "D" }]);
+    try {
+      scoreDecisionEval({ evalDir: badOptDir, armBFile: predBad });
+      throw new Error("expected cohort-invalid for impossible true_option");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DecisionEvalError);
+      expect((error as DecisionEvalError).code).toBe("audit.decision-eval.cohort-invalid");
+    }
+  });
 });

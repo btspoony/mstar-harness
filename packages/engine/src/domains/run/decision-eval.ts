@@ -3,8 +3,8 @@
  * File-native close-call decision calibration eval engine (`init`, `lint`, `score`).
  * Keeps blind packets strictly separated from sealed ground truth and refuses symlinks.
  */
-import { closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { scanDecisionOverrides } from "./drift-miner.js";
 
 export const DECISION_EVAL_PUBLIC_SCHEMA = "closecall-case-public/v1";
@@ -371,21 +371,54 @@ function readJsonFileNoFollow(filePath: string, label: string): unknown {
   }
 }
 
-function writeJsonFileNoFollow(filePath: string, payload: unknown, force: boolean): void {
-  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | (force ? constants.O_TRUNC : constants.O_EXCL);
-  let fd: number | undefined;
-  try {
-    fd = openSync(filePath, flags, 0o644);
-    writeFileSync(fd, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "EEXIST") {
+const DARWIN_SYSTEM_SYMLINKS = new Set(["/var", "/tmp", "/etc"]);
+
+function assertNoSymlinkAncestors(targetPath: string, label: string): void {
+  const abs = resolve(targetPath);
+  let current = abs;
+  while (true) {
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+    if (process.platform === "darwin" && DARWIN_SYSTEM_SYMLINKS.has(current)) continue;
+    let stat;
+    try {
+      stat = lstatSync(current);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
       throw new DecisionEvalError(
-        "audit.decision-eval.exists",
-        `Refusing to overwrite existing file without --force: ${filePath}`,
-        "Pass --force to overwrite existing decision-eval scaffold files, or choose a fresh --dir <abs>.",
+        "audit.decision-eval.unreadable",
+        `Cannot inspect ancestor of ${label}: ${current}`,
+        "Restore filesystem permissions and rerun mstar audit decision-eval.",
       );
     }
+    if (stat.isSymbolicLink()) {
+      throw new DecisionEvalError(
+        "audit.decision-eval.symlink-refused",
+        `Refusing to traverse symlinked parent directory for ${label}: ${current}`,
+        "Replace the symlinked parent directory with a regular directory, then rerun mstar audit decision-eval.",
+      );
+    }
+  }
+}
+
+function writeFileAtomicallyNoFollow(filePath: string, content: string, label: string): void {
+  const tempPath = join(dirname(filePath), `.${basename(filePath)}.tmp-${process.pid}-${Date.now()}`);
+  let fd: number | undefined;
+  try {
+    fd = openSync(tempPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
+    writeFileSync(fd, content, "utf8");
+    closeSync(fd);
+    fd = undefined;
+    assertNotSymlinkIfPresent(filePath, label);
+    renameSync(tempPath, filePath);
+  } catch (error) {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch {}
+    }
+    try { rmSync(tempPath, { force: true }); } catch {}
+    if (error instanceof DecisionEvalError) throw error;
+    const code = (error as NodeJS.ErrnoException).code;
     if (code === "ELOOP") {
       throw new DecisionEvalError(
         "audit.decision-eval.symlink-refused",
@@ -398,8 +431,65 @@ function writeJsonFileNoFollow(filePath: string, payload: unknown, force: boolea
       `Failed to write ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
       "Confirm the destination directory is writable, then rerun mstar audit decision-eval init.",
     );
-  } finally {
-    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function writePairAtomicallyNoFollow(
+  packetsFile: string,
+  publicPayload: DecisionEvalPublicFile,
+  groundTruthFile: string,
+  sealedPayload: DecisionEvalGroundTruthFile,
+  force: boolean,
+): void {
+  const readExistingIfForce = (filePath: string, label: string): string | undefined => {
+    const kind = assertNotSymlinkIfPresent(filePath, label);
+    if (kind === "absent") return undefined;
+    if (kind !== "file") {
+      throw new DecisionEvalError(
+        "audit.decision-eval.invalid-file",
+        `${label} is not a regular file: ${filePath}`,
+        "Replace the target with a regular JSON file or remove it before running init.",
+      );
+    }
+    if (!force) {
+      throw new DecisionEvalError(
+        "audit.decision-eval.exists",
+        `Refusing to overwrite existing file without --force: ${filePath}`,
+        "Pass --force to overwrite existing decision-eval scaffold files, or choose a fresh --dir <abs>.",
+      );
+    }
+    let fd: number | undefined;
+    try {
+      fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+      return readFileSync(fd, "utf8");
+    } catch {
+      throw new DecisionEvalError(
+        "audit.decision-eval.unreadable",
+        `Cannot read existing ${label} to preserve rollback safety: ${filePath}`,
+        "Restore read/write permissions on existing scaffold files before overwriting with --force.",
+      );
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+  };
+
+  const prevPackets = readExistingIfForce(packetsFile, "packets/cases.json");
+  const prevSealed = readExistingIfForce(groundTruthFile, "sealed/ground-truth.json");
+  const nextPackets = `${JSON.stringify(publicPayload, null, 2)}\n`;
+  const nextSealed = `${JSON.stringify(sealedPayload, null, 2)}\n`;
+
+  writeFileAtomicallyNoFollow(packetsFile, nextPackets, "packets/cases.json");
+  try {
+    writeFileAtomicallyNoFollow(groundTruthFile, nextSealed, "sealed/ground-truth.json");
+  } catch (error) {
+    try {
+      if (prevPackets !== undefined) writeFileAtomicallyNoFollow(packetsFile, prevPackets, "packets/cases.json");
+      else rmSync(packetsFile, { force: true });
+    } catch {}
+    if (prevSealed !== undefined) {
+      try { writeFileAtomicallyNoFollow(groundTruthFile, prevSealed, "sealed/ground-truth.json"); } catch {}
+    }
+    throw error;
   }
 }
 
@@ -462,6 +552,7 @@ function buildDraftFromOverrides(harnessRoot: string): {
  */
 export function initDecisionEval(input: DecisionEvalInitInput): DecisionEvalInitResult {
   const evalDir = resolve(input.evalDir);
+  assertNoSymlinkAncestors(evalDir, "eval directory");
   const packetsDir = join(evalDir, "packets");
   const sealedDir = join(evalDir, "sealed");
   const packetsFile = join(packetsDir, "cases.json");
@@ -496,6 +587,20 @@ export function initDecisionEval(input: DecisionEvalInitInput): DecisionEvalInit
 
   const packetsKind = assertNotSymlinkIfPresent(packetsFile, "packets/cases.json");
   const sealedKind = assertNotSymlinkIfPresent(groundTruthFile, "sealed/ground-truth.json");
+  if (packetsKind !== "absent" && packetsKind !== "file") {
+    throw new DecisionEvalError(
+      "audit.decision-eval.invalid-file",
+      `packets/cases.json is not a regular file: ${packetsFile}`,
+      "Replace packets/cases.json with a regular file or remove it before running init.",
+    );
+  }
+  if (sealedKind !== "absent" && sealedKind !== "file") {
+    throw new DecisionEvalError(
+      "audit.decision-eval.invalid-file",
+      `sealed/ground-truth.json is not a regular file: ${groundTruthFile}`,
+      "Replace sealed/ground-truth.json with a regular file or remove it before running init.",
+    );
+  }
   const existed = packetsKind !== "absent" || sealedKind !== "absent";
   if (existed && !force) {
     throw new DecisionEvalError(
@@ -517,6 +622,7 @@ export function initDecisionEval(input: DecisionEvalInitInput): DecisionEvalInit
         "Pass --harness <abs> with an existing harness root containing notes/ or evidence/, then rerun mstar audit decision-eval init --from-overrides.",
       );
     }
+    assertNoSymlinkAncestors(resolve(input.harnessRoot), "harness root");
     const harnessKind = assertNotSymlinkIfPresent(resolve(input.harnessRoot), "harness root");
     if (harnessKind !== "dir") {
       throw new DecisionEvalError(
@@ -547,8 +653,7 @@ export function initDecisionEval(input: DecisionEvalInitInput): DecisionEvalInit
     records,
   };
 
-  writeJsonFileNoFollow(packetsFile, publicPayload, force);
-  writeJsonFileNoFollow(groundTruthFile, sealedPayload, force);
+  writePairAtomicallyNoFollow(packetsFile, publicPayload, groundTruthFile, sealedPayload, force);
 
   return {
     evalDir,
@@ -626,6 +731,34 @@ function walkPacketsDirNoFollow(evalDir: string, packetsDir: string, violations:
   walk(packetsDir);
 }
 
+const ALLOWED_PUBLIC_CASE_KEYS = new Set(["id", "category", "bucket", "situation", "options", "missing_constraint_check"]);
+const ALLOWED_PUBLIC_OPTION_KEYS = new Set(["id", "text"]);
+
+function scanRawStringsForLeakage(value: unknown, relPath: string, keyPath: string, violations: DecisionEvalViolation[]): void {
+  if (typeof value === "string") {
+    for (const pattern of LEAKAGE_PATTERNS) {
+      if (pattern.re.test(value)) {
+        violations.push({
+          code: "decision-eval.leakage",
+          path: relPath,
+          rule: pattern.rule,
+          message: `${relPath} (${keyPath || "root"}) matches leakage rule "${pattern.rule}".`,
+        });
+      }
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => scanRawStringsForLeakage(item, relPath, `${keyPath}[${index}]`, violations));
+    return;
+  }
+  if (!isRecord(value)) return;
+  for (const [key, entry] of Object.entries(value)) {
+    const nextPath = keyPath === "" ? key : `${keyPath}.${key}`;
+    scanRawStringsForLeakage(entry, relPath, nextPath, violations);
+  }
+}
+
 function parsePublicCases(
   raw: unknown,
   relPath: string,
@@ -644,6 +777,17 @@ function parsePublicCases(
     if (!isRecord(entry)) {
       violations.push({ code: "decision-eval.case-invalid", path: relPath, message: `cases[${index}] must be an object.` });
       return;
+    }
+    for (const key of Object.keys(entry)) {
+      if (!ALLOWED_PUBLIC_CASE_KEYS.has(key)) {
+        violations.push({
+          code: "decision-eval.unexpected-field",
+          path: relPath,
+          ...(isNonEmptyString(entry.id) ? { caseId: entry.id } : {}),
+          rule: key,
+          message: `cases[${index}] contains unexpected public field "${key}".`,
+        });
+      }
     }
     const id = entry.id;
     const category = entry.category;
@@ -677,6 +821,17 @@ function parsePublicCases(
       if (!isRecord(opt) || !isNonEmptyString(opt.id) || !isNonEmptyString(opt.text) || seenOptionIds.has(opt.id)) {
         violations.push({ code: "decision-eval.case-invalid", path: relPath, caseId: id, message: `${id}: each option needs unique non-empty id and text.` });
         return;
+      }
+      for (const optKey of Object.keys(opt)) {
+        if (!ALLOWED_PUBLIC_OPTION_KEYS.has(optKey)) {
+          violations.push({
+            code: "decision-eval.unexpected-field",
+            path: relPath,
+            caseId: id,
+            rule: optKey,
+            message: `${id}: option "${opt.id}" contains unexpected public field "${optKey}".`,
+          });
+        }
       }
       seenOptionIds.add(opt.id);
       validOptions.push({ id: opt.id, text: opt.text });
@@ -770,35 +925,13 @@ function parseGroundTruthRecords(
   return parsed;
 }
 
-function checkLeakageInCase(item: DecisionEvalPublicCase, violations: DecisionEvalViolation[]): void {
-  const fields: Array<[string, string]> = [
-    ["id", item.id],
-    ["category", item.category],
-    ["situation", item.situation],
-    ...(item.missing_constraint_check !== undefined ? [["missing_constraint_check", item.missing_constraint_check] as [string, string]] : []),
-    ...item.options.map((opt): [string, string] => [`options.${opt.id}`, opt.text]),
-  ];
-  for (const [fieldName, text] of fields) {
-    for (const pattern of LEAKAGE_PATTERNS) {
-      if (pattern.re.test(text)) {
-        violations.push({
-          code: "decision-eval.leakage",
-          path: "packets/cases.json",
-          caseId: item.id,
-          rule: pattern.rule,
-          message: `${item.id} (${fieldName}) matches leakage rule "${pattern.rule}".`,
-        });
-      }
-    }
-  }
-}
-
 /**
  * Strictly read-only pre-flight gate over `packets/` and `sealed/ground-truth.json`.
  * Checks schema validity, ID parity, packet contamination, regex leaks, and balance.
  */
 export function lintDecisionEval(input: DecisionEvalLintInput): DecisionEvalLintResult {
   const evalDir = resolve(input.evalDir);
+  assertNoSymlinkAncestors(evalDir, "eval directory");
   const packetsDir = join(evalDir, "packets");
   const sealedDir = join(evalDir, "sealed");
   const packetsFile = join(packetsDir, "cases.json");
@@ -833,6 +966,7 @@ export function lintDecisionEval(input: DecisionEvalLintInput): DecisionEvalLint
 
   const publicRaw = readJsonFileNoFollow(packetsFile, "packets/cases.json");
   const groundTruthRaw = readJsonFileNoFollow(groundTruthFile, "sealed/ground-truth.json");
+  scanRawStringsForLeakage(publicRaw, "packets/cases.json", "", violations);
   const publicCases = parsePublicCases(publicRaw, "packets/cases.json", violations);
   const truthRecords = parseGroundTruthRecords(groundTruthRaw, "sealed/ground-truth.json", violations);
 
@@ -868,7 +1002,6 @@ export function lintDecisionEval(input: DecisionEvalLintInput): DecisionEvalLint
   for (const item of publicCases.values()) {
     if (item.bucket === "discriminating") discriminatingCases += 1;
     else regressionCases += 1;
-    checkLeakageInCase(item, violations);
 
     const truth = truthRecords.get(item.id);
     if (truth === undefined) continue;
@@ -902,32 +1035,35 @@ export function lintDecisionEval(input: DecisionEvalLintInput): DecisionEvalLint
     positionCounts.set(arity, buckets);
   }
 
-  const meanTrueLenRatio = pairedCount === 0 ? null : roundRatio(ratioSum / pairedCount);
-  const longestIsTrueRatio = pairedCount === 0 ? null : roundRatio(longestIsTrueCount / pairedCount);
-  const shortestIsTrueRatio = pairedCount === 0 ? null : roundRatio(shortestIsTrueCount / pairedCount);
+  const rawMeanTrueLenRatio = pairedCount === 0 ? null : ratioSum / pairedCount;
+  const rawLongestIsTrueRatio = pairedCount === 0 ? null : longestIsTrueCount / pairedCount;
+  const rawShortestIsTrueRatio = pairedCount === 0 ? null : shortestIsTrueCount / pairedCount;
+  const meanTrueLenRatio = rawMeanTrueLenRatio === null ? null : roundRatio(rawMeanTrueLenRatio);
+  const longestIsTrueRatio = rawLongestIsTrueRatio === null ? null : roundRatio(rawLongestIsTrueRatio);
+  const shortestIsTrueRatio = rawShortestIsTrueRatio === null ? null : roundRatio(rawShortestIsTrueRatio);
 
-  if (meanTrueLenRatio !== null && (meanTrueLenRatio < MEAN_LEN_MIN - EPS || meanTrueLenRatio > MEAN_LEN_MAX + EPS)) {
+  if (rawMeanTrueLenRatio !== null && (rawMeanTrueLenRatio < MEAN_LEN_MIN - EPS || rawMeanTrueLenRatio > MEAN_LEN_MAX + EPS)) {
     violations.push({
       code: "decision-eval.length-skew",
       path: "packets/cases.json",
       rule: "meanTrueLenRatio",
-      message: `meanTrueLenRatio ${meanTrueLenRatio} is outside [${MEAN_LEN_MIN}, ${MEAN_LEN_MAX}].`,
+      message: `meanTrueLenRatio ${rawMeanTrueLenRatio.toFixed(4)} is outside [${MEAN_LEN_MIN}, ${MEAN_LEN_MAX}].`,
     });
   }
-  if (longestIsTrueRatio !== null && longestIsTrueRatio > LONGEST_IS_TRUE_MAX + EPS) {
+  if (rawLongestIsTrueRatio !== null && rawLongestIsTrueRatio > LONGEST_IS_TRUE_MAX + EPS) {
     violations.push({
       code: "decision-eval.length-skew",
       path: "packets/cases.json",
       rule: "longestIsTrueRatio",
-      message: `longestIsTrueRatio ${longestIsTrueRatio} exceeds ${LONGEST_IS_TRUE_MAX}.`,
+      message: `longestIsTrueRatio ${rawLongestIsTrueRatio.toFixed(4)} exceeds ${LONGEST_IS_TRUE_MAX}.`,
     });
   }
-  if (shortestIsTrueRatio !== null && shortestIsTrueRatio > SHORTEST_IS_TRUE_MAX + EPS) {
+  if (rawShortestIsTrueRatio !== null && rawShortestIsTrueRatio > SHORTEST_IS_TRUE_MAX + EPS) {
     violations.push({
       code: "decision-eval.length-skew",
       path: "packets/cases.json",
       rule: "shortestIsTrueRatio",
-      message: `shortestIsTrueRatio ${shortestIsTrueRatio} exceeds ${SHORTEST_IS_TRUE_MAX}.`,
+      message: `shortestIsTrueRatio ${rawShortestIsTrueRatio.toFixed(4)} exceeds ${SHORTEST_IS_TRUE_MAX}.`,
     });
   }
 
@@ -1064,6 +1200,7 @@ function rawRate(rate: DecisionEvalRate): number {
  */
 export function scoreDecisionEval(input: DecisionEvalScoreInput): DecisionEvalScoreResult {
   const evalDir = resolve(input.evalDir);
+  assertNoSymlinkAncestors(evalDir, "eval directory");
   const packetsDir = join(evalDir, "packets");
   const sealedDir = join(evalDir, "sealed");
   const packetsFile = join(packetsDir, "cases.json");
@@ -1110,12 +1247,29 @@ export function scoreDecisionEval(input: DecisionEvalScoreInput): DecisionEvalSc
 
   const orderedCases = [...truthRecords.values()]
     .sort((a, b) => a.id.localeCompare(b.id))
-    .map((truth) => ({
-      id: truth.id,
-      bucket: publicCases.get(truth.id)!.bucket,
-      sourceType: truth.source_type,
-      trueOption: truth.true_option,
-    }));
+    .map((truth) => {
+      const publicCase = publicCases.get(truth.id)!;
+      if (truth.baseline_status === "under-specified") {
+        throw new DecisionEvalError(
+          "audit.decision-eval.cohort-invalid",
+          `${truth.id} is marked baseline_status "under-specified"; finalize draft cases before scoring calibration or L1 eligibility.`,
+          "Replace draft context/options and update baseline_status from under-specified to discriminating or saturated, then rerun mstar audit decision-eval score.",
+        );
+      }
+      if (!publicCase.options.some((opt) => opt.id === truth.true_option)) {
+        throw new DecisionEvalError(
+          "audit.decision-eval.cohort-invalid",
+          `${truth.id}: true_option "${truth.true_option}" is not present in public options.`,
+          "Run mstar audit decision-eval lint --dir <abs> and fix true_option membership before scoring.",
+        );
+      }
+      return {
+        id: truth.id,
+        bucket: publicCase.bucket,
+        sourceType: truth.source_type,
+        trueOption: truth.true_option,
+      };
+    });
   const truthIds = new Set(orderedCases.map((item) => item.id));
 
   const parsedB = parsePredictionsFile(resolve(input.armBFile), "arm-b", truthIds);

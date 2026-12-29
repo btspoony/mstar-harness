@@ -56,6 +56,10 @@ describe("audit.decision-eval command contract", () => {
     symlinkSync(realDir, linkDir);
     const symlinked = await executeCommand("audit.decision-eval", { mode: "init", dir: linkDir }, ctx(root));
     expect(symlinked).toMatchObject({ status: "refused", code: "audit.decision-eval.symlink-refused", exitCode: 1 });
+    if (symlinked.status !== "ok") {
+      expect(String(symlinked.details?.recovery)).toContain("mstar audit decision-eval init --dir <abs>");
+      expect(String(symlinked.details?.recovery)).not.toContain("decision-eval lint");
+    }
   });
 
   test("runs init, lint, lint failure refusal, and score end-to-end", async () => {

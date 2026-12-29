@@ -537,7 +537,11 @@ export async function executeAuditDecisionEval(
           code: "audit.decision-eval.symlink-refused",
           exitCode: 1,
           message: error.message,
-          recovery: "Replace the symlinked path with a regular file or directory, then rerun mstar audit decision-eval lint --dir <abs>.",
+          recovery: input.mode === "init"
+            ? "Replace the symlinked path with a regular file or directory, then rerun mstar audit decision-eval init --dir <abs>."
+            : input.mode === "score"
+              ? "Replace the symlinked path with a regular file or directory, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+              : "Replace the symlinked path with a regular file or directory, then rerun mstar audit decision-eval lint --dir <abs>.",
         });
       }
       if (error.code === "audit.decision-eval.harness-missing") {
@@ -577,7 +581,7 @@ export async function executeAuditDecisionEval(
           code: "audit.decision-eval.cohort-invalid",
           exitCode: 1,
           message: error.message,
-          recovery: "Fix the cohort schema and ID parity violations reported by mstar audit decision-eval lint --dir <abs>, then rerun scoring.",
+          recovery: "Fix the cohort schema, draft status, true_option membership, and ID parity violations with mstar audit decision-eval lint --dir <abs>, then rerun scoring.",
         });
       }
       return refusalEnvelope({
@@ -586,7 +590,11 @@ export async function executeAuditDecisionEval(
         code: error.code,
         exitCode: 1,
         message: error.message,
-        recovery: "Correct the reported decision-eval file or directory condition, then rerun mstar audit decision-eval lint --dir <abs>.",
+        recovery: input.mode === "init"
+          ? "Correct the reported decision-eval file or directory condition, then rerun mstar audit decision-eval init --dir <abs>."
+          : input.mode === "score"
+            ? "Correct the reported decision-eval file or directory condition, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+            : "Correct the reported decision-eval file or directory condition, then rerun mstar audit decision-eval lint --dir <abs>.",
       });
     }
     const facts = engineErrorFacts(error);
@@ -598,7 +606,11 @@ export async function executeAuditDecisionEval(
       exitCode: 1,
       message: error instanceof Error ? error.message : String(error),
       details: facts.details ?? {},
-      recovery: "Correct the reported decision-eval input or directory condition, then rerun mstar audit decision-eval lint --dir <abs>.",
+      recovery: input.mode === "init"
+        ? "Correct the reported decision-eval input or directory condition, then rerun mstar audit decision-eval init --dir <abs>."
+        : input.mode === "score"
+          ? "Correct the reported decision-eval input or directory condition, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+          : "Correct the reported decision-eval input or directory condition, then rerun mstar audit decision-eval lint --dir <abs>.",
     });
   }
 }
