@@ -33,8 +33,8 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand; read `mstar-
 
 ## Evidence
 
-A fresh implementer can trace the need through `## Goal Contract` → goal item → `## Acceptance Criteria` → task `Satisfies` and see what rules out a plausible failure. In `## Architecture` cite trial/location, revision, feedback and decision. Each criterion's Definition gives input/condition and observable result. Keep the recall receipt. No parallel checklist, store record or extra confirmation field. Prose follows `mstar-conventions` process lane (keys/paths ASCII).
+Trace `## Goal Contract` → goal item → `## Acceptance Criteria` → task `Satisfies`, including what rules out a plausible failure. In `## Architecture` cite trial/location, revision, feedback and decision. Each criterion's Definition gives input/condition and observable result. Keep the recall receipt. No parallel checklist, store record or extra confirmation field. Prose follows `mstar-conventions` process lane (keys/paths ASCII).
 
 ## References
 - When retaining a trial → `mstar-conventions/references/artifact-storage-paths.md`; when host Plan mode is active → `mstar-host/references/plan-mode-bridge.md`.
-- When writing the contract → `mstar-artifacts/references/plan-quality-bar.md` item 1; when declaring verification surface/cadence → `mstar-phase-gates/references/verification.md`; for admission and hotfix eligibility → `mstar-phase-gates`.
+- When writing the contract → `mstar-artifacts/references/plan-quality-bar.md` item 1; when declaring verification surface/cadence → `mstar-phase-gates/references/verification.md`; for admission and hotfix eligibility → `mstar-phase-gates`. Authored Owner decisions → `references/decision-bundle.md`.
