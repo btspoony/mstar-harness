@@ -212,7 +212,7 @@ export function proveLandedDeliveryOutcome(input: LandedDeliveryProofInput): Lan
     return "carried";
   };
   const contentRoute = acceptedContentOnTarget();
-  if (contentRoute === "carried" && acceptedRangePathCount > 0 && targetTree !== tipTree) return proven("content");
+  if (contentRoute === "carried" && acceptedRangePathCount > 0 && targetTree !== tipTree && accepted === tip) return proven("content");
   const targetAncestorOfTip = gitAncestry(checkout, target, tip);
   if (targetAncestorOfTip === undefined) {
     return hard(

@@ -520,7 +520,9 @@ function acquirePlanboardLock(harnessDir: string): () => void {
   const lockPath = join(harnessDir, PLANBOARD_LOCK_FILE);
   mkdirSync(dirname(lockPath), { recursive: true });
   const tmpPath = `${lockPath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmpPath, JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() }));
+  const acquiredAt = new Date().toISOString();
+  const lockPayload = JSON.stringify({ pid: process.pid, acquiredAt });
+  writeFileSync(tmpPath, lockPayload);
   try {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
@@ -530,8 +532,8 @@ function acquirePlanboardLock(harnessDir: string): () => void {
         } catch {}
         return () => {
           try {
-            const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { pid?: unknown };
-            if (parsed.pid === process.pid) unlinkSync(lockPath);
+            const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { pid?: unknown; acquiredAt?: unknown };
+            if (parsed.pid === process.pid && parsed.acquiredAt === acquiredAt) unlinkSync(lockPath);
           } catch {}
         };
       } catch (error) {
@@ -551,13 +553,16 @@ function acquirePlanboardLock(harnessDir: string): () => void {
             } catch (guardError) {
               if ((guardError as NodeJS.ErrnoException).code !== "EEXIST") throw guardError;
               let guardPid: number | null = null;
+              let guardAcquiredAt: string | null = null;
               try {
-                const parsed = JSON.parse(readFileSync(guardPath, "utf8")) as { pid?: unknown };
+                const parsed = JSON.parse(readFileSync(guardPath, "utf8")) as { pid?: unknown; acquiredAt?: unknown };
                 if (typeof parsed.pid === "number") guardPid = parsed.pid;
+                if (typeof parsed.acquiredAt === "string") guardAcquiredAt = parsed.acquiredAt;
               } catch {}
               if (guardPid !== null && !planboardPidAlive(guardPid)) {
                 try {
-                  unlinkSync(guardPath);
+                  const current = JSON.parse(readFileSync(guardPath, "utf8")) as { pid?: unknown; acquiredAt?: unknown };
+                  if (current.pid === guardPid && current.acquiredAt === guardAcquiredAt) unlinkSync(guardPath);
                 } catch {}
               }
               continue;
@@ -581,7 +586,8 @@ function acquirePlanboardLock(harnessDir: string): () => void {
           } finally {
             if (guardHeld) {
               try {
-                unlinkSync(guardPath);
+                const parsed = JSON.parse(readFileSync(guardPath, "utf8")) as { pid?: unknown; acquiredAt?: unknown };
+                if (parsed.pid === process.pid && parsed.acquiredAt === acquiredAt) unlinkSync(guardPath);
               } catch {}
             }
           }

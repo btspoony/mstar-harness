@@ -148,8 +148,26 @@ export function landRunTrack(input: LandRunTrackInput): { ledger: RunLedger; tra
     }
     const deliveryTip = localLayerRefCommit(checkout, deliveryBranch)
       ?? gitRead(checkout, ["rev-parse", "--verify", `refs/heads/${deliveryBranch}^{commit}`]);
-    const recordedHead = track.head;
-    const accepted = deliveryTip ?? recordedHead ?? gitRead(checkout, ["rev-parse", "HEAD"]);
+    const recordedHead = track.head !== null && track.head.trim() !== "" ? track.head : undefined;
+    let accepted = deliveryTip ?? recordedHead ?? gitRead(checkout, ["rev-parse", "HEAD"]);
+    if (recordedHead !== undefined && deliveryTip !== undefined && recordedHead !== deliveryTip) {
+      const tipContainsRecorded = gitIsAncestor(checkout, recordedHead, deliveryTip);
+      const sameTree = gitRead(checkout, ["rev-parse", `${recordedHead}^{tree}`]) === gitRead(checkout, ["rev-parse", `${deliveryTip}^{tree}`]);
+      if (!tipContainsRecorded && !sameTree) {
+        throw new RunError(
+          "run.head-rewound",
+          `Track '${track.id}' recorded head ${recordedHead}, but ${deliveryBranch} tip ${deliveryTip} neither contains it nor carries its tree. Nothing was written.`,
+          {
+            run: ledger.id,
+            track: track.id,
+            recorded_head: recordedHead,
+            delivery_tip: deliveryTip,
+            recovery: `Restore the branch to contain ${recordedHead}, or reopen the track with \`mstar run track --run ${ledger.id} --track ${track.id} --status active --head ${deliveryTip}\` before landing again.`,
+          },
+        );
+      }
+      accepted = sameTree && !tipContainsRecorded ? recordedHead : deliveryTip;
+    }
     if (accepted === undefined || accepted === "") {
       throw new RunError("run.head-missing", `Track '${track.id}' has no readable head commit in ${checkout}.`, {
         run: ledger.id,
@@ -187,16 +205,7 @@ export function landRunTrack(input: LandRunTrackInput): { ledger: RunLedger; tra
         },
       );
     }
-    const rewrittenHead = recordedHead !== undefined
-      && deliveryTip !== undefined
-      && recordedHead !== deliveryTip
-      && gitRead(checkout, ["rev-parse", `${recordedHead}^{tree}`]) === gitRead(checkout, ["rev-parse", `${deliveryTip}^{tree}`]);
-    const landed = {
-      mergeCommit: targetSha,
-      target: targetBranch,
-      route: rewrittenHead ? "rewritten" : outcome.route ?? "ancestor",
-      landedAt: new Date().toISOString(),
-    };
+    const landed = { mergeCommit: targetSha, target: targetBranch, route: outcome.route ?? "ancestor", landedAt: new Date().toISOString() };
     const updatedTrack: RunTrack = { ...track, status: "landed", head: accepted, landed };
     const updated = writeRunLedger(input.harnessDir, {
       ...ledger,

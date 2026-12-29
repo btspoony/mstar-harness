@@ -265,6 +265,32 @@ describe("run commands", () => {
     expect(refused).toMatchObject({ status: "refused", code: "run.land-unproven" });
   }, 60_000);
 
+  test("run.land refuses a recorded head when the branch was reset to the base", async () => {
+    const repo = path.join(tempRoot, "reset-branch-repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, ["init", "-q", "-b", "main"]);
+    git(repo, ["config", "user.email", "test@example.com"]);
+    git(repo, ["config", "user.name", "Test"]);
+    writeFileSync(path.join(repo, "base.txt"), "base\n");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-q", "-m", "base"]);
+    const base = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["checkout", "-q", "-b", "feat/rw"]);
+    mkdirSync(path.join(repo, "src"), { recursive: true });
+    writeFileSync(path.join(repo, "src", "a.txt"), "a\n");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-q", "-m", "accepted A"]);
+    const acceptedHead = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["reset", "--hard", base]);
+
+    const harness = path.join(tempRoot, "reset-branch-harness");
+    const ctx = invocation(tempRoot);
+    okData(await executeCommand("run.init", { id: "r5", base, target: "main", harness }, ctx));
+    okData(await executeCommand("run.track", { run: "r5", track: "t1", worktree: repo, branch: "feat/rw", paths: "src/a.txt", head: acceptedHead, harness }, ctx));
+    const refused = await executeCommand("run.land", { run: "r5", track: "t1", mergeCommit: base, harness }, ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "run.head-rewound" });
+  }, 60_000);
+
   test("run.land proves a rewritten head and a rewritten landing commit", async () => {
     const repo = path.join(tempRoot, "rewritten-repo");
     mkdirSync(repo, { recursive: true });
