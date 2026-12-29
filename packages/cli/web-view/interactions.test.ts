@@ -29,8 +29,10 @@ import {
 import { buildQuickNotes } from "./quick-notes";
 import { renderSidebar } from "./sidebar";
 import {
+  evidenceCompareTitle,
   renderEvidenceBarHtml,
   renderEvidenceCompareHtml,
+  renderReportPane,
   toEvidenceCapture,
 } from "./stage-evidence";
 import { buildDecisionsMarkdown } from "./stage-history";
@@ -42,6 +44,7 @@ import {
   filterPackets,
   formatOrcheSummary,
   groupPacketFiles,
+  groupPacketFilesSemantic,
   isBundlePrototypeFile,
   isFocusedTargetMode,
   matchPacketFile,
@@ -78,6 +81,7 @@ type StubEl = {
   };
   setAttribute: (name: string, value: string) => void;
   getAttribute: (name: string) => string | null;
+  removeAttribute: (name: string) => void;
   appendChild: (child: StubEl) => StubEl;
   querySelectorAll: () => StubEl[];
 };
@@ -117,6 +121,9 @@ function createDomStub() {
           attrs[name] = value;
         },
         getAttribute: (name) => attrs[name] ?? null,
+        removeAttribute: (name) => {
+          delete attrs[name];
+        },
         appendChild: (child) => {
           child.parentElement = el!;
           children.push(child);
@@ -189,6 +196,8 @@ function makeAppState(overrides: Partial<AppState> = {}): AppState {
     evidAttempts: new Map(),
     curtainPct: 50,
     evidScenario: null,
+    evidScenarioQuery: "",
+    evidScenarioCategory: "all",
     sseDirty: false,
     sseConnected: true,
     sseDisconnectedOnce: false,
@@ -657,6 +666,122 @@ describe("stage-evidence.ts Prototype baseline comparison", () => {
 
   test("classifies prototypes only under prototypes/", () => {
     expect(isBundlePrototypeFile("bundle", { relPath: "bundle/prototypes/p1.html", kind: "prototype" })).toBe(true);
+  });
+
+  test("prioritizes Prototype vs CP pairs, defaults to the latest captured CP, and uses dynamic compare titles", () => {
+    const packet: PacketItem = {
+      root: "evidence",
+      bundleId: "evidence:dashboard",
+      title: "Dashboard",
+      relPath: "dashboard",
+      pendingCount: 0,
+      evidence: { checkpoints: ["CP1", "CP2"] },
+      files: [
+        { relPath: "dashboard/base/live/dark-1440x900/apps.png", kind: "image" },
+        { relPath: "dashboard/cp-2/cp2-a5/live/dark-1440x900/apps.png", kind: "image" },
+        { relPath: "dashboard/prototype/cp1-a2/captures/apps.png", kind: "image" },
+        { relPath: "dashboard/prototype/cp2-a5/captures/apps.png", kind: "image" },
+        { relPath: "dashboard/cp-1/cp1-a2/captures/apps.png", kind: "image" },
+        { relPath: "dashboard/cp-2/cp2-a4/captures/apps.png", kind: "image" },
+        { relPath: "dashboard/cp-2/cp2-a5/captures/apps.png", kind: "image" },
+      ],
+    };
+
+    const html = renderEvidenceCompareHtml(packet, makeAppState({ locale: "en" }));
+    expect(html).toContain('data-evid-left-slot="Prototype"');
+    expect(html).toContain('data-evid-right-slot="CP2"');
+    expect(html).toContain("Prototype vs CP Capture Comparison");
+    expect(html).toContain('data-evid-selector="1"');
+    expect(html).toContain('<optgroup label="Prototype vs CP">');
+    expect(html).toContain('<optgroup label="Base vs CP">');
+    expect(html).toContain('data-evid-scenario-search="1"');
+    expect(html).toContain('data-evid-scenario-prev="1"');
+    expect(html).toContain('data-evid-scenario-next="1"');
+    expect(html).toContain("1 / 2");
+    expect(html).toContain('data-evid-scenario-cat="prototype"');
+    expect(html).toContain('data-evid-scenario-cat="base"');
+    expect(evidenceCompareTitle(packet, makeAppState({ locale: "en" }))).toBe("Prototype vs CP Capture Comparison");
+    const curtain = renderEvidenceCompareHtml(packet, makeAppState({ locale: "en", evidMode: "curtain" }));
+    expect(curtain).toContain('data-curtain-handle="1" aria-label="Prototype vs CP Capture Comparison"');
+    expect(curtain).toContain('data-curtain-range="1" aria-label="Prototype vs CP Capture Comparison"');
+
+    const searched = renderEvidenceCompareHtml(
+      packet,
+      makeAppState({ locale: "en", evidScenarioQuery: "live/dark" }),
+    );
+    expect(searched).toContain('data-evid-left-slot="Base"');
+    expect(searched).toContain('data-evid-right-slot="CP2"');
+    expect(searched).toContain("1 / 1");
+    expect(searched).not.toContain("Base vs CP Capture Comparison</strong>");
+
+    const noMatch = renderEvidenceCompareHtml(
+      packet,
+      makeAppState({ locale: "en", evidScenarioQuery: "no-such-scenario" }),
+    );
+    expect(noMatch).toContain("No matching scenarios");
+    expect(noMatch).not.toContain('class="evid-shot');
+    expect(noMatch).not.toContain("<img");
+
+    const baseOnly: PacketItem = {
+      root: "evidence",
+      bundleId: "evidence:base-only",
+      title: "Base Only",
+      relPath: "base-only",
+      pendingCount: 0,
+      evidence: { checkpoints: ["CP1"] },
+      files: [
+        { relPath: "base-only/base/live/apps.png", kind: "image" },
+        { relPath: "base-only/cp-1/cp1-a1/live/apps.png", kind: "image" },
+      ],
+    };
+    const baseHtml = renderEvidenceCompareHtml(baseOnly, makeAppState({ locale: "en" }));
+    expect(baseHtml).toContain("Base vs CP Capture Comparison");
+    expect(baseHtml).toContain('data-evid-left-slot="Base"');
+    const baseCurtain = renderEvidenceCompareHtml(baseOnly, makeAppState({ locale: "en", evidMode: "curtain" }));
+    expect(baseCurtain).toContain('data-curtain-handle="1" aria-label="Base vs CP Capture Comparison"');
+    expect(baseCurtain).toContain('data-curtain-range="1" aria-label="Base vs CP Capture Comparison"');
+    expect(evidenceCompareTitle(baseOnly, makeAppState({ locale: "en" }))).toBe("Base vs CP Capture Comparison");
+    expect(evidenceCompareTitle(baseOnly, makeAppState({ locale: "en", evidLeftSlot: "Prototype" }))).toBe(
+      "Base vs CP Capture Comparison",
+    );
+  });
+
+  test("clears a stale report iframe when the selected report disappears", () => {
+    withDocumentStub((get) => {
+      const iframe = get("report-frame");
+      const missing = get("report-missing");
+      iframe.setAttribute("src", "/sandbox/cap/old/visual-compare/index.html");
+      const packet: PacketItem = {
+        root: "evidence",
+        bundleId: "evidence:ev",
+        title: "EV",
+        relPath: "ev",
+        pendingCount: 0,
+        files: [],
+      };
+      renderReportPane(packet, undefined, makeAppState({ locale: "en" }));
+      expect(iframe.getAttribute("src")).toBeNull();
+      expect(iframe.hidden).toBe(true);
+      expect(missing.hidden).toBe(false);
+      expect(missing.textContent).toBe("This report file is no longer available.");
+    });
+  });
+
+  test("keeps visual-compare report files out of prototype slots and in the evidence group", () => {
+    const packetRel = "dashboard";
+    const files = [
+      { relPath: "dashboard/digest.md", kind: "markdown" as const },
+      { relPath: "dashboard/prototypes/p1.html", kind: "prototype" as const, revision: "p1" },
+      { relPath: "dashboard/visual-compare/index.html", kind: "report" as const },
+      { relPath: "dashboard/cp-2/cp2-a4/visual-compare/index.html", kind: "report" as const },
+    ];
+    expect(isBundlePrototypeFile(packetRel, files[2]!)).toBe(false);
+    const grouped = groupPacketFilesSemantic(packetRel, files);
+    expect(grouped.prototype.map((file) => file.relPath)).toEqual(["dashboard/prototypes/p1.html"]);
+    expect(grouped.evidence.map((file) => file.relPath)).toEqual([
+      "dashboard/visual-compare/index.html",
+      "dashboard/cp-2/cp2-a4/visual-compare/index.html",
+    ]);
   });
 });
 

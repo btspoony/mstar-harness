@@ -47,8 +47,10 @@ import { isCurrentRoundReceipt } from "./quick-notes";
 import { renderSidebar } from "./sidebar";
 import { renderDocumentCardHtml, renderMarkdownPane } from "./stage-doc";
 import {
+  evidenceCompareTitle,
   hasPairedEvidence,
   renderEvidencePane,
+  renderReportPane,
   setCurtainFromClientX,
 } from "./stage-evidence";
 import { renderHistoryPane } from "./stage-history";
@@ -106,6 +108,7 @@ import {
 } from "./state";
 import type {
   DecisionItem,
+  EvidenceScenarioCategory,
   PacketItem,
   PopoverId,
   RootFilter,
@@ -184,6 +187,8 @@ const state: WorkbenchAppState = {
   evidAttempts: new Map(),
   curtainPct: 50,
   evidScenario: null,
+  evidScenarioQuery: "",
+  evidScenarioCategory: "all",
   sseDirty: false,
   sseConnected: false,
   sseDisconnectedOnce: false,
@@ -712,10 +717,14 @@ function renderChrome(): void {
       state.stageView === "history"
         ? "owner-decisions.md"
         : state.stageView === "evidence" && !pkt.files.some((f) => f.kind === "image" && f.relPath === state.activeFileRel)
-          ? dict.compareTitle
-          : state.activeFileRel
-            ? fileBasename(state.activeFileRel)
-            : pkt.title;
+          ? evidenceCompareTitle(pkt, state)
+          : state.stageView === "report" && state.activeFileRel
+            ? state.activeFileRel.startsWith(`${pkt.relPath}/`)
+              ? state.activeFileRel.slice(pkt.relPath.length + 1)
+              : state.activeFileRel
+            : state.activeFileRel
+              ? fileBasename(state.activeFileRel)
+              : pkt.title;
     $("crumb-file").textContent = activeLabel;
   } else {
     $("crumb-root").textContent = "mstar";
@@ -816,6 +825,7 @@ function renderStage(): void {
   const protoSurface = $("proto-grid-surface");
   const mdPane = $("pane-markdown");
   const evPane = $("pane-evidence");
+  const reportPane = $("pane-report");
   const histPane = $("pane-history");
   const refusalPane = $("pane-refusal");
 
@@ -842,6 +852,7 @@ function renderStage(): void {
   protoSurface.hidden = !visibility.proto;
   mdPane.hidden = !visibility.markdown;
   evPane.hidden = !visibility.evidence;
+  reportPane.hidden = !visibility.report;
   histPane.hidden = !visibility.history;
   refusalPane.hidden = !visibility.refusal;
   const issuesPane = $("pane-issues");
@@ -892,6 +903,13 @@ function renderStage(): void {
       (f) => f.kind === "image" && f.relPath === state.activeFileRel,
     );
     renderEvidencePane(pkt, state, selectedImage);
+    renderProtoStage(state, pkt);
+    return;
+  }
+
+  if (state.stageView === "report" && pkt) {
+    const reportFile = pkt.files.find((f) => f.kind === "report" && f.relPath === state.activeFileRel);
+    renderReportPane(pkt, reportFile, state);
     renderProtoStage(state, pkt);
     return;
   }
@@ -1005,6 +1023,8 @@ function selectPacket(bundleId: string): void {
   state.evidLeftSlot = null;
   state.activeCheckpoint = null;
   state.evidScenario = null;
+  state.evidScenarioQuery = "";
+  state.evidScenarioCategory = "all";
   state.evidAttempts.clear();
   state.pinDraft = null;
   state.pinModeArmed = false;
@@ -1039,6 +1059,8 @@ async function selectFile(bundleId: string, relPath: string): Promise<void> {
     syncProtoSlotsForPacket(state, pkt, file.relPath);
   } else if (file?.kind === "image") {
     state.stageView = "evidence";
+  } else if (file?.kind === "report") {
+    state.stageView = "report";
   } else if (file?.kind === "markdown" || file?.kind === "document") {
     state.stageView = "markdown";
   } else {
@@ -1662,9 +1684,21 @@ function bindEvents(): void {
       renderStage();
       return;
     }
-    const evidScenarioBtn = closest("[data-evid-scenario]");
-    if (evidScenarioBtn) {
-      state.evidScenario = evidScenarioBtn.dataset.evidScenario!;
+    const evidScenarioNav = closest("[data-evid-scenario-prev], [data-evid-scenario-next]");
+    if (evidScenarioNav) {
+      const select = document.querySelector<HTMLSelectElement>("[data-evid-scenario-select]");
+      if (select && select.options.length > 0) {
+        const delta = evidScenarioNav.dataset.evidScenarioNext !== undefined ? 1 : -1;
+        const next = (Math.max(0, select.selectedIndex) + delta + select.options.length) % select.options.length;
+        state.evidScenario = select.options[next]!.value;
+        renderStage();
+      }
+      return;
+    }
+    const evidCatBtn = closest("[data-evid-scenario-cat]");
+    if (evidCatBtn) {
+      state.evidScenarioCategory = evidCatBtn.dataset.evidScenarioCat as EvidenceScenarioCategory;
+      state.evidScenario = null;
       renderStage();
       return;
     }
@@ -1854,6 +1888,16 @@ function bindEvents(): void {
     } else if (el.dataset.dNote) {
       state.draftNote.set(el.dataset.dNote, el.value);
       if (el instanceof HTMLTextAreaElement) autoGrowTextarea(el);
+    } else if (el.dataset.evidScenarioSearch !== undefined) {
+      const caret = el.selectionStart;
+      state.evidScenarioQuery = el.value;
+      if ((event as InputEvent).isComposing === true) return;
+      renderStage();
+      const next = document.querySelector<HTMLInputElement>("[data-evid-scenario-search]");
+      if (next) {
+        next.focus();
+        if (caret !== null) next.setSelectionRange(caret, caret);
+      }
     } else if (el.id === "pin-text-input" && state.pinDraft) {
       state.pinDraft.text = el.value;
       if (el instanceof HTMLTextAreaElement) autoGrowTextarea(el);
@@ -1864,6 +1908,21 @@ function bindEvents(): void {
       shell?.style.setProperty("--curtain", `${pct}%`);
       const readout = document.querySelector<HTMLElement>("[data-curtain-readout]");
       if (readout) readout.textContent = `${Math.round(pct)}%`;
+    }
+  });
+
+  document.addEventListener("compositionend", (event) => {
+    const el = event.target as HTMLElement | null;
+    if (el?.dataset?.evidScenarioSearch === undefined) return;
+    const input = el as HTMLInputElement;
+    const caret = input.selectionStart;
+    state.evidScenarioQuery = input.value;
+    renderStage();
+    const next = document.querySelector<HTMLInputElement>("[data-evid-scenario-search]");
+    if (next) {
+      next.focus();
+      const pos = caret ?? next.value.length;
+      next.setSelectionRange(pos, pos);
     }
   });
 
@@ -1893,6 +1952,11 @@ function bindEvents(): void {
     }
     if (el.dataset.evidAttempt !== undefined) {
       state.evidAttempts.set(el.dataset.evidAttempt, el.value);
+      renderStage();
+      return;
+    }
+    if (el.dataset.evidScenarioSelect !== undefined) {
+      state.evidScenario = el.value;
       renderStage();
       return;
     }
@@ -2096,6 +2160,8 @@ function applyInitialTargetResolution(parsedLoc: ParsedDeeplinkLocation): void {
       syncProtoSlotsForPacket(state, targetPacket, chosen.relPath);
     } else if (chosen.kind === "image") {
       state.stageView = "evidence";
+    } else if (chosen.kind === "report") {
+      state.stageView = "report";
     } else {
       state.stageView = "markdown";
     }

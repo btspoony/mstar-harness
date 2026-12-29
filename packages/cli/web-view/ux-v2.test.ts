@@ -232,6 +232,8 @@ function makeAppState(overrides: Partial<AppState> = {}): AppState {
     evidAttempts: new Map(),
     curtainPct: 50,
     evidScenario: null,
+    evidScenarioQuery: "",
+    evidScenarioCategory: "all",
     sseDirty: false,
     sseConnected: true,
     sseDisconnectedOnce: false,

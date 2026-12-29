@@ -6,7 +6,7 @@ export type ViewRoots = {
   evidence: string;
 };
 
-export type ViewFileKind = "markdown" | "prototype" | "image" | "document";
+export type ViewFileKind = "markdown" | "prototype" | "image" | "document" | "report";
 
 export type ViewFile = {
   relPath: string;

@@ -791,6 +791,62 @@ describe("sandbox capability routing", () => {
     expect(crossCap.status).toBe(403);
   });
 
+  test("serves visual-compare report files and their packet-relative assets from the sandbox capability", async () => {
+    const harnessDir = makeHarnessDir("mstar-view-server-report-", cleanup);
+    writeFile(harnessDir, "evidence/ev-visual/digest.md", "# Digest\n");
+    writeFile(
+      harnessDir,
+      "evidence/ev-visual/visual-compare/index.html",
+      '<!doctype html><html><body><img src="../prototype/att-001/captures/p1.png" alt="prototype"></body></html>\n',
+    );
+    writeFile(
+      harnessDir,
+      "evidence/ev-visual/cp-2/cp2-a4/visual-compare/index.html",
+      '<!doctype html><html><body><img src="../../../prototype/att-001/captures/p1.png" alt="prototype"></body></html>\n',
+    );
+    writeFile(harnessDir, "evidence/ev-visual/prototype/att-001/captures/p1.png", "fake-png");
+    const session = await openSession({ harnessDir });
+    const host = `127.0.0.1:${session.port}`;
+    const packets = packetsOf(await sessionRequest(session, { path: "/api/packets" }));
+    const evidencePacket = packets.find((packet) => field(packet, "bundleId") === "evidence:ev-visual");
+    if (!evidencePacket) throw new Error("expected evidence packet");
+    const files = field(evidencePacket, "files");
+    if (!Array.isArray(files)) throw new Error("expected files array");
+    const report = files.find(
+      (file) => field(file, "kind") === "report" && field(file, "relPath") === "ev-visual/visual-compare/index.html",
+    );
+    if (!report) throw new Error("expected visual-compare report file");
+    const capability = field(report, "sandboxCapability");
+    expect(typeof capability).toBe("string");
+    if (typeof capability !== "string") throw new Error("expected report capability");
+
+    const served = await request(session.port, {
+      path: `/sandbox/${capability}/visual-compare/index.html`,
+      headers: { host },
+    });
+    expect(served.status).toBe(200);
+    expect(served.body).toContain("prototype/att-001/captures/p1.png");
+
+    const nested = await request(session.port, {
+      path: `/sandbox/${capability}/cp-2/cp2-a4/visual-compare/index.html`,
+      headers: { host },
+    });
+    expect(nested.status).toBe(200);
+
+    const asset = await request(session.port, {
+      path: `/sandbox/${capability}/prototype/att-001/captures/p1.png`,
+      headers: { host },
+    });
+    expect(asset.status).toBe(200);
+    expect(asset.headers["content-type"]).toBe("image/png");
+
+    const markdown = await request(session.port, {
+      path: `/sandbox/${capability}/digest.md`,
+      headers: { host },
+    });
+    expect(markdown.status).toBe(403);
+  });
+
   test("serves a self-contained inline prototype under the hardened CSP", async () => {
     const session = await openSession({ inline: true });
     const host = `127.0.0.1:${session.port}`;

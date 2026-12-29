@@ -517,13 +517,18 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
     for (const decision of pending) decisions.push({ ...decision, id: decisionIdFor(decision) });
     for (const decision of all) allDecisions.push({ ...(decorated.get(decision) ?? decision), id: decisionIdFor(decision) });
     const directoryCapabilities = new Map<string, string>();
+    const capabilityForDir = (dir: string): string => {
+      let capability = directoryCapabilities.get(dir);
+      if (capability === undefined) {
+        capability = capabilityFor(secret, packet.bundleId, dir);
+        directoryCapabilities.set(dir, capability);
+        capabilities.push({ capability, root: packet.root, packetRelPath: packet.relPath, prototypeDir: dir });
+      }
+      return capability;
+    };
     for (const file of packet.files) {
-      if (file.kind !== "prototype") continue;
-      const prototypeDir = prototypeDirOf(file.relPath);
-      if (directoryCapabilities.has(prototypeDir)) continue;
-      const capability = capabilityFor(secret, packet.bundleId, prototypeDir);
-      directoryCapabilities.set(prototypeDir, capability);
-      capabilities.push({ capability, root: packet.root, packetRelPath: packet.relPath, prototypeDir });
+      if (file.kind === "prototype") capabilityForDir(prototypeDirOf(file.relPath));
+      else if (file.kind === "report") capabilityForDir(".");
     }
     packets.push({
       root: packet.root,
@@ -541,7 +546,11 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
       files: packet.files.map((file) => {
         const relPath = packet.standalone === true ? packet.relPath : `${packet.relPath}/${file.relPath}`.replace(/^\/+/, "");
         const sandboxCapability =
-          file.kind === "prototype" ? directoryCapabilities.get(prototypeDirOf(file.relPath)) : undefined;
+          file.kind === "prototype"
+            ? directoryCapabilities.get(prototypeDirOf(file.relPath))
+            : file.kind === "report"
+              ? directoryCapabilities.get(".")
+              : undefined;
         return {
           ...file,
           relPath,
