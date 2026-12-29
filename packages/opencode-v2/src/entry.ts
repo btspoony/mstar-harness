@@ -27,6 +27,7 @@ import {
   loadBundledAgents,
   loadBundledCommands,
   loadBundledSkills,
+  loadWorkspaceSkills,
   projectAgentDefinition,
   resolveSkillLevel,
 } from "./assets";
@@ -41,6 +42,7 @@ type BundledAssets = {
   commands: Record<string, AssetCommandDefinition>;
   skills: SkillEntry[];
   skillContent: Record<string, string>;
+  reservedSkillNames?: ReadonlySet<string>;
 };
 
 const CONFIG_FILE_NAMES = ["opencode.json", "opencode.jsonc"] as const;
@@ -204,12 +206,21 @@ export function registerAssets(
     });
 
     yield* context.skill.transform((editor) => {
+      const reservedNames = assets.reservedSkillNames ?? new Set(assets.skills.map((skill) => skill.name));
       for (const skill of assets.skills) {
         editor.add({
           id: skill.name as Skill.ID,
           name: skill.name as Skill.Name,
           path: skill.location as Skill.Info["path"],
           content: assets.skillContent[skill.name] ?? "",
+        });
+      }
+      for (const skill of loadWorkspaceSkills(context.location?.directory, reservedNames)) {
+        editor.add({
+          id: skill.name as Skill.ID,
+          name: skill.name as Skill.Name,
+          path: skill.location as Skill.Info["path"],
+          content: fs.readFileSync(skill.location, "utf8"),
         });
       }
     });
@@ -222,6 +233,7 @@ const plugin = NativePlugin.define({
     const agents = loadBundledAgents();
     const commands = loadBundledCommands();
     const skills = loadBundledSkills(resolveSkillLevel(process.env.MSTAR_SKILL_LEVEL));
+    const reservedSkillNames = new Set(loadBundledSkills("full").map((skill) => skill.name));
     const skillContent = Object.fromEntries(
       skills.map((skill) => [skill.name, fs.readFileSync(skill.location, "utf8")]),
     );
@@ -230,7 +242,7 @@ const plugin = NativePlugin.define({
       `registering ${Object.keys(agents).length} agents, ${Object.keys(commands).length} commands, and ${skills.length} skills`,
     );
     return Effect.gen(function* () {
-      yield* registerAssets(context, { agents, commands, skills, skillContent });
+      yield* registerAssets(context, { agents, commands, skills, skillContent, reservedSkillNames });
       yield* registerHooks(context);
       yield* registerDispatchGate(context);
       yield* registerWriteGate(context);

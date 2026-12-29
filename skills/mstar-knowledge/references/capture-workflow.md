@@ -8,7 +8,7 @@
 
 Compound 是**被生命周期流程调用**的知识结晶流程：本 SKILL 只拥有**执行步骤**（下方 + `references/compound-workflow.md`）；**触发时机、cwd、写入面与结果记录面由调用方流程声明**。本 SKILL **不复述调用方细节，也不维护调用方清单** —— 调用方各自指向本技能的步骤文件。
 
-每个 development plan `Done` 后执行一次（迭代行与独立 plan 相同），产出 `created` / `updated` / reasoned `skipped`。知识文档是 Git 通道的 durable 产物；run lifecycle 记录在 `{RUNS_DIR}/<run-id>/ledger.{json,md}`，收口由 `mstar run archive --run <id>` 完成：
+在非平凡修复、Direct Contract 收尾时执行，产出 `created` / `updated` / deferred（`mstar planboard add`）或 reasoned `skipped`。文档走 Git；run 记于 `{RUNS_DIR}/<run-id>/ledger.{json,md}`，由 `mstar run archive --run <id>` 收口：
 
 - **迭代行**：在 delivery worktree 写 tracked `{KNOWLEDGE_DIR}` / `CONCEPTS.md`；有 tracked 变更时立即推进该 plan 的 layer ref（交付线），无变更的 reasoned `skipped` 只记录、不产生空 commit。disposition 记入该 plan 的 `## Review Gate Summary`。Child row 无 workflow delivery evidence。
 - **独立 development plan**：在 delivery branch 写；PR head 定稿前把 disposition 记入任务/PR completion 或 plan `## Review Gate Summary`；不要手写生成的 `ledger.md`。Direct Contract 无 run 时同样记入任务/PR completion。

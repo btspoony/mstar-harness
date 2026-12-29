@@ -168,6 +168,197 @@ export type RefreshAgentsIndexResult = {
   skills: string[];
 };
 
+function collectLocalRepoSkillEntries(repoRoot: string): {
+  entries: { slug: string; name: string; summary: string }[];
+  symlinkRefused: boolean;
+  refusedPath?: string;
+} {
+  const agentsDir = join(repoRoot, ".agents");
+  const skillsDir = join(agentsDir, "skills");
+  const entries: { slug: string; name: string; summary: string }[] = [];
+  if (!existsSync(skillsDir)) return { entries, symlinkRefused: false };
+  try {
+    if (lstatSync(agentsDir).isSymbolicLink()) return { entries, symlinkRefused: true, refusedPath: agentsDir };
+    if (lstatSync(skillsDir).isSymbolicLink()) return { entries, symlinkRefused: true, refusedPath: skillsDir };
+  } catch {
+    return { entries, symlinkRefused: false };
+  }
+  let dirNames: string[] = [];
+  try {
+    dirNames = readdirSync(skillsDir).sort();
+  } catch {
+    dirNames = [];
+  }
+  for (const slug of dirNames) {
+    const fullDir = join(skillsDir, slug);
+    const skillFile = join(fullDir, "SKILL.md");
+    try {
+      const dirStat = lstatSync(fullDir);
+      if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
+      if (!existsSync(skillFile)) continue;
+      const fileStat = lstatSync(skillFile);
+      if (fileStat.isSymbolicLink() || !fileStat.isFile()) continue;
+    } catch {
+      continue;
+    }
+    const { name, summary } = extractSkillSummary(readFileSync(skillFile, "utf8"), slug);
+    entries.push({ slug, name, summary });
+  }
+  return { entries, symlinkRefused: false };
+}
+
+function renderRepoSkillsBlock(entries: readonly { slug: string; name: string; summary: string }[]): string {
+  const lines = [
+    REPO_SKILLS_INDEX_START,
+    "## Project Skills (`.agents/skills/`)",
+    "",
+    "Read the matching repo-local skill before editing covered areas (no Morning Star plugin required):",
+    "",
+    ...entries.map((entry) =>
+      entry.summary
+        ? `- [\`${entry.name}\`](.agents/skills/${entry.slug}/SKILL.md) - ${entry.summary}`
+        : `- [\`${entry.name}\`](.agents/skills/${entry.slug}/SKILL.md)`,
+    ),
+    REPO_SKILLS_INDEX_END,
+  ];
+  return lines.join("\n");
+}
+
+function computeNextAgentsContent(
+  existing: string,
+  nextBlock: string,
+): { ok: true; next: string; mode: "replace-markers" | "append-block" | "create-file" } | { ok: false; reason: "markers-invalid" } {
+  if (existing === "") {
+    return { ok: true, next: `# AGENTS.md\n\n${nextBlock}\n`, mode: "create-file" };
+  }
+  const startIdx = existing.indexOf(REPO_SKILLS_INDEX_START);
+  const endIdx = existing.indexOf(REPO_SKILLS_INDEX_END);
+  if (startIdx !== -1 && endIdx !== -1) {
+    if (endIdx < startIdx) return { ok: false, reason: "markers-invalid" };
+    return {
+      ok: true,
+      next: existing.slice(0, startIdx) + nextBlock + existing.slice(endIdx + REPO_SKILLS_INDEX_END.length),
+      mode: "replace-markers",
+    };
+  }
+  if (startIdx !== -1 || endIdx !== -1) {
+    return { ok: false, reason: "markers-invalid" };
+  }
+  const sep = existing.endsWith("\n\n") ? "" : existing.endsWith("\n") ? "\n" : "\n\n";
+  return { ok: true, next: `${existing}${sep}${nextBlock}\n`, mode: "append-block" };
+}
+
+function formatSimpleBlockDiff(before: string, after: string): string {
+  if (before === after) return "";
+  const removed = before
+    .split("\n")
+    .filter((line) => line !== "")
+    .slice(-10)
+    .map((line) => `- ${line}`);
+  const added = after.split("\n").map((line) => `+ ${line}`);
+  return ["--- a/AGENTS.md", "+++ b/AGENTS.md", ...removed, ...added].join("\n");
+}
+
+export type SyncAgentsIndexResult = {
+  applied: boolean;
+  changed: boolean;
+  targetPath: string;
+  mode: "replace-markers" | "append-block" | "create-file" | "none";
+  reason: "ok" | "markers-invalid" | "symlink-refused";
+  skills: string[];
+  preview: string;
+  diff: string;
+};
+
+/**
+ * Sync the `<!-- mstar:repo-skills:start/end -->` block in root `<repoRoot>/AGENTS.md`
+ * (never `.agents/AGENTS.md` and never `CLAUDE.md`).
+ * Defaults to dry-run; pass `{ apply: true }` to write disk.
+ */
+export function syncAgentsRepoSkillsIndex(
+  repoRoot: string,
+  options: { apply?: boolean } = {},
+): SyncAgentsIndexResult {
+  const agentsPath = join(repoRoot, "AGENTS.md");
+  try {
+    if (existsSync(agentsPath) && lstatSync(agentsPath).isSymbolicLink()) {
+      return {
+        applied: false,
+        changed: false,
+        targetPath: agentsPath,
+        mode: "none",
+        reason: "symlink-refused",
+        skills: [],
+        preview: "",
+        diff: "",
+      };
+    }
+  } catch {
+    return {
+      applied: false,
+      changed: false,
+      targetPath: agentsPath,
+      mode: "none",
+      reason: "symlink-refused",
+      skills: [],
+      preview: "",
+      diff: "",
+    };
+  }
+
+  const collected = collectLocalRepoSkillEntries(repoRoot);
+  if (collected.symlinkRefused) {
+    return {
+      applied: false,
+      changed: false,
+      targetPath: collected.refusedPath ?? agentsPath,
+      mode: "none",
+      reason: "symlink-refused",
+      skills: [],
+      preview: "",
+      diff: "",
+    };
+  }
+
+  const existing = existsSync(agentsPath) ? readFileSync(agentsPath, "utf8") : "";
+  const nextBlock = renderRepoSkillsBlock(collected.entries);
+  const computed = computeNextAgentsContent(existing, nextBlock);
+  if (!computed.ok) {
+    return {
+      applied: false,
+      changed: false,
+      targetPath: agentsPath,
+      mode: "none",
+      reason: "markers-invalid",
+      skills: collected.entries.map((entry) => entry.slug),
+      preview: nextBlock,
+      diff: "",
+    };
+  }
+
+  const changed = computed.next !== existing;
+  const shouldWrite = options.apply === true && changed;
+  if (shouldWrite) {
+    writeFileSync(agentsPath, computed.next, "utf8");
+  }
+  const prevStart = existing.indexOf(REPO_SKILLS_INDEX_START);
+  const prevEnd = existing.indexOf(REPO_SKILLS_INDEX_END);
+  const beforeSlice =
+    prevStart !== -1 && prevEnd !== -1 && prevEnd >= prevStart
+      ? existing.slice(prevStart, prevEnd + REPO_SKILLS_INDEX_END.length)
+      : existing;
+  return {
+    applied: shouldWrite,
+    changed,
+    targetPath: agentsPath,
+    mode: computed.mode,
+    reason: "ok",
+    skills: collected.entries.map((entry) => entry.slug),
+    preview: nextBlock,
+    diff: changed ? formatSimpleBlockDiff(beforeSlice, nextBlock) : "",
+  };
+}
+
 /**
  * Idempotently refresh ONLY the interior of an existing
  * `<!-- mstar:repo-skills:start/end -->` block in root `AGENTS.md`.
@@ -193,55 +384,17 @@ export function refreshAgentsRepoSkillsIndex(repoRoot: string): RefreshAgentsInd
     return { updated: false, reason: "markers-invalid", skills: [] };
   }
 
-  const agentsDir = join(repoRoot, ".agents");
-  const skillsDir = join(agentsDir, "skills");
-  const entries: { slug: string; name: string; summary: string }[] = [];
-  if (existsSync(skillsDir)) {
-    let dirNames: string[] = [];
-    try {
-      if (lstatSync(agentsDir).isSymbolicLink() || lstatSync(skillsDir).isSymbolicLink()) {
-        return { updated: false, reason: "symlink-refused", skills: [] };
-      }
-      dirNames = readdirSync(skillsDir).sort();
-    } catch {
-      dirNames = [];
-    }
-    for (const slug of dirNames) {
-      const fullDir = join(skillsDir, slug);
-      const skillFile = join(fullDir, "SKILL.md");
-      try {
-        const dirStat = lstatSync(fullDir);
-        if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
-        if (!existsSync(skillFile)) continue;
-        const fileStat = lstatSync(skillFile);
-        if (fileStat.isSymbolicLink() || !fileStat.isFile()) continue;
-      } catch {
-        continue;
-      }
-      const { name, summary } = extractSkillSummary(readFileSync(skillFile, "utf8"), slug);
-      entries.push({ slug, name, summary });
-    }
+  const collected = collectLocalRepoSkillEntries(repoRoot);
+  if (collected.symlinkRefused) {
+    return { updated: false, reason: "symlink-refused", skills: [] };
   }
 
-  const lines = [
-    REPO_SKILLS_INDEX_START,
-    "## Project Skills (`.agents/skills/`)",
-    "",
-    "Read the matching repo-local skill before editing covered areas (no Morning Star plugin required):",
-    "",
-    ...entries.map((entry) =>
-      entry.summary
-        ? `- [\`${entry.name}\`](.agents/skills/${entry.slug}/SKILL.md) - ${entry.summary}`
-        : `- [\`${entry.name}\`](.agents/skills/${entry.slug}/SKILL.md)`,
-    ),
-    REPO_SKILLS_INDEX_END,
-  ];
-  const nextBlock = lines.join("\n");
+  const nextBlock = renderRepoSkillsBlock(collected.entries);
   const updatedContent = content.slice(0, startIdx) + nextBlock + content.slice(endIdx + REPO_SKILLS_INDEX_END.length);
   if (updatedContent !== content) {
     writeFileSync(agentsPath, updatedContent, "utf8");
   }
-  return { updated: true, reason: "updated", skills: entries.map((e) => e.slug) };
+  return { updated: true, reason: "updated", skills: collected.entries.map((e) => e.slug) };
 }
 
 function writeBootstrapMstarc(
@@ -279,25 +432,22 @@ function seedCorpusDiscoverySkill(repoRoot: string): void {
 
 const CORPUS_DISCOVERY_SKILL = `---
 name: corpus-discovery
-description: "Use before answering how this project works or why it was built this way: find and read the existing knowledge, current-state spec, ADR or CONCEPTS.md material with plain file and Git reads. Read-only; no Morning Star CLI, store or plugin is required."
+description: "Use before editing non-trivial modules or answering how/why this project works: recall existing pitfalls, knowledge, specs, ADRs or CONCEPTS.md via plain file and Git reads. Read-only; no Morning Star CLI or store required."
 ---
 
 # corpus-discovery
 
-Retrieval only: locate and read documents the project already keeps, then cite them.
-Writing, maintenance and validation belong to the repository's own authoring process.
+Active pre-edit recall (read-only): check prior pitfalls, contracts and decisions before editing non-trivial code, or cite them when answering how/why questions. Writing belongs to the repository's own authoring process.
 
 ## 1. Resolve the corpus roots
 
-Read \`.mstarc\` at the repository root when it exists; its \`[config]\` keys win over every
-fallback (each value is relative to \`.mstarc\`'s directory):
+Read \`.mstarc\` at the repository root when it exists; its \`[config]\` keys win over every fallback (relative to \`.mstarc\`'s directory):
 
-- \`knowledge_dir\` - reusable engineering experience and method.
-- \`specs_dir\` - what is true now: layers, boundaries, contracts, current paths and commands.
-- \`adr_dir\` - decisions among real alternatives, filed under
-  \`proposed/\`, \`implemented/\`, \`rejected/\`, \`archived/\`.
+- \`knowledge_dir\` - pitfalls, lessons and reusable engineering experience.
+- \`specs_dir\` - current state: layers, boundaries, contracts, paths and commands.
+- \`adr_dir\` - decisions among alternatives under \`proposed/\`, \`implemented/\`, \`rejected/\`, \`archived/\`.
 
-Without a declaration, take the first existing non-empty directory of each chain:
+Without a declaration, take the first existing non-empty directory in each chain:
 
 | Corpus | Fallback chain |
 | --- | --- |
@@ -307,24 +457,19 @@ Without a declaration, take the first existing non-empty directory of each chain
 
 \`CONCEPTS.md\` sits at the repository root. None of this needs a harness root.
 
-## 2. Pick the layer, then search narrowly
+## 2. Recall narrowly before editing (max 2 lookups)
 
-- "How does X work today?" asks specs. "Why X over Y, and what did it cost?" asks an ADR.
-  "What did we learn, or how do we do X?" asks knowledge. "What is <term> here?" asks \`CONCEPTS.md\`.
-- Search names and headings first: \`rg -l --glob '*.md' '<topic>' <root>\`, then read the one
-  matching file. For a long file, \`rg -n '^#+ ' <file>\` before reading it whole.
-- Use Git when the checkout looks incomplete: \`git log --oneline -- <root>\`,
-  \`git grep <pattern> -- <root>\`.
-- Do not enumerate every corpus directory, and do not read a whole corpus for one question.
+- Before editing a non-trivial module, run at most 2 targeted \`rg\` / file-read lookups against \`knowledge_dir\` and \`specs_dir\` for matching pitfalls, constraints, or prior failures.
+- For Q&A: "how does X work?" -> specs; "why X over Y?" -> ADR; "known pitfall or pattern?" -> knowledge; "<term>?" -> \`CONCEPTS.md\`.
+- Search names first: \`rg -l --glob '*.md' '<topic>' <root>\`, then read only the matching file (\`rg -n '^#+ ' <file>\` for long docs).
+- If checkout history is needed: \`git log --oneline -- <root>\` or \`git grep <pattern> -- <root>\`.
+- Do not enumerate every directory or read an entire corpus for one edit or question.
 
 ## 3. Apply what you read
 
-- Name the document path you relied on; an unsourced statement is your inference, not the
-  project's contract.
-- A spec states the present, an ADR states a decision and its cost, knowledge is guidance
-  rather than current behavior. When a spec and an ADR disagree, report the conflict.
-- No corpus, or empty roots, means nothing is recorded yet: say so and continue. Never
-  invent a document, never write into a corpus, never require a harness command.
+- Cite the document path you relied on; unsourced claims are inference, not contract.
+- Specs state current behavior, ADRs state decisions and cost, knowledge guides choices. Report conflicts between specs and ADRs.
+- Empty or missing roots mean nothing is recorded yet: continue without inventing docs, writing into a corpus, or requiring any CLI command.
 `;
 
 const ADR_BUCKETS = ["proposed", "implemented", "rejected", "archived"] as const;

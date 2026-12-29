@@ -230,6 +230,60 @@ export function loadBundledSkills(level: SkillLevel = "core"): SkillEntry[] {
   return [...core, ...loadSkillsFromDir(bundledFullSkillsDir)].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * Scan workspace-local `.agents/skills/<slug>/SKILL.md` regular directories
+ * (rejecting symlinks and skipping names already owned by bundled skills so
+ * repo-local skills never collide with or pollute the plugin namespace).
+ */
+export function loadWorkspaceSkills(
+  workspaceDir: string | undefined,
+  excludeNames: ReadonlySet<string> = new Set(),
+): SkillEntry[] {
+  if (workspaceDir === undefined || workspaceDir.trim() === "") return [];
+  const resolvedRoot = path.resolve(workspaceDir);
+  const agentsDir = path.join(resolvedRoot, ".agents");
+  const skillsDir = path.join(agentsDir, "skills");
+  if (!fs.existsSync(skillsDir)) return [];
+  try {
+    if (fs.lstatSync(agentsDir).isSymbolicLink() || fs.lstatSync(skillsDir).isSymbolicLink()) return [];
+  } catch {
+    return [];
+  }
+  let dirNames: string[];
+  try {
+    dirNames = fs.readdirSync(skillsDir).sort((a, b) => a.localeCompare(b));
+  } catch {
+    return [];
+  }
+  const result: SkillEntry[] = [];
+  for (const slug of dirNames) {
+    const skillDir = path.join(skillsDir, slug);
+    const skillFile = path.join(skillDir, "SKILL.md");
+    try {
+      const dirStat = fs.lstatSync(skillDir);
+      if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
+      if (!fs.existsSync(skillFile)) continue;
+      const fileStat = fs.lstatSync(skillFile);
+      if (fileStat.isSymbolicLink() || !fileStat.isFile()) continue;
+    } catch {
+      continue;
+    }
+    let name = slug;
+    try {
+      const { frontmatter } = extractFrontmatterAndBody(fs.readFileSync(skillFile, "utf8"));
+      const parsed = parseSimpleFrontmatter(frontmatter, skillFile);
+      if (typeof parsed.name === "string" && parsed.name.trim() !== "") {
+        name = parsed.name.trim();
+      }
+    } catch {
+      name = slug;
+    }
+    if (excludeNames.has(name)) continue;
+    result.push({ name, location: skillFile });
+  }
+  return result;
+}
+
 const isV2AgentMode = (value: unknown): value is V2AgentMode =>
   typeof value === "string" && (V2_AGENT_MODES as readonly string[]).includes(value);
 

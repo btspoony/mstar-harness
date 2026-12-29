@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node
 import { basename, dirname, join, resolve } from "node:path";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "../../kernel/document-frontmatter.js";
 import { gitOutput } from "../../kernel/git-probe.js";
+import { extractSyncCommit, normalizeCoveredPath, resolveSyncCommitDrift } from "../../kernel/sync-commit.js";
 import { SymlinkResolutionError, landedPathOf } from "./host-gate-paths.js";
 import {
   VerificationError,
@@ -247,36 +248,6 @@ function parseCoveredPathsFromFeaturesReadme(readmePath: string): string[] {
   return paths;
 }
 
-function normalizeCoveredPath(raw: string): string {
-  return raw.trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
-}
-
-function matchesCoveredPath(filePath: string, coveredPaths: string[]): boolean {
-  const normalizedFile = filePath.replace(/\\/g, "/").replace(/^\.\//, "");
-  return coveredPaths.some((covered) => {
-    const prefix = normalizeCoveredPath(covered);
-    return prefix !== "" && (normalizedFile === prefix || normalizedFile.startsWith(`${prefix}/`));
-  });
-}
-
-function extractSyncCommit(skillMdContent: string, source = "SKILL.md"): string | null {
-  try {
-    const { frontmatter, body } = extractFrontmatterAndBody(skillMdContent);
-    if (frontmatter.trim() !== "") {
-      const parsed = parseDocumentFrontmatter(frontmatter, source);
-      const fmValue = parsed.sync_commit;
-      if (typeof fmValue === "string" && fmValue.trim() !== "") {
-        return fmValue.trim();
-      }
-    }
-    const bodyMatch = /^\s*(?:[-*+]\s+)?sync_commit\s*:\s*(\S+)/im.exec(body);
-    return bodyMatch?.[1]?.trim() || null;
-  } catch {
-    const fallbackMatch = /^\s*(?:[-*+]\s+)?sync_commit\s*:\s*(\S+)/im.exec(skillMdContent);
-    return fallbackMatch?.[1]?.trim() || null;
-  }
-}
-
 /** Read-only health check for a project-local verify-<app> skill directory, sync_commit drift, and isolation cues. */
 export function doctorVerification(input: DoctorVerificationInput): DoctorVerificationResult {
   const projectDir = resolveProjectDir(input.harnessRoot, input.projectDir, input.cwd);
@@ -358,106 +329,36 @@ export function doctorVerification(input: DoctorVerificationInput): DoctorVerifi
   if (hasSkillMd) {
     const skillMdContent = readFileSync(skillMdPath, "utf8");
     syncCommit = extractSyncCommit(skillMdContent);
-    if (syncCommit === null || syncCommit === "unpinned") {
-      checks.push({
-        id: "sync-commit",
-        ok: false,
-        detail: syncCommit === null ? "Missing sync_commit in SKILL.md" : "sync_commit is unpinned",
-      });
+    const scope =
+      input.coveredPaths !== undefined
+        ? input.coveredPaths.map(normalizeCoveredPath).filter((p) => p !== "")
+        : parseCoveredPathsFromFeaturesReadme(featuresReadmePath);
+    const drift = resolveSyncCommitDrift(projectDir, syncCommit, scope, headSha);
+    if (drift.status === "missing") {
+      checks.push({ id: "sync-commit", ok: false, detail: drift.detail });
       warnings.push("SKILL.md has no pinned sync_commit SHA; update it to a valid git commit SHA.");
-    } else if (!/^[0-9a-f]{7,64}$/i.test(syncCommit)) {
-      checks.push({
-        id: "sync-commit",
-        ok: false,
-        detail: `sync_commit "${syncCommit}" is not a valid commit SHA (expected 7-64 hex characters)`,
-      });
-      warnings.push(`sync_commit "${syncCommit}" is not a valid hex commit SHA; skipped git resolution.`);
+    } else if (drift.status === "invalid") {
+      checks.push({ id: "sync-commit", ok: false, detail: drift.detail });
+      warnings.push(`${drift.detail}; update sync_commit to a valid git commit SHA.`);
     } else {
-      let resolvedSyncSha: string | null = null;
-      try {
-        const out = gitOutput(projectDir, ["rev-parse", "--verify", `${syncCommit}^{commit}`]);
-        const text = out?.toString("utf8").trim() ?? "";
-        resolvedSyncSha = text !== "" ? text : null;
-      } catch {
-        resolvedSyncSha = null;
-      }
-      if (resolvedSyncSha === null) {
+      checks.push({ id: "sync-commit", ok: true, detail: `sync_commit resolves to ${drift.resolvedSha}` });
+      if (drift.status === "diff-error") {
         checks.push({
-          id: "sync-commit",
+          id: "drift",
           ok: false,
-          detail: `sync_commit "${syncCommit}" does not resolve to a commit in ${projectDir}`,
+          detail: `Failed to compare ${drift.syncCommit}..${drift.headSha} (${drift.detail})`,
         });
-        warnings.push(`sync_commit "${syncCommit}" could not be resolved in git history.`);
+        warnings.push(
+          `Failed to diff ${drift.resolvedSha}..${drift.headSha} (${drift.detail}); verify git history availability (for example git fetch --unshallow) and rerun mstar verify doctor.`,
+        );
+      } else if (drift.status === "stale") {
+        driftedFiles.push(...drift.driftedFiles);
+        checks.push({ id: "drift", ok: false, detail: drift.detail });
+        warnings.push(
+          `${driftedFiles.length} covered file(s) changed since sync_commit ${drift.syncCommit}: review SKILL.md and features/README.md, then update sync_commit.`,
+        );
       } else {
-        checks.push({
-          id: "sync-commit",
-          ok: true,
-          detail: `sync_commit resolves to ${resolvedSyncSha}`,
-        });
-        if (headSha !== null && resolvedSyncSha !== headSha) {
-          const scope =
-            input.coveredPaths !== undefined
-              ? input.coveredPaths.map(normalizeCoveredPath).filter((p) => p !== "")
-              : parseCoveredPathsFromFeaturesReadme(featuresReadmePath);
-          let changedFiles: string[] = [];
-          let diffError: string | null = null;
-          try {
-            const out = gitOutput(projectDir, [
-              "diff",
-              "--name-only",
-              "--relative",
-              `${resolvedSyncSha}..${headSha}`,
-              "--",
-              ".",
-            ]);
-            if (out === undefined) {
-              diffError = `git diff --name-only --relative ${resolvedSyncSha}..${headSha} -- . exited with a non-zero status`;
-            } else {
-              changedFiles = out
-                .toString("utf8")
-                .split(/\r?\n/)
-                .map((line) => line.trim())
-                .filter((line) => line !== "");
-            }
-          } catch (error) {
-            diffError = error instanceof Error ? error.message : String(error);
-          }
-          if (diffError !== null) {
-            checks.push({
-              id: "drift",
-              ok: false,
-              detail: `Failed to compare ${syncCommit}..${headSha} (${diffError})`,
-            });
-            warnings.push(
-              `Failed to diff ${resolvedSyncSha}..${headSha} (${diffError}); verify git history availability (for example git fetch --unshallow) and rerun mstar verify doctor.`,
-            );
-          } else {
-            const matched = scope.length > 0 ? changedFiles.filter((file) => matchesCoveredPath(file, scope)) : changedFiles;
-            driftedFiles.push(...matched);
-            if (driftedFiles.length > 0) {
-              checks.push({
-                id: "drift",
-                ok: false,
-                detail: `${driftedFiles.length} file(s) drifted between ${syncCommit} and ${headSha}`,
-              });
-              warnings.push(
-                `${driftedFiles.length} covered file(s) changed since sync_commit ${syncCommit}: review SKILL.md and features/README.md, then update sync_commit.`,
-              );
-            } else {
-              checks.push({
-                id: "drift",
-                ok: true,
-                detail: `No covered-path drift between ${syncCommit} and ${headSha}`,
-              });
-            }
-          }
-        } else {
-          checks.push({
-            id: "drift",
-            ok: true,
-            detail: headSha === null ? "No git HEAD available for drift comparison" : "sync_commit matches HEAD",
-          });
-        }
+        checks.push({ id: "drift", ok: true, detail: drift.detail });
       }
     }
 

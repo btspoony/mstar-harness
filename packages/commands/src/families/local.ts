@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { scaffoldHarness } from "@mstar-harness/engine/application";
+import { scaffoldHarness, syncAgentsRepoSkillsIndex } from "@mstar-harness/engine/application";
 import { CANONICAL_ROLE_IDS, CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, GLOBAL_CONFIG_DIR, HarnessLayoutKeyRetiredError, hasHarnessRootDeclaration, HOST_IDS, LanguageConfigError, LOCAL_CONFIG_FILE, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolveLanguagePreferences, resolveNotesDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveRunsDir, TOOL_SIGNALS, validateLanguageConfigForWrite, writeProcessLanguageConfig } from "@mstar-harness/engine/kernel";
 import type { CollaborationLocation, HostId, ProcessLanguage, StoreContext, ToolSignal } from "@mstar-harness/engine/kernel";
 import { checkPathOwnership, isResultPath, nearestExistingDir, pathOwnershipWarning, probeCheckoutRoot, probePathOwnership, setArtifactStore, createFsStore } from "@mstar-harness/engine/run";
@@ -45,8 +45,9 @@ const doctorTargets = DOCTOR_TARGETS;
 const hostSignals = TOOL_SIGNALS;
 const hostIds = HOST_IDS;
 const harnessRepoPath = path.join(os.homedir(), ".mstar", "harness");
-const agentsTemplate = `# AGENTS.md \u2014 .agents/ (harness layer)
+const agentsTemplate = `# AGENTS.md \u2014 .agents/ (harness layer, distinct from root AGENTS.md)
 
+- Note: this file (\`.agents/AGENTS.md\`) holds harness-layer path conventions only; the optional \`<!-- mstar:repo-skills:start/end -->\` project skills index belongs in repository-root \`AGENTS.md\` (managed via \`mstar harness sync-agents --apply\`).
 - Path symbols. The values below are the **bootstrap default** layout \u2014 the paths
   this scaffold creates when the repository declares nothing; a \`.mstarc\` declaration
   overrides them (resolve the live values with \`mstar harness paths\`):
@@ -780,6 +781,77 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
         return withLayoutRefusal("harness.paths", () =>
           input.check === true ? checkHarnessPaths("harness.paths", input, context) : resolveHarnessPaths("harness.paths", input, context),
         );
+      },
+    }),
+    command("harness.sync-agents", {
+      cli: {
+        path: ["harness", "sync-agents"],
+        arguments: [],
+        options: [
+          { key: "projectDir", flags: "--project-dir <abs>", required: false, help: "Target repository root (defaults to the invocation workspace directory)." },
+          { key: "apply", flags: "--apply", required: false, help: "Write the updated marker block to root AGENTS.md (default is dry-run preview)." },
+        ],
+      },
+      input: z.object({
+        projectDir: z.string().min(1).optional(),
+        apply: z.boolean().optional(),
+      }).strict(),
+      effects: ["read", "write"],
+      description: "Preview (default dry-run) or apply (--apply) the idempotent <!-- mstar:repo-skills:start/end --> index block in repository-root AGENTS.md (distinct from .agents/AGENTS.md harness-layer notes). Lists only regular project-local .agents/skills/*/SKILL.md directories, rejects symlinks, includes zero plugin skills, and never touches CLAUDE.md.",
+      async execute(input, context) {
+        const commandId = "harness.sync-agents";
+        const unnamedRoot = launchDirectoryRefusal(commandId, context, {
+          fields: [{ field: "projectDir", subject: "the target project directory", value: input.projectDir }],
+        });
+        if (unnamedRoot !== undefined) return unnamedRoot;
+        const targetRoot = input.projectDir === undefined
+          ? context.cwd
+          : resolveCliPath(input.projectDir, context.cwd);
+        if (!isExistingDir(targetRoot)) {
+          return refusalEnvelope({
+            command: commandId,
+            status: "refused",
+            code: "harness.sync-agents.invalid-dir",
+            exitCode: 1,
+            message: `target project directory does not exist or is not a directory: ${targetRoot}`,
+            details: { projectDir: targetRoot },
+            recovery: "Pass an existing repository root directory to mstar harness sync-agents --project-dir <abs> (add --apply to write root AGENTS.md).",
+          });
+        }
+        const result = syncAgentsRepoSkillsIndex(targetRoot, { apply: input.apply === true });
+        if (result.reason === "symlink-refused") {
+          return refusalEnvelope({
+            command: commandId,
+            status: "refused",
+            code: "harness.sync-agents.symlink-refused",
+            exitCode: 1,
+            message: `refusing to sync through symlink: ${result.targetPath}`,
+            details: { projectDir: targetRoot, targetPath: result.targetPath },
+            recovery: "Replace the symlinked root AGENTS.md or .agents/skills directory with a regular file/directory, then rerun mstar harness sync-agents --project-dir <abs> --apply.",
+          });
+        }
+        if (result.reason === "markers-invalid") {
+          return refusalEnvelope({
+            command: commandId,
+            status: "refused",
+            code: "harness.sync-agents.markers-invalid",
+            exitCode: 1,
+            message: "root AGENTS.md contains unbalanced or out-of-order mstar:repo-skills markers",
+            details: { projectDir: targetRoot, targetPath: result.targetPath },
+            recovery: "Ensure root AGENTS.md has at most one <!-- mstar:repo-skills:start --> followed by <!-- mstar:repo-skills:end -->, then rerun mstar harness sync-agents --project-dir <abs> --apply.",
+          });
+        }
+        return ok(commandId, {
+          projectDir: targetRoot,
+          targetPath: result.targetPath,
+          applied: result.applied,
+          changed: result.changed,
+          mode: result.mode,
+          skills: result.skills,
+          preview: result.preview,
+          diff: result.diff,
+          ...(result.applied ? {} : { note: "Dry-run only; rerun with --apply to write root AGENTS.md (never touches CLAUDE.md or .agents/AGENTS.md)." }),
+        });
       },
     }),
     command("harness.config", {

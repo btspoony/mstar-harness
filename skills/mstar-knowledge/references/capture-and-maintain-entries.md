@@ -2,7 +2,7 @@
 
 ## When to use / Skip
 
-**Capture — use**: 每个 development plan `Done` 后（迭代行与独立 plan 相同，见「Integration with mstar lifecycle」）；任何非平凡问题解决后（独立触发，紧急情况同样适用）；重大 bug 修复后。
+**Capture — use**: 任何非平凡问题解决后、Direct Contract 收尾（有余量直接写入 `{KNOWLEDGE_DIR}`，或 `mstar planboard add "capture knowledge: <topic>"` 暂缓）或重大 bug 修复后（见「Integration with mstar lifecycle」）。
 
 **Capture — skip**: 自检 ≤2 Yes；Q5 高重叠（更新已有而非新建）；纯机械工作（格式化、依赖升级、typo）；问题未经验证。每个 development plan 的 disposition 义务不因跳过结晶而消失——结晶跳过时以 reasoned `skipped` 记录在该 plan 的 `## Review Gate Summary`（独立 plan 另记入任务/PR completion 或 plan `## Review Gate Summary`，不要手写生成的 `ledger.md`，见「Integration with mstar lifecycle」）。
 
@@ -14,7 +14,7 @@ Use the Capture steps below in **Lightweight** mode; report `created` / `updated
 
 Write to the delivery branch while the PR is open. After merge/close, the PM creates or links a durable tracking item in the same round and returns its link, recording the owner rule and intended knowledge path for the next tracked change through ordinary delivery even when no follow-up work exists yet. Use `mstar-collaboration` § Issue capture; if the collaboration database is unavailable, use a host tracking item only when the selected `mstar-host` adapter documents an authorized tracking verb. Otherwise report **not tracked** with cause and recovery below; do not invent a host write.
 
-If no authorized tracker is available or the write fails, report **not tracked** with the actual cause and recovery: restore access to `mstar issue add` or a documented host tracking verb and retry; for a fresh workspace, bootstrap via `mstar harness init` + `mstar store upgrade --operator <name>`. The execution-era `store.db` is retired; `{RUNS_DIR}/<run-id>/ledger.{json,md}` is the run authority and `collaboration.db` owns issues. Never report an unwritten item as successfully tracked. This event-driven entry reopens no Done row or archived run, amends no Review Gate Summary, and does not change per-plan Capture timing.
+If no authorized tracker is available or the write fails, report **not tracked** with the actual cause and recovery: restore access to `mstar issue add` or a documented host tracking verb and retry; for a fresh workspace, bootstrap via `mstar harness init` + `mstar store upgrade --operator <name>` (`{RUNS_DIR}/<run-id>/ledger.{json,md}` owns runs and `collaboration.db` owns issues). Never report an unwritten item as successfully tracked. This event-driven entry reopens no Done row or archived run, amends no Review Gate Summary, and does not change per-plan Capture timing.
 
 **Maintain — use**:
 
@@ -26,4 +26,4 @@ If no authorized tracker is available or the write fails, report **not tracked**
 | Explicit user request | `pm` skill entry + "audit the knowledge docs" — Maintain runs as this skill `## Workflow — Maintain` |
 | **Project knowledge bootstrap** | No/stale/partial `STRATEGY.md`, `CONCEPTS.md`, or `{KNOWLEDGE_DIR}` — see 「Bootstrap vs refresh」 |
 
-**Landing here mid-plan**: before a plan's `Done`, per-plan capture is not due — continue the assigned work; Owner feedback above is a separate event-driven entry. One bounded exception: when current work hits the Capture Phase 2 overlap condition (an existing doc already covers the ground), **update that doc** (add `last_updated`) rather than deferring to a Maintain audit; that single-doc update is Capture-phase behaviour, not a licence to start a Maintain library sweep. A full Maintain audit (inventory → five outcomes → document-placement check) runs only from its own entries above.
+**Landing here mid-task**: before task close-out, capture is not yet due — continue the assigned work; Owner feedback above is a separate event-driven entry. One bounded exception: when current work hits the Capture Phase 2 overlap condition (an existing doc already covers the ground), **update that doc** (add `last_updated`) rather than deferring to a Maintain audit; that single-doc update is Capture-phase behaviour, not a licence to start a Maintain library sweep. A full Maintain audit (inventory → five outcomes → document-placement check) runs only from its own entries above.

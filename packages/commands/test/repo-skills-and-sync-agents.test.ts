@@ -1,0 +1,405 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { scaffoldHarness } from "@mstar-harness/engine/application";
+import { doctorVerification } from "@mstar-harness/engine/run";
+import { executeCommand } from "../src/definitions.js";
+import type { InvocationContext } from "../src/types.js";
+
+const tempDirs: string[] = [];
+
+function makeTempRepo(prefix = "mstar-repo-skills-"): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  execFileSync("git", ["init", "-b", "main"], { cwd: dir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.name", "Test User"], { cwd: dir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir, stdio: "ignore" });
+  return dir;
+}
+
+function commitAll(repo: string, message: string): string {
+  execFileSync("git", ["add", "-A"], { cwd: repo, stdio: "ignore" });
+  execFileSync("git", ["commit", "-m", message], { cwd: repo, stdio: "ignore" });
+  return execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+}
+
+function writeFile(repo: string, rel: string, content: string): string {
+  const full = path.join(repo, rel);
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, content, "utf8");
+  return full;
+}
+
+function makeContext(cwd: string, stderrLines: string[] = []): InvocationContext {
+  return {
+    cwd,
+    launchDirectory: false,
+    sessionId: "test-session",
+    sessionIdSource: "explicit",
+    signal: new AbortController().signal,
+    effects: {
+      writeStderr(line: string) {
+        stderrLines.push(line);
+      },
+      async spawn({ argv, cwd: spawnCwd, env }) {
+        try {
+          const out = execFileSync(argv[0]!, argv.slice(1), {
+            cwd: spawnCwd,
+            env: { ...process.env, ...env },
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+          return { exitCode: 0, stdout: out, stderr: "" };
+        } catch (error) {
+          const err = error as { status?: number; stdout?: string | Buffer; stderr?: string | Buffer };
+          return {
+            exitCode: typeof err.status === "number" ? err.status : 1,
+            stdout: typeof err.stdout === "string" ? err.stdout : err.stdout?.toString("utf8") ?? "",
+            stderr: typeof err.stderr === "string" ? err.stderr : err.stderr?.toString("utf8") ?? "",
+          };
+        }
+      },
+    },
+  };
+}
+
+function allViolationCodes(envelope: { status?: string; data?: unknown; details?: unknown }): string[] {
+  const source = ((envelope.status === "ok" ? envelope.data : envelope.details) ?? {}) as {
+    results?: Array<{ violations?: Array<{ code?: string }> }>;
+  };
+  const codes: string[] = [];
+  for (const row of source.results ?? []) {
+    for (const v of row.violations ?? []) {
+      if (typeof v.code === "string") codes.push(v.code);
+    }
+  }
+  return codes;
+}
+
+function allMarkers(envelope: { status?: string; data?: unknown; details?: unknown }): string[] {
+  const source = ((envelope.status === "ok" ? envelope.data : envelope.details) ?? {}) as {
+    results?: Array<{ markers?: string[] }>;
+  };
+  const markers: string[] = [];
+  for (const row of source.results ?? []) {
+    for (const m of row.markers ?? []) markers.push(m);
+  }
+  return markers;
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("CORPUS_DISCOVERY_SKILL active pre-edit recall", () => {
+  test("guides active pre-edit pitfall/spec recall with bounded read-only lookups and zero CLI", async () => {
+    const repo = makeTempRepo("mstar-corpus-skill-");
+    await scaffoldHarness(repo);
+    const skillPath = path.join(repo, ".agents/skills/corpus-discovery/SKILL.md");
+    const content = fs.readFileSync(skillPath, "utf8");
+    expect(content).toMatch(/before\s+editing|pre-edit/i);
+    expect(content).toMatch(/pitfall|lesson|spec/i);
+    expect(content).toMatch(/\b2\b/);
+    expect(content).not.toMatch(/\bmstar\s+[a-z-]+/);
+    expect(content).not.toContain("store.db");
+    expect(content).not.toContain("plugin");
+    const lineCount = content.split("\n").length;
+    expect(lineCount).toBeGreaterThanOrEqual(40);
+    expect(lineCount).toBeLessThanOrEqual(60);
+    expect(Buffer.byteLength(content, "utf8")).toBeLessThan(2560);
+  });
+});
+
+describe("mstar lint --type knowledge staleness advisory", () => {
+  test("emits non-blocking warning when affected_paths changed after sync_commit and stays silent otherwise", async () => {
+    const repo = makeTempRepo("mstar-knowledge-stale-");
+    writeFile(repo, "src/auth.ts", "export const login = () => 1;\n");
+    writeFile(repo, "src/clean.ts", "export const clean = () => 1;\n");
+    const baseSha = commitAll(repo, "initial");
+
+    writeFile(
+      repo,
+      ".agents/knowledge/runtime-errors/auth-pitfall.md",
+      `---
+module: auth
+date: "2026-12-20"
+problem_type: runtime_error
+category: runtime-errors
+severity: medium
+symptoms:
+  - "session token mismatch"
+root_cause: "cookie path drift"
+resolution_type: code_fix
+sync_commit: "${baseSha}"
+affected_paths:
+  - "src/auth.ts"
+---
+
+# Auth pitfall
+`,
+    );
+    writeFile(
+      repo,
+      ".agents/knowledge/best-practices/clean-guide.md",
+      `---
+module: clean
+date: "2026-12-20"
+problem_type: best_practice
+category: best-practices
+severity: low
+sync_commit: "${baseSha}"
+affected_paths:
+  - "src/clean.ts"
+---
+
+# Clean guide
+`,
+    );
+    writeFile(
+      repo,
+      ".agents/knowledge/conventions/no-sync.md",
+      `---
+module: misc
+date: "2026-12-20"
+problem_type: convention
+category: conventions
+severity: low
+---
+
+# No sync metadata
+`,
+    );
+    writeFile(repo, "src/auth.ts", "export const login = () => 2;\n");
+    commitAll(repo, "modify auth");
+
+    const stderr: string[] = [];
+    const res = await executeCommand(
+      "lint",
+      { type: "knowledge", profile: "mstar", target: path.join(repo, ".agents/knowledge") },
+      makeContext(repo, stderr),
+    );
+    expect(res.exitCode).toBe(0);
+    expect(res.status).toBe("ok");
+    const markers = allMarkers(res);
+    expect(markers.some((m) => m.includes("knowledge.stale") && m.includes("src/auth.ts"))).toBe(true);
+    expect(markers.some((m) => m.includes("src/clean.ts"))).toBe(false);
+    expect(markers.some((m) => m.includes("no-sync.md"))).toBe(false);
+    expect(stderr.some((l) => l.includes("staleness"))).toBe(true);
+  });
+});
+
+describe("mstar lint --type repo-skills", () => {
+  test("passes on a clean repo skill and keeps verify doctor working", async () => {
+    const repo = makeTempRepo("mstar-repo-skills-ok-");
+    writeFile(repo, "src/app.ts", "export const ok = true;\n");
+    writeFile(repo, "docs/guide.md", "# Guide\n");
+    const baseSha = commitAll(repo, "initial");
+
+    writeFile(
+      repo,
+      ".agents/skills/verify-demo/SKILL.md",
+      `---
+name: verify-demo
+description: Hermetic local behavioral verification checklist for demo.
+sync_commit: "${baseSha}"
+kind: "verify"
+covered_paths:
+  - "src/app.ts"
+---
+
+# verify-demo
+
+Run hermetic checks against a disposable temp dir on a loopback port with no prod access.
+See [guide](../../../docs/guide.md).
+`,
+    );
+    writeFile(
+      repo,
+      ".agents/skills/verify-demo/features/README.md",
+      `---\nsync_commit: "${baseSha}"\n---\n\n| Feature | Covered paths | Journey scenario | Probe command |\n| --- | --- | --- | --- |\n| App | \`src/app.ts\` | smoke | \`echo ok\` |\n`,
+    );
+    writeFile(
+      repo,
+      "AGENTS.md",
+      `# Root\n\n<!-- mstar:repo-skills:start -->\n- [\`verify-demo\`](.agents/skills/verify-demo/SKILL.md) - demo\n<!-- mstar:repo-skills:end -->\n`,
+    );
+    commitAll(repo, "add skill");
+
+    const res = await executeCommand("lint", { type: "repo-skills", target: repo }, makeContext(repo));
+    expect(res.exitCode).toBe(0);
+    expect(allViolationCodes(res)).toEqual([]);
+
+    const doctor = doctorVerification({ harnessRoot: path.join(repo, ".mstar"), projectDir: repo, app: "demo" });
+    expect(doctor.ok).toBe(true);
+    expect(doctor.sync_commit).toBe(baseSha);
+  });
+
+  test("detects structure, sync-commit missing/invalid/stale, broken-link, budget, and non-blocking retire/index advisories", async () => {
+    const repo = makeTempRepo("mstar-repo-skills-all-");
+    writeFile(repo, "src/core.ts", "export const v = 1;\n");
+    const oldSha = commitAll(repo, "initial");
+
+    writeFile(repo, "src/core.ts", "export const v = 2;\n");
+    const headSha = commitAll(repo, "change core");
+
+    writeFile(
+      repo,
+      ".agents/skills/bad-name/SKILL.md",
+      `---\nname: wrong-name\ndescription: Mismatched name.\nsync_commit: "${headSha}"\n---\n\n# Wrong\n`,
+    );
+    writeFile(
+      repo,
+      ".agents/skills/no-sync/SKILL.md",
+      `---\nname: no-sync\ndescription: Missing sync commit.\n---\n\n# No sync\n`,
+    );
+    writeFile(
+      repo,
+      ".agents/skills/bad-sync/SKILL.md",
+      `---\nname: bad-sync\ndescription: Invalid sync commit.\nsync_commit: "not-a-sha"\n---\n\n# Bad sync\n`,
+    );
+    writeFile(
+      repo,
+      ".agents/skills/stale-skill/SKILL.md",
+      `---\nname: stale-skill\ndescription: Stale skill.\nsync_commit: "${oldSha}"\ncovered_paths:\n  - "src/core.ts"\n---\n\n# Stale\n\nBroken [ref](./missing-doc.md).\n`,
+    );
+    const oversizedLines = Array.from({ length: 205 }, (_, i) => `line ${i}`).join("\n");
+    writeFile(
+      repo,
+      ".agents/skills/too-big/SKILL.md",
+      `---\nname: too-big\ndescription: Over budget.\nsync_commit: "${headSha}"\n---\n\n${oversizedLines}\n`,
+    );
+    writeFile(
+      repo,
+      "AGENTS.md",
+      `# Root\n\n<!-- mstar:repo-skills:start -->\n- [\`ghost-skill\`](.agents/skills/ghost-skill/SKILL.md) - old\n<!-- mstar:repo-skills:end -->\n`,
+    );
+    commitAll(repo, "add broken skills");
+
+    const stderr: string[] = [];
+    const res = await executeCommand("lint", { type: "repo-skills", target: repo }, makeContext(repo, stderr));
+    expect(res.exitCode).toBe(1);
+    const codes = allViolationCodes(res);
+    expect(codes).toContain("repo-skills.structure");
+    expect(codes).toContain("repo-skills.sync-commit-missing");
+    expect(codes).toContain("repo-skills.sync-commit-invalid");
+    expect(codes).toContain("repo-skills.sync-commit-stale");
+    expect(codes).toContain("repo-skills.broken-link");
+    expect(codes).toContain("repo-skills.budget");
+
+    const markers = allMarkers(res);
+    expect(markers.some((m) => m.includes("repo-skills.agents-index-drift"))).toBe(true);
+  });
+
+  test("emits non-blocking retire-advisory for old unreferenced promoted-* skill without failing", async () => {
+    const repo = makeTempRepo("mstar-repo-skills-retire-");
+    writeFile(repo, "src/a.ts", "export const a = 1;\n");
+    execFileSync("git", ["add", "-A"], { cwd: repo, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "old commit"], {
+      cwd: repo,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_DATE: "2020-01-01T00:00:00Z",
+        GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z",
+      },
+      stdio: "ignore",
+    });
+    const oldSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+
+    writeFile(
+      repo,
+      ".agents/skills/old-promo/SKILL.md",
+      `---\nname: old-promo\ndescription: Old promoted skill.\nsync_commit: "${oldSha}"\nkind: "promoted-bug"\ncovered_paths:\n  - "src/a.ts"\n---\n\n# Old promo\n`,
+    );
+    execFileSync("git", ["add", "-A"], { cwd: repo, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "add old promo"], {
+      cwd: repo,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_DATE: "2020-01-02T00:00:00Z",
+        GIT_COMMITTER_DATE: "2020-01-02T00:00:00Z",
+      },
+      stdio: "ignore",
+    });
+
+    const res = await executeCommand("lint", { type: "repo-skills", target: repo }, makeContext(repo));
+    expect(res.exitCode).toBe(0);
+    expect(allViolationCodes(res)).toEqual([]);
+    expect(allMarkers(res).some((m) => m.includes("repo-skills.retire-advisory"))).toBe(true);
+  });
+});
+
+describe("mstar harness sync-agents", () => {
+  test("dry-run previews without writing, --apply updates only root AGENTS.md marker interior, rejects symlinks, skips plugin skills and CLAUDE.md", async () => {
+    const repo = makeTempRepo("mstar-sync-agents-");
+    const claudeContent = "# CLAUDE.md — untouched\n";
+    const nestedAgentsContent = "# .agents/AGENTS.md — harness layer untouched\n";
+    const rootBefore = "# Repo Header\n\nKeep this header verbatim.\n\n";
+    const rootAfter = "\n\n## Footer\nKeep this footer verbatim.\n";
+
+    writeFile(repo, "CLAUDE.md", claudeContent);
+    writeFile(repo, ".agents/AGENTS.md", nestedAgentsContent);
+    writeFile(
+      repo,
+      "AGENTS.md",
+      `${rootBefore}<!-- mstar:repo-skills:start -->\n- old entry\n<!-- mstar:repo-skills:end -->${rootAfter}`,
+    );
+    writeFile(
+      repo,
+      ".agents/skills/local-helper/SKILL.md",
+      `---\nname: local-helper\ndescription: Read-only project helper.\n---\n\n# local-helper\n`,
+    );
+
+    const outsideDir = makeTempRepo("mstar-sync-outside-");
+    writeFile(
+      outsideDir,
+      "escaped/SKILL.md",
+      `---\nname: escaped\ndescription: Escaped symlink skill.\n---\n\n# escaped\n`,
+    );
+    fs.symlinkSync(path.join(outsideDir, "escaped"), path.join(repo, ".agents/skills/escaped-link"));
+
+    const dryRun = await executeCommand("harness.sync-agents", { projectDir: repo }, makeContext(repo));
+    expect(dryRun.exitCode).toBe(0);
+    const dryData = dryRun.data as { applied: boolean; changed: boolean; skills: string[]; diff: string };
+    expect(dryData.applied).toBe(false);
+    expect(dryData.changed).toBe(true);
+    expect(dryData.skills).toEqual(["local-helper"]);
+    expect(dryData.diff).toContain("local-helper");
+    expect(fs.readFileSync(path.join(repo, "AGENTS.md"), "utf8")).toContain("old entry");
+
+    const applied = await executeCommand("harness.sync-agents", { projectDir: repo, apply: true }, makeContext(repo));
+    expect(applied.exitCode).toBe(0);
+    const applyData = applied.data as { applied: boolean; changed: boolean; skills: string[] };
+    expect(applyData.applied).toBe(true);
+    expect(applyData.changed).toBe(true);
+    expect(applyData.skills).toEqual(["local-helper"]);
+
+    const updated = fs.readFileSync(path.join(repo, "AGENTS.md"), "utf8");
+    expect(updated.startsWith(rootBefore)).toBe(true);
+    expect(updated.endsWith(rootAfter)).toBe(true);
+    expect(updated).toContain("local-helper");
+    expect(updated).not.toContain("escaped-link");
+    expect(updated).not.toContain("mstar-harness-core");
+    expect(updated).not.toContain("mstar-prepare");
+    expect(fs.readFileSync(path.join(repo, "CLAUDE.md"), "utf8")).toBe(claudeContent);
+    expect(fs.readFileSync(path.join(repo, ".agents/AGENTS.md"), "utf8")).toBe(nestedAgentsContent);
+
+    const second = await executeCommand("harness.sync-agents", { projectDir: repo, apply: true }, makeContext(repo));
+    expect(second.exitCode).toBe(0);
+    expect((second.data as { changed: boolean }).changed).toBe(false);
+  });
+
+  test("refuses symlinked root AGENTS.md", async () => {
+    const repo = makeTempRepo("mstar-sync-symlink-");
+    const outside = makeTempRepo("mstar-sync-symlink-out-");
+    const target = writeFile(outside, "AGENTS.md", "# outside\n");
+    fs.symlinkSync(target, path.join(repo, "AGENTS.md"));
+
+    const res = await executeCommand("harness.sync-agents", { projectDir: repo, apply: true }, makeContext(repo));
+    expect(res.exitCode).toBe(1);
+    expect(res.code).toBe("harness.sync-agents.symlink-refused");
+  });
+});

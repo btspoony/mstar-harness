@@ -54,3 +54,4 @@ export {
 export * from "./gate-registry.js";
 export * from "./file-lock.js";
 export * from "./refusal-recovery.js";
+export * from "./sync-commit.js";

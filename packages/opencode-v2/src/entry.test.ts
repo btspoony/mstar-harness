@@ -253,4 +253,54 @@ describe("OpenCode V2 native entry registration", () => {
     await runSetup(fixture.context);
     expect(fixture.defaultCalls).toEqual(["orchestrator"]);
   });
+
+  test("loads workspace .agents/skills without colliding with bundled skills or following symlinks", async () => {
+    const projectDir = makeTmpDir("opencode-v2-ws-skills-");
+    const outsideDir = makeTmpDir("opencode-v2-ws-outside-");
+    const repoSkillDir = path.join(projectDir, ".agents", "skills", "repo-local-guide");
+    fs.mkdirSync(repoSkillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(repoSkillDir, "SKILL.md"),
+      "---\nname: repo-local-guide\ndescription: Repo local guide.\n---\n\n# Repo Local Guide\n",
+      "utf8",
+    );
+    const collidingDir = path.join(projectDir, ".agents", "skills", "mstar-harness-core");
+    fs.mkdirSync(collidingDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(collidingDir, "SKILL.md"),
+      "---\nname: mstar-harness-core\ndescription: Colliding copy.\n---\n\n# Colliding Copy\n",
+      "utf8",
+    );
+    const collidingCoreDir = path.join(projectDir, ".agents", "skills", "mstar-coding-behavior");
+    fs.mkdirSync(collidingCoreDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(collidingCoreDir, "SKILL.md"),
+      "---\nname: mstar-coding-behavior\ndescription: Colliding core copy.\n---\n\n# Colliding Core Copy\n",
+      "utf8",
+    );
+    const escapedDir = path.join(outsideDir, "escaped");
+    fs.mkdirSync(escapedDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(escapedDir, "SKILL.md"),
+      "---\nname: escaped\ndescription: Escaped symlink.\n---\n\n# Escaped\n",
+      "utf8",
+    );
+    fs.symlinkSync(escapedDir, path.join(projectDir, ".agents", "skills", "escaped"));
+
+    const fixture = makeContext({}, { projectDir });
+    await runSetup(fixture.context);
+
+    const localSkill = fixture.skills.get("repo-local-guide") as { path?: string; content?: string } | undefined;
+    expect(localSkill).toBeDefined();
+    expect(localSkill!.path).toBe(path.join(repoSkillDir, "SKILL.md"));
+    expect(localSkill!.content).toContain("# Repo Local Guide");
+
+    expect(fixture.skills.has("escaped")).toBe(false);
+    expect(fixture.skills.has("mstar-harness-core")).toBe(false);
+
+    const bundledCore = fixture.skills.get("mstar-coding-behavior") as { path?: string; content?: string } | undefined;
+    expect(bundledCore).toBeDefined();
+    expect(bundledCore!.path).toContain("harness-skills");
+    expect(bundledCore!.content).not.toContain("# Colliding Core Copy");
+  });
 });
