@@ -178,6 +178,23 @@ describe("planboard commands", () => {
     expect(after).toContain("keep me");
   }, 60_000);
 
+  test("planboard add refuses while another writer holds the lock", async () => {
+    const harness = path.join(tempRoot, "harness");
+    mkdirSync(harness, { recursive: true });
+    const lockDb = new DatabaseSync(path.join(harness, "planboard.md.lock.db"));
+    try {
+      lockDb.exec("CREATE TABLE IF NOT EXISTS lock_state (id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER NOT NULL, acquired_at TEXT NOT NULL)");
+      lockDb.exec("BEGIN IMMEDIATE");
+      const refused = await executeCommand("planboard.add", { text: "blocked", harness }, invocation(tempRoot));
+      expect(refused).toMatchObject({ status: "refused", code: "planboard.busy" });
+      lockDb.exec("COMMIT");
+    } finally {
+      lockDb.close();
+    }
+    const added = okData<{ entry: string }>(await executeCommand("planboard.add", { text: "after release", harness }, invocation(tempRoot)));
+    expect(added.entry).toBe("- ? after release");
+  });
+
   test("planboard show reports captured drift against collaboration.db and exits 0", async () => {
     const { harnessDir } = await liveCollaborationHarness("drift-fixture");
     const ctx = invocation(tempRoot);
