@@ -133,23 +133,13 @@ import {
 } from "./issue-use-cases.js";
 import { canonicalizeNearestExisting } from "../kernel/path.js";
 import {
+  advanceCollaborationRevision,
   openCollaborationStore,
+  withCollaborationWrite,
   type CollaborationStamp,
   type CollaborationStoreHandle,
 } from "../kernel/collaboration-store.js";
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
-import {
-  advanceCollaborationRevision,
-  assertNoPendingCompositeReservation,
-  hasPreparedCompositeIntent,
-  noteOutstandingAcknowledgement,
-  repairCompositeAcknowledgement,
-  reserveCompositeIntent,
-  runCollaborationComposite,
-  type CollaborationEffectReceipt,
-  type CompositeIntent,
-  type CompositeKey,
-} from "./collaboration-operations.js";
 import { parseWorkingBranchValue } from "../domains/workflow/dispatch.js";
 import { assertPlanFindingsCurrent, findingsCleanupGate, type FindingsObservation } from "../domains/collaboration/collaboration-findings.js";
 import { resumeExecutionSession } from "../domains/workflow/execution-session.js";
@@ -721,11 +711,6 @@ function withExecutionPlanOperation<T>(
     );
     assertRunningWorkflow(witness);
     if (!freshness.current) throw stalePlanRowRefusal(witness, freshness, request.operation.kind);
-    assertNoPendingCompositeReservation(tx, {
-      workflowId: witness.workflowId,
-      planId: witness.planId,
-      operationId: request.operationId,
-    });
     // see docs/specs/architecture/store-authority.md - §4.1 the verb's own preflight — prepare's admission and actual-checkout
     // validation, completion's captured-witness comparison — runs HERE, after the
     // witness, the receipt conflict, the freshness and the running-lifecycle
@@ -1419,39 +1404,6 @@ type ResidualComposite = {
   apply(handle: CollaborationStoreHandle): string;
 };
 
-function residualPartialRefusal(input: {
-  intent: CompositeIntent;
-  kind: ResidualComposite["kind"];
-  witness: ExecutionPlanWitness;
-  reservedRevision: number;
-  cause: string;
-  receipt: CollaborationEffectReceipt;
-}): ExecutionError {
-  const verb = input.kind === "residual-add" ? "mstar plan issue-add" : "mstar plan issue-close";
-  return new ExecutionError(
-    "collaboration.operation-partial",
-    `The collaboration effect of operation ${JSON.stringify(input.intent.key.operationId)} is committed ` +
-      `(collaboration revision ${input.receipt.collaborationRevision}), but its execution finalization is withheld: ` +
-      `${input.cause}. Do not re-run a different operation id. Re-read the plan row and reissue ${verb} with the same ` +
-      `--operation id and the same payload; the reservation refreshes and the recorded effect replays, so only the ` +
-      `execution delta is committed.`,
-    {
-      operation_id: input.intent.key.operationId,
-      phase: "collaboration-confirmed",
-      confirmed_components: [`collaboration:${input.kind}`, `collaboration_revision:${input.receipt.collaborationRevision}`],
-      cause: input.cause,
-      workflow_id: input.witness.workflowId,
-      plan_id: input.witness.planId,
-      reserved_revision: input.reservedRevision,
-      current_revision: input.witness.revision,
-      recovery:
-        `Re-read this plan row with mstar plan status --workflow ${input.witness.workflowId} --plan ${input.witness.planId}, ` +
-        `then reissue ${verb} with the same --operation id and payload. The committed collaboration effect is never ` +
-        `re-applied, no second issue is allocated, and the reservation refresh is recorded.`,
-    },
-  );
-}
-
 async function runResidualComposite(
   context: ExecutionContext,
   resolved: ResolvedPlanOperation<ResidualAddOperation | ResidualCloseOperation>,
@@ -1471,24 +1423,13 @@ async function runResidualComposite(
     );
   }
   const operationId = resolved.call.operationId;
-  const keyOf = (storeId: string, epoch: number): CompositeKey => ({
-    executionStoreId: storeId,
-    executionEpoch: epoch,
-    operationId,
-  });
-  const replayWithRepair = async (receipt: ExecutionReceipt<ExecutionPlanView>): Promise<ExecutionReceipt<ExecutionPlanView>> => {
-    const outstanding = await repairCompositeAcknowledgement(context, keyOf(receipt.storeId, receipt.epoch));
-    return noteOutstandingAcknowledgement(receipt, outstanding);
-  };
-
   const preflight = await readPlanOperationReplayBeforeProof<ExecutionPlanView>(context, resolved.read, {
     operationId,
     requestHash,
   });
-  if (preflight !== null) return replayWithRepair(preflight);
-
+  if (preflight !== null) return preflight;
   const target = await collaborationTarget(context);
-  const prepared = await withExecutionTransaction(context, (tx) => {
+  const admitted = await withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
       `the execution authority is ${tx.execution.authorityState}; a residual plan operation requires an active authority.`,
@@ -1512,85 +1453,67 @@ async function runResidualComposite(
       },
       { target: { workflowId: witness.workflowId, planId: witness.planId } },
     );
-    const key = keyOf(tx.storeId, tx.epoch);
-    const resuming = hasPreparedCompositeIntent(tx, key);
-    if (!resuming) assertRunningWorkflow(witness);
+    assertRunningWorkflow(witness);
     if (!freshness.current) throw stalePlanRowRefusal(witness, freshness, composite.kind);
     const pin = readExecutionSealedInput(tx, witness.workflowId, witness.planId).pin;
     let pinProof: { root: string; pin: GitInputPin } | null = null;
     if (pin !== null) {
       const root = planCheckoutRoot(context, witness.view.plan as PlanRow);
-      if (resuming) pinProof = { root, pin };
-      else assertExecutionInputPin(root, pin);
+      assertExecutionInputPin(root, pin);
+      pinProof = { root, pin };
     }
-    const intent: CompositeIntent = {
-      key,
-      kind: composite.kind,
+    composite.freeze(witness);
+    return { kind: "admitted" as const, pinProof };
+  });
+  if (admitted.kind === "replay") return admitted.receipt;
+  await withCollaborationWrite(context, (handle) => composite.apply(handle), target);
+  return withExecutionTransaction(context, (tx) => {
+    assertActiveExecutionAuthority(
+      tx,
+      `the execution authority is ${tx.execution.authorityState}; a residual plan operation requires an active authority.`,
+    );
+    const witness = readExecutionPlanWitness(tx, resolved.read);
+    const replay = readPlanOperationReplay<ExecutionPlanView>(tx, {
+      operationId,
       requestHash,
-      target,
-      scope: { workflowId: witness.workflowId, planId: witness.planId },
-      actor: composite.actor,
-      expectedExecution: resolved.call.expected ?? witness.token,
-      frozenPayload: composite.freeze(witness),
+      workflowId: witness.workflowId,
+      planId: witness.planId,
+    });
+    if (replay !== null) return replay;
+    const freshness = resolveTokenFreshness(
+      resolved.call.expected,
+      {
+        kind: "plan",
+        storeId: tx.storeId,
+        epoch: tx.epoch,
+        key: [witness.workflowId, witness.planId],
+        revision: witness.revision,
+      },
+      { target: { workflowId: witness.workflowId, planId: witness.planId } },
+    );
+    if (!freshness.current) throw stalePlanRowRefusal(witness, freshness, composite.kind);
+    if (admitted.pinProof !== null) assertExecutionInputPin(admitted.pinProof.root, admitted.pinProof.pin);
+    const at = new Date().toISOString();
+    advancePlanOperationRevisions(tx, { workflowId: witness.workflowId, now: at });
+    advancePlanRowRevision(tx, witness);
+    const committed = readExecutionPlanWitness(tx, resolved.read);
+    const recovery = appliedRecovery(witness, composite.kind);
+    const read: ExecutionRead<ExecutionPlanView> = {
+      data: committed.view,
+      token: committed.token,
+      storeId: tx.storeId,
+      epoch: tx.epoch,
     };
-    const reservation = reserveCompositeIntent(tx, intent, { revision: witness.revision });
-    return {
-      kind: "reserved" as const,
-      intent: { ...intent, requestHash: reservation.requestHash },
-      reservedRevision: reservation.reservedRevision,
-      pinProof,
-    };
+    writePlanOperationReceipt(tx, {
+      operationId,
+      requestHash,
+      workflowId: witness.workflowId,
+      planId: witness.planId,
+      receipt: { ...read, operationRecovery: recovery },
+      now: at,
+    });
+    return { ...read, operationId, replayed: false, recovery };
   });
-  if (prepared.kind === "replay") return replayWithRepair(prepared.receipt);
-  const pinProof = prepared.pinProof;
-  return runCollaborationComposite<ExecutionReceipt<ExecutionPlanView>>(context, prepared.intent, {
-    apply: composite.apply,
-    ...(pinProof === null ? {} : { verify: () => assertExecutionInputPin(pinProof.root, pinProof.pin) }),
-    finalize: (tx, receipt) =>
-      finalizeResidualComposite(tx, resolved, prepared.intent, prepared.reservedRevision, requestHash, composite.kind, receipt),
-  });
-}
-
-function finalizeResidualComposite(
-  tx: ExecutionTransaction,
-  resolved: ResolvedPlanOperation<ResidualAddOperation | ResidualCloseOperation>,
-  intent: CompositeIntent,
-  reservedRevision: number,
-  requestHash: string,
-  kind: ResidualComposite["kind"],
-  receipt: CollaborationEffectReceipt,
-): ExecutionReceipt<ExecutionPlanView> {
-  const witness = readExecutionPlanWitness(tx, resolved.read);
-  const cause =
-    reservedRevision !== witness.revision
-      ? `the plan row moved from the reserved revision ${reservedRevision} to ${witness.revision}`
-      : intent.scope.workflowId !== witness.workflowId || intent.scope.planId !== witness.planId
-        ? "the admitted plan address is no longer the addressed row's"
-        : intent.actor !== issueWriteSeat(witness.session.role)
-          ? "the admitted actor no longer holds this row's issue-write seat"
-          : null;
-  if (cause !== null) throw residualPartialRefusal({ intent, kind, witness, reservedRevision, cause, receipt });
-  const at = new Date().toISOString();
-  advancePlanOperationRevisions(tx, { workflowId: witness.workflowId, now: at });
-  advancePlanRowRevision(tx, witness);
-  const committed = readExecutionPlanWitness(tx, resolved.read);
-  const recovery = appliedRecovery(witness, kind);
-  const read: ExecutionRead<ExecutionPlanView> = {
-    data: committed.view,
-    token: committed.token,
-    storeId: tx.storeId,
-    epoch: tx.epoch,
-  };
-  writePlanOperationReceipt(tx, {
-    operationId: intent.key.operationId,
-    requestHash,
-    workflowId: witness.workflowId,
-    planId: witness.planId,
-    receipt: { ...read, operationRecovery: recovery },
-    now: at,
-    allowReservedIntent: true,
-  });
-  return { ...read, operationId: intent.key.operationId, replayed: false, recovery };
 }
 
 /**

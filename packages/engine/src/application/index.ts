@@ -5,4 +5,4 @@ export * from "./execution-workflow.js";
 export * from "./store-read.js";
 export * from "./collaboration-view.js";
 export * from "./store-activation.js";
-export * from "./planboard.js";
+export * from "../domains/collaboration/planboard.js";

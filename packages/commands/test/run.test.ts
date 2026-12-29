@@ -1,0 +1,193 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import os from "node:os";
+import path from "node:path";
+import { executeCommand } from "../src/index.js";
+import type { CommandEnvelope, InvocationContext } from "../src/types.js";
+
+const tempDirs: string[] = [];
+let tempRoot = "";
+
+beforeEach(() => {
+  tempRoot = realpathSync(mkdtempSync(path.join(os.tmpdir(), "mstar-run-commands-")));
+  tempDirs.push(tempRoot);
+});
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function invocation(cwd: string): InvocationContext {
+  return {
+    cwd,
+    controlRoot: null,
+    versions: { engine: null, cli: "test", plugin: null, host: null, platform: "test" },
+    signal: new AbortController().signal,
+    effects: {
+      async readInput() { return ""; },
+      async spawn() { throw new Error("run commands must not spawn a process"); },
+      async startView() { throw new Error("viewer is unavailable in this test"); },
+      async openBrowser() { throw new Error("browser is unavailable in this test"); },
+    },
+  };
+}
+
+function okData<T>(envelope: CommandEnvelope): T {
+  if (envelope.status !== "ok") throw new Error(`expected ok, got ${envelope.status} ${envelope.code}: ${envelope.message ?? ""}`);
+  return envelope.data as T;
+}
+
+function git(cwd: string, args: readonly string[]): string {
+  return execFileSync("git", ["-C", cwd, ...args], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    },
+  }).trim();
+}
+
+function repoWithBranch(branch: string, file: string): { repo: string; base: string; branchHead: string; mainHead: string } {
+  const repo = path.join(tempRoot, "repo");
+  mkdirSync(repo, { recursive: true });
+  git(repo, ["init", "-q", "-b", "main"]);
+  git(repo, ["config", "user.email", "test@example.com"]);
+  git(repo, ["config", "user.name", "Test"]);
+  writeFileSync(path.join(repo, "base.txt"), "base\n");
+  git(repo, ["add", "."]);
+  git(repo, ["commit", "-q", "-m", "base"]);
+  const base = git(repo, ["rev-parse", "HEAD"]);
+  git(repo, ["checkout", "-q", "-b", branch]);
+  mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+  writeFileSync(path.join(repo, file), "change\n");
+  git(repo, ["add", "."]);
+  git(repo, ["commit", "-q", "-m", "branch work"]);
+  const branchHead = git(repo, ["rev-parse", "HEAD"]);
+  git(repo, ["checkout", "-q", "main"]);
+  git(repo, ["merge", "-q", "--no-ff", branch, "-m", "merge branch"]);
+  const mainHead = git(repo, ["rev-parse", "HEAD"]);
+  return { repo, base, branchHead, mainHead };
+}
+
+describe("run commands", () => {
+  test("run commands reject malformed input with command.invalid-input", async () => {
+    const ctx = invocation(tempRoot);
+    expect(await executeCommand("run.init", {}, ctx)).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    expect(await executeCommand("run.track", {}, ctx)).toMatchObject({ status: "usage", code: "command.invalid-input" });
+  });
+  test("run.init creates the ledger and refuses a duplicate run id", async () => {
+    const harness = path.join(tempRoot, "harness");
+    const ctx = invocation(tempRoot);
+    const created = okData<{ id: string; status: string }>(
+      await executeCommand("run.init", { id: "r1", base: "abc123", target: "main", mode: "multi", harness }, ctx),
+    );
+    expect(created).toMatchObject({ id: "r1", status: "active" });
+    expect(existsSync(path.join(harness, "runs", "r1", "ledger.json"))).toBe(true);
+    expect(existsSync(path.join(harness, "runs", "r1", "ledger.md"))).toBe(true);
+
+    const duplicate = await executeCommand("run.init", { id: "r1", base: "abc123", target: "main", harness }, ctx);
+    expect(duplicate).toMatchObject({ status: "refused", code: "run.already-exists" });
+  });
+
+  test("run.track refuses overlapping worktree, branch and owned paths with run.ownership-conflict", async () => {
+    const harness = path.join(tempRoot, "harness");
+    const ctx = invocation(tempRoot);
+    okData(await executeCommand("run.init", { id: "r1", base: "abc123", target: "main", harness }, ctx));
+    okData(await executeCommand("run.track", {
+      run: "r1", track: "t1", worktree: "/tmp/wt-a", branch: "feat/a", paths: "packages/engine,packages/cli", harness,
+    }, ctx));
+
+    const worktreeConflict = await executeCommand("run.track", { run: "r1", track: "t2", worktree: "/tmp/wt-a", branch: "feat/b", harness }, ctx);
+    expect(worktreeConflict).toMatchObject({ status: "refused", code: "run.ownership-conflict", details: { conflicting_track: "t1", field: "worktree" } });
+    const branchConflict = await executeCommand("run.track", { run: "r1", track: "t3", worktree: "/tmp/wt-b", branch: "feat/a", harness }, ctx);
+    expect(branchConflict).toMatchObject({ status: "refused", code: "run.ownership-conflict", details: { conflicting_track: "t1", field: "branch" } });
+    const pathConflict = await executeCommand("run.track", { run: "r1", track: "t4", worktree: "/tmp/wt-c", branch: "feat/c", paths: "packages/engine/src/x", harness }, ctx);
+    expect(pathConflict).toMatchObject({ status: "refused", code: "run.ownership-conflict", details: { conflicting_track: "t1", field: "owned_paths" } });
+  });
+
+  test("run.land proves a merge, enforces stack order and recovers a stale lock", async () => {
+    const { repo, base, branchHead } = repoWithBranch("feat/t1", "src/a.txt");
+    const harness = path.join(tempRoot, "harness");
+    const ctx = invocation(tempRoot);
+    okData(await executeCommand("run.init", { id: "r1", base, target: "main", mode: "stack", harness }, ctx));
+    okData(await executeCommand("run.track", { run: "r1", track: "t1", worktree: repo, branch: "feat/t1", paths: "src/a.txt", head: branchHead, harness }, ctx));
+
+    const landed = okData<{ track: { status: string; landed: { route: string; mergeCommit: string } } }>(
+      await executeCommand("run.land", { run: "r1", track: "t1", harness }, ctx),
+    );
+    expect(landed.track.status).toBe("landed");
+    expect(landed.track.landed.route).toBe("ancestor");
+    expect(landed.track.landed.mergeCommit).toBe(git(repo, ["rev-parse", "main"]));
+
+    git(repo, ["checkout", "-q", "-b", "feat/tpre"]);
+    mkdirSync(path.join(repo, "src"), { recursive: true });
+    writeFileSync(path.join(repo, "src", "pre.txt"), "pre\n");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-q", "-m", "predecessor work"]);
+    git(repo, ["checkout", "-q", "main"]);
+    git(repo, ["merge", "-q", "--no-ff", "feat/tpre", "-m", "merge predecessor"]);
+    okData(await executeCommand("run.track", { run: "r1", track: "tpre", worktree: repo, branch: "feat/tpre", paths: "src/pre.txt", harness }, ctx));
+    okData(await executeCommand("run.track", { run: "r1", track: "tchild", worktree: "/tmp/wt-child", branch: "feat/child", paths: "src/child", dependsOn: "tpre", harness }, ctx));
+    const orderRefusal = await executeCommand("run.land", { run: "r1", track: "tchild", harness }, ctx);
+    expect(orderRefusal).toMatchObject({ status: "refused", code: "run.stack-order-violation", details: { blocked_by: ["tpre"] } });
+
+    const runDir = path.join(harness, "runs", "r1");
+    writeFileSync(path.join(runDir, "merge.lock"), JSON.stringify({ pid: 999999, trackId: "dead", acquiredAt: new Date().toISOString(), host: hostname() }));
+    const locked = await executeCommand("run.land", { run: "r1", track: "tpre", harness }, ctx);
+    expect(locked).toMatchObject({ status: "refused", code: "run.merge-lock-active" });
+    const recovered = okData<{ track: { status: string } }>(
+      await executeCommand("run.land", { run: "r1", track: "tpre", forceStaleLock: true, harness }, ctx),
+    );
+    expect(recovered.track.status).toBe("landed");
+    expect(existsSync(path.join(runDir, "merge.lock"))).toBe(false);
+  }, 60_000);
+
+  test("run.archive refuses an active lock and marks the run terminal", async () => {
+    const harness = path.join(tempRoot, "harness");
+    const ctx = invocation(tempRoot);
+    okData(await executeCommand("run.init", { id: "r1", base: "abc123", target: "main", harness }, ctx));
+    const runDir = path.join(harness, "runs", "r1");
+    writeFileSync(path.join(runDir, "merge.lock"), JSON.stringify({ pid: process.pid, trackId: "t1", acquiredAt: new Date().toISOString(), host: hostname() }));
+    const locked = await executeCommand("run.archive", { run: "r1", outcome: "completed", reason: "done", harness }, ctx);
+    expect(locked).toMatchObject({ status: "refused", code: "run.merge-lock-active" });
+    const live = await executeCommand("run.archive", { run: "r1", outcome: "completed", reason: "done", forceStaleLock: true, harness }, ctx);
+    expect(live).toMatchObject({ status: "refused", code: "run.merge-lock-live" });
+    rmSync(path.join(runDir, "merge.lock"));
+    const archived = okData<{ status: string; archived: { outcome: string; reason: string } }>(
+      await executeCommand("run.archive", { run: "r1", outcome: "completed", reason: "done", harness }, ctx),
+    );
+    expect(archived.status).toBe("completed");
+    expect(archived.archived).toMatchObject({ outcome: "completed", reason: "done" });
+    expect(readFileSync(path.join(runDir, "ledger.md"), "utf8")).toContain("status: completed");
+  });
+
+  test("run.status aggregates live git, open memos and pending decisions without store.db", async () => {
+    const { repo, base } = repoWithBranch("feat/t1", "src/a.txt");
+    const harness = path.join(tempRoot, "harness");
+    const ctx = invocation(tempRoot);
+    okData(await executeCommand("run.init", { id: "r1", base, target: "main", harness }, ctx));
+    okData(await executeCommand("run.track", { run: "r1", track: "t1", worktree: repo, branch: "feat/t1", harness }, ctx));
+    mkdirSync(path.join(harness, "evidence", "r1"), { recursive: true });
+    writeFileSync(path.join(harness, "evidence", "r1", "manifest.json"), JSON.stringify({
+      memos: [
+        { memo_id: "m1", status: "open", cp: "CP1", cp_sha: "abc", verdict: "impl-drift", memo_path: "steering/m1.md" },
+        { memo_id: "m2", status: "resolved", cp: "CP1", cp_sha: "abc", verdict: "on-track", memo_path: "steering/m2.md" },
+      ],
+    }));
+    const status = okData<{
+      live: { tracks: Array<{ track: string; worktreePresent: boolean; head: string | null }> };
+      verification: { present: boolean; openMemos: Array<{ memoId: string }> };
+      pendingDecisions: unknown[];
+    }>(await executeCommand("run.status", { run: "r1", harness }, ctx));
+    expect(status.live.tracks[0]).toMatchObject({ track: "t1", worktreePresent: true });
+    expect(status.live.tracks[0]!.head).toBe(git(repo, ["rev-parse", "HEAD"]));
+    expect(status.verification).toMatchObject({ present: true, openMemos: [{ memoId: "m1" }] });
+    expect(Array.isArray(status.pendingDecisions)).toBe(true);
+    expect(existsSync(path.join(harness, "store.db"))).toBe(false);
+  }, 60_000);
+});

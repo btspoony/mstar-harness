@@ -198,7 +198,6 @@ export type ExecutionErrorCode =
   | "workflow.reopen-retired-anchor"
   | "workflow.discard-not-terminal"
   | "workflow.discard-promotion-missing"
-  | "workflow.discard-composite-open"
   | "workflow.discard-unknown"
   | "workflow.evidence-terminal-refused"
   | "collaboration.operation-partial"
@@ -1236,12 +1235,6 @@ export type ClosureEvidence = {
 
 export type IssueReopen = { reason: string };
 
-export type IssueMove = {
-  reason: string;
-  toAuthority?: string;
-  stage?: string;
-};
-
 export type IssueLink =
   | { relation: IssueRelationKind; issueId: string }
   | { kind: IssueProvenanceKind; target: string };
@@ -1490,9 +1483,6 @@ export const ISSUE_PAYLOAD_SCHEMAS = {
   IssueReopen: {
     reason: { required: true, type: "string", description: "Reason for reopening; nonblank", nonblankWhenPresent: true },
   },
-  IssueMove: {
-    reason: { required: true, type: "string", description: "Reason for moving the issue; nonblank", nonblankWhenPresent: true },
-  },
   MilestoneAssignment: {
     milestoneId: { required: true, type: "string | null", description: "Milestone to assign, or null to clear", nullable: true, nonblankWhenPresent: true },
     reason: { required: true, type: "string", description: "Reason for the assignment or clearing", nonblankWhenPresent: true },
@@ -1545,7 +1535,6 @@ export const ISSUE_ACTIONS = {
   triage: { payload: "IssueTriage", read: false, cas: true, disposition: null },
   close: { payload: "ClosureEvidence", read: false, cas: true, disposition: "resolved" },
   reopen: { payload: "IssueReopen", read: false, cas: true, disposition: null },
-  move: { payload: "IssueMove", read: false, cas: true, disposition: null },
   waive: { payload: "ClosureEvidence", read: false, cas: true, disposition: "waived" },
   duplicate: { payload: "ClosureEvidence", read: false, cas: true, disposition: "duplicate" },
   supersede: { payload: "ClosureEvidence", read: false, cas: true, disposition: "superseded" },

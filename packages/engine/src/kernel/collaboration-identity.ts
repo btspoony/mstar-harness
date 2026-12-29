@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { exitStatusOf, gitProbeTimeoutMs, mainWorktreeRoot } from "./git-probe.js";
 import { COLLABORATION_SECTION, MSTARC_FILE, parseMstarc } from "./mstarc.js";
 import { nowRfc3339, type StoreContext, type StoreDb } from "./contracts.js";
-import { busyTimeoutMs, connect, syncDirectoryEntry, tableNamesOn } from "./store-db.js";
+import { busyTimeoutMs, connect, syncDirectoryEntry, tableNamesOn } from "./sqlite-runtime.js";
 
 export type CollaborationMode = "local" | "mirror" | "remote";
 
@@ -1404,6 +1404,12 @@ function laneDbPath(home: string, dirs: readonly string[]): string {
   return join(home, ".mstar", "repos", ...dirs.map(encodeSegment), "collaboration.db");
 }
 
+/** Base home for collaboration lanes; `MSTAR_COLLABORATION_HOME` isolates tests and sandboxes from the real home. */
+export function collaborationHome(): string {
+  const override = process.env.MSTAR_COLLABORATION_HOME?.trim();
+  return override !== undefined && override !== "" ? override : homedir();
+}
+
 function laneDirsOf(repoKey: string): string[] {
   if (repoKey.startsWith("id:")) {
     const repoId = repoKey.slice("id:".length);
@@ -1436,7 +1442,7 @@ export function collaborationLocationOfRepoKey(
   mode: CollaborationMode,
   options: { userHome?: string } = {},
 ): CollaborationLocation {
-  return { repoKey, mode, dbPath: laneDbPath(options.userHome ?? homedir(), laneDirsOf(repoKey)) };
+  return { repoKey, mode, dbPath: laneDbPath(options.userHome ?? collaborationHome(), laneDirsOf(repoKey)) };
 }
 
 /**
@@ -1536,7 +1542,7 @@ export function resolveCollaborationLocationNoProbe(
   if (identity.origin === null && mode === "remote") {
     selectorUnavailable("This repository has no origin remote, so it cannot enroll in remote collaboration");
   }
-  const home = options.userHome ?? homedir();
+  const home = options.userHome ?? collaborationHome();
   return { repoKey: identity.repoKey, mode, dbPath: laneDbPath(home, identity.dirs) };
 }
 
@@ -1570,7 +1576,7 @@ export function resolveCollaborationLocation(
       selection = published;
     }
   }
-  const home = options.userHome ?? homedir();
+  const home = options.userHome ?? collaborationHome();
   return {
     repoKey: identity.repoKey,
     mode,

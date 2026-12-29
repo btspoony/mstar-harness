@@ -217,18 +217,6 @@ async function insertPlanRow(harnessDir: string, workflow: string, planId: strin
   });
 }
 
-async function insertPreparedComposite(harnessDir: string, workflow: string, operationId: string): Promise<void> {
-  await withWriter(harnessDir, (db) => {
-    const meta = db.prepare("select store_id, authority_epoch from store_meta where id = 1").get() as { store_id: string; authority_epoch: number };
-    const at = new Date().toISOString();
-    db.prepare(
-      "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
-        "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, created_at, updated_at) " +
-        "values (?, ?, ?, 'residual-add', 'fixture-hash', ?, null, 'fixture', 'fixture-token', 1, '{}', '{}', 'prepared', ?, ?)",
-    ).run(meta.store_id, meta.authority_epoch, operationId, workflow, at, at);
-  });
-}
-
 async function insertActiveHolder(harnessDir: string, workflow: string, sessionId: string): Promise<void> {
   await withWriter(harnessDir, (db) => {
     db.prepare("insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) values (?, 'coordinator', ?, ?, 1, 'active', ?)")
@@ -693,13 +681,12 @@ describe("workflow navigation enumeration", () => {
       ["workflow.cleanup", "ok from an invocation outside the store root", async () => { const w = await navigationWorld(); await lifecycleClose(w, "failed"); return executeCommand("workflow.cleanup", { workflow: w.workflow, reason: "discard", operation: "nav-discard-foreign", harness: w.harness }, { ...w.ctx, cwd: process.cwd() }); }, (e) => { expect(e).toMatchObject({ status: "ok" }); expect(e.next?.[0]?.slice(0, 3)).toEqual(["mstar", "status", "validate"]); expect(e.next?.[0]).toContain("--harness"); }],
       ["workflow.cleanup", "header already discarded", async () => { const w = await navigationWorld(); await lifecycleClose(w, "failed"); expect(await executeCommand("workflow.cleanup", { workflow: w.workflow, reason: "discard", operation: "nav-discard-first", harness: w.harness }, w.ctx)).toMatchObject({ status: "ok" }); return executeCommand("workflow.cleanup", { workflow: w.workflow, reason: "again", operation: "nav-discard-again", harness: w.harness }, w.ctx); }, (e) => expect(e).toMatchObject({ code: "workflow.cleanup-unknown" }), "deleted header has no address"],
       ["workflow.cleanup", "completed header missing its delivery block", async () => { await mkTerm("wf-promotion"); return executeCommand("workflow.cleanup", { workflow: "wf-promotion", reason: "discard", harness: world.harness }, world.ctx); }, (e) => expect(e).toMatchObject({ status: "ok", data: { deleted: true } })],
-      ["workflow.cleanup", "a prepared composite operation", async () => { const a = await navigationWorld(); await lifecycleClose(a, "failed"); await insertPreparedComposite(a.harness, a.workflow, "op-nav-prepared"); return executeCommand("workflow.cleanup", { workflow: a.workflow, reason: "discard", harness: a.harness }, a.ctx); }, (e) => { expect(e).toMatchObject({ code: "workflow.cleanup-composite-open" }); expect(e.next?.[0]).toEqual(expect.arrayContaining(["mstar", "store", "composite-abandon", "--operation", "op-nav-prepared"])); }],
       ["workflow.cleanup", "stale header revision", async () => { const a = await navigationWorld(); await lifecycleClose(a, "failed"); return executeCommand("workflow.cleanup", { workflow: a.workflow, reason: "discard", expect: "99", harness: a.harness }, a.ctx); }, (e) => { expect(e).toMatchObject({ status: "usage", code: "command.invalid-input" }); expect(JSON.stringify(e)).not.toContain("--expect"); }, "unknown input field is refused at admission"],
     ];
 
     const ownedCommands = getWorkflowCommandDefinitions().map(({ id }) => id).filter((id) => id.startsWith("workflow."));
     expect(ownedCommands.filter((id) => !rows.some(([command]) => command === id)), "workflow commands with no navigation row").toEqual([]);
-    expect(rows.length).toBeGreaterThanOrEqual(48);
+    expect(rows.length).toBeGreaterThanOrEqual(47);
 
     const missing: string[] = [];
     for (const [command, scenario, run, assert, noNextReason] of rows) {
@@ -823,12 +810,6 @@ describe("workflow recovery prose, stale-revision scope, disposition, payloads, 
     expect(rec).not.toContain("<workflow-id>");
 
     await lifecycleClose(w, "failed");
-    await insertPreparedComposite(w.harness, w.workflow, "op-prepared-space");
-    const comp = await executeCommand("workflow.cleanup", { workflow: w.workflow, reason: "discard", harness: w.harness }, w.ctx);
-    expect(comp).toMatchObject({ code: "workflow.cleanup-composite-open" });
-    expect(String(comp.details?.recovery ?? "")).toContain(`mstar store composite-abandon --operation <operation-id> --operator <name> --reason <text> --harness ${shellWord(w.harness)}`);
-    expect(String(comp.details?.recovery ?? "")).toContain("no prepared composite operation open");
-    expect(comp.next?.[0]).toEqual(expect.arrayContaining(["mstar", "store", "composite-abandon", "--operation", "op-prepared-space"]));
 
     await insertWorkflow(w.harness, { id: "wf-recorded-space", status: "completed", ended_at: TS_END, delivery_kind: "development", branch: { base: "main", work: "feature/plan-anchor", target: "main" }, delivery: { compound: { outcome: "skipped", reason: "recorded" } } });
     const ev = await executeCommand("workflow.evidence", { workflow: "wf-recorded-space", reason: "repair", file: writeJson(w.root, "rc.json", { compound: { outcome: "created" } }), harness: w.harness }, w.ctx);

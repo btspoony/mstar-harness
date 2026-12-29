@@ -37,7 +37,6 @@ const CONSUMED: Record<string, readonly string[]> = {
   "issue.duplicate": ["actor", "disposition", "expect", "file", "harness", "id", "operationId", "payload"],
   "issue.supersede": ["actor", "disposition", "expect", "file", "harness", "id", "operationId", "payload"],
   "issue.link": ["actor", "expect", "file", "harness", "id", "operationId", "payload"],
-  "issue.move": ["actor", "discard", "expect", "expectStore", "file", "harness", "id", "input", "operationId", "out", "payload", "toAuthority"],
 };
 
 const UNUSED_EFFECTS: CommandEffects = {
@@ -145,18 +144,6 @@ describe("issue per-verb input contracts", () => {
     const triaged = await executeCommand("issue.triage", { ...base, id: seed.issueId, actor: "pm", expect: seed.revision, payload: { reason: "reclassify", severity: "low" } }, context);
     expect(triaged).toMatchObject({ status: "ok", code: "issue.triage.ok" });
     if (triaged.status !== "ok") return;
-    const triageRevision = (triaged.data as { revision: number }).revision;
-    const page = await executeCommand("issue.list", base, context);
-    if (page.status !== "ok") throw new Error("expected issue page");
-    const storeRevision = (page.data as { storeRevision: number }).storeRevision;
-    for (const moveInput of [
-      { ...base, id: seed.issueId, actor: "pm", expect: triageRevision, expectStore: storeRevision, toAuthority: "github.com/acme/never-created-authority", payload: { reason: "cross-authority move" } },
-      { ...base, id: seed.issueId, actor: "pm", expect: triageRevision + 1, discard: true, toAuthority: "github.com/acme/never-created-authority", payload: { reason: "abandon" } },
-    ]) {
-      const res = await executeCommand("issue.move", moveInput, context);
-      expect(res.status).not.toBe("usage");
-      expect(res.code).not.toBe("command.invalid-input");
-    }
     const file = path.join(context.cwd, "batch.json");
     writeFileSync(file, JSON.stringify({ version: 1, operations: [{ op: "add", capture: capture({ occurrenceKey: "batch-occ-1" }) }] }));
     expect(await executeCommand("issue.batch", { ...base, file, actor: "pm", operationId: "contract-batch" }, context)).toMatchObject({ status: "ok", code: "issue.batch.ok" });

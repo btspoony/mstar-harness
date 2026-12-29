@@ -102,7 +102,6 @@ import {
 import {
   assertActiveExecutionAuthority,
   assertOperationId,
-  declinedReservationCause,
   executionRootTokenOf,
   readExecution as withExecutionReadTransaction,
   readExecutionMetaRow,
@@ -132,7 +131,6 @@ export {
   ExecutionError,
   assertActiveExecutionAuthority,
   assertOperationId,
-  declinedReservationCause,
   executionRootTokenOf,
   executionToken,
   parseExecutionToken,

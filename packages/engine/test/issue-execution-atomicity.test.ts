@@ -16,12 +16,6 @@ import {
   type CollaborationStamp,
 } from "../src/kernel/collaboration-store.js";
 import {
-  repairCompositeAcknowledgement,
-  reserveCompositeIntent,
-  runCollaborationComposite,
-  type CompositeIntent,
-} from "../src/application/collaboration-operations.js";
-import {
   assertIssueStoreActive,
   captureIssue,
   captureIssueOn,
@@ -258,15 +252,6 @@ async function executionFacts(context: StoreContext) {
   }
 }
 
-async function intentPhases(context: StoreContext, operationId: string): Promise<string[]> {
-  const handle = await openStore(context, "read");
-  try {
-    return (handle.db.prepare("select phase from execution_collaboration_intents where operation_id = ? order by created_at").all(operationId) as Array<{ phase: string }>).map((row) => row.phase);
-  } finally {
-    handle.close();
-  }
-}
-
 async function collaborationStamp(context: StoreContext): Promise<CollaborationStamp> {
   const handle = await openCollaborationStore(context, "read");
   try {
@@ -274,27 +259,6 @@ async function collaborationStamp(context: StoreContext): Promise<CollaborationS
   } finally {
     handle.close();
   }
-}
-
-async function makeCompositeIntent(
-  fixture: Awaited<ReturnType<typeof executionPlanFixture>>,
-  operationId: string,
-  planToken: ExecutionToken,
-  overrides: Partial<CompositeIntent> & { planId?: string } = {},
-): Promise<CompositeIntent> {
-  const state = await readExecutionState(fixture.execCtx);
-  const planId = overrides.planId ?? fixture.planId;
-  return {
-    key: { executionStoreId: state.storeId, executionEpoch: state.epoch, operationId },
-    kind: "residual-add",
-    requestHash: `hash-${operationId}`,
-    target: overrides.target ?? (await collaborationStamp(fixture.context)),
-    scope: { workflowId: fixture.workflowId, planId },
-    actor: ACTOR,
-    expectedExecution: planToken,
-    frozenPayload: JSON.stringify({ plan: planId }),
-    ...overrides,
-  };
 }
 
 async function refusalOf(work: () => Promise<unknown>): Promise<{ code: string; message: string; details?: unknown }> {
@@ -466,323 +430,66 @@ describe("execution-issue-atomicity: the composers of one collaboration effect",
   });
 });
 
-describe("collaboration composite residual", () => {
-  test("an accepted residual commits the issue effect, its receipt and the plan delta once each", async () => {
-    const fixture = await executionPlanFixture("composite-accepted");
+describe("residual plan operations without cross-store 2PC", () => {
+  test("an accepted residual commits the issue effect once and replays its recorded execution receipt", async () => {
+    const fixture = await executionPlanFixture("residual-accepted");
+    const token = (await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId)).token;
     const before = await issueFacts(fixture.context);
-    const beforeExecution = await executionFacts(fixture.context);
-    const plan = await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId);
-    const receipt = await mutateExecutionPlan(fixture.execCtx, { operationId: "composite-add-1", session: fixture.session, expected: plan.token, planId: fixture.planId, operation: { kind: "residual-add", entries: [baseInput({ occurrenceKey: "composite-1" })] } });
+    const request = {
+      operationId: "residual-add-1",
+      session: fixture.session,
+      expected: token,
+      planId: fixture.planId,
+      operation: { kind: "residual-add" as const, entries: [baseInput({ occurrenceKey: "residual-1" })] },
+    };
+    const receipt = await mutateExecutionPlan(fixture.execCtx, request);
     expect(receipt.replayed).toBe(false);
-    expect(await issueFacts(fixture.context)).toMatchObject({
-      revision: before.revision + 1, issues: before.issues + 1, occurrences: before.occurrences + 1,
-      provenance: before.provenance + 2, standalone: before.standalone + 2, composite: before.composite + 1,
-    });
-    expect(await executionFacts(fixture.context)).toMatchObject({ storeRevision: beforeExecution.storeRevision + 1, operations: beforeExecution.operations + 1, intents: beforeExecution.intents + 1 });
-    expect(await intentPhases(fixture.context, "composite-add-1")).toEqual(["confirmed"]);
-    const issues = await listIssues(fixture.context, {});
-    expect(issues.total).toBe(1);
-    expect((await getIssue(fixture.context, issues.items[0]!.id)).provenance.some((entry) => entry.kind === "plan" && entry.target === fixture.planId)).toBe(true);
-    expect(parseExecutionToken((await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId)).token).revision).toBe(parseExecutionToken(plan.token).revision + 1);
-  });
-
-  test("an exact retry replays the recorded receipt before the CAS and changes nothing", async () => {
-    const fixture = await executionPlanFixture("composite-replay");
-    const plan = await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId);
-    const request = { operationId: "composite-replay-1", session: fixture.session, expected: plan.token, planId: fixture.planId, operation: { kind: "residual-add" as const, entries: [baseInput({ occurrenceKey: "replay-1" })] } };
-    const first = await mutateExecutionPlan(fixture.execCtx, request);
     const after = await issueFacts(fixture.context);
-    const afterExecution = await executionFacts(fixture.context);
+    expect(after.issues).toBe(before.issues + 1);
+    expect(after.composite).toBe(before.composite);
     const replay = await mutateExecutionPlan(fixture.execCtx, request);
-    expect(replay).toMatchObject({ replayed: true, token: first.token });
-    expect(await issueFacts(fixture.context)).toEqual(after);
-    expect(await executionFacts(fixture.context)).toEqual(afterExecution);
+    expect(replay.replayed).toBe(true);
+    expect((await issueFacts(fixture.context)).issues).toBe(after.issues);
   });
 
-  test("both crash boundaries resume from the durable reservation without repeating the effect", async () => {
-    const fixture = await executionPlanFixture("composite-resumed");
-    const plan = await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId);
-    const revision = parseExecutionToken(plan.token).revision;
-    const beforeApply = await makeCompositeIntent(fixture, "composite-before-apply", plan.token);
-    expect(await withExecutionTransaction(fixture.execCtx, (tx) => reserveCompositeIntent(tx, beforeApply, { revision }))).toMatchObject({ outcome: "reserved", reservedRevision: revision });
-    let applies = 0;
-    expect((await runCollaborationComposite(fixture.execCtx, beforeApply, { apply: () => { applies += 1; return JSON.stringify({ applied: true }); }, finalize: (_tx, receipt) => ({ applies, revision: receipt.collaborationRevision }) })).applies).toBe(1);
-    expect(await intentPhases(fixture.context, "composite-before-apply")).toEqual(["confirmed"]);
-
-    const afterApply = await makeCompositeIntent(fixture, "composite-after-apply", plan.token);
-    await withExecutionTransaction(fixture.execCtx, (tx) => reserveCompositeIntent(tx, afterApply, { revision }));
-    let effectApplications = 0;
-    const interrupted = await refusalOf(() => runCollaborationComposite(fixture.execCtx, afterApply, { apply: () => { effectApplications += 1; return JSON.stringify({ applied: true }); }, finalize: () => { throw new Error("simulated process loss"); } }));
-    expect(interrupted.code).toBe("collaboration.operation-partial");
-    expect(detailsOf(interrupted)).toMatchObject({ phase: "collaboration-confirmed", operation_id: "composite-after-apply" });
-    expect(effectApplications).toBe(1);
-    expect(await intentPhases(fixture.context, "composite-after-apply")).toEqual(["prepared"]);
-    expect(await runCollaborationComposite(fixture.execCtx, afterApply, { apply: () => { effectApplications += 1; return JSON.stringify({ applied: true }); }, finalize: () => "finalized" })).toBe("finalized");
-    expect(effectApplications).toBe(1);
-    expect(await intentPhases(fixture.context, "composite-after-apply")).toEqual(["confirmed"]);
-  });
-
-  test("a transient failure keeps the reservation and blocks conflicting writers until it resumes", async () => {
-    const fixture = await executionPlanFixture("composite-transient");
-    const plan = await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId);
-    const intent = await makeCompositeIntent(fixture, "composite-transient-1", plan.token, { requestHash: "hash-transient" });
-    await withExecutionTransaction(fixture.execCtx, (tx) => reserveCompositeIntent(tx, intent, { revision: parseExecutionToken(plan.token).revision }));
-    const transient = await refusalOf(() => runCollaborationComposite(fixture.execCtx, intent, { apply: () => { throw Object.assign(new Error("the collaboration store is locked"), { code: "store.busy" }); }, finalize: () => "never" }));
-    expect(transient.code).toBe("collaboration.operation-partial");
-    expect(detailsOf(transient)).toMatchObject({ phase: "prepared", operation_id: "composite-transient-1" });
-    expect(await intentPhases(fixture.context, "composite-transient-1")).toEqual(["prepared"]);
-
-    const blocked = await refusalOf(() => progressExecutionPlan(fixture.execCtx, { operationId: "progress-while-reserved", session: fixture.session, expected: plan.token, planId: fixture.planId, operation: { kind: "progress", progress: { status: "InProgress", summary: "blocked", evidence_paths: [] } } }));
-    expect(blocked.code).toBe("collaboration.operation-partial");
-    expect(detailsOf(blocked)).toMatchObject({ phase: "prepared", operation_id: "composite-transient-1" });
-    expect((await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId)).token).toBe(plan.token);
-    expect(await runCollaborationComposite(fixture.execCtx, intent, { apply: () => JSON.stringify({ applied: true }), finalize: () => "completed" })).toBe("completed");
-    expect(await intentPhases(fixture.context, "composite-transient-1")).toEqual(["confirmed"]);
-  });
-
-  test("a reservation is refreshed when the addressed row moves, and released by its completion", async () => {
-    const fixture = await executionPlanFixture("composite-refresh");
-    const plan = await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId);
-    const intent = await makeCompositeIntent(fixture, "composite-refresh-1", plan.token, { requestHash: "hash-refresh" });
-    await withExecutionTransaction(fixture.execCtx, (tx) => reserveCompositeIntent(tx, intent, { revision: parseExecutionToken(plan.token).revision }));
-    const secondComposite = await refusalOf(() => mutateExecutionPlan(fixture.execCtx, { operationId: "composite-refresh-other", session: fixture.session, expected: plan.token, planId: fixture.planId, operation: { kind: "residual-add", entries: [baseInput({ occurrenceKey: "refresh-other" })] } }));
-    expect(secondComposite.code).toBe("collaboration.operation-partial");
-    expect(detailsOf(secondComposite)).toMatchObject({ operation_id: "composite-refresh-1", phase: "prepared" });
-
-    await inExecutionWrite(fixture.context, (db) => db.prepare("update execution_plans set revision = revision + 1 where workflow_id = ? and plan_id = ?").run(fixture.workflowId, fixture.planId));
-    const moved = parseExecutionToken((await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId)).token).revision;
-    expect(await withExecutionTransaction(fixture.execCtx, (tx) => reserveCompositeIntent(tx, intent, { revision: moved }))).toMatchObject({ outcome: "resume", reservedRevision: moved });
-    expect(await runCollaborationComposite(fixture.execCtx, intent, { apply: () => JSON.stringify({ applied: true }), finalize: () => "completed" })).toBe("completed");
-    expect((await mutateExecutionPlan(fixture.execCtx, { operationId: "composite-refresh-real", session: fixture.session, expected: (await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId)).token, planId: fixture.planId, operation: { kind: "residual-add", entries: [baseInput({ occurrenceKey: "refresh-real" })] } })).replayed).toBe(false);
-    expect((await listIssues(fixture.context, {})).total).toBe(1);
-  });
-
-  test("a failed acknowledgement is repaired by a replay without repeating the effect", async () => {
-    const fixture = await executionPlanFixture("composite-ack");
-    const plan = await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId);
-    const request = { operationId: "composite-ack-1", session: fixture.session, expected: plan.token, planId: fixture.planId, operation: { kind: "residual-add" as const, entries: [baseInput({ occurrenceKey: "ack-1" })] } };
-    await mutateExecutionPlan(fixture.execCtx, request);
-    const before = await issueFacts(fixture.context);
-    const setAck = (value: string | null) =>
-      withCollaborationWrite(fixture.context, (handle) => {
-        const row = handle.db.prepare("select result_json from collaboration_operations where key_space = 'composite' and operation_id = ?").get("composite-ack-1") as { result_json: string };
-        const parsed = JSON.parse(row.result_json) as { receipt: unknown; acknowledgedAt: string | null };
-        parsed.acknowledgedAt = value;
-        handle.db.prepare("update collaboration_operations set result_json = ? where key_space = 'composite' and operation_id = ?").run(JSON.stringify(parsed), "composite-ack-1");
-      });
-    const getAck = () =>
-      withCollaborationWrite(fixture.context, (handle) => (JSON.parse((handle.db.prepare("select result_json from collaboration_operations where key_space = 'composite' and operation_id = ?").get("composite-ack-1") as { result_json: string }).result_json) as { acknowledgedAt: string | null }).acknowledgedAt);
-
-    await setAck(null);
-    expect(await getAck()).toBeNull();
-    const state = await readExecutionState(fixture.context);
-    await repairCompositeAcknowledgement(fixture.context, { executionStoreId: state.storeId, executionEpoch: state.epoch, operationId: "composite-ack-1" });
-    expect(await getAck()).not.toBeNull();
-
-    await setAck(null);
-    expect((await mutateExecutionPlan(fixture.execCtx, request)).replayed).toBe(true);
-    expect(await issueFacts(fixture.context)).toEqual(before);
-    expect(await getAck()).not.toBeNull();
-
-    await setAck(null);
-    setAuthorityState(fixture.context, "staged");
-    const opsBefore = (await executionFacts(fixture.context)).operations;
-    for (let i = 0; i < 2; i += 1) {
-      const outstanding = await mutateExecutionPlan(fixture.execCtx, request);
-      expect(outstanding.replayed).toBe(true);
-      expect(warningOf(outstanding)).toContain("collaboration acknowledgement pending");
-    }
-    expect((await executionFacts(fixture.context)).operations).toBe(opsBefore);
-    setAuthorityState(fixture.context, "active");
-    const repaired = await mutateExecutionPlan(fixture.execCtx, request);
-    expect(repaired.replayed).toBe(true);
-    expect(warningOf(repaired)).not.toContain("collaboration acknowledgement pending");
-    expect(await getAck()).not.toBeNull();
-  });
-
-  test("a missing or malformed collaboration receipt discloses an unverifiable acknowledgement", async () => {
-    const fixture = await executionPlanFixture("composite-ack-unverifiable");
-    const plan = await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId);
-    const request = { operationId: "composite-ack-unverifiable-1", session: fixture.session, expected: plan.token, planId: fixture.planId, operation: { kind: "residual-add" as const, entries: [baseInput({ occurrenceKey: "ack-unverifiable" })] } };
-    const accepted = await mutateExecutionPlan(fixture.execCtx, request);
-    const before = await issueFacts(fixture.context);
-
-    for (const setup of [
-      () => withCollaborationWrite(fixture.context, (h) => h.db.prepare("delete from collaboration_operations where key_space = 'composite' and execution_store_id = ? and execution_epoch = ? and operation_id = ?").run(accepted.storeId, accepted.epoch, "composite-ack-unverifiable-1")),
-      () => withCollaborationWrite(fixture.context, (h) => h.db.prepare("insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, result_json, collaboration_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, ?, ?)").run("composite-ack-unverifiable-1", accepted.storeId, accepted.epoch, "malformed-hash", "{not-json", 0, new Date().toISOString())),
-    ]) {
-      await setup();
-      for (let i = 0; i < 2; i += 1) {
-        const res = await mutateExecutionPlan(fixture.execCtx, request);
-        expect(res.replayed).toBe(true);
-        const w = warningOf(res);
-        expect(w).toContain("collaboration acknowledgement unverifiable");
-        expect(w).not.toContain("repairs the acknowledgement only");
-        if (i === 0) expect(w).toContain("cannot reconstruct the effect");
-      }
-    }
-    expect(await issueFacts(fixture.context)).toMatchObject({ issues: before.issues, occurrences: before.occurrences, provenance: before.provenance, revision: before.revision });
-    expect((await listIssues(fixture.context, {})).total).toBe(1);
-  });
-
-  test("a deterministic refusal is declined durably and cannot later apply", async () => {
-    const fixture = await executionPlanFixture("composite-declined");
-    const outsider = await captureIssue(fixture.context, baseInput({ occurrenceKey: "outsider" }), { operationId: "seed-outsider", actor: ACTOR });
-    const plan = await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId);
-    const before = await issueFacts(fixture.context);
-    const closeRequest = { operationId: "composite-close-1", session: fixture.session, expected: plan.token, planId: fixture.planId, operation: { kind: "residual-close" as const, issueId: outsider.issueId, disposition: "resolved" as const, expectedIssueRevision: outsider.revision, evidence: resolvedEvidence } };
-    expect((await refusalOf(() => mutateExecutionPlan(fixture.execCtx, closeRequest))).code).toBe("issue.scope-refused");
-    expect(await issueFacts(fixture.context)).toMatchObject({ issues: before.issues, occurrences: before.occurrences, provenance: before.provenance, transitions: before.transitions, composite: before.composite + 1, declined: before.declined + 1 });
-    expect(await intentPhases(fixture.context, "composite-close-1")).toEqual(["declined"]);
-    const replayed = await refusalOf(() => mutateExecutionPlan(fixture.execCtx, closeRequest));
-    expect(replayed.code).toBe("issue.scope-refused");
-    expect(detailsOf(replayed)).toMatchObject({ phase: "declined", operation_id: "composite-close-1" });
-    expect((await getIssue(fixture.context, outsider.issueId)).disposition).toBe("open");
-    expect((await refusalOf(() => mutateExecutionPlan(fixture.execCtx, { ...closeRequest, operation: { ...closeRequest.operation, expectedIssueRevision: outsider.revision + 1 } }))).code).toBe("execution.operation-conflict");
-  });
-
-  test("a durable decline whose execution settlement fails is a partial, never the terminal refusal", async () => {
-    const fixture = await executionPlanFixture("composite-decline-unsettled");
-    const outsider = await captureIssue(fixture.context, baseInput({ occurrenceKey: "outsider-unsettled" }), { operationId: "seed-outsider-unsettled", actor: ACTOR });
-    const plan = await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId);
-    const closeRequest = { operationId: "composite-close-unsettled", session: fixture.session, expected: plan.token, planId: fixture.planId, operation: { kind: "residual-close" as const, issueId: outsider.issueId, disposition: "resolved" as const, expectedIssueRevision: outsider.revision, evidence: resolvedEvidence } };
-    const realOpen = storeModule.openStore;
-    let writes = 0;
-    const spy = spyOn(storeModule, "openStore").mockImplementation(async (ctx, mode) => {
-      if (mode === "write" && ctx.harnessDir === fixture.context.harnessDir && ++writes === 2) throw new Error("simulated execution settlement failure");
-      return realOpen(ctx, mode);
-    });
-    let refused: { code: string; message: string; details?: unknown };
-    try {
-      refused = await refusalOf(() => mutateExecutionPlan(fixture.execCtx, closeRequest));
-    } finally {
-      spy.mockRestore();
-    }
-    expect(refused.code).toBe("collaboration.operation-partial");
-    expect(refused.message).toContain("issue.scope-refused");
-    expect(refused.message).toContain("simulated execution settlement failure");
-    expect(refused.message).toContain("prepared");
-    expect(refused.details).toMatchObject({ business_cause: { code: "issue.scope-refused" }, settlement_error: expect.stringContaining("simulated execution settlement failure") });
-    expect(await intentPhases(fixture.context, "composite-close-unsettled")).toEqual(["prepared"]);
-    expect((await refusalOf(() => mutateExecutionPlan(fixture.execCtx, closeRequest))).code).toBe("issue.scope-refused");
-    expect(await intentPhases(fixture.context, "composite-close-unsettled")).toEqual(["declined"]);
-    expect((await getIssue(fixture.context, outsider.issueId)).disposition).toBe("open");
-  });
-
-  test("the multi-entry batch rolls back whole and keeps its child-occurrence conflict", async () => {
-    const fixture = await executionPlanFixture("composite-child-conflict");
-    const before = await issueFacts(fixture.context);
+  test("a deterministic residual refusal leaves no execution receipt and repeats on retry", async () => {
+    const fixture = await executionPlanFixture("residual-declined");
+    const token = (await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId)).token;
+    const outsider = await captureIssue(fixture.context, baseInput({ occurrenceKey: "outsider-1" }), { operationId: "capture-outsider", actor: ACTOR });
+    const request = {
+      operationId: "residual-close-1",
+      session: fixture.session,
+      expected: token,
+      planId: fixture.planId,
+      operation: {
+        kind: "residual-close" as const,
+        issueId: outsider.issueId,
+        disposition: "resolved" as const,
+        expectedIssueRevision: outsider.revision,
+        evidence: resolvedEvidence,
+      },
+    };
     const beforeExecution = await executionFacts(fixture.context);
-    const plan = await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId);
-    const conflictingEntries = [baseInput({ occurrenceKey: "batch-shared-event" }), baseInput({ occurrenceKey: "batch-shared-event", observedBehavior: "different observation reuses the same event key" })];
-    const callBatch = (operationId: string, entries: CaptureInput[]) => mutateExecutionPlan(fixture.execCtx, { operationId, session: fixture.session, expected: plan.token, planId: fixture.planId, operation: { kind: "residual-add", entries } });
-    const expectedConflict = { entryIndex: 1, entryPath: "entries[1].occurrenceKey", childOperation: "capture", childOperationIdOrigin: "session + plan + entry occurrenceKey", causeCode: "store.operation-conflict" };
-    for (const opId of ["outer-batch-first", "outer-batch-second"]) {
-      const conflict = await refusalOf(() => callBatch(opId, conflictingEntries));
-      expect(conflict.code).toBe("store.operation-conflict");
-      expect(detailsOf(conflict)).toMatchObject(expectedConflict);
-    }
-    expect(await issueFacts(fixture.context)).toMatchObject({ issues: before.issues, occurrences: before.occurrences, provenance: before.provenance, transitions: before.transitions, revision: before.revision, declined: before.declined + 2 });
-    expect((await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId)).token).toBe(plan.token);
+    const first = await refusalOf(() => mutateExecutionPlan(fixture.execCtx, request));
+    expect(first.code).toBe("issue.scope-refused");
+    const second = await refusalOf(() => mutateExecutionPlan(fixture.execCtx, request));
+    expect(second.code).toBe("issue.scope-refused");
     expect((await executionFacts(fixture.context)).operations).toBe(beforeExecution.operations);
-
-    expect((await callBatch("outer-batch-corrected", [baseInput({ occurrenceKey: "batch-event-1" }), baseInput({ occurrenceKey: "batch-event-2", observedBehavior: "a distinct observation with its own event key" })])).replayed).toBe(false);
-    const issues = await listIssues(fixture.context, {});
-    expect(issues.total).toBe(1);
-    expect((await getIssue(fixture.context, issues.items[0]!.id)).occurrences.map(({ occurrenceKey }) => occurrenceKey)).toEqual(["batch-event-1", "batch-event-2"]);
-    expect(await issueFacts(fixture.context)).toMatchObject({ issues: 1, occurrences: 2, standalone: before.standalone + 4 });
   });
 
-  test("an unavailable collaboration authority refuses before any reservation and never reports success", async () => {
-    const fixture = await executionPlanFixture("composite-unavailable", { collaboration: "staged" });
-    const plan = await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId);
+  test("an unavailable collaboration authority refuses before any issue write", async () => {
+    const fixture = await executionPlanFixture("residual-unavailable", { collaboration: "staged" });
+    const token = (await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId)).token;
     const beforeExecution = await executionFacts(fixture.context);
-    expect((await refusalOf(() => mutateExecutionPlan(fixture.execCtx, { operationId: "composite-unavailable-1", session: fixture.session, expected: plan.token, planId: fixture.planId, operation: { kind: "residual-add", entries: [baseInput({ occurrenceKey: "unavailable-1" })] } }))).code).toBe("collaboration.not-active");
-    expect(await executionFacts(fixture.context)).toEqual(beforeExecution);
-    expect((await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId)).token).toBe(plan.token);
-  });
-
-  test("a terminal lifecycle close is withheld while a composite reservation is pending", async () => {
-    const fixture = await executionPlanFixture("composite-lifecycle");
-    const plan = await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId);
-    const intent = await makeCompositeIntent(fixture, "composite-lifecycle", plan.token, { requestHash: "hash-lifecycle" });
-    await withExecutionTransaction(fixture.execCtx, (tx) => reserveCompositeIntent(tx, intent, { revision: parseExecutionToken(plan.token).revision }));
-    const close = (operationId: string) => ({ operationId, session: fixture.session, operation: { kind: "lifecycle" as const, status: "failed" as const, reason: "operator stopped the lifecycle" } });
-    const withheld = await refusalOf(() => mutateExecutionWorkflow(fixture.execCtx, close("close-while-reserved")));
-    expect(withheld.code).toBe("collaboration.operation-partial");
-    expect(detailsOf(withheld)).toMatchObject({ operation_id: "composite-lifecycle", phase: "prepared" });
-    expect((await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId)).token).toBe(plan.token);
-    expect(await runCollaborationComposite(fixture.execCtx, intent, { apply: () => JSON.stringify({ applied: true }), finalize: () => "completed" })).toBe("completed");
-    expect((await mutateExecutionWorkflow(fixture.execCtx, close("close-after-finalize"))).replayed).toBe(false);
-    expect((await refusalOf(() => mutateExecutionPlan(fixture.execCtx, { operationId: "post-close-add", session: fixture.session, expected: plan.token, planId: fixture.planId, operation: { kind: "residual-add", entries: [baseInput({ occurrenceKey: "post-close" })] } }))).code).toBe("coordination.workflow-not-running");
-  });
-
-  test("a composite admitted while running still finalizes after the lifecycle ends", async () => {
-    const fixture = await executionPlanFixture("composite-after-lifecycle");
-    const plan = await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId);
-    const intent = await makeCompositeIntent(fixture, "composite-after-lifecycle", plan.token, { requestHash: "hash-after-lifecycle" });
-    await withExecutionTransaction(fixture.execCtx, (tx) => reserveCompositeIntent(tx, intent, { revision: parseExecutionToken(plan.token).revision }));
-    let applications = 0;
-    expect((await refusalOf(() => runCollaborationComposite(fixture.execCtx, intent, { apply: () => { applications += 1; return JSON.stringify({ applied: true }); }, finalize: () => { throw new Error("simulated process loss"); } }))).code).toBe("collaboration.operation-partial");
-    expect(applications).toBe(1);
-    await inExecutionWrite(fixture.context, (db) => {
-      const stored = JSON.parse((db.prepare("select state_json from execution_workflows where workflow_id = ?").get(fixture.workflowId) as { state_json: string }).state_json) as Record<string, unknown>;
-      stored.status = "failed";
-      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(stored), fixture.workflowId);
-    });
-    expect(await runCollaborationComposite(fixture.execCtx, intent, { apply: () => { applications += 1; return JSON.stringify({ applied: true }); }, finalize: () => "finalized" })).toBe("finalized");
-    expect(applications).toBe(1);
-    expect(await intentPhases(fixture.context, "composite-after-lifecycle")).toEqual(["confirmed"]);
-  });
-
-  test("an operation id is reserved across plans and both execution ledgers", async () => {
-    const fixture = await executionPlanFixture("composite-namespace", { plans: ["plan-issue-batch", "plan-issue-second"] });
-    const [planAId, planBId] = fixture.planIds;
-    if (planAId === undefined || planBId === undefined) throw new Error("fixture: two plans expected");
-    const planA = await readExecutionPlan(fixture.execCtx, fixture.session, planAId);
-    const planB = await readExecutionPlan(fixture.execCtx, fixture.session, planBId);
-    const sharedId = "composite-shared-id";
-    const intent = await makeCompositeIntent(fixture, sharedId, planA.token, { planId: planAId, requestHash: "hash-shared-id" });
-    await withExecutionTransaction(fixture.execCtx, (tx) => reserveCompositeIntent(tx, intent, { revision: parseExecutionToken(planA.token).revision }));
-    const beforeOperations = (await executionFacts(fixture.context)).operations;
-    const stolen = await refusalOf(() => progressExecutionPlan(fixture.execCtx, { operationId: sharedId, session: fixture.session, expected: planB.token, planId: planBId, operation: { kind: "progress", progress: { status: "InProgress", summary: "stolen id", evidence_paths: [] } } }));
-    expect(stolen.code).toBe("execution.operation-conflict");
-    expect(detailsOf(stolen)).toMatchObject({ operation_id: sharedId });
-    expect((await readExecutionPlan(fixture.execCtx, fixture.session, planBId)).token).toBe(planB.token);
-    expect((await executionFacts(fixture.context)).operations).toBe(beforeOperations);
-    expect((await refusalOf(() => mutateExecutionPlan(fixture.execCtx, { operationId: sharedId, session: fixture.session, expected: planB.token, planId: planBId, operation: { kind: "residual-add", entries: [baseInput({ occurrenceKey: "namespace-b" })] } }))).code).toBe("execution.operation-conflict");
-    expect((await listIssues(fixture.context, {})).total).toBe(0);
-    expect(await runCollaborationComposite(fixture.execCtx, intent, { apply: () => JSON.stringify({ applied: true }), finalize: () => "finalized" })).toBe("finalized");
-    expect((await mutateExecutionPlan(fixture.execCtx, { operationId: "composite-namespace-b", session: fixture.session, expected: planB.token, planId: planBId, operation: { kind: "residual-add", entries: [baseInput({ occurrenceKey: "namespace-b-ok" })] } })).replayed).toBe(false);
-    expect((await listIssues(fixture.context, {})).total).toBe(1);
-  });
-
-  test("a wrong collaboration binding refuses before the effect runs", async () => {
-    const fixture = await executionPlanFixture("composite-binding");
-    const state = await readExecutionState(fixture.execCtx);
-    const intent = await makeCompositeIntent(fixture, "composite-binding-1", state.token, {
-      requestHash: "forged-fingerprint",
-      target: { repoKey: "github/acme/other", mode: "local", storeId: "00000000-0000-4000-8000-000000000000", epoch: 1 },
-      frozenPayload: "{}",
-    });
-    const refused = await refusalOf(() => runCollaborationComposite(fixture.execCtx, intent, { apply: () => "never applied", finalize: () => "never finalized" }));
-    expect(refused.code).toBe("collaboration.operation-partial");
-    expect(detailsOf(refused)).toMatchObject({ phase: "prepared", cause_code: "collaboration.stale-binding" });
-    expect(await issueFacts(fixture.context)).toMatchObject({ issues: 0, composite: 0 });
-  });
-
-  test("an unbound checkout refuses a residual write before any reservation", async () => {
-    const fixture = await executionPlanFixture("composite-unbound");
-    const plan = await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId);
-    rmSync(join(fixture.context.harnessDir, "collaboration-binding.json"), { force: true });
-    const beforeExecution = await executionFacts(fixture.context);
-    expect((await refusalOf(() => mutateExecutionPlan(fixture.execCtx, { operationId: "composite-unbound-1", session: fixture.session, expected: plan.token, planId: fixture.planId, operation: { kind: "residual-add", entries: [baseInput({ occurrenceKey: "unbound-1" })] } }))).code).toBe("collaboration.stale-binding");
-    expect(await executionFacts(fixture.context)).toEqual(beforeExecution);
-    expect(await intentPhases(fixture.context, "composite-unbound-1")).toEqual([]);
-    expect((await readExecutionPlan(fixture.execCtx, fixture.session, fixture.planId)).token).toBe(plan.token);
-    activate(fixture.context);
-    expect((await mutateExecutionPlan(fixture.execCtx, { operationId: "composite-unbound-2", session: fixture.session, expected: plan.token, planId: fixture.planId, operation: { kind: "residual-add", entries: [baseInput({ occurrenceKey: "unbound-2" })] } })).replayed).toBe(false);
-    expect(await issueFacts(fixture.context)).toMatchObject({ issues: 1, occurrences: 1 });
+    const refusal = await refusalOf(() => mutateExecutionPlan(fixture.execCtx, {
+      operationId: "residual-unavailable-1",
+      session: fixture.session,
+      expected: token,
+      planId: fixture.planId,
+      operation: { kind: "residual-add", entries: [baseInput({ occurrenceKey: "unavailable-1" })] },
+    }));
+    expect(refusal.code).toBe("collaboration.not-active");
+    expect((await executionFacts(fixture.context)).operations).toBe(beforeExecution.operations);
   });
 });
 

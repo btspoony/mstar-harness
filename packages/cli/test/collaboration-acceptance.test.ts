@@ -12,11 +12,6 @@
  * also delegates its five identity and cutover owner scenarios, so a renamed or
  * deleted one fails this criterion.
  *
- * Criterion 7 delegates its six staged-move cases to
- * `cross-authority-move.test.ts`. Its unsupported-move refusal also runs here as
- * boundary-only evidence outside the owner map: it proves a refusal, never a
- * criterion-7 pass, and the staged move it does not support is the same verb.
- *
  * Requires the locally built CLI (`bun run cli:build`) because the remote owner
  * suites spawn it, exactly like every other remote CLI suite.
  *
@@ -70,14 +65,6 @@ const OWNERS: Readonly<Record<string, readonly OwnerCase[]>> = {
   "6. Migration and rebinding": [
     { file: "packages/engine/src/kernel/collaboration-v14.test.ts", title: "a v13 lane upgrades to v14 preserving rows and dropping retired tables and columns" },
     { file: "packages/engine/src/kernel/collaboration-identity.test.ts", title: "a confirmed-absent origin withdraws the recorded observation and permits local resolution" },
-  ],
-  "7. Cross-authority moves and relations": [
-    { file: "packages/cli/test/cross-authority-move.test.ts", title: "Stage → verify → switch, preserving `IssueRef` and history" },
-    { file: "packages/cli/test/cross-authority-move.test.ts", title: "Interrupt after staging, before switch" },
-    { file: "packages/cli/test/cross-authority-move.test.ts", title: "Interrupt after switch, before publication" },
-    { file: "packages/cli/test/cross-authority-move.test.ts", title: "Failed verification" },
-    { file: "packages/cli/test/cross-authority-move.test.ts", title: "Writes stopped and in-flight reconciled" },
-    { file: "packages/cli/test/cross-authority-move.test.ts", title: "Unresolved relation visible" },
   ],
   "8. Provider isolation": [
     { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "the bootstrap loop, one observation and a remote write refusal run with zero provider attempts" },
@@ -333,61 +320,6 @@ describe("collaboration authority — ADR acceptance", () => {
 
   test("criterion 6 — migration and rebinding are proven by their owner scenarios, including mid-cutover interruption and a concurrent conflict", () => {
     expectOwners("6. Migration and rebinding");
-  }, 240_000);
-
-  test("criterion 7 — the staged cross-authority move and its unresolved relations are proven by their owner cases", () => {
-    expectOwners("7. Cross-authority moves and relations");
-  }, 240_000);
-
-  test("criterion 7 boundary only — a remote-to-remote issue move refuses collaboration.mode-unavailable", () => {
-    const fixture = new RemoteCollaborationFixture("acceptance-move-boundary");
-    const moveOperation = "11111111-1111-4111-8111-1111111111aa";
-    try {
-      fixture.publish(1);
-      const sandbox = fixture.sandbox("boundary");
-      expect(sandbox.bind(fixture.verify()).exitCode).toBe(0);
-      expect(sandbox.init().exitCode).toBe(0);
-      expect(sandbox.observe(fixture.observe(REMOTE_PROJECT, 0)).exitCode).toBe(0);
-
-      const readIssue = () =>
-        sandbox.runJson([
-          "issue", "show",
-          "--id", FIXTURE_ISSUE_ID,
-          "--harness", sandbox.harness,
-        ]);
-      const issueBefore = readIssue();
-      expect(issueBefore.exitCode).toBe(0);
-      expect(issueBefore.data).toMatchObject({ kind: "provider-only", issueRef: null, identity: { issueId: FIXTURE_ISSUE_ID } });
-      const statusBefore = sandbox.status();
-      expect(statusBefore.data.binding, statusBefore.result.stderr).toMatchObject({ state: "bound", generation: 1 });
-
-      const moved = sandbox.runJson([
-        "issue", "move",
-        "--id", FIXTURE_ISSUE_ID,
-        "--to-authority", fixture.repoKey,
-        "--expect", "1",
-        "--expect-store", "0",
-        "--actor", "pm",
-        "--operation-id", moveOperation,
-        "--harness", sandbox.harness,
-        "--payload", JSON.stringify({ reason: "elsewhere" }),
-        "--out", sandbox.outPath("move.json"),
-      ]);
-      expect(moved.exitCode).toBe(1);
-      expect(moved.code).toBe("collaboration.mode-unavailable");
-
-      const statusAfter = sandbox.status();
-      expect(statusAfter.data.selector).toEqual(statusBefore.data.selector);
-      expect(statusAfter.data.binding).toEqual(statusBefore.data.binding);
-      expect(readIssue().data).toEqual(issueBefore.data);
-      const retired = sandbox.runJson([
-        "store", "collaboration", "remote", "outbox-show",
-        "--harness", sandbox.harness, "--operation", moveOperation,
-      ]);
-      expect(retired.exitCode).not.toBe(0);
-    } finally {
-      fixture.dispose();
-    }
   }, 240_000);
 
   test("criterion 8 — provider isolation is proven by its owner scenarios", () => {

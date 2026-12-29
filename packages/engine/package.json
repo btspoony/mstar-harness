@@ -26,6 +26,10 @@
       "types": "./dist/domains/collaboration/index.d.ts",
       "default": "./dist/domains/collaboration/index.js"
     },
+    "./run": {
+      "types": "./dist/domains/run/index.d.ts",
+      "default": "./dist/domains/run/index.js"
+    },
     "./review-qc": {
       "types": "./dist/domains/review-qc/index.d.ts",
       "default": "./dist/domains/review-qc/index.js"

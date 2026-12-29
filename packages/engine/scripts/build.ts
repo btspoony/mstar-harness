@@ -43,6 +43,7 @@ const ENTRY_SPECS: Array<{ entrypoint: string; distRel: string }> = [
   { entrypoint: "src/domains/workflow/index.ts", distRel: "domains/workflow/index.js" },
   { entrypoint: "src/domains/issue/index.ts", distRel: "domains/issue/index.js" },
   { entrypoint: "src/domains/collaboration/index.ts", distRel: "domains/collaboration/index.js" },
+  { entrypoint: "src/domains/run/index.ts", distRel: "domains/run/index.js" },
   { entrypoint: "src/domains/review-qc/index.ts", distRel: "domains/review-qc/index.js" },
   { entrypoint: "src/domains/lint/index.ts", distRel: "domains/lint/index.js" },
   { entrypoint: "src/domains/view/index.ts", distRel: "domains/view/index.js" },

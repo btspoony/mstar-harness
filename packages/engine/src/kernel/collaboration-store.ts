@@ -26,6 +26,7 @@ import {
   AUTHORITY_REF,
   COLLABORATION_BINDING_FILE,
   assertSelectionUnchanged,
+  collaborationHome,
   resolveCollaborationLocation,
   resolveCollaborationLocationNoProbe,
   type CollaborationLocation,
@@ -77,14 +78,12 @@ import {
   assertStoreRuntimeSupported,
   busyTimeoutMs,
   connect,
-  heldCollaborationTables,
   isBusyError,
   isTransientReadOpenFailure,
   migrationChecksum,
   nowRfc3339,
   publicationCause,
   readAppliedMigrations,
-  readCollaborationFence,
   removeStagingFiles,
   storeDbPath,
   syncDirectoryEntry,
@@ -96,7 +95,7 @@ import {
   type StoreConnectOptions,
   type StoreContext,
   type StoreDb,
-} from "./store-db.js";
+} from "./sqlite-runtime.js";
 
 export { REMOTE_CACHE_REBUILD_ROUTE };
 
@@ -2014,12 +2013,12 @@ function assertRegularTarget(dbPath: string): void {
 }
 
 function privateStoreAnchor(): string {
-  return join(homedir(), ".mstar", "repos");
+  return join(collaborationHome(), ".mstar", "repos");
 }
 
 function assertPrivateStorePath(dbPath: string): void {
   const target = resolve(dbPath);
-  const home = resolve(homedir());
+  const home = resolve(collaborationHome());
   const anchor = privateStoreAnchor();
   if (target !== anchor && !target.startsWith(`${anchor}${sep}`)) {
     throw unreadable(target, `it is not inside the private user storage root ${anchor}`);
@@ -3615,7 +3614,7 @@ export function beginBindingClaim(
 }
 
 type RecordedLineage = Readonly<{
-  kind: "cutover" | "activation" | "restore" | "creation";
+  kind: "activation" | "restore" | "creation";
   operationId: string;
   storeId: string;
   epoch: number;
@@ -3624,21 +3623,6 @@ type RecordedLineage = Readonly<{
 function recordedLineage(db: StoreDb): RecordedLineage[] {
   const lineage: RecordedLineage[] = [];
   const tables = tableNamesOn(db);
-  if (tables.has("cutover_publications")) {
-    for (const row of db
-      .prepare(
-        "select manifest_id, target_store_id, target_epoch from cutover_publications where phase = 'active'",
-      )
-      .all() as Array<Record<string, unknown>>) {
-      if (typeof row.manifest_id !== "string" || typeof row.target_store_id !== "string" || typeof row.target_epoch !== "number") continue;
-      lineage.push({
-        kind: "cutover",
-        operationId: `cutover:${row.manifest_id}`,
-        storeId: row.target_store_id,
-        epoch: row.target_epoch,
-      });
-    }
-  }
   if (tables.has("collaboration_operations")) {
     const rows = db
       .prepare(
@@ -3758,7 +3742,7 @@ export async function adoptCollaborationBinding(
       { store_id: authority.storeId, expected_store_id: options.expectStoreId },
     );
   }
-  const kindPriority = ["restore", "activation", "creation", "cutover"] as const;
+  const kindPriority = ["restore", "activation", "creation"] as const;
   const live = snapshot.lineage
     .filter((entry) => entry.storeId === authority.storeId && entry.epoch === authority.epoch)
     .sort((a, b) => kindPriority.indexOf(a.kind) - kindPriority.indexOf(b.kind));
@@ -3823,84 +3807,6 @@ export async function adoptCollaborationBinding(
     },
     lineage: proven,
   };
-}
-
-function executionProbeRefusal(dbPath: string, error: unknown): StoreError {
-  return new StoreError(
-    "collaboration.unreadable",
-    `The execution store at ${dbPath} exists but cannot be inspected, so it cannot be proven to hold no legacy ` +
-      `collaboration rows: ${error instanceof Error ? error.message : String(error)} Repair that store ` +
-      `(mstar store upgrade) or complete the reviewed collaboration cutover on the 5.x release line described in ` +
-      `docs/migration-6.0.md before using the repository lane. Nothing was read or modified.`,
-  );
-}
-
-function executionStorePresence(dbPath: string): "absent" | "regular" | "unusable" {
-  try {
-    return lstatSync(dbPath).isFile() ? "regular" : "unusable";
-  } catch (error) {
-    if (error !== null && typeof error === "object" && "code" in error && error.code === "ENOENT") return "absent";
-    return "unusable";
-  }
-}
-
-function legacyOwnerRefusal(held: readonly string[], cause?: string): StoreError {
-  return new StoreError(
-    "collaboration.cutover-required",
-    `This checkout still owns a combined store with collaboration rows (${held.join(", ")}), so it is not the ` +
-      `authority's owner: complete the reviewed collaboration cutover on the 5.x release line described in ` +
-      `docs/migration-6.0.md before using the repository lane.` +
-      (cause === undefined ? " Nothing was read or modified." : ` The remaining inspection then failed (${cause}); nothing was modified.`),
-  );
-}
-
-async function assertNoLegacyCollaborationOwner(context: StoreContext, ownershipProven: boolean): Promise<void> {
-  const dbPath = storeDbPath(context);
-  const presence = executionStorePresence(dbPath);
-  if (presence === "absent") return;
-  if (presence === "unusable") {
-    if (ownershipProven) return;
-    throw executionProbeRefusal(dbPath, "the store path is not a readable regular store file");
-  }
-  let probe: StoreDb;
-  try {
-    probe = await connectAt(dbPath, "read", busyTimeoutMs());
-  } catch (error) {
-    if (executionStorePresence(dbPath) === "absent") return;
-    if (error instanceof StoreError && error.code === "store.busy") throw error;
-    if (ownershipProven) return;
-    throw executionProbeRefusal(dbPath, error);
-  }
-  const observed: string[] = [];
-  try {
-    try {
-      validateAppliedMigrations(readAppliedMigrations(probe, false));
-    } catch (error) {
-      if (
-        error instanceof StoreError &&
-        (error.code === "store.schema-unsupported" || error.code === "store.schema-drift")
-      ) {
-        // Disposable execution state: when the ACTIVE lane's finalized binding
-        // proves this checkout owns the collaboration domain, an execution
-        // generation this build cannot validate is not a reachable legacy owner.
-        // Without that proof the refuse-and-report path stands.
-        // see packages/engine/src/kernel/store-db.ts
-        if (ownershipProven) return;
-        throw error;
-      }
-    }
-    if (readCollaborationFence(probe) !== null) return;
-    const held = heldCollaborationTables(probe, (table) => observed.push(table));
-    if (held.length === 0) return;
-    throw legacyOwnerRefusal(held);
-  } catch (error) {
-    if (error instanceof StoreError) throw error;
-    if (observed.length > 0) throw legacyOwnerRefusal(observed, `${error instanceof Error ? error.message : String(error)}`);
-    if (ownershipProven) return;
-    throw executionProbeRefusal(dbPath, error);
-  } finally {
-    probe.close();
-  }
 }
 
 function remoteLaneRefusal(): never {
@@ -4239,19 +4145,16 @@ function assertBoundScope(context: StoreContext, location: CollaborationLocation
   return binding;
 }
 
-/** The checkout scope guard: the legacy-owner probe plus the retarget refusal. */
+/** The checkout scope guard: the retarget refusal. */
 export async function assertControlCheckoutScope(context: StoreContext, location: CollaborationLocation): Promise<void> {
-  const binding = assertBoundScope(context, location);
-  await assertNoLegacyCollaborationOwner(context, binding !== null);
+  assertBoundScope(context, location);
 }
 
 async function checkoutScopeBinding(
   context: StoreContext,
   location: CollaborationLocation,
 ): Promise<CollaborationBinding | null> {
-  const binding = assertBoundScope(context, location);
-  await assertNoLegacyCollaborationOwner(context, binding !== null);
-  return binding;
+  return assertBoundScope(context, location);
 }
 
 async function assertControlBinding(

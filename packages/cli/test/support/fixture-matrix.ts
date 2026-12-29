@@ -389,46 +389,6 @@ PROBES["issue.reopen"] = {
   },
   refused: async (f) => { const i = await addIssue(f); return refused(run(f, "issue.reopen", { id: i.issueId, payload: { reason: "still open" }, operationId: "op-reopen-r", actor: "pm", expect: i.revision })); },
 };
-async function newMoveDestination(f: Fixture): Promise<string> {
-  const dir = join(f.scratch, "move-destination");
-  mkdirSync(dir, { recursive: true });
-  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir });
-  execFileSync("git", ["config", "user.email", "fixture@example.test"], { cwd: dir });
-  execFileSync("git", ["config", "user.name", "Fixture"], { cwd: dir });
-  writeFixtureRepoId(dir);
-  const harnessDir = join(dir, ".mstar");
-  mkdirSync(harnessDir, { recursive: true });
-  (await initializeStore({ harnessDir })).close();
-  await ensureCollaborationAuthority({ harnessDir });
-  return resolveCollaborationLocation({ harnessDir, checkoutRoot: dir }).repoKey;
-}
-PROBES["issue.move"] = {
-  ok: async (f) => {
-    const destination = await newMoveDestination(f);
-    const i = await addIssue(f);
-    return ok(run(f, "issue.move", {
-      id: i.issueId,
-      toAuthority: destination,
-      expect: i.revision,
-      expectStore: i.storeRevision,
-      actor: "pm",
-      operationId: "op-move",
-      payload: { reason: "belongs elsewhere" },
-    }));
-  },
-  refused: async (f) => {
-    const i = await addIssue(f);
-    return refused(run(f, "issue.move", {
-      id: i.issueId,
-      toAuthority: "github.com/fixture/missing-authority",
-      expect: i.revision,
-      expectStore: i.storeRevision,
-      actor: "pm",
-      operationId: "op-move-r",
-      payload: { reason: "missing destination" },
-    }));
-  },
-};
 const closureWith = async (f: Fixture, disposition: string, payloadOf: (canonical?: string) => Record<string, unknown>, target = false) => {
   const i = await addIssue(f);
   const canonical = target ? (await addIssue(f, { sourceIdentity: `canon-${Math.random()}`, rootCauseKey: `canon-root-${Math.random()}`, acceptanceKey: `canon-accept-${Math.random()}`, occurrenceKey: `canon-${Math.random()}` })).issueId : undefined;

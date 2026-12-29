@@ -326,22 +326,13 @@ describe("mstar workflow cleanup — promotion-guarded terminal cleanup", () => 
     expect((await opIds(fixture)).sort()).toEqual(["discard-1", "discard-2"]);
   }, 60_000);
 
-  test("cleanup refuses running/composite/missing-completion and repairs terminal delivery gaps", async () => {
+  test("cleanup refuses running and repairs terminal delivery gaps", async () => {
     const running = await activeFixture("mstar-discard-running");
     registerAndBind(running);
     const runRef = runCli(cleanupArgs(running, ["--reason", "early"]), { cwd: running.root, env: identityEnv() });
     expect(envelope(runRef)).toMatchObject({ status: "refused", code: "workflow.cleanup-not-terminal", details: { status: "running", registry_present: true } });
 
     const f = await closedFixture("mstar-discard-gaps");
-    await withDb(f.context, "write", (db) => {
-      const now = new Date().toISOString();
-      db.prepare("insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, created_at, updated_at) values ((select store_id from store_meta where id = 1), (select authority_epoch from store_meta where id = 1), 'composite-1', 'residual-add', 'fixture-hash', ?, ?, 'fixture', 'fixture-token', 1, '{}', '{}', 'prepared', ?, ?)").run(WORKFLOW_ID, PLAN_ID, now, now);
-    });
-    const compRef = runCli(cleanupArgs(f, ["--reason", "cleanup"]), { cwd: f.root, env: identityEnv() });
-    expect(envelope(compRef)).toMatchObject({ status: "refused", code: "workflow.cleanup-composite-open", details: { prepared_operations: ["composite-1"] } });
-    expect(recoveryOf(compRef)).toContain("mstar store composite-abandon");
-    await withDb(f.context, "write", (db) => db.prepare("delete from execution_collaboration_intents").run());
-
     await withDb(f.context, "write", (db) => db.prepare("update execution_workflows set state_json = json_set(state_json, '$.delivery_kind', 'development', '$.branch.work', 'feature/close', '$.branch.target', 'main') where workflow_id = ?").run(WORKFLOW_ID));
     const auth = await readExecutionAuthority(f.context);
     const staleRef = encodeExecutionSessionRef({ storeId: auth.storeId, epoch: auth.epoch, workflowId: WORKFLOW_ID, role: "coordinator", sessionId: "coord-stale" });

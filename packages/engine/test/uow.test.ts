@@ -10,24 +10,15 @@ import {
   ExecutionError,
   StoreError,
   assertActiveExecutionAuthority,
-  assertNoForeignCompositeReservation,
-  assertNoPendingCompositeForWorkflow,
-  assertNoPendingCompositeReservation,
   assertOperationId,
   createUnitOfWork,
-  declinedReservationCause,
   executionRootTokenOf,
-  hasPreparedCompositeIntent,
   initializeCollaborationStore,
   initializeStore,
-  markDeclinedIn,
   openCollaborationStore,
-  readCompositeIntent,
-  reserveCompositeIntent,
   resolveCollaborationLocation,
   unitOfWork,
   writeCollaborationBinding,
-  type CompositeIntent,
   type StoreContext,
 } from "../src/kernel/index.js";
 
@@ -204,7 +195,7 @@ describe("kernel/uow — UnitOfWork port, atomicity, re-entrancy, and composite 
     }
   });
 
-  test("runCollaboration enforces CollaborationStamp CAS and composite intent reservation primitives", async () => {
+  test("runCollaboration enforces CollaborationStamp CAS", async () => {
     const env = setupHarnessRepo();
     try {
       const storeHandle = await initializeStore(env.context);
@@ -253,49 +244,6 @@ describe("kernel/uow — UnitOfWork port, atomicity, re-entrancy, and composite 
 
         expect(assertOperationId("op-123")).toBe("op-123");
         expect(() => assertOperationId("bad id")).toThrow();
-
-        const opId = "op-composite-1";
-        let key!: CompositeIntent["key"];
-        let intent!: CompositeIntent;
-
-        await unitOfWork.runExecution(env.context, (tx) => {
-          tx.db
-            .prepare(
-              "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) " +
-                "values ('wf-1', 1, null, '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-            )
-            .run();
-          key = { executionStoreId: tx.storeId, executionEpoch: tx.epoch, operationId: opId };
-          intent = {
-            key,
-            kind: "residual-add",
-            requestHash: "req-hash-1",
-            target: validStamp,
-            scope: { workflowId: "wf-1", planId: "plan-1" },
-            actor: "pm",
-            expectedExecution: executionRootTokenOf(tx),
-            frozenPayload: JSON.stringify({ entries: [] }),
-          };
-          const res = reserveCompositeIntent(tx, intent, { revision: 1 });
-          expect(res.outcome).toBe("reserved");
-          expect(hasPreparedCompositeIntent(tx, key)).toBe(true);
-          expect(() => assertNoForeignCompositeReservation(tx, { workflowId: "wf-1", planId: "plan-1", operationId: opId })).not.toThrow();
-          expect(() => assertNoPendingCompositeReservation(tx, { workflowId: "wf-1", planId: "plan-1", operationId: "op-other" })).toThrow();
-          expect(() => assertNoPendingCompositeForWorkflow(tx, "wf-1")).toThrow();
-          const readBack = readCompositeIntent(tx.db, key);
-          expect(readBack?.phase).toBe("prepared");
-        });
-
-        expect(await declinedReservationCause(env.context, key)).toBeNull();
-
-        await unitOfWork.runExecution(env.context, (tx) => {
-          markDeclinedIn(tx, intent, { code: "issue.scope-refused", message: "declined", details: null });
-          expect(hasPreparedCompositeIntent(tx, key)).toBe(false);
-          expect(() => assertNoPendingCompositeForWorkflow(tx, "wf-1")).not.toThrow();
-        });
-
-        const declined = await declinedReservationCause(env.context, key);
-        expect(declined?.code).toBe("issue.scope-refused");
       });
     } finally {
       env.cleanup();
@@ -336,7 +284,6 @@ describe("engine dependency boundaries — kernel/ and broken storage/cross-auth
       "kernel/store-db.ts",
       "kernel/collaboration-identity.ts",
       "kernel/collaboration-store.ts",
-      "application/collaboration-operations.ts",
       "domains/collaboration/collaboration-remote.ts",
       "domains/collaboration/collaboration-remote-read.ts",
       "domains/collaboration/collaboration-migration.ts",
@@ -344,14 +291,13 @@ describe("engine dependency boundaries — kernel/ and broken storage/cross-auth
       "application/issue-use-cases.ts",
       "domains/issue/issue-payload-schema.ts",
       "domains/issue/issue-batch.ts",
-      "application/cross-authority-move.ts",
       "domains/issue/milestone-store.ts",
       "application/store-read.ts",
       "application/authority-route.ts",
       "application/store-activation.ts",
       "domains/workflow/execution-discard.ts",
       "domains/collaboration/project.ts",
-      "application/planboard.ts",
+      "domains/collaboration/planboard.ts",
       "application/scaffold.ts",
     ]) {
       expect(sccNodes.has(modulePath)).toBe(false);
@@ -362,8 +308,7 @@ describe("engine dependency boundaries — kernel/ and broken storage/cross-auth
 
     expect(importsOf("domains/issue/issue.ts").some((s) => /collaboration-remote|cross-authority-move/.test(s))).toBe(false);
     expect(importsOf("domains/issue/milestone-store.ts").some((s) => /collaboration-remote|store-read/.test(s))).toBe(false);
-    expect(importsOf("domains/collaboration/collaboration-remote.ts").some((s) => /execution-store|issue\.js|cross-authority-move|collaboration-migration/.test(s))).toBe(false);
-    expect(importsOf("application/collaboration-operations.ts").some((s) => /execution-store|issue\.js/.test(s))).toBe(false);
+    expect(importsOf("domains/collaboration/collaboration-remote.ts").some((s) => /execution-store|issue\.js|collaboration-migration/.test(s))).toBe(false);
     expect(importsOf("domains/workflow/execution-store.ts").some((s) => /store-activation/.test(s))).toBe(false);
   });
 });

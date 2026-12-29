@@ -11,7 +11,6 @@ import {
   type IssueDetail,
   type IssueFilter,
   type IssueLink,
-  type IssueMove,
   type IssuePage,
   type IssueReceipt,
   type IssueReopen,
@@ -23,7 +22,6 @@ import {
   type MilestonePatch,
   type MilestoneRead,
   type MilestoneReceipt,
-  type MoveReceipt,
   type MutationContext,
   type OccurrenceInput,
   type StoreContext,
@@ -221,45 +219,6 @@ export async function reopenIssue(
   parseIssuePayload("IssueReopen", payload);
   if (resolveCollaborationLocation(context).mode === "remote") throw remoteWriteRefusal("reopenIssue");
   return reopenIssueLocal(context, issueId, payload, mutation);
-}
-
-/** Move an issue across collaboration authorities. */
-export function moveIssue(
-  context: StoreContext,
-  issueId: string,
-  input: IssueMove & { toAuthority: string },
-  mutation: MutationContext & { expectedStoreRevision: number },
-): Promise<MoveReceipt>;
-export async function moveIssue(
-  context: StoreContext,
-  issueId: string,
-  input: IssueMove & { toAuthority: string },
-  mutation: MutationContext & { expectedStoreRevision: number },
-): Promise<MoveReceipt> {
-  assertIssueWriteSeat(mutation.actor);
-  parseIssuePayload("IssueMove", input);
-  if (input.toAuthority === undefined) {
-    throw new IssueError(
-      "issue.scope-refused",
-      "An issue move requires --to-authority; intra-repository project moves are removed. Nothing was changed.",
-    );
-  }
-  if (input.stage !== undefined) {
-    throw new IssueError(
-      "issue.scope-refused",
-      `--stage is not an operator input; a move runs to completion and resumes from whatever phase its ledger holds.`,
-    );
-  }
-  const { moveAcrossAuthorities } = await import("./cross-authority-move.js");
-  return moveAcrossAuthorities(context, {
-    operationId: mutation.operationId,
-    actor: mutation.actor,
-    sourceIssueId: issueId,
-    destinationAuthority: input.toAuthority.trim(),
-    reason: input.reason.trim(),
-    expectedRevision: mutation.expectedRevision,
-    expectedStoreRevision: mutation.expectedStoreRevision,
-  });
 }
 
 /** Assign or clear an issue's milestone. */
