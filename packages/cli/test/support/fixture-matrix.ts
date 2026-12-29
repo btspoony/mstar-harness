@@ -310,6 +310,47 @@ PROBES["iteration.planboard"] = {
   ok: (f) => ok(run(f, "iteration.planboard", { harness: f.harness })),
   refused: (f) => refused(run(f, "iteration.planboard", {}, { cwd: f.scratch, controlRoot: null })),
 };
+const initNavRun = (f: Fixture) => ok(run(f, "run.init", { id: "nav-run", target: "main", harness: f.harness }));
+PROBES["run.init"] = {
+  ok: initNavRun,
+  refused: async (f) => { await initNavRun(f); return refused(run(f, "run.init", { id: "nav-run", target: "main", harness: f.harness })); },
+};
+PROBES["run.track"] = {
+  ok: async (f) => { await initNavRun(f); return ok(run(f, "run.track", { run: "nav-run", track: "t1", worktree: f.root, branch: "main", paths: "src/nav", harness: f.harness })); },
+  refused: (f) => refused(run(f, "run.track", { run: "missing", track: "t1", worktree: f.root, branch: "main", harness: f.harness })),
+};
+PROBES["run.status"] = {
+  ok: async (f) => { await initNavRun(f); return ok(run(f, "run.status", { run: "nav-run", harness: f.harness })); },
+  refused: (f) => refused(run(f, "run.status", { run: "missing", harness: f.harness })),
+};
+PROBES["run.land"] = {
+  ok: async (f) => {
+    await initNavRun(f);
+    await ok(run(f, "run.track", { run: "nav-run", track: "t1", worktree: f.root, branch: "main", paths: "src/nav", harness: f.harness }));
+    return ok(run(f, "run.land", { run: "nav-run", track: "t1", harness: f.harness }));
+  },
+  refused: (f) => refused(run(f, "run.land", { run: "missing", track: "t1", harness: f.harness })),
+};
+PROBES["run.archive"] = {
+  ok: async (f) => { await initNavRun(f); return ok(run(f, "run.archive", { run: "nav-run", outcome: "stopped", reason: "fixture", harness: f.harness })); },
+  refused: (f) => refused(run(f, "run.archive", { run: "missing", outcome: "stopped", reason: "fixture", harness: f.harness })),
+};
+PROBES["planboard.show"] = {
+  ok: (f) => ok(run(f, "planboard.show", { harness: f.harness })),
+  refused: (f) => refused(run(f, "planboard.show", {}, { cwd: f.scratch, controlRoot: null })),
+};
+PROBES["planboard.add"] = {
+  ok: (f) => ok(run(f, "planboard.add", { text: "nav note", harness: f.harness })),
+  refused: (f) => refused(run(f, "planboard.add", { text: "nav note" }, { cwd: f.scratch, controlRoot: null })),
+};
+PROBES["planboard.done"] = {
+  ok: async (f) => { await ok(run(f, "planboard.add", { text: "nav note", harness: f.harness })); return ok(run(f, "planboard.done", { selector: "nav note", harness: f.harness })); },
+  refused: (f) => refused(run(f, "planboard.done", { selector: "missing" }, { cwd: f.scratch, controlRoot: null })),
+};
+PROBES["planboard.prune"] = {
+  ok: (f) => ok(run(f, "planboard.prune", { harness: f.harness })),
+  refused: (f) => refused(run(f, "planboard.prune", {}, { cwd: f.scratch, controlRoot: null })),
+};
 export async function reportOnlyWorld(f: Fixture, status: "Todo" | "Done") {
   f.sessionId = "coordinator-a";
   const planId = f.planId;

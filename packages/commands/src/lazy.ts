@@ -49,6 +49,8 @@ export const commandFamilyLoaders = {
   },
   session: async () => wrapDefinitions((await import("./families/session.js")).getSessionCommandDefinitions()),
   iteration: async () => wrapDefinitions((await import("./families/iteration.js")).getIterationCommandDefinitions()),
+  run: async () => wrapDefinitions((await import("./families/run.js")).getRunCommandDefinitions()),
+  planboard: async () => wrapDefinitions((await import("./families/planboard.js")).getPlanboardCommandDefinitions()),
   workflow: async () => {
     const [workflow, entries, ledgers] = await Promise.all([
       import("./families/workflow.js"),
@@ -95,6 +97,8 @@ export const commandFamilyTokens: Readonly<Record<CommandFamily, readonly string
   plan: ["plan"],
   session: ["session"],
   iteration: ["iteration"],
+  run: ["run"],
+  planboard: ["planboard"],
   workflow: ["workflow", "worktree"],
   issue: ["issue"],
   milestone: ["milestone"],

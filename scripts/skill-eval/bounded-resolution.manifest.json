@@ -1509,8 +1509,32 @@
       "issue.reopen": {
         "excluded": "Deferred: reopen is guarded by the engine CAS refusal surface (requires --expect revision); eval duplication adds no oracle value until a real regression appears."
       },
-      "issue.move": {
-        "excluded": "Deferred: move is a store-backed mutation guarded by the same issue CAS surface as reopen; its identity-collision and revision refusals are asserted by packages/commands/test/issue.test.ts and packages/engine/src/issue-move.test.ts."
+      "run.init": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "run.track": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "run.status": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "run.land": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "run.archive": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "planboard.show": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "planboard.add": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "planboard.done": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "planboard.prune": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
       "workflow.note": {
         "excluded": "Deferred: append-only ledger writes are asserted by engine store tests; bounded-res duplication would mirror engine coverage."
@@ -1537,9 +1561,6 @@
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
       "issue-sync.ingest": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "store.composite-abandon": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
       "store.collaboration.restore": {

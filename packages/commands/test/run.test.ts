@@ -147,6 +147,43 @@ describe("run commands", () => {
     expect(existsSync(path.join(runDir, "merge.lock"))).toBe(false);
   }, 60_000);
 
+  test("run.land proves a rewritten head and a rewritten landing commit", async () => {
+    const repo = path.join(tempRoot, "rewritten-repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, ["init", "-q", "-b", "main"]);
+    git(repo, ["config", "user.email", "test@example.com"]);
+    git(repo, ["config", "user.name", "Test"]);
+    writeFileSync(path.join(repo, "base.txt"), "base\n");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-q", "-m", "base"]);
+    const base = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["checkout", "-q", "-b", "feat/rw"]);
+    mkdirSync(path.join(repo, "src"), { recursive: true });
+    writeFileSync(path.join(repo, "src", "rw.txt"), "rewritten content\n");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-q", "-m", "delivery A"]);
+    const oldHead = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["commit", "-q", "--amend", "-m", "delivery A rewritten"]);
+    const rewrittenHead = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["checkout", "-q", "main"]);
+    writeFileSync(path.join(repo, "main-extra.txt"), "extra main work\n");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-q", "-m", "main extra"]);
+    git(repo, ["cherry-pick", rewrittenHead]);
+    const landingCommit = git(repo, ["rev-parse", "HEAD"]);
+
+    const harness = path.join(tempRoot, "rewritten-harness");
+    const ctx = invocation(tempRoot);
+    okData(await executeCommand("run.init", { id: "r2", base, target: "main", harness }, ctx));
+    okData(await executeCommand("run.track", { run: "r2", track: "t1", worktree: repo, branch: "feat/rw", paths: "src/rw.txt", head: oldHead, harness }, ctx));
+    const landed = okData<{ track: { status: string; landed: { route: string; mergeCommit: string } } }>(
+      await executeCommand("run.land", { run: "r2", track: "t1", mergeCommit: landingCommit, harness }, ctx),
+    );
+    expect(landed.track.status).toBe("landed");
+    expect(landed.track.landed.route).toBe("rewritten");
+    expect(landed.track.landed.mergeCommit).toBe(landingCommit);
+  }, 60_000);
+
   test("run.archive refuses an active lock and marks the run terminal", async () => {
     const harness = path.join(tempRoot, "harness");
     const ctx = invocation(tempRoot);

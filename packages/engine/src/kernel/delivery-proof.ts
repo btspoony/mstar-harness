@@ -1,11 +1,8 @@
-/**
- * Pure-Git landed-delivery proof shared by workflow close and file-native
- * `mstar run land`: no SQLite, no store context, only Git reads.
- */
+/** see packages/engine/src/domains/workflow/coordination.ts - Pure-Git landed-delivery proof shared by workflow close and file-native `mstar run land`; no SQLite or store context. */
 import type { ValidationResult } from "./core.js";
 import { gitAncestry, gitRead } from "./git-probe.js";
 
-export type LandedDeliveryRoute = "ancestor" | "same-tree" | "merge" | "squash";
+export type LandedDeliveryRoute = "ancestor" | "same-tree" | "merge" | "squash" | "content" | "rewritten";
 
 export type LandedDeliveryProofOutcome =
   | { kind: "proven"; route?: LandedDeliveryRoute }
@@ -13,7 +10,6 @@ export type LandedDeliveryProofOutcome =
   | { kind: "unproven"; violations: ValidationResult[]; targetBranch: string; observedHeadSha: string };
 
 export type LandedDeliveryProofInput = {
-  /** Label naming the subject in refusal text, e.g. `Workflow 'x'` or `Run 'x' track 't'`. */
   subject: string;
   checkout: string;
   deliveryBranch: string;
@@ -22,11 +18,8 @@ export type LandedDeliveryProofInput = {
   accepted: string;
   baseSha?: string;
   branchBase?: string;
-  /** Suffix naming the terminal outcome verb in every fix line. */
   stoppedHint: string;
-  /** The terminal-outcome command a rewind fix names verbatim. */
   stoppedCommand: string;
-  /** Stable violation code every refusal carries. */
   code: string;
 };
 
@@ -102,7 +95,13 @@ function treeEntryAt(checkout: string, commit: string, path: string): { mode: st
  * delivery content routes.
  */
 export function proveLandedDeliveryOutcome(input: LandedDeliveryProofInput): LandedDeliveryProofOutcome {
-  const { checkout, deliveryBranch, targetBranch, target, accepted, baseSha, branchBase, stoppedHint, stoppedCommand, subject } = input;
+  const { checkout, deliveryBranch, targetBranch, target, baseSha, branchBase, stoppedHint, stoppedCommand, subject } = input;
+  let accepted = input.accepted;
+  let rewritten = false;
+  const proven = (route: LandedDeliveryRoute): LandedDeliveryProofOutcome => ({
+    kind: "proven",
+    route: rewritten ? "rewritten" : route,
+  });
   const unproven = (message: string, fix: string): LandedDeliveryProofOutcome => ({
     kind: "unproven",
     violations: unprovenViolation(input, message, fix),
@@ -120,6 +119,8 @@ export function proveLandedDeliveryOutcome(input: LandedDeliveryProofInput): Lan
       `Restore the delivery head ref local to the recorded checkout, then retry the close.`,
     );
   }
+  const acceptedTreeForRoute = gitRead(checkout, ["rev-parse", `${accepted}^{tree}`]);
+  const tipTree = gitRead(checkout, ["rev-parse", `${tip}^{tree}`]);
   const containsAccepted = gitAncestry(checkout, accepted, tip);
   if (containsAccepted === undefined) {
     return hard(
@@ -128,10 +129,15 @@ export function proveLandedDeliveryOutcome(input: LandedDeliveryProofInput): Lan
     );
   }
   if (!containsAccepted) {
-    return unproven(
-      `${subject} cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} no longer contains the accepted delivery result ${accepted}, so the head ref was rewound past an accepted layer`,
-      `Advance ${deliveryBranch} to a commit that contains ${accepted}, or record the close as stopped with '${stoppedCommand}'.`,
-    );
+    if (acceptedTreeForRoute !== undefined && tipTree !== undefined && acceptedTreeForRoute === tipTree) {
+      rewritten = true;
+      accepted = tip;
+    } else {
+      return unproven(
+        `${subject} cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} no longer contains the accepted delivery result ${accepted}, so the head ref was rewound past an accepted layer`,
+        `Advance ${deliveryBranch} to a commit that contains ${accepted}, or record the close as stopped with '${stoppedCommand}'.`,
+      );
+    }
   }
   const tipOnTarget = gitAncestry(checkout, tip, target);
   if (tipOnTarget === undefined) {
@@ -140,9 +146,8 @@ export function proveLandedDeliveryOutcome(input: LandedDeliveryProofInput): Lan
       `Fetch ${deliveryBranch} and ${targetBranch} with their full history into ${checkout}, verify Git can read them, then retry; if the chain genuinely cannot land, ${stoppedHint}.`,
     );
   }
-  if (tipOnTarget) return { kind: "proven", route: "ancestor" };
+  if (tipOnTarget) return proven("ancestor");
   const targetTree = gitRead(checkout, ["rev-parse", `${target}^{tree}`]);
-  const tipTree = gitRead(checkout, ["rev-parse", `${tip}^{tree}`]);
   const pinnedBaseDeclared = baseSha !== undefined && baseSha !== "";
   const pinnedBase = pinnedBaseDeclared ? gitRead(checkout, ["rev-parse", "--verify", `${baseSha}^{commit}`]) : undefined;
   if (pinnedBaseDeclared && pinnedBase === undefined) {
@@ -151,7 +156,6 @@ export function proveLandedDeliveryOutcome(input: LandedDeliveryProofInput): Lan
       `Restore or fetch the pinned base commit into the recorded checkout, or repair the recorded delivery state, then retry; if the chain genuinely cannot land, ${stoppedHint}.`,
     );
   }
-  const acceptedTreeForRoute = gitRead(checkout, ["rev-parse", `${accepted}^{tree}`]);
   if (targetTree === undefined || tipTree === undefined || acceptedTreeForRoute === undefined) {
     return hard(
       `${subject} cannot prove its delivery merge: Git could not read the commit tree for ${deliveryBranch} tip ${tip}, accepted layer ${accepted}, or ${targetBranch} (${target}) in ${checkout}`,
@@ -163,6 +167,7 @@ export function proveLandedDeliveryOutcome(input: LandedDeliveryProofInput): Lan
       `${subject} cannot prove its delivery merge: Git could not read the accepted delivery range between ${accepted} and ${targetBranch} (${target}) in ${checkout}, so whether the delivered paths are carried is unknown`,
       `Fetch ${deliveryBranch} and ${targetBranch} with their full history into ${checkout}, verify Git can read them, then retry; if the chain genuinely cannot land, ${stoppedHint}.`,
     );
+  let acceptedRangePathCount = 0;
   const acceptedContentOnTarget = (): "carried" | "dropped" | "unreadable" => {
     let entries: Array<{ status: string; path: string }> | undefined;
     if (pinnedBase !== undefined) {
@@ -193,6 +198,7 @@ export function proveLandedDeliveryOutcome(input: LandedDeliveryProofInput): Lan
       }
     }
     if (entries === undefined) return "unreadable";
+    acceptedRangePathCount = entries.length;
     for (const entry of entries) {
       const carried = treeEntryAt(checkout, target, entry.path);
       if (entry.status === "D") {
@@ -205,6 +211,8 @@ export function proveLandedDeliveryOutcome(input: LandedDeliveryProofInput): Lan
     }
     return "carried";
   };
+  const contentRoute = acceptedContentOnTarget();
+  if (contentRoute === "carried" && acceptedRangePathCount > 0) return proven("content");
   const targetAncestorOfTip = gitAncestry(checkout, target, tip);
   if (targetAncestorOfTip === undefined) {
     return hard(
@@ -214,7 +222,7 @@ export function proveLandedDeliveryOutcome(input: LandedDeliveryProofInput): Lan
   }
   if (targetTree === tipTree && targetAncestorOfTip) {
     const content = acceptedContentOnTarget();
-    if (content === "carried") return { kind: "proven", route: "same-tree" };
+    if (content === "carried") return proven("same-tree");
     if (content === "unreadable") return unreadableContent();
     return unproven(
       `${subject} cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} carries ${targetBranch} (${target})'s exact tree, but the accepted delivery content is not carried by ${targetBranch}, so the delivered paths were dropped`,
@@ -231,7 +239,7 @@ export function proveLandedDeliveryOutcome(input: LandedDeliveryProofInput): Lan
     }
     if (acceptedOnTarget) {
       const content = acceptedContentOnTarget();
-      if (content === "carried") return { kind: "proven", route: "merge" };
+      if (content === "carried") return proven("merge");
       if (content === "unreadable") return unreadableContent();
     }
   }
@@ -254,7 +262,7 @@ export function proveLandedDeliveryOutcome(input: LandedDeliveryProofInput): Lan
     const carried = forkCarries || candidates.split("\n").some((line) => line.split(" ")[1] === tipTree);
     if (carried) {
       const content = acceptedContentOnTarget();
-      if (content === "carried") return { kind: "proven", route: "squash" };
+      if (content === "carried") return proven("squash");
       if (content === "unreadable") return unreadableContent();
       return unproven(
         `${subject} cannot prove its delivery merge: a first-parent commit on ${targetBranch} (${target}) carries the delivery tip ${tip}'s exact tree, but the accepted delivery content is not carried at the ${targetBranch} tip, so the delivered paths were dropped`,

@@ -38,7 +38,6 @@ function ledgerMarkdownPathOf(harnessDir: string, runId: string): string {
   return join(runDirOf(harnessDir, runId), "ledger.md");
 }
 
-/** Atomic same-directory write: tmp file then rename, so readers never see a partial ledger. */
 function writeAtomic(path: string, content: string): void {
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   try {

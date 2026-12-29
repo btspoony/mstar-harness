@@ -234,8 +234,8 @@ describe("engine subpath domain isolation", () => {
     };
     expect(toPosix(relative(getCanonicalEngineDistDir(), realpathSync(payload.resolved)))).toBe("application/issue.js");
     expect(payload.hasCaptureIssue).toBe(true);
-    expect(payload.hasMoveAcrossAuthorities).toBe(true);
-    expect(payload.hasRunCollaborationComposite).toBe(true);
+    expect(payload.hasMoveAcrossAuthorities).toBe(false);
+    expect(payload.hasRunCollaborationComposite).toBe(false);
 
     expect(result.loadedDistFiles).toContain("application/issue.js");
     const forbiddenFiles = result.loadedDistFiles.filter(

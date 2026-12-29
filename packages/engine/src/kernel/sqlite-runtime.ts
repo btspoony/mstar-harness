@@ -1,8 +1,4 @@
-/**
- * Shared SQLite/storage runtime primitives used by both the execution store
- * and the collaboration store: runtime detection, bounded connections,
- * migration ledger helpers and durable directory publication.
- */
+/** see packages/engine/src/kernel/store-db.ts - Shared SQLite/storage runtime primitives used by both the execution store and the collaboration store. */
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readSync, unlinkSync } from "node:fs";
@@ -211,7 +207,6 @@ function busyAware(db: StoreDb, path: string, timeout: number): StoreDb {
 export type StoreConnectOptions = Readonly<{
   noCreate?: boolean;
   keepJournalMode?: boolean;
-  /** Runs before enabling WAL on a write open of an existing store. */
   validateGeneration?: (db: StoreDb) => void;
 }>;
 

@@ -110,14 +110,14 @@ describe("help reachability lint", () => {
 
   test("rejects a boolean flag spelled with a value in the extracted grammar", () => {
     for (const recovery of [
-      "Run mstar issue move --discard true --id <id> --file <capture.json> --actor project-manager",
-      "Run mstar issue move --discard= --id <id> --file <capture.json> --actor project-manager",
+      "Run mstar status snapshot --pending true",
+      "Run mstar status snapshot --pending=",
     ]) {
       const findings = scanRecoveryText(envelope(recovery), COMMANDS, liveGrammar);
       expect(classes(findings)).toEqual(["capability-unreachable"]);
-      expect(findings[0]?.reason).toMatch(/boolean flag --discard/);
+      expect(findings[0]?.reason).toMatch(/boolean flag --pending/);
     }
-    expect(commandClasses(envelope("Run mstar issue move --discard --id <id> --file <capture.json> --actor project-manager"), liveGrammar)).toEqual([]);
+    expect(commandClasses(envelope("Run mstar status snapshot --pending"), liveGrammar)).toEqual([]);
   });
 
   test("rejects a required option left without a value by the `--` terminator", () => {
