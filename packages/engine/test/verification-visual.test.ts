@@ -482,4 +482,322 @@ describe("verify visual surface hard gates", () => {
     expect(html).not.toContain("a</script>");
     expect(html).toContain("a\\u003c/script>.png");
   });
+
+  test("extracts parenthetical Goal Contract headings and emits Live Feature Invariants section", () => {
+    const harness = makeTempDir("heading-invariants");
+    const obs = writeText(join(harness, "obs.txt"), "runtime output: status ok\n");
+    const asciiPlan = writeText(
+      join(harness, "plans", "p-r1.md"),
+      planDoc(
+        {
+          plan_id: "p-r1",
+          verification_surface: "behavioral",
+          verification_cadence: "sync-checkpoint",
+          goal_contract_revision: "r1",
+        },
+        [
+          "## Goal Contract (r1)",
+          "",
+          "- G1: Preserve live table columns while matching prototype spacing.",
+          "",
+          "## Live Feature Invariants (Preserve Over Mock Data)",
+          "",
+          "- Keep the Audit Owner column in live production tables.",
+          "",
+          "## Verification Checkpoints",
+          "",
+          "- CP1: probe ok",
+        ].join("\n"),
+      ),
+    );
+    initVerification({ harnessRoot: harness, runId: "wf-r1", planId: "p-r1", planFilePath: asciiPlan });
+    const pktAscii = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "wf-r1",
+      planId: "p-r1",
+      cp: "CP1",
+      observationPath: obs,
+      attemptId: "att-001",
+    });
+    const textAscii = readFileSync(pktAscii.packet_path, "utf8");
+    expect(textAscii).toContain("## Goal Contract\n\n- G1: Preserve live table columns while matching prototype spacing.");
+    expect(textAscii).toContain("## Live Feature Invariants (Preserve Over Mock Data)");
+    expect(textAscii).toContain("`R-STYLE`");
+    expect(textAscii).toContain("`R-FUNC`");
+    expect(textAscii).toContain("Keep the Audit Owner column in live production tables.");
+
+    const pktMerged = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "wf-r1",
+      planId: "p-r1",
+      cp: "CP1",
+      observationPath: obs,
+      liveFeatureInvariants: "- Keep CSV export button from CLI.",
+      attemptId: "att-002",
+    });
+    const textMerged = readFileSync(pktMerged.packet_path, "utf8");
+    expect(textMerged).toContain("Keep the Audit Owner column in live production tables.");
+    expect(textMerged).toContain("- Keep CSV export button from CLI.");
+    expect(textMerged.indexOf("Keep the Audit Owner column")).toBeLessThan(textMerged.indexOf("Keep CSV export button from CLI."));
+
+    const fullWidthPlan = writeText(
+      join(harness, "plans", "p-locked.md"),
+      planDoc(
+        {
+          plan_id: "p-locked",
+          verification_surface: "behavioral",
+          verification_cadence: "sync-checkpoint",
+          goal_contract_revision: "r1",
+        },
+        "## Goal Contract\uFF08locked\uFF09\n\n- G2: Full-width suffix heading.\n\n## Verification Checkpoints\n\n- CP1: probe ok\n",
+      ),
+    );
+    initVerification({ harnessRoot: harness, runId: "wf-fw", planId: "p-locked", planFilePath: fullWidthPlan });
+    const pktFw = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "wf-fw",
+      planId: "p-locked",
+      cp: "CP1",
+      observationPath: obs,
+      liveFeatureInvariants: "- Keep CSV export button.",
+      attemptId: "att-001",
+    });
+    const textFw = readFileSync(pktFw.packet_path, "utf8");
+    expect(textFw).toContain("## Goal Contract\n\n- G2: Full-width suffix heading.");
+    expect(textFw).toContain("Keep CSV export button.");
+
+    const nonMatchPlan = writeText(
+      join(harness, "plans", "p-nonmatch.md"),
+      planDoc(
+        {
+          plan_id: "p-nonmatch",
+          verification_surface: "behavioral",
+          verification_cadence: "sync-checkpoint",
+          goal_contract_revision: "r1",
+        },
+        "## Goal Contract Extra\n\nShould not match.\n\n## Verification Checkpoints\n\n- CP1: probe ok\n",
+      ),
+    );
+    initVerification({ harnessRoot: harness, runId: "wf-nm", planId: "p-nonmatch", planFilePath: nonMatchPlan });
+    const pktNm = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "wf-nm",
+      planId: "p-nonmatch",
+      cp: "CP1",
+      observationPath: obs,
+      attemptId: "att-001",
+    });
+    expect(readFileSync(pktNm.packet_path, "utf8")).not.toContain("Should not match.");
+  });
+
+  test("enforces OD-003 design-metrics.json hybrid gate and renders Geometry & Token Diff table", () => {
+    const baseMetrics = {
+      viewport: "1440x900",
+      theme: "light",
+      body: { fontSizePx: 13, lineHeightPx: 19.5 },
+      controls: { buttonSmPx: 26, buttonMdPx: 30, buttonLgPx: 36, inputPx: 30, selectPx: 30, tabPx: 32 },
+      table: { headHeightPx: 34, rowHeightPx: 40 },
+      card: { borderRadiusPx: 6, borders: ["1px", "1px", "1px", "1px"] },
+      badge: { fontSizePx: 11 },
+      overflow: { scrollWidth: 1440, innerWidth: 1440 },
+    };
+
+    const harness = makeTempDir("design-metrics");
+    const obs = writeText(join(harness, "obs.txt"), "observation\n");
+    const proto = writeText(join(harness, "prototype.html"), "<html>prototype</html>");
+    initVerification({ harnessRoot: harness, runId: "wf-metrics", surface: "visual" });
+
+    prepareCaptures(harness, "wf-metrics", "att-fail", { prototype: true });
+    writeText(join(harness, "evidence", "wf-metrics", "prototype", "att-fail", "design-metrics.json"), JSON.stringify(baseMetrics));
+    writeText(
+      join(harness, "evidence", "wf-metrics", "cp-1", "att-fail", "design-metrics.json"),
+      JSON.stringify({
+        ...baseMetrics,
+        controls: { ...baseMetrics.controls, buttonMdPx: 34 },
+        card: { borderRadiusPx: 6, borders: ["1px", "1px", "0px", "1px"] },
+        overflow: { scrollWidth: 1480, innerWidth: 1440 },
+        badge: { fontSizePx: 15 },
+      }),
+    );
+    const failed = expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          runId: "wf-metrics",
+          cp: "CP1",
+          observationPath: obs,
+          attemptId: "att-fail",
+          prototypeFile: proto,
+          prototypeRevision: "p1",
+          baseStatus: "feature-absent",
+          baseReason: "New UI",
+        }),
+      "verify.design-metrics-failed",
+    );
+    const failureMetrics = (failed.details.failures as Array<{ metric: string }>).map((row) => row.metric);
+    expect(failureMetrics).toContain("overflow.horizontal");
+    expect(failureMetrics).toContain("card.borders.bottom");
+    expect(failureMetrics).toContain("controls.buttonMdPx");
+    const failCompare = readFileSync(join(harness, "evidence", "wf-metrics", "visual-compare", "index.html"), "utf8");
+    expect(failCompare).toContain("Geometry &amp; Token Diff");
+    expect(failCompare).toContain('class="metric-hard-fail"');
+    expect(failCompare).toContain('class="metric-advisory"');
+    expect(failCompare).toContain("badge.fontSizePx");
+
+    prepareCaptures(harness, "wf-metrics", "att-adv", { prototype: true });
+    writeText(join(harness, "evidence", "wf-metrics", "prototype", "att-adv", "design-metrics.json"), JSON.stringify(baseMetrics));
+    writeText(
+      join(harness, "evidence", "wf-metrics", "cp-1", "att-adv", "design-metrics.json"),
+      JSON.stringify({
+        ...baseMetrics,
+        controls: { ...baseMetrics.controls, buttonMdPx: 32 },
+        table: { headHeightPx: 34, rowHeightPx: 44 },
+      }),
+    );
+    const advPkt = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "wf-metrics",
+      cp: "CP1",
+      observationPath: obs,
+      attemptId: "att-adv",
+      prototypeFile: proto,
+      prototypeRevision: "p1",
+      baseStatus: "feature-absent",
+      baseReason: "New UI",
+    });
+    expect(advPkt.warnings.some((w) => w.includes("verify.design-metrics-advisory") && w.includes("table.rowHeightPx"))).toBe(true);
+    const advPacketText = readFileSync(advPkt.packet_path, "utf8");
+    expect(advPacketText).toContain("design_metrics: hard_failures=0, advisories=1");
+    const advCompare = readFileSync(join(harness, "evidence", "wf-metrics", "visual-compare", "index.html"), "utf8");
+    expect(advCompare).not.toContain('class="metric-hard-fail"');
+    expect(advCompare).toContain('class="metric-advisory"');
+    expect(advCompare).toContain("table.rowHeightPx");
+    expect(advCompare).toContain("+4px");
+
+    prepareCaptures(harness, "wf-metrics", "att-badjson", { prototype: true });
+    writeText(join(harness, "evidence", "wf-metrics", "cp-1", "att-badjson", "design-metrics.json"), "{broken");
+    expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          runId: "wf-metrics",
+          cp: "CP1",
+          observationPath: obs,
+          attemptId: "att-badjson",
+          prototypeFile: proto,
+          prototypeRevision: "p1",
+          baseStatus: "feature-absent",
+          baseReason: "New UI",
+        }),
+      "verify.invalid-input",
+    );
+
+    prepareCaptures(harness, "wf-metrics", "att-missing-borders", { prototype: true });
+    writeText(join(harness, "evidence", "wf-metrics", "prototype", "att-missing-borders", "design-metrics.json"), JSON.stringify(baseMetrics));
+    writeText(
+      join(harness, "evidence", "wf-metrics", "cp-1", "att-missing-borders", "design-metrics.json"),
+      JSON.stringify({ overflow: { scrollWidth: 1440, innerWidth: 1440 }, card: { borderRadiusPx: 6 } }),
+    );
+    const missingBorders = expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          runId: "wf-metrics",
+          cp: "CP1",
+          observationPath: obs,
+          attemptId: "att-missing-borders",
+          prototypeFile: proto,
+          prototypeRevision: "p1",
+          baseStatus: "feature-absent",
+          baseReason: "New UI",
+        }),
+      "verify.design-metrics-failed",
+    );
+    expect((missingBorders.details.failures as Array<{ metric: string }>).map((row) => row.metric)).toEqual([
+      "card.borders.top",
+      "card.borders.right",
+      "card.borders.bottom",
+      "card.borders.left",
+    ]);
+
+    prepareCaptures(harness, "wf-metrics", "att-accent-only", { prototype: true });
+    writeText(
+      join(harness, "evidence", "wf-metrics", "cp-1", "att-accent-only", "design-metrics.json"),
+      JSON.stringify({ overflow: { scrollWidth: 1440, innerWidth: 1440 }, card: { borders: ["0px", "0px", "0px", "3px"] } }),
+    );
+    const accentOnly = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "wf-metrics",
+      cp: "CP1",
+      observationPath: obs,
+      attemptId: "att-accent-only",
+      prototypeFile: proto,
+      prototypeRevision: "p1",
+      baseStatus: "feature-absent",
+      baseReason: "New UI",
+    });
+    expect(readFileSync(accentOnly.packet_path, "utf8")).toContain("design_metrics: hard_failures=0, advisories=0");
+
+    initVerification({ harnessRoot: harness, runId: "wf-metrics-beh", surface: "behavioral" });
+    writeText(join(harness, "evidence", "wf-metrics-beh", "cp-1", "att-b1", "design-metrics.json"), "{broken");
+    const behPkt = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "wf-metrics-beh",
+      cp: "CP1",
+      observationPath: obs,
+      attemptId: "att-b1",
+    });
+    expect(readFileSync(behPkt.packet_path, "utf8")).toContain("## Live Feature Invariants (Preserve Over Mock Data)");
+
+    prepareCaptures(harness, "wf-metrics", "att-rgba-border", { prototype: true });
+    writeText(join(harness, "evidence", "wf-metrics", "prototype", "att-rgba-border", "design-metrics.json"), JSON.stringify(baseMetrics));
+    writeText(
+      join(harness, "evidence", "wf-metrics", "cp-1", "att-rgba-border", "design-metrics.json"),
+      JSON.stringify({
+        ...baseMetrics,
+        card: { borderRadiusPx: 6, borders: ["1px solid rgba(0, 0, 0, 0)", "1px solid #00000000", "1px solid rgb(0 0 0 / 0)", "1px solid #333"] },
+      }),
+    );
+    const invisibleBorders = expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          runId: "wf-metrics",
+          cp: "CP1",
+          observationPath: obs,
+          attemptId: "att-rgba-border",
+          prototypeFile: proto,
+          prototypeRevision: "p1",
+          baseStatus: "feature-absent",
+          baseReason: "New UI",
+        }),
+      "verify.design-metrics-failed",
+    );
+    expect((invisibleBorders.details.failures as Array<{ metric: string }>).map((row) => row.metric)).toEqual([
+      "card.borders.top",
+      "card.borders.right",
+      "card.borders.bottom",
+    ]);
+
+    prepareCaptures(harness, "wf-metrics", "att-string-metric", { prototype: true });
+    writeText(
+      join(harness, "evidence", "wf-metrics", "cp-1", "att-string-metric", "design-metrics.json"),
+      JSON.stringify({ controls: { inputPx: "36px" } }),
+    );
+    expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          runId: "wf-metrics",
+          cp: "CP1",
+          observationPath: obs,
+          attemptId: "att-string-metric",
+          prototypeFile: proto,
+          prototypeRevision: "p1",
+          baseStatus: "feature-absent",
+          baseReason: "New UI",
+        }),
+      "verify.invalid-input",
+    );
+  });
 });

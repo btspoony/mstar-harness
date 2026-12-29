@@ -46,6 +46,7 @@ export const VERIFICATION_ERROR_CODES = [
   "verify.visual-captures-missing",
   "verify.fixture-not-tracked",
   "verify.prototype-waiver-unattested",
+  "verify.design-metrics-failed",
   "verify.memo-not-found",
   "verify.memo-already-resolved",
   "verify.recovery-invalid",
@@ -298,6 +299,27 @@ export function stripHtmlComments(text: string): string {
   return text.replace(/<!--[\s\S]*?-->/g, "");
 }
 
+function hasParentheticalSuffix(actual: string, expected: string): boolean {
+  if (actual === expected) return true;
+  if (!actual.startsWith(expected)) return false;
+  const rest = actual.slice(expected.length).trim();
+  if (rest === "") return false;
+  const open = rest[0];
+  const close = open === "(" ? ")" : open === "\uFF08" ? "\uFF09" : null;
+  if (close === null || rest[rest.length - 1] !== close) return false;
+  let depth = 0;
+  for (let i = 0; i < rest.length; i += 1) {
+    const ch = rest[i];
+    if (ch === open) depth += 1;
+    else if (ch === close) {
+      depth -= 1;
+      if (depth === 0) return i === rest.length - 1;
+      if (depth < 0) return false;
+    }
+  }
+  return false;
+}
+
 export function extractLevel2SectionRaw(body: string, headingName: string): string[] | null {
   const lines = body.split(/\r?\n/);
   const inFence = fencedCodeTracker();
@@ -310,7 +332,7 @@ export function extractLevel2SectionRaw(body: string, headingName: string): stri
       if (heading !== null) {
         const level = heading[1]!.length;
         const name = heading[2]!.trim();
-        if (!collecting && level === 2 && name === headingName) {
+        if (!collecting && level === 2 && hasParentheticalSuffix(name, headingName)) {
           collecting = true;
           continue;
         }
@@ -346,4 +368,278 @@ export function isPlaceholder(value: string): boolean {
 /** Redact bearer tokens, secret env assignments, and URL credentials from persisted verification text. */
 export function redactVerificationSecrets(text: string): string {
   return redactDiagnosticText(text);
+}
+
+export const DESIGN_METRICS_FILENAME = "design-metrics.json";
+export const DESIGN_METRICS_TOLERANCE_PX = 2;
+
+export type DesignMetricsSnapshot = {
+  viewport?: string;
+  theme?: string;
+  body?: Record<string, unknown>;
+  controls?: Record<string, unknown>;
+  table?: Record<string, unknown>;
+  card?: {
+    borderRadiusPx?: unknown;
+    borders?: unknown;
+    [key: string]: unknown;
+  };
+  badge?: Record<string, unknown>;
+  overflow?: {
+    scrollWidth?: unknown;
+    innerWidth?: unknown;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+};
+
+export type DesignMetricCategory =
+  | "overflow"
+  | "border"
+  | "control"
+  | "body"
+  | "table"
+  | "card"
+  | "badge";
+
+export type DesignMetricDiffStatus = "ok" | "advisory" | "hard-fail";
+
+export type DesignMetricDiffRow = {
+  metric: string;
+  category: DesignMetricCategory;
+  prototype: string;
+  base: string;
+  cp: string;
+  delta: string;
+  status: DesignMetricDiffStatus;
+  reason?: string;
+};
+
+export type DesignMetricsEvaluation = {
+  rows: DesignMetricDiffRow[];
+  hardFailures: DesignMetricDiffRow[];
+  advisories: DesignMetricDiffRow[];
+  ok: boolean;
+};
+
+const BORDER_SIDES = ["top", "right", "bottom", "left"] as const;
+const ADVISORY_SECTIONS = ["body", "table", "card", "badge"] as const;
+
+function asFiniteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function formatPx(value: number | null): string {
+  if (value === null) return "-";
+  return Number.isInteger(value) ? `${value}px` : `${Number(value.toFixed(2))}px`;
+}
+
+function formatDeltaPx(delta: number): string {
+  const rounded = Number(delta.toFixed(2));
+  return rounded > 0 ? `+${rounded}px` : `${rounded}px`;
+}
+
+function hasZeroAlphaColor(value: string): boolean {
+  if (/\btransparent\b/.test(value)) return true;
+  if (/#[0-9a-f]{3}0\b/.test(value) || /#[0-9a-f]{6}00\b/.test(value)) return true;
+  const slashAlpha = /\/\s*(\d+(?:\.\d+)?|\.\d+)(%?)\s*\)/.exec(value);
+  if (slashAlpha !== null) return Number(slashAlpha[1]) <= 0;
+  const legacyAlpha = /\b(?:rgba|hsla)\([^,]+,[^,]+,[^,]+,\s*(\d+(?:\.\d+)?|\.\d+)(%?)\s*\)/.exec(value);
+  if (legacyAlpha !== null) return Number(legacyAlpha[1]) <= 0;
+  return false;
+}
+
+function isVisibleBorder(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim().toLowerCase();
+  if (trimmed === "" || trimmed === "none" || trimmed === "hidden" || hasZeroAlphaColor(trimmed)) return false;
+  const widthMatch = /^(\d+(?:\.\d+)?)(?:px|rem|em|pt)?\b/.exec(trimmed);
+  if (widthMatch !== null) return Number(widthMatch[1]) > 0;
+  return true;
+}
+
+function borderLabel(value: unknown): string {
+  if (typeof value === "string" && value.trim() !== "") return value.trim();
+  return "missing";
+}
+
+function pushRow(rows: DesignMetricDiffRow[], hardFailures: DesignMetricDiffRow[], advisories: DesignMetricDiffRow[], row: DesignMetricDiffRow): void {
+  rows.push(row);
+  if (row.status === "hard-fail") hardFailures.push(row);
+  else if (row.status === "advisory") advisories.push(row);
+}
+
+function assertNumericSection(obj: Record<string, unknown>, section: string, sourcePath: string, skipKey?: string): void {
+  const raw = obj[section];
+  if (raw === undefined || raw === null) return;
+  const rec = asRecord(raw);
+  if (rec === null) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `design-metrics.json field "${section}" must be an object (${sourcePath}). Fix or regenerate ${DESIGN_METRICS_FILENAME} and retry mstar verify packet.`,
+      { field: "designMetrics", path: sourcePath, section },
+    );
+  }
+  for (const [key, value] of Object.entries(rec)) {
+    if (key === skipKey) continue;
+    if (asFiniteNumber(value) === null) {
+      throw new VerificationError(
+        "verify.invalid-input",
+        `design-metrics.json field "${section}.${key}" must be a finite number (${sourcePath}). Fix or regenerate ${DESIGN_METRICS_FILENAME} and retry mstar verify packet.`,
+        { field: "designMetrics", path: sourcePath, metric: `${section}.${key}` },
+      );
+    }
+  }
+}
+
+/** Validate a parsed JSON value as a design-metrics snapshot object. */
+export function parseDesignMetricsObject(raw: unknown, sourcePath: string): DesignMetricsSnapshot {
+  const obj = asRecord(raw);
+  if (obj === null) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `design-metrics.json must be a JSON object (${sourcePath}). Fix or regenerate ${DESIGN_METRICS_FILENAME} and retry mstar verify packet.`,
+      { field: "designMetrics", path: sourcePath },
+    );
+  }
+  for (const section of ["overflow", "controls", ...ADVISORY_SECTIONS] as const) {
+    assertNumericSection(obj, section, sourcePath, section === "card" ? "borders" : undefined);
+  }
+  const card = asRecord(obj.card);
+  if (card !== null && card.borders !== undefined && card.borders !== null) {
+    if (!Array.isArray(card.borders) || card.borders.some((item) => typeof item !== "string")) {
+      throw new VerificationError(
+        "verify.invalid-input",
+        `design-metrics.json field "card.borders" must be an array of CSS border strings (${sourcePath}). Fix or regenerate ${DESIGN_METRICS_FILENAME} and retry mstar verify packet.`,
+        { field: "designMetrics", path: sourcePath, metric: "card.borders" },
+      );
+    }
+  }
+  return obj as DesignMetricsSnapshot;
+}
+
+/** Evaluate Prototype/Base/CP computed geometry under the OD-003 hybrid hard-and-advisory gate. */
+export function evaluateDesignMetrics(
+  cp: DesignMetricsSnapshot | null,
+  proto: DesignMetricsSnapshot | null,
+  base: DesignMetricsSnapshot | null = null,
+): DesignMetricsEvaluation {
+  const rows: DesignMetricDiffRow[] = [];
+  const hardFailures: DesignMetricDiffRow[] = [];
+  const advisories: DesignMetricDiffRow[] = [];
+
+  const cpOverflow = asRecord(cp?.overflow);
+  const protoOverflow = asRecord(proto?.overflow);
+  const baseOverflow = asRecord(base?.overflow);
+  const cpScrollW = asFiniteNumber(cpOverflow?.scrollWidth);
+  const cpInnerW = asFiniteNumber(cpOverflow?.innerWidth);
+  if (cpScrollW !== null && cpInnerW !== null) {
+    const protoSW = asFiniteNumber(protoOverflow?.scrollWidth);
+    const protoIW = asFiniteNumber(protoOverflow?.innerWidth);
+    const baseSW = asFiniteNumber(baseOverflow?.scrollWidth);
+    const baseIW = asFiniteNumber(baseOverflow?.innerWidth);
+    const delta = cpScrollW - cpInnerW;
+    const failed = delta > 0;
+    pushRow(rows, hardFailures, advisories, {
+      metric: "overflow.horizontal",
+      category: "overflow",
+      prototype: protoSW !== null && protoIW !== null ? `${protoSW}/${protoIW}px` : "-",
+      base: baseSW !== null && baseIW !== null ? `${baseSW}/${baseIW}px` : "-",
+      cp: `${cpScrollW}/${cpInnerW}px`,
+      delta: failed ? `+${Number(delta.toFixed(2))}px` : "0px",
+      status: failed ? "hard-fail" : "ok",
+      ...(failed ? { reason: "horizontal overflow (scrollWidth > innerWidth)" } : {}),
+    });
+  }
+
+  const protoBorders = Array.isArray(asRecord(proto?.card)?.borders) ? (proto!.card!.borders as unknown[]) : null;
+  const baseBorders = Array.isArray(asRecord(base?.card)?.borders) ? (base!.card!.borders as unknown[]) : null;
+  const cpBorders = Array.isArray(asRecord(cp?.card)?.borders) ? (cp!.card!.borders as unknown[]) : null;
+  if (protoBorders !== null) {
+    const count = Math.max(protoBorders.length, 4);
+    for (let i = 0; i < count; i += 1) {
+      const side = BORDER_SIDES[i] ?? `side-${i}`;
+      const pVal = protoBorders[i];
+      const bVal = baseBorders?.[i];
+      const cVal = cpBorders?.[i];
+      const failed = isVisibleBorder(pVal) && !isVisibleBorder(cVal);
+      if (pVal === undefined && cVal === undefined) continue;
+      pushRow(rows, hardFailures, advisories, {
+        metric: `card.borders.${side}`,
+        category: "border",
+        prototype: borderLabel(pVal),
+        base: bVal === undefined ? "-" : borderLabel(bVal),
+        cp: borderLabel(cVal),
+        delta: failed ? "missing" : "0",
+        status: failed ? "hard-fail" : "ok",
+        ...(failed ? { reason: `declared card ${side} border missing` } : {}),
+      });
+    }
+  } else if (cpBorders !== null && cpBorders.length > 0) {
+    pushRow(rows, hardFailures, advisories, {
+      metric: "card.borders",
+      category: "border",
+      prototype: "-",
+      base: baseBorders ? baseBorders.map(borderLabel).join("/") : "-",
+      cp: cpBorders.slice(0, 4).map(borderLabel).join("/"),
+      delta: "n/a",
+      status: "ok",
+    });
+  }
+
+  const compareSection = (
+    section: "controls" | (typeof ADVISORY_SECTIONS)[number],
+    category: DesignMetricCategory,
+    exceedStatus: "hard-fail" | "advisory",
+    skipKey?: string,
+  ): void => {
+    const pRec = asRecord(proto?.[section]);
+    const bRec = asRecord(base?.[section]);
+    const cRec = asRecord(cp?.[section]);
+    const keys = new Set<string>([
+      ...Object.keys(pRec ?? {}),
+      ...Object.keys(bRec ?? {}),
+      ...Object.keys(cRec ?? {}),
+    ]);
+    for (const key of [...keys].sort()) {
+      if (key === skipKey) continue;
+      const pNum = asFiniteNumber(pRec?.[key]);
+      const bNum = asFiniteNumber(bRec?.[key]);
+      const cNum = asFiniteNumber(cRec?.[key]);
+      if (pNum === null && bNum === null && cNum === null) continue;
+      const hasPair = pNum !== null && cNum !== null;
+      const delta = hasPair ? cNum - pNum : null;
+      const exceeds = delta !== null && Math.abs(delta) > DESIGN_METRICS_TOLERANCE_PX;
+      pushRow(rows, hardFailures, advisories, {
+        metric: `${section}.${key}`,
+        category,
+        prototype: formatPx(pNum),
+        base: formatPx(bNum),
+        cp: formatPx(cNum),
+        delta: delta === null ? "n/a" : formatDeltaPx(delta),
+        status: exceeds ? exceedStatus : "ok",
+        ...(exceeds
+          ? {
+              reason:
+                exceedStatus === "hard-fail"
+                  ? `control height delta exceeds +/-${DESIGN_METRICS_TOLERANCE_PX}px`
+                  : `numeric delta exceeds +/-${DESIGN_METRICS_TOLERANCE_PX}px (blind verifier review)`,
+            }
+          : {}),
+      });
+    }
+  };
+
+  compareSection("controls", "control", "hard-fail");
+  for (const section of ADVISORY_SECTIONS) {
+    compareSection(section, section, "advisory", section === "card" ? "borders" : undefined);
+  }
+
+  return { rows, hardFailures, advisories, ok: hardFailures.length === 0 };
 }

@@ -30,6 +30,13 @@ import {
 import {
   BASE_STATUSES,
   type BaseStatus,
+  DESIGN_METRICS_FILENAME,
+  DESIGN_METRICS_TOLERANCE_PX,
+  type DesignMetricCategory,
+  type DesignMetricDiffRow,
+  type DesignMetricDiffStatus,
+  type DesignMetricsEvaluation,
+  type DesignMetricsSnapshot,
   type EvidencePaths,
   MEMO_DISPOSITIONS,
   type MemoDisposition,
@@ -43,12 +50,14 @@ import {
   type VerificationErrorCode,
   type VerificationVerdict,
   assertNotInsideSddDir,
+  evaluateDesignMetrics,
   evidencePaths,
   extractLevel2SectionRaw,
   extractLevel2SectionVisible,
   isGitTrackedFile,
   isPlaceholder,
   isSameOrInsideDir,
+  parseDesignMetricsObject,
   redactVerificationSecrets,
   resolveGitHeadSha,
   resolveGitHeadShaOrNull,
@@ -60,13 +69,21 @@ import {
 
 export {
   BASE_STATUSES,
+  DESIGN_METRICS_FILENAME,
+  DESIGN_METRICS_TOLERANCE_PX,
   MEMO_DISPOSITIONS,
   VERIFICATION_CADENCES,
   VERIFICATION_ERROR_CODES,
   VERIFICATION_VERDICTS,
   VerificationError,
+  evaluateDesignMetrics,
   redactVerificationSecrets,
   type BaseStatus,
+  type DesignMetricCategory,
+  type DesignMetricDiffRow,
+  type DesignMetricDiffStatus,
+  type DesignMetricsEvaluation,
+  type DesignMetricsSnapshot,
   type MemoDisposition,
   type VerificationAsyncConfig,
   type VerificationCadence,
@@ -180,6 +197,7 @@ export type BuildVerificationPacketInput = {
   cpObservationPath?: string;
   inSliceClaims?: string;
   deferredExclusions?: string;
+  liveFeatureInvariants?: string;
   attemptId?: string;
   goal?: string;
   goalFile?: string;
@@ -947,12 +965,67 @@ function scriptJson(value: string | null): string {
   return JSON.stringify(value).replace(/</g, "\\u003c");
 }
 
+function findDesignMetricsFile(captureDirs: readonly string[]): string | null {
+  const checked = new Set<string>();
+  for (const dir of captureDirs) {
+    for (const candidate of [join(dirname(dir), DESIGN_METRICS_FILENAME), join(dir, DESIGN_METRICS_FILENAME)]) {
+      if (checked.has(candidate)) continue;
+      checked.add(candidate);
+      if (existsSync(candidate)) {
+        try {
+          if (statSync(candidate).isFile()) return candidate;
+        } catch {
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function loadDesignMetrics(filePath: string | null): DesignMetricsSnapshot | null {
+  if (filePath === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(filePath, "utf8"));
+  } catch (error) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `Failed to parse ${filePath} as JSON: ${(error as Error).message}. Fix or regenerate ${DESIGN_METRICS_FILENAME} and retry mstar verify packet.`,
+      { field: "designMetrics", path: filePath },
+    );
+  }
+  return parseDesignMetricsObject(parsed, filePath);
+}
+
+const DEFAULT_LIVE_FEATURE_INVARIANTS = [
+  "- `R-STYLE`: style, density, typography, radius, border, and container grammar strictly match the confirmed prototype and design system (zero downgrade without an active Owner waiver receipt).",
+  "- `R-FUNC`: existing live production columns, features, fields, and actions MUST NOT be deleted to fit simplified prototype mock data; classify live extras over mock data as preserved invariants, NOT `impl-drift`.",
+];
+
+function renderDesignMetricsTable(evaluation: DesignMetricsEvaluation | null): string {
+  if (evaluation === null || evaluation.rows.length === 0) return "";
+  const body = evaluation.rows
+    .map((row) => {
+      const cls =
+        row.status === "hard-fail"
+          ? ' class="metric-hard-fail"'
+          : row.status === "advisory"
+            ? ' class="metric-advisory"'
+            : "";
+      const note = row.reason ? `${row.status} (${row.reason})` : row.status;
+      return `<tr${cls}><td>${escapeHtml(row.metric)}</td><td>${escapeHtml(row.category)}</td><td>${escapeHtml(row.prototype)}</td><td>${escapeHtml(row.base)}</td><td>${escapeHtml(row.cp)}</td><td>${escapeHtml(row.delta)}</td><td>${escapeHtml(note)}</td></tr>`;
+    })
+    .join("");
+  return `<section id="design-metrics"><h2>Geometry &amp; Token Diff</h2><table><thead><tr><th>Metric</th><th>Category</th><th>Prototype</th><th>Base</th><th>CP</th><th>Delta</th><th>Status</th></tr></thead><tbody>${body}</tbody></table></section>`;
+}
+
 function renderVisualCompareHtml(args: {
   evidenceRoot: string;
   prototype: readonly string[];
   base: readonly string[];
   cp: readonly string[];
   fixtureFile: string | null;
+  designMetrics?: DesignMetricsEvaluation | null;
 }): string {
   const compareDir = join(args.evidenceRoot, "visual-compare");
   const rel = (file: string): string => relative(compareDir, file).split(/[\\/]/).join("/");
@@ -966,6 +1039,7 @@ function renderVisualCompareHtml(args: {
       : files.map((file) => `<li>${escapeHtml(label)}: <a href="${escapeHtml(rel(file))}">${escapeHtml(rel(file))}</a></li>`).join("");
   const baseButton = baseImg === null ? "" : `<button type="button" id="base-toggle">Show Base</button>`;
   const fixtureRow = args.fixtureFile === null ? "missing" : escapeHtml(args.fixtureFile);
+  const metricsSection = renderDesignMetricsTable(args.designMetrics ?? null);
   return [
     "<!doctype html>",
     '<html lang="en">',
@@ -981,6 +1055,9 @@ function renderVisualCompareHtml(args: {
     ".pane img{display:block;width:100%;height:auto}",
     ".controls{display:flex;gap:12px;align-items:center;margin:12px 0}",
     "table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:4px 8px;text-align:left;font-size:12px}",
+    "#design-metrics{margin:16px 0}#design-metrics h2{font-size:14px;margin:0 0 8px}",
+    "tr.metric-hard-fail{background:#fee2e2;color:#991b1b;font-weight:600}",
+    "tr.metric-advisory{background:#fef2f2;color:#b91c1c}",
     "</style>",
     "</head>",
     "<body>",
@@ -990,6 +1067,7 @@ function renderVisualCompareHtml(args: {
     `<div class="pane" id="cp-pane"><h2>CP</h2>${right === null ? "<p>missing</p>" : `<img id="right-img" src="${escapeHtml(right)}" alt="cp">`}</div>`,
     "</section>",
     `<div class="controls">${baseButton}<button type="button" id="mode-toggle">Curtain</button><label>Curtain <input id="curtain" type="range" min="0" max="100" value="50"></label></div>`,
+    metricsSection,
     `<ul>${list("prototype", args.prototype)}${list("base", args.base)}${list("cp", args.cp)}</ul>`,
     `<table><thead><tr><th>Fixture</th><th>Value</th></tr></thead><tbody><tr><td>tracked_fixture</td><td>${fixtureRow}</td></tr></tbody></table>`,
     "<script>",
@@ -2696,6 +2774,83 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
       }
     }
 
+    const prototypeMetricsPath = effectiveSurface === "visual" ? findDesignMetricsFile(prototypeCaptureCandidates) : null;
+    const baseMetricsPath = effectiveSurface === "visual" ? findDesignMetricsFile(baseCaptureCandidates) : null;
+    const cpMetricsPath = effectiveSurface === "visual" ? findDesignMetricsFile(cpCaptureCandidates) : null;
+    const prototypeMetrics = loadDesignMetrics(prototypeMetricsPath);
+    const baseMetrics = loadDesignMetrics(baseMetricsPath);
+    const cpMetrics = loadDesignMetrics(cpMetricsPath);
+    const metricsEval =
+      effectiveSurface === "visual" && (cpMetrics !== null || prototypeMetrics !== null)
+        ? evaluateDesignMetrics(cpMetrics, prototypeMetrics, baseMetrics)
+        : null;
+
+    if (
+      effectiveSurface === "visual" &&
+      (prototypeCaptures.length > 0 || baseCaptures.length > 0 || cpCaptures.length > 0 || metricsEval !== null)
+    ) {
+      const compareDir = join(paths.evidenceRoot, "visual-compare");
+      mkdirSync(compareDir, { recursive: true });
+      const comparePath = join(compareDir, "index.html");
+      writeFileAtomic(
+        comparePath,
+        renderVisualCompareHtml({
+          evidenceRoot: paths.evidenceRoot,
+          prototype: prototypeCaptures,
+          base: baseCaptures,
+          cp: cpCaptures,
+          fixtureFile: effectiveFixtureFile,
+          designMetrics: metricsEval,
+        }),
+      );
+      manifest.visual_compare = "visual-compare/index.html";
+      if (metricsEval !== null && !metricsEval.ok) {
+        const failureSummary = metricsEval.hardFailures
+          .map((row) => `${row.metric}: ${row.reason ?? "failed"} (proto=${row.prototype}, cp=${row.cp}, delta=${row.delta})`)
+          .join("; ");
+        const planFlag = manifest.plan_id !== "ad-hoc" ? ` --plan ${manifest.plan_id}` : "";
+        const recovery =
+          `Fix the failing geometry metrics (${metricsEval.hardFailures.map((r) => r.metric).join(", ")}), recapture ${DESIGN_METRICS_FILENAME} per mstar-verification/references/execution/browser.md (inspect ${comparePath}), and retry mstar verify packet --run ${input.runId}${planFlag} --cp ${safeCp} --surface visual.`;
+        throw new VerificationError(
+          "verify.design-metrics-failed",
+          `Visual design-metrics.json failed OD-003 hybrid gate: ${failureSummary}. ${recovery}`,
+          {
+            verification_surface: "visual",
+            failures: metricsEval.hardFailures,
+            advisories: metricsEval.advisories,
+            visual_compare_path: comparePath,
+            metrics_files: {
+              prototype: prototypeMetricsPath,
+              base: baseMetricsPath,
+              cp: cpMetricsPath,
+            },
+            recovery,
+          },
+        );
+      }
+      if (metricsEval !== null && metricsEval.advisories.length > 0) {
+        warnings.push(
+          `verify.design-metrics-advisory: ${metricsEval.advisories.map((r) => `${r.metric} (${r.delta})`).join(", ")} exceed +/-2px; review highlighted rows in visual-compare/index.html.`,
+        );
+      }
+    }
+
+    const planInvariantsLines =
+      planBody === null
+        ? null
+        : extractLevel2SectionRaw(planBody, "Live Feature Invariants");
+    const planInvariants =
+      planInvariantsLines === null ? "" : stripHtmlComments(planInvariantsLines.join("\n")).trim();
+    const cliInvariants = input.liveFeatureInvariants?.trim() ?? "";
+    const extraInvariants =
+      planInvariants !== "" && cliInvariants !== "" && planInvariants !== cliInvariants
+        ? `${planInvariants}\n\n${cliInvariants}`
+        : planInvariants || cliInvariants;
+    const liveFeatureInvariantLines =
+      extraInvariants !== ""
+        ? [...DEFAULT_LIVE_FEATURE_INVARIANTS, "", extraInvariants]
+        : DEFAULT_LIVE_FEATURE_INVARIANTS;
+
     const visualCaptureLines: string[] =
       effectiveSurface === "visual"
         ? [
@@ -2704,6 +2859,11 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
             `- prototype: ${prototypeCaptures.length > 0 ? prototypeCaptures.join(", ") : "missing"}`,
             `- base: ${baseCaptures.length > 0 ? baseCaptures.join(", ") : "missing"}`,
             `- cp: ${cpCaptures.length > 0 ? cpCaptures.join(", ") : "missing"}`,
+            ...(metricsEval !== null
+              ? [
+                  `- design_metrics: hard_failures=${metricsEval.hardFailures.length}, advisories=${metricsEval.advisories.length} (visual-compare/index.html)`,
+                ]
+              : []),
             "",
           ]
         : [];
@@ -2727,6 +2887,10 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
       "",
       goalContractBody,
       "",
+      "## Live Feature Invariants (Preserve Over Mock Data)",
+      "",
+      ...liveFeatureInvariantLines,
+      "",
       "## Prototype Baseline",
       "",
       ...prototypeLines,
@@ -2744,23 +2908,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     }
     writeFileAtomic(packetPath, lines.join("\n"));
 
-    if (
-      effectiveSurface === "visual" &&
-      (prototypeCaptures.length > 0 || baseCaptures.length > 0 || cpCaptures.length > 0)
-    ) {
-      const compareDir = join(paths.evidenceRoot, "visual-compare");
-      mkdirSync(compareDir, { recursive: true });
-      writeFileAtomic(
-        join(compareDir, "index.html"),
-        renderVisualCompareHtml({
-          evidenceRoot: paths.evidenceRoot,
-          prototype: prototypeCaptures,
-          base: baseCaptures,
-          cp: cpCaptures,
-          fixtureFile: effectiveFixtureFile,
-        }),
-      );
-      manifest.visual_compare = "visual-compare/index.html";
+    if (manifest.visual_compare !== null) {
       manifest.updated_at = new Date().toISOString();
       writeFileAtomic(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
       writeFileAtomic(paths.digestPath, renderDigest(manifest, lang));
