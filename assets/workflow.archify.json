@@ -2,7 +2,7 @@
   "schema_version": 2,
   "diagram_type": "workflow",
   "meta": {
-    "title": "Morning Star 6.0: from Wish to Multi-PR Delivery",
+    "title": "Morning Star: from Wish to Multi-PR Delivery",
     "locale": "en",
     "output": "assets/workflow.html",
     "quality_profile": "showcase"
@@ -112,7 +112,7 @@
       "lane": "subagents",
       "col": 3,
       "type": "security",
-      "label": "Verifier & Risk-Driven QC",
+      "label": "Verifier & Review-Once",
       "sublabel": "goal check · diff review"
     },
     {
@@ -232,7 +232,7 @@
       "title": "Checkpoints & Verification",
       "items": [
         "mgr async checkpoints track progress and run multi-seat audits",
-        "Independent Verifier and risk-driven QC inspect real product evidence",
+        "Independent Verifier and Review-Once checks inspect real product evidence",
         "Steering memos send drift findings straight back to the active track"
       ]
     },

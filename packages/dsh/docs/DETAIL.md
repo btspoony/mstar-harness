@@ -1,1 +1,1 @@
-![Morning Star 6.0 Architecture](preview.svg)
+![Morning Star Architecture](preview.svg)

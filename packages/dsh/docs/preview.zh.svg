@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" role="img" lang="zh-CN" aria-labelledby="hero-title hero-desc">
-  <title id="hero-title">Morning Star 6.0 架构总览</title>
-  <desc id="hero-desc">Morning Star 6.0 从 Owner 愿望出发，经 orche 跨会话总控拆解为多轨多仓库主交付、mgr 异步检查点与纠偏反馈以及 drt 单席位有界任务，并由确定性引擎与辅助追踪共同支撑。</desc>
+  <title id="hero-title">Morning Star 架构总览</title>
+  <desc id="hero-desc">Morning Star 从 Owner 愿望出发，经 orche 跨会话总控拆解为多轨多仓库主交付、mgr 异步检查点与纠偏反馈以及 drt 单席位有界任务，并由确定性引擎与辅助追踪共同支撑。</desc>
   <style><![CDATA[
     :root {
       --bg: #0c0e11;
@@ -146,7 +146,7 @@
   <!-- Header bar -->
   <g transform="translate(48, 30)">
     <path d="M10 0 L12.4 7.6 L20 10 L12.4 12.4 L10 20 L7.6 12.4 L0 10 L7.6 7.6 Z" class="brand-star"/>
-    <text x="30" y="14.5" class="t-brand">MORNING STAR 6.0</text>
+    <text x="30" y="14.5" class="t-brand">MORNING STAR</text>
     <text x="1104" y="14" text-anchor="end" class="t-header-meta">目标 · 检查点 · 验证 · 多 PR 交付</text>
     <line x1="0" y1="30" x2="1104" y2="30" stroke="var(--border)" stroke-width="1"/>
   </g>
@@ -211,8 +211,8 @@
       <text x="214" y="17" text-anchor="middle" class="t-pill">Dev</text>
       <rect x="252" y="0" width="76" height="26" rx="6" class="chip"/>
       <text x="290" y="17" text-anchor="middle" class="t-pill">Verifier</text>
-      <rect x="336" y="0" width="54" height="26" rx="6" class="chip"/>
-      <text x="363" y="17" text-anchor="middle" class="t-pill">QC</text>
+      <rect x="336" y="0" width="64" height="26" rx="6" class="chip"/>
+      <text x="368" y="17" text-anchor="middle" class="t-pill">Review</text>
       <text x="410" y="17" text-anchor="middle" class="t-sub-sm">...</text>
     </g>
 

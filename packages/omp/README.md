@@ -32,7 +32,7 @@ Maintainers / local checkouts: `omp plugin link /path/to/mstar-harness/packages/
 | `extensions/mcp-identity.js` | Injects the host session id into eligible Morning Star MCP calls (used with the opt-in `--with-mcp` `~/.omp/mcp.json` config) |
 | `skills/` | Default **core** tier exposed to omp: the four method-core skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `drt`) plus all nine companion skills (`bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`). Default installs expose 0 MCP tools; pass `mstar init --with-mcp` (optional `--mcp-profile runtime|full`) to write `~/.omp/mcp.json` launching `npx -y @mstar-harness/cli@<version> mcp --trust-caller-session-id` at the same published version. The `mcp-identity` extension injects the host session id per eligible selected `action`, replacing any caller-supplied `sessionId`. |
 | `skills-full/` | Explicit **full** tier: every remaining `mstar-*` topic skill (shipped in the package and readable by path, not loaded by default) |
-| `commands/` | `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` |
+| `commands/` | `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-test-rebalance`, `/codebase-skills-improve` |
 | `agents/` | Subagent role shells (`fullstack-dev`, `code-reviewer`, …) — no `orche`/`mgr`/`pm`/`drt` shell; `pm`, `pm-iteration`, `mgr` and `drt` run as entry skills, and the `mode: primary` `orchestrator` seat is OpenCode-only |
 
 The engine and command runtime are bundled inline into the hook and extension bundles at build time. MCP is opt-in via `mstar init --with-mcp`, which writes `~/.omp/mcp.json` launching `npx -y @mstar-harness/cli@<version> mcp`, so the published CLI containing `mcp` and Node.js at the `packages/cli/package.json#engines` floor are required. The host package itself keeps its `@oh-my-pi/pi-coding-agent` imports external and resolves them against the running host, declared as an **optional peer** and developed against the host version pinned in `devDependencies` (the exact peer range and dev pin are in [`package.json`](package.json) — that manifest is the single source, this page stays a pointer).
@@ -45,8 +45,8 @@ The `pm-iteration` skill resumes the coordinator's workflow; it takes intent, no
 ## Quick start
 
 1. Install the plugin (above).
-2. In omp, enter PM with `/skill:pm`.
-3. For a full iteration: invoke the **`pm-iteration`** skill (`/skill:pm-iteration`) — it resumes an active locked iteration or starts Phase 1 (interactive grill-me, or autonomous with an explicit opt-in or scale token). `pm` handles single-plan/hotfix work only; an iteration-scoped request stops there and names `pm-iteration`.
+2. In omp, start direct work with `/skill:drt` or an `/amazing-*` / `/codebase-*` command; the default `core` tier exposes `drt` and the nine companion skills.
+3. For a single plan/hotfix or a full iteration, select the full tier first (`mstar init --target omp --level full`), then invoke `/skill:pm` or `/skill:pm-iteration`. `pm` handles single-plan/hotfix work only; an iteration-scoped request stops there and names `pm-iteration`.
 
 For one bounded unit instead of a lifecycle, invoke the **`drt`** skill entry or an `/amazing-*` / `/codebase-*` command: direct work ends at a report or an AC evidence report, with no plan row, Done or delivery chain.
 

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" role="img" lang="en" aria-labelledby="hero-title hero-desc">
-  <title id="hero-title">Morning Star 6.0 Architecture</title>
-  <desc id="hero-desc">Morning Star 6.0 flows from an Owner Wish into orchestrator track splitting across parallel multi-track delivery with specialized subagents, async mgr checkpoints with steering memos, and direct bounded drt units, grounded on a deterministic engine and auxiliary tracking.</desc>
+  <title id="hero-title">Morning Star Architecture</title>
+  <desc id="hero-desc">Morning Star flows from an Owner Wish into orchestrator track splitting across parallel multi-track delivery with specialized subagents, async mgr checkpoints with steering memos, and direct bounded drt units, grounded on a deterministic engine and auxiliary tracking.</desc>
   <style><![CDATA[
     :root {
       --bg: #0c0e11;
@@ -153,7 +153,7 @@
   <!-- Header bar -->
   <g transform="translate(48, 30)">
     <path d="M10 0 L12.4 7.6 L20 10 L12.4 12.4 L10 20 L7.6 12.4 L0 10 L7.6 7.6 Z" class="brand-star"/>
-    <text x="30" y="14.5" class="t-brand">MORNING STAR 6.0</text>
+    <text x="30" y="14.5" class="t-brand">MORNING STAR</text>
     <text x="1104" y="14" text-anchor="end" class="t-header-meta">Goal · Checkpoints · Verification · Multi-PR Delivery</text>
     <line x1="0" y1="30" x2="1104" y2="30" stroke="var(--border)" stroke-width="1"/>
   </g>
@@ -218,8 +218,8 @@
       <text x="214" y="17" text-anchor="middle" class="t-pill">Dev</text>
       <rect x="252" y="0" width="76" height="26" rx="6" class="chip"/>
       <text x="290" y="17" text-anchor="middle" class="t-pill">Verifier</text>
-      <rect x="336" y="0" width="54" height="26" rx="6" class="chip"/>
-      <text x="363" y="17" text-anchor="middle" class="t-pill">QC</text>
+      <rect x="336" y="0" width="64" height="26" rx="6" class="chip"/>
+      <text x="368" y="17" text-anchor="middle" class="t-pill">Review</text>
       <text x="410" y="17" text-anchor="middle" class="t-sub-sm">...</text>
     </g>
 

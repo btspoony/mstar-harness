@@ -111,7 +111,7 @@ caller — subagents included — shares the one connection. A per-agent instanc
 (`PreToolDecision` has no argument-rewrite arm), so it would buy no capability,
 only one Node process per agent.
 
-**Control root.** The row carries no root: the MCP server is one shared service, so a launch pin or environment value would root unrelated calls at the same harness. `harness_dir`, `MSTAR_HARNESS_DIR` and `mstar mcp --harness` are retired; every call that touches process state passes `harness` naming the fixed `<main worktree>/.mstar`, and the server refuses any other value. The root a call actually uses also anchors the **invocation workspace** at that root's parent directory, so a command that derives paths from its working directory (`audit.scaffold` deriving `{REVIEW_DIR}` without `--reviews-dir`, a relative `--dir` or findings path) lands under the harness the call uses rather
+**Control root.** The row carries no root: the MCP server is one shared service, so a launch pin or environment value would root unrelated calls at the same harness. `harness_dir`, `MSTAR_HARNESS_DIR` and `mstar mcp --harness` are retired; every call that touches process state passes `harness` naming the fixed `<main worktree>/.mstar`, and the server refuses any other value. The root a call actually uses also anchors the **invocation workspace** at that root's parent directory, so a command that derives paths from its working directory (`audit report` deriving `{REVIEW_DIR}` without `--reviews-dir`, a relative `--dir` or findings path) lands under the harness the call uses rather
 than the launch cwd. Every call must name its own root through the root selector the command publishes (`harness`, or `controlRoot` for `sdd.workspace`), which is REQUIRED on every tool whose root is not otherwise fixed. With none, the call is refused with `[mcp.control-root-unresolved]`, naming the cause and the recovery. Two classes run with a NULL root instead: `harness.init`, because establishing a root is its own operation, and the root-free commands (`schema`, `harness.paths`, `host.*`, `doctor`, the read-only validators), whose contract answers from explicit inputs and never resolves an implicit harness path. The launch cwd is **never** a root candidate: it is the HOST's directory and says nothing about which workspace a caller belongs to.
 
 **Identity.** The shipped row passes `--trust-caller-session-id` and declares
@@ -206,7 +206,7 @@ the current step follows the TTL-refreshed `compassStatus` — up to one catalog
 interval (60 s) behind a mid-session `active`→`locked` flip (bounded,
 documented staleness, never a wrong verdict);
 the agent-entity status derivation pairs a PAIRED settle exactly by its
-dispatch identity (agent, role, planId, taskId — QC-dual N=2 settles land on
+dispatch identity (agent, role, planId, taskId — parallel settles land on
 their own cards), and an unpaired dispatch stays running (no paired settle,
 never faked); the current-iteration filter with NO steering compass infers
 the iteration from plan ids (8-digit date prefix) + doneAt — a

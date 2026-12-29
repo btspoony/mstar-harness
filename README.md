@@ -170,11 +170,11 @@ See [`ATTRIBUTION.md`](ATTRIBUTION.md) for third-party provenance (including `ps
 
 ### Review Workbench (`mstar view`)
 
-Review `Goal Contract`, sandboxed interactive prototypes, side-by-side `Base` and `CP` visual evidence, and Steering Memos on one local, Tailscale, or LAN port. The unified topbar mode segment switches between `Review & Artifacts`, `Issues`, and `Milestones`, with read-only Issues and Milestones panels. `view serve --embed=sidebar|panel` renders compact embed chrome for a host, `--frame-ancestors <origins>` limits framing to `'self'` or explicit same-site origins, and `--bundle <path>` serves a verified artifact bundle read-only. Shareable `/p/...` links open one focused packet and list only Markdown, image, and HTML prototype files in that bundle. Owner decisions append to `owner-decisions.md`, and agents read them back through `mstar view decisions`.
+Review `Goal Contract`, sandboxed interactive prototypes, side-by-side `Base` and `CP` visual evidence, and Steering Memos on one local, Tailscale, or LAN port. The unified topbar mode segment switches between `Review & Artifacts`, `Issues`, and `Milestones`, with read-only Issues and Milestones panels. `view serve --embed=sidebar|panel` renders compact embed chrome for a host, `--frame-ancestors <origins>` limits framing to `'self'` or explicit same-site origins, and `--bundle <path>` serves a verified artifact bundle read-only. Shareable `/p/...` links open one focused packet and list only Markdown, image, and HTML prototype files in that bundle. Authored Owner questions live in `goal-contract.md` frontmatter `decisions[]` as the single source, mirrored by `mstar view decisions --pending --bundle <id>`, and Owner decisions append to `owner-decisions.md`; agents read them back through `mstar view decisions`.
 
 | Decision & revision approval | Side-by-side visual evidence |
 | :---: | :---: |
-| ![mstar view decision and revision-approval deck for notes:2099-01-01/checkout-redesign showing goal-contract.md, recommended choice option, Approve r2+p2, Request changes, and append-only owner-decisions.md hint](assets/view-approval.png) | ![mstar view side-by-side Base vs CP1 visual evidence comparison for evidence:2099-01-01-checkout-verify showing on-track status, captured Base state, commit 4e8a91c, and digest preview](assets/view-evidence.png) |
+| ![mstar view decision and revision-approval deck for notes:2099-01-01/checkout-redesign showing goal-contract.md with frontmatter decisions, recommended choice option, Approve r2+p2, Request changes, and append-only owner-decisions.md hint](assets/view-approval.png) | ![mstar view side-by-side Base vs CP1 visual evidence comparison for evidence:2099-01-01-checkout-verify showing on-track status, captured Base state, commit 4e8a91c, and digest preview](assets/view-evidence.png) |
 
 ```bash
 mstar-harness view serve --bind tailscale --target <bundle-or-file>
@@ -241,7 +241,8 @@ jobs:
 
 ## Migration
 
-Upgrade guidance lives in [`docs/migration-6.0.md`](docs/migration-6.0.md) (5.0 → 6.0 changes and upgrade path), [Upgrading from 5.0](INSTALL.md#upgrading-from-the-5-series) (command map and update checks), and [`docs/migration-5.0.md`](docs/migration-5.0.md) (pre-5.0 reviewed cutover).
+Upgrade guidance lives in [`docs/migration-7.0.md`](docs/migration-7.0.md) (6.x → 7.0 clean-cut changes and upgrade path), [`docs/migration-6.0.md`](docs/migration-6.0.md) (5.0 → 6.0 changes and upgrade path), [Upgrading from 5.0](INSTALL.md#upgrading-from-the-5-series) (command map and update checks), and [`docs/migration-5.0.md`](docs/migration-5.0.md) (pre-5.0 reviewed cutover).
+See [Upgrading from the 6-series](INSTALL.md#upgrading-from-the-6-series) for the 7.0 upgrade checklist.
 
 ## License
 
