@@ -31,7 +31,6 @@ import { AUDIT_CATEGORIES, AUDIT_CONFIDENCES, AUDIT_EFFORTS, AUDIT_RISKS } from 
 import {
   CALIBRATION_STATUSES,
   confidenceTierForPct,
-  confidenceTitleTier,
   computeDeliveryScore,
   computeReviewConfidence,
   DELIVERY_DIMENSION_KEYS,
@@ -42,7 +41,6 @@ import {
   FINDING_EVIDENCE_TIERS,
   isSecurityContractFinding,
   renderScoreBreakdown,
-  readTallyConfidence,
   REVIEW_CONFIDENCE_TIERS,
   SCORING_V2_CAPS_MAX_ITEMS,
   SCORING_V2_CAP_CODES,
@@ -1487,6 +1485,9 @@ export function synthesizeReview(input: {
     const confidence = computeReviewConfidence(commonSignals);
     const scorePct = delivery.scorePct;
     const band = delivery.band;
+    const mergedCaps = SCORING_V2_CAP_CODES.filter(
+      (code) => delivery.caps.includes(code) || confidence.caps.includes(code),
+    );
     const tallyV2: MstarReviewTally = {
       ...v1Tally,
       scorePct,
@@ -1496,7 +1497,7 @@ export function synthesizeReview(input: {
       dimensions: delivery.dimensions,
       calibration_status: delivery.calibration_status,
       score_version: delivery.scoreVersion,
-      ...(confidence.caps.length === 0 ? {} : { caps: [...confidence.caps] }),
+      ...(mergedCaps.length === 0 ? {} : { caps: [...mergedCaps] }),
     };
     return {
       schema: "mstar.review/v1",
@@ -1619,13 +1620,9 @@ export function renderVerdictHead(review: MstarReviewV1, options?: RenderReviewM
   const token = typeof review.verdict === "string" ? singleLine(review.verdict) : "";
   const emoji = Object.hasOwn(VERDICT_EMOJI, review.verdict) ? VERDICT_EMOJI[review.verdict] : "\u2022";
   const tally = readTally(review.tally);
-  const confidence = readTallyConfidence(review.tally);
   let head = `## ${emoji} Verdict: \`${token}\``;
   if (tally !== null) {
     head += ` \u00b7 ${tally.scorePct} / 100${review.incomplete !== undefined ? " (partial)" : ""}`;
-  }
-  if (confidence !== null) {
-    head += ` \u00b7 ${confidenceTitleTier(confidence.tier)} confidence (${confidence.pct}%)`;
   }
   const segments: string[] = [];
   if (options !== undefined) {
@@ -1636,15 +1633,8 @@ export function renderVerdictHead(review: MstarReviewV1, options?: RenderReviewM
     }
     if (typeof options.gateFloor === "number") {
       const passed = tally !== null && tally.scorePct >= options.gateFloor;
-      segments.push(
-        confidence !== null
-          ? `Gate ${options.gateFloor}`
-          : `Gate ${options.gateFloor}${passed ? " passed" : ""}`,
-      );
+      segments.push(`Gate ${options.gateFloor}${passed ? " passed" : ""}`);
     }
-  }
-  if (confidence !== null) {
-    segments.push(`Confidence ${confidence.pct}% (${confidenceTitleTier(confidence.tier)})`);
   }
   if (segments.length > 0) head += `\n\n${segments.join(" \u00b7 ")}`;
   return head;
