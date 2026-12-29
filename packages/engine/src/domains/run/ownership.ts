@@ -1,14 +1,17 @@
+import { posix, resolve } from "node:path";
 import { RunError } from "./errors.js";
 import type { RunLedger, RunTrack } from "./types.js";
 
 function normalizePath(value: string): string {
-  return value.trim().replace(/\\/g, "/").replace(/\/+$/, "").replace(/^\.\//, "");
+  const cleaned = value.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  const normalized = posix.normalize(cleaned === "" ? "." : cleaned).replace(/^\.\//, "").replace(/\/+$/, "");
+  return normalized === "." ? "" : normalized;
 }
 
 function pathsOverlap(left: string, right: string): boolean {
   const a = normalizePath(left);
   const b = normalizePath(right);
-  if (a === "" || b === "") return false;
+  if (a === "" || b === "") return true;
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }
 
@@ -23,7 +26,7 @@ export function findOwnershipConflict(ledger: RunLedger, candidate: RunTrack): C
     if (other.id === candidate.id) continue;
     if (other.status === "landed") continue;
     if (candidate.worktree !== null && other.worktree !== null
-      && normalizePath(candidate.worktree) === normalizePath(other.worktree)) {
+      && resolve(candidate.worktree) === resolve(other.worktree)) {
       return { trackId: other.id, field: "worktree", value: candidate.worktree, other: other.worktree };
     }
     if (candidate.branch !== null && other.branch !== null && candidate.branch.trim() === other.branch.trim()) {

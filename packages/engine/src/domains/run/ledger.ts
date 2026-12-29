@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { RunError } from "./errors.js";
+import { acquireMergeLock, releaseMergeLock } from "./lock.js";
 import { assertNoOwnershipConflict } from "./ownership.js";
 import {
   RUN_MODES,
@@ -139,6 +140,7 @@ export type InitRunInput = Readonly<{
   target: string;
   mode: RunMode;
   plan: string | null;
+  forceStaleLock?: boolean;
 }>;
 
 export function initRun(input: InitRunInput): RunLedger {
@@ -150,31 +152,37 @@ export function initRun(input: InitRunInput): RunLedger {
     });
   }
   const path = ledgerPathOf(input.harnessDir, input.id);
-  if (existsSync(path)) {
-    throw new RunError("run.already-exists", `Run '${input.id}' already exists at ${path}. Nothing was changed.`, {
-      run: input.id,
-      path,
-      recovery: `Inspect it with \`mstar run status --run ${input.id}\`, or choose a new id with \`mstar run init --id <new-id> ...\`.`,
-    });
+  const dir = runDirOf(input.harnessDir, input.id);
+  mkdirSync(dir, { recursive: true });
+  const lock = acquireMergeLock(dir, "init", { runId: input.id, forceStaleLock: input.forceStaleLock === true });
+  try {
+    if (existsSync(path)) {
+      throw new RunError("run.already-exists", `Run '${input.id}' already exists at ${path}. Nothing was changed.`, {
+        run: input.id,
+        path,
+        recovery: `Inspect it with \`mstar run status --run ${input.id}\`, or choose a new id with \`mstar run init --id <new-id> ...\`.`,
+      });
+    }
+    const now = new Date().toISOString();
+    const ledger: RunLedger = {
+      version: 1,
+      id: input.id,
+      createdAt: now,
+      updatedAt: now,
+      base: input.base,
+      target: input.target,
+      mode: input.mode,
+      plan: input.plan,
+      status: "active",
+      archived: null,
+      tracks: [],
+    };
+    writeAtomic(path, `${JSON.stringify(ledger, null, 2)}\n`);
+    writeAtomic(ledgerMarkdownPathOf(input.harnessDir, input.id), renderLedgerMarkdown(ledger));
+    return ledger;
+  } finally {
+    releaseMergeLock(lock);
   }
-  const now = new Date().toISOString();
-  const ledger: RunLedger = {
-    version: 1,
-    id: input.id,
-    createdAt: now,
-    updatedAt: now,
-    base: input.base,
-    target: input.target,
-    mode: input.mode,
-    plan: input.plan,
-    status: "active",
-    archived: null,
-    tracks: [],
-  };
-  mkdirSync(runDirOf(input.harnessDir, input.id), { recursive: true });
-  writeAtomic(path, `${JSON.stringify(ledger, null, 2)}\n`);
-  writeAtomic(ledgerMarkdownPathOf(input.harnessDir, input.id), renderLedgerMarkdown(ledger));
-  return ledger;
 }
 
 export type TrackInput = Readonly<{
@@ -188,9 +196,23 @@ export type TrackInput = Readonly<{
   status?: TrackStatus;
   pr?: number;
   head?: string;
+  forceStaleLock?: boolean;
 }>;
 
 export function upsertRunTrack(input: TrackInput): RunLedger {
+  if (!existsSync(ledgerPathOf(input.harnessDir, input.runId))) readRunLedger(input.harnessDir, input.runId);
+  const lock = acquireMergeLock(runDirOf(input.harnessDir, input.runId), "ledger", {
+    runId: input.runId,
+    forceStaleLock: input.forceStaleLock === true,
+  });
+  try {
+    return upsertRunTrackLocked(input);
+  } finally {
+    releaseMergeLock(lock);
+  }
+}
+
+function upsertRunTrackLocked(input: TrackInput): RunLedger {
   const ledger = readRunLedger(input.harnessDir, input.runId);
   if (ledger.status !== "active") {
     throw new RunError(
@@ -217,15 +239,21 @@ export function upsertRunTrack(input: TrackInput): RunLedger {
   }
   const index = ledger.tracks.findIndex((entry) => entry.id === input.trackId);
   const base = index === -1 ? emptyTrack(input.trackId) : { ...ledger.tracks[index]! };
+  const inputsChanged = (input.worktree !== undefined && input.worktree !== base.worktree)
+    || (input.branch !== undefined && input.branch !== base.branch)
+    || (input.head !== undefined && input.head !== base.head);
+  const reopened = input.status !== undefined && input.status !== "landed";
+  const nextStatus = input.status ?? (inputsChanged && base.status === "landed" ? "active" : base.status);
   const candidate: RunTrack = {
     ...base,
     ...(input.worktree === undefined ? {} : { worktree: input.worktree }),
     ...(input.branch === undefined ? {} : { branch: input.branch }),
     ...(input.paths === undefined ? {} : { ownedPaths: [...input.paths] }),
     ...(input.dependsOn === undefined ? {} : { dependsOn: [...input.dependsOn] }),
-    ...(input.status === undefined ? {} : { status: input.status }),
+    status: nextStatus,
     ...(input.pr === undefined ? {} : { pr: input.pr }),
     ...(input.head === undefined ? {} : { head: input.head }),
+    landed: inputsChanged || reopened ? null : base.landed,
   };
   if (candidate.dependsOn.includes(candidate.id)) {
     throw new RunError("run.dependency-invalid", `Track '${candidate.id}' cannot depend on itself. Nothing was written.`, {

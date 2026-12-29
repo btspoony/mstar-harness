@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { gitObjectExists, gitRead } from "../../kernel/git-probe.js";
+import { gitAncestry, gitObjectExists, gitRead } from "../../kernel/git-probe.js";
 import { RunError } from "./errors.js";
 import { acquireMergeLock, releaseMergeLock } from "./lock.js";
 import {
@@ -8,7 +8,7 @@ import {
   proveLandedDeliveryOutcome,
   shortBranchName,
 } from "./delivery-proof.js";
-import { readRunLedger, runDirOf, writeRunLedger } from "./ledger.js";
+import { ledgerPathOf, readRunLedger, runDirOf, writeRunLedger } from "./ledger.js";
 import type { RunLedger, RunTrack } from "./types.js";
 
 export type LandRunTrackInput = Readonly<{
@@ -77,59 +77,96 @@ function assertPredecessorsLanded(ledger: RunLedger, track: RunTrack): void {
 
 /** Acquire the run merge lock, prove the track landed in Git, and record it. */
 export function landRunTrack(input: LandRunTrackInput): { ledger: RunLedger; track: RunTrack } {
-  const ledger = readRunLedger(input.harnessDir, input.runId);
-  if (ledger.status !== "active") {
-    throw new RunError("run.archived", `Run '${ledger.id}' is ${ledger.status} and cannot land new tracks. Nothing was written.`, {
-      run: ledger.id,
-      status: ledger.status,
-      recovery: `Start a new run with \`mstar run init --id <new-id> --base ${ledger.base} --target ${ledger.target}\`, then retry.`,
-    });
-  }
-  const track = requireActiveTrack(ledger, input.trackId);
-  assertPredecessorsLanded(ledger, track);
-  const checkout = readableGitCheckout(track.worktree);
-  if (track.branch === null || track.branch.trim() === "") {
-    throw new RunError("run.branch-missing", `Track '${track.id}' records no branch to prove its landing.`, {
-      run: ledger.id,
-      track: track.id,
-      recovery: `Record the branch first: \`mstar run track --run ${ledger.id} --track ${track.id} --branch <branch>\`, then retry.`,
-    });
-  }
-  const deliveryBranch = shortBranchName(track.branch.trim());
-  const targetBranch = shortBranchName((input.target ?? ledger.target).trim());
-  const targetSha = input.mergeCommit !== undefined && input.mergeCommit.trim() !== ""
-    ? (gitObjectExists(checkout, input.mergeCommit.trim()) ? input.mergeCommit.trim() : undefined)
-    : (deliveryRef(checkout, targetBranch, true) ?? deliveryRef(checkout, targetBranch, false));
-  if (targetSha === undefined) {
-    throw new RunError(
-      "run.target-missing",
-      `Cannot resolve target ${targetBranch}${input.mergeCommit === undefined ? "" : ` or commit ${input.mergeCommit}`} in ${checkout}. Nothing was written.`,
-      {
-        run: ledger.id,
-        track: track.id,
-        target: targetBranch,
-        merge_commit: input.mergeCommit ?? null,
-        recovery:
-          `Fetch ${targetBranch} into ${checkout}, or pass the landing commit with \`mstar run land --run ${ledger.id} --track ${track.id} --merge-commit <sha>\`, then retry.`,
-      },
-    );
-  }
-  const accepted = track.head
-    ?? localLayerRefCommit(checkout, deliveryBranch)
-    ?? gitRead(checkout, ["rev-parse", "--verify", `refs/heads/${deliveryBranch}^{commit}`])
-    ?? gitRead(checkout, ["rev-parse", "HEAD"]);
-  if (accepted === undefined || accepted === "") {
-    throw new RunError("run.head-missing", `Track '${track.id}' has no readable head commit in ${checkout}.`, {
-      run: ledger.id,
-      track: track.id,
-      recovery: `Check the branch in ${checkout}, then record its head with \`mstar run track --run ${ledger.id} --track ${track.id} --head <sha>\`.`,
-    });
-  }
-  const lock = acquireMergeLock(runDirOf(input.harnessDir, ledger.id), track.id, {
-    runId: ledger.id,
+  if (!existsSync(ledgerPathOf(input.harnessDir, input.runId))) readRunLedger(input.harnessDir, input.runId);
+  const lock = acquireMergeLock(runDirOf(input.harnessDir, input.runId), input.trackId, {
+    runId: input.runId,
     forceStaleLock: input.forceStaleLock === true,
   });
   try {
+    const ledger = readRunLedger(input.harnessDir, input.runId);
+    if (ledger.status !== "active") {
+      throw new RunError("run.archived", `Run '${ledger.id}' is ${ledger.status} and cannot land new tracks. Nothing was written.`, {
+        run: ledger.id,
+        status: ledger.status,
+        recovery: `Start a new run with \`mstar run init --id <new-id> --base ${ledger.base} --target ${ledger.target}\`, then retry.`,
+      });
+    }
+    const track = requireActiveTrack(ledger, input.trackId);
+    assertPredecessorsLanded(ledger, track);
+    const checkout = readableGitCheckout(track.worktree);
+    if (track.branch === null || track.branch.trim() === "") {
+      throw new RunError("run.branch-missing", `Track '${track.id}' records no branch to prove its landing.`, {
+        run: ledger.id,
+        track: track.id,
+        recovery: `Record the branch first: \`mstar run track --run ${ledger.id} --track ${track.id} --branch <branch>\`, then retry.`,
+      });
+    }
+    const deliveryBranch = shortBranchName(track.branch.trim());
+    const targetBranch = shortBranchName((input.target ?? ledger.target).trim());
+    const branchTarget = deliveryRef(checkout, targetBranch, true) ?? deliveryRef(checkout, targetBranch, false);
+    const mergeCommit = input.mergeCommit?.trim();
+    let targetSha: string | undefined;
+    if (mergeCommit !== undefined && mergeCommit !== "") {
+      if (!gitObjectExists(checkout, mergeCommit) || branchTarget === undefined) {
+        throw new RunError(
+          "run.target-missing",
+          `Cannot resolve target ${targetBranch} or commit ${mergeCommit} in ${checkout}. Nothing was written.`,
+          {
+            run: ledger.id,
+            track: track.id,
+            target: targetBranch,
+            merge_commit: mergeCommit,
+            recovery: `Fetch ${targetBranch} and ${mergeCommit} into ${checkout}, then retry \`mstar run land --run ${ledger.id} --track ${track.id} --merge-commit <sha>\`.`,
+          },
+        );
+      }
+      const contained = gitAncestry(checkout, mergeCommit, branchTarget);
+      if (contained === undefined) {
+        throw new RunError("run.target-missing", `Cannot read history between ${mergeCommit} and ${targetBranch} in ${checkout}. Nothing was written.`, {
+          run: ledger.id,
+          track: track.id,
+          target: targetBranch,
+          merge_commit: mergeCommit,
+          recovery: `Fetch ${targetBranch} and ${mergeCommit} with their full history into ${checkout}, then retry.`,
+        });
+      }
+      if (!contained) {
+        throw new RunError(
+          "run.merge-commit-not-on-target",
+          `Merge commit ${mergeCommit} is not contained in ${targetBranch}; a landing commit must belong to the target branch history. Nothing was written.`,
+          {
+            run: ledger.id,
+            track: track.id,
+            target: targetBranch,
+            merge_commit: mergeCommit,
+            recovery: `Land the branch on ${targetBranch} first, then retry \`mstar run land --run ${ledger.id} --track ${track.id} --merge-commit <landing-sha>\` with a commit on ${targetBranch}.`,
+          },
+        );
+      }
+      targetSha = mergeCommit;
+    } else {
+      targetSha = branchTarget;
+    }
+    if (targetSha === undefined) {
+      throw new RunError("run.target-missing", `Cannot resolve target ${targetBranch} in ${checkout}. Nothing was written.`, {
+        run: ledger.id,
+        track: track.id,
+        target: targetBranch,
+        merge_commit: null,
+        recovery: `Fetch ${targetBranch} into ${checkout}, then retry \`mstar run land --run ${ledger.id} --track ${track.id}\`.`,
+      });
+    }
+    const accepted = track.head
+      ?? localLayerRefCommit(checkout, deliveryBranch)
+      ?? gitRead(checkout, ["rev-parse", "--verify", `refs/heads/${deliveryBranch}^{commit}`])
+      ?? gitRead(checkout, ["rev-parse", "HEAD"]);
+    if (accepted === undefined || accepted === "") {
+      throw new RunError("run.head-missing", `Track '${track.id}' has no readable head commit in ${checkout}.`, {
+        run: ledger.id,
+        track: track.id,
+        recovery: `Check the branch in ${checkout}, then record its head with \`mstar run track --run ${ledger.id} --track ${track.id} --head <sha>\`.`,
+      });
+    }
     const outcome = proveLandedDeliveryOutcome({
       subject: `Run '${ledger.id}' track '${track.id}'`,
       checkout,
@@ -182,28 +219,32 @@ export type ArchiveRunInput = Readonly<{
 
 /** Mark a run terminal; refuses an active live merge lock unless stale recovery is explicit. */
 export function archiveRun(input: ArchiveRunInput): RunLedger {
-  const ledger = readRunLedger(input.harnessDir, input.runId);
-  if (ledger.status !== "active") {
-    throw new RunError("run.already-archived", `Run '${ledger.id}' is already ${ledger.status}. Nothing was changed.`, {
-      run: ledger.id,
-      status: ledger.status,
-      recovery: `Inspect it with \`mstar run status --run ${ledger.id}\`.`,
+  if (!existsSync(ledgerPathOf(input.harnessDir, input.runId))) readRunLedger(input.harnessDir, input.runId);
+  const lock = acquireMergeLock(runDirOf(input.harnessDir, input.runId), "archive", {
+    runId: input.runId,
+    forceStaleLock: input.forceStaleLock === true,
+  });
+  try {
+    const ledger = readRunLedger(input.harnessDir, input.runId);
+    if (ledger.status !== "active") {
+      throw new RunError("run.already-archived", `Run '${ledger.id}' is already ${ledger.status}. Nothing was changed.`, {
+        run: ledger.id,
+        status: ledger.status,
+        recovery: `Inspect it with \`mstar run status --run ${ledger.id}\`.`,
+      });
+    }
+    if (input.reason.trim() === "") {
+      throw new RunError("run.reason-required", "Archiving a run requires a non-empty --reason.", {
+        run: ledger.id,
+        recovery: `Retry \`mstar run archive --run ${ledger.id} --outcome ${input.outcome} --reason <text>\`.`,
+      });
+    }
+    return writeRunLedger(input.harnessDir, {
+      ...ledger,
+      status: input.outcome,
+      archived: { outcome: input.outcome, reason: input.reason.trim(), archivedAt: new Date().toISOString() },
     });
-  }
-  if (input.reason.trim() === "") {
-    throw new RunError("run.reason-required", "Archiving a run requires a non-empty --reason.", {
-      run: ledger.id,
-      recovery: `Retry \`mstar run archive --run ${ledger.id} --outcome ${input.outcome} --reason <text>\`.`,
-    });
-  }
-  const runDir = runDirOf(input.harnessDir, ledger.id);
-  if (existsSync(`${runDir}/merge.lock`)) {
-    const lock = acquireMergeLock(runDir, "archive", { runId: ledger.id, forceStaleLock: input.forceStaleLock === true });
+  } finally {
     releaseMergeLock(lock);
   }
-  return writeRunLedger(input.harnessDir, {
-    ...ledger,
-    status: input.outcome,
-    archived: { outcome: input.outcome, reason: input.reason.trim(), archivedAt: new Date().toISOString() },
-  });
 }

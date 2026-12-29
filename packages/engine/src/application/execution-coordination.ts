@@ -1467,53 +1467,69 @@ async function runResidualComposite(
   });
   if (admitted.kind === "replay") return admitted.receipt;
   await withCollaborationWrite(context, (handle) => composite.apply(handle), target);
-  return withExecutionTransaction(context, (tx) => {
-    assertActiveExecutionAuthority(
-      tx,
-      `the execution authority is ${tx.execution.authorityState}; a residual plan operation requires an active authority.`,
-    );
-    const witness = readExecutionPlanWitness(tx, resolved.read);
-    const replay = readPlanOperationReplay<ExecutionPlanView>(tx, {
-      operationId,
-      requestHash,
-      workflowId: witness.workflowId,
-      planId: witness.planId,
-    });
-    if (replay !== null) return replay;
-    const freshness = resolveTokenFreshness(
-      resolved.call.expected,
-      {
-        kind: "plan",
+  try {
+    return await withExecutionTransaction(context, (tx) => {
+      assertActiveExecutionAuthority(
+        tx,
+        `the execution authority is ${tx.execution.authorityState}; a residual plan operation requires an active authority.`,
+      );
+      const witness = readExecutionPlanWitness(tx, resolved.read);
+      const replay = readPlanOperationReplay<ExecutionPlanView>(tx, {
+        operationId,
+        requestHash,
+        workflowId: witness.workflowId,
+        planId: witness.planId,
+      });
+      if (replay !== null) return replay;
+      const freshness = resolveTokenFreshness(
+        resolved.call.expected,
+        {
+          kind: "plan",
+          storeId: tx.storeId,
+          epoch: tx.epoch,
+          key: [witness.workflowId, witness.planId],
+          revision: witness.revision,
+        },
+        { target: { workflowId: witness.workflowId, planId: witness.planId } },
+      );
+      if (!freshness.current) throw stalePlanRowRefusal(witness, freshness, composite.kind);
+      if (admitted.pinProof !== null) assertExecutionInputPin(admitted.pinProof.root, admitted.pinProof.pin);
+      const at = new Date().toISOString();
+      advancePlanOperationRevisions(tx, { workflowId: witness.workflowId, now: at });
+      advancePlanRowRevision(tx, witness);
+      const committed = readExecutionPlanWitness(tx, resolved.read);
+      const recovery = appliedRecovery(witness, composite.kind);
+      const read: ExecutionRead<ExecutionPlanView> = {
+        data: committed.view,
+        token: committed.token,
         storeId: tx.storeId,
         epoch: tx.epoch,
-        key: [witness.workflowId, witness.planId],
-        revision: witness.revision,
-      },
-      { target: { workflowId: witness.workflowId, planId: witness.planId } },
-    );
-    if (!freshness.current) throw stalePlanRowRefusal(witness, freshness, composite.kind);
-    if (admitted.pinProof !== null) assertExecutionInputPin(admitted.pinProof.root, admitted.pinProof.pin);
-    const at = new Date().toISOString();
-    advancePlanOperationRevisions(tx, { workflowId: witness.workflowId, now: at });
-    advancePlanRowRevision(tx, witness);
-    const committed = readExecutionPlanWitness(tx, resolved.read);
-    const recovery = appliedRecovery(witness, composite.kind);
-    const read: ExecutionRead<ExecutionPlanView> = {
-      data: committed.view,
-      token: committed.token,
-      storeId: tx.storeId,
-      epoch: tx.epoch,
-    };
-    writePlanOperationReceipt(tx, {
-      operationId,
-      requestHash,
-      workflowId: witness.workflowId,
-      planId: witness.planId,
-      receipt: { ...read, operationRecovery: recovery },
-      now: at,
+      };
+      writePlanOperationReceipt(tx, {
+        operationId,
+        requestHash,
+        workflowId: witness.workflowId,
+        planId: witness.planId,
+        receipt: { ...read, operationRecovery: recovery },
+        now: at,
+      });
+      return { ...read, operationId, replayed: false, recovery };
     });
-    return { ...read, operationId, replayed: false, recovery };
-  });
+  } catch (error) {
+    if (error instanceof ExecutionError && error.code === "collaboration.operation-partial") throw error;
+    const causeCode = error instanceof ExecutionError ? error.code : null;
+    const causeMessage = error instanceof Error ? error.message : String(error);
+    throw new ExecutionError(
+      "collaboration.operation-partial",
+      `The collaboration effect for operation ${operationId} is already committed, but execution finalization failed: ${causeMessage}. The issue change is saved; no execution receipt was written.`,
+      {
+        operation_id: operationId,
+        phase: "collaboration-confirmed",
+        cause_code: causeCode,
+        recovery: `Re-read the plan row and retry the same operation with operation id ${operationId}; the collaboration effect replays idempotently and finalization completes.`,
+      },
+    );
+  }
 }
 
 /**

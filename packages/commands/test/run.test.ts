@@ -110,6 +110,47 @@ describe("run commands", () => {
     expect(pathConflict).toMatchObject({ status: "refused", code: "run.ownership-conflict", details: { conflicting_track: "t1", field: "owned_paths" } });
   });
 
+  test("run.track normalizes path claims and clears landed proof on reopen", async () => {
+    const harness = path.join(tempRoot, "harness");
+    const ctx = invocation(tempRoot);
+    okData(await executeCommand("run.init", { id: "r1", base: "abc123", target: "main", harness }, ctx));
+    okData(await executeCommand("run.track", { run: "r1", track: "t1", worktree: "/tmp/wt-a", branch: "feat/a", paths: "src", harness }, ctx));
+    const rootConflict = await executeCommand("run.track", { run: "r1", track: "t2", worktree: "/tmp/wt-b", branch: "feat/b", paths: ".", harness }, ctx);
+    expect(rootConflict).toMatchObject({ status: "refused", code: "run.ownership-conflict" });
+    const dotConflict = await executeCommand("run.track", { run: "r1", track: "t3", worktree: "/tmp/wt-c", branch: "feat/c", paths: "docs/../src/file.txt", harness }, ctx);
+    expect(dotConflict).toMatchObject({ status: "refused", code: "run.ownership-conflict" });
+    okData(await executeCommand("run.track", { run: "r1", track: "t1", status: "landed", head: "abc123", harness }, ctx));
+    const reopened = okData<{ tracks: Array<{ id: string; status: string; landed: unknown }> }>(
+      await executeCommand("run.track", { run: "r1", track: "t1", status: "active", harness }, ctx),
+    );
+    expect(reopened.tracks[0]).toMatchObject({ status: "active", landed: null });
+  });
+
+  test("run.land refuses a merge commit that is not on the target branch", async () => {
+    const repo = path.join(tempRoot, "unmerged-repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, ["init", "-q", "-b", "main"]);
+    git(repo, ["config", "user.email", "test@example.com"]);
+    git(repo, ["config", "user.name", "Test"]);
+    writeFileSync(path.join(repo, "base.txt"), "base\n");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-q", "-m", "base"]);
+    const base = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["checkout", "-q", "-b", "feat/unmerged"]);
+    mkdirSync(path.join(repo, "src"), { recursive: true });
+    writeFileSync(path.join(repo, "src", "unmerged.txt"), "unmerged\n");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-q", "-m", "unmerged work"]);
+    const branchHead = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["checkout", "-q", "main"]);
+    const harness = path.join(tempRoot, "harness");
+    const ctx = invocation(tempRoot);
+    okData(await executeCommand("run.init", { id: "r1", base, target: "main", harness }, ctx));
+    okData(await executeCommand("run.track", { run: "r1", track: "t1", worktree: repo, branch: "feat/unmerged", paths: "src/unmerged.txt", harness }, ctx));
+    const refused = await executeCommand("run.land", { run: "r1", track: "t1", mergeCommit: branchHead, harness }, ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "run.merge-commit-not-on-target" });
+  }, 60_000);
+
   test("run.land proves a merge, enforces stack order and recovers a stale lock", async () => {
     const { repo, base, branchHead } = repoWithBranch("feat/t1", "src/a.txt");
     const harness = path.join(tempRoot, "harness");

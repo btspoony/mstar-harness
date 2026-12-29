@@ -1,5 +1,5 @@
 /** see packages/engine/src/domains/collaboration/planboard.ts - planboard.ts \u2014 the `{HARNESS_DIR}/planboard.md` grammar and its findings. The board holds pointers only: an ordered list of captured issue ids, a list of not-yet-captured candidates with the evidence that names them, and one `review_after` date. It is gitignored local execution state, never mirrored and never sent to a provider, so nothing here is collaboration authority. This module parses the closed grammar and reports drift. It writes nothing, and the caller decides what to do with the findings \u2014 the verb that exposes it exits 0 for every finding class because a stale line is the normal state of a board between iterations, not a failure. */
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveCollaborationLocation } from "../../kernel/collaboration-identity.js";
 import { openCollaborationStore, type CollaborationStoreHandle } from "../../kernel/collaboration-store.js";
@@ -505,12 +505,99 @@ export type AddPlanboardResult = Readonly<{
   created: boolean;
 }>;
 
+const PLANBOARD_LOCK_FILE = `${PLANBOARD_FILE}.lock`;
+
+function planboardPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function acquirePlanboardLock(harnessDir: string): () => void {
+  const lockPath = join(harnessDir, PLANBOARD_LOCK_FILE);
+  mkdirSync(dirname(lockPath), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const fd = openSync(lockPath, "wx");
+      writeFileSync(fd, JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() }));
+      closeSync(fd);
+      return () => {
+        try {
+          unlinkSync(lockPath);
+        } catch {}
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      let holderPid: number | null = null;
+      try {
+        const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { pid?: unknown };
+        if (typeof parsed.pid === "number") holderPid = parsed.pid;
+      } catch {}
+      if (holderPid !== null && !planboardPidAlive(holderPid)) {
+        try {
+          unlinkSync(lockPath);
+        } catch {}
+        continue;
+      }
+      throw new PlanboardError("planboard.busy", `Another planboard writer (pid ${holderPid ?? "unknown"}) holds ${lockPath}. Nothing was changed.`, {
+        path: lockPath,
+        pid: holderPid,
+        recovery: "Wait for the competing planboard writer to finish, then retry the same `mstar planboard` command.",
+      });
+    }
+  }
+  throw new PlanboardError("planboard.busy", `Could not acquire ${lockPath}. Nothing was changed.`, {
+    path: lockPath,
+    recovery: "Wait for the competing planboard writer to finish, then retry the same `mstar planboard` command.",
+  });
+}
+
+function assertRepresentableEntry(
+  entry: string,
+  captured: boolean,
+  issueId: string | undefined,
+  text: string,
+  evidence: string | undefined,
+  today: string,
+): void {
+  const heading = captured ? "## Captured" : "## Candidates";
+  const parsed = parsePlanboard(`review_after: ${addDays(today, 1)}\n\n${heading}\n\n${entry}\n`);
+  const expectedEvidence = evidence !== undefined && evidence !== "" ? evidence : null;
+  const valid = parsed.findings.length === 0 && (captured
+    ? parsed.issues.length === 1 && parsed.issues[0]!.id === issueId && parsed.issues[0]!.reason === text
+    : parsed.candidates.length === 1 && parsed.candidates[0]!.candidate === text && parsed.candidates[0]!.evidence === expectedEvidence);
+  if (!valid) {
+    throw new PlanboardError("planboard.invalid-input", `The entry ${JSON.stringify(entry)} cannot be represented by the planboard grammar; the line was not written.`, {
+      entry,
+      findings: parsed.findings,
+      recovery: "Remove embedded newlines, extra ` \u2014 ` separators or additional issue ids from the text, then retry `mstar planboard add`.",
+    });
+  }
+}
+
 /** Add one captured issue pointer or candidate entry, creating the board when absent. */
 export function addPlanboardEntry(input: AddPlanboardInput): AddPlanboardResult {
+  const release = acquirePlanboardLock(input.harnessDir);
+  try {
+    return addPlanboardEntryLocked(input);
+  } finally {
+    release();
+  }
+}
+
+function addPlanboardEntryLocked(input: AddPlanboardInput): AddPlanboardResult {
   const text = input.text.trim();
   if (text === "") {
     throw new PlanboardError("planboard.invalid-input", "A planboard entry needs non-empty text.", {
       recovery: "Retry `mstar planboard add <text>` with a short description of the work.",
+    });
+  }
+  if (/[\r\n]/.test(text)) {
+    throw new PlanboardError("planboard.invalid-input", "A planboard entry must be a single line; embedded newlines were refused.", {
+      recovery: "Replace the newline with a space, then retry `mstar planboard add`.",
     });
   }
   const issueId = input.issueId?.trim();
@@ -559,6 +646,7 @@ export function addPlanboardEntry(input: AddPlanboardInput): AddPlanboardResult 
   }
   const captured = issueId !== undefined && issueId !== "";
   const entry = captured ? `- ${issueId} \u2014 ${text}` : evidence !== undefined && evidence !== "" ? `- ? ${text} \u2014 ${evidence}` : `- ? ${text}`;
+  assertRepresentableEntry(entry, captured, issueId, text, evidence, today);
   const heading = captured ? "## Captured" : "## Candidates";
   const range = sectionRange(lines, heading);
   if (range === null) {
@@ -590,6 +678,15 @@ export type RemovePlanboardResult = Readonly<{
 
 /** Remove one entry by 1-based line number, issue id or unique substring. */
 export function removePlanboardEntry(harnessDir: string, selector: string): RemovePlanboardResult {
+  const release = acquirePlanboardLock(harnessDir);
+  try {
+    return removePlanboardEntryLocked(harnessDir, selector);
+  } finally {
+    release();
+  }
+}
+
+function removePlanboardEntryLocked(harnessDir: string, selector: string): RemovePlanboardResult {
   const path = planboardPath(harnessDir);
   if (!existsSync(path)) {
     throw new PlanboardError("planboard.not-found", `No planboard exists at ${path}.`, {
@@ -659,21 +756,35 @@ export async function prunePlanboard(
   harnessDir: string,
   options: { dryRun?: boolean; today?: string } = {},
 ): Promise<PrunePlanboardResult> {
-  const dryRun = options.dryRun === true;
-  const findings = await checkPlanboard({ harnessDir }, { today: options.today });
-  const removable = findings.findings.filter((finding) => finding.code === "stale" || finding.code === "missing");
-  if (findings.path === null || removable.length === 0) {
-    return { path: findings.path, dryRun, removed: [], remaining: findings.captured.length };
+  const release = acquirePlanboardLock(harnessDir);
+  try {
+    const dryRun = options.dryRun === true;
+    const boardPath = planboardPath(harnessDir);
+    const before = existsSync(boardPath) ? statSync(boardPath) : undefined;
+    const findings = await checkPlanboard({ harnessDir }, { today: options.today });
+    const removable = findings.findings.filter((finding) => finding.code === "stale" || finding.code === "missing");
+    if (findings.path === null || removable.length === 0) {
+      return { path: findings.path, dryRun, removed: [], remaining: findings.captured.length };
+    }
+    const after = statSync(findings.path);
+    if (before === undefined || before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs) {
+      throw new PlanboardError("planboard.concurrent-change", "The planboard changed while prune was checking issue state; no line was removed.", {
+        path: findings.path,
+        recovery: "Re-run `mstar planboard prune` to recompute stale lines against the current board.",
+      });
+    }
+    const lineNumbers = new Set(removable.map((finding) => finding.line).filter((line): line is number => line !== null));
+    const lines = readFileSync(findings.path, "utf8").split(/\r?\n/);
+    const next = lines.filter((_, index) => !lineNumbers.has(index + 1));
+    const removed = removable.map((finding) => ({
+      line: finding.line ?? 0,
+      code: finding.code,
+      ...(finding.issueId === undefined ? {} : { issueId: finding.issueId }),
+      message: finding.message,
+    }));
+    if (!dryRun) writePlanboardAtomic(findings.path, `${next.join("\n").replace(/\n+$/, "")}\n`);
+    return { path: findings.path, dryRun, removed, remaining: findings.captured.length - removed.length };
+  } finally {
+    release();
   }
-  const lineNumbers = new Set(removable.map((finding) => finding.line).filter((line): line is number => line !== null));
-  const lines = readFileSync(findings.path, "utf8").split(/\r?\n/);
-  const next = lines.filter((_, index) => !lineNumbers.has(index + 1));
-  const removed = removable.map((finding) => ({
-    line: finding.line ?? 0,
-    code: finding.code,
-    ...(finding.issueId === undefined ? {} : { issueId: finding.issueId }),
-    message: finding.message,
-  }));
-  if (!dryRun) writePlanboardAtomic(findings.path, `${next.join("\n").replace(/\n+$/, "")}\n`);
-  return { path: findings.path, dryRun, removed, remaining: findings.captured.length - removed.length };
 }

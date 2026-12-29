@@ -177,4 +177,15 @@ describe("planboard commands", () => {
     expect(after).not.toContain("I-999999");
     expect(after).toContain("keep me");
   }, 60_000);
+
+  test("planboard add refuses entries its own grammar would drop", async () => {
+    const harness = path.join(tempRoot, "harness");
+    const ctx = invocation(tempRoot);
+    const twoIds = await executeCommand("planboard.add", { text: "unblocks I-000002", issue: "I-000001", harness }, ctx);
+    expect(twoIds).toMatchObject({ status: "refused", code: "planboard.invalid-input" });
+    const separator = await executeCommand("planboard.add", { text: "left \u2014 right", evidence: "I-000001", harness }, ctx);
+    expect(separator).toMatchObject({ status: "refused", code: "planboard.invalid-input" });
+    const newline = await executeCommand("planboard.add", { text: "one\ntwo", harness }, ctx);
+    expect(newline).toMatchObject({ status: "refused", code: "planboard.invalid-input" });
+  });
 });

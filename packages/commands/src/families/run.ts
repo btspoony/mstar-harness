@@ -28,6 +28,7 @@ const initSchema = z.object({
   target: nonBlank.optional(),
   mode: z.enum(RUN_MODES).optional(),
   plan: nonBlank.optional(),
+  forceStaleLock: z.boolean().optional(),
   harness: z.string().optional(),
 }).strict();
 
@@ -41,6 +42,7 @@ const trackSchema = z.object({
   status: z.enum(TRACK_STATUSES).optional(),
   pr: z.number().int().positive().optional(),
   head: nonBlank.optional(),
+  forceStaleLock: z.boolean().optional(),
   harness: z.string().optional(),
 }).strict();
 
@@ -80,7 +82,7 @@ function pendingDecisionsFor(harnessDir: string, runId: string): Array<{ bundleI
   try {
     const pending: Array<{ bundleId: string; decisionKey: string; kind: string; title: string }> = [];
     for (const packet of buildPacketIndex(resolveViewRoots(harnessDir))) {
-      if (packet.bundleId !== runId) continue;
+      if (packet.root !== "evidence" || (packet.relPath !== runId && !packet.relPath.startsWith(`${runId}/`))) continue;
       for (const decision of extractPendingDecisions(packet)) {
         pending.push({ bundleId: packet.bundleId, decisionKey: decision.decisionKey, kind: decision.kind, title: decision.title });
       }
@@ -137,6 +139,7 @@ async function executeRun(id: string, input: RunInput, context: InvocationContex
         target: parsed.target ?? "main",
         mode: (parsed.mode ?? "single") as RunMode,
         plan: parsed.plan ?? null,
+        ...(parsed.forceStaleLock === undefined ? {} : { forceStaleLock: parsed.forceStaleLock }),
       }));
     }
     if (id === "run.track") {
@@ -154,6 +157,7 @@ async function executeRun(id: string, input: RunInput, context: InvocationContex
         ...(parsed.status === undefined ? {} : { status: parsed.status as TrackStatus }),
         ...(parsed.pr === undefined ? {} : { pr: parsed.pr }),
         ...(parsed.head === undefined ? {} : { head: parsed.head }),
+        ...(parsed.forceStaleLock === undefined ? {} : { forceStaleLock: parsed.forceStaleLock }),
       }));
     }
     if (id === "run.status") {
@@ -223,6 +227,7 @@ export function getRunCommandDefinitions(): readonly CommandDefinition[] {
           { key: "target", flags: "--target <branch>", required: false, help: "Target branch the tracks land on; defaults to main." },
           { key: "mode", flags: "--mode <single|multi|stack>", required: false, help: "Run shape: single, multi or stack; defaults to single." },
           { key: "plan", flags: "--plan <id>", required: false, help: "Optional linked plan id recorded on the ledger." },
+          { key: "forceStaleLock", flags: "--force-stale-lock", required: false, help: "Recover a stale merge.lock after confirming its holder is dead." },
           options.harness,
         ],
       },
@@ -247,6 +252,7 @@ export function getRunCommandDefinitions(): readonly CommandDefinition[] {
           { key: "status", flags: "--status <planned|active|blocked|landed>", required: false, help: "Track status; defaults to planned for a new track." },
           { key: "pr", flags: "--pr <n>", required: false, help: "Pull request number recorded for this track." },
           { key: "head", flags: "--head <sha>", required: false, help: "Accepted head commit SHA for landing proof." },
+          { key: "forceStaleLock", flags: "--force-stale-lock", required: false, help: "Recover a stale merge.lock after confirming its holder is dead." },
           options.harness,
         ],
       },

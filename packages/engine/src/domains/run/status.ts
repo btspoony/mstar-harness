@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gitRead } from "../../kernel/git-probe.js";
 import { deliveryRef, shortBranchName } from "./delivery-proof.js";
@@ -43,29 +43,45 @@ function liveTrackState(trackId: string, worktree: string | null, targetBranch: 
   return { track: trackId, worktreePresent: true, head, branch, dirty: porcelain === undefined ? null : porcelain.length > 0, targetHead };
 }
 
-function openVerificationMemos(harnessDir: string, runId: string): RunStatus["verification"] {
-  const manifestPath = join(harnessDir, "evidence", runId, "manifest.json");
-  if (!existsSync(manifestPath)) return { manifestPath, present: false, openMemos: [] };
-  try {
-    const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as { memos?: unknown };
-    const memos = Array.isArray(parsed.memos) ? parsed.memos : [];
-    const openMemos: OpenVerificationMemo[] = [];
-    for (const entry of memos) {
-      if (entry === null || typeof entry !== "object") continue;
-      const memo = entry as Record<string, unknown>;
-      if (memo.status !== "open") continue;
-      openMemos.push({
-        memoId: typeof memo.memo_id === "string" ? memo.memo_id : "",
-        cp: typeof memo.cp === "string" ? memo.cp : "",
-        cpSha: typeof memo.cp_sha === "string" ? memo.cp_sha : "",
-        verdict: typeof memo.verdict === "string" ? memo.verdict : "",
-        memoPath: typeof memo.memo_path === "string" ? memo.memo_path : "",
-      });
+function verificationManifestPaths(harnessDir: string, runId: string): string[] {
+  const evidenceDir = join(harnessDir, "evidence", runId);
+  const paths: string[] = [];
+  const runLevel = join(evidenceDir, "manifest.json");
+  if (existsSync(runLevel)) paths.push(runLevel);
+  if (existsSync(evidenceDir)) {
+    for (const entry of readdirSync(evidenceDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const planLevel = join(evidenceDir, entry.name, "manifest.json");
+      if (existsSync(planLevel)) paths.push(planLevel);
     }
-    return { manifestPath, present: true, openMemos };
-  } catch {
-    return { manifestPath, present: true, openMemos: [] };
   }
+  return paths;
+}
+
+function openVerificationMemos(harnessDir: string, runId: string): RunStatus["verification"] {
+  const fallbackPath = join(harnessDir, "evidence", runId, "manifest.json");
+  const manifestPaths = verificationManifestPaths(harnessDir, runId);
+  if (manifestPaths.length === 0) return { manifestPath: fallbackPath, present: false, openMemos: [] };
+  const openMemos: OpenVerificationMemo[] = [];
+  for (const manifestPath of manifestPaths) {
+    try {
+      const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as { memos?: unknown };
+      const memos = Array.isArray(parsed.memos) ? parsed.memos : [];
+      for (const entry of memos) {
+        if (entry === null || typeof entry !== "object") continue;
+        const memo = entry as Record<string, unknown>;
+        if (memo.status !== "open") continue;
+        openMemos.push({
+          memoId: typeof memo.memo_id === "string" ? memo.memo_id : "",
+          cp: typeof memo.cp === "string" ? memo.cp : "",
+          cpSha: typeof memo.cp_sha === "string" ? memo.cp_sha : "",
+          verdict: typeof memo.verdict === "string" ? memo.verdict : "",
+          memoPath: typeof memo.memo_path === "string" ? memo.memo_path : "",
+        });
+      }
+    } catch {}
+  }
+  return { manifestPath: manifestPaths[0]!, present: true, openMemos };
 }
 
 /** One-command cold resume: ledger + live Git + open verification memos. */
