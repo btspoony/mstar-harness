@@ -7,7 +7,7 @@ description: "Use when feature, requirement or goal needs 10x/100x analysis or `
 
 ## Entry
 
-- Mode: `direct · read-only`; View: `mstar-harness view serve` when Owner decides; Exit: report. Next: `orche` (`handoff`) or `pm`/`pm-iteration`.
+- Mode: `direct · read-only`; View: `mstar view serve` when Owner decides; Exit: report. Next: `orche` (`handoff`) or `pm`/`pm-iteration`.
 
 ## Load Order
 
@@ -23,7 +23,7 @@ description: "Use when feature, requirement or goal needs 10x/100x analysis or `
 5. **Three Approaches.** Delusional (lead), ambitious, conservative: mechanism, feasibility/cost/risk, validation.
 6. **Falsification.** Metric, guardrails, baseline, target, source, cheapest experiment, kill/change-mind; unmeasured = `unknown` + first measure.
 7. **Wish Report default.** Fields below; omit Wish Prompt unless requested (closure tokens).
-8. **Stop.** Save decisions in an Anchor Bundle (`goal-contract.md` with `decisions[]`), launch `mstar-harness view serve --target <selector>` (lead with URL), hand off via `orche`/`pm`.
+8. **Stop.** Write `{NOTES_DIR}/YYYY-MM-DD/<slug>/goal-contract.md` (`decisions[]`: key, title, prompt, options), run `mstar view serve --target <selector>` (lead URL), hand off via `orche`/`pm`.
 
 ## Decision Rules
 

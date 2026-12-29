@@ -126,10 +126,29 @@ describe("mstar view skill-promotion preview & decision card", () => {
     expect(buildPromoteDraftCommand({ action: "approve-promote" }, {
       kind: "skill-promotion",
       bundleId: "notes:2026-12-29/skill-drafts/approve-me",
+      preview: { draftDir: approveDir },
+    })).toBe(`mstar skill-draft promote ${approveDir}`);
+    expect(buildPromoteDraftCommand({ action: "approve-promote" }, {
+      kind: "skill-promotion",
+      bundleId: "notes:2026-12-29/skill-drafts/approve-me",
     })).toBe("mstar skill-draft promote .mstar/notes/2026-12-29/skill-drafts/approve-me");
     expect(buildPromoteDraftCommand({ action: "dismiss" }, {
       kind: "skill-promotion",
       bundleId: "notes:2026-12-29/skill-drafts/approve-me",
     })).toBeNull();
+  });
+
+  test("handles malformed skill-draft YAML frontmatter without crashing packet indexing", () => {
+    const { roots } = createRoots();
+    const brokenDir = path.join(roots.notes, "2026-12-29", "skill-drafts", "broken-yaml");
+    mkdirSync(brokenDir, { recursive: true });
+    writeFileSync(path.join(brokenDir, "SKILL.md"), "---\nname: [unterminated\n---\n\n# Broken Draft\n", "utf8");
+    const catalog = buildPacketCatalog(roots, "secret");
+    const packet = catalog.packets.find((p) => p.bundleId === "notes:2026-12-29/skill-drafts/broken-yaml");
+    expect(packet).toBeDefined();
+    expect(catalog.decisions.find((d) => d.bundleId === packet!.bundleId)).toMatchObject({
+      kind: "skill-promotion",
+      decisionKey: "promote:broken-yaml",
+    });
   });
 });

@@ -744,14 +744,18 @@ describe("audit.drift contract", () => {
     writeFileSync(findingsFile, JSON.stringify([
       { rootCauseKey: "workflow.review.judgment", pr: 11, source: "bot", location: "docs/guide.md:10" },
       { rootCauseKey: "workflow.review.judgment", pr: 12, source: "bot", location: "docs/guide.md:20" },
+      { rootCauseKey: "missing-skill-trigger", pr: 15, source: "bot", location: "skills/demo/SKILL.md:1" },
+      { rootCauseKey: "missing-skill-trigger", pr: 16, source: "bot", location: "skills/demo/SKILL.md:2" },
       { rootCauseKey: "lint.workflow.judgment", pr: 13, source: "bot", location: "packages/a.ts:1" },
       { rootCauseKey: "lint.workflow.judgment", pr: 14, source: "bot", location: "packages/a.ts:2" },
     ]));
     const data = okData(await executeCommand("audit.drift", { harness: fixture.harness, prFindings: findingsFile }, context(fixture.root)));
     const skillEntry = data.candidates.find((entry) => entry.rootCauseKey === "workflow.review.judgment");
+    const hyphenEntry = data.candidates.find((entry) => entry.rootCauseKey === "missing-skill-trigger");
     const lintEntry = data.candidates.find((entry) => entry.rootCauseKey === "lint.workflow.judgment");
     expect(skillEntry?.carrier).toBe("skill");
     expect(skillEntry?.targetSketch).toContain("mstar skill-draft generate");
+    expect(hyphenEntry?.carrier).toBe("skill");
     expect(lintEntry?.carrier).toBe("lint");
   });
 

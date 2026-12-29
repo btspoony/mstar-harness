@@ -936,5 +936,41 @@ describe("skill-draft gate refusals", () => {
     expect(updatedAgents).not.toContain("mstar-harness-core");
     expect(updatedAgents).not.toContain("morning-star-harness");
     expect(readFileSync(claudePath, "utf8")).toBe("# Untouched CLAUDE.md\n");
+
+    const decisionsPath = path.join(generated.draftPath, "owner-decisions.md");
+    writeText(decisionsPath, "# Owner Decisions\n\nkeep-me\n");
+    okData(await executeCommand("skill-draft.generate", generateInput({ name: "repo-local-helper", overwrite: true }), context()));
+    expect(readFileSync(decisionsPath, "utf8")).toBe("# Owner Decisions\n\nkeep-me\n");
+
+    const altDraft = path.join(tempRoot, "drafts", "alt-dir-name");
+    writeText(
+      path.join(altDraft, "SKILL.md"),
+      draftWith(["Load Order", "Workflow", "Decision Rules", "Evidence", "References"]).replace("name: handcrafted-draft", "name: renamed-skill"),
+    );
+    const altTarget = path.join(repo, ".agents", "skills", "custom-dir");
+    okData(await executeCommand("skill-draft.promote", { draft: altDraft, target: altTarget }, context()));
+    const { refreshAgentsRepoSkillsIndex } = await import("@mstar-harness/engine/skill-draft");
+    expect(refreshAgentsRepoSkillsIndex(repo)).toMatchObject({ updated: true, skillCount: 2 });
+    const withAlt = readFileSync(agentsPath, "utf8");
+    expect(withAlt).toContain("[`renamed-skill`](.agents/skills/custom-dir/SKILL.md)");
+    expect(withAlt).not.toContain("(.agents/skills/renamed-skill/SKILL.md)");
+
+    if (typeof process.getuid === "function" && process.getuid() !== 0) {
+      const roDraft = path.join(tempRoot, "drafts", "ro-agents-skill");
+      writeText(
+        path.join(roDraft, "SKILL.md"),
+        draftWith(["Load Order", "Workflow", "Decision Rules", "Evidence", "References"]).replace("name: handcrafted-draft", "name: ro-agents-skill"),
+      );
+      chmodSync(agentsPath, 0o444);
+      try {
+        const roPromoted = okData<{ targetDir: string; agentsIndex: { updated: boolean; reason?: string } }>(
+          await executeCommand("skill-draft.promote", { draft: roDraft }, context()),
+        );
+        expect(existsSync(path.join(roPromoted.targetDir, "SKILL.md"))).toBe(true);
+        expect(roPromoted.agentsIndex).toMatchObject({ updated: false, reason: "write-failed" });
+      } finally {
+        chmodSync(agentsPath, 0o644);
+      }
+    }
   });
 });

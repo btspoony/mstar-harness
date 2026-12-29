@@ -111,6 +111,7 @@ export type ViewDecisionOption = {
 export type SkillPromotionPreview = {
   skillName: string;
   draftKind?: string;
+  draftDir?: string;
   sourceRefs: string[];
   coveredPaths: string[];
   syncCommit?: string;

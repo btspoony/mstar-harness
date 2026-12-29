@@ -14,7 +14,7 @@ description: "Drive `orche` sessions: launch/patrol/relay `pm`/`mgr`/`drt`, stee
 
 ## Load Order
 
-On demand: `references/{channel,carriers,report,wish-handoff,dispatch,anchor-prepare}.md`, `mstar-dispatch-gates`, `mstar-collaboration`, `mstar-prepare`; `mstar-delivery` for PR sign-off. Direct Contract: no lifecycle files. Ledger: `N >= 2` writers/stacked/recovery. Strict Review-Once: PR-bot 0 local static seats, no bot-fix re-review.
+On demand: `references/{channel,carriers,report,wish-handoff,dispatch,anchor-prepare}.md`, `mstar-dispatch-gates`, `mstar-collaboration`, `mstar-prepare`; `mstar-delivery` for PR sign-off. Direct Contract: no lifecycle files. Ledger: `N >= 2` writers/stacked/recovery. Strict Review-Once: PR-bot 0 local seats, no bot-fix re-review; no-bot/offline 1 round.
 
 ## Workflow
 

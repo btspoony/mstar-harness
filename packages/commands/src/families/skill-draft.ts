@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { lstatSync, mkdirSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { join, resolve } from "node:path";
 import { resolveKnowledgeDir, type ValidationResult } from "@mstar-harness/engine/kernel";
 import { showIssueLocal } from "@mstar-harness/engine/application/issue";
@@ -262,9 +262,21 @@ async function executeGenerate(raw: GenerateInput, context: InvocationContext): 
           : "Fix the input the message names so every --input is an explicit regular .md, .txt or .jsonl file, then rerun mstar skill-draft generate --name <slug> --input <file>.",
     });
   }
-  if (existing !== null) rmSync(draftPath, { recursive: true, force: true });
-  mkdirSync(draftPath, { recursive: true });
-  writeFileSync(skillPath, rendered.content, "utf8");
+  if (existing !== null) {
+    const decisionsFile = join(draftPath, "owner-decisions.md");
+    const decisionsStat = existingEntry(decisionsFile);
+    const savedDecisions =
+      decisionsStat !== null && !decisionsStat.isSymbolicLink() && decisionsStat.isFile()
+        ? readFileSync(decisionsFile)
+        : null;
+    rmSync(draftPath, { recursive: true, force: true });
+    mkdirSync(draftPath, { recursive: true });
+    writeFileSync(skillPath, rendered.content, "utf8");
+    if (savedDecisions !== null) writeFileSync(decisionsFile, savedDecisions);
+  } else {
+    mkdirSync(draftPath, { recursive: true });
+    writeFileSync(skillPath, rendered.content, "utf8");
+  }
   const lintViolations = draftLintViolations(rendered.content);
   if (lintViolations.length > 0) {
     return refusalEnvelope({

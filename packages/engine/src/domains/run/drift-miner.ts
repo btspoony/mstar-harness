@@ -281,21 +281,22 @@ function slugFromKey(value: string): string {
 }
 
 function carrierFor(rootCauseKey: string, locations: readonly string[]): DriftCarrier {
-  const segments = rootCauseKey.split(".");
-  const first = segments[0];
-  if (first === "lint" || segments.includes("lint")) return "lint";
-  if (first === "test" || segments.includes("test")) return "test";
-  if (first === "remove" || segments.includes("remove")) return "remove";
+  const dotSegments = rootCauseKey.split(".");
+  const first = dotSegments[0];
+  if (first === "lint" || dotSegments.includes("lint")) return "lint";
+  if (first === "test" || dotSegments.includes("test")) return "test";
+  if (first === "remove" || dotSegments.includes("remove")) return "remove";
   if (first === "verify" || first === "runtime" || first === "state" || first === "store") return "runtime";
   for (const location of locations) {
     if (/(^|\/)tests?\//.test(location) || /\.test\.[cm]?[jt]sx?$/.test(location)) return "test";
   }
+  const tokens = rootCauseKey.split(/[._-]+/);
   if (
     first === "skill" ||
-    segments.includes("skill") ||
-    segments.includes("workflow") ||
-    segments.includes("judgment") ||
-    segments.includes("procedure")
+    tokens.includes("skill") ||
+    tokens.includes("workflow") ||
+    tokens.includes("judgment") ||
+    tokens.includes("procedure")
   ) {
     return "skill";
   }

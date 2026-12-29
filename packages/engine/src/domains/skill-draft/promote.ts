@@ -128,7 +128,7 @@ export const AGENTS_SKILLS_MARKER_END = "<!-- mstar:repo-skills:end -->";
 
 export type AgentsIndexRefreshResult =
   | { updated: true; path: string; skillCount: number }
-  | { updated: false; reason: "agents-md-absent" | "markers-absent" | "symlink-refused" | "custom-target"; path?: string };
+  | { updated: false; reason: "agents-md-absent" | "markers-absent" | "symlink-refused" | "custom-target" | "write-failed"; path?: string; error?: string };
 
 function truncateSummary(text: string, maxChars: number = 120): string {
   const oneLine = text.replace(/\s+/g, " ").trim();
@@ -136,12 +136,12 @@ function truncateSummary(text: string, maxChars: number = 120): string {
   return `${oneLine.slice(0, maxChars - 1).trimEnd()}\u2026`;
 }
 
-function collectRepoSkills(skillsRoot: string): Array<{ name: string; summary: string }> {
+function collectRepoSkills(skillsRoot: string): Array<{ dirName: string; name: string; summary: string }> {
   const rootStat = lstatOrNull(skillsRoot);
   if (rootStat === null || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return [];
   const realRoot = canonicalPath(skillsRoot);
   const entries = readdirSync(skillsRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-  const skills: Array<{ name: string; summary: string }> = [];
+  const skills: Array<{ dirName: string; name: string; summary: string }> = [];
   for (const entry of entries) {
     if (entry.name.startsWith(".") || entry.isSymbolicLink() || !entry.isDirectory()) continue;
     const skillDir = join(skillsRoot, entry.name);
@@ -166,9 +166,9 @@ function collectRepoSkills(skillsRoot: string): Array<{ name: string; summary: s
         if (typeof parsed.description === "string") description = parsed.description;
       } catch {}
     }
-    skills.push({ name, summary: truncateSummary(description || `Project skill ${name}.`) });
+    skills.push({ dirName: entry.name, name, summary: truncateSummary(description || `Project skill ${name}.`) });
   }
-  return skills.sort((a, b) => a.name.localeCompare(b.name));
+  return skills.sort((a, b) => a.dirName.localeCompare(b.dirName));
 }
 
 /**
@@ -181,7 +181,12 @@ export function refreshAgentsRepoSkillsIndex(repoRoot: string): AgentsIndexRefre
   const stat = lstatOrNull(agentsPath);
   if (stat === null) return { updated: false, reason: "agents-md-absent", path: agentsPath };
   if (stat.isSymbolicLink() || !stat.isFile()) return { updated: false, reason: "symlink-refused", path: agentsPath };
-  const original = readFileSync(agentsPath, "utf8");
+  let original: string;
+  try {
+    original = readFileSync(agentsPath, "utf8");
+  } catch (error) {
+    return { updated: false, reason: "write-failed", path: agentsPath, error: error instanceof Error ? error.message : String(error) };
+  }
   const startIdx = original.indexOf(AGENTS_SKILLS_MARKER_START);
   const endIdx = original.indexOf(AGENTS_SKILLS_MARKER_END);
   if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) {
@@ -194,11 +199,17 @@ export function refreshAgentsRepoSkillsIndex(repoRoot: string): AgentsIndexRefre
     "",
     "Read the matching repo-local skill before editing covered areas (no Morning Star plugin required):",
     "",
-    ...skills.map((skill) => `- [\`${skill.name}\`](.agents/skills/${skill.name}/SKILL.md) \u2014 ${skill.summary}`),
+    ...skills.map((skill) => `- [\`${skill.name}\`](.agents/skills/${skill.dirName}/SKILL.md) \u2014 ${skill.summary}`),
     AGENTS_SKILLS_MARKER_END,
   ];
   const updated = original.slice(0, startIdx) + blockLines.join("\n") + original.slice(endIdx + AGENTS_SKILLS_MARKER_END.length);
-  if (updated !== original) writeFileSync(agentsPath, updated, "utf8");
+  if (updated !== original) {
+    try {
+      writeFileSync(agentsPath, updated, "utf8");
+    } catch (error) {
+      return { updated: false, reason: "write-failed", path: agentsPath, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
   return { updated: true, path: agentsPath, skillCount: skills.length };
 }
 

@@ -55,11 +55,13 @@ export function buildResolveMemoCommand(
 /** Build a copy-only companion CLI command for an approved skill-draft promotion receipt. */
 export function buildPromoteDraftCommand(
   receipt: { action: string; selectedOption?: string } | undefined,
-  decision: { kind: string; bundleId: string } | undefined,
+  decision: { kind: string; bundleId: string; preview?: { draftDir?: string } } | undefined,
 ): string | null {
   if (!receipt || !decision || decision.kind !== "skill-promotion") return null;
   const chosen = receipt.action === "select" ? receipt.selectedOption : receipt.action;
   if (chosen !== "approve-promote") return null;
+  const resolvedDir = decision.preview?.draftDir?.trim();
+  if (resolvedDir) return `mstar skill-draft promote ${shellArg(resolvedDir)}`;
   const relPath = decision.bundleId.startsWith("notes:") ? decision.bundleId.slice(6).trim() : decision.bundleId.trim();
   if (!relPath) return null;
   return `mstar skill-draft promote ${shellArg(`.mstar/notes/${relPath}`)}`;

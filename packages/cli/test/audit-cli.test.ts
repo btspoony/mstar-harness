@@ -307,7 +307,7 @@ describe("mstar audit verbs", () => {
     const help = runCli(["audit", "--help"]);
     expect(help.exitCode).toBe(0);
     for (const verb of ["report", "scan", "validate"]) expect(help.stdout).toContain(verb);
-    expect(help.stdout).not.toContain("promote");
+    expect(help.stdout).not.toMatch(/^\s+promote\b/m);
     expect(help.stdout).not.toContain("--delivery-kind");
     for (const retired of ["scaffold", "secret-scan", "supply-chain"]) expect(runCli(["audit", retired, "x"]).exitCode).toBe(2);
     expect(runCli(["audit", "promote", "some-dir", "--delivery-kind", "development"]).exitCode).toBe(2);

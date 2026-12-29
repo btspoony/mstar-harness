@@ -209,7 +209,12 @@ export function extractDecisions(packet: ViewPacket): ViewPendingDecision[] {
       } catch {
         content = "";
       }
-      const fm = frontmatterOf(content);
+      let fm: Record<string, unknown> = {};
+      try {
+        fm = frontmatterOf(content);
+      } catch {
+        fm = {};
+      }
       const fallbackSlug = packet.relPath.split("/").at(-1) ?? packet.bundleId;
       const skillName = nonEmptyString(fm.name) ?? fallbackSlug;
       const draftRevision = nonEmptyString(fm.revision) ?? "r1";
@@ -229,6 +234,7 @@ export function extractDecisions(packet: ViewPacket): ViewPendingDecision[] {
         prompt: description ?? `Review draft SKILL.md for ${skillName} before promoting to .agents/skills/${skillName}/`,
         preview: {
           skillName,
+          draftDir: packet.bundleDir,
           sourceRefs,
           coveredPaths,
           ...(draftKind !== undefined ? { draftKind } : {}),
@@ -309,7 +315,12 @@ export function extractDecisions(packet: ViewPacket): ViewPendingDecision[] {
       const steeringPath = join(packet.bundleDir, file.relPath);
       if (!isContainedPath(packet.bundleDir, steeringPath)) continue;
       const content = readFileSync(steeringPath, "utf8");
-      const fm = frontmatterOf(content);
+      let fm: Record<string, unknown> = {};
+      try {
+        fm = frontmatterOf(content);
+      } catch {
+        fm = {};
+      }
       if (asString(fm.status) !== "open") continue;
       const memoId = asString(fm.memo_id) ?? file.relPath.replace(/^steering\//, "").replace(/\.md$/, "");
       const body = extractFrontmatterAndBody(content).body;
