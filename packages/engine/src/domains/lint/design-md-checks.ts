@@ -435,7 +435,14 @@ function stripScriptComments(text: string): string {
       }
       continue;
     }
-    const isJsxTagSlash = (prevNonSpace === "<" && text[i - 1] === "<") || next === ">";
+    const isJsxClose = prevNonSpace === "<" && text[i - 1] === "<";
+    const isJsxSelfClose =
+      next === ">" &&
+      (prevNonSpace === "}" ||
+        prevNonSpace === '"' ||
+        prevNonSpace === "'" ||
+        (/[A-Za-z0-9_$]/.test(prevNonSpace) && prevWord !== "return"));
+    const isJsxTagSlash = isJsxClose || isJsxSelfClose;
     if (ch === "/" && !isJsxTagSlash && canStartRegex(prevNonSpace, prevWord)) {
       out += ch;
       i += 1;
@@ -500,15 +507,22 @@ function escapeRe(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function isObjectKeyPosition(text: string, openBrace: number, index: number): boolean {
+  let j = index - 1;
+  while (j > openBrace && /\s/.test(text[j]!)) j -= 1;
+  return j === openBrace || text[j] === "{".charAt(0) || text[j] === ",";
+}
+
 function topLevelPropertyValueSpan(text: string, openBrace: number, closeBrace: number, prop: string): readonly [number, number] | null {
   let depth = 1;
   let i = openBrace + 1;
-  const keyRe = new RegExp(`^(?:["']?${escapeRe(prop)}["']?)\\s*:`);
+  const quotedKeyRe = new RegExp(`^(["'])${escapeRe(prop)}\\1\\s*:`);
+  const unquotedKeyRe = new RegExp(`^${escapeRe(prop)}\\s*:`);
   while (i < closeBrace && depth > 0) {
     const ch = text[i]!;
     if (ch === '"' || ch === "'" || ch === "`") {
-      if (depth === 1) {
-        const hit = keyRe.exec(text.slice(i, closeBrace));
+      if (depth === 1 && (ch === '"' || ch === "'") && isObjectKeyPosition(text, openBrace, i)) {
+        const hit = quotedKeyRe.exec(text.slice(i, closeBrace));
         if (hit !== null) {
           const valStart = i + hit[0].length;
           return [valStart, propertyValueEnd(text, valStart, closeBrace)];
@@ -517,14 +531,11 @@ function topLevelPropertyValueSpan(text: string, openBrace: number, closeBrace: 
       i = skipQuoted(text, i, closeBrace);
       continue;
     }
-    if (depth === 1 && /[A-Za-z_$]/.test(ch)) {
-      const prev = text[i - 1] ?? "";
-      if (prev === "" || /[{,\s]/.test(prev)) {
-        const hit = keyRe.exec(text.slice(i, closeBrace));
-        if (hit !== null) {
-          const valStart = i + hit[0].length;
-          return [valStart, propertyValueEnd(text, valStart, closeBrace)];
-        }
+    if (depth === 1 && /[A-Za-z_$]/.test(ch) && isObjectKeyPosition(text, openBrace, i)) {
+      const hit = unquotedKeyRe.exec(text.slice(i, closeBrace));
+      if (hit !== null) {
+        const valStart = i + hit[0].length;
+        return [valStart, propertyValueEnd(text, valStart, closeBrace)];
       }
     }
     if (ch === "{") depth += 1;
