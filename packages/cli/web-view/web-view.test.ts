@@ -16,7 +16,7 @@ import {
   saveLocale,
 } from "./locale";
 import { renderSidebar } from "./sidebar";
-import { renderSplitDocHtml } from "./stage-doc";
+import { renderFrontmatterHtml, renderSplitDocHtml } from "./stage-doc";
 import {
   DEFAULT_PROTO_WIDTH,
   PROTO_VIEWPORT_PRESETS,
@@ -404,6 +404,21 @@ describe("state.ts review pins via session-storage adapter", () => {
     expect(clearPins(storage)).toEqual([]);
     expect(loadPins(storage)).toEqual([]);
   });
+
+  test("loadPins accepts string or omitted revision and rejects non-string revision", () => {
+    const storage = createMemoryStorage();
+    const marked = { id: "pin-marked", target: "notes/checkout/p2.html", text: "本轮批注", revision: "r1+p2" };
+    const legacy = { id: "pin-legacy", target: "notes/checkout/p2.html", text: "无标记旧批注" };
+    addPin(storage, marked);
+    addPin(storage, legacy);
+    expect(loadPins(storage)).toEqual([marked, legacy]);
+
+    storage.setItem(
+      "mstar-view-pins",
+      JSON.stringify([marked, legacy, { id: "pin-bad", target: "t", text: "bad", revision: 2 }]),
+    );
+    expect(loadPins(storage)).toEqual([marked, legacy]);
+  });
 });
 
 describe("state.ts boot packet response", () => {
@@ -620,6 +635,22 @@ describe("stage-doc.ts split-view document pane", () => {
     expect(html).toContain("ready-for-review");
     expect(html.indexOf('class="frontmatter"')).toBeLessThan(html.indexOf('class="doc-body"'));
     expect(html).toContain("Contract body");
+  });
+
+  test("renders frontmatter decisions array as a concise key summary without raw JSON", () => {
+    const fm = {
+      revision: "r3",
+      decisions: [
+        { key: "landing_proto", kind: "choice", prompt: "Full prompt that should stay out of summary", options: [{ id: "a", label: "A" }] },
+        { key: "ship_gate", kind: "lock", title: "Ship gate" },
+      ],
+    };
+    const html = renderFrontmatterHtml(fm, "zh");
+    expect(html.match(/class="frontmatter"/g)?.length).toBe(1);
+    expect(html).toContain("2 items: landing_proto, ship_gate");
+    expect(html).toContain("r3");
+    expect(html).not.toContain("Full prompt");
+    expect(html).not.toContain("&quot;options&quot;");
   });
 });
 

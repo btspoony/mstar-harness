@@ -7,7 +7,7 @@ const HEARTBEAT_MS = 15_000;
 
 type Subscriber = (payload: string) => void;
 type ViewEventType = "update" | "owner-decision";
-type RootWatch = { root: string; watcher: FSWatcher | undefined; watchedPath: string | undefined };
+type RootWatch = { root: string; watcher: FSWatcher | undefined; watchedPath: string | undefined; failed: boolean };
 
 const EVENT_PAYLOADS: Record<ViewEventType, string> = {
   update: 'event: update\ndata: {"type":"update"}\n\n',
@@ -25,11 +25,21 @@ function eventTypeForFilename(filename: string | null): ViewEventType {
 /** see docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md */
 export type ViewEventHub = {
   subscribe(send: Subscriber): () => void;
+  isHealthy(): boolean;
   close(): void;
 };
 
+export type ViewWatch = (
+  path: string,
+  options: { recursive: boolean; persistent: boolean },
+  listener: (filename: string | null) => void,
+) => FSWatcher;
+
 type ViewEventScope = { root: ViewRoot; relPath: string };
-type ViewEventHubOptions = { scope?: ViewEventScope };
+type ViewEventHubOptions = { scope?: ViewEventScope; watchImpl?: ViewWatch };
+
+const defaultWatch: ViewWatch = (path, options, listener) =>
+  watch(path, options, (_eventType, filename) => listener(filename));
 
 export function matchesScope(filename: string | null, scope: ViewEventScope | undefined): boolean {
   if (!scope) return true;
@@ -44,6 +54,7 @@ export function matchesScope(filename: string | null, scope: ViewEventScope | un
  */
 export function createViewEventHub(roots: ViewRoots, options?: ViewEventHubOptions): ViewEventHub {
   const scope = options?.scope;
+  const watchImpl = options?.watchImpl ?? defaultWatch;
   const subscribers = new Set<Subscriber>();
   const debounces: Partial<Record<ViewEventType, ReturnType<typeof setTimeout>>> = {};
   let closed = false;
@@ -71,6 +82,7 @@ export function createViewEventHub(roots: ViewRoots, options?: ViewEventHubOptio
     root,
     watcher: undefined,
     watchedPath: undefined,
+    failed: false,
   }));
 
   const closeWatcher = (entry: RootWatch): void => {
@@ -101,13 +113,17 @@ export function createViewEventHub(roots: ViewRoots, options?: ViewEventHubOptio
   ): void => {
     if (closed) return;
     try {
-      const watcher = watch(path, { recursive, persistent: false }, (_eventType, filename) => onChange(filename));
-      watcher.on("error", () => undefined);
+      const watcher = watchImpl(path, { recursive, persistent: false }, onChange);
+      watcher.on("error", () => {
+        if (entry.watcher === watcher) entry.failed = true;
+      });
       entry.watcher = watcher;
       entry.watchedPath = path;
+      entry.failed = false;
     } catch {
       entry.watcher = undefined;
       entry.watchedPath = undefined;
+      entry.failed = true;
     }
   };
 
@@ -153,6 +169,9 @@ export function createViewEventHub(roots: ViewRoots, options?: ViewEventHubOptio
       if (closed) return () => undefined;
       subscribers.add(send);
       return () => subscribers.delete(send);
+    },
+    isHealthy() {
+      return rootWatches.every((entry) => !entry.failed);
     },
     close() {
       if (closed) return;

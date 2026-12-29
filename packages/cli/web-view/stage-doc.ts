@@ -8,6 +8,20 @@ export type DocumentRenderOptions = {
   emptyText?: string;
 };
 
+function formatFrontmatterValue(key: string, value: unknown): string {
+  if (typeof value === "string") return value;
+  if (key === "decisions" && Array.isArray(value)) {
+    const keys = value.map((item, index) => {
+      if (item && typeof item === "object" && "key" in item && typeof item.key === "string") {
+        return item.key;
+      }
+      return `#${index + 1}`;
+    });
+    return `${value.length} items: ${keys.join(", ")}`;
+  }
+  return JSON.stringify(value);
+}
+
 /** Render a single collapsible frontmatter block for Markdown documents. */
 export function renderFrontmatterHtml(
   fm: Record<string, unknown> | undefined,
@@ -19,9 +33,7 @@ export function renderFrontmatterHtml(
   const rows = entries
     .map(
       ([k, v]) =>
-        `<span class="frontmatter-k">${esc(k)}</span><span class="frontmatter-v">${esc(
-          typeof v === "string" ? v : JSON.stringify(v),
-        )}</span>`,
+        `<span class="frontmatter-k">${esc(k)}</span><span class="frontmatter-v">${esc(formatFrontmatterValue(k, v))}</span>`,
     )
     .join("");
   return `<details class="frontmatter"><summary><span>${esc(

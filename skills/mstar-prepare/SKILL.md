@@ -37,4 +37,4 @@ A fresh implementer can trace the need through `## Goal Contract` → goal item 
 
 ## References
 - When retaining a trial → `mstar-conventions/references/artifact-storage-paths.md`; when host Plan mode is active → `mstar-host/references/plan-mode-bridge.md`.
-- When writing the contract → `mstar-artifacts/references/plan-quality-bar.md` item 1; when declaring verification surface/cadence → `mstar-phase-gates/references/verification.md`; for admission and hotfix eligibility → `mstar-phase-gates`.
+- When writing the contract → `mstar-artifacts/references/plan-quality-bar.md` item 1; when declaring verification surface/cadence → `mstar-phase-gates/references/verification.md`; for admission and hotfix eligibility → `mstar-phase-gates`. Authored Owner decisions → `references/decision-bundle.md`.

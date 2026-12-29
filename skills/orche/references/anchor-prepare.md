@@ -1,6 +1,6 @@
 # Anchor and prototype preparation (optional pre-handoff)
 
-`wish -> [anchor/prototype] -> handoff`: read-only `wish` yields an Owner-confirmed **Anchor Bundle** in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/{goal-contract.md, prototypes/}`; `handoff` targets `pm`/`pm-iteration`/`mgr`.
+`wish -> [anchor/prototype] -> handoff`: read-only `wish` yields an Owner-confirmed **Anchor Bundle** in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/{goal-contract.md, prototypes/}`; `handoff` targets `pm`/`pm-iteration`/`mgr`. Decisions → `mstar-prepare/references/decision-bundle.md`.
 
 ## When to trigger (heuristic recommendation)
 
@@ -26,7 +26,7 @@ Owner may run/skip. Method: `mstar-prepare`; craft: `mstar-roles/references/prot
 
 ## Feedback loop and mid-flight revision broadcast
 
-- **Pre-handoff loop (`p1 -> p2 -> confirmed pN`, capped at `p1 -> optional p2`):** preview/open decisions to Owner; feedback to same seat; keep decisions, bump `pN`, re-confirm before `handoff`. One fix round max; then Owner preview or advisory residuals, no `p3`/`p4`. Blocking: broken JS/scripts, blank canvas/render failure, missing core journey, external URLs/CDN/remote fonts, security/`SecurityError`. Cosmetic: untranslated labels, small overflow, missing non-core affordances (e.g. pop-out) are advisory only; no preview block/fix round.
+- **Pre-handoff loop (`p1 -> p2 -> confirmed pN`, capped at `p1 -> optional p2`):** preview decisions to Owner; same-seat feedback; keep decisions, bump `pN`, re-confirm before `handoff`. One fix round max; then Owner preview/advisory residuals, no `p3`/`p4`. Blocking: broken JS/scripts, blank canvas, missing core journey, external URLs/CDN/fonts, security/`SecurityError`. Cosmetic: untranslated labels, overflow, missing non-core affordances are advisory only.
 - **Mid-flight (`r1->r2` / `p1->p2`):** post-`handoff`, update bundle, bump `rN`/`pN`, broadcast pointers/delta to `pm`/`mgr`.
 - **Owner preview (default).** In an Owner-facing session (never short-lived subagent) with CLI reachable, proactively start `mstar-harness view serve --target <selector>` in the background; reuse an active listener only if reachable this session and its target/config includes the requested bundle and needed settings (target, bind, lang, read-only, trust-proxy allowlist), else start one. Use `--bind tailscale` on Tailscale `100.64.0.0/10`/remote (else loopback `127.0.0.1`), `--lang <zh|en>` matching Owner language; lead with the tokenized workbench URL, raw path second.
 - Stop the listener after Owner confirmation or close. Fall back to raw path only when CLI or port binding is unavailable (state why). Receipts via `mstar-harness view decisions` (`owner-decisions.md` append-only, no `store.db`).

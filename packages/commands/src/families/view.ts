@@ -188,13 +188,13 @@ function decideRefusalRecovery(code: string): string {
     case "view.invalid-action":
       return "Run mstar view decisions --pending to inspect the offered options for this decision.";
     case "view.unknown-supersedes":
-      return "Run mstar view decisions to read the latest active decisionId before superseding it.";
+      return "Run mstar view decisions --pending to read supersedesDecisionId for the pending decision, then rerun mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action> --supersedes <decisionId>.";
     case "view.unknown-bundle":
       return "Run mstar view list to list available bundles, then pass an exact bundle id or unique exact relPath.";
     case "view.decision-write-refused":
       return "Inspect the bundle owner-decisions.md target, then rerun mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action>.";
     default:
-      return "Run mstar view decisions --pending to verify the bundle and decision revision, then rerun mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action>.";
+      return "Run mstar view decisions --pending to verify the bundle, decision revision, and supersedesDecisionId, then rerun mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action> --supersedes <decisionId>.";
   }
 }
 

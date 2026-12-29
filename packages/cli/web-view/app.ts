@@ -43,6 +43,7 @@ import { LOCALE_STORAGE_KEY, dictionaries, formatCount, type Locale } from "./lo
 import { renderEmbedChrome, renderNavigationSeg } from "./navigation";
 import { renderMilestonesPanel } from "./milestones-panel";
 import { applyDecisionRefresh, parseViewLinkHref } from "./prototype";
+import { isCurrentRoundReceipt } from "./quick-notes";
 import { renderSidebar } from "./sidebar";
 import { renderDocumentCardHtml, renderMarkdownPane } from "./stage-doc";
 import {
@@ -52,6 +53,7 @@ import {
 } from "./stage-evidence";
 import { renderHistoryPane } from "./stage-history";
 import {
+  reconcileProtoSlotsAfterRefresh,
   renderProtoStage,
   renderSplitDocPane,
   syncProtoSlotsForPacket,
@@ -71,10 +73,13 @@ import {
   clearPins,
   computeSpotlightState,
   createDefaultIssueFilters,
+  currentBundleRevision,
+  currentBundleRevisions,
   filterPackets,
   filterPinsForPacket,
   filterVisiblePacketFiles,
   formatOrcheSummary,
+  isCurrentRoundPin,
   isFocusedTargetMode,
   isBundlePaneVisible,
   loadPins,
@@ -82,6 +87,7 @@ import {
   nextPendingDecision,
   parseDeeplinkLocation,
   pickArtifactFirstFile,
+  pruneStaleDecisionDrafts,
   reconcileViewRefresh,
   removePin,
   resolveDeeplinkPacket,
@@ -1138,20 +1144,22 @@ async function copyOrcheSummary(): Promise<void> {
   if (!pkt) return;
   const dict = t();
   const link = buildDeeplinkUrl(pkt, state.activeFileRel || null);
+  const bundleDecisions = state.decisions.filter((d) => d.bundleId === pkt.bundleId);
   const resolveCmds = state.receipts
-    .filter((r) => r.bundleId === pkt.bundleId && r.status === "active")
+    .filter((r) => isCurrentRoundReceipt(r, bundleDecisions))
     .map((r) => {
       const dec = state.decisions.find((d) => d.id === r.decisionId);
       return buildResolveMemoCommand(r, dec);
     })
     .filter((cmd): cmd is string => cmd !== null);
 
+  const currentRevisions = currentBundleRevisions(state.decisions, pkt.bundleId, pkt.targetRevision);
   const markdown = formatOrcheSummary({
     packet: pkt,
     link,
     decisions: state.decisions,
     receipts: state.receipts,
-    pins: filterPinsForPacket(state.pins, pkt),
+    pins: filterPinsForPacket(state.pins, pkt).filter((pin) => isCurrentRoundPin(pin, currentRevisions)),
     pinAnchors: state.pinAnchors,
     apiMode: state.apiMode,
     serverPending: state.serverPending,
@@ -1195,7 +1203,8 @@ async function copyDeeplink(): Promise<void> {
 
 async function refreshFromServer(): Promise<void> {
   if (!state.apiMode) return;
-  const pOutcome = await bootPackets();
+  const prevPacket = activePacket();
+  const pOutcome = await bootPackets({ refresh: true });
   if (pOutcome.kind === "api") {
     state.packets = pOutcome.packets;
     state.readOnly = pOutcome.readOnly;
@@ -1208,14 +1217,16 @@ async function refreshFromServer(): Promise<void> {
     renderAll();
     return;
   }
-  const dOutcome = await loadDecisions();
+  const dOutcome = await loadDecisions({ refresh: true });
   if (dOutcome.ok) {
+    const prevDecisions = state.decisions;
     state.serverPending = new Set(dOutcome.pending.map((d) => d.id));
     const refreshed = applyDecisionRefresh(
       { decisions: state.decisions, records: state.records },
       { all: dOutcome.all, records: dOutcome.records },
     );
     state.decisions = refreshed.decisions;
+    pruneStaleDecisionDrafts(state, prevDecisions, state.decisions);
     state.records = refreshed.records;
     rebuildReceipts(state.records);
     if (dOutcome.readOnly !== undefined) state.readOnly = dOutcome.readOnly;
@@ -1243,6 +1254,7 @@ async function refreshFromServer(): Promise<void> {
   state.activePacketId = next.activePacketId ?? state.packets[0]?.bundleId ?? "";
   state.activeFileRel = next.activeFileRel ?? "";
   state.pins = next.pins;
+  reconcileProtoSlotsAfterRefresh(state, prevPacket, activePacket());
   const survivingPinIds = new Set(state.pins.map((pin) => pin.id));
   for (const id of Array.from(state.pinAnchors.keys())) {
     if (!survivingPinIds.has(id)) state.pinAnchors.delete(id);
@@ -1337,10 +1349,13 @@ function savePinDraft(): void {
           slot: state.pinDraft.slot!,
         }
       : undefined;
+    const pkt = activePacket();
+    const revision = currentBundleRevision(state.decisions, pkt?.bundleId ?? "", pkt?.targetRevision);
     state.pins = addPin(sessionStore, {
       id,
       target: state.pinDraft.target,
       text,
+      ...(revision !== undefined ? { revision } : {}),
       ...(anchor ? { anchor } : {}),
     });
     if (anchor) {

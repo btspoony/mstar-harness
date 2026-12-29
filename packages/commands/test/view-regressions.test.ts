@@ -676,13 +676,52 @@ describe("R15: cross-revision re-approval supersedes the prior active receipt", 
     const records = field(secondBody, "records");
     if (!Array.isArray(records)) throw new Error("expected records");
     expect(records.length).toBe(2);
-    expect(records.map((record) => field(record, "receiptId"))).toEqual(["OD-001", "OD-002"]);
-    const durable = readOwnerDecisions(join(harnessDir, DEMO_DIR)).records;
-    expect(durable[0]).toMatchObject({ receiptId: "OD-001", action: "approve" });
-    expect(durable[1]).toMatchObject({ receiptId: "OD-002", supersedes: firstId });
-    expect(durable.map((record) => record.receiptId)).toEqual(["OD-001", "OD-002"]);
+      expect(records.map((record) => field(record, "receiptId"))).toEqual(["OD-001", "OD-002"]);
+      const durable = readOwnerDecisions(join(harnessDir, DEMO_DIR)).records;
+      expect(durable[0]).toMatchObject({ receiptId: "OD-001", action: "approve" });
+      expect(durable[1]).toMatchObject({ receiptId: "OD-002", supersedes: firstId });
+      expect(durable.map((record) => record.receiptId)).toEqual(["OD-001", "OD-002"]);
+    });
   });
-});
+
+  test("exposes supersedesDecisionId and priorRevision only when an earlier active receipt exists", async () => {
+    const harnessDir = makeHarness({ prototypes: false });
+    const contractPath = join(harnessDir, DEMO_DIR, "goal-contract.md");
+    writeFileSync(
+      contractPath,
+      readFileSync(contractPath, "utf8")
+        .replace("revision: r2", "revision: r1")
+        .replace("prototype_revision: p2", "prototype_revision: p1"),
+      "utf8",
+    );
+    writeFile(harnessDir, "notes/2026-12-23/demo/prototypes/p1.html", "<!doctype html><html><body><h1>Prototype p1</h1></body></html>\n");
+    const session = await openSession(harnessDir);
+
+    const firstPending = decisionsOf(await sessionRequest(session, { path: "/api/decisions?refresh=1" }));
+    const initialApprove = firstPending.find(
+      (decision) => field(decision, "decisionKey") === "approve" && field(decision, "targetRevision") === "r1+p1",
+    );
+    expect(initialApprove).toBeDefined();
+    expect(field(initialApprove, "supersedesDecisionId")).toBeUndefined();
+    expect(field(initialApprove, "priorRevision")).toBeUndefined();
+
+    const approved = await decide(session, "approve", "approve", { targetRevision: "r1+p1" });
+    expect(approved.status).toBe(200);
+    const firstId = field(receiptOf(approved), "decisionId");
+
+    writeFileSync(
+      contractPath,
+      readFileSync(contractPath, "utf8").replace("prototype_revision: p1", "prototype_revision: p2"),
+      "utf8",
+    );
+    writeFile(harnessDir, "notes/2026-12-23/demo/prototypes/p2.html", "<!doctype html><html><body><h1>Prototype p2</h1></body></html>\n");
+    const nextPending = decisionsOf(await sessionRequest(session, { path: "/api/decisions?refresh=1" }));
+    const revised = nextPending.find(
+      (decision) => field(decision, "decisionKey") === "approve" && field(decision, "targetRevision") === "r1+p2",
+    );
+    expect(field(revised, "supersedesDecisionId")).toBe(firstId);
+    expect(field(revised, "priorRevision")).toBe("r1+p1");
+  });
 
 describe("R18: supersession across an added revision token", () => {
   test("treats r1 as older than r1+p1 when approving after a prototype appears", async () => {
@@ -832,7 +871,21 @@ describe("R19: newer-revision approval requires explicit supersession", () => {
     const refused = await decide(session, "approve", "approve", { targetRevision: "r1+p2" });
     expect(refused.status).toBe(403);
     expect(field(field(bodyOf(refused), "refusal"), "code")).toBe("view.unknown-supersedes");
+    expect(String(field(field(bodyOf(refused), "refusal"), "recovery"))).toContain("--supersedes");
     expect(readOwnerDecisions(bundleDir).records).toEqual(before);
+
+    const pendingRes = await sessionRequest(session, { path: "/api/decisions?refresh=1" });
+    expect(pendingRes.status).toBe(200);
+    const pendingDecision = decisionsOf(pendingRes).find(
+      (decision) => field(decision, "decisionKey") === "approve" && field(decision, "targetRevision") === "r1+p2",
+    );
+    expect(field(pendingDecision, "supersedesDecisionId")).toBe(firstId);
+    expect(field(pendingDecision, "priorRevision")).toBe("r1+p1");
+    const allDecision = (field(JSON.parse(pendingRes.body), "allDecisions") as unknown[]).find(
+      (decision) => field(decision, "decisionKey") === "approve" && field(decision, "targetRevision") === "r1+p2",
+    );
+    expect(field(allDecision, "supersedesDecisionId")).toBe(firstId);
+    expect(field(allDecision, "priorRevision")).toBe("r1+p1");
 
     const accepted = await decide(session, "approve", "approve", { targetRevision: "r1+p2", supersedesDecisionId: firstId });
     expect(accepted.status).toBe(200);

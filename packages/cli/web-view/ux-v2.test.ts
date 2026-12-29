@@ -7,8 +7,11 @@ import { buildResolveMemoCommand, classifyDecisionActionTone } from "./decisions
 import { dictionaries } from "./locale";
 import {
   getProtoSlotMountCount,
+  reconcileProtoSlotsAfterRefresh,
   renderProtoStage,
   renderSplitDocPane,
+  renderStageTools,
+  resetProtoSlots,
   resolveProtoLayout,
   shouldReuseIframeSlot,
   syncProtoSlotsForPacket,
@@ -435,6 +438,168 @@ describe("persistent zero-reload prototype iframe slots", () => {
       expect(getProtoSlotMountCount("p2")).toBe(initialP2Mounts);
     });
   });
+
+  test("syncProtoSlotsForPacket keeps p2 on highest rank and p1 on previous instead of inverting new prototypes", () => {
+    const rel = (name: string) => `proto-rank/prototypes/${name}`;
+    const makePacket = (names: string[]): PacketItem => ({
+      root: "notes",
+      bundleId: "notes:proto-rank",
+      title: "Proto Rank",
+      relPath: "proto-rank",
+      pendingCount: 0,
+      files: names.map((name) => ({
+        relPath: rel(name),
+        kind: "prototype" as const,
+        revision: name.replace(".html", ""),
+        sandboxCapability: `cap-${name.replace(".html", "")}`,
+      })),
+    });
+
+    const p1Only = makePacket(["p1.html"]);
+    const state = makeAppState({ packets: [p1Only], activePacketId: p1Only.bundleId });
+    syncProtoSlotsForPacket(state, p1Only);
+    expect(state.slotP1Rel).toBeNull();
+    expect(state.slotP2Rel).toBe(rel("p1.html"));
+
+    const withP2 = makePacket(["p1.html", "p2.html"]);
+    syncProtoSlotsForPacket(state, withP2);
+    expect(state.slotP1Rel).toBe(rel("p1.html"));
+    expect(state.slotP2Rel).toBe(rel("p2.html"));
+    expect(state.activeProtoSlot).toBe("p2");
+
+    // Explicit prototype selection stays pinned; see packages/cli/web-view/stage-proto.ts syncProtoSlotsForPacket.
+    syncProtoSlotsForPacket(state, withP2, rel("p1.html"));
+    expect(state.slotP1Rel).toBe(rel("p1.html"));
+    expect(state.activeProtoSlot).toBe("p1");
+  });
+
+  test("reconcileProtoSlotsAfterRefresh advances to a new higher-rank prototype and preserves explicit selection otherwise", () => {
+    const rel = (name: string) => `proto-refresh/prototypes/${name}`;
+    const makePacket = (names: string[]): PacketItem => ({
+      root: "notes",
+      bundleId: "notes:proto-refresh",
+      title: "Proto Refresh",
+      relPath: "proto-refresh",
+      pendingCount: 0,
+      files: names.map((name) => ({
+        relPath: rel(name),
+        kind: "prototype" as const,
+        revision: name.replace(".html", ""),
+        sandboxCapability: `cap-r-${name.replace(".html", "")}`,
+      })),
+    });
+
+    const prev = makePacket(["p1.html", "p2.html"]);
+    const state = makeAppState({
+      packets: [prev],
+      activePacketId: prev.bundleId,
+      activeFileRel: rel("p2.html"),
+      stageView: "proto",
+    });
+    syncProtoSlotsForPacket(state, prev);
+    const next = makePacket(["p1.html", "p2.html", "p3.html"]);
+    reconcileProtoSlotsAfterRefresh(state, prev, next);
+    expect(state.activeFileRel).toBe(rel("p3.html"));
+    expect(state.slotP1Rel).toBe(rel("p2.html"));
+    expect(state.slotP2Rel).toBe(rel("p3.html"));
+    expect(state.activeProtoSlot).toBe("p2");
+
+    syncProtoSlotsForPacket(state, next, rel("p1.html"));
+    expect(state.activeProtoSlot).toBe("p1");
+    reconcileProtoSlotsAfterRefresh(state, next, next);
+    expect(state.activeProtoSlot).toBe("p1");
+    expect(state.slotP1Rel).toBe(rel("p1.html"));
+    expect(state.slotP2Rel).toBe(rel("p3.html"));
+  });
+
+  test("same prototype path reloads iframe src when mtimeMs changes and reuses iframe when mtimeMs is unchanged", () => {
+    resetProtoSlots();
+    const relP2 = "proto-mtime/prototypes/p2.html";
+    const makePacket = (mtimeMs: number): PacketItem => ({
+      root: "notes",
+      bundleId: "notes:proto-mtime",
+      title: "Proto Mtime",
+      relPath: "proto-mtime",
+      pendingCount: 0,
+      files: [
+        {
+          relPath: relP2,
+          kind: "prototype",
+          revision: "p2",
+          sandboxCapability: "cap-mtime",
+          mtimeMs,
+        },
+      ],
+    });
+
+    try {
+      withFakeDocument((get) => {
+        const packetV1 = makePacket(1000);
+        const state = makeAppState({ packets: [packetV1], activePacketId: packetV1.bundleId });
+        syncProtoSlotsForPacket(state, packetV1);
+        renderProtoStage(state, packetV1);
+        const iframe = get("box-p2").querySelector("iframe.proto-iframe");
+        expect(iframe).not.toBeNull();
+        const srcV1 = iframe!.src;
+        expect(srcV1.startsWith("/sandbox/cap-mtime/prototypes/p2.html")).toBe(true);
+        expect(srcV1).toContain("mtime=1000");
+        const mounts = getProtoSlotMountCount("p2");
+
+        const packetSame = makePacket(1000);
+        state.theme = "dark";
+        state.locale = "zh";
+        state.splitMode = "doc-proto";
+        renderProtoStage(state, packetSame);
+        expect(get("box-p2").querySelector("iframe.proto-iframe")).toBe(iframe);
+        expect(iframe!.src).toBe(srcV1);
+        expect(shouldReuseIframeSlot(srcV1, iframe!.src)).toBe(true);
+        expect(getProtoSlotMountCount("p2")).toBe(mounts);
+
+        const packetV2 = makePacket(2000);
+        renderProtoStage(state, packetV2);
+        expect(get("box-p2").querySelector("iframe.proto-iframe")).toBe(iframe);
+        expect(iframe!.src).not.toBe(srcV1);
+        expect(iframe!.src).toContain("mtime=2000");
+        expect(shouldReuseIframeSlot(srcV1, iframe!.src)).toBe(false);
+        expect(getProtoSlotMountCount("p2")).toBe(mounts);
+      });
+    } finally {
+      resetProtoSlots();
+    }
+  });
+
+  test("compare split button label uses current slot badges dynamically", () => {
+    const packet: PacketItem = {
+      root: "notes",
+      bundleId: "notes:compare-label",
+      title: "Compare Label",
+      relPath: "compare-label",
+      pendingCount: 0,
+      files: ["p1", "p2", "p4"].map((rev) => ({
+        relPath: `compare-label/prototypes/${rev}.html`,
+        kind: "prototype" as const,
+        revision: rev,
+        sandboxCapability: `cap-${rev}`,
+      })),
+    };
+    withFakeDocument((get) => {
+      const state = makeAppState({
+        packets: [packet],
+        activePacketId: packet.bundleId,
+        stageView: "proto",
+        slotP1Rel: packet.files[1]!.relPath,
+        slotP2Rel: packet.files[2]!.relPath,
+      });
+      renderStageTools(state, packet);
+      const labelOf = () =>
+        get("stage-tools").innerHTML.match(/data-split-mode="compare"[^>]*>([^<]*)<\/button>/)?.[1];
+      expect(labelOf()).toBe("p2 ↔ p4");
+
+      state.slotP1Rel = null;
+      renderStageTools(state, packet);
+      expect(labelOf()).toBe("p2 ↔ p4");
+    });
+  });
 });
 
 describe("honest 3-state semantics, inbox ordering, and orche summary", () => {
@@ -506,7 +671,75 @@ describe("honest 3-state semantics, inbox ordering, and orche summary", () => {
         true,
         new Set(v1Decisions.map((d) => d.id)),
       ),
-    ).toMatchObject({ state: "changes_requested", pending: 0, approved: 1, changesRequested: 1, total: 2 });
+      ).toMatchObject({ state: "changes_requested", pending: 0, approved: 1, changesRequested: 1, total: 2 });
+  });
+
+  test("computePacketDecisionStats does not lock zero-decision bundles on retired request-changes receipts", () => {
+    const retired: Receipt = {
+      id: "OD-RET",
+      recordId: "rec-ret",
+      decisionId: "notes:resolved::retired-key",
+      bundleId: "notes:resolved",
+      targetRevision: "r1+p1",
+      action: "request-changes",
+      note: "",
+      timestamp: "2026-12-29T00:00:00Z",
+      status: "active",
+    };
+    expect(
+      computePacketDecisionStats(
+        { bundleId: "notes:resolved", pendingCount: 0, approvedCount: 0, changesRequestedCount: 0 },
+        [],
+        [retired],
+        true,
+        new Set(),
+      ),
+    ).toMatchObject({ state: "none", pending: 0, changesRequested: 0, approved: 0 });
+  });
+
+  test("renderProtoStage omits prior-round pin markers while keeping current and unmarked legacy pins", () => {
+    const relP2 = "proto-rounds/prototypes/p2.html";
+    const packet: PacketItem = {
+      root: "notes",
+      bundleId: "notes:proto-rounds",
+      title: "Proto Rounds",
+      relPath: "proto-rounds",
+      pendingCount: 1,
+      files: [
+        { relPath: relP2, kind: "prototype", revision: "p2", sandboxCapability: "cap-rounds" },
+      ],
+    };
+    const decision: DecisionItem = {
+      ...makeDecisionItem(packet.bundleId, "choice"),
+      targetRevision: "r1+p2",
+    };
+    const pins = [
+      { id: "pin-cur", target: relP2, text: "current pin", revision: "r1+p2" },
+      { id: "pin-legacy", target: relP2, text: "legacy pin" },
+      { id: "pin-prior", target: relP2, text: "prior pin", revision: "r1+p1" },
+    ];
+
+    try {
+      withFakeDocument((get) => {
+        const state = makeAppState({
+          packets: [packet],
+          decisions: [decision],
+          activePacketId: packet.bundleId,
+          pins,
+          pinAnchors: new Map(
+            pins.map((pin) => [pin.id, { id: pin.id, xPct: 30, yPct: 40, slot: "p2" as const }]),
+          ),
+        });
+        syncProtoSlotsForPacket(state, packet);
+        renderProtoStage(state, packet);
+        const html = get("pins-p2").innerHTML;
+        expect(html).toContain('data-pin-marker="pin-cur"');
+        expect(html).toContain('data-pin-marker="pin-legacy"');
+        expect(html).not.toContain('data-pin-marker="pin-prior"');
+      });
+    } finally {
+      resetProtoSlots();
+    }
   });
 
   test("computeSpotlightState covers all 4 branches without green leaks", () => {

@@ -206,6 +206,7 @@ export type ReviewPin = {
   id: string;
   target: string;
   text: string;
+  revision?: string;
   anchor?: ReviewPinAnchor;
 };
 
@@ -234,6 +235,7 @@ export function loadPins(storage: KeyValueStorage): ReviewPin[] {
         typeof (pin as ReviewPin).id === "string" &&
         typeof (pin as ReviewPin).target === "string" &&
         typeof (pin as ReviewPin).text === "string" &&
+        ((pin as ReviewPin).revision === undefined || typeof (pin as ReviewPin).revision === "string") &&
         ((pin as ReviewPin).anchor === undefined || isValidPinAnchor((pin as ReviewPin).anchor)),
     );
   } catch {
@@ -272,6 +274,67 @@ export function filterPinsForPacket(
 
 export function clearPins(storage: KeyValueStorage): ReviewPin[] {
   return storePins(storage, []);
+}
+
+export function currentBundleRevisions(
+  decisions: readonly { bundleId: string; targetRevision: string }[] | undefined,
+  bundleId: string,
+  packetRevision?: string,
+): Set<string> {
+  const revisions = new Set(
+    (decisions ?? []).filter((d) => d.bundleId === bundleId).map((d) => d.targetRevision),
+  );
+  if (packetRevision) revisions.add(packetRevision);
+  return revisions;
+}
+
+export function currentBundleRevision(
+  decisions: readonly { bundleId: string; targetRevision: string }[],
+  bundleId: string,
+  packetRevision?: string,
+): string | undefined {
+  if (packetRevision) return packetRevision;
+  const counts = new Map<string, number>();
+  for (const d of decisions) {
+    if (d.bundleId !== bundleId) continue;
+    counts.set(d.targetRevision, (counts.get(d.targetRevision) ?? 0) + 1);
+  }
+  let best: string | undefined;
+  let bestCount = 0;
+  for (const [revision, count] of counts) {
+    if (count > bestCount) {
+      best = revision;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+export function isCurrentRoundPin(pin: ReviewPin, currentRevisions: ReadonlySet<string>): boolean {
+  return pin.revision === undefined || currentRevisions.has(pin.revision);
+}
+
+export function pruneStaleDecisionDrafts(
+  drafts: {
+    editing: Set<string>;
+    draftNote: Map<string, string>;
+    selectedOption: Map<string, string>;
+    selectedIntent: Map<string, string>;
+  },
+  prevDecisions: readonly { id: string; bundleId: string; decisionKey: string; targetRevision: string }[],
+  nextDecisions: readonly { id: string; bundleId: string; decisionKey: string; targetRevision: string }[],
+): void {
+  const nextById = new Map(nextDecisions.map((d) => [d.id, d]));
+  for (const prev of prevDecisions) {
+    const next =
+      nextById.get(prev.id) ??
+      nextDecisions.find((d) => d.bundleId === prev.bundleId && d.decisionKey === prev.decisionKey);
+    if (next && next.id === prev.id && next.targetRevision === prev.targetRevision) continue;
+    drafts.editing.delete(prev.id);
+    drafts.draftNote.delete(prev.id);
+    drafts.selectedOption.delete(prev.id);
+    drafts.selectedIntent.delete(prev.id);
+  }
 }
 
 export type ViewportPreset = {
@@ -900,11 +963,8 @@ export function computePacketDecisionStats(
     }
   } else {
     pending = packet.pendingCount ?? 0;
-    for (const r of bundleReceipts) {
-      const tone = classifyDecisionActionTone(r.action);
-      if (tone === "changes_requested") changesRequested += 1;
-      else if (tone === "approved") approved += 1;
-    }
+    approved = packet.approvedCount ?? 0;
+    changesRequested = packet.changesRequestedCount ?? 0;
   }
 
   if (!hasClientReceipts) {
@@ -1193,6 +1253,7 @@ export type FormatOrcheSummaryInput = {
     title: string;
     root: ViewRoot;
     relPath: string;
+    targetRevision?: string;
     evidence?: ViewEvidenceSummary;
   };
   link?: string;
@@ -1253,11 +1314,17 @@ export function formatOrcheSummary(input: FormatOrcheSummaryInput): string {
     }
   }
 
+  const currentRevisions = currentBundleRevisions(
+    input.decisions,
+    input.packet.bundleId,
+    input.packet.targetRevision,
+  );
+  const currentPins = input.pins.filter((pin) => isCurrentRoundPin(pin, currentRevisions));
   lines.push("", "## Pins");
-  if (input.pins.length === 0) {
+  if (currentPins.length === 0) {
     lines.push("- None");
   } else {
-    for (const pin of input.pins) {
+    for (const pin of currentPins) {
       const anchor = input.pinAnchors?.get(pin.id);
       const coord = anchor ? ` (${anchor.slot} @ ${Math.round(anchor.xPct)}%, ${Math.round(anchor.yPct)}%)` : "";
       lines.push(`- \`${pin.target}\`${coord}: ${pin.text}`);

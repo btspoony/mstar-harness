@@ -96,15 +96,52 @@ function appendNoFollow(path: string, content: string): void {
   }
 }
 
+const TERMINAL_AUTHORED_STATUS_RECORD: Record<string, true> = {
+  resolved: true,
+  decided: true,
+  closed: true,
+  archived: true,
+};
+
+function optionSlug(label: string, fallbackIndex: number): string {
+  const slug = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug.length > 0 ? slug : `option-${fallbackIndex + 1}`;
+}
+
 function optionsOf(raw: unknown): ViewDecisionOption[] {
   if (!Array.isArray(raw)) return [];
-  return raw
-    .filter((entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null)
-    .map((entry) => ({
-      id: String(entry.id ?? ""),
-      label: String(entry.label ?? entry.id ?? ""),
-      recommended: entry.recommended === true,
-    }));
+  const options: ViewDecisionOption[] = [];
+  const usedIds = new Set<string>();
+  raw.forEach((entry, index) => {
+    let id: string | undefined;
+    let label: string | undefined;
+    let recommended = false;
+    if (typeof entry === "string") {
+      label = nonEmptyString(entry);
+      if (label === undefined) return;
+    } else if (typeof entry === "object" && entry !== null) {
+      const record = entry as Record<string, unknown>;
+      label = nonEmptyString(record.label) ?? nonEmptyString(record.id);
+      if (label === undefined) return;
+      id = nonEmptyString(record.id);
+      recommended = record.recommended === true;
+    } else {
+      return;
+    }
+    let resolvedId = id ?? optionSlug(label, index);
+    if (usedIds.has(resolvedId)) {
+      let suffix = 2;
+      while (usedIds.has(`${resolvedId}-${suffix}`)) suffix += 1;
+      resolvedId = `${resolvedId}-${suffix}`;
+    }
+    usedIds.add(resolvedId);
+    options.push({ id: resolvedId, label, recommended });
+  });
+  return options;
 }
 
 function revisionOf(packet: ViewPacket): { contract: string; prototype: string } {
@@ -135,6 +172,11 @@ function targetRevisionFor(packet: ViewPacket): string {
   return prototype ? `${contract}+${prototype}` : contract;
 }
 
+/** Current target revision of a packet, independent of whether it has pending decisions. */
+export function packetTargetRevision(packet: ViewPacket): string {
+  return targetRevisionFor(packet);
+}
+
 function activeDecisions(packet: ViewPacket): OwnerDecisionRecord[] {
   return readOwnerDecisions(packet.bundleDir).active.filter((record) => record.bundleId === packet.bundleId);
 }
@@ -155,16 +197,24 @@ export function extractDecisions(packet: ViewPacket): ViewPendingDecision[] {
       const item = entry as Record<string, unknown>;
       const decisionKey = asString(item.key) ?? asString(item.id);
       if (!decisionKey) continue;
+      const status = nonEmptyString(item.status)?.toLowerCase();
+      if (status !== undefined && TERMINAL_AUTHORED_STATUS_RECORD[status]) continue;
       const authoredLock =
         asString(item.kind)?.toLowerCase() === "lock" || asString(item.type)?.toLowerCase() === "lock";
+      const options = authoredLock ? [] : optionsOf(item.options);
+      if (!authoredLock && options.length === 0) continue;
+      const itemRevision =
+        nonEmptyString(item.target_revision) ?? nonEmptyString(item.revision) ?? targetRevision;
+      const rationale = nonEmptyString(item.rationale);
       decisions.push({
         bundleId: packet.bundleId,
         decisionKey,
-        targetRevision,
+        targetRevision: itemRevision,
         kind: authoredLock ? "lock" : "choice",
         title: asString(item.title) ?? decisionKey,
         prompt: asString(item.prompt) ?? "",
-        options: authoredLock ? [] : optionsOf(item.options),
+        ...(rationale !== undefined ? { rationale } : {}),
+        options,
       });
     }
     const declared = asString(fm.prototype_revision);
