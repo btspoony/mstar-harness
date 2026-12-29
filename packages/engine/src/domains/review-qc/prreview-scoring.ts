@@ -356,7 +356,7 @@ const SENSITIVE_SURFACE_TOKENS: Readonly<Record<string, true>> = Object.freeze({
 });
 
 const TRUNCATED_SCOPE_HEAD_RE =
-  /^(?:\(\s*none\s*\)|none|n\/?a|nil|null|not\s+truncated|nothing(?:\s+(?:was\s+)?(?:truncated|skipped|unread))?|no\s+(?:truncated\s+(?:scopes?|files?)(?:\s+reported)?|(?:scopes?|files?)\s+(?:were\s+)?(?:truncated|skipped|unread)|truncation(?:\s+(?:occurred|reported|detected|in\s+this\s+review))?|(?:omitted|unscanned)\s+(?:scopes?|files?)|broad\s+cross-file\b[^/*;]*)|all\s+(?:changed\s+)?(?:files?|scopes?)\s+(?:were\s+)?(?:read|reviewed)(?:\s+in\s+full)?|full\s+diff\s+(?:was\s+)?(?:read|reviewed)|diff\s+fully\s+(?:read|reviewed))/i;
+  /^(?:\(\s*none\s*\)|none|n\/?a|nil|null|not\s+applicable|not\s+truncated|nothing(?:\s+(?:was\s+)?(?:truncated|skipped|unread))?|(?:no|zero)\s+(?:(?:truncated|omitted|unscanned)\s+(?:scopes?|files?)(?:\s+reported)?|(?:scopes?|files?)\s+(?:were\s+)?(?:truncated|skipped|unread|omitted|unscanned)|truncation(?:\s+(?:occurred|reported|detected|in\s+this\s+review))?)|no\s+broad\s+cross-file\s+dependency\s+tracing(?:\s+(?:performed|beyond\s+changed\s+files|across\s+repos))?|all\s+(?:changed\s+)?(?:files?|scopes?)\s+(?:were\s+)?(?:read|reviewed)(?:\s+in\s+full)?|full\s+diff\s+(?:was\s+)?(?:read|reviewed)|diff\s+fully\s+(?:read|reviewed))/i;
 
 const TRUNCATED_SCOPE_BENIGN_TAIL_RE =
   /^(?:\s*\(\s*full\s+diff\s+(?:read|reviewed)\s*\)|\s*[:;\u2014-]\s+(?:all\s+(?:changed\s+)?(?:files?|scopes?)\s+(?:were\s+)?(?:read|reviewed)(?:\s+in\s+full)?|full\s+diff\s+(?:was\s+)?(?:read|reviewed)|diff\s+fully\s+(?:read|reviewed)|no\s+(?:truncated\s+scopes?|truncation)))?[.!]*$/i;
