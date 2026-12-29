@@ -465,7 +465,7 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
     writeFile(
       repo,
       "src/app/UntrackedOverride.tsx",
-      'const buttonStyle = { height: 34 };\nconst parts = { button: { height: 38 }, photo: { height: 520 } };\nexport const Page = () => <div className="h-7.5" style={{ height: 30 }}><button style={buttonStyle} /><span style={parts.button} /></div>;\n',
+      'const buttonStyle = { height: 34 };\nconst compact = true;\nconst parts = { button: compact ? { height: 36 } : { height: 38 }, photo: { height: 520 } };\nexport const Page = () => <div className="h-7.5" style={{ height: 30 }}><button style={buttonStyle} /><span style={parts.button} /></div>;\n',
     );
     writeFile(repo, "src/app/inline.css", ".x {\nheight: 1.5rem;\n}\n");
     fs.symlinkSync(".", path.join(repo, "src/app/again"));
@@ -481,6 +481,7 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
     expect(cssOverrideMsg).toContain("inline.css:2");
     expect(violations.some((v) => v.message.includes("height: 30"))).toBe(true);
     expect(violations.some((v) => v.message.includes("height: 34"))).toBe(true);
+    expect(violations.some((v) => v.message.includes("height: 36"))).toBe(true);
     expect(violations.some((v) => v.message.includes("height: 38"))).toBe(true);
     expect(violations.some((v) => v.message.includes("height: 480"))).toBe(false);
     expect(violations.some((v) => v.message.includes("height: 520"))).toBe(false);

@@ -500,37 +500,31 @@ function escapeRe(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function topLevelPropertyBrace(text: string, openBrace: number, closeBrace: number, prop: string): number | null {
+function topLevelPropertyValueSpan(text: string, openBrace: number, closeBrace: number, prop: string): readonly [number, number] | null {
   let depth = 1;
   let i = openBrace + 1;
-  const keyRe = new RegExp(`^(?:["']?${escapeRe(prop)}["']?)\\s*:\\s*\\{`);
+  const keyRe = new RegExp(`^(?:["']?${escapeRe(prop)}["']?)\\s*:`);
   while (i < closeBrace && depth > 0) {
     const ch = text[i]!;
     if (ch === '"' || ch === "'" || ch === "`") {
       if (depth === 1) {
         const hit = keyRe.exec(text.slice(i, closeBrace));
-        if (hit !== null) return i + hit[0].length - 1;
-      }
-      const quote = ch;
-      i += 1;
-      while (i < closeBrace) {
-        if (text[i] === "\\" && i + 1 < closeBrace) {
-          i += 2;
-          continue;
+        if (hit !== null) {
+          const valStart = i + hit[0].length;
+          return [valStart, propertyValueEnd(text, valStart, closeBrace)];
         }
-        if (text[i] === quote) {
-          i += 1;
-          break;
-        }
-        i += 1;
       }
+      i = skipQuoted(text, i, closeBrace);
       continue;
     }
     if (depth === 1 && /[A-Za-z_$]/.test(ch)) {
       const prev = text[i - 1] ?? "";
       if (prev === "" || /[{,\s]/.test(prev)) {
         const hit = keyRe.exec(text.slice(i, closeBrace));
-        if (hit !== null) return i + hit[0].length - 1;
+        if (hit !== null) {
+          const valStart = i + hit[0].length;
+          return [valStart, propertyValueEnd(text, valStart, closeBrace)];
+        }
       }
     }
     if (ch === "{") depth += 1;
@@ -538,6 +532,45 @@ function topLevelPropertyBrace(text: string, openBrace: number, closeBrace: numb
     i += 1;
   }
   return null;
+}
+
+function skipQuoted(text: string, start: number, limit: number): number {
+  const quote = text[start]!;
+  let i = start + 1;
+  while (i < limit) {
+    if (text[i] === "\\" && i + 1 < limit) {
+      i += 2;
+      continue;
+    }
+    if (text[i] === quote) return i + 1;
+    i += 1;
+  }
+  return limit;
+}
+
+function propertyValueEnd(text: string, start: number, limit: number): number {
+  let braces = 0;
+  let parens = 0;
+  let brackets = 0;
+  let i = start;
+  while (i < limit) {
+    const ch = text[i]!;
+    if (ch === '"' || ch === "'" || ch === "`") {
+      i = skipQuoted(text, i, limit);
+      continue;
+    }
+    if (ch === "{") braces += 1;
+    else if (ch === "}") {
+      if (braces === 0 && parens === 0 && brackets === 0) return i;
+      braces = Math.max(0, braces - 1);
+    } else if (ch === "(") parens += 1;
+    else if (ch === ")") parens = Math.max(0, parens - 1);
+    else if (ch === "[") brackets += 1;
+    else if (ch === "]") brackets = Math.max(0, brackets - 1);
+    else if (ch === "," && braces === 0 && parens === 0 && brackets === 0) return i;
+    i += 1;
+  }
+  return limit;
 }
 
 function styleObjectSpans(text: string): Array<readonly [number, number]> {
@@ -561,8 +594,8 @@ function styleObjectSpans(text: string): Array<readonly [number, number]> {
       if (prop === undefined) {
         spans.push([openBrace, closeBrace]);
       } else {
-        const propBrace = topLevelPropertyBrace(text, openBrace, closeBrace, prop);
-        if (propBrace !== null) spans.push([propBrace, balancedBraceEnd(text, propBrace)]);
+        const valueSpan = topLevelPropertyValueSpan(text, openBrace, closeBrace, prop);
+        if (valueSpan !== null) spans.push(valueSpan);
       }
     }
   }
