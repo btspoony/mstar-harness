@@ -300,4 +300,51 @@ describe("checkCompassHealth", () => {
     expect(result.findings.some((entry) => entry.code === "compass.sync-commit-invalid")).toBe(true);
     expect(result.findings.some((entry) => entry.code === "compass.design-principles.autonomy-tiers-missing")).toBe(false);
   });
+
+  test("keeps distinct case-sensitive option ids separate while preserving unique case-insensitive fallback", () => {
+    const harness = tempDir("decision-case-distinct-");
+    const bundle = path.join(harness, "notes", "2026-12-30", "distinct-bundle");
+    mkdirSync(bundle, { recursive: true });
+    writeFileSync(path.join(bundle, "goal-contract.md"), [
+      "---",
+      "revision: r1",
+      "decisions:",
+      "  - key: dual-case",
+      "    options:",
+      "      - id: A",
+      "        label: Upper A",
+      "        recommended: true",
+      "      - id: a",
+      "        label: Lower a",
+      "---",
+      "",
+      "# Distinct Case Bundle",
+      "",
+    ].join("\n"));
+    writeFileSync(path.join(bundle, "owner-decisions.md"), [
+      "# Owner Decisions",
+      "",
+      receiptBlock({
+        decision_id: "dec-lower-override",
+        receipt_id: "OD-001",
+        bundle_id: "distinct-bundle",
+        decision_key: "dual-case",
+        target_revision: "r1",
+        action: "select",
+        selected_option: "a",
+        decided_at: "2026-12-30T01:00:00.000Z",
+      }),
+    ].join("\n"));
+
+    const result = scanDecisionOverrides(harness);
+    expect(result.decisionsScanned).toBe(1);
+    expect(result.decisionOverrides).toHaveLength(1);
+    expect(result.decisionOverrides[0]).toMatchObject({
+      receiptId: "OD-001",
+      decisionKey: "dual-case",
+      signals: ["override-recommended"],
+      recommendedOption: "A",
+      selectedOption: "a",
+    });
+  });
 });
