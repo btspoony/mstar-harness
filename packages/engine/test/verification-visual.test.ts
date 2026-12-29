@@ -191,6 +191,8 @@ describe("verify visual surface hard gates", () => {
     expect(compareHtml).not.toMatch(/https?:\/\//);
     expect(compareHtml).toContain(".compare.curtain");
     expect(compareHtml).toContain("classList.add('curtain')");
+    expect(compareHtml).toContain('id="mode-toggle"');
+    expect(compareHtml).toContain("classList.toggle('curtain')");
     const digest = readFileSync(join(harness, "evidence", "wf-vis", "digest.md"), "utf8");
     expect(digest).toContain("- visual_compare: visual-compare/index.html");
     expect(digest).toContain("verify.fixture-untracked");
