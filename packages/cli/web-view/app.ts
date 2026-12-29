@@ -1914,12 +1914,15 @@ function bindEvents(): void {
   document.addEventListener("compositionend", (event) => {
     const el = event.target as HTMLElement | null;
     if (el?.dataset?.evidScenarioSearch === undefined) return;
-    state.evidScenarioQuery = (el as HTMLInputElement).value;
+    const input = el as HTMLInputElement;
+    const caret = input.selectionStart;
+    state.evidScenarioQuery = input.value;
     renderStage();
     const next = document.querySelector<HTMLInputElement>("[data-evid-scenario-search]");
     if (next) {
       next.focus();
-      next.setSelectionRange(next.value.length, next.value.length);
+      const pos = caret ?? next.value.length;
+      next.setSelectionRange(pos, pos);
     }
   });
 

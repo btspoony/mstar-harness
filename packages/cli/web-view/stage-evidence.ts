@@ -411,7 +411,7 @@ export function renderReportPane(packet: PacketItem, file: ClientViewFile | unde
     iframe.hidden = true;
     if (missing) {
       missing.hidden = false;
-      missing.textContent = dictionaries[state.locale].missingObservation;
+      missing.textContent = dictionaries[state.locale].reportMissing;
     }
     return;
   }

@@ -763,7 +763,7 @@ describe("stage-evidence.ts Prototype baseline comparison", () => {
       expect(iframe.getAttribute("src")).toBeNull();
       expect(iframe.hidden).toBe(true);
       expect(missing.hidden).toBe(false);
-      expect(missing.textContent).toBe("No capture for this checkpoint");
+      expect(missing.textContent).toBe("This report file is no longer available.");
     });
   });
 
