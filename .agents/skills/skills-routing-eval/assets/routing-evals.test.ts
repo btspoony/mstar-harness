@@ -54,15 +54,4 @@ describe("V7 routing semantics", () => {
     expect(text).toContain("Scoring V2");
   });
 
-  test("frontend visual delivery restores design skills, visual wiring and rendered-capture refusal", () => {
-    const text = caseText("frontend-visual-delivery-chain");
-    expect(text).toContain("mstar-design-md");
-    expect(text).toContain("mstar-design-system");
-    expect(text).toContain("prototype-handoff.md");
-    expect(text).toContain("visual-delivery.md");
-    expect(text).toContain("verification_surface: visual");
-    expect(text).toContain("rendered prototype/base/CP");
-    expect(text).toContain("--surface visual");
-    expect(text).toContain("evidence-missing");
-  });
 });

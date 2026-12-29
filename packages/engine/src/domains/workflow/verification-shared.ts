@@ -104,6 +104,13 @@ export function resolveGitHeadSha(cwd: string): string {
   }
 }
 
+export function isGitTrackedFile(filePath: string): boolean {
+  const resolved = resolve(filePath);
+  if (!existsSync(resolved)) return false;
+  const out = gitOutput(dirname(resolved), ["ls-files", "--error-unmatch", "--", basename(resolved)]);
+  return out !== undefined && out.toString("utf8").trim() !== "";
+}
+
 export function resolveGitHeadShaOrNull(cwd: string): string | null {
   try {
     const out = gitOutput(cwd, ["rev-parse", "HEAD"]);

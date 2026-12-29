@@ -18,7 +18,7 @@ Use for any UI, frontend or visual change with a confirmed prototype `pN`, under
 ## Capture and pack before the verifier
 
 1. After implementation and BEFORE invoking `verifier`, run `mstar-verification` § `Execution` (`mstar-verification/references/execution/browser.md`).
-2. Capture real rendered screenshots at matching viewport, theme and state: prototype baseline `prototype/<attempt>/captures/<scenario>.png`, base `base/<attempt>/captures/<scenario>.png` (or `--base-status feature-absent --base-reason <why>` for greenfield), and product `cp-<k>/<attempt>/captures/<scenario>.png`.
+2. Capture real rendered screenshots at matching viewport, theme and state under `{HARNESS_DIR}/evidence/<workflow-id>[/<plan-id>]/`: prototype baseline `prototype/<attempt>/captures/<scenario>.png`, base `base/<attempt>/captures/<scenario>.png` (or `--base-status feature-absent --base-reason <why>` for greenfield), and product `cp-<k>/<attempt>/captures/<scenario>.png`.
 3. Run the fixture parity checks and record their counts.
 4. Pack the blind packet: `mstar verify packet --surface visual --prototype-file <abs> --prototype-revision <pN> --fixture-file <tracked-path> ...`; open `mstar view serve` for Owner visual comparison.
 5. Any prototype waiver or deviation needs an active Owner decision receipt in `owner-decisions.md` (`mstar view decide`); unattested deviation is `impl-drift` / `Prototype result: mismatch`.

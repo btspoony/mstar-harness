@@ -11,6 +11,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  readSync,
   realpathSync,
   statSync,
 } from "node:fs";
@@ -45,6 +46,7 @@ import {
   evidencePaths,
   extractLevel2SectionRaw,
   extractLevel2SectionVisible,
+  isGitTrackedFile,
   isPlaceholder,
   isSameOrInsideDir,
   redactVerificationSecrets,
@@ -319,17 +321,24 @@ export const VERIFICATION_SURFACES = ["visual", "behavioral", "none"] as const;
 export type VerificationSurface = (typeof VERIFICATION_SURFACES)[number];
 const CAPTURE_IMAGE_RE = /\.(?:png|jpe?g|webp)$/i;
 const PROTOTYPE_WAIVER_PATTERNS: ReadonlyArray<{ label: string; pattern: RegExp }> = [
-  { label: "waive", pattern: /\bwaive[ds]?\b/i },
-  { label: "waiver", pattern: /\bwaiver\b/i },
-  { label: "exempt", pattern: /\bexempt(?:ed|ion)?\b/i },
+  { label: "waive prototype", pattern: /\b(?:waive[ds]?|waiver|exempt(?:ed|ion)?)\b[^.;\n]{0,60}\bprototype\b/i },
+  { label: "prototype waiver", pattern: /\bprototype\b[^.;\n]{0,60}\b(?:waive[ds]?|waiver|exempt(?:ed|ion)?)\b/i },
   { label: "override prototype", pattern: /\boverride\s+(?:the\s+)?prototype\b/i },
   { label: "skip prototype", pattern: /\bskip\s+(?:the\s+)?prototype\b/i },
   { label: "deviate from prototype", pattern: /\bdeviate\s+from\s+(?:the\s+)?prototype\b/i },
   { label: "keep old skeleton", pattern: /\bkeep\s+(?:the\s+)?old\s+skeleton\b/i },
-  { label: "\u8C41\u514D", pattern: /\u8C41\u514D/ },
+  { label: "\u539F\u578B\u8C41\u514D", pattern: /\u539F\u578B[^\u3002\uff1b\n]{0,20}\u8C41\u514D|\u8C41\u514D[^\u3002\uff1b\n]{0,20}\u539F\u578B/ },
   { label: "\u8DF3\u8FC7\u539F\u578B", pattern: /\u8DF3\u8FC7\u539F\u578B/ },
   { label: "\u4FDD\u7559\u65E7\u9AA8\u67B6", pattern: /\u4FDD\u7559\u65E7\u9AA8\u67B6/ },
 ];
+const PROTOTYPE_WAIVER_NEGATION = /\b(?:no|without|not|never)\s+$/i;
+const WAIVER_ACTIONS: Record<string, true> = {
+  "owner-waive": true,
+  "owner-waiver": true,
+  "owner-waived": true,
+  waive: true,
+  waiver: true,
+};
 const FIXTURE_UNTRACKED_WARNING =
   "verify.fixture-untracked: visual verification has no tracked --fixture-file; mstar-design-system Rule 1/2 unverified.";
 const TRACKED_FIXTURE_MISSING_LINE = "- tracked_fixture: missing (mstar-design-system Rule 1/2 unverified)";
@@ -627,6 +636,13 @@ function resolveSurfaceUpdate(args: {
     }
     return args.requested;
   }
+  if (planConcrete !== null && existingConcrete !== null && planConcrete !== existingConcrete) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `Plan verification_surface ${planConcrete} conflicts with manifest verification_surface ${existingConcrete}.`,
+      { field: "surface", plan_surface: planConcrete, manifest_surface: existingConcrete },
+    );
+  }
   return planConcrete ?? existingConcrete ?? "unspecified";
 }
 
@@ -700,20 +716,93 @@ function validateFixtureFile(value: string | undefined, harnessRoot: string): st
       }
     }
   }
+  if (!isGitTrackedFile(resolved)) {
+    throw new VerificationError(
+      "verify.fixture-not-tracked",
+      `fixtureFile is not tracked by Git: ${resolved}. ${recovery}`,
+      { field: "fixtureFile", path: resolved },
+    );
+  }
   return resolved;
 }
 
-function captureImagesIn(dir: string): string[] {
-  if (!existsSync(dir)) return [];
+function fixtureFileIsUsable(filePath: string | null): boolean {
+  if (filePath === null) return false;
+  let fd: number | null = null;
   try {
-    if (!statSync(dir).isDirectory()) return [];
-    return readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isFile() && CAPTURE_IMAGE_RE.test(entry.name))
-      .map((entry) => join(dir, entry.name))
-      .sort();
+    if (!existsSync(filePath) || !statSync(filePath).isFile()) return false;
+    fd = openSync(filePath, "r");
   } catch {
-    return [];
+    return false;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+      }
+    }
   }
+  return isGitTrackedFile(filePath);
+}
+
+function isReadableImageFile(filePath: string): boolean {
+  let fd: number | null = null;
+  try {
+    const stats = statSync(filePath);
+    if (!stats.isFile() || stats.size < 4) return false;
+    fd = openSync(filePath, "r");
+    const buf = Buffer.alloc(12);
+    const read = readSync(fd, buf, 0, 12, 0);
+    if (read < 4) return false;
+    const png =
+      read >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a;
+    const jpeg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    const webp =
+      read >= 12 &&
+      buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buf.subarray(8, 12).toString("ascii") === "WEBP";
+    return png || jpeg || webp;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+      }
+    }
+  }
+}
+
+function captureImagesIn(dir: string): string[] {
+  const found: string[] = [];
+  const walk = (current: string): void => {
+    if (!existsSync(current)) return;
+    let entries;
+    try {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (entry.isFile() && CAPTURE_IMAGE_RE.test(entry.name) && isReadableImageFile(full)) found.push(full);
+    }
+  };
+  walk(dir);
+  return found.sort();
 }
 
 function collectCaptureImages(dirs: readonly string[]): string[] {
@@ -739,14 +828,27 @@ function cpCaptureDirs(evidenceRoot: string, safeCp: string, attemptId: string, 
 
 function detectPrototypeWaiverPhrase(text: string): string | null {
   for (const { label, pattern } of PROTOTYPE_WAIVER_PATTERNS) {
-    if (pattern.test(text)) return label;
+    const match = pattern.exec(text);
+    if (match === null) continue;
+    const prefix = text.slice(0, match.index);
+    if (PROTOTYPE_WAIVER_NEGATION.test(prefix)) continue;
+    return label;
   }
   return null;
 }
 
-type OwnerDecisionReceipt = { decisionId: string; receiptId: string; supersedes: string | null };
+type OwnerDecisionReceipt = {
+  decisionId: string;
+  receiptId: string;
+  supersedes: string | null;
+  action: string;
+  decisionKey: string;
+  targetRevision: string;
+  bundleId: string;
+  sourceFile: string;
+};
 
-function parseOwnerDecisionReceipts(content: string): OwnerDecisionReceipt[] {
+function parseOwnerDecisionReceipts(content: string, sourceFile: string): OwnerDecisionReceipt[] {
   const records: OwnerDecisionReceipt[] = [];
   for (const match of content.matchAll(/```yaml\n([\s\S]*?)\n```/g)) {
     const data: Record<string, string> = {};
@@ -768,6 +870,11 @@ function parseOwnerDecisionReceipts(content: string): OwnerDecisionReceipt[] {
         decisionId: data.decision_id,
         receiptId: data.receipt_id,
         supersedes: data.supersedes ?? null,
+        action: data.action ?? "",
+        decisionKey: data.decision_key ?? "",
+        targetRevision: data.target_revision ?? "",
+        bundleId: data.bundle_id ?? "",
+        sourceFile,
       });
     }
   }
@@ -799,14 +906,30 @@ function collectOwnerDecisionFiles(root: string): string[] {
   return found.sort();
 }
 
-function activeOwnerReceiptMatches(receiptQuery: string, records: readonly OwnerDecisionReceipt[]): boolean {
+function activeOwnerReceiptMatches(
+  receiptQuery: string,
+  records: readonly OwnerDecisionReceipt[],
+  prototypeRevision: string,
+  bundleCandidates: ReadonlySet<string>,
+): boolean {
   const superseded = new Set(
     records.map((record) => record.supersedes).filter((id): id is string => typeof id === "string" && id !== ""),
   );
-  return records.some(
-    (record) =>
-      !superseded.has(record.decisionId) && (record.receiptId === receiptQuery || record.decisionId === receiptQuery),
-  );
+  return records.some((record) => {
+    if (superseded.has(record.decisionId)) return false;
+    if (record.receiptId !== receiptQuery && record.decisionId !== receiptQuery) return false;
+    if (WAIVER_ACTIONS[record.action.trim().toLowerCase()] !== true) return false;
+    const target = record.targetRevision.trim();
+    if (target !== "" && target !== "N/A" && target !== prototypeRevision) return false;
+    if (receiptQuery.startsWith("dec-")) return true;
+    const bundle = record.bundleId.trim();
+    if (bundle === "") return false;
+    for (const candidate of bundleCandidates) {
+      if (candidate === "" || candidate === "ad-hoc") continue;
+      if (bundle === candidate || bundle.endsWith(`:${candidate}`) || bundle.includes(candidate)) return true;
+    }
+    return false;
+  });
 }
 
 function escapeHtml(value: string): string {
@@ -815,6 +938,10 @@ function escapeHtml(value: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function scriptJson(value: string | null): string {
+  return JSON.stringify(value).replace(/</g, "\\u003c");
 }
 
 function renderVisualCompareHtml(args: {
@@ -845,11 +972,10 @@ function renderVisualCompareHtml(args: {
     "<style>",
     "body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#fff;color:#111}",
     "header{margin-bottom:12px}.compare{display:grid;grid-template-columns:1fr 1fr;gap:12px}",
+    ".compare.curtain{grid-template-columns:1fr}.compare.curtain .pane{grid-area:1/1}.compare.curtain .pane h2{display:none}.compare.curtain #cp-pane{clip-path:inset(0 0 0 50%);z-index:1}",
     ".pane{position:relative;border:1px solid #ccc;overflow:hidden;min-height:240px}",
     ".pane h2{font-size:14px;margin:0;padding:6px 8px;background:#f4f4f4}",
     ".pane img{display:block;width:100%;height:auto}",
-    ".curtain-overlay{position:absolute;inset:0;overflow:hidden}",
-    ".curtain-overlay img{position:absolute;top:0;left:0}",
     ".controls{display:flex;gap:12px;align-items:center;margin:12px 0}",
     "table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:4px 8px;text-align:left;font-size:12px}",
     "</style>",
@@ -864,7 +990,7 @@ function renderVisualCompareHtml(args: {
     `<ul>${list("prototype", args.prototype)}${list("base", args.base)}${list("cp", args.cp)}</ul>`,
     `<table><thead><tr><th>Fixture</th><th>Value</th></tr></thead><tbody><tr><td>tracked_fixture</td><td>${fixtureRow}</td></tr></tbody></table>`,
     "<script>",
-    "(function(){var slider=document.getElementById('curtain');if(!slider)return;slider.addEventListener('input',function(){var pane=document.getElementById('cp-pane');if(pane)pane.style.clipPath='inset(0 0 0 '+(100-Number(slider.value))+'%)';});var btn=document.getElementById('base-toggle');var base=" + JSON.stringify(baseImg) + ";if(btn&&base){var showingBase=false;btn.addEventListener('click',function(){var img=document.getElementById('left-img');if(!img)return;showingBase=!showingBase;img.src=showingBase?base:" + JSON.stringify(left) + ";btn.textContent=showingBase?'Show Prototype':'Show Base';});}})();",
+    "(function(){var slider=document.getElementById('curtain');if(!slider)return;slider.addEventListener('input',function(){var compare=document.getElementById('compare');var pane=document.getElementById('cp-pane');if(compare)compare.classList.add('curtain');if(pane)pane.style.clipPath='inset(0 0 0 '+(100-Number(slider.value))+'%)';});var btn=document.getElementById('base-toggle');var base=" + scriptJson(baseImg) + ";if(btn&&base){var showingBase=false;btn.addEventListener('click',function(){var img=document.getElementById('left-img');if(!img)return;showingBase=!showingBase;img.src=showingBase?base:" + scriptJson(left) + ";btn.textContent=showingBase?'Show Prototype':'Show Base';});}})();",
     "</script>",
     "</body>",
     "</html>",
@@ -1206,7 +1332,9 @@ function renderDigest(manifest: VerificationManifest, lang: ProcessLanguage = "e
     `- prototype_file: ${manifest.prototype_file ?? "N/A"}`,
     `- fixture_file: ${manifest.fixture_file ?? "N/A"}`,
     ...(manifest.visual_compare !== null ? [`- visual_compare: ${manifest.visual_compare}`] : []),
-    ...(manifest.verification_surface === "visual" && manifest.prototype_file !== null && manifest.fixture_file === null
+    ...(manifest.verification_surface === "visual" &&
+    manifest.prototype_file !== null &&
+    !fixtureFileIsUsable(manifest.fixture_file)
       ? [`- warning: ${FIXTURE_UNTRACKED_WARNING}`]
       : []),
     `- goal_contract: ${goalContractSummary}`,
@@ -2107,11 +2235,6 @@ export function initVerification(input: InitVerificationInput): InitVerification
 
     if (existsSync(paths.manifestPath)) {
       const existing = readManifest(paths);
-      const effectiveSurface = resolveSurfaceUpdate({
-        existing: existing.verification_surface,
-        planSurface,
-        requested: requestedSurface,
-      });
       if (existing.plan_id !== safePlanId || existing.verification_cadence !== cadence) {
         throw new VerificationError(
           "verify.manifest-conflict",
@@ -2125,6 +2248,11 @@ export function initVerification(input: InitVerificationInput): InitVerification
           },
         );
       }
+      const effectiveSurface = resolveSurfaceUpdate({
+        existing: existing.verification_surface,
+        planSurface,
+        requested: requestedSurface,
+      });
       assertPrototypeRevisionMatches(
         input.workflowId,
         paths.manifestPath,
@@ -2305,9 +2433,13 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
             warnings: planWarnings,
           })
         : null;
+    const lockedPlanSurface =
+      lockedManifest !== null && lockedManifest.plan_path.trim() !== "" && existsSync(lockedManifest.plan_path)
+        ? extractCadenceAndSurface(parsePlanDocument(lockedManifest.plan_path).frontmatter).surface
+        : (planState?.surface ?? null);
     const effectiveSurface = resolveSurfaceUpdate({
       existing: lockedManifest?.verification_surface ?? null,
-      planSurface: planState?.surface ?? null,
+      planSurface: lockedPlanSurface,
       requested: requestedSurface,
     });
     const lockedSurface = effectiveSurface;
@@ -2362,7 +2494,6 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
         baseReason: initialBase.base_reason,
         now: new Date().toISOString(),
       });
-      writeManifestWorkspace(paths, manifest, lang);
       warnings.push(...planWarnings, "Auto-initialized verification workspace from plan document.");
     } else {
       const initialBase = resolveBaseState(null, validatedBase, isPaired);
@@ -2379,7 +2510,6 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
         cwd: process.cwd(),
         now: new Date().toISOString(),
       });
-      writeManifestWorkspace(paths, manifest, lang);
       warnings.push("Auto-initialized ad-hoc verification workspace.");
     }
 
@@ -2442,7 +2572,8 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     });
     const effectivePrototypeRevision = protoUpdate.prototypeRevision;
     const effectivePrototypeFile = protoUpdate.prototypeFile;
-    const effectiveFixtureFile = fixtureFile ?? manifest.fixture_file ?? null;
+    const storedFixtureUsable = manifest.fixture_file !== null && fixtureFileIsUsable(manifest.fixture_file);
+    const effectiveFixtureFile = fixtureFile ?? (storedFixtureUsable ? manifest.fixture_file : null);
     const nextBase = resolveBaseState(manifest, validatedBase, isPaired);
     if (
       manifestExisted &&
@@ -2502,7 +2633,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     if (effectiveSurface === "visual") {
       if (cpCaptures.length === 0) {
         const expectedDir = cpCaptureCandidates[0]!;
-        const recovery = `Capture rendered product screenshots into ${join(expectedDir, "<scenario>.png")} per mstar-verification/references/execution/browser.md, then retry mstar verify packet --workflow ${input.workflowId} --cp ${safeCp} --surface visual ...; OR pass --surface behavioral only for non-visual/pre-impl checks.`;
+        const recovery = `Capture rendered product screenshots into ${join(expectedDir, "<scenario>.png")} per mstar-verification/references/execution/browser.md, then retry mstar verify packet --workflow ${input.workflowId} --cp ${safeCp} --surface visual ...; for a non-visual/pre-impl check start a separate workspace or workflow with --surface behavioral.`;
         throw new VerificationError(
           "verify.visual-captures-missing",
           `Visual verification requires at least one rendered CP capture image (.png|.jpg|.jpeg|.webp) under ${expectedDir}. ${recovery}`,
@@ -2532,12 +2663,19 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
         ];
         const receipts = [...new Set(decisionFiles)].flatMap((file) => {
           try {
-            return parseOwnerDecisionReceipts(readFileSync(file, "utf8"));
+            return parseOwnerDecisionReceipts(readFileSync(file, "utf8"), file);
           } catch {
             return [];
           }
         });
-        const attested = (ownerWaiverReceipt ?? "") !== "" && activeOwnerReceiptMatches(ownerWaiverReceipt!, receipts);
+        const bundleCandidates = new Set<string>([
+          manifest.plan_id,
+          manifest.workflow_id,
+          ...decisionFiles.map((file) => basename(dirname(file))),
+        ]);
+        const attested =
+          (ownerWaiverReceipt ?? "") !== "" &&
+          activeOwnerReceiptMatches(ownerWaiverReceipt!, receipts, effectivePrototypeRevision, bundleCandidates);
         if (!attested) {
           const recovery =
             "Record an active Owner decision receipt via mstar view serve / mstar view decide (owner-decisions.md), then pass --owner-waiver-receipt <OD-NNN|dec-...> (optionally with --owner-decision-file <abs-path>), or remove the waiver claim from --in-slice.";
@@ -2598,6 +2736,9 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
       lines.push(obs.heading, "", obs.content.trimEnd(), "");
     }
 
+    if (!manifestExisted) {
+      writeManifestWorkspace(paths, manifest, lang);
+    }
     writeFileAtomic(packetPath, lines.join("\n"));
 
     if (
@@ -3487,7 +3628,11 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
     if (unpinnedCount > 0) {
       warnings.push(`${unpinnedCount} verification attempt(s) were recorded with unpinned cp_sha.`);
     }
-    if (manifest.verification_surface === "visual" && manifest.prototype_file !== null && manifest.fixture_file === null) {
+    if (
+      manifest.verification_surface === "visual" &&
+      manifest.prototype_file !== null &&
+      !fixtureFileIsUsable(manifest.fixture_file)
+    ) {
       warnings.push(FIXTURE_UNTRACKED_WARNING);
     }
   }

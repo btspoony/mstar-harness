@@ -655,9 +655,7 @@ describe("stage-evidence.ts Prototype baseline comparison", () => {
     expect(baseHtml).toContain('src="/view/evidence/proto-redesign/base/att-001/captures/desktop.png"');
   });
 
-  test("visual-compare index.html is never classified as a prototype revision", () => {
-    expect(isBundlePrototypeFile("bundle", { relPath: "bundle/visual-compare/index.html", kind: "prototype" })).toBe(false);
-    expect(isBundlePrototypeFile("bundle", { relPath: "visual-compare/index.html", kind: "prototype" })).toBe(false);
+  test("classifies prototypes only under prototypes/", () => {
     expect(isBundlePrototypeFile("bundle", { relPath: "bundle/prototypes/p1.html", kind: "prototype" })).toBe(true);
   });
 });

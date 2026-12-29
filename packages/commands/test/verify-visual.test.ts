@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -29,6 +30,17 @@ afterEach(() => {
 function writeText(filePath: string, content: string): string {
   mkdirSync(path.dirname(filePath), { recursive: true });
   writeFileSync(filePath, content, "utf8");
+  return filePath;
+}
+
+const PNG_1X1 = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
+
+function writePng(filePath: string): string {
+  mkdirSync(path.dirname(filePath), { recursive: true });
+  writeFileSync(filePath, PNG_1X1);
   return filePath;
 }
 
@@ -77,8 +89,8 @@ describe("verify visual surface command contract", () => {
     expect(refusalCode(missing)).toBe("verify.visual-captures-missing");
     expect(recoveryOf(missing)).toContain("--surface behavioral");
 
-    writeText(path.join(harness, "evidence", "wf-vis", "cp-1", "att-001", "captures", "cp.png"), "cp\n");
-    writeText(path.join(harness, "evidence", "wf-vis", "prototype", "att-001", "captures", "p1.png"), "prototype\n");
+    writePng(path.join(harness, "evidence", "wf-vis", "cp-1", "att-001", "captures", "cp.png"));
+    writePng(path.join(harness, "evidence", "wf-vis", "prototype", "att-001", "captures", "p1.png"));
 
     const untrackedFixture = writeText(path.join(harness, "fixture.json"), "{}\n");
     const badFixture = await executeCommand(
@@ -97,6 +109,8 @@ describe("verify visual surface command contract", () => {
     expect(recoveryOf(waiver)).toContain("--owner-waiver-receipt");
 
     const trackedFixture = writeText(path.join(root, "tracked-fixture.json"), '{"version":1}\n');
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    execFileSync("git", ["add", "tracked-fixture.json"], { cwd: root });
     const ok = await executeCommand(
       "verify.packet",
       { workflow: "wf-vis", cp: "CP1", observation: obs, baseStatus: "feature-absent", baseReason: "New UI", prototypeFile: proto, prototypeRevision: "p1", fixtureFile: trackedFixture, harness },

@@ -1,12 +1,12 @@
 # Browser evidence
 
-Read the current `ego-browser` skill and version-matched guide before browser tasks. Use the user's authorized tab or project-owned local context; another tab or environment needs authorization.
+Read the current `ego-browser` skill and version-matched guide first. Use the user's authorized tab or project-owned local context; another tab or environment needs authorization.
 
 ## Still of a display or interactive form
 
 1. Bind scenario to build/head, input, viewport, theme, and step.
 2. Drive the surface in `ego-browser`; keep it interactive rather than forcing a recorder.
-3. Capture to `{HARNESS_DIR}/evidence/<workflow-id>/{prototype,base,cp-<k>}/<attempt>/captures/<scenario-id>.png` (never `{SDD_DIR}/`); with `prototype_file` always capture prototype baseline, and pair Base/CP unless `base_status` is `feature-absent` (`--base-reason`) or `not-applicable`.
+3. Capture to `{HARNESS_DIR}/evidence/<workflow-id>[/<plan-id>]/{prototype,base,cp-<k>}/<attempt>/captures/<scenario-id>.png` (never `{SDD_DIR}/`); with `prototype_file` capture prototype baseline too, and pair Base/CP unless `base_status` is `feature-absent` (`--base-reason`) or `not-applicable`.
 4. Read back state; stills alone cannot prove persistence.
 
 Producer stills feed Evaluation sequentially; confirmed-prototype UI packs `--surface visual` with prototype/base/CP stills.
