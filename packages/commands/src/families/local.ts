@@ -418,8 +418,16 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; comp
     ".agents/skills/design-principles/SKILL.md",
     ".agents/skills/project-goals/SKILL.md",
   ] as const;
-  const compassExisted = compass
-    ? new Map(compassTargets.map((rel) => [rel, fs.existsSync(path.join(workspaceRootForCompass, rel))]))
+  const compassBefore = compass
+    ? new Map(
+        compassTargets.map((rel) => {
+          const full = path.join(workspaceRootForCompass, rel);
+          if (!fs.existsSync(full)) return [rel, "absent" as const];
+          const text = fs.readFileSync(full, "utf8");
+          const isUnpinned = /^---\r?\n(?:(?!^---(?:\r?\n|$))[\s\S])*?^sync_commit:\s*(?:"unpinned"|'unpinned'|unpinned)[ \t]*$/m.test(text);
+          return [rel, isUnpinned ? ("unpinned" as const) : ("pinned" as const)];
+        }),
+      )
     : null;
   const harnessDir = await scaffoldHarness(root, compass ? { compass: true } : {});
   const notesDir = resolveScaffoldDirs(root).notesDir;
@@ -459,13 +467,28 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; comp
     fs.writeFileSync(agentsPath, agentsTemplate, "utf8");
     created.push(".agents/AGENTS.md");
   } else skipped.push(".agents/AGENTS.md (already present)");
-  if (compassExisted !== null) {
+  const warnings: string[] = [];
+  if (compassBefore !== null) {
     for (const rel of compassTargets) {
-      if (compassExisted.get(rel)) skipped.push(`${rel} (already present)`);
-      else created.push(rel);
+      const prev = compassBefore.get(rel);
+      const full = path.join(workspaceRootForCompass, rel);
+      const text = fs.existsSync(full) ? fs.readFileSync(full, "utf8") : "";
+      const stillUnpinned = /^---\r?\n(?:(?!^---(?:\r?\n|$))[\s\S])*?^sync_commit:\s*(?:"unpinned"|'unpinned'|unpinned)[ \t]*$/m.test(text);
+      if (prev === "absent") created.push(rel);
+      else if (prev === "unpinned" && !stillUnpinned) created.push(`${rel} (pinned sync_commit)`);
+      else skipped.push(`${rel} (already present)`);
+      if (stillUnpinned) {
+        warnings.push(`${rel} has sync_commit: "unpinned" because this repository has no commit yet. Create your first commit, then rerun mstar harness init --compass (or pin sync_commit to git rev-parse HEAD) so mstar lint --type repo-skills passes.`);
+      }
     }
   }
-  return ok(commandId, { harnessDir, notesDir, created, skipped });
+  return ok(commandId, {
+    harnessDir,
+    notesDir,
+    created,
+    skipped,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  });
 }
 
 async function resolveHarnessPaths(commandId: string, input: { path?: string }, context: InvocationContext): Promise<CommandEnvelope> {

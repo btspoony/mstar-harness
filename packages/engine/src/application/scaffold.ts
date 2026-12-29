@@ -108,17 +108,20 @@ export type SeedRepoSkillResult = {
   created: boolean;
   overwritten: boolean;
   skipped: boolean;
+  pinned?: boolean;
   syncCommit: string;
 };
 
 export type SeedDesignSystemSkillResult = SeedRepoSkillResult;
+
+const UNPINNED_FRONTMATTER_RE = /^(---\r?\n(?:(?!^---(?:\r?\n|$))[\s\S])*?^sync_commit:\s*)(?:"unpinned"|'unpinned'|unpinned)([ \t]*(?:\r?\n(?:(?!^---(?:\r?\n|$))[\s\S])*?)?^---(?:\r?\n|$))/m;
 
 function seedRepoSkillFile(
   repoRoot: string,
   slug: string,
   render: (syncCommit: string) => string,
   symlinkRefusalCode: string,
-  options: { force?: boolean; syncCommit?: string } = {},
+  options: { force?: boolean; syncCommit?: string; pinUnpinned?: boolean } = {},
 ): SeedRepoSkillResult {
   const agentsRoot = join(repoRoot, ".agents");
   const skillsRoot = join(agentsRoot, "skills");
@@ -137,6 +140,14 @@ function seedRepoSkillFile(
   const existed = existsSync(target);
   const syncCommit = options.syncCommit ?? resolveSyncCommit(repoRoot);
   if (existed && options.force !== true) {
+    if (options.pinUnpinned === true && syncCommit !== "unpinned") {
+      const current = readFileSync(target, "utf8");
+      const next = current.replace(UNPINNED_FRONTMATTER_RE, `$1"${syncCommit}"$2`);
+      if (next !== current) {
+        writeFileSync(target, next, "utf8");
+        return { path: target, created: false, overwritten: false, skipped: false, pinned: true, syncCommit };
+      }
+    }
     return { path: target, created: false, overwritten: false, skipped: true, syncCommit };
   }
   mkdirSync(dir, { recursive: true });
@@ -210,7 +221,7 @@ export function seedDesignPrinciplesSkill(
     "design-principles",
     renderDesignPrinciplesSkill,
     "compass.init-skill.symlink-refused",
-    options,
+    { ...options, pinUnpinned: true },
   );
 }
 
@@ -263,7 +274,7 @@ export function seedProjectGoalsSkill(
     "project-goals",
     renderProjectGoalsSkill,
     "compass.init-skill.symlink-refused",
-    options,
+    { ...options, pinUnpinned: true },
   );
 }
 

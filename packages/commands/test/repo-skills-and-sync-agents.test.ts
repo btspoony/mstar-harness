@@ -530,4 +530,28 @@ describe("opt-in compass skills (harness.init --compass + repo-skills lint)", ()
     expect(symRes.exitCode).toBe(1);
     expect(symRes.code).toBe("compass.init-skill.symlink-refused");
   });
+
+  test("pre-first-commit --compass reports unpinned recovery and repairs only sync_commit on rerun after first commit", async () => {
+    const repo = makeTempRepo("mstar-compass-unpinned-");
+    const first = await executeCommand("harness.init", { path: repo, compass: true }, makeContext(repo));
+    expect(first.exitCode).toBe(0);
+    const warnings = (first.data as { warnings?: string[] }).warnings ?? [];
+    expect(warnings.length).toBe(2);
+    expect(warnings.every((w) => w.includes("unpinned") && w.includes("harness init --compass"))).toBe(true);
+
+    const dpPath = path.join(repo, ".agents/skills/design-principles/SKILL.md");
+    const customMarker = "\n## Custom Note\nKeep this line intact.\n";
+    fs.writeFileSync(dpPath, fs.readFileSync(dpPath, "utf8") + customMarker, "utf8");
+    const headSha = commitAll(repo, "first commit with unpinned compass");
+
+    const repair = await executeCommand("harness.init", { path: repo, compass: true }, makeContext(repo));
+    expect(repair.exitCode).toBe(0);
+    const repairData = repair.data as { created: string[]; warnings?: string[] };
+    expect(repairData.warnings).toBeUndefined();
+    expect(repairData.created.some((entry) => entry.includes("pinned sync_commit"))).toBe(true);
+
+    const repairedText = fs.readFileSync(dpPath, "utf8");
+    expect(repairedText).toContain(`sync_commit: "${headSha}"`);
+    expect(repairedText).toContain(customMarker.trim());
+  });
 });
