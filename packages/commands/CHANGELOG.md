@@ -6,6 +6,25 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.0.0-rc.7] - 2026-12-29
+
+### Changed
+
+- **Retire `STRATEGY.md` (clean cut)**: deleted `skills/mstar-knowledge/references/strategy-document.md`, removed its entry from `scripts/skill-budgets.manifest.json` (removal only), removed `lintStrategySections` and the `strategy` lint type from `@mstar-harness/engine` and `@mstar-harness/commands`, and updated active skill/doc pointers to `.agents/skills/{design-principles,project-goals}/SKILL.md`.
+- **Opt-in Project Decision OS compass skills (`T1`)**: added `renderDesignPrinciplesSkill` / `seedDesignPrinciplesSkill` and `renderProjectGoalsSkill` / `seedProjectGoalsSkill` (symlink-refusing, zero-CLI, `<= 1 page`) wired through opt-in `mstar harness init --compass` (plain `harness init` stays unchanged); extended `mstar lint --type repo-skills` to validate `design-principles` and `project-goals` with a non-blocking `repo-skills.compass-length-advisory` above 80 lines; dogfooded both skills in this repo and refreshed the root `AGENTS.md` marker block via `mstar harness sync-agents --apply`.
+- **Empirical 3-check framing**: updated `mstar-wish` and `mstar-prepare` Step 1 to consult `.agents/skills/{design-principles,project-goals}/SKILL.md` when present for principle tie-breakers, subsystem guardrails, and 1 cheapest read-only probe (deferred heavy `T2` eval runner).
+
+### Fixed
+
+- Fixed **MStar View Markdown TOC layout** by setting `flex-direction: row` on `.doc-wrap` and `.mode-pane.doc-wrap` so `#doc-toc` renders as a full-height right-hand rail beside `#doc-main` instead of stacking underneath it.
+- Scoped **TOC responsive hiding** to an unnamed `@container (max-width: 800px)` rule on `.doc-wrap` (reflecting actual reading width after sidebar and right dock) and added progressive indentation for `data-depth="5"` and `data-depth="6"`.
+- Fixed **right-dock receipt clipping** by allowing `.dcard-foot .status` lines to wrap cleanly inside the 340px dock (`min-width: 0; white-space: normal; overflow-wrap: anywhere`).
+- Marked explicit `?file=<path>` boot selections as file-selected so direct deep-links yield the bundle inspector and immediately show the requested Markdown pane.
+
+- Version alignment with harness **7.0.0-rc.7**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.0.0-rc.7**.
+
 ## [7.0.0-rc.6] - 2026-12-29
 
 ### Added

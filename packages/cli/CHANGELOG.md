@@ -6,6 +6,19 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.0.0-rc.7] - 2026-12-29
+
+### Fixed
+
+- Fixed **MStar View Markdown TOC layout** by setting `flex-direction: row` on `.doc-wrap` and `.mode-pane.doc-wrap` so `#doc-toc` renders as a full-height right-hand rail beside `#doc-main` instead of stacking underneath it.
+- Scoped **TOC responsive hiding** to an unnamed `@container (max-width: 800px)` rule on `.doc-wrap` (reflecting actual reading width after sidebar and right dock) and added progressive indentation for `data-depth="5"` and `data-depth="6"`.
+- Fixed **right-dock receipt clipping** by allowing `.dcard-foot .status` lines to wrap cleanly inside the 340px dock (`min-width: 0; white-space: normal; overflow-wrap: anywhere`).
+- Marked explicit `?file=<path>` boot selections as file-selected so direct deep-links yield the bundle inspector and immediately show the requested Markdown pane.
+
+- Version alignment with harness **7.0.0-rc.7**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.0.0-rc.7**.
+
 ## [7.0.0-rc.6] - 2026-12-29
 
 ### Added
