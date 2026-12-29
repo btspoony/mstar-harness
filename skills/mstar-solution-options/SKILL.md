@@ -7,11 +7,11 @@ description: "Use when preparing owner-facing implementation advice or reopening
 
 ## Load Order
 
-Lifecycle-independent (Layer 3 pure domain method). Standalone and task-selected: preparing or presenting owner-facing implementation advice loads this contract, including a single recommendation where no choice is asked. Asking the owner to choose depends on whether meaningful alternatives exist; it is not a prerequisite for loading. It requires no lifecycle topic, no phase-gate skill, no plan row and no store, and it is never an unconditional role preset.
+Lifecycle-independent (Layer 3 pure domain method). Standalone, task-selected: owner-facing advice loads this contract (even single-tier recommendations); asking to choose requires real alternatives. Needs no lifecycle skill, phase gate, plan row or store; never an unconditional preset.
 
 ## Workflow
 
-1. State the problem once, then write the tiers the problem actually has — one, two, or three — subject to Honest bounds, before asking anything.
+1. State the problem once, then write the tiers it actually has (1–3, subject to Honest bounds) before asking. With `.agents/skills/{design-principles,project-goals}/SKILL.md`, attach the 4-field card (`P#`, `project-goals`, live probe vs assumption, flip condition) & `L0/L1` check (`mstar-prepare/references/empirical-research.md`).
 2. Fill every tier's five fields; an inapplicable field is written `N/A — <reason>`.
 3. Write the recommendation on its own line, apart from the choice.
 4. With two or three meaningful tiers, ask the owner to choose a direction, never to approve a preselected tier.
@@ -31,7 +31,7 @@ Each tier names what it **includes**, what it **excludes**, its **impact** (beha
 
 ### Recommendation and choice
 
-A recommendation is expected and is written in its own line: which tier you would pick, and why. It never merges with the selection — `Recommendation: B` beside `Owner choice: pending` is a complete state, and the proposing role never chooses the tier itself. When the problem has one tier, the five fields and the recommendation are the whole answer and `Owner choice: N/A — no alternatives; recommendation is not authorization` is the record; the round does not proceed on the recommendation alone. The choice is a record, not a schema field or a new section: write the selected tier, its date, the problem it answers and the owner's rationale as applicable where the round lives. When no decision artifact exists — a direct conversation asking for advice — the record is that conversation: the answer states the chosen tier, its date and the problem, and later turns in it cite that answer instead of re-asking. Otherwise it goes into the artifact's existing text — the `Owner Choice` line of the `architect` Prepare & Plan output (`mstar-roles/references/architect.md`), or, in a main plan whose template has neither that line nor a decisions section, that same tier-and-date confirmation in its existing `Goal` or `Architecture` prose, or a citation of the confirmation already written there. It stands as `pending` until the owner names a tier; a role records the tier and date only after the owner supplies them, and no plan, store entry, section or approval state is created to hold a conversation-only record.
+A recommendation is expected on its own line (tier + why), separate from the selection — `Recommendation: B` beside `Owner choice: pending`; the proposer never chooses. For one tier, give five fields + recommendation and record `Owner choice: N/A — no alternatives; recommendation is not authorization` (never proceed on recommendation alone). Record a multi-tier choice (tier, date, problem, rationale) where the round lives: in the conversation if no artifact exists, else the artifact's existing text — `architect` `Owner Choice` line (`mstar-roles/references/architect.md`) or a main plan's `Goal`/`Architecture` prose. It stays `pending` until the owner names a tier; no extra plan, store entry or approval state is created for a conversation-only record.
 
 ### Settled directions and reopening
 

@@ -57,8 +57,8 @@ For each primary module / package identified in 1.1:
 
 Author two `<= 80`-line, zero-CLI skills directly under `.agents/skills/` (standalone; `mstar harness init --compass` is Phase 6 opt-in only, and placeholders must be replaced):
 
-- **`design-principles/SKILL.md`** (`kind: "design-principles"`): tie-breakers in priority order (**scope**, **tradeoff order**, **counter-example**).
-- **`project-goals/SKILL.md`** (`kind: "project-goals"`): mission, subsystem goals/guardrails/eval pointers, north stars.
+- **`design-principles/SKILL.md`** (`kind: "design-principles"`): tie-breakers (**scope**, **tradeoff order**, **counter-example**) + `## Autonomy Tiers & Revocation (L0 / L1)` (`L0` stops, opt-in `L1` + Decision Log, single-override revocation).
+- **`project-goals/SKILL.md`** (`kind: "project-goals"`): mission, subsystem table with `Status` (`baseline|tracking|healthy|drifting`) / `Baseline -> Target`, guardrails, eval pointers, north stars.
 
 Frontmatter: `name`, `description`, `sync_commit`, `kind`, `covered_paths`. Validate: `mstar lint --type repo-skills` (warns above `80` lines).
 

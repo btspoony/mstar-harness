@@ -1,7 +1,7 @@
 ---
 name: project-goals
 description: "Overall mission, per-subsystem measurable goals, guardrails, and evaluation pointers for Morning Star Harness."
-sync_commit: "67bd009e2a47d0b881307086f022b2ec5b5de62a"
+sync_commit: "f6328026d9052135f645d5e53da5908c141dbc29"
 kind: "project-goals"
 covered_paths:
   - "README.md"
@@ -17,15 +17,17 @@ Build a **reliable, low-ceremony, multi-host agent harness** where deterministic
 
 ## Subsystem Goals & Guardrails
 
-| Subsystem | Goal | Guardrail / Signal | Gate / Eval Pointer |
-| --- | --- | --- | --- |
-| **Engine (`packages/engine/`)** | Deterministic state authority, clean schemas, lossless historical reads | Pure core logic; closed contracts; explicit migrations; zero silent state drift | Engine tests, `typecheck`, `lint:engine-deps` |
-| **Commands & CLI (`packages/commands/`, `packages/cli/`)** | Shared, discoverable CLI/MCP surface with executable recovery | Every refusal names cause + supported recovery; `--help` reachability; build from source checkout | `lint:refusal-quality`, `lint:help-reachability`, `lint:gate-registry`, `cli:build` |
-| **Host Adapters (`opencode-v2/`, `dsh/`, `omp/`)** | Thin, consistent host bindings over shared semantics | Shared rules stay canonical; host-specific differences documented at the adapter | `lint:dsh-contract`, host contract tests |
-| **Skills & Docs (`skills/`, `docs/`, `README*`)** | Concise, high-signal, non-duplicated context across hosts | Single owner per rule; line ceilings respected; paired-doc parity; no leaked local artifacts | `validation:drift`, `validation:standalone`, `skill-budgets` |
-| **Design System (`design-system/`, `DESIGN.md`)** | Single accessible token authority across standalone & embedded UI | Zero literal colours outside `tokens.css`; contrast 4.5:1 / 3:1; unnamed `@container`; zero remote assets | `design-system:snapshot:check` |
-| **Testing & Calibration (`test/`, `scripts/skill-eval/`)** | Prove real consumer behavior without brittle pins | Black-box contract & hermetic E2E over mirror units; no pinned versions/bytes/hashes; negative controls | `lint:ascii-literals`, `lint:hash-gates`, `hermetic-e2e` |
-| **CI & Release (`.github/workflows/`, `scripts/`)** | Auditable, low-noise delivery and versioned releases | Required CI + review bot + merge-gate before merge; changelog fragment per change; no standalone exemption widening | `ci.yml`, `lint.yml`, `release.yml`, `plugin-scanner.yml` |
+`Status` uses `baseline | tracking | healthy | drifting`; `Target` stays directional until a real baseline is measured.
+
+| Subsystem | Status | Goal | Target | Guardrail / Signal | Gate / Eval Pointer |
+| --- | --- | --- | --- | --- | --- |
+| **Engine (`packages/engine/`)** | tracking | Deterministic state authority, clean schemas, lossless historical reads | Maintain closed contracts and zero silent state drift | Pure core logic; explicit migrations | Engine tests, `typecheck`, `lint:engine-deps` |
+| **Commands & CLI (`packages/commands/`, `packages/cli/`)** | tracking | Shared, discoverable CLI/MCP surface with executable recovery | Every refusal names cause + supported recovery | `--help` reachability; build from source checkout | `lint:refusal-quality`, `lint:help-reachability`, `lint:gate-registry`, `cli:build` |
+| **Host Adapters (`opencode-v2/`, `dsh/`, `omp/`)** | tracking | Thin, consistent host bindings over shared semantics | Shared rules stay canonical across hosts | Host-specific differences documented at the adapter | `lint:dsh-contract`, host contract tests |
+| **Skills & Docs (`skills/`, `docs/`, `README*`)** | tracking | Concise, high-signal, non-duplicated context across hosts | Stay within budgets with zero leaked local artifacts | Single owner per rule; paired-doc parity | `validation:drift`, `validation:standalone`, `skill-budgets` |
+| **Design System (`design-system/`, `DESIGN.md`)** | tracking | Single accessible token authority across standalone & embedded UI | Zero literal colours outside `tokens.css` | Contrast 4.5:1 / 3:1; unnamed `@container`; zero remote assets | `design-system:snapshot:check` |
+| **Testing & Calibration (`test/`, `scripts/skill-eval/`)** | baseline | Prove real consumer behavior without brittle pins | Replace proxy/mirror checks with calibrated contracts | No pinned versions/bytes/hashes; negative controls | `lint:ascii-literals`, `lint:hash-gates`, `hermetic-e2e` |
+| **CI & Release (`.github/workflows/`, `scripts/`)** | tracking | Auditable, low-noise delivery and versioned releases | Clean CI, bot review, and merge-gate on every PR | Changelog fragment per change; no standalone exemption widening | `ci.yml`, `lint.yml`, `release.yml`, `plugin-scanner.yml` |
 
 ## Cross-Cutting North Stars
 

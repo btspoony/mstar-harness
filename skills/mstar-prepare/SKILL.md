@@ -12,7 +12,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand; read `mstar-
 ## Workflow
 
 **Upstream Anchor Framing / Direct Contract (Steps 1–5 → Anchor Bundle `{NOTES_DIR}/YYYY-MM-DD/<slug>/{goal-contract.md, prototypes/}` or 1-page Goal Contract + Pre-impl Falsifiers + failing black-box tests; no run registration or SDD workspace required):**
-1. **Research.** Read request, corrections, specs, pitfalls (`corpus-discovery`, max 2) & prior trials (`why`). If `.agents/skills/{design-principles,project-goals}/SKILL.md` exist: note (1) principle conflict/tie-breaker, (2) subsystem metric/guardrail, (3) 1 cheapest read-only probe. Note applied/rejected/empty recall.
+1. **Research.** Read request, corrections, specs, pitfalls (`corpus-discovery`, max 2) & prior trials (`why`). With `.agents/skills/{design-principles,project-goals}/SKILL.md`, attach the 4-field card & `L0/L1` check (`references/empirical-research.md`); note recall.
 2. **Goal (`rN`).** Describe actor, costly moment, observable before/after, success signal and exclusions apart from mechanism (use `reframe` / `sharpen` when vocabulary is unclear, or `grill-me` for branches). Separate assumptions from owner statements; resolve gaps via `mstar-phase-gates` § A. Iteration §1.2 settles direction. Later comments refine scope but never silently drop the original request's core promises unless explicitly excluded.
 3. **Explore.** Contrast approaches, including removing a step or naming the constraint/trade-off. Owner decisions use `mstar-solution-options`; open experiences default to `prototyper`.
 4. **Prototype (`pN`).** Present the smallest trial exposing the decision, with key failure/recovery, scope, non-goals and trade-offs. An existing example serves if it shows the decision; cite source/revision. For UI changes, after Owner confirms `pN`, sync one-way prototype → fixture → `DESIGN.md` and declare visual surface, `prototype_revision`, `prototype_file` (`references/visual-delivery.md`).
@@ -37,4 +37,4 @@ A fresh implementer traces need through `## Goal Contract` → goal item → `##
 
 ## References
 - When retaining a trial → `mstar-conventions/references/artifact-storage-paths.md`; host Plan mode → `mstar-host/references/plan-mode-bridge.md`.
-- When writing contract → `mstar-artifacts/references/plan-quality-bar.md`; surface/cadence → `mstar-phase-gates/references/verification.md`; admission → `mstar-phase-gates`. Owner decisions → `references/decision-bundle.md`. UI/visual → `references/visual-delivery.md`, `mstar-design-system/references/prototype-handoff.md`, `mstar-design-md`.
+- When writing contract → `mstar-artifacts/references/plan-quality-bar.md`; probe/`L0`/`L1` → `references/empirical-research.md`; surface/cadence → `mstar-phase-gates/references/verification.md`; admission → `mstar-phase-gates`. Decisions → `references/decision-bundle.md`. UI → `references/visual-delivery.md`, `mstar-design-system/references/prototype-handoff.md`, `mstar-design-md`.
