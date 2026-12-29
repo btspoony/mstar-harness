@@ -30,7 +30,7 @@
     },
     {
       "id": "land",
-      "label": "集成 · 收尾"
+      "label": "集成 · Run Close Out"
     }
   ],
   "phases": [
@@ -49,7 +49,7 @@
     },
     {
       "id": "deliver",
-      "label": "多 PR 合并与收尾",
+      "label": "多 PR 合并与 Run Close Out",
       "fromCol": 4,
       "toCol": 5,
       "variant": "dashed"
@@ -146,7 +146,7 @@
       "col": 5,
       "type": "external",
       "label": "整链证明",
-      "sublabel": "对账收口 · Close Out"
+      "sublabel": "对账收口 · Run Close Out"
     }
   ],
   "edges": [
@@ -242,7 +242,7 @@
       "items": [
         "分层 PR 依序通过 CI 检查、线程清零与策略授权",
         "按栈序合并至当前基线提交，保持交付链路清晰",
-        "整链证明与 Close Out 确认全部结果落在目标分支"
+        "整链证明与 Run Close Out 确认全部结果落在目标分支"
       ]
     }
   ]

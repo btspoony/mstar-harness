@@ -2,7 +2,7 @@
 
 ## Scope
 
-This page describes the current contract for the covered refusal recovery surface: the engine-kernel registry, its typed producing contexts and admissible transitions, the command-layer spelling into executable argv or typed actions, the generated code-by-producing-context matrix, and the fail-closed coverage gates. It covers the covered inventory of cleanup guards, delivery violations and shared guards. The general envelope contract and full-surface `next[]` policy are in [agent-navigation.md](agent-navigation.md); operational risk tiers and gate metadata are in [command-risk-tiers.md](command-risk-tiers.md).
+This page describes the current contract for the covered refusal recovery surface: the engine-kernel registry, its typed producing contexts and admissible transitions, the command-layer spelling into executable argv or typed actions, the generated code-by-producing-context matrix, and the fail-closed coverage gates. It covers the covered inventory of cleanup guards, delivery violations, verification/review/store preconditions and shared guards. The general envelope contract and full-surface `next[]` policy are in [agent-navigation.md](agent-navigation.md); operational risk tiers and gate metadata are in [command-risk-tiers.md](command-risk-tiers.md).
 
 ## Current state
 
@@ -37,9 +37,8 @@ Rendering can branch on the refusal's own facts. `remote.retry-verb` publishes t
 
 | Kind | Shape | Use |
 | --- | --- | --- |
-| `engine` | `operation: "workflow-note-coverage"` plus workflow and optional file/harness | Re-read retained ledger coverage through an engine operation. |
-| `env` | `name`, `sourceArgv` | Publish a launcher environment value; `MSTAR_RUN_ORIGIN` is sourced from `mstar session origin --shell`. |
-| `terminal` | `reason`, optional `next` argv list | Structurally non-repairable or guidance-only causes with no honest local rerun. |
+| `env` | `name`, `sourceArgv` | Publish a launcher environment value. |
+| `terminal` | `reason`, optional `next` argv list | Structurally non-repairable or guidance-only causes with no honest local rerun (for example `retired-execution-command`, platform-unsupported delivery checks, unresolved merge threads, stale remote observations, missing collaboration authority, foreign cutover manifests). |
 
 Most `terminal` actions omit `next` and publish guidance rather than a fake rerun — for example platform-unsupported delivery checks, cleanup protective conditions, a stale remote observation, a missing collaboration authority, a foreign cutover manifest, unresolved merge threads and incomplete review-setup operands. The launch-directory terminal action carries a `next` argv. A terminal action with `next` becomes an envelope continuation; a terminal action without it publishes a terminal navigation record and no argv.
 
@@ -53,7 +52,7 @@ Each row creates a disposable fixture repository and store, reaches the producin
 
 ### Coverage gates and gate-registry join
 
-`scripts/lint-refusal-recovery.ts` is the fail-closed coverage gate over the declared surface. It derives covered codes from real producer sources rather than a manual list: `cleanup.refuse.*` literals in `packages/engine/src/domains/workflow/cleanup.ts` and `worktree.delivery.*` literals in `packages/engine/src/domains/workflow/delivery-check.ts`. A newly raised code that is not registered fails. For every registration it runs the kernel validation, resolves each step's argv or action with the per-step resolvers, rejects prose-only recoveries, parses every published `mstar` argv against the live grammar derived by `extractCliGrammar` and `argvFailure` in `scripts/lint-refusal-quality.ts`, and requires a matrix row that is not in `undrivenRows()`. Counts printed by the gate are derived from source and the registry, never pinned.
+`scripts/lint-refusal-recovery.ts` is the fail-closed coverage gate over the declared surface. It derives covered codes from real producer sources rather than a manual list: `cleanup.refuse.*` literals in `packages/engine/src/domains/run/cleanup.ts` and `worktree.delivery.*` literals in `packages/engine/src/domains/run/delivery-check.ts`. A newly raised code that is not registered fails. For every registration it runs the kernel validation, resolves each step's argv or action with the per-step resolvers, rejects prose-only recoveries, parses every published `mstar` argv against the live grammar derived by `extractCliGrammar` and `argvFailure` in `scripts/lint-refusal-quality.ts`, and requires a matrix row that is not in `undrivenRows()`. Counts printed by the gate are derived from source and the registry, never pinned.
 
 `scripts/lint-gate-registry.ts` adds the elevated-gate join. Before checking gates it runs the same kernel registry validation and `recoveryShapeFindings()`, which resolves each registered step through `recoveryArgvForStep`/`recoveryActionForStep`, allows only the four published programs, and validates every `mstar` argv against the live CLI grammar. Its main entry fails on any malformed registration, recovery shape defect, missing recovery registration, or broken test selector. `--missing` reports the distinct recovery ids elevated gates name that the registry does not register, grouped by code.
 
@@ -88,7 +87,7 @@ CI runs `bun run matrix:refusal-recovery`, `bun run lint:gate-registry`, and `bu
 
 ## Change obligations
 
-- A new covered refusal code adds its kernel registration with sources, producing context, intent and admissible contexts, plus its command-layer argv or typed action and a matrix driver; a code raised by a declared producer without registration fails the coverage gate.
+- A new covered refusal code adds its kernel registration with sources, producing context, intent and admissible contexts, plus its command-layer argv or typed action and a matrix driver; a code raised by a declared producer without registration fails the coverage gate. Retired execution commands resolve to the terminal `retired-execution-command` action with no argv.
 - A new recovery intent or step kind updates the kernel intent list, the transition table, the command-layer renderer, the generated matrix, and both gates in the same change.
 - A changed lifecycle transition or admissibility rule updates `recoveryOutcome`, the registry validation, the matrix rows and this page together.
 - A new shared code with multiple causes adds its `requires` markers and resolves only on the matching marker in the same change.

@@ -7,11 +7,14 @@ This guide covers the operator path from the 6-series line to 7.0. It lists the 
 | Item | Consequence | Section |
 | --- | --- | --- |
 | Legacy QC stack retired for Strict Review-Once | QC seat selection commands, exports, and role shells are removed. PR-bot repositories run zero local static review seats after writing; other repositories may run one optional `code-reviewer` round. `mstar init` moves recognized retired managed shells to `.bak` files; `mstar doctor` reports any remaining shell. | [Legacy QC stack retired for Strict Review-Once](#legacy-qc-stack-retired-for-strict-review-once) |
-| Pure method `core` skill tier by default | Default installs expose 13 core and companion skills. Orchestration and topic skills require `--level full` or package path reads. | [Pure method core skill tier by default](#pure-method-core-skill-tier-by-default) |
+| Pure method `core` skill tier by default | Default installs expose 15 core and companion skills (six method-core skills plus nine companions). Orchestration and topic skills require `--level full` or package path reads. | [Pure method core skill tier by default](#pure-method-core-skill-tier-by-default) |
 | CLI-first default with 0 MCP tools | Default `init`, `setup`, and host plugin packages expose no MCP tools. Opt in with `--with-mcp`. | [CLI-first default with 0 MCP tools and explicit opt-in](#cli-first-default-with-0-mcp-tools-and-explicit-opt-in) |
-| Direct Contract by default | Single-PR and single-write-track work runs without mandatory `store.db`, `plan run`, `sdd workspace`, or `pm-acceptance.md` ceremony. The Coordination Ledger activates only for multi-writer, stacked, or cross-session work. | [Direct Contract by default and the Coordination Ledger](#direct-contract-by-default-and-the-coordination-ledger) |
+| Direct Contract by default | Single-PR and single-write-track work runs without mandatory execution-store, plan-row, SDD-workspace, or acceptance-file ceremony. The Coordination Ledger activates only for multi-writer, stacked, or cross-session work. | [Direct Contract by default and the Coordination Ledger](#direct-contract-by-default-and-the-coordination-ledger) |
+| Execution `store.db` retired for file-native `mstar run` | The `plan`, `workflow`, `session`, `iteration`, `sdd`, and `persist` command families and the execution `store.db` stack are removed with no aliases. Runs are file-native ledgers under `{HARNESS_DIR}/runs/<run-id>/`. | [Execution store retired for file-native runs](#execution-store-retired-for-file-native-runs) |
+| Top-level `mstar planboard` and three-tier memory | `{HARNESS_DIR}/planboard.md` is managed by top-level `mstar planboard show\|add\|done\|prune`; dated notes and `collaboration.db` form the other two memory tiers. | [Top-level planboard and three-tier memory](#top-level-planboard-and-three-tier-memory) |
 | Decision bundle SSOT and cross-round Clean Cut | `goal-contract.md` frontmatter `decisions[]` owns authored Owner questions. Round N+1 requires cleaning terminal and abandoned items, bumping `revision`, and superseding prior receipts by canonical `decisionId`. | [Decision bundle SSOT and cross-round Clean Cut](#decision-bundle-ssot-and-cross-round-clean-cut) |
 | Scoring V2 single delivery score | Gate Card head and metadata print one `0–100` delivery score (`scoring-v2.0-beta.3`). Sufficiency caps limit the score to `85` or `80` instead of multiplying by confidence. | [Scoring V2 single delivery score](#scoring-v2-single-delivery-score) |
+| Frontend visual delivery chain restored | `mstar-design-md` and `mstar-design-system` return to the default `core` tier; `mstar verify` enforces visual captures, tracked fixtures, Owner waiver receipts, and offline `visual-compare/index.html`; `mstar view` renders `Prototype vs CP` comparisons. | [Frontend visual delivery chain restored](#frontend-visual-delivery-chain-restored) |
 | Retired `design-md` command | `mstar design-md validate` is removed with no alias; use `mstar lint --type design-md <dir>` instead. | [Retired design-md command](#retired-design-md-command) |
 
 ## Legacy QC stack retired for Strict Review-Once
@@ -47,10 +50,10 @@ Preserve your own recovery copies before upgrading. There is no automatic rollba
 
 Default skill exposure (`--level core`) is the pure method tier plus companion skills:
 
-- `CORE_ENTRY_SKILLS`: `mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, and `drt` (4 skills).
+- `CORE_ENTRY_SKILLS`: `mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `mstar-design-md`, `mstar-design-system`, and `drt` (6 skills).
 - `COMPANION_SKILLS`: `bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, and `why` (9 skills).
 
-Together these 13 skills form the default `core` tier. `orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`, and the remaining `mstar-*` topic skills ship only at `--level full`, though a host or script can still read them from the installed package by path.
+Together these 15 skills form the default `core` tier. `orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`, and the remaining `mstar-*` topic skills ship only at `--level full`, though a host or script can still read them from the installed package by path.
 
 Hosts expose the `full` tier differently:
 
@@ -83,9 +86,9 @@ mstar init --target <host> --with-mcp --mcp-profile full
 
 `mstar mcp` remains directly usable from a shell or a manual host launcher:
 
-- Default profile `runtime` publishes five folded tools: `mstar_status`, `mstar_plan`, `mstar_verify`, `mstar_view`, and `mstar_schema` (23 command ids). Start it with `mstar mcp` or `mstar mcp --profile runtime`.
+- Default profile `runtime` publishes six folded tools: `mstar_status`, `mstar_run`, `mstar_planboard`, `mstar_verify`, `mstar_view`, and `mstar_schema` (covering `status`, `run`, `planboard`, `verify`, `view`, and `schema` command ids). Start it with `mstar mcp` or `mstar mcp --profile runtime`.
 - `--profile full` adds the other MCP-published families and maintenance actions (`mstar mcp --profile full`).
-- CLI-only `store.*` commands stay off MCP on both profiles. Run them from a shell.
+- CLI-only `store.*`, `view.decide`, and `skill-draft.*` commands stay off MCP on both profiles. Run them from a shell.
 
 `mstar doctor --target <host>` checks default 0-MCP installs and names `mstar init --target <host> --with-mcp` as the recovery when MCP is expected.
 
@@ -103,7 +106,7 @@ Direct Contract is the default for single-PR and single-write-track work. Its se
 4. Run one bounded read-only `verifier` pass on the host or session default model.
 5. Finish with Review-Once as described in [Strict Review-Once](#review-lenses-and-strict-review-once).
 
-Direct Contract requires zero mandatory `store.db`, `plan run`, `sdd workspace`, or `pm-acceptance.md` ceremony. Locking verification on the same model never skips the `verifier` pass.
+Direct Contract requires zero mandatory execution-store, plan-row, SDD-workspace, or acceptance-file ceremony. Locking verification on the same model never skips the `verifier` pass.
 
 The Coordination Ledger activates only when you have two or more writers (`N >= 2`), stacked iterations, or cross-session recovery. It owns writer ownership, interfaces, merge order, Steering Memos, and checkpoints for those cases.
 
@@ -176,17 +179,101 @@ When several caps are active at once, the lowest ceiling applies. `DeliveryScore
 
 The collapsed `Score breakdown` section keeps the 4-dimension table and the confidence and calibration notes. It adds one line, `Delivery score cap: <ceiling> (see confidence limits).`, only when caps are active on a capped score version.
 
+## Execution store retired for file-native runs
+
+The execution-state `store.db` stack is removed with no compatibility shim or alias. Execution state is now file-native under the resolved runs root `{RUNS_DIR}` (default `{HARNESS_DIR}/runs/`, overridable by `.mstarc` `[config] runs_dir`), one directory per run at `{RUNS_DIR}/<run-id>/`:
+
+- `ledger.json` — machine-readable run id, base, target, mode (`single` | `multi` | `stack`), optional linked plan id, track list (worktree, branch, owned paths, predecessors, status, PR, head, landing proof) and archive record.
+- `ledger.md` — generated human-readable summary; never hand-edit it.
+- `merge.lock` — short-lived `O_EXCL` lock (`{pid, trackId, acquiredAt, host}`) held while `mstar run land` or `mstar run archive` writes.
+
+Five top-level verbs replace the retired families:
+
+| Verb | Purpose |
+| --- | --- |
+| `mstar run init` | Create a run ledger (`--id`, `--base`, `--target`, `--mode`, optional `--plan`). |
+| `mstar run track` | Add or update a track; mechanically refuses overlapping `worktree`, `branch`, or owned paths with `run.ownership-conflict`. |
+| `mstar run status` | One-command cold resume: aggregates the ledger, live Git state, open `mstar verify` Steering Memos, and pending `mstar view` decisions. |
+| `mstar run land` | Acquire `merge.lock`, enforce stacked predecessor order (`run.stack-order-violation`), prove the track landed in Git through `proveLandedDelivery` (ordinary merge, ancestry, squash tree equality, or accepted-snapshot path content), and record the landed SHA. |
+| `mstar run archive` | Mark the run terminal (`--outcome completed\|stopped\|failed`, `--reason`); refuses an active live lock with `run.merge-lock-active`. |
+
+Stale-lock recovery is explicit: `--force-stale-lock` recovers a dead holder and still refuses a live same-host holder (`run.merge-lock-live`). Direct Contract single-track work never creates `runs/`.
+
+### Removed surfaces and replacements
+
+| Removed | Replacement |
+| --- | --- |
+| CLI families `plan`, `workflow`, `session`, `iteration` (including `iteration.planboard`), `sdd`, `persist` | Unknown commands (exit `2`, `command.invalid-input`). Use `mstar run`, top-level `mstar planboard`, `mstar verify`, `mstar issue`, and `mstar milestone`. |
+| `{WORKFLOW_DIR}` / `workflows/` | `{RUNS_DIR}` / `runs/`. |
+| `mstar verify --workflow <id>` | `mstar verify --run <id>` (every verify verb that carries the run selector). |
+| MCP `mstar_plan` tool | `mstar_run`; runtime profile also publishes `mstar_planboard`. |
+| `@mstar-harness/engine/workflow` subpath export | `@mstar-harness/engine/run`. |
+| `mstar_coordinator` / `mstar_plan_bind` / `mstar_execution_clear` host tools | Removed; host plugins and hooks use stateless gates (`evaluateHostWriteGate`) and host-local file state under `{HARNESS_DIR}/evidence/`. |
+| Cross-authority 2PC (`cross-authority-move`, `collaboration-operations`, `store composite-abandon`, `issue move`) and pre-5.0 combined-store cutover branches | Removed. `collaboration.db` keeps `local`/`mirror`/`remote` modes, issues, milestones, and GitHub/Linear `issue-sync`; `issue-sync`, `issue`, `milestone`, `store upgrade`, `store backup`, and `store collaboration adopt|restore|bind|show|withdraw|remote` remain. |
+
+### Recovery and what is preserved
+
+- **Collaboration data is retained.** `collaboration.db` is untouched by the retirement; no migration step is needed for issues, milestones, or provider bindings. Take a verified collaboration backup with `mstar store backup --out <abs-manifest>` before upgrading.
+- **Execution state is disposable and is not migrated.** Finish in-flight work on the 6-series CLI or restart it under file-native `mstar run`; a leftover earlier-line `{HARNESS_DIR}/store.db` is never read by 7.0 (host write gates refuse direct writes to it). Move it aside once you no longer need it as history.
+- **Refusals name the way out.** A retired invocation fails as an unknown command; `mstar --help` lists the surviving families, and `mstar schema --family <name>` prints each family's current actions.
+
+## Top-level planboard and three-tier memory
+
+`{HARNESS_DIR}/planboard.md` is managed by a top-level command family with no execution-store dependency:
+
+| Verb | Purpose |
+| --- | --- |
+| `mstar planboard show` | Read the board and report pointers and drift (`malformed`, `stale`, `missing`, `overdue`, `unverified`). Writes nothing and exits `0` for every finding class. |
+| `mstar planboard add` | Add one captured issue pointer (`--issue <id>`) or candidate (`? <text>`), creating the board with a default `review_after` when absent; `--evidence` is optional. |
+| `mstar planboard done` | Remove one entry by line number, issue id, or unique substring; refuses an ambiguous selector and lists matching lines. |
+| `mstar planboard prune` | Remove stale (`closed`/`resolved`/`waived`/`duplicate`/`superseded`) and missing captured entries in one shot (`--dry-run` reports only). |
+
+The three memory tiers are distinct homes:
+
+1. **Short-term working memory** — `{HARNESS_DIR}/planboard.md` answers "what should I do right now?"; add and clear entries as you work.
+2. **Long-term dated notes** — `{NOTES_DIR}/YYYY-MM-DD/<slug>.md` holds research, drafts, and daily notes; it is not the single to-do entry.
+3. **Structured collaboration** — `collaboration.db` owns repository Issues and Milestones plus GitHub/Linear sync.
+
+The retired `iteration planboard` subcommand has no alias; use `mstar planboard`. `## Captured` pointers are checked strictly against `collaboration.db` (or the remote observation snapshot); `## Candidates` notes may omit evidence.
+
+## Frontend visual delivery chain restored
+
+The frontend visual delivery chain returns to the default install and gains hard verification gates:
+
+- **Default `core` tier is 15 skills:** `mstar-design-md` and `mstar-design-system` return to `CORE_ENTRY_SKILLS` alongside `mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, and `drt`, plus the nine companion skills.
+- **Verification flags:** `verify init` and `verify packet` accept `--surface <visual|behavioral|none>`; `verify init`, `verify packet`, and `verify record` accept `--fixture-file <abs-path>`; `verify packet` also accepts `--owner-waiver-receipt <OD-NNN|dec-...>` (with optional `--owner-decision-file`). Under the visual surface with a confirmed prototype, both prototype and CP renders are required (`verify.visual-captures-missing`); a fixture must be readable and tracked (`git ls-files`; a newly staged file passes; else `verify.fixture-not-tracked`); an in-slice prototype waiver needs an active Owner decision receipt (`verify.prototype-waiver-unattested`).
+- **Blind packets** carry deterministic `## Visual Captures` sections and a self-contained offline `visual-compare/index.html` comparison bundle.
+- **`mstar view`** renders native `Prototype vs CP` side-by-side and curtain comparisons with EN/ZH labels.
+
+## `mstar view` visual-compare fixes
+
+- Evidence comparison is contained (`.ev-stage` overflow guard, `min-width: 0` containers, wrapping path chip) and replaces the flat button strip with a compact searchable, grouped scenario selector.
+- Initial selection prefers `Prototype vs CP` pairs with the latest captured CP, and the title reflects the actual pair (`Prototype vs CP` or `Base vs CP`).
+- `visual-compare/index.html` (root and `cp-N/<attempt>/`) is indexed as a non-prototype `report` file, served through a packet-scoped sandbox capability in a contained iframe, and never enters prototype slots; `mstar view serve --file` can preview it.
+- Sidebar and right-dock content stays contained at 1440×900 and 1280×800.
+
+## Skill corpus slimming and clean cut
+
+- 27 runtime skills were slimmed and cleaned to the file-native surface (`mstar run`, top-level `mstar planboard`, `mstar verify --run`, `{RUNS_DIR}` ledgers, and the three-tier memory architecture).
+- `mstar-artifacts` deleted `workflow-close.md`, `plan-management.md`, and `plan-workflow-lifecycle-contract.md`, replaced `status-and-residuals.md` with `severity-and-findings.md`, and merged close-out into `plan-files-and-reports.md`.
+- `mstar-sdd` is three files, and `mstar-iteration` is roughly half its former size; `mstar-use-cli` and `mstar-conventions` were rewritten around the current surface.
+- Browser verification prefers `ego-browser`; when falling back to `agent-browser` or headless Chromium, every session must be closed before exit so no orphaned browser process remains.
+- PR review triage is Goal-Contract-first: fix real bugs, and decline and resolve threads that demand retired shims, aliases, or `store.db` fallbacks.
+
 ## Verification and rollback
 
 After updating the CLI and host plugins, restart or reload each host and verify the install:
 
 ```bash
 mstar doctor --target <host>
+mstar run status --run <id>
+mstar planboard show
 mstar view decisions --pending --bundle <id>
 ```
 
 - Run `mstar init --target <host> --level full` if you want the `full` skill tier (see the host table in [Pure method core skill tier by default](#pure-method-core-skill-tier-by-default) for how each host applies it).
 - Run `mstar init --target <host> --with-mcp` if you want MCP wiring, then rerun `mstar doctor --target <host>` to confirm the reported state.
 - Run `mstar view decisions --pending --bundle <id>` before mirroring Owner questions in chat or passing a `--supersedes` id.
+- Run `mstar planboard show` and `mstar status snapshot` to confirm the file-native surface is readable; `mstar verify status --run <id>` reports open Steering Memos.
 
-Retired role shells have no automatic rollback beyond the UUID-suffixed `.bak` files that `mstar init` preserves. Keep your own recovery copies of host configuration and customized role files before running the 7.0 upgrade. For prior-line release notes and store backup rules, see [migration-6.0.md](migration-6.0.md) and [migration-5.0.md](migration-5.0.md).
+Retired role shells have no automatic rollback beyond the UUID-suffixed `.bak` files that `mstar init` preserves. Keep your own recovery copies of host configuration and customized role files, and a verified collaboration backup (`mstar store backup`), before running the 7.0 upgrade. For prior-line release notes and store backup rules, see [migration-6.0.md](migration-6.0.md) and [migration-5.0.md](migration-5.0.md).

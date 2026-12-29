@@ -6181,7 +6181,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
          data-preset-badge-editorial-plate="ARCHIFY / 图版 04">
       <svg viewBox="0 0 887 912" data-reader-fit="width-first" data-layout-contract="readable-v2" role="img" lang="zh-CN" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-node-ui="">
         <title id="archify-diagram-title">Morning Star：从愿望到多 PR 交付</title>
-        <desc id="archify-diagram-description">Morning Star 从 Owner 愿望出发，经 orche 轨道拆分与目标契约，在 mgr 异步检查点并行监督下推进多 Worktree 与多仓库实现，通过 Verifier 与 Review-Once 核验真实证据，按栈序合并分层 PR，并以整链证明和 Close Out 收口。</desc>
+        <desc id="archify-diagram-description">Morning Star 从 Owner 愿望出发，经 orche 轨道拆分与目标契约，在 mgr 异步检查点并行监督下推进多 Worktree 与多仓库实现，通过 Verifier 与 Review-Once 核验真实证据，按栈序合并分层 PR，并以整链证明和 Run Close Out 收口。</desc>
         <!-- Definitions -->
         <defs>
           <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
@@ -6242,7 +6242,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text x="54" y="578" class="t-muted" font-size="10" font-weight="600">05 / mgr · 异步检查点</text>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-5" x="40" y="682" width="831" height="106" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="54" y="704" class="t-muted" font-size="10" font-weight="600">06 / 集成 · 收尾</text>
+        <text x="54" y="704" class="t-muted" font-size="10" font-weight="600">06 / 集成 · Run Close Out</text>
 
         <!-- Phase headers -->
         <path d="M 56 35 H 252" class="a-default phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
@@ -6253,7 +6253,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text x="427" y="38.5" class="t-backend" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">并行实现与检查点</text>
         <path d="M 626 35 H 850.4" class="a-dashed phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
         <rect x="689.8000000000001" y="27" width="96.8" height="16" rx="8" class="c-mask phase-chip"/>
-        <text x="738.2" y="38.5" class="t-messagebus" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">多 PR 合并与收尾</text>
+        <text x="738.2" y="38.5" class="t-messagebus" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">多 PR 合并与 Run Close Out</text>
 
         <!-- Workflow groups -->
 
@@ -6320,8 +6320,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <text data-detail="context" x="520" y="384" class="t-muted" font-size="7.3" text-anchor="middle">真实证据 · 轨道签收</text>
         </g>
 
-        <g id="node-layer_pr" data-node-id="layer_pr" data-node-label="分层 PR 与 CI 门禁" tabindex="0" role="button" aria-label="聚焦分层 PR 与 CI 门禁，CI 通过 · 线程清零, pm · 目标与交付 › 多 PR 合并与收尾" aria-pressed="false" data-node-kind="backend" data-node-sublabel="CI 通过 · 线程清零" data-node-context="pm · 目标与交付 › 多 PR 合并与收尾">
-          <title>分层 PR 与 CI 门禁 · CI 通过 · 线程清零 · pm · 目标与交付 › 多 PR 合并与收尾</title>
+        <g id="node-layer_pr" data-node-id="layer_pr" data-node-label="分层 PR 与 CI 门禁" tabindex="0" role="button" aria-label="聚焦分层 PR 与 CI 门禁，CI 通过 · 线程清零, pm · 目标与交付 › 多 PR 合并与 Run Close Out" aria-pressed="false" data-node-kind="backend" data-node-sublabel="CI 通过 · 线程清零" data-node-context="pm · 目标与交付 › 多 PR 合并与 Run Close Out">
+          <title>分层 PR 与 CI 门禁 · CI 通过 · 线程清零 · pm · 目标与交付 › 多 PR 合并与 Run Close Out</title>
           <rect x="604" y="346" width="120" height="52" rx="8" class="c-mask"/>
           <rect x="604" y="346" width="120" height="52" rx="8" class="c-backend" data-animate="node" style="--step:6" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(610 352) scale(0.6875)">
@@ -6365,8 +6365,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <text data-detail="context" x="334" y="642.8" class="t-muted" font-size="7.3" text-anchor="middle">drt 采集 · 多席审计</text>
         </g>
 
-        <g id="node-merge" data-node-id="merge" data-node-label="按栈序合并" tabindex="0" role="button" aria-label="聚焦按栈序合并，实时基线 · 策略授权, 集成 · 收尾 › 多 PR 合并与收尾" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="实时基线 · 策略授权" data-node-tag="merge commit" data-node-context="集成 · 收尾 › 多 PR 合并与收尾">
-          <title>按栈序合并 · 实时基线 · 策略授权 · 集成 · 收尾 › 多 PR 合并与收尾 · merge commit</title>
+        <g id="node-merge" data-node-id="merge" data-node-label="按栈序合并" tabindex="0" role="button" aria-label="聚焦按栈序合并，实时基线 · 策略授权, 集成 · Run Close Out › 多 PR 合并与 Run Close Out" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="实时基线 · 策略授权" data-node-tag="merge commit" data-node-context="集成 · Run Close Out › 多 PR 合并与 Run Close Out">
+          <title>按栈序合并 · 实时基线 · 策略授权 · 集成 · Run Close Out › 多 PR 合并与 Run Close Out · merge commit</title>
           <rect x="618" y="716" width="92" height="68" rx="8" class="c-mask"/>
           <rect x="618" y="716" width="92" height="68" rx="8" class="c-cloud" data-animate="node" style="--step:7" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(624 722) scale(0.6875)">
@@ -6377,8 +6377,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="664" y="772" class="t-cloud" font-size="7" text-anchor="middle">merge commit</text>
         </g>
 
-        <g id="node-wco" data-node-id="wco" data-node-label="整链证明" tabindex="0" role="button" aria-label="聚焦整链证明，对账收口 · Close Out, 集成 · 收尾 › 多 PR 合并与收尾" aria-pressed="false" data-node-kind="external" data-node-sublabel="对账收口 · Close Out" data-node-context="集成 · 收尾 › 多 PR 合并与收尾">
-          <title>整链证明 · 对账收口 · Close Out · 集成 · 收尾 › 多 PR 合并与收尾</title>
+        <g id="node-wco" data-node-id="wco" data-node-label="整链证明" tabindex="0" role="button" aria-label="聚焦整链证明，对账收口 · Run Close Out, 集成 · Run Close Out › 多 PR 合并与 Run Close Out" aria-pressed="false" data-node-kind="external" data-node-sublabel="对账收口 · Run Close Out" data-node-context="集成 · Run Close Out › 多 PR 合并与 Run Close Out">
+          <title>整链证明 · 对账收口 · Run Close Out · 集成 · Run Close Out › 多 PR 合并与 Run Close Out</title>
           <rect x="766.4" y="724" width="92" height="52" rx="8" class="c-mask"/>
           <rect x="766.4" y="724" width="92" height="52" rx="8" class="c-external" data-animate="node" style="--step:8" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(772.4 730) scale(0.6875)">
@@ -6386,7 +6386,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             <path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="812.4" y="745" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">整链证明</text>
-          <text data-detail="context" x="812.4" y="762" class="t-muted" font-size="7" text-anchor="middle">对账收口 · Close Out</text>
+          <text data-detail="context" x="812.4" y="762" class="t-muted" font-size="7" text-anchor="middle">对账收口 · Run Close Out</text>
         </g>
 
         <!-- Edge labels -->
@@ -6689,7 +6689,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <ul>
           <li>分层 PR 依序通过 CI 检查、线程清零与策略授权</li>
           <li>按栈序合并至当前基线提交，保持交付链路清晰</li>
-          <li>整链证明与 Close Out 确认全部结果落在目标分支</li>
+          <li>整链证明与 Run Close Out 确认全部结果落在目标分支</li>
         </ul>
       </div>
     </div>
