@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 import type { ArtifactManifest } from "../../engine/src/domains/artifact/types";
 import { loadBundleManifest } from "./api";
 import { assertOffline } from "./build";
@@ -543,5 +544,187 @@ describe("bundle locale keys and CSS token contrast", () => {
       }
       expect(contrastRatio(vars[badgeFg!]!, vars[badgeBg!]!)).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  test("bundle-mode boot shows #pane-markdown for /?file= and preserves #pane-bundle without a file query", async () => {
+    const webViewDir = import.meta.dir;
+    const built = await Bun.build({
+      entrypoints: [path.join(webViewDir, "app.ts")],
+      target: "browser",
+      minify: false,
+      define: { "process.env.NODE_ENV": '"production"' },
+    });
+    expect(built.success).toBe(true);
+    const appScript = await built.outputs[0]!.text();
+    const indexHtml = readFileSync(path.join(webViewDir, "index.html"), "utf8");
+    const elementIds = [...indexHtml.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]!);
+
+    async function bootAt(search: string) {
+      const elements = new Map<string, Record<string, unknown>>();
+      const makeEl = (id: string, tag = "div") => {
+        const classes = new Set<string>();
+        const attrs = new Map<string, string>();
+        const el: Record<string, unknown> = {
+          id,
+          tagName: tag.toUpperCase(),
+          hidden: tag === "section" && id.startsWith("pane-"),
+          innerHTML: "",
+          textContent: "",
+          value: "",
+          scrollTop: 0,
+          clientWidth: 1140,
+          clientHeight: 900,
+          dataset: {} as Record<string, string>,
+          style: { setProperty: () => {} },
+          children: [] as unknown[],
+          parentElement: null as Record<string, unknown> | null,
+          classList: {
+            add: (...names: string[]) => names.forEach((n) => classes.add(n)),
+            remove: (...names: string[]) => names.forEach((n) => classes.delete(n)),
+            toggle: (name: string, force?: boolean) => {
+              const next = force ?? !classes.has(name);
+              if (next) classes.add(name);
+              else classes.delete(name);
+              return next;
+            },
+            contains: (name: string) => classes.has(name),
+          },
+          setAttribute: (k: string, v: string) => { attrs.set(k, v); },
+          getAttribute: (k: string) => attrs.get(k) ?? null,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          appendChild: (child: Record<string, unknown>) => {
+            child.parentElement = el;
+            (el.children as unknown[]).push(child);
+            return child;
+          },
+          insertBefore: (child: Record<string, unknown>) => {
+            child.parentElement = el;
+            (el.children as unknown[]).push(child);
+            return child;
+          },
+          querySelector: () => null,
+          querySelectorAll: () => [],
+          closest: () => null,
+          focus: () => {},
+          select: () => {},
+          scrollIntoView: () => {},
+        };
+        return el;
+      };
+      for (const id of elementIds) {
+        elements.set(id, makeEl(id, id.startsWith("pane-") ? "section" : "div"));
+      }
+      elements.get("pane-bundle")!.hidden = true;
+      elements.get("pane-markdown")!.hidden = true;
+      const doc = {
+        documentElement: makeEl("html", "html"),
+        activeElement: null,
+        title: "",
+        getElementById: (id: string) => elements.get(id) ?? null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        createElement: (tag: string) => makeEl("", tag),
+        addEventListener: () => {},
+      };
+      const storage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+      const loc = {
+        pathname: "/",
+        search,
+        hash: "",
+        origin: "http://127.0.0.1:1234",
+        protocol: "http:",
+        href: `http://127.0.0.1:1234/${search}`,
+      };
+      const fetchStub = async (rawUrl: string) => {
+        const u = String(rawUrl);
+        if (u.startsWith("/api/packets")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              packets: [
+                {
+                  bundleId: "notes:2026-12-30/demo",
+                  root: "notes",
+                  relPath: "2026-12-30/demo",
+                  title: "Demo Bundle",
+                  pendingCount: 0,
+                  files: [
+                    { relPath: "2026-12-30/demo/goal-contract.md", kind: "markdown" },
+                    { relPath: "2026-12-30/demo/notes-extra.md", kind: "markdown" },
+                  ],
+                },
+              ],
+              readOnly: true,
+              scope: { mode: "bundle", bundleName: "demo.mstar" },
+              capabilities: { collaboration: false, issues: false, milestones: false },
+            }),
+          };
+        }
+        if (u.startsWith("/api/decisions")) {
+          return { ok: true, status: 200, json: async () => ({ pending: [], allDecisions: [], records: [], readOnly: true }) };
+        }
+        if (u.startsWith("/api/bundle")) {
+          return { ok: true, status: 200, json: async () => makeManifest() };
+        }
+        if (u.startsWith("/api/document")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              document: {
+                html: "<h1>Goal Contract Body</h1>",
+                frontmatter: {},
+                toc: [{ depth: 1, id: "goal-contract-body", text: "Goal Contract Body" }],
+              },
+            }),
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      };
+      const win: Record<string, unknown> = {
+        location: loc,
+        document: doc,
+        localStorage: storage,
+        sessionStorage: storage,
+        navigator: { language: "en" },
+        innerWidth: 1440,
+        history: { replaceState: () => {} },
+        matchMedia: (q: string) => ({ matches: q.includes("min-width: 1200px") }),
+        addEventListener: () => {},
+        requestAnimationFrame: (cb: () => void) => cb(),
+        fetch: fetchStub,
+        URL,
+        URLSearchParams,
+        AbortController,
+        AbortSignal,
+        setTimeout,
+        clearTimeout,
+        console,
+        EventSource: undefined,
+      };
+      win.window = win;
+      vm.runInNewContext(appScript, win);
+      for (let i = 0; i < 20; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      return {
+        paneBundleHidden: elements.get("pane-bundle")!.hidden,
+        paneMarkdownHidden: elements.get("pane-markdown")!.hidden,
+        docMainHtml: String(elements.get("doc-main")!.innerHTML),
+        bundleHtml: String(elements.get("pane-bundle")!.innerHTML),
+      };
+    }
+
+    const withFile = await bootAt("?file=goal-contract.md");
+    expect(withFile.paneMarkdownHidden).toBe(false);
+    expect(withFile.paneBundleHidden).toBe(true);
+    expect(withFile.docMainHtml).toContain("Goal Contract Body");
+
+    const withoutFile = await bootAt("");
+    expect(withoutFile.paneBundleHidden).toBe(false);
+    expect(withoutFile.paneMarkdownHidden).toBe(true);
+    expect(withoutFile.bundleHtml).toContain("bundle-inspector");
   });
 });

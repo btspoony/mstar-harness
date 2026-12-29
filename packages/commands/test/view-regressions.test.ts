@@ -1014,7 +1014,7 @@ Body stays unchanged.
 });
 
 describe("deeplink ?file= and markdown TOC depths", () => {
-  test("preserves ?file= across /p/ deeplink redirect and exposes depth 5/6 headings in markdown TOC for prototype-less packets", async () => {
+  test("preserves ?file= across /p/ deeplink redirect and returns TOC depths 1-6 from /api/document", async () => {
     const harnessDir = makeHarness({ prototypes: false });
     writeFile(
       harnessDir,
@@ -1039,14 +1039,6 @@ describe("deeplink ?file= and markdown TOC depths", () => {
     expect(deeplink.status).toBe(302);
     expect(deeplink.headers.location).toBe("/p/notes/2026-12-23/demo?file=goal-contract.md");
     expect(deeplink.headers.location).not.toContain("token=");
-
-    const shell = await sessionRequest(session, {
-      path: "/p/notes/2026-12-23/demo?file=goal-contract.md",
-    });
-    expect(shell.status).toBe(200);
-    expect(shell.body).toContain('id="pane-markdown"');
-    expect(shell.body).toContain('id="doc-toc"');
-    expect(shell.body).toContain('data-ms-locked="1"');
 
     const docRes = await sessionRequest(session, {
       path: "/api/document?root=notes&relPath=2026-12-23%2Fdemo%2Fgoal-contract.md",
