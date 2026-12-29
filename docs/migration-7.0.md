@@ -181,7 +181,7 @@ The collapsed `Score breakdown` section keeps the 4-dimension table and the conf
 
 ## Execution store retired for file-native runs
 
-The execution-state `store.db` stack is removed with no compatibility shim or alias. Execution state is now file-native under `{RUNS_DIR}` = `{HARNESS_DIR}/runs/<run-id>/`:
+The execution-state `store.db` stack is removed with no compatibility shim or alias. Execution state is now file-native under the resolved runs root `{RUNS_DIR}` (default `{HARNESS_DIR}/runs/`, overridable by `.mstarc` `[config] runs_dir`), one directory per run at `{RUNS_DIR}/<run-id>/`:
 
 - `ledger.json` — machine-readable run id, base, target, mode (`single` | `multi` | `stack`), optional linked plan id, track list (worktree, branch, owned paths, predecessors, status, PR, head, landing proof) and archive record.
 - `ledger.md` — generated human-readable summary; never hand-edit it.
@@ -241,7 +241,7 @@ The retired `iteration planboard` subcommand has no alias; use `mstar planboard`
 The frontend visual delivery chain returns to the default install and gains hard verification gates:
 
 - **Default `core` tier is 15 skills:** `mstar-design-md` and `mstar-design-system` return to `CORE_ENTRY_SKILLS` alongside `mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, and `drt`, plus the nine companion skills.
-- **Verification flags:** `verify init` and `verify packet` accept `--surface <visual|behavioral|none>`; `verify init`, `verify packet`, and `verify record` accept `--fixture-file <abs-path>`; `verify packet` also accepts `--owner-waiver-receipt <OD-NNN|dec-...>` (with optional `--owner-decision-file`). Under the visual surface with a confirmed prototype, both prototype and CP renders are required (`verify.visual-captures-missing`); a fixture must be tracked and committed (`verify.fixture-not-tracked`); an in-slice prototype waiver needs an active Owner decision receipt (`verify.prototype-waiver-unattested`).
+- **Verification flags:** `verify init` and `verify packet` accept `--surface <visual|behavioral|none>`; `verify init`, `verify packet`, and `verify record` accept `--fixture-file <abs-path>`; `verify packet` also accepts `--owner-waiver-receipt <OD-NNN|dec-...>` (with optional `--owner-decision-file`). Under the visual surface with a confirmed prototype, both prototype and CP renders are required (`verify.visual-captures-missing`); a fixture must be readable and tracked (`git ls-files`; a newly staged file passes; else `verify.fixture-not-tracked`); an in-slice prototype waiver needs an active Owner decision receipt (`verify.prototype-waiver-unattested`).
 - **Blind packets** carry deterministic `## Visual Captures` sections and a self-contained offline `visual-compare/index.html` comparison bundle.
 - **`mstar view`** renders native `Prototype vs CP` side-by-side and curtain comparisons with EN/ZH labels.
 

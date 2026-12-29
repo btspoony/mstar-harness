@@ -10,7 +10,7 @@ This page describes where runtime state lives after the execution-state `store.d
 
 | State | Home | Authority |
 | --- | --- | --- |
-| Multi-track / stacked run state | `{RUNS_DIR}` = `{HARNESS_DIR}/runs/<run-id>/` — `ledger.json`, `ledger.md`, short-lived `merge.lock` | The ledger files themselves, written atomically (tmp + rename) through `mstar run`; no SQLite, no session reservation, no two-phase commit |
+| Multi-track / stacked run state | Resolved runs root `{RUNS_DIR}` (default `{HARNESS_DIR}/runs/`, `.mstarc` `runs_dir` override); per-run directory `{RUNS_DIR}/<run-id>/` holds `ledger.json`, `ledger.md`, short-lived `merge.lock` | The ledger files themselves, written atomically (tmp + rename) through `mstar run`; no SQLite, no session reservation, no two-phase commit |
 | Issues, milestones, provider bindings | User-level `collaboration.db` lane per canonical repository (or the bound provider under `remote`) | The collaboration lane (see [collaboration-authority.md](collaboration-authority.md)) |
 
 There is no execution-state database. A leftover `{HARNESS_DIR}/store.db` from an earlier release is never opened or upgraded; host write gates refuse direct writes to it. Direct Contract single-track work never creates `runs/`.
