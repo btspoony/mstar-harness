@@ -467,7 +467,7 @@ describe("persistent zero-reload prototype iframe slots", () => {
     expect(state.slotP2Rel).toBe(rel("p2.html"));
     expect(state.activeProtoSlot).toBe("p2");
 
-    // Explicit selection of an older prototype stays on that prototype.
+    // Explicit prototype selection stays pinned; see packages/cli/web-view/stage-proto.ts syncProtoSlotsForPacket.
     syncProtoSlotsForPacket(state, withP2, rel("p1.html"));
     expect(state.slotP1Rel).toBe(rel("p1.html"));
     expect(state.activeProtoSlot).toBe("p1");
@@ -671,7 +671,75 @@ describe("honest 3-state semantics, inbox ordering, and orche summary", () => {
         true,
         new Set(v1Decisions.map((d) => d.id)),
       ),
-    ).toMatchObject({ state: "changes_requested", pending: 0, approved: 1, changesRequested: 1, total: 2 });
+      ).toMatchObject({ state: "changes_requested", pending: 0, approved: 1, changesRequested: 1, total: 2 });
+  });
+
+  test("computePacketDecisionStats does not lock zero-decision bundles on retired request-changes receipts", () => {
+    const retired: Receipt = {
+      id: "OD-RET",
+      recordId: "rec-ret",
+      decisionId: "notes:resolved::retired-key",
+      bundleId: "notes:resolved",
+      targetRevision: "r1+p1",
+      action: "request-changes",
+      note: "",
+      timestamp: "2026-12-29T00:00:00Z",
+      status: "active",
+    };
+    expect(
+      computePacketDecisionStats(
+        { bundleId: "notes:resolved", pendingCount: 0, approvedCount: 0, changesRequestedCount: 0 },
+        [],
+        [retired],
+        true,
+        new Set(),
+      ),
+    ).toMatchObject({ state: "none", pending: 0, changesRequested: 0, approved: 0 });
+  });
+
+  test("renderProtoStage omits prior-round pin markers while keeping current and unmarked legacy pins", () => {
+    const relP2 = "proto-rounds/prototypes/p2.html";
+    const packet: PacketItem = {
+      root: "notes",
+      bundleId: "notes:proto-rounds",
+      title: "Proto Rounds",
+      relPath: "proto-rounds",
+      pendingCount: 1,
+      files: [
+        { relPath: relP2, kind: "prototype", revision: "p2", sandboxCapability: "cap-rounds" },
+      ],
+    };
+    const decision: DecisionItem = {
+      ...makeDecisionItem(packet.bundleId, "choice"),
+      targetRevision: "r1+p2",
+    };
+    const pins = [
+      { id: "pin-cur", target: relP2, text: "current pin", revision: "r1+p2" },
+      { id: "pin-legacy", target: relP2, text: "legacy pin" },
+      { id: "pin-prior", target: relP2, text: "prior pin", revision: "r1+p1" },
+    ];
+
+    try {
+      withFakeDocument((get) => {
+        const state = makeAppState({
+          packets: [packet],
+          decisions: [decision],
+          activePacketId: packet.bundleId,
+          pins,
+          pinAnchors: new Map(
+            pins.map((pin) => [pin.id, { id: pin.id, xPct: 30, yPct: 40, slot: "p2" as const }]),
+          ),
+        });
+        syncProtoSlotsForPacket(state, packet);
+        renderProtoStage(state, packet);
+        const html = get("pins-p2").innerHTML;
+        expect(html).toContain('data-pin-marker="pin-cur"');
+        expect(html).toContain('data-pin-marker="pin-legacy"');
+        expect(html).not.toContain('data-pin-marker="pin-prior"');
+      });
+    } finally {
+      resetProtoSlots();
+    }
   });
 
   test("computeSpotlightState covers all 4 branches without green leaks", () => {

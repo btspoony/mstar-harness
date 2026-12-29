@@ -66,9 +66,20 @@ type QuickNotesNextAction = {
 type QuickNotesModel = {
   pending: QuickNotesPendingItem[];
   recorded: QuickNotesRecordedItem[];
+  priorRecorded: QuickNotesRecordedItem[];
   blockers: QuickNotesBlocker[];
   nextActions: QuickNotesNextAction[];
 };
+
+export function isCurrentRoundReceipt(
+  receipt: { decisionId: string; targetRevision: string; status: string },
+  decisions: readonly { id: string; targetRevision: string }[],
+): boolean {
+  if (receipt.status !== "active") return false;
+  return decisions.some(
+    (d) => d.id === receipt.decisionId && d.targetRevision === receipt.targetRevision,
+  );
+}
 
 function toRecordedFromReceipt(
   id: string,
@@ -94,10 +105,11 @@ function toRecordedFromReceipt(
 export function buildQuickNotes(input: QuickNotesInput): QuickNotesModel {
   const decisions = input.decisions.filter((d) => d.bundleId === input.bundleId);
   const receipts = input.receipts.filter((r) => r.bundleId === input.bundleId);
-  const decisionIds = new Set(decisions.map((d) => d.id));
 
   const pending: QuickNotesPendingItem[] = [];
   const recorded: QuickNotesRecordedItem[] = [];
+  const priorRecorded: QuickNotesRecordedItem[] = [];
+  const recordedReceipts = new Set<QuickNotesReceiptInput>();
   const blockers: QuickNotesBlocker[] = [];
   const nextActions: QuickNotesNextAction[] = [];
 
@@ -127,6 +139,7 @@ export function buildQuickNotes(input: QuickNotesInput): QuickNotesModel {
     if (decided) {
       if (receipt) {
         recorded.push(toRecordedFromReceipt(d.id, d.kind, d.title, d.targetRevision, receipt));
+        recordedReceipts.add(receipt);
       }
       continue;
     }
@@ -150,8 +163,17 @@ export function buildQuickNotes(input: QuickNotesInput): QuickNotesModel {
   }
 
   for (const r of receipts) {
-    if (r.status !== "active" || decisionIds.has(r.decisionId)) continue;
-    recorded.push(toRecordedFromReceipt(r.id, "receipt", r.action, r.targetRevision, r));
+    if (recordedReceipts.has(r)) continue;
+    const owner = decisions.find((d) => d.id === r.decisionId);
+    priorRecorded.push(
+      toRecordedFromReceipt(
+        r.id,
+        owner?.kind ?? "receipt",
+        owner?.title ?? r.action,
+        owner?.targetRevision ?? r.targetRevision,
+        r,
+      ),
+    );
   }
 
   if (input.evidence?.verdict && input.evidence.verdict !== "on-track") {
@@ -163,5 +185,5 @@ export function buildQuickNotes(input: QuickNotesInput): QuickNotesModel {
     });
   }
 
-  return { pending, recorded, blockers, nextActions };
+  return { pending, recorded, priorRecorded, blockers, nextActions };
 }

@@ -162,6 +162,9 @@ describe("buildQuickNotes", () => {
       stale: { from: "r1+p1", to: "r1+p2" },
     });
     expect(model.recorded).toEqual([]);
+    expect(model.priorRecorded).toEqual([
+      expect.objectContaining({ receiptId: oldReceipt.id, receiptTargetRevision: "r1+p1" }),
+    ]);
     expect(model.nextActions).toEqual([
       { id: "choice-1", kind: "choice", title: current.title, targetRevision: "r1+p2" },
     ]);
@@ -212,7 +215,18 @@ describe("buildQuickNotes", () => {
     });
   });
 
-  test("orphan receipt: active receipt without a matching decision card appears in recorded as kind receipt", () => {
+  test("priorRecorded: orphan, retired, superseded, and prior-round receipts stay out of recorded", () => {
+    const current = makeDecision("choice-current", { targetRevision: "r1+p2", title: "Current round" });
+    const currentReceipt = makeReceipt("choice-current", {
+      id: "rcpt-current",
+      targetRevision: "r1+p2",
+      action: "approve",
+    });
+    const oldSameKeyReceipt = makeReceipt("choice-current", {
+      id: "rcpt-prior",
+      targetRevision: "r1+p1",
+      action: "request-changes",
+    });
     const orphanActive = makeReceipt("gone-decision", {
       id: "rcpt-orphan",
       action: "owner-waive",
@@ -223,23 +237,21 @@ describe("buildQuickNotes", () => {
       status: "superseded",
     });
     const model = buildQuickNotes(
-      makeInput({ receipts: [orphanActive, orphanSuperseded] }),
+      makeInput({
+        decisions: [current],
+        receipts: [currentReceipt, oldSameKeyReceipt, orphanActive, orphanSuperseded],
+        serverPending: new Set(),
+      }),
     );
 
-    expect(model.recorded).toEqual([
-      {
-        id: "rcpt-orphan",
-        kind: "receipt",
-        title: "owner-waive",
-        targetRevision: "r1+p1",
-        action: "owner-waive",
-        selectedOption: "opt-a",
-        note: "Waived after discussion",
-        receiptId: "rcpt-orphan",
-        receiptTargetRevision: "r1+p1",
-        timestamp: orphanActive.timestamp,
-      },
+    expect(model.recorded).toHaveLength(1);
+    expect(model.recorded[0]).toMatchObject({ id: "choice-current", title: "Current round", receiptId: "rcpt-current" });
+    expect(model.priorRecorded.map((item) => item.receiptId)).toEqual([
+      "rcpt-prior",
+      "rcpt-orphan",
+      "rcpt-old",
     ]);
+    expect(model.priorRecorded.map((item) => item.receiptId)).not.toContain("rcpt-current");
     expect(model.pending).toEqual([]);
   });
 
@@ -357,9 +369,9 @@ describe("buildQuickNotes", () => {
     }
   });
 
-  test("empty state: returns four empty arrays without throwing", () => {
+  test("empty state: returns five empty arrays without throwing", () => {
     const model = buildQuickNotes(makeInput());
-    expect(model).toEqual({ pending: [], recorded: [], blockers: [], nextActions: [] });
+    expect(model).toEqual({ pending: [], recorded: [], priorRecorded: [], blockers: [], nextActions: [] });
   });
 
   test("verbatim CJK text, bundleId filtering, and input immutability", () => {

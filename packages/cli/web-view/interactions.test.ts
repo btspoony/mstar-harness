@@ -1354,4 +1354,126 @@ describe("quick-notes.ts, formatOrcheSummary, and decision-dock.ts pin composer"
       expect(formatEvidenceEnum("verdict", "impl-drift", "zh")).toContain("impl-drift");
     });
   });
+
+  const makeReceiptRow = (overrides: Partial<Receipt>): Receipt => ({
+    id: "OD-X",
+    recordId: `rec-${overrides.id ?? "x"}`,
+    decisionId: `${samplePacket.bundleId}::layout`,
+    bundleId: samplePacket.bundleId,
+    targetRevision: "r1+p2",
+    action: "approve",
+    note: "",
+    timestamp: "2026-12-29T08:00:00.000Z",
+    status: "active",
+    ...overrides,
+  });
+
+  const splitDetails = (html: string): { expanded: string; folded: string } => {
+    const start = html.indexOf("<details");
+    const end = html.indexOf("</details>");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const detailsTag = html.slice(start, html.indexOf(">", start) + 1);
+    expect(detailsTag.includes("open")).toBe(false);
+    return { expanded: html.slice(0, start), folded: html.slice(start, end) };
+  };
+
+  test("summaryEl renders current-round receipts expanded and folds prior/retired/superseded receipts into details", () => {
+    const current = choiceDecision({ targetRevision: "r1+p2" });
+    const receipts: Receipt[] = [
+      makeReceiptRow({ id: "OD-CUR-1", targetRevision: "r1+p2", action: "approve" }),
+      makeReceiptRow({ id: "OD-PRIOR-1", targetRevision: "r1+p1", action: "request-changes" }),
+      makeReceiptRow({
+        id: "OD-RETIRED-1",
+        decisionId: `${samplePacket.bundleId}::retired-key`,
+        targetRevision: "r1+p2",
+        action: "approve",
+      }),
+      makeReceiptRow({ id: "OD-SUPERSEDED-1", targetRevision: "r1+p1", status: "superseded" }),
+    ];
+
+    withDocumentStub((get) => {
+      for (const [locale, label] of [["zh", "历史轮次 (3)"], ["en", "Prior rounds (3)"]] as const) {
+        renderDecisionDock(
+          makeAppState({
+            locale,
+            packets: [samplePacket],
+            activePacketId: samplePacket.bundleId,
+            decisions: [current],
+            receipts,
+            apiMode: true,
+            serverPending: new Set(),
+          }),
+          samplePacket,
+        );
+        const html = get("dock-summary-panel").innerHTML;
+        const { expanded, folded } = splitDetails(html);
+        expect(expanded).toContain("OD-CUR-1");
+        for (const id of ["OD-PRIOR-1", "OD-RETIRED-1", "OD-SUPERSEDED-1"]) {
+          expect(expanded).not.toContain(id);
+          expect(folded).toContain(id);
+        }
+        expect(html).toContain(label);
+        expect(folded).not.toContain("OD-CUR-1");
+      }
+    });
+  });
+
+  test("ReviewPin revision folds prior-round pins and formatOrcheSummary excludes prior-round pins and receipts", () => {
+    const current = choiceDecision({ targetRevision: "r1+p2" });
+    const pinTarget = `${samplePacket.relPath}/prototypes/p2.html`;
+    const currentPin: ReviewPin = { id: "pin-current", target: pinTarget, text: "本轮新批注", revision: "r1+p2" };
+    const legacyPin: ReviewPin = { id: "pin-legacy", target: pinTarget, text: "无标记兼容批注" };
+    const priorPin: ReviewPin = { id: "pin-prior", target: pinTarget, text: "上一轮旧批注", revision: "r1+p1" };
+    const receipts = [
+      makeReceiptRow({ id: "OD-CUR-9", targetRevision: "r1+p2", note: "current-round-note" }),
+      makeReceiptRow({
+        id: "OD-OLD-9",
+        targetRevision: "r1+p1",
+        note: "prior-round-note",
+        action: "request-changes",
+      }),
+    ];
+
+    withDocumentStub((get) => {
+      for (const [locale, label] of [["zh", "历史轮次批注 (1)"], ["en", "Prior-round pins (1)"]] as const) {
+        renderDecisionDock(
+          makeAppState({
+            locale,
+            packets: [samplePacket],
+            activePacketId: samplePacket.bundleId,
+            decisions: [current],
+            receipts: [],
+            pins: [currentPin, legacyPin, priorPin],
+            apiMode: true,
+            serverPending: new Set(),
+          }),
+          samplePacket,
+        );
+        const html = get("dock-pins-panel").innerHTML;
+        const { expanded, folded } = splitDetails(html);
+        expect(expanded).toContain(currentPin.text);
+        expect(expanded).toContain(legacyPin.text);
+        expect(expanded).not.toContain(priorPin.text);
+        expect(folded).toContain(priorPin.text);
+        expect(html).toContain(label);
+      }
+    });
+
+    const markdown = formatOrcheSummary({
+      packet: samplePacket,
+      decisions: [current],
+      receipts,
+      pins: [currentPin, legacyPin, priorPin],
+      apiMode: true,
+      serverPending: new Set(),
+    });
+    expect(markdown).toContain("current-round-note");
+    expect(markdown).toContain("OD-CUR-9");
+    expect(markdown).toContain(currentPin.text);
+    expect(markdown).toContain(legacyPin.text);
+    expect(markdown).not.toContain("prior-round-note");
+    expect(markdown).not.toContain("OD-OLD-9");
+    expect(markdown).not.toContain(priorPin.text);
+  });
 });

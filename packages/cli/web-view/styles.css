@@ -775,6 +775,11 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
 .summary-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; border-bottom: var(--ms-hairline); font-size: var(--ms-fs-11); }
 .summary-row:last-child { border-bottom: 0; }
 .summary-key { font-family: var(--ms-font-mono); font-size: var(--ms-fs-11); color: var(--ms-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
+.dock-prior-drawer { margin-top: 8px; }
+.dock-prior-summary { cursor: pointer; padding: 5px 6px; color: var(--ms-text-muted); font-size: var(--ms-fs-11); font-weight: var(--ms-fw-medium); list-style: none; user-select: none; }
+.dock-prior-summary::-webkit-details-marker { display: none; }
+.dock-prior-summary::after { content: " \25BE"; }
+.dock-prior-drawer[open] .dock-prior-summary { margin-bottom: 4px; }
 
 .pin-row { border: 1px solid var(--ms-border-hairline); border-radius: var(--ms-radius-sm); padding: 6px 8px; margin-bottom: 6px; font-size: var(--ms-fs-12); display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
 .pin-row-main { min-width: 0; }

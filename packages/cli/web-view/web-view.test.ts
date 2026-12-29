@@ -404,6 +404,21 @@ describe("state.ts review pins via session-storage adapter", () => {
     expect(clearPins(storage)).toEqual([]);
     expect(loadPins(storage)).toEqual([]);
   });
+
+  test("loadPins accepts string or omitted revision and rejects non-string revision", () => {
+    const storage = createMemoryStorage();
+    const marked = { id: "pin-marked", target: "notes/checkout/p2.html", text: "本轮批注", revision: "r1+p2" };
+    const legacy = { id: "pin-legacy", target: "notes/checkout/p2.html", text: "无标记旧批注" };
+    addPin(storage, marked);
+    addPin(storage, legacy);
+    expect(loadPins(storage)).toEqual([marked, legacy]);
+
+    storage.setItem(
+      "mstar-view-pins",
+      JSON.stringify([marked, legacy, { id: "pin-bad", target: "t", text: "bad", revision: 2 }]),
+    );
+    expect(loadPins(storage)).toEqual([marked, legacy]);
+  });
 });
 
 describe("state.ts boot packet response", () => {

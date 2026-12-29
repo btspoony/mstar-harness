@@ -211,6 +211,13 @@ describe("R3: session locale override", () => {
     }
   });
 
+  test("provides localized prior-round receipt and pin drawer labels", () => {
+    expect(formatCount(dictionaries.zh.priorRounds!, 3)).toBe("历史轮次 (3)");
+    expect(formatCount(dictionaries.zh.priorRoundPins!, 2)).toBe("历史轮次批注 (2)");
+    expect(formatCount(dictionaries.en.priorRounds!, 3)).toBe("Prior rounds (3)");
+    expect(formatCount(dictionaries.en.priorRoundPins!, 2)).toBe("Prior-round pins (2)");
+  });
+
   test("unifies zh request-changes label as 要求修改 across locale and history display", () => {
     expect(dictionaries.zh.requestChanges).toBe("要求修改");
     expect(dictionaries.en.requestChanges).toBe("Request changes");

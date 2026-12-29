@@ -9,9 +9,46 @@ import {
 } from "./decisions";
 import { dictionaries, formatCount, localizeDecision, type Locale } from "./locale";
 import { actionDisplayLabel } from "./stage-history";
-import { computePacketDecisionStats, filterPinsForPacket } from "./state";
+import { isCurrentRoundReceipt } from "./quick-notes";
+import {
+  computePacketDecisionStats,
+  currentBundleRevisions,
+  filterPinsForPacket,
+  isCurrentRoundPin,
+  type ReviewPin,
+} from "./state";
 import { $, autoGrowTextarea, esc, iconSvg } from "./dom";
-import type { AppState, DecisionItem, PacketItem } from "./types";
+import type { AppState, DecisionItem, PacketItem, Receipt } from "./types";
+
+function renderSummaryRowHtml(r: Receipt, locale: Locale): string {
+  const tone = classifyDecisionActionTone(r.action);
+  const cls =
+    tone === "changes_requested"
+      ? "tone-warning"
+      : tone === "approved"
+        ? "tone-success"
+        : "tone-warning";
+  return `<div class="summary-row">
+    <span class="summary-key">${esc(r.id)} · ${esc(r.targetRevision)}</span>
+    <span class="status ${cls}"><span class="sdot ${cls}"></span>${esc(actionDisplayLabel(r.action, locale))}</span>
+  </div>`;
+}
+
+function renderPinRowsHtml(pins: readonly ReviewPin[], anchors: AppState["pinAnchors"], deleteLabel: string): string {
+  return pins
+    .map((pin, idx) => {
+      const anchor = anchors.get(pin.id);
+      const coord = anchor ? ` · ${anchor.slot} (${Math.round(anchor.xPct)}%, ${Math.round(anchor.yPct)}%)` : "";
+      return `<div class="pin-row">
+        <div class="pin-row-main">
+          <div><span class="pin-num">${idx + 1}</span><span>${esc(pin.text)}</span></div>
+          <div class="pin-meta mono">${esc(pin.target)}${esc(coord)}</div>
+        </div>
+        <button type="button" class="btn btn-icon" data-del-pin="${esc(pin.id)}" aria-label="${esc(deleteLabel)}">&#10005;</button>
+      </div>`;
+    })
+    .join("");
+}
 
 function decisionKindLabel(kind: DecisionItem["kind"], locale: Locale): string {
   if (kind === "approval") return systemDecisionLabels(locale, "approval").kindLabel;
@@ -287,8 +324,10 @@ export function renderDecisionDock(state: AppState, packet: PacketItem | undefin
     ? state.decisions.filter((d) => d.bundleId === packet.bundleId)
     : [];
   const bundleReceipts = packet
-    ? state.receipts.filter((r) => r.bundleId === packet.bundleId && r.status === "active")
+    ? state.receipts.filter((r) => r.bundleId === packet.bundleId)
     : [];
+  const currentReceipts = bundleReceipts.filter((r) => isCurrentRoundReceipt(r, bundleDecisions));
+  const priorReceipts = bundleReceipts.filter((r) => !isCurrentRoundReceipt(r, bundleDecisions));
 
   if (!packet) {
     cardsEl.innerHTML = "";
@@ -314,23 +353,16 @@ export function renderDecisionDock(state: AppState, packet: PacketItem | undefin
         .join("");
     }
 
-    if (bundleReceipts.length > 0) {
-      summaryEl.innerHTML = `<div class="dock-sec-title"><span>${esc(dict.decisionsTab)}</span><span class="num">${bundleReceipts.length}</span></div>
-        <div class="summary-list">${bundleReceipts
-          .map((r) => {
-            const tone = classifyDecisionActionTone(r.action);
-            const cls =
-              tone === "changes_requested"
-                ? "tone-warning"
-                : tone === "approved"
-                  ? "tone-success"
-                  : "tone-warning";
-            return `<div class="summary-row">
-              <span class="summary-key">${esc(r.id)} · ${esc(r.targetRevision)}</span>
-              <span class="status ${cls}"><span class="sdot ${cls}"></span>${esc(actionDisplayLabel(r.action, state.locale))}</span>
-            </div>`;
-          })
-          .join("")}</div>`;
+    if (currentReceipts.length > 0 || priorReceipts.length > 0) {
+      const currentHtml =
+        currentReceipts.length > 0
+          ? `<div class="summary-list">${currentReceipts.map((r) => renderSummaryRowHtml(r, state.locale)).join("")}</div>`
+          : "";
+      const priorHtml =
+        priorReceipts.length > 0
+          ? `<details class="dock-prior-drawer" data-prior-receipts="1"><summary class="dock-prior-summary">${esc(formatCount(dict.priorRounds, priorReceipts.length))}</summary><div class="summary-list">${priorReceipts.map((r) => renderSummaryRowHtml(r, state.locale)).join("")}</div></details>`
+          : "";
+      summaryEl.innerHTML = `<div class="dock-sec-title"><span>${esc(dict.decisionsTab)}</span><span class="num">${currentReceipts.length}</span></div>${currentHtml}${priorHtml}`;
     } else {
       summaryEl.innerHTML = "";
     }
@@ -351,28 +383,23 @@ export function renderDecisionDock(state: AppState, packet: PacketItem | undefin
         </div>`
       : "";
 
-    const visiblePins = filterPinsForPacket(state.pins, packet);
-    const pinRows = visiblePins
-      .map((pin, idx) => {
-        const anchor = state.pinAnchors.get(pin.id);
-        const coord = anchor ? ` · ${anchor.slot} (${Math.round(anchor.xPct)}%, ${Math.round(anchor.yPct)}%)` : "";
-        return `<div class="pin-row">
-          <div class="pin-row-main">
-            <div><span class="pin-num">${idx + 1}</span><span>${esc(pin.text)}</span></div>
-            <div class="pin-meta mono">${esc(pin.target)}${esc(coord)}</div>
-          </div>
-          <button type="button" class="btn btn-icon" data-del-pin="${esc(pin.id)}" aria-label="${esc(dict.deletePin)}">&#10005;</button>
-        </div>`;
-      })
-      .join("");
+    const packetPins = filterPinsForPacket(state.pins, packet);
+    const currentRevisions = currentBundleRevisions(state.decisions, packet.bundleId);
+    const currentPins = packetPins.filter((pin) => isCurrentRoundPin(pin, currentRevisions));
+    const priorPins = packetPins.filter((pin) => !isCurrentRoundPin(pin, currentRevisions));
+    const priorPinsHtml =
+      priorPins.length > 0
+        ? `<details class="dock-prior-drawer" data-prior-pins="1"><summary class="dock-prior-summary">${esc(formatCount(dict.priorRoundPins, priorPins.length))}</summary>${renderPinRowsHtml(priorPins, state.pinAnchors, dict.deletePin)}</details>`
+        : "";
 
-    pinsEl.innerHTML = `<div class="dock-sec-title"><span>${esc(dict.pins)}</span><span class="num">${visiblePins.length}</span></div>
-      ${pinRows || `<div class="hud-sub">${esc(dict.noPins)}</div>`}
+    pinsEl.innerHTML = `<div class="dock-sec-title"><span>${esc(dict.pins)}</span><span class="num">${currentPins.length}</span></div>
+      ${renderPinRowsHtml(currentPins, state.pinAnchors, dict.deletePin) || `<div class="hud-sub">${esc(dict.noPins)}</div>`}
+      ${priorPinsHtml}
       ${pinDraftHtml}`;
 
     footEl.innerHTML = `<button type="button" class="btn btn-sm btn-primary" data-copy-orche="1">${esc(dict.copyOrche)}</button>
       <button type="button" class="btn btn-sm" data-pin-open="${esc(state.activeFileRel || packet.relPath)}">${esc(dict.pinInlineAdd)}</button>
-      ${visiblePins.length > 0 ? `<button type="button" class="btn btn-sm" data-clear-pins="1">${esc(dict.clearPins)}</button>` : ""}`;
+      ${packetPins.length > 0 ? `<button type="button" class="btn btn-sm" data-clear-pins="1">${esc(dict.clearPins)}</button>` : ""}`;
   }
 
   const bottomStatus = $("bottom-status");

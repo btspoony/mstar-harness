@@ -3,7 +3,9 @@ import { buildSandboxUrl, pinTargetBelongsToFile } from "./prototype";
 import {
   PROTO_VIEWPORT_PRESETS,
   computeProtoScale,
+  currentBundleRevisions,
   filterVisiblePacketFiles,
+  isCurrentRoundPin,
   isBundlePrototypeFile,
   rankPrototypeFile,
   shortProtoBadge,
@@ -240,19 +242,21 @@ function applySlotScale(slot: ProtoSlot, state: AppState): void {
   scaleHud.textContent = calc.pctLabel;
 }
 
-function renderSlotPins(slot: ProtoSlot, state: AppState): void {
+function renderSlotPins(slot: ProtoSlot, state: AppState, packet: PacketItem | undefined): void {
   const layer = $(slot.pinsId);
   layer.classList.toggle("is-armed", state.pinModeArmed);
   layer.dataset.slot = slot.key;
   layer.title = state.pinModeArmed ? dictionaries[state.locale].pinClickHint : "";
 
+  const currentRevisions = currentBundleRevisions(state.decisions, packet?.bundleId ?? "");
   const markers: string[] = [];
-  state.pins.forEach((pin, idx) => {
+  state.pins.forEach((pin) => {
+    if (!isCurrentRoundPin(pin, currentRevisions)) return;
     const anchor = state.pinAnchors.get(pin.id);
     if (!anchor || anchor.slot !== slot.key) return;
     if (slot.relPath && !pinTargetBelongsToFile(pin.target, slot.relPath)) return;
     markers.push(
-      `<button type="button" class="pin-marker" style="left:${anchor.xPct}%;top:${anchor.yPct}%;" data-pin-marker="${esc(pin.id)}" title="${esc(pin.text)}">${idx + 1}</button>`,
+      `<button type="button" class="pin-marker" style="left:${anchor.xPct}%;top:${anchor.yPct}%;" data-pin-marker="${esc(pin.id)}" title="${esc(pin.text)}">${markers.length + 1}</button>`,
     );
   });
   layer.innerHTML = markers.join("");
@@ -286,7 +290,7 @@ function syncOneSlot(
     dot.className = "sdot tone-neutral";
     badge.textContent = dict.protoEmpty;
     applySlotScale(slot, state);
-    renderSlotPins(slot, state);
+    renderSlotPins(slot, state, packet);
     return;
   }
 
@@ -299,7 +303,7 @@ function syncOneSlot(
   dot.className = "sdot tone-success";
   badge.textContent = `${shortProtoBadge(file)} · ${dict.protoMountBadge.replace("{n}", String(slot.mountCount))}`;
   applySlotScale(slot, state);
-  renderSlotPins(slot, state);
+  renderSlotPins(slot, state, packet);
 }
 
 export function renderStageTools(state: AppState, packet: PacketItem | undefined): void {
