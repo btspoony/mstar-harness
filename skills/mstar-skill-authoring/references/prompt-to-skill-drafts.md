@@ -13,7 +13,7 @@ Use this method when repeated operator prompts may contain a reusable expert pro
 2. Review those files for credentials and personal paths, then generate from those explicit paths only. Inputs are limited to Markdown/text and host-exported JSONL; host-private transcript directories are not scan sources.
 
    ```sh
-   mstar skill-draft generate --name <slug> --input <file> [--input <file>...] [--date <YYYY-MM-DD>] [--overwrite]
+   mstar skill-draft generate --name <slug> (--input <file>... | --from-drift <json> [--key <k>] | --from-issue <id,...> | --from-knowledge <doc>) [--date <YYYY-MM-DD>] [--overwrite]
    ```
 
 3. Read `{NOTES_DIR}/<date>/skill-drafts/<slug>/SKILL.md`; the date defaults to today. Redaction replaces credential patterns and personal absolute paths with placeholders and reports counts. Inspect remaining excerpts for sensitive content. Automatic lint/budget failures name the violation and recovery while leaving the draft revisable; an existing draft needs `--overwrite`.
@@ -37,4 +37,4 @@ Promote only after the Skill Purpose Test still holds, the human checklist passe
 mstar skill-draft promote <draft-dir> [--target <dir>] [--force]
 ```
 
-Promotion re-lints the draft, refuses a failing draft, and copies it to `.agents/skills/<name>/` by default or to the directory supplied by `--target`. An existing target is refused unless the operator supplies `--force`; inspect that target before overwriting it. After promotion, re-check the installed skill at its actual project location and record where the project chooses to mount or enable it.
+Promotion re-lints, copies to `.agents/skills/<name>/` (or `--target`), refreshes existing `AGENTS.md` `mstar:repo-skills` markers only (never `CLAUDE.md`). Preview (`ask-first`): `mstar view` (`Approve Promote` / `Keep as Knowledge` / `Dismiss`). Opt-in delegation → `mstar-knowledge/references/regression-promotion-loop.md`.

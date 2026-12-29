@@ -8,8 +8,18 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 
-export const DRIFT_CARRIERS = ["remove", "test", "lint", "runtime", "prose"] as const;
+export const DRIFT_CARRIERS = ["remove", "test", "lint", "runtime", "prose", "skill"] as const;
 export type DriftCarrier = (typeof DRIFT_CARRIERS)[number];
+
+export type CuratedKnowledgeCandidate = Readonly<{
+  path: string;
+  title: string;
+  suggestedName: string;
+  category?: string;
+  description?: string;
+  coveredPaths?: readonly string[];
+  sourceRefs?: readonly string[];
+}>;
 
 export type DriftIssueOccurrence = Readonly<{
   issueId: string;
@@ -31,6 +41,8 @@ export type DriftMinerInput = Readonly<{
   harnessRoot: string;
   issueOccurrences?: readonly DriftIssueOccurrence[];
   prFindings?: readonly DriftPrFinding[];
+  includeCuratedKnowledge?: boolean;
+  knowledgeDir?: string;
 }>;
 
 export type DriftSkippedReason = "no-root-cause-key" | "single-occurrence" | "single-source";
@@ -56,6 +68,7 @@ export type DriftCandidate = Readonly<{
 export type DriftMinerResult = Readonly<{
   candidates: readonly DriftCandidate[];
   skipped: readonly DriftSkipped[];
+  curatedCandidates?: readonly CuratedKnowledgeCandidate[];
   totals: Readonly<{ memosScanned: number; issuesScanned: number; prFindingsScanned: number }>;
 }>;
 
@@ -259,6 +272,14 @@ type Cluster = {
   locations: Set<string>;
 };
 
+function slugFromKey(value: string): string {
+  const slug = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug !== "" ? slug : "promoted-drift";
+}
+
 function carrierFor(rootCauseKey: string, locations: readonly string[]): DriftCarrier {
   const segments = rootCauseKey.split(".");
   const first = segments[0];
@@ -269,12 +290,24 @@ function carrierFor(rootCauseKey: string, locations: readonly string[]): DriftCa
   for (const location of locations) {
     if (/(^|\/)tests?\//.test(location) || /\.test\.[cm]?[jt]sx?$/.test(location)) return "test";
   }
+  if (
+    first === "skill" ||
+    segments.includes("skill") ||
+    segments.includes("workflow") ||
+    segments.includes("judgment") ||
+    segments.includes("procedure")
+  ) {
+    return "skill";
+  }
   return "prose";
 }
 
 function targetSketchFor(carrier: DriftCarrier, rootCauseKey: string, location: string | undefined): string {
   if (location === undefined || location === "") {
     if (carrier === "prose") return `REVIEW.md: add a one-line rule preventing ${rootCauseKey}`;
+    if (carrier === "skill") {
+      return `.agents/skills/${slugFromKey(rootCauseKey)}/SKILL.md: draft a repo skill via mstar skill-draft generate --name ${slugFromKey(rootCauseKey)} --from-drift <file> --key ${rootCauseKey}`;
+    }
     return `unresolved target \u2014 ${carrier} rule for ${rootCauseKey}; locate the target file before promotion`;
   }
   const prefix = `${location}: `;
@@ -289,7 +322,83 @@ function targetSketchFor(carrier: DriftCarrier, rootCauseKey: string, location: 
       return `${prefix}assert the observed value on the path that detects ${rootCauseKey}`;
     case "prose":
       return `${prefix}add a one-line rule preventing ${rootCauseKey}`;
+    case "skill":
+      return `${prefix}draft a repo skill (.agents/skills/${slugFromKey(rootCauseKey)}/SKILL.md) via mstar skill-draft generate --name ${slugFromKey(rootCauseKey)} --from-drift <file> --key ${rootCauseKey}`;
   }
+}
+
+function stringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items = value
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+  return items.length > 0 ? items : undefined;
+}
+
+function scanCuratedKnowledge(knowledgeDir: string): CuratedKnowledgeCandidate[] {
+  const root = resolve(knowledgeDir);
+  if (!existsSync(root)) return [];
+  const results: CuratedKnowledgeCandidate[] = [];
+  const walk = (dir: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue;
+      if (entry.isSymbolicLink()) continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.isFile() || !/\.md$/i.test(entry.name)) continue;
+      let text: string;
+      try {
+        text = readFileSync(full, "utf8").replace(/\r\n/g, "\n");
+      } catch {
+        continue;
+      }
+      if (!text.startsWith("---\n")) continue;
+      const closing = /\n---[ \t]*(?:\n|$)/.exec(text.slice(4));
+      if (closing === null) continue;
+      let parsed: unknown;
+      try {
+        parsed = parseYaml(text.slice(4, 4 + closing.index));
+      } catch {
+        continue;
+      }
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      const fm = parsed as Record<string, unknown>;
+      if (fm.promote_candidate !== true) continue;
+      const body = text.slice(4 + closing.index + closing[0].length);
+      const heading = /^#\s+(.+)$/m.exec(body);
+      const relPath = relative(root, full).split(sep).join("/");
+      const stem = basename(entry.name, ".md");
+      const title = typeof fm.title === "string" && fm.title.trim() !== ""
+        ? fm.title.trim()
+        : heading?.[1]?.trim() || stem;
+      const category = typeof fm.category === "string" && fm.category.trim() !== "" ? fm.category.trim() : undefined;
+      const description = typeof fm.description === "string" && fm.description.trim() !== "" ? fm.description.trim() : undefined;
+      const coveredPaths = stringList(fm.covered_paths) ?? stringList(fm.affected_paths);
+      const sourceRefs = stringList(fm.source_refs) ?? stringList(fm.related);
+      results.push({
+        path: relPath,
+        title,
+        suggestedName: slugFromKey(stem),
+        ...(category !== undefined ? { category } : {}),
+        ...(description !== undefined ? { description } : {}),
+        ...(coveredPaths !== undefined ? { coveredPaths } : {}),
+        ...(sourceRefs !== undefined ? { sourceRefs } : {}),
+      });
+    }
+  };
+  walk(root);
+  return results.sort((a, b) => a.path.localeCompare(b.path));
 }
 
 export function mineDriftCandidates(input: DriftMinerInput): DriftMinerResult {
@@ -370,9 +479,13 @@ export function mineDriftCandidates(input: DriftMinerInput): DriftMinerResult {
 
   candidates.sort((a, b) => a.rootCauseKey.localeCompare(b.rootCauseKey));
   skipped.sort((a, b) => a.rootCauseKey.localeCompare(b.rootCauseKey) || a.reason.localeCompare(b.reason));
+  const curatedCandidates = input.includeCuratedKnowledge === true && input.knowledgeDir !== undefined
+    ? scanCuratedKnowledge(input.knowledgeDir)
+    : undefined;
   return {
     candidates,
     skipped,
+    ...(curatedCandidates !== undefined ? { curatedCandidates } : {}),
     totals: {
       memosScanned: memos.scanned,
       issuesScanned: issueOccurrences.length,

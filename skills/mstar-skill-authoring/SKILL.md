@@ -146,4 +146,4 @@ Verdict：`Approve` | `Request Changes` | `Needs Discussion` | `Unconfirmed`—�
 | 需要完整 skill-writer 循环（writer workflow、authoring devices、压力场景骨架与 eval JSON 骨架、anti-patterns） | `references/skillsbench-authoring.md` |
 | 需要把「真实产物」固化为可重跑断言（P6 重武器选项） | `references/regression-fixation.md` |
 | 写 / 评审非 skill body 的模型可见文本（tool 定义、Assignment 字段、拒绝与诊断字符串） | `references/context-economy.md` |
-| 从反复复用的 prompt 生成可审阅的 skill 草稿 | `references/prompt-to-skill-drafts.md` |
+| 从 prompt/drift/issue/knowledge 晋升 skill | `references/prompt-to-skill-drafts.md` |

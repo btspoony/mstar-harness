@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { pageAuditValidate, REVIEW_RUN_LEVELS, resolveReviewDir, validateAuditDoc } from "@mstar-harness/engine/kernel";
+import { pageAuditValidate, REVIEW_RUN_LEVELS, resolveKnowledgeDir, resolveReviewDir, validateAuditDoc } from "@mstar-harness/engine/kernel";
 import { scanIssueOccurrencesLocal } from "@mstar-harness/engine/application/issue";
 import { AUDIT_CATEGORIES, AUDIT_CONFIDENCES, AUDIT_EFFORTS, AUDIT_PRIORITIES, AUDIT_RISKS, scanSecrets, scaffoldAuditReport, supplyChainChecks } from "@mstar-harness/engine/review-qc";
 import type { AuditFinding } from "@mstar-harness/engine/review-qc";
@@ -265,10 +265,15 @@ export async function executeAuditDrift(
       }
     }
     const issueOccurrences = await loadIssueOccurrences(harnessRoot);
+    const includeCuratedKnowledge = input.includeCuratedKnowledge === true;
+    const knowledgeDir = includeCuratedKnowledge
+      ? resolveKnowledgeDir(harnessRoot, { create: false })
+      : undefined;
     const result = mineDriftCandidates({
       harnessRoot,
       issueOccurrences,
       ...(prFindings !== undefined ? { prFindings } : {}),
+      ...(includeCuratedKnowledge ? { includeCuratedKnowledge: true, knowledgeDir } : {}),
     });
     return ok(id, result);
   } catch (error) {

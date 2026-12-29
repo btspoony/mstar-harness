@@ -161,6 +161,7 @@ function makeValidateDefinition(): CommandDefinition<ValidateInput, unknown> {
 const driftInputSchema = z.object({
   prFindings: z.string().min(1).optional(),
   harness: z.string().optional(),
+  includeCuratedKnowledge: z.boolean().optional(),
 }).strict();
 export type DriftInput = z.infer<typeof driftInputSchema>;
 
@@ -175,13 +176,15 @@ function makeDriftDefinition(): CommandDefinition<DriftInput, unknown> {
       options: [
         { key: "prFindings", flags: "--pr-findings <file>", required: false, help: "Optional operator-supplied PR findings JSON file: {findings:[{rootCauseKey, pr, source?, location?, observedBehavior?}]} or a bare array." },
         { key: "harness", flags: "--harness <path>", required: false, help: "Absolute harness root holding evidence/ and collaboration.db; defaults to the resolved control root or invocation workspace." },
+        { key: "includeCuratedKnowledge", flags: "--include-curated-knowledge", required: false, help: "Also scan resolved {KNOWLEDGE_DIR} for Markdown docs with frontmatter promote_candidate: true and emit curatedCandidates[]." },
       ],
     },
     input, output: commandEnvelopeSchema, effects: ["read"],
-    description: "Read-only drift miner: clusters Steering Memos, issue-store occurrences, and an optional PR findings file by root-cause key; reports only clusters with at least 2 occurrences across 2 distinct sources with a constraint-ladder carrier and target-path sketch, and lists skipped clusters with reasons.",
+    description: "Read-only drift miner: clusters Steering Memos, issue-store occurrences, and an optional PR findings file by root-cause key; reports only clusters with at least 2 occurrences across 2 distinct sources with a constraint-ladder carrier (remove, test, lint, runtime, prose, skill) and target-path sketch, lists skipped clusters with reasons, and optionally scans {KNOWLEDGE_DIR} for promote_candidate: true entries.",
     requirements: (["cli", "mcp"] as const).flatMap((route) => [
       { name: "prFindings", ownership: "caller" as const, route, required: false, constraint: "path to an operator-supplied PR findings JSON file; no network or child process is used to fetch findings" },
       { name: "harness", ownership: "caller" as const, route, required: false, constraint: "absolute harness root to mine; defaults to the resolved control root or invocation workspace" },
+      { name: "includeCuratedKnowledge", ownership: "caller" as const, route, required: false, constraint: "optional boolean flag to include curatedCandidates[] from resolved {KNOWLEDGE_DIR}" },
     ]),
     async execute(raw, context) {
       const parsed = input.safeParse(raw);

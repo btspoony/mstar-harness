@@ -16,13 +16,13 @@ Read `mstar-harness-core` first for lifecycle and authorization. Read `mstar-bra
 1. Resolve the route and authorization source (`references/pr-delivery.md`, **Authorization source**); missing policy or approval is STOP.
 2. Publish the PR on the registered head and base (`references/pr-delivery.md` § Publish the PR) with the body written from `references/pr-description.md`.
 3. Observe CI/bot waves, batch fixes, push when idle, repeat merge-ready. No local re-review of bot-fix deltas.
-4. Drive the merge-ready checklist, merge authorization, unresolved conversation gate, and head reconciliation in order; hand off post-merge close to `mstar-artifacts/references/plan-files-and-reports.md` § Run Close Out and `mstar run archive --run <id>`.
+4. Drive merge-ready, auth, thread gate, and head reconciliation; close via `mstar-artifacts` § Run Close Out and `mstar run archive`. At PR close, check OD-4 skill-promotion triggers (`mstar-knowledge/references/regression-promotion-loop.md`).
 
 ## Decision Rules
 
 - Merge-ready, green CI, bot success, or `ship it` alone never authorizes merge; each recorded policy keeps its own predicate in `references/pr-delivery.md` § Merge authorization.
 - Once attached, a review bot stays a mandatory surface; standalone has no bot-score waiver. A bot finding is never waived by local `ship it`.
-- Batch fixes per `references/pr-delivery.md` § Push cadence; verify idle CI/review waves before every push, and leave CI workflows untouched unless authorized.
+- Batch fixes (`references/pr-delivery.md` § Push cadence); verify idle CI/review waves before pushing.
 - External forge/PR actions stay in this skill; in-repo plan, run-ledger, review-bundle and close artifacts stay with `mstar-artifacts`.
 
 ## Evidence

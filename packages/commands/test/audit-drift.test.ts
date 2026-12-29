@@ -737,4 +737,63 @@ describe("audit.drift contract", () => {
     expect(RUNTIME_TOOL_PROFILE).not.toContain("audit.drift");
     expect(toolProfileOf("audit.drift")).toBe("full");
   });
+
+  test("maps non-automatable recurring judgment keys to skill carrier after earlier rungs", async () => {
+    const fixture = await issueHarness();
+    const findingsFile = path.join(fixture.root, "skill-carrier-findings.json");
+    writeFileSync(findingsFile, JSON.stringify([
+      { rootCauseKey: "workflow.review.judgment", pr: 11, source: "bot", location: "docs/guide.md:10" },
+      { rootCauseKey: "workflow.review.judgment", pr: 12, source: "bot", location: "docs/guide.md:20" },
+      { rootCauseKey: "lint.workflow.judgment", pr: 13, source: "bot", location: "packages/a.ts:1" },
+      { rootCauseKey: "lint.workflow.judgment", pr: 14, source: "bot", location: "packages/a.ts:2" },
+    ]));
+    const data = okData(await executeCommand("audit.drift", { harness: fixture.harness, prFindings: findingsFile }, context(fixture.root)));
+    const skillEntry = data.candidates.find((entry) => entry.rootCauseKey === "workflow.review.judgment");
+    const lintEntry = data.candidates.find((entry) => entry.rootCauseKey === "lint.workflow.judgment");
+    expect(skillEntry?.carrier).toBe("skill");
+    expect(skillEntry?.targetSketch).toContain("mstar skill-draft generate");
+    expect(lintEntry?.carrier).toBe("lint");
+  });
+
+  test("emits curatedCandidates[] only when --include-curated-knowledge is passed", async () => {
+    const fixture = await issueHarness();
+    const knowledgeDir = path.join(fixture.root, ".agents", "knowledge");
+    mkdirSync(path.join(knowledgeDir, "ui"), { recursive: true });
+    writeFileSync(path.join(knowledgeDir, "ui", "token-discipline.md"), [
+      "---",
+      "title: Token Discipline",
+      "category: ui",
+      "promote_candidate: true",
+      "covered_paths:",
+      "  - src/ui/**",
+      "---",
+      "",
+      "# Token Discipline",
+      "",
+      "Reuse design tokens.",
+      "",
+    ].join("\n"));
+    writeFileSync(path.join(knowledgeDir, "ui", "not-promoted.md"), [
+      "---",
+      "title: Regular Note",
+      "promote_candidate: false",
+      "---",
+      "",
+      "# Regular Note",
+      "",
+    ].join("\n"));
+    const baseline = okData(await executeCommand("audit.drift", { harness: fixture.harness }, context(fixture.root)));
+    expect((baseline as Record<string, unknown>).curatedCandidates).toBeUndefined();
+    const included = okData(await executeCommand("audit.drift", { harness: fixture.harness, includeCuratedKnowledge: true }, context(fixture.root))) as DriftData & {
+      curatedCandidates?: Array<{ path: string; title: string; suggestedName: string; coveredPaths?: string[] }>;
+    };
+    expect(included.curatedCandidates).toEqual([
+      expect.objectContaining({
+        path: "ui/token-discipline.md",
+        title: "Token Discipline",
+        suggestedName: "token-discipline",
+        coveredPaths: ["src/ui/**"],
+      }),
+    ]);
+  });
 });

@@ -181,11 +181,68 @@ function activeDecisions(packet: ViewPacket): OwnerDecisionRecord[] {
   return readOwnerDecisions(packet.bundleDir).active.filter((record) => record.bundleId === packet.bundleId);
 }
 
-/** Extract authored choices, revision approval, and open steering memos for a packet, decided or not. */
+function stringListOf(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter((item) => item !== "");
+}
+
+function isSkillDraftPacket(packet: ViewPacket): boolean {
+  return (
+    packet.root === "notes" &&
+    (packet.kind === "skill-draft" || /^\d{4}-\d{2}-\d{2}\/skill-drafts\/[^/]+$/.test(packet.relPath))
+  );
+}
+
+/** Extract authored choices, revision approval, open steering memos, and skill-draft promotions for a packet, decided or not. */
 export function extractDecisions(packet: ViewPacket): ViewPendingDecision[] {
   if (packet.root === "iterations" || packet.standalone === true) return [];
   const targetRevision = targetRevisionFor(packet);
   const decisions: ViewPendingDecision[] = [];
+
+  if (isSkillDraftPacket(packet)) {
+    const skillFile = packet.files.find((file) => file.relPath === "SKILL.md");
+    const skillPath = skillFile ? join(packet.bundleDir, skillFile.relPath) : "";
+    if (skillFile && isContainedPath(packet.bundleDir, skillPath) && existsSync(skillPath)) {
+      let content = "";
+      try {
+        content = readNoFollow(skillPath);
+      } catch {
+        content = "";
+      }
+      const fm = frontmatterOf(content);
+      const fallbackSlug = packet.relPath.split("/").at(-1) ?? packet.bundleId;
+      const skillName = nonEmptyString(fm.name) ?? fallbackSlug;
+      const draftRevision = nonEmptyString(fm.revision) ?? "r1";
+      const draftKind = nonEmptyString(fm.kind);
+      const syncCommit = nonEmptyString(fm.sync_commit);
+      const description = nonEmptyString(fm.description);
+      const sourceRefs = stringListOf(fm.source_refs);
+      const coveredPaths = stringListOf(fm.covered_paths);
+      const body = extractFrontmatterAndBody(content).body;
+      const summary = description ?? body.split(/\r?\n/).map((line) => line.trim()).find((line) => line !== "" && !line.startsWith("#"));
+      decisions.push({
+        bundleId: packet.bundleId,
+        decisionKey: `promote:${skillName}`,
+        targetRevision: draftRevision,
+        kind: "skill-promotion",
+        title: `Promote skill: ${skillName}`,
+        prompt: description ?? `Review draft SKILL.md for ${skillName} before promoting to .agents/skills/${skillName}/`,
+        preview: {
+          skillName,
+          sourceRefs,
+          coveredPaths,
+          ...(draftKind !== undefined ? { draftKind } : {}),
+          ...(syncCommit !== undefined ? { syncCommit } : {}),
+          ...(summary !== undefined ? { summary } : {}),
+        },
+        options: [
+          { id: "approve-promote", label: "Approve Promote", recommended: true },
+          { id: "keep-as-knowledge", label: "Keep as Knowledge", recommended: false },
+          { id: "dismiss", label: "Dismiss", recommended: false },
+        ],
+      });
+    }
+  }
 
   const foundContract = packet.files.find((file) => file.relPath === "goal-contract.md" || file.relPath === "delivery-compass.md");
   const contractFile = foundContract && isContainedPath(packet.bundleDir, join(packet.bundleDir, foundContract.relPath)) ? foundContract : undefined;

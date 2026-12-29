@@ -123,6 +123,85 @@ export type PromotedSkillDraft = {
   files: string[];
 };
 
+export const AGENTS_SKILLS_MARKER_START = "<!-- mstar:repo-skills:start -->";
+export const AGENTS_SKILLS_MARKER_END = "<!-- mstar:repo-skills:end -->";
+
+export type AgentsIndexRefreshResult =
+  | { updated: true; path: string; skillCount: number }
+  | { updated: false; reason: "agents-md-absent" | "markers-absent" | "symlink-refused" | "custom-target"; path?: string };
+
+function truncateSummary(text: string, maxChars: number = 120): string {
+  const oneLine = text.replace(/\s+/g, " ").trim();
+  if (oneLine.length <= maxChars) return oneLine;
+  return `${oneLine.slice(0, maxChars - 1).trimEnd()}\u2026`;
+}
+
+function collectRepoSkills(skillsRoot: string): Array<{ name: string; summary: string }> {
+  const rootStat = lstatOrNull(skillsRoot);
+  if (rootStat === null || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return [];
+  const realRoot = canonicalPath(skillsRoot);
+  const entries = readdirSync(skillsRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  const skills: Array<{ name: string; summary: string }> = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") || entry.isSymbolicLink() || !entry.isDirectory()) continue;
+    const skillDir = join(skillsRoot, entry.name);
+    if (!isAtOrBelow(canonicalPath(skillDir), realRoot)) continue;
+    const skillFile = join(skillDir, SKILL_DRAFT_FILE);
+    const skillStat = lstatOrNull(skillFile);
+    if (skillStat === null || skillStat.isSymbolicLink() || !skillStat.isFile()) continue;
+    if (!isAtOrBelow(canonicalPath(skillFile), realRoot)) continue;
+    let text: string;
+    try {
+      text = readFileSync(skillFile, "utf8");
+    } catch {
+      continue;
+    }
+    const { frontmatter, fenced } = extractFrontmatterAndBody(text);
+    let name = entry.name;
+    let description = "";
+    if (fenced) {
+      try {
+        const parsed = parseDocumentFrontmatter(frontmatter, SKILL_DRAFT_FILE);
+        if (typeof parsed.name === "string" && parsed.name.trim() !== "") name = parsed.name.trim();
+        if (typeof parsed.description === "string") description = parsed.description;
+      } catch {}
+    }
+    skills.push({ name, summary: truncateSummary(description || `Project skill ${name}.`) });
+  }
+  return skills.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Idempotently refresh ONLY the interior of `<!-- mstar:repo-skills:start/end -->`
+ * in `<repoRoot>/AGENTS.md` using project-local `.agents/skills/*` directories.
+ * Never touches `CLAUDE.md`, never inserts markers if absent, and never lists plugin skills.
+ */
+export function refreshAgentsRepoSkillsIndex(repoRoot: string): AgentsIndexRefreshResult {
+  const agentsPath = join(resolve(repoRoot), "AGENTS.md");
+  const stat = lstatOrNull(agentsPath);
+  if (stat === null) return { updated: false, reason: "agents-md-absent", path: agentsPath };
+  if (stat.isSymbolicLink() || !stat.isFile()) return { updated: false, reason: "symlink-refused", path: agentsPath };
+  const original = readFileSync(agentsPath, "utf8");
+  const startIdx = original.indexOf(AGENTS_SKILLS_MARKER_START);
+  const endIdx = original.indexOf(AGENTS_SKILLS_MARKER_END);
+  if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) {
+    return { updated: false, reason: "markers-absent", path: agentsPath };
+  }
+  const skills = collectRepoSkills(join(resolve(repoRoot), ".agents", "skills"));
+  const blockLines = [
+    AGENTS_SKILLS_MARKER_START,
+    "## Project Skills (`.agents/skills/`)",
+    "",
+    "Read the matching repo-local skill before editing covered areas (no Morning Star plugin required):",
+    "",
+    ...skills.map((skill) => `- [\`${skill.name}\`](.agents/skills/${skill.name}/SKILL.md) \u2014 ${skill.summary}`),
+    AGENTS_SKILLS_MARKER_END,
+  ];
+  const updated = original.slice(0, startIdx) + blockLines.join("\n") + original.slice(endIdx + AGENTS_SKILLS_MARKER_END.length);
+  if (updated !== original) writeFileSync(agentsPath, updated, "utf8");
+  return { updated: true, path: agentsPath, skillCount: skills.length };
+}
+
 export function promoteSkillDraft(input: { draftDir: string; targetDir: string; force?: boolean }): PromotedSkillDraft {
   const draft = readSkillDraft(input.draftDir);
   const canonicalDraft = canonicalPath(draft.draftDir);

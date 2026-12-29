@@ -17,11 +17,11 @@ Primary Layer 0 `pm`; owns route selection, dispatch, gates and closure for one 
 - Escalation: bounded no-plan work → `drt`; multi-plan iteration → `pm-iteration`
 **Direct Contract (default):** one PR / one write track — Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`; no run registration, SDD workspace or formal acceptance report.
 - **Before first product edit:** open `mstar-prepare` (`skill://mstar-prepare`) and lock a 1-page Goal Contract (itemize the original request + explicit Non-goals), Pre-impl Falsifiers and failing black-box tests.
-- **Before commit/PR:** open `mstar-verification` (`skill://mstar-verification`) and dispatch one bounded read-only `verifier` subagent on the host/session `default` model (pass it explicitly when locked; same-model locking never skips verification).
+- **Before commit/PR:** open `mstar-verification` and dispatch one bounded read-only `verifier` on the default model (same-model locking never skips verification).
 
 **Coordination Ledger:** only for `N >= 2` writers, stacked iterations, or cross-session recovery; records ownership, interfaces, merge order, Steering Memos, and checkpoints — no L3 QC.
 
-**Strict Review-Once (2A):** PR-bot repos get zero local static seats after writing and no local static re-review of bot-fix deltas after PR open; push Draft/Ready early for `mstar-inspector` + CI. High-risk designs may take one pre-write challenge. No-bot/offline: one unified `code-reviewer` is optional.
+**Strict Review-Once (2A):** PR-bot repos run zero local static seats after writing and no local re-review of bot-fix deltas; push Draft/Ready for `mstar-inspector` + CI. No-bot/offline: one `code-reviewer` optional.
 ## Load Order
 
 Follow `## Entry` Boot; semantics → `mstar-harness-core/references/entry-contract.md`; topics → References.
@@ -60,7 +60,8 @@ A bounded unit stays in the lead only under the first row; otherwise dispatch. D
 
 PM whitelist work (scope/trade-offs, route/phase, consolidation, product definition, DESIGN.md, PM Acceptance) is lead work.
 
-**Goal-Contract-first review triage:** → `mstar-delivery/references/pr-delivery.md`「Goal-Contract-first review triage」.
+**Goal-Contract-first review triage:** → `mstar-delivery/references/pr-delivery.md`.
+**Skill promotion (OD-4):** `ask-first` (`mstar view`); auto via PR only w/ `skill_promotion_delegated: owner-opted-in` + 6 gates (`mstar-knowledge/references/regression-promotion-loop.md`).
 
 ### Delegation record contract
 Evaluate lead vs child via `decideDelegation`; optional Assignment front matter records `delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`, checked by `mstar roles dispatch`.

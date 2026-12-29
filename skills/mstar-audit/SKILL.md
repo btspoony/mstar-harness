@@ -50,6 +50,7 @@ The output contract is common; per-variant shapes live in the variant reference:
 - **Prompt / harness model-fit audit**: normal scaffold report + Assumptions, Coverage, Proposed change list, Verification handoff → `references/model-fit-audit.md`.
 - Every finding follows **`references/finding-format.md`** — read it before the first finding.
 - **Capture at round close (owning identity)**: confirmed findings are captured in the repository collaboration issue store by a permissioned `mgr` / `pm` / `orche` identity (unscoped `mstar issue add`; plan-scoped PM-only; `orche` repo-scoped); audit/collect/domain seats return findings as evidence and never write the store; direct read-only entries do not capture. Contract → **`mstar-collaboration`「Issue capture」** and **`references/output-format.md`**.
+- **Drift mining & skill promotion (OD-4)**: `mstar audit drift [--include-curated-knowledge]` ranks `"skill"` as the 6th last-resort carrier (`>= 2` distinct sources + non-automatable judgment) and lists `curatedCandidates[]` (`promote_candidate: true`). Promotion workflow and opt-in delegation → `mstar-knowledge/references/regression-promotion-loop.md`.
 
 ## Tone
 

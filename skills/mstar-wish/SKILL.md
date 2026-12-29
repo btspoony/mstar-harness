@@ -7,7 +7,7 @@ description: "Use when feature, requirement or goal needs 10x/100x analysis or `
 
 ## Entry
 
-- Mode: `direct · read-only`; View: `none`; Exit: report. Next: cross-session `orche` (`handoff`) or `pm` / `pm-iteration`.
+- Mode: `direct · read-only`; View: `mstar-harness view serve` when Owner decides; Exit: report. Next: `orche` (`handoff`) or `pm`/`pm-iteration`.
 
 ## Load Order
 
@@ -23,12 +23,12 @@ description: "Use when feature, requirement or goal needs 10x/100x analysis or `
 5. **Three Approaches.** Delusional (lead), ambitious, conservative: mechanism, feasibility/cost/risk, validation.
 6. **Falsification.** Metric, guardrails, baseline, target, source, cheapest experiment, kill/change-mind; unmeasured = `unknown` + first measure.
 7. **Wish Report default.** Fields below; omit Wish Prompt unless requested (closure tokens).
-8. **Stop.** Report; next: `orche` (`handoff`: lead design, launch `pm`/`mgr`) or `pm`/`pm-iteration`.
+8. **Stop.** Save decisions in an Anchor Bundle (`goal-contract.md` with `decisions[]`), launch `mstar-harness view serve --target <selector>` (lead with URL), hand off via `orche`/`pm`.
 
 ## Decision Rules
 
 - **Delusional leads;** others state why not; keep target as hypothesis.
-- **Read-only:** no edit, issue, plan/workflow row, commit/branch; hand off via `orche` or `pm`/`pm-iteration`.
+- **Read-only:** no code/branch/plan edits (only gitignored Anchor Bundle); hand off via `orche` or `pm`.
 - **Evidence or hypothesis:** unsourceable claims need a falsifier.
 - **User value, not metric motion:** gaming, dark patterns, hidden failures, shifted cost fail; list risks.
 - **Ambition never drops a hard constraint;** infeasible.
@@ -42,7 +42,7 @@ description: "Use when feature, requirement or goal needs 10x/100x analysis or `
 - `Ambitious` / `Conservative`: same fields, plus why not lead.
 - `Metric/Falsifier`: metric, factor, guardrails, baseline -> target (source or `unknown` + measure), experiment, kill.
 - `Candidate Track Split`: decoupled concurrent `pm` tracks vs serialize.
-- `Verification Topology`: heuristic `verification_surface` x `verification_cadence` x `mgr` (adjust on risk: `pm-iteration`/multi-track/`>=3` UI or complex interactive -> `async-sidecar`+`mgr`, or `sync-checkpoint` fallback; 1-2 UI/contract/pivot -> `sync-checkpoint`+`verifier`; docs/unit-only -> `final`).
+- `Verification Topology`: `surface` x `cadence` x `mgr` (multi-track/`>=3` UI -> `async-sidecar`+`mgr`; 1-2 UI/contract -> `sync-checkpoint`+`verifier`; docs/unit -> `final`).
 - `Open Decisions`: Owner choices blocking start.
 
 ## References

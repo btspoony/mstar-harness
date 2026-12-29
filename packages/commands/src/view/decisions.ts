@@ -103,7 +103,13 @@ type DecisionAppendResult =
   | { ok: true; receipt: OwnerDecisionRecord; records: OwnerDecisionRecord[] }
   | { ok: false; refusal: DecisionRefusal };
 
-const CHANGES_REQUESTED_OUTCOMES = new Set(["request-changes", "request-revision", "reopen-plan"]);
+const CHANGES_REQUESTED_OUTCOMES = new Set([
+  "request-changes",
+  "request-revision",
+  "reopen-plan",
+  "keep-as-knowledge",
+  "dismiss",
+]);
 const DECISION_ID_SEPARATOR = "::";
 const ACTION_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const ALLOWED_KEYS = new Set([

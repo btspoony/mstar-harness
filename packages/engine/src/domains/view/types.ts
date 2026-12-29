@@ -37,6 +37,7 @@ export type ViewPacket = {
   relPath: string;
   bundleDir: string;
   files: ViewFile[];
+  kind?: "skill-draft";
   standalone?: true;
   evidence?: ViewEvidenceSummary;
   openMemoCount?: number;
@@ -107,16 +108,26 @@ export type ViewDecisionOption = {
   recommended: boolean;
 };
 
+export type SkillPromotionPreview = {
+  skillName: string;
+  draftKind?: string;
+  sourceRefs: string[];
+  coveredPaths: string[];
+  syncCommit?: string;
+  summary?: string;
+};
+
 export type ViewPendingDecision = {
   bundleId: string;
   decisionKey: string;
   targetRevision: string;
-  kind: "choice" | "approval" | "steering" | "lock";
+  kind: "choice" | "approval" | "steering" | "lock" | "skill-promotion";
   approvalFile?: "goal-contract.md" | "delivery-compass.md";
   title: string;
   prompt: string;
   rationale?: string;
   options: ViewDecisionOption[];
+  preview?: SkillPromotionPreview;
   supersedesDecisionId?: string;
   priorRevision?: string;
 };

@@ -18,6 +18,7 @@ function shellArg(value: string): string {
 export function classifyDecisionActionTone(action: string): DecisionTone {
   switch (action) {
     case "approve":
+    case "approve-promote":
     case "lock-direction":
     case "select":
     case "owner-waive":
@@ -26,6 +27,8 @@ export function classifyDecisionActionTone(action: string): DecisionTone {
     case "request-revision":
     case "fix-reverify":
     case "reopen-plan":
+    case "keep-as-knowledge":
+    case "dismiss":
       return "changes_requested";
     default:
       return "pending";
@@ -47,6 +50,19 @@ export function buildResolveMemoCommand(
   const memoId = decision.decisionKey.replace(/^steering:/i, "").trim();
   if (!workflowId || !memoId) return null;
   return `mstar verify resolve-memo --workflow ${shellArg(workflowId)} --memo ${shellArg(memoId)} --disposition ${cliDisposition}`;
+}
+
+/** Build a copy-only companion CLI command for an approved skill-draft promotion receipt. */
+export function buildPromoteDraftCommand(
+  receipt: { action: string; selectedOption?: string } | undefined,
+  decision: { kind: string; bundleId: string } | undefined,
+): string | null {
+  if (!receipt || !decision || decision.kind !== "skill-promotion") return null;
+  const chosen = receipt.action === "select" ? receipt.selectedOption : receipt.action;
+  if (chosen !== "approve-promote") return null;
+  const relPath = decision.bundleId.startsWith("notes:") ? decision.bundleId.slice(6).trim() : decision.bundleId.trim();
+  if (!relPath) return null;
+  return `mstar skill-draft promote ${shellArg(`.mstar/notes/${relPath}`)}`;
 }
 
 export function isDecisionDecided(
@@ -144,8 +160,8 @@ export function supersedeDecision(
 
 export function systemDecisionLabels(
   locale: Locale,
-  kind: "approval" | "steering" | "lock",
-): { kindLabel: string; primaryActionLabel: string; secondaryActionLabel: string } {
+  kind: "approval" | "steering" | "lock" | "skill-promotion",
+): { kindLabel: string; primaryActionLabel: string; secondaryActionLabel: string; tertiaryActionLabel?: string } {
   if (kind === "approval") {
     return locale === "zh"
       ? { kindLabel: "修订审批", primaryActionLabel: "批准", secondaryActionLabel: "要求修改" }
@@ -155,6 +171,11 @@ export function systemDecisionLabels(
     return locale === "zh"
       ? { kindLabel: "方向锁定", primaryActionLabel: "锁定方向", secondaryActionLabel: "请求修订" }
       : { kindLabel: "Direction lock", primaryActionLabel: "Lock Direction", secondaryActionLabel: "Request Revision" };
+  }
+  if (kind === "skill-promotion") {
+    return locale === "zh"
+      ? { kindLabel: "技能晋升预览", primaryActionLabel: "批准晋升", secondaryActionLabel: "保留为知识", tertiaryActionLabel: "忽略" }
+      : { kindLabel: "Skill promotion", primaryActionLabel: "Approve Promote", secondaryActionLabel: "Keep as Knowledge", tertiaryActionLabel: "Dismiss" };
   }
   return locale === "zh"
     ? { kindLabel: "方向决策", primaryActionLabel: "修复并复验", secondaryActionLabel: "Owner 豁免" }

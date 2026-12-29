@@ -7,7 +7,7 @@ Semantic feature/goal -> `wish`; coordination/patrol/launch/handoff skip it. Aut
 ## `wish`
 1. Goal+constraints (`reframe`/`sharpen`); ask once if empty.
 2. `mstar-wish` (no invented baseline; `unknown`+measure): Evidence, Constraints, Problem, 3 Approaches (Delusional lead), Metric/Falsifier, Track Split, **Verification Topology** (`surface x cadence x mgr`/`sync-checkpoint`, `references/dispatch.md`), Open Decisions; omit Wish Prompt.
-3. RO; stop for Owner (no same-turn `handoff`). Next: anchor (`references/anchor-prepare.md`), `handoff`, or `pm`/`pm-iteration`.
+3. RO; save `goal-contract.md` (`decisions[]`) and open `mstar-harness view serve` (`references/anchor-prepare.md`). Stop for Owner before `handoff`.
 
 ## `handoff`
 ### `dry-run`
@@ -17,12 +17,12 @@ Ask once if unclear: **Lead** (never guess); **Notes** `{NOTES_DIR}` `YYYY-MM-DD
 ### Save artifacts
 Wish facts+source pre-launch; ACs pre-edit; no DB row/gate.
 - **N=1** `<slug>-lead-design.md`: track, worktree/branch, paths, Anchors, verify, **Verification Topology** (surface/cadence, CPs, `mgr`/fallback), approach, constraints, metric/falsifier, ACs.
-- **N>=2** `00-overview.md`: goal, rulings, constraints, Anchors, metric/falsifier, Track Matrix, merge order, **Verification Topology**, ACs; `track-<id>-<slug>.md`: scope, paths, CPs, verify.
+- **N>=2** `00-overview.md`: goal, rulings, Anchors, falsifier, Track Matrix, order, Topology, ACs; `track-<id>-<slug>.md`: scope, paths, CPs, verify.
 ### Launch (two-stage handshake)
 1. `references/channel.md` (skill/`--help`). **Stage 1:** launch `pm` (+parallels); `async-sidecar` co-launches `mgr` (`awaiting-lock`) or holds. **Stage 2 (`plan(locked)`):** `pm` sends `workflow_id`/`plan_id`/`plan_path`/`base_sha`/`branch`; `orche` activates `mgr` w/ anchors+`pm` addr. Fallback: `sync-checkpoint`+fresh `verifier`.
 2. Confirm addr; no dup; inspect pre-retry. Report paths, addrs, worktrees, topology, states, `AC | Evidence | Result`.
 ### PR Merge Supervision & Sign-Off (opt-in)
-- Default denies PR merge sign-off. At startup ask Owner to delegate **PR Merge Supervision & Sign-Off** (silence = denied). Record `pr_merge_signoff_delegated: owner-opted-in` in Design+report.
+- Default denies PR merge sign-off; ask at startup (silence=denied). Record `pr_merge_signoff_delegated: owner-opted-in` in Design+report. Same opt-in rule for `skill_promotion_delegated` (OD-4).
 - If delegated: sign off **exact PR + current head SHA** (push invalidates) after CI, bot bar, `mstar pr merge-gate` (0 unresolved threads or human-Owner named waivers); `orche` never waives threads/bot bars. No code, run-ledger writes, `Done`, or `git merge`/`gh pr merge`.
 ### Launch Prompt Template
 Line 1: host trigger only (no quotes/backticks); Boot line 2; `pm`+`mgr` -> 2 msgs.

@@ -22,6 +22,12 @@ export function actionDisplayLabel(action: string, locale: Locale): string {
       return systemDecisionLabels(locale, "steering").secondaryActionLabel;
     case "reopen-plan":
       return dict.reopenPlan;
+    case "approve-promote":
+      return systemDecisionLabels(locale, "skill-promotion").primaryActionLabel;
+    case "keep-as-knowledge":
+      return systemDecisionLabels(locale, "skill-promotion").secondaryActionLabel;
+    case "dismiss":
+      return systemDecisionLabels(locale, "skill-promotion").tertiaryActionLabel ?? "Dismiss";
     default:
       return action;
   }
