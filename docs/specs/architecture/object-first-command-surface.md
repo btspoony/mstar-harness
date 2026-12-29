@@ -28,7 +28,7 @@ A command id is `<object>.<action>`. The object prefix answers what the command 
 | `worktree` | `verify` |
 | `review` | `run`, `prepare`, `size`, `seat-prompt`, `budget`, `tally`, `report-path`, `verify`, `cleanup` |
 | `pr` | `review post`, `merge-gate`, `checks` (`--bot-check` is repeatable for multi-bot probes; `requiredCi.status` reports `none` with a warning when no required checks are configured) |
-| `audit` | `report`, `scan`, `validate`, `drift` (read-only failure-signal drift miner; full-profile MCP only) |
+| `audit` | `report`, `scan`, `validate`, `drift` (read-only failure-signal and optional owner-decision override miner; full-profile MCP only), `health` (read-only compass and subsystem health miner; full-profile MCP only) |
 | `host` | `plugin`, `detect`, `skill-root` |
 | `artifact` | `pack`, `verify`, `unpack` (offline portable artifact bundles; full-profile MCP only) |
 | `skill-draft` | `generate`, `promote` (CLI-only prompt-to-skill drafts) |

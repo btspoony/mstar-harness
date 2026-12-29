@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -799,5 +799,161 @@ describe("audit.drift contract", () => {
         coveredPaths: ["src/ui/**"],
       }),
     ]);
+  });
+
+  test("emits decisionOverrides[] only when --include-decisions is passed and excludes superseded, matching, and symlinked records", async () => {
+    const fixture = await issueHarness();
+    const bundleDir = path.join(fixture.harness, "notes", "2026-12-30", "sample-bundle");
+    mkdirSync(bundleDir, { recursive: true });
+    writeFileSync(path.join(bundleDir, "goal-contract.md"), [
+      "---",
+      "revision: r1",
+      "decisions:",
+      "  - key: caching-strategy",
+      "    title: Caching strategy",
+      "    options:",
+      "      - id: keep-simple",
+      "        label: Keep simple",
+      "        recommended: true",
+      "      - id: add-cache",
+      "        label: Add cache",
+      "        recommended: false",
+      "  - key: matching-choice",
+      "    title: Matching choice",
+      "    options:",
+      "      - id: default-opt",
+      "        label: Default option",
+      "        recommended: true",
+      "      - id: alt-opt",
+      "        label: Alt option",
+      "---",
+      "",
+      "# Sample Bundle",
+      "",
+    ].join("\n"));
+    const block = (fields: Record<string, string>) => [
+      "## Owner decision",
+      "",
+      "```yaml",
+      ...Object.entries(fields).map(([key, value]) => `${key}: ${JSON.stringify(value)}`),
+      "```",
+      "",
+    ].join("\n");
+    writeFileSync(path.join(bundleDir, "owner-decisions.md"), [
+      "# Owner Decisions",
+      "",
+      block({
+        decision_id: "dec-old",
+        receipt_id: "OD-001",
+        bundle_id: "sample-bundle",
+        decision_key: "caching-strategy",
+        target_revision: "r1",
+        action: "decide",
+        selected_option: "add-cache",
+        note: "Old superseded note",
+        decided_at: "2026-12-30T01:00:00.000Z",
+      }),
+      block({
+        decision_id: "dec-override",
+        receipt_id: "OD-002",
+        bundle_id: "sample-bundle",
+        decision_key: "caching-strategy",
+        target_revision: "r1",
+        action: "decide",
+        selected_option: "add-cache",
+        note: "Prefer cache with token=supersecretvalue123",
+        supersedes: "dec-old",
+        decided_at: "2026-12-30T02:00:00.000Z",
+      }),
+      block({
+        decision_id: "dec-match",
+        receipt_id: "OD-003",
+        bundle_id: "sample-bundle",
+        decision_key: "matching-choice",
+        target_revision: "r1",
+        action: "decide",
+        selected_option: "default-opt",
+        decided_at: "2026-12-30T02:10:00.000Z",
+      }),
+      block({
+        decision_id: "dec-revise",
+        receipt_id: "OD-004",
+        bundle_id: "sample-bundle",
+        decision_key: "approve",
+        target_revision: "r1",
+        action: "request-changes",
+        selected_option: "request-changes",
+        note: "Clarify non-goals before lock",
+        decided_at: "2026-12-30T02:20:00.000Z",
+      }),
+    ].join("\n"));
+
+    const outside = path.join(fixture.root, "outside-decisions.md");
+    writeFileSync(outside, block({
+      decision_id: "dec-symlink",
+      receipt_id: "OD-999",
+      bundle_id: "linked-bundle",
+      decision_key: "approve",
+      target_revision: "r1",
+      action: "revise",
+      note: "Must never be followed",
+      decided_at: "2026-12-30T03:00:00.000Z",
+    }));
+    const linkedDir = path.join(fixture.harness, "notes", "2026-12-30", "linked-bundle");
+    mkdirSync(linkedDir, { recursive: true });
+    symlinkSync(outside, path.join(linkedDir, "owner-decisions.md"));
+
+    const baseline = okData(await executeCommand("audit.drift", { harness: fixture.harness }, context(fixture.root)));
+    expect((baseline as Record<string, unknown>).decisionOverrides).toBeUndefined();
+    expect((baseline.totals as Record<string, unknown>).decisionsScanned).toBeUndefined();
+
+    const included = okData(await executeCommand("audit.drift", { harness: fixture.harness, includeDecisions: true }, context(fixture.root))) as DriftData & {
+      decisionOverrides?: Array<{
+        bundleId: string;
+        receiptId: string;
+        decisionId: string;
+        decisionKey: string;
+        signals: string[];
+        selectedOption?: string;
+        recommendedOption?: string;
+        note?: string;
+        sourcePath: string;
+        targetSketch: string;
+      }>;
+      totals: DriftData["totals"] & { decisionsScanned?: number };
+    };
+    expect(included.totals.decisionsScanned).toBe(3);
+    expect(included.decisionOverrides).toHaveLength(2);
+    const override = included.decisionOverrides?.find((item) => item.receiptId === "OD-002");
+    expect(override).toMatchObject({
+      bundleId: "sample-bundle",
+      decisionKey: "caching-strategy",
+      signals: ["override-recommended", "owner-note"],
+      selectedOption: "add-cache",
+      recommendedOption: "keep-simple",
+      sourcePath: "notes/2026-12-30/sample-bundle/owner-decisions.md",
+    });
+    expect(override?.note).not.toContain("supersecretvalue123");
+    expect(override?.note).toContain("[REDACTED]");
+    expect(override?.targetSketch).toContain("design-principles/SKILL.md");
+
+    const revise = included.decisionOverrides?.find((item) => item.receiptId === "OD-004");
+    expect(revise).toMatchObject({
+      bundleId: "sample-bundle",
+      decisionKey: "approve",
+      signals: ["override-recommended", "revise", "owner-note"],
+      recommendedOption: "approve",
+      selectedOption: "request-changes",
+    });
+  });
+
+  test("returns empty decisionOverrides when --include-decisions runs without owner-decisions.md", async () => {
+    const fixture = await issueHarness();
+    const result = okData(await executeCommand("audit.drift", { harness: fixture.harness, includeDecisions: true }, context(fixture.root))) as DriftData & {
+      decisionOverrides?: unknown[];
+      totals: DriftData["totals"] & { decisionsScanned?: number };
+    };
+    expect(result.decisionOverrides).toEqual([]);
+    expect(result.totals.decisionsScanned).toBe(0);
   });
 });

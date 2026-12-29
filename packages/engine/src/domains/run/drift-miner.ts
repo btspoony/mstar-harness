@@ -4,9 +4,11 @@
  * findings) by root cause and maps each confirmed class to a constraint-ladder carrier.
  * No writes, no network, no child processes.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { extractFrontmatterAndBody } from "../../kernel/document-frontmatter.js";
+import { redactDiagnosticText } from "../../kernel/redaction.js";
 
 export const DRIFT_CARRIERS = ["remove", "test", "lint", "runtime", "prose", "skill"] as const;
 export type DriftCarrier = (typeof DRIFT_CARRIERS)[number];
@@ -37,11 +39,35 @@ export type DriftPrFinding = Readonly<{
   observedBehavior?: string;
 }>;
 
+export const DECISION_OVERRIDE_SIGNALS = ["override-recommended", "revise", "owner-note"] as const;
+export type DecisionOverrideSignal = (typeof DECISION_OVERRIDE_SIGNALS)[number];
+
+export type DecisionOverrideCandidate = Readonly<{
+  bundleId: string;
+  receiptId: string;
+  decisionId: string;
+  decisionKey: string;
+  targetRevision: string;
+  signals: readonly DecisionOverrideSignal[];
+  selectedOption?: string;
+  recommendedOption?: string;
+  note?: string;
+  decidedAt?: string;
+  sourcePath: string;
+  targetSketch: string;
+}>;
+
+export type DecisionOverrideScanResult = Readonly<{
+  decisionOverrides: readonly DecisionOverrideCandidate[];
+  decisionsScanned: number;
+}>;
+
 export type DriftMinerInput = Readonly<{
   harnessRoot: string;
   issueOccurrences?: readonly DriftIssueOccurrence[];
   prFindings?: readonly DriftPrFinding[];
   includeCuratedKnowledge?: boolean;
+  includeDecisions?: boolean;
   knowledgeDir?: string;
 }>;
 
@@ -69,7 +95,13 @@ export type DriftMinerResult = Readonly<{
   candidates: readonly DriftCandidate[];
   skipped: readonly DriftSkipped[];
   curatedCandidates?: readonly CuratedKnowledgeCandidate[];
-  totals: Readonly<{ memosScanned: number; issuesScanned: number; prFindingsScanned: number }>;
+  decisionOverrides?: readonly DecisionOverrideCandidate[];
+  totals: Readonly<{
+    memosScanned: number;
+    issuesScanned: number;
+    prFindingsScanned: number;
+    decisionsScanned?: number;
+  }>;
 }>;
 
 export class DriftMinerError extends Error {
@@ -402,6 +434,338 @@ function scanCuratedKnowledge(knowledgeDir: string): CuratedKnowledgeCandidate[]
   return results.sort((a, b) => a.path.localeCompare(b.path));
 }
 
+const RECORD_BLOCK = /```yaml\n([\s\S]*?)\n```/g;
+
+function readRegularNoFollow(filePath: string): string | null {
+  let stat;
+  try {
+    stat = lstatSync(filePath);
+  } catch {
+    return null;
+  }
+  if (!stat.isFile() || stat.isSymbolicLink()) return null;
+  let fd: number | undefined;
+  try {
+    fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    return readFileSync(fd, "utf8");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function decisionOptionSlug(label: string, fallbackIndex: number): string {
+  const slug = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug.length > 0 ? slug : `option-${fallbackIndex + 1}`;
+}
+
+type SiblingDecisionMeta = Readonly<{
+  recommended?: string;
+  optionIds: ReadonlySet<string>;
+  uniqueLowerOptionIds: ReadonlyMap<string, string>;
+}>;
+
+function decisionOptionMeta(rawOptions: unknown): SiblingDecisionMeta | undefined {
+  if (!Array.isArray(rawOptions)) return undefined;
+  const usedIds = new Set<string>();
+  const lowerCandidates = new Map<string, string | null>();
+  let recommended: string | undefined;
+  for (let index = 0; index < rawOptions.length; index += 1) {
+    const entry = rawOptions[index];
+    let id: string | undefined;
+    let label: string | undefined;
+    let isRecommended = false;
+    if (typeof entry === "string") {
+      label = entry.trim() === "" ? undefined : entry.trim();
+      if (label === undefined) continue;
+    } else if (entry !== null && typeof entry === "object") {
+      const record = entry as Record<string, unknown>;
+      const rawLabel = typeof record.label === "string" ? record.label.trim() : "";
+      const rawId = typeof record.id === "string" ? record.id.trim() : "";
+      label = rawLabel !== "" ? rawLabel : rawId !== "" ? rawId : undefined;
+      if (label === undefined) continue;
+      id = rawId !== "" ? rawId : undefined;
+      isRecommended = record.recommended === true;
+    } else {
+      continue;
+    }
+    let resolvedId = id ?? decisionOptionSlug(label, index);
+    if (usedIds.has(resolvedId)) {
+      let suffix = 2;
+      while (usedIds.has(`${resolvedId}-${suffix}`)) suffix += 1;
+      resolvedId = `${resolvedId}-${suffix}`;
+    }
+    usedIds.add(resolvedId);
+    const normalized = resolvedId.toLowerCase();
+    lowerCandidates.set(normalized, lowerCandidates.has(normalized) ? null : resolvedId);
+    if (isRecommended && recommended === undefined) recommended = resolvedId;
+  }
+  if (usedIds.size === 0) return undefined;
+  const uniqueLowerOptionIds = new Map<string, string>();
+  for (const [lower, exact] of lowerCandidates) {
+    if (exact !== null) uniqueLowerOptionIds.set(lower, exact);
+  }
+  return { ...(recommended !== undefined ? { recommended } : {}), optionIds: usedIds, uniqueLowerOptionIds };
+}
+
+function readSiblingDecisionMeta(bundleDir: string): Map<string, SiblingDecisionMeta> {
+  const metas = new Map<string, SiblingDecisionMeta>();
+  for (const name of ["goal-contract.md", "delivery-compass.md"]) {
+    const text = readRegularNoFollow(join(bundleDir, name));
+    if (text === null) continue;
+    const { frontmatter, fenced } = extractFrontmatterAndBody(text);
+    if (!fenced) continue;
+    let parsed: unknown;
+    try {
+      parsed = parseYaml(frontmatter);
+    } catch {
+      continue;
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+    const decisions = (parsed as Record<string, unknown>).decisions;
+    if (!Array.isArray(decisions)) continue;
+    for (const entry of decisions) {
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const item = entry as Record<string, unknown>;
+      const key = typeof item.key === "string" ? item.key.trim() : typeof item.id === "string" ? item.id.trim() : "";
+      if (key === "") continue;
+      const meta = decisionOptionMeta(item.options);
+      if (meta !== undefined) metas.set(key, meta);
+    }
+    break;
+  }
+  return metas;
+}
+
+function makeBuiltinMeta(recommended: string, ids: readonly string[]): SiblingDecisionMeta {
+  return {
+    recommended,
+    optionIds: new Set(ids),
+    uniqueLowerOptionIds: new Map(ids.map((id) => [id.toLowerCase(), id])),
+  };
+}
+
+const BUILTIN_APPROVE_META = makeBuiltinMeta("approve", ["approve", "request-changes"]);
+const BUILTIN_STEERING_META = makeBuiltinMeta("fix-reverify", ["fix-reverify", "owner-waive", "reopen-plan"]);
+const BUILTIN_PROMOTE_META = makeBuiltinMeta("approve-promote", ["approve-promote", "keep-as-knowledge", "dismiss"]);
+
+function builtinDecisionMeta(decisionKey: string): SiblingDecisionMeta | undefined {
+  if (decisionKey === "approve") return BUILTIN_APPROVE_META;
+  if (decisionKey.startsWith("steering:")) return BUILTIN_STEERING_META;
+  if (decisionKey.startsWith("promote:")) return BUILTIN_PROMOTE_META;
+  return undefined;
+}
+
+type ParsedOwnerReceipt = Readonly<{
+  decisionId: string;
+  receiptId: string;
+  bundleId: string;
+  decisionKey: string;
+  targetRevision: string;
+  action: string;
+  decidedAt: string;
+  selectedOption?: string;
+  note?: string;
+  supersedes?: string;
+  order: number;
+}>;
+
+function parseOwnerDecisionReceipts(content: string): ParsedOwnerReceipt[] {
+  const normalized = content.replace(/\r\n/g, "\n");
+  const receipts: ParsedOwnerReceipt[] = [];
+  let order = 0;
+  for (const match of normalized.matchAll(RECORD_BLOCK)) {
+    let parsed: unknown;
+    try {
+      parsed = parseYaml(match[1]!);
+    } catch {
+      continue;
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+    const row = parsed as Record<string, unknown>;
+    const str = (key: string): string | undefined =>
+      typeof row[key] === "string" && row[key].trim() !== "" ? row[key].trim() : undefined;
+    const decisionId = str("decision_id");
+    const receiptId = str("receipt_id");
+    const bundleId = str("bundle_id");
+    const decisionKey = str("decision_key");
+    const targetRevision = str("target_revision");
+    const action = str("action");
+    const decidedAt = str("decided_at");
+    if (!decisionId || !receiptId || !bundleId || !decisionKey || !targetRevision || !action || !decidedAt) continue;
+    const selectedOption = str("selected_option");
+    const note = str("note");
+    const supersedes = str("supersedes");
+    receipts.push({
+      decisionId,
+      receiptId,
+      bundleId,
+      decisionKey,
+      targetRevision,
+      action,
+      decidedAt,
+      ...(selectedOption !== undefined ? { selectedOption } : {}),
+      ...(note !== undefined ? { note } : {}),
+      ...(supersedes !== undefined ? { supersedes } : {}),
+      order,
+    });
+    order += 1;
+  }
+  return receipts;
+}
+
+function selectActiveReceipts(receipts: readonly ParsedOwnerReceipt[]): ParsedOwnerReceipt[] {
+  const supersededIds = new Set(
+    receipts.map((record) => record.supersedes).filter((id): id is string => id !== undefined),
+  );
+  const latestByKey = new Map<string, ParsedOwnerReceipt>();
+  for (const record of receipts) {
+    if (supersededIds.has(record.decisionId)) continue;
+    const key = `${record.bundleId}\0${record.decisionKey}`;
+    const existing = latestByKey.get(key);
+    if (existing === undefined) {
+      latestByKey.set(key, record);
+      continue;
+    }
+    const existingTime = Date.parse(existing.decidedAt);
+    const currentTime = Date.parse(record.decidedAt);
+    const newer = Number.isFinite(existingTime) && Number.isFinite(currentTime)
+      ? currentTime > existingTime || (currentTime === existingTime && record.order > existing.order)
+      : record.decidedAt > existing.decidedAt || (record.decidedAt === existing.decidedAt && record.order > existing.order);
+    if (newer) latestByKey.set(key, record);
+  }
+  return [...latestByKey.values()];
+}
+
+function findDecisionFiles(harnessRoot: string): string[] {
+  const root = resolve(harnessRoot);
+  const files: string[] = [];
+  const walk = (dir: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || entry.name === ".mstar") continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && entry.name === "owner-decisions.md") files.push(full);
+    }
+  };
+  for (const lane of ["notes", "evidence"]) {
+    const laneDir = join(root, lane);
+    let stat;
+    try {
+      stat = lstatSync(laneDir);
+    } catch {
+      continue;
+    }
+    if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
+    walk(laneDir);
+  }
+  return files;
+}
+
+/**
+ * Scan `{HARNESS_DIR}/{notes,evidence}` for active `owner-decisions.md` receipts
+ * without following symlinks, surfacing recommended-option overrides, revisions,
+ * and sanitized owner notes for OD-4 review.
+ */
+export function scanDecisionOverrides(harnessRoot: string): DecisionOverrideScanResult {
+  const root = resolve(harnessRoot);
+  const files = findDecisionFiles(root);
+  const decisionOverrides: DecisionOverrideCandidate[] = [];
+  let decisionsScanned = 0;
+
+  for (const file of files) {
+    const content = readRegularNoFollow(file);
+    if (content === null) continue;
+    const active = selectActiveReceipts(parseOwnerDecisionReceipts(content));
+    decisionsScanned += active.length;
+    if (active.length === 0) continue;
+
+    const bundleDir = dirname(file);
+    const metaMap = readSiblingDecisionMeta(bundleDir);
+    const sourcePath = relative(root, file).split(sep).join("/");
+
+    for (const record of active) {
+      const meta = metaMap.get(record.decisionKey) ?? builtinDecisionMeta(record.decisionKey);
+      const recommendedOption = meta?.recommended;
+      const resolveOptionId = (raw: string): string | undefined => {
+        if (meta === undefined) return undefined;
+        if (meta.optionIds.has(raw)) return raw;
+        return meta.uniqueLowerOptionIds.get(raw.toLowerCase());
+      };
+      const actionOption = resolveOptionId(record.action);
+      const selectedOption = record.selectedOption !== undefined
+        ? resolveOptionId(record.selectedOption) ?? record.selectedOption
+        : actionOption;
+      const signals: DecisionOverrideSignal[] = [];
+      const isOverride =
+        recommendedOption !== undefined &&
+        selectedOption !== undefined &&
+        (meta !== undefined && meta.optionIds.has(selectedOption)
+          ? selectedOption !== recommendedOption
+          : selectedOption.toLowerCase() !== recommendedOption.toLowerCase());
+      if (isOverride) {
+        signals.push("override-recommended");
+      }
+      const lowerAction = record.action.toLowerCase();
+      const lowerOption = selectedOption?.toLowerCase();
+      if (
+        lowerAction === "revise" ||
+        lowerAction === "request-changes" ||
+        lowerAction === "request-revision" ||
+        lowerAction === "changes_requested" ||
+        lowerOption === "request-changes"
+      ) {
+        signals.push("revise");
+      }
+      const sanitizedNote = record.note !== undefined ? redactDiagnosticText(record.note, sourcePath).trim() : undefined;
+      if (sanitizedNote !== undefined && sanitizedNote !== "") {
+        signals.push("owner-note");
+      }
+      if (signals.length === 0) continue;
+
+      const targetSketch = signals.includes("override-recommended") || signals.includes("revise")
+        ? ".agents/skills/design-principles/SKILL.md: propose a principle tie-breaker or counter-example via OD-4 (or update .agents/skills/project-goals/SKILL.md guardrail)"
+        : ".agents/skills/project-goals/SKILL.md: review owner note for a guardrail update or .agents/skills/design-principles/SKILL.md counter-example via OD-4";
+
+      decisionOverrides.push({
+        bundleId: record.bundleId,
+        receiptId: record.receiptId,
+        decisionId: record.decisionId,
+        decisionKey: record.decisionKey,
+        targetRevision: record.targetRevision,
+        signals,
+        ...(selectedOption !== undefined ? { selectedOption } : {}),
+        ...(recommendedOption !== undefined ? { recommendedOption } : {}),
+        ...(sanitizedNote !== undefined && sanitizedNote !== "" ? { note: sanitizedNote } : {}),
+        decidedAt: record.decidedAt,
+        sourcePath,
+        targetSketch,
+      });
+    }
+  }
+
+  decisionOverrides.sort(
+    (a, b) =>
+      a.sourcePath.localeCompare(b.sourcePath) ||
+      a.bundleId.localeCompare(b.bundleId) ||
+      a.decisionKey.localeCompare(b.decisionKey) ||
+      a.receiptId.localeCompare(b.receiptId),
+  );
+  return { decisionOverrides, decisionsScanned };
+}
+
 export function mineDriftCandidates(input: DriftMinerInput): DriftMinerResult {
   const clusters = new Map<string, Cluster>();
   const skipped: DriftSkipped[] = [];
@@ -483,14 +847,19 @@ export function mineDriftCandidates(input: DriftMinerInput): DriftMinerResult {
   const curatedCandidates = input.includeCuratedKnowledge === true && input.knowledgeDir !== undefined
     ? scanCuratedKnowledge(input.knowledgeDir)
     : undefined;
+  const decisionScan = input.includeDecisions === true
+    ? scanDecisionOverrides(input.harnessRoot)
+    : undefined;
   return {
     candidates,
     skipped,
     ...(curatedCandidates !== undefined ? { curatedCandidates } : {}),
+    ...(decisionScan !== undefined ? { decisionOverrides: decisionScan.decisionOverrides } : {}),
     totals: {
       memosScanned: memos.scanned,
       issuesScanned: issueOccurrences.length,
       prFindingsScanned: prFindings.length,
+      ...(decisionScan !== undefined ? { decisionsScanned: decisionScan.decisionsScanned } : {}),
     },
   };
 }

@@ -1278,6 +1278,9 @@
       "audit.drift": {
         "excluded": "covered by the shared audit.drift contract tests; no bounded-resolution scenario"
       },
+      "audit.health": {
+        "excluded": "covered by the shared audit.health contract tests; no bounded-resolution scenario"
+      },
       "issue.tech-debt": {
         "excluded": "status corpus/authority mutation; only the retired-route scenario is represented concretely"
       },
