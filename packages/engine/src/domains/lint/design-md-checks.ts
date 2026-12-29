@@ -466,7 +466,7 @@ function stripScriptComments(text: string): string {
 }
 
 const STYLE_OBJ_CONTEXT_RE = /\bstyle\s*(?:=\s*\{|:)\s*\{/g;
-const STYLE_IDENT_REF_RE = /\bstyle\s*=\s*\{\s*([A-Za-z_$][\w$]*)(?:\.[A-Za-z_$][\w$]*)?\s*\}/g;
+const STYLE_IDENT_REF_RE = /\bstyle\s*=\s*\{\s*([A-Za-z_$][\w$]*)(?:\.([A-Za-z_$][\w$]*))?\s*\}/g;
 
 function balancedBraceEnd(text: string, openBrace: number): number {
   let depth = 1;
@@ -500,21 +500,70 @@ function escapeRe(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function topLevelPropertyBrace(text: string, openBrace: number, closeBrace: number, prop: string): number | null {
+  let depth = 1;
+  let i = openBrace + 1;
+  const keyRe = new RegExp(`^(?:["']?${escapeRe(prop)}["']?)\\s*:\\s*\\{`);
+  while (i < closeBrace && depth > 0) {
+    const ch = text[i]!;
+    if (ch === '"' || ch === "'" || ch === "`") {
+      if (depth === 1) {
+        const hit = keyRe.exec(text.slice(i, closeBrace));
+        if (hit !== null) return i + hit[0].length - 1;
+      }
+      const quote = ch;
+      i += 1;
+      while (i < closeBrace) {
+        if (text[i] === "\\" && i + 1 < closeBrace) {
+          i += 2;
+          continue;
+        }
+        if (text[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (depth === 1 && /[A-Za-z_$]/.test(ch)) {
+      const prev = text[i - 1] ?? "";
+      if (prev === "" || /[{,\s]/.test(prev)) {
+        const hit = keyRe.exec(text.slice(i, closeBrace));
+        if (hit !== null) return i + hit[0].length - 1;
+      }
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") depth -= 1;
+    i += 1;
+  }
+  return null;
+}
+
 function styleObjectSpans(text: string): Array<readonly [number, number]> {
   const spans: Array<readonly [number, number]> = [];
   for (const match of text.matchAll(STYLE_OBJ_CONTEXT_RE)) {
     const openBrace = match.index! + match[0].length - 1;
     spans.push([openBrace, balancedBraceEnd(text, openBrace)]);
   }
-  const refs = new Set<string>();
+  const refs = new Map<string, { ident: string; prop?: string }>();
   for (const match of text.matchAll(STYLE_IDENT_REF_RE)) {
-    refs.add(match[1]!);
+    const ident = match[1]!;
+    const prop = match[2];
+    const key = prop === undefined ? ident : `${ident}.${prop}`;
+    if (!refs.has(key)) refs.set(key, prop === undefined ? { ident } : { ident, prop });
   }
-  for (const ident of refs) {
+  for (const { ident, prop } of refs.values()) {
     const declRe = new RegExp(`\\b(?:const|let|var)\\s+${escapeRe(ident)}(?:\\s*:[^=\\n]+)?\\s*=\\s*\\{`, "g");
     for (const match of text.matchAll(declRe)) {
       const openBrace = match.index! + match[0].length - 1;
-      spans.push([openBrace, balancedBraceEnd(text, openBrace)]);
+      const closeBrace = balancedBraceEnd(text, openBrace);
+      if (prop === undefined) {
+        spans.push([openBrace, closeBrace]);
+      } else {
+        const propBrace = topLevelPropertyBrace(text, openBrace, closeBrace, prop);
+        if (propBrace !== null) spans.push([propBrace, balancedBraceEnd(text, propBrace)]);
+      }
     }
   }
   return spans;
