@@ -88,6 +88,7 @@ export const OUTCOME_CLASSIFICATION: OutcomeClassification = {
   "audit.scan": { ok: "caller-decides", refused: "caller-decides" },
   "audit.validate": { ok: "caller-decides", refused: "caller-decides" },
   "audit.drift": { ok: "caller-decides", refused: "caller-decides" },
+  "audit.health": { ok: "caller-decides", refused: "caller-decides" },
   "roles.dispatch": { ok: "caller-decides", refused: "caller-decides" },
   "worktree.verify": { ok: "caller-decides", refused: "caller-decides" },
   "lint": { ok: "caller-decides", refused: "caller-decides" },

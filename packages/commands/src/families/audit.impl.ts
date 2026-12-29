@@ -1,19 +1,20 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { pageAuditValidate, REVIEW_RUN_LEVELS, resolveKnowledgeDir, resolveReviewDir, validateAuditDoc } from "@mstar-harness/engine/kernel";
 import { scanIssueOccurrencesLocal } from "@mstar-harness/engine/application/issue";
+import { parsePlanboard, PLANBOARD_FILE } from "@mstar-harness/engine/collaboration";
 import { AUDIT_CATEGORIES, AUDIT_CONFIDENCES, AUDIT_EFFORTS, AUDIT_PRIORITIES, AUDIT_RISKS, scanSecrets, scaffoldAuditReport, supplyChainChecks } from "@mstar-harness/engine/review-qc";
 import type { AuditFinding } from "@mstar-harness/engine/review-qc";
-import { DriftMinerError, mineDriftCandidates, readPrFindings } from "@mstar-harness/engine/run";
+import { checkCompassHealth, CompassHealthError, DriftMinerError, mineDriftCandidates, readPrFindings } from "@mstar-harness/engine/run";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
-import type { DriftIssueOccurrence, DriftPrFinding } from "@mstar-harness/engine/run";
+import type { CompassPlanboardSummary, DriftIssueOccurrence, DriftPrFinding } from "@mstar-harness/engine/run";
 import { resolveCliPath } from "../host-health.js";
 import { refusalEnvelope, refusalMessageBody, refusalSuffix } from "../envelope.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { launchDirectoryRefusal } from "./launch-workspace.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
-import { idFor, type DriftInput, type Input, type ValidateInput, type Verb } from "./audit.js";
+import { idFor, type DriftInput, type HealthInput, type Input, type ValidateInput, type Verb } from "./audit.js";
 
 /**
  * see skills/mstar-audit/SKILL.md
@@ -266,6 +267,7 @@ export async function executeAuditDrift(
     }
     const issueOccurrences = await loadIssueOccurrences(harnessRoot);
     const includeCuratedKnowledge = input.includeCuratedKnowledge === true;
+    const includeDecisions = input.includeDecisions === true;
     const knowledgeDir = includeCuratedKnowledge
       ? resolveKnowledgeDir(harnessRoot, { create: false })
       : undefined;
@@ -274,6 +276,7 @@ export async function executeAuditDrift(
       issueOccurrences,
       ...(prFindings !== undefined ? { prFindings } : {}),
       ...(includeCuratedKnowledge ? { includeCuratedKnowledge: true, knowledgeDir } : {}),
+      ...(includeDecisions ? { includeDecisions: true } : {}),
     });
     return ok(id, result);
   } catch (error) {
@@ -289,6 +292,135 @@ export async function executeAuditDrift(
       recovery: "Correct the reported issue-store condition or repair the named store, then rerun mstar audit drift --harness <path>.",
     });
     return withTypedRecovery(refusal, typedErrorRecovery(error, facts.details));
+  }
+}
+
+function readPlanboardSummaryNoFollow(harnessRoot: string): CompassPlanboardSummary {
+  const planboardPath = path.join(harnessRoot, PLANBOARD_FILE);
+  let stat;
+  try {
+    stat = lstatSync(planboardPath);
+  } catch {
+    return { present: false, openCandidates: 0, openCaptured: 0, findingsCount: 0 };
+  }
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    return { present: false, openCandidates: 0, openCaptured: 0, findingsCount: 0 };
+  }
+  let fd: number | undefined;
+  try {
+    fd = openSync(planboardPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const parsed = parsePlanboard(readFileSync(fd, "utf8"));
+    return {
+      present: true,
+      openCandidates: parsed.candidates.length,
+      openCaptured: parsed.issues.length,
+      findingsCount: parsed.findings.length,
+    };
+  } catch {
+    return { present: false, openCandidates: 0, openCaptured: 0, findingsCount: 0 };
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function isRegularDirectoryNoFollow(dirPath: string): boolean {
+  try {
+    const stat = lstatSync(dirPath);
+    return stat.isDirectory() && !stat.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+export async function executeAuditHealth(
+  input: HealthInput,
+  context: InvocationContext,
+  commandId: string = "audit.health",
+): Promise<CommandEnvelope> {
+  const id = commandId;
+  const unnamedInputs = launchDirectoryRefusal(id, context, {
+    fields: [
+      { field: "projectDir", subject: "the project root to inspect", value: input.projectDir },
+      { field: "harness", subject: "the harness root to inspect", value: input.harness, optional: true },
+    ],
+  });
+  if (unnamedInputs !== undefined) return unnamedInputs;
+  try {
+    const projectDir = input.projectDir !== undefined
+      ? resolvePath(context.cwd, input.projectDir)
+      : context.cwd;
+    if (!existsSync(projectDir) || !statSync(projectDir).isDirectory()) {
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: "audit.health.project-missing",
+        exitCode: 1,
+        message: `project directory not found or not a directory: ${projectDir}`,
+        recovery: "Pass --project-dir with an absolute path to an existing project directory, then rerun mstar audit health --project-dir <abs>.",
+      });
+    }
+    const explicitHarness = input.harness !== undefined ? resolvePath(context.cwd, input.harness) : undefined;
+    if (explicitHarness !== undefined && !isRegularDirectoryNoFollow(explicitHarness)) {
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: "audit.health.harness-missing",
+        exitCode: 1,
+        message: `harness root not found or not a regular directory: ${explicitHarness}`,
+        recovery: "Pass --harness with an absolute path to an existing non-symlink harness root, then rerun mstar audit health --harness <abs>.",
+      });
+    }
+    const fallbackHarness = context.controlRoot ?? path.join(projectDir, ".mstar");
+    const harnessRoot = explicitHarness ?? (isRegularDirectoryNoFollow(fallbackHarness) ? fallbackHarness : undefined);
+    const planboard = harnessRoot !== undefined ? readPlanboardSummaryNoFollow(harnessRoot) : undefined;
+    const result = checkCompassHealth({
+      projectDir,
+      ...(harnessRoot !== undefined ? { harnessRoot } : {}),
+      ...(planboard !== undefined ? { planboard } : {}),
+    });
+    return ok(id, result);
+  } catch (error) {
+    if (error instanceof CompassHealthError) {
+      if (error.code === "audit.health.compass-missing") {
+        return refusalEnvelope({
+          command: id,
+          status: "refused",
+          code: "audit.health.compass-missing",
+          exitCode: 1,
+          message: error.message,
+          recovery: "Run mstar harness init --compass to scaffold .agents/skills/design-principles/SKILL.md and .agents/skills/project-goals/SKILL.md, then rerun mstar audit health.",
+        });
+      }
+      if (error.code === "audit.health.symlink-refused") {
+        return refusalEnvelope({
+          command: id,
+          status: "refused",
+          code: "audit.health.symlink-refused",
+          exitCode: 1,
+          message: error.message,
+          recovery: "Replace the symlinked .agents/skills entry with a regular directory or file under the project root, then rerun mstar audit health.",
+        });
+      }
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: error.code,
+        exitCode: 1,
+        message: error.message,
+        recovery: "Restore read access to .agents/skills/ under the project root, then rerun mstar audit health.",
+      });
+    }
+    const facts = engineErrorFacts(error);
+    if (facts.code === undefined) return unexpectedThrowFailure(id, error, context);
+    return refusalEnvelope({
+      command: id,
+      status: "refused",
+      code: facts.code,
+      exitCode: 1,
+      message: error instanceof Error ? error.message : String(error),
+      details: facts.details ?? {},
+      recovery: "Correct the reported compass or harness condition, then rerun mstar audit health.",
+    });
   }
 }
 

@@ -65,6 +65,7 @@ export const MAINTENANCE_TOOL_PROFILE: readonly string[] = [
   "audit.scan",
   "audit.validate",
   "audit.drift",
+  "audit.health",
   "lint",
   "design-md.init-skill",
   "review.cleanup",
