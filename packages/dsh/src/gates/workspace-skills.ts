@@ -25,7 +25,7 @@ type ParsedWorkspaceFrontmatter = {
 }
 
 function parseSkillFrontmatter(content: string, source = 'SKILL.md'): ParsedWorkspaceFrontmatter {
-  const { frontmatter, body, fenced } = extractFrontmatterAndBody(content)
+  const { frontmatter, body, fenced } = extractFrontmatterAndBody(content.replace(/^\uFEFF/, ''))
   if (!fenced || frontmatter.trim() === '') return { body: body.trim() }
   try {
     const parsed = parseDocumentFrontmatter(frontmatter, source)

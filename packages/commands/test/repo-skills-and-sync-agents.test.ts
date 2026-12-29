@@ -211,6 +211,7 @@ describe("mstar lint --type repo-skills", () => {
     const repo = makeTempRepo("mstar-repo-skills-ok-");
     writeFile(repo, "src/app.ts", "export const ok = true;\n");
     writeFile(repo, "docs/guide.md", "# Guide\n");
+    writeFile(repo, "docs/my guide.md", "# Spaced Guide\n");
     const baseSha = commitAll(repo, "initial");
 
     writeFile(
@@ -228,7 +229,7 @@ covered_paths:
 # verify-demo
 
 Run hermetic checks against a disposable temp dir on a loopback port with no prod access.
-See [guide](../../../docs/guide.md).
+See [guide](../../../docs/guide.md) and [spaced](../../../docs/my%20guide.md).
 `,
     );
     writeFile(

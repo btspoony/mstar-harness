@@ -44,7 +44,7 @@ describe('dsh workspace .agents/skills isolation', () => {
     await mkdir(join(workspace, '.agents', 'skills', 'repo-local-tool'), { recursive: true })
     await writeFile(
       join(workspace, '.agents', 'skills', 'repo-local-tool', 'SKILL.md'),
-      '---\nname: repo-local-tool\ndescription: |\n  Repo-local helper skill\n  with multiline description.\n---\n\n# Repo Local Tool\n\nBody text.\n',
+      '\uFEFF---\nname: repo-local-tool\ndescription: |\n  Repo-local helper skill\n  with multiline description.\n---\n\n# Repo Local Tool\n\nBody text.\n',
     )
     await mkdir(join(workspace, '.agents', 'skills', 'mstar-conventions'), { recursive: true })
     await writeFile(

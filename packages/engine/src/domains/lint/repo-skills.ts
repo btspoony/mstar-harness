@@ -89,8 +89,22 @@ function findBrokenRelativeLinks(repoRoot: string, skillFile: string, body: stri
       ) {
         continue;
       }
-      const targetNoAnchor = rawTarget.split("#")[0]!.split("?")[0]!;
-      if (targetNoAnchor === "") continue;
+      const rawPath = rawTarget.split("#")[0]!.split("?")[0]!;
+      if (rawPath === "") continue;
+      let targetNoAnchor: string;
+      try {
+        targetNoAnchor = decodeURIComponent(rawPath);
+      } catch {
+        findings.push({
+          ok: false,
+          severity: "medium",
+          code: "repo-skills.broken-link",
+          line: bodyLineOffset + i + 1,
+          message: `relative link "${rawTarget}" has invalid percent-encoding`,
+          fix: `Fix percent-encoding in "${rawTarget}" in SKILL.md.`,
+        });
+        continue;
+      }
       const resolvedTarget = resolve(skillDir, targetNoAnchor);
       if (!existsSync(resolvedTarget)) {
         findings.push({
