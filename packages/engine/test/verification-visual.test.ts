@@ -11,6 +11,7 @@ import {
   inspectVerification,
   recordVerification,
 } from "../src/domains/workflow/verification.js";
+import { appendOwnerDecision } from "../src/domains/view/decisions.js";
 
 const TEMP_DIRS: string[] = [];
 let savedProcessLang: string | undefined;
@@ -334,6 +335,15 @@ describe("verify visual surface hard gates", () => {
 
     const decisionsWithOtherActions = "# Owner Decisions\n\n" +
       ownerDecisionBlock({
+        decision_id: "dec-other-bundle",
+        receipt_id: "OD-020",
+        bundle_id: "other-bundle",
+        decision_key: "prototype-waiver",
+        target_revision: "p1",
+        action: "owner-waive",
+        decided_at: "2026-12-29T00:00:00Z",
+      }) +
+      ownerDecisionBlock({
         decision_id: "dec-reject",
         receipt_id: "OD-010",
         bundle_id: "bundle",
@@ -359,6 +369,10 @@ describe("verify visual surface hard gates", () => {
     );
     expectVerificationError(
       () => buildVerificationPacket({ ...baseInput, attemptId: "att-005", ownerWaiverReceipt: "OD-011" }),
+      "verify.prototype-waiver-unattested",
+    );
+    expectVerificationError(
+      () => buildVerificationPacket({ ...baseInput, attemptId: "att-005", ownerWaiverReceipt: "dec-other-bundle" }),
       "verify.prototype-waiver-unattested",
     );
     writeText(
@@ -407,14 +421,14 @@ describe("verify visual surface hard gates", () => {
     expect(readFileSync(superseding.packet_path, "utf8")).toContain("## Visual Captures");
 
     const externalDecisions = writeText(
-      join(root, "owner-decisions-external.md"),
+      join(root, "bundle", "owner-decisions-external.md"),
       "# Owner Decisions\n\n" +
         ownerDecisionBlock({
           decision_id: "dec-ext",
           receipt_id: "OD-900",
           bundle_id: "bundle",
           decision_key: "prototype-waiver",
-          target_revision: "p1",
+          target_revision: "r1+p1",
           action: "owner-waive",
           decided_at: "2026-12-29T02:00:00Z",
         }),
@@ -427,6 +441,23 @@ describe("verify visual surface hard gates", () => {
       ownerDecisionFile: externalDecisions,
     });
     expect(readFileSync(explicitFile.packet_path, "utf8")).toContain("## Visual Captures");
+
+    const viewBundleDir = join(root, "notes", "2026-12-29", "view-bundle");
+    mkdirSync(viewBundleDir, { recursive: true });
+    const viewReceipt = appendOwnerDecision(viewBundleDir, {
+      bundleId: "view-bundle",
+      decisionKey: "prototype-waiver",
+      targetRevision: "r1+p1",
+      action: "owner-waive",
+    });
+    prepareCaptures(harness, "wf-waiver", "att-006", { prototype: true });
+    const viewPacket = buildVerificationPacket({
+      ...baseInput,
+      attemptId: "att-006",
+      ownerWaiverReceipt: viewReceipt.decisionId,
+      ownerDecisionFile: join(viewBundleDir, "owner-decisions.md"),
+    });
+    expect(readFileSync(viewPacket.packet_path, "utf8")).toContain("## Visual Captures");
   });
 
   test("escapes capture paths embedded in visual-compare inline script", () => {

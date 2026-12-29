@@ -920,13 +920,16 @@ function activeOwnerReceiptMatches(
     if (record.receiptId !== receiptQuery && record.decisionId !== receiptQuery) return false;
     if (WAIVER_ACTIONS[record.action.trim().toLowerCase()] !== true) return false;
     const target = record.targetRevision.trim();
-    if (target !== "" && target !== "N/A" && target !== prototypeRevision) return false;
-    if (receiptQuery.startsWith("dec-")) return true;
+    if (target !== "" && target !== "N/A") {
+      const segments = target.split("+").map((segment) => segment.trim()).filter(Boolean);
+      const prototypeSegment = segments.length > 0 ? segments[segments.length - 1] : "";
+      if (target !== prototypeRevision && prototypeSegment !== prototypeRevision) return false;
+    }
     const bundle = record.bundleId.trim();
     if (bundle === "") return false;
     for (const candidate of bundleCandidates) {
       if (candidate === "" || candidate === "ad-hoc") continue;
-      if (bundle === candidate || bundle.endsWith(`:${candidate}`) || bundle.includes(candidate)) return true;
+      if (bundle === candidate || bundle.endsWith(`:${candidate}`) || bundle.endsWith(`/${candidate}`)) return true;
     }
     return false;
   });
