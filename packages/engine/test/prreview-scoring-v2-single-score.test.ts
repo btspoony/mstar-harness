@@ -295,5 +295,13 @@ describe("Gate Card single delivery score (Plan A)", () => {
     const longestBreakdown = renderScoreBreakdown(longestTally);
     expect(longestBreakdown.length).toBeLessThan(800);
     expect(longestBreakdown).toContain("unsafe open requirements, unmet test/doc requirements (+1 more)");
+
+    const legacyBreakdown = renderScoreBreakdown({
+      ...quickEnvelope.tally!,
+      scorePct: 100,
+      score_version: "scoring-v2.0-beta.2",
+    });
+    expect(legacyBreakdown).toContain("- Confidence limits: quick depth.");
+    expect(legacyBreakdown).not.toContain("Delivery score cap");
   });
 });

@@ -1,6 +1,6 @@
 /**
  * see skills/mstar-audit/references/pr-review.md
- * Scoring V2 (`scoring-v2.0-beta.2`): deterministic dual-axis PR-review scoring,
+ * Scoring V2 (`scoring-v2.0-beta.3`): deterministic dual-axis PR-review scoring,
  * finding vocabulary, gate primitives, and the collapsed Gate Card breakdown
  * renderer. Pure and synchronous — integer/permille arithmetic only, no clock,
  * randomness, network, store, or LLM access.
@@ -129,7 +129,9 @@ export const CALIBRATION_STATUSES = ["beta", "calibrated"] as const;
 export type CalibrationStatus = (typeof CALIBRATION_STATUSES)[number];
 
 export const SCORING_V2_CALIBRATION_STATUS: CalibrationStatus = "beta";
-export const SCORING_V2_SCORE_VERSION = "scoring-v2.0-beta.2";
+export const SCORING_V2_SCORE_VERSION = "scoring-v2.0-beta.3";
+// see skills/mstar-audit/references/pr-review.md - only delivery-capped score versions print the breakdown cap line.
+const DELIVERY_CAPPED_SCORE_VERSIONS: readonly string[] = [SCORING_V2_SCORE_VERSION];
 export const SCORE_VERSION_MAX_LENGTH = 32;
 
 /** Integer permille multipliers for finding evidence tiers. */
@@ -1310,7 +1312,8 @@ export function renderScoreBreakdown(tally: MstarReviewTally | PrTallyResult | n
       ? "- Confidence limits: none."
       : `- Confidence limits: ${capLabels.join(", ")}.`,
   );
-  if (activeCaps.length > 0) {
+  const scoreVersion = typeof record.score_version === "string" ? record.score_version : "";
+  if (activeCaps.length > 0 && DELIVERY_CAPPED_SCORE_VERSIONS.includes(scoreVersion)) {
     const ceiling = activeCaps.reduce((min, code) => Math.min(min, DELIVERY_SUFFICIENCY_CAP_CEILINGS[code]), 100);
     lines.push(`- Delivery score cap: ${ceiling} (see confidence limits).`);
   }
