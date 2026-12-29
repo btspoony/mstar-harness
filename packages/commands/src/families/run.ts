@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { gitRead } from "@mstar-harness/engine/kernel";
 import {
   RUN_MODES,
@@ -16,7 +16,17 @@ import {
   type TrackStatus,
 } from "@mstar-harness/engine/run";
 import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
-import { buildPacketIndex, extractPendingDecisions, resolveViewRoots, type ViewEvidenceSummary, type ViewPacket } from "@mstar-harness/engine/view";
+import {
+  buildPacketIndex,
+  extractPendingDecisions,
+  isContainedPath,
+  isSensitivePath,
+  resolveViewRoots,
+  type ViewEvidenceSummary,
+  type ViewFile,
+  type ViewFileKind,
+  type ViewPacket,
+} from "@mstar-harness/engine/view";
 import { z } from "zod";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -82,9 +92,66 @@ function resolveHarness(input: { harness?: string }, context: InvocationContext)
 
 type PendingDecisionRow = { bundleId: string; decisionKey: string; kind: string; title: string };
 
+const ENTRY_PRIORITY = ["goal-contract.md", "00-overview.md", "delivery-compass.md", "direction-lock.md", "digest.md", "report.md"] as const;
+
+function nestedKindFor(relPath: string): ViewFileKind | null {
+  if (relPath.toLowerCase().endsWith(".json")) return null;
+  if (/(?:^|\/)visual-compare\/index\.html?$/i.test(relPath)) return null;
+  if (/\.(?:md|markdown)$/i.test(relPath)) return "markdown";
+  if (/\.(?:png|jpe?g|gif|webp|svg|avif)$/i.test(relPath)) return "image";
+  if (/\.html?$/i.test(relPath)) return "prototype";
+  return null;
+}
+
+function nestedEvidenceFiles(bundleDir: string): ViewPacket["files"] {
+  const files: ViewFile[] = [];
+  const walk = (dir: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name.toLowerCase() === ".mstar") continue;
+        walk(full);
+        continue;
+      }
+      if (entry.isSymbolicLink() || !entry.isFile()) continue;
+      if (entry.name.toLowerCase() === "owner-decisions.md") continue;
+      const relPath = relative(bundleDir, full).replace(/\\/g, "/");
+      const kind = nestedKindFor(relPath);
+      if (kind === null || isSensitivePath(relPath)) continue;
+      files.push({
+        relPath,
+        kind,
+        ...(kind === "prototype" ? { revision: entry.name.replace(/\.[^.]+$/, "") } : {}),
+      });
+    }
+  };
+  walk(bundleDir);
+  files.sort((a, b) => a.relPath.localeCompare(b.relPath));
+  const entry = ENTRY_PRIORITY.map((name) => files.find((file) => file.relPath === name)).find(Boolean)
+    ?? files.find((file) => file.kind === "markdown" && !file.relPath.includes("/"))
+    ?? files.find((file) => file.kind === "markdown");
+  return entry === undefined ? files : [entry, ...files.filter((file) => file !== entry)];
+}
+
+function regularContainedFile(root: string, path: string): boolean {
+  try {
+    const stats = lstatSync(path);
+    return !stats.isSymbolicLink() && stats.isFile() && isContainedPath(root, path);
+  } catch {
+    return false;
+  }
+}
+
 function nestedEvidenceManifest(bundleDir: string): ViewEvidenceSummary | undefined {
   const path = join(bundleDir, "manifest.json");
   if (!existsSync(path)) return undefined;
+  if (!regularContainedFile(bundleDir, path)) throw new Error("manifest.json is not a regular contained file");
   const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
   if (parsed === null || typeof parsed !== "object") return undefined;
   const goal = typeof parsed.goal_contract_revision === "string" ? parsed.goal_contract_revision : undefined;
@@ -94,20 +161,6 @@ function nestedEvidenceManifest(bundleDir: string): ViewEvidenceSummary | undefi
     ...(goal === undefined ? {} : { goalContractRevision: goal }),
     ...(prototype === undefined ? {} : { prototypeRevision: prototype }),
   };
-}
-
-function nestedEvidenceFiles(bundleDir: string): ViewPacket["files"] {
-  const files: ViewPacket["files"] = [];
-  for (const name of ["goal-contract.md", "delivery-compass.md"]) {
-    if (existsSync(join(bundleDir, name))) files.push({ relPath: name, kind: "markdown" });
-  }
-  const steeringDir = join(bundleDir, "steering");
-  if (existsSync(steeringDir)) {
-    for (const entry of readdirSync(steeringDir, { withFileTypes: true })) {
-      if (entry.isFile() && entry.name.endsWith(".md")) files.push({ relPath: `steering/${entry.name}`, kind: "markdown" });
-    }
-  }
-  return files;
 }
 
 function pendingDecisionsFor(harnessDir: string, runId: string): { items: PendingDecisionRow[]; warnings: string[] } {
@@ -133,9 +186,10 @@ function pendingDecisionsFor(harnessDir: string, runId: string): { items: Pendin
     if (existsSync(runEvidenceDir)) {
       for (const entry of readdirSync(runEvidenceDir, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue;
+        if (entry.name.toLowerCase() === ".mstar" || isSensitivePath(entry.name)) continue;
         const bundleDir = join(runEvidenceDir, entry.name);
         const files = nestedEvidenceFiles(bundleDir);
-        if (files.length === 0) continue;
+        if (!files.some((file) => file.kind === "markdown" || file.kind === "prototype")) continue;
         const relPath = `${runId}/${entry.name}`;
         let evidence: ViewEvidenceSummary | undefined;
         try {

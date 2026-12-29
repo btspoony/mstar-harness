@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import os from "node:os";
 import path from "node:path";
@@ -311,6 +311,27 @@ describe("run commands", () => {
       "evidence:r1:pick-db:choice",
     ]);
     expect(status.verification.openMemos.map((memo) => memo.memoId).sort()).toEqual(["memo-open", "memo-plan-open"]);
+
+    const outsideManifest = path.join(tempRoot, "outside-manifest.json");
+    writeFileSync(outsideManifest, JSON.stringify({ goal_contract_revision: "evil", prototype_revision: "p9" }));
+    mkdirSync(path.join(harness, "evidence", "r1", "plan-link"), { recursive: true });
+    writeFileSync(
+      path.join(harness, "evidence", "r1", "plan-link", "goal-contract.md"),
+      "---\nrevision: r1\nconfirmation_status: owner-confirmed\ndecisions:\n  - key: link-choice\n    title: Link Choice\n    options:\n      - id: yes\n        label: Yes\n---\n# Linked\n",
+    );
+    symlinkSync(outsideManifest, path.join(harness, "evidence", "r1", "plan-link", "manifest.json"));
+    mkdirSync(path.join(harness, "evidence", "r1", ".mstar"), { recursive: true });
+    writeFileSync(
+      path.join(harness, "evidence", "r1", ".mstar", "goal-contract.md"),
+      "---\nrevision: r1\nconfirmation_status: draft\ndecisions:\n  - key: hidden\n    title: Hidden\n    options:\n      - id: no\n        label: No\n---\n# Hidden\n",
+    );
+    const guarded = okData<{
+      pendingDecisions: Array<{ bundleId: string; decisionKey: string }>;
+      pendingDecisionWarnings?: string[];
+    }>(await executeCommand("run.status", { run: "r1", harness }, ctx));
+    expect(guarded.pendingDecisions.map((decision) => `${decision.bundleId}:${decision.decisionKey}`)).toContain("evidence:r1/plan-link:link-choice");
+    expect(guarded.pendingDecisions.some((decision) => decision.decisionKey === "hidden")).toBe(false);
+    expect(guarded.pendingDecisionWarnings?.some((warning) => warning.includes("evidence:r1/plan-link"))).toBe(true);
   });
 
   test("run.archive refuses an active lock and marks the run terminal", async () => {
