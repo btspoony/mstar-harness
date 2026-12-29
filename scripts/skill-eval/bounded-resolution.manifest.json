@@ -1541,6 +1541,9 @@
       },
       "skill-draft.promote": {
         "excluded": "CLI-only operator command writing local project skill files; deterministic coverage lives in packages/commands/test/skill-draft.test.ts"
+      },
+      "design-md.init-skill": {
+        "excluded": "filesystem design-system skill scaffolder; deterministic contract coverage lives in packages/commands/test/design-md-loop.test.ts"
       }
     },
     "slashDispositions": {

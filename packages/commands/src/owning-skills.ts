@@ -26,6 +26,7 @@ const FAMILY_OWNING_SKILL: Readonly<Record<string, string>> = {
   schema: "mstar-use-cli",
   view: "mstar-use-cli",
   lint: "mstar-skill-authoring",
+  "design-md": "mstar-design-md",
 };
 
 /** Command overrides where one command visibly belongs to one skill inside a multi-owner family. */

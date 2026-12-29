@@ -80,6 +80,7 @@
   { "file": "skills/mstar-design-md/SKILL.md", "maxLines": 160, "maxChars": 10550 },
   { "file": "skills/mstar-design-md/references/completeness-checklist.md", "maxLines": 130, "maxChars": 7350 },
   { "file": "skills/mstar-design-md/references/design-md-spec.md", "maxLines": 190, "maxChars": 12750 },
+  { "file": "skills/mstar-design-md/references/enforcement-checks.md", "maxLines": 40, "maxChars": 3500 },
   { "file": "skills/mstar-design-md/references/layout-discipline.md", "maxLines": 40, "maxChars": 2950 },
   { "file": "skills/mstar-design-system/SKILL.md", "maxLines": 70, "maxChars": 5450 },
   { "file": "skills/mstar-design-system/references/baseline.md", "maxLines": 80, "maxChars": 5250 },

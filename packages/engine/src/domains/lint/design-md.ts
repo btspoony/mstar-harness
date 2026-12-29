@@ -38,6 +38,10 @@ export type DesignFrontmatter = {
   spacing: Record<string, unknown>;
   rounded: Record<string, unknown>;
   components: Record<string, unknown>;
+  geometry?: Record<string, unknown>;
+  surfacePatterns?: Record<string, unknown>;
+  primitiveGlobs?: unknown[] | Record<string, unknown>;
+  designSystem?: Record<string, unknown>;
 };
 
 /** see skills/mstar-design-md/SKILL.md - Sentinel key for a token group whose YAML value is a scalar, not a map
@@ -149,6 +153,10 @@ export function parseDesignFrontmatter(frontmatterText: string): DesignFrontmatt
       if (typeof value === "string") fm[key] = value;
     } else if (key === "colors" || key === "typography" || key === "spacing" || key === "rounded" || key === "components") {
       fm[key] = isMap(value) ? value : { [RAW_GROUP]: value };
+    } else if (key === "geometry" || key === "surfacePatterns" || key === "designSystem") {
+      fm[key] = isMap(value) ? value : { [RAW_GROUP]: value };
+    } else if (key === "primitiveGlobs") {
+      fm.primitiveGlobs = Array.isArray(value) ? value : { [RAW_GROUP]: value };
     }
   }
   return fm;
@@ -373,6 +381,114 @@ export function validateDesignTokenFrontmatter(frontmatterText: string): GateRes
     }
   }
 
+  if (fm.geometry !== undefined) {
+    if (!isMap(fm.geometry) || RAW_GROUP in fm.geometry) {
+      violations.push(
+        violation("medium", "design-md.tokens.geometry-shape", 'optional group "geometry" must be a YAML map', "rewrite `geometry` as a nested map"),
+      );
+    } else {
+      for (const [key, val] of Object.entries(fm.geometry)) {
+        if (key === "bodyTypography") {
+          if (typeof val === "string") {
+            if (isPlaceholder(val)) {
+              placeholder("geometry", "bodyTypography", val);
+            } else {
+              const ref = REF_RE.exec(val);
+              const okRef =
+                ref !== null &&
+                ref[1] === "typography" &&
+                groupIsMap("typography") &&
+                Object.prototype.hasOwnProperty.call(fm.typography, ref[2]!);
+              if (!okRef) {
+                violations.push(
+                  violation(
+                    "medium",
+                    "design-md.tokens.ref-unresolved",
+                    `geometry.bodyTypography references "${val}" which does not resolve to an active typography token`,
+                    "use a `{typography.<name>}` reference to an active typography token or a `{ fontSize, lineHeight }` map",
+                  ),
+                );
+              }
+            }
+          } else if (!isMap(val) || typeof val.fontSize !== "string" || (val.lineHeight !== undefined && typeof val.lineHeight !== "string" && typeof val.lineHeight !== "number")) {
+            violations.push(
+              violation("medium", "design-md.tokens.geometry-shape", "geometry.bodyTypography must be a `{typography.<name>}` ref or `{ fontSize, lineHeight }` map", "supply a valid typography reference or fontSize/lineHeight map"),
+            );
+          }
+        } else if (key === "controlHeights" || key === "rowHeights") {
+          if (!isMap(val)) {
+            violations.push(
+              violation("medium", "design-md.tokens.geometry-shape", `geometry.${key} must be a map of size keys to px lengths`, `rewrite \`geometry.${key}\` as a map (e.g. sm: "26px")`),
+            );
+          } else {
+            for (const [sizeKey, sizeVal] of Object.entries(val)) {
+              if (typeof sizeVal === "string" && isPlaceholder(sizeVal)) placeholder(`geometry.${key}`, sizeKey, sizeVal);
+              else if (typeof sizeVal !== "string" || !PX_RE.test(sizeVal)) {
+                violations.push(
+                  violation("medium", "design-md.tokens.geometry-shape", `geometry.${key}.${sizeKey} = "${String(sizeVal)}" is not a px length`, "use a pixel length like `30px`"),
+                );
+              }
+            }
+          }
+        } else if (key === "tabHeight") {
+          if (typeof val === "string" && isPlaceholder(val)) placeholder("geometry", "tabHeight", val);
+          else if (typeof val !== "string" || !PX_RE.test(val)) {
+            violations.push(
+              violation("medium", "design-md.tokens.geometry-shape", `geometry.tabHeight = "${String(val)}" is not a px length`, "use a pixel length like `32px`"),
+            );
+          }
+        } else {
+          violations.push(
+            violation("medium", "design-md.tokens.geometry-shape", `unknown geometry key "${key}" (expected bodyTypography, controlHeights, rowHeights, tabHeight)`, "rename or remove the unknown key under `geometry`"),
+          );
+        }
+      }
+    }
+  }
+
+  if (fm.surfacePatterns !== undefined && (!isMap(fm.surfacePatterns) || RAW_GROUP in fm.surfacePatterns)) {
+    violations.push(
+      violation("medium", "design-md.tokens.surface-patterns-shape", 'optional group "surfacePatterns" must be a YAML map', "rewrite `surfacePatterns` as a key/value map"),
+    );
+  }
+
+  if (fm.primitiveGlobs !== undefined) {
+    if (!Array.isArray(fm.primitiveGlobs) || fm.primitiveGlobs.length === 0 || fm.primitiveGlobs.some((g) => typeof g !== "string" || g.trim() === "")) {
+      violations.push(
+        violation("medium", "design-md.tokens.primitive-globs-shape", 'optional field "primitiveGlobs" must be a non-empty list of glob strings', "list one or more glob strings under `primitiveGlobs:`"),
+      );
+    }
+  }
+
+  if (fm.designSystem !== undefined) {
+    if (!isMap(fm.designSystem) || RAW_GROUP in fm.designSystem) {
+      violations.push(
+        violation("medium", "design-md.tokens.design-system-shape", 'optional group "designSystem" must be a YAML map', "rewrite `designSystem` as a map with fixture, consumerRoots, generatedStylesheet"),
+      );
+    } else {
+      const { fixture, consumerRoots, generatedStylesheet } = fm.designSystem;
+      if (fixture !== undefined && (typeof fixture !== "string" || fixture.trim() === "")) {
+        violations.push(
+          violation("medium", "design-md.tokens.design-system-shape", "designSystem.fixture must be a non-empty path string", "set `designSystem.fixture` to a relative fixture JSON path"),
+        );
+      }
+      if (generatedStylesheet !== undefined && (typeof generatedStylesheet !== "string" || generatedStylesheet.trim() === "")) {
+        violations.push(
+          violation("medium", "design-md.tokens.design-system-shape", "designSystem.generatedStylesheet must be a non-empty path string", "set `designSystem.generatedStylesheet` to a relative CSS path"),
+        );
+      }
+      if (consumerRoots !== undefined) {
+        const validList = Array.isArray(consumerRoots) && consumerRoots.length > 0 && consumerRoots.every((r) => typeof r === "string" && r.trim() !== "");
+        const validSingle = typeof consumerRoots === "string" && consumerRoots.trim() !== "";
+        if (!validList && !validSingle) {
+          violations.push(
+            violation("medium", "design-md.tokens.design-system-shape", "designSystem.consumerRoots must be a non-empty list of directory strings", "list one or more source directories under `designSystem.consumerRoots`"),
+          );
+        }
+      }
+    }
+  }
+
   return { ok: violations.length === 0, violations };
 }
 
@@ -414,6 +530,16 @@ export function assertLightDarkParity(lightFm: string, darkFm: string): GateResu
       const value = fm[group];
       if (!isMap(value) || RAW_GROUP in value) continue;
       for (const key of Object.keys(value)) keys.add(`${group}.${key}`);
+    }
+    if (isMap(fm.geometry) && !(RAW_GROUP in fm.geometry)) {
+      const collect = (node: unknown, prefix: string): void => {
+        if (!isMap(node)) {
+          keys.add(prefix);
+          return;
+        }
+        for (const [k, v] of Object.entries(node)) collect(v, `${prefix}.${k}`);
+      };
+      collect(fm.geometry, "geometry");
     }
     return keys;
   };
