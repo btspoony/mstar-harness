@@ -949,6 +949,13 @@ describe("skill-draft gate refusals", () => {
     );
     expect(readFileSync(regen2.skillPath, "utf8")).toContain("revision: r3");
 
+    writeText(regen2.skillPath, "---\nname: [broken\n---\n");
+    writeText(decisionsPath, '# Owner Decisions\n\n```yaml\ntarget_revision: "r5"\n```\n');
+    const regen3 = okData<{ skillPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ name: "repo-local-helper", overwrite: true }), context()),
+    );
+    expect(readFileSync(regen3.skillPath, "utf8")).toContain("revision: r6");
+
     const altDraft = path.join(tempRoot, "drafts", "alt-dir-name");
     writeText(
       path.join(altDraft, "SKILL.md"),

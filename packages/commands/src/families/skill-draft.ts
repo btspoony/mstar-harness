@@ -102,16 +102,22 @@ function existingEntry(target: string): Stats | null {
   }
 }
 
-function nextDraftRevision(skillPath: string): string {
+function nextDraftRevision(skillPath: string, savedDecisions: Buffer | null): string {
+  let highest = 1;
   try {
     const { frontmatter, fenced } = extractFrontmatterAndBody(readFileSync(skillPath, "utf8"));
     if (fenced) {
       const parsed = parseDocumentFrontmatter(frontmatter, SKILL_DRAFT_FILE);
       const current = typeof parsed.revision === "string" ? /^r(\d+)$/i.exec(parsed.revision.trim()) : null;
-      if (current) return `r${Number(current[1]) + 1}`;
+      if (current) highest = Math.max(highest, Number(current[1]));
     }
   } catch {}
-  return "r2";
+  if (savedDecisions !== null) {
+    for (const match of savedDecisions.toString("utf8").matchAll(/target_revision:\s*["']?r(\d+)["']?/gi)) {
+      highest = Math.max(highest, Number(match[1]));
+    }
+  }
+  return `r${highest + 1}`;
 }
 
 async function executeGenerate(raw: GenerateInput, context: InvocationContext): Promise<CommandEnvelope> {
@@ -209,7 +215,7 @@ async function executeGenerate(raw: GenerateInput, context: InvocationContext): 
     existingDecisionsStat !== null && !existingDecisionsStat.isSymbolicLink() && existingDecisionsStat.isFile()
       ? readFileSync(existingDecisionsFile)
       : null;
-  const bumpedRevision = savedDecisions !== null ? nextDraftRevision(skillPath) : undefined;
+  const bumpedRevision = savedDecisions !== null ? nextDraftRevision(skillPath, savedDecisions) : undefined;
   let rendered: RenderedSkillDraft;
   let draftMetadata: SkillDraftMetadata | undefined;
   try {
