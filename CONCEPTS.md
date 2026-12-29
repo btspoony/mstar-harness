@@ -113,10 +113,10 @@ Issues bound to a specific plan inside the repository-scoped collaboration lane.
 ### Staged store
 A `{HARNESS_DIR}/store.db` that exists but is not yet activated. It refuses ordinary execution mutations **and** authority-shaped reads (`store.not-active`) and owns execution state only: issue and milestone writes always belong to the repository-scoped collaboration lane (or the bound provider under `remote`), whether or not the execution store is activated. Two live bootstrap/upgrade commands are distinct and do **not** create an inactive staged execution store:
 
-- **Execution store bootstrap.** `mstar store init` creates and activates a fresh execution store at the active schema (it reads no file-era inputs and retires nothing; leftover file-era files must be bridged on the prior release line or moved aside first).
+- **Execution store bootstrap.** `mstar store upgrade` creates and activates a fresh execution store at the active schema (it reads no file-era inputs and retires nothing; leftover file-era files must be bridged on the prior release line or moved aside first).
 - **Collaboration lane schema upgrade.** `mstar store upgrade` advances an admitted older collaboration lane to the current schema version (or publishes the lane for this repository scope when none exists); it never imports or upgrades execution state.
 
-The file-era migration verbs (`store migrate`, `store activate`, `store retire`, and the legacy-discarding form of `store init`) were removed in 6.0; repositories still holding file-era registers use the prior release-line bridge described in `docs/migration-6.0.md` before running `mstar store init|upgrade`.
+The file-era migration verbs (`store migrate`, `store activate`, `store retire`, and the legacy-discarding form of `store init`) were removed in 6.0; repositories still holding file-era registers use the prior release-line bridge described in `docs/migration-6.0.md` before running `mstar store upgrade|upgrade`.
 
 A staged store never supersedes live authority, and no capture window exists between staging and activation (post-activation findings record their occurrence at capture time, never back-dated). Related: Authority route, Authority lanes.
 
