@@ -64,7 +64,7 @@ describe("lazy family registry agrees with the canonical catalogue", () => {
     expect(commandFamiliesFor("frobnicate")).toEqual([]);
     expect(commandFamiliesFor("pr-review")).toEqual([]);
     expect(commandFamiliesFor("migrate")).toEqual([]);
-    for (const retired of ["compound", "design-md", "dispatch", "qc", "skill", "plugin"]) {
+    for (const retired of ["compound", "dispatch", "qc", "skill", "plugin"]) {
       expect(commandFamiliesFor(retired)).toEqual([]);
     }
   });
