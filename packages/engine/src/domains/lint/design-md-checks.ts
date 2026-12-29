@@ -435,7 +435,8 @@ function stripScriptComments(text: string): string {
       }
       continue;
     }
-    if (ch === "/" && canStartRegex(prevNonSpace, prevWord)) {
+    const isJsxTagSlash = (prevNonSpace === "<" && text[i - 1] === "<") || next === ">";
+    if (ch === "/" && !isJsxTagSlash && canStartRegex(prevNonSpace, prevWord)) {
       out += ch;
       i += 1;
       let inClass = false;
@@ -464,37 +465,57 @@ function stripScriptComments(text: string): string {
   return out;
 }
 
-const STYLE_OBJ_CONTEXT_RE = /\bstyle\s*(?:=\s*\{|\:)\s*\{/g;
+const STYLE_OBJ_CONTEXT_RE = /\bstyle\s*(?:=\s*\{|:)\s*\{/g;
+const STYLE_IDENT_REF_RE = /\bstyle\s*=\s*\{\s*([A-Za-z_$][\w$]*)(?:\.[A-Za-z_$][\w$]*)?\s*\}/g;
+
+function balancedBraceEnd(text: string, openBrace: number): number {
+  let depth = 1;
+  let i = openBrace + 1;
+  while (i < text.length && depth > 0) {
+    const ch = text[i]!;
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      i += 1;
+      while (i < text.length) {
+        if (text[i] === "\\" && i + 1 < text.length) {
+          i += 2;
+          continue;
+        }
+        if (text[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") depth -= 1;
+    i += 1;
+  }
+  return i;
+}
+
+function escapeRe(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 function styleObjectSpans(text: string): Array<readonly [number, number]> {
   const spans: Array<readonly [number, number]> = [];
   for (const match of text.matchAll(STYLE_OBJ_CONTEXT_RE)) {
     const openBrace = match.index! + match[0].length - 1;
-    let depth = 1;
-    let i = openBrace + 1;
-    while (i < text.length && depth > 0) {
-      const ch = text[i]!;
-      if (ch === '"' || ch === "'" || ch === "`") {
-        const quote = ch;
-        i += 1;
-        while (i < text.length) {
-          if (text[i] === "\\" && i + 1 < text.length) {
-            i += 2;
-            continue;
-          }
-          if (text[i] === quote) {
-            i += 1;
-            break;
-          }
-          i += 1;
-        }
-        continue;
-      }
-      if (ch === "{") depth += 1;
-      else if (ch === "}") depth -= 1;
-      i += 1;
+    spans.push([openBrace, balancedBraceEnd(text, openBrace)]);
+  }
+  const refs = new Set<string>();
+  for (const match of text.matchAll(STYLE_IDENT_REF_RE)) {
+    refs.add(match[1]!);
+  }
+  for (const ident of refs) {
+    const declRe = new RegExp(`\\b(?:const|let|var)\\s+${escapeRe(ident)}(?:\\s*:[^=\\n]+)?\\s*=\\s*\\{`, "g");
+    for (const match of text.matchAll(declRe)) {
+      const openBrace = match.index! + match[0].length - 1;
+      spans.push([openBrace, balancedBraceEnd(text, openBrace)]);
     }
-    spans.push([openBrace, i]);
   }
   return spans;
 }

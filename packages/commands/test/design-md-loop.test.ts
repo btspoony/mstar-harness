@@ -441,6 +441,8 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
         "  <div>",
         "    {/* var(--ignored-jsx) */}",
         '    <button className="h-[var(--control-h-md)]" />',
+        '    <div data-x="1" /> // var(--ignored-after-self-close)',
+        "    <div></div>; // var(--retired-after-close-tag)",
         "    <style>{`/* --c: var(--c); */ .ok { color: var(--gray-1000); height: var(--control-h-md); }`}</style>",
         "  </div>",
         ");",
@@ -463,7 +465,7 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
     writeFile(
       repo,
       "src/app/UntrackedOverride.tsx",
-      'export const Page = () => <div className="h-7.5" style={{ height: 30 }} />;\n',
+      'const buttonStyle = { height: 34 };\nexport const Page = () => <div className="h-7.5" style={{ height: 30 }}><button style={buttonStyle} /></div>;\n',
     );
     writeFile(repo, "src/app/inline.css", ".x {\nheight: 1.5rem;\n}\n");
     fs.symlinkSync(".", path.join(repo, "src/app/again"));
@@ -478,6 +480,7 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
     const cssOverrideMsg = violations.find((v) => v.message.includes("inline.css"))?.message ?? "";
     expect(cssOverrideMsg).toContain("inline.css:2");
     expect(violations.some((v) => v.message.includes("height: 30"))).toBe(true);
+    expect(violations.some((v) => v.message.includes("height: 34"))).toBe(true);
     expect(violations.some((v) => v.message.includes("height: 480"))).toBe(false);
 
     const typoRepo = makeTempRepo();
