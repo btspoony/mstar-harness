@@ -103,6 +103,8 @@ describe("CORPUS_DISCOVERY_SKILL active pre-edit recall", () => {
     const content = fs.readFileSync(skillPath, "utf8");
     expect(content).toMatch(/before\s+editing|pre-edit/i);
     expect(content).toMatch(/pitfall|lesson|spec/i);
+    expect(content).toContain("design-principles/SKILL.md");
+    expect(content).toContain("project-goals/SKILL.md");
     expect(content).toMatch(/\b2\b/);
     expect(content).not.toMatch(/\bmstar\s+[a-z-]+/);
     expect(content).not.toContain("store.db");
@@ -464,5 +466,68 @@ describe("mstar harness sync-agents", () => {
     );
     expect(launchRes.exitCode).toBe(2);
     expect(launchRes.code).toBe("command.invalid-input");
+  });
+});
+
+describe("opt-in compass skills (harness.init --compass + repo-skills lint)", () => {
+  test("plain harness.init omits compass skills; --compass seeds <=80-line zero-CLI skills, skips existing, and refuses symlinks", async () => {
+    const plainRepo = makeTempRepo("mstar-compass-plain-");
+    writeFile(plainRepo, "README.md", "# Plain\n");
+    commitAll(plainRepo, "init");
+    const plainInit = await executeCommand("harness.init", { path: plainRepo }, makeContext(plainRepo));
+    expect(plainInit.exitCode).toBe(0);
+    expect(fs.existsSync(path.join(plainRepo, ".agents/skills/design-principles/SKILL.md"))).toBe(false);
+    expect(fs.existsSync(path.join(plainRepo, ".agents/skills/project-goals/SKILL.md"))).toBe(false);
+
+    const compassRepo = makeTempRepo("mstar-compass-optin-");
+    writeFile(compassRepo, "README.md", "# Compass\n");
+    commitAll(compassRepo, "init");
+    const init = await executeCommand("harness.init", { path: compassRepo, compass: true }, makeContext(compassRepo));
+    expect(init.exitCode).toBe(0);
+    const created = (init.data as { created: string[] }).created;
+    expect(created).toContain(".agents/skills/design-principles/SKILL.md");
+    expect(created).toContain(".agents/skills/project-goals/SKILL.md");
+
+    for (const slug of ["design-principles", "project-goals"]) {
+      const text = fs.readFileSync(path.join(compassRepo, `.agents/skills/${slug}/SKILL.md`), "utf8");
+      const lines = text.trimEnd().split("\n");
+      expect(lines.length).toBeLessThanOrEqual(80);
+      expect(text).not.toMatch(/\bmstar\s+[a-z-]+/);
+    }
+
+    const repeat = await executeCommand("harness.init", { path: compassRepo, compass: true }, makeContext(compassRepo));
+    expect(repeat.exitCode).toBe(0);
+    const skipped = (repeat.data as { skipped: string[] }).skipped;
+    expect(skipped.some((s) => s.startsWith(".agents/skills/design-principles/SKILL.md"))).toBe(true);
+    expect(skipped.some((s) => s.startsWith(".agents/skills/project-goals/SKILL.md"))).toBe(true);
+
+    commitAll(compassRepo, "commit compass skills");
+    const lintClean = await executeCommand("lint", { type: "repo-skills", target: compassRepo }, makeContext(compassRepo));
+    expect(lintClean.exitCode).toBe(0);
+    expect(allViolationCodes(lintClean)).toEqual([]);
+    expect(allMarkers(lintClean).some((m) => m.includes("repo-skills.compass-length-advisory"))).toBe(false);
+
+    const longBody = Array.from({ length: 85 }, (_, i) => `- Rule ${i + 1}`).join("\n");
+    const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: compassRepo, encoding: "utf8" }).trim();
+    writeFile(
+      compassRepo,
+      ".agents/skills/design-principles/SKILL.md",
+      `---\nname: design-principles\ndescription: Oversized compass skill.\nsync_commit: "${headSha}"\nkind: "design-principles"\ncovered_paths:\n  - "README.md"\n---\n\n${longBody}\n`,
+    );
+    commitAll(compassRepo, "grow design-principles beyond 80 lines");
+    const lintWarn = await executeCommand("lint", { type: "repo-skills", target: compassRepo }, makeContext(compassRepo));
+    expect(lintWarn.exitCode).toBe(0);
+    expect(allViolationCodes(lintWarn)).toEqual([]);
+    expect(allMarkers(lintWarn).some((m) => m.includes("repo-skills.compass-length-advisory"))).toBe(true);
+
+    const symRepo = makeTempRepo("mstar-compass-symlink-");
+    writeFile(symRepo, "README.md", "# Symlink\n");
+    commitAll(symRepo, "init");
+    const outsideDir = makeTempRepo("mstar-compass-outside-");
+    fs.mkdirSync(path.join(symRepo, ".agents/skills"), { recursive: true });
+    fs.symlinkSync(outsideDir, path.join(symRepo, ".agents/skills/design-principles"));
+    const symRes = await executeCommand("harness.init", { path: symRepo, compass: true }, makeContext(symRepo));
+    expect(symRes.exitCode).toBe(1);
+    expect(symRes.code).toBe("compass.init-skill.symlink-refused");
   });
 });

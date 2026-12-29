@@ -118,7 +118,7 @@ describe("lint --profile", () => {
     if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
     expect(result.exitCode).toBe(2);
     expect(result.message).toContain("runs mstar rules only - pass --profile mstar");
-    expect(result.message).toContain("generic has no rule for plan | strategy | report | finding | acceptance | iteration | provenance");
+    expect(result.message).toContain("generic has no rule for plan | report | finding | acceptance | iteration | provenance");
   });
 
   test("a generic refusal recovery names no profile", async () => {
@@ -136,7 +136,6 @@ describe("lint --profile", () => {
     const result = await withTree(
       {
         "plans/20260101-x.md": "# Plan\n\n## Goal\nShip TBD.\n",
-        "STRATEGY.md": "# Strategy\n\nNo sections here.\n",
         "scan.ts": "// shortcut: one queue\nconst a = 1;\n",
       },
       (dir) => runLint(dir, { target: dir, profile: "generic" }),
@@ -209,8 +208,8 @@ describe("lint generic matrix", () => {
 
   test("an explicit single file of an mstar-only type keeps its row and carries no generic violation", async () => {
     const result = await withTree(
-      { "STRATEGY.md": "# Strategy\n\nNo sections here.\n" },
-      (dir) => runLint(dir, { target: "STRATEGY.md", profile: "generic" }),
+      { "plans/20260101-x.md": "# Plan\n\n## Goal\nShip TBD.\n" },
+      (dir) => runLint(dir, { target: "plans/20260101-x.md", profile: "generic" }),
     );
     expect(result).toMatchObject({ status: "ok", exitCode: 0 });
     expect(lintFiles(result)).toHaveLength(1);

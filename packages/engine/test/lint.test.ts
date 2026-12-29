@@ -2,7 +2,6 @@
 // see skills/mstar-sdd/references/file-handoffs.md
 // see skills/mstar-artifacts/references/plan-quality-bar.md
 // see skills/mstar-skill-authoring/SKILL.md
-// see skills/mstar-knowledge/references/strategy-document.md
 // see docs/adr/README.md
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -21,7 +20,6 @@ import {
   lintSkillFrontmatter,
   lintSpecsDoc,
   lintSpecsTree,
-  lintStrategySections,
   parseFrontmatter,
   planEvidenceBaselines,
   planQualityBar,
@@ -113,12 +111,6 @@ const FRONTMATTER_GOOD = `---
 name: example-skill
 description: Use when a non-trivial task has a spec or requirements and needs a written implementation plan before code changes.
 ---`;
-
-const STRATEGY_COMPLETE = [
-  "# Strategy", "## Vision", "Become the default harness.", "## What we build", "Deterministic tooling for agents.",
-  "## What we don't build", "UIs.", "## Guiding Principles", "- Simple over clever.",
-  "## Technology Direction", "TypeScript, bun.", "## Decision Log", "- 2026-08: chose the engine split.", "",
-].join("\n");
 
 describe("findSimplifyMarkers", () => {
   test("reports //, /* */, #, and inline trailing markers with 1-based lines while ignoring prose/literals/quoted labels", () => {
@@ -1279,7 +1271,7 @@ describe("parseFrontmatter & lintSkillFrontmatter", () => {
     ["quoted user speech", "---\nname: mstar-audit\ndescription: Use when the user says 'what should I improve' or asks \"should we fix this now\".\n---", []],
     ["all-caps US acronym", "---\nname: example-skill\ndescription: Use when auditing US-based repositories.\n---", []],
     ["I/O acronym", "---\nname: example-skill\ndescription: Use when handling I/O errors in file readers.\n---", []],
-    ["Chinese description", "---\nname: real-zh-description-sample\ndescription: Morning Star 全局战略方向 —— 创建并维护 `STRATEGY.md`。触发：项目初始化时。\n---", []],
+    ["Chinese description", "---\nname: real-zh-description-sample\ndescription: Morning Star 设计原则与项目目标 —— 创建并维护项目级罗盘技能。触发：项目初始化时。\n---", []],
     ["missing block", "# Skill Title\nSome body.\n", ["lint.frontmatter.missing"]],
     ["unfenced input", "name: example-skill\ndescription: Use when building X.\n", ["lint.frontmatter.missing"]],
     ["missing name", "---\ndescription: Use when building X.\n---", ["lint.frontmatter.name.missing"]],
@@ -1315,19 +1307,6 @@ describe("parseFrontmatter & lintSkillFrontmatter", () => {
     }
     expect(checked).toBeGreaterThan(10);
     expect(failed).toEqual([]);
-  });
-});
-
-describe("lintStrategySections", () => {
-  test("validates complete, mixed-case, optional-bearing, partial, and empty STRATEGY docs", () => {
-    expect(lintStrategySections(STRATEGY_COMPLETE)).toEqual({ ok: true, violations: [] });
-    expect(lintStrategySections(`${STRATEGY_COMPLETE}\n## Current Focus\nSlice 4.\n`).ok).toBe(true);
-    expect(lintStrategySections(STRATEGY_COMPLETE.replace("## Vision", "## VISION").replace("## What we build", "### WHAT WE BUILD")).ok).toBe(true);
-    const partial = lintStrategySections("# Strategy\n## Vision\nv\n## Guiding Principles\ng\n## Decision Log\nd\n");
-    expect(partial.ok).toBe(false);
-    expect(partial.violations).toHaveLength(3);
-    expect(partial.violations.every((v) => v.code === "lint.strategy.missing-section")).toBe(true);
-    expect(lintStrategySections("").violations).toHaveLength(6);
   });
 });
 

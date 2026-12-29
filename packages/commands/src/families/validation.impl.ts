@@ -6,7 +6,7 @@ import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, resolveRunsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir, resolvePlanDir } from "@mstar-harness/engine/kernel";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
-import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkDesignContrast, checkFixtureSync, checkKnowledgeStaleness, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, checkSingleSource, classifySkillLint, collectDesignConsumerFiles, collectDesignGlobFiles, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, knownTokensByTheme, lintRepoSkills, LOCKED_PATHS_FILE, normalizeRepoPath, parseDesignFixture, parseDesignFrontmatter, scanDanglingCssVars, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
+import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkDesignContrast, checkFixtureSync, checkKnowledgeStaleness, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, checkSingleSource, classifySkillLint, collectDesignConsumerFiles, collectDesignGlobFiles, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, knownTokensByTheme, lintRepoSkills, LOCKED_PATHS_FILE, normalizeRepoPath, parseDesignFixture, parseDesignFrontmatter, scanDanglingCssVars, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines, TestHygieneFileInput } from "@mstar-harness/engine/lint";
 import { VERSION_PIN_BASELINE_PATH, VERSION_PIN_BASELINE_STALE_CODE, readVersionPinBaseline, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinBaseline } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, effectiveDirectTriggers, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
@@ -441,12 +441,12 @@ const typeAccept: Partial<Record<LintType, (file: string) => boolean>> = {
 };
 /** why: `fixtures` is pruned from EVERY walk this collector feeds (comment, provenance, any `--type`), not just the comment one: those trees hold deliberately broken artifacts (a `broken-skill` SKILL.md among them), so walking them would report the fixtures' own defects as the tree's, and a narrower prune would only add that noise. Other entries are build output no walk reads. The provenance guard in `scripts/drift-lint.ts` keeps its own exempt set for its own walk. */
 const skipDirs: Record<string, true> = { node_modules: true, ".git": true, dist: true, coverage: true, ".turbo": true, fixtures: true };
-type LintType = "plan" | "skill" | "strategy" | "report" | "code" | "finding" | "provenance" | "specs" | "adr" | "acceptance" | "iteration" | "knowledge";
+type LintType = "plan" | "skill" | "report" | "code" | "finding" | "provenance" | "specs" | "adr" | "acceptance" | "iteration" | "knowledge";
 /** The types whose whole rule set is this harness's methodology: the generic
  * profile has no rule for them, so an explicit `--type` refuses and a walk
  * skips the file.
  * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles */
-const MSTAR_ONLY_TYPES: readonly LintType[] = ["plan", "strategy", "report", "finding", "acceptance", "iteration", "provenance"];
+const MSTAR_ONLY_TYPES: readonly LintType[] = ["plan", "report", "finding", "acceptance", "iteration", "provenance"];
 const MSTAR_ONLY_TYPES_LIST = MSTAR_ONLY_TYPES.join(" | ");
 function lintType(file: string): LintType | null {
   const base = path.basename(file);
@@ -456,7 +456,6 @@ function lintType(file: string): LintType | null {
   const ext = path.extname(base).toLowerCase();
   if (ext !== ".md" && codeExtensions[ext] === true) return "code";
   if (base === "delivery-compass.md") return "iteration";
-  if (base === "STRATEGY.md") return "strategy";
   if (base === "SKILL.md") return "skill";
   if (/^task-\d+-report\.md$/i.test(base)) return "report";
   const dir = path.dirname(file);
@@ -960,7 +959,6 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
       // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
       violations.push(...lintFrontmatter(text).violations.filter((violation) => profile === "mstar" || violation.code === "lint.frontmatter.missing"));
       break;
-    case "strategy": violations.push(...lintStrategySections(text).violations); break;
     case "report": violations.push(...assertSddTddTriple(text, baselines).violations); break;
     case "code": {
       // why: comments.md § Markers makes an unbounded marker a violation, and
@@ -1063,7 +1061,7 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
     case "provenance":
       for (const citation of findProvenanceCitations(text)) violations.push({ ok: false, severity: "medium", code: `lint.provenance.${citation.kind}`, message: `provenance ${citation.kind} citation at line ${citation.line}: "${citation.match}" \u2014 tracked content must not disclose local plan/iteration ids or dated harness deep paths`, fix: `rewrite "${citation.match}" as a placeholder form (e.g. task-N-report, <plan-id>) or a synthetic example slug (any -example- segment)` });
       break;
-    default: throw new SddScriptError(`usage: lint <target> \u2014 unsupported file type "${path.basename(file)}" (lintable: plan files, SKILL.md, STRATEGY.md, task-N-report.md, code files)`, 2);
+    default: throw new SddScriptError(`usage: lint <target> \u2014 unsupported file type "${path.basename(file)}" (lintable: plan files, SKILL.md, task-N-report.md, code files)`, 2);
   }
   return { violations, markers };
 }
@@ -1422,7 +1420,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         // commands; the envelope, exit code and count lines stay byte-identical.
         const annotations = input.annotations === true ? (line: string) => context.effects.writeStderr?.(line) : undefined;
         const forced = input.type?.trim().toLowerCase();
-        const known = ["plan", "skill", "strategy", "report", "code", "finding", "provenance", "specs", "adr", "acceptance", "iteration", "knowledge", "markdown", "compound", "design-md", "repo-skills", "test-hygiene", "locked-paths", "arch-boundary"];
+        const known = ["plan", "skill", "report", "code", "finding", "provenance", "specs", "adr", "acceptance", "iteration", "knowledge", "markdown", "compound", "design-md", "repo-skills", "test-hygiene", "locked-paths", "arch-boundary"];
         if (forced !== undefined && !known.includes(forced)) throw new SddScriptError(`usage: lint --type must be one of ${known.join(" | ")}, got ${JSON.stringify(input.type)}`, 2);
         // why: an explicitly empty --plan would otherwise fall back to the
         // structural-only check, so the run would answer for no comparison the

@@ -3,7 +3,7 @@
 ## Load Order
 Read `mstar-collaboration`。继承已确认 `orche` Anchor Bundle（`goal_contract_revision`、`prototype_revision`、`prototype_confirmation: owner-confirmed`）时按引用复用；否则运行 `mstar-prepare` 的 Goal/Prototype/Falsifiers 流程。每个 plan 仍须满足自己的 Prepare gate。
 ## 1.1 收集上下文
-1. 历史：上一迭代 `{ITERATION_DIR}/<iteration-id>/delivery-compass.md` 的 `## Roadmap Position`；战略：`STRATEGY.md`（若存在）与 `{KNOWLEDGE_DIR}` active 候选。缺失记 absence。
+1. 历史：上一迭代 `{ITERATION_DIR}/<iteration-id>/delivery-compass.md` 的 `## Roadmap Position`；决策罗盘：`.agents/skills/{design-principles,project-goals}/SKILL.md`（若存在）与 `{KNOWLEDGE_DIR}` active 候选。缺失记 absence。
 2. Milestones：`mstar milestone list`；open issues：`mstar issue tech-debt` + `mstar issue list --disposition open`（分页须翻完）。
 3. ADR：`mstar harness paths` 解析 `{ADR_DIR}`，读 `proposed/*/*.md` 的 Problem / Proposal / Acceptance criteria。
 4. Planboard：`mstar planboard show` 取漂移报告，再读 `{HARNESS_DIR}/planboard.md`；删除 stale/missing 行，overdue 先捕获为 issue 或删除。

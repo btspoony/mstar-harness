@@ -16,14 +16,14 @@ description: "Use when feature, requirement or goal needs 10x/100x analysis or `
 
 ## Workflow
 
-1. **Evidence.** Read repo/product/chat; name product/user/baseline/direction, source per number, rest assumed.
-2. **Constraints.** Hard (security, privacy, a11y, legal, contractual, platform, budget, user-fixed) bind all.
-3. **Problem existence.** Should it exist? Wrong goal or defect workaround; deletion may lead.
-4. **Target.** One user-value quantity, 10x/100x: `baseline x factor` up, `baseline / factor` down.
-5. **Three Approaches.** Delusional (lead), ambitious, conservative: mechanism, feasibility/cost/risk, validation.
-6. **Falsification.** Metric, guardrails, baseline, target, source, cheapest experiment, kill/change-mind; unmeasured = `unknown` + first measure.
-7. **Wish Report default.** Fields below; omit Wish Prompt unless requested (closure tokens).
-8. **Stop.** Write `{NOTES_DIR}/YYYY-MM-DD/<slug>/goal-contract.md` (`decisions[]`: key, title, prompt, options), run `mstar view serve --target <selector>` (lead URL), hand off via `orche`/`pm`.
+1. **Evidence.** Read repo/product/chat (product/user/baseline/direction, cited numbers, rest assumed). With `.agents/skills/{design-principles,project-goals}/SKILL.md`, check (1) principle conflict/tie-breaker, (2) subsystem metric/guardrail, (3) 1 cheapest read-only probe.
+2. **Constraints.** Hard (security, privacy, a11y, legal, platform, budget, fixed) bind all.
+3. **Problem existence.** Needed? Wrong goal or defect workaround; deletion may lead.
+4. **Target.** One value metric, 10x/100x: `baseline x factor` up, `baseline / factor` down.
+5. **Approaches.** Delusional (lead), ambitious, conservative: mechanism, cost/risk, validation.
+6. **Falsification.** Metric, guardrails, baseline->target, cheapest test, kill; unmeasured=`unknown`+measure.
+7. **Report.** Fields below; omit Wish Prompt unless requested (closure tokens).
+8. **Stop.** Write `{NOTES_DIR}/YYYY-MM-DD/<slug>/goal-contract.md` (`decisions[]`), run `mstar view serve --target <selector>`, hand off via `orche`/`pm`.
 
 ## Decision Rules
 
@@ -40,9 +40,9 @@ description: "Use when feature, requirement or goal needs 10x/100x analysis or `
 - `Problem-existence challenge`: needed?
 - `Delusional wish` (lead): target, mechanism, feasibility/cost/risk, validation.
 - `Ambitious` / `Conservative`: same fields, plus why not lead.
-- `Metric/Falsifier`: metric, factor, guardrails, baseline -> target (source or `unknown` + measure), experiment, kill.
-- `Candidate Track Split`: decoupled concurrent `pm` tracks vs serialize.
-- `Verification Topology`: `surface` x `cadence` x `mgr` (multi-track/`>=3` UI -> `async-sidecar`+`mgr`; 1-2 UI/contract -> `sync-checkpoint`+`verifier`; docs/unit -> `final`).
+- `Metric/Falsifier`: metric, factor, guardrails, baseline->target (`unknown`+measure), experiment, kill.
+- `Candidate Track Split`: concurrent `pm` tracks vs serialize.
+- `Verification Topology`: `surface` x `cadence` x `mgr` (multi/`>=3` UI -> `async-sidecar`+`mgr`; 1-2 UI/contract -> `sync-checkpoint`+`verifier`; docs/unit -> `final`).
 - `Open Decisions`: Owner choices blocking start.
 
 ## References

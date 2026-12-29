@@ -1,6 +1,6 @@
 # Bootstrap Project Knowledge
 
-Distill a coherent knowledge baseline from the current project — useful when the project has no `STRATEGY.md` / `CONCEPTS.md` / `{KNOWLEDGE_DIR}`, has partial or outdated ones, or has accumulated documentation debt.
+Distill a coherent knowledge baseline from the current project — useful when the project has no `.agents/skills/{design-principles,project-goals}/SKILL.md` / `CONCEPTS.md` / `{KNOWLEDGE_DIR}`, has partial or outdated ones, or has accumulated documentation debt.
 
 **Goal**: produce a minimal, accurate, opinionated knowledge foundation that future iteration and plan work can ground in.
 
@@ -10,9 +10,8 @@ Standalone, this bootstrap needs **`mstar-knowledge`** (this skill) plus **`msta
 
 1. `mstar-knowledge` — this skill: `## Workflow — Maintain` 步骤与 `## Decision Rules` 基线
 2. **`mstar-doc-corpus`** — 知识文档形状 SSOT（frontmatter 字段、两轨骨架、`problem_type` → 目录）
-3. This skill's **references/strategy-document.md**（STRATEGY.md 形状、六节校验、访谈、维护触发）
-4. This skill's **references/concepts-vocabulary.md**（CONCEPTS.md 规则）
-5. Only when the harness already runs: `mstar-harness-core`（生命周期/授权权威）与 `mstar-conventions`（路径符号与发现链）
+3. This skill's **references/concepts-vocabulary.md**（CONCEPTS.md 规则）
+4. Only when the harness already runs: `mstar-harness-core`（生命周期/授权权威）与 `mstar-conventions`（路径符号与发现链）
 
 ## Phase 1: Survey — understand what exists
 
@@ -30,7 +29,8 @@ Check what already exists and note its condition:
 
 | Artifact | Check | Condition |
 |----------|-------|-----------|
-| `STRATEGY.md` | Exists? Is it current/accurate? | `absent` / `stale` / `partial` / `current` |
+| `.agents/skills/design-principles/SKILL.md` | Exists? <= 1 page tie-breakers + counter-examples? | `absent` / `stale` / `partial` / `current` |
+| `.agents/skills/project-goals/SKILL.md` | Exists? <= 1 page mission + subsystem guardrails? | `absent` / `stale` / `partial` / `current` |
 | `CONCEPTS.md` | Exists? Covers core domain nouns? | `absent` / `stale` / `partial` / `current` |
 | `{KNOWLEDGE_DIR}/README.md` | Prose navigation only; discovery reads paths + frontmatter (`listDocuments`). | `absent` / `empty` / `partial` / `current` |
 | `{KNOWLEDGE_DIR}/**/*.md` | Any knowledge docs? Are they still accurate? | `none` / `few` / `some` / `many` |
@@ -53,27 +53,20 @@ For each primary module / package identified in 1.1:
 
 **Output**: a mental model of the project's domain, architecture patterns, conventions, and tech choices.
 
-## Phase 2: Distill STRATEGY.md
+## Phase 2: Distill `design-principles` and `project-goals` skills
 
-Produce `<repo-root>/STRATEGY.md`; this phase owns the flow, `references/strategy-document.md` owns the artifact contract.
+Produce two `<= 80`-line, zero-CLI repo-local skills under `.agents/skills/` (or seed via opt-in `mstar harness init --compass`):
 
-### STRATEGY.md shape
+- **`design-principles/SKILL.md`** (`kind: "design-principles"`): tie-breakers in priority order (**scope**, **tradeoff order**, **counter-example**).
+- **`project-goals/SKILL.md`** (`kind: "project-goals"`): mission, subsystem goals/guardrails/eval pointers, north stars.
 
-Six required sections — Vision / What we build / What we don't build / Guiding Principles / Technology Direction / Decision Log — plus three optional ones; one screen, 1–3 sentences each → `references/strategy-document.md` § Shape.
-
-### Six-section validation
-
-The six required headings must all be present before this phase reports done; `mstar lint <STRATEGY.md> --profile mstar` (`lintStrategySections`, optional validator) checks them for you → `references/strategy-document.md` § Validation.
-
-### Creation interview
-
-Ask the five questions one at a time — one-sentence vision, primary users and what they need, permanent non-goals, 2–3 decision principles, technology bets and why → `references/strategy-document.md` § Interview.
+Frontmatter: `name`, `description`, `sync_commit`, `kind`, `covered_paths`. Validate: `mstar lint --type repo-skills` (warns above `80` lines).
 
 ### Maintenance triggers
 
-Re-review after a major architectural decision, when a plan introduces a new technology stack, or quarterly (PM-scheduled); replace a superseded direction, never keep both → `references/strategy-document.md` § Maintenance.
+Re-review after major architecture shifts, `covered_paths` drift past `sync_commit`, or quarterly. Replace superseded rules.
 
-Handle the observed state: **absent** → gather from the Phase 1 survey, run the interview, draft and review (1–3 sentences per section); **stale/partial** → present the specific finding ("Section X contradicts current code / is outdated because Y changed"), ask in-place vs rewrite, apply while keeping the Decision Log for historical context; **current** → skip, note in report.
+By state: **absent** → draft from survey + owner review (or `mstar harness init --compass`); **stale/partial** → update drifted items and bump `sync_commit`; **current** → skip.
 
 ## Phase 3: Seed CONCEPTS.md
 
@@ -81,7 +74,7 @@ Use `references/concepts-vocabulary.md` (same skill) rules to produce `<repo-roo
 
 ### Identify core domain nouns
 
-From the codebase survey and STRATEGY.md, extract terms that meet the qualifying bar:
+From the codebase survey and the compass skills, extract terms that meet the qualifying bar:
 - Its meaning in this project is precise enough that a new engineer would need it defined
 - It is not general programming vocabulary
 
@@ -91,7 +84,7 @@ From the codebase survey and STRATEGY.md, extract terms that meet the qualifying
 - API endpoint naming patterns
 - Entity relationship structure
 - README / architecture docs
-- STRATEGY.md domain terms
+- `design-principles` / `project-goals` domain terms
 
 ### Write entries
 
@@ -136,7 +129,7 @@ Apply `## Workflow — Maintain` logic: keep accurate docs, update stale referen
 2. Create or update `{ITERATION_DIR}/README.md` index table (if iteration artifacts exist)
 3. Check AGENTS.md references all knowledge artifacts:
    - If missing `{KNOWLEDGE_DIR}/` → propose adding
-   - If missing `STRATEGY.md` → propose adding
+   - If missing `design-principles` / `project-goals` → run `mstar harness sync-agents --apply` after owner consent (updates root `AGENTS.md` marker block only)
    - If missing `CONCEPTS.md` → propose adding
 4. Ask for consent before editing AGENTS.md
 
@@ -146,7 +139,7 @@ Opt in only when the project wants lifecycle tracking (runs, iterations, issue c
 
 Scaffold per **`mstar-conventions`**（`.mstar/` + subdirectories via `mstar harness init`）. Create run ledgers only for actual work via `mstar run init --id <id>`; upgrade the structured collaboration database via `mstar store upgrade --operator <name>` when issue/milestone tracking is needed. Existing ledgers or databases need no reinitialization.
 
-Either way, before Phase 7, make sure every bootstrap artifact sits where discovery reads it: `STRATEGY.md` and `CONCEPTS.md` at the repository root, knowledge docs under the resolved `{KNOWLEDGE_DIR}`. There is no registration step; `listDocuments` / `getDocument` see these files directly.
+Either way, before Phase 7, make sure every bootstrap artifact sits where discovery reads it: `.agents/skills/{design-principles,project-goals}/SKILL.md`, `CONCEPTS.md` at the repository root, and knowledge docs under the resolved `{KNOWLEDGE_DIR}`. There is no registration step; `listDocuments` / `getDocument` see these files directly.
 
 ## Phase 7: Commit
 
@@ -154,12 +147,12 @@ All bootstrap artifacts must be committed; add `{HARNESS_DIR}/` only when Phase 
 Bootstrap commits use the configured identity; missing/failing identity is Blocked, never fabricate or use `-c` identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
 
 ```bash
-git add STRATEGY.md CONCEPTS.md AGENTS.md {KNOWLEDGE_DIR}/
-git commit -m "chore: bootstrap project knowledge — STRATEGY.md, CONCEPTS.md, baseline knowledge docs"
+git add .agents/skills/design-principles/ .agents/skills/project-goals/ CONCEPTS.md AGENTS.md {KNOWLEDGE_DIR}/
+git commit -m "chore: bootstrap project knowledge — compass skills, CONCEPTS.md, baseline knowledge docs"
 ```
 
 Report a summary:
-- STRATEGY.md: created / updated / skipped
+- Compass skills (`design-principles`, `project-goals`): created / updated / skipped
 - CONCEPTS.md: created / updated（<N> entries）/ skipped
 - Knowledge docs: <N> created, <N> updated, <N> deleted, <N> kept
 - Harness: initialized / already existed / not initialized (standalone default)

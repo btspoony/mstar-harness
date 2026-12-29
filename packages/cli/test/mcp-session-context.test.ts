@@ -43,8 +43,8 @@ task_budget: S - one round
 ## Assignment
 `;
 
-/** A STRATEGY.md that passes `lint` with no violations. */
-const STRATEGY_GOOD = ["# Strategy", "", "## Vision", "## What we build", "## What we don't build", "## Guiding Principles", "## Technology Direction", "## Decision Log", ""].join("\n");
+/** A SKILL.md that passes `lint` with no violations. */
+const SKILL_GOOD = "---\nname: sample-skill\ndescription: Validates relative target resolution in MCP session context tests.\n---\n\n# sample-skill\n";
 
 async function workspaceRoot(prefix: string): Promise<string> {
   const root = mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -88,7 +88,7 @@ describe("MCP session context", () => {
     // directory would therefore fail to find its subject, and one resolved
     // against A's project root would read A's tree instead.
     writeFileSync(path.join(repoB, "assignment.md"), ASSIGNMENT_SDD, "utf8");
-    writeFileSync(path.join(repoB, "STRATEGY.md"), STRATEGY_GOOD, "utf8");
+    writeFileSync(path.join(repoB, "SKILL.md"), SKILL_GOOD, "utf8");
     const previousCwd = process.cwd();
     process.chdir(repoA);
     try {
@@ -97,13 +97,13 @@ describe("MCP session context", () => {
 
       // The same rule covers the rest of the validation family: `lint` resolves
       // its relative target from the workspace, not from this process's root.
-      const linted = await callFolded({ workspace: repoB }, "mstar_lint", { target: "STRATEGY.md" });
+      const linted = await callFolded({ workspace: repoB }, "mstar_lint", { target: "SKILL.md" });
       expect(linted).toMatchObject({ command: "lint", status: "ok", code: "lint.ok" });
-      expect((linted.data as { results: Array<{ file: string }> }).results[0]?.file).toBe(path.join(repoB, "STRATEGY.md"));
+      expect((linted.data as { results: Array<{ file: string }> }).results[0]?.file).toBe(path.join(repoB, "SKILL.md"));
 
       // Nothing was read from, or written to, the host checkout.
       expect(existsSync(path.join(repoA, "assignment.md"))).toBe(false);
-      expect(existsSync(path.join(repoA, "STRATEGY.md"))).toBe(false);
+      expect(existsSync(path.join(repoA, "SKILL.md"))).toBe(false);
     } finally {
       process.chdir(previousCwd);
     }

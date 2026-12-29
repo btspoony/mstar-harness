@@ -13,7 +13,7 @@
 | Mode | When | Procedure |
 |------|------|-----------|
 | **Refresh** | `{KNOWLEDGE_DIR}` exists; audit accuracy, merge overlaps, delete stale docs | This skill `## Workflow — Maintain` (Phases 1–6) |
-| **Bootstrap** | No knowledge scaffolding, or artifacts are absent/stale enough to warrant full distillation from codebase | **`references/project-knowledge-bootstrap.md`** (7-phase: survey → STRATEGY.md → CONCEPTS.md → baseline knowledge → indexing → opt-in harness init → commit) |
+| **Bootstrap** | No/stale knowledge scaffolding; full distillation needed | **`references/project-knowledge-bootstrap.md`** (7-phase: survey → compass skills → CONCEPTS.md → baseline → index → opt-in init → commit) |
 
 Read the bootstrap reference on demand; do not paste its body into this SKILL.md.
 

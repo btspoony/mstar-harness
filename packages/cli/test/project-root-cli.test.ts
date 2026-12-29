@@ -139,18 +139,15 @@ plan_path: .mstar/plans/20260808-example.md
       },
     },
     {
-      name: "lint <relative STRATEGY.md>",
-      args: ["lint", "strategy/STRATEGY.md", "--profile", "mstar"],
+      name: "lint <relative SKILL.md --profile mstar>",
+      args: ["lint", "skills/sample/SKILL.md", "--profile", "mstar"],
       setup: (dir) => {
-        mkdirSync(join(dir, "strategy"), { recursive: true });
-        writeFileSync(
-          join(dir, "strategy", "STRATEGY.md"),
-          ["# Strategy", "", "## Vision", "## What we build", "## What we don't build", "## Guiding Principles", "## Technology Direction", "## Decision Log", ""].join("\n"),
-        );
+        mkdirSync(join(dir, "skills", "sample"), { recursive: true });
+        writeFileSync(join(dir, "skills", "sample", "SKILL.md"), SKILL_GOOD);
       },
       assert: (_dir, result) => {
         expect(result.exitCode).toBe(0);
-        expect(lintResults(result)[0]).toMatchObject({ file: join(_dir, "strategy", "STRATEGY.md"), violations: [] });
+        expect(lintResults(result)[0]).toMatchObject({ file: join(_dir, "skills", "sample", "SKILL.md"), violations: [] });
       },
     },
     {
