@@ -1,6 +1,6 @@
 ---
 name: mstar-knowledge
-description: "Use for `{KNOWLEDGE_DIR}` capture at a development plan's `Done` or on reusable Owner feedback, and for knowledge maintenance or bootstrap. Not for ordinary feature coding."
+description: "Use for `{KNOWLEDGE_DIR}` capture after non-trivial fixes, Direct Contract work, or reusable Owner feedback, and for knowledge maintenance or bootstrap. Not for ordinary feature coding."
 ---
 
 # mstar-knowledge（知识结晶与维护）
@@ -17,7 +17,7 @@ One artifact family (`{KNOWLEDGE_DIR}` + `<repo-root>/CONCEPTS.md`), one shape (
 
 ## Decision Rules
 
-- **Capture trigger / skip**: run after development plan `Done`, non-trivial solutions, or major bug fixes; skip when self-check ≤2 Yes, Q5 high overlap (update the existing doc), mechanical work, or unverified problems. Skipping still records a reasoned `skipped` in `## Review Gate Summary` (standalone also in task/PR completion). Details → **`references/capture-and-maintain-entries.md`**.
+- **Capture trigger / skip**: non-trivial fixes, Direct Contract work, or reusable lessons; skip if ≤2 Yes, Q5 overlap (update doc), mechanical, or unverified. Record reasoned `skipped` in task/PR completion or `## Review Gate Summary` (or defer via `mstar planboard add`). → **`references/capture-and-maintain-entries.md`**.
 - **Maintain triggers**: Capture Phase 7 flag, scheduled maintenance, domain refactor, explicit user request, or project-knowledge bootstrap. A full Maintain audit (inventory → five outcomes → document-placement check) runs only from those entries; mid-plan overlap only updates the existing doc.
 - **Evidence over opinion.** Signals are inputs, not a scorecard. Use engineering judgment.
 - **Prefer no-write Keep.** Do not update a doc just to leave a review breadcrumb.

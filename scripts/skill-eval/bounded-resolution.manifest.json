@@ -1544,6 +1544,9 @@
       },
       "design-md.init-skill": {
         "excluded": "filesystem design-system skill scaffolder; deterministic contract coverage lives in packages/commands/test/design-md-loop.test.ts"
+      },
+      "harness.sync-agents": {
+        "excluded": "filesystem root AGENTS.md repo-skills marker sync; deterministic contract coverage lives in packages/commands/test/repo-skills-and-sync-agents.test.ts"
       }
     },
     "slashDispositions": {

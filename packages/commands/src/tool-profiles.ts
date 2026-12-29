@@ -81,6 +81,7 @@ export const MAINTENANCE_TOOL_PROFILE: readonly string[] = [
   "pr.merge-gate",
   "harness.init",
   "harness.paths",
+  "harness.sync-agents",
   "harness.config",
   "harness.report",
   "doctor",

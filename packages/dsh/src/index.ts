@@ -91,6 +91,7 @@ import {
   registerHarnessPrompt,
   setHarnessPromptLogger,
 } from './gates/system-prompt.ts'
+import { registerWorkspaceSkillsProvider } from './gates/workspace-skills.ts'
 
 export { DshMstar } from './service.ts'
 export type { DshMstarOptions } from './service.ts'
@@ -441,6 +442,13 @@ export function apply(ctx: Context, config: Config): void {
       { name: skillLocalName, inject: skillLocalInject, Config: SkillLocalSchema, apply: applySkillLocal },
       skillConfig,
     )
+    const pluginDirs = [
+      ...(skillConfig.customSkillDirs ?? []),
+      ...(skillConfig.bundledSkillDir !== undefined ? [skillConfig.bundledSkillDir] : []),
+    ]
+    registerWorkspaceSkillsProvider(ctx, pluginDirs)
+  } else {
+    registerWorkspaceSkillsProvider(ctx, [])
   }
 
   const effectiveHard = resolveSeamHard(bootHarnessDir, config)

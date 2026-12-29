@@ -297,6 +297,15 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     testSelector: "packages/commands/test/local.test.ts::harness.config refuses an undeclared launch directory for project writes",
   },
   {
+    id: "harness.sync-agents",
+    risk: "destructive-or-privileged",
+    owner: "ops-engineer",
+    trigger: "syncs the mstar:repo-skills index block in root AGENTS.md with --apply",
+    protectedRisk: "writing through symlinked AGENTS.md or .agents/skills, leaking plugin skills, or modifying CLAUDE.md / .agents/AGENTS.md",
+    recovery: { registrationId: "command.invalid-input" },
+    testSelector: "packages/commands/test/repo-skills-and-sync-agents.test.ts::refuses symlinked root AGENTS.md (live and dangling)",
+  },
+  {
     id: "harness.config",
     risk: "destructive-or-privileged",
     owner: "ops-engineer",

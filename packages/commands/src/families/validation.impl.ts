@@ -6,12 +6,13 @@ import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, resolveRunsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir, resolvePlanDir } from "@mstar-harness/engine/kernel";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
-import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkDesignContrast, checkFixtureSync, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, checkSingleSource, classifySkillLint, collectDesignConsumerFiles, collectDesignGlobFiles, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, knownTokensByTheme, LOCKED_PATHS_FILE, normalizeRepoPath, parseDesignFixture, parseDesignFrontmatter, scanDanglingCssVars, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
+import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkDesignContrast, checkFixtureSync, checkKnowledgeStaleness, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, checkSingleSource, classifySkillLint, collectDesignConsumerFiles, collectDesignGlobFiles, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, knownTokensByTheme, lintRepoSkills, LOCKED_PATHS_FILE, normalizeRepoPath, parseDesignFixture, parseDesignFrontmatter, scanDanglingCssVars, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines, TestHygieneFileInput } from "@mstar-harness/engine/lint";
 import { VERSION_PIN_BASELINE_PATH, VERSION_PIN_BASELINE_STALE_CODE, readVersionPinBaseline, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinBaseline } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, effectiveDirectTriggers, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
+import { checkSkillDraftBudget } from "@mstar-harness/engine/skill-draft";
 import { validateFindingDoc } from "@mstar-harness/engine/review-qc";
 import { antiRecursionPrecheck, assertDefaultBranchProtected, assignmentRunLimits, declaredAssignmentBranches, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, normalizeAssignmentRole, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment, planDeclaredHeaders, PlanPathError, declaresWriteIntent, readRunLedger } from "@mstar-harness/engine/run";
 import type { AssignmentSourceResult } from "@mstar-harness/engine/run";
@@ -891,39 +892,51 @@ function pointerResolves(target: string, cwd: string): boolean {
  * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles */
 type TouchedLines = readonly (readonly [number, number])[];
 /** see docs/specs/architecture/document-corpus.md — knowledge lint reads frontmatter through the discovery reader and schema rules, so a malformed line discovery refuses cannot pass lint. */
-function knowledgeFrontmatterViolations(text: string, source: string): Violation[] {
+function knowledgeFrontmatterViolations(
+  text: string,
+  source: string,
+): { violations: Violation[]; parsed: Record<string, unknown> | null } {
   const { frontmatter, fenced } = extractFrontmatterAndBody(text);
   if (!fenced) {
-    return [{
-      ok: false,
-      severity: "medium",
-      code: "compound.schema.missing-frontmatter",
-      message: "no `---` YAML frontmatter block found \u2014 knowledge docs must open with the schema.yaml contract (mstar-doc-corpus/references/schema.yaml)",
-      fix: "add the fenced frontmatter with module, date, problem_type, category, severity",
-    }];
+    return {
+      parsed: null,
+      violations: [{
+        ok: false,
+        severity: "medium",
+        code: "compound.schema.missing-frontmatter",
+        message: "no `---` YAML frontmatter block found \u2014 knowledge docs must open with the schema.yaml contract (mstar-doc-corpus/references/schema.yaml)",
+        fix: "add the fenced frontmatter with module, date, problem_type, category, severity",
+      }],
+    };
   }
   let parsed: Record<string, unknown>;
   try {
     parsed = parseDocumentFrontmatter(frontmatter, source);
   } catch (error) {
     if (error instanceof DocumentFrontmatterError) {
-      return [{
+      return {
+        parsed: null,
+        violations: [{
+          ok: false,
+          severity: "high",
+          code: "document.frontmatter.invalid",
+          line: error.line,
+          message: `${source}:${error.line}: frontmatter is not parseable (${error.message})`,
+          fix: error.fix,
+        }],
+      };
+    }
+    return {
+      parsed: null,
+      violations: [{
         ok: false,
         severity: "high",
         code: "document.frontmatter.invalid",
-        line: error.line,
-        message: `${source}:${error.line}: frontmatter is not parseable (${error.message})`,
-        fix: error.fix,
-      }];
-    }
-    return [{
-      ok: false,
-      severity: "high",
-      code: "document.frontmatter.invalid",
-      message: `${source}: frontmatter is not parseable (${error instanceof Error ? error.message : String(error)})`,
-    }];
+        message: `${source}: frontmatter is not parseable (${error instanceof Error ? error.message : String(error)})`,
+      }],
+    };
   }
-  return validateSchemaFields(parsed);
+  return { parsed, violations: validateSchemaFields(parsed) };
 }
 
 function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, type?: LintType, prVariant = false, touched?: TouchedLines, profile: LintProfile = "generic", baselines?: PlanEvidenceBaselines): { violations: Violation[]; markers: string[] } {
@@ -1035,9 +1048,18 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
     // shared discovery reader and schema rules back the knowledge entry.
     // Under `generic` only the frontmatter-presence rule holds: every other
     // field in that schema is this harness's knowledge convention.
-    case "knowledge":
-      violations.push(...knowledgeFrontmatterViolations(text, path.relative(cwd, file).split(path.sep).join("/") || path.basename(file)).filter((violation) => profile === "mstar" || violation.code === "compound.schema.missing-frontmatter"));
+    case "knowledge": {
+      const rel = path.relative(canonicalPath(cwd), canonicalPath(file)).split(path.sep).join("/") || path.basename(file);
+      const checked = knowledgeFrontmatterViolations(text, rel);
+      violations.push(...checked.violations.filter((violation) => profile === "mstar" || violation.code === "compound.schema.missing-frontmatter"));
+      if (checked.parsed !== null) {
+        const staleness = checkKnowledgeStaleness(cwd, rel, checked.parsed);
+        for (const warning of staleness) {
+          markers.push(`${warning.code}: ${warning.message}`);
+        }
+      }
       break;
+    }
     case "provenance":
       for (const citation of findProvenanceCitations(text)) violations.push({ ok: false, severity: "medium", code: `lint.provenance.${citation.kind}`, message: `provenance ${citation.kind} citation at line ${citation.line}: "${citation.match}" \u2014 tracked content must not disclose local plan/iteration ids or dated harness deep paths`, fix: `rewrite "${citation.match}" as a placeholder form (e.g. task-N-report, <plan-id>) or a synthetic example slug (any -example- segment)` });
       break;
@@ -1400,7 +1422,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         // commands; the envelope, exit code and count lines stay byte-identical.
         const annotations = input.annotations === true ? (line: string) => context.effects.writeStderr?.(line) : undefined;
         const forced = input.type?.trim().toLowerCase();
-        const known = ["plan", "skill", "strategy", "report", "code", "finding", "provenance", "specs", "adr", "acceptance", "iteration", "knowledge", "markdown", "compound", "design-md", "test-hygiene", "locked-paths", "arch-boundary"];
+        const known = ["plan", "skill", "strategy", "report", "code", "finding", "provenance", "specs", "adr", "acceptance", "iteration", "knowledge", "markdown", "compound", "design-md", "repo-skills", "test-hygiene", "locked-paths", "arch-boundary"];
         if (forced !== undefined && !known.includes(forced)) throw new SddScriptError(`usage: lint --type must be one of ${known.join(" | ")}, got ${JSON.stringify(input.type)}`, 2);
         // why: an explicitly empty --plan would otherwise fall back to the
         // structural-only check, so the run would answer for no comparison the
@@ -1423,7 +1445,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           throw new SddScriptError(`usage: lint --type ${forced} runs mstar rules only - pass --profile mstar (generic has no rule for ${MSTAR_ONLY_TYPES_LIST})`, 2);
         }
         const named = input.target === undefined || input.target.trim() === "" ? undefined : input.target;
-        const isRepoLevelType = forced === "test-hygiene" || forced === "locked-paths" || forced === "arch-boundary";
+        const isRepoLevelType = forced === "repo-skills" || forced === "test-hygiene" || forced === "locked-paths" || forced === "arch-boundary";
         const corpus = named === undefined && forced !== undefined && forced in corpusDirs ? forced as CorpusType : undefined;
         const resolved = corpus === undefined ? undefined : resolveCorpusDir(context, corpus);
         if (resolved !== undefined && !resolved.ok) return resolved.envelope;
@@ -1437,8 +1459,8 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         }
         if (abs === undefined) {
           throw new SddScriptError(forced === undefined
-            ? "usage: lint <target> (file or dir) - or omit the target only with --type adr | specs | knowledge | test-hygiene | locked-paths | arch-boundary"
-            : `usage: lint --type ${forced} needs a target - only adr | specs | knowledge | test-hygiene | locked-paths | arch-boundary resolve their directory without one`, 2);
+            ? "usage: lint <target> (file or dir) - or omit the target only with --type adr | specs | knowledge | repo-skills | test-hygiene | locked-paths | arch-boundary"
+            : `usage: lint --type ${forced} needs a target - only adr | specs | knowledge | repo-skills | test-hygiene | locked-paths | arch-boundary resolve their directory without one`, 2);
         }
         if (!existsSync(abs)) throw new ValidationInputError(`lint target not found: ${abs}`);
         const isDir = statSync(abs).isDirectory();
@@ -1735,12 +1757,43 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             ? annotate(refusal(id, violations[0]!.code, "lint violations found", { results, exempt: skillProfile.mode === null }, "Resolve each reported lint violation, then rerun mstar lint <target> --type skill."), annotations, context.cwd)
             : annotate(ok(id, { results, exempt: skillProfile.mode === null }), annotations, context.cwd);
         }
+        if (forced === "repo-skills") {
+          const targetRoot = probeCheckoutRoot(probePath) ?? (isDir ? abs : path.dirname(abs));
+          const repoSkills = lintRepoSkills(targetRoot, { checkBudget: checkSkillDraftBudget });
+          const results = repoSkills.rows.map((row) => ({ file: row.file, violations: row.violations as Violation[], markers: row.markers }));
+          if (repoSkills.warnings.length > 0) {
+            context.effects.writeStderr?.(`repo-skills warnings: ${repoSkills.warnings.length}`);
+          }
+          const payload = { results, skills: repoSkills.skills, warnings: repoSkills.warnings };
+          const firstCode = results.flatMap((row) => row.violations)[0]?.code ?? "repo-skills.structure";
+          return repoSkills.ok
+            ? annotate(ok(id, payload), annotations, targetRoot)
+            : annotate(
+                refusal(
+                  id,
+                  firstCode,
+                  "repo-skills lint violations found",
+                  payload,
+                  "Fix each reported repo-skills violation (update SKILL.md frontmatter/links/budget or bump sync_commit), then rerun mstar lint --type repo-skills.",
+                ),
+                annotations,
+                targetRoot,
+              );
+        }
         if (forced === "compound") {
           if (isDir) throw new SddScriptError("usage: lint --type compound <doc-file> - the compound type validates one knowledge document", 2);
-          const violations: Violation[] = knowledgeFrontmatterViolations(readFileSync(abs, "utf8"), path.relative(context.cwd, abs).split(path.sep).join("/") || path.basename(abs));
-          const results = [{ file: abs, violations, markers: [] }];
-          return violations.length > 0
-            ? annotate(refusal(id, violations[0]!.code, "lint violations found", { results }, "Resolve each reported lint violation, then rerun mstar lint <target> --type compound."), annotations, context.cwd)
+          const compoundRoot = probeCheckoutRoot(path.dirname(abs)) ?? context.cwd;
+          const rel = path.relative(canonicalPath(compoundRoot), canonicalPath(abs)).split(path.sep).join("/") || path.basename(abs);
+          const checked = knowledgeFrontmatterViolations(readFileSync(abs, "utf8"), rel);
+          const markers: string[] = [];
+          if (checked.parsed !== null) {
+            const staleness = checkKnowledgeStaleness(compoundRoot, rel, checked.parsed);
+            for (const warning of staleness) markers.push(`${warning.code}: ${warning.message}`);
+            if (staleness.length > 0) context.effects.writeStderr?.(`knowledge staleness warnings: ${staleness.length}`);
+          }
+          const results = [{ file: abs, violations: checked.violations, markers }];
+          return checked.violations.length > 0
+            ? annotate(refusal(id, checked.violations[0]!.code, "lint violations found", { results }, "Resolve each reported lint violation, then rerun mstar lint <target> --type compound."), annotations, context.cwd)
             : annotate(ok(id, { results }), annotations, context.cwd);
         }
         if (forced === "design-md") {
@@ -2170,7 +2223,8 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             return inferred === null || !(MSTAR_ONLY_TYPES as readonly string[]).includes(inferred);
           });
         const needsCode = targets.some((file) => (forced ?? lintType(file)) === "code");
-        const repoRoot = changed?.root ?? (needsCode ? await gitTop(context) : undefined) ?? context.cwd;
+        const needsKnowledgeRoot = forced === "knowledge";
+        const repoRoot = changed?.root ?? (needsCode ? await gitTop(context) : undefined) ?? (needsKnowledgeRoot ? probeCheckoutRoot(abs) : undefined) ?? context.cwd;
         const pointerCache = new Map<string, boolean>();
         const results = targets.map((file) => {
           const fileType = forced ?? lintType(file);
@@ -2193,6 +2247,14 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           context.effects.writeStderr?.(`unclassified comments: ${unclassified}`);
           const unresolved = results.reduce((total, result) => total + result.markers.filter((marker) => marker.startsWith(UNRESOLVED_POINTER_MARKER_PREFIX)).length, 0);
           if (unresolved > 0) context.effects.writeStderr?.(`unresolved comment pointers: ${unresolved}`);
+        }
+        if (needsKnowledgeRoot) {
+          const staleCount = results.reduce(
+            (total, result) =>
+              total + result.markers.filter((marker) => marker.startsWith("compound.knowledge.stale:") || marker.startsWith("compound.knowledge.sync-commit-invalid:")).length,
+            0,
+          );
+          if (staleCount > 0) context.effects.writeStderr?.(`knowledge staleness warnings: ${staleCount}`);
         }
         return annotate(results.some((result) => result.violations.length) ? refusal(id, results.flatMap((r) => r.violations)[0]?.code ?? "lint.violations", "lint violations found", { results }, rerun) : ok(id, { results }), annotations, annotationRoot);
       }

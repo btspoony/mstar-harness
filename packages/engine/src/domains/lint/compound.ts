@@ -22,6 +22,7 @@ import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { GateResult, ValidationResult } from "../../kernel/core.js";
 import { DocumentError, getDocument, listDocuments, type DocumentFailure } from "../../kernel/documents.js";
 import type { StoreContext } from "../../kernel/contracts.js";
+import { resolveSyncCommitDrift } from "../../kernel/sync-commit.js";
 
 function violation(severity: ValidationResult["severity"], code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
@@ -609,4 +610,44 @@ export function scopeGuard(path: string, allowedRoots: readonly string[]): GateR
       ),
     ],
   };
+}
+
+/**
+ * Emit a non-blocking staleness advisory when a knowledge doc declares both
+ * `sync_commit` and non-empty `affected_paths[]` and any covered file changed
+ * between `sync_commit..HEAD`.
+ */
+export function checkKnowledgeStaleness(
+  repoRoot: string,
+  docRelPath: string,
+  frontmatter: Record<string, unknown>,
+  headSha?: string | null,
+): ValidationResult[] {
+  const rawSync = typeof frontmatter.sync_commit === "string" ? frontmatter.sync_commit.trim() : "";
+  const rawPaths = Array.isArray(frontmatter.affected_paths)
+    ? frontmatter.affected_paths.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
+    : [];
+  if (rawSync === "" || rawPaths.length === 0) return [];
+  const drift = resolveSyncCommitDrift(repoRoot, rawSync, rawPaths, headSha);
+  if (drift.status === "invalid" || drift.status === "diff-error") {
+    return [
+      {
+        ok: false,
+        severity: "low",
+        code: "compound.knowledge.sync-commit-invalid",
+        message: `${docRelPath}: ${drift.detail}`,
+        fix: "Update sync_commit to a valid git commit SHA reachable from this checkout.",
+      },
+    ];
+  }
+  if (drift.status !== "stale") return [];
+  return [
+    {
+      ok: false,
+      severity: "low",
+      code: "compound.knowledge.stale",
+      message: `${docRelPath}: ${drift.detail} (${drift.driftedFiles.slice(0, 5).join(", ")})`,
+      fix: "Review the knowledge document against the changed affected_paths, update it if needed, and bump sync_commit to HEAD.",
+    },
+  ];
 }
