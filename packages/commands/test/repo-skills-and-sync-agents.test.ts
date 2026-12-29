@@ -455,5 +455,13 @@ describe("mstar harness sync-agents", () => {
     expect(dupRes.exitCode).toBe(1);
     expect(dupRes.code).toBe("harness.sync-agents.markers-invalid");
     expect(fs.readFileSync(path.join(dupRepo, "AGENTS.md"), "utf8")).toBe(dupContent);
+
+    const launchRes = await executeCommand(
+      "harness.sync-agents",
+      { apply: true },
+      { ...makeContext(repo), launchDirectory: true },
+    );
+    expect(launchRes.exitCode).toBe(2);
+    expect(launchRes.code).toBe("command.invalid-input");
   });
 });

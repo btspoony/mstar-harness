@@ -303,7 +303,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "syncs the mstar:repo-skills index block in root AGENTS.md with --apply",
     protectedRisk: "writing through symlinked AGENTS.md or .agents/skills, leaking plugin skills, or modifying CLAUDE.md / .agents/AGENTS.md",
     recovery: { registrationId: "command.invalid-input" },
-    testSelector: "packages/commands/test/repo-skills-and-sync-agents.test.ts::dry-run previews without writing, --apply updates only root AGENTS.md marker interior, rejects symlinks, skips plugin skills and CLAUDE.md",
+    testSelector: "packages/commands/test/repo-skills-and-sync-agents.test.ts::refuses symlinked root AGENTS.md (live and dangling)",
   },
   {
     id: "harness.config",
