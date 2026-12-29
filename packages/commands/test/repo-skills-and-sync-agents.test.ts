@@ -491,9 +491,18 @@ describe("opt-in compass skills (harness.init --compass + repo-skills lint)", ()
     for (const slug of ["design-principles", "project-goals"]) {
       const text = fs.readFileSync(path.join(compassRepo, `.agents/skills/${slug}/SKILL.md`), "utf8");
       const lines = text.trimEnd().split("\n");
-      expect(lines.length).toBeLessThanOrEqual(80);
+      expect(lines.length).toBeLessThanOrEqual(65);
       expect(text).not.toMatch(/\bmstar\s+[a-z-]+/);
     }
+    const dpTemplate = fs.readFileSync(path.join(compassRepo, ".agents/skills/design-principles/SKILL.md"), "utf8");
+    expect(dpTemplate).toContain("## Autonomy Tiers & Revocation (L0 / L1)");
+    expect(dpTemplate).toMatch(/\bL0\b/);
+    expect(dpTemplate).toMatch(/\bL1\b/);
+    expect(dpTemplate).toMatch(/Single-override revocation/i);
+    const pgTemplate = fs.readFileSync(path.join(compassRepo, ".agents/skills/project-goals/SKILL.md"), "utf8");
+    expect(pgTemplate).toContain("Status");
+    expect(pgTemplate).toMatch(/baseline\s*\|\s*tracking\s*\|\s*healthy\s*\|\s*drifting/);
+    expect(pgTemplate).toContain("Baseline -> Target");
 
     const repeat = await executeCommand("harness.init", { path: compassRepo, compass: true }, makeContext(compassRepo));
     expect(repeat.exitCode).toBe(0);

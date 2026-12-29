@@ -221,6 +221,12 @@ Keep this file to one page (<= 80 lines). Apply tie-breakers in priority order w
 - **Scope**: <Which decisions this governs.>
 - **Tradeoff order**: <What wins> > <what yields>.
 - **Counter-example**: <When NOT to over-apply this principle.>
+
+## Autonomy Tiers & Revocation (L0 / L1)
+
+- **L0 \u2014 Mandatory stop (ask Owner first)**: security/auth/secrets/billing, merge/publish/GA authorization, irreversible API/schema/data contracts, unresolved principle conflicts (\`P#\` vs \`P#\`), guardrail breaches, and uncalibrated domains (no close-call eval or \`< 85%\` agreement).
+- **L1 \u2014 Opt-in reversible autonomy**: active only when the Owner explicitly delegates that decision class (never silent); requires a reversible change, unambiguous \`P#\` coverage, a clean live read-only probe, and an async Decision Log citing \`P#\`, probe, rollback command, and calibration source.
+- **Single-override revocation**: any single Owner override in an \`L1\` class immediately demotes it back to \`L0\` ask-first until a counter-example is added here and recalibrated.
 `;
 }
 
@@ -266,9 +272,11 @@ Keep this file to one page (<= 80 lines). Replace placeholders with repository-s
 
 ## Subsystem Goals & Guardrails
 
-| Subsystem | Goal | Guardrail / Signal | Gate / Eval Pointer |
-| --- | --- | --- | --- |
-| **<Core subsystem>** | <Desired outcome> | <Constraint or metric> | <Test, lint, or eval command> |
+Set \`Status\` to \`baseline | tracking | healthy | drifting\` and state \`Baseline -> Target\` direction (\`unknown\` when unmeasured).
+
+| Subsystem | Status | Goal | Baseline -> Target | Guardrail / Signal | Gate / Eval Pointer |
+| --- | --- | --- | --- | --- | --- |
+| **<Core subsystem>** | baseline | <Desired outcome> | unknown -> <target direction> | <Constraint or metric> | <Test, lint, or eval command> |
 
 ## Cross-Cutting North Stars
 

@@ -1,7 +1,7 @@
 ---
 name: design-principles
 description: "Durable engineering tie-breakers distilled from AGENTS.md, CONCEPTS.md, and DESIGN.md. Read when weighing competing architecture, process, testing, or governance designs."
-sync_commit: "67bd009e2a47d0b881307086f022b2ec5b5de62a"
+sync_commit: "f6328026d9052135f645d5e53da5908c141dbc29"
 kind: "design-principles"
 covered_paths:
   - "CONCEPTS.md"
@@ -46,3 +46,8 @@ Apply these tie-breakers in priority order whenever two or more technically vali
 - **Scope**: Implementation planning, refactors, and governance additions.
 - **Tradeoff order**: Smallest complete change solving the demonstrated problem > speculative abstraction or extra machinery. Keep recommendation distinct from decision authority when genuine tradeoffs exist.
 - **Counter-example**: When a concrete failure recurs across multiple contexts with a shared invariant, address the structural cause rather than leaving repeated prose workarounds.
+
+## Autonomy Tiers & Revocation (L0 / L1)
+- **L0 — Mandatory stop (ask Owner first)**: security/auth/secrets/billing, merge/publish/GA authorization, irreversible API/schema/data contracts, unresolved `P#` vs `P#` conflicts, guardrail breaches, and uncalibrated domains (no close-call eval or `< 85%` agreement).
+- **L1 — Opt-in reversible autonomy**: active only when the Owner explicitly delegates that decision class (never silent); requires reversible scope, unambiguous `P#` tie-breaker coverage, a clean live read-only probe, and an async Decision Log citing `P#`, probe pointer, rollback command, and calibration source.
+- **Single-override revocation**: any single Owner override (`Revise` or overriding a recommendation) in an `L1` class immediately demotes it back to `L0` ask-first until a counter-example is added above and recalibrated.
