@@ -79,11 +79,11 @@ describe("verify visual surface command contract", () => {
     const obs = writeText(path.join(root, "obs.txt"), "runtime output: status ok\n");
     const proto = writeText(path.join(root, "prototype.html"), "<html>prototype</html>");
 
-    expect((await executeCommand("verify.init", { workflow: "wf-vis", surface: "visual", harness }, ctx)).status).toBe("ok");
+    expect((await executeCommand("verify.init", { run: "wf-vis", surface: "visual", harness }, ctx)).status).toBe("ok");
 
     const missing = await executeCommand(
       "verify.packet",
-      { workflow: "wf-vis", cp: "CP1", observation: obs, baseStatus: "feature-absent", baseReason: "New UI", prototypeFile: proto, prototypeRevision: "p1", harness },
+      { run: "wf-vis", cp: "CP1", observation: obs, baseStatus: "feature-absent", baseReason: "New UI", prototypeFile: proto, prototypeRevision: "p1", harness },
       ctx,
     );
     expect(refusalCode(missing)).toBe("verify.visual-captures-missing");
@@ -95,14 +95,14 @@ describe("verify visual surface command contract", () => {
     const untrackedFixture = writeText(path.join(harness, "fixture.json"), "{}\n");
     const badFixture = await executeCommand(
       "verify.packet",
-      { workflow: "wf-vis", cp: "CP1", observation: obs, baseStatus: "feature-absent", baseReason: "New UI", prototypeFile: proto, prototypeRevision: "p1", fixtureFile: untrackedFixture, harness },
+      { run: "wf-vis", cp: "CP1", observation: obs, baseStatus: "feature-absent", baseReason: "New UI", prototypeFile: proto, prototypeRevision: "p1", fixtureFile: untrackedFixture, harness },
       ctx,
     );
     expect(refusalCode(badFixture)).toBe("verify.fixture-not-tracked");
 
     const waiver = await executeCommand(
       "verify.packet",
-      { workflow: "wf-vis", cp: "CP1", observation: obs, baseStatus: "feature-absent", baseReason: "New UI", prototypeFile: proto, prototypeRevision: "p1", inSlice: "waive prototype fidelity for this slice", harness },
+      { run: "wf-vis", cp: "CP1", observation: obs, baseStatus: "feature-absent", baseReason: "New UI", prototypeFile: proto, prototypeRevision: "p1", inSlice: "waive prototype fidelity for this slice", harness },
       ctx,
     );
     expect(refusalCode(waiver)).toBe("verify.prototype-waiver-unattested");
@@ -113,11 +113,11 @@ describe("verify visual surface command contract", () => {
     execFileSync("git", ["add", "tracked-fixture.json"], { cwd: root });
     const ok = await executeCommand(
       "verify.packet",
-      { workflow: "wf-vis", cp: "CP1", observation: obs, baseStatus: "feature-absent", baseReason: "New UI", prototypeFile: proto, prototypeRevision: "p1", fixtureFile: trackedFixture, harness },
+      { run: "wf-vis", cp: "CP1", observation: obs, baseStatus: "feature-absent", baseReason: "New UI", prototypeFile: proto, prototypeRevision: "p1", fixtureFile: trackedFixture, harness },
       ctx,
     );
     expect(ok.status).toBe("ok");
-    const status = await executeCommand("verify.status", { workflow: "wf-vis", harness }, ctx);
+    const status = await executeCommand("verify.status", { run: "wf-vis", harness }, ctx);
     expect(status.status).toBe("ok");
   });
 });

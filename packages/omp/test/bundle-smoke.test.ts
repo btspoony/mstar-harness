@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
 const HOOK_BUNDLE = join(ROOT, "hooks", "pre", "mstar-gates.js");
-const EXTENSIONS = ["coordinator.js", "goal-verification.js", "mcp-identity.js"] as const;
+const EXTENSIONS = ["goal-verification.js", "mcp-identity.js"] as const;
 
 const PLUGIN_NAME = "@mstar-harness/omp";
 const SENTINEL_PLUGIN = "mstar-bundle-probe";
@@ -137,15 +137,7 @@ const report = await (async () => {
     handlers: [...extension.handlers.keys()],
   }));
 
-  const coordinator = loaded.extensions.find((extension) => extension.tools.has("mstar_coordinator"));
-  const parameters = coordinator?.tools.get("mstar_coordinator")?.definition.parameters;
-  const parsedBind = parameters.parse({ operation: "bind", workflowId: "probe-iteration" });
-  let rejectsUnknownOperation = false;
-  try {
-    parameters.parse({ operation: "probe-unsupported" });
-  } catch {
-    rejectsUnknownOperation = true;
-  }
+  const schema = { parsedBind: null, rejectsUnknownOperation: false };
 
   const hookPath = join(plugin.path, "hooks", "pre", "mstar-gates.js");
   const hookLoad = await loadExtensions([hookPath], project);
@@ -167,7 +159,7 @@ const report = await (async () => {
     extensionPaths,
     loadErrors: loaded.errors.map((entry) => entry.error),
     extensions,
-    schema: { parsedBind, rejectsUnknownOperation },
+    schema,
     hook: {
       errors: hookLoad.errors.map((entry) => entry.error),
       handlers: [...(hookExtension?.handlers.keys() ?? [])],
@@ -212,7 +204,7 @@ describe("@mstar-harness/omp bundle smoke", () => {
     expect(existsSync(HOOK_BUNDLE)).toBe(true);
   });
 
-  test("extensions contains exactly coordinator.js, goal-verification.js and mcp-identity.js", () => {
+  test("extensions contains exactly goal-verification.js and mcp-identity.js", () => {
     expect(readdirSync(join(ROOT, "extensions")).sort()).toEqual([...EXTENSIONS]);
   });
 
@@ -295,7 +287,7 @@ describe("@mstar-harness/omp packed artifact", () => {
   );
 
   test(
-    "packed artifact loads coordinator, goal-verification and mcp-identity through host discovery",
+    "packed artifact loads goal-verification and mcp-identity through host discovery",
     () => {
       const hostRoot = makeScratch("omp-bundle-host-");
       const project = join(hostRoot, "project");
@@ -327,7 +319,6 @@ describe("@mstar-harness/omp packed artifact", () => {
 
       expect(report.packages).toEqual([{ name: PLUGIN_NAME, version: packageVersion, path: pkgRoot, scope: "user" }]);
       expect(report.extensionPaths).toEqual([
-        join(pkgRoot, "extensions", "coordinator.js"),
         join(pkgRoot, "extensions", "goal-verification.js"),
         join(pkgRoot, "extensions", "mcp-identity.js"),
       ]);
@@ -335,7 +326,6 @@ describe("@mstar-harness/omp packed artifact", () => {
       expect("error" in report.engineFromPackedRoot).toBe(true);
       expect(report.loadErrors).toEqual([]);
       expect(report.extensions).toEqual([
-        { suffix: "/extensions/coordinator.js", tools: ["mstar_coordinator"], handlers: ["tool_call"] },
         {
           suffix: "/extensions/goal-verification.js",
           tools: [],
@@ -343,8 +333,8 @@ describe("@mstar-harness/omp packed artifact", () => {
         },
         { suffix: "/extensions/mcp-identity.js", tools: [], handlers: ["tool_call"] },
       ]);
-      expect(report.schema.parsedBind).toEqual({ operation: "bind", workflowId: "probe-iteration" });
-      expect(report.schema.rejectsUnknownOperation).toBe(true);
+      expect(report.schema.parsedBind).toBeNull();
+      expect(report.schema.rejectsUnknownOperation).toBe(false);
 
       expect(report.hook.errors).toEqual([]);
       expect(report.hook.handlers).toEqual(["tool_call"]);

@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
-import { SddScriptError } from "../domains/workflow/sdd.js";
-import { queryDashboard, withStoreRead, type StoreReadQuery } from "./store-read.js";
+import { SddScriptError } from "../kernel/sdd-script-error.js";
+import { queryDashboard, withStoreRead, type StoreReadQuery } from "./collaboration-read.js";
 import {
   ISSUE_DISPOSITIONS,
   ISSUE_KINDS,
@@ -11,8 +11,8 @@ import {
   type IssueKind,
   type Severity,
 } from "./issue-use-cases.js";
-import type { StoreContext } from "../kernel/store-db.js";
-import type { DashboardFilters, DashboardView, DashboardViewData, ReadEnvelope } from "./store-read.js";
+import type { StoreContext } from "../kernel/contracts.js";
+import type { DashboardFilters, DashboardView, DashboardViewData, ReadEnvelope } from "./collaboration-read.js";
 
 /** Longest accepted literal search (collaboration view D2). */
 export const MAX_DASHBOARD_SEARCH_LENGTH = 200;

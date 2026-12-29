@@ -80,29 +80,6 @@ async function callFolded(options: McpStdioOptions, tool: string, args: Record<s
 }
 
 describe("MCP session context", () => {
-  test("sdd.workspace resolves and writes under the control root the call names, never the host cwd", async () => {
-    const repoA = await workspaceRoot("mstar-session-ctx-a-");
-    const repoB = await workspaceRoot("mstar-session-ctx-b-");
-    const previousCwd = process.cwd();
-    process.chdir(repoA);
-    try {
-      const envelope = await callFolded(
-        { workspace: repoB },
-        "mstar_sdd",
-        { action: "workspace", planId: "plan-b", controlRoot: path.join(repoB, ".mstar") },
-      );
-
-      expect(envelope).toMatchObject({ command: "sdd.workspace", status: "ok", exitCode: 0 });
-      const sddDir = (envelope.data as { sddDir: string }).sddDir;
-      expect(sddDir).toBe(path.join(repoB, ".mstar", "sdd", "plan-b"));
-      expect(existsSync(sddDir)).toBe(true);
-      // The host's own workspace got no SDD tree from the call.
-      expect(existsSync(path.join(repoA, ".mstar", "sdd"))).toBe(false);
-    } finally {
-      process.chdir(previousCwd);
-    }
-  });
-
   test("a relative path argument resolves under the declared workspace", async () => {
     const repoA = await workspaceRoot("mstar-session-ctx-a-");
     const repoB = await workspaceRoot("mstar-session-ctx-b-");

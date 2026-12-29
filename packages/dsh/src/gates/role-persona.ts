@@ -126,8 +126,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { resolveHarnessDir } from '@mstar-harness/engine/kernel'
-import { parseAssignmentFields, readAssignmentSource } from '@mstar-harness/engine/workflow'
-import type { AssignmentSourceResult } from '@mstar-harness/engine/workflow'
+import { parseAssignmentFields, readAssignmentSource } from '@mstar-harness/engine/run'
+import type { AssignmentSourceResult } from '@mstar-harness/engine/run'
 import {
   isLiveConfigRef,
   packagedAgentsDir,
@@ -137,7 +137,7 @@ import {
 } from './_shared.ts'
 import { ROLE_ID_PATTERN, subagentRoleIds } from './agent-personas.ts'
 import { fallbacksMounted } from './fallbacks-probe.ts'
-import { legacyAssignmentShape } from '@mstar-harness/engine/workflow'
+import { legacyAssignmentShape } from '@mstar-harness/engine/run'
 
 /** Logger label for the role-persona channel (dsh logger naming: `<scope>/<subject>`). */
 export const ROLE_PERSONA_LOGGER = 'mstar/role-persona'

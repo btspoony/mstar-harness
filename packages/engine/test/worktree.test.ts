@@ -15,7 +15,7 @@ import {
   readMainWorktree,
   workflowEntryPreDispatchCheck,
   type MainWorktreeInfo,
-} from "../src/domains/workflow/worktree.js";
+} from "../src/domains/run/worktree.js";
 
 function withRoot<T>(prefix: string, fn: (root: string) => T): T {
   const root = mkdtempSync(join(tmpdir(), prefix));
@@ -247,10 +247,10 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / delivery / feat
       for (const token of ["main_worktree_branch", "--main-branch", "branch.base", "mstar worktree verify"]) expect(fix).toContain(token);
     }
     if (code === "worktree.l1.feature-scope-missing") {
-      expect(result.violations[0]?.fix).toContain("plan prepare --workflow wf-1 --plan p-1 --worktree-path <absolute-feature-worktree>");
+      expect(result.violations[0]?.fix).toContain("mstar run track --run wf-1 --track p-1 --worktree <absolute-feature-worktree>");
     }
     if (code === "worktree.l1.feature-branch-missing") {
-      expect(result.violations[0]?.fix).toContain('plan prepare --workflow wf-1 --plan p-1 --worktree-path "/tmp/lease" --working-branch');
+      expect(result.violations[0]?.fix).toContain('mstar run track --run wf-1 --track p-1 --worktree "/tmp/lease" --branch');
     }
   });
 

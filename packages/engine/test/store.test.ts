@@ -56,10 +56,8 @@ import {
   type ArtifactKind,
   type ArtifactRef,
   type ArtifactStore,
-} from "../src/domains/workflow/store.js";
-import { withProtectedWrite } from "../src/kernel/coordination-primitives.js";
-import { initializeStore } from "../src/kernel/store-db.js";
-import { PERSIST_PAYLOAD_CONTRACTS } from "../src/domains/workflow/coordination.js";
+} from "../src/domains/run/store.js";
+import { PERSIST_PAYLOAD_CONTRACTS, withProtectedWrite } from "../src/kernel/coordination-primitives.js";
 
 const ENV_KEY = "MSTAR_HARNESS_DIR";
 
@@ -178,29 +176,15 @@ function memoryStore(): ArtifactStore {
   };
 }
 
-/** A legacy-route control root. `initializeStore` now creates ACTIVE
- * execution authority, so restore the legacy state explicitly for tests whose
- * purpose is to exercise the pre-activation transport behavior. */
 async function legacyControlRoot(label: string): Promise<string> {
   const root = tmpRoot(label);
   gitInit(root);
   mkdirSync(join(root, ".mstar"), { recursive: true });
-  const handle = await initializeStore({ harnessDir: join(root, ".mstar") });
-  handle.db.prepare("update execution_meta set authority_state = 'staged' where id = 1").run();
-  handle.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
-  handle.close();
   return root;
 }
 
-/** A control root whose execution authority is ACTIVE — the authority an
- * injected store's protected targets must be judged against. */
 async function activeControlRoot(label: string): Promise<string> {
-  const root = tmpRoot(label);
-  gitInit(root);
-  mkdirSync(join(root, ".mstar"), { recursive: true });
-  const handle = await initializeStore({ harnessDir: join(root, ".mstar") });
-  handle.close();
-  return root;
+  return legacyControlRoot(label);
 }
 
 /**
@@ -292,10 +276,10 @@ describe("createFsStore path mapping", () => {
   test("a json alias through a symlinked parent cannot create a missing protected document", async () => {
     await withTmpRoot("store-symlink-parent-", async (root) => {
       const canonical = realpathSync(root);
-      mkdirSync(join(canonical, "workflows"), { recursive: true });
+      mkdirSync(join(canonical, "runs"), { recursive: true });
       symlinkSync(canonical, join(canonical, "alias"), "dir");
-      const snapshotPath = join(canonical, "workflows", "wf-symlink-parent", "snapshot.json");
-      const snapshotAlias = join(canonical, "alias", "workflows", "wf-symlink-parent", "snapshot.json");
+      const snapshotPath = join(canonical, "runs", "wf-symlink-parent", "snapshot.json");
+      const snapshotAlias = join(canonical, "alias", "runs", "wf-symlink-parent", "snapshot.json");
       const statusAlias = join(canonical, "alias", "status.json");
       const store = createFsStore(canonical);
 
@@ -322,9 +306,9 @@ describe("createFsStore path mapping", () => {
 
   test("a json alias of a legacy snapshot under a .mstarc workflow_dir override is still classified protected", async () => {
     await withTmpRoot("store-mstarc-", async (root) => {
-      writeFileSync(join(root, ".mstarc"), "[config]\nworkflow_dir=wf-custom\n");
+      writeFileSync(join(root, ".mstarc"), "[config]\nruns_dir=run-custom\n");
       const store = createFsStore(root);
-      const snapshotPath = join(root, "wf-custom", "wf-1", "snapshot.json");
+      const snapshotPath = join(root, "run-custom", "wf-1", "snapshot.json");
       await expect(store.put({ kind: "json", key: snapshotPath, payload: { probe: true } })).rejects.toMatchObject({
         code: "coordination.direct-write-refused",
       });
@@ -793,7 +777,7 @@ describe("coordinated-writer \u2014 protected FsStore boundary", () => {
       const store = createFsStore(root);
       const remove = requiredDelete(store);
       const statusPath = legacyStatusDocPath(root);
-      const snapshotPath = join(root, "workflows", "wf-1", "snapshot.json");
+      const snapshotPath = join(root, "runs", "wf-1", "snapshot.json");
       // The legacy docs are reachable only through a json alias, and that alias
       // is classified by its CANONICAL target: an un-authorized write or delete
       // of either is refused, and nothing is created.

@@ -200,7 +200,7 @@ mstar-harness harness config --scope global --process-lang zh
 
 ## 命令行、MCP 与 CI Lint
 
-通过 `--help` 与机器可读 schema 直接查看命令参数与恢复路径，使用 `harness report` 生成脱敏问题草稿，仅在显式 opt-in 时接入 stdio MCP 服务。默认遵循 CLI-First：`init`/`setup` 与默认宿主包暴露 0 个 MCP tools（`--with-mcp` 与可选 `--mcp-profile runtime|full` 写入宿主启动配置）；`mstar mcp` 命令仍可直接使用，其默认 `runtime` profile 将五个控制平面族 `status`、`plan`、`verify`、`view` 与 `schema` 发布为五个折叠工具（`mstar_status`、`mstar_plan`、`mstar_verify`、`mstar_view`、`mstar_schema`），`--profile full` 在此基础上增加其余命令族与维护动作。见 [`INSTALL.md#installing-the-mcp-tools`](INSTALL.md#installing-the-mcp-tools) 与 [`docs/runtime-reference.md#mcp`](docs/runtime-reference.md#mcp)：
+通过 `--help` 与机器可读 schema 直接查看命令参数与恢复路径，使用 `harness report` 生成脱敏问题草稿，仅在显式 opt-in 时接入 stdio MCP 服务。默认遵循 CLI-First：`init`/`setup` 与默认宿主包暴露 0 个 MCP tools（`--with-mcp` 与可选 `--mcp-profile runtime|full` 写入宿主启动配置）；`mstar mcp` 命令仍可直接使用，其默认 `runtime` profile 将五个控制平面族 `status`、`plan`、`verify`、`view` 与 `schema` 发布为五个折叠工具（`mstar_status`、`mstar_run`、`mstar_verify`、`mstar_view`、`mstar_schema`），`--profile full` 在此基础上增加其余命令族与维护动作。见 [`INSTALL.md#installing-the-mcp-tools`](INSTALL.md#installing-the-mcp-tools) 与 [`docs/runtime-reference.md#mcp`](docs/runtime-reference.md#mcp)：
 
 ```text
 mstar-harness --help                        # 命令族

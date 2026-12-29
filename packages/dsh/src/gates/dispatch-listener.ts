@@ -25,7 +25,7 @@ import {
   composeDispatchGate,
   parseAssignmentFieldsFromFrontmatter,
   readAssignmentSource,
-} from '@mstar-harness/engine/workflow'
+} from '@mstar-harness/engine/run'
 import type { GateResult, ValidationResult } from '@mstar-harness/engine/kernel'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { asRecord, formatViolation, MGR_CHILD_DISPATCH_BINDING } from './_shared.ts'

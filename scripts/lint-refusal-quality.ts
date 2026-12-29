@@ -509,7 +509,7 @@ export function recoveryIsReachable(recovery: string, grammar: CliGrammar): bool
 // see scripts/lint-refusal-quality.test.ts "recovery executability at the repository
 // gate": this gate owns exactly the argv classes. A path absent from the grammar or
 // a manual-escape recovery is the help gate's class 4, so one owner per failure is kept.
-// A flag left without its value (`--workflow --`, `--workflow=`) is as unexecutable as a
+// A flag left without its value (`--run --`, `--run=`) is as unexecutable as a
 // missing positional, so both required-option spellings belong to the argv classes.
 const ARGV_CLASS = /^(?:recovery command references unsupported option|recovery command supplies a value for boolean flag|recovery command is missing a required positional argument|(?:missing required )?option value for)\b/;
 function argvViolation(failure: string | undefined): string | undefined {
@@ -785,7 +785,7 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     bindingScope?: Scope;
     bound: ReadonlySet<string>;
   }
-  // see scripts/lint-refusal-quality.test.ts ("rejects a malformed empty-suffix concatenation arm"): the empty string is a real operand, so `("--workflow" + (f ? "" : " wf"))` keeps the suffix-less arm.
+  // see scripts/lint-refusal-quality.test.ts ("rejects a malformed empty-suffix concatenation arm"): the empty string is a real operand, so `("--run" + (f ? "" : " run-1"))` keeps the suffix-less arm.
   const RECOVERY_EMPTY: RecoveryText = { outcomes: new Set<RecoveryOutcome>(["empty"]), text: "", texts: [""] };
   const RECOVERY_NULLISH: RecoveryText = { outcomes: new Set<RecoveryOutcome>(["nullish"]), texts: [] };
   const hasOnlyText = (recovery: RecoveryText): boolean => recovery.outcomes.size === 1 && recovery.outcomes.has("text");
@@ -1490,7 +1490,7 @@ export function proveNext(context: NextProofContext, node: ts.Expression): NextP
     if (ts.isStringLiteralLike(current) || ts.isNoSubstitutionTemplateLiteral(current)) return [current.text];
     if (ts.isTemplateExpression(current)) {
       // A template's identifier spelling is not its runtime value: `const workflow = "bogus"`
-      // still renders `--workflow` from the name, so a command or flag position is unprovable.
+      // still renders `--run` from the name, so a command or flag position is unprovable.
       // An operand slot carries the interpolation only as a value placeholder.
       // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a template interpolation")
       return operand ? ["<value>"] : undefined;

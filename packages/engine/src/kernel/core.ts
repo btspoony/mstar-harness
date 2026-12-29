@@ -56,7 +56,6 @@ export type ValidationResult = {
    */
   terminal?: boolean;
   /**
-   * see packages/engine/src/domains/workflow/coordination.ts (verifyDeliveryEvidence) -
    * `PHASE6_DELIVERY_MERGE_UNPROVEN` alone carries these: whether the ordinary
    * accepted-snapshot repair or the rewritten-layer recovery applies to the
    * workflow being refused. At most one is true, and the close publishes them so

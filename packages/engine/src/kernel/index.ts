@@ -32,12 +32,10 @@ export type {
 export { DOCUMENT_KIND_NAMES, DocumentError, MAX_DOCUMENT_BYTES, getDocument, listDocuments } from "./documents.js";
 export * from "./attestation.js";
 export * from "./activation-provisioning.js";
-export * from "./store-db.js";
-export * from "./store-backup.js";
+export * from "./sqlite-runtime.js";
 export * from "./collaboration-identity.js";
 export * from "./collaboration-store.js";
 export * from "./error-taxonomy.js";
-export * from "./uow.js";
 export {
   PLAN_OPERATION_SEMANTICS,
   WORKFLOW_OPERATION_SEMANTICS,

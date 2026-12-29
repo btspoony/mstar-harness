@@ -21,8 +21,8 @@ import {
   recordVerificationJourney,
   resolveSteeringMemo,
   unlockVerificationTests,
-} from "@mstar-harness/engine/workflow";
-import type { BaseStatus, JourneyCommandResult, JourneyOutcome, MemoDisposition, VerificationVerdict } from "@mstar-harness/engine/workflow";
+} from "@mstar-harness/engine/run";
+import type { BaseStatus, JourneyCommandResult, JourneyOutcome, MemoDisposition, VerificationVerdict } from "@mstar-harness/engine/run";
 import { z } from "zod";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
@@ -51,7 +51,7 @@ const verbs = [
 type VerifyVerb = (typeof verbs)[number];
 
 type VerifyInput = {
-  workflow?: string;
+  run?: string;
   plan?: string;
   planFile?: string;
   goal?: string;
@@ -105,7 +105,7 @@ type VerifyInput = {
 // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md §1 — each verb publishes only the fields it consumes; a sibling verb's field is refused by admission.
 const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
   init: z.object({
-    workflow: nonBlank,
+    run: nonBlank,
     plan: nonBlank.optional(),
     planFile: absolutePath.optional(),
     goal: nonBlank.optional(),
@@ -121,7 +121,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
   packet: z.object({
-    workflow: nonBlank,
+    run: nonBlank,
     plan: nonBlank.optional(),
     cp: nonBlank,
     observation: absolutePath.optional(),
@@ -145,7 +145,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
   record: z.object({
-    workflow: nonBlank,
+    run: nonBlank,
     plan: nonBlank.optional(),
     cp: nonBlank,
     cpSha: nonBlank.optional(),
@@ -171,7 +171,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
   "resolve-memo": z.object({
-    workflow: nonBlank,
+    run: nonBlank,
     plan: nonBlank.optional(),
     memo: nonBlank,
     disposition: z.enum(MEMO_DISPOSITIONS),
@@ -181,7 +181,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
   status: z.object({
-    workflow: nonBlank,
+    run: nonBlank,
     plan: nonBlank.optional(),
     planFile: absolutePath.optional(),
     harness: z.string().optional(),
@@ -213,7 +213,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
   journey: z.object({
-    workflow: nonBlank,
+    run: nonBlank,
     plan: nonBlank.optional(),
     scenario: nonBlank,
     command: nonBlank.optional(),
@@ -260,15 +260,15 @@ function resolveVerifyHarness(context: InvocationContext, override?: string): st
   return resolveProcessHarnessDir(context.cwd, selector);
 }
 
-type VerifyRefusalContext = Readonly<{ workflow?: string; plan?: string; cp?: string; memo?: string; harness?: string }>;
+type VerifyRefusalContext = Readonly<{ run?: string; plan?: string; cp?: string; memo?: string; harness?: string }>;
 
 function withVerifyContext(
   details: Record<string, unknown> | undefined,
   refusalContext: VerifyRefusalContext | undefined,
 ): Record<string, unknown> | undefined {
   if (refusalContext === undefined) return details;
-  const workflowId = refusalContext.workflow !== undefined && refusalContext.workflow.trim() !== ""
-    ? refusalContext.workflow
+  const runId = refusalContext.run !== undefined && refusalContext.run.trim() !== ""
+    ? refusalContext.run
     : undefined;
   const planId = refusalContext.plan !== undefined && refusalContext.plan.trim() !== ""
     ? refusalContext.plan
@@ -282,9 +282,9 @@ function withVerifyContext(
   const harness = refusalContext.harness !== undefined && refusalContext.harness.trim() !== ""
     ? refusalContext.harness
     : undefined;
-  if (workflowId === undefined && planId === undefined && cp === undefined && memoId === undefined && harness === undefined) return details;
+  if (runId === undefined && planId === undefined && cp === undefined && memoId === undefined && harness === undefined) return details;
   const merged: Record<string, unknown> = { ...(details ?? {}) };
-  if (merged.workflow_id === undefined && workflowId !== undefined) merged.workflow_id = workflowId;
+  if (merged.run_id === undefined && runId !== undefined) merged.run_id = runId;
   if (merged.plan_id === undefined && planId !== undefined) merged.plan_id = planId;
   if (merged.cp === undefined && cp !== undefined) merged.cp = cp;
   if (merged.memo_id === undefined && memoId !== undefined) merged.memo_id = memoId;
@@ -321,7 +321,7 @@ function failed(
       exitCode: 1,
       message: error instanceof Error ? error.message : String(error),
       ...(mergedDetails === undefined ? {} : { details: mergedDetails }),
-      recovery: "Inspect the reported error and current verification state with mstar verify status --workflow <workflow-id> --plan <plan-id> --harness <dir> (omit --plan when workflow and plan match, or verify the control root with mstar harness paths).",
+      recovery: "Inspect the reported error and current verification state with mstar verify status --run=<id> --plan <plan-id> --harness <dir> (omit --plan when both match, or verify the control root with mstar harness paths).",
     });
   }
   // reachability: manual — each VerificationError code names the exact verb recovery matching the live verify --help flags.
@@ -333,37 +333,37 @@ function failed(
     message: error.message,
     details: withVerifyContext(error.details, refusalContext),
     recovery: error.code === "verify.manifest-not-found"
-      ? "Initialize verification state with mstar verify init --workflow <workflow-id> --plan <plan-id> (scoping evidence to <workflow-id>/<plan-id> when distinct), then retry."
+      ? "Initialize verification state with mstar verify init --run <id> --plan <plan-id> (scoping evidence to <run-id>/<plan-id> when distinct), then retry."
       : error.code === "verify.manifest-conflict"
-        ? "Inspect the existing manifest with mstar verify status --workflow <workflow-id> [--plan <plan-id>], then rerun the same command with matching flags (for example matching --prototype-revision, or matching plan id and cadence on init), or use a distinct --workflow id."
+        ? "Inspect the existing manifest with mstar verify status --run <id> [--plan <plan-id>], then rerun the same command with matching flags (for example matching --prototype-revision, or matching plan id and cadence on init), or use a distinct --run id."
         : error.code === "verify.packet-contaminated"
           ? id === "verify.packet"
-            ? "Remove prior verdict/score lines and any source files, diff headers, or review reports from the observation, then retry mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
-            : "Capture a clean observation without source files, diff headers, or review reports, then retry mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
+            ? "Remove prior verdict/score lines and any source files, diff headers, or review reports from the observation, then retry mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
+            : "Capture a clean observation without source files, diff headers, or review reports, then retry mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
           : error.code === "verify.base-missing"
-            ? 'Capture Base at <base_sha> into <harness>/evidence/<workflow-id>/base/<attempt>/ (or <harness>/evidence/<workflow-id>/<plan-id>/base/<attempt>/ when --plan differs from --workflow) and pass mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --base-observation <abs-path> --cp-observation <abs-path>; OR pass mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> --base-status feature-absent --base-reason "<proof>".'
+            ? 'Capture Base at <base_sha> into <harness>/evidence/<run-id>/base/<attempt>/ (or <harness>/evidence/<run-id>/<plan-id>/base/<attempt>/ when --plan differs from --run) and pass mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --base-observation <abs-path> --cp-observation <abs-path>; OR pass mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> --base-status feature-absent --base-reason "<proof>".'
             : error.code === "verify.visual-captures-missing"
-              ? 'Capture rendered screenshots (.png|.jpg|.jpeg|.webp) into <harness>/evidence/<workflow-id>[/<plan-id>]/<cp-dir>/<attempt>/captures/ and (when --prototype-file is set) prototype/<attempt>/captures/, per mstar-verification/references/execution/browser.md, then retry mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --surface visual; for a non-visual/pre-impl check start a separate workspace or workflow with --surface behavioral.'
+              ? 'Capture rendered screenshots (.png|.jpg|.jpeg|.webp) into <harness>/evidence/<run-id>[/<plan-id>]/<cp-dir>/<attempt>/captures/ and (when --prototype-file is set) prototype/<attempt>/captures/, per mstar-verification/references/execution/browser.md, then retry mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --surface visual; for a non-visual/pre-impl check start a separate workspace or run with --surface behavioral.'
               : error.code === "verify.fixture-not-tracked"
                 ? "Store the derived fixture as a tracked repository file (not under {HARNESS_DIR} or .mstar/) and retry with --fixture-file <tracked-path> on verify init/packet/record."
                 : error.code === "verify.prototype-waiver-unattested"
-                  ? "Record an active Owner decision receipt via mstar view serve / mstar view decide (owner-decisions.md), then retry mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --owner-waiver-receipt <OD-NNN|dec-...> [--owner-decision-file <abs-path>], or remove the waiver claim from --in-slice."
+                  ? "Record an active Owner decision receipt via mstar view serve / mstar view decide (owner-decisions.md), then retry mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --owner-waiver-receipt <OD-NNN|dec-...> [--owner-decision-file <abs-path>], or remove the waiver claim from --in-slice."
                   : error.code === "verify.attempt-duplicate"
-            ? "Inspect recorded attempts with mstar verify status --workflow <workflow-id> [--plan <plan-id>], then retry with a fresh --attempt-id or omit --attempt-id to auto-allocate the next sequence id."
+            ? "Inspect recorded attempts with mstar verify status --run <id> [--plan <plan-id>], then retry with a fresh --attempt-id or omit --attempt-id to auto-allocate the next sequence id."
             : error.code === "verify.memo-not-found"
-              ? "Inspect recorded Steering Memos with mstar verify status --workflow <workflow-id> [--plan <plan-id>], then retry mstar verify resolve-memo --workflow <workflow-id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
+              ? "Inspect recorded Steering Memos with mstar verify status --run <id> [--plan <plan-id>], then retry mstar verify resolve-memo --run <id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
               : error.code === "verify.memo-already-resolved"
-                ? "Inspect the resolved memo with mstar verify status --workflow <workflow-id> [--plan <plan-id>]; resolved memos are immutable, so record a new attempt with mstar verify record --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --verdict <verdict> if verification changed."
+                ? "Inspect the resolved memo with mstar verify status --run <id> [--plan <plan-id>]; resolved memos are immutable, so record a new attempt with mstar verify record --run <id> [--plan <plan-id>] --cp <CPk> --verdict <verdict> if verification changed."
                 : error.code === "verify.recovery-invalid"
-                  ? "For fixed-and-reverified, either record a post-failure on-track attempt for the same CP (optionally pass --recovery-attempt <attempt-id>) or pass a non-empty --reason <text>; then retry mstar verify resolve-memo --workflow <workflow-id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
+                  ? "For fixed-and-reverified, either record a post-failure on-track attempt for the same CP (optionally pass --recovery-attempt <attempt-id>) or pass a non-empty --reason <text>; then retry mstar verify resolve-memo --run <id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
                   : id === "verify.init"
-                    ? "Correct the inputs and rerun mstar verify init --workflow <workflow-id> --plan <plan-id>."
+                    ? "Correct the inputs and rerun mstar verify init --run <id> --plan <plan-id>."
                     : id === "verify.packet"
-                      ? "Correct the inputs and rerun mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
+                      ? "Correct the inputs and rerun mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
                       : id === "verify.record"
-                        ? "Correct the inputs and rerun mstar verify record --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --verdict <on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing>."
+                        ? "Correct the inputs and rerun mstar verify record --run <id> [--plan <plan-id>] --cp <CPk> --verdict <on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing>."
                         : id === "verify.resolve-memo"
-                          ? "Correct the inputs and rerun mstar verify resolve-memo --workflow <workflow-id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
+                          ? "Correct the inputs and rerun mstar verify resolve-memo --run <id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
                           : id === "verify.lock-tests"
                             ? 'Correct the inputs and rerun mstar verify lock-tests --paths <p1,p2,...> --reason "<why>" (or repeat --path <path>).'
                             : id === "verify.unlock-tests"
@@ -373,8 +373,8 @@ function failed(
                                 : id === "verify.doctor"
                                   ? "Correct the inputs and rerun mstar verify doctor --project-dir <abs-path> [--app <name>] [--covered-paths <p1,p2,...>]."
                                   : id === "verify.journey"
-                                    ? 'Correct the inputs and rerun mstar verify journey --workflow <workflow-id> --scenario <id> --command "<hermetic-cmd>" (or --outcome <passed|failed|blocked>).'
-                                    : "Correct the inputs and rerun mstar verify status --workflow <workflow-id> [--plan <plan-id>].",
+                                    ? 'Correct the inputs and rerun mstar verify journey --run <id> --scenario <id> --command "<hermetic-cmd>" (or --outcome <passed|failed|blocked>).'
+                                    : "Correct the inputs and rerun mstar verify status --run <id> [--plan <plan-id>].",
   });
 }
 
@@ -427,7 +427,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
     if (verb === "init") {
       return ok(id, initVerification({
         harnessRoot,
-        workflowId: data.workflow ?? "",
+        runId: data.run ?? "",
         ...(data.plan === undefined ? {} : { planId: data.plan }),
         ...(data.planFile === undefined ? {} : { planFilePath: data.planFile }),
         ...(data.goal === undefined ? {} : { goal: data.goal }),
@@ -446,7 +446,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
     if (verb === "packet") {
       return ok(id, buildVerificationPacket({
         harnessRoot,
-        workflowId: data.workflow ?? "",
+        runId: data.run ?? "",
         ...(data.plan === undefined ? {} : { planId: data.plan }),
         cp: data.cp ?? "",
         ...(data.observation === undefined ? {} : { observationPath: data.observation }),
@@ -472,7 +472,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
     if (verb === "record") {
       return ok(id, recordVerification({
         harnessRoot,
-        workflowId: data.workflow ?? "",
+        runId: data.run ?? "",
         ...(data.plan === undefined ? {} : { planId: data.plan }),
         cp: data.cp ?? "",
         verdict: data.verdict as VerificationVerdict,
@@ -501,7 +501,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
     if (verb === "resolve-memo") {
       return ok(id, resolveSteeringMemo({
         harnessRoot,
-        workflowId: data.workflow ?? "",
+        runId: data.run ?? "",
         ...(data.plan === undefined ? {} : { planId: data.plan }),
         memoId: data.memo ?? "",
         disposition: data.disposition as MemoDisposition,
@@ -553,7 +553,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
       if (data.command !== undefined && data.command.trim() !== "") {
         const prepared = prepareJourneyExecution({
           harnessRoot,
-          workflowId: data.workflow ?? "",
+          runId: data.run ?? "",
           ...(data.plan === undefined ? {} : { planId: data.plan }),
           scenario: data.scenario ?? "",
           command: data.command,
@@ -638,7 +638,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
       }
       return ok(id, recordVerificationJourney({
         harnessRoot,
-        workflowId: data.workflow ?? "",
+        runId: data.run ?? "",
         ...(data.plan === undefined ? {} : { planId: data.plan }),
         scenario: data.scenario ?? "",
         ...(data.command === undefined ? {} : { command: data.command }),
@@ -655,13 +655,13 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
     }
     return ok(id, inspectVerification({
       harnessRoot,
-      workflowId: data.workflow ?? "",
+      runId: data.run ?? "",
       ...(data.plan === undefined ? {} : { planId: data.plan }),
       ...(data.planFile === undefined ? {} : { planFilePath: data.planFile }),
     }));
   } catch (error) {
     return failed(id, error, context, {
-      ...(data.workflow === undefined ? {} : { workflow: data.workflow }),
+      ...(data.run === undefined ? {} : { run: data.run }),
       ...(data.plan === undefined ? {} : { plan: data.plan }),
       ...(data.cp === undefined ? {} : { cp: data.cp }),
       ...(data.memo === undefined ? {} : { memo: data.memo }),
@@ -679,7 +679,7 @@ const contract: Record<VerifyVerb, {
   init: {
     path: ["verify", "init"],
     options: [
-      { key: "workflow", flags: "--workflow <id>", required: true, help: "Workflow id owning the verification evidence directory." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
       { key: "plan", flags: "--plan <id>", required: false, help: "Optional; when --plan-file is omitted, reads <harness>/plans/<plan>.md if it exists, otherwise initializes an ad-hoc workspace." },
       { key: "planFile", flags: "--plan-file <abs-path>", required: false, help: "Optional; explicit plan path override. Without it, --plan reads <harness>/plans/<plan>.md when that file exists, otherwise initializes ad-hoc." },
       { key: "goal", flags: "--goal <text>", required: false, help: "Inline Goal Contract; without a plan file the workspace initializes as ad-hoc." },
@@ -695,13 +695,13 @@ const contract: Record<VerifyVerb, {
       { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
     effects: ["read", "write"],
-    description: "Initialize or refresh verification state under <harness>/evidence/<workflow-id>/ (or <harness>/evidence/<workflow-id>/<plan-id>/ when --plan differs from --workflow); loads <harness>/plans/<plan>.md for --plan when --plan-file is omitted and the file exists, otherwise initializes ad-hoc, and soft-lands final/none/unset cadences as ad-hoc.",
+    description: "Initialize or refresh verification state under <harness>/evidence/<run-id>/ (or <harness>/evidence/<run-id>/<plan-id>/ when --plan differs from --run); loads <harness>/plans/<plan>.md for --plan when --plan-file is omitted and the file exists, otherwise initializes ad-hoc, and soft-lands final/none/unset cadences as ad-hoc.",
   },
   packet: {
     path: ["verify", "packet"],
     options: [
-      { key: "workflow", flags: "--workflow <id>", required: true, help: "Workflow id owning the verification evidence directory." },
-      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<workflow-id>/<plan-id>/ when distinct from --workflow." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<run-id>/<plan-id>/ when distinct from --run." },
       { key: "cp", flags: "--cp <CPk>", required: true, help: "Verification checkpoint id (for example CP1)." },
       { key: "observation", flags: "--observation <abs-path>", required: false, help: "Observation file for non-visual/ad-hoc verification, or visual with --base-status feature-absent." },
       { key: "observationText", flags: "--observation-text <text>", required: false, help: "Inline observation text alternative to --observation." },
@@ -729,8 +729,8 @@ const contract: Record<VerifyVerb, {
   record: {
     path: ["verify", "record"],
     options: [
-      { key: "workflow", flags: "--workflow <id>", required: true, help: "Workflow id owning the verification evidence directory." },
-      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<workflow-id>/<plan-id>/ when distinct from --workflow." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<run-id>/<plan-id>/ when distinct from --run." },
       { key: "cp", flags: "--cp <CPk>", required: true, help: "Verification checkpoint id (for example CP1)." },
       { key: "cpSha", flags: "--cp-sha <sha>", required: false, help: "Defaults to git rev-parse HEAD or unpinned." },
       { key: "verdict", flags: `--verdict <${VERIFICATION_VERDICTS.join("|")}>`, required: true, help: "Use prototype-drift for pre-implementation prototype baseline issues instead of impl-drift." },
@@ -760,8 +760,8 @@ const contract: Record<VerifyVerb, {
   "resolve-memo": {
     path: ["verify", "resolve-memo"],
     options: [
-      { key: "workflow", flags: "--workflow <id>", required: true, help: "Workflow id owning the verification evidence directory." },
-      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<workflow-id>/<plan-id>/ when distinct from --workflow." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<run-id>/<plan-id>/ when distinct from --run." },
       { key: "memo", flags: "--memo <memo-id>", required: true, help: "Open Steering Memo id to resolve." },
       { key: "disposition", flags: "--disposition <fixed-and-reverified|plan-reopened|owner-waived>", required: true, help: "Resolution disposition (fixed-and-reverified | plan-reopened | owner-waived)." },
       { key: "recoveryAttempt", flags: "--recovery-attempt <attempt-id>", required: false, help: "Optional for fixed-and-reverified; auto-binds latest post-failure on-track attempt for the same CP when omitted." },
@@ -775,8 +775,8 @@ const contract: Record<VerifyVerb, {
   status: {
     path: ["verify", "status"],
     options: [
-      { key: "workflow", flags: "--workflow <id>", required: true, help: "Workflow id owning the verification evidence directory." },
-      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<workflow-id>/<plan-id>/ when distinct from --workflow." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<run-id>/<plan-id>/ when distinct from --run." },
       { key: "planFile", flags: "--plan-file <abs-path>", required: false, help: "Optional plan document path used to evaluate applicability and gate status." },
       { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
@@ -832,8 +832,8 @@ const contract: Record<VerifyVerb, {
   journey: {
     path: ["verify", "journey"],
     options: [
-      { key: "workflow", flags: "--workflow <id>", required: true, help: "Workflow id owning the verification evidence directory." },
-      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<workflow-id>/<plan-id>/ when distinct from --workflow." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<run-id>/<plan-id>/ when distinct from --run." },
       { key: "scenario", flags: "--scenario <id>", required: true, help: "Journey scenario id recorded as the verification checkpoint." },
       { key: "command", flags: "--command <cmd>", required: false, help: "Hermetic behavioral command to execute (refuses pure unit-test runners targeting src/)." },
       { key: "outcome", flags: `--outcome <${JOURNEY_OUTCOMES.join("|")}>`, required: false, help: "Explicit journey outcome (passed | failed | blocked); derived from --command exit status when omitted." },

@@ -21,7 +21,7 @@ import {
   planRepositoryMilestones,
 } from "./collaboration-repository-scope.js";
 import { collisionIdentityKey, computeIdentityKey } from "./contracts.js";
-import { SCHEMA_VERSION_TABLE_SQL, migrationChecksum } from "./store-db.js";
+import { SCHEMA_VERSION_TABLE_SQL, migrationChecksum } from "./sqlite-runtime.js";
 
 const AT = "2026-11-21T00:00:00.000Z";
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-repository-scope-"));

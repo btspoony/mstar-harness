@@ -20,7 +20,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { applyEnforcement, validateIntegrationMergeLease } from '@mstar-harness/engine/kernel'
-import { assignmentFrontmatterParse, readAssignmentSource } from '@mstar-harness/engine/workflow'
+import { assignmentFrontmatterParse, readAssignmentSource } from '@mstar-harness/engine/run'
 import type {
   AssignmentFields,
   DocumentFrontmatterError,
@@ -30,13 +30,13 @@ import type {
   IntegrationMergeLease,
   ValidationResult,
 } from '@mstar-harness/engine/kernel'
-import type { AssignmentSourceResult } from '@mstar-harness/engine/workflow'
+import type { AssignmentSourceResult } from '@mstar-harness/engine/run'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { sessionHintOf } from './_shared.ts'
 import type { HarnessResolver, Config, SessionHintRead } from './_shared.ts'
 import { readWorkflowSessionBinding } from '../engine-status-store.ts'
 import { harnessDocKindOfTarget, validateStatusDoc, validateStatusValue, type HarnessDocKind } from './status.ts'
-import { storeAuthorityRefusals } from './store-authority.ts'
+import { evaluateHostWriteGate } from '@mstar-harness/engine/run'
 import { readExecutionWorkflowSource } from './workflow-selection.ts'
 import type { SessionHint } from './workflow-selection.ts'
 import { DEFAULT_DISPATCH_TOOLS, TEAM_DISPATCH_TOOLS } from './dispatch.ts'
@@ -421,11 +421,8 @@ export class DshHostAdapter extends Service implements HostAdapter {
   async beforeStatusWrite(path: string, doc: unknown): Promise<ValidationResult> {
     const harnessDir = this.resolver.forWorkspace(undefined)
     const kind = harnessDir === null ? null : harnessDocKindOfTarget(harnessDir, path)
-    const authorityRefusals = await storeAuthorityRefusals({
-      resolvedHarnessDir: harnessDir,
-      directKind: kind,
-      rawPath: path,
-    })
+    const decision = await evaluateHostWriteGate({ tool: 'write', targets: [{ path }] })
+    const authorityRefusals = decision.blocked ? [...decision.violations] : []
     if (authorityRefusals.length > 0) {
       const first = authorityRefusals[0]!
       return { ok: false, severity: first.severity, code: first.code, message: first.message, fix: first.fix }

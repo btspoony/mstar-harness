@@ -92,17 +92,12 @@ describe("lazy family registry agrees with the canonical catalogue", () => {
   });
 
   test("a family missing from the routing is reported, not inferred away", async () => {
-    // see packages/commands/src/lazy.ts (commandFamilyLoaders): dropping one real
-    // family must surface its ids as `unrouted`, not as a silent remainder.
-    const withoutPlan = Object.fromEntries(Object.entries(commandFamilyLoaders).filter(([family]) => family !== "plan"));
-    const gaps = await routingGaps(withoutPlan);
-    expect(gaps.unrouted).toEqual(expect.arrayContaining(["plan.prepare", "plan.progress"]));
+    const withoutRun = Object.fromEntries(Object.entries(commandFamilyLoaders).filter(([family]) => family !== "run"));
+    const gaps = await routingGaps(withoutRun);
+    expect(gaps.unrouted).toEqual(expect.arrayContaining(["run.status", "run.land"]));
     expect(gaps.phantom).toEqual([]);
-
-    // see packages/commands/src/definitions.ts (getCommandDefinitions): a route
-    // publishing an id the catalogue does not own is reported from the other side.
-    const phantomRoute = { plan: async () => [{ id: "plan.not-a-command", cli: { path: ["plan"] } }] } as unknown as Record<string, Loader>;
+    const phantomRoute = { run: async () => [{ id: "run.not-a-command", cli: { path: ["run"] } }] } as unknown as Record<string, Loader>;
     const phantomGaps = await routingGaps(phantomRoute);
-    expect(phantomGaps.phantom).toEqual(["plan.not-a-command"]);
+    expect(phantomGaps.phantom).toEqual(["run.not-a-command"]);
   });
 });

@@ -47,31 +47,20 @@ import type { CommandDefinition } from "./types.js";
  * family tool name, and the CLI leaf-seat suite asserts the published name rule
  * below agrees with the fold.
  */
-const SEAT_FAMILIES: readonly string[] = ["workflow"];
+const SEAT_FAMILIES: readonly string[] = [];
 
 /**
  * Family → the coordinator-seat actions of an otherwise leaf-reachable family.
  * see docs/specs/architecture/object-first-command-surface.md (Seats and identity)
  */
-const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {
-  plan: ["run", "done"],
-  session: ["run"],
-  iteration: ["run"],
-  worktree: ["register"],
-};
+const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {};
 
 /**
  * Existing-binding actions a leaf may execute: they mint no seat and act
  * through the coordinator binding the caller already holds. Disjoint from
  * `SEAT_FAMILIES` and `SEAT_ACTIONS`; the colocated suite pins the split.
  */
-export const BINDING_THROUGH_ACTIONS: readonly string[] = [
-  "plan.prepare",
-  "plan.progress",
-  "plan.status",
-  "plan.issue-add",
-  "plan.issue-close",
-];
+export const BINDING_THROUGH_ACTIONS: readonly string[] = [];
 
 /** True when `commandId` acts through an existing binding and keeps the leaf route. */
 export function actsThroughBinding(commandId: string): boolean {
@@ -102,9 +91,6 @@ export function actionOf(commandId: string): string {
 
 /** True when `commandId` (optionally with authored CLI `family`) requires a coordinator seat, without loading the command catalogue. */
 export function isCoordinatorSeatCommandId(commandId: string, family?: string): boolean {
-  // The workflow family is coordinator-only as a whole; `workflow status` is its
-  // ONE declared leaf-readable action. see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
-  if (commandId === "workflow.status") return false;
   const dot = commandId.indexOf(".");
   const resolvedFamily = family ?? (dot === -1 ? commandId : commandId.slice(0, dot));
   return SEAT_FAMILIES.includes(resolvedFamily) || (SEAT_ACTIONS[resolvedFamily] ?? []).includes(actionOf(commandId));

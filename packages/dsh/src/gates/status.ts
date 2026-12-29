@@ -21,16 +21,16 @@ import { type Context } from '@deepseek-ai/cordis'
 import {
   probeCollaborationAuthority,
   readJson,
-  resolveWorkflowDir,
+  resolveRunsDir,
   WORKFLOW_SNAPSHOT_FILE,
 } from '@mstar-harness/engine/kernel'
-import { validateStatus, validateWorkflowSnapshot } from '@mstar-harness/engine/workflow'
+import { validateStatus, validateWorkflowSnapshot } from '@mstar-harness/engine/run'
+import { evaluateHostWriteGate, STORE_DIRECT_WRITE_CODE } from '@mstar-harness/engine/run'
 import { findingsCleanupGate } from '@mstar-harness/engine/collaboration'
 import type { GateResult, StatusV2Doc, ValidationResult } from '@mstar-harness/engine/kernel'
 import type { FsTarget, FsVersion, FsWriteIntent } from '@deepseek-ai/dsh-fs'
 import { STATUS_FILE, asRecord, formatViolation, runContentBlindIntentGate, HarnessResolver, actorAgentOf, resolveSeamHard } from './_shared.ts'
 import type { Config } from './_shared.ts'
-import { storeAuthorityRefusals } from './store-authority.ts'
 import type { DshHostAdapter } from './adapter.ts'
 const LOGGER_NAME = 'mstar/status-gate'
 /**
@@ -80,7 +80,7 @@ export type HarnessDocKind = 'status' | 'snapshot'
  * `{WORKFLOW_DIR}/<id>/snapshot.json` — one path component each).
  *
  * The snapshot rel is computed against the RESOLVED layout dir
- * (`resolveWorkflowDir` — a `.mstarc` `[config] workflow_dir` declaration
+ * (`resolveRunsDir` — a `.mstarc` `[config] runs_dir` declaration
  * wins, default `workflows` under the harness dir), so a custom layout
  * classifies at the same location the runtime writes; resolver failure
  * (never expected with the explicit harness dir) falls back to the default
@@ -101,13 +101,13 @@ export function harnessDocKindOfTarget(harnessDir: string, targetPath: string): 
   if (name !== STATUS_FILE && name !== WORKFLOW_SNAPSHOT_FILE) return null
   const rel = relative(harnessDir, resolved)
   if (name === STATUS_FILE && rel === STATUS_FILE) return 'status'
-  let workflowDir: string
+  let runsDir: string
   try {
-    workflowDir = resolveWorkflowDir(harnessDir, { harnessDir })
+    runsDir = resolveRunsDir(harnessDir, { harnessDir })
   } catch {
-    workflowDir = join(harnessDir, 'workflows')
+    runsDir = join(harnessDir, 'runs')
   }
-  if (name === WORKFLOW_SNAPSHOT_FILE && /^[^/]+\/snapshot\.json$/.test(relative(workflowDir, resolved))) return 'snapshot'
+  if (name === WORKFLOW_SNAPSHOT_FILE && /^[^/]+\/snapshot\.json$/.test(relative(runsDir, resolved))) return 'snapshot'
   return null
 }
 
@@ -121,7 +121,7 @@ export function harnessDocKindOfTarget(harnessDir: string, targetPath: string): 
  *
  * The fs-intent repair escape is unsound for this class: the violation says the
  * authority could not be READ, so the write that would "repair" it is a store
- * command (`mstar store init|upgrade`), never a write to the document —
+ * command (`mstar store upgrade`), never a write to the document —
  * every document write admissible under the escape is instead an evasion of the
  * very plan row the closure gate is asking about (dropping its
  * `metadata.findings_cleanup` mode while no authority can re-derive the
@@ -137,7 +137,7 @@ const CLEANUP_AUTHORITY_UNAVAILABLE_CODE = 'findings.cleanup-authority-unavailab
  * classes throw it:
  *
  * - the UNCONDITIONAL store-authority refusals:
- *   a hand write of `{HARNESS_DIR}/store.db` (`store.direct-write-refused`) or
+ *   a hand write of `{HARNESS_DIR}/collaboration.db` (`store.direct-write-refused`) or
  *   of a retired execution coordination document (`execution.direct-write-refused`
  *   / `store.authority-unavailable`) — an authority invariant, vetoed in BOTH
  *   enforcement modes;
@@ -175,7 +175,7 @@ export class StatusVetoError extends Error {
  * violation codes.
  *
  * ASYNC because the cleanup extension reads the issue authority
- * (`{HARNESS_DIR}/store.db`), the engine's async domain boundary.
+ * (`{HARNESS_DIR}/collaboration.db`), the engine's async domain boundary.
  * @param kind - the target's {@link HarnessDocKind} (matching engine validator).
  * @param harnessDir - the resolved `{HARNESS_DIR}`; required for the
  * snapshot kind's cleanup extension (it is the store context), otherwise
@@ -341,11 +341,8 @@ async function gateStatusIntent(
     if (harnessDir === null) return
     const kind = harnessDocKindOfTarget(harnessDir, target.displayPath)
     // see docs/specs/architecture/store-authority.md § Read/write refusal surface.
-    const authorityRefusals = await storeAuthorityRefusals({
-      resolvedHarnessDir: harnessDir,
-      directKind: kind,
-      rawPath: target.displayPath,
-    })
+    const decision = await evaluateHostWriteGate({ tool: 'write', targets: [{ path: target.displayPath }], harnessDir })
+    const authorityRefusals = decision.blocked ? decision.violations.filter((violation) => violation.code === STORE_DIRECT_WRITE_CODE) : []
     if (authorityRefusals.length > 0) {
       const hard = resolveSeamHard(harnessDir, config)
       ctx.logger(LOGGER_NAME).error(

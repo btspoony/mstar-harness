@@ -11,24 +11,17 @@ import { relative, resolve } from "node:path";
 import ts from "typescript5";
 import { getCommandDefinitions } from "../packages/commands/src/definitions";
 import { getStatusCommandDefinitions } from "../packages/commands/src/families/status";
-import { getPersistCommandDefinitions } from "../packages/commands/src/families/persist";
-import { getPlanCommandDefinitions } from "../packages/commands/src/families/plan";
-import { getExecutionEntryCommandDefinitions } from "../packages/commands/src/families/execution-entries";
-import { getSessionCommandDefinitions } from "../packages/commands/src/families/session";
-import { getExecutionLedgerCommandDefinitions } from "../packages/commands/src/families/execution-ledgers";
-import { getWorkflowCommandDefinitions } from "../packages/commands/src/families/workflow";
-import { getIterationCommandDefinitions } from "../packages/commands/src/families/iteration";
+import { getRunCommandDefinitions } from "../packages/commands/src/families/run";
+import { getPlanboardCommandDefinitions } from "../packages/commands/src/families/planboard";
 import { getIssueCommandDefinitions } from "../packages/commands/src/families/issue";
 import { getMilestoneCommandDefinitions } from "../packages/commands/src/families/milestone";
 import { getIssueSyncCommandDefinitions } from "../packages/commands/src/families/issue-sync";
 import { getStoreCommandDefinitions } from "../packages/commands/src/families/store";
-import { getSddCommandDefinitions } from "../packages/commands/src/families/sdd";
 import { getVerifyCommandDefinitions } from "../packages/commands/src/families/verify";
 import { getAuditCommandDefinitions } from "../packages/commands/src/families/audit";
 import { getValidationCommandDefinitions } from "../packages/commands/src/families/validation";
 import { getReviewCommandDefinitions } from "../packages/commands/src/families/review";
 import { getPrCommandDefinitions } from "../packages/commands/src/families/pr";
-import { getProcessCommandDefinitions } from "../packages/commands/src/families/process";
 import { getLocalCommandDefinitions } from "../packages/commands/src/families/local";
 import { getViewCommandDefinitions } from "../packages/commands/src/families/view";
 import { getReportCommandDefinitions } from "../packages/commands/src/families/report";
@@ -38,7 +31,7 @@ import { applyAllowlist, argvFailure, countViolations, exitCodeFor, formatStaleA
 export type HelpReachabilityFinding = RefusalFinding;
 
 export const CORE_WORKFLOW_FAMILIES: ReadonlySet<string> = new Set([
-  "plan", "workflow", "verify", "review", "iteration", "roles", "milestone", "issue", "sdd", "pr",
+  "run", "planboard", "verify", "review", "roles", "milestone", "issue", "pr", "worktree",
 ]);
 
 export interface OptionHelpCommandShape {
@@ -56,24 +49,17 @@ function coreCommandSources(): ReadonlyMap<string, string> {
   if (cachedCoreCommandSources !== undefined) return cachedCoreCommandSources;
   const sources: readonly [string, () => readonly { id: string }[]][] = [
     ["packages/commands/src/families/status.ts", getStatusCommandDefinitions],
-    ["packages/commands/src/families/persist.ts", getPersistCommandDefinitions],
-    ["packages/commands/src/families/plan.ts", getPlanCommandDefinitions],
-    ["packages/commands/src/families/execution-entries.ts", getExecutionEntryCommandDefinitions],
-    ["packages/commands/src/families/session.ts", getSessionCommandDefinitions],
-    ["packages/commands/src/families/iteration.ts", getIterationCommandDefinitions],
-    ["packages/commands/src/families/workflow.ts", getWorkflowCommandDefinitions],
+    ["packages/commands/src/families/run.ts", getRunCommandDefinitions],
+    ["packages/commands/src/families/planboard.ts", getPlanboardCommandDefinitions],
     ["packages/commands/src/families/issue.ts", getIssueCommandDefinitions],
     ["packages/commands/src/families/milestone.ts", getMilestoneCommandDefinitions],
     ["packages/commands/src/families/issue-sync.ts", getIssueSyncCommandDefinitions],
     ["packages/commands/src/families/store.ts", getStoreCommandDefinitions],
-    ["packages/commands/src/families/execution-ledgers.ts", getExecutionLedgerCommandDefinitions],
-    ["packages/commands/src/families/sdd.ts", getSddCommandDefinitions],
     ["packages/commands/src/families/verify.ts", getVerifyCommandDefinitions],
     ["packages/commands/src/families/audit.ts", getAuditCommandDefinitions],
     ["packages/commands/src/families/validation.ts", getValidationCommandDefinitions],
     ["packages/commands/src/families/review.ts", getReviewCommandDefinitions],
     ["packages/commands/src/families/pr.ts", getPrCommandDefinitions],
-    ["packages/commands/src/families/process.ts", getProcessCommandDefinitions],
     ["packages/commands/src/families/local.ts", getLocalCommandDefinitions],
     ["packages/commands/src/families/view.ts", getViewCommandDefinitions],
     ["packages/commands/src/families/report.ts", getReportCommandDefinitions],

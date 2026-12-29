@@ -6,7 +6,7 @@
  * see packages/dsh/tests/system-prompt.spec.ts
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { resolveRepoEnforcement } from '@mstar-harness/engine/workflow'
+import { resolveRepoEnforcement } from '@mstar-harness/engine/run'
 import type { EnforcementFlag } from '@mstar-harness/engine/kernel'
 import type { MstarEngineStatusPayload } from '../types.ts'
 import { catalogCacheKey, DEFAULT_CATALOG_TTL_MS, buildCatalogPayload, buildCatalogPayloadWithStore, gateSegment, plansSegment, selectionHintFor } from './catalog.ts'

@@ -7,14 +7,14 @@ import {
   assignmentHeaderRegion,
   parseAssignmentFieldsFromFrontmatter,
   readAssignmentSource,
-} from '@mstar-harness/engine/workflow'
+} from '@mstar-harness/engine/run'
 import {
   appendDshLedgerRow,
   appendDshWorkflowEvent,
   readDshLedgerWindow,
-} from '@mstar-harness/engine/workflow'
+} from './file-state.ts'
 import type { DshSelectedGeneration, FrontmatterEntry } from '@mstar-harness/engine/kernel'
-import type { AssignmentSourceResult } from '@mstar-harness/engine/workflow'
+import type { AssignmentSourceResult } from '@mstar-harness/engine/run'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { AgentFlowContinuationEventView, AgentFlowEventView, AgentFlowSummaryRow, AgentFlowView } from '../types.ts'
 

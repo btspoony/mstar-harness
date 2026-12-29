@@ -2,7 +2,7 @@
 // Engine-backed Gate 1 for the ZCode host: blocks hard-enforced writes to the
 // two v3 harness coordination documents (root status.json, workflow
 // snapshots) through the shared `evaluateHostWriteGate` from
-// `@mstar-harness/engine/workflow`, inlined into this file at build (see
+// `@mstar-harness/engine/run`, inlined into this file at build (see
 // scripts/build-zcode-hooks.ts).
 //
 // Authority paths (issue-governance cutover G4b) are decided
@@ -64,10 +64,7 @@ import {
   resolveGitToplevel,
 } from "./_shared";
 import {
-  EXECUTION_DIRECT_WRITE_CODE,
   MAX_STATUS_CONTENT_LENGTH,
-  PRE_ACTIVATION_CODES,
-  STORE_AUTHORITY_UNAVAILABLE_CODE,
   STORE_DIRECT_WRITE_CODE,
   SymlinkResolutionError,
   caseFoldedDocKind,
@@ -79,10 +76,8 @@ import {
   validateLockedPathsManifestObject,
   validateStatusWriteDoc,
   violationLine,
-  type ExecutionWriteRoute,
   type HostWriteGateDecision,
-} from "@mstar-harness/engine/workflow";
-import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
+} from "@mstar-harness/engine/run";
 import type { ValidationResult } from "@mstar-harness/engine/kernel";
 import { emitHookStatus } from "./rex-status.mjs";
 
@@ -113,8 +108,6 @@ const CASE_INSENSITIVE_FS = process.platform === "darwin" || process.platform ==
  * see docs/specs/architecture/store-authority.md */
 const AUTHORITY_DECISION_CODES = new Set([
   STORE_DIRECT_WRITE_CODE,
-  EXECUTION_DIRECT_WRITE_CODE,
-  STORE_AUTHORITY_UNAVAILABLE_CODE,
   "write.symlink-resolution-refused",
 ]);
 
@@ -144,26 +137,6 @@ function storeDirectWriteRefusal(targetPath: string): ValidationResult {
       "is refused (the schema and its WAL are managed in-process). Schema changes go through `mstar store " +
       "init|upgrade`, workflow/plan state through the public `mstar` verbs",
   );
-}
-
-/**
- * §5 (plan S4): resolve the control harness's execution authority before
- * allowing a coordination-document write. The write is vetoed only while the
- * authority is ACTIVE; a pre-activation harness (`store.not-initialized`,
- * `store.not-active`) keeps the compass-governed document lint
- * (`PRE_ACTIVATION_CODES`). Any other refusal leaves the authority state
- * UNKNOWN and fails closed; no file-route fallback is supported.
- */
-async function readExecutionWriteRoute(harnessDir: string): Promise<ExecutionWriteRoute> {
-  try {
-    await resolveExecutionReadRoute({ harnessDir });
-    return { kind: "active" };
-  } catch (error) {
-    const refusal = refusalOf(error);
-    return PRE_ACTIVATION_CODES.includes(refusal.code)
-      ? { kind: "pre-activation" }
-      : { kind: "unavailable", ...refusal };
-  }
 }
 
 function blockAuthorityWrite(
@@ -837,13 +810,10 @@ try {
     const rawContent = typeof tool.content === "string" ? tool.content : undefined;
     const content = rawContent ?? (requestedDoc === null ? undefined : reconstructEditContent(tool, targetPath));
 
-    const decision = await evaluateHostWriteGate(
-      {
-        tool: toolName === "Write" ? "write" : "edit",
-        targets: [{ path: targetPath, content }],
-      },
-      { resolveExecutionWriteRoute: readExecutionWriteRoute },
-    );
+    const decision = await evaluateHostWriteGate({
+      tool: toolName === "Write" ? "write" : "edit",
+      targets: [{ path: targetPath, content }],
+    });
 
     if (decision.blocked) {
       // The document validator stays textual on this host: an alias whose own

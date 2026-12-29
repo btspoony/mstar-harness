@@ -49,7 +49,7 @@ import {
   resolveScaffoldDirs,
   resolveSpecsDir,
   trackedDirCandidates,
-  resolveWorkflowDir,
+  resolveRunsDir,
   reviewRunDirName,
   validateGitignore,
 } from "../src/kernel/path.js";
@@ -57,12 +57,10 @@ import type { ReviewRunLevel } from "../src/kernel/path.js";
 import { readJson } from "../src/kernel/core.js";
 import { analyzeEngineDeps } from "../../../scripts/lint-engine-deps.js";
 import { HarnessLayoutKeyRetiredError, parseMstarc } from "../src/kernel/mstarc.js";
-import { initializeStore } from "../src/kernel/store-db.js";
 import { resolveProcessHarnessDir } from "../src/kernel/path.js";
 import { scaffoldHarness } from "../src/application/scaffold.js";
 import {
   resolveProcessHarnessDir as resolveKernelProcessHarnessDir,
-  storeDbPath as kernelStoreDbPath,
 } from "../src/kernel/path.js";
 import {
   ISSUE_KINDS,
@@ -490,38 +488,38 @@ describe("resolveXDir — `.mstarc` [config] sub-directory keys (plan-convention
   });
 });
 
-describe("resolveWorkflowDir / resolveNotesDir (v3 workflow lifecycle layout and dated notes)", () => {
+describe("resolveRunsDir / resolveNotesDir (v3 workflow lifecycle layout and dated notes)", () => {
   test("default composition: {HARNESS_DIR}/workflows and {HARNESS_DIR}/notes without creating it", () => {
     withRoot("path-wf-default-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
-      expect(resolveWorkflowDir(root)).toBe(join(root, ".mstar", "workflows"));
+      expect(resolveRunsDir(root)).toBe(join(root, ".mstar", "runs"));
       expect(resolveNotesDir(root)).toBe(join(root, ".mstar", "notes"));
       expect(existsSync(join(root, ".mstar", "notes"))).toBe(false);
     });
   });
 
-  test("workflow_dir / notes_dir overrides from a repo-root .mstarc, resolved against the config dir", () => {
+  test("runs_dir / notes_dir overrides from a repo-root .mstarc, resolved against the config dir", () => {
     withRoot("path-wf-rc-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
       writeFileSync(
         join(root, ".mstarc"),
-        "[config]\nworkflow_dir=process/workflows\nnotes_dir=runtime/notes\n",
+        "[config]\nruns_dir=process/workflows\nnotes_dir=runtime/notes\n",
       );
-      expect(resolveWorkflowDir(root)).toBe(join(root, "process", "workflows"));
+      expect(resolveRunsDir(root)).toBe(join(root, "process", "workflows"));
       expect(resolveNotesDir(root)).toBe(join(root, "runtime", "notes"));
       expect(existsSync(join(root, "runtime"))).toBe(false);
     });
   });
 
-  test("an absolute workflow_dir declaration is used as-is", () => {
+  test("an absolute runs_dir declaration is used as-is", () => {
     withRoot("path-wf-abs-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
       const custom = join(root, "absolute-workflows");
-      writeFileSync(join(root, ".mstarc"), `[config]\nworkflow_dir=${custom}\n`);
-      expect(resolveWorkflowDir(root)).toBe(custom);
+      writeFileSync(join(root, ".mstarc"), `[config]\nruns_dir=${custom}\n`);
+      expect(resolveRunsDir(root)).toBe(custom);
     });
   });
 
@@ -529,8 +527,8 @@ describe("resolveWorkflowDir / resolveNotesDir (v3 workflow lifecycle layout and
     withRoot("path-wf-inner-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
-      writeFileSync(join(root, ".mstar", ".mstarc"), "[config]\nworkflow_dir=inner-wf\nnotes_dir=inner-notes\n");
-      expect(resolveWorkflowDir(root)).toBe(join(root, ".mstar", "inner-wf"));
+      writeFileSync(join(root, ".mstar", ".mstarc"), "[config]\nruns_dir=inner-wf\nnotes_dir=inner-notes\n");
+      expect(resolveRunsDir(root)).toBe(join(root, ".mstar", "inner-wf"));
       expect(resolveNotesDir(root)).toBe(join(root, ".mstar", "inner-notes"));
     });
   });
@@ -538,11 +536,11 @@ describe("resolveWorkflowDir / resolveNotesDir (v3 workflow lifecycle layout and
   test("a .mstarc above the repo root is never adopted", () => {
     withRoot("path-wf-above-", (root) => {
       mkdirSync(join(root, "proj", ".mstar"), { recursive: true });
-      writeFileSync(join(root, ".mstarc"), "[config]\nworkflow_dir=outer-wf\n");
+      writeFileSync(join(root, ".mstarc"), "[config]\nruns_dir=outer-wf\n");
       // why: The override walk stops at the harness dir's parent, so the
       // outer config does not apply.
-      expect(resolveWorkflowDir(join(root, "proj"), { harnessDir: join(root, "proj", ".mstar") })).toBe(
-        join(root, "proj", ".mstar", "workflows"),
+      expect(resolveRunsDir(join(root, "proj"), { harnessDir: join(root, "proj", ".mstar") })).toBe(
+        join(root, "proj", ".mstar", "runs"),
       );
     });
   });
@@ -550,13 +548,13 @@ describe("resolveWorkflowDir / resolveNotesDir (v3 workflow lifecycle layout and
   test("opts.harnessDir assertion: overrides resolve against the config", () => {
     withRoot("path-wf-opt-", (root) => {
       mkdirSync(join(root, "custom-harness"), { recursive: true });
-      writeFileSync(join(root, ".mstarc"), "[config]\nworkflow_dir=runtime/wf\nnotes_dir=store/notes\n");
+      writeFileSync(join(root, ".mstarc"), "[config]\nruns_dir=runtime/wf\nnotes_dir=store/notes\n");
       const opts = { harnessDir: join(root, "custom-harness") };
-      expect(resolveWorkflowDir(root, opts)).toBe(join(root, "runtime", "wf"));
+      expect(resolveRunsDir(root, opts)).toBe(join(root, "runtime", "wf"));
       expect(resolveNotesDir(root, opts)).toBe(join(root, "store", "notes"));
       // why: No declaration: defaults compose under the asserted harness dir.
       writeFileSync(join(root, ".mstarc"), "[config]\n");
-      expect(resolveWorkflowDir(root, opts)).toBe(join(root, "custom-harness", "workflows"));
+      expect(resolveRunsDir(root, opts)).toBe(join(root, "custom-harness", "runs"));
       expect(resolveNotesDir(root, opts)).toBe(join(root, "custom-harness", "notes"));
     });
   });
@@ -565,13 +563,13 @@ describe("resolveWorkflowDir / resolveNotesDir (v3 workflow lifecycle layout and
     withRoot("path-wf-env-", (root) => {
       gitInit(root);
       mkdirSync(join(root, ".mstar"), { recursive: true });
-      writeFileSync(join(root, ".mstarc"), "[config]\nworkflow_dir=runtime/wf\nnotes_dir=store/notes\n");
+      writeFileSync(join(root, ".mstarc"), "[config]\nruns_dir=runtime/wf\nnotes_dir=store/notes\n");
       withEnv(join(root, "custom-harness"), () => {
         // why: The env pin must not redirect the fixed root.
-        expect(resolveWorkflowDir(root)).toBe(join(root, "runtime", "wf"));
+        expect(resolveRunsDir(root)).toBe(join(root, "runtime", "wf"));
         expect(resolveNotesDir(root)).toBe(join(root, "store", "notes"));
         writeFileSync(join(root, ".mstarc"), "[config]\n");
-        expect(resolveWorkflowDir(root)).toBe(join(root, ".mstar", "workflows"));
+        expect(resolveRunsDir(root)).toBe(join(root, ".mstar", "runs"));
         expect(resolveNotesDir(root)).toBe(join(root, ".mstar", "notes"));
       });
     });
@@ -579,7 +577,7 @@ describe("resolveWorkflowDir / resolveNotesDir (v3 workflow lifecycle layout and
   test("no harness dir → throws (fail closed, no silent default)", () => {
     withRoot("path-wf-none-", (root) => {
       gitInit(root);
-      expect(() => resolveWorkflowDir(root)).toThrow(/harness dir not found/);
+      expect(() => resolveRunsDir(root)).toThrow(/harness dir not found/);
       expect(() => resolveNotesDir(root)).toThrow(/harness dir not found/);
     });
   });
@@ -1112,28 +1110,6 @@ describe("scaffoldHarness", () => {
       for (const dir of ["knowledge", "specs", "adr"]) {
         expect(existsSync(join(root, ".agents", dir))).toBe(true);
       }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("a fresh scaffold stores at {harness}/store.db, not the `plans/` child (I-000270)", async () => {
-    const root = tmpRoot("path-scaffold-store-path-");
-    try {
-      gitInit(root);
-      const scaffolded = await scaffoldHarness(root);
-      // Canonical form: discovery shells `git` (readMainWorktree), which
-      // returns the real path, so the literal tmpdir path would not compare.
-      const harnessDir = realpathSync(scaffolded);
-      const discovered = resolveProcessHarnessDir(root);
-      expect(discovered).toBe(harnessDir);
-      expect(existsSync(join(harnessDir, "plans"))).toBe(true);
-
-      // The store init the commands perform, against that resolved root.
-      const initialized = await initializeStore({ harnessDir: discovered! });
-      initialized.close();
-      expect(existsSync(join(harnessDir, "store.db"))).toBe(true);
-      expect(existsSync(join(harnessDir, "plans", "store.db"))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1819,10 +1795,10 @@ describe("resolveAssignmentDir (assignment homes — compass D6/D14)", () => {
     });
   });
 
-  test("workflowId only composes `{WORKFLOW_DIR}/<id>/assignments`", () => {
+  test("runId only composes `{RUNS_DIR}/<id>/assignments`", () => {
     withHarness(({ harnessDir }) => {
-      expect(resolveAssignmentDir({ harnessDir, workflowId: "wf-1" })).toBe(
-        join(resolve(harnessDir), "workflows", "wf-1", "assignments"),
+      expect(resolveAssignmentDir({ harnessDir, runId: "wf-1" })).toBe(
+        join(resolve(harnessDir), "runs", "wf-1", "assignments"),
       );
     });
   });
@@ -1833,12 +1809,12 @@ describe("resolveAssignmentDir (assignment homes — compass D6/D14)", () => {
     });
   });
 
-  test("plan wins over iteration, iteration over workflow", () => {
+  test("plan wins over iteration, iteration over run", () => {
     withHarness(({ harnessDir }) => {
-      expect(resolveAssignmentDir({ harnessDir, planId: "p", iterationId: "i", workflowId: "w" })).toBe(
+      expect(resolveAssignmentDir({ harnessDir, planId: "p", iterationId: "i", runId: "w" })).toBe(
         join(resolveSddDir(harnessDir, "p"), "assignments"),
       );
-      expect(resolveAssignmentDir({ harnessDir, iterationId: "i", workflowId: "w" })).toBe(
+      expect(resolveAssignmentDir({ harnessDir, iterationId: "i", runId: "w" })).toBe(
         join(resolveIterationDir(harnessDir), "i", "assignments"),
       );
     });
@@ -1849,8 +1825,8 @@ describe("resolveAssignmentDir (assignment homes — compass D6/D14)", () => {
       const root = resolve(harnessDir, "..");
       expect(resolveAssignmentDir({ harnessDir, planId: "plan-a" })).toBe(join(root, "moved-sdd", "plan-a", "assignments"));
       expect(resolveAssignmentDir({ harnessDir, iterationId: "iter-1" })).toBe(join(root, "moved-iter", "iter-1", "assignments"));
-      expect(resolveAssignmentDir({ harnessDir, workflowId: "wf-1" })).toBe(join(root, "moved-wf", "wf-1", "assignments"));
-    }, "[config]\nsdd_dir=moved-sdd\niteration_dir=moved-iter\nworkflow_dir=moved-wf\n");
+      expect(resolveAssignmentDir({ harnessDir, runId: "wf-1" })).toBe(join(root, "moved-runs", "wf-1", "assignments"));
+    }, "[config]\nsdd_dir=moved-sdd\niteration_dir=moved-iter\nruns_dir=moved-runs\n");
   });
 
   test("identity ids are traversal-guarded", () => {
@@ -1867,8 +1843,8 @@ describe("resolveAssignmentDir (assignment homes — compass D6/D14)", () => {
   test("iteration and workflow base collisions with the flat home are rejected", () => {
     withHarness(({ harnessDir }) => {
       expect(() => resolveAssignmentDir({ harnessDir, iterationId: ".mstar" })).toThrow(/alias the read-only flat source/);
-      expect(() => resolveAssignmentDir({ harnessDir, workflowId: ".mstar" })).toThrow(/alias the read-only flat source/);
-    }, "[config]\niteration_dir=.\nworkflow_dir=.\n");
+      expect(() => resolveAssignmentDir({ harnessDir, runId: ".mstar" })).toThrow(/alias the read-only flat source/);
+    }, "[config]\niteration_dir=.\nruns_dir=.\n");
   });
 
   test("a valid external override still resolves", () => {
@@ -1889,7 +1865,7 @@ describe("assignmentSourceHomes (compass D14)", () => {
       expect(assignmentSourceHomes(harnessDir)).toEqual([
         { name: "sdd", root: join(resolve(harnessDir), "sdd"), write: true },
         { name: "iteration", root: join(resolve(harnessDir), "iterations"), write: true },
-        { name: "workflow", root: join(resolve(harnessDir), "workflows"), write: true },
+        { name: "run", root: join(resolve(harnessDir), "runs"), write: true },
         { name: "harness", root: join(resolve(harnessDir), "assignments"), write: false },
       ]);
     });
@@ -1899,11 +1875,11 @@ describe("assignmentSourceHomes (compass D14)", () => {
     withRoot("path-assign-homes-", (root) => {
       const harnessDir = join(root, ".mstar");
       mkdirSync(harnessDir, { recursive: true });
-      writeFileSync(join(root, ".mstarc"), "[config]\nsdd_dir=moved-sdd\niteration_dir=moved-iter\nworkflow_dir=moved-wf\n");
+      writeFileSync(join(root, ".mstarc"), "[config]\nsdd_dir=moved-sdd\niteration_dir=moved-iter\nruns_dir=moved-runs\n");
       expect(assignmentSourceHomes(harnessDir)).toEqual([
         { name: "sdd", root: join(root, "moved-sdd"), write: true },
         { name: "iteration", root: join(root, "moved-iter"), write: true },
-        { name: "workflow", root: join(root, "moved-wf"), write: true },
+        { name: "run", root: join(root, "moved-runs"), write: true },
         { name: "harness", root: join(resolve(harnessDir), "assignments"), write: false },
       ]);
     });
@@ -1915,14 +1891,14 @@ describe("assignmentSourceHomes (compass D14)", () => {
       mkdirSync(harnessDir, { recursive: true });
       const homes = assignmentSourceHomes(harnessDir);
       expect(homes[1]!.root).toBe(resolveIterationDir(harnessDir));
-      expect(homes[2]!.root).toBe(resolveWorkflowDir(harnessDir, { harnessDir }));
+      expect(homes[2]!.root).toBe(resolveRunsDir(harnessDir, { harnessDir }));
       expect(homes[0]!.root).toBe(join(resolve(harnessDir), "sdd"));
     });
   });
 });
 
 describe("kernel/path, kernel/contracts, and kernel boundary invariants", () => {
-  test("kernel/path resolveProcessHarnessDir resolves main worktree from linked worktree and storeDbPath resolves store.db", () => {
+  test("kernel/path resolveProcessHarnessDir resolves main worktree from linked worktree", () => {
     withRoot("kernel-path-proc-", (base) => {
       const repo = join(base, "repo");
       const wt = join(base, "wt");
@@ -1931,8 +1907,6 @@ describe("kernel/path, kernel/contracts, and kernel boundary invariants", () => 
       git(["worktree", "add", "-b", "wt-branch", wt], repo);
 
       expect(resolveKernelProcessHarnessDir(wt)).toBe(join(repo, ".mstar"));
-      expect(kernelStoreDbPath({ harnessDir: join(repo, ".mstar") })).toBe(join(repo, ".mstar", "store.db"));
-      expect(() => kernelStoreDbPath({ harnessDir: "" })).toThrow(StoreError);
     });
   });
 

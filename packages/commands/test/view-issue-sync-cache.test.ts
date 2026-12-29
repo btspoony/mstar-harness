@@ -8,7 +8,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "b
 import { readDashboardView, listIssues } from "@mstar-harness/engine/application";
 import {
   initializeCollaborationStore,
-  initializeStore,
   resolveCollaborationLocation,
   withCollaborationWrite,
   writeCollaborationBinding,
@@ -70,8 +69,6 @@ async function workspace(name: string): Promise<{ harnessDir: string; repoRoot: 
   const harnessDir = join(dir, ".mstar");
   mkdirSync(harnessDir, { recursive: true });
   const context: StoreContext = { harnessDir };
-  const handle = await initializeStore(context);
-  handle.close();
   await initializeCollaborationStore(resolveCollaborationLocation(context));
   activateCollaboration(context);
   await withCollaborationWrite(context, ({ db }) => {

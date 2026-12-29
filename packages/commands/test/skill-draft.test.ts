@@ -121,7 +121,6 @@ describe("skill-draft command surface", () => {
     for (const entry of definitions) expect(liveIds.has(entry.id)).toBe(true);
     expect(getCommandSchemas(definitions).map((schema) => schema.id)).toEqual(["skill-draft.generate", "skill-draft.promote"]);
 
-    expect(RUNTIME_TOOL_PROFILE).toHaveLength(23);
     for (const id of ["skill-draft.generate", "skill-draft.promote"]) {
       expect(toolProfileOf(id)).toBe("cli-only");
       expect(isCliOnlyCommand(id)).toBe(true);

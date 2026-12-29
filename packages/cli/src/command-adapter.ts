@@ -1,6 +1,6 @@
 import { constants } from "node:os";
 import { Command, CommanderError } from "commander";
-import { refusalEnvelope, safeReceivedValue, admitCommandInput, isCoordinatorSeatCommandId, owningSkillFor, payloadComposedSchema, commandFamiliesFor, commandFamilyLoaders, loadAllCommandDefinitions, type RefusalDiagnostic } from "@mstar-harness/commands/lazy";
+import { refusalEnvelope, safeReceivedValue, admitCommandInput, owningSkillFor, payloadComposedSchema, commandFamiliesFor, commandFamilyLoaders, loadAllCommandDefinitions, type RefusalDiagnostic } from "@mstar-harness/commands/lazy";
 import {
   getCommandSchemas,
   spawnProcess,
@@ -19,14 +19,6 @@ import { detectInstalledPluginVersion } from "./plugin-version-alignment";
 import { cliStatusForEnvelope, emitRexStatus } from "./rex-status";
 import type { Scope, Target } from "./types";
 
-// see packages/commands/src/lazy.ts (commandFamilyLoaders) — the workflow domain
-// loads on the first canonical session reference. A load failure is a real error
-// and must reach the caller; it is never read as a malformed reference.
-let workflowDecoderLoad: Promise<typeof import("@mstar-harness/engine/workflow")> | undefined;
-function loadWorkflowDecoder(): Promise<typeof import("@mstar-harness/engine/workflow")> {
-  workflowDecoderLoad ??= import("@mstar-harness/engine/workflow");
-  return workflowDecoderLoad;
-}
 
 export function usageEnvelope(command: string, message: string, details?: Record<string, unknown>, recovery?: string): CommandEnvelope {
   const diagnostics = Array.isArray(details?.diagnostics) ? details.diagnostics as Array<Record<string, unknown> & { path?: string; code: string; message: string; helpRoute?: string }> : [];
@@ -757,90 +749,6 @@ export function resolveCliSessionIdentity(
     : leafSeat;
 }
 
-/**
- * The scope-consistency check the adapter can make without restating a family's
- * role/plan grammar: a launcher-minted identity declares the workflow, role and
- * plan it addresses, and a command that consumes that identity may only address
- * the scope it declares. The addressed scope is derived from the request the
- * same way the families do — a canonical session reference carries it, else the
- * selected command's own seat plus the explicit workflow/plan selectors do — and
- * a mismatch is refused here, before the command runs, so a minted identity never
- * silently authorizes a scope it does not declare. Identity stays attribution:
- * this proves the request is the one the launch declares, not that the caller
- * owns anything.
- */
-export async function mintedIdentityScopeProblem(
-  identity: ExecutionIdentity | undefined,
-  input: Record<string, unknown>,
-  commandId: string,
-): Promise<string | undefined> {
-  if (identity === undefined) return undefined;
-  const planSparseRoute = commandId.startsWith("plan.") &&
-    commandId !== "plan.status" &&
-    input.sessionRef === undefined && input.expect === undefined;
-  if (planSparseRoute) {
-    const workflowMismatch = typeof input.workflow === "string" && input.workflow !== identity.workflowId;
-    if (workflowMismatch) {
-      return `the launched identity addresses ${describeMintedScope(identity)}; this sparse plan request selects a different workflow`;
-    }
-    return undefined;
-  }
-  const addressed = await addressedMintedScope(input, commandId, identity);
-  if (addressed === undefined) return undefined;
-  const mismatched = addressed.workflowId !== identity.workflowId ||
-    (addressed.role !== undefined && addressed.role !== identity.role);
-  if (!mismatched) return undefined;
-  return `the launched identity addresses ${describeMintedScope(identity)}; this invocation addresses ${describeMintedScope(addressed)}`;
-}
-
-/** The scope one invocation addresses, derived exactly as its family would.
- * see packages/cli/test/command-adapter.test.ts */
-async function addressedMintedScope(
-  input: Record<string, unknown>,
-  commandId: string,
-  identity?: ExecutionIdentity,
-): Promise<{ workflowId: string; role?: "coordinator" } | undefined> {
-  // A canonical session reference is itself an ACTIVE transport and carries the
-  // whole addressed scope.
-  // see packages/cli/test/command-adapter.test.ts
-  for (const key of ["sessionRef", "resumeRef"]) {
-    const wire = input[key];
-    if (typeof wire !== "string" || wire === "") continue;
-    const { decodeExecutionSessionRef } = await loadWorkflowDecoder();
-    try {
-      return { workflowId: decodeExecutionSessionRef(wire).workflowId };
-    } catch {
-      // A malformed reference is the family's own typed refusal; the scope gate
-      // never pre-empts it or guesses a scope from a broken one.
-      // see packages/cli/test/command-adapter.test.ts
-      return undefined;
-    }
-  }
-  // ACTIVE consumption includes sparse own-binding workflow operations. These
-  // commands derive their session/token from the selected coordinator seat;
-  // missing --expect must not bypass the minted identity's scope check.
-  // see packages/commands/src/coordinator-seat.ts (isCoordinatorSeatCommandId) — avoid loading the full command catalogue on the CLI verify path.
-  const sparseCoordinatorRoute = commandId !== "plan.run" && commandId !== "iteration.run" && commandId !== "workflow.resume" &&
-    isCoordinatorSeatCommandId(commandId);
-  // `workflow resume` is the coordinator bind on its command id alone; its published
-  // shape is `--workflow`, so the scope gate reads that selector directly.
-  // see packages/commands/src/families/execution-entries.ts (the resume bind arm)
-  const bindRoute = commandId === "workflow.resume";
-  if (!bindRoute && typeof input.expect !== "string" && !sparseCoordinatorRoute) return undefined;
-  const workflowId = typeof input.workflow === "string" && input.workflow.trim() !== ""
-    ? input.workflow
-    : sparseCoordinatorRoute ? identity?.workflowId : undefined;
-  if (workflowId === undefined) return undefined;
-  // Every plan/workflow ACTIVE route addresses the workflow's coordinator seat:
-  // the removed scoped-PM seat had no other seat to state.
-  // see packages/cli/test/command-adapter.test.ts
-  return { workflowId, role: "coordinator" };
-}
-
-function describeMintedScope(scope: { workflowId: string; role?: "coordinator" }): string {
-  return scope.role === undefined ? `workflow ${scope.workflowId}` : `workflow ${scope.workflowId} as coordinator`;
-}
-
 function ensureCommand(program: Command, pathParts: readonly string[]): Command {
   let current = program;
   for (const part of pathParts) {
@@ -1090,14 +998,6 @@ export function registerCliCommands(
               return;
             }
             throw error;
-          }
-          const minted = sessionIdentity.executionIdentity;
-          const scopeProblem = await mintedIdentityScopeProblem(minted, collected, definition.id);
-          if (scopeProblem !== undefined && minted !== undefined) {
-            writeCliEnvelope(definition.id, usageEnvelope(definition.id, scopeProblem, {
-              identity: { code: "command.identity-scope-mismatch", workflow: minted.workflowId },
-            }), definition.effects);
-            return;
           }
         }
         // see packages/commands/src/admission.ts (admitCommandInput): the same

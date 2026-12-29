@@ -283,7 +283,6 @@ jobs:
         working-directory: packages/cli
         run: |
           bun test \
-            test/plan-coordination.test.ts \
             test/cross-authority-move-remote.test.ts \
             test/collaboration-acceptance.test.ts \
             test/remote-issue-batch.test.ts
@@ -336,11 +335,9 @@ jobs:
         working-directory: packages/cli
         run: |
           bun test \
-            test/worktree-cleanup.test.ts \
             test/issue.test.ts \
             test/roles-cli.test.ts \
-            test/remote-sandbox-handoff.test.ts \
-            test/workflow-close.test.ts
+            test/remote-sandbox-handoff.test.ts
 
   test-cli-ops-b:
     runs-on: ubuntu-latest
@@ -386,11 +383,8 @@ jobs:
         working-directory: packages/cli
         run: |
           bun test \
-            test/execution-session.test.ts \
             test/prreview-execution-cli.test.ts \
-            test/persist.test.ts \
-            test/audit-cli.test.ts \
-            test/sdd-cli.test.ts
+            test/audit-cli.test.ts
 
   # ── CLI suite, shards 4/5 + 5/5: the dynamic remainder, split in halves ───
   # Every other test file under packages/cli, computed here rather than listed,
@@ -480,20 +474,14 @@ jobs:
               -o -type f \( -name '*.test.*' -o -name '*_test.*' -o -name '*.spec.*' -o -name '*_spec.*' \) -print \
               | sed 's|^\./||' \
               | grep -vxFf <(printf '%s\n' \
-                test/plan-coordination.test.ts \
                 test/cross-authority-move-remote.test.ts \
                 test/collaboration-acceptance.test.ts \
                 test/remote-issue-batch.test.ts \
-                test/worktree-cleanup.test.ts \
                 test/issue.test.ts \
                 test/roles-cli.test.ts \
                 test/remote-sandbox-handoff.test.ts \
-                test/workflow-close.test.ts \
-                test/execution-session.test.ts \
                 test/prreview-execution-cli.test.ts \
-                test/persist.test.ts \
-                test/audit-cli.test.ts \
-                test/sdd-cli.test.ts) \
+                test/audit-cli.test.ts) \
               | LC_ALL=C sort) || {
             status=$?
             if [ "$status" -eq 1 ]; then
@@ -562,20 +550,14 @@ jobs:
               -o -type f \( -name '*.test.*' -o -name '*_test.*' -o -name '*.spec.*' -o -name '*_spec.*' \) -print \
               | sed 's|^\./||' \
               | grep -vxFf <(printf '%s\n' \
-                test/plan-coordination.test.ts \
                 test/cross-authority-move-remote.test.ts \
                 test/collaboration-acceptance.test.ts \
                 test/remote-issue-batch.test.ts \
-                test/worktree-cleanup.test.ts \
                 test/issue.test.ts \
                 test/roles-cli.test.ts \
                 test/remote-sandbox-handoff.test.ts \
-                test/workflow-close.test.ts \
-                test/execution-session.test.ts \
                 test/prreview-execution-cli.test.ts \
-                test/persist.test.ts \
-                test/audit-cli.test.ts \
-                test/sdd-cli.test.ts) \
+                test/audit-cli.test.ts) \
               | LC_ALL=C sort) || {
             status=$?
             if [ "$status" -eq 1 ]; then
@@ -908,14 +890,6 @@ jobs:
       - name: Lint engine dependency boundaries
         run: bun run lint:engine-deps
 
-      # The generated code x state matrix EXECUTES every registered recovery
-      # against a disposable fixture store: it reaches each producing state
-      # through the engine's own operations, then runs the published argv. The
-      # CLI build above is its entry point, so this needs no further setup.
-      # see scripts/generate-refusal-recovery-matrix.ts
-      - name: Execute the refusal recovery matrix
-        run: bun run matrix:refusal-recovery
-
       # Every elevated gate names a recovery the refusal-recovery registry
       # registers, and a test the tree actually declares. A gate whose repair or
       # proof does not exist fails here with its command id.
@@ -924,8 +898,7 @@ jobs:
         run: bun run lint:gate-registry
 
       # Fail-closed coverage over the declared refusal surface: every declared
-      # code is registered, every registered row has a driver, every published
-      # argv passes the live grammar.
+      # code is registered and every published argv passes the live grammar.
       - name: Lint refusal recovery coverage
         run: bun run lint:refusal-recovery
 

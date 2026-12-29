@@ -7,8 +7,6 @@
 const FAMILY_OWNING_SKILL: Readonly<Record<string, string>> = {
   artifact: "mstar-artifacts",
   "skill-draft": "mstar-skill-authoring",
-  persist: "mstar-artifacts",
-  workflow: "mstar-artifacts",
   issue: "mstar-collaboration",
   // why: The mirror procedure (host Linear tools driven by these three local verbs)
   // is owned by the skill that documents it, not by the issue store.
@@ -16,7 +14,6 @@ const FAMILY_OWNING_SKILL: Readonly<Record<string, string>> = {
   milestone: "mstar-collaboration",
   store: "mstar-conventions",
   "store.collaboration.remote": "mstar-collaboration",
-  sdd: "mstar-sdd",
   run: "mstar-iteration",
   planboard: "mstar-collaboration",
   verify: "mstar-verification",
@@ -33,29 +30,11 @@ const FAMILY_OWNING_SKILL: Readonly<Record<string, string>> = {
 
 /** Command overrides where one command visibly belongs to one skill inside a multi-owner family. */
 const COMMAND_OWNING_SKILL: Readonly<Record<string, string>> = {
-  "plan.run": "mstar-artifacts",
-  "plan.status": "mstar-artifacts",
-  "plan.done": "mstar-artifacts",
-  "plan.prepare": "mstar-artifacts",
-  "plan.progress": "mstar-sdd",
-  "plan.issue-add": "mstar-collaboration",
-  "plan.issue-close": "mstar-collaboration",
-  "iteration.run": "mstar-iteration",
-  "iteration.status": "mstar-iteration",
-  "iteration.next": "mstar-iteration",
-  "iteration.push-check": "mstar-iteration",
-  "status.validate": "mstar-artifacts",
   "status.snapshot": "mstar-artifacts",
-  "plan.findings-cleanup": "mstar-artifacts",
   "issue.tech-debt": "mstar-collaboration",
-  "iteration.planboard": "mstar-iteration",
-  "session.origin": "mstar-harness-core",
   "review.cleanup": "mstar-audit",
   "harness.report": "mstar-use-cli",
   "worktree.verify": "mstar-branch-worktree",
-  "session.run": "mstar-iteration",
-  "worktree.cleanup": "mstar-branch-worktree",
-  "worktree.register": "mstar-branch-worktree",
   "store.collaboration.migrate-export": "mstar-collaboration",
   "store.collaboration.bind": "mstar-collaboration",
   "store.collaboration.show": "mstar-collaboration",

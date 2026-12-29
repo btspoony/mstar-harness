@@ -1,4 +1,4 @@
-import type { StoreDb } from "../../../kernel/store-db.js";
+import type { StoreDb } from "../../../kernel/contracts.js";
 import { mintIssueRef } from "../../../kernel/collaboration-store.js";
 import { canonicalStateOfState, dispositionOfState, milestoneStatusOfState } from "./field-mapping.js";
 import { decodeMarker, type MarkerBundle, type MarkerFields } from "./marker.js";

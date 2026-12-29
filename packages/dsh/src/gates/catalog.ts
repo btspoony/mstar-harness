@@ -3,11 +3,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
 import { ISSUE_SEVERITIES, listDocuments, resolveKnowledgeDir, resolveRepoRoot } from '@mstar-harness/engine/kernel'
-import {
-  evaluatePhaseGate,
-  parseCompassFrontmatter,
-  resolveRepoEnforcement,
-} from '@mstar-harness/engine/workflow'
+import { parseCompassFrontmatter, resolveRepoEnforcement } from '@mstar-harness/engine/run'
 import { queryMilestoneNames } from '@mstar-harness/engine/application/issue'
 import { queryOpenIssueRollup, withStoreRead } from '@mstar-harness/engine/application'
 import type { DshSelectedGeneration } from '@mstar-harness/engine/kernel'
@@ -23,13 +19,12 @@ import type {
   MstarEngineStatusPayload,
   MstarEngineStatusSource,
   MstarHarnessState,
-  MstarIterationGateView,
   ResidualFindingView,
   MilestoneSourceView,
   StoreFactsView,
   WorkflowSelectionView,
 } from '../types.ts'
-import { CATALOG_STATE_JOIN_LIMIT, asRecord, joinCapped, agentIdOf, sessionCwdOf, sessionHeaderIdOf, sessionHintOf, stripInterpolationHazard, HarnessResolver, iterationViolationView, iterationGateView } from './_shared.ts'
+import { CATALOG_STATE_JOIN_LIMIT, asRecord, joinCapped, agentIdOf, sessionCwdOf, sessionHeaderIdOf, sessionHintOf, stripInterpolationHazard, HarnessResolver } from './_shared.ts'
 import { readAgentFlow, AGENT_FLOW_DEFAULT_LIMIT } from './agent-flow.ts'
 import { readExecutionWorkflowSource, type SessionHint } from './workflow-selection.ts'
 import type { ExecutionWorkflowSourceRead } from './workflow-selection.ts'
@@ -82,7 +77,7 @@ function syncAuthoritySelection(_harnessDir: string, _hint?: SessionHint): Workf
   return {
     kind: 'error',
     code: 'status.missing',
-    message: 'no ACTIVE execution workflow was read by the synchronous catalog consumer \u2014 the execution authority serves the active set; register one with "mstar plan run" (plan) or "mstar iteration run"',
+    message: 'no ACTIVE execution workflow was read by the synchronous catalog consumer \u2014 the execution authority serves the active set; register one with "mstar run init"',
   }
 }
 
@@ -108,7 +103,6 @@ function engineStatusPayload(harnessDir: string | null, hint?: SessionHint, fact
   // retired document to find out what the selection was about.
   const snapshot = authority?.kind === 'active' ? authority.snapshot : undefined
   const selection = resolved
-  const iteration = harnessDir !== null ? iterationGateSource(harnessDir, selection, snapshot) : undefined
   return {
     version: pluginVersion(),
     harnessDir,
@@ -119,7 +113,6 @@ function engineStatusPayload(harnessDir: string | null, hint?: SessionHint, fact
     // composed message to the real session, whose `Session.append` rejects
     // event data that is not losslessly JSON-serializable (undefined-valued
     // object properties included) with a hard round failure.
-    ...(iteration !== undefined ? { iteration } : {}),
     state: harnessDir !== null && selection !== undefined
       ? harnessStateSource(harnessDir, selection, facts ?? UNREAD_STORE_FACTS, snapshot)
       : null,
@@ -586,7 +579,7 @@ function issueAuthorityFailureDisclosure(facts: StoreFactsView | undefined): str
   // Operator- and tool-controlled text: screened like every other embedded
   // value, so a `{{…}}` in a path or a driver message can never throw here.
   const cause = facts.diagnostic === null ? 'no diagnostic recorded' : stripInterpolationHazard(facts.diagnostic)
-  return `issues: unavailable (${cause}) — the open-issue rollup was NOT read; repair the store (mstar store init|upgrade), then read the live rollup with mstar status tech-debt`
+  return `issues: unavailable (${cause}) — the open-issue rollup was NOT read; repair the store (mstar store upgrade), then read the live rollup with mstar status tech-debt`
 }
 
 /**
@@ -743,7 +736,7 @@ function harnessStateSource(
     return selectionErrorState({
       kind: 'error',
       code: 'execution.state-unreadable',
-      message: 'the workspace state could not be read \u2014 re-read it with "mstar status validate" and retry the step; the catalog row degrades instead of failing the step',
+      message: 'the workspace state could not be read \u2014 re-read it with "mstar status snapshot" and retry the step; the catalog row degrades instead of failing the step',
     }, facts)
   }
 }
@@ -1039,78 +1032,9 @@ function selectedCompass(
   return { iterationId: workflowId, compassPath, doc }
 }
 
-/**
- * Lexical or canonical containment: `candidate` is a path strictly inside
- * `root` (not `root` itself, not a `..` escape, not an absolute relative).
- */
 function pathInside(root: string, candidate: string): boolean {
   const rel = relative(root, candidate)
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
-}
-
-/**
- * see docs/specs/architecture/store-authority.md § Dashboard view reads — the
- * cached iteration-gate catalog row: `evaluatePhaseGate` over the SELECTED
- * lifecycle's state (the same selection the state section aggregates) plus
- * that lifecycle's OWN linked delivery compass, projected to the tool result
- * shape (`IterationGateView`). Computed per catalog build and reused within
- * the cache TTL (no disk I/O on the agent-loop hot path between refreshes).
- *
- * Returns undefined when the row cannot be built. The live ACTIVE-store causes
- * are: no resolved harness dir, no selection at all, a selection error (the
- * authority's registry holds no active lifecycle, an entry fails
- * `validateWorkflowEntry`, several lifecycles are active with nothing binding
- * the session to one), no materialized state for the selection (the authority
- * was unreadable, so the caller supplied none), no linked steering compass
- * (`compass_ref` missing, outside the harness, non-steering, or not this
- * lifecycle's own), or an unparseable document. Every one is an advisory
- * degrade: the engine-status catalog still appends, and a later tool call can
- * re-probe on demand.
- * @param harnessDir - the resolved `{HARNESS_DIR}` (null when none found).
- * @param selection - the ONE read-path selection for this build.
- * @param authoritySnapshot - the selected lifecycle's own materialized state
- *   as the ACTIVE execution authority answered it (header fields, plan rows,
- *   merge lease); absent when the selection is an error or the authority could
- *   not be read. No coordination document is opened to build the row.
- */
-function iterationGateSource(
-  harnessDir: string | null,
-  selection: WorkflowSelectionView | undefined,
-  authoritySnapshot?: Record<string, unknown>,
-): MstarIterationGateView | undefined {
-  if (harnessDir === null || selection === undefined || selection.kind === 'error' || authoritySnapshot === undefined) return undefined
-  try {
-    const snapshotDoc = authoritySnapshot
-    const compass = selectedCompass(harnessDir, selection.workflowId, snapshotDoc)
-    if (compass === undefined) return undefined
-    // No git probes at boot: the row reports what the two control docs
-    // prove (the tool remains the explicit-probe surface for branch checks).
-    const result = evaluatePhaseGate(snapshotDoc, compass.doc)
-    const gate: IterationGateView = {
-      transition: result.transition,
-      all_plans_done: result.allPlansDone,
-      ok: result.ok,
-      entry: iterationGateView(result.entry),
-      exit: iterationGateView(result.exit),
-      violations: result.violations.map(iterationViolationView),
-    }
-    // Steering compass `status` — the authoritative Phase-1-in-flight signal
-    // (spec panel-f4 §5 D5; consumed by the iteration current-step projection).
-    // `selectedCompass` already filters to `active | locked`, so this guard is
-    // belt-and-suspenders only: a non-union value omits the field (lossless
-    // omit-when-absent — `Session.append` rejects undefined-valued props).
-    const compassStatus = compass.doc.status === 'active' || compass.doc.status === 'locked'
-      ? compass.doc.status
-      : undefined
-    return {
-      iterationId: compass.iterationId,
-      compassPath: compass.compassPath,
-      gate,
-      ...(compassStatus !== undefined ? { compassStatus } : {}),
-    }
-  } catch {
-    return undefined // degrade — the iteration section is absent, no hardening
-  }
 }
 
 /** Listener options for {@link preStepCatalogListener}. */

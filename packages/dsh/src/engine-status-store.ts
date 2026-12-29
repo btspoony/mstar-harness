@@ -1,66 +1,30 @@
 /**
- * Durable engine-status store — the WRITE half of the catalog emission
- * (`dsh_status_emissions`, written by the pre-step) plus the per-session
- * workflow-selection CONTROL record the picker reads and commits.
- *
- * Flushing that emission no longer has a plugin-side reader: the panel renders
- * the store-backed `readPanelSnapshot` (`src/panel/read-panel-snapshot.ts`), and
- * a test that verifies the write reads the row back through the engine's own
- * verb (`readDshStatusEmission`). The row itself stays — the MODEL-visible
- * catalog is anchored by it.
- *
- * Every piece of state lives in the control-root `store.db` through the
- * engine's typed synchronous host-state domain operations
- * (`packages/engine/src/domains/workflow/host-state-store.ts`): one transaction per operation,
- * SQLite's own `BEGIN IMMEDIATE` serializing concurrent writers. There is no
- * plugin-owned file, no directory lock, and no shared read-modify-write
- * envelope:
- *
- * - an emission is UPSERTed as this session's single newest row
- *   (`dsh_status_emissions`) — the depth every reader ever consumed;
- * - a binding commit UPSERTs this session's row (`dsh_session_bindings`),
- *   merging the exclusion floor by max and preserving an omitted preference.
- *
- * ADDRESSING (HARD): both records are keyed by the durable
- * `session.header.id` AND the authoritative cwd, so a read must be addressed
- * by both. A session id alone cannot address a row — the picker's reader
- * therefore passes the cwd it resolved SERVER-side.
- *
- * WRITE RULE (HARD): a store that cannot be written is never guessed at. The
- * emission returns `{kind:'degraded', reason}` (the advisory path logs it and
- * never aborts the step it observes); the binding commit reports its own
- * degraded reason.
- *
- * KEYING (HARD): the stored maps are SQL rows keyed by
- * `(session_id, cwd)`. The session id is caller-chosen on the host's
- * `session.create` (a branded string with no shape validation), but SQLite
- * binds it as an ordinary parameter — an id equal to an `Object.prototype`
- * member is a value, never a lookup of an inherited member.
- *
- * see packages/dsh/tests/engine-status-store.spec.ts
- * @module @mstar-harness/dsh/engine-status-store
+ * see packages/dsh/README.md — file-native dsh engine-status state: status emissions and per-session
+ * workflow-selection bindings under `{HARNESS_DIR}/evidence/dsh-state.json`.
  */
-
 import type { DshSelectedGeneration } from '@mstar-harness/engine/kernel'
 import {
   readDshSessionBinding,
   recordDshStatusEmission,
   writeDshSessionBinding,
-  type ExecutionBinding,
-} from '@mstar-harness/engine/workflow'
+} from './gates/file-state.ts'
+
+export type ExecutionBinding = {
+  version: 1
+  harnessRoot: string
+  session: {
+    storeId: string
+    epoch: number
+    workflowId: string
+    sessionId: string
+    role: 'coordinator'
+  }
+}
 
 export type EngineStatusSnapshotWrite =
   | { readonly kind: 'written' }
   | { readonly kind: 'degraded'; readonly reason: string }
 
-/**
- * One write request — the emission site's payload plus its session identity.
- * The stored `at` is the EMISSION time: the emission site supplies the ISO time
- * it captured when the row was emitted, and a persist retried on a later step
- * repeats that same time, so the freshness footer's `at` never claims the
- * retry as a new emission. Omitting `emittedAt` (a direct write) lets the store
- * stamp its own transaction time.
- */
 export interface EngineStatusSnapshotWriteInput {
   readonly sessionId: string
   readonly cwd: string
@@ -70,30 +34,17 @@ export interface EngineStatusSnapshotWriteInput {
   readonly emittedAt?: string
 }
 
-/**
- * One session's durable workflow-selection CONTROL record: the active
- * workflow this session picked plus the durable no-backfill floor. It is never
- * part of an emitted payload and is keyed by the durable `session.header.id`.
- */
 export interface WorkflowSessionBinding {
   readonly cwd: string
   readonly selectedWorkflowId?: string
   readonly executionBinding?: ExecutionBinding | null
-  /**
-   * Durable exclusion floor: ledger rows at or below this sequence were
-   * intentionally skipped while the session was unbound and must never be
-   * backfilled. An absent record means floor 0 (no exclusion history).
-   * see packages/dsh/tests/engine-status-store.spec.ts
-   */
   readonly excludedBeforeSeq: number
 }
 
-/** One binding read outcome. */
 export type WorkflowSessionBindingRead =
   | { readonly kind: 'ok'; readonly binding?: WorkflowSessionBinding }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
-/** One binding read-modify-write request (a picker commit or a floor advance). */
 export interface WorkflowSessionBindingUpdate {
   readonly selectedWorkflowId?: string
   readonly executionBinding?: ExecutionBinding | null
@@ -101,7 +52,6 @@ export interface WorkflowSessionBindingUpdate {
   readonly selectedGeneration?: DshSelectedGeneration
 }
 
-/** Binding write outcome: written, or the degraded reason (never throws for store faults). */
 export type WorkflowSessionBindingWrite =
   | { readonly kind: 'written' }
   | { readonly kind: 'degraded'; readonly reason: string }
@@ -110,14 +60,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/**
- * Interpret one durable execution-authority witness. The accepted shape is the
- * engine's own `ExecutionBinding`: version 1, the recording harness root, and a
- * complete coordinator `ExecutionSessionRef` (store id, positive epoch,
- * workflow id, role, session id). Anything else is not a witness this build may
- * persist or serve — the caller refuses rather than carrying a partial record.
- * see packages/dsh/tests/engine-status-store.spec.ts
- */
 function asExecutionBinding(value: unknown): ExecutionBinding | null | undefined {
   if (value === null) return null
   if (!isPlainObject(value) || value.version !== 1) return undefined
@@ -132,21 +74,9 @@ function asExecutionBinding(value: unknown): ExecutionBinding | null | undefined
   ) {
     return undefined
   }
-  return value as ExecutionBinding
+  return value as unknown as ExecutionBinding
 }
 
-/**
- * Persist one emission as this session's single newest row.
- *
- * Contained by design: a store that cannot be written (no ACTIVE authority, a
- * schema drift, a busy store, a changed selected generation) returns the
- * explicit `{kind:'degraded', reason}` the advisory emission path logs — it
- * never aborts the step it observes, and it never fabricates a successful
- * write.
- * @param harnessDir - the resolved `{HARNESS_DIR}` (null when none resolved).
- * @param input - the emission's session identity + payload.
- * @returns written, or the degraded reason.
- */
 export function writeEngineStatusSnapshot(
   harnessDir: string | null,
   input: EngineStatusSnapshotWriteInput,
@@ -168,18 +98,6 @@ export function writeEngineStatusSnapshot(
   return written.kind === 'written' ? { kind: 'written' } : { kind: 'degraded', reason: written.reason }
 }
 
-/**
- * Read one session's durable workflow-selection binding.
- *
- * The answers are deliberately distinct: `{kind:'ok'}` WITHOUT a `binding`
- * means there is nothing recorded for this session — the caller proceeds
- * unbound. `{kind:'unavailable', reason}` means the record cannot be trusted
- * (`cwd-mismatch`, a store refusal carrying its own recovery text) — the caller
- * must NOT treat that as "no pick" and attribute the session anywhere.
- * @param harnessDir - the resolved `{HARNESS_DIR}`.
- * @param sessionId - the durable `session.header.id` (the picker key).
- * @param cwd - the authoritative session cwd (exact match against the record).
- */
 export function readWorkflowSessionBinding(
   harnessDir: string,
   sessionId: string,
@@ -215,19 +133,6 @@ export function readWorkflowSessionBinding(
   }
 }
 
-/**
- * Durably record one session's workflow-selection binding (the picker
- * commit / exclusion-floor advance) in ONE store transaction: the stored
- * preference is preserved when the update omits one, the exclusion floor
- * merges by max (an older observation never walks the window back over rows
- * already excluded), and a record whose stored cwd is not this session's cwd
- * refuses `cwd-mismatch`.
- * @param harnessDir - the resolved `{HARNESS_DIR}`.
- * @param sessionId - the durable `session.header.id`.
- * @param cwd - the authoritative session cwd (must match any stored record).
- * @param update - the preference (optional) and the exclusion floor.
- * @returns written, or the degraded reason (never throws for store faults).
- */
 export function updateWorkflowSessionBinding(
   harnessDir: string,
   sessionId: string,
@@ -262,8 +167,5 @@ export function updateWorkflowSessionBinding(
     update.selectedGeneration,
   )
   if (written.kind === 'written') return { kind: 'written' }
-  // The engine reports a cwd conflict as its own message; keep that one token
-  // stable for the picker/floor callers that branch on it.
-  // see packages/dsh/tests/engine-status-store.spec.ts
   return { kind: 'degraded', reason: /cwd-mismatch/.test(written.reason) ? 'cwd-mismatch' : written.reason }
 }

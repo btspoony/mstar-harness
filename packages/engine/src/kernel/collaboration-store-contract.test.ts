@@ -48,27 +48,11 @@ const LANE_CURRENT_VERSION = COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.l
 const LANE_LEDGER_VERSIONS = COLLABORATION_MIGRATIONS.map(({ version }) => version);
 const LANE_LEDGER_ROWS = COLLABORATION_MIGRATIONS.map(({ version, name }) => ({ version, name }));
 import { openRemoteReadView, remoteMilestones } from "../domains/collaboration/collaboration-remote-read.js";
-import { MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, storeDbPath, type StoreContext } from "./store-db.js";
-
-import {
-  bindExecutionSession,
-  createExecutionWorkflow,
-  readExecutionPlan,
-  readExecutionState,
-  withExecutionTransaction,
-  type ExecutionCaller,
-  type ExecutionSessionRef,
-  type ExecutionToken,
-  type ExecutionTransaction,
-} from "../domains/workflow/execution-store.js";
-import { deriveResidualEntries, residualAddExecutionPlan, residualCloseExecutionPlan } from "../application/execution-coordination.js";
-import { commitExecutionRegistration } from "../domains/workflow/execution-registration.js";
-import type { WorkflowEntry } from "../domains/workflow/status.js";
-import type { WorkflowSnapshot } from "../domains/workflow/workflow.js";
-import type { CaptureInput } from "../domains/workflow/coordination.js";
+import { SCHEMA_VERSION_TABLE_SQL, migrationChecksum } from "./sqlite-runtime.js";
+import type { StoreContext } from "./contracts.js";
 import { appendOccurrence, assignIssueMilestone, captureIssue, closeIssue, getIssue } from "../application/issue-use-cases.js";
 import { addMilestone, removeMilestone, updateMilestone } from "../application/issue-use-cases.js";
-import { ensureCollaborationAuthority, restoreCollaborationBackup, type RepositoryBackupReceipt, type ActivationAttestation } from "../application/store-activation.js";
+import { ensureCollaborationAuthority, restoreCollaborationBackup, type RepositoryBackupReceipt, type ActivationAttestation } from "../domains/collaboration/collaboration-authority.js";
 import { planFrontMatter } from "../plan-frontmatter.test-support.js";
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "mstar-collab-store-")));
@@ -959,25 +943,12 @@ describe("collaboration store", () => {
     }
   }, 20_000);
 
-  test("collaboration initialization leaves the execution store and its lazy open unchanged", async () => {
+  test("collaboration initialization creates no execution store", async () => {
     const repo = makeRepo("https://github.com/acme/legacy.git");
     const context = contextAt(repo);
     await initializeCollaborationStore(locationAt(repo));
 
     expect(existsSync(join(context.harnessDir, "store.db"))).toBe(false);
-    await expect(openStore(context, "read")).rejects.toMatchObject({ code: "store.not-initialized" });
-
-    const handle = await initializeStore(context);
-    try {
-      expect(handle.schemaVersion).toBe(MIGRATIONS.length);
-      const tables = (
-        handle.db.prepare("select name from sqlite_master where type = 'table' order by name").all() as Array<{ name: string }>
-      ).map((row) => row.name);
-      expect(tables).toEqual(expect.arrayContaining(["execution_meta", "store_meta"]));
-      expect(tables).not.toContain("collaboration_meta");
-    } finally {
-      handle.close();
-    }
     expect(tableNames(locationAt(repo).dbPath)).toEqual(COLLABORATION_TABLES);
   });
 });

@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { resolveCollaborationLocation } from "../../kernel/collaboration-identity.js";
 import { initializeCollaborationStore, writeCollaborationBinding } from "../../kernel/collaboration-store.js";
-import { busyTimeoutMs, connect, type StoreContext, type StoreDb } from "../../kernel/store-db.js";
+import { busyTimeoutMs, connect, type StoreContext, type StoreDb } from "../../kernel/sqlite-runtime.js";
 import {
   associateItem,
   claimItem,

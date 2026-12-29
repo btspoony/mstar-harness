@@ -54,6 +54,10 @@ describe("self-looping recovery arms publish a typed terminal action", () => {
   }
 });
 
+test("collaboration.cutover-required remains terminal with no argv", () => {
+  expect(recoveryArgv("collaboration.cutover-required", {})).toBeUndefined();
+});
+
 describe("stale-binding names the observed generation so the adopt retry is executable", () => {
   test("producer details substitute the observed store id in argv and prose while harness stays a placeholder", () => {
     const details = { store_id: "store-observed-1", expected_store_id: "store-stale-0" };

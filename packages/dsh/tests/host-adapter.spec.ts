@@ -5,8 +5,8 @@ import { describe, expect, it, afterEach } from 'bun:test'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { storeDbPath, type AssignmentFields, type HostAdapter, type IntegrationMergeLease } from '@mstar-harness/engine/kernel'
-import { readAssignmentSource } from '@mstar-harness/engine/workflow'
+import { type AssignmentFields, type HostAdapter, type IntegrationMergeLease } from '@mstar-harness/engine/kernel'
+import { readAssignmentSource } from '@mstar-harness/engine/run'
 import type { PreToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { DshHostAdapter, HarnessResolver, type Config, type DispatchGateAdvisory } from '../src/index.ts'
 import { useCleanControlRoot, bootApp, VALID_STATUS_V2, seedActiveWorkflow, type BootResult } from './harness.ts'
@@ -159,7 +159,7 @@ describe('DshHostAdapter — host identity and log channel', () => {
 
 describe('beforeStatusWrite — ACTIVE authority veto', () => {
   it.each([
-    ['status.json', VALID_STATUS_V2, false, 'execution.direct-write-refused'],
+    ['status.json', VALID_STATUS_V2, true, undefined],
     ['notes.json', { version: 1 }, true, undefined],
   ] as const)('%s → ok=%s', async (file, doc, ok, code) => {
     const app = booted = await bootApp()
@@ -333,8 +333,8 @@ describe('dispatchGate — D4 session hint derivation', () => {
     const app = booted = await bootApp()
     await seedActiveWorkflow(app.harnessDir, 'wf-a')
     await seedActiveWorkflow(app.harnessDir, 'wf-b')
-    const storePath = storeDbPath({ harnessDir: app.harnessDir })
-    for (const suffix of ['', '-wal', '-shm']) rmSync(`${storePath}${suffix}`, { force: true })
+    const storePath = join(app.harnessDir, 'evidence', 'dsh-state.json')
+    rmSync(storePath, { force: true, recursive: true })
     mkdirSync(storePath, { recursive: true })
     const logged: string[] = []
     const adapter = makeAdapter({ log: (level, msg) => logged.push(`${level}: ${msg}`) })
@@ -342,15 +342,15 @@ describe('dispatchGate — D4 session hint derivation', () => {
     const hintRead = adapter.sessionHintFor(sessionAgent('sess-x', app.root))
     expect(hintRead.kind).toBe('unavailable')
     if (hintRead.kind !== 'unavailable') throw new Error('unreachable')
-    expect(hintRead.reason).toContain('store.corrupt')
+    expect(hintRead.reason).toContain('dsh-state-unreadable')
     expect(hintRead.hint).toEqual({ cwd: app.root, sessionId: 'sess-x' })
-    expect(logged.some((m) => m.startsWith('warn:') && m.includes('store.corrupt'))).toBe(true)
+    expect(logged.some((m) => m.startsWith('warn:') && m.includes('dsh-state-unreadable'))).toBe(true)
 
     await adapter.dispatchGate(VALID_WRITABLE, subagentExec(VALID_WRITABLE, sessionAgent('sess-x', app.root)))
     for (const workflowId of ['wf-a', 'wf-b']) {
-      const workflowDir = join(app.harnessDir, 'workflows', workflowId)
+      const workflowDir = join(app.harnessDir, 'runs', workflowId)
       expect(existsSync(join(workflowDir, 'agent-flow.jsonl'))).toBe(false)
-      expect(readAgentFlow(workflowDir, workflowId)).toBeNull()
+      expect(readAgentFlow(workflowDir, workflowId)).toEqual({ events: [], summary: [] })
     }
   })
 

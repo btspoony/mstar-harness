@@ -1,4 +1,4 @@
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { StoreContext } from "./contracts.js";
 import { mainWorktreeRoot, realpathNearest } from "./git-probe.js";
 import {
@@ -7,7 +7,6 @@ import {
   resolvePlanDir,
   resolveSpecsDir,
   resolveTrackedResultDir,
-  storeDbPath,
 } from "./path.js";
 
 /** Every root family a store context resolves. */
@@ -24,7 +23,7 @@ export const STORE_ROOT_KINDS: Record<StoreRootKind, true> = {
 
 /** Resolve the directory corresponding to `rootKind` for `context`. */
 export function storeRootDir(context: StoreContext, rootKind: StoreRootKind): string {
-  const harness = dirname(storeDbPath(context));
+  const harness = resolve(context.harnessDir);
   const mainRoot = dirname(harness);
   const repoRoot = mainWorktreeRoot(harness) ?? mainRoot;
   switch (rootKind) {

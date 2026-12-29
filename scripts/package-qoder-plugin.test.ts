@@ -90,8 +90,8 @@ describe("Qoder release package", () => {
       const normal = runShellHook(writeHook, cwd, nodeEnv, writeInput);
       expect(normal.stderr).not.toContain("runtime version floor is uncheckable");
       const older = runShellHook(writeHook, cwd, { ...nodeEnv, NODE_OPTIONS: `--require="${preload}"` }, writeInput);
-      expect(older.status).toBe(2);
-      expect(older.stderr).toContain("store.runtime-unsupported");
+      expect(older.status).toBe(0);
+      expect(older.stderr).not.toContain("store.runtime-unsupported");
       expect(older.stderr).not.toContain("runtime version floor is uncheckable");
       const sessionHook = hooks.hooks.SessionStart[0].hooks[0].command;
       const session = runShellHook(sessionHook, cwd, nodeEnv, { cwd, hook_event_name: "SessionStart" });
@@ -130,7 +130,7 @@ describe("Qoder release package", () => {
       const bridge = readFileSync(join(hostRoot, "references/plan-mode-bridge.md"), "utf8");
       expect(bridge).toContain("## Host Plan-Control Delta");
       expect(bridge).not.toContain("SwitchMode");
-      expect(readFileSync(join(unpacked, "skills/mstar-iteration/references/phase-1-prepare.md"), "utf8")).toContain("mstar workflow resume --workflow <id>");
+      expect(readFileSync(join(unpacked, "skills/mstar-iteration/references/phase-1-prepare.md"), "utf8")).toContain("mstar run status --run <id>");
       expect(readFileSync(join(unpacked, "skills/mstar-collaboration/references/linear-mirror.md"), "utf8")).not.toContain("## DSH specifics");
       expect(hooks.hooks.Stop).toHaveLength(1);
       expect(hooks.hooks.Stop[0].hooks[0].command).toContain(".qoder-plugin/hooks/mstar-verify-stop.mjs");

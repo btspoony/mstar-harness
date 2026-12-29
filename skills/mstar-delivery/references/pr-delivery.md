@@ -53,13 +53,13 @@ When CI fails or review comments arrive, diagnose and commit fixes locally early
 
 1. Confirm required CI and attached review-bot check-runs on the current head and recent commits are all `completed` (no queued/in_progress/waiting/pending/requested):
    - Probe: `mstar pr checks --pr <n> [--provider <id>] [--bot-check <name>]... [--marker-prefix <text>] [--max-pages <n>]` (MCP `mstar_pr`; exit 0 ≠ settled): `pushIdle` + wave done; `settled: true` = merge-ready evidence, not authorization; `## Merge authorization` row + `## Unresolved conversation gate` required. Multi `--marker-prefix` refuses; read `requiredCi`, `bots`, `warnings`, `activeBlockers`; `requiredCi: none` ≠ green.
-   - Supplement for multi-commit PR history: `mstar iteration push-check --pr <n>` scans `mstar-inspector*` check-runs across PR commits and refuses if any is incomplete.
+   - Supplement for multi-commit PR history: `mstar pr checks --pr <n>` scans `mstar-inspector*` check-runs across PR commits and refuses if any is incomplete.
 2. Attached AI/bot review wave has finished (if job status is unobservable, wait until CI settles and review comments stop arriving for a short quiet window).
 3. Push once only when steps 1–2 pass and local unpushed fixes exist; then wait for the new head's CI and reviews to finish.
 
 Sequence: `observe → fix locally → wait idle → push batch → wait new wave → repeat`. History rewrite / `--force-with-lease` → `mstar-branch-worktree`「History rewrite 与推送安全」.
 
-> **Engine check:** run `mstar pr checks --pr <n>` (`evaluatePrChecks`, MCP `mstar_pr` `action: "checks"`) to check `pushIdle`, `requiredCi`, `bots`, `warnings`, `activeBlockers`, with `mstar iteration push-check` (`pushCadenceProbe`) scanning `mstar-inspector*` check-runs on PR commits. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar pr checks --pr <n>` (`evaluatePrChecks`, MCP `mstar_pr` `action: "checks"`) to check `pushIdle`, `requiredCi`, `bots`, `warnings`, `activeBlockers`, with `mstar pr checks` (`pushCadenceProbe`) scanning `mstar-inspector*` check-runs on PR commits. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## Review paths and surfaces
 **Iteration** selects its review path via compass `pr_merge_policy` at Phase 1 (local loop or bot push/retrigger). **Standalone and Direct Contract** have no compass: attached bots settle at their bar, and local `mstar-pr-loop` runs only on explicit request (`mstar-pr-loop/SKILL.md`「Scope」). Strict Review-Once forbids local static re-review of bot-fix deltas after PR open.

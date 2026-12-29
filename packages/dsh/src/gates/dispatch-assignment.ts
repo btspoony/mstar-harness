@@ -24,7 +24,7 @@ import {
   parseDocumentFrontmatterEntries,
   parseEnforcementFlagFromFrontmatter,
 } from '@mstar-harness/engine/kernel'
-import { legacyAssignmentShape, parseEnforcementFlag } from '@mstar-harness/engine/workflow'
+import { legacyAssignmentShape, parseEnforcementFlag } from '@mstar-harness/engine/run'
 import type { AssignmentFields, FrontmatterEntry } from '@mstar-harness/engine/kernel'
 import { resolveSeamHard } from './_shared.ts'
 import type { Config } from './_shared.ts'

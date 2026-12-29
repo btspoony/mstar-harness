@@ -207,7 +207,7 @@ export function getArtifactCommandDefinitions(): readonly CommandDefinition[] {
       input: packInputSchema,
       output: commandEnvelopeSchema,
       effects: ["write"],
-      description: "Pack anchor, evidence, owner-decision and tamper-lock inputs into an immutable, redacted, SHA-256 verified portable artifact bundle directory or .tar.gz archive without touching store.db or the network.",
+      description: "Pack anchor, evidence, owner-decision and tamper-lock inputs into an immutable, redacted, SHA-256 verified portable artifact bundle directory or .tar.gz archive without touching collaboration.db or the network.",
       execute: executePack,
     },
     {

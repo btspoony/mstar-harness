@@ -31,24 +31,15 @@ import { MessageId, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import {
   initializeCollaborationStore,
-  initializeStore,
   probeCollaborationAuthority,
   resolveKnowledgeDir,
   writeCollaborationBinding,
   resolveCollaborationLocation,
   withCollaborationWrite,
 } from '@mstar-harness/engine/kernel'
-import {
-  bindExecutionSession,
-  createExecutionWorkflow,
-  readExecutionState,
-} from '@mstar-harness/engine/workflow'
 import { captureIssue } from '@mstar-harness/engine/application/issue'
 import { ensureCollaborationAuthority } from '@mstar-harness/engine/application'
 import type {
-  ExecutionCaller,
-  ExecutionContext,
-  ExecutionToken,
   CaptureInput,
 } from '@mstar-harness/engine/kernel'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -56,11 +47,6 @@ import type { JobDoneSnapshot } from '../src/gates/agent-flow.ts'
 import type { LoaderEntryView } from '../src/gates/fallbacks-probe.ts'
 import type { SubagentsServiceView } from '../src/gates/role-persona.ts'
 import { updateWorkflowSessionBinding } from '../src/engine-status-store.ts'
-import { resetExecutionBindingRootsForTests } from '../src/gates/execution-binding-roots.ts'
-import {
-  installExecutionBindingRootStore,
-  type ExecutionBindingRootStore,
-} from '../src/gates/execution-binding-roots-domain.ts'
 import { ENGINE_STATUS_CONTEXT_NAME, HARNESS_RULES_SECTION_NAME } from '../src/gates/system-prompt.ts'
 import * as plugin from '../src/index.ts'
 
@@ -1134,12 +1120,11 @@ export function v2SnapshotWithPlans(id: string, plans: unknown[], overrides: Rec
  * @param workflowId - the active workflow id (default `wf-1`).
  * @param plans - optional plan rows in the workflow's ACTIVE projection.
  */
-const activeExecutionTokens = new Map<string, ExecutionToken>()
 const activeExecutionGenerations = new Map<string, { storeId: string; epoch: number }>()
 
 export function selectedGenerationFor(harnessDir: string): { storeId: string; epoch: number } {
   const generation = activeExecutionGenerations.get(realpathSync(harnessDir))
-  if (generation === undefined) throw new Error(`No selected execution generation for ${harnessDir}`)
+  if (generation === undefined) throw new Error(`No selected execution generation for `)
   return generation
 }
 export async function seedActiveWorkflow(
@@ -1151,92 +1136,46 @@ export async function seedActiveWorkflow(
   cwd = dirname(harnessDir),
   selectedWorkflowId: string | null = workflowId,
 ): Promise<void> {
-  // why: Canonicalize the harness root once: Git-reported paths are realpath'd
-  // (/var → /private/var on macOS), and the durable session binding records
-  // `harnessRoot` — the resolver's `executionBinding.harnessRoot !==
-  // harnessDir` guard compares it against the Git-canonicalized root.
   await mkdir(harnessDir, { recursive: true })
   harnessDir = realpathSync(harnessDir)
-  // why: `cwd` stays caller-given: the session's binding is keyed by the exact
-  // cwd string the carrying session advertises.
-  let expected: ExecutionToken | undefined = activeExecutionTokens.get(harnessDir)
-  if (expected === undefined) {
-    if (!existsSync(join(harnessDir, 'store.db'))) {
-      const store = await initializeStore({ harnessDir })
-      store.close()
-    }
-    ensureFixtureRepo(harnessDir)
-    try {
-      await ensureCollaborationAuthority({ harnessDir })
-    } catch (error) {
-      const probe = await probeCollaborationAuthority({ harnessDir })
-      if (
-        error instanceof Error
-        && (error as { code?: string }).code === 'collaboration.stale-binding'
-        && probe.kind === 'active'
-      ) {
-        await writeCollaborationBinding({ harnessDir }, probe.authority)
-      } else {
-        throw error
-      }
-    }
-    const read = await readExecutionState({ harnessDir })
-    expected = read.token
-    activeExecutionGenerations.set(harnessDir, { storeId: read.storeId, epoch: read.epoch })
-  }
-  if (activeExecutionTokens.has(`${harnessDir}:${workflowId}`)) {
-    throw new Error(`ACTIVE fixture workflow already exists: ${workflowId}`)
-  }
+  ensureFixtureRepo(harnessDir)
+  await ensureCollaborationAuthority({ harnessDir })
+  const runsDir = join(harnessDir, 'runs', workflowId)
+  await mkdir(runsDir, { recursive: true })
   const sourcePlans = plans.length > 0 ? plans : Array.isArray(overrides.plans) ? overrides.plans : []
-  const planRows = sourcePlans
-    .filter((value): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value))
-    .map((row): Record<string, unknown> => ({
-      ...row,
-      title: typeof row.title === 'string' ? row.title : String(row.id ?? 'plan'),
-      file: typeof row.file === 'string' ? row.file : `plans/${String(row.id ?? 'plan')}.md`,
-      status: typeof row.status === 'string' ? row.status : 'Todo',
-    }))
-  const snapshotOverrides = { ...overrides }
-  delete snapshotOverrides.plans
-  const snapshot = JSON.parse(v2SnapshotWithPlans(workflowId, planRows, snapshotOverrides)) as Record<string, unknown>
-  const workflowType = snapshot.type === 'iteration' ? 'iteration' : 'plan'
-  const caller = { sessionId, role: 'coordinator', workflowId } satisfies ExecutionCaller
-  const context = { harnessDir, caller } satisfies ExecutionContext
-  const receipt = await createExecutionWorkflow(
-    context,
-    {
-      entry: v2WorkflowEntry(workflowId, workflowType) as never,
-      snapshot: snapshot as never,
-      expected,
-      operationId: `seed-${workflowId}`,
-    },
-  ).catch((error: unknown) => {
-    if (typeof error === 'object' && error !== null && 'details' in error) {
-      const cause = error as { code?: string; message?: string; details: unknown }
-      throw new Error(`${cause.code ?? 'execution.create-failed'}: ${cause.message ?? 'createExecutionWorkflow failed'}; details=${JSON.stringify(cause.details)}`)
-    }
-    throw error
-  })
-  activeExecutionTokens.set(harnessDir, receipt.token)
-  activeExecutionTokens.set(`${harnessDir}:${workflowId}`, receipt.token)
-  await mkdir(join(harnessDir, 'workflows', workflowId), { recursive: true })
-  const workflow = receipt.data.workflows.find((candidate) => candidate.state.id === workflowId)
-  if (workflow === undefined) throw new Error(`ACTIVE fixture workflow was not registered: ${workflowId}`)
-  const binding = await bindExecutionSession(context, {
-    workflowId,
-    expected: workflow.workflowToken,
-    operationId: `bind-${workflowId}-${sessionId}`,
-  })
+  const now = '2026-09-01T00:00:00.000Z'
+  const tracks = sourcePlans
+    .filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null && !Array.isArray(row))
+    .map((row, index) => {
+      const metadata = typeof row.metadata === 'object' && row.metadata !== null ? row.metadata as Record<string, unknown> : {}
+      return {
+        id: typeof row.id === 'string' ? row.id : `track-${index + 1}`,
+        worktree: typeof metadata.worktree_path === 'string' ? metadata.worktree_path : null,
+        branch: typeof metadata.working_branch === 'string' ? metadata.working_branch : null,
+        ownedPaths: [],
+        dependsOn: [],
+        status: row.status === 'Done' ? 'landed' : row.status === 'InProgress' ? 'active' : 'planned',
+        pr: null,
+        head: null,
+        landed: null,
+      }
+    })
+  writeFileSync(join(runsDir, 'ledger.json'), JSON.stringify({
+    version: 1,
+    id: workflowId,
+    createdAt: now,
+    updatedAt: now,
+    base: 'main',
+    target: 'main',
+    mode: overrides.type === 'iteration' ? 'multi' : 'single',
+    plan: null,
+    status: 'active',
+    archived: null,
+    tracks,
+  }, null, 2))
+  activeExecutionGenerations.set(harnessDir, { storeId: 'file-native', epoch: 1 })
   gitInit(cwd)
-  updateWorkflowSessionBinding(harnessDir, sessionId, cwd, {
-    ...(selectedWorkflowId === null ? {} : { selectedWorkflowId }),
-    executionBinding: {
-      version: 1,
-      harnessRoot: harnessDir,
-      session: binding.data,
-    },
-    excludedBeforeSeq: 0,
-  })
+  updateWorkflowSessionBinding(harnessDir, sessionId, cwd, { ...(selectedWorkflowId === null ? {} : { selectedWorkflowId }), excludedBeforeSeq: 0 })
 }
 
 /**
@@ -1285,10 +1224,6 @@ function ensureFixtureRepo(harnessDir: string): void {
 export async function seedStore(harnessDir: string): Promise<void> {
   ensureFixtureRepo(harnessDir)
   await ensureCollaborationAuthority({ harnessDir })
-  if (!existsSync(join(harnessDir, 'store.db'))) {
-    const handle = await initializeStore({ harnessDir })
-    handle.close()
-  }
 }
 
 /** Publish a STAGED-ONLY collaboration lane (built, never activated). */
@@ -1734,38 +1669,7 @@ export function valueOf(result: ToolExecutionResult): ToolResultValue {
   return result.value as ToolResultValue
 }
 
-/* ------------------------ durable execution-binding root seam ------------------------ */
-
-/** The durable medium behind the seam's store contract — one fake table for one medium. */
-export function rootTableOf(medium: Map<string, string>): ExecutionBindingRootStore {
-  return {
-    get: (key) => medium.get(key),
-    put: async (key, value) => { medium.set(key, value) },
-    delete: async (key) => {
-      const had = medium.has(key)
-      medium.delete(key)
-      return had
-    },
-  }
-}
-
-/** Every seam a suite installs, disposed in cleanup (an installed seam is process-global). */
-export const seamDisposers: Array<() => void> = []
-
-/**
- * The restart shape: drop the in-process receipts, KEEP the medium, install a
- * fresh seam over it. `previous` is the seam the dying process held (omitted
- * for the first install).
- */
-export function restartSeam(medium: Map<string, string>, previous?: () => void): () => void {
-  previous?.()
-  resetExecutionBindingRootsForTests()
-  const uninstall = installExecutionBindingRootStore(rootTableOf(medium))
-  seamDisposers.push(uninstall)
-  return uninstall
-}
-
-/* ------------------------ environment gates (CI vs local runs) ------------------------ */
+/* see packages/dsh/README.md — environment gates (CI vs local runs) */
 
 /**
  * The one CI interpretation every environment-dependent test gate shares. Bun's

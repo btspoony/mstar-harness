@@ -5,6 +5,6 @@ export function conditionalRecovery(flag: boolean) {
   return refusalEnvelope({
     code: "restore.unavailable",
     message: "Unavailable",
-    ...(flag ? { recovery: "Run status validate." } : {}),
+    ...(flag ? { recovery: "Run status snapshot." } : {}),
   });
 }

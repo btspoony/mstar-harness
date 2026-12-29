@@ -17,7 +17,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript5";
-import { COVERED_GUARD_FACTS, validateGuardCoverage, type GuardFactRecord } from "../packages/engine/src/domains/workflow/guard-facts.ts";
+import { COVERED_GUARD_FACTS, validateGuardCoverage, type GuardFactRecord } from "../packages/engine/src/domains/run/guard-facts.ts";
 
 /** The two shapes this lint rejects; each names the correction in `reason`. */
 export type GuardShape = "same-source-comparison" | "absolute-cleanliness";
@@ -304,7 +304,7 @@ Usage: bun scripts/lint-guard-shapes.ts [--repo <path>] [--json]
            (default: process.cwd())
   --json   print the diagnostics as JSON
 
-The scan set is the covered-guard registry (packages/engine/src/domains/workflow/guard-facts.ts):
+The scan set is the covered-guard registry (packages/engine/src/domains/run/guard-facts.ts):
 each source file restricted to the declaration that owns its registered symbol.
 
 Exit codes: 0 clean, 1 violations found, 2 usage or read error.`;

@@ -89,7 +89,7 @@ describe("scaffolds and audit MCP surface", () => {
     const families = foldedFamilies();
     expect(actionEnum(families.get("mstar_harness")!)).toEqual(expect.arrayContaining(["init", "paths"]));
     expect(actionEnum(families.get("mstar_audit")!)).toEqual(expect.arrayContaining(["report", "scan"]));
-    expect(actionEnum(families.get("mstar_worktree")!)).toEqual(expect.arrayContaining(["verify"]));
+    expect(actionEnum(families.get("mstar_worktree")!)).toEqual([]);
   });
 
   test("each action accepts exactly its own schema fields", () => {

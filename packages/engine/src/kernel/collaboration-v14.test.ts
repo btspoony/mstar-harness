@@ -10,9 +10,9 @@ import {
   applyCollaborationLadder,
   openCollaborationStore,
 } from "./collaboration-store.js";
-import { ensureCollaborationAuthority } from "../application/store-activation.js";
+import { ensureCollaborationAuthority } from "../domains/collaboration/collaboration-authority.js";
 import { COLLABORATION_LIGHTWEIGHT_VERSION } from "./collaboration-v14.js";
-import { SCHEMA_VERSION_TABLE_SQL, migrationChecksum } from "./store-db.js";
+import { SCHEMA_VERSION_TABLE_SQL, migrationChecksum } from "./sqlite-runtime.js";
 
 const AT = "2026-12-22T00:00:00.000Z";
 const UUID_1 = "11111111-1111-4111-8111-111111111111";

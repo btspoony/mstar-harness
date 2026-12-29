@@ -9,15 +9,10 @@ import { Tool } from "@opencode/schema/tool";
 import { Effect } from "effect";
 
 import {
-  EXECUTION_DIRECT_WRITE_CODE,
-  PRE_ACTIVATION_CODES,
-  STORE_AUTHORITY_UNAVAILABLE_CODE,
   STORE_DIRECT_WRITE_CODE,
   evaluateHostWriteGate,
-  type ExecutionWriteRoute,
   type HostWriteGateDecision,
-} from "@mstar-harness/engine/workflow";
-import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
+} from "@mstar-harness/engine/run";
 
 import { defaultStatusLogger, type StatusLogger } from "../log";
 
@@ -27,7 +22,6 @@ export type WriteBeforeEvent = ToolHooks["execute.before"];
  * so the set is fixed at build time and nothing here models a degraded load. */
 export const DEFAULT_WRITE_GATE_API = {
   evaluateHostWriteGate,
-  resolveExecutionReadRoute,
 };
 
 export type WriteGateEngineApi = typeof DEFAULT_WRITE_GATE_API;
@@ -37,7 +31,7 @@ type WriteGateServices = {
   logger?: StatusLogger;
 };
 
-const AUTHORITY_RECOVERY = "Use supported mstar plan prepare|progress|done, mstar iteration next|run|status, or mstar workflow close|cleanup for lifecycle changes; use mstar issue commands for record changes; initialize a fresh execution store with mstar store init, or complete a file-era migration on the published 5.x release line bridge described in docs/migration-6.0.md before upgrading; advance an existing collaboration lane with mstar store upgrade --operator <name>. Raw database-byte edits have no supported direct-write verb, so escalate repairs to the project maintainer.";
+const AUTHORITY_RECOVERY = "Use supported mstar run init|track|status|archive and mstar verify commands for run changes; use mstar issue commands for record changes; initialize or advance the collaboration lane with mstar store upgrade --operator <name>. Raw database-byte edits have no supported direct-write verb, so escalate repairs to the project maintainer.";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -59,42 +53,13 @@ function malformedPath(field: "filePath" | "path"): Tool.Error {
   );
 }
 
-async function resolveWriteRoute(api: WriteGateEngineApi, harnessDir: string): Promise<ExecutionWriteRoute> {
-  try {
-    await api.resolveExecutionReadRoute({ harnessDir });
-    return { kind: "active" };
-  } catch (error) {
-    const code = errorCode(error);
-    if (code !== undefined && PRE_ACTIVATION_CODES.includes(code)) return { kind: "pre-activation" };
-    return {
-      kind: "unavailable",
-      code: code ?? "store.authority-unreadable",
-      message: error instanceof Error ? error.message : String(error),
-    };
-  }
-}
-
 function refusalFor(
   decision: Extract<HostWriteGateDecision, { blocked: true }>,
-  unavailable: { code: string; message: string } | undefined,
 ): Tool.Error {
   if (decision.code === STORE_DIRECT_WRITE_CODE) {
     return refusal(
       STORE_DIRECT_WRITE_CODE,
       `store.db and its WAL/SHM files are store authority and cannot be written by a tool. ${AUTHORITY_RECOVERY}`,
-    );
-  }
-  if (decision.code === EXECUTION_DIRECT_WRITE_CODE) {
-    return refusal(
-      EXECUTION_DIRECT_WRITE_CODE,
-      `The ACTIVE execution authority retires this file as a persistence route \u2014 the write is refused unconditionally. ${AUTHORITY_RECOVERY}`,
-    );
-  }
-  if (decision.code === STORE_AUTHORITY_UNAVAILABLE_CODE) {
-    const detail = unavailable ?? { code: "unknown", message: decision.message };
-    return refusal(
-      STORE_AUTHORITY_UNAVAILABLE_CODE,
-      `The execution authority could not be read (${detail.code}: ${detail.message}) \u2014 the write is refused unconditionally. ${AUTHORITY_RECOVERY}`,
     );
   }
   if (decision.code === "write.symlink-resolution-refused") {
@@ -120,27 +85,17 @@ async function executeBefore(event: WriteBeforeEvent, services: WriteGateService
   const api: WriteGateEngineApi = services.engine ?? DEFAULT_WRITE_GATE_API;
   const requested = resolve(filePath);
   const logger = services.logger ?? defaultStatusLogger;
-  let unavailable: { code: string; message: string } | undefined;
-  const decision = await api.evaluateHostWriteGate(
-    {
-      tool: event.tool,
-      targets: [{ path: requested, content: input.content }],
-      edit: event.tool === "edit"
-        ? { oldString: input.oldString, newString: input.newString, replaceAll: input.replaceAll }
-        : undefined,
-    },
-    {
-      resolveExecutionWriteRoute: async (harnessDir) => {
-        const route = await resolveWriteRoute(api, harnessDir);
-        if (route.kind === "unavailable") unavailable = { code: route.code, message: route.message };
-        return route;
-      },
-    },
-  );
+  const decision = await api.evaluateHostWriteGate({
+    tool: event.tool,
+    targets: [{ path: requested, content: input.content }],
+    edit: event.tool === "edit"
+      ? { oldString: input.oldString, newString: input.newString, replaceAll: input.replaceAll }
+      : undefined,
+  });
   for (const log of decision.logs) {
     logger(log.level, `${basename(requested)} validation: ${log.message}`);
   }
-  if (decision.blocked) throw refusalFor(decision, unavailable);
+  if (decision.blocked) throw refusalFor(decision);
 }
 
 export function writeBefore(event: WriteBeforeEvent, services: WriteGateServices = {}): Effect.Effect<void, Tool.Error> {

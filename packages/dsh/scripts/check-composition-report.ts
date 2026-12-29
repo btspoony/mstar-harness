@@ -26,7 +26,6 @@ import { LOCAL_SKILL_MOUNT_SKIP_REASON } from '../tests/skip-reasons.ts'
  * lives, so a dropped case cannot leave the gate green.
  */
 export const GATED_SPECS = [
-  { file: 'tests/e2e-session.spec.ts', expectedExecuted: 2 },
   { file: 'tests/skills-mount.spec.ts', expectedExecuted: 8 },
 ] as const
 

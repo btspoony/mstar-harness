@@ -169,11 +169,11 @@ describe("object-first scaffolds and audit actions", () => {
       const tracks = [{ worktreePath: join(dir, "wt"), workingBranch: "feat/x" }];
       const combined = await run("worktree.verify", { l2: true, entry: true, tracks }, context);
       expect(combined).toMatchObject({ command: "worktree.verify", status: "usage" });
-      const entryPlan = await run("worktree.verify", { entry: true, workflow: "wf", plan: "p" }, context);
+      const entryPlan = await run("worktree.verify", { entry: true, run: "wf", plan: "p" }, context);
       expect(entryPlan).toMatchObject({ command: "worktree.verify", status: "usage" });
-      const entryMain = await run("worktree.verify", { entry: true, workflow: "wf", mainBranch: "main" }, context);
+      const entryMain = await run("worktree.verify", { entry: true, run: "wf", mainBranch: "main" }, context);
       expect(entryMain).toMatchObject({ command: "worktree.verify", status: "usage" });
-      const l2Extra = await run("worktree.verify", { l2: true, workflow: "wf", tracks }, context);
+      const l2Extra = await run("worktree.verify", { l2: true, run: "wf", tracks }, context);
       expect(l2Extra).toMatchObject({ command: "worktree.verify", status: "usage" });
       const tracksWithoutL2 = await run("worktree.verify", { tracks }, context);
       expect(tracksWithoutL2).toMatchObject({ command: "worktree.verify", status: "usage" });
@@ -202,7 +202,7 @@ describe("object-first scaffolds and audit actions", () => {
 
   test("worktree verify admits an L1 plan with its main-branch override", async () => {
     await withGitDir(async (dir) => {
-      const result = await executeCommand("worktree.verify", { plan: "p", workflow: "w", mainBranch: "main" }, invocation(dir));
+      const result = await executeCommand("worktree.verify", { plan: "p", run: "w", mainBranch: "main" }, invocation(dir));
       expect(result.status).not.toBe("usage");
     });
   });
@@ -238,11 +238,6 @@ describe("object-first scaffolds and audit actions", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
-
-  test("persist get refuses combining validate and versioned", async () => {
-    const refused = await run("persist.get", { kind: "review", key: "k", validate: true, versioned: true }, invocation(process.cwd()));
-    expect(refused).toMatchObject({ command: "persist.get", status: "usage", code: "command.invalid-input" });
   });
 
   test("audit scan recovery preserves the named target", async () => {
@@ -286,9 +281,9 @@ describe("object-first scaffolds and audit actions", () => {
   });
 
   test("the verify gate publishes the engine's own fix text with no compatibility rewrite", () => {
-    const gate: GateResult = { ok: false, violations: [{ ok: false, severity: "high", code: "worktree.entry.invalid", message: "m", fix: "Rerun mstar worktree verify --workflow w --entry." }] };
-    const legacy: GateResult = { ...gate, violations: [{ ...gate.violations[0]!, fix: "Rerun mstar worktree check --workflow w --entry." }] };
-    expect(legacy.violations[0]?.fix).toBe("Rerun mstar worktree check --workflow w --entry.");
+    const gate: GateResult = { ok: false, violations: [{ ok: false, severity: "high", code: "worktree.entry.invalid", message: "m", fix: "Rerun mstar worktree verify --run w --entry." }] };
+    const legacy: GateResult = { ...gate, violations: [{ ...gate.violations[0]!, fix: "Rerun mstar worktree check --run w --entry." }] };
+    expect(legacy.violations[0]?.fix).toBe("Rerun mstar worktree check --run w --entry.");
   });
 
   test("harness init is repeatable and harness paths replays the resolved root", async () => {

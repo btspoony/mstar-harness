@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Severity } from "../../../kernel/core.js";
-import type { StoreDb } from "../../../kernel/store-db.js";
+import type { StoreDb } from "../../../kernel/contracts.js";
 import { REPOSITORY_BINDING_ID, type Disposition, type IssueKind } from "../../../kernel/contracts.js";
 import { BLOCKING_MOVE_PHASES_SQL } from "../../../kernel/collaboration-baseline.js";
 import {

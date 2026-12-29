@@ -18,16 +18,15 @@ import {
   l2PreDispatchCheck,
   parseAssignmentFieldsFromFrontmatter,
   probeCheckoutRoot,
-  readActiveLifecycleBranchDocs,
-} from '@mstar-harness/engine/workflow'
+} from '@mstar-harness/engine/run'
 import type {
   FrontmatterEntry,
   ValidationResult,
   WorkflowSnapshot,
 } from '@mstar-harness/engine/kernel'
-import type { WorktreeTrack } from '@mstar-harness/engine/workflow'
+import type { WorktreeTrack } from '@mstar-harness/engine/run'
 import { asRecord } from './_shared.ts'
-import { activeRowsOf, readExecutionWorkflowSource, refusalOf } from './workflow-selection.ts'
+import { activeRowsOf, readActiveLifecycleBranchDocs, readExecutionWorkflowSource, refusalOf } from './workflow-selection.ts'
 import type { ExecutionWorkflowSourceRead, SessionHint } from './workflow-selection.ts'
 import { assignmentEntriesValue } from './dispatch-assignment.ts'
 

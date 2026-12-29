@@ -1,4 +1,4 @@
-/** see packages/engine/src/domains/workflow/coordination.ts - Pure-Git landed-delivery proof shared by workflow close and file-native `mstar run land`; no SQLite or store context. */
+/** see packages/engine/src/domains/run/delivery-check.ts - Pure-Git landed-delivery proof shared by workflow close and file-native `mstar run land`; no SQLite or store context. */
 import type { ValidationResult } from "./core.js";
 import { gitAncestry, gitRead } from "./git-probe.js";
 

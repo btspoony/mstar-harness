@@ -121,39 +121,39 @@ describe("help reachability lint", () => {
   });
 
   test("rejects a required option left without a value by the `--` terminator", () => {
-    const findings = scanRecoveryText(envelope("Run mstar worktree register --workflow --"), COMMANDS, liveGrammar);
+    const findings = scanRecoveryText(envelope("Run mstar run status --run --"), COMMANDS, liveGrammar);
     expect(classes(findings)).toEqual(["capability-unreachable"]);
-    expect(findings[0]?.reason).toMatch(/option value for --workflow/);
+    expect(findings[0]?.reason).toMatch(/option value for --run/);
   });
 
   test("checks a next argv entry beside a valid recovery", () => {
-    const source = (next: string) => `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status validate", next: [${next}] });`;
-    const findings = scanRecoveryText(source('["mstar", "plan", "status", "--workflow", "wf", "--bogus"]'), COMMANDS, liveGrammar);
+    const source = (next: string) => `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status snapshot", next: [${next}] });`;
+    const findings = scanRecoveryText(source('["mstar", "run", "status", "--run", "wf", "--bogus"]'), COMMANDS, liveGrammar);
     expect(classes(findings)).toEqual(["capability-unreachable"]);
     expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
-    expect(commandClasses(source('["mstar", "status", "validate"]'), liveGrammar)).toEqual([]);
+    expect(commandClasses(source('["mstar", "status", "snapshot"]'), liveGrammar)).toEqual([]);
   });
 
   test("checks a next argv value that is a prose connector without truncating it", () => {
-    const source = (next: string) => `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status validate", next: [${next}] });`;
+    const source = (next: string) => `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status snapshot", next: [${next}] });`;
     // see scripts/lint-help-reachability.ts (nextArgvEntries)
-    const findings = scanRecoveryText(source('["mstar", "plan", "findings-cleanup", "for", "--bogus"]'), COMMANDS, liveGrammar);
+    const findings = scanRecoveryText(source('["mstar", "run", "status", "--run", "wf", "--bogus"]'), COMMANDS, liveGrammar);
     expect(classes(findings)).toEqual(["capability-unreachable"]);
     expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
   });
 
   test("treats `--` in a next argv entry as the terminator, not an option or operand", () => {
-    const source = (next: string) => `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status validate", next: [${next}] });`;
+    const source = (next: string) => `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status snapshot", next: [${next}] });`;
     // see scripts/lint-refusal-quality.ts (commandFailure)
-    const bare = scanRecoveryText(source('["mstar", "session", "run", "--workflow", "wf", "--"]'), COMMANDS, liveGrammar);
+    const bare = scanRecoveryText(source('["mstar", "planboard", "add", "--"]'), COMMANDS, liveGrammar);
     expect(bare.map(({ reason }) => reason)).toEqual([expect.stringMatching(/missing a required positional argument/)]);
-    expect(commandClasses(source('["mstar", "session", "run", "--workflow", "wf", "--", "--bogus"]'), liveGrammar)).toEqual([]);
+    expect(commandClasses(source('["mstar", "planboard", "add", "--", "--bogus"]'), liveGrammar)).toEqual([]);
   });
 
   test("the repository gate rejects an invalid next argv entry", () => {
     const root = mkdtempSync(join(tmpdir(), "help-reachability-next-"));
     mkdirSync(join(root, "src"));
-    writeFileSync(join(root, "src", "next.ts"), `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status validate", next: [["mstar", "plan", "status", "--workflow", "wf", "--bogus"]] });`);
+    writeFileSync(join(root, "src", "next.ts"), `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status snapshot", next: [["mstar", "run", "status", "--run", "wf", "--bogus"]] });`);
     const output: string[] = [];
     const originalLog = console.log;
     console.log = (...args: unknown[]) => output.push(args.join(" "));
@@ -169,7 +169,7 @@ describe("help reachability lint", () => {
 
   test("accepts Commander's built-in help flag in extracted grammar", () => {
     expect([...liveGrammar.flagsByVerb.values()].every((flags) => flags.has("--help"))).toBe(true);
-    expect(engineClasses(envelope("Run mstar status validate --help"), liveGrammar)).toEqual([]);
+    expect(engineClasses(envelope("Run mstar status snapshot --help"), liveGrammar)).toEqual([]);
   });
 
   test("rejects recovery missing a required positional argument", () => {
@@ -196,20 +196,20 @@ describe("help reachability lint", () => {
   });
 
   test("checks both direct conditional recovery values", () => {
-    expectEngineUnreachable(`refusalEnvelope({ code: "NO_STATE", message: "Cannot continue", recovery: enabled ? "Run mstar nonexistent" : "Run mstar status validate" });`);
+    expectEngineUnreachable(`refusalEnvelope({ code: "NO_STATE", message: "Cannot continue", recovery: enabled ? "Run mstar nonexistent" : "Run mstar status snapshot" });`);
   });
 
   test("rejects missing required options and values but accepts the complete option", () => {
-    for (const recovery of ["Run mstar persist get review", "Run mstar persist get review --key"]) {
+    for (const recovery of ["Run mstar issue show", "Run mstar issue show --id"]) {
       const finding = scanRecoveryText(envelope(recovery), ENGINE, liveGrammar);
       expect(classes(finding)).toEqual(["capability-unreachable"]);
       expect(finding[0]?.reason).toMatch(/missing required option/i);
     }
-    expect(classes(scanRecoveryText(envelope("Run mstar persist get review --key k"), ENGINE, liveGrammar))).toEqual([]);
+    expect(classes(scanRecoveryText(envelope("Run mstar audit scan secret-scan"), ENGINE, liveGrammar))).toEqual([]);
   });
 
   test("validates flags after prose connectors rather than truncating them", () => {
-    expect(engineClasses(envelope("Run mstar status validate and then --xyz"), liveGrammar)).toEqual(["capability-unreachable"]);
+    expect(engineClasses(envelope("Run mstar status snapshot and then --xyz"), liveGrammar)).toEqual(["capability-unreachable"]);
   });
 
   test("resolves recovery identifiers in function and nested block scopes", () => {
@@ -321,22 +321,22 @@ describe("help reachability lint", () => {
   });
 
   test("rejects coordination messages whose command contains a runtime substitution", () => {
-    const findings = engineFindings('new CoordinationError("NO_STATE", `Use mstar status validate ${flag}`);');
+    const findings = engineFindings('new CoordinationError("NO_STATE", `Use mstar status snapshot ${flag}`);');
     expect(classes(findings)).toEqual(["capability-unreachable"]);
     expect(findings[0]?.reason).toContain("unresolved runtime substitution — advertised command is not statically provable");
   });
 
   test("rejects runtime suffixes in concatenated coordination commands", () => {
-    const findings = engineFindings('new CoordinationError("NO_STATE", "Use mstar status validate " + flag);');
+    const findings = engineFindings('new CoordinationError("NO_STATE", "Use mstar status snapshot " + flag);');
     expect(classes(findings)).toEqual(["capability-unreachable"]);
     expect(findings[0]?.reason).toContain("unresolved runtime substitution — advertised command is not statically provable");
   });
 
   test("validates declared positional choices and accepts a valid choice", () => {
-    const invalid = scanRecoveryText(envelope("Run mstar persist get nonsense --key k"), ENGINE, liveGrammar);
+    const invalid = scanRecoveryText(envelope("Run mstar audit scan nonsense"), ENGINE, liveGrammar);
     expect(classes(invalid)).toEqual(["capability-unreachable"]);
     expect(invalid[0]?.reason).toContain("positional value is not in declared choices");
-    expect(classes(scanRecoveryText(envelope("Run mstar persist get review --key k"), ENGINE, liveGrammar))).toEqual([]);
+    expect(classes(scanRecoveryText(envelope("Run mstar audit scan secret-scan"), ENGINE, liveGrammar))).toEqual([]);
   });
 
   test("prefers a relay parameter over an enclosing const binding", () => {
@@ -630,15 +630,15 @@ describe("manual-recovery marker", () => {
 describe("core workflow option help ratchet", () => {
   test("fails when a core workflow option omits help text", () => {
     const findings = scanCoreOptionHelp([
-      { id: "plan.run", cli: { path: ["plan", "run"], options: [{ key: "planFile", flags: "--plan-file <value>" }] } },
+      { id: "run.init", cli: { path: ["run", "init"], options: [{ key: "id", flags: "--id <value>" }] } },
       { id: "roles.dispatch", cli: { path: ["roles", "dispatch"], options: [{ key: "assignment", flags: "--assignment <path>" }] } },
     ]);
     expect(findings).toHaveLength(2);
-    expect(findings[0]?.file).toBe("packages/commands/src/families/execution-entries.ts");
+    expect(findings[0]?.file).toBe("packages/commands/src/families/run.ts");
     expect(findings[0]?.classification).toBe("capability-unreachable");
-    expect(findings[0]?.reason).toContain("plan run");
-    expect(findings[0]?.reason).toContain("planFile");
-    expect(findings[0]?.reason).toContain("--plan-file <value>");
+    expect(findings[0]?.reason).toContain("run init");
+    expect(findings[0]?.reason).toContain("id");
+    expect(findings[0]?.reason).toContain("--id <value>");
     expect(findings[0]?.reason).toContain("Fix hint:");
     expect(findings[1]?.file).toBe("packages/commands/src/families/validation.ts");
     expect(findings[1]?.reason).toContain("roles dispatch");

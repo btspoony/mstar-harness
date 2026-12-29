@@ -11,17 +11,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFsStore, setArtifactStore } from "../src/domains/workflow/store.js";
-import {
-  normalizeSeverity,
-  resolveCompassEnforcement,
-  resolveMstarcEnforcement,
-  resolveRepoEnforcement,
-  validatePlanRow,
-  validateResidual,
-  validateStatus,
-  validateStatusV2,
-} from "../src/domains/workflow/status.js";
+import { createFsStore, setArtifactStore } from "../src/domains/run/store.js";
+import { resolveCompassEnforcement, resolveMstarcEnforcement, resolveRepoEnforcement, validateStatusV2 } from "../src/domains/run/harness-status.js";
+import { normalizeSeverity, validatePlanRow, validateResidual } from "../src/kernel/contracts.js";
 import { writeJson } from "../src/kernel/core.js";
 import type { GateResult } from "../src/kernel/core.js";
 
@@ -298,12 +290,6 @@ describe("validateStatusV2", () => {
         expect(validateStatusV2(statusPath).violations).toEqual([]);
       });
     });
-  });
-});
-
-describe("validateStatus", () => {
-  test("is the relocated v2 validator (hard cutover, not a dual path)", () => {
-    expect(validateStatus).toBe(validateStatusV2);
   });
 });
 

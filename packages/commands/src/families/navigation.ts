@@ -84,16 +84,7 @@ export function withNavigation<T extends CommandEnvelope>(
  * can parse it; `definitions.ts` refuses to load when this set and the catalog
  * disagree in either direction.
  */
-export const SESSION_SELECTOR_VERBS: Readonly<Record<string, true>> = {
-  "status validate": true,
-  "plan prepare": true, "plan progress": true,
-  "plan issue-add": true, "plan issue-close": true,
-  "plan run": true, "plan done": true,
-  "workflow resume": true, "workflow close": true, "workflow cleanup": true,
-  "workflow evidence": true, "workflow config": true, "workflow delivery-snapshot": true,
-  "session run": true, "iteration run": true,
-  "worktree register": true, "workflow note": true,
-};
+export const SESSION_SELECTOR_VERBS: Readonly<Record<string, true>> = {};
 
 // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity): a flag-supplied identity does not survive into the next process.
 export function scopedArgv(argv: readonly string[], scope: NavigationScope): string[] {
@@ -115,32 +106,6 @@ export function scopedArgv(argv: readonly string[], scope: NavigationScope): str
   return args;
 }
 
-/**
- * The step a recorded-evidence refusal allows. `promotionGaps` is the engine's
- * admissibility fact: absent means the engine published none (an older producer,
- * or a command commit ahead of its engine), which is unknown and treated exactly
- * like a remaining gap — no terminal write is ever advertised on a guess.
- * see packages/engine/src/domains/workflow/execution-discard.ts (already-recorded promotionGaps)
- */
-type TerminalRepairStep = "discard" | "retry" | "escalate";
-export function terminalRepairStep(details: Record<string, unknown> | undefined): TerminalRepairStep {
-  const gaps = details?.promotionGaps;
-  if (!Array.isArray(gaps) || gaps.length > 0) return "escalate";
-  const members = Array.isArray(details?.members)
-    ? details.members.filter((entry): entry is string => typeof entry === "string")
-    : [];
-  // see packages/engine/src/domains/workflow/execution-discard.ts (already-recorded recorded):
-  // the stored block names compound even when the overwritten members do not, and a
-  // recorded compound IS the development delivery rule, so only the discard remains.
-  const recorded = Array.isArray(details?.recorded)
-    ? details.recorded.filter((entry): entry is string => typeof entry === "string")
-    : [];
-  if (members.includes("compound") || recorded.includes("compound")) return "discard";
-  const mergeOnly = members.includes("merge") || recorded.includes("merge");
-  // see packages/engine/src/domains/workflow/execution-discard.ts (already-recorded members):
-  // a recorded optional merge with no recorded compound leaves the corrected document admissible.
-  return mergeOnly ? "retry" : "escalate";
-}
 
 /** An absent continuation stays absent; only emitted argv is ever scoped. A named root
  * that does not resolve publishes no continuation at all, because a rootless copy would
@@ -162,65 +127,9 @@ function namedHarness(scope: NavigationScope): string | null | undefined {
   try {
     return resolveProcessHarnessDir(scope.cwd, scope.harness);
   } catch {
-    // see packages/engine/src/domains/workflow/coordination.ts (resolveProcessHarnessDir)
+    // see packages/engine/src/kernel/path.ts (resolveProcessHarnessDir)
     return null;
   }
 }
 
-/**
- * The store re-read a refusal publishes, from the root the refused call addressed:
- * no named root publishes the caller's own fallback argv, a resolved root is read
- * at its absolute path, and a named root that does not resolve publishes nothing —
- * a rootless read could address a different store, so the caller decides.
- * The fallback is required so the no-root case is never an empty list.
- * see packages/commands/src/families/status.ts (status.validate --harness)
- */
-export function statusRead(scope: NavigationScope, fallback: readonly string[]): string[][] | undefined {
-  const named = namedHarness(scope);
-  if (named === undefined) return [[...fallback]];
-  // A named harness is read at its resolved absolute root, so a foreign invocation
-  // reads the addressed store instead of the process root.
-  // see scripts/lint-refusal-quality.ts (tokenAlternatives value-slot operand)
-  if (named === null) return undefined;
-  return [["mstar", "status", "validate", "--harness", named]];
-}
 
-/**
- * The status re-read that publishes a current header revision, followed by the
- * retry it makes runnable — both scoped to the store this call addressed. An
- * unresolvable named root publishes no continuation at all.
- * see packages/commands/src/families/navigation.ts (statusRead, scopedNext)
- */
-export function statusReadThen(scope: NavigationScope, retry: readonly string[]): string[][] | undefined {
-  const read: string[][] | undefined = statusRead(scope, ["mstar", "status", "validate"]);
-  return read === undefined || read.length === 0 ? undefined : scopedNext([...read, [...retry]], scope);
-}
-
-// see packages/commands/src/families/execution-entries.ts (workflow resume binds the running lifecycle)
-export function bindArgv(workflow: string, identity?: string): string[] {
-  return ["mstar", "workflow", "resume", "--workflow", workflow, ...(identity === undefined ? [] : ["--session-id", identity])];
-}
-
-// One close argv per open finding: the refusal lists every issue, in order, and the
-// builder is imported so its runtime operands stay outside the single-file token proof.
-// see packages/engine/src/application/execution-coordination.ts (findingsOpenRefusal)
-function issueCloseArgv(workflow: string, plan: string, issue: string): string[] {
-  return ["mstar", "plan", "issue-close", "--workflow", workflow, "--plan", plan,
-    "--issue", issue, "--disposition", "<disposition>", "--expect-issue", "<issue-revision>",
-    "--file", "<absolute-evidence.json>"];
-}
-// The per-finding list stays inside this imported builder: the single-file argv proof cannot
-// establish a runtime collection's cardinality, so the map is not inferred in the caller.
-// see packages/commands/src/families/plan.ts (coordination.findings-open)
-export function issueCloseArgvs(workflow: string, plan: string, issues: readonly string[]): string[][] {
-  return issues.map((issue) => issueCloseArgv(workflow, plan, issue));
-}
-
-// The stop/reload proof is the operator's own document: naming the file keeps the
-// engine from generating the attestation this continuation is supposed to require.
-// see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
-export function recoverArgv(workflow: string, prior: string): string[] {
-  return ["mstar", "workflow", "resume", "--workflow", workflow, "--recover",
-    "--prior-session", prior, "--reason", "<text>", "--operation", "<id>",
-    "--attestation", "<absolute-attestation.json>"];
-}

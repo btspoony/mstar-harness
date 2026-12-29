@@ -289,33 +289,7 @@ describe("verify-mstar hermetic E2E journeys", () => {
 
       mustCli(repo, home, ["harness", "init", repo]);
 
-      mustCli(repo, home, ["store", "init", "--harness", harness]);
-      expect(existsSync(join(harness, "store.db"))).toBe(true);
-
       const planId = "hermetic-j1-plan";
-      const planFile = join(harness, "plans", `${planId}.md`);
-      writeFiles(repo, {
-        [`.mstar/plans/${planId}.md`]: planFrontMatter(planId, "# Hermetic Journey 1\n"),
-      });
-
-      mustCli(repo, home, [
-        "plan",
-        "run",
-        "--plan-file",
-        planFile,
-        "--delivery-kind",
-        "development",
-        "--branch-base",
-        "main",
-        "--branch-work",
-        "main",
-        "--branch-target",
-        "main",
-        "--session-id",
-        "synthetic-hermetic-session",
-        "--harness",
-        harness,
-      ]);
 
       mustCli(repo, home, [
         "verify",
@@ -377,7 +351,7 @@ describe("verify-mstar hermetic E2E journeys", () => {
       const journeyRes = mustCli(repo, home, [
         "verify",
         "journey",
-        "--workflow",
+        "--run",
         planId,
         "--scenario",
         "cli-store-tamper-lock",
@@ -397,7 +371,7 @@ describe("verify-mstar hermetic E2E journeys", () => {
       const statusRes = mustCli(repo, home, [
         "verify",
         "status",
-        "--workflow",
+        "--run",
         planId,
         "--harness",
         harness,
@@ -506,9 +480,8 @@ describe("verify-mstar hermetic E2E journeys", () => {
       git(repo, ["commit", "-q", "--allow-empty", "-m", "init"], home);
 
       mustCli(repo, home, ["harness", "init", repo]);
-      mustCli(repo, home, ["store", "init", "--harness", harness]);
 
-      for (const dir of ["notes", "iterations", "evidence"]) {
+      for (const dir of ["notes", "evidence"]) {
         mkdirSync(join(harness, dir), { recursive: true });
       }
       writeFiles(repo, {

@@ -4,7 +4,6 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { initializeStore } from "@mstar-harness/engine/kernel";
 import { writeFixtureRepoId } from "./harness";
 
 const CLI_ROOT = resolve(import.meta.dir, "..");
@@ -80,7 +79,6 @@ async function makeHarness(): Promise<{ root: string; harness: string }> {
   writeFixtureRepoId(root);
   const harness = join(root, ".mstar");
   mkdirSync(harness, { recursive: true });
-  await initializeStore({ harnessDir: harness }).then((h) => h.close());
   await ensureCollaborationAuthority({ harnessDir: harness });
   return { root, harness };
 }

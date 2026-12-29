@@ -1,4 +1,4 @@
-/** see packages/engine/src/kernel/store-db.ts - Shared SQLite/storage runtime primitives used by both the execution store and the collaboration store. */
+/** see packages/engine/src/kernel/collaboration-store.ts - Shared SQLite/storage runtime primitives used by the collaboration store. */
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readSync, unlinkSync } from "node:fs";
@@ -14,13 +14,11 @@ import {
   type StoreErrorCode,
 } from "./contracts.js";
 import { compareVersions, readDeclaredNodeFloor, warnUncheckableNodeFloor } from "./core.js";
-import { storeDbPath } from "./path.js";
 
 export {
   StoreError,
   compareVersions,
   nowRfc3339,
-  storeDbPath,
   type ExecutionAuthorityState,
   type ExecutionMeta,
   type StoreContext,
@@ -114,8 +112,6 @@ export function loadSqliteDriverSync(): SqliteModule {
     );
   }
 }
-
-// see packages/engine/src/kernel/path.ts — storeDbPath moved to kernel/path.ts and re-exported above
 
 // see https://www.sqlite.org/pragma.html#pragma_busy_timeout — signed 32-bit millisecond count
 const MAX_BUSY_TIMEOUT_MS = 2147483647;
@@ -607,7 +603,7 @@ export function publicationRefusal(step: string, error: unknown, dbPath: string)
  * bytes it writes, but the create-only hard link that PUBLISHES those bytes is
  * an application-created directory entry that no transaction makes durable:
  * until the containing directory is synchronized, a power loss can leave the
- * control root with no `store.db` at all - and, once the only other name for
+ * control root with no `store` database at all - and, once the only other name for
  * that inode is gone, with no fallback name either. Atomicity is not
  * durability. The same primitive the repo's other durable writers use
  * (`execution-ledgers.ts` `fsyncDirectory`); nothing here is a new protocol.

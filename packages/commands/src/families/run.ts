@@ -401,7 +401,7 @@ export function getRunCommandDefinitions(): readonly CommandDefinition[] {
       input: statusSchema,
       output: commandEnvelopeSchema,
       effects: ["read"],
-      description: "One-command cold resume: aggregate ledger.json, live Git state, open mstar verify Steering Memos and pending mstar view decisions without reading store.db.",
+      description: "One-command cold resume: aggregate ledger.json, live Git state, open mstar verify Steering Memos and pending mstar view decisions without reading retired store files.",
       execute: (input, context) => executeRun("run.status", input as RunInput, context),
     },
     {

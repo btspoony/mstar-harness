@@ -15,10 +15,10 @@
 
 per-plan Done 是闭环终点；compound 是每个 development plan `Done` 后的交付尾义务（迭代行与独立 plan 相同）。语义权威 → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`。
 
-> **Engine check:** run `mstar iteration next --iteration <id> [--target <branch>] [--delivery-head <ref>]` (engine `evaluatePhaseGate`) to evaluate the iteration phase-transition gate against the ACTIVE execution authority when iteration-level activities above are reached. On `fail` (gate-blocking violations), do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar run status --iteration <id> [--target <branch>] [--delivery-head <ref>]` (engine `workflowEntryPreDispatchCheck`) to evaluate the iteration phase-transition gate against the ACTIVE execution authority when iteration-level activities above are reached. On `fail` (gate-blocking violations), do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## Plan 目录与审查证据（启用 `{PLAN_DIR}` 时）
 
  - 启用生命周期时，可选统一审查与 PM Acceptance 原始报告落入 `{SDD_DIR}/review/`。PR bot 仓库写后本地 0 席且 PR 开启后禁止本地静态重审 bot 修复 delta；无 PR bot/离线仓库仅可选一轮 `code-reviewer`。不存在正式 plan QC、dual seats 或 consolidated 波次。PM 将 durable summary 回写主 plan/store.db-backed plan 行（经公共动词），不把 raw reports 当默认 git 产物。
  - **`plan done` 软着陆**：可选审查 / acceptance 报告缺失或不完美写 `recovery.warnings[]`；CI + `mstar-inspector` + Steering Memo 兜底。未处置 memo（`coordination.steering-unresolved`）仍硬停。
-- 非阻断项与后续技术债：PM 汇总后经 `mstar plan issue-add` / `mstar issue add` 捕获到 collaboration issue store；关闭用 `mstar plan issue-close` / `mstar issue close | waive | duplicate | supersede`。契约 → `mstar-collaboration`「Issue capture」；severity → `mstar-artifacts/references/status-and-residuals.md`「Residual findings：severity」。
+- 非阻断项与后续技术债：PM 汇总后经 `mstar issue add` / `mstar issue add` 捕获到 collaboration issue store；关闭用 `mstar issue close` / `mstar issue close | waive | duplicate | supersede`。契约 → `mstar-collaboration`「Issue capture」；severity → `mstar-artifacts/references/status-and-residuals.md`「Residual findings：severity」。

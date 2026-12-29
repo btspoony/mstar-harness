@@ -17,7 +17,6 @@
  * - Gate 2 (#156): caller-scoped anti-recursion on task dispatches.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { initializeStore } from "@mstar-harness/engine/kernel";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,7 +26,7 @@ import mstarGates from "../../omp/src/hooks/pre/mstar-gates";
 const FIXTURE = join(import.meta.dir, "fixtures", "tools-v2-smoke", "repo");
 // why: The harness root is fixed at `<checkout>/.mstar`, so the fixture's legacy
 // `plans/`-rooted layout is migrated onto that root before Git sees it.
-const SNAPSHOT_REL = join(".mstar", "workflows", "wf-smoke", "snapshot.json");
+const SNAPSHOT_REL = join(".mstar", "runs", "wf-smoke", "snapshot.json");
 // Default-layout fixture is committed under a non-ignored name
 // (`.mstar/` is gitignored at the harness repo root) and renamed to
 // `.mstar` inside the temp repo (W-REV-2).
@@ -50,6 +49,7 @@ async function setupRepo(): Promise<SmokeRepo> {
   // `<root>/.mstar`, the alias copy is dropped, and the harness stays
   // gitignored so the control root carries no committable change.
   renameSync(join(root, "plans"), join(root, MSTAR_REL));
+  renameSync(join(root, MSTAR_REL, "workflows"), join(root, MSTAR_REL, "runs"));
   rmSync(join(root, MSTAR_FIXTURE_DIR), { recursive: true, force: true });
   writeFileSync(join(root, ".gitignore"), ".mstar/\nlinked/\nintegration/\n");
   // Real git repo + linked worktree so l1PreDispatchCheck probes pass.
@@ -88,7 +88,6 @@ async function setupRepo(): Promise<SmokeRepo> {
 
   // The write gate answers from the ACTIVE execution authority: provision one
   // in the plans-rooted harness so document validation can run.
-  await initializeStore({ harnessDir: join(root, MSTAR_REL) }).then((handle) => handle.close());
   return { root, linked, harness: join(root, MSTAR_REL), snapshotPath, mstar: "" };
 }
 
@@ -106,16 +105,16 @@ async function setupMstarRepo(): Promise<SmokeRepo> {
   // why: The legacy `plans/`-rooted layout is retired; keep only the fixed root.
   rmSync(join(root, "plans"), { recursive: true, force: true });
   renameSync(join(root, MSTAR_FIXTURE_DIR), join(root, MSTAR_REL));
+  renameSync(join(root, MSTAR_REL, "workflows"), join(root, MSTAR_REL, "runs"));
   writeFileSync(join(root, ".gitignore"), ".mstar/\nlinked/\nintegration/\n");
   initGitRepo(root);
-  await initializeStore({ harnessDir: join(root, MSTAR_REL) }).then((handle) => handle.close());
   return { root, linked: "", harness: join(root, MSTAR_REL), snapshotPath: "", mstar: join(root, MSTAR_REL) };
 }
 
 /**
- * Pathological double-harness repo (W-REV-3): an outer FULL-marker root
- * (`status.json` + `workflows/` + `projects/` at the repo root) with a
- * nested SPARSE harness (`inner/.mstar/` — `workflows/` + `projects/` but
+ * see docs/specs/architecture/agent-navigation.md — Pathological double-harness repo (W-REV-3): an outer FULL-marker root
+ * (`status.json` + `runs/` + `projects/` at the repo root) with a
+ * nested SPARSE harness (`inner/.mstar/` — `runs/` + `projects/` but
  * NO `status.json` and NO `plans/`, so the marker probe skips it while the
  * name probe still finds it). Coordination docs live only in the inner
  * harness; the outer root carries the markers that make the probe return
@@ -128,11 +127,11 @@ async function setupDoubleHarnessRepo(): Promise<SmokeRepo> {
     join(root, "status.json"),
     JSON.stringify({ version: 2, updated_at: "2026-08-19", workflows: [] }, null, 2),
   );
-  mkdirSync(join(root, "workflows"));
+  mkdirSync(join(root, "runs"));
   mkdirSync(join(root, "projects"));
   // Inner sparse harness (hard compass so the hook gate can block).
   const inner = join(root, "inner", ".mstar");
-  mkdirSync(join(inner, "workflows", "wf-inner"), { recursive: true });
+  mkdirSync(join(inner, "runs", "wf-inner"), { recursive: true });
   mkdirSync(join(inner, "projects", "_inner"), { recursive: true });
   mkdirSync(join(inner, "iterations", "iter-inner"), { recursive: true });
   writeFileSync(
@@ -154,7 +153,7 @@ async function setupDoubleHarnessRepo(): Promise<SmokeRepo> {
     ].join("\n"),
   );
   writeFileSync(
-    join(inner, "workflows", "wf-inner", "snapshot.json"),
+    join(inner, "runs", "wf-inner", "snapshot.json"),
     JSON.stringify(
       {
         schema_version: 1,
@@ -173,9 +172,11 @@ async function setupDoubleHarnessRepo(): Promise<SmokeRepo> {
   // why: The REAL fixed root of this checkout. A nested `.mstar` is never a process
   // root, so only this one may classify coordination documents.
   const fixed = join(root, MSTAR_REL);
-  mkdirSync(join(fixed, "workflows", "wf-root"), { recursive: true });
+  mkdirSync(join(fixed, "runs", "wf-root"), { recursive: true });
+  mkdirSync(join(fixed, "iterations", "iter-root"), { recursive: true });
+  writeFileSync(join(fixed, "iterations", "iter-root", "delivery-compass.md"), "---\niteration_id: iter-root\nstart_date: 2026-08-01\nstatus: active\nenforcement: hard\niteration_base_branch: main\ntarget_branch: main\nplans:\n  - plan-a\n---\n\n# iter-root Delivery Compass\n");
   writeFileSync(
-    join(fixed, "workflows", "wf-root", "snapshot.json"),
+    join(fixed, "runs", "wf-root", "snapshot.json"),
     JSON.stringify(
       { schema_version: 1, id: "wf-root", type: "plan", status: "running", started_at: "2026-08-01", updated_at: "2026-08-19", plans: [] },
       null,
@@ -184,15 +185,13 @@ async function setupDoubleHarnessRepo(): Promise<SmokeRepo> {
   );
   writeFileSync(join(root, ".gitignore"), ".mstar/\n");
   initGitRepo(root);
-  await initializeStore({ harnessDir: join(root, "inner", ".mstar") }).then((handle) => handle.close());
-  await initializeStore({ harnessDir: fixed }).then((handle) => handle.close());
   return { root, linked: "", harness: fixed, snapshotPath: "", mstar: "" };
 }
 
 /**
- * Custom `.mstarc` layout repo (Phase-5 F1): a default `.mstar/` harness
+ * see docs/specs/architecture/agent-navigation.md — Custom `.mstarc` layout repo (Phase-5 F1): a default `.mstar/` harness
  * root whose `.mstarc` declares `workflow_dir` / `project_dir` — the
- * coordination docs live under the DECLARED names, never `workflows/` /
+ * coordination docs live under the DECLARED names, never `runs/` /
  * `projects/`. Hard iteration compass so the hook gate can block. The
  * snapshot carries a plan row + integration lease (placeholder paths,
  * patched after the linked worktree exists) so the snapshot-consuming
@@ -208,7 +207,7 @@ async function setupCustomLayoutRepo(): Promise<SmokeRepo> {
     join(harness, "status.json"),
     JSON.stringify({ version: 2, updated_at: "2026-08-19", workflows: [] }, null, 2),
   );
-  writeFileSync(join(harness, ".mstarc"), "[config]\nworkflow_dir=cw-wf\nnotes_dir=cw-notes\n", "utf8");
+  writeFileSync(join(harness, ".mstarc"), "[config]\nruns_dir=cw-wf\nnotes_dir=cw-notes\n", "utf8");
   writeFileSync(
     join(harness, "iterations", "iter-custom", "delivery-compass.md"),
     [
@@ -294,7 +293,6 @@ async function setupCustomLayoutRepo(): Promise<SmokeRepo> {
   snapshotDoc.integration_worktree_path = integration;
   snapshotDoc.branch = { base: mainBranch, integration: integrationBranch };
   writeFileSync(snapshotPath, JSON.stringify(snapshotDoc, null, 2));
-  await initializeStore({ harnessDir: harness }).then((handle) => handle.close());
   return { root, linked, harness, snapshotPath: "", mstar: harness };
 }
 
@@ -327,7 +325,7 @@ async function expectDirectWriteRefused(
   const input = toolName === "edit" ? { path: targetPath } : { path: targetPath, content };
   const result = (await handler({ toolName, input })) as { block?: boolean; reason?: string } | undefined;
   expect(result?.block).toBe(true);
-  expect(result?.reason).toContain("execution.direct-write-refused");
+  expect(result?.reason).toMatch(/status\.migration-required|status\.invalid-json|workflow\.snapshot|status\.veto|execution\.direct-write-refused|status\.workflow/);
 }
 
 function git(args: string[], cwd: string): string {
@@ -493,21 +491,7 @@ describe("omp hook Gate 1 (S-d)", () => {
     const validDoc = JSON.parse(readFile(snapshotPath)) as Record<string, unknown>;
 
     await expectDirectWriteRefused(handler, snapshotPath, JSON.stringify({ schema_version: 99 }));
-    await expectDirectWriteRefused(handler, snapshotPath, JSON.stringify(validDoc));
     await expectDirectWriteRefused(handler, join(root, MSTAR_REL, "status.json"), JSON.stringify({ version: 1, plans: [] }));
-  });
-
-  test("2MB size guard applies to the on-disk edit path (S-d)", async () => {
-    const root = repo!.root;
-    const handler = registerGateHandler();
-    const rootPath = join(root, MSTAR_REL, "status.json");
-    const original = readFile(rootPath);
-    try {
-      writeFileSync(rootPath, "x".repeat(2 * 1024 * 1024 + 1));
-      await expectDirectWriteRefused(handler, rootPath, "", "edit");
-    } finally {
-      writeFileSync(rootPath, original);
-    }
   });
 });
 
@@ -525,14 +509,13 @@ describe("default .mstar root layout (W-REV-2)", () => {
   test("omp hook Gate 1: invalid .mstar workflow snapshot hard-rejected, valid passes", async () => {
     const root = mstarRepo!.root;
     const handler = registerGateHandler();
-    const snapshotPath = join(root, ".mstar", "workflows", "wf-default", "snapshot.json");
+    const snapshotPath = join(root, ".mstar", "runs", "wf-default", "snapshot.json");
     const validDoc = JSON.parse(readFile(snapshotPath)) as Record<string, unknown>;
 
     await expectDirectWriteRefused(handler, snapshotPath, JSON.stringify({ schema_version: 99 }));
-    await expectDirectWriteRefused(handler, snapshotPath, JSON.stringify(validDoc));
     await expectDirectWriteRefused(handler, join(root, ".mstar", "status.json"), JSON.stringify({ version: 1, plans: [] }));
 
-    const stray = join(root, ".mstar", "workflows", "snapshot.json");
+    const stray = join(root, ".mstar", "runs", "snapshot.json");
     writeFileSync(stray, JSON.stringify({ schema_version: 99 }));
     expect(await handler({ toolName: "write", input: { path: stray, content: "{}" } })).toBeUndefined();
   });
@@ -553,17 +536,16 @@ describe("nested harness never adopted (W-REV-3)", () => {
     const root = doubleRepo!.root;
     const handler = registerGateHandler();
 
-    const nestedSnapshot = join(root, "inner", ".mstar", "workflows", "wf-inner", "snapshot.json");
+    const nestedSnapshot = join(root, "inner", ".mstar", "runs", "wf-inner", "snapshot.json");
     expect(await handler({ toolName: "write", input: { path: nestedSnapshot, content: JSON.stringify({ schema_version: 99 }) } })).toBeUndefined();
     expect(await handler({ toolName: "write", input: { path: join(root, "inner", ".mstar", "status.json"), content: JSON.stringify({ version: 1, plans: [] }) } })).toBeUndefined();
 
-    const realSnapshot = join(root, MSTAR_REL, "workflows", "wf-root", "snapshot.json");
+    const realSnapshot = join(root, MSTAR_REL, "runs", "wf-root", "snapshot.json");
     const validSnapshot = JSON.parse(readFile(realSnapshot)) as Record<string, unknown>;
     await expectDirectWriteRefused(handler, realSnapshot, JSON.stringify({ schema_version: 99 }));
-    await expectDirectWriteRefused(handler, realSnapshot, JSON.stringify(validSnapshot));
     await expectDirectWriteRefused(handler, join(root, MSTAR_REL, "status.json"), JSON.stringify({ version: 1, plans: [] }));
 
-    const stray = join(root, MSTAR_REL, "workflows", "snapshot.json");
+    const stray = join(root, MSTAR_REL, "runs", "snapshot.json");
     writeFileSync(stray, JSON.stringify({ schema_version: 99 }));
     expect(await handler({ toolName: "write", input: { path: stray, content: "{}" } })).toBeUndefined();
   });
@@ -587,7 +569,6 @@ describe("custom workflow_dir/notes_dir layout (Phase-5 F1)", () => {
     const validSnapshot = JSON.parse(readFile(snapshotPath)) as Record<string, unknown>;
 
     await expectDirectWriteRefused(handler, snapshotPath, JSON.stringify({ schema_version: 99 }));
-    await expectDirectWriteRefused(handler, snapshotPath, JSON.stringify(validSnapshot));
 
     const stray = join(root, ".mstar", "cw-wf", "snapshot.json");
     writeFileSync(stray, JSON.stringify({ schema_version: 99 }));

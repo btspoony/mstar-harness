@@ -10,7 +10,7 @@ import {
   planDeclaredHeaders,
   resolveRegisteredPlanFile,
   type RegisteredPlanFileInput,
-} from "../src/domains/workflow/plan-path.js";
+} from "../src/domains/run/plan-path.js";
 
 const PLAN_ID = "20260921-plan-path-demo";
 const roots: string[] = [];

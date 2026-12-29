@@ -185,7 +185,7 @@ export function getMilestoneCommandDefinitions(): readonly CommandDefinition[] {
             ...(key === "reason" ? { help: "Reason recorded with the milestone assignment change." } : {}),
             ...(key === "expectIssue" ? { help: "Expected current issue revision for optimistic concurrency." } : {}),
             ...(key === "actor" ? { help: "Actor role performing the assignment (pm | mgr | orche)." } : {}),
-            ...(key === "harness" ? { help: "Control harness root directory containing store.db." } : {}),
+            ...(key === "harness" ? { help: "Control harness root directory containing collaboration.db." } : {}),
             ...(verb === "update" && key === "clearEffortSessions" ? { help: "Optional: only true clears effort sessions, and it cannot be combined with --effort-sessions. False does not select a patch." } : {}),
             ...(verb === "update" && key === "effortSessions" ? { help: "Optional effort patch as a count of standard sessions of at least 1; mutually exclusive with --clear-effort-sessions=true." } : {}),
           })),

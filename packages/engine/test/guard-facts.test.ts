@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { COVERED_GUARD_FACTS, validateGuardCoverage, validateGuardFacts, type GuardFactRecord } from "../src/domains/workflow/guard-facts.js";
+import { COVERED_GUARD_FACTS, validateGuardCoverage, validateGuardFacts, type GuardFactRecord } from "../src/domains/run/guard-facts.js";
 
 const REPO = join(import.meta.dir, "../../../");
 
@@ -63,7 +63,7 @@ describe("covered-guard registry", () => {
   });
 });
 
-// see packages/engine/src/domains/workflow/guard-facts.ts (validateGuardCoverage) - a synthetic guard the registry
+// see packages/engine/src/domains/run/guard-facts.ts (validateGuardCoverage) - a synthetic guard the registry
 // cannot resolve is refused with a recovery instead of shrinking the scan set.
 describe("registry coverage gate", () => {
   test("the committed registry resolves every symbol in its source", () => {

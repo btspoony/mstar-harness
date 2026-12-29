@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveHarnessDir, resolveWorkflowDir } from "@mstar-harness/engine/kernel";
+import { resolveHarnessDir, resolveRunsDir } from "@mstar-harness/engine/kernel";
 import { getLocalCommandDefinitions, joinWithinRoot, resolveCliPath } from "../src/index.js";
 import { linkedWorktreeOf } from "../src/families/local.js";
 import { wrapCommandNavigation } from "../src/navigation-coverage.js";
@@ -142,7 +142,7 @@ describe("harness path resolution", () => {
     mkdirSync(nested, { recursive: true });
     mkdirSync(harness);
     expect(resolveHarnessDir(nested, { localProbe: true, workspaceRoot: root })).toBe(harness);
-    expect(resolveWorkflowDir(nested, { localProbe: true, workspaceRoot: root })).toBe(path.join(harness, "workflows"));
+    expect(resolveRunsDir(nested, { localProbe: true, workspaceRoot: root })).toBe(path.join(harness, "runs"));
 
     const ignoreRoot = fixture();
     const ignore = "# authored policy\n/.mstar/**\n";
@@ -160,7 +160,7 @@ describe("harness path resolution", () => {
       status: "ok",
       data: {
         harnessDir: path.join(plain, ".mstar"), specsDir: path.join(plain, ".agents", "specs"),
-        workflowDir: path.join(plain, ".mstar", "workflows"), notesDir: path.join(plain, ".mstar", "notes"),
+        runsDir: path.join(plain, ".mstar", "runs"), notesDir: path.join(plain, ".mstar", "notes"),
         reviewDir: path.join(plain, "process", "reviews"),
       },
     });
@@ -174,7 +174,7 @@ describe("harness path resolution", () => {
       data: {
         harnessDir: controlHarness, controlRoot: main, controlHarnessDir: controlHarness, linkedWorktree: true,
         specsDir: path.join(linked, "docs", "specs"), knowledgeDir: path.join(linked, "docs", "knowledge"), adrDir: path.join(linked, "docs", "adr"),
-        workflowDir: path.join(controlHarness, "workflows"), notesDir: path.join(controlHarness, "notes"), reviewDir: path.join(controlHarness, "reviews"),
+        runsDir: path.join(controlHarness, "runs"), notesDir: path.join(controlHarness, "notes"), reviewDir: path.join(controlHarness, "reviews"),
         local: { harnessDir: null },
       },
     });
@@ -186,7 +186,7 @@ describe("harness path resolution", () => {
     expect(data).toMatchObject({
       harnessDir: controlHarness, controlRoot: main, controlHarnessDir: controlHarness, linkedWorktree: false,
       specsDir: path.join(main, "docs", "specs"), knowledgeDir: path.join(main, "docs", "knowledge"), adrDir: path.join(main, "docs", "adr"),
-      workflowDir: path.join(controlHarness, "workflows"), notesDir: path.join(controlHarness, "notes"), reviewDir: path.join(controlHarness, "reviews"),
+      runsDir: path.join(controlHarness, "runs"), notesDir: path.join(controlHarness, "notes"), reviewDir: path.join(controlHarness, "reviews"),
     });
     expect(data.local).toBeUndefined();
 

@@ -17,13 +17,13 @@
  *
  * Observe-only: the listener reads the envelope and the goal-owning
  * session's workspace attribution and writes nothing at all — no goal state,
- * no execution-state writes (`store.db` remains authoritative). Every listener
+ * no execution-state writes (`collaboration.db` holds the issue store). Every listener
  * body is try/catch-contained: a throwing seam degrades to ONE log line and
  * never breaks a session.
  */
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { asRecord, STORE_DB_FILE } from './_shared.ts'
+import { asRecord, COLLABORATION_DB_FILE } from './_shared.ts'
 import type { HarnessResolver } from './_shared.ts'
 import { truncateLedgerField } from './agent-flow.ts'
 import { normalizeWorkflowName } from './workflow-policy.ts'
@@ -71,7 +71,7 @@ function errorMessage(error: unknown): string {
  * throw and cannot conjure a second authority.
  */
 function issueStorePointer(harnessDir: string): string {
-  return join(harnessDir, STORE_DB_FILE)
+  return join(harnessDir, COLLABORATION_DB_FILE)
 }
 
 interface SessionView {

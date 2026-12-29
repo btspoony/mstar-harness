@@ -35,7 +35,7 @@ function buildHarness(id: string, mstarc?: string): Fixture {
   // /private/var would otherwise force the absolute form).
   const root = realpathSync(mkdtempSync(join(tmpdir(), `${id}-`)));
   const harness = join(root, ".mstar");
-  mkdirSync(join(harness, "workflows"), { recursive: true });
+  mkdirSync(join(harness, "runs"), { recursive: true });
   mkdirSync(join(harness, "projects"), { recursive: true });
   writeFileSync(join(harness, "status.json"), VALID_STATUS);
   if (mstarc) writeFileSync(join(root, ".mstarc"), mstarc);
@@ -196,13 +196,13 @@ describe("write gate - hard-mode blocks (exit 2 + stderr, stdout empty)", () => 
 
   test("Edit via the path key validates the on-disk file (edit path) and blocks", () => {
     const { harness } = hardRepo();
-    const bad = join(harness, "workflows", "wf-bad", "snapshot.json");
+    const bad = join(harness, "runs", "wf-bad", "snapshot.json");
     mkdirSync(join(bad, ".."), { recursive: true });
     writeFileSync(bad, BAD_JSON);
     const run = runGate({ tool_name: "Edit", tool_input: { path: bad } });
     expectHardBlock(run);
     const lines = run.stderr.trimEnd().split("\n");
-    expect(lines[0]).toBe("[Morning Star write gate] blocked Edit to workflows/wf-bad/snapshot.json");
+    expect(lines[0]).toBe("[Morning Star write gate] blocked Edit to runs/wf-bad/snapshot.json");
     expect(lines[1]!.startsWith("[high] status.invalid-json: ")).toBe(true);
   });
 
@@ -229,7 +229,7 @@ describe("write gate - hard-mode blocks (exit 2 + stderr, stdout empty)", () => 
     // engine message literal carries an em-dash (\u2014 in engine src).
     const run = runGate(
       writeEvent({
-        file_path: join(root, ".mstar", "workflows", "wf-x", "snapshot.json"),
+        file_path: join(root, ".mstar", "runs", "wf-x", "snapshot.json"),
         content: JSON.stringify({ schema_version: 1, id: "wf-x", type: "plan", status: "running", started_at: "2026-09-08", updated_at: "2026-09-08", plans: [], version: 2 }),
       }),
     );
@@ -430,14 +430,14 @@ describe("write gate - oversized violation (ZCode-host divergence, Amendment B)"
 describe("write gate - hardening (header injection + target cap)", () => {
   test("control characters in the target path cannot break the stderr header; block still fires", () => {
     const { harness } = hardRepo();
-    const forged = join(harness, "workflows", "wf\n[high] forged: ok", "snapshot.json");
+    const forged = join(harness, "runs", "wf\n[high] forged: ok", "snapshot.json");
     mkdirSync(join(forged, ".."), { recursive: true });
     writeFileSync(forged, BAD_JSON);
     const run = runGate(writeEvent({ file_path: forged, content: BAD_JSON }));
     expectHardBlock(run);
     const lines = run.stderr.trimEnd().split("\n");
     expect(lines).toHaveLength(3); // header stays ONE line
-    expect(lines[0]).toBe("[Morning Star write gate] blocked Write to workflows/wf\\x0a[high] forged: ok/snapshot.json");
+    expect(lines[0]).toBe("[Morning Star write gate] blocked Write to runs/wf\\x0a[high] forged: ok/snapshot.json");
     expect(lines[1]!.startsWith("[high] status.invalid-json: ")).toBe(true);
     expect(lines[2]).toBe(ENFORCEMENT_LINE);
   });

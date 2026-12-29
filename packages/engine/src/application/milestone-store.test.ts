@@ -17,7 +17,7 @@ import {
 } from "../remote-scope.fixture.js";
 import { addMilestone, assignIssueMilestone, MilestoneError, readMilestonesOn, removeMilestone, updateMilestone } from "./issue-use-cases.js";
 import { queryMilestoneNames, queryMilestones } from "./issue-use-cases.js";
-import type { StoreContext, StoreDb } from "../kernel/store-db.js";
+import type { StoreContext, StoreDb } from "../kernel/contracts.js";
 
 const root = mkdtempSync(join(nodeOs.tmpdir(), "tmp-milestone-store-"));
 const HOME = join(root, "home");

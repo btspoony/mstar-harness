@@ -40,7 +40,6 @@ const DIST = join(PACKAGE_ROOT, "dist");
 
 const ENTRY_SPECS: Array<{ entrypoint: string; distRel: string }> = [
   { entrypoint: "src/kernel/index.ts", distRel: "kernel/index.js" },
-  { entrypoint: "src/domains/workflow/index.ts", distRel: "domains/workflow/index.js" },
   { entrypoint: "src/domains/issue/index.ts", distRel: "domains/issue/index.js" },
   { entrypoint: "src/domains/collaboration/index.ts", distRel: "domains/collaboration/index.js" },
   { entrypoint: "src/domains/run/index.ts", distRel: "domains/run/index.js" },

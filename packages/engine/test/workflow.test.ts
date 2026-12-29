@@ -17,7 +17,7 @@
  * - Terminal invariants: terminal set = `completed|failed|stopped` ⇒
  *   `ended_at` is present and `integration_merge_lease` is absent.
  * - Integration-mutex shape delegation: `validateIntegrationMergeLease`
- *   (`packages/engine/src/domains/workflow/workflow.ts`).
+ *   (`packages/engine/src/domains/run/workflow.ts`).
  * - `WORKFLOW_SNAPSHOT_FILE = "snapshot.json"` names the legacy document.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -32,9 +32,9 @@ import {
   deliveryEvidenceViolations,
   derivePlanRegistration,
   validateWorkflowSnapshot,
-} from "../src/domains/workflow/workflow.js";
-import { PlanPathError } from "../src/domains/workflow/plan-path.js";
-import { createFsStore, setArtifactStore } from "../src/domains/workflow/store.js";
+} from "../src/domains/run/workflow.js";
+import { PlanPathError } from "../src/domains/run/plan-path.js";
+import { createFsStore, setArtifactStore } from "../src/domains/run/store.js";
 import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
 
 function tmpRoot(prefix: string): string {
@@ -318,12 +318,12 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
 
     const unregistered = consultDeliveryEvidence(validSnapshot({ type: "plan", status: "running", ended_at: undefined }) as never);
     expect(unregistered.map((item) => item.code)).toContain("PLAN_DELIVERY_KIND_UNREGISTERED");
-    expect(unregistered[0]?.fix).toContain("mstar workflow close --workflow");
+    expect(unregistered[0]?.fix).toContain("mstar run archive --run");
     expect(unregistered[0]?.fix).toContain("--outcome failed");
     expect(unregistered[0]?.fix).not.toContain("workflow resume --status");
     expect(unregistered[0]?.code).not.toContain("PHASE6_");
 
-    // see packages/engine/src/domains/workflow/workflow.ts (deliveryCompoundWarnings)
+    // see packages/engine/src/domains/run/workflow.ts (deliveryCompoundWarnings)
     const withoutCompound = validSnapshot({
       ...complete,
       delivery: {},
@@ -356,7 +356,7 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
     }) as never);
     expect(missing.map((entry) => entry.code)).toContain("PLAN_DELIVERY_EVIDENCE_INCOMPLETE");
     expect(missing[0]?.fix).toContain("--completion-policy");
-    expect(missing[0]?.fix).toContain("mstar workflow close --workflow");
+    expect(missing[0]?.fix).toContain("mstar run archive --run");
     expect(missing[0]?.fix).toContain("--outcome failed");
     expect(missing[0]?.fix).not.toContain("workflow resume --status");
   });

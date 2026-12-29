@@ -8,12 +8,11 @@ import {
   parseAssignmentFieldsFromFrontmatter,
   readAssignmentSource,
   resolveRepoEnforcement,
-  PRE_ACTIVATION_CODES,
   STORE_DIRECT_WRITE_CODE,
   violationLine,
   type HostWriteGateEdit,
   type HostWriteGateLog,
-} from "@mstar-harness/engine/workflow";
+} from "@mstar-harness/engine/run";
 import {
   ROOT_CALLER_ALIASES,
   isReadOnlyAssignmentRole,
@@ -21,7 +20,6 @@ import {
   resolveDispatchCaller,
   resolveHarnessDir,
 } from "@mstar-harness/engine/kernel";
-import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
 import type { ValidationResult } from "@mstar-harness/engine/kernel";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 
@@ -81,24 +79,6 @@ function storeDirectWriteRefusal(rawPath: string): { block: true; reason: string
   );
 }
 
-/** The ACTIVE execution authority's effect on a coordination-document write.
- * An absent or non-active store is not an execution file route: these files
- * are not read as execution authority. The distinct inactive state only means
- * that this gate has no ACTIVE-authority veto to apply.
- * see docs/specs/architecture/store-authority.md */
-type ExecutionWriteRoute =
-  | { kind: "active" }
-  | { kind: "unavailable"; code: string; message: string };
-
-async function readExecutionWriteRoute(harnessDir: string): Promise<ExecutionWriteRoute> {
-  try {
-    await resolveExecutionReadRoute({ harnessDir });
-    return { kind: "active" };
-  } catch (error) {
-    return { kind: "unavailable", ...refusalOf(error) };
-  }
-}
-
 /** Extract the omp edit replacement payload (snake_case schema plus camelCase aliases).
  * see docs/specs/architecture/store-authority.md */
 function editPayloadOf(input: Record<string, unknown>): HostWriteGateEdit | undefined {
@@ -122,29 +102,12 @@ async function gateStatusWrite(
 ): Promise<{ block: true; reason: string } | undefined> {
   const input = eventInput as Record<string, unknown>;
   const edit = toolName === "edit" ? editPayloadOf(input) : undefined;
-  // see docs/specs/architecture/store-authority.md — a deterministic replacement carries a post-state document, so the shared gate validates the synthesized state on a pre-activation harness instead of failing closed on the missing store.
-  const synthesizesPostState =
-    edit !== undefined &&
-    typeof edit.oldString === "string" &&
-    edit.oldString !== "" &&
-    typeof edit.newString === "string";
   for (const rawPath of eventTargetPaths(input)) {
-    const decision = await evaluateHostWriteGate(
-      {
-        tool: toolName,
-        targets: [{ path: resolve(rawPath), content: input.content }],
-        ...(edit === undefined ? {} : { edit }),
-      },
-      {
-        resolveExecutionWriteRoute: async (harnessDir) => {
-          const route = await readExecutionWriteRoute(harnessDir);
-          if (synthesizesPostState && route.kind === "unavailable" && PRE_ACTIVATION_CODES.includes(route.code)) {
-            throw Object.assign(new Error(route.message), { code: route.code });
-          }
-          return route;
-        },
-      },
-    );
+    const decision = await evaluateHostWriteGate({
+      tool: toolName,
+      targets: [{ path: resolve(rawPath), content: input.content }],
+      ...(edit === undefined ? {} : { edit }),
+    });
     for (const entry of decision.logs) log(entry);
     if (!decision.blocked) continue;
     if (decision.code === STORE_DIRECT_WRITE_CODE) return storeDirectWriteRefusal(rawPath);

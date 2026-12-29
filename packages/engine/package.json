@@ -14,10 +14,6 @@
       "types": "./dist/kernel/index.d.ts",
       "default": "./dist/kernel/index.js"
     },
-    "./workflow": {
-      "types": "./dist/domains/workflow/index.d.ts",
-      "default": "./dist/domains/workflow/index.js"
-    },
     "./issue": {
       "types": "./dist/domains/issue/index.d.ts",
       "default": "./dist/domains/issue/index.js"

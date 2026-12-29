@@ -10,7 +10,7 @@ import { collaborationLocationOfRepoKey, resolveCollaborationLocation } from "..
 import { assertIssueRef, initializeCollaborationStore, openCollaborationStore, withCollaborationWrite, writeCollaborationBinding, writeCollaborationStage } from "../kernel/collaboration-store.js";
 import { bindRemoteAuthority, ingestRemoteObservation, type RemoteSnapshot } from "../domains/collaboration/collaboration-remote.js";
 import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "../remote-scope.fixture.js";
-import { initializeStore, openStore, type StoreContext, type StoreDb } from "../kernel/store-db.js";
+import type { StoreContext, StoreDb } from "../kernel/contracts.js";
 import {
   assertIssueLinkedToPlanOn,
   assertTerminalDisposition,
@@ -196,28 +196,6 @@ describe("collaboration issues", () => {
     await closeIssue(context, captured.issueId, "resolved", { reason: "accepted", references: ["qa/run.md"], alignmentRef: "QA gate: Approve" }, mut("collab-close", "pm", { expectedRevision: triaged.revision }));
     expect(await collaborationRevision(context)).toBe(3);
     expect(await readCollab(context, (db) => db.prepare("select count(*) as n from issues").get())).toEqual({ n: 1 });
-  });
-
-  test("an execution store revision is never accepted as the collaboration CAS", async () => {
-    const context = await freshActive("collaboration-cas-");
-    await initializeStore(context).then((handle) => handle.close());
-    const captured = await captureIssue(context, baseInput(), mut("cas-capture"));
-    await captureIssue(context, baseInput({ rootCauseKey: "second", occurrenceKey: "second" }), mut("cas-capture-2"));
-    expect(await collaborationRevision(context)).toBe(2);
-
-    const execution = await openStore(context, "read");
-    let executionRevision: number;
-    try {
-      executionRevision = (execution.db.prepare("select revision from store_meta where id = 1").get() as { revision: number }).revision;
-    } finally {
-      execution.close();
-    }
-    expect(executionRevision).not.toBe(await collaborationRevision(context));
-    const milestone = await addMilestone(context, { name: "CAS milestone", effortSessions: null, ordinal: 0 }, { operationId: "cas-milestone", expectedStoreRevision: await collaborationRevision(context) });
-    await expect(
-      assignIssueMilestone(context, captured.issueId, { milestoneId: milestone.milestoneId, reason: "wrong lane" }, { ...mut("cas-move", "pm", { expectedRevision: captured.revision }), expectedStoreRevision: executionRevision }),
-    ).rejects.toMatchObject({ code: "milestone.revision-conflict" });
-    expect((await getIssue(context, captured.issueId)).milestoneId).toBeNull();
   });
 
   test("an operation id another collaboration domain recorded refuses a reused payload", async () => {
@@ -575,18 +553,8 @@ describe("issue dispositions, revisions, and relations", () => {
     expect(await getIssue(context, created.issueId)).toMatchObject({ disposition: "open", revision: created.revision, transitions: [] });
   });
 
-  test("ACTIVE execution authority accepts actor-only issue writes without workflow or sessions", async () => {
+  test("actor-only issue writes need no workflow or sessions", async () => {
     const context = await freshActive("actor-only-active-");
-    await initializeStore(context).then((handle) => handle.close());
-    const store = await openStore(context, "read");
-    try {
-      expect(store.execution?.authorityState).toBe("active");
-      expect(store.db.prepare("select count(*) as count from execution_workflows").get()).toEqual({ count: 0 });
-      expect(store.db.prepare("select count(*) as count from execution_sessions").get()).toEqual({ count: 0 });
-    } finally {
-      store.close();
-    }
-
     const resolvedIssue = await captureIssue(context, baseInput(), mut("actor-only-resolved"));
     const resolved = await closeIssue(context, resolvedIssue.issueId, "resolved", { reason: "acceptance verified", references: ["qa/run.md"], alignmentRef: "QA gate: Approve" }, mut("actor-only-close-resolved", "pm", { expectedRevision: resolvedIssue.revision }));
     expect((await getIssue(context, resolved.issueId)).disposition).toBe("resolved");

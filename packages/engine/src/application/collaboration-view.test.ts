@@ -21,19 +21,18 @@ import { resolveCollaborationLocation } from "../kernel/collaboration-identity.j
 import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "../kernel/collaboration-store.js";
 import { bindRemoteAuthority, ingestRemoteObservation } from "../domains/collaboration/collaboration-remote.js";
 import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "../remote-scope.fixture.js";
-import { initializeStore, openStore } from "../kernel/store-db.js";
 import { listDocuments } from "../kernel/documents.js";
-import { queryDashboard } from "./store-read.js";
+import { queryDashboard } from "./collaboration-read.js";
 import type { IssueDetail, IssuePage } from "./issue-use-cases.js";
 import type { MilestoneRead } from "./issue-use-cases.js";
-import type { StoreContext } from "../kernel/store-db.js";
+import type { StoreContext } from "../kernel/contracts.js";
 import type {
   DashboardView,
   DashboardViewData,
   OverviewDTO,
   OverviewMember,
   ReadEnvelope,
-} from "./store-read.js";
+} from "./collaboration-read.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-collaboration-view-"));
 const TEST_HOME = join(ROOT, "home");
@@ -66,8 +65,6 @@ function gitWorkspace(name: string): string {
 
 async function workspace(name: string): Promise<StoreContext> {
   const context: StoreContext = { harnessDir: gitWorkspace(name) };
-  const handle = await initializeStore(context);
-  handle.close();
   await initializeCollaborationStore(resolveCollaborationLocation(context));
   activateCollaboration(context);
   return context;
@@ -429,34 +426,6 @@ describe("overview read model", () => {
     });
     expect(readMember(overview.milestones)).toEqual({ milestones: [], issues: [], unassignedIssues: 0 });
     expect(readMember(overview.issueFlow).currentOpen).toBe(0);
-  });
-
-  test("an unreadable execution projection cannot empty the overview", async () => {
-    const context = await workspace("overview-projection-unavailable-");
-    const handle = await openStore(context, "write");
-    try {
-      handle.db
-        .prepare(
-          "insert into execution_workflows(workflow_id, creator_session_id, revision, state_json, created_at, updated_at) values ('wf-corrupt', null, 1, ?, ?, ?)",
-        )
-        .run(
-          JSON.stringify({ schema_version: 1, id: "wf-corrupt", type: "plan", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT }),
-          STARTED_AT,
-          STARTED_AT,
-        );
-      handle.db.prepare("insert into execution_registry(workflow_id, entry_json) values ('wf-corrupt', '{ malformed')").run();
-    } finally {
-      handle.close();
-    }
-
-    const envelope = await readDashboardView({ context, view: "overview" });
-    const overview = envelope.data as OverviewDTO;
-    expect(envelope.projection.observed).toBe(false);
-    expect(envelope.projection.generation).toBeNull();
-    expect(envelope.execution).toBeNull();
-    for (const member of [overview.residuals, overview.milestones, overview.issueFlow] as const) {
-      expect(member.state).toBe("read");
-    }
   });
 
   test("a collaboration store missing a required table refuses the overview instead of claiming zero", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { redactDiagnosticText, redactSecrets } from "../src/kernel/redaction.js";
-import { redactVerificationSecrets } from "../src/domains/workflow/verification-shared.js";
+import { redactVerificationSecrets } from "../src/domains/run/verification-shared.js";
 
 const LINEAR_KEY = `lin_api_${"a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0"}`;
 const BEARER = "tok-9f8e7d6c5b4a3210";

@@ -5,8 +5,9 @@ import { pageAuditValidate, REVIEW_RUN_LEVELS, resolveReviewDir, validateAuditDo
 import { scanIssueOccurrencesLocal } from "@mstar-harness/engine/application/issue";
 import { AUDIT_CATEGORIES, AUDIT_CONFIDENCES, AUDIT_EFFORTS, AUDIT_PRIORITIES, AUDIT_RISKS, scanSecrets, scaffoldAuditReport, supplyChainChecks } from "@mstar-harness/engine/review-qc";
 import type { AuditFinding } from "@mstar-harness/engine/review-qc";
-import { DriftMinerError, mineDriftCandidates, readPrFindings, SddScriptError } from "@mstar-harness/engine/workflow";
-import type { DriftIssueOccurrence, DriftPrFinding } from "@mstar-harness/engine/workflow";
+import { DriftMinerError, mineDriftCandidates, readPrFindings } from "@mstar-harness/engine/run";
+import { SddScriptError } from "@mstar-harness/engine/kernel";
+import type { DriftIssueOccurrence, DriftPrFinding } from "@mstar-harness/engine/run";
 import { resolveCliPath } from "../host-health.js";
 import { refusalEnvelope, refusalMessageBody, refusalSuffix } from "../envelope.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";

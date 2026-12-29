@@ -14,14 +14,14 @@ export function assertSafeSessionId(value: unknown, what = "session id"): string
   if (!isNonEmptyString(value)) {
     throw new CoordinationError(
       "coordination.invalid-session-id",
-      "Invalid public session id: one safe path component using [A-Za-z0-9 is required._-], at most 128 characters. Inspect coordinator identity with mstar status validate.",
+      "Invalid public session id: one safe path component using [A-Za-z0-9 is required._-], at most 128 characters. Inspect coordinator identity with mstar status snapshot.",
       { form: typeof value, field: what },
     );
   }
   if (value.length > SESSION_ID_MAX_LENGTH) {
     throw new CoordinationError(
       "coordination.invalid-session-id",
-      "Invalid public session id: the value exceeds 128 characters and is not echoed. Inspect coordinator identity with mstar status validate.",
+      "Invalid public session id: the value exceeds 128 characters and is not echoed. Inspect coordinator identity with mstar status snapshot.",
       { length: value.length, max_length: SESSION_ID_MAX_LENGTH, field: what },
     );
   }
@@ -77,7 +77,7 @@ export function validateExecutionIdentity(
   options: ExecutionIdentityOptions = {},
 ): void {
   if (!isPlainObject(identity)) {
-    throw new CoordinationError("coordination.identity-missing", "Invalid execution identity: the identity tuple is required. Inspect coordinator identity with mstar status validate.");
+    throw new CoordinationError("coordination.identity-missing", "Invalid execution identity: the identity tuple is required. Inspect coordinator identity with mstar status snapshot.");
   }
   const value = identity as unknown as Record<string, unknown>;
   assertExactKeys(
@@ -109,7 +109,7 @@ export function validateExecutionIdentity(
   if (!isNonEmptyString(value.workflowId)) {
     throw new CoordinationError(
       "coordination.identity-missing",
-      "Invalid execution identity: a workflow id is required. Inspect registered workflows with mstar status validate.",
+      "Invalid execution identity: a workflow id is required. Inspect registered workflows with mstar status snapshot.",
       { workflow_id: value.workflowId },
     );
   }
@@ -127,7 +127,7 @@ export function validateExecutionIdentity(
   if (!isRole(value.role)) {
     throw new CoordinationError(
       "coordination.identity-mismatch",
-      "Invalid execution identity role; expected coordinator. Inspect the recorded identity with mstar status validate.",
+      "Invalid execution identity role; expected coordinator. Inspect the recorded identity with mstar status snapshot.",
       { expected: "coordinator", actual: value.role },
     );
   }
@@ -135,14 +135,14 @@ export function validateExecutionIdentity(
   if (value.workflowId !== scope.workflowId) {
     throw new CoordinationError(
       "coordination.identity-mismatch",
-      "Execution identity does not address the expected workflow. Inspect the recorded identity with mstar status validate.",
+      "Execution identity does not address the expected workflow. Inspect the recorded identity with mstar status snapshot.",
       { expected: scope.workflowId, actual: value.workflowId },
     );
   }
   if (role !== scope.role) {
     throw new CoordinationError(
       "coordination.identity-mismatch",
-      "Execution identity role does not match the expected seat. Inspect the recorded identity with mstar status validate.",
+      "Execution identity role does not match the expected seat. Inspect the recorded identity with mstar status snapshot.",
       { expected: scope.role, actual: role },
     );
   }

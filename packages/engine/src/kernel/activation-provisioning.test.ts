@@ -9,7 +9,7 @@
 import { describe, expect, test } from "bun:test";
 import { readHarnessVersion } from "./core.js";
 import { provisionActivationDocument, provisionRecoveryDocument } from "./activation-provisioning.js";
-import { ACTIVATION_PROTOCOL_VERSION, validateActivationAttestation, validateRecoveryAttestation } from "../application/store-activation.js";
+import { ACTIVATION_PROTOCOL_VERSION, validateActivationAttestation, validateRecoveryAttestation } from "../domains/collaboration/collaboration-authority.js";
 import { readDeclaredNodeFloor } from "./core.js";
 
 const FACTS = {

@@ -25,7 +25,7 @@ import {
   validateAuditDoc,
 } from '@mstar-harness/engine/kernel'
 import type { GateResult, ValidationResult } from '@mstar-harness/engine/kernel'
-import { probeCheckoutRoot } from '@mstar-harness/engine/workflow'
+import { probeCheckoutRoot } from '@mstar-harness/engine/run'
 import {
   assertLightDarkParity,
   lintLoadOrder,

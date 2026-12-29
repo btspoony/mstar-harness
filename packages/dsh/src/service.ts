@@ -17,7 +17,7 @@ import {
 import {
   resolveCompassEnforcement as engineResolveCompassEnforcement,
   validateStatus as engineValidateStatus,
-} from '@mstar-harness/engine/workflow'
+} from '@mstar-harness/engine/run'
 import {
   findingsCleanupGate as engineFindingsCleanupGate,
 } from '@mstar-harness/engine/collaboration'

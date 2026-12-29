@@ -1,28 +1,14 @@
-import { existsSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, normalize, relative, sep } from 'node:path'
 import {
-  resolveWorkflowDir,
+  resolveRunsDir,
   resolveHarnessDir,
-  validateWorkflowEntry,
 } from '@mstar-harness/engine/kernel'
-import {
-  readExecutionAuthority,
-  executionContextFor,
-  resumeExecutionSession,
-} from '@mstar-harness/engine/workflow'
-import { resolveExecutionReadRoute } from '@mstar-harness/engine/application'
+import { readRunLedger, type RunLedger } from '@mstar-harness/engine/run'
 import type { StoreContext } from '@mstar-harness/engine/kernel'
-import type {
-  ExecutionBinding,
-  ExecutionPlanView,
-  ExecutionRead,
-  ExecutionState,
-} from '@mstar-harness/engine/workflow'
 import type { WorkflowSelectionView } from '../types.ts'
 import { asRecord } from './_shared.ts'
-import type { WorkflowLedgerTarget } from './workflow-ledger.ts'
-import { executionBindingRootOf } from './execution-binding-roots.ts'
-import { readWorkflowSessionBinding, updateWorkflowSessionBinding } from '../engine-status-store.ts'
+import { readWorkflowSessionBinding, updateWorkflowSessionBinding, type ExecutionBinding } from '../engine-status-store.ts'
 
 /** The active-set resolver result: the session's active lifecycle or a clear error. */
 export type ActiveWorkflowSelection = WorkflowSelectionView
@@ -172,51 +158,6 @@ interface ActiveSetSource {
   snapshotOf(entry: ActiveEntry): Record<string, unknown> | undefined
 }
 
-/** see packages/engine/src/kernel/contracts.ts (validateWorkflowEntry) — the
- * registry rows of the execution authority's root document, validated entry by
- * entry with duplicate rejection, so a bad row is an error rather than a
- * smaller active set (never a path outside the harness). */
-function activeEntriesOf(registry: readonly unknown[]): { entries: ActiveEntry[] } | { error: ActiveWorkflowSelection } {
-  if (registry.length === 0) {
-    return {
-      error: {
-        kind: 'error',
-        code: 'workflow.selection.no-active',
-        message: 'no active lifecycle is registered \u2014 the agent-flow writer appends only to an active lifecycle; register one with "mstar plan run" (plan) or "mstar iteration run"',
-      },
-    }
-  }
-  const entries: ActiveEntry[] = []
-  const seen = new Set<string>()
-  for (const raw of registry) {
-    const gate = validateWorkflowEntry(raw)
-    if (!gate.ok) {
-      return {
-        error: {
-          kind: 'error',
-          code: 'workflow.selection.invalid-entry',
-          message: `workflows[] entry fails the v2 workflow-entry contract: ${gate.violations
-            .map((violation) => violation.message)
-            .join('; ')}`,
-        },
-      }
-    }
-    const entry = raw as { id: string; dir: string }
-    if (seen.has(entry.id)) {
-      return {
-        error: {
-          kind: 'error',
-          code: 'workflow.selection.invalid-registry',
-          message: `duplicate workflow id in the active lifecycle registry: ${entry.id} \u2014 ids must be unique`,
-        },
-      }
-    }
-    seen.add(entry.id)
-    entries.push({ id: entry.id, dir: entry.dir })
-  }
-  return { entries }
-}
-
 function selectActiveWorkflow(source: ActiveSetSource, hint?: SessionHint): ActiveWorkflowSelection {
   if (hint !== undefined) {
     const automatic = automaticBinding(source, hint)
@@ -237,7 +178,7 @@ function selectActiveWorkflow(source: ActiveSetSource, hint?: SessionHint): Acti
   return {
     kind: 'error',
     code: 'workflow.selection.unbound-multi-active',
-    message: `${source.entries.length} active lifecycles are registered \u2014 name the one this operation belongs to (a plan row inside it, a worktree under it, --workflow <id>, or a session selection); active ids: ${activeWorkflowIds.join(', ')}`,
+    message: `${source.entries.length} active lifecycles are registered \u2014 name the one this operation belongs to (a plan row inside it, a worktree under it, --run <id>, or a session selection); active ids: ${activeWorkflowIds.join(', ')}`,
     activeWorkflowIds,
   }
 }
@@ -274,15 +215,6 @@ export type ExecutionWorkflowSourceRead =
   | { readonly kind: 'error'; readonly selection: ActiveWorkflowSelection; readonly storeId?: string; readonly epoch?: number }
   | { readonly kind: 'unavailable'; readonly code: string; readonly message: string }
 
-/**
- * Stable code + message of a thrown store refusal (engine `StoreError` /
- * `StoreReadError` carry `code`; anything else is reported as itself).
- *
- * Exported for the sibling gate module: a caller that must convert a store
- * refusal into a GATE VIOLATION (the sync dispatch gate's authority check,
- * which cannot await the route read) reports the same stable code — one
- * extraction rule for the whole plugin, never a second sniffing copy.
- */
 export function refusalOf(error: unknown): { code: string; message: string } {
   const message = error instanceof Error ? error.message : String(error)
   const code =
@@ -292,87 +224,98 @@ export function refusalOf(error: unknown): { code: string; message: string } {
   return { code: code === '' ? 'store.authority-unreadable' : code, message }
 }
 
-function planRowOf(view: ExecutionPlanView): Record<string, unknown> {
-  return { ...(view.plan as Record<string, unknown>) }
-}
-
-/** see docs/specs/architecture/store-authority.md § Execution lifecycle model
- * — one DB lifecycle's materialized state in the shape the gate readers
- * consume: the workflow header fields plus its plan rows. `plans` and the merge
- * lease live OUTSIDE the header (they are `execution_plans` /
- * `execution_integration_leases` rows), so BOTH are re-joined here — the lease
- * PRESENT only while a merge is claimed (a released or never-claimed lease is
- * the absent key), exactly as `workflowSnapshotOf` does for the engine's own
- * rules. A consumer that read the materialized state without it would treat a
- * held merge reservation as unclaimed. */
-function executionSnapshotOf(state: ExecutionState, workflowId: string): Record<string, unknown> | undefined {
-  const workflow = state.workflows.find((candidate) => candidate.state.id === workflowId)
-  if (workflow === undefined) return undefined
+function runSnapshotOf(ledger: RunLedger): Record<string, unknown> {
+  const first = ledger.tracks[0]
   return {
-    ...(workflow.state as Record<string, unknown>),
-    ...(workflow.integrationLease === null ? {} : { integration_merge_lease: workflow.integrationLease }),
-    plans: workflow.plans.map(planRowOf),
+    schema_version: 1,
+    id: ledger.id,
+    type: 'plan',
+    status: ledger.status,
+    started_at: ledger.createdAt,
+    updated_at: ledger.updatedAt,
+    phase: 'phase-2-execute',
+    branch: { base: ledger.base, target: ledger.target, ...(first?.branch ? { work: first.branch } : {}) },
+    delivery_kind: 'development',
+    ...(ledger.plan === null ? {} : { plan_file: ledger.plan }),
+    plans: ledger.tracks.map((track) => ({
+      id: track.id,
+      title: track.id,
+      file: ledger.plan ?? `${track.id}.md`,
+      status: track.status === 'landed' ? 'Done' : track.status === 'active' ? 'InProgress' : 'Todo',
+      metadata: { worktree_path: track.worktree ?? '', working_branch: track.branch ?? '' },
+    })),
   }
 }
 
-/**
- * §5 read the active-set source through the authoritative adapter.
- * @param context - the control harness `StoreContext` (its `harnessDir` is the
- *   one root the route is probed on — never a cwd-local or worktree store).
- * @param hint - the carrying session's structural identity + durable pick,
- *   forwarded verbatim to the shared binding rule.
- */
+/** Read the active run ledgers under `{RUNS_DIR}` and select one run. */
 export async function readExecutionWorkflowSource(
   context: StoreContext,
   hint?: SessionHint,
 ): Promise<ExecutionWorkflowSourceRead> {
-  try {
-    await resolveExecutionReadRoute(context)
-  } catch (error) {
-    return { kind: 'unavailable', ...refusalOf(error) }
-  }
-
-  let read: ExecutionRead<ExecutionState | ExecutionPlanView>
-  try {
-    read = await readExecutionAuthority(context)
-  } catch (error) {
-    return { kind: 'unavailable', ...refusalOf(error) }
-  }
-  const state = read.data as ExecutionState
-  if (!Array.isArray(state.root?.workflows) || !Array.isArray(state.workflows)) {
+  const harnessDir = context.harnessDir
+  const runsDir = resolveRunsDir(harnessDir, { harnessDir })
+  if (!existsSync(runsDir)) {
     return {
-      kind: 'unavailable',
-      code: 'coordination.invalid-input',
-      message: 'the execution authority answered a scoped view for an unscoped selection — the active set cannot be read',
+      kind: 'error',
+      selection: {
+        kind: 'error',
+        code: 'workflow.selection.no-active',
+        message: 'no active run ledger is registered \u2014 create one with "mstar run init"',
+      },
+      storeId: 'runs',
+      epoch: 1,
     }
   }
-  const validated = activeEntriesOf(state.root.workflows)
-  if ('error' in validated) return { kind: 'error', selection: validated.error, storeId: read.storeId, epoch: read.epoch }
-  const source: ActiveSetSource = {
-    entries: validated.entries,
-    snapshotOf: (entry: ActiveEntry) => executionSnapshotOf(state, entry.id),
+  let names: string[]
+  try {
+    names = readdirSync(runsDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+  } catch (error) {
+    return { kind: 'unavailable', ...refusalOf(error) }
   }
+  const entries: ActiveEntry[] = []
+  const snapshots = new Map<string, Record<string, unknown>>()
+  for (const name of names) {
+    if (!existsSync(join(runsDir, name, 'ledger.json'))) continue
+    try {
+      const ledger = readRunLedger(harnessDir, name)
+      if (ledger.archived !== null || ledger.status !== 'active') continue
+      entries.push({ id: ledger.id, dir: `runs/${ledger.id}` })
+      snapshots.set(ledger.id, runSnapshotOf(ledger))
+    } catch {
+      continue
+    }
+  }
+  if (entries.length === 0) {
+    return {
+      kind: 'error',
+      selection: {
+        kind: 'error',
+        code: 'workflow.selection.no-active',
+        message: 'no active run ledger is registered \u2014 create one with "mstar run init"',
+      },
+      storeId: 'runs',
+      epoch: 1,
+    }
+  }
+  const source: ActiveSetSource = { entries, snapshotOf: (entry: ActiveEntry) => snapshots.get(entry.id) }
   const selection = selectActiveWorkflow(source, hint)
-  if (selection.kind !== 'active') return { kind: 'error', selection, storeId: read.storeId, epoch: read.epoch }
-  const snapshot = source.snapshotOf({ id: selection.workflowId, dir: selection.dir })
+  if (selection.kind !== 'active') return { kind: 'error', selection, storeId: 'runs', epoch: 1 }
+  const snapshot = snapshots.get(selection.workflowId)
   if (snapshot === undefined) {
     return {
       kind: 'error',
       selection: {
         kind: 'error',
         code: 'workflow.selection.snapshot-unreadable',
-        message: `the execution authority registers ${selection.workflowId} but holds no state for it`,
+        message: `the run ledger ${selection.workflowId} could not be read`,
       },
-      storeId: read.storeId,
-      epoch: read.epoch,
+      storeId: 'runs',
+      epoch: 1,
     }
   }
-  return { kind: 'active', workflowId: selection.workflowId, dir: selection.dir, snapshot, storeId: read.storeId, epoch: read.epoch }
+  return { kind: 'active', workflowId: selection.workflowId, dir: selection.dir, snapshot, storeId: 'runs', epoch: 1 }
 }
-/**
- * Persist an explicitly native-adopted canonical C1 binding. Picker selection
- * never manufactures this authority witness.
- */
+
 export function adoptExecutionBinding(
   harnessDir: string,
   sessionId: string,
@@ -392,7 +335,6 @@ export function adoptExecutionBinding(
   return written.kind === 'written'
 }
 
-/** Clear a stale native binding while preserving the user selection/floor. */
 export function clearExecutionBinding(
   harnessDir: string,
   sessionId: string,
@@ -408,90 +350,31 @@ export function clearExecutionBinding(
   }).kind === 'written'
 }
 
-/**
- * The canonical directory of one workflow's ledger target — the canonical-path
- * boundary, checked in this order for a reason: `existsSync` rejects an absent
- * dir, a dangling symlink and an unreadable parent WITHOUT throwing; the
- * symlink-FOLLOWING `statSync` then rejects a non-directory (a symlink to a
- * file is not a workflow dir); `realpathSync` runs LAST so only a verified
- * directory is canonicalized — the ledger, its identity index and its cursor
- * must live under ONE spelling of the dir, and a removal or replacement racing
- * between the checks throws into the caller's refusal rather than yielding a
- * path that never existed.
- * @param root - the resolved `{WORKFLOW_DIR}`.
- * @param workflowId - the selected lifecycle id (the dir's basename).
- * @returns the canonical absolute dir, or `null` when it is not a real dir.
- * see docs/knowledge/architecture-patterns/dsh-agent-flow-ledger.md
- */
-function ledgerTargetDir(root: string, workflowId: string): string | null {
-  const dir = join(root, workflowId)
-  if (!existsSync(dir)) return null
+/** Read every active run ledger snapshot for lifecycle-branch ownership checks. */
+export async function readActiveLifecycleBranchDocs(context: StoreContext): Promise<Record<string, unknown>[]> {
+  const harnessDir = context.harnessDir
+  const runsDir = resolveRunsDir(harnessDir, { harnessDir })
+  if (!existsSync(runsDir)) return []
+  let names: string[]
   try {
-    if (!statSync(dir).isDirectory()) return null
-    return realpathSync(dir)
+    names = readdirSync(runsDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name)
   } catch {
-    return null
+    return []
   }
+  const snapshots: Record<string, unknown>[] = []
+  for (const name of names) {
+    if (!existsSync(join(runsDir, name, 'ledger.json'))) continue
+    try {
+      const ledger = readRunLedger(harnessDir, name)
+      if (ledger.archived !== null || ledger.status !== 'active') continue
+      snapshots.push(runSnapshotOf(ledger))
+    } catch {
+      continue
+    }
+  }
+  return snapshots
 }
 
-/**
- * Resolve the explicit target consumed by the workflow ledger. Active targets
- * require a canonical C1 binding AND a current SQL session row. This resolver
- * is the single selection point of the ledger's explicit route, but it does
- * NOT make resolve→append atomic: F2 holds the maintenance exclusion around
- * its own append, this call runs outside it, so an activation may still
- * complete between the two (recorded residual seam §4.3).
- *
- * The harness resolved here is the session's SELECTED harness, not the
- * workspace's: a native bind carrying an explicit `harness` adopts its
- * binding into THAT control root (the adoption receipt), and the returned
- * target carries the same root so the ledger's write path (scan bound, event
- * append) acts on the store the binding lives in.
- *
- * Resolution ORDER: the receipt is read FIRST and the workspace probe runs
- * only for a session that never selected an explicit root. The receipt names
- * a root the carrying workspace may not even declare (a bind into another
- * control root from a workspace with no harness at all); probing the
- * workspace first would answer `null` there and drop every ledger event of a
- * perfectly valid binding.
- */
-export async function resolveExecutionLedgerTarget(sessionId: string, cwd: string): Promise<WorkflowLedgerTarget | null> {
-  if (sessionId === '' || cwd === '') return null
-  const receiptRoot = executionBindingRootOf(sessionId, cwd)
-  const harnessDir = receiptRoot ?? resolveHarnessDir(cwd, { workspaceRoot: cwd })
-  if (harnessDir === null) return null
-  const binding = readWorkflowSessionBinding(harnessDir, sessionId, cwd)
-  if (binding.kind === 'unavailable') return null
-  const executionBinding = binding.binding?.executionBinding
-  const selected = binding.binding?.selectedWorkflowId
-  const hint: SessionHint = { sessionId, cwd, ...(selected === undefined ? {} : { selectedWorkflowId: selected }) }
-  const source = await readExecutionWorkflowSource({ harnessDir }, hint)
-  if (source.kind === 'unavailable' || source.kind === 'error') return null
-  const workflowRoot = resolveWorkflowDir(harnessDir, { harnessDir })
-  if (executionBinding === undefined || executionBinding === null) return null
-  if (executionBinding.harnessRoot !== harnessDir ||
-    executionBinding.session.sessionId !== sessionId ||
-    executionBinding.session.workflowId !== source.workflowId) return null
-  try {
-    const context = executionContextFor({ harnessDir }, {
-      source: 'host',
-      sessionId,
-      workflowId: executionBinding.session.workflowId,
-      role: 'coordinator',
-    })
-    const resumed = await resumeExecutionSession(context, executionBinding.session)
-    if (resumed.storeId !== source.storeId || resumed.epoch !== source.epoch) return null
-  } catch {
-    return null
-  }
-  const targetDir = ledgerTargetDir(workflowRoot, source.workflowId)
-  return targetDir === null
-    ? null
-    : { workflowId: source.workflowId, workflowDir: targetDir, sessionId, storeId: source.storeId, epoch: source.epoch, harnessDir }
-}
-
-/** The plan rows of one materialized snapshot ([] when the doc has no plans
- * array) — the gate readers' own view of {@link ExecutionWorkflowSourceRead}. */
 export function activeRowsOf(snapshot: Record<string, unknown>): Record<string, unknown>[] {
   if (!Array.isArray(snapshot.plans)) return []
   return snapshot.plans

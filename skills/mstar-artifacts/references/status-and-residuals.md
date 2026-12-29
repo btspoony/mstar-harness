@@ -2,11 +2,11 @@
 
 > **Load order (same as other `mstar-*` skills):** Before changing SSOT / residual fields using this reference, Read **`mstar-harness-core`** (SKILL.md; same-repo branches and worktrees → **`mstar-branch-worktree`**). On conflict, **`mstar-harness-core` wins**; skill index in that SKILL.md.
 
-ACTIVE execution authority is `{HARNESS_DIR}/store.db` only (CAS transactions + receipts; no file execution route, no legacy import; see `references/plan-workflow-lifecycle-contract.md` and `docs/migration-6.0.md`). Root `status.json`, `{WORKFLOW_DIR}/<id>/snapshot.json` and legacy project registers are retained history only. To recover after losing a store, restore documents from Git and work items from collaboration, then run `mstar store init`.
+File-native run state lives in `{HARNESS_DIR}/runs/<id>/ledger.json`, read through `mstar run status --run <id>` or `mstar status snapshot`; the collaboration lane (`collaboration.db`, or the bound provider under `remote`) owns issues and milestones. Root `status.json`, `{WORKFLOW_DIR}/<id>/snapshot.json` and legacy project registers are retained history only. To recover collaboration state after losing the lane, restore a verified collaboration image with `mstar store collaboration restore --backup <abs-manifest> --operator <name> --attestation <absolute-json>`, or recover work items from Git and collaboration.
 
-- **ACTIVE root register** — `execution_registry` + `execution_meta.root_updated_at` (read via `mstar status validate`, no path; closed via `mstar workflow close`).
-- **ACTIVE workflow / plan state** — `execution_*` tables (read via `mstar plan status` / `mstar status validate`). Workflow-wide delivery merge exclusion is `execution_integration_leases`; per-row execution leases are removed.
-- **Persist surface** — `mstar persist` and engine `ArtifactKind` accept `review` and `json` only; `mstar harness init` does not write `status.json`.
+ - **File-native run state** — `{HARNESS_DIR}/runs/<id>/ledger.json` (read via `mstar run status --run <id>` or `mstar status snapshot`; closed via `mstar run archive --run <id> --outcome <completed|failed|stopped> --reason <text>`).
+ - **Active run tracks** — `ledger.json` tracks carry worktree, branch, owned paths and landing facts; inspect with `mstar run status --run <id>`. No execution-session binding is maintained.
+- **Persist surface** — `mstar store` and engine `ArtifactKind` accept `review` and `json` only; `mstar harness init` does not write `status.json`.
 
 Canonical definitions → **`mstar-artifacts` SKILL.md**; this reference covers **ACTIVE fields, severity, issue lifecycle and engine-check commands**. Chat-only findings cannot be inherited reliably; capture/closure authority → **`mstar-collaboration` § Issue capture**.
 
@@ -17,22 +17,22 @@ Canonical definitions → **`mstar-artifacts` SKILL.md**; this reference covers 
 **Canonical capture duty（唯一权威，逐字文本）→ `mstar-collaboration`「Issue capture」（issue-store contract §6）。** 本文件不复述该契约；下面是 artifacts 侧的**落点应用**。
 
 - **谁捕获**：确认该结论的席位 —— PM 席位（dispatch/consolidation、bounded verification、iteration close）与 PR-review 轮次 Stage 3 的 main agent。Leaf audit/review 席位**只回证据，不写 store**。
-- **open 侧映射**：residual **open** 登记 → issue capture（计划内 `mstar plan issue-add`，计划外 `mstar issue add`）；同一 finding 再次出现 → `mstar issue occurrence` 追加 occurrence，**不**新开第二个 issue。本文 § Residual findings 的 `severity` 枚举就是 issue 的 `severity` 枚举。
-- **close 侧映射**：residual 关闭（`resolved` / `waived` / `duplicate` / `superseded`）→ issue 终态处置，由契约 §4 的关闭权威执行；`findings cleanup` 的 open 项是该 plan 的 **linked open issues**（`mstar plan findings-cleanup <plan-id>`）。
+- **open 侧映射**：residual **open** 登记 → issue capture（计划内 `mstar issue add`，计划外 `mstar issue add`）；同一 finding 再次出现 → `mstar issue occurrence` 追加 occurrence，**不**新开第二个 issue。本文 § Residual findings 的 `severity` 枚举就是 issue 的 `severity` 枚举。
+- **close 侧映射**：residual 关闭（`resolved` / `waived` / `duplicate` / `superseded`）→ issue 终态处置，由契约 §4 的关闭权威执行；`findings cleanup` 的 open 项是该 plan 的 **linked open issues**（`mstar issue list`）。
 - **激活边界**：collaboration lane 的 issue store 接受普通捕获/查询并作为唯一权威，仅在 ACTIVE authority 下（staged 时拒绝 `store.not-active`）；file-era register 是迁移历史，当前构建不读写。
 
 ## Workflow Close Out and delivery
 
 Procedure → `references/workflow-close.md`; declaration, seam S3 and discard semantics → `references/plan-workflow-lifecycle-contract.md` §1/§4a/§4g/§4h/§6:
 
-- **Completed close** (`mstar workflow close --workflow <id>`): one store transaction writes terminal state and unregisters (omits `--session-ref`/`--operation` when caller identity is unambiguous; caller role `coordinator` still required; refuses dangling merge exclusion or non-`Done` row; preserves `failed`/`stopped`).
-- **Delivery evidence & seam S3**: record compound or optional `merge.commit` via `mstar workflow evidence --workflow <id> --file <absolute-json>` (idempotent, refuses terminal lifecycles). Advisory/soft-landing/refusal codes (`delivery.compound-advisory`, `delivery.merge-unverified-locally`, `PHASE6_DELIVERY_MERGE_UNPROVEN`, `PLAN_DELIVERY_*`) and `failed`/`stopped` exemption → lifecycle contract §4g + §6; post-close probe → `mstar workflow status --workflow <id> --close-check`.
-- **Declaration / discard / physical cleanup**: `mstar plan run` declares delivery kind explicitly (never inferred); `mstar workflow cleanup --workflow <id> --reason <text>` discards terminal rows (re-reads promotion facts only, never Git/docs/issues); physical worktree cleanup runs separately per `mstar-branch-worktree`.
+ - **Completed close** (`mstar run archive --run <id> --outcome <completed|failed|stopped> --reason <text>`): marks the file-native run terminal in `ledger.json` and `ledger.md`; refuses an active live `merge.lock` with `run.merge-lock-active`.
+ - **Delivery and verification evidence**: record verification attempts and memos with `mstar verify record --run <id> ...` and inspect with `mstar run status --run <id>`; file-native runs carry no delivery-kind or discard payload.
+ - **Declaration / physical cleanup**: `mstar run init --id <id> --base <ref> --target <branch> [--plan <plan-id>]` creates the run ledger; physical worktree cleanup runs separately per `mstar-branch-worktree`.
 
 
 ## Fail-loud handoff contract
 
-Findings must pass engine validation **before** they are captured: the capture path (`mstar issue add` / `mstar plan issue-add`) validates the capture input at the domain boundary and refuses a malformed submission (exit 1, nothing written) — a capture never degrades into a silent partial write.
+Findings must pass engine validation **before** they are captured: the capture path (`mstar issue add` / `mstar issue add`) validates the capture input at the domain boundary and refuses a malformed submission (exit 1, nothing written) — a capture never degrades into a silent partial write.
 
 Register files remain replacement-retired writer targets (`coordination.store`).
 
@@ -135,7 +135,7 @@ Non-blocking open issues — `severity` below `critical` on the §3 axis — may
 3. **Critical still blocks**: an unresolved `critical` blocks `Approve`; `medium` / `low` / `nit` may be captured and carried (fix-now remains preferred when cheap).
 4. **Close-time disclosure**: close-time artifacts carry the same open-item list with `id` + `severity` + tracking location + blocker-defer flag — each plan's durable `## Review Gate Summary` (main plan), the iteration compass `## Quality Gate Summary`, and the PR delivery body (`N/A — none open` when empty). A close without these disclosures is not a close. Disclosure does not override critical-blocking, explicit `zero-residual` requirements, or the §4 closure authority: terminalizing a workflow never silently closes its open findings. `mstar issue tech-debt` remains the cross-iteration visibility rollup.
 
-> **Engine check:** run `mstar plan findings-cleanup <plan-id> [--mode zero-residual|allow-residual]` (engine `findingsCleanupGate`) to enforce the mode above against the **open issues linked to the plan** in the collaboration lane. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar issue tech-debt` to inspect the plan-linked open-issue rollup in the collaboration lane. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ---
 
@@ -191,7 +191,7 @@ ACTIVE actions acquire caller identity independently and revalidate identity/roo
 | Level | Field | Meaning |
 |---|---|---|
 | Workflow | coordinator session | One workflow-wide ACTIVE binding (`execution_sessions`): `storeId`, `epoch`, `workflowId`, `role: coordinator`, `sessionId`. A session reference is a lookup, not a file path; `status validate` reports the coordinator by role and epoch, never its `sessionId`, because on an opted-in MCP connection that id is a bearer identity for coordinator-scoped writes |
-| Workflow | `coordination.identity_recoveries` | Migration-source recovery history only. Live coordinator recovery is `mstar workflow resume --recover` |
+| Workflow | `coordination.identity_recoveries` | Migration-source recovery history only. Live coordinator recovery is `mstar run status --run <id>` |
 | Row | `coordination.revision` | Row CAS revision |
 | Row | `coordination.prepared` | `{qa_gate, findings_cleanup, prepared_by, prepared_at}`; stored prepare configuration (the gate key keeps its original name, unlike the completion carrier's `acceptance` member); ordinary configuration, no Assignment seal |
 | Row | `coordination.progress` | `{status, summary, evidence_paths[], track_branches?}`; source/track ownership and plan-area evidence checks remain |
@@ -215,7 +215,7 @@ Route selection, per-route completion proofs and outer delivery obligations → 
 
 ### Prepare configuration and coordinator recovery
 
-Use `mstar plan prepare` (configuration), `mstar worktree register` (delivery checkout), `mstar workflow config` (execution policy), and `mstar workflow resume --recover` (coordinator recovery).
+Use `mstar run track --run <id> --track <track-id> [--worktree <abs>] [--branch <branch>]` for track configuration, `mstar worktree verify --run <id>` for checkout checks, and `mstar run status --run <id>` for ledger reads.
 
 ---
 
@@ -248,10 +248,9 @@ Live items use authorized issue verbs only.
 ```bash
 # Engine-check (read-only): store open items, ACTIVE authority, plan row and cleanup gate
 mstar issue list                              # open issues in the collaboration lane
-mstar status validate                         # ACTIVE authority (read-only; no path option)
-mstar plan status <plan-id>                   # ACTIVE plan row; scope/options from help
+mstar status snapshot                         # ACTIVE authority (read-only; no path option)
+mstar run status --run <id>                   # read one run ledger
 mstar issue tech-debt                        # open-issue rollup
-mstar plan findings-cleanup <plan-id>       # mode gate over the plan's linked open issues
 ```
 
 ---

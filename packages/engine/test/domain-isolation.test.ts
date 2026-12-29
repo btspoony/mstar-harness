@@ -194,7 +194,7 @@ describe("engine subpath domain isolation", () => {
     expect(result.loadedDistFiles).toContain("domains/issue/index.js");
     const forbiddenFiles = result.loadedDistFiles.filter(
       (file) =>
-        /^domains\/(?:workflow|collaboration|review-qc|lint)\//.test(file) ||
+        /^domains\/(?:run|collaboration|review-qc|lint)\//.test(file) ||
         file.startsWith("application/") ||
         file === "engine.js" ||
         file === "audit.js",
@@ -240,7 +240,7 @@ describe("engine subpath domain isolation", () => {
     expect(result.loadedDistFiles).toContain("application/issue.js");
     const forbiddenFiles = result.loadedDistFiles.filter(
       (file) =>
-        /^domains\/(?:workflow|review-qc|lint)\//.test(file) ||
+        /^domains\/(?:run|review-qc|lint)\//.test(file) ||
         file === "application/index.js" ||
         file === "engine.js" ||
         file === "audit.js",
@@ -253,81 +253,6 @@ describe("engine subpath domain isolation", () => {
       ...LINT_ONLY_SYMBOLS,
     ]);
     expect(symbolHits).toEqual([]);
-  });
-
-  test("@mstar-harness/engine/kernel shares a single runtime unitOfWork / ownedTransactions instance with domain subpaths", () => {
-    const result = runNodeSubprocessWithTrace(
-      [
-        'import { mkdirSync, mkdtempSync, rmSync } from "node:fs";',
-        'import { tmpdir } from "node:os";',
-        'import { join } from "node:path";',
-        'const kernel = await import("@mstar-harness/engine/kernel");',
-        'const issue = await import("@mstar-harness/engine/issue");',
-        'const appIssue = await import("@mstar-harness/engine/application/issue");',
-        'const workflow = await import("@mstar-harness/engine/workflow");',
-        'const root = mkdtempSync(join(tmpdir(), "mstar-uow-singleton-"));',
-        'const harnessDir = join(root, ".mstar");',
-        "mkdirSync(harnessDir, { recursive: true });",
-        "const context = { harnessDir };",
-        "try {",
-        "  const handle = await kernel.initializeStore(context);",
-        "  handle.close();",
-        "  let reentrantCode = null;",
-        "  let instanceOfKernel = false;",
-        "  let instanceOfWorkflow = false;",
-        "  try {",
-        "    await kernel.runExecution(context, () => workflow.withExecutionTransaction(context, () => 1));",
-        "  } catch (err) {",
-        "    reentrantCode = err?.code ?? null;",
-        "    instanceOfKernel = err instanceof kernel.ExecutionError;",
-        "    instanceOfWorkflow = err instanceof workflow.ExecutionError;",
-        "  }",
-        "  const version = kernel.readHarnessVersionOrNull();",
-        "  const nodeFloor = kernel.readDeclaredNodeFloor();",
-        "  console.log(JSON.stringify({",
-        "    sameRunExecution: kernel.runExecution === workflow.withExecutionTransaction,",
-        "    sameUowRunExecution: kernel.unitOfWork.runExecution === workflow.withExecutionTransaction,",
-        "    sameIssueError: kernel.IssueError === issue.IssueError,",
-        "    sameAppIssueError: kernel.IssueError === appIssue.IssueError,",
-        "    sameMilestoneError: kernel.MilestoneError === issue.MilestoneError,",
-        "    sameExecutionError: kernel.ExecutionError === workflow.ExecutionError,",
-        "    reentrantCode,",
-        "    instanceOfKernel,",
-        "    instanceOfWorkflow,",
-        '    hasVersion: typeof version === "string" && version.length > 0,',
-        '    hasNodeFloor: typeof nodeFloor === "string" && nodeFloor.length > 0,',
-        "  }));",
-        "} finally {",
-        "  rmSync(root, { recursive: true, force: true });",
-        "}",
-      ].join("\n"),
-    );
-
-    expect(result.exitCode, `stderr:\n${result.stderr}\nstdout:\n${result.stdout}`).toBe(0);
-    const payload = JSON.parse(result.stdout.trim()) as {
-      sameRunExecution: boolean;
-      sameUowRunExecution: boolean;
-      sameIssueError: boolean;
-      sameAppIssueError: boolean;
-      sameMilestoneError: boolean;
-      sameExecutionError: boolean;
-      reentrantCode: string | null;
-      instanceOfKernel: boolean;
-      instanceOfWorkflow: boolean;
-      hasVersion: boolean;
-      hasNodeFloor: boolean;
-    };
-    expect(payload.sameRunExecution).toBe(true);
-    expect(payload.sameUowRunExecution).toBe(true);
-    expect(payload.sameIssueError).toBe(true);
-    expect(payload.sameAppIssueError).toBe(true);
-    expect(payload.sameMilestoneError).toBe(true);
-    expect(payload.sameExecutionError).toBe(true);
-    expect(payload.reentrantCode).toBe("execution.reentrant");
-    expect(payload.instanceOfKernel).toBe(true);
-    expect(payload.instanceOfWorkflow).toBe(true);
-    expect(payload.hasVersion).toBe(true);
-    expect(payload.hasNodeFloor).toBe(true);
   });
 
   test("findForbiddenSymbolMatches detects bundler-suffixed declarations and re-export aliases in the split dist", () => {
@@ -346,14 +271,14 @@ describe("engine subpath domain isolation", () => {
     }
 
     const workflowResult = runNodeSubprocessWithTrace(
-      'await import("@mstar-harness/engine/workflow");',
+      'await import("@mstar-harness/engine/run");',
     );
     expect(workflowResult.exitCode, `stderr:\n${workflowResult.stderr}\nstdout:\n${workflowResult.stdout}`).toBe(0);
-    expect(workflowResult.loadedDistFiles).toContain("domains/workflow/index.js");
+    expect(workflowResult.loadedDistFiles).toContain("domains/run/index.js");
 
     const workflowSymbols = [
-      "validateCompassFrontmatter",
-      "createExecutionWorkflow",
+      "parseCompassFrontmatter",
+      "evaluateHostWriteGate",
       "validateWorkflowSnapshot",
     ] as const;
     const workflowHits = findForbiddenSymbolMatches(workflowResult.loadedContents, workflowSymbols);
