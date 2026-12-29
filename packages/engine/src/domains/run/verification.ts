@@ -2839,9 +2839,13 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
       planBody === null
         ? null
         : extractLevel2SectionRaw(planBody, "Live Feature Invariants");
+    const planInvariants =
+      planInvariantsLines === null ? "" : stripHtmlComments(planInvariantsLines.join("\n")).trim();
+    const cliInvariants = input.liveFeatureInvariants?.trim() ?? "";
     const extraInvariants =
-      input.liveFeatureInvariants?.trim() ||
-      (planInvariantsLines === null ? "" : stripHtmlComments(planInvariantsLines.join("\n")).trim());
+      planInvariants !== "" && cliInvariants !== "" && planInvariants !== cliInvariants
+        ? `${planInvariants}\n\n${cliInvariants}`
+        : planInvariants || cliInvariants;
     const liveFeatureInvariantLines =
       extraInvariants !== ""
         ? [...DEFAULT_LIVE_FEATURE_INVARIANTS, "", extraInvariants]

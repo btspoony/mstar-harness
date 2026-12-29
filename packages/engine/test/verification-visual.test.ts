@@ -526,6 +526,20 @@ describe("verify visual surface hard gates", () => {
     expect(textAscii).toContain("`R-FUNC`");
     expect(textAscii).toContain("Keep the Audit Owner column in live production tables.");
 
+    const pktMerged = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "wf-r1",
+      planId: "p-r1",
+      cp: "CP1",
+      observationPath: obs,
+      liveFeatureInvariants: "- Keep CSV export button from CLI.",
+      attemptId: "att-002",
+    });
+    const textMerged = readFileSync(pktMerged.packet_path, "utf8");
+    expect(textMerged).toContain("Keep the Audit Owner column in live production tables.");
+    expect(textMerged).toContain("- Keep CSV export button from CLI.");
+    expect(textMerged.indexOf("Keep the Audit Owner column")).toBeLessThan(textMerged.indexOf("Keep CSV export button from CLI."));
+
     const fullWidthPlan = writeText(
       join(harness, "plans", "p-locked.md"),
       planDoc(

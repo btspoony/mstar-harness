@@ -187,5 +187,20 @@ describe("verify visual surface command contract", () => {
     const packetText = (await import("node:fs")).readFileSync(packetPath, "utf8");
     expect(packetText).toContain("## Live Feature Invariants (Preserve Over Mock Data)");
     expect(packetText).toContain("- Keep live Actions column.");
+
+    const planWithInvariants = writeText(
+      path.join(harness, "plans", "p-inv.md"),
+      "---\nplan_id: p-inv\nverification_surface: behavioral\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r1\n---\n\n## Goal Contract (r1)\n\n- G1: Preserve invariants.\n\n## Live Feature Invariants (Preserve Over Mock Data)\n\n- From plan section.\n\n## Verification Checkpoints\n\n- CP1: probe ok\n",
+    );
+    expect((await executeCommand("verify.init", { run: "wf-inv", plan: "p-inv", planFile: planWithInvariants, harness }, ctx)).status).toBe("ok");
+    const mergedPkt = await executeCommand(
+      "verify.packet",
+      { run: "wf-inv", plan: "p-inv", cp: "CP1", observation: obs, liveInvariants: "- From CLI flag.", harness },
+      ctx,
+    );
+    expect(mergedPkt.status).toBe("ok");
+    const mergedText = (await import("node:fs")).readFileSync((mergedPkt.data as { packet_path: string }).packet_path, "utf8");
+    expect(mergedText).toContain("- From plan section.");
+    expect(mergedText).toContain("- From CLI flag.");
   });
 });
