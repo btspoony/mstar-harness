@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { scaffoldHarness, syncAgentsRepoSkillsIndex } from "@mstar-harness/engine/application";
+import { hasUnpinnedFrontmatterSyncCommit, scaffoldHarness, syncAgentsRepoSkillsIndex } from "@mstar-harness/engine/application";
 import { CANONICAL_ROLE_IDS, CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, GLOBAL_CONFIG_DIR, HarnessLayoutKeyRetiredError, hasHarnessRootDeclaration, HOST_IDS, LanguageConfigError, LOCAL_CONFIG_FILE, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolveLanguagePreferences, resolveNotesDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveRunsDir, TOOL_SIGNALS, validateLanguageConfigForWrite, writeProcessLanguageConfig } from "@mstar-harness/engine/kernel";
 import type { CollaborationLocation, HostId, ProcessLanguage, StoreContext, ToolSignal } from "@mstar-harness/engine/kernel";
 import { checkPathOwnership, isResultPath, nearestExistingDir, pathOwnershipWarning, probeCheckoutRoot, probePathOwnership, setArtifactStore, createFsStore } from "@mstar-harness/engine/run";
@@ -128,6 +128,22 @@ async function withLayoutRefusal(
         message: error.message,
         ...(hasDetails ? { details } : {}),
         recovery: "Set [language] tracked to en or zh in .mstarc and [language] process to auto, zh, or en in .mstarc, config.ini, or MSTAR_PROCESS_LANG (or run mstar harness config --process-lang <auto|zh|en>).",
+      });
+    }
+    if (error instanceof Error && (error.message.startsWith("compass.init-skill.symlink-refused:") || error.message.startsWith("design-md.init-skill.symlink-refused:"))) {
+      const code = error.message.slice(0, error.message.indexOf(":"));
+      const recovery = code === "compass.init-skill.symlink-refused"
+        ? "Replace the symlinked .agents/skills entry with a regular directory or file under the repository root, then rerun mstar harness init --compass."
+        : commandId === "harness.init"
+          ? "Replace the symlinked .agents/skills entry with a regular directory or file under the repository root, then rerun mstar harness init."
+          : "Replace the symlinked .agents/skills entry with a regular directory or file under the repository root, then rerun mstar design-md init-skill.";
+      return refusalEnvelope({
+        command: commandId,
+        status: "refused",
+        code,
+        exitCode: 1,
+        message: error.message,
+        recovery,
       });
     }
     throw error;
@@ -381,7 +397,7 @@ function pathCheckEnvelope(
   });
 }
 
-async function scaffoldHarnessAt(commandId: string, input: { path?: string }, context: InvocationContext): Promise<CommandEnvelope> {
+async function scaffoldHarnessAt(commandId: string, input: { path?: string; compass?: boolean }, context: InvocationContext): Promise<CommandEnvelope> {
   // see packages/engine/src/application/scaffold.ts
   // A scaffold WRITES, so it may only land in a directory somebody named:
   // the explicit `path`, the declared workspace, or the pinned harness. On
@@ -398,7 +414,39 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string }, co
   // that checkout instead of re-deriving a root from the workspace.
   const root = input.path === undefined ? context.cwd : resolveCliPath(input.path, context.cwd);
   setArtifactStore(createFsStore(resolveScaffoldDirs(root).harnessDir));
-  const harnessDir = await scaffoldHarness(root);
+  const compass = input.compass === true;
+  const { harnessDir: resolvedHarness } = resolveScaffoldDirs(root);
+  const workspaceRootForCompass = path.dirname(resolvedHarness);
+  const compassTargets = [
+    ".agents/skills/design-principles/SKILL.md",
+    ".agents/skills/project-goals/SKILL.md",
+  ] as const;
+  const readRegularCompassFile = (rel: string): string | null => {
+    const parts = rel.split("/");
+    let cur = workspaceRootForCompass;
+    for (let i = 0; i < parts.length; i += 1) {
+      cur = path.join(cur, parts[i]!);
+      try {
+        const st = fs.lstatSync(cur);
+        if (st.isSymbolicLink()) return null;
+        if (i === parts.length - 1 && !st.isFile()) return null;
+        if (i < parts.length - 1 && !st.isDirectory()) return null;
+      } catch {
+        return null;
+      }
+    }
+    return fs.readFileSync(cur, "utf8");
+  };
+  const compassBefore = compass
+    ? new Map(
+        compassTargets.map((rel) => {
+          const text = readRegularCompassFile(rel);
+          if (text === null) return [rel, "absent" as const];
+          return [rel, hasUnpinnedFrontmatterSyncCommit(text) ? ("unpinned" as const) : ("pinned" as const)];
+        }),
+      )
+    : null;
+  const harnessDir = await scaffoldHarness(root, compass ? { compass: true } : {});
   const notesDir = resolveScaffoldDirs(root).notesDir;
   const created: string[] = [];
   const skipped: string[] = [];
@@ -436,7 +484,27 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string }, co
     fs.writeFileSync(agentsPath, agentsTemplate, "utf8");
     created.push(".agents/AGENTS.md");
   } else skipped.push(".agents/AGENTS.md (already present)");
-  return ok(commandId, { harnessDir, notesDir, created, skipped });
+  const warnings: string[] = [];
+  if (compassBefore !== null) {
+    for (const rel of compassTargets) {
+      const prev = compassBefore.get(rel);
+      const text = readRegularCompassFile(rel);
+      const stillUnpinned = text !== null && hasUnpinnedFrontmatterSyncCommit(text);
+      if (prev === "absent") created.push(rel);
+      else if (prev === "unpinned" && !stillUnpinned) created.push(`${rel} (pinned sync_commit)`);
+      else skipped.push(`${rel} (already present)`);
+      if (stillUnpinned) {
+        warnings.push(`${rel} has sync_commit: "unpinned" because this repository has no commit yet. Create your first commit, then rerun mstar harness init --compass (or pin sync_commit to git rev-parse HEAD) so mstar lint --type repo-skills passes.`);
+      }
+    }
+  }
+  return ok(commandId, {
+    harnessDir,
+    notesDir,
+    created,
+    skipped,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  });
 }
 
 async function resolveHarnessPaths(commandId: string, input: { path?: string }, context: InvocationContext): Promise<CommandEnvelope> {
@@ -761,10 +829,14 @@ async function handleHarnessConfig(
 export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
   return [
     command("harness.init", {
-      cli: { path: ["harness", "init"], arguments: [{ key: "path", required: false, variadic: false }], options: [] },
-      input: z.object({ path: z.string().min(1).optional() }),
+      cli: {
+        path: ["harness", "init"],
+        arguments: [{ key: "path", required: false, variadic: false }],
+        options: [{ key: "compass", flags: "--compass", required: false, help: "Opt-in: also seed starter <=1-page .agents/skills/{design-principles,project-goals}/SKILL.md templates (existing files are kept)." }],
+      },
+      input: z.object({ path: z.string().min(1).optional(), compass: z.boolean().optional() }),
       effects: ["write"],
-      description: "Create the harness directories and local notes directory; then run mstar store init to activate execution authority.",
+      description: "Create the harness directories and local notes directory (pass --compass to opt in to starter design-principles and project-goals skills); then run mstar store init to activate execution authority.",
       async execute(input, context) {
         return withLayoutRefusal("harness.init", () => scaffoldHarnessAt("harness.init", input, context));
       },

@@ -23,11 +23,6 @@ function commitBase(dir: string, files: Record<string, string>): void {
 const codesOf = (result: ReturnType<typeof runCli>, suffix: string): string[] =>
   lintResults(result).find(({ file }) => file.endsWith(suffix))?.violations.map(({ code }) => code) ?? [];
 
-const STRATEGY_GOOD = [
-  "# Strategy", "", "## Vision", "## What we build", "## What we don't build",
-  "## Guiding Principles", "## Technology Direction", "## Decision Log", "",
-].join("\n");
-
 describe("mstar lint — content-type lints", () => {
   test("plan quality, clean/renewed plans, and dir-walk aggregation", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
@@ -91,15 +86,8 @@ describe("mstar lint — content-type lints", () => {
     });
   });
 
-  test("STRATEGY.md and SKILL.md validate cleanly and refuse missing/invalid shapes", () => {
+  test("SKILL.md validates cleanly and refuses missing/invalid shapes", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
-      const strategy = join(dir, "STRATEGY.md");
-      writeFileSync(strategy, "# Strategy\n\nNo sections here.\n");
-      const badStrategy = runCli(["lint", strategy, "--profile", "mstar"]);
-      expect(badStrategy.exitCode).toBe(1);
-      expect(lintViolationCodes(badStrategy)).toContain("lint.strategy.missing-section");
-      expect(lintResults(badStrategy)[0]?.violations.map(({ message }) => message).join("\n")).toContain('"Vision"');
-
       const skill = join(dir, "SKILL.md");
       writeFileSync(skill, "---\nname: My-Skill\n---\n\n# Body\n");
       const badSkill = runCli(["lint", skill, "--profile", "mstar"]);
@@ -108,7 +96,6 @@ describe("mstar lint — content-type lints", () => {
         expect.arrayContaining(["lint.frontmatter.name.format", "lint.frontmatter.description.missing"]),
       );
 
-      writeFileSync(strategy, STRATEGY_GOOD);
       writeFileSync(skill, "---\nname: sample-skill\ndescription: Validates harness fixtures during CLI smoke tests.\n---\n\n# Body\n");
       writeFileSync(join(dir, "20260808-good-plan.md"), planFrontMatter("20260808-good-plan", "# Plan\n\n## Goal\nShip it.\n"));
       const cleanDir = runCli(["lint", dir]);

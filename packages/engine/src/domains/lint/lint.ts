@@ -3,7 +3,7 @@
  *
  * Roadmap §8.2 `lint` row + §4.5 Lint layer (bounded marker presence; SDD TDD
  * triple in completion reports; plan-quality-bar checks; skill frontmatter
- * contract; STRATEGY.md required sections). Skill text stays the semantic
+ * contract). Skill text stays the semantic
  * SSOT (roadmap D5) — this module implements the deterministic subset and
  * never forks semantics.
  *
@@ -25,8 +25,6 @@
  * - Skill frontmatter contract: `mstar-skill-authoring` SKILL.md § Frontmatter
  * Contract — `name` stable lowercase-hyphen; `description` is the trigger
  * contract (not a workflow summary), third person.
- * - STRATEGY.md structure: `mstar-knowledge/references/strategy-document.md`
- * § Shape — six required sections.
  * - Ephemeral citations: knowledge `conventions/skill-content-porting-discipline.md`
  * §3 ("No ephemeral citations in durable skill text") + session evaluation
  * 2026-08-16 discrimination contract — concrete task-artifact references
@@ -1611,54 +1609,6 @@ export function parseFrontmatter(text: string): JsonObject | null {
     }
     throw error;
   }
-}
-
-/** see skills/mstar-coding-behavior/references/comments.md - Required STRATEGY.md sections (mstar-knowledge/references/strategy-document.md § Shape). */
-const REQUIRED_STRATEGY_SECTIONS = [
-  "Vision",
-  "What we build",
-  "What we don't build",
-  "Guiding Principles",
-  "Technology Direction",
-  "Decision Log",
-] as const;
-
-/**
- * Lint a STRATEGY.md document for the six required section headings
- * (mstar-knowledge/references/strategy-document.md § Shape: Vision, What we
- * build, What we don't build, Guiding Principles, Technology Direction,
- * Decision Log).
- * Optional sections (Current Focus, Risks & Mitigations, Competitive
- * Context) are not required.
- *
- * Heuristic (documented, conservative): a section is a Markdown heading
- * (`#`–`######`) whose text matches a required name exactly, case-
- * insensitively, after stripping emphasis/backticks (so `## VISION`,
- * `### What We Don't Build` all count). Partial matches ("Vision (short)")
- * and other heading levels do not count. Each missing section is one
- * `lint.strategy.missing-section` violation naming the heading.
- */
-export function lintStrategySections(docText: string): GateResult {
-  const violations: ValidationResult[] = [];
-  const headings = new Set<string>();
-  for (const line of docText.split(/\r?\n/)) {
-    const match = /^#{1,6}\s+(.+)$/.exec(line.trim());
-    if (!match) continue;
-    headings.add(match[1].replace(/[*_`]/g, "").trim().toLowerCase());
-  }
-  for (const required of REQUIRED_STRATEGY_SECTIONS) {
-    if (!headings.has(required.toLowerCase())) {
-      violations.push(
-        violation(
-          "medium",
-          "lint.strategy.missing-section",
-          `missing required section "${required}" (mstar-knowledge/references/strategy-document.md \u00a7 Shape)`,
-          "add a `## <Section>` heading; required: Vision, What we build, What we don't build, Guiding Principles, Technology Direction, Decision Log",
-        ),
-      );
-    }
-  }
-  return { ok: violations.length === 0, violations };
 }
 
 /** Index of the named column, or -1. Every consumed column is identified by

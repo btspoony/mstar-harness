@@ -26,7 +26,9 @@ Without a declaration, take the first existing non-empty directory of each chain
 | specs | `.agents/specs/` then `docs/specs/` then `specs/` |
 | ADR | `.agents/adr/` then `docs/adr/` |
 
-`CONCEPTS.md` sits at the repository root. None of this needs a harness root.
+`CONCEPTS.md` sits at the repository root. Read `.agents/skills/design-principles/SKILL.md`
+for tie-breakers and `.agents/skills/project-goals/SKILL.md` for subsystem guardrails
+when present. None of this needs a harness root.
 
 ## 2. Pick the layer, then search narrowly
 

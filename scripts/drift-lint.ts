@@ -3986,15 +3986,14 @@ if (import.meta.main) {
  /* ------------------------------------------------------------------ */
 
   /**
- * Non-skill spec sources the engine legitimately cites: generated artifact
+ * see skills/mstar-coding-behavior/references/comments.md - Non-skill spec sources the engine legitimately cites: generated artifact
  * types (`main.md`, `task-N-report.md`, …), root convention docs
- * (`STRATEGY.md`, `README.md`, …) and review-bundle files (`qcN.md`). These
+ * (`CONCEPTS.md`, `README.md`, …) and review-bundle files (`qcN.md`). These
  * are not skill files — existence is not expected under skills/.
  */
   const ARTIFACT_SPEC_SOURCES = new Set([
     "main.md",
     "task-N-report.md",
-    "STRATEGY.md",
     "delivery-compass.md",
     "README.md",
     "CONCEPTS.md",

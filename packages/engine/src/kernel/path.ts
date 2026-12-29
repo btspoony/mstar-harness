@@ -531,6 +531,7 @@ export function resolveReviewRunDir(opts: { reviewsDir: string; date?: string; s
 /** Options for `resolveScaffoldDirs` / `scaffoldHarness`. */
 export type ScaffoldOptions = {
   harnessDir?: string;
+  compass?: boolean;
 };
 
 /** Resolve the scaffold target dirs for `root`. */

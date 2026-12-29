@@ -149,7 +149,6 @@
   { "file": "skills/mstar-knowledge/references/maintain-workflow.md", "maxLines": 50, "maxChars": 2850 },
   { "file": "skills/mstar-knowledge/references/project-knowledge-bootstrap.md", "maxLines": 170, "maxChars": 9650 },
   { "file": "skills/mstar-knowledge/references/regression-promotion-loop.md", "maxLines": 50, "maxChars": 4350 },
-  { "file": "skills/mstar-knowledge/references/strategy-document.md", "maxLines": 65, "maxChars": 3800 },
   { "file": "skills/mstar-man/SKILL.md", "maxLines": 80, "maxChars": 8650 },
   { "file": "skills/mstar-man/references/command-entries/amazing-help.md", "maxLines": 40, "maxChars": 2850 },
   { "file": "skills/mstar-man/references/troubleshooting.md", "maxLines": 20, "maxChars": 3050 },

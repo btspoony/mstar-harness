@@ -35,8 +35,8 @@
 | 产物 | 解析后路径 | 读写的技能 |
 |------|----------|-----------|
 | **CONCEPTS.md** | `<repo-root>/CONCEPTS.md` | `mstar-knowledge`（Capture 写/协同；Maintain reconciliation/bootstrapping） |
-| **STRATEGY.md** | `<repo-root>/STRATEGY.md` | `mstar-knowledge`（bootstrap Phase 2 读写） |
-| **AGENTS.md 更新** | `<repo-root>/AGENTS.md`（或 `CLAUDE.md`） | `mstar-knowledge`（可发现性检查与索引编辑） |
+| **compass skills** | `.agents/skills/{design-principles,project-goals}/SKILL.md` | `mstar-knowledge`（bootstrap Phase 2 读写） / `mstar harness init --compass` |
+| **AGENTS.md 更新** | `<repo-root>/AGENTS.md`（或 `CLAUDE.md`） | `mstar-knowledge`（可发现性检查与索引编辑） / `mstar harness sync-agents --apply` |
 
 ## 禁止操作区域
 

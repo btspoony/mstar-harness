@@ -35,6 +35,10 @@ export async function scaffoldHarness(root: string, options: ScaffoldOptions = {
   if (hasDesignSystemSurface(repoRoot)) {
     seedDesignSystemSkill(repoRoot);
   }
+  if (options.compass === true) {
+    seedDesignPrinciplesSkill(repoRoot);
+    seedProjectGoalsSkill(repoRoot);
+  }
   return harnessDir;
 }
 
@@ -99,30 +103,50 @@ Read-only guidance for UI and style changes in this repository. No Morning Star 
 `;
 }
 
-export type SeedDesignSystemSkillResult = {
+export type SeedRepoSkillResult = {
   path: string;
   created: boolean;
   overwritten: boolean;
   skipped: boolean;
+  pinned?: boolean;
   syncCommit: string;
 };
 
-/**
- * Seed `.agents/skills/design-system/SKILL.md` in `repoRoot`.
- * Refuses symlinked target directories or files.
- */
-export function seedDesignSystemSkill(
+export type SeedDesignSystemSkillResult = SeedRepoSkillResult;
+
+const OPENING_FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const UNPINNED_SYNC_COMMIT_LINE_RE = /^(sync_commit:\s*)(?:"unpinned"|'unpinned'|unpinned)[ \t]*$/m;
+
+/** True when a document's opening YAML frontmatter pins `sync_commit` to `"unpinned"`. */
+export function hasUnpinnedFrontmatterSyncCommit(text: string): boolean {
+  const fm = OPENING_FRONTMATTER_RE.exec(text);
+  return fm !== null && UNPINNED_SYNC_COMMIT_LINE_RE.test(fm[1]!);
+}
+
+function pinOpeningFrontmatterSyncCommit(text: string, syncCommit: string): string {
+  const fm = OPENING_FRONTMATTER_RE.exec(text);
+  if (fm === null) return text;
+  const body = fm[1]!;
+  if (!UNPINNED_SYNC_COMMIT_LINE_RE.test(body)) return text;
+  const updated = body.replace(UNPINNED_SYNC_COMMIT_LINE_RE, `$1"${syncCommit}"`);
+  return text.slice(0, fm[0].indexOf(body)) + updated + text.slice(fm[0].indexOf(body) + body.length);
+}
+
+function seedRepoSkillFile(
   repoRoot: string,
-  options: { force?: boolean; syncCommit?: string } = {},
-): SeedDesignSystemSkillResult {
+  slug: string,
+  render: (syncCommit: string) => string,
+  symlinkRefusalCode: string,
+  options: { force?: boolean; syncCommit?: string; pinUnpinned?: boolean } = {},
+): SeedRepoSkillResult {
   const agentsRoot = join(repoRoot, ".agents");
   const skillsRoot = join(agentsRoot, "skills");
-  const dir = join(skillsRoot, "design-system");
+  const dir = join(skillsRoot, slug);
   const target = join(dir, "SKILL.md");
   for (const candidate of [agentsRoot, skillsRoot, dir, target]) {
     try {
       if (lstatSync(candidate).isSymbolicLink()) {
-        throw new Error(`design-md.init-skill.symlink-refused: refusing to write through symlink ${candidate}`);
+        throw new Error(`${symlinkRefusalCode}: refusing to write through symlink ${candidate}. Replace the symlink with a regular directory or file under the repository root and retry.`);
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
@@ -132,10 +156,18 @@ export function seedDesignSystemSkill(
   const existed = existsSync(target);
   const syncCommit = options.syncCommit ?? resolveSyncCommit(repoRoot);
   if (existed && options.force !== true) {
+    if (options.pinUnpinned === true && syncCommit !== "unpinned") {
+      const current = readFileSync(target, "utf8");
+      const next = pinOpeningFrontmatterSyncCommit(current, syncCommit);
+      if (next !== current) {
+        writeFileSync(target, next, "utf8");
+        return { path: target, created: false, overwritten: false, skipped: false, pinned: true, syncCommit };
+      }
+    }
     return { path: target, created: false, overwritten: false, skipped: true, syncCommit };
   }
   mkdirSync(dir, { recursive: true });
-  writeFileSync(target, renderDesignSystemSkill(syncCommit), "utf8");
+  writeFileSync(target, render(syncCommit), "utf8");
   return {
     path: target,
     created: !existed,
@@ -143,6 +175,123 @@ export function seedDesignSystemSkill(
     skipped: false,
     syncCommit,
   };
+}
+
+/**
+ * Seed `.agents/skills/design-system/SKILL.md` in `repoRoot`.
+ * Refuses symlinked target directories or files.
+ */
+export function seedDesignSystemSkill(
+  repoRoot: string,
+  options: { force?: boolean; syncCommit?: string } = {},
+): SeedDesignSystemSkillResult {
+  return seedRepoSkillFile(repoRoot, "design-system", renderDesignSystemSkill, "design-md.init-skill.symlink-refused", options);
+}
+
+/**
+ * Render the read-only, zero-CLI repo-local `.agents/skills/design-principles/SKILL.md`
+ * starter template (<= 1 page / <= 80 lines).
+ */
+export function renderDesignPrinciplesSkill(syncCommit: string): string {
+  return `---
+name: design-principles
+description: "Durable engineering tie-breakers for this repository. Read when weighing competing architecture, API, process, or testing tradeoffs."
+sync_commit: "${syncCommit}"
+kind: "design-principles"
+covered_paths:
+  - "CONCEPTS.md"
+  - "DESIGN.md"
+---
+
+# Design Principles
+
+Keep this file to one page (<= 80 lines). Apply tie-breakers in priority order when two or more valid approaches compete.
+
+## P1 \u2014 <Highest-priority principle>
+- **Scope**: <Which decisions this governs.>
+- **Tradeoff order**: <What wins> > <what yields>.
+- **Counter-example**: <When NOT to over-apply this principle.>
+
+## P2 \u2014 <Second principle>
+- **Scope**: <Which decisions this governs.>
+- **Tradeoff order**: <What wins> > <what yields>.
+- **Counter-example**: <When NOT to over-apply this principle.>
+
+## P3 \u2014 <Third principle>
+- **Scope**: <Which decisions this governs.>
+- **Tradeoff order**: <What wins> > <what yields>.
+- **Counter-example**: <When NOT to over-apply this principle.>
+`;
+}
+
+/**
+ * Seed `.agents/skills/design-principles/SKILL.md` in `repoRoot`.
+ * Refuses symlinked target directories or files.
+ */
+export function seedDesignPrinciplesSkill(
+  repoRoot: string,
+  options: { force?: boolean; syncCommit?: string } = {},
+): SeedRepoSkillResult {
+  return seedRepoSkillFile(
+    repoRoot,
+    "design-principles",
+    renderDesignPrinciplesSkill,
+    "compass.init-skill.symlink-refused",
+    { ...options, pinUnpinned: true },
+  );
+}
+
+/**
+ * Render the read-only, zero-CLI repo-local `.agents/skills/project-goals/SKILL.md`
+ * starter template (<= 1 page / <= 80 lines).
+ */
+export function renderProjectGoalsSkill(syncCommit: string): string {
+  return `---
+name: project-goals
+description: "Overall mission, per-subsystem goals, guardrails, and evaluation pointers for this repository. Read before scoping or reviewing changes."
+sync_commit: "${syncCommit}"
+kind: "project-goals"
+covered_paths:
+  - "README.md"
+  - "DESIGN.md"
+---
+
+# Project Goals
+
+Keep this file to one page (<= 80 lines). Replace placeholders with repository-specific outcomes and real checks.
+
+## Overall Mission
+
+<One or two sentences stating who this project serves, what must be reliable, and what stays out of scope.>
+
+## Subsystem Goals & Guardrails
+
+| Subsystem | Goal | Guardrail / Signal | Gate / Eval Pointer |
+| --- | --- | --- | --- |
+| **<Core subsystem>** | <Desired outcome> | <Constraint or metric> | <Test, lint, or eval command> |
+
+## Cross-Cutting North Stars
+
+1. **<North star 1>**: <Concrete observable direction.>
+2. **<North star 2>**: <Concrete observable direction.>
+`;
+}
+
+/**
+ * Seed `.agents/skills/project-goals/SKILL.md` in `repoRoot`.
+ * Refuses symlinked target directories or files.
+ */
+export function seedProjectGoalsSkill(
+  repoRoot: string,
+  options: { force?: boolean; syncCommit?: string } = {},
+): SeedRepoSkillResult {
+  return seedRepoSkillFile(
+    repoRoot,
+    "project-goals",
+    renderProjectGoalsSkill,
+    "compass.init-skill.symlink-refused",
+    { ...options, pinUnpinned: true },
+  );
 }
 
 function extractSkillSummary(skillMdText: string, fallbackName: string): { name: string; summary: string } {
@@ -478,7 +627,7 @@ Without a declaration, take the first existing non-empty directory in each chain
 | specs | \`.agents/specs/\` then \`docs/specs/\` then \`specs/\` |
 | ADR | \`.agents/adr/\` then \`docs/adr/\` |
 
-\`CONCEPTS.md\` sits at the repository root. None of this needs a harness root.
+\`CONCEPTS.md\` sits at the repository root. When present, read \`.agents/skills/design-principles/SKILL.md\` for tie-breakers and \`.agents/skills/project-goals/SKILL.md\` for subsystem guardrails. None of this needs a harness root.
 
 ## 2. Recall narrowly before editing (max 2 lookups)
 

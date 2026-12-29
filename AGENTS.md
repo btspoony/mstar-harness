@@ -87,3 +87,15 @@ Edit canonical sources, never the generated `harness-skills/` or `harness-agents
 - The [Release workflow](.github/workflows/release.yml) publishes, tags, and creates the GitHub Release after merge. Prereleases use the `alpha` dist-tag. Do not invent skipped tags or manually push tags as a publishing substitute. The workflow has no manual entry point — a publish job holding `id-token: write` must be reachable only through a merged release PR. A release that fails after some packages published is recovered by preparing the next patch release, which publishes the full package set at the new version (including the packages that already succeeded at the failed version).
 - If a release-prep run stops in `action_required` (for example, a workflow awaiting approval), approve it with `gh api -X POST repos/<owner>/<repo>/actions/runs/<run-id>/approve`, then re-run failed jobs with `gh run rerun <run-id>` (or use the GitHub UI Approve & run path).
 - Version surfaces are authoritative in [scripts/release-surfaces.ts](scripts/release-surfaces.ts); release mechanics live in the scripts and workflows, not duplicated counts or historical recovery recipes here.
+
+<!-- mstar:repo-skills:start -->
+## Project Skills (`.agents/skills/`)
+
+Read the matching repo-local skill before editing covered areas (no Morning Star plugin required):
+
+- [`corpus-discovery`](.agents/skills/corpus-discovery/SKILL.md) - Use before answering how this project works or why it was built this way: find and read the existing knowledge, curre...
+- [`design-principles`](.agents/skills/design-principles/SKILL.md) - Durable engineering tie-breakers distilled from AGENTS.md, CONCEPTS.md, and DESIGN.md. Read when weighing competing a...
+- [`project-goals`](.agents/skills/project-goals/SKILL.md) - Overall mission, per-subsystem measurable goals, guardrails, and evaluation pointers for Morning Star Harness.
+- [`skills-routing-eval`](.agents/skills/skills-routing-eval/SKILL.md) - Maintainer regression card for entry routing and gates. Use when changing routing, gates, roles, skills or eval corpu...
+- [`verify-mstar`](.agents/skills/verify-mstar/SKILL.md) - Hermetic local behavioral verification checklist and journey runner guide for mstar-harness.
+<!-- mstar:repo-skills:end -->
