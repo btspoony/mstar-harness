@@ -69,7 +69,7 @@ type HealthData = {
   }>;
   findings: Array<{ code: string; severity: string; path: string; message: string }>;
   decisionOverrideSummary: { scanned: boolean; decisionsScanned: number; overrideCount: number };
-  planboardSummary: { present: boolean; openCandidates: number; openCaptured: number; findingsCount: number } | null;
+  planboardSummary: { present: boolean; openCandidates: number; capturedCount: number; grammarFindingsCount: number } | null;
   planboardCandidates: Array<{ title: string; reason: string; suggestedCommand: string }>;
 };
 
@@ -214,7 +214,7 @@ describe("audit.health contract", () => {
       target: "v7",
     }]);
     expect(data.decisionOverrideSummary).toEqual({ scanned: true, decisionsScanned: 1, overrideCount: 1 });
-    expect(data.planboardSummary).toEqual({ present: true, openCandidates: 1, openCaptured: 0, findingsCount: 0 });
+    expect(data.planboardSummary).toEqual({ present: true, openCandidates: 1, capturedCount: 0, grammarFindingsCount: 0 });
     for (const candidate of data.planboardCandidates) {
       expect(candidate.suggestedCommand.startsWith("mstar planboard add ") || candidate.suggestedCommand === "mstar harness init --compass").toBe(true);
       expect(candidate.suggestedCommand).not.toContain("--candidate");

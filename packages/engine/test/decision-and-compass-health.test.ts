@@ -132,6 +132,56 @@ describe("scanDecisionOverrides", () => {
       signals: ["override-recommended"],
     });
   });
+
+  test("detects overrides encoded only in action and request-revision lock receipts without notes", () => {
+    const harness = tempDir("decision-action-override-");
+    const bundle = path.join(harness, "notes", "2026-12-30", "lock-and-promote");
+    mkdirSync(bundle, { recursive: true });
+    writeFileSync(path.join(bundle, "owner-decisions.md"), [
+      "# Owner Decisions",
+      "",
+      receiptBlock({
+        decision_id: "dec-promote",
+        receipt_id: "OD-001",
+        bundle_id: "lock-and-promote",
+        decision_key: "promote:my-skill",
+        target_revision: "r1",
+        action: "keep-as-knowledge",
+        decided_at: "2026-12-30T01:00:00.000Z",
+      }),
+      receiptBlock({
+        decision_id: "dec-lock-revise",
+        receipt_id: "OD-002",
+        bundle_id: "lock-and-promote",
+        decision_key: "direction-lock",
+        target_revision: "r1",
+        action: "request-revision",
+        decided_at: "2026-12-30T02:00:00.000Z",
+      }),
+      receiptBlock({
+        decision_id: "dec-lock-confirm",
+        receipt_id: "OD-003",
+        bundle_id: "lock-and-promote",
+        decision_key: "other-lock",
+        target_revision: "r1",
+        action: "lock-direction",
+        decided_at: "2026-12-30T02:05:00.000Z",
+      }),
+    ].join("\n"));
+
+    const result = scanDecisionOverrides(harness);
+    expect(result.decisionsScanned).toBe(3);
+    expect(result.decisionOverrides.map((item) => item.receiptId)).toEqual(["OD-002", "OD-001"]);
+    const lockRevise = result.decisionOverrides.find((item) => item.receiptId === "OD-002");
+    expect(lockRevise).toMatchObject({ signals: ["revise"] });
+    expect(lockRevise?.selectedOption).toBeUndefined();
+    const promote = result.decisionOverrides.find((item) => item.receiptId === "OD-001");
+    expect(promote).toMatchObject({
+      signals: ["override-recommended"],
+      recommendedOption: "approve-promote",
+      selectedOption: "keep-as-knowledge",
+    });
+  });
 });
 
 describe("checkCompassHealth", () => {

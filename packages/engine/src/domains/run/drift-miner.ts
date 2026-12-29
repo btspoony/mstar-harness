@@ -464,14 +464,20 @@ function decisionOptionSlug(label: string, fallbackIndex: number): string {
   return slug.length > 0 ? slug : `option-${fallbackIndex + 1}`;
 }
 
-function recommendedOptionId(rawOptions: unknown): string | undefined {
+type SiblingDecisionMeta = Readonly<{
+  recommended?: string;
+  optionIds: ReadonlySet<string>;
+}>;
+
+function decisionOptionMeta(rawOptions: unknown): SiblingDecisionMeta | undefined {
   if (!Array.isArray(rawOptions)) return undefined;
   const usedIds = new Set<string>();
+  let recommended: string | undefined;
   for (let index = 0; index < rawOptions.length; index += 1) {
     const entry = rawOptions[index];
     let id: string | undefined;
     let label: string | undefined;
-    let recommended = false;
+    let isRecommended = false;
     if (typeof entry === "string") {
       label = entry.trim() === "" ? undefined : entry.trim();
       if (label === undefined) continue;
@@ -482,7 +488,7 @@ function recommendedOptionId(rawOptions: unknown): string | undefined {
       label = rawLabel !== "" ? rawLabel : rawId !== "" ? rawId : undefined;
       if (label === undefined) continue;
       id = rawId !== "" ? rawId : undefined;
-      recommended = record.recommended === true;
+      isRecommended = record.recommended === true;
     } else {
       continue;
     }
@@ -493,13 +499,13 @@ function recommendedOptionId(rawOptions: unknown): string | undefined {
       resolvedId = `${resolvedId}-${suffix}`;
     }
     usedIds.add(resolvedId);
-    if (recommended) return resolvedId;
+    if (isRecommended && recommended === undefined) recommended = resolvedId;
   }
-  return undefined;
+  return usedIds.size > 0 ? { ...(recommended !== undefined ? { recommended } : {}), optionIds: usedIds } : undefined;
 }
 
-function readSiblingRecommendedOptions(bundleDir: string): Map<string, string> {
-  const recommended = new Map<string, string>();
+function readSiblingDecisionMeta(bundleDir: string): Map<string, SiblingDecisionMeta> {
+  const metas = new Map<string, SiblingDecisionMeta>();
   for (const name of ["goal-contract.md", "delivery-compass.md"]) {
     const text = readRegularNoFollow(join(bundleDir, name));
     if (text === null) continue;
@@ -519,18 +525,22 @@ function readSiblingRecommendedOptions(bundleDir: string): Map<string, string> {
       const item = entry as Record<string, unknown>;
       const key = typeof item.key === "string" ? item.key.trim() : typeof item.id === "string" ? item.id.trim() : "";
       if (key === "") continue;
-      const rec = recommendedOptionId(item.options);
-      if (rec !== undefined) recommended.set(key, rec);
+      const meta = decisionOptionMeta(item.options);
+      if (meta !== undefined) metas.set(key, meta);
     }
     break;
   }
-  return recommended;
+  return metas;
 }
 
-function builtinRecommendedOption(decisionKey: string): string | undefined {
-  if (decisionKey === "approve") return "approve";
-  if (decisionKey.startsWith("steering:")) return "fix-reverify";
-  if (decisionKey.startsWith("promote:")) return "approve-promote";
+const BUILTIN_APPROVE_OPTIONS = new Set(["approve", "request-changes"]);
+const BUILTIN_STEERING_OPTIONS = new Set(["fix-reverify", "owner-waive", "reopen-plan"]);
+const BUILTIN_PROMOTE_OPTIONS = new Set(["approve-promote", "keep-as-knowledge", "dismiss"]);
+
+function builtinDecisionMeta(decisionKey: string): SiblingDecisionMeta | undefined {
+  if (decisionKey === "approve") return { recommended: "approve", optionIds: BUILTIN_APPROVE_OPTIONS };
+  if (decisionKey.startsWith("steering:")) return { recommended: "fix-reverify", optionIds: BUILTIN_STEERING_OPTIONS };
+  if (decisionKey.startsWith("promote:")) return { recommended: "approve-promote", optionIds: BUILTIN_PROMOTE_OPTIONS };
   return undefined;
 }
 
@@ -666,20 +676,27 @@ export function scanDecisionOverrides(harnessRoot: string): DecisionOverrideScan
     if (active.length === 0) continue;
 
     const bundleDir = dirname(file);
-    const recommendedMap = readSiblingRecommendedOptions(bundleDir);
+    const metaMap = readSiblingDecisionMeta(bundleDir);
     const sourcePath = relative(root, file).split(sep).join("/");
 
     for (const record of active) {
-      const recommendedOption = recommendedMap.get(record.decisionKey) ?? builtinRecommendedOption(record.decisionKey);
+      const meta = metaMap.get(record.decisionKey) ?? builtinDecisionMeta(record.decisionKey);
+      const recommendedOption = meta?.recommended;
+      const selectedOption = record.selectedOption !== undefined
+        ? record.selectedOption
+        : meta?.optionIds.has(record.action) === true
+          ? record.action
+          : undefined;
       const signals: DecisionOverrideSignal[] = [];
-      if (recommendedOption !== undefined && record.selectedOption !== undefined && record.selectedOption !== recommendedOption) {
+      if (recommendedOption !== undefined && selectedOption !== undefined && selectedOption !== recommendedOption) {
         signals.push("override-recommended");
       }
       const lowerAction = record.action.toLowerCase();
-      const lowerOption = record.selectedOption?.toLowerCase();
+      const lowerOption = selectedOption?.toLowerCase();
       if (
         lowerAction === "revise" ||
         lowerAction === "request-changes" ||
+        lowerAction === "request-revision" ||
         lowerAction === "changes_requested" ||
         lowerOption === "request-changes"
       ) {
@@ -702,7 +719,7 @@ export function scanDecisionOverrides(harnessRoot: string): DecisionOverrideScan
         decisionKey: record.decisionKey,
         targetRevision: record.targetRevision,
         signals,
-        ...(record.selectedOption !== undefined ? { selectedOption: record.selectedOption } : {}),
+        ...(selectedOption !== undefined ? { selectedOption } : {}),
         ...(recommendedOption !== undefined ? { recommendedOption } : {}),
         ...(sanitizedNote !== undefined && sanitizedNote !== "" ? { note: sanitizedNote } : {}),
         decidedAt: record.decidedAt,

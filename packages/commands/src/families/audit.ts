@@ -204,7 +204,7 @@ function makeDriftDefinition(): CommandDefinition<DriftInput, unknown> {
 
 const healthInputSchema = z.object({
   projectDir: z.string().min(1).optional(),
-  harness: z.string().min(1).optional(),
+  harness: z.string().optional(),
 }).strict();
 export type HealthInput = z.infer<typeof healthInputSchema>;
 

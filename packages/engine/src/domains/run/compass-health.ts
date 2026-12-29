@@ -1,4 +1,5 @@
 /**
+ * see skills/mstar-knowledge/references/regression-promotion-loop.md —
  * Read-only compass and subsystem health miner: inspects `.agents/skills/{design-principles,project-goals}/SKILL.md`,
  * checks `sync_commit` drift via the shared kernel helper, summarizes decision overrides and planboard counts,
  * and emits zero-write `mstar planboard add` suggestions.
@@ -51,8 +52,8 @@ export type PlanboardCandidateSuggestion = Readonly<{
 export type CompassPlanboardSummary = Readonly<{
   present: boolean;
   openCandidates: number;
-  openCaptured: number;
-  findingsCount: number;
+  capturedCount: number;
+  grammarFindingsCount: number;
 }>;
 
 export type CompassHealthInput = Readonly<{
@@ -380,12 +381,12 @@ export function checkCompassHealth(input: CompassHealthInput): CompassHealthResu
   }
 
   const planboardSummary = input.planboard ?? null;
-  if (planboardSummary !== null && planboardSummary.present && planboardSummary.findingsCount > 0) {
+  if (planboardSummary !== null && planboardSummary.present && planboardSummary.grammarFindingsCount > 0) {
     findings.push({
-      code: "compass.planboard-drift",
+      code: "compass.planboard-grammar-findings",
       severity: "advisory",
       path: "planboard.md",
-      message: `planboard.md reports ${planboardSummary.findingsCount} grammar or drift finding(s).`,
+      message: `planboard.md reports ${planboardSummary.grammarFindingsCount} grammar finding(s); run mstar planboard show to check issue-state drift.`,
     });
   }
 

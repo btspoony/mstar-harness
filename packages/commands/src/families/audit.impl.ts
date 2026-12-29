@@ -301,10 +301,10 @@ function readPlanboardSummaryNoFollow(harnessRoot: string): CompassPlanboardSumm
   try {
     stat = lstatSync(planboardPath);
   } catch {
-    return { present: false, openCandidates: 0, openCaptured: 0, findingsCount: 0 };
+    return { present: false, openCandidates: 0, capturedCount: 0, grammarFindingsCount: 0 };
   }
   if (!stat.isFile() || stat.isSymbolicLink()) {
-    return { present: false, openCandidates: 0, openCaptured: 0, findingsCount: 0 };
+    return { present: false, openCandidates: 0, capturedCount: 0, grammarFindingsCount: 0 };
   }
   let fd: number | undefined;
   try {
@@ -313,11 +313,11 @@ function readPlanboardSummaryNoFollow(harnessRoot: string): CompassPlanboardSumm
     return {
       present: true,
       openCandidates: parsed.candidates.length,
-      openCaptured: parsed.issues.length,
-      findingsCount: parsed.findings.length,
+      capturedCount: parsed.issues.length,
+      grammarFindingsCount: parsed.findings.length,
     };
   } catch {
-    return { present: false, openCandidates: 0, openCaptured: 0, findingsCount: 0 };
+    return { present: false, openCandidates: 0, capturedCount: 0, grammarFindingsCount: 0 };
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
@@ -338,10 +338,11 @@ export async function executeAuditHealth(
   commandId: string = "audit.health",
 ): Promise<CommandEnvelope> {
   const id = commandId;
+  const explicitHarnessInput = input.harness !== undefined && input.harness.trim() !== "" ? input.harness : undefined;
   const unnamedInputs = launchDirectoryRefusal(id, context, {
     fields: [
       { field: "projectDir", subject: "the project root to inspect", value: input.projectDir },
-      { field: "harness", subject: "the harness root to inspect", value: input.harness, optional: true },
+      { field: "harness", subject: "the harness root to inspect", value: explicitHarnessInput, optional: true },
     ],
   });
   if (unnamedInputs !== undefined) return unnamedInputs;
@@ -359,7 +360,7 @@ export async function executeAuditHealth(
         recovery: "Pass --project-dir with an absolute path to an existing project directory, then rerun mstar audit health --project-dir <abs>.",
       });
     }
-    const explicitHarness = input.harness !== undefined ? resolvePath(context.cwd, input.harness) : undefined;
+    const explicitHarness = explicitHarnessInput !== undefined ? resolvePath(context.cwd, explicitHarnessInput) : undefined;
     if (explicitHarness !== undefined && !isRegularDirectoryNoFollow(explicitHarness)) {
       return refusalEnvelope({
         command: id,
