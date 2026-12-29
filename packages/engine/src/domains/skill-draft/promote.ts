@@ -128,7 +128,7 @@ export const AGENTS_SKILLS_MARKER_END = "<!-- mstar:repo-skills:end -->";
 
 export type AgentsIndexRefreshResult =
   | { updated: true; path: string; skillCount: number }
-  | { updated: false; reason: "agents-md-absent" | "markers-absent" | "symlink-refused" | "custom-target" | "write-failed"; path?: string; error?: string };
+  | { updated: false; reason: "agents-md-absent" | "markers-absent" | "symlink-refused" | "custom-target" | "read-failed" | "write-failed"; path?: string; error?: string };
 
 function truncateSummary(text: string, maxChars: number = 120): string {
   const oneLine = text.replace(/\s+/g, " ").trim();
@@ -185,7 +185,7 @@ export function refreshAgentsRepoSkillsIndex(repoRoot: string): AgentsIndexRefre
   try {
     original = readFileSync(agentsPath, "utf8");
   } catch (error) {
-    return { updated: false, reason: "write-failed", path: agentsPath, error: error instanceof Error ? error.message : String(error) };
+    return { updated: false, reason: "read-failed", path: agentsPath, error: error instanceof Error ? error.message : String(error) };
   }
   const startIdx = original.indexOf(AGENTS_SKILLS_MARKER_START);
   const endIdx = original.indexOf(AGENTS_SKILLS_MARKER_END);

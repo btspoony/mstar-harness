@@ -22,7 +22,7 @@ Wish facts+source pre-launch; ACs pre-edit; no DB row/gate.
 1. `references/channel.md` (skill/`--help`). **Stage 1:** launch `pm` (+parallels); `async-sidecar` co-launches `mgr` (`awaiting-lock`) or holds. **Stage 2 (`plan(locked)`):** `pm` sends `workflow_id`/`plan_id`/`plan_path`/`base_sha`/`branch`; `orche` activates `mgr` w/ anchors+`pm` addr. Fallback: `sync-checkpoint`+fresh `verifier`.
 2. Confirm addr; no dup; inspect pre-retry. Report paths, addrs, worktrees, topology, states, `AC | Evidence | Result`.
 ### PR Merge Supervision & Sign-Off (opt-in)
-- Default denies PR merge sign-off; ask at startup (silence=denied). Record `pr_merge_signoff_delegated: owner-opted-in` in Design+report. Same opt-in rule for `skill_promotion_delegated` (OD-4).
+- Default denies PR merge sign-off; ask Owner to delegate PR Merge Sign-Off (silence=denied). Record `pr_merge_signoff_delegated: owner-opted-in` in Design+report (same opt-in: `skill_promotion_delegated`).
 - If delegated: sign off **exact PR + current head SHA** (push invalidates) after CI, bot bar, `mstar pr merge-gate` (0 unresolved threads or human-Owner named waivers); `orche` never waives threads/bot bars. No code, run-ledger writes, `Done`, or `git merge`/`gh pr merge`.
 ### Launch Prompt Template
 Line 1: host trigger only (no quotes/backticks); Boot line 2; `pm`+`mgr` -> 2 msgs.

@@ -939,8 +939,15 @@ describe("skill-draft gate refusals", () => {
 
     const decisionsPath = path.join(generated.draftPath, "owner-decisions.md");
     writeText(decisionsPath, "# Owner Decisions\n\nkeep-me\n");
-    okData(await executeCommand("skill-draft.generate", generateInput({ name: "repo-local-helper", overwrite: true }), context()));
+    const regen = okData<{ skillPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ name: "repo-local-helper", overwrite: true }), context()),
+    );
     expect(readFileSync(decisionsPath, "utf8")).toBe("# Owner Decisions\n\nkeep-me\n");
+    expect(readFileSync(regen.skillPath, "utf8")).toContain("revision: r2");
+    const regen2 = okData<{ skillPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ name: "repo-local-helper", overwrite: true }), context()),
+    );
+    expect(readFileSync(regen2.skillPath, "utf8")).toContain("revision: r3");
 
     const altDraft = path.join(tempRoot, "drafts", "alt-dir-name");
     writeText(

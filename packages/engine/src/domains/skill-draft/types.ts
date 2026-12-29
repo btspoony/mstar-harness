@@ -35,6 +35,7 @@ export type SkillDraftBudgetResult = {
 export type SkillDraftKind = "promoted-bug" | "promoted-knowledge";
 
 export type SkillDraftMetadata = {
+  revision?: string;
   syncCommit?: string;
   kind?: SkillDraftKind;
   coveredPaths?: readonly string[];

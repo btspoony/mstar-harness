@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { join, resolve } from "node:path";
-import { resolveKnowledgeDir, type ValidationResult } from "@mstar-harness/engine/kernel";
+import { extractFrontmatterAndBody, parseDocumentFrontmatter, resolveKnowledgeDir, type ValidationResult } from "@mstar-harness/engine/kernel";
 import { showIssueLocal } from "@mstar-harness/engine/application/issue";
 import { findEphemeralCitations, lintFiveQuestion, lintFrontmatter, stripFrontmatter } from "@mstar-harness/engine/lint";
 import {
@@ -102,6 +102,18 @@ function existingEntry(target: string): Stats | null {
   }
 }
 
+function nextDraftRevision(skillPath: string): string {
+  try {
+    const { frontmatter, fenced } = extractFrontmatterAndBody(readFileSync(skillPath, "utf8"));
+    if (fenced) {
+      const parsed = parseDocumentFrontmatter(frontmatter, SKILL_DRAFT_FILE);
+      const current = typeof parsed.revision === "string" ? /^r(\d+)$/i.exec(parsed.revision.trim()) : null;
+      if (current) return `r${Number(current[1]) + 1}`;
+    }
+  } catch {}
+  return "r2";
+}
+
 async function executeGenerate(raw: GenerateInput, context: InvocationContext): Promise<CommandEnvelope> {
   const parsed = generateInputSchema.safeParse(raw);
   if (!parsed.success) return invalidInput(GENERATE_ID, parsed.error, raw);
@@ -191,16 +203,28 @@ async function executeGenerate(raw: GenerateInput, context: InvocationContext): 
       recovery: "Remove the unexpected existing draft path or choose a different --name, then rerun mstar skill-draft generate --name <slug> --input <file>.",
     });
   }
+  const existingDecisionsFile = join(draftPath, "owner-decisions.md");
+  const existingDecisionsStat = existing !== null ? existingEntry(existingDecisionsFile) : null;
+  const savedDecisions =
+    existingDecisionsStat !== null && !existingDecisionsStat.isSymbolicLink() && existingDecisionsStat.isFile()
+      ? readFileSync(existingDecisionsFile)
+      : null;
+  const bumpedRevision = savedDecisions !== null ? nextDraftRevision(skillPath) : undefined;
   let rendered: RenderedSkillDraft;
   let draftMetadata: SkillDraftMetadata | undefined;
   try {
     const syncCommit = resolveHeadCommitSha(context.cwd) ?? undefined;
     if (input !== undefined) {
       const loaded = loadSkillDraftInputs(input.map((file) => resolve(context.cwd, file)));
-      rendered = renderSkillDraft({ name, samples: loaded.samples });
+      draftMetadata = bumpedRevision !== undefined ? { revision: bumpedRevision } : undefined;
+      rendered = renderSkillDraft({ name, samples: loaded.samples, ...(draftMetadata !== undefined ? { metadata: draftMetadata } : {}) });
     } else if (fromDrift !== undefined) {
       const loaded = loadSkillDraftFromDrift(resolve(context.cwd, fromDrift), key);
-      draftMetadata = { ...loaded.metadata, ...(syncCommit !== undefined ? { syncCommit } : {}) };
+      draftMetadata = {
+        ...loaded.metadata,
+        ...(syncCommit !== undefined ? { syncCommit } : {}),
+        ...(bumpedRevision !== undefined ? { revision: bumpedRevision } : {}),
+      };
       rendered = renderSkillDraft({ name, samples: loaded.samples, metadata: draftMetadata });
     } else if (fromIssue !== undefined) {
       const ids = [...new Set(fromIssue.split(",").map((id) => id.trim()).filter((id) => id !== ""))];
@@ -238,12 +262,20 @@ async function executeGenerate(raw: GenerateInput, context: InvocationContext): 
         });
       }
       const loaded = loadSkillDraftFromIssues(issues);
-      draftMetadata = { ...loaded.metadata, ...(syncCommit !== undefined ? { syncCommit } : {}) };
+      draftMetadata = {
+        ...loaded.metadata,
+        ...(syncCommit !== undefined ? { syncCommit } : {}),
+        ...(bumpedRevision !== undefined ? { revision: bumpedRevision } : {}),
+      };
       rendered = renderSkillDraft({ name, samples: loaded.samples, metadata: draftMetadata });
     } else {
       const knowledgeDir = resolveKnowledgeDir(harnessDir, { create: false });
       const loaded = loadSkillDraftFromKnowledge(resolve(context.cwd, fromKnowledge!), knowledgeDir);
-      draftMetadata = { ...loaded.metadata, ...(syncCommit !== undefined ? { syncCommit } : {}) };
+      draftMetadata = {
+        ...loaded.metadata,
+        ...(syncCommit !== undefined ? { syncCommit } : {}),
+        ...(bumpedRevision !== undefined ? { revision: bumpedRevision } : {}),
+      };
       rendered = renderSkillDraft({ name, samples: loaded.samples, metadata: draftMetadata });
     }
   } catch (error) {
@@ -263,16 +295,10 @@ async function executeGenerate(raw: GenerateInput, context: InvocationContext): 
     });
   }
   if (existing !== null) {
-    const decisionsFile = join(draftPath, "owner-decisions.md");
-    const decisionsStat = existingEntry(decisionsFile);
-    const savedDecisions =
-      decisionsStat !== null && !decisionsStat.isSymbolicLink() && decisionsStat.isFile()
-        ? readFileSync(decisionsFile)
-        : null;
     rmSync(draftPath, { recursive: true, force: true });
     mkdirSync(draftPath, { recursive: true });
     writeFileSync(skillPath, rendered.content, "utf8");
-    if (savedDecisions !== null) writeFileSync(decisionsFile, savedDecisions);
+    if (savedDecisions !== null) writeFileSync(existingDecisionsFile, savedDecisions);
   } else {
     mkdirSync(draftPath, { recursive: true });
     writeFileSync(skillPath, rendered.content, "utf8");

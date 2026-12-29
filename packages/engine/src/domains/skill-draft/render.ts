@@ -79,6 +79,7 @@ export function renderSkillDraft(input: {
   const falsifierWithout = metadata?.falsifierWithout ? redact(metadata.falsifierWithout) : undefined;
   const falsifierWith = metadata?.falsifierWith ? redact(metadata.falsifierWith) : undefined;
   const frontmatterMeta: string[] = [];
+  if (metadata?.revision) frontmatterMeta.push(`revision: ${quoteFrontmatterScalar(metadata.revision)}`);
   if (metadata?.syncCommit) frontmatterMeta.push(`sync_commit: ${quoteFrontmatterScalar(metadata.syncCommit)}`);
   if (metadata?.kind) frontmatterMeta.push(`kind: ${quoteFrontmatterScalar(metadata.kind)}`);
   if (metadata?.kind || coveredPaths.length > 0) frontmatterMeta.push(...formatYamlStringList("covered_paths", coveredPaths));
