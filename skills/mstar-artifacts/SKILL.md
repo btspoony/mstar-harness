@@ -31,7 +31,7 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 - `severity` 只用 `critical | high | medium | low | nit`；未解决 `critical` 阻止 `Approve`；cleanup 默认 `allow-residual`，`zero-residual` 需显式 opt-in → **`references/severity-and-findings.md`**。
 - **文件与公共动词是权威**：plan `status` 只写 front matter，run 状态只经 `mstar run` 写入 `ledger.json`；issue 捕获/关闭只走 `mstar issue` 动词，叶席位与 `drt` 只回证据不写 issue。
 
-> **Engine check:** `mstar status snapshot`（只读 run 摘要）；`mstar issue tech-debt`（只读 open-issue rollup）；`mstar worktree verify --run <id> --entry`（或 `--plan <id>` / `--l2`）；`mstar run status --run <id>`。任一 `fail`/`refused` 不得继续，先修复再重跑。Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts。
+> **Engine check:** `mstar status snapshot`（只读 run 摘要）；`mstar issue tech-debt`（只读 open-issue rollup）；`mstar worktree verify --run <id> --entry`（或 `--plan <id>` / `--l2`）；`mstar run status --run <id>`。任一 `fail`/`refused` 不得继续，先修复再重跑。Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## Evidence
 正确结果 = 可复核产物链：`{PLAN_DIR}` 主 plan（front matter `status` + durable gate summary）+ 审查 bundle 落盘（`{SDD_DIR}/review/`，临时证据）+ 可选 `{RUNS_DIR}/<id>/ledger.{json,md}`（`mstar run status` 可读）+ issue 生命周期（`mstar issue list` / `mstar issue tech-debt` 可复核）。拒绝「仅对话声称」。

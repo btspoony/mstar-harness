@@ -59,7 +59,7 @@ When CI fails or review comments arrive, diagnose and commit fixes locally early
 
 Sequence: `observe → fix locally → wait idle → push batch → wait new wave → repeat`. History rewrite / `--force-with-lease` → `mstar-branch-worktree`「History rewrite 与推送安全」.
 
-> **Engine check:** `mstar pr checks --pr <n>` (`evaluatePrChecks`, MCP `mstar_pr` `action: "checks"`) checks `pushIdle`, `requiredCi`, `bots`, `warnings`, `activeBlockers`; `pushCadenceProbe` scans `mstar-inspector*` check-runs on PR commits → `mstar-use-cli/references/checks-and-lints.md`.
+> **Engine check:** `mstar pr checks --pr <n>` (`evaluatePrChecks`, MCP `mstar_pr` `action: "checks"`) checks `pushIdle`, `requiredCi`, `bots`, `warnings`, `activeBlockers`; `pushCadenceProbe` scans `mstar-inspector*` check-runs on PR commits. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## Review paths and surfaces
 **Iteration** selects its review path via compass `pr_merge_policy` at Phase 1 (local loop or bot push/retrigger). **Standalone and Direct Contract** have no compass: attached bots settle at their bar, and local `mstar-pr-loop` runs only on explicit request (`mstar-pr-loop/SKILL.md`「Scope」). Strict Review-Once forbids local static re-review of bot-fix deltas after PR open.
@@ -85,7 +85,7 @@ Applies to every attached bot (bot-score waiver: iteration only). Identify bots 
 mstar pr checks --pr <n> [--provider <id>] [--bot-check <name>]... [--marker-prefix <text>] [--max-pages <n>]
 ```
 
-> **Engine check:** `mstar pr checks --pr <n>` (`evaluatePrChecks`, MCP `mstar_pr` `action: "checks"`) binds head CI, bot check-runs (explicit no-run blocks), marked comments (`publication:v1 … sha=`), comments and inheritance into `{ head, pushIdle, settled, requiredCi, bots, warnings, activeBlockers }`; `requiredCi: none` never settles; refuses `pr.checks.*` incl. `marker-prefix-multi-bot` → `mstar-use-cli/references/checks-and-lints.md`.
+> **Engine check:** `mstar pr checks --pr <n>` (`evaluatePrChecks`, MCP `mstar_pr` `action: "checks"`) binds head CI, bot check-runs (explicit no-run blocks), marked comments (`publication:v1 … sha=`), comments and inheritance into `{ head, pushIdle, settled, requiredCi, bots, warnings, activeBlockers }`; `requiredCi: none` never settles; refuses `pr.checks.*` incl. `marker-prefix-multi-bot`. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 - **Comment format:** PR review layout (`mstar-audit/references/pr-review.md`): verdict (`ship it` / `needs fixes` / `blocked` / `incomplete`), merge-class tally (`must-fix` / `should-fix` / `may-fix` / `nit`), `## 📋 Review`, and `### Findings` blocks.
 - **Read full comment, not threads alone:** when `bots[].omittedFindingsCount > 0` (`(+N more findings omitted)`) or `bots[].anchoredLineCommentsCount > 0`, fetch the overall comment and line comments so capped findings and thread bodies are triaged — omitted items are unresolved.
