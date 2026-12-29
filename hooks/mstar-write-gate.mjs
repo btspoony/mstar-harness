@@ -12348,7 +12348,7 @@ init_index_zf2efrr4();
 init_index_526tdpyn();
 init_index_b6byv602();
 
-// packages/engine/dist/chunks/index-53t24jfk.js
+// packages/engine/dist/chunks/index-qmqa79h1.js
 init_index_zf2efrr4();
 init_index_526tdpyn();
 init_index_b6byv602();
@@ -12490,7 +12490,7 @@ var TRACE_SEPARATOR_REFUSAL = {
 init_index_526tdpyn();
 init_index_zf2efrr4();
 
-// packages/engine/dist/chunks/index-53t24jfk.js
+// packages/engine/dist/chunks/index-qmqa79h1.js
 import { existsSync as existsSync4, readFileSync as readFileSync5, readdirSync as readdirSync2, realpathSync as realpathSync5 } from "node:fs";
 import { dirname as dirname6, join as join6, resolve as resolve6, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute23, relative as relative4, resolve as resolve24, sep as sep32 } from "node:path";
