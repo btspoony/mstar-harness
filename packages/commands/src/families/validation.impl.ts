@@ -6,7 +6,7 @@ import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, resolveRunsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir, resolvePlanDir } from "@mstar-harness/engine/kernel";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
-import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, LOCKED_PATHS_FILE, normalizeRepoPath, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
+import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkDesignContrast, checkFixtureSync, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, checkSingleSource, classifySkillLint, collectDesignConsumerFiles, collectDesignGlobFiles, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, knownTokensByTheme, LOCKED_PATHS_FILE, normalizeRepoPath, parseDesignFixture, parseDesignFrontmatter, scanDanglingCssVars, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines, TestHygieneFileInput } from "@mstar-harness/engine/lint";
 import { VERSION_PIN_BASELINE_PATH, VERSION_PIN_BASELINE_STALE_CODE, readVersionPinBaseline, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinBaseline } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, effectiveDirectTriggers, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
@@ -1750,12 +1750,151 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           const light = readFileSync(lightPath, "utf8");
           const violations: Violation[] = [...validateDesignTokenFrontmatter(light).violations];
           const darkPath = path.join(dir, "DESIGN.dark.md");
-          if (existsSync(darkPath)) violations.push(...assertLightDarkParity(light, readFileSync(darkPath, "utf8")).violations);
+          const dark = existsSync(darkPath) ? readFileSync(darkPath, "utf8") : undefined;
+          if (dark !== undefined) violations.push(...assertLightDarkParity(light, dark).violations);
           const completeness = completenessLevel(light);
-          const results = [{ file: lightPath, violations, markers: [] }];
+          const fm = parseDesignFrontmatter(light);
+          const darkFm = dark === undefined ? null : parseDesignFrontmatter(dark);
+
+          const dsRaw = fm?.designSystem;
+          const dsFixture = dsRaw !== undefined && typeof dsRaw.fixture === "string" && dsRaw.fixture.trim() !== ""
+            ? dsRaw.fixture.trim()
+            : undefined;
+          const dsGenerated = dsRaw !== undefined && typeof dsRaw.generatedStylesheet === "string" && dsRaw.generatedStylesheet.trim() !== ""
+            ? dsRaw.generatedStylesheet.trim()
+            : undefined;
+          const dsConsumerRoots: string[] = dsRaw !== undefined && Array.isArray(dsRaw.consumerRoots)
+            ? dsRaw.consumerRoots.filter((r): r is string => typeof r === "string" && r.trim() !== "")
+            : dsRaw !== undefined && typeof dsRaw.consumerRoots === "string" && dsRaw.consumerRoots.trim() !== ""
+              ? [dsRaw.consumerRoots.trim()]
+              : [];
+          const primitiveGlobs: string[] = Array.isArray(fm?.primitiveGlobs)
+            ? fm.primitiveGlobs.filter((g): g is string => typeof g === "string" && g.trim() !== "")
+            : [];
+
+          let fixture: ReturnType<typeof parseDesignFixture> | undefined;
+          let fixtureSync: ReturnType<typeof checkFixtureSync> | undefined;
+          if (dsFixture !== undefined) {
+            const fixturePath = path.isAbsolute(dsFixture) ? dsFixture : path.join(dir, dsFixture);
+            if (!existsSync(fixturePath)) {
+              violations.push({
+                ok: false,
+                severity: "medium",
+                code: "design-md.fixture.missing",
+                message: `declared designSystem.fixture not found: ${dsFixture}`,
+                fix: "generate the resolved fixture JSON at the declared path or update designSystem.fixture in DESIGN.md",
+              });
+            } else {
+              try {
+                fixture = parseDesignFixture(readFileSync(fixturePath, "utf8"));
+                fixtureSync = checkFixtureSync(fixture, light, dark);
+                violations.push(...fixtureSync.violations);
+                for (const [reason, count] of Object.entries(fixtureSync.unexpressed)) {
+                  context.effects.writeStderr?.(`design-md.fixture.unexpressed: ${count} x ${reason}`);
+                }
+              } catch (error) {
+                violations.push({
+                  ok: false,
+                  severity: "medium",
+                  code: "design-md.fixture.invalid",
+                  message: `could not parse designSystem.fixture (${dsFixture}): ${error instanceof Error ? error.message : String(error)}`,
+                  fix: 'ensure fixture JSON has a top-level "themes" object mapping theme -> layer -> token -> value',
+                });
+              }
+            }
+          }
+
+          let cssVars: ReturnType<typeof scanDanglingCssVars> | undefined;
+          if (dsConsumerRoots.length > 0) {
+            const consumerFiles = collectDesignConsumerFiles(dir, dsConsumerRoots, dsGenerated);
+            cssVars = scanDanglingCssVars(consumerFiles, knownTokensByTheme(fixture, fm, darkFm));
+            violations.push(...cssVars.violations);
+          }
+
+          const contrast = checkDesignContrast(light, dark, fixture);
+          violations.push(...contrast.violations);
+
+          let singleSource: ReturnType<typeof checkSingleSource> | undefined;
+          if (primitiveGlobs.length > 0 || dsConsumerRoots.length > 0) {
+            const allowlistPath = path.join(dir, ".design-system-allowlist.json");
+            let allowlistEntries: unknown[] = [];
+            if (existsSync(allowlistPath)) {
+              try {
+                const parsed: unknown = JSON.parse(readFileSync(allowlistPath, "utf8"));
+                if (Array.isArray(parsed)) allowlistEntries = parsed;
+                else {
+                  violations.push({
+                    ok: false,
+                    severity: "medium",
+                    code: "design-md.single-source.allowlist-invalid",
+                    message: ".design-system-allowlist.json must be a JSON array of { rule, file, key, expires, approvedBy }",
+                    fix: "rewrite .design-system-allowlist.json as a JSON array",
+                  });
+                }
+              } catch (error) {
+                violations.push({
+                  ok: false,
+                  severity: "medium",
+                  code: "design-md.single-source.allowlist-invalid",
+                  message: `could not parse .design-system-allowlist.json: ${error instanceof Error ? error.message : String(error)}`,
+                  fix: "fix the JSON syntax in .design-system-allowlist.json",
+                });
+              }
+            }
+            let diffRanges: Map<string, [number, number][]> | undefined;
+            if (dsConsumerRoots.length > 0 && input.diffBase !== undefined && input.diffBase.trim() !== "") {
+              const targetGitRoot = probeCheckoutRoot(dir);
+              if (targetGitRoot === null) {
+                throw new SddScriptError(`usage: lint --type design-md --diff-base requires a git checkout - ${dir} is not inside one`, 2);
+              }
+              const meta = await diffChangeMetadata(context, input.diffBase, targetGitRoot);
+              const prefix = path.relative(meta.root, canonicalPath(dir)).split(path.sep).join("/");
+              diffRanges = new Map<string, [number, number][]>();
+              for (const [rel, ranges] of meta.ranges) {
+                const localRel = prefix === "" ? rel : rel.startsWith(`${prefix}/`) ? rel.slice(prefix.length + 1) : undefined;
+                if (localRel !== undefined) diffRanges.set(localRel, ranges);
+              }
+            }
+            const primitiveFiles = collectDesignGlobFiles(dir, primitiveGlobs);
+            const consumerFiles = dsConsumerRoots.length > 0 ? collectDesignConsumerFiles(dir, dsConsumerRoots, dsGenerated) : [];
+            const mergedByFile = new Map<string, { file: string; text: string }>();
+            for (const f of [...primitiveFiles, ...consumerFiles]) {
+              if (!mergedByFile.has(f.file)) mergedByFile.set(f.file, f);
+            }
+            singleSource = checkSingleSource({
+              files: [...mergedByFile.values()],
+              primitiveGlobs,
+              generatedStylesheet: dsGenerated,
+              diffRanges,
+              allowlist: allowlistEntries,
+            });
+            violations.push(...singleSource.violations);
+            if (dsConsumerRoots.length > 0 && singleSource.consumerMode === "skipped-no-diff-base") {
+              context.effects.writeStderr?.("design-md.single-source.consumer-ratchet: skipped (pass --diff-base <ref> to check consumer overrides incrementally)");
+            }
+          }
+
+          let configuredCheck: string | null = null;
+          try {
+            const loaded = loadMstarc(dir, dir, { ignoreLanguage: true });
+            configuredCheck = loaded?.config.designSystemCheck ?? null;
+          } catch {
+            // see skills/mstar-design-md/references/enforcement-checks.md - unrelated .mstarc errors must not block design-md lint
+          }
+
+          const results = [{ file: lightPath, violations, markers: [] as string[] }];
+          const payload = {
+            results,
+            completeness,
+            ...(fixtureSync === undefined ? {} : { fixtureSync }),
+            ...(cssVars === undefined ? {} : { cssVars }),
+            contrast,
+            ...(singleSource === undefined ? {} : { singleSource }),
+            ...(configuredCheck === null ? {} : { configuredCheck }),
+          };
           return violations.length > 0
-            ? annotate(refusal(id, violations[0]!.code, "lint violations found", { results, completeness }, "Resolve each reported lint violation, then rerun mstar lint <target> --type design-md."), annotations, context.cwd)
-            : annotate(ok(id, { results, completeness }), annotations, context.cwd);
+            ? annotate(refusal(id, violations[0]!.code, "lint violations found", payload, "Resolve each reported lint violation, then rerun mstar lint <target> --type design-md (pass --diff-base <ref> for consumer-side single-source ratchet)."), annotations, context.cwd)
+            : annotate(ok(id, payload), annotations, context.cwd);
         }
         // see packages/engine/src/domains/lint/compound.ts validateSchemaYaml — one document
         // per `lint --type compound`; the corpus type walks the resolved tree.

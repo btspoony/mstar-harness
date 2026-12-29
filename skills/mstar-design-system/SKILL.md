@@ -60,4 +60,4 @@ A screenshot, a rendered page, or a green check with no count is not evidence fo
 | choosing a baseline kind, making it machine-readable, closing the three-link chain, redacting before committing | `references/baseline.md` |
 | comparing structure / appearance / behaviour, choosing a measurement, the `@media` vs `@container` trap | `references/parity.md` |
 | classifying a difference, recording a decision, checking a suspected finding against the phantom catalogue | `references/triage.md` |
-| the normative design contract, token rules, completeness levels, baseline-vs-document authority | `mstar-design-md` |
+| the normative design contract, token rules, completeness levels, Tier 1/2 checks | `mstar-design-md` |

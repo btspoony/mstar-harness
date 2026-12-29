@@ -473,7 +473,7 @@ function checkoutRootOrFailure2(startDir, opts = {}) {
 }
 var GIT_OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
 
-// packages/engine/dist/chunks/index-7t3keynp.js
+// packages/engine/dist/chunks/index-0dzs5j1p.js
 import { readFileSync as readFileSync2, statSync } from "node:fs";
 import { dirname as dirname3, isAbsolute as isAbsolute2, join as join3, relative, resolve as resolve4 } from "node:path";
 var MSTARC_FILE2 = ".mstarc";
@@ -589,6 +589,7 @@ class HarnessLayoutKeyRetiredError2 extends Error {
 }
 var MSTARC_REVIEW_DIR_KEY2 = "review_dir";
 var MSTARC_ENFORCEMENT_KEY2 = "enforcement";
+var MSTARC_DESIGN_SYSTEM_CHECK_KEY2 = "design_system_check";
 var CONFIG_KEYS = {
   [MSTARC_PLAN_DIR_KEY2]: "planDir",
   [MSTARC_SDD_DIR_KEY2]: "sddDir",
@@ -599,7 +600,8 @@ var CONFIG_KEYS = {
   [MSTARC_RUNS_DIR_KEY2]: "runsDir",
   [MSTARC_NOTES_DIR_KEY2]: "notesDir",
   [MSTARC_REVIEW_DIR_KEY2]: "reviewDir",
-  [MSTARC_ENFORCEMENT_KEY2]: "enforcement"
+  [MSTARC_ENFORCEMENT_KEY2]: "enforcement",
+  [MSTARC_DESIGN_SYSTEM_CHECK_KEY2]: "designSystemCheck"
 };
 function parseMstarc2(text, options = {}) {
   let section = null;
@@ -794,7 +796,7 @@ function isAtOrBelow(dir, root) {
   return rel === "" || !rel.startsWith("..") && !isAbsolute2(rel);
 }
 
-// packages/engine/dist/chunks/index-mnxwdg4p.js
+// packages/engine/dist/chunks/index-5xxc8xe1.js
 import { execFileSync as execFileSync3 } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync as readFileSync3, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
 import { basename as basename3, dirname as dirname4, isAbsolute as isAbsolute3, join as join4, relative as relative2, resolve as resolve5 } from "node:path";

@@ -81,6 +81,7 @@ export const OUTCOME_CLASSIFICATION: OutcomeClassification = {
   "verify.lock-tests": { ok: "caller-decides", refused: "caller-decides" },
   "verify.unlock-tests": { ok: "caller-decides", refused: "caller-decides" },
   "verify.bootstrap": { ok: "caller-decides", refused: "caller-decides" },
+  "design-md.init-skill": { ok: "caller-decides", refused: "caller-decides" },
   "verify.doctor": { ok: "caller-decides", refused: "caller-decides" },
   "verify.journey": { ok: "caller-decides", refused: "caller-decides" },
   "audit.report": { ok: "caller-decides", refused: "caller-decides" },

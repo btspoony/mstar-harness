@@ -8,6 +8,14 @@ import {
   parseDesignFrontmatter,
   validateDesignTokenFrontmatter,
 } from "../src/domains/lint/design-md.js";
+import {
+  checkDesignContrast,
+  checkFixtureSync,
+  checkSingleSource,
+  parseDesignFixture,
+  scanDanglingCssVars,
+  wcagContrastRatio,
+} from "../src/domains/lint/design-md-checks.js";
 
 const DEFAULT_TYPOGRAPHY = `  copy-16:
     fontFamily: Geist Sans
@@ -369,5 +377,99 @@ describe("completenessLevel", () => {
     const placeholders = completenessLevel(placeholderDoc);
     expect(placeholders.level).toBe("BELOW_MVP");
     expect(placeholders.missing).toEqual(expect.arrayContaining(["name-description", "colors-background", "type-copy"]));
+  });
+});
+
+describe("V7-C1a additive frontmatter & pure checks", () => {
+  const withGeometry = `${FM_LEVEL1.trimEnd().replace(/\n---$/, "")}
+geometry:
+  bodyTypography: "{typography.copy-16}"
+  controlHeights:
+    sm: "26px"
+    md: "30px"
+  rowHeights:
+    head: "34px"
+  tabHeight: "32px"
+surfacePatterns:
+  settingsContainer: "GroupCard + ListRow"
+primitiveGlobs:
+  - "src/primitives/**/*.{ts,tsx}"
+designSystem:
+  fixture: "src/ds/fixture.json"
+  consumerRoots:
+    - "src/app"
+  generatedStylesheet: "src/app/tokens.css"
+---
+`;
+
+  test("validates additive geometry, surfacePatterns, primitiveGlobs, and designSystem keys", () => {
+    expect(validateDesignTokenFrontmatter(withGeometry).ok).toBe(true);
+    const bad = withGeometry
+      .replace('sm: "26px"', 'sm: "2rem"')
+      .replace('bodyTypography: "{typography.copy-16}"', 'bodyTypography: "{typography.missing}"');
+    const res = validateDesignTokenFrontmatter(bad);
+    expect(res.ok).toBe(false);
+    expect(codesOf(res)).toEqual(
+      expect.arrayContaining(["design-md.tokens.geometry-shape", "design-md.tokens.ref-unresolved"]),
+    );
+  });
+
+  test("checks geometry parity across light and dark DESIGN files", () => {
+    const darkMissing = withGeometry.replace('\n  tabHeight: "32px"', "");
+    const res = assertLightDarkParity(withGeometry, darkMissing);
+    expect(res.ok).toBe(false);
+    expect(codesOf(res)).toContain("design-md.parity.missing-dark");
+    expect(res.violations[0]!.message).toContain("geometry.tabHeight");
+  });
+
+  test("reports stale doc keys, oklch contrast failures, and unexpired allowlist suppression", () => {
+    const fixture = parseDesignFixture(JSON.stringify({
+      themes: {
+        light: {
+          primitive: {
+            "background-100": "#ffffff",
+            "gray-1000": "#171717",
+            "gray-900": "#666666",
+          },
+        },
+      },
+    }));
+    const sync = checkFixtureSync(fixture, buildFm({
+      colors: '  background-100: "#ffffff"\n  gray-1000: "#171717"\n  gray-900: "#666666"\n  retired-color: "#112233"',
+    }));
+    expect(sync.ok).toBe(false);
+    expect(codesOf(sync)).toContain("design-md.fixture.stale-doc-key");
+
+    const ratio = wcagContrastRatio("oklch(0% 0 0)", "oklch(100% 0 0)");
+    expect(ratio).not.toBeNull();
+    expect(ratio!).toBeGreaterThan(20);
+
+    const lowContrast = checkDesignContrast(buildFm({
+      colors: '  background-100: "#ffffff"\n  gray-1000: "#cccccc"\n  gray-900: "#666666"',
+    }));
+    expect(lowContrast.ok).toBe(false);
+    expect(codesOf(lowContrast)).toContain("design-md.contrast.text-aa");
+
+    const css = scanDanglingCssVars(
+      [{ file: "src/app/a.css", text: "/* var(--ignored) */ .a { background: var(--ok); color: var(--miss); }" }],
+      { light: new Set(["ok"]) },
+    );
+    expect(css.dangling.map((d) => d.name)).toEqual(["miss"]);
+
+    const ss = checkSingleSource({
+      files: [
+        { file: "src/primitives/Btn.tsx", text: 'const c = "h-9";\n' },
+        { file: "src/app/Page.tsx", text: 'const c = "text-[13px]";\n' },
+      ],
+      primitiveGlobs: ["src/primitives/**/*.{ts,tsx}"],
+      diffRanges: new Map([["src/app/Page.tsx", [[1, 1]]]]),
+      allowlist: [
+        { rule: "primitive-hardcode", file: "src/primitives/Btn.tsx", key: "h-9", expires: "2099-12-31", approvedBy: "owner" },
+      ],
+      todayIso: "2026-12-29",
+    });
+    expect(ss.allowlisted).toHaveLength(1);
+    expect(ss.findings).toHaveLength(1);
+    expect(ss.findings[0]!.key).toBe("text-[13px]");
   });
 });

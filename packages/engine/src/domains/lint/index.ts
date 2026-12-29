@@ -1,6 +1,7 @@
 export * from "./comment-scan.js";
 export * from "./lint.js";
 export * from "./design-md.js";
+export * from "./design-md-checks.js";
 export * from "./roles.js";
 export * from "./task-packs.js";
 export * from "./role-capability-packs.js";

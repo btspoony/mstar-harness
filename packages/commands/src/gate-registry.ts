@@ -261,6 +261,15 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     testSelector: "packages/commands/test/verify.test.ts::verify.bootstrap scaffolds verify-<app>, skips existing files without --force, and overwrites with --force",
   },
   {
+    id: "design-md.init-skill",
+    risk: "destructive-or-privileged",
+    owner: "pm",
+    trigger: "seeds .agents/skills/design-system/SKILL.md and refreshes an existing root AGENTS.md repo-skills marker block",
+    protectedRisk: "overwriting an existing design-system skill without --force or writing through a symlink under .agents/skills/design-system",
+    recovery: { registrationId: "command.invalid-input" },
+    testSelector: "packages/commands/test/design-md-loop.test.ts::design-md init-skill seeds, respects --force, refuses symlinks, and refreshes only AGENTS.md marker interior",
+  },
+  {
     id: "verify.journey",
     risk: "destructive-or-privileged",
     owner: "pm",

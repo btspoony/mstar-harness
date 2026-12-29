@@ -212,6 +212,8 @@ export class HarnessLayoutKeyRetiredError extends Error {
 export const MSTARC_REVIEW_DIR_KEY = "review_dir";
 /** `[config]` key declaring the repo hard-gate policy (`hard` / `soft`). */
 export const MSTARC_ENFORCEMENT_KEY = "enforcement";
+/** `[config]` key declaring the repo-owned design-system check command. */
+export const MSTARC_DESIGN_SYSTEM_CHECK_KEY = "design_system_check";
 
 /**
  * Parsed `.mstarc` harness config (unknown sections/keys are ignored).
@@ -230,6 +232,7 @@ export type MstarcConfig = {
   notesDir?: string;
   reviewDir?: string;
   enforcement?: "hard" | "soft";
+  designSystemCheck?: string;
   linear?: Record<string, string>;
   linearMapping?: Record<string, string>;
   collaboration?: { mode?: string; repoId?: string };
@@ -255,6 +258,7 @@ const CONFIG_KEYS: Record<string, keyof MstarcConfig> = {
   [MSTARC_NOTES_DIR_KEY]: "notesDir",
   [MSTARC_REVIEW_DIR_KEY]: "reviewDir",
   [MSTARC_ENFORCEMENT_KEY]: "enforcement",
+  [MSTARC_DESIGN_SYSTEM_CHECK_KEY]: "designSystemCheck",
 };
 
 /** Options for `parseMstarc` / `loadMstarc`. */
