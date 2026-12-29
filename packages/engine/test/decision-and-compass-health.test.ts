@@ -182,6 +182,81 @@ describe("scanDecisionOverrides", () => {
       selectedOption: "keep-as-knowledge",
     });
   });
+
+  test("normalizes uppercase option labels and ids across selected_option and action-encoded overrides", () => {
+    const harness = tempDir("decision-case-norm-");
+    const bundle = path.join(harness, "notes", "2026-12-30", "case-bundle");
+    mkdirSync(bundle, { recursive: true });
+    writeFileSync(path.join(bundle, "goal-contract.md"), [
+      "---",
+      "revision: r1",
+      "decisions:",
+      "  - key: choice-match",
+      "    options:",
+      "      - label: A",
+      "        recommended: true",
+      "      - label: B",
+      "  - key: choice-action",
+      "    options:",
+      "      - label: A",
+      "        recommended: true",
+      "      - label: B",
+      "  - key: choice-explicit-id",
+      "    options:",
+      "      - id: A",
+      "        label: Option A",
+      "        recommended: true",
+      "      - id: B",
+      "        label: Option B",
+      "---",
+      "",
+      "# Case Bundle",
+      "",
+    ].join("\n"));
+    writeFileSync(path.join(bundle, "owner-decisions.md"), [
+      "# Owner Decisions",
+      "",
+      receiptBlock({
+        decision_id: "dec-match-upper",
+        receipt_id: "OD-001",
+        bundle_id: "case-bundle",
+        decision_key: "choice-match",
+        target_revision: "r1",
+        action: "select",
+        selected_option: "A",
+        decided_at: "2026-12-30T01:00:00.000Z",
+      }),
+      receiptBlock({
+        decision_id: "dec-action-upper",
+        receipt_id: "OD-002",
+        bundle_id: "case-bundle",
+        decision_key: "choice-action",
+        target_revision: "r1",
+        action: "B",
+        decided_at: "2026-12-30T02:00:00.000Z",
+      }),
+      receiptBlock({
+        decision_id: "dec-id-lower",
+        receipt_id: "OD-003",
+        bundle_id: "case-bundle",
+        decision_key: "choice-explicit-id",
+        target_revision: "r1",
+        action: "select",
+        selected_option: "a",
+        decided_at: "2026-12-30T03:00:00.000Z",
+      }),
+    ].join("\n"));
+
+    const result = scanDecisionOverrides(harness);
+    expect(result.decisionsScanned).toBe(3);
+    expect(result.decisionOverrides.map((item) => item.receiptId)).toEqual(["OD-002"]);
+    expect(result.decisionOverrides[0]).toMatchObject({
+      decisionKey: "choice-action",
+      signals: ["override-recommended"],
+      recommendedOption: "a",
+      selectedOption: "b",
+    });
+  });
 });
 
 describe("checkCompassHealth", () => {

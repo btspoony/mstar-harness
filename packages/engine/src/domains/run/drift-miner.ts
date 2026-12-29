@@ -466,12 +466,13 @@ function decisionOptionSlug(label: string, fallbackIndex: number): string {
 
 type SiblingDecisionMeta = Readonly<{
   recommended?: string;
-  optionIds: ReadonlySet<string>;
+  optionIds: ReadonlyMap<string, string>;
 }>;
 
 function decisionOptionMeta(rawOptions: unknown): SiblingDecisionMeta | undefined {
   if (!Array.isArray(rawOptions)) return undefined;
   const usedIds = new Set<string>();
+  const optionIds = new Map<string, string>();
   let recommended: string | undefined;
   for (let index = 0; index < rawOptions.length; index += 1) {
     const entry = rawOptions[index];
@@ -499,9 +500,11 @@ function decisionOptionMeta(rawOptions: unknown): SiblingDecisionMeta | undefine
       resolvedId = `${resolvedId}-${suffix}`;
     }
     usedIds.add(resolvedId);
+    const normalized = resolvedId.toLowerCase();
+    if (!optionIds.has(normalized)) optionIds.set(normalized, resolvedId);
     if (isRecommended && recommended === undefined) recommended = resolvedId;
   }
-  return usedIds.size > 0 ? { ...(recommended !== undefined ? { recommended } : {}), optionIds: usedIds } : undefined;
+  return optionIds.size > 0 ? { ...(recommended !== undefined ? { recommended } : {}), optionIds } : undefined;
 }
 
 function readSiblingDecisionMeta(bundleDir: string): Map<string, SiblingDecisionMeta> {
@@ -533,9 +536,20 @@ function readSiblingDecisionMeta(bundleDir: string): Map<string, SiblingDecision
   return metas;
 }
 
-const BUILTIN_APPROVE_OPTIONS = new Set(["approve", "request-changes"]);
-const BUILTIN_STEERING_OPTIONS = new Set(["fix-reverify", "owner-waive", "reopen-plan"]);
-const BUILTIN_PROMOTE_OPTIONS = new Set(["approve-promote", "keep-as-knowledge", "dismiss"]);
+const BUILTIN_APPROVE_OPTIONS: ReadonlyMap<string, string> = new Map([
+  ["approve", "approve"],
+  ["request-changes", "request-changes"],
+]);
+const BUILTIN_STEERING_OPTIONS: ReadonlyMap<string, string> = new Map([
+  ["fix-reverify", "fix-reverify"],
+  ["owner-waive", "owner-waive"],
+  ["reopen-plan", "reopen-plan"],
+]);
+const BUILTIN_PROMOTE_OPTIONS: ReadonlyMap<string, string> = new Map([
+  ["approve-promote", "approve-promote"],
+  ["keep-as-knowledge", "keep-as-knowledge"],
+  ["dismiss", "dismiss"],
+]);
 
 function builtinDecisionMeta(decisionKey: string): SiblingDecisionMeta | undefined {
   if (decisionKey === "approve") return { recommended: "approve", optionIds: BUILTIN_APPROVE_OPTIONS };
@@ -682,13 +696,16 @@ export function scanDecisionOverrides(harnessRoot: string): DecisionOverrideScan
     for (const record of active) {
       const meta = metaMap.get(record.decisionKey) ?? builtinDecisionMeta(record.decisionKey);
       const recommendedOption = meta?.recommended;
+      const actionOption = meta?.optionIds.get(record.action.toLowerCase());
       const selectedOption = record.selectedOption !== undefined
-        ? record.selectedOption
-        : meta?.optionIds.has(record.action) === true
-          ? record.action
-          : undefined;
+        ? meta?.optionIds.get(record.selectedOption.toLowerCase()) ?? record.selectedOption
+        : actionOption;
       const signals: DecisionOverrideSignal[] = [];
-      if (recommendedOption !== undefined && selectedOption !== undefined && selectedOption !== recommendedOption) {
+      if (
+        recommendedOption !== undefined &&
+        selectedOption !== undefined &&
+        selectedOption.toLowerCase() !== recommendedOption.toLowerCase()
+      ) {
         signals.push("override-recommended");
       }
       const lowerAction = record.action.toLowerCase();
