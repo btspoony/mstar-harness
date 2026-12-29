@@ -1,6 +1,11 @@
 import { quoteFrontmatterScalar } from "../../kernel/document-frontmatter.js";
 import { redactSkillDraftText } from "./redact.js";
-import { SkillDraftError, type SkillDraftRedactionCounts, type SkillDraftSample } from "./types.js";
+import {
+  SkillDraftError,
+  type SkillDraftMetadata,
+  type SkillDraftRedactionCounts,
+  type SkillDraftSample,
+} from "./types.js";
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -29,12 +34,21 @@ export type RenderedSkillDraft = {
   sampleCount: number;
 };
 
+function formatYamlStringList(key: string, items: readonly string[]): string[] {
+  if (items.length === 0) return [`${key}: []`];
+  return [`${key}:`, ...items.map((item) => `  - ${quoteFrontmatterScalar(item)}`)];
+}
+
 /**
  * Render the deterministic SKILL.md draft template: frontmatter name and
- * trigger-contract description, title, draft status naming the sample count and
- * human-review marker, and the five-question body with redacted excerpts.
+ * trigger-contract description, optional promotion metadata (sync_commit, kind,
+ * covered_paths, source_refs), title, draft status, and the five-question body.
  */
-export function renderSkillDraft(input: { name: string; samples: readonly SkillDraftSample[] }): RenderedSkillDraft {
+export function renderSkillDraft(input: {
+  name: string;
+  samples: readonly SkillDraftSample[];
+  metadata?: SkillDraftMetadata;
+}): RenderedSkillDraft {
   if (!isValidSkillDraftName(input.name)) {
     throw new SkillDraftError(
       "skill-draft.invalid-name",
@@ -59,10 +73,22 @@ export function renderSkillDraft(input: { name: string; samples: readonly SkillD
   }));
   const count = samples.length;
   const title = titleFromName(input.name);
+  const metadata = input.metadata;
+  const coveredPaths = (metadata?.coveredPaths ?? []).map(redact);
+  const sourceRefs = (metadata?.sourceRefs ?? []).map(redact);
+  const falsifierWithout = metadata?.falsifierWithout ? redact(metadata.falsifierWithout) : undefined;
+  const falsifierWith = metadata?.falsifierWith ? redact(metadata.falsifierWith) : undefined;
+  const frontmatterMeta: string[] = [];
+  if (metadata?.revision) frontmatterMeta.push(`revision: ${quoteFrontmatterScalar(metadata.revision)}`);
+  if (metadata?.syncCommit) frontmatterMeta.push(`sync_commit: ${quoteFrontmatterScalar(metadata.syncCommit)}`);
+  if (metadata?.kind) frontmatterMeta.push(`kind: ${quoteFrontmatterScalar(metadata.kind)}`);
+  if (metadata?.kind || coveredPaths.length > 0) frontmatterMeta.push(...formatYamlStringList("covered_paths", coveredPaths));
+  if (metadata?.kind || sourceRefs.length > 0) frontmatterMeta.push(...formatYamlStringList("source_refs", sourceRefs));
   const lines: string[] = [
     "---",
     `name: ${quoteFrontmatterScalar(input.name)}`,
     `description: Use when a repeated prompt workflow matches the trigger draft for ${input.name}; load it only after human review and promotion.`,
+    ...frontmatterMeta,
     "---",
     "",
     `# ${title} Skill Draft`,
@@ -88,11 +114,13 @@ export function renderSkillDraft(input: { name: string; samples: readonly SkillD
     "## Evidence",
     "",
     `- Source samples reviewed: ${count}`,
+    ...(falsifierWithout ? [`- Paired falsifier (without skill): ${falsifierWithout}`] : []),
+    ...(falsifierWith ? [`- Paired falsifier (with skill): ${falsifierWith}`] : []),
     "- Open question for human review: what observable result proves the distilled workflow succeeded?",
     "",
     "## References",
     "",
-    "- Open question for human review: which in-repo artifacts or skills should this draft reference?",
+    ...(sourceRefs.length > 0 ? sourceRefs.map((ref) => `- \`${ref}\``) : ["- Open question for human review: which in-repo artifacts or skills should this draft reference?"]),
     "",
   ];
   return { content: lines.join("\n"), redaction, sampleCount: count };

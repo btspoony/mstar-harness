@@ -1,22 +1,30 @@
 import { z } from "zod";
-import { lstatSync, mkdirSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { join, resolve } from "node:path";
-import type { ValidationResult } from "@mstar-harness/engine/kernel";
+import { extractFrontmatterAndBody, parseDocumentFrontmatter, resolveKnowledgeDir, type ValidationResult } from "@mstar-harness/engine/kernel";
+import { showIssueLocal } from "@mstar-harness/engine/application/issue";
 import { findEphemeralCitations, lintFiveQuestion, lintFrontmatter, stripFrontmatter } from "@mstar-harness/engine/lint";
 import {
   SKILL_DRAFT_FILE,
   SkillDraftError,
   checkSkillDraftBudget,
   isValidSkillDraftName,
+  loadSkillDraftFromDrift,
+  loadSkillDraftFromIssues,
+  loadSkillDraftFromKnowledge,
   loadSkillDraftInputs,
   promoteSkillDraft,
   readSkillDraft,
   redactSkillDraftText,
+  refreshAgentsRepoSkillsIndex,
   renderSkillDraft,
+  resolveHeadCommitSha,
   resolveSkillDraftCheckoutRoot,
+  resolveSkillDraftHarnessDir,
   resolveSkillDraftNotesDir,
   type RenderedSkillDraft,
   type SkillDraftInspection,
+  type SkillDraftMetadata,
 } from "@mstar-harness/engine/skill-draft";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
@@ -40,7 +48,11 @@ const dateSchema = z.string().refine(isCalendarDate, {
 
 const generateInputSchema = z.object({
   name: z.string().min(1),
-  input: z.array(z.string().min(1)).min(1),
+  input: z.array(z.string().min(1)).min(1).optional(),
+  fromDrift: z.string().min(1).optional(),
+  key: z.string().min(1).optional(),
+  fromIssue: z.string().min(1).optional(),
+  fromKnowledge: z.string().min(1).optional(),
   date: dateSchema.optional(),
   overwrite: z.boolean().default(false),
 }).strict();
@@ -90,10 +102,56 @@ function existingEntry(target: string): Stats | null {
   }
 }
 
+function nextDraftRevision(skillPath: string, savedDecisions: Buffer | null): string {
+  let highest = 1;
+  try {
+    const { frontmatter, fenced } = extractFrontmatterAndBody(readFileSync(skillPath, "utf8"));
+    if (fenced) {
+      const parsed = parseDocumentFrontmatter(frontmatter, SKILL_DRAFT_FILE);
+      const current = typeof parsed.revision === "string" ? /^r(\d+)$/i.exec(parsed.revision.trim()) : null;
+      if (current) highest = Math.max(highest, Number(current[1]));
+    }
+  } catch {}
+  if (savedDecisions !== null) {
+    for (const match of savedDecisions.toString("utf8").matchAll(/target_revision:\s*["']?r(\d+)["']?/gi)) {
+      highest = Math.max(highest, Number(match[1]));
+    }
+  }
+  return `r${highest + 1}`;
+}
+
 async function executeGenerate(raw: GenerateInput, context: InvocationContext): Promise<CommandEnvelope> {
   const parsed = generateInputSchema.safeParse(raw);
   if (!parsed.success) return invalidInput(GENERATE_ID, parsed.error, raw);
-  const { name, input, overwrite } = parsed.data;
+  const { name, input, fromDrift, key, fromIssue, fromKnowledge, overwrite } = parsed.data;
+  const activeModes = [
+    input !== undefined ? "input" : null,
+    fromDrift !== undefined ? "from-drift" : null,
+    fromIssue !== undefined ? "from-issue" : null,
+    fromKnowledge !== undefined ? "from-knowledge" : null,
+  ].filter((mode): mode is string => mode !== null);
+  if (activeModes.length !== 1) {
+    return refusalEnvelope({
+      command: GENERATE_ID,
+      status: "usage",
+      code: "command.invalid-input",
+      exitCode: 2,
+      message: activeModes.length === 0
+        ? "exactly one input mode is required (--input, --from-drift, --from-issue, or --from-knowledge)"
+        : `input modes are mutually exclusive; received: ${activeModes.map((m) => `--${m}`).join(", ")}`,
+      recovery: "Rerun mstar skill-draft generate --name <slug> with exactly one of --input <file>, --from-drift <json-file> [--key <rootCauseKey>], --from-issue <id,id,...>, or --from-knowledge <doc-path>.",
+    });
+  }
+  if (key !== undefined && fromDrift === undefined) {
+    return refusalEnvelope({
+      command: GENERATE_ID,
+      status: "usage",
+      code: "command.invalid-input",
+      exitCode: 2,
+      message: "--key is only valid together with --from-drift",
+      recovery: "Rerun mstar skill-draft generate --name <slug> --from-drift <json-file> --key <rootCauseKey>, or omit --key.",
+    });
+  }
   if (!isValidSkillDraftName(name)) {
     return refusalEnvelope({
       command: GENERATE_ID,
@@ -107,13 +165,15 @@ async function executeGenerate(raw: GenerateInput, context: InvocationContext): 
   }
   const date = parsed.data.date ?? new Date().toISOString().slice(0, 10);
   let notesDir: string | null = null;
+  let harnessDir: string | null = null;
   let resolutionError: unknown;
   try {
     notesDir = resolveSkillDraftNotesDir(context.cwd);
+    harnessDir = resolveSkillDraftHarnessDir(context.cwd);
   } catch (error) {
     resolutionError = error;
   }
-  if (notesDir === null) {
+  if (notesDir === null || harnessDir === null) {
     return refusalEnvelope({
       command: GENERATE_ID,
       status: "refused",
@@ -149,10 +209,81 @@ async function executeGenerate(raw: GenerateInput, context: InvocationContext): 
       recovery: "Remove the unexpected existing draft path or choose a different --name, then rerun mstar skill-draft generate --name <slug> --input <file>.",
     });
   }
+  const existingDecisionsFile = join(draftPath, "owner-decisions.md");
+  const existingDecisionsStat = existing !== null ? existingEntry(existingDecisionsFile) : null;
+  const savedDecisions =
+    existingDecisionsStat !== null && !existingDecisionsStat.isSymbolicLink() && existingDecisionsStat.isFile()
+      ? readFileSync(existingDecisionsFile)
+      : null;
+  const bumpedRevision = savedDecisions !== null ? nextDraftRevision(skillPath, savedDecisions) : undefined;
   let rendered: RenderedSkillDraft;
+  let draftMetadata: SkillDraftMetadata | undefined;
   try {
-    const loaded = loadSkillDraftInputs(input.map((file) => resolve(context.cwd, file)));
-    rendered = renderSkillDraft({ name, samples: loaded.samples });
+    const syncCommit = resolveHeadCommitSha(context.cwd) ?? undefined;
+    if (input !== undefined) {
+      const loaded = loadSkillDraftInputs(input.map((file) => resolve(context.cwd, file)));
+      draftMetadata = bumpedRevision !== undefined ? { revision: bumpedRevision } : undefined;
+      rendered = renderSkillDraft({ name, samples: loaded.samples, ...(draftMetadata !== undefined ? { metadata: draftMetadata } : {}) });
+    } else if (fromDrift !== undefined) {
+      const loaded = loadSkillDraftFromDrift(resolve(context.cwd, fromDrift), key);
+      draftMetadata = {
+        ...loaded.metadata,
+        ...(syncCommit !== undefined ? { syncCommit } : {}),
+        ...(bumpedRevision !== undefined ? { revision: bumpedRevision } : {}),
+      };
+      rendered = renderSkillDraft({ name, samples: loaded.samples, metadata: draftMetadata });
+    } else if (fromIssue !== undefined) {
+      const ids = [...new Set(fromIssue.split(",").map((id) => id.trim()).filter((id) => id !== ""))];
+      if (ids.length === 0) {
+        throw new SkillDraftError("skill-draft.issue-not-found", "--from-issue must name at least one issue id");
+      }
+      const issues = [];
+      for (const id of ids) {
+        let shown;
+        try {
+          shown = await showIssueLocal({ harnessDir }, id);
+        } catch (error) {
+          throw new SkillDraftError(
+            "skill-draft.issue-not-found",
+            `issue "${id}" could not be read from collaboration store: ${error instanceof Error ? error.message : String(error)}`,
+            { id, harnessDir },
+          );
+        }
+        const record = shown as {
+          title?: string;
+          kind?: string;
+          severity?: string;
+          impact?: string;
+          acceptance?: string;
+          occurrences?: Array<{ location?: string; rootCauseKey?: string; observedBehavior?: string }>;
+        };
+        issues.push({
+          id,
+          title: record.title ?? id,
+          ...(record.kind !== undefined ? { kind: record.kind } : {}),
+          ...(record.severity !== undefined ? { severity: record.severity } : {}),
+          ...(record.impact !== undefined ? { impact: record.impact } : {}),
+          ...(record.acceptance !== undefined ? { acceptance: record.acceptance } : {}),
+          ...(record.occurrences !== undefined ? { occurrences: record.occurrences } : {}),
+        });
+      }
+      const loaded = loadSkillDraftFromIssues(issues);
+      draftMetadata = {
+        ...loaded.metadata,
+        ...(syncCommit !== undefined ? { syncCommit } : {}),
+        ...(bumpedRevision !== undefined ? { revision: bumpedRevision } : {}),
+      };
+      rendered = renderSkillDraft({ name, samples: loaded.samples, metadata: draftMetadata });
+    } else {
+      const knowledgeDir = resolveKnowledgeDir(harnessDir, { create: false });
+      const loaded = loadSkillDraftFromKnowledge(resolve(context.cwd, fromKnowledge!), knowledgeDir);
+      draftMetadata = {
+        ...loaded.metadata,
+        ...(syncCommit !== undefined ? { syncCommit } : {}),
+        ...(bumpedRevision !== undefined ? { revision: bumpedRevision } : {}),
+      };
+      rendered = renderSkillDraft({ name, samples: loaded.samples, metadata: draftMetadata });
+    }
   } catch (error) {
     if (!(error instanceof SkillDraftError)) throw error;
     return refusalEnvelope({
@@ -162,12 +293,22 @@ async function executeGenerate(raw: GenerateInput, context: InvocationContext): 
       exitCode: 1,
       message: error.message,
       ...(error.details === undefined ? {} : { details: error.details }),
-      recovery: "Fix the input the message names so every --input is an explicit regular .md, .txt or .jsonl file, then rerun mstar skill-draft generate --name <slug> --input <file>.",
+      recovery: error.code === "skill-draft.knowledge-path-invalid"
+        ? "Pass --from-knowledge with a regular .md file located inside resolved {KNOWLEDGE_DIR}, then rerun mstar skill-draft generate --name <slug> --from-knowledge <doc-path>."
+        : error.code === "skill-draft.issue-not-found"
+          ? "Check the issue id(s) with mstar issue list and ensure collaboration.db is initialized, then rerun mstar skill-draft generate --name <slug> --from-issue <id,id,...>."
+          : "Fix the input the message names so every --input is an explicit regular .md, .txt or .jsonl file, then rerun mstar skill-draft generate --name <slug> --input <file>.",
     });
   }
-  if (existing !== null) rmSync(draftPath, { recursive: true, force: true });
-  mkdirSync(draftPath, { recursive: true });
-  writeFileSync(skillPath, rendered.content, "utf8");
+  if (existing !== null) {
+    rmSync(draftPath, { recursive: true, force: true });
+    mkdirSync(draftPath, { recursive: true });
+    writeFileSync(skillPath, rendered.content, "utf8");
+    if (savedDecisions !== null) writeFileSync(existingDecisionsFile, savedDecisions);
+  } else {
+    mkdirSync(draftPath, { recursive: true });
+    writeFileSync(skillPath, rendered.content, "utf8");
+  }
   const lintViolations = draftLintViolations(rendered.content);
   if (lintViolations.length > 0) {
     return refusalEnvelope({
@@ -211,6 +352,9 @@ async function executeGenerate(raw: GenerateInput, context: InvocationContext): 
       sampleCount: rendered.sampleCount,
       redaction: rendered.redaction,
       budget,
+      ...(draftMetadata?.kind !== undefined ? { kind: draftMetadata.kind } : {}),
+      ...(draftMetadata?.syncCommit !== undefined ? { syncCommit: draftMetadata.syncCommit } : {}),
+      ...(draftMetadata?.ladderWarning !== undefined ? { ladderWarning: draftMetadata.ladderWarning } : {}),
     },
   };
 }
@@ -263,12 +407,25 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
       recovery: "Trim the draft SKILL.md to stay within the budget, then rerun mstar skill-draft promote <draft-dir>.",
     });
   }
+  const checkoutRoot = resolveSkillDraftCheckoutRoot(context.cwd) ?? context.cwd;
+  const defaultTarget = join(checkoutRoot, ".agents", "skills", draft.name);
   const targetDir = parsed.data.target !== undefined
     ? resolve(context.cwd, parsed.data.target)
-    : join(resolveSkillDraftCheckoutRoot(context.cwd) ?? context.cwd, ".agents", "skills", draft.name);
+    : defaultTarget;
   try {
     const promoted = promoteSkillDraft({ draftDir, targetDir, force: parsed.data.force });
-    return { version: 1, command: PROMOTE_ID, status: "ok", code: `${PROMOTE_ID}.ok`, exitCode: 0, data: promoted };
+    const isRepoSkillTarget = resolve(targetDir) === resolve(defaultTarget);
+    const agentsIndex = isRepoSkillTarget
+      ? refreshAgentsRepoSkillsIndex(checkoutRoot)
+      : { updated: false as const, reason: "custom-target" as const };
+    return {
+      version: 1,
+      command: PROMOTE_ID,
+      status: "ok",
+      code: `${PROMOTE_ID}.ok`,
+      exitCode: 0,
+      data: { ...promoted, agentsIndex },
+    };
   } catch (error) {
     if (!(error instanceof SkillDraftError)) throw error;
     if (error.code === "skill-draft.target-exists") {
@@ -310,7 +467,11 @@ const generateCli: CommandDefinition["cli"] = {
   arguments: [],
   options: [
     { key: "name", flags: "--name <slug>", required: true, help: "Stable lowercase-hyphen skill name written to the draft frontmatter and directory." },
-    { key: "input", flags: "--input <file>", required: true, variadic: true, help: "Repeatable explicit regular .md, .txt or .jsonl file holding prompt samples; directories, symlinks and other extensions are refused." },
+    { key: "input", flags: "--input <file>", required: false, variadic: true, help: "Repeatable explicit regular .md, .txt or .jsonl file holding prompt samples (mutually exclusive with --from-drift, --from-issue, --from-knowledge)." },
+    { key: "fromDrift", flags: "--from-drift <json-file>", required: false, help: "Structured input: read a drift candidate from an audit drift JSON report (mutually exclusive with --input, --from-issue, --from-knowledge)." },
+    { key: "key", flags: "--key <rootCauseKey>", required: false, help: "Select one candidate rootCauseKey from --from-drift when multiple candidates exist." },
+    { key: "fromIssue", flags: "--from-issue <id,id,...>", required: false, help: "Structured input: comma-separated issue IDs read read-only from collaboration.db." },
+    { key: "fromKnowledge", flags: "--from-knowledge <doc-path>", required: false, help: "Structured input: regular .md document verified inside resolved {KNOWLEDGE_DIR}." },
     { key: "date", flags: "--date <YYYY-MM-DD>", required: false, help: "Optional draft date directory under {NOTES_DIR}/<date>/skill-drafts/<slug>/; defaults to today (UTC)." },
     { key: "overwrite", flags: "--overwrite", required: false, help: "Replace an existing draft directory for the same name and date." },
   ],
@@ -333,7 +494,7 @@ export function getSkillDraftCommandDefinitions(): readonly CommandDefinition[] 
       input: generateInputSchema,
       output: commandEnvelopeSchema,
       effects: ["write"],
-      description: "Deterministically write a redacted, human-reviewable SKILL.md draft under {NOTES_DIR}/<date>/skill-drafts/<slug>/ from explicit prompt sample files only, then run skill lint and single-file budget checks without network, LLM or child processes.",
+      description: "Deterministically write a redacted, human-reviewable SKILL.md draft under {NOTES_DIR}/<date>/skill-drafts/<slug>/ from explicit --input files or structured --from-drift / --from-issue / --from-knowledge sources, then run skill lint and single-file budget checks without network, LLM or child processes.",
       execute: executeGenerate,
     },
     {
@@ -342,7 +503,7 @@ export function getSkillDraftCommandDefinitions(): readonly CommandDefinition[] 
       input: promoteInputSchema,
       output: commandEnvelopeSchema,
       effects: ["write"],
-      description: "Re-lint and budget-check a draft SKILL.md, then copy the draft directory into <project>/.agents/skills/<name>/ or an explicit --target directory without following symlinks or touching host configuration.",
+      description: "Re-lint and budget-check a draft SKILL.md, copy the draft directory into <project>/.agents/skills/<name>/ or an explicit --target directory without following symlinks or touching host configuration, and refresh existing AGENTS.md repo-skill markers (never CLAUDE.md).",
       execute: executePromote,
     },
   ];

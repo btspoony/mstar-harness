@@ -781,4 +781,210 @@ describe("skill-draft gate refusals", () => {
     expect(symlinkRefused).toMatchObject({ status: "refused", code: "skill-draft.draft-invalid" });
     expect(existsSync(symlinkTarget)).toBe(false);
   });
+
+  test("rejects conflicting or incomplete input mode combinations", async () => {
+    const md = writeText(path.join(tempRoot, "inputs", "mode.md"), "## Mode sample\nCheck mode handling.\n");
+    const conflict = await executeCommand("skill-draft.generate", { name: "mode-conflict", input: [md], fromDrift: md, date: DATE }, context());
+    expect(conflict).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    const orphanKey = await executeCommand("skill-draft.generate", { name: "orphan-key", input: [md], key: "workflow.x", date: DATE }, context());
+    expect(orphanKey).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+  });
+
+  test("generates drafts from --from-drift and --from-knowledge with metadata and paired falsifiers", async () => {
+    const driftPath = writeText(path.join(tempRoot, "inputs", "drift.json"), JSON.stringify({
+      status: "ok",
+      data: {
+        candidates: [
+          {
+            rootCauseKey: "workflow.review.judgment",
+            count: 3,
+            distinctSources: 2,
+            sources: ["101", "102"],
+            carrier: "skill",
+            targetSketch: "docs/guide.md:12: draft a repo skill",
+          },
+          {
+            rootCauseKey: "lint.comment.drift",
+            count: 2,
+            distinctSources: 2,
+            sources: ["103", "104"],
+            carrier: "lint",
+            targetSketch: "packages/a.ts:1: add a lint rule",
+          },
+        ],
+      },
+    }));
+    const ambiguous = refusalOf(await executeCommand("skill-draft.generate", { name: "ambig-drift", fromDrift: driftPath, date: DATE }, context()));
+    expect(ambiguous.code).toBe("skill-draft.draft-invalid");
+    expect(ambiguous.message).toContain("--key");
+
+    const fromDrift = okData<{ skillPath: string; kind: string; syncCommit?: string }>(
+      await executeCommand("skill-draft.generate", { name: "review-judgment", fromDrift: driftPath, key: "workflow.review.judgment", date: DATE }, context()),
+    );
+    expect(fromDrift.kind).toBe("promoted-bug");
+    expect(fromDrift.syncCommit).toMatch(/^[0-9a-f]{40}$/i);
+    const driftText = readFileSync(fromDrift.skillPath, "utf8");
+    expect(driftText).toContain("kind: promoted-bug");
+    expect(driftText).toContain("sync_commit:");
+    expect(driftText).toContain("covered_paths:");
+    expect(driftText).toContain("source_refs:");
+    expect(driftText).toContain("Paired falsifier (without skill):");
+    expect(driftText).toContain("Paired falsifier (with skill):");
+
+    const knowledgeDir = path.join(repo, ".agents", "knowledge");
+    const doc = writeText(path.join(knowledgeDir, "ops", "safe-retries.md"), [
+      "---",
+      "title: Safe Retries",
+      "affected_paths:",
+      "  - packages/ops/**",
+      "---",
+      "",
+      "# Safe Retries",
+      "",
+      "## Pattern",
+      "Retry idempotent operations only.",
+      "",
+    ].join("\n"));
+    const outsideDoc = writeText(path.join(tempRoot, "outside.md"), "# Outside\nDo not allow.\n");
+    const outsideRefused = refusalOf(
+      await executeCommand("skill-draft.generate", { name: "outside-k", fromKnowledge: outsideDoc, date: DATE }, context()),
+    );
+    expect(outsideRefused.code).toBe("skill-draft.knowledge-path-invalid");
+
+    const fromKnowledge = okData<{ skillPath: string; kind: string }>(
+      await executeCommand("skill-draft.generate", { name: "safe-retries", fromKnowledge: doc, date: DATE }, context()),
+    );
+    expect(fromKnowledge.kind).toBe("promoted-knowledge");
+    const knowledgeText = readFileSync(fromKnowledge.skillPath, "utf8");
+    expect(knowledgeText).toContain("kind: promoted-knowledge");
+    expect(knowledgeText).toContain("knowledge:ops/safe-retries.md");
+    expect(knowledgeText).toContain("packages/ops/**");
+  });
+
+  test("generates drafts from --from-issue using read-only collaboration.db lookup", async () => {
+    const { spyOn } = await import("bun:test");
+    const { ensureCollaborationAuthority } = await import("@mstar-harness/engine/application");
+    const harness = path.join(repo, ".mstar");
+    const savedHome = process.env.HOME;
+    const isoHome = path.join(tempRoot, "issue-home");
+    mkdirSync(isoHome, { mode: 0o700 });
+    const homeSpy = spyOn(os, "homedir").mockImplementation(() => isoHome);
+    process.env.HOME = isoHome;
+    try {
+      const repoId = `sd-issue-${path.basename(tempRoot).toLowerCase().replace(/[^a-z0-9._-]+/g, "-")}`;
+      writeText(path.join(repo, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=${repoId}\n`);
+      await ensureCollaborationAuthority({ harnessDir: harness });
+      const added = await executeCommand("issue.add", {
+        harness,
+        actor: "pm",
+        operationId: "sd-issue-1",
+        payload: {
+          title: "Avoid duplicate listeners",
+          kind: "bug",
+          severity: "high",
+          impact: "memory leak",
+          acceptance: "clean teardown",
+          sourceIdentity: "qc/run-1",
+          rootCauseKey: "workflow.listener.cleanup",
+          acceptanceKey: "acc-1",
+          occurrenceKey: "occ-1",
+          sourceKind: "qc",
+          location: "packages/app/src/bus.ts:44",
+          observedBehavior: "listener leaks on restart",
+          evidence: ["ev-1"],
+          discoveredAt: "2026-12-27T10:00:00Z",
+        },
+      }, context());
+      const issueId = okData<{ issueId: string }>(added).issueId;
+      const missing = refusalOf(await executeCommand("skill-draft.generate", { name: "missing-iss", fromIssue: "I-999999", date: DATE }, context()));
+      expect(missing.code).toBe("skill-draft.issue-not-found");
+
+      const generated = okData<{ skillPath: string; kind: string }>(
+        await executeCommand("skill-draft.generate", { name: "listener-cleanup", fromIssue: issueId, date: DATE }, context()),
+      );
+      expect(generated.kind).toBe("promoted-bug");
+      const content = readFileSync(generated.skillPath, "utf8");
+      expect(content).toContain(`issue:${issueId}`);
+      expect(content).toContain("packages/app/src/bus.ts");
+      expect(content).toContain("Avoid duplicate listeners");
+    } finally {
+      homeSpy.mockRestore();
+      if (savedHome === undefined) delete process.env.HOME;
+      else process.env.HOME = savedHome;
+    }
+  });
+
+  test("promote refreshes existing AGENTS.md repo-skills marker block only and never touches CLAUDE.md", async () => {
+    const beforeBlock = "# Project Policy\n\nKeep this header untouched.\n\n";
+    const afterBlock = "\n\n## Footer\n\nKeep this footer untouched.\n";
+    const agentsPath = writeText(
+      path.join(repo, "AGENTS.md"),
+      `${beforeBlock}<!-- mstar:repo-skills:start -->\nold content\n<!-- mstar:repo-skills:end -->${afterBlock}`,
+    );
+    const claudePath = writeText(path.join(repo, "CLAUDE.md"), "# Untouched CLAUDE.md\n");
+    const generated = okData<{ draftPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ name: "repo-local-helper", overwrite: true }), context()),
+    );
+    const promoted = okData<{ agentsIndex: { updated: boolean; skillCount?: number } }>(
+      await executeCommand("skill-draft.promote", { draft: generated.draftPath }, context()),
+    );
+    expect(promoted.agentsIndex).toMatchObject({ updated: true, skillCount: 1 });
+    const updatedAgents = readFileSync(agentsPath, "utf8");
+    expect(updatedAgents.startsWith(beforeBlock)).toBe(true);
+    expect(updatedAgents.endsWith(afterBlock)).toBe(true);
+    expect(updatedAgents).toContain("repo-local-helper");
+    expect(updatedAgents).not.toContain("mstar-harness-core");
+    expect(updatedAgents).not.toContain("morning-star-harness");
+    expect(readFileSync(claudePath, "utf8")).toBe("# Untouched CLAUDE.md\n");
+
+    const decisionsPath = path.join(generated.draftPath, "owner-decisions.md");
+    writeText(decisionsPath, "# Owner Decisions\n\nkeep-me\n");
+    const regen = okData<{ skillPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ name: "repo-local-helper", overwrite: true }), context()),
+    );
+    expect(readFileSync(decisionsPath, "utf8")).toBe("# Owner Decisions\n\nkeep-me\n");
+    expect(readFileSync(regen.skillPath, "utf8")).toContain("revision: r2");
+    const regen2 = okData<{ skillPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ name: "repo-local-helper", overwrite: true }), context()),
+    );
+    expect(readFileSync(regen2.skillPath, "utf8")).toContain("revision: r3");
+
+    writeText(regen2.skillPath, "---\nname: [broken\n---\n");
+    writeText(decisionsPath, '# Owner Decisions\n\n```yaml\ntarget_revision: "r5"\n```\n');
+    const regen3 = okData<{ skillPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ name: "repo-local-helper", overwrite: true }), context()),
+    );
+    expect(readFileSync(regen3.skillPath, "utf8")).toContain("revision: r6");
+
+    const altDraft = path.join(tempRoot, "drafts", "alt-dir-name");
+    writeText(
+      path.join(altDraft, "SKILL.md"),
+      draftWith(["Load Order", "Workflow", "Decision Rules", "Evidence", "References"]).replace("name: handcrafted-draft", "name: renamed-skill"),
+    );
+    const altTarget = path.join(repo, ".agents", "skills", "custom-dir");
+    okData(await executeCommand("skill-draft.promote", { draft: altDraft, target: altTarget }, context()));
+    const { refreshAgentsRepoSkillsIndex } = await import("@mstar-harness/engine/skill-draft");
+    expect(refreshAgentsRepoSkillsIndex(repo)).toMatchObject({ updated: true, skillCount: 2 });
+    const withAlt = readFileSync(agentsPath, "utf8");
+    expect(withAlt).toContain("[`renamed-skill`](.agents/skills/custom-dir/SKILL.md)");
+    expect(withAlt).not.toContain("(.agents/skills/renamed-skill/SKILL.md)");
+
+    if (typeof process.getuid === "function" && process.getuid() !== 0) {
+      const roDraft = path.join(tempRoot, "drafts", "ro-agents-skill");
+      writeText(
+        path.join(roDraft, "SKILL.md"),
+        draftWith(["Load Order", "Workflow", "Decision Rules", "Evidence", "References"]).replace("name: handcrafted-draft", "name: ro-agents-skill"),
+      );
+      chmodSync(agentsPath, 0o444);
+      try {
+        const roPromoted = okData<{ targetDir: string; agentsIndex: { updated: boolean; reason?: string } }>(
+          await executeCommand("skill-draft.promote", { draft: roDraft }, context()),
+        );
+        expect(existsSync(path.join(roPromoted.targetDir, "SKILL.md"))).toBe(true);
+        expect(roPromoted.agentsIndex).toMatchObject({ updated: false, reason: "write-failed" });
+      } finally {
+        chmodSync(agentsPath, 0o644);
+      }
+    }
+  });
 });

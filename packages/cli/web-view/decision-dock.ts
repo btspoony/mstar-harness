@@ -1,5 +1,6 @@
 import type { ViewDecisionOption } from "../../engine/src/domains/view/types";
 import {
+  buildPromoteDraftCommand,
   buildResolveMemoCommand,
   classifyDecisionActionTone,
   isDecisionDecided,
@@ -54,7 +55,29 @@ function decisionKindLabel(kind: DecisionItem["kind"], locale: Locale): string {
   if (kind === "approval") return systemDecisionLabels(locale, "approval").kindLabel;
   if (kind === "steering") return systemDecisionLabels(locale, "steering").kindLabel;
   if (kind === "lock") return systemDecisionLabels(locale, "lock").kindLabel;
+  if (kind === "skill-promotion") return systemDecisionLabels(locale, "skill-promotion").kindLabel;
   return dictionaries[locale].choiceKindLabel;
+}
+
+function renderSkillPreviewHtml(decision: DecisionItem, locale: Locale): string {
+  const preview = decision.preview;
+  if (!preview) return "";
+  const isZh = locale === "zh";
+  const rows: string[] = [];
+  if (preview.draftKind) {
+    rows.push(`<div class="summary-row"><span class="summary-key">${esc(isZh ? "来源类型" : "Kind")}</span><span class="mono">${esc(preview.draftKind)}</span></div>`);
+  }
+  if (preview.syncCommit) {
+    rows.push(`<div class="summary-row"><span class="summary-key">sync_commit</span><span class="mono">${esc(preview.syncCommit.slice(0, 12))}</span></div>`);
+  }
+  if (preview.sourceRefs.length > 0) {
+    rows.push(`<div class="summary-row"><span class="summary-key">${esc(isZh ? "来源引用" : "Sources")}</span><span class="mono">${esc(preview.sourceRefs.join(", "))}</span></div>`);
+  }
+  if (preview.coveredPaths.length > 0) {
+    rows.push(`<div class="summary-row"><span class="summary-key">${esc(isZh ? "覆盖路径" : "Covered")}</span><span class="mono">${esc(preview.coveredPaths.join(", "))}</span></div>`);
+  }
+  if (rows.length === 0) return "";
+  return `<div class="summary-list" style="margin:6px 0;">${rows.join("")}</div>`;
 }
 
 function decisionCardState(
@@ -137,12 +160,13 @@ function renderDecisionCardHtml(decision: DecisionItem, state: AppState, readonl
   const rationaleLine = d.rationale ? `<div class="dcard-foot">${esc(d.rationale)}</div>` : "";
   const kindLabel = decisionKindLabel(d.kind, state.locale);
 
+  const previewHtml = d.kind === "skill-promotion" ? renderSkillPreviewHtml(d, state.locale) : "";
   const head = `<div class="dcard-top">
       <span class="status ${meta.badgeTone}"><span class="sdot ${meta.badgeTone}"></span>${esc(meta.badgeLabel)}</span>
       <span class="mono dcard-key">${esc(kindLabel)} · ${esc(d.targetRevision)}</span>
     </div>
     <div class="dcard-title">${esc(d.title)}</div>
-    <p class="dcard-prompt">${esc(d.prompt)}</p>${rationaleLine}`;
+    <p class="dcard-prompt">${esc(d.prompt)}</p>${previewHtml}${rationaleLine}`;
 
   if (!meta.formOpen) {
     const chosenOption = receipt?.selectedOption
@@ -150,10 +174,15 @@ function renderDecisionCardHtml(decision: DecisionItem, state: AppState, readonl
       : undefined;
     const tone = receipt ? classifyDecisionActionTone(receipt.action) : "pending";
     const resolveCmd = buildResolveMemoCommand(receipt, decision);
-    const cmdBox = resolveCmd
+    const promoteCmd = buildPromoteDraftCommand(receipt, decision);
+    const companionCmd = resolveCmd ?? promoteCmd;
+    const companionTitle = promoteCmd
+      ? (state.locale === "zh" ? "配套命令（skill-draft promote）" : "Companion command (skill-draft promote)")
+      : dict.resolveMemoTitle;
+    const cmdBox = companionCmd
       ? `<div class="resolve-memo-box">
-          <span class="hud-sub">${esc(dict.resolveMemoTitle)}</span>
-          <div class="cmd-copy-row"><code>${esc(resolveCmd)}</code><button type="button" class="btn btn-sm" data-copy-cmd="${esc(resolveCmd)}">${esc(dict.copyCommand)}</button></div>
+          <span class="hud-sub">${esc(companionTitle)}</span>
+          <div class="cmd-copy-row"><code>${esc(companionCmd)}</code><button type="button" class="btn btn-sm" data-copy-cmd="${esc(companionCmd)}">${esc(dict.copyCommand)}</button></div>
           <span class="hud-sub">${esc(dict.resolveMemoHint)}</span>
         </div>`
       : "";
@@ -239,6 +268,29 @@ function renderDecisionCardHtml(decision: DecisionItem, state: AppState, readonl
         ${intents
           .map(
             (item) => `<button type="button" class="btn ${item.cls}" data-d-steering="${esc(d.id)}|${item.id}"${locked ? " disabled" : ""}>${esc(item.label)}</button>`,
+          )
+          .join("")}
+        ${meta.decided ? `<button type="button" class="btn btn-sm" data-d-cancel="${esc(d.id)}">${esc(dict.cancel)}</button>` : ""}
+      </div>`;
+  } else if (d.kind === "skill-promotion") {
+    const labels = systemDecisionLabels(state.locale, "skill-promotion");
+    const intents: Array<{ id: string; label: string; cls: string }> = [
+      { id: "approve-promote", label: labels.primaryActionLabel, cls: "btn-success" },
+      { id: "keep-as-knowledge", label: labels.secondaryActionLabel, cls: "btn-warn-outline" },
+      { id: "dismiss", label: labels.tertiaryActionLabel ?? "Dismiss", cls: "btn" },
+    ];
+    controls = `<div class="intent-box" role="radiogroup" aria-label="${esc(d.title)}">
+        ${intents
+          .map(
+            (item) => `<label><input type="radio" name="intent-${esc(d.id)}" data-d-intent="${esc(d.id)}|${item.id}"${currentIntent === item.id ? " checked" : ""}${locked ? " disabled" : ""} />${esc(item.label)}</label>`,
+          )
+          .join("")}
+      </div>
+      ${noteArea}
+      <div class="dcard-actions">
+        ${intents
+          .map(
+            (item) => `<button type="button" class="btn ${item.cls}" data-d-action="${esc(d.id)}|${item.id}"${locked ? " disabled" : ""}>${esc(item.label)}</button>`,
           )
           .join("")}
         ${meta.decided ? `<button type="button" class="btn btn-sm" data-d-cancel="${esc(d.id)}">${esc(dict.cancel)}</button>` : ""}

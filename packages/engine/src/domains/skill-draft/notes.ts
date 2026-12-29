@@ -85,11 +85,10 @@ export function resolveSkillDraftCheckoutRoot(cwd: string): string | null {
 }
 
 /**
- * Filesystem-only `{NOTES_DIR}` resolution: walk up for `.mstar`, follow a
- * linked worktree's `.git` file to the main worktree's `.mstar`, and honor a
- * `.mstarc` `notes_dir` override. Never spawns git or any child process.
+ * Resolve the harness directory for `cwd` using filesystem checks only,
+ * following a linked worktree's `.git` file to the main worktree.
  */
-export function resolveSkillDraftNotesDir(cwd: string): string | null {
+export function resolveSkillDraftHarnessDir(cwd: string): string | null {
   const start = resolve(cwd);
   const checkout = checkoutRootOf(start);
   const candidates: string[] = [];
@@ -107,9 +106,65 @@ export function resolveSkillDraftNotesDir(cwd: string): string | null {
       candidates.push(join(dir, ".mstar"));
     }
   }
-  const harnessDir = candidates.find((candidate) => isDirectory(candidate));
-  if (harnessDir === undefined) return null;
+  return candidates.find((candidate) => isDirectory(candidate)) ?? null;
+}
+
+/**
+ * Filesystem-only `{NOTES_DIR}` resolution: walk up for `.mstar`, follow a
+ * linked worktree's `.git` file to the main worktree's `.mstar`, and honor a
+ * `.mstarc` `notes_dir` override. Never spawns git or any child process.
+ */
+export function resolveSkillDraftNotesDir(cwd: string): string | null {
+  const harnessDir = resolveSkillDraftHarnessDir(cwd);
+  if (harnessDir === null) return null;
   const rc = loadMstarc(harnessDir, dirname(harnessDir), { ignoreLanguage: true });
   const declared = rc?.config.notesDir;
   return declared ? resolve(rc!.dir, declared) : join(harnessDir, "notes");
+}
+
+function readPackedRef(commonDir: string, refName: string): string | null {
+  try {
+    const text = readFileSync(join(commonDir, "packed-refs"), "utf8");
+    for (const line of text.split(/\r?\n/)) {
+      if (line === "" || line.startsWith("#") || line.startsWith("^")) continue;
+      const space = line.indexOf(" ");
+      if (space === -1) continue;
+      if (line.slice(space + 1).trim() === refName) {
+        const sha = line.slice(0, space).trim();
+        return /^[0-9a-f]{40}$/i.test(sha) ? sha : null;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/** Read HEAD commit SHA directly from `.git` metadata without spawning git. */
+export function resolveHeadCommitSha(cwd: string): string | null {
+  const checkout = checkoutRootOf(resolve(cwd));
+  if (checkout === null) return null;
+  const marker = join(checkout, ".git");
+  const stat = lstatOrNull(marker);
+  if (stat === null) return null;
+  const gitDir = stat.isDirectory() ? marker : stat.isFile() ? readGitDirFile(marker) : null;
+  if (gitDir === null) return null;
+  const commonDir = readCommonGitDir(gitDir) ?? gitDir;
+  let head: string;
+  try {
+    head = readFileSync(join(gitDir, "HEAD"), "utf8").trim();
+  } catch {
+    return null;
+  }
+  if (/^[0-9a-f]{40}$/i.test(head)) return head;
+  if (!head.startsWith("ref:")) return null;
+  const refName = head.slice(4).trim();
+  if (refName === "" || refName.includes("..")) return null;
+  for (const base of [gitDir, commonDir]) {
+    try {
+      const sha = readFileSync(join(base, ...refName.split("/")), "utf8").trim();
+      if (/^[0-9a-f]{40}$/i.test(sha)) return sha;
+    } catch {}
+  }
+  return readPackedRef(commonDir, refName);
 }

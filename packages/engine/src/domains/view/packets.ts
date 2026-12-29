@@ -15,6 +15,7 @@ const ENTRY_PRIORITY = [
   "direction-lock.md",
   "digest.md",
   "report.md",
+  "SKILL.md",
 ] as const;
 
 type IndexedPacket = {
@@ -271,7 +272,7 @@ function parseEvidence(
 function packetsForRoot(roots: ViewRoots, root: ViewRoot): IndexedPacket[] {
   const rootDir = roots[root];
   const packets: IndexedPacket[] = [];
-  const add = (relPath: string): void => {
+  const add = (relPath: string, kind?: ViewPacket["kind"]): void => {
     if (isSensitivePath(relPath)) return;
     const bundleDir = realOrSelf(join(rootDir, relPath));
     if (!isDirectory(bundleDir)) return;
@@ -304,6 +305,7 @@ function packetsForRoot(roots: ViewRoots, root: ViewRoot): IndexedPacket[] {
         relPath,
         bundleDir,
         files,
+        ...(kind !== undefined ? { kind } : {}),
         ...(parsedEvidence ? { evidence: parsedEvidence.summary } : {}),
         openMemoCount,
         updatedAt,
@@ -337,7 +339,19 @@ function packetsForRoot(roots: ViewRoots, root: ViewRoot): IndexedPacket[] {
   if (root === "notes") {
     for (const date of childDirs(rootDir)) {
       const dateDir = join(rootDir, date);
-      for (const bundle of childDirs(dateDir)) add(`${date}/${bundle}`);
+      for (const bundle of childDirs(dateDir)) {
+        if (bundle === "skill-drafts") {
+          const draftsRoot = join(dateDir, bundle);
+          for (const slug of childDirs(draftsRoot)) {
+            const skillPath = join(draftsRoot, slug, "SKILL.md");
+            if (isRegularContainedFile(draftsRoot, skillPath)) {
+              add(`${date}/skill-drafts/${slug}`, "skill-draft");
+            }
+          }
+          continue;
+        }
+        add(`${date}/${bundle}`);
+      }
       if (!DATE_DIR.test(date)) continue;
       let entries;
       try {

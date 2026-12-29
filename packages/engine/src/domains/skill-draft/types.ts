@@ -32,11 +32,26 @@ export type SkillDraftBudgetResult = {
   violations: SkillDraftBudgetViolation[];
 };
 
+export type SkillDraftKind = "promoted-bug" | "promoted-knowledge";
+
+export type SkillDraftMetadata = {
+  revision?: string;
+  syncCommit?: string;
+  kind?: SkillDraftKind;
+  coveredPaths?: readonly string[];
+  sourceRefs?: readonly string[];
+  falsifierWithout?: string;
+  falsifierWith?: string;
+  ladderWarning?: string;
+};
+
 export type SkillDraftErrorCode =
   | "skill-draft.draft-invalid"
   | "skill-draft.invalid-name"
   | "skill-draft.target-exists"
-  | "skill-draft.target-invalid";
+  | "skill-draft.target-invalid"
+  | "skill-draft.knowledge-path-invalid"
+  | "skill-draft.issue-not-found";
 
 export class SkillDraftError extends Error {
   readonly code: SkillDraftErrorCode;
