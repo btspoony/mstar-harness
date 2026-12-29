@@ -6,6 +6,33 @@
 
 ## [Unreleased]
 
+## [7.0.0-rc.5] - 2026-12-29
+
+### Added
+
+- 新增文件原生 **`mstar run init|track|status|land|archive`**，以 `{HARNESS_DIR}/runs/<run-id>/{ledger.json,ledger.md,merge.lock}` 为存储，支持所有权冲突拒绝、堆叠前序校验、`O_EXCL` 合并锁与过期恢复，以及纯 Git 落地证明。
+- 将 `{HARNESS_DIR}/planboard.md` 升级为顶层 **`mstar planboard show|add|done|prune`**：文件缺失时自动以默认 `review_after` 初始化，`## Candidates` 支持无证据轻量速记，`## Captured` 继续严格校验 `collaboration.db` 漂移。
+- 抽取共享 SQLite 运行时原语至 `kernel/sqlite-runtime.ts`，将 collaboration 与 issue 模块与 `store-db.ts` 解耦，新增 `MSTAR_COLLABORATION_HOME` 隔离，并删除跨权威 2PC 旧栈（`cross-authority-move`、`collaboration-operations`、`store composite-abandon`、`issue move`）及 5.0 之前组合库 cutover 死分支。
+
+### Changed
+
+### English
+Retire the execution-state `store.db` stack and the `workflow`/`plan`/`session`/`iteration`/`sdd`/`persist` command families. Runtime state now lives in file-native run ledgers under `.mstar/runs/<run-id>/`, while `collaboration.db` remains the collaboration store. `@mstar-harness/engine/workflow` is removed in favor of `@mstar-harness/engine/run`; host plugins and hooks use stateless write gates and host-local state files.
+### 中文
+退役执行态 `store.db` 栈及 `workflow`/`plan`/`session`/`iteration`/`sdd`/`persist` 命令族。运行态改由 `.mstar/runs/<run-id>/` 下的文件原生 run ledger 承载，`collaboration.db` 仍为协作存储。移除 `@mstar-harness/engine/workflow`，统一为 `@mstar-harness/engine/run`；宿主插件与 hooks 改用无状态写入门禁与宿主本地状态文件。
+- 对 27 个运行时技能做瘦身与陈旧 Clean Cut，全面对齐 post-V7-B2 表面（`mstar run`、顶层 `mstar planboard`、`mstar verify --run`、文件原生 `{RUNS_DIR}` ledger，以及 `planboard.md` / `{NOTES_DIR}` / `collaboration.db` 三层记忆架构）；清除退役的 `store.db` 执行权威、`{WORKFLOW_DIR}`/`workflows/`、`--workflow`、退役命令族、`Workflow Close Out` 仪式与僵尸 QC 引用。
+- 深度瘦身 `mstar-artifacts`（删除 `workflow-close.md`、`plan-management.md`、`plan-workflow-lifecycle-contract.md`；`status-and-residuals.md` 改为 `severity-and-findings.md`；收口内容并入 `plan-files-and-reports.md`）、`mstar-sdd`（3 文件 / ~105 行）与 `mstar-iteration`（~56% 瘦身）；重写 `mstar-use-cli` 与 `mstar-conventions`；重命名去 `-qc-` 的引用文件并同步全部入站链接。
+- 在 `mstar-verification/references/execution/browser.md` 强化浏览器验证卫生：优先 `ego-browser`，回退 `agent-browser` 或 headless Chromium 时退出前必须显式关闭所有 session，禁止遗留孤儿 `Google Chrome for Testing` 进程。
+- 在 `mstar-delivery/references/pr-delivery.md` 与 `pm` 加入 Goal-Contract-first review triage：先对照锁定 Goal Contract 与 Clean Cut 策略评估 `mstar-inspector` / `Greptile` 意见，修复真实 Bug，对要求恢复退役 shim、别名或 `store.db` 回退的线程显式回绝并 resolve。
+- 更新 `scripts/skill-budgets.manifest.json`（仅删除、改名与新增文件条目，零上调 ceiling），同步 Qoder 打包投影与 skill-eval 结构断言，并刷新 routing-eval 夹具。
+- 将根文档、架构与工具规格、包 README、工作流图示与 `docs/migration-7.0.md` 同步到 Clean Cut 之后的真实表面：`{HARNESS_DIR}/runs/<run-id>/` 下的文件原生 `mstar run init|track|status|land|archive`、顶层 `mstar planboard show|add|done|prune`、三层记忆架构（`planboard.md` / `{NOTES_DIR}` / `collaboration.db`）、完整保留的 `collaboration.db`、默认 15 个技能的 `core` 层级、六族 MCP `runtime` profile（`status`、`run`、`planboard`、`verify`、`view`、`schema`）、恢复的前端视觉交付链（`mstar verify --surface`/`--fixture-file`/`--owner-waiver-receipt`、离线 `visual-compare/index.html`、`Prototype vs CP`）以及 `mstar view` 视觉对比修复。
+- 重写 `docs/specs/architecture/store-authority.md` 以描述文件原生运行态与宿主写入闸门权限路由；重写 overview、document-corpus、object-first command-surface、collaboration-authority、agent-navigation、refusal-recovery、command-risk-tier 与 tool-admission 规格；刷新 dsh、omp、opencode-v2 包 README（并更新 dsh 双语配对哈希）。
+- 新增架构决策记录 `docs/adr/implemented/architecture/2026-12-29-retire-execution-store-for-file-native-runs.md`，并将中英文工作流图示标签更新为 `Run Close Out`。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.0.0-rc.5**。
+
 ## [7.0.0-rc.4] - 2026-12-29
 
 ### Changed
