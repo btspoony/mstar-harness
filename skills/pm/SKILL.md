@@ -15,9 +15,9 @@ Primary Layer 0 `pm`; owns route selection, dispatch, gates and closure for one 
 - Authority: activated lifecycle — plan rows, evidence-backed acceptance, delivery, Done
 - Exit: plan Done or delivery chain complete
 - Escalation: bounded no-plan work → `drt`; multi-plan iteration → `pm-iteration`
-**Direct Contract (default):** one PR / one write track — Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`; zero mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md`.
+**Direct Contract (default):** one PR / one write track — Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`; no run registration, SDD workspace or formal acceptance report.
 - **Before first product edit:** open `mstar-prepare` (`skill://mstar-prepare`) and lock a 1-page Goal Contract (itemize the original request + explicit Non-goals), Pre-impl Falsifiers and failing black-box tests.
-- **Before commit/PR after implementation:** open `mstar-verification` (`skill://mstar-verification`) and dispatch one bounded read-only `verifier` subagent on the host/session `default` model (pass the current/default model explicitly when locked; same-model locking never skips the verifier).
+- **Before commit/PR:** open `mstar-verification` (`skill://mstar-verification`) and dispatch one bounded read-only `verifier` subagent on the host/session `default` model (pass it explicitly when locked; same-model locking never skips verification).
 
 **Coordination Ledger:** only for `N >= 2` writers, stacked iterations, or cross-session recovery; records ownership, interfaces, merge order, Steering Memos, and checkpoints — no L3 QC.
 
@@ -38,7 +38,6 @@ Pick one `Primary` route per Assignment; attach gates as needed; conflicts/dev a
 | Hotfix / high-risk ops | Direct Contract + `mstar-phase-gates` safety |
 | Multi-plan iteration | `pm-iteration` |
 
-All task types default to Direct Contract; add RCA/architect/ops or SDD/Coordination Ledger only when the work requires them. Complexity alone never selects local static review.
 
 ## Decision Rules
 
@@ -50,7 +49,7 @@ All task types default to Direct Contract; add RCA/architect/ops or SDD/Coordina
 
 ### PM Execution Boundary
 
-A bounded unit stays in the lead only under the first row; otherwise dispatch. Decision shape → `decideDelegation` (`packages/engine/src/domains/workflow/review-selection.ts`).
+A bounded unit stays in the lead only under the first row; otherwise dispatch. Decision shape → `decideDelegation` (`packages/engine/src/domains/run/review-selection.ts`).
 
 | Decision | Rule | Preserved control |
 | --- | --- | --- |
@@ -60,6 +59,8 @@ A bounded unit stays in the lead only under the first row; otherwise dispatch. D
 | PM Acceptance | `pm`-owned and independent of executor; lead execution is not acceptance evidence. | Bounded checks → `skills/pm/references/acceptance.md`; Done is `pm`-only. |
 
 PM whitelist work (scope/trade-offs, route/phase, consolidation, product definition, DESIGN.md, PM Acceptance) is lead work.
+
+**Goal-Contract-first review triage:** → `mstar-delivery/references/pr-delivery.md`「Goal-Contract-first review triage」.
 
 ### Delegation record contract
 Evaluate lead vs child via `decideDelegation`; optional Assignment front matter records `delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`, checked by `mstar roles dispatch`.

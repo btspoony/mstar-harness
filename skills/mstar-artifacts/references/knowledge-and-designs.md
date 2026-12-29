@@ -1,44 +1,28 @@
 # 过程产物边界（Morning Star）
 
-> **Load order**：写入或定位过程产物前，须已 Read **`mstar-harness-core`** skill（SKILL.md；仓库写操作与分支门禁见 **`mstar-branch-worktree`**）。冲突以 **`mstar-harness-core`** 为准。
->
-> **三层语料契约不在此文件**：`{KNOWLEDGE_DIR}`（工程经验）、`{SPECS_DIR}`（当前状态）、`{ADR_DIR}`（决策记录）的层间边界、文档骨架、命名、生命周期与可选校验器只在 **`mstar-doc-corpus`**（SKILL.md § The three layers 与 `mstar-doc-corpus/references/specs.md` / `mstar-doc-corpus/references/adr.md` / `mstar-doc-corpus/references/knowledge-format.md`）。本文件只拥有**过程产物**。
+> **Load order**：写入或定位过程产物前，须已 Read **`mstar-harness-core`**（SKILL.md；分支门禁 → **`mstar-branch-worktree`**）。三层语料（`{KNOWLEDGE_DIR}` 工程经验、`{SPECS_DIR}` 当前状态、`{ADR_DIR}` 决策记录）的边界、骨架与命名只在 **`mstar-doc-corpus`**；本文件只拥有**过程产物**。项目可在根 `AGENTS.md` 用一小段指向本分界。
 
-**路径符号（默认）**：`**{KNOWLEDGE_DIR}** = **.agents/knowledge/**`，`**{ITERATION_DIR}** = **{HARNESS_DIR}/iterations/**`；`{SPECS_DIR}` / `{ADR_DIR}` 的默认值（`.agents/specs` / `.agents/adr`）与 `.mstarc` 覆盖 → **`mstar-doc-corpus`** SKILL.md § Layout defaults；完整发现链（`.mstarc` 权威 → `.agents/` → `docs/specs/`、`docs/adr/`、仓库根 `specs/`）→ **`mstar-conventions/references/path-resolution.md`**。写入这三层前先解析符号，不要自行拼默认路径。
-
-本文件将「agent / 实施过程产物」与「三层语料」分开，**与具体业务仓库无关**；项目可在根目录 `AGENTS.md` 用一小段指向本 reference 或复述分界关键词，避免重复维护长文。
+**路径符号**：`{HARNESS_DIR}` 固定主 worktree 根下 `.mstar/`；`{RUNS_DIR}` 默认 `{HARNESS_DIR}/runs/`（`.mstarc runs_dir` 覆盖）；`{ITERATION_DIR}` 默认 `{HARNESS_DIR}/iterations/`；`{NOTES_DIR}` 默认 `{HARNESS_DIR}/notes/`（`.mstarc notes_dir` 覆盖）。写入前用 `mstar harness paths` 解析符号，不自行拼默认路径。
 
 ## 过程产物 vs 三层语料
-
-过程产物**不进入**三层语料，三层内容也**不迁入**过程产物。**本表是过程产物边界表的唯一权威**（哪个区域放什么、受众与权威）；三写域（process SSOT / tracked results / product source）的可写性 → **`mstar-branch-worktree`** § Harness path SSOT under default gitignore。
+过程产物**不进入**三层语料，三层内容也**不迁入**过程产物。**本表是过程产物边界表的唯一权威**；三写域可写性 → **`mstar-branch-worktree`** § Harness path SSOT under default gitignore。
 
 | 过程产物 | 典型内容 | 权威 / 生命周期 |
 |----------|----------|-----------------|
-| `{ITERATION_DIR}/<iteration-id>/` | `delivery-compass.md`、`guides/`、`specs/`、`prototypes/` | Agent handoff 与迭代级草稿；specs/ADR 在 close 提升；knowledge 在每 plan `Done` 后 capture |
-| `{PLAN_DIR}/` | 主 plan、durable gate summary、可选 `residuals/` | 计划执行与长期门禁决策留档 |
-| `{SDD_DIR}/review/` | review package、QC1/2/3、consolidated、PM Acceptance | **流程临时证据**，gitignored，Done 后可丢失 |
-| `{NOTES_DIR}/YYYY-MM-DD/<slug>.md` | surveys、epic roadmaps、第三方 notes、本地 handoff | 默认 `{HARNESS_DIR}/notes/`（`.mstarc` `notes_dir`）；gitignored，create-only，**无 DB/schema/gate** |
-| `{PLAN_DIR}/residuals/<plan-id>/` | 仍 open finding 的长文补充 | 只补充、**不替代** store issue |
+| `{ITERATION_DIR}/<iteration-id>/` | `delivery-compass.md`、`guides/`、`specs/`、`prototypes/` | Agent handoff 与迭代级草稿；specs/ADR 在收口提升；knowledge 在 plan `Done` 后 capture |
+| `{PLAN_DIR}/` | 主 plan、durable gate summary | 计划执行输入与长期门禁决策留档，Git 跟踪；front matter `status` 为 authored 状态 |
+| `{RUNS_DIR}/<run-id>/` | `ledger.json`、`ledger.md`、`merge.lock` | 文件原生 run 状态；只经 `mstar run` 动词写入，不迁入三层语料 |
+| `{SDD_DIR}/review/` | review package、`code-review.md`、`pm-acceptance.md`、task 报告 | **流程临时证据**，gitignored，Done 后可丢失 |
+| `{NOTES_DIR}/YYYY-MM-DD/<slug>.md` | surveys、epic roadmaps、第三方 notes、本地 handoff | gitignored、create-only、**无 DB/schema/gate** |
+| `{PLAN_DIR}/residuals/<plan-id>/` | open finding 的可选长文补充 `<issue-id>-<label>.md` | 只补充、**不替代** collaboration issue；issue 关闭后同批归档或注明最终路径 |
 
-**不应**放入 `docs/` 的内容：迭代 compass 正文、作为特定 plan 输入/输出的评审结论、实施笔记、未稳定规格草案、QC/PM Acceptance 原始过程报告。人类文档在 `docs/`（安装、quickstart、贡献指南）。
+**不应**放入 `docs/` 的内容：迭代 compass 正文、特定 plan 的评审过程报告、实施笔记、未稳定规格草案。人类文档（安装、quickstart、贡献指南）才放 `docs/`。
 
-## `{ITERATION_DIR}` 与 `{NOTES_DIR}`（本地 dated notes）
+## `{ITERATION_DIR}` 与 `{NOTES_DIR}` 规则
+- **`delivery-compass.md`**：唯一 canonical 路径 `{ITERATION_DIR}/<iteration-id>/delivery-compass.md`（authored 范围输入，frontmatter 标 `iteration_id`；非运行状态权威）。package `README.md` 与根 README 保留为散文，不维护登记行。
+- **`{NOTES_DIR}`**：engine 不读、不列、不校验；dated 目录由写入者按需创建，`mstar harness paths --check` 只证明 `{NOTES_DIR}` 被 Git 忽略。三层记忆（planboard 速记板 → 长期 dated notes → collaboration 库）各自独立，不与过程草稿混写。
 
-- **`{ITERATION_DIR}/<iteration-id>/`**：`delivery-compass.md`（authored 迭代范围输入，非运行状态权威；ACTIVE 在 store `execution_*` 行）及上表子目录与可选 package `README.md`。
-- **身份**：迭代 identity 是 ACTIVE workflow 行加其 compass（frontmatter `iteration_id`），由 `listDocuments` / `getDocument` 直接发现，无登记行。仓库是唯一 collaboration scope；根与 package `README.md` 保留为**散文**，不维护迭代登记行。
-- **Compass 路径**：canonical `{ITERATION_DIR}/<iteration-id>/delivery-compass.md`；legacy flat `{ITERATION_DIR}/<iteration-id>-delivery-compass.md` 仅兼容读，**不要**新写。
-- **`{NOTES_DIR}/YYYY-MM-DD/<slug>.md`**：默认 `{HARNESS_DIR}/notes/`（`.mstarc notes_dir` 覆盖）；边界见上表，不与三层语料互迁。
-- **engine 边界**：engine 不读、不列、不校验 `{NOTES_DIR}`；无 `listProjectReferenceFiles` / `resolveProjectDir` / `residuals.json` 或 projects 自动发现。dated 目录与文件由写入者按需创建；`mstar harness paths --check` 只证明 `{NOTES_DIR}` 被 Git 忽略。
-
-## 与执行 plan 行及文档发现的链接
-
-- plan 的**权威设计输入**在规格或迭代 compass 中时，经公共 prepare 域边界冻结为 `execution_inputs.input_pin_json` 的 `GitInputPin`（commit + repository-relative path + sha256），`metadata` 记录 **`primary_spec` / `spec_refs`**（优先 `{SPECS_DIR}/`）与 **`iteration_compass` / `iteration_refs`**（`{ITERATION_DIR}/`）。知识关联用 frontmatter 来源引用与正文指针；snapshot `plans[].metadata.knowledge_refs` 仅迁移源只读。
-- implement 前：先直接发现当轮相关 `active` 文档——`listDocuments` 读解析后的 knowledge / specs / ADR 根并按 `documentKind` 与 frontmatter `lifecycle` 过滤（发现式阅读，不要求通读全库）；再按 metadata 的输入路径读取冻结输入；均与主 plan 核对。不得在未读链接文档的情况下**静默偏离**其中已写明的决策（需偏离时先回写 knowledge 或 plan 并走 PM/architect 门禁）。
-- 文件即权威：删除或归档时只改文件（迁入归档树或删除，git history 保留）；没有需要同步的登记行，因此不存在「文件已删而登记仍 active」的漂移。
-
-## 与 review bundle、residuals 的区分
-
-- `{SDD_DIR}/review/`：审查**流程临时证据**（review package、QC1/2/3、consolidated、PM Acceptance），gitignored，可在 Done 后丢失。
-- 主 plan **gate summary**：长期门禁决策摘要（verdict、review range、R#、PM Acceptance gate），随主 plan 追踪。
-- `{PLAN_DIR}/residuals/<plan-id>/`：仍 open finding 的**长文补充**，与 plan-linked store issue 配套，**不替代** store issue 权威；命名 `<issue-id>-<short-label>.md`。先经 `mstar plan issue-add` / `mstar issue add` 捕获 issue，再附散文路径证据；issue 关闭后同批收口散文（迁入 `{HARNESS_DIR}/archived/knowledge/` 或在关闭证据写明最终路径），不留「issue 已关闭而散文仍声称 open」。
-- 四者可互链，但职责不混写：knowledge 说经验，specs 说现状，ADR 说取舍，review bundle 说过程（三层语料边界 → **`mstar-doc-corpus`**）。
+## 与 plan 输入及 review bundle 的链接
+- plan 的权威设计输入写在正文链接或 frontmatter 来源引用（优先 `{SPECS_DIR}`、compass `iteration_compass`、相关 knowledge/ADR 路径）。implement 前先读当轮相关 `active` 文档与链接输入，并与主 plan 核对；不得未读链接文档就静默偏离其中决策（需偏离先回写 knowledge/spec 或 plan 并走 PM/architect 门禁）。
+- 文件即权威：删除或归档文件直接改文件（迁入归档树或删除，Git history 保留），无登记行漂移。
+- 三者职责不混写：主 plan **gate summary**（verdict、review range、issue ids/severity）随 plan 长期追踪；`{SDD_DIR}/review/` 说过程（临时可丢）；issue store 管 open findings（`mstar issue add` 捕获，散文补充不替代 issue）。knowledge/specs/ADR 边界 → **`mstar-doc-corpus`**。

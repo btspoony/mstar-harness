@@ -14,7 +14,7 @@ A matching prototype can still defeat the goal; a better outcome can still viola
 
 Build exactly three inputs: the confirmed Goal Contract and revision including corrections; the applicable confirmed prototype revision or `N/A`; and each locked criterion once with its goal item, definition, declared evidence type, revision and redacted user-visible evidence or explicit `missing`. Preserve inputs, before/after states and transitions needed to reproduce the judgment. For a Verification Checkpoint pulse, the third input is the producer probe observation together with the checkpoint's In-slice claims and Deferred-to-later-CP exclusions instead of per-criterion rows, while the Goal Contract revision, applicable prototype slice or `N/A` and all exclusions stay unchanged.
 
-Exclude source, diffs, identities, plan narrative, task reports, self-assessments, QC opinions, producer verdicts, prior scores, human labels and `mstar-feedback` exports. Keep original producer records intact. Record fresh-session independence, model-family eligibility and truncation separately from the packet.
+Exclude source, diffs, identities, plan narrative, task reports, self-assessments, reviewer opinions, producer verdicts, prior scores, human labels and `mstar-feedback` exports. Keep original producer records intact. Record fresh-session independence, model-family eligibility and truncation separately from the packet.
 
 | State | Meaning | Recovery owner |
 |---|---|---|

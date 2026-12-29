@@ -24,7 +24,7 @@ describe("V7 routing semantics", () => {
     expect(text).toContain("open `mstar-verification`");
     expect(text).toContain("one bounded read-only `verifier` on the host/session default model");
     expect(text).toContain("same-model locking never skips the verifier");
-    expect(text).toContain("zero mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md`");
+    expect(text).toContain("zero mandatory lifecycle ceremony (no run registration, SDD workspace or formal acceptance report)");
   });
 
   test("Coordination Ledger activates only for concurrent writers, stacked iterations, or recovery", () => {

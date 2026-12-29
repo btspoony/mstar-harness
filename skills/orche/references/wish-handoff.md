@@ -23,11 +23,11 @@ Wish facts+source pre-launch; ACs pre-edit; no DB row/gate.
 2. Confirm addr; no dup; inspect pre-retry. Report paths, addrs, worktrees, topology, states, `AC | Evidence | Result`.
 ### PR Merge Supervision & Sign-Off (opt-in)
 - Default denies PR merge sign-off. At startup ask Owner to delegate **PR Merge Supervision & Sign-Off** (silence = denied). Record `pr_merge_signoff_delegated: owner-opted-in` in Design+report.
-- If delegated: sign off **exact PR + current head SHA** (push invalidates) after CI, bot bar, `mstar pr merge-gate` (0 unresolved threads or human-Owner named waivers); `orche` never waives threads/bot bars. No code, `store.db`, `Done`, or `git merge`/`gh pr merge`.
+- If delegated: sign off **exact PR + current head SHA** (push invalidates) after CI, bot bar, `mstar pr merge-gate` (0 unresolved threads or human-Owner named waivers); `orche` never waives threads/bot bars. No code, run-ledger writes, `Done`, or `git merge`/`gh pr merge`.
 ### Launch Prompt Template
 Line 1: host trigger only (no quotes/backticks); Boot line 2; `pm`+`mgr` -> 2 msgs.
 <host-resolved pm skill trigger>
-complete pm Boot chain before planning/editing. Delegate drt/impl/test/QC via native host subagents (external carrier only if unavailable/cross-session); <channel> for <orche-id>/<mgr> reporting. On plan(locked), send workflow_id/plan_id/plan_path/base_sha/branch to <orche-id>.
+complete pm Boot chain before planning/editing. Delegate drt/impl/test/review via native host subagents (external carrier if unavailable/cross-session); <channel> for <orche-id>/<mgr> reporting. On plan(locked), send workflow_id/plan_id/plan_path/base_sha/branch to <orche-id>.
 <host-resolved mgr skill trigger>
 complete mgr Boot chain before planning/editing. Mode: awaiting-lock|active. Anchors: workflow_id/plan_id/plan_path/base_sha/branch (or pending), pm <addr>. Delegate drt seats via native host subagents (external carrier only if unavailable or standalone cross-session); use <channel> for <orche-id>/pm reporting/steering. Run mstar verify init|packet|record|status (no hand-authored JSON/packets/memos); no product/branch/plan-row edits.
 Pointers: track <id>, worktree <abs>, branch <branch>; <abs design>; anchor_dir <abs>, goal_contract_path <abs>@<rN>, prototype_path <abs>@<pN> (or none); process_lang <zh|en|auto>; 1 Assignment=>1 invoke.

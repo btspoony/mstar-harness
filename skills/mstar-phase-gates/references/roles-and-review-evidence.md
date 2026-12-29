@@ -13,12 +13,12 @@
 - **驱动**（Phase 2）：per-plan 循环（分支→实现→verifier→Strict Review-Once→（激活时）PM Acceptance→Done→合并）、跨 plan 进度与 compass 状态同步。
 - **收口**（Phase 3）：所有 plan Done 后执行 specs/ADR 提升（`mstar-doc-corpus`），标记迭代完成。
 
-per-plan Done 是闭环终点；compound 是每个 development plan `Done` 后的交付尾义务（迭代行与独立 plan 相同）。语义权威 → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`。
+per-plan Done 是闭环终点；compound 是每个 development plan `Done` 后的交付尾义务（迭代行与独立 plan 相同）。收口语义 → `mstar-artifacts/references/plan-files-and-reports.md`「Run Close Out」。
 
-> **Engine check:** run `mstar run status --iteration <id> [--target <branch>] [--delivery-head <ref>]` (engine `workflowEntryPreDispatchCheck`) to evaluate the iteration phase-transition gate against the ACTIVE execution authority when iteration-level activities above are reached. On `fail` (gate-blocking violations), do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Transition check:** 迭代级活动到达时，迭代 transition 由 PM 按本 skill 检查清单与 `mstar-phase-gates` Red/Yellow 分类判定，不由已退役的生命周期子命令裁决：用 `mstar run status --run <id>` 读 run ledger / live Git / open Steering Memos 摘要，`mstar worktree verify --entry --run <id>` 核对入口分支与主检出 residency，`mstar pr checks --pr <n>` 核对 PR required checks 与 review bot 状态；Red 项或必要 CI 未过不得推进，修复后重核。`mstar-inspector` 与 Steering Memo 兜底。
 
 ## Plan 目录与审查证据（启用 `{PLAN_DIR}` 时）
 
- - 启用生命周期时，可选统一审查与 PM Acceptance 原始报告落入 `{SDD_DIR}/review/`。PR bot 仓库写后本地 0 席且 PR 开启后禁止本地静态重审 bot 修复 delta；无 PR bot/离线仓库仅可选一轮 `code-reviewer`。不存在正式 plan QC、dual seats 或 consolidated 波次。PM 将 durable summary 回写主 plan/store.db-backed plan 行（经公共动词），不把 raw reports 当默认 git 产物。
- - **`plan done` 软着陆**：可选审查 / acceptance 报告缺失或不完美写 `recovery.warnings[]`；CI + `mstar-inspector` + Steering Memo 兜底。未处置 memo（`coordination.steering-unresolved`）仍硬停。
-- 非阻断项与后续技术债：PM 汇总后经 `mstar issue add` / `mstar issue add` 捕获到 collaboration issue store；关闭用 `mstar issue close` / `mstar issue close | waive | duplicate | supersede`。契约 → `mstar-collaboration`「Issue capture」；severity → `mstar-artifacts/references/status-and-residuals.md`「Residual findings：severity」。
+ - 启用生命周期时，可选统一审查与已激活 PM Acceptance 原始报告落入 `{SDD_DIR}/review/`。PR bot 仓库写后本地 0 席且 PR 开启后禁止本地静态重审 bot 修复 delta；无 PR bot/离线仓库仅可选一轮 `code-reviewer`。不存在额外 plan 级静态审查席、dual seats 或 consolidated 波次。PM 将 durable summary 回写主 plan（track 状态经 `mstar run track` 更新），不把 raw reports 当默认 git 产物。
+ - **Plan 收口软着陆**：可选审查 / acceptance 报告缺失或不完美写 `recovery.warnings[]`；CI + `mstar-inspector` + Steering Memo 兜底。未处置 memo（`coordination.steering-unresolved`）仍硬停。
+- 非阻断项与后续技术债：PM 汇总后经 `mstar issue add` 捕获到 collaboration issue store；关闭用 `mstar issue close | waive | duplicate | supersede`。契约 → `mstar-collaboration`「Issue capture」；severity → `mstar-artifacts/references/severity-and-findings.md`「Cross-chain vocabulary」。

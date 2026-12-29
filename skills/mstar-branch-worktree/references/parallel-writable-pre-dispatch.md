@@ -6,8 +6,8 @@ This reference is **L2** worktree isolation: **same `plan_id`**, **same business
 
 **L1 (cross-plan)** is separate and stacks on top when iteration Phase 2 defaults apply:
 
-- The **control root** is the primary checkout (main worktree) — the process-SSOT holder whose residency is recorded as **`Main worktree branch`** in the main plan header. The **delivery worktree** (`delivery_worktree_path`, detached at the recorded delivery line) is the sole merge cwd; status/SDD coordination reads/writes run via absolute control-root paths.
-- Each ready row uses a distinct metadata.worktree_path/source branch, different from main/control and the delivery worktree; verify actual checkout before writable dispatch. This applies to serial as well as concurrent product edits.
+- The **control root** is the primary checkout (main worktree), kept on its recorded **`Main worktree branch`**. The **delivery worktree** (detached at the delivery line) is the sole merge cwd; coordination I/O uses control-root absolute paths and `mstar run`.
+- Each ready track uses a distinct ledger `tracks[].worktree` and `tracks[].branch` (not main or delivery), verified before dispatch — for serial product edits too.
 - Ordinary coordinator configuration/atomic writes/serial merge rules → mstar-iteration/references/phase-2-worktree-lease.md.
 
 ## Why this exists
@@ -31,7 +31,7 @@ Before the **first** concurrent writable implement dispatch in a round:
 3. **Create isolation** — from the realpath of the Git top-level, for each writable track: `mkdir -p ../<repo>.worktrees && git worktree add ../<repo>.worktrees/<track-slug> <branch>` (or equivalent checkout-isolation capability) **before** dispatch. `<repo>` is the repo basename; create a new branch with `-b <branch>` when needed. Each writable track's Assignment front matter **must** declare its absolute `worktree_path`.
 4. **Verify paths exist** — for each track: directory exists; `git -C <path> branch --show-current` matches the Assignment's `working_branch`.
 5. **Final-tree readiness (HARD, two checkpoints)** — path/branch alignment proves isolation, not readiness. Before dispatch, validate the existing candidate final tree with `mstar worktree verify --delivery-check <json>`; a new wave with no commits yet records the final-tree check as **pending** and may claim only isolation readiness. After the wave produces its final HEAD, and before task completion, dependency release or publication, run the final-tree check once on that HEAD with a command that installs dependencies, builds and runs scoped tests. Intermediate commits do not block dispatch or publication; explicit per-commit validation is a local bisect/release diagnostic only.
-6. **Retain track ownership** — before L2 dispatch, PM records every track's Assignment `working_branch` in the governing plan row **`metadata.track_branches: string[]`** (ACTIVE: store execution authority graph). Retain these branches while the lifecycle is active; the main-residency check consumes this record. Tracks hold no row-level execution leases.
+6. **Retain track ownership** — before L2 dispatch, PM records each track's branch and worktree via `mstar run track --run <id> --track <track-id> --worktree <abs> --branch <branch>` (ledger `tracks[].branch` / `tracks[].worktree`; overlaps refuse `run.ownership-conflict`). Retain while the run is active; entry checks read active ledgers. No row-level execution leases.
 7. **Assignment declaration** — the parallel shape is the schema's own front-matter list: `worktree_path` (one absolute checkout per track) plus `working_branch` (one entry per track, or one shared value for all); ≥2 `worktree_path` entries is the only parallel declaration a gate reads — no marker key exists.
 8. **Merge order** — when tracks may touch overlapping paths (shared packages, migrations, lockfiles), PM assigns **explicit sequential merge order** before dispatch.
 
@@ -61,7 +61,7 @@ Before the **first** concurrent writable implement dispatch in a round:
 
 ## Emit-zero until ready
 
-If worktrees are not created and verified, **`Subagent invokes issued: 0`** for that implement batch — same discipline as `mstar-dispatch-gates` emit-zero for incomplete parallel QC batches.
+If worktrees are not created and verified, **`Subagent invokes issued: 0`** for that implement batch — same discipline as `mstar-dispatch-gates` emit-zero for incomplete parallel dispatch batches.
 
 ## After parallel dev (pointer)
 

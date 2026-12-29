@@ -5,7 +5,7 @@ description: "Use when an operator asks how Morning Star works, which entry or s
 
 # Morning Star Manual (`mstar-man`)
 
-State-aware, read-only manual and entry router for Morning Star. Routes questions to the owning skill, doc, or CLI/MCP contract with at most one copy-ready prompt.
+Read-only manual and entry router for Morning Star. Routes questions to the owning skill, doc, or CLI/MCP contract with at most one copy-ready prompt.
 
 ## Load Order
 
@@ -14,7 +14,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 ## Workflow
 
 1. **Infer the need.** Classify the message as setup, choosing an entry or skill, close-call disambiguation, troubleshooting a run, or CLI/MCP lookup. Ask at most one short clarifying question (multiple-choice when supported) only when the need stays ambiguous. If the message actually asks for work rather than help, hand straight off to the owning entry instead of stalling at help.
-2. **Probe workspace state only when it changes the answer.** Run read-only checks relevant to the question: `mstar-harness harness paths --check` (path ownership), `mstar-harness doctor --target <host>` (install/version health), and `mstar-harness status validate` (ACTIVE execution authority). Note `mstar` is the short alias for `mstar-harness`. If the CLI binary is absent, state that plainly and continue from on-disk skills and docs.
+2. **Probe workspace state only when it changes the answer.** Run read-only checks relevant to the question: `mstar-harness harness paths --check` (path ownership), `mstar-harness doctor --target <host>` (install/version health), and `mstar-harness status snapshot` (file-native run ledger summary). Note `mstar` is the short alias for `mstar-harness`. If the CLI binary is absent, state that plainly and continue from on-disk skills and docs.
 3. **Read the authoritative source before quoting.** Open the target skill or run `mstar-harness <family> --help` / `mstar-harness schema --command <id>` before citing flags, options, or rules.
 4. **Reply concisely and stop.** Lead with the answer, include at most one copy-ready example prompt in a fenced block, and cite exact skill or doc pointers. For a help question, stop after the reply without starting delivery, audits, or edits.
 
@@ -24,7 +24,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 | --- | --- | --- |
 | Layer 0 | `orche` | Cross-session supervision, launching/patrolling/relaying `pm`/`mgr`/`drt`, `wish`/`handoff` |
 | Layer 0 | `mgr` | Non-delivery orchestration lead for multiple `drt` seats (shadow verify, adversarial proof-by-run, blind arena, TSV trail, audits, cross-repo research) |
-| Layer 0 | `pm` | `pm` identity (via `pm` entry): single-plan or hotfix delivery (plan → SDD → QC → Acceptance → PR) |
+| Layer 0 | `pm` | `pm` identity (via `pm` entry): single-plan or hotfix delivery (plan → SDD → acceptance → PR) |
 | Layer 0 | `pm-iteration` | `pm` identity (via `pm-iteration` entry, not a separate identity): multi-plan iteration, layer PRs, Close Out |
 | Layer 0 | `drt` | Leaf runtime + direct single-seat unit entry, zero delegation; no plan row, Done, or delivery |
 | Direct | `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/amazing-wish`, `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check` | Scoped direct command entry for manual routing, blast-radius proof, perf vetting/forensics, wish analysis, codebase/PR/test audit, or explicitly authorized E2E |
@@ -42,7 +42,7 @@ For any skill directory absent from the table, read its frontmatter `description
 
 | Pair | Difference |
 | --- | --- |
-| `pm` vs `pm-iteration` | `pm` delivers one plan or hotfix. `pm-iteration` drives multi-plan iterations with stacked layer PRs and Workflow Close Out. |
+| `pm` vs `pm-iteration` | `pm` delivers one plan or hotfix. `pm-iteration` drives multi-plan iterations with stacked layer PRs and run archive (`mstar run archive --run <id>`). |
 | `orche` vs `mgr` | `orche` supervises cross-session leads and relays Owner decisions across `pm`/`mgr`/`drt`. `mgr` runs non-delivery multi-`drt` work (shadow checks, audits, research) with no product-branch edits or merges. |
 | `drt` vs `/amazing-*` vs `/codebase-*` | `drt` runs any bounded single-seat unit directly. `/amazing-*` enters named analysis/audit/E2E verbs. `/codebase-*` runs named repo-maintenance sweeps. |
 | `mstar-wish` vs `mstar-solution-options` vs `grill-me` | `mstar-wish` frames a 10x/100x hypothesis and cheapest falsifier. `mstar-solution-options` lays out 1–3 owner-choice implementation tiers. `grill-me` interviews branch-by-branch to stress-test a plan or design. |
@@ -58,7 +58,7 @@ For any skill directory absent from the table, read its frontmatter `description
 - **Read-only manual boundary.** Help questions produce an answer, pointers, and at most one copy-ready prompt; execution waits for the operator's follow-up prompt.
 - **Work requests bypass help.** When a message explicitly asks to build, fix, audit, or review, load the owning entry directly and proceed under its rules.
 - **Troubleshooting routes to the table.** For runtime errors, refusals, drift failures, or stalled runs, open `references/troubleshooting.md`.
-- **Canonical binary.** Prefer `mstar-harness` in copy-ready commands; mention `mstar` only as the short alias (`mstar-use-cli` § Decision Rules).
+- **Canonical binary.** Prefer `mstar-harness` in copy-ready commands; `mstar` is its short alias (`mstar-use-cli` § Decision Rules).
 
 ## Evidence
 

@@ -23,7 +23,7 @@ Large: >=3 modules or independent subsystem; Medium: 1–2 modules, new API/page
 
 ## Verification Tier
 
-- **Direct Contract:** Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`; zero mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md`.
+- **Direct Contract:** Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`; no run registration, SDD workspace or formal acceptance report is required.
 - **Coordination Ledger:** `N >= 2` writers, stacked iterations, or recovery only; records ownership, interfaces, merge order, Steering Memos, checkpoints.
 - **Strict Review-Once:** PR-bot repos: zero local static seats after writing; no local re-review of bot-fix deltas. No-bot/offline: one unified `code-reviewer` is optional.
 

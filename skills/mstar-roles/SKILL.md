@@ -45,7 +45,7 @@ Summary only — each role reference owns its named member list and triggers (se
 
 Layer 0 identities (`orche`/`mgr`/`pm`/`drt`) enter through their own skills (`orche`, `mgr`, `pm`/`pm-iteration`, `drt`) and `mstar-harness-core/references/entry-contract.md`; this hub maps only the 10 leaf roles.
 
-`mstar-feedback` activates on `feedback-export` for executing seats only (never read-only review/QC/verifier). Producers load `references/evidence-collection.md` only for `evidence-collection`. Prose rounds: `mstar roles direct --request-kind prose` (`writing-specialist`) or `--role code-reviewer --trigger prose`. Use skill names, not filesystem paths. Role `NEVER` bullets are hard gates alongside `mstar-harness-core`.
+`mstar-feedback` activates on `feedback-export` for executing seats only (never read-only review/verifier seats). Producers load `references/evidence-collection.md` only for `evidence-collection`. Prose rounds: `mstar roles direct --request-kind prose` (`writing-specialist`) or `--role code-reviewer --trigger prose`. Use skill names, not filesystem paths. Role `NEVER` bullets are hard gates alongside `mstar-harness-core`.
 
 ## Parameter Table (SSOT)
 

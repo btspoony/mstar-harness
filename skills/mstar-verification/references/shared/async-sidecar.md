@@ -1,6 +1,6 @@
 # Async shadow-worktree verification sidecar
 
-Authoritative contract for the async shadow-worktree verification sidecar. State transitions run deterministically through `mstar verify init|packet|record|resolve-memo|status` (non-seat; MCP `mstar_verify`); no new role mapping, review seat, schema key or store field, and no tracked file depends on gitignored `.mstar/evidence/<workflow-id>/`. Standalone for `mgr`/`drt` without workflow/plan.
+Authoritative contract for the async shadow-worktree verification sidecar. State transitions run deterministically through `mstar verify init|packet|record|resolve-memo|status --run <id>` (non-seat; MCP `mstar_verify`); no new role mapping, review seat or schema key, and no tracked file depends on gitignored `.mstar/evidence/<run-id>/`. Standalone for `mgr`/`drt` without a run/plan.
 
 ## Roles and authority
 
@@ -37,11 +37,11 @@ The fresh read-only Verifier judges three independent comparisons — `CP vs. Ba
 ## Steering and PM disposition gate
 
 - **`on-track`.** Zero PM interruption: verified observation is reusable L4 evidence for its CP scope in `manifest.json`.
-- **`impl-drift`, `prototype-drift`, or baseline regression.** `mstar verify record` writes `.mstar/evidence/<workflow-id>/steering/<memo-id>.md` binding `cp_sha`, `attempt_id`, counterexample, Base<->CP and verdict pointers (`prototype-drift` marks pre-implementation prototype baseline issues without forcing `impl-drift`). Resolution uses `mstar verify resolve-memo --workflow <id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived> [--recovery-attempt <attempt-id>] [--reason <text>] [--harness <dir>]` (manifest and disk-only memos; `fixed-and-reverified` auto-binds the latest post-failure `on-track` attempt or soft-lands with `--reason`); failing/recovery pairs stay separate.
+- **`impl-drift`, `prototype-drift`, or baseline regression.** `mstar verify record` writes `.mstar/evidence/<run-id>/steering/<memo-id>.md` binding `cp_sha`, `attempt_id`, counterexample, Base<->CP and verdict pointers (`prototype-drift` marks pre-implementation prototype baseline issues without forcing `impl-drift`). Resolution uses `mstar verify resolve-memo --run <id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived> [--recovery-attempt <attempt-id>] [--reason <text>] [--harness <dir>]` (manifest and disk-only memos; `fixed-and-reverified` auto-binds the latest post-failure `on-track` attempt or soft-lands with `--reason`); failing/recovery pairs stay separate.
 - **`goal-or-assumption-break`.** Pause and reopen via `mstar-phase-gates` §B / `mstar-prepare` (escalation card dispatch → `skills/mgr/references/async-shadow-verification.md`).
 - **`evidence-missing`.** Bounded recapture; if still uncapturable, record the gap in the digest with no PM steering unless a gated task is blocked.
-- **Acceptance & `plan done` gate.** Gate semantics (soft-landing vs hard refusal) → `mstar-phase-gates` + `mstar-artifacts/references/status-and-residuals.md`; inspect via `mstar verify status --workflow <id>` and clear memos via `mstar verify resolve-memo`.
-- **Standalone mode.** No `store.db`/plan needed: `init|packet|record --workflow <id> [--goal <text>|--goal-file <abs-path>] [--prototype-revision <rev>] [--prototype-file <abs-path>]` (ad-hoc defaults `"ad-hoc"` with file else `"N/A"`; plan mismatch refuses `verify.manifest-conflict`). `packet`/`record` lazy-init; `status`/`digest.md` show `base_status`, `base_reason`, `prototype_file`, memos, attempts and goal; `resolve-memo` needs no plan. `mstar roles direct` needs no temp Assignment (`--assignment` authoritative).
+- **Acceptance & `plan done` gate.** Gate semantics (soft-landing vs hard refusal) → `mstar-phase-gates` + `mstar-artifacts/references/severity-and-findings.md`; inspect via `mstar verify status --run <id>` and clear memos via `mstar verify resolve-memo --run <id>`.
+- **Standalone mode.** No run ledger/plan needed: `init|packet|record --run <id> [--goal <text>|--goal-file <abs-path>] [--prototype-revision <rev>] [--prototype-file <abs-path>]` (ad-hoc defaults `"ad-hoc"` with file else `"N/A"`; plan mismatch refuses `verify.manifest-conflict`). `packet`/`record` lazy-init; `status`/`digest.md` show `base_status`, `base_reason`, `prototype_file`, memos, attempts and goal; `resolve-memo` needs no plan. `mstar roles direct` needs no temp Assignment (`--assignment` authoritative).
 
 ## Owner evidence digest
 

@@ -423,7 +423,7 @@ describe("mstar-iteration phase route map ", () => {
       ...PHASE_ROUTE_FILES,
       SHARED_PR_DELIVERY,
       "references/pr-stack.md",
-      "mstar-artifacts/references/workflow-close.md",
+      "mstar-artifacts/references/plan-files-and-reports.md",
     ];
     for (const file of routeFiles) {
       const path = file.startsWith("mstar-") ? join(SKILLS_DIR, file) : join(ITERATION_DIR, file);

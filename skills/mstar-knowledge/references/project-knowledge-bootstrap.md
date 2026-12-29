@@ -6,7 +6,7 @@ Distill a coherent knowledge baseline from the current project — useful when t
 
 ## Load order (bootstrap)
 
-Standalone, this bootstrap needs **`mstar-knowledge`** (this skill) plus **`mstar-doc-corpus`** for document shape; `mstar-harness-core` and `mstar-conventions` apply only when the project already runs the harness.
+Standalone, this bootstrap needs **`mstar-knowledge`** (this skill) plus **`mstar-doc-corpus`** for document shape; `mstar-harness-core`/`mstar-conventions` apply only when the harness already runs.
 
 1. `mstar-knowledge` — this skill: `## Workflow — Maintain` 步骤与 `## Decision Rules` 基线
 2. **`mstar-doc-corpus`** — 知识文档形状 SSOT（frontmatter 字段、两轨骨架、`problem_type` → 目录）
@@ -32,12 +32,13 @@ Check what already exists and note its condition:
 |----------|-------|-----------|
 | `STRATEGY.md` | Exists? Is it current/accurate? | `absent` / `stale` / `partial` / `current` |
 | `CONCEPTS.md` | Exists? Covers core domain nouns? | `absent` / `stale` / `partial` / `current` |
-| `{KNOWLEDGE_DIR}/README.md` | Exists as prose navigation? Judge it from the files alone — no README row is a registry, and discovery reads paths + frontmatter (`listDocuments`). | `absent` / `empty` / `partial` / `current` |
+| `{KNOWLEDGE_DIR}/README.md` | Prose navigation only; discovery reads paths + frontmatter (`listDocuments`). | `absent` / `empty` / `partial` / `current` |
 | `{KNOWLEDGE_DIR}/**/*.md` | Any knowledge docs? Are they still accurate? | `none` / `few` / `some` / `many` |
 | `{ITERATION_DIR}/README.md` | Exists? Any past iteration artifacts? | `absent` / `present` |
 | `{SPECS_DIR}/` or `designs/` | Any specs or ADRs? | `absent` / `present` |
 | `docs/` | Any architecture docs, design notes? | Count and note relevance |
-| Store-backed execution authority (after `mstar harness init` + `mstar store init`) | Query `mstar status validate` / `mstar plan status` for workflow/plan history (retained `status.json` / snapshots are migration sources only, never an execution probe). | `absent` / `present` |
+| File-native run ledger (after `mstar run init --id <id>`) | Read `{RUNS_DIR}/<run-id>/ledger.{json,md}`; `mstar status snapshot` summarizes it. | `absent` / `present` |
+| `collaboration.db` (after `mstar store upgrade --operator <name>`) | Query `mstar issue list` / `mstar milestone list`; it owns structured collaboration, not run execution. | `absent` / `present` |
 
 Report findings to the user: what exists, what's missing, what's stale.
 
@@ -58,7 +59,7 @@ Produce `<repo-root>/STRATEGY.md`; this phase owns the flow, `references/strateg
 
 ### STRATEGY.md shape
 
-Six required sections — Vision / What we build / What we don't build / Guiding Principles / Technology Direction / Decision Log — plus three optional ones; opinionated, one screen, 1–3 sentences each → `references/strategy-document.md` § Shape.
+Six required sections — Vision / What we build / What we don't build / Guiding Principles / Technology Direction / Decision Log — plus three optional ones; one screen, 1–3 sentences each → `references/strategy-document.md` § Shape.
 
 ### Six-section validation
 
@@ -131,7 +132,7 @@ Apply `## Workflow — Maintain` logic: keep accurate docs, update stale referen
 
 ## Phase 5: Indexing & discoverability
 
-1. Knowledge documents are discovered from their tracked paths and frontmatter (`listDocuments` / `getDocument`); there is no registration step, with or without a store. README is prose, with no registration-row obligation
+1. Knowledge documents are discovered from their tracked paths and frontmatter (`listDocuments` / `getDocument`); there is no registration step, with or without a run ledger. README is prose, with no registration-row obligation
 2. Create or update `{ITERATION_DIR}/README.md` index table (if iteration artifacts exist)
 3. Check AGENTS.md references all knowledge artifacts:
    - If missing `{KNOWLEDGE_DIR}/` → propose adding
@@ -141,9 +142,9 @@ Apply `## Workflow — Maintain` logic: keep accurate docs, update stale referen
 
 ## Phase 6: Initialize harness — opt-in only
 
-Opt in only when the project wants lifecycle tracking (plans, iterations, issue capture); the default standalone outcome needs none of it, the Phase 2–5 artifacts being a complete bootstrap committed with no `{HARNESS_DIR}` and no store.
+Opt in only when the project wants lifecycle tracking (runs, iterations, issue capture); the default standalone outcome needs none of it, the Phase 2–5 artifacts being a complete bootstrap committed with no `{HARNESS_DIR}`.
 
-With **no active store**, scaffold per **`mstar-conventions`**（`.mstar/` + subdirectories via `mstar harness init`）then create the authority with `mstar store init`（scaffold writes no `status.json`；without an ACTIVE store there is no execution authority and managed execution is refused）. With an **active store already present**, initialize nothing — `mstar store init` refuses against an existing store.
+Scaffold per **`mstar-conventions`**（`.mstar/` + subdirectories via `mstar harness init`）. Create run ledgers only for actual work via `mstar run init --id <id>`; upgrade the structured collaboration database via `mstar store upgrade --operator <name>` when issue/milestone tracking is needed. Existing ledgers or databases need no reinitialization; the execution-era `store.db` is retired and is never an authority or migration target.
 
 Either way, before Phase 7, make sure every bootstrap artifact sits where discovery reads it: `STRATEGY.md` and `CONCEPTS.md` at the repository root, knowledge docs under the resolved `{KNOWLEDGE_DIR}`. There is no registration step; `listDocuments` / `getDocument` see these files directly.
 

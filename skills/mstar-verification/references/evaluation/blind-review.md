@@ -6,7 +6,7 @@ Runtime: `mstar verify` (`init|packet|record|status`).
 
 Accept the 3-input packet — or 4-input sidecar packet (`../shared/async-sidecar.md` § Blind diff verification) — per `mstar-roles/references/verifier-methods.md` § Blind packet: Goal Contract/rev, prototype/`N/A` (`## Prototype Baseline` via `--prototype-file`/`--prototype-revision`, no raw source), locked criteria (standard) or Base + CP-k bundles plus In-slice/Deferred claims (sidecar).
 
-Exclude source, diffs, identities, plan/task narrative, self-assessments, QC opinions, prior verdicts/scores, operator ratings and feedback; preserve decisive inputs/transitions.
+Exclude source, diffs, identities, plan/task narrative, self-assessments, review views, prior verdicts/scores, operator ratings and feedback; preserve decisive inputs/transitions.
 
 ## Eligibility
 

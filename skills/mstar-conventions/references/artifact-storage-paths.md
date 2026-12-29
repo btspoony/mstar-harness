@@ -3,36 +3,30 @@
 > **Authority**: `mstar-conventions` `references/artifact-storage-paths.md`（符号定义 → SKILL.md § 路径符号）。所有 `mstar-*` 技能必须遵守，禁止本地重定义路径。
 
 ## Harness 子树内（`{HARNESS_DIR}/` 下）
-结构化 handoff 产物默认 gitignored（`plans/`、`iterations/`、`sdd/`、`evidence/`、`reviews/`、`status.json`、`workflows/`、`notes/`、`store.db`）；tracked 结果默认在 `.agents/AGENTS.md`、`.agents/knowledge/**`、`.agents/specs/**`、`.agents/adr/**`（`.mstarc` 声明为准；迁移前 `{HARNESS_DIR}/<kind>/` 仅 legacy 只读，`mstar harness paths --check` 核对 Git）。历史 `status.json`/snapshot/`residuals.json` 仅作迁移历史、无 live writer（升级前见 `docs/migration-6.0.md`）。
+结构化过程产物默认 gitignored（`plans/`、`iterations/`、`sdd/`、`evidence/`、`reviews/`、`runs/`、`notes/`、`planboard.md`）；tracked 结果默认在 `.agents/AGENTS.md`、`.agents/knowledge/**`、`.agents/specs/**`、`.agents/adr/**`（以 `.mstarc` 声明为准；`mstar harness paths --check` 按 Git 实况核对）。执行状态权威是文件原生 run ledger，不落在任何数据库；issues/milestones 归 user-level `collaboration.db`。
 
-| 产物 | 解析后路径（默认 `.mstar/`） | 读写的技能 |
-|------|---------------------------|-----------|
+| 产物 | 解析后路径（默认 `.mstar/`） | 读写的技能 / 命令 |
+|------|---------------------------|-------------------|
 | **知识文档** | `{KNOWLEDGE_DIR}/<category>/<slug>.md`（默认 `.agents/knowledge/`；`.mstarc` `knowledge_dir` 权威，未声明才走解析链，空目录视为不存在） | `mstar-knowledge`（Capture 写；Maintain 读写） |
-| **知识 README（散文）** | `.agents/knowledge/README.md`（或 `{KNOWLEDGE_DIR}` 下同名文件；可选导览散文；**不是**登记索引 — 见下） | `mstar-knowledge`（散文指向；**不再**维护索引行） |
+| **知识 README（散文）** | `.agents/knowledge/README.md`（或 `{KNOWLEDGE_DIR}` 下同名文件；可选导览散文，**不是**登记索引 — 见下） | `mstar-knowledge`（散文指向；不维护索引行） |
 | **主 plan** | `.mstar/plans/<plan-id>-<name>.md`（gitignored；authored artifact，非执行状态权威） | PM / `mstar-artifacts` |
-| **Review bundle (QC / PM Acceptance raw reports)** | `{HARNESS_DIR}/sdd/<plan-id>/review/` (gitignored) | `mstar-sdd`, `mstar-audit`, primary `pm` |
-| **Plan workspace** | `{SDD_DIR}/`（gitignored；仅限开发执行：briefs、task reports、可选单测日志、diffs、`progress.md`、`review/`；独立 plan 原型放 `prototypes/`，短示例可写主 plan；**禁放** Goal/Verification 截图、观测或盲审报告） | `mstar-sdd`, `mstar-prepare` |
-| **Verification evidence** | `{HARNESS_DIR}/evidence/<workflow-id>/`（plan 不同时 `<workflow-id>/<plan-id>/`；gitignored）：`{base,cp-<k>}/<attempt>/{observation.md,captures/<scenario-id>.png,report.md}`、`packets/`、`steering/`、`diff-index.md`、`digest.md`、`manifest.json` | `mstar-verification`, `mstar-roles` |
-| **status.json (legacy root)** | `{HARNESS_DIR}/status.json` (gitignored; read-only history; no live writer) | No live writer |
-| **workflow snapshot (legacy)** | `{WORKFLOW_DIR}/<id>/snapshot.json` (gitignored; read-only history; no live writer) | No live writer |
-| **workflow notes log** | `{WORKFLOW_DIR}/<id>/notes.jsonl` (gitignored; plain append-only notes, repeated IDs allowed, not accepted-operation authority) | `mstar-artifacts`, `mstar-iteration` |
-| **workflow report artifacts** | `{WORKFLOW_DIR}/<id>/reports/`（gitignored；该 workflow 自身的交付/验证报告，如 `mstar-e2e` 的 `<id>/reports/e2e.md`） | `mstar-e2e`（写）、`ops-engineer`（执行体）、PM（接受报告并关 workflow） |
-| **review 运行目录（review report + evidence）** | `{REVIEW_DIR}/<date>-codebase-<level>-<round>/README.md`（codebase audit，含 `tests` focus 的 test-audit 变体）与 `{REVIEW_DIR}/<date>-pr<N>/report.md` + `stage<N>-<slug>.md`（PR / branch / diff review）；默认 `{HARNESS_DIR}/reviews/`，gitignored | `mstar-audit`（`mstar audit report` 写）、`code-reviewer`（执行体）、`mstar review report-path`（解析） |
-| **legacy project register (retired)** | legacy `projects/<id>/residuals.json` (gitignored; migration history; no reader or writer in the current 6.0 build; use the published prior release line bridge in `docs/migration-6.0.md` before upgrading) | No live author; open findings use repository collaboration issues (`local`/`mirror` `collaboration.db`, `remote` bound provider) |
+| **Review bundle (raw reports)** | `{SDD_DIR}/review/`（gitignored；plan 开发期评审原始报告与证据） | `mstar-sdd`, `mstar-audit`, primary `pm` |
+| **Plan workspace** | `{SDD_DIR}/`（gitignored；briefs、task reports、可选单测日志、diffs、`progress.md`、`review/`、独立 plan 原型 `prototypes/`；**禁放** Goal/Verification 截图与观测报告） | `mstar-sdd`, `mstar-prepare` |
+| **Verification evidence（`{HARNESS_DIR}/evidence/`）** | `{HARNESS_DIR}/evidence/<run-id>/`（`--plan` 与 `<run-id>` 不同时 `{HARNESS_DIR}/evidence/<run-id>/<plan-id>/`；gitignored）：observations、captures、packets、reports、manifest 与 `digest.md` | `mstar-verification`（`mstar verify init/packet/record/status --run <id>`） |
+| **Run ledger 与合并锁** | `{RUNS_DIR}/<run-id>/{ledger.json,ledger.md,merge.lock}`（默认 `{HARNESS_DIR}/runs/<run-id>/`；gitignored；`ledger.json` 为 SSOT，`ledger.md` 同步渲染，`merge.lock` 为短时 O_EXCL 锁） | `mstar run init/track/land/archive`（写）、`mstar run status` / `mstar status snapshot`（读） |
+| **Run assignments** | `{RUNS_DIR}/<run-id>/assignments/`（run 身份写家；另两种身份写家为 `{SDD_DIR}/assignments/` 与 `{ITERATION_DIR}/<id>/assignments/`；`{HARNESS_DIR}/assignments/` 只读） | Assignment 派发方（`resolveAssignmentDir`） |
+| **review 运行目录（review report + evidence）** | `{REVIEW_DIR}/<date>-codebase-<level>-<round>/README.md` 与 `{REVIEW_DIR}/<date>-pr<N>/report.md` + `stage<N>-<slug>.md`（默认 `{HARNESS_DIR}/reviews/`，gitignored） | `mstar-audit`（`mstar audit report` 写）、`code-reviewer`、`mstar review report-path` |
 | **local dated notes（`{NOTES_DIR}`）** | `{NOTES_DIR}/YYYY-MM-DD/<slug>.md` 及 Anchor Bundle `{NOTES_DIR}/YYYY-MM-DD/<slug>/{goal-contract.md, prototypes/}`（默认 `{HARNESS_DIR}/notes/`；`.mstarc` `notes_dir` 权威；gitignored、create-only、无 DB/gate） | `mstar-conventions`、`orche`、`mstar-prepare`、`prototyper`、`mstar-artifacts` |
-| **Iteration package** | `{ITERATION_DIR}/<iteration-id>/` (gitignored; early `prototypes/`, autonomous `direction-lock.md`, then formal `delivery-compass.md`, `guides/`, `specs/`, optional `README.md`) | `mstar-iteration` (read/write); `mstar-knowledge` consumes eligible material at close |
-| **Iteration prototype** | `{ITERATION_DIR}/<iteration-id>/prototypes/` (gitignored; retained design preview/revisions, feedback and confirmation or autonomous disposition; HTML interactive, HTML/Markdown/JSON autonomous) | `mstar-iteration` Phase 1 §1.2.5; design context whose confirmed revision is the acceptance baseline for visual and behavioral criteria, linked with existing `iteration_refs`, not specs or runnable acceptance evidence |
-| **迭代 README（散文）** | `.mstar/iterations/README.md`（gitignored；可选导览散文，**不是**登记索引 — 见下） | `mstar-iteration`（散文指向；**不再**维护「一行 = 一次迭代」） |
-| **planboard（本地指针板）** | `{HARNESS_DIR}/planboard.md`（gitignored，随 `{HARNESS_DIR}` 整体忽略；本地于 control checkout，不镜像、不发 provider；只存指针与一条 `review_after`） | `mstar-iteration`（Phase 1 §1.1 读与清理、Phase 3 §3.3 收口清理）；漂移报告 `mstar iteration planboard` |
-| **execution store** | `.mstar/store.db`（进程/control harness 根；gitignored；`execution_*` 路由/plan/lease/session/冻结输入权威；**不**持有 document identity / path / kind / content 注册） | 公共 workflow/plan 动词；读取 `mstar status validate` / `mstar plan status` |
-| **repository issue / milestone / Linear binding** | local/mirror：collaboration 存储（`mstar harness paths` 的 `dbPath`；user-level、gitignored；repository-scoped issues / `milestones` / 0..1 `repository_binding` 权威）。remote：singleton bound provider project（本地 lane 仅 cache/observation） | `mstar issue …` / `mstar milestone …` / `mstar store collaboration bind|show` |
-| **规格** | `{SPECS_DIR}/`（默认 `.agents/specs/`；解析 `.mstarc` `specs_dir` 权威 → `.agents/specs` → `docs/specs` → 根 `specs`，见 `mstar-conventions`） | `mstar-artifacts` |
-| **ADR** | `{ADR_DIR}/{bucket}/{class}/yyyy-mm-dd-topic.md`（默认 `.agents/adr/`；解析 `.mstarc` `adr_dir` 权威 → `.agents/adr` → `docs/adr`；命名与生命周期 → `mstar-doc-corpus/references/adr.md`） | `mstar-doc-corpus`（记录形状 / 生命周期） |
+| **Skill drafts** | `{NOTES_DIR}/<date>/skill-drafts/<slug>/`（gitignored 草稿；promote 目标默认 `<project>/.agents/skills/<name>/`） | `mstar-skill-authoring`（`mstar skill-draft generate/promote`） |
+| **Iteration package 与原型** | `{ITERATION_DIR}/<iteration-id>/`（`prototypes/`、`direction-lock.md`、`delivery-compass.md`、`guides/`、`specs/`、可选散文 `README.md`；均 gitignored） | `mstar-iteration`（读写）；`mstar-knowledge` 在收口消费合格材料 |
+| **planboard（本地指针板）** | `{HARNESS_DIR}/planboard.md`（gitignored；本地于 control checkout，不镜像、不发 provider；三层记忆的短期层） | `mstar planboard show`（读与漂移检查）/ `add` / `done` / `prune`；指针语义见 `mstar-collaboration` |
+| **repository issue / milestone / GitHub/Linear binding** | local/mirror：user-level `~/.mstar/repos/<host>/<owner>/<repo>/collaboration.db`（gitignored，不在 `{HARNESS_DIR}` 内；issues / `milestones` / `repository_binding` 权威）。remote：bound provider project（本地仅 observation cache） | `mstar issue …` / `mstar milestone …` / `mstar issue-sync …` / `mstar store collaboration bind|show` |
+| **规格** | `{SPECS_DIR}/`（默认 `.agents/specs/`；解析 `.mstarc` `specs_dir` 权威 → `.agents/specs` → `docs/specs` → 根 `specs`） | `mstar-artifacts` |
+| **ADR** | `{ADR_DIR}/{bucket}/{class}/yyyy-mm-dd-topic.md`（默认 `.agents/adr/`；命名与生命周期 → `mstar-doc-corpus/references/adr.md`） | `mstar-doc-corpus`（记录形状 / 生命周期） |
 | **harness AGENTS** | `.agents/AGENTS.md`（tracked；`.mstar/` 整体被忽略，其中的规则文件无法共享） | `mstar harness init` 写；PM 维护 |
-| **archived knowledge** | `.mstar/archived/knowledge/`（保留原 `{KNOWLEDGE_DIR}` 相对路径） | `mstar-iteration` §1.6 corpus hygiene、`mstar-artifacts` |
-| **archived specs** | `.mstar/archived/specs/`（保留原 `{SPECS_DIR}` 相对路径） | `mstar-iteration` §1.6 corpus hygiene、`mstar-artifacts` |
+| **archived corpus** | `.mstar/archived/knowledge/` 与 `.mstar/archived/specs/`（保留原 `{KNOWLEDGE_DIR}` / `{SPECS_DIR}` 相对路径；gitignored） | `mstar-iteration` corpus hygiene、`mstar-artifacts` |
 
-**没有登记面**：`{ITERATION_DIR}/README.md` 的迭代行、`<iteration-id>/README.md` 的 Documents 表、`{SPECS_DIR}` / `{KNOWLEDGE_DIR}` README 的登记表与 `{PLAN_DIR}` 目录索引都不是有待维护的登记面。「某文档是什么类型、什么生命周期」由 tracked 文件的路径与 frontmatter 决定——`listDocuments` / `getDocument` 直接发现。上表顺带命名的 README 保留为**散文**（导览、`Promoted to:` 标注），没有「必须新增/维护一行」的义务。权威表述 → `mstar-conventions` SKILL.md § Markdown 索引退役；本表只声明落盘位置。
+**没有登记面**：`{ITERATION_DIR}/README.md` 的迭代行、`<iteration-id>/README.md` 的 Documents 表、`{SPECS_DIR}` / `{KNOWLEDGE_DIR}` README 的登记表与 `{PLAN_DIR}` 目录索引都不是登记面。文档类型与生命周期由 tracked 文件的路径与 frontmatter 决定——`listDocuments` / `getDocument` 直接发现。README 只保留为**散文**（导览、`Promoted to:` 标注），无新增或维护一行登记的义务。权威表述 → `mstar-conventions` SKILL.md § Markdown 索引退役。
 
 ## 仓库根目录（`<repo-root>/`，与 `.git/` 同级）
 

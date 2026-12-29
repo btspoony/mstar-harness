@@ -8,13 +8,13 @@ Use this reference for detailed dispatch mechanics and Assignment authoring. The
 - Each independent Assignment needs one matching host invoke: counting, dispatch-turn ordering, batch-readiness and the paste-only failure → **`mstar-host`** § `1. Delegation & Role Binding`.
 - **Same-repo writable parallel tracks**: tool concurrency and worktree isolation are **separate gates**. Before implement invokes, complete **`mstar-branch-worktree`** → **`mstar-branch-worktree/references/parallel-writable-pre-dispatch.md`**.
 - **Scope and stopping are explicit**: apply `mstar-harness-core` § 定向执行与验证边界. Give each leaf one result, owned paths/symbols, relevant inputs, named checks/selectors, and an evidence-based stopping condition. Reuse unaffected evidence; do not inject a suite merely because the repo exposes it. Independent ready assignments run concurrently after their dependency/isolation checks.
-- **Delegation decision**: evaluate lead vs child via `decideDelegation` (`packages/engine/src/domains/workflow/review-selection.ts`). Optional Assignment front matter carries the decision (`delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`); `mstar roles dispatch` checks it and returns `delegation`. Contract → `skills/pm/SKILL.md` § Delegation record contract.
-- **Review rounds are quantitative, not adjectival**: a read-only review dispatch declares `budget` (expansion cap) and `return_shape`, so the seat stops when its assigned questions are answered or the cap is reached, returns its verdict plus a truncated-coverage declaration, and never expands until a human steers. Defaults, truncation marker, and `Unconfirmed` → `mstar-harness-core` § 定向执行与验证边界. Severity bar → `mstar-artifacts/references/status-and-residuals.md`.
+- **Delegation decision**: evaluate lead vs child via `decideDelegation` (`packages/engine/src/domains/run/review-selection.ts`). Optional Assignment front matter carries the decision (`delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`); `mstar roles dispatch` checks it and returns `delegation`. Contract → `skills/pm/SKILL.md` § Delegation record contract.
+- **Review rounds are quantitative, not adjectival**: a read-only review dispatch declares `budget` (expansion cap) and `return_shape`, so the seat stops when its assigned questions are answered or the cap is reached, returns its verdict plus a truncated-coverage declaration, and never expands until a human steers. Defaults, truncation marker, and `Unconfirmed` → `mstar-harness-core` § 定向执行与验证边界. Severity bar → `mstar-artifacts/references/severity-and-findings.md`.
 - **Run limits and recovery are explicit:** `capped` / `timed_out` / `interrupted` outcomes, checkpoint/resume, inherited run origin and unsupported disclosure follow **`mstar-harness-core/references/run-outcome.md`** § Per-limit facts; `task_budget` is presence-only capacity, never elapsed/remaining measurement.
 - **Skill preset activation is PM-owned**: each role's preset menu lives in its `Skill Preset (PM-Activated)` section (`mstar-roles/references/<role>.md`), not self-loaded defaults; the omission / `none` / default-`standard` decision → **`mstar-roles`** § Load Order.
 - **Dispatched startup consumes a materialized Assignment file**: write the Assignment as a normalized Markdown file at an absolute path using this schema before dispatch. `mstar roles direct --assignment <absolute file>` reads only that file; inline Assignment text alone is not a selector input, and no stdin, `--assignment-text` or second format is accepted. Materialize it at an absolute path first — inline-only delivery cannot start a seat.
 - **One primary coordinator:** pm never runs as a subagent or as another per-row PM session (`skills/pm/SKILL.md` § Primary coordinator authority).
-- **Plan/task scope travels with Assignment:** absolute `plan_path`, `plan_id`, and `sdd_dir` are inherited; the control harness root is derived from Git (`readMainWorktree`). Children do not select/prepare rows, mutate workflow/root/shared projections or clear a delivery merge exclusion.
+- **Plan/task scope travels with Assignment:** absolute `plan_path`, `plan_id`, and `sdd_dir` are inherited; the control harness root is derived from Git (`readMainWorktree`). Children do not update run ledger tracks, mutate shared run projections or clear a `merge.lock` exclusion.
 - **No state authority travels with an Assignment:** session paths/references, CAS tokens and operation IDs stay with the primary coordinator. These are checked context, not bearer credentials, and never authorize a leaf. A leaf receiving them stops and reports the mismatch. Leaf Assignments are task instructions, not sealed plan admission records.
 
 The coordinator keeps operation intent and receipt in its primary session. Public actions derive ordinary prerequisites where safe; genuine scope/authorization conflicts name the missing facts without discarding applied components or blocking independent ready work.
@@ -47,7 +47,7 @@ The **`**You are a leaf executor. You MUST NOT:**`** section opens with a positi
 
 An Assignment is **one document with two parts**: a `---`-fenced **YAML front matter** block carrying only machine-read fields (lead with the 6–8 minimal-intent keys; the full 30-key schema in § Full Assignment schema is reference material, not the routine framing), and a Markdown body opening with IDENTITY → GUARD followed by narrative sections (`## Task`, `## Scope`, `## Inputs`, `## Deliverables`, `## Acceptance Criteria`, `## Evidence Required`, `## Constraints`, `## Effort`). Front matter is the **only** field contract — each key is snake_case.
 
-**Hand-off form.** Name the document with an `Assignment file: <absolute path>` line under an accepted assignment home (`<base>/<identity>/assignments` of the sdd / iteration / workflow base), or pass the front-matter document inline. The flat `{HARNESS_DIR}/assignments` home is read-only (accepted when reading, never a PM write target). With no control harness root, a pointer cannot resolve; keep the front-matter document itself.
+**Hand-off form.** Name the document with an `Assignment file: <absolute path>` line under an accepted assignment home (`<base>/<identity>/assignments` of the sdd / iteration / run base), or pass the front-matter document inline. The flat `{HARNESS_DIR}/assignments` home is read-only (accepted when reading, never a PM write target). With no control harness root, a pointer cannot resolve; keep the front-matter document itself.
 For dispatched startup, materialize the front-matter document at an absolute path (e.g. `$TMPDIR/mstar-assignments/<id>.md`) and either (a) dispatch it through the active host delegation channel so the seat runs `mstar roles direct --assignment <absolute file>`, or (b) without a delegation channel, assume the named leaf role directly for a bounded review or implementation unit.
 Path (b) carries no lifecycle authority: PM Acceptance and any independent seat still follow Strict Review-Once when required — a PR-bot repository has zero local static seats after writing, and only a no-bot/offline repository may select one optional unified `code-reviewer`. Selector output is closure metadata only; never hand off inline-only text as a selector input.
 
@@ -55,7 +55,7 @@ Path (b) carries no lifecycle authority: PM Acceptance and any independent seat 
 
 ### Minimal-intent front matter (typical dispatch: 6–8 keys)
 
-Omit `delegation` for defaults: `mstar roles dispatch` derives `allowed` only for `execute_as: mgr` with caller `orche` / `pm+orche`, and `forbidden` for the other 12 leaf roles; `orche` / `pm` are never legal `execute_as` values. Write narrative in Markdown body, never front matter.
+Omit `delegation` for defaults: `mstar roles dispatch` derives `allowed` only for `execute_as: mgr` with caller `orche` / `pm+orche`, and `forbidden` for all 10 canonical leaf roles; `orche` / `pm` are never legal `execute_as` values. Write narrative in Markdown body, never front matter.
 
 ```markdown
 ---
@@ -116,7 +116,7 @@ Authoritative schema: `packages/engine/src/kernel/document-schema.ts` (`ASSIGNME
 | | `budget`, `return_shape` | Required on review / audit rounds (`code-reviewer` or `task_category` starting with `audit`). Presence-only; empty or `N/A` fails. Cap may only tighten `mstar-harness-core` § 定向执行与验证边界. |
 | | `working_branch`, `branch_policy` | Exactly one required for writable assignments (never both). `working_branch` accepts `<existing>`, `create <new> from <base>`, or a flat string list for parallel tracks; `branch_policy` is `direct on <branch> — <reason>`. |
 | | `control_write_paths` | List of concrete Git-ignored paths inside the control root (no globs). Required when `write_domain: control`. |
-| Derived default (1) | `delegation` | Optional non-blank scalar. Default from `mstar roles dispatch`: `allowed` only for `execute_as: mgr` with caller `orche` / `pm+orche`, `forbidden` for the other 12 leaf roles; `orche` / `pm` are never legal `execute_as` values. Output-only: `acceptance_gate: pm-acceptance`, `findings_cleanup: allow-residual`, `who_runs_this_turn: <execute_as>`. |
+| Derived default (1) | `delegation` | Optional non-blank scalar. Default from `mstar roles dispatch`: `allowed` only for `execute_as: mgr` with caller `orche` / `pm+orche`, `forbidden` for all 10 canonical leaf roles; `orche` / `pm` are never legal `execute_as` values. Output-only: `acceptance_gate: pm-acceptance`, `findings_cleanup: allow-residual`, `who_runs_this_turn: <execute_as>`. |
 | Active optional (17) | `delegation_reasons` (list), `delegation_reason`, `delegation_isolated`, `delegation_unit` | Checked delegation decision facts (`skills/pm/SKILL.md` § Delegation record contract). |
 | | `execution_mode`, `sdd_dir`, `skill_presets` | `execution_mode` (`sdd` / `inline` / `N/A`), absolute `sdd_dir`, PM-activated `skill_presets` (`standard` / list / `none`). |
 | | `review_package_path`, `review_report_path` | Concrete read-only diff path and L2 task review path (`<abs SDD dir>/task-N-review.md`). |
@@ -137,20 +137,20 @@ State a claim only as strongly as the evidence in hand:
 
 ## L1 path fields (iteration Phase 2, delivery checkout recorded; waiver does not relax it)
 
-When iteration **L1** is active (the delivery worktree is recorded in the workflow snapshot `delivery_worktree_path`; worktree mode is **not** waived):
+When iteration **L1** is active (delivery checkout recorded in the run coordination note and tracks in run ledger `ledger.json`; worktree mode **not** waived):
 
 | Field | Must be |
 |-------|---------|
-| **`worktree_path`** | Absolute feature checkout from row metadata `worktree_path`; product/source edits only, distinct from main/control and delivery worktree for a `work`-domain Assignment — a `control`-domain Assignment names the control root itself |
+| **`worktree_path`** | Absolute feature checkout from ledger `tracks[].worktree`; product/source edits only, distinct from main/control and delivery worktree for a `work`-domain Assignment — a `control`-domain Assignment names the control root itself |
 | **`write_domain`** | `control` \| `work` (absent = `work`); `control` requires `worktree_path` = control root and the branch that checkout currently has checked out (any of the three branch forms), writes only gitignored control-root process targets, and skips default-branch protection; unverifiable control root refuses |
 | **`control_write_paths`** | Required on `write_domain: control`: actual process targets written (absolute, or resolved against `worktree_path`); each must be Git-ignored and inside the control root (tracked targets refused; trailing `/` declares a directory, else checked under BOTH file and directory rules) |
 | **`main_worktree_branch`** | Recorded residency branch from the main plan header, passed unchanged — main worktree's attached branch must equal it |
 | **`plan_path`** | Absolute under control harness (not relative from feature cwd) |
-| **`sdd_dir`** | Absolute under control harness; run `mstar sdd workspace <plan-id>` with `MSTAR_CONTROL_ROOT=<main-repo-root>` when cwd is the feature tree |
+| **`sdd_dir`** | Absolute under control harness (derived from control root and plan id; never resolved from the feature worktree's ignored `.mstar/`) |
 
-The control harness root (`<main-repo-root>/{HARNESS_DIR}`) is derived from Git (`readMainWorktree`) and the bound SDD destination contract lives at `<SDD dir>/context.json` (`controlHarnessRoot` / `featureCwd` / `workingBranch` / `planFile` / `sddDir`, all absolute); neither is an Assignment front matter key.
+The control harness root (`<main-repo-root>/{HARNESS_DIR}`) is derived from Git (`readMainWorktree`) and passed via absolute Assignment `plan_path` / `sdd_dir` / `worktree_path` paths; no separate launcher context file is required.
 
-Every implementer/reviewer handoff cites these absolute destinations; native hosted subagents observe pwd/branch first and write only to the declared destinations (`mstar-sdd` prompt templates). CLI-launchable children start via `mstar sdd exec --context <context.json> --task <n> --operation <operation-id> -- <argv...>`. The context/launcher binds starting cwd and validated destinations — it does NOT block a later deliberate `chdir`, absolute-path write, or host-native edit tool (`apply_patch`).
+Every implementer/reviewer handoff cites these absolute destinations; children start in assigned `worktree_path` (verified via `git rev-parse --show-toplevel` and branch check), resolve SDD/plan files via absolute control-root paths, and write only to declared destinations (`mstar-sdd` skill prompts). Assignment paths bind starting scope — they do not sandbox away later deliberate `chdir` or host edit tools.
 
 Do **not** waive worktree because default-gitignored `plans/` are missing under the feature checkout — see `mstar-branch-worktree` 「Harness path SSOT under default gitignore」.
 

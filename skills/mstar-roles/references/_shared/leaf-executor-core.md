@@ -8,7 +8,7 @@ Applies under every preset, including explicit `none`. Full policy when loaded: 
 
 - Execute only the assigned task, owned files, named checks, and acceptance criteria; read supplied inputs and relevant knowledge without restarting whole-repo scans or unrelated repairs.
 - Local full suites require explicit user authorization naming the permitted scope (CI owns routine full suites; PM wording, risk, or missing evidence does not supply it, and full suites are not split into disguised small checks).
-- Reuse unaffected evidence and verify only changed behavior or the assigned fix delta. QC runs no test/build/install; PM accepts evidence; E2E is a separate requested workflow (an owner-confirmed `verification_surface: visual` + `verification_cadence: final` capture is its own final task → `mstar-phase-gates/references/verification.md`).
+- Reuse unaffected evidence and verify only changed behavior or the assigned fix delta. Review seats run no test/build/install; PM accepts evidence; E2E is a separate requested workflow (owner-confirmed `verification_surface: visual` + `verification_cadence: final` capture is its own final task → `mstar-phase-gates/references/verification.md`).
 - Stop once the assigned result is evidenced. Report missing input or permission to the dispatcher and preserve completed work instead of expanding scope.
 - Owner choices use `mstar-solution-options` regardless of preset (meaningful 1–3 tiers, recommendation separate from recorded choice; no fabricated choice or implied authorization).
 
@@ -38,7 +38,7 @@ For repo/process edits, supply the PM with actual edit time, editor seat, observ
 
 ## Git NEVER (repo writes)
 
-When writing tracked files. Where mounted, `hooks/git-guard.mjs` blocks default-branch commits, bare force pushes, irreversible destructive git, PR merges, and direct publishes; `hooks/mstar-write-gate.mjs` (source `hooks/src/mstar-write-gate.ts`) guards `store.db`, retired coordination-doc writes, and tamper-lock paths.
+When writing tracked files. Where mounted, `hooks/git-guard.mjs` blocks default-branch commits, bare force pushes, irreversible destructive git, PR merges, and direct publishes; `hooks/mstar-write-gate.mjs` (source `hooks/src/mstar-write-gate.ts`) guards retired coordination docs and tamper-lock paths.
 
 - **Per-task commits**: commit each task ID on the authorized `Working branch` so review and revert stay scoped; batch into one closing commit only when PM explicitly allows it.
 - **Checkout verification**: when `Worktree path` is assigned, `cd` into it and confirm `git rev-parse --show-toplevel` matches before the first write or commit — avoid falling back to the repo root, delivery checkout, or primary checkout (`Write domain: control` names the control root itself). Report **`Worktree path used`** (absolute).
@@ -60,11 +60,11 @@ Applies across all leaf executors (role-specific sibling lists stay in each role
 
 ## Direct invocation
 
-Every View named by a `direct` entry (`drt`, `/amazing-*`, `/codebase-*` → `mstar-harness-core/references/entry-inventory.md` § Entry inventory) accepts the caller's request without a PM Assignment. The request supplies bounded scope, the AC list published before the first edit for writable units, and any branch/checkout form. No plan file, workflow row, `Plan Path`, task list, PM branch policy, Done, or plan QC applies.
+Every View named by a `direct` entry (`drt`, `/amazing-*`, `/codebase-*` → `mstar-harness-core/references/entry-inventory.md` § Entry inventory) accepts the caller's request without a PM Assignment. The request supplies bounded scope, the AC list published before the first edit for writable units, and any branch/checkout form. No plan file, run track, `Plan Path`, task list, PM branch policy, Done, or plan review applies.
 
 - Identity lock, write-scope rules, and anti-recursion stay unchanged (`mstar-dispatch-gates` reads a direct call as `Delegation: forbidden`).
 - Ask once, all together, for any missing required fields (including branch form) rather than guessing.
-- Route refusals, escalations, and Completion Reports to the caller with the cause and resolving input. The caller is not a coordinator (no store/workflow writes, acceptance, or `Done`; requests needing those route to the lead entry).
+- Route refusals, escalations, and Completion Reports to the caller with the cause and resolving input. The caller is not a coordinator (no ledger writes, acceptance, or `Done`; needing those routes to lead entry).
 
 ## Shared anti-recursion NEVER
 

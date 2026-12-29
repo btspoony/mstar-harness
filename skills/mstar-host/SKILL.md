@@ -39,21 +39,21 @@ Inspect live schemas before acting; full rules → **`references/capability-prot
 
 1. **Delegation & Role Binding:** Envelope-first invokes (`execute_as` role field or built-in + C5b prompt binding with materialized Assignment file); `1 Assignment ⇒ 1 invoke`; batch `N >= 2` ready seats; prefer live native invoke tool, else external carrier, else `Blocked` (unless explicitly overridden this turn); in-engine anti-recursion on `dsh`/`opencode-v2`/`omp` (`omp` caller from `ctx.agent`). Disclosure → `references/run-origin-disclosure.md`.
 2. **Clarify:** Use structured multi-choice tool when exposed, else concise Markdown; plan approval uses native exit/resolve control.
-3. **Plan & `/goal` Projections:** Never invoke host Todo tools; track in `{HARNESS_DIR}/store.db`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md`. Bind `/goal` (except `dsh`) to full lifecycle. Plan mode → `references/plan-mode-bridge.md`.
+3. **Plan & `/goal` Projections:** Never invoke host Todo tools. Execution state is `{RUNS_DIR}/<run-id>/ledger.json` via `mstar run`; short-term pointers use `mstar planboard`; authored plans live in `{PLAN_DIR}`. Bind `/goal` (except `dsh`) to full lifecycle. Plan mode → `references/plan-mode-bridge.md`.
 4. **Host Hooks:** Four frozen anchors (`direction-lock`, `phase-1-lock`, `phase-2-entry`, `rescheduling-trigger`); call only when exposed, else no-op. Keep capability wording outside `mstar-host`.
 5. **Skill Root, Runtime & Install:** Resolve via skill name or `mstar host skill-root --host <id> --skill <name>` (`resolveSkillRoot`); Node entrypoints require `engines.node` + `node:sqlite`; MCP via `npx @mstar-harness/cli mcp`; health via `mstar-harness doctor --target <host>`.
 
 ## Decision Rules
 
-Conflict precedence → `mstar-harness-core` § 信息源优先级. Never edit host configs, plugin manifests, lockfiles, or user credentials without consent. Process/dispatch/SDD/QC/isolation rules stay in their owning skills.
+Conflict precedence → `mstar-harness-core` § 信息源优先级. Never edit host configs, manifests or credentials without consent. Process/dispatch/SDD/isolation stay in their owning skills.
 
 ## Workflow
 
-Read `mstar-harness-core` → detect host (`mstar host detect`) → follow `mstar-harness-core/references/entry-contract.md` Boot → apply the 5 protocol slots (`references/capability-protocol.md`) → open active `references/hosts/<host>.md` (and `references/plan-mode-bridge.md` in Plan mode) → close with verified evidence.
+Read `mstar-harness-core` → detect host (`mstar host detect`) → follow `mstar-harness-core/references/entry-contract.md` Boot → apply `references/capability-protocol.md` → open active `references/hosts/<host>.md` (plus `references/plan-mode-bridge.md` in Plan mode) → close with verified evidence.
 
 ## Evidence
 
-`mstar host detect --signals <comma-list>` prints `host: <id>`, active host reference matches live tools, skill lookups use `mstar host skill-root` when needed, and every delegated seat has a real invoke matching `execute_as`.
+`mstar host detect --signals <comma-list>` prints `host: <id>`, the active reference matches live tools, skill lookups use `mstar host skill-root` when needed, and every delegated seat has a real invoke matching `execute_as`.
 
 ## References
 
@@ -62,4 +62,4 @@ Read `mstar-harness-core` → detect host (`mstar host detect`) → follow `msta
 | Per-host entry, invoke traps, hooks, runtime exceptions, headless checks | Active `references/hosts/<host>.md` |
 | Local hook enforcement vs cloud/hook-less CI backstops | `references/enforcement-matrix.md` |
 | Per-host run-origin, elapsed, remaining capacity, and resume support | `references/run-origin-disclosure.md` |
-| Operating in any host Plan mode (`EnterPlanMode`, `CreatePlan`, `/plan`, `--mode plan`, `SwitchMode`), including `mstar-iteration` Phase 1 | `references/plan-mode-bridge.md` |
+| Host Plan mode (`EnterPlanMode`, `CreatePlan`, `/plan`, `--mode plan`, `SwitchMode`), including `mstar-iteration` Phase 1 | `references/plan-mode-bridge.md` |

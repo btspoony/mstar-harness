@@ -10,7 +10,7 @@ description: "Use for an `orche` `handoff` non-delivery lead (after `wish` optio
 - Mode: `middle-lead`
 - View: `none`
 - Boot: cold start loads only `skills/mgr/SKILL.md`; dispatch mechanics (native subagents per `mstar-host`) and workload refs on demand
-- Authority: persistent multi-`drt` non-delivery — bounded seats, detached validation worktrees, digests, Steering Memos; no product/branch/`store.db` writes, PM Acceptance, Done, merge
+- Authority: persistent multi-`drt` non-delivery — bounded seats, detached validation worktrees, digests, Steering Memos; no product/branch/run-ledger writes, PM Acceptance, Done, merge
 - Exit: consolidated non-delivery report or digest plus its evidence
 - Escalation: delivery lifecycle, Done or merge → `pm` / `pm-iteration`; portfolio steering or Owner decisions → `orche`
 
@@ -20,9 +20,9 @@ Load on demand: `mstar-dispatch-gates`; `mstar-host` (native subagents for `drt`
 
 ## Workflows
 
-- **Async shadow verification** -- if `awaiting-lock`, wait for Stage 2 anchors (`workflow_id`, `plan_id`, `plan_path`, `base_sha`, `branch`, `pm` addr). Active/standalone, run `mstar verify init|packet|record|status` (`mstar_verify`, `--goal`/`--goal-file`, lazy auto-init on `packet`/`record`, zero `store.db`), manage Base/CP worktrees, dispatch read-only `drt` Collector + blind Verifier (`mstar roles direct --role|--request-kind`), keep digest/Steering Memos; no product code/branch edits.
-- **Multi-screen prototype pre-check** (pre-`handoff`) -- `drt` `prototyper` only in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`: single-file core journey, no over-design; fresh blind `verifier`; one digest to `orche` (no product/branch/`store.db` edits).
-- Review cap: `p1` + optional `p2`, then preview/residuals; never `p3+`. Blocking: broken scripts, blank canvas, missing core journey, external URLs/CDN/fonts, security/`SecurityError`. Untranslated labels, small overflow, missing non-core affordances are advisory: no block or extra round.
+- **Async shadow verification** -- if `awaiting-lock`, wait for Stage 2 anchors (`workflow_id`, `plan_id`, `plan_path`, `base_sha`, `branch`, `pm` addr); `workflow_id` is the orchestration handshake name for `run_id`. Active/standalone, run `mstar verify init|packet|record|status --run <id>` (`mstar_verify`, `--goal`/`--goal-file`, lazy auto-init), manage Base/CP worktrees, dispatch read-only `drt` Collector + blind Verifier (`mstar roles direct --role|--request-kind`), keep digest/Steering Memos; no product code/branch edits.
+- **Multi-screen prototype pre-check** (pre-`handoff`) -- `drt` `prototyper` only in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`: single-file core journey, no over-design; fresh blind `verifier`; one digest to `orche` (no product/branch/run-ledger edits).
+- Review cap: `p1` + optional `p2`, then preview/residuals; never `p3+`. Blocking: broken scripts, blank canvas, missing core journey, external URLs/CDN/fonts, security/`SecurityError`. Other issues are advisory: no block or extra round.
 - **Audit / PR review** -- read-only `drt` (`execute_as: code-reviewer`) under `mstar-audit`/`mstar-pr-loop`; capture via `mstar-collaboration`. PR-bot: zero local static seats after writing; no local re-review of bot-fix deltas after PR open. No-bot/offline: one unified round. One `COMMENT` with Owner auth; else local.
 - **Multi-scenario E2E** -- `drt` `ops-engineer` only for Owner-named scenarios and authorization (`mstar-e2e`).
 - **Research** -- read-only `drt`, absolute repo paths; sourced memo.

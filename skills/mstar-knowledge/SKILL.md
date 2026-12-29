@@ -17,7 +17,7 @@ One artifact family (`{KNOWLEDGE_DIR}` + `<repo-root>/CONCEPTS.md`), one shape (
 
 ## Decision Rules
 
-- **Capture trigger / skip**: run after development plan `Done`, non-trivial solutions, or major bug fixes; skip when self-check ≤2 Yes, Q5 high overlap (update the existing doc), mechanical work, or unverified problems. Skipping still records a reasoned `skipped` in `## Review Gate Summary` (standalone also `delivery.compound`). Details → **`references/capture-and-maintain-entries.md`**.
+- **Capture trigger / skip**: run after development plan `Done`, non-trivial solutions, or major bug fixes; skip when self-check ≤2 Yes, Q5 high overlap (update the existing doc), mechanical work, or unverified problems. Skipping still records a reasoned `skipped` in `## Review Gate Summary` (standalone also `{RUNS_DIR}/<run-id>/ledger.md`). Details → **`references/capture-and-maintain-entries.md`**.
 - **Maintain triggers**: Capture Phase 7 flag, scheduled maintenance, domain refactor, explicit user request, or project-knowledge bootstrap. A full Maintain audit (inventory → five outcomes → document-placement check) runs only from those entries; mid-plan overlap only updates the existing doc.
 - **Evidence over opinion.** Signals are inputs, not a scorecard. Use engineering judgment.
 - **Prefer no-write Keep.** Do not update a doc just to leave a review breadcrumb.
@@ -43,7 +43,7 @@ One artifact family (`{KNOWLEDGE_DIR}` + `<repo-root>/CONCEPTS.md`), one shape (
 
 ## Workflow
 
-**Capture**（详情 → **`references/capture-workflow.md`**）: 自检门禁 Q1–Q8 → Bug / Knowledge 轨与 Full / Lightweight 模式 → Phase 1–7 Gather → Overlap → Write → Discoverability → CONCEPTS.md → Placement（`{KNOWLEDGE_DIR}/<category>/<slug>.md`，无登记步骤）→ Refresh trigger。知识文档属 Git 通道，不属 execution store；迭代随 layer ref，独立 plan 在 PR 前记 `delivery.compound`。Owner feedback 走 Lightweight mode（`references/capture-and-maintain-entries.md`）。
+**Capture**（详情 → **`references/capture-workflow.md`**）: 自检门禁 Q1–Q8 → Bug / Knowledge 轨与 Full / Lightweight 模式 → Phase 1–7 Gather → Overlap → Write → Discoverability → CONCEPTS.md → Placement（`{KNOWLEDGE_DIR}/<category>/<slug>.md`，无登记步骤）→ Refresh trigger。知识文档属 Git 通道；迭代随 layer ref，独立 plan 在 PR 前把 disposition 写入 `{RUNS_DIR}/<run-id>/ledger.md`。Owner feedback 走 Lightweight mode（`references/capture-and-maintain-entries.md`）。
 
 **Maintain**（仅从其 triggers 进入）: audit existing `{KNOWLEDGE_DIR}` documents against the current codebase until trustworthy; outcomes `Keep` / `Update` / `Consolidate` / `Replace` / `Delete`, the future-decision-value criterion, scope selection and Phase 1–6 procedure → **`references/maintain-classification.md`** 与 **`references/maintain-workflow.md`**；bootstrap mode → **`references/project-knowledge-bootstrap.md`**；CONCEPTS admission → **`references/concepts-vocabulary.md`**。
 
@@ -67,4 +67,4 @@ One artifact family (`{KNOWLEDGE_DIR}` + `<repo-root>/CONCEPTS.md`), one shape (
 | CONCEPTS.md 准入规则 | `references/concepts-vocabulary.md` |
 | Maintain Phase 1–6 详细步骤 / 分类与决策价值标准 / 项目知识 bootstrap | `references/maintain-workflow.md` / `references/maintain-classification.md` / `references/project-knowledge-bootstrap.md` |
 | 路径发现链与路径符号 | `mstar-conventions/references/path-resolution.md` / `mstar-conventions/references/artifact-storage-paths.md` |
-| execution 行 / store 边界 | `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` |
+| run ledger / archive 边界 | `mstar-harness-core/references/run-outcome.md` |

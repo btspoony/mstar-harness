@@ -218,7 +218,7 @@ describe("orche opt-in Owner-delegated PR Merge Sign-Off contract", () => {
     expect(wishHandoff).toContain("pr_merge_signoff_delegated: owner-opted-in");
     expect(wishHandoff).toMatch(/\bexact PR\b[^\n]*\bhead SHA\b/i);
     expect(wishHandoff).toMatch(/\bmstar pr merge-gate\b/);
-    expect(wishHandoff).toMatch(/\bno\b[^\n]*store\.db[^\n]*Done[^\n]*`git merge`\/`gh pr merge`/i);
+    expect(wishHandoff).toMatch(/\bno\b[^\n]*run-ledger writes[^\n]*Done[^\n]*`git merge`\/`gh pr merge`/i);
   });
 
   test("dispatch-gates, entry-contract, pr-delivery and AGENTS.md align on opt-in delegation and deterministic gates", () => {
@@ -240,7 +240,7 @@ describe("orche opt-in Owner-delegated PR Merge Sign-Off contract", () => {
     expect(cells[7]).toMatch(/all merge gates passing/i);
 
     expect(entryContract).toMatch(/opt-in Owner-delegated PR Merge Sign-Off/i);
-    expect(entryContract).toMatch(/\bnever\b[^\n]*store\.db[^\n]*merges[^\n]*Done/i);
+    expect(entryContract).toMatch(/\bnever\b[^\n]*run rows[^\n]*merges[^\n]*Done/i);
 
     const mergeAuthSection = markdownSection(prDelivery, "## Merge authorization");
     const headRecSection = markdownSection(prDelivery, "## Head reconciliation before merge");

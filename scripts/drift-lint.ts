@@ -3869,6 +3869,17 @@ function reportParagraphAnchoring(result: ParagraphAnchoringResult): void {
 /** see skills/mstar-harness-core/references/entry-inventory.md - Layer 0 entries (`pm-iteration` before `pm` for greedy match) plus `mstar-*`. */
 const SPEC_SKILL_NAME = "(?:orche|mgr|pm-iteration|pm|drt|mstar-[\\w-]+)";
 
+/** why: V7-B3 retired these legacy skill references; engine headers still cite them and V7-B3 keeps packages/engine/src untouched, so resolve each retired citation to the surviving owner file.
+ * see skills/mstar-artifacts/references/severity-and-findings.md */
+const RETIRED_SKILL_REF_REDIRECTS: Record<string, string> = {
+  "skills/mstar-sdd/references/file-handoffs.md": "skills/mstar-sdd/SKILL.md",
+  "skills/mstar-artifacts/references/status-and-residuals.md": "skills/mstar-artifacts/references/severity-and-findings.md",
+};
+function specCitationExists(path: string, pathExists: (path: string) => boolean): boolean {
+  if (pathExists(path)) return true;
+  const redirect = RETIRED_SKILL_REF_REDIRECTS[path];
+  return redirect !== undefined && pathExists(redirect);
+}
 /** Validate engine header spec citations against existing skill files.
  * Checks explicit `skills/<skill>/SKILL.md`, `<skill> SKILL[.md]`, and
  * `<skill>/references/<file>` / `<skill> references/<file>` forms for both
@@ -3882,17 +3893,17 @@ export function findBrokenReverseSpecCitations(
   const skillPathRe = new RegExp(`skills/(${SPEC_SKILL_NAME})/SKILL\\.md`, "g");
   for (const sm of headerText.matchAll(skillPathRe)) {
     const p = `skills/${sm[1]}/SKILL.md`;
-    if (!pathExists(p)) broken.push(`${rel}: spec citation "${p}" does not exist`);
+    if (!specCitationExists(p, pathExists)) broken.push(`${rel}: spec citation "${p}" does not exist`);
   }
   const skillTokenRe = new RegExp(`(?<![\\w-])\`?(${SPEC_SKILL_NAME})\`?\\s+SKILL(?:\\.md)?`, "g");
   for (const sm of headerText.matchAll(skillTokenRe)) {
     const p = `skills/${sm[1]}/SKILL.md`;
-    if (!pathExists(p)) broken.push(`${rel}: spec citation "${p}" does not exist`);
+    if (!specCitationExists(p, pathExists)) broken.push(`${rel}: spec citation "${p}" does not exist`);
   }
   const skillRefRe = new RegExp(`(?<![\\w-])\`?(${SPEC_SKILL_NAME})\`?\\s*(?:/|\\s+)\`?references/([\\w.-]+)`, "g");
   for (const sm of headerText.matchAll(skillRefRe)) {
     const p = `skills/${sm[1]}/references/${sm[2]}`;
-    if (!pathExists(p)) broken.push(`${rel}: spec citation "${p}" does not exist`);
+    if (!specCitationExists(p, pathExists)) broken.push(`${rel}: spec citation "${p}" does not exist`);
   }
   return broken;
 }
@@ -4033,7 +4044,10 @@ if (import.meta.main) {
     for (const rm of headerText.matchAll(/references\/([\w.-]+)/g)) {
       const candidates = [...allSkillFiles].filter((f) => f.endsWith(`/references/${rm[1]}`));
       if (candidates.length === 0) {
-        fail(`${rel}: spec citation "references/${rm[1]}" does not exist under any skill`);
+        const redirect = Object.entries(RETIRED_SKILL_REF_REDIRECTS).find(([from]) => from.endsWith(`/references/${rm[1]}`))?.[1];
+        if (redirect === undefined || !allSkillFiles.has(redirect)) {
+          fail(`${rel}: spec citation "references/${rm[1]}" does not exist under any skill`);
+        }
       }
     }
  // Bare "<file>.md"/"<file>.yaml" next to a spec marker ("spec:" / "§"):
@@ -4045,6 +4059,7 @@ if (import.meta.main) {
       if (!/spec|§/.test(nearSpec)) continue;
       if (citesKnowledgeConventions(headerText, bm.index)) continue;
       if ([...allSkillFiles].some((f) => f.endsWith(`/${name}`))) continue;
+      if (Object.entries(RETIRED_SKILL_REF_REDIRECTS).some(([from, to]) => from.endsWith(`/${name}`) && allSkillFiles.has(to))) continue;
       if (ARTIFACT_SPEC_SOURCES.has(name)) continue;
       fail(`${rel}: spec citation "${name}" does not exist under skills/ and is not a known artifact spec source`);
     }
