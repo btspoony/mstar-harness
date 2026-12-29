@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [7.0.0-rc.4] - 2026-12-29
+
+### Changed
+
+- 新增 **6.x 到 7.0 迁移指南 `docs/migration-7.0.md`**，并在 README 中英文版与 `INSTALL.md` 中加入链接。
+- 将文档中的命令数量修正为 12 个，并更新智能体、角色与宿主契约中过时的 QC、6.0 和命令行参数说明。
+- 移除无版本号 Morning Star 图表中已退役的 QC 元素，并将 hero 与 preview 图表资源对齐至字节一致。
+
+### Fixed
+
+- 恢复**前端视觉交付链**：`mstar-design-md` 与 `mstar-design-system` 回到默认 `core`（15 skills）；`mstar-prepare` 重新接线 Direct Contract 下的 prototype → fixture → `DESIGN.md` 单向同步与真实渲染截图采集；`mstar-verification` / `verifier.md` 对缺失视觉截图执行硬拒。
+- 新增 `mstar verify --surface <visual|behavioral|none>`、`verify.visual-captures-missing`、`--fixture-file` 跟踪（`verify.fixture-not-tracked` / `verify.fixture-untracked`）、Owner 豁免凭据门禁（`verify.prototype-waiver-unattested`）、确定性 `## Visual Captures` 盲包段以及零外部依赖的离线 `visual-compare/index.html`。
+- `mstar view` 原生支持 `Prototype vs CP` 并排与滑帘对比及 EN/ZH 本地化；修复 `pm` 空路由表并恢复 References 索引。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.0.0-rc.4**。
+
 ## [7.0.0-rc.3] - 2026-12-29
 
 ### Breaking

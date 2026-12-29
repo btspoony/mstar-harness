@@ -8,6 +8,24 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [7.0.0-rc.4] - 2026-12-29
+
+### Changed
+
+- Added **`docs/migration-7.0.md`** for the 6.x to 7.0 clean cut and linked it from the README pair and `INSTALL.md`.
+- Fixed the documented command count to 12, and updated stale QC, 6.0, and flag prose across agent, role, and host contracts.
+- Removed retired QC elements from versionless Morning Star diagrams, and aligned hero and preview diagram assets to byte parity.
+
+### Fixed
+
+- Restored the **frontend visual delivery chain**: `mstar-design-md` and `mstar-design-system` return to default `core` (15 skills), `mstar-prepare` re-wires prototype → fixture → `DESIGN.md` sync and rendered capture collection for Direct Contract, and `mstar-verification` / `verifier.md` hard-refuse missing visual captures.
+- Added `mstar verify --surface <visual|behavioral|none>`, `verify.visual-captures-missing`, `--fixture-file` tracking (`verify.fixture-not-tracked` / `verify.fixture-untracked`), the Owner waiver receipt gate (`verify.prototype-waiver-unattested`), deterministic `## Visual Captures` packet sections, and a self-contained offline `visual-compare/index.html`.
+- Added native `Prototype vs CP` side-by-side and curtain comparison in `mstar view` with EN/ZH labels, plus restored `pm` route table and References index.
+
+### Version alignment
+
+- Bump every release surface (monorepo root, @mstar-harness/cli, @mstar-harness/engine, @mstar-harness/commands, @mstar-harness/opencode-v2, @mstar-harness/dsh, @mstar-harness/omp, Cursor plugin, Codex plugin, Kimi plugin, Devin plugin, ZCode plugin, omp plugin, Claude plugin, Antigravity plugin, Qoder plugin, StepCode plugin, Agent Plugins manifest, Claude marketplace manifest, ZCode marketplace manifest, StepCode marketplace manifest): **→ 7.0.0-rc.4**
+
 ## [7.0.0-rc.3] - 2026-12-29
 
 ### Breaking
