@@ -1854,6 +1854,27 @@ export async function executeValidation(id: string, input: Input, context: Invoc
                 const localRel = prefix === "" ? rel : rel.startsWith(`${prefix}/`) ? rel.slice(prefix.length + 1) : undefined;
                 if (localRel !== undefined) diffRanges.set(localRel, ranges);
               }
+              const untracked = await context.effects.spawn({
+                argv: ["git", "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z"],
+                cwd: targetGitRoot,
+                env: {},
+                signal: context.signal,
+              });
+              if (untracked.exitCode === 0 && untracked.stdout !== "") {
+                for (const rel of untracked.stdout.split("\0")) {
+                  if (rel === "") continue;
+                  const localRel = prefix === "" ? rel : rel.startsWith(`${prefix}/`) ? rel.slice(prefix.length + 1) : undefined;
+                  if (localRel === undefined || diffRanges.has(localRel)) continue;
+                  const fullUntracked = path.join(dir, localRel);
+                  if (!existsSync(fullUntracked)) continue;
+                  try {
+                    const lineCount = readFileSync(fullUntracked, "utf8").split("\n").length;
+                    diffRanges.set(localRel, [[1, Math.max(1, lineCount)]]);
+                  } catch {
+                    // see skills/mstar-design-md/references/enforcement-checks.md - skip unreadable untracked files
+                  }
+                }
+              }
             }
             const primitiveFiles = collectDesignGlobFiles(dir, primitiveGlobs);
             const consumerFiles = dsConsumerRoots.length > 0 ? collectDesignConsumerFiles(dir, dsConsumerRoots, dsGenerated) : [];

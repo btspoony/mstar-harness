@@ -111,7 +111,22 @@ ${extra}---
 }
 
 function validDarkDesignMd(): string {
-  return validDesignMd().replaceAll('"#ffffff"', '"#111111"').replaceAll('"#171717"', '"#f5f5f5"').replaceAll('"#595959"', '"#b0b0b0"').replaceAll('"#f5f5f5"', '"#1a1a1a"').replaceAll('"#0066cc"', '"#58a6ff"');
+  return validDesignMd().replace(
+    `colors:
+  background-100: "#ffffff"
+  gray-1000: "#171717"
+  gray-900: "#595959"
+  surface-page: "#ffffff"
+  surface-card: "#f5f5f5"
+  chart-1: "#0066cc"`,
+    `colors:
+  background-100: "#111111"
+  gray-1000: "#f5f5f5"
+  gray-900: "#b0b0b0"
+  surface-page: "#111111"
+  surface-card: "#1a1a1a"
+  chart-1: "#58a6ff"`,
+  );
 }
 
 function validFixture(overrides?: { controlHSm?: string; chart1Dark?: string; extraDarkToken?: Record<string, string> }): string {
@@ -401,5 +416,58 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
 
     const danglingMsg = violations.find((v) => v.code === "design-md.css.dangling-var")?.message ?? "";
     expect(danglingMsg).toContain('theme "light"');
+  });
+
+  test("ignores commented var(--*) in TSX/template-literal CSS, catches quoted object-literal self-cycle, strips design_system_check quotes, and checks untracked consumer files under --diff-base HEAD", async () => {
+    const repo = makeTempRepo();
+    writeFile(repo, ".mstarc", '[config]\ndesign_system_check = "pnpm ds:check"\n');
+    writeFile(
+      repo,
+      "DESIGN.md",
+      validDesignMd(
+        `designSystem:\n  consumerRoots:\n    - "src/app"\n`,
+      ),
+    );
+    writeFile(repo, "DESIGN.dark.md", validDarkDesignMd());
+    writeFile(
+      repo,
+      "src/app/Commented.tsx",
+      [
+        "// var(--ignored-line)",
+        "/* var(--ignored-block) */",
+        "export const Commented = () => (",
+        "  <div>",
+        "    {/* var(--ignored-jsx) */}",
+        "    <style>{`/* --c: var(--c); */ .ok { color: var(--gray-1000); }`}</style>",
+        "  </div>",
+        ");",
+        "",
+      ].join("\n"),
+    );
+    commitAll(repo, "clean commented tsx");
+
+    const cleanRes = await executeCommand("lint", { target: repo, type: "design-md", diffBase: "HEAD" }, makeContext(repo));
+    expect(cleanRes.status).toBe("ok");
+    if (cleanRes.status === "ok") {
+      expect((cleanRes.data as Record<string, unknown>).configuredCheck).toBe("pnpm ds:check");
+    }
+
+    writeFile(
+      repo,
+      "src/app/ObjCycle.tsx",
+      'export const style = { "--loop": "url(https://example.com) var(--loop)" };\n',
+    );
+    writeFile(
+      repo,
+      "src/app/UntrackedOverride.tsx",
+      'export const Page = () => <div className="h-7.5" />;\n',
+    );
+    const badRes = await executeCommand("lint", { target: repo, type: "design-md", diffBase: "HEAD" }, makeContext(repo));
+    expect(badRes.status).toBe("refused");
+    if (badRes.status !== "refused") return;
+    const rows = (badRes.details?.results as { violations: { code: string; message: string }[] }[]) ?? [];
+    const codes = new Set(rows.flatMap((r) => r.violations).map((v) => v.code));
+    expect(codes.has("design-md.css.self-cycle")).toBe(true);
+    expect(codes.has("design-md.single-source.consumer-override")).toBe(true);
   });
 });

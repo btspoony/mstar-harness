@@ -400,7 +400,13 @@ export function parseMstarc(text: string, options: ParseMstarcOptions = {}): Mst
     const value = line.slice(eq + 1).trim();
     if (value === "") continue;
     if (field === "enforcement" && value !== "hard" && value !== "soft") continue;
-    (out as Record<string, string>)[field] = value;
+    const finalValue =
+      field === "designSystemCheck" && value.length >= 2 &&
+      ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))
+        ? value.slice(1, -1).trim()
+        : value;
+    if (finalValue === "") continue;
+    (out as Record<string, string>)[field] = finalValue;
   }
   if (Object.keys(linear).length > 0) out.linear = linear;
   if (Object.keys(linearMapping).length > 0) out.linearMapping = linearMapping;

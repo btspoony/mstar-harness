@@ -473,7 +473,7 @@ function checkoutRootOrFailure2(startDir, opts = {}) {
 }
 var GIT_OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
 
-// packages/engine/dist/chunks/index-0dzs5j1p.js
+// packages/engine/dist/chunks/index-m8te3csb.js
 import { readFileSync as readFileSync2, statSync } from "node:fs";
 import { dirname as dirname3, isAbsolute as isAbsolute2, join as join3, relative, resolve as resolve4 } from "node:path";
 var MSTARC_FILE2 = ".mstarc";
@@ -739,7 +739,10 @@ function parseMstarc2(text, options = {}) {
       continue;
     if (field === "enforcement" && value !== "hard" && value !== "soft")
       continue;
-    out[field] = value;
+    const finalValue = field === "designSystemCheck" && value.length >= 2 && (value.startsWith('"') && value.endsWith('"') || value.startsWith("'") && value.endsWith("'")) ? value.slice(1, -1).trim() : value;
+    if (finalValue === "")
+      continue;
+    out[field] = finalValue;
   }
   if (Object.keys(linear).length > 0)
     out.linear = linear;
@@ -796,7 +799,7 @@ function isAtOrBelow(dir, root) {
   return rel === "" || !rel.startsWith("..") && !isAbsolute2(rel);
 }
 
-// packages/engine/dist/chunks/index-5xxc8xe1.js
+// packages/engine/dist/chunks/index-xpnz51r3.js
 import { execFileSync as execFileSync3 } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync as readFileSync3, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
 import { basename as basename3, dirname as dirname4, isAbsolute as isAbsolute3, join as join4, relative as relative2, resolve as resolve5 } from "node:path";

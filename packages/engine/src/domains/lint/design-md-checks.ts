@@ -327,7 +327,6 @@ const CSS_DECLARATION_RE = /(?:^|[;{\s"'`])(--[a-z0-9-]+)\s*:\s*([^;{}]*)/g;
 const BLOCK_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
 const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
 const STYLE_BLOCK_RE = /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi;
-const LINE_COMMENT_RE = /\/\/[^\n]*/g;
 
 type ConsumerKind = "style" | "markup" | "script";
 
@@ -359,16 +358,71 @@ function stripNonScriptComments(kind: ConsumerKind, text: string): string {
     );
 }
 
-function scriptCommentSpans(text: string): Array<readonly [number, number]> {
-  const spans: Array<readonly [number, number]> = [];
-  for (const match of text.matchAll(LINE_COMMENT_RE)) {
-    spans.push([match.index!, match.index! + match[0].length]);
+function stripScriptComments(text: string): string {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i] ?? "";
+    const next = text[i + 1] ?? "";
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      out += ch;
+      i += 1;
+      while (i < text.length) {
+        const inner = text[i] ?? "";
+        const innerNext = text[i + 1] ?? "";
+        if (inner === "\\" && i + 1 < text.length) {
+          out += inner + innerNext;
+          i += 2;
+          continue;
+        }
+        // see skills/mstar-design-md/references/enforcement-checks.md - strip CSS /* */ inside template literals while preserving // URLs
+        if (quote === "`" && inner === "/" && innerNext === "*") {
+          out += "  ";
+          i += 2;
+          while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
+            out += text[i] === "\n" ? "\n" : " ";
+            i += 1;
+          }
+          if (i < text.length) {
+            out += "  ";
+            i += 2;
+          }
+          continue;
+        }
+        out += inner;
+        i += 1;
+        if (inner === quote) break;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      out += "  ";
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
+        out += text[i] === "\n" ? "\n" : " ";
+        i += 1;
+      }
+      if (i < text.length) {
+        out += "  ";
+        i += 2;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      while (i < text.length && text[i] !== "\n") {
+        out += " ";
+        i += 1;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
   }
-  for (const match of text.matchAll(BLOCK_COMMENT_RE)) {
-    spans.push([match.index!, match.index! + match[0].length]);
-  }
-  return spans;
+  return out;
 }
+
+const CSS_QUOTED_OBJ_DECL_RE = /["'`](--[a-z0-9-]+)["'`]\s*:\s*(["'`])([^"'`]*)\2/g;
 
 /** Build per-theme known CSS custom property sets from a fixture or DESIGN.md frontmatters. */
 export function knownTokensByTheme(
@@ -424,33 +478,30 @@ export function scanDanglingCssVars(
     if (kind === null) continue;
     checkedFiles += 1;
 
-    const live = stripNonScriptComments(kind, text);
-    const commented = kind === "script" ? scriptCommentSpans(live) : [];
+    const live = kind === "script" ? stripScriptComments(text) : stripNonScriptComments(kind, text);
     const local = new Set<string>();
     const seenCycles = new Set<string>();
 
-    for (const match of live.matchAll(CSS_DECLARATION_RE)) {
-      const start = match.index!;
-      const end = start + match[0].length;
-      const declProp = match[1]!;
-      const declVal = match[2]!;
-      const propStart = match.index! + match[0].indexOf(declProp);
-      const startsInComment = commented.some(([from, to]) => propStart >= from && propStart < to);
-      const overlapsComment = commented.some(([from, to]) => start < to && end > from);
+    const recordDecl = (declProp: string, declVal: string): void => {
       const cycleRe = new RegExp(`var\\s*\\(\\s*${declProp}(?=[\\s,)])`);
-      // Report self-cycles unless the property name itself starts inside a comment,
-      // so a URL `//` inside the value (e.g. `url(https://...) var(--x)`) never hides a cycle.
-      if (!startsInComment && cycleRe.test(declVal)) {
+      if (cycleRe.test(declVal)) {
         const bare = declProp.slice(2);
         if (!seenCycles.has(bare)) {
           seenCycles.add(bare);
           selfCycles.push({ file, name: bare });
         }
-        continue;
+        return;
       }
-      // see skills/mstar-design-md/references/enforcement-checks.md - fail-safe: ambiguous declarations never excuse references
-      if (overlapsComment || cycleRe.test(declVal)) continue;
       local.add(declProp.slice(2));
+    };
+
+    for (const match of live.matchAll(CSS_DECLARATION_RE)) {
+      recordDecl(match[1]!, match[2]!);
+    }
+    if (kind === "script") {
+      for (const match of live.matchAll(CSS_QUOTED_OBJ_DECL_RE)) {
+        recordDecl(match[1]!, match[3]!);
+      }
     }
 
     const refs = new Set<string>();
