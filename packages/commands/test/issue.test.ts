@@ -8,6 +8,7 @@ import { ensureCollaborationAuthority } from "@mstar-harness/engine/application"
 import {
   collaborationLocationOfRepoKey,
   initializeCollaborationStore,
+  resolveCollaborationLocation,
   ISSUE_ACTION_NAMES,
   withCollaborationWrite,
   writeCollaborationStage,
@@ -68,7 +69,7 @@ const contractOf = (id: string) => {
 };
 
 async function issueState(context: InvocationContext) {
-  const store = new DatabaseSync(path.join(context.controlRoot!, "collaboration.db"));
+  const store = new DatabaseSync(resolveCollaborationLocation({ harnessDir: context.controlRoot! }).dbPath);
   try {
     const tables = new Set((store.prepare("select name from sqlite_master where type='table'").all() as { name: string }[]).map(({ name }) => name));
     const count = (table: string) => (tables.has(table) ? (store.prepare(`select count(*) as n from ${table}`).get() as { n: number }).n : null);
