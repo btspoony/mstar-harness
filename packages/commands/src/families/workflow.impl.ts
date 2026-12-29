@@ -234,13 +234,6 @@ export async function workflowRefusedNext(
     }
     return undefined;
   }
-  if (code === "workflow.discard-composite-open") {
-    const prepared = Array.isArray(details?.prepared_operations)
-      ? details.prepared_operations.filter((entry): entry is string => typeof entry === "string")
-      : [];
-    return scopedNext([["mstar", "store", "composite-abandon", "--operation", prepared[0] ?? "<operation-id>",
-      "--operator", "<name>", "--reason", "<text>"]], scope);
-  }
   if (code === "workflow.discard-unknown") return undefined;
   // Each verb is its own literal arm: the command position is never a runtime value.
   // see scripts/lint-refusal-quality.ts (tokenAlternatives identifier arm)
@@ -453,24 +446,22 @@ function engineRecoveryText(
               ? details.status === "completed"
                 ? `The header is completed and only the ACTIVE execution_registry row still names it: replay its own close with \`mstar workflow close --workflow ${workflow}${quotedControlRoot}\` to drop that row, then retry the discard.`
                 : `The header is already terminal and only the ACTIVE execution_registry row still names it: replay its own close with \`mstar workflow close --workflow ${workflow} --outcome <status> --reason <text>${quotedControlRoot}\` to drop that row, then retry the discard.`
-              : `Finish the lifecycle through \`mstar workflow close --workflow ${workflow} --reason <text>${quotedControlRoot}\`, then retry the discard once the header is terminal, unregistered, and its delivery promotion is recorded without a prepared composite operation open.`
+              : `Finish the lifecycle through \`mstar workflow close --workflow ${workflow} --reason <text>${quotedControlRoot}\`, then retry the discard once the header is terminal, unregistered, and its delivery promotion is recorded.`
             : code === "workflow.discard-promotion-missing"
               ? "No mutating repair exists for a terminal lifecycle's row, delivery-kind or registration gap: its rows are history and are never reopened or completed after the fact. Preserve the execution store as evidence and escalate to the operator or PM; the discard stays refused."
-              : code === "workflow.discard-composite-open"
-                ? `Abandon each listed prepared composite operation through \`mstar store composite-abandon --operation <operation-id> --operator <name> --reason <text>${quotedControlRoot}\`, then retry the discard; the discard requires a terminal unregistered header with its delivery promotion recorded and no prepared composite operation open.`
-                : "No execution header remains under that id: an identical retry of a committed discard replays its recorded receipt, and a different operation id has nothing to remove. Confirm the id with `mstar status validate` against the harness named in details.harness when present."
+              : "No execution header remains under that id: an identical retry of a committed discard replays its recorded receipt, and a different operation id has nothing to remove. Confirm the id with `mstar status validate` against the harness named in details.harness when present."
           : code === "workflow.evidence-terminal-refused"
             ? details?.cause === "not-terminal"
               ? `This header is still running or still registered: omit --reason to record delivery evidence through the ordinary ACTIVE coordinator route (\`mstar workflow evidence --workflow ${workflow} --file <absolute-json>${quotedControlRoot}\`), or close the lifecycle first.`
               : details?.cause === "not-completed"
-                ? `This terminal header did not complete and promoted nothing: discard its execution rows with \`mstar workflow cleanup --workflow ${workflow} --reason <text>${quotedControlRoot}\`; the discard requires a terminal unregistered header with no prepared composite operation open.`
+                ? `This terminal header did not complete and promoted nothing: discard its execution rows with \`mstar workflow cleanup --workflow ${workflow} --reason <text>${quotedControlRoot}\`; the discard requires a terminal unregistered header.`
                 : details?.cause === "already-recorded"
                 ? !Array.isArray(details.promotionGaps)
                   ? "The refusal published no promotion-gap facts, so a terminal repair cannot be proven admissible and no write is advertised. Re-read `mstar status validate`, preserve the execution store as evidence, and escalate to the operator or PM if no admissible repair appears."
                   : terminalRepairStep(details) === "escalate"
                     ? "The recorded evidence cannot be repaired into a promotion: non-delivery facts (a row status, completion record or registration anchor) still block it, and a terminal header never rewrites them. Preserve the execution store as evidence and escalate to the operator or PM; the repair and the discard stay refused."
                     : terminalRepairStep(details) === "discard"
-                      ? `This terminal header already records \`compound\`, which is the whole development delivery rule; no replacement document is admissible, so the repair is spent. Proceed with \`mstar workflow cleanup --workflow ${workflow} --reason <text>${quotedControlRoot}\`, which consumes the recorded evidence; the discard requires a terminal unregistered header with no prepared composite operation open.`
+                      ? `This terminal header already records \`compound\`, which is the whole development delivery rule; no replacement document is admissible, so the repair is spent. Proceed with \`mstar workflow cleanup --workflow ${workflow} --reason <text>${quotedControlRoot}\`, which consumes the recorded evidence; the discard requires a terminal unregistered header.`
                       : `Remove the recorded optional \`merge\` from the --file payload and retry the same \`mstar workflow evidence --workflow ${workflow} --reason <text> --file <absolute-json>${quotedControlRoot}\` supplying the missing \`compound\`; recorded evidence is preserved.`
                 : details?.cause === "unexpected-member" || details?.cause === "missing-compound"
                   ? `Correct the --file payload and retry the same \`mstar workflow evidence --workflow ${workflow} --reason <text> --file <absolute-json>${quotedControlRoot}\`: only \`compound\` (and the optional \`merge\`) is accepted, and \`compound\` is required.`

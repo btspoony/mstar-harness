@@ -1,23 +1,4 @@
 export * from "./issue-use-cases.js";
-export {
-  discardAcrossAuthorities,
-  discardMove,
-  moveAcrossAuthorities,
-  moveAcrossByDocument,
-  moveDocumentOf,
-  type ExchangeReceipt,
-  type IssueMoveConfirmation,
-  type IssueMoveDocument,
-  type IssueMoveDocumentPhase,
-  type IssueMovePhase,
-  type IssueMoveRecord,
-  type IssueMoveRole,
-  type IssueMoveRoute,
-  type MoveCounts,
-  type MoveReceipt,
-  type MoveRequest,
-} from "./cross-authority-move.js";
-export * from "./collaboration-operations.js";
 export * from "./issue-batch.js";
 export * from "../domains/issue/issue-batch.js";
 export {

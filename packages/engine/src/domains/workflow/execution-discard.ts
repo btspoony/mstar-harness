@@ -61,8 +61,7 @@ export type ExecutionDiscardReceipt = {
 
 export type ExecutionDiscardRefusalCode =
   | "workflow.discard-not-terminal"
-  | "workflow.discard-promotion-missing"
-  | "workflow.discard-composite-open";
+  | "workflow.discard-promotion-missing";
 
 /**
  * The refusal the transactional caller raises verbatim (`ExecutionError(code,
@@ -80,11 +79,6 @@ export type ExecutionDiscardRefusal =
       message: string;
       details: { workflow_id: string; missing: string[] };
     }
-  | {
-      code: "workflow.discard-composite-open";
-      message: string;
-      details: { workflow_id: string; prepared_operations: string[] };
-    };
 
 /** The stored facts one discard reads; every member is a plain store read. */
 export type ExecutionDiscardFacts = {
@@ -94,8 +88,6 @@ export type ExecutionDiscardFacts = {
   rows: readonly PlanRow[];
   /** An `execution_registry` row still names the workflow; see packages/engine/src/kernel/store-db.ts. */
   registryPresent: boolean;
-  /** Operation ids of the `prepared` `execution_collaboration_intents` rows naming this workflow; see packages/engine/src/application/collaboration-operations.ts. */
-  preparedCompositeOperations: readonly string[];
 };
 
 /**
@@ -146,16 +138,6 @@ export function discardRefusal(facts: ExecutionDiscardFacts): ExecutionDiscardRe
         `Workflow '${header.id}' completed without the promotion its '${kind}' lifecycle requires - missing: ` +
         `${missing.join("; ")}. ${repair}`,
       details: { workflow_id: header.id, missing },
-    };
-  }
-  if (facts.preparedCompositeOperations.length > 0) {
-    return {
-      code: "workflow.discard-composite-open",
-      message:
-        `Workflow '${header.id}' cannot be discarded while prepared collaboration intents name it ` +
-        `(${facts.preparedCompositeOperations.join(", ")}) - abandon each one through ` +
-        "`mstar store composite-abandon --operation <operation> --operator <name> --reason <text>` and retry.",
-      details: { workflow_id: header.id, prepared_operations: [...facts.preparedCompositeOperations] },
     };
   }
   return undefined;
@@ -290,21 +272,10 @@ export async function discardExecutionWorkflow(
     }
     const rows = readDiscardRows(tx, workflowId);
     const registryPresent = tx.db.prepare("select 1 as present from execution_registry where workflow_id = ?").get(workflowId) !== undefined;
-    const preparedCompositeOperations = (
-      tx.db
-        .prepare(
-          "select operation_id from execution_collaboration_intents where execution_epoch = ? and workflow_id = ? " +
-            "and phase = 'prepared' order by created_at",
-        )
-        .all(tx.epoch, workflowId) as Array<{ operation_id?: unknown }>
-    )
-      .map((row) => row.operation_id)
-      .filter((operation): operation is string => typeof operation === "string");
     const refusal = discardRefusal({
       header: header.state as unknown as WorkflowSnapshot,
       rows,
       registryPresent,
-      preparedCompositeOperations,
     });
     if (refusal !== undefined) throw new ExecutionError(refusal.code, refusal.message, refusal.details);
     const status = header.state.status as WorkflowLifecycleStatus;

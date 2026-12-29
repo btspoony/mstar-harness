@@ -1,11 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { appendOccurrence, assertIssueWriteSeat, batchIssues, captureIssue, closeIssue, discardAcrossAuthorities, getIssue, moveAcrossByDocument, moveDocumentOf, showIssue, linkIssue, listIssues, moveIssue, reopenIssue, triageIssue } from "@mstar-harness/engine/application/issue";
-import type { ExchangeReceipt } from "@mstar-harness/engine/application/issue";
-import { moveHandoffDocumentSchema } from "@mstar-harness/engine/kernel";
+import { appendOccurrence, assertIssueWriteSeat, batchIssues, captureIssue, closeIssue, getIssue, showIssue, linkIssue, listIssues, reopenIssue, triageIssue } from "@mstar-harness/engine/application/issue";
 import { ISSUE_ACTION_NAMES, ISSUE_ACTIONS, ISSUE_BATCH_JSON_SCHEMA, ISSUE_BATCH_LIMIT, ISSUE_BATCH_SCHEMA, issuePayloadSchema, parseIssuePayload, ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_PAYLOAD_SCHEMAS, ISSUE_SEVERITIES, TERMINAL_DISPOSITIONS, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
-import type { CaptureInput, ClosureEvidence, IssueAction, IssueActionSpec, IssueFilter, IssueLink, IssueMove, IssuePayloadName, IssueReopen, IssueTriage, MutationContext, OccurrenceInput, StoreContext, TerminalDisposition } from "@mstar-harness/engine/kernel";
+import type { CaptureInput, ClosureEvidence, IssueAction, IssueActionSpec, IssueFilter, IssueLink, IssuePayloadName, IssueReopen, IssueTriage, MutationContext, OccurrenceInput, StoreContext, TerminalDisposition } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
@@ -26,11 +24,6 @@ const inputSchema = z.object({
   operationId: z.string().optional(),
   actor: z.string().optional(),
   expect: z.number().int().nonnegative().optional(),
-  expectStore: z.number().int().nonnegative().optional(),
-  toAuthority: z.string().optional(),
-  discard: z.boolean().optional(),
-  input: z.string().optional(),
-  out: z.string().optional(),
   payload: z.unknown().optional(),
 });
 type IssueInput = z.infer<typeof inputSchema>;
@@ -60,7 +53,6 @@ const consumedFields: Record<IssueAction | "batch", readonly IssueInputField[]> 
   duplicate: ["id", "actor", "operationId", "payload", "file", "expect", "disposition", "harness"],
   supersede: ["id", "actor", "operationId", "payload", "file", "expect", "disposition", "harness"],
   link: ["id", "actor", "operationId", "payload", "file", "expect", "harness"],
-  move: ["id", "actor", "operationId", "payload", "file", "expect", "expectStore", "toAuthority", "discard", "input", "out", "harness"],
 };
 
 function ok<T>(id: string, data: T): CommandEnvelope<T> {
@@ -74,7 +66,6 @@ function schemaHintFor(id: string): string {
   if (id === "issue.triage") return "mstar schema --command issue.triage";
   if (id === "issue.close") return "mstar schema --command issue.close";
   if (id === "issue.reopen") return "mstar schema --command issue.reopen";
-  if (id === "issue.move") return "mstar schema --command issue.move";
   if (id === "issue.waive") return "mstar schema --command issue.waive";
   if (id === "issue.duplicate") return "mstar schema --command issue.duplicate";
   if (id === "issue.supersede") return "mstar schema --command issue.supersede";
@@ -85,9 +76,7 @@ function schemaHintFor(id: string): string {
 }
 
 export function issueRecoveryFor(id: string, code: string, message: string, issueRecoveryIssueId: string): string {
-  return id === "issue.batch" && code === "issue.scope-refused" && message.includes("`move`")
-    ? "Cross-authority move is strictly single-item and is not accepted inside a remote issue batch. Remove the move operation from this manifest and run `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload '{\"reason\":\"<text>\"}'` separately."
-    : id === "issue.batch" && code === "store.revision-conflict"
+  return id === "issue.batch" && code === "store.revision-conflict"
       ? "Read the current observation revision with `mstar store collaboration remote status --harness <abs>` (or `mstar issue list` locally), then reissue the same manifest with that expectStore under a fresh `--operation-id`."
       : code === "collaboration.upgrade-required"
         ? "The collaboration store schema is behind this release. Run `mstar store upgrade --operator <name>` (with `--harness <abs>` when selecting a non-default control harness), then retry the issue command."
@@ -95,17 +84,7 @@ export function issueRecoveryFor(id: string, code: string, message: string, issu
     ? "An older remote observation cache that records sent or unsettled provider work is never rewritten in place or upgraded. Keep the cache file as evidence under a retained name instead of deleting it, stop every checkout bound to it, then rebuild the derived cache through a fresh reviewed `mstar store collaboration remote bind --harness <abs> --input <file|->` and `mstar store collaboration remote observe --input <file|->`; the refusal message carries the full rebuild route. Nothing was modified."
     : code === "issue.revision-conflict"
     ? `Run \`mstar issue show --id ${issueRecoveryIssueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`
-    : id === "issue.move" && code === "issue.scope-refused"
-      ? message.includes("project-manager") && message.includes("retired")
-        ? "Actor `project-manager` is retired: new issue moves must use `--actor pm`, `--actor mgr`, or `--actor orche`. To finish or `--discard` an unfinished move recorded under `project-manager`, rerun the same move with `--actor pm` and the same `--operation-id`; the recorded actor stays unchanged."
-        : message.includes("authorized issue-write seat")
-          ? "Retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload <json>` with an authorized lead seat (`--actor pm`, `--actor mgr`, or `--actor orche`)."
-          : "Use the staged cross-authority move route: run `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload <json>` (authorized lead seats: `pm`, `mgr`, or `orche`)."
-      : id === "issue.move" && code === "issue.invalid-payload" && message.startsWith("expect is required for a move")
-        ? "Read the issue revision with `mstar issue show --id <id>`, then retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload <json>`."
-        : id === "issue.move" && code === "collaboration.not-initialized"
-          ? "Initialize the destination authority first: run `mstar store init --harness <abs>` (with `mstar harness init` first when no harness root exists), then retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload <json>`."
-          : code === "collaboration.not-initialized"
+    : code === "collaboration.not-initialized"
             ? "This checkout has no collaboration authority yet: run `mstar store init --harness <abs>` (with `mstar harness init` first when no harness root exists) for a fresh scope, or complete the reviewed `mstar store collaboration remote bind` or `mstar store collaboration restore --backup <abs-manifest>` flow, then retry the issue command."
             : code === "collaboration.mode-unavailable"
               ? "Edit the issue or milestone directly in GitHub or Linear, then run `mstar issue-sync ingest --records <file|->` from a local or mirror checkout (a remote checkout only reads the observation cache), or switch this checkout to local or mirror collaboration and retry the same verb."
@@ -267,40 +246,6 @@ async function readDocumentInput(invocation: InvocationContext, value: string | 
   }
 }
 
-function publishMoveDocument(
-  out: string,
-  document: unknown,
-): { out: string | null; documentError: { code: string; message: string } | null } {
-  const target = path.resolve(out);
-  try {
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, `${JSON.stringify(document, null, 2)}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    return { out: target, documentError: null };
-  } catch (error) {
-    return {
-      out: null,
-      documentError: {
-        code: "issue.move-document-not-written",
-        message:
-          (error as { code?: unknown })?.code === "EEXIST"
-            ? `A file already exists at ${target}; a handoff is create-only and never overwrites an existing document. The move itself completed as reported.`
-            : `The handoff could not be written at ${target} (${error instanceof Error ? error.message : String(error)}). The move itself completed as reported.`,
-      },
-    };
-  }
-}
-
-function unsupportedMove(flag: string, route: string): Error & { code: string; paths: string[]; details: Record<string, unknown> } {
-  const recovery =
-    `${flag} needs the staged cross-authority route: ${route}. Intra-repository project moves are removed; ` +
-    `retry with --to-authority <repo-key> and --payload '{"reason":"<text>"}'.`;
-  const error = new Error(recovery) as Error & { code: string; paths: string[]; details: Record<string, unknown> };
-  error.code = "issue.scope-refused";
-  error.paths = [flag.replace(/^--/, "")];
-  error.details = { flag: flag.replace(/^--/, ""), supported_route: route, recovery };
-  return error;
-}
-
 function requiredId(input: IssueInput): string {
   if (input.id === undefined || input.id.trim() === "") {
     const error = new Error("issue id is required") as Error & { code: string; paths: string[] };
@@ -343,118 +288,6 @@ async function execute(id: string, input: IssueInput, invocation: InvocationCont
         validatePayload(input, "IssueReopen", "reopen") as IssueReopen,
         write,
       ));
-    }
-    if (id === "issue.move") {
-      const expectStore = input.expectStore;
-      if (input.expect === undefined && input.input === undefined) {
-        const error = new Error(
-          "expect is required for a move unless --input supplies the peer's handoff document",
-        ) as Error & { code: string; paths: string[]; details: Record<string, unknown> };
-        error.code = "issue.invalid-payload";
-        error.paths = ["expect"];
-        error.details = {
-          recovery:
-            `Read the record with \`mstar issue show --id <issue-id>\`, then reissue the same command with ` +
-            `--expect <issue-revision> (and the same --operation-id).`,
-        };
-        throw error;
-      }
-      const addressed = requiredId(input);
-      const rawMovePayload = payload(input) as Record<string, unknown>;
-      if (Object.hasOwn(rawMovePayload, "projectId")) {
-        const error = new Error("invalid payload: payload.projectId") as Error & { code: string; paths: string[] };
-        error.code = "issue.invalid-payload";
-        error.paths = ["payload.projectId"];
-        throw error;
-      }
-      const movePayload = validatePayload(input, "IssueMove", "move") as IssueMove;
-      const toAuthority = input.toAuthority?.trim();
-      if (toAuthority === "") throw unsupportedMove("--to-authority", `mstar issue move --id ${addressed} --to-authority <repo-key>`);
-      if (input.discard === true) {
-        if (toAuthority === undefined) {
-          throw unsupportedMove("--discard", `mstar issue move --id ${addressed} --to-authority <repo-key> --discard`);
-        }
-        if (input.input !== undefined) {
-          throw unsupportedMove("--input", `mstar issue move --id ${addressed} --to-authority <repo-key> --discard`);
-        }
-        if (input.out !== undefined) {
-          throw unsupportedMove("--out", `mstar issue move --id ${addressed} --to-authority <repo-key> --discard`);
-        }
-        if (expectStore !== undefined) {
-          const error = new Error(
-            "expectStore is not a --discard input: a discard restores the source record and never compares the lane " +
-              "revision a move's own phase commits have already advanced; pass the record's revision with --expect only",
-          ) as Error & { code: string; paths: string[]; details: Record<string, unknown> };
-          error.code = "issue.invalid-payload";
-          error.paths = ["expectStore"];
-          error.details = {
-            recovery:
-              `Read the record with \`mstar issue show --id ${addressed}\`, then reissue the same --discard command with ` +
-              `--expect <issue-revision> and no --expect-store.`,
-          };
-          throw error;
-        }
-        const write = mutation(input);
-        assertIssueWriteSeat(write.actor);
-        const receipt = await discardAcrossAuthorities(context, {
-          operationId: write.operationId,
-          actor: write.actor,
-          sourceIssueId: addressed,
-          destinationAuthority: toAuthority,
-          reason: movePayload.reason,
-          ...(input.expect !== undefined ? { expectedRevision: input.expect } : {}),
-        });
-        return ok(id, { ...receipt, operationId: write.operationId });
-      }
-      if (toAuthority === undefined) {
-        if (input.input !== undefined) {
-          throw unsupportedMove("--input", `mstar issue move --id ${addressed} --to-authority <repo-key> --input <path|->`);
-        }
-        if (input.out !== undefined) {
-          throw unsupportedMove("--out", `mstar issue move --id ${addressed} --to-authority <repo-key> --out <path>`);
-        }
-        const error = new Error(
-          "issue move requires --to-authority <repo-key>; intra-repository project moves are removed. Nothing was changed.",
-        ) as Error & { code: string; paths: string[]; details: Record<string, unknown> };
-        error.code = "issue.scope-refused";
-        error.paths = ["toAuthority"];
-        error.details = {
-          recovery:
-            `Run \`mstar issue move --id ${addressed} --to-authority <repo-key> --payload '{"reason":"<text>"}' ` +
-            `--expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor <pm|mgr|orche>\`.`,
-        };
-        throw error;
-      }
-      if (expectStore === undefined) {
-        const error = new Error("expectStore is required for a cross-authority move") as Error & { code: string; paths: string[] };
-        error.code = "issue.invalid-payload";
-        error.paths = ["expectStore"];
-        throw error;
-      }
-      if (input.input !== undefined || input.out !== undefined) {
-        const write = mutation(input);
-        assertIssueWriteSeat(write.actor);
-        const handoff = input.input === undefined ? null : moveDocumentOf(await readDocumentInput(invocation, input.input, "--input"));
-        const receipt: ExchangeReceipt = await moveAcrossByDocument(context, {
-          operationId: write.operationId,
-          actor: write.actor,
-          sourceIssueId: addressed,
-          destinationAuthority: toAuthority,
-          reason: movePayload.reason,
-          ...(input.expect !== undefined ? { expectedRevision: input.expect } : {}),
-          expectedStoreRevision: expectStore,
-        }, handoff);
-        const published = input.out === undefined || receipt.document === null
-          ? { out: null, documentError: null }
-          : publishMoveDocument(input.out, receipt.document);
-        return ok(id, {
-          ...receipt,
-          out: published.out,
-          ...(published.documentError === null ? {} : { documentError: published.documentError }),
-          operationId: write.operationId,
-        });
-      }
-      return await runMutation((write) => moveIssue(context, addressed, { ...movePayload, toAuthority }, { ...write, expectedStoreRevision: expectStore }));
     }
     const defaultDisposition = terminalDisposition[id.slice("issue.".length)];
     if (defaultDisposition !== undefined) {
@@ -518,8 +351,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     id: "--id <id>", disposition: "--disposition <disposition>", kind: "--kind <kind>",
     severity: "--severity <severity>", query: "--query <text>", limit: "--limit <n>", offset: "--offset <n>",
     harness: "--harness <path>", file: isBatch ? "--file <path|->" : "--file <path>", operationId: "--operation-id <id>", actor: "--actor <role>",
-    expect: "--expect <n>", expectStore: "--expect-store <n>", payload: "--payload <json>",
-    toAuthority: "--to-authority <repo-key>", discard: "--discard", input: "--input <path>", out: "--out <path>",
+    expect: "--expect <n>", payload: "--payload <json>",
   };
   const requiresIssueId = verb === "show" || (payloadType[verb] !== undefined && verb !== "add");
   const mutationOperationHelp = payloadType[verb] !== undefined
@@ -536,7 +368,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
           ? z.string().min(1)
           : key === "file" && isBatch
             ? z.string().min(1)
-            : key === "expect" && expectedRevisionVerbs[verb] === true && verb !== "move"
+            : key === "expect" && expectedRevisionVerbs[verb] === true
               ? z.number().int().nonnegative()
               : inputSchema.shape[key];
   }
@@ -548,35 +380,16 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     required: (payloadType[verb] !== undefined && (key === "actor" || (key === "id" && requiresIssueId))) ||
       (isBatch && (key === "file" || key === "actor")) ||
       (verb === "show" && key === "id") ||
-      (expectedRevisionVerbs[verb] === true && key === "expect" && verb !== "move"),
+      (expectedRevisionVerbs[verb] === true && key === "expect"),
     ...(requiresIssueId && key === "id" ? { help: verb === "show" ? "Issue id to inspect (list issue ids with `mstar issue list`)." : "Current issue id from `mstar issue list`." } : {}),
     ...(isBatch && key === "file"
       ? { help: "Absolute path to the batch manifest, or - for stdin; the manifest shape publishes as payloadSchemas.inputDocument." }
       : {}),
     ...(expectedRevisionVerbs[verb] === true && key === "expect"
-      ? { help: "Exact current issue revision from `mstar issue show --id <id>`; this is a revision CAS, not an execution token. Compared by the run that stages the move; a --input run continues the recorded operation." }
-      : {}),
-    ...(verb === "move" && key === "expectStore"
-      ? { help: "Exact current store revision of the lane this run stages in: `storeRevision` from `mstar issue list` there. Compared by the run that stages a move (its own lane's revision); a --input run continues the recorded operation. Not an input of `--discard`." }
-      : {}),
-    ...(verb === "move" && key === "toAuthority"
-      ? { help: "Destination authority `repoKey` (`host/owner/repo`) of a staged cross-authority move." }
-      : {}),
-    ...(verb === "move" && key === "discard"
-      ? { help: "Abandon a staged cross-authority move before its destination admission: the source record is untouched. A one-checkout move releases both lanes in one run; a two-checkout exchange releases the half this checkout holds, so each side runs it once." }
-      : {}),
-    ...(verb === "move" && key === "input"
-      ? { help: "The peer checkout's move document (absolute path, or - for stdin) for the two-checkout exchange; its shape publishes as payloadSchemas.inputDocument." }
-      : {}),
-    ...(verb === "move" && key === "out"
-      ? { help: "Absolute path where this side writes the handoff document the other checkout needs next; create-only." }
+      ? { help: "Exact current issue revision from `mstar issue show --id <id>`; this is a revision CAS, not an execution token." }
       : {}),
     ...(key === "actor"
-      ? {
-          help: verb === "move"
-            ? "Actor role performing the issue operation (pm | mgr | orche). An unfinished move recorded under the retired project-manager actor resumes or discards with --actor pm."
-            : "Actor role performing the issue operation (pm | mgr | orche).",
-        }
+      ? { help: "Actor role performing the issue operation (pm | mgr | orche)." }
       : {}),
     ...(key === "payload" && payloadType[verb] !== undefined ? { help: `Inline JSON payload (schema: mstar schema ${payloadType[verb]}).` } : {}),
     ...(key === "file" && payloadType[verb] !== undefined ? { help: "Absolute path to a UTF-8 JSON file (alternative to --payload)." } : {}),
@@ -607,15 +420,8 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
         ...(expectedRevisionVerbs[verb] === true
           ? [{
               name: "expect", ownership: "caller" as const, route, tokenKind: "revision" as const,
-              ...(verb === "move" ? { required: true, condition: { field: "input", present: false } } : { required: true }),
+              required: true,
               constraint: "fetch the current issue revision from `mstar issue show --id <id>` immediately before this write",
-            }]
-          : []),
-        ...(verb === "move"
-          ? [{
-              name: "expectStore", ownership: "caller" as const, route, tokenKind: "revision" as const,
-              required: true, condition: { field: "discard", present: false },
-              constraint: "fetch the current `storeRevision` from `mstar issue list` immediately before this write",
             }]
           : []),
       ])
@@ -634,7 +440,6 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
       ? `apply one manifest of add/occurrence/triage/close/reopen/link/assign-milestone operations: in local/mirror mode ` +
         `one collaboration transaction; a remote checkout is a read-only provider observation cache and refuses the batch ` +
         `(edit the provider issue directly and run \`mstar issue-sync ingest --records <file|->\` from a local or mirror checkout; a remote checkout only reads the observation cache). ` +
-        `Cross-authority \`move\` is strictly single-item (\`mstar issue move\`). ` +
         `The manifest shape publishes as payloadSchemas.inputDocument and carries at most ${ISSUE_BATCH_LIMIT} operations, ` +
         `each keeping its single-item payload schema. Actor vocabulary: pm, mgr, orche.`
       : [
@@ -647,24 +452,17 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
           ...(expectedRevisionVerbs[verb] === true
             ? ["Requires `--expect` with the current revision from `mstar issue show --id <id>`."]
             : []),
-          ...(verb === "move"
-            ? [
-                "Requires `--expect-store` with the current `storeRevision` from `mstar issue list`, except with `--discard`, which honours the record's revision alone.",
-                "An unfinished move recorded under the retired project-manager actor resumes or discards with `--actor pm`, preserving the recorded actor.",
-              ]
-            : []),
           ...(readVerbs[verb] === true ? [] : ["Actor vocabulary: pm, mgr, orche."]),
         ].join(" "),
     requirements,
     output: commandEnvelopeSchema,
     effects: readVerbs[verb] === true ? ["read"] : ["write"],
-    ...(payloadType[verb] !== undefined || verb === "move" || isBatch
+    ...(payloadType[verb] !== undefined || isBatch
       ? {
           payloads: {
             ...(payloadType[verb] !== undefined
               ? { payload: { schema: issuePayloadSchema(payloadType[verb]), registryName: payloadType[verb] } }
               : {}),
-            ...(verb === "move" ? { inputDocument: { schema: moveHandoffDocumentSchema } } : {}),
             ...(isBatch ? { inputDocument: { schema: ISSUE_BATCH_SCHEMA, jsonSchema: ISSUE_BATCH_JSON_SCHEMA } } : {}),
           },
         }

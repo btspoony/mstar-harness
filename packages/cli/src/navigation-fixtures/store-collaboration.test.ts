@@ -37,7 +37,6 @@ export const GROUP_IDS = [
   "store.init",
   "store.upgrade",
   "store.backup",
-  "store.composite-abandon",
   "store.collaboration.restore",
   "store.collaboration.adopt",
   "store.collaboration.bind",
@@ -641,35 +640,6 @@ const PROOFS: readonly CommandProof[] = [
       proveOutcome(f, "store.backup", ["store", "backup", "--out", out, "--harness", f.harness], "refused", {
         code: "collaboration.backup-incomplete",
       });
-    }),
-  },
-  {
-    id: "store.composite-abandon",
-    ok: () => withFixtureAsync(() => makeLocalFixture("nav-store-composite-ok-"), async (f) => {
-      const opened = await openStore({ harnessDir: f.harness, checkoutRoot: f.root }, "write");
-      try {
-        const now = new Date().toISOString();
-        const meta = opened.db.prepare("select store_id, authority_epoch from store_meta where id = 1").get() as {
-          store_id: string; authority_epoch: number;
-        };
-        opened.db.prepare(
-          "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
-            "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, created_at, updated_at) " +
-            "values (?, ?, 'op-prepared', 'residual-add', 'fixture-hash', 'wf-nav', 'plan-nav', 'fixture', 'fixture-token', 1, ?, '{}', 'prepared', ?, ?)",
-        ).run(meta.store_id, meta.authority_epoch, JSON.stringify({
-          repoKey: "github.com/fixture/nav", mode: "local", storeId: meta.store_id, epoch: meta.authority_epoch,
-        }), now, now);
-      } finally {
-        opened.close();
-      }
-      proveOutcome(f, "store.composite-abandon", [
-        "store", "composite-abandon", "--operation", "op-prepared", "--operator", "fixture-operator", "--reason", "fixture release", "--harness", f.harness,
-      ], "ok", { evidence: (out) => expect(out.data.phase).toBe("declined") });
-    }),
-    refused: () => withFixture(() => makeLocalFixture("nav-store-composite-ref-"), (f) => {
-      proveOutcome(f, "store.composite-abandon", [
-        "store", "composite-abandon", "--operation", randomUUID(), "--operator", "fixture-operator", "--reason", "fixture release", "--harness", f.harness,
-      ], "refused", { code: "execution.composite-not-found" });
     }),
   },
   {

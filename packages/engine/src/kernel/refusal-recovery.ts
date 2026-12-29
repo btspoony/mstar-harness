@@ -61,7 +61,6 @@ export const RECOVERY_INTENTS = [
   "review.run-range",
   "plan.done-owning",
   "store.backup",
-  "sync.apply-run",
   "collab.activate",
   "remote.observe",
   "collab.adopt",
@@ -83,6 +82,7 @@ export const RECOVERY_INTENTS = [
   // see packages/commands/src/refusal-recovery.ts (terminal) — these arms become typed terminal actions: one repair each, no fake argv.
   "collab.cutover-conflict",
   "collab.cutover-required",
+  "collab.cutover-not-quiescent",
   "store.restore-without-authority",
   "artifact.bundle-retry",
 ] as const;
@@ -365,7 +365,7 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
     ["store_authority_absent"],
   ),
   sharedGuard("collaboration.cutover-conflict", "packages/commands/src/families/store.ts", "cutover", "collab.cutover-conflict"),
-  sharedGuard("collaboration.cutover-not-quiescent", "packages/commands/src/families/store.ts", "cutover", "sync.apply-run"),
+  sharedGuard("collaboration.cutover-not-quiescent", "packages/commands/src/families/store.ts", "cutover", "collab.cutover-not-quiescent"),
   sharedGuard("collaboration.cutover-required", "packages/commands/src/families/store.ts", "cutover", "collab.cutover-required"),
   sharedGuard("collaboration.cutover-unconfirmed", "packages/commands/src/families/store.ts", "cutover", "collab.activate"),
   sharedGuard("collaboration.observation-stale", "packages/commands/src/families/store.ts", "observation", "remote.observe"),

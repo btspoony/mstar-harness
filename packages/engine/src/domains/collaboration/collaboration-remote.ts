@@ -50,7 +50,7 @@ import {
   type StoreContext,
   type StoreDb,
   type StoreErrorCode,
-} from "../../kernel/store-db.js";
+} from "../../kernel/sqlite-runtime.js";
 
 let remoteBindTransitionGapForTest: (() => void) | undefined;
 export function setRemoteBindTransitionGapForTest(callback: (() => void) | undefined): void {

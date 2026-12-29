@@ -10,7 +10,6 @@ import { collaborationLocationOfRepoKey, resolveCollaborationLocation } from "..
 import { assertIssueRef, initializeCollaborationStore, openCollaborationStore, withCollaborationWrite, writeCollaborationBinding, writeCollaborationStage } from "../kernel/collaboration-store.js";
 import { bindRemoteAuthority, ingestRemoteObservation, type RemoteSnapshot } from "../domains/collaboration/collaboration-remote.js";
 import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "../remote-scope.fixture.js";
-import { moveAcrossAuthorities } from "./cross-authority-move.js";
 import { initializeStore, openStore, type StoreContext, type StoreDb } from "../kernel/store-db.js";
 import {
   assertIssueLinkedToPlanOn,
@@ -448,14 +447,6 @@ describe("occurrence replay and recurrence", () => {
     await expect(linkIssue(context, cached.issueId, { relation: "related", issueId: other.issueId }, mut("pm-link", "pm", { expectedRevision: cached.revision }))).rejects.toMatchObject(expected);
     await expect(linkIssue(context, other.issueId, { relation: "related", issueId: cached.issueId }, mut("pm-link-to-cached", "pm", { expectedRevision: other.revision }))).rejects.toMatchObject(expected);
     await expect(assignIssueMilestone(context, cached.issueId, { milestoneId: null, reason: "clear" }, { ...mut("pm-assign", "pm", { expectedRevision: cached.revision }), expectedStoreRevision: storeRevision })).rejects.toMatchObject(expected);
-    const destination = ctx("provider-managed-destination-");
-    const destinationLocation = resolveCollaborationLocation(destination);
-    mkdirSync(join(destinationLocation.dbPath, ".."), { recursive: true, mode: 0o700 });
-    await initializeCollaborationStore(destinationLocation);
-    await writeCollaborationStage(destinationLocation, ({ db }) => {
-      db.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run();
-    });
-    await expect(moveAcrossAuthorities(context, { operationId: "pm-move", actor: "pm", sourceIssueId: cached.issueId, destinationAuthority: destinationLocation.repoKey, reason: "move" })).rejects.toMatchObject(expected);
     expect(await readCollab(context, (db) => db.prepare("select revision, title, disposition, milestone_id, provider from issues where id = ?").get(cached.issueId))).toEqual(before);
     expect(await readCollab(context, (db) => db.prepare("select count(*) as n from relations where from_issue = ? or to_issue = ?").get(cached.issueId, cached.issueId))).toEqual({ n: 0 });
   });
@@ -820,7 +811,7 @@ describe("the disposition vocabulary is one authored tuple", () => {
 
 describe("issue action vocabulary", () => {
   test("one table owns the tokens, the payload registry links and the closure defaults", () => {
-    expect(ISSUE_ACTION_NAMES).toEqual(["add", "list", "show", "occurrence", "triage", "close", "reopen", "move", "waive", "duplicate", "supersede", "link", "export"]);
+    expect(ISSUE_ACTION_NAMES).toEqual(["add", "list", "show", "occurrence", "triage", "close", "reopen", "waive", "duplicate", "supersede", "link", "export"]);
     const registry = Object.keys(ISSUE_PAYLOAD_SCHEMAS);
     for (const [verb, action] of Object.entries(ISSUE_ACTIONS)) {
       if (action.payload !== null) expect(registry).toContain(action.payload);
@@ -828,7 +819,7 @@ describe("issue action vocabulary", () => {
       if (action.disposition !== null) expect(["close", "waive", "duplicate", "supersede"]).toContain(verb);
     }
     expect(ISSUE_ACTION_NAMES.filter((verb) => ISSUE_ACTIONS[verb].read)).toEqual(["list", "show", "export"]);
-    expect(ISSUE_ACTION_NAMES.filter((verb) => ISSUE_ACTIONS[verb].cas)).toEqual(["triage", "close", "reopen", "move", "waive", "duplicate", "supersede", "link"]);
+    expect(ISSUE_ACTION_NAMES.filter((verb) => ISSUE_ACTIONS[verb].cas)).toEqual(["triage", "close", "reopen", "waive", "duplicate", "supersede", "link"]);
     expect(ISSUE_ACTION_NAMES.flatMap((verb) => (ISSUE_ACTIONS[verb].disposition === null ? [] : [[verb, ISSUE_ACTIONS[verb].disposition]]))).toEqual([["close", "resolved"], ["waive", "waived"], ["duplicate", "duplicate"], ["supersede", "superseded"]]);
   });
 });
@@ -943,25 +934,6 @@ describe("cross-authority relations", () => {
     expect(detail.relations).toContainEqual({ fromIssue: a.issueId, relation: "blocks", toIssue: null, toRef: gone, title: null });
   });
 
-  test("a switched source record is refused by the domain read with collaboration.operation-partial", async () => {
-    const context = await freshActive("switched-refusal-");
-    const a = await captureIssue(context, baseInput(), mut("cap-switched"));
-    const repoKey = resolveCollaborationLocation(context).repoKey;
-    const aRef = ((await readCollab(context, (db) => db.prepare("select issue_ref from issues where id = ?").get(a.issueId))) as { issue_ref: string }).issue_ref;
-    await seedCollab(context, (db) => {
-      db.prepare(
-        "insert into issue_moves(operation_id, role, request_hash, issue_ref, source_issue_id, destination_issue_id, " +
-          "source_authority, destination_authority, actor, reason, phase, payload_json, " +
-          "staged_counts, source_store_id, source_epoch, created_at, updated_at, route) " +
-          "values ('move-refusal', 'source', 'hash', ?, ?, 'I-000001', ?, 'github.com/acme/elsewhere', " +
-          "'project-manager', 'moved on', 'switched', '{}', '{}', 'store-one', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'local-remote')",
-      ).run(aRef, a.issueId, repoKey);
-    });
-    const refused = await getIssue(context, a.issueId).then(() => null, (error: unknown) => error as { code?: string; details?: Record<string, unknown> });
-    expect(refused?.code).toBe("collaboration.operation-partial");
-    expect(refused?.details).toMatchObject({ phase: "switched", operation_id: "move-refusal" });
-  });
-
   test("a canonical related swap replaces the unresolved edge stored from the local issue", async () => {
     const context = await freshActive("related-swap-");
     const lower = await captureIssue(context, baseInput({ occurrenceKey: "swap-lower", rootCauseKey: "swap-lower", title: "Lower target" }), mut("cap-swap-lower"));
@@ -974,39 +946,4 @@ describe("cross-authority relations", () => {
     expect(await readCollab(context, (db) => db.prepare("select count(*) as n from relations where to_ref = ?").get(lowerRef))).toEqual({ n: 0 });
   });
 
-  test("an unresolved edge resolves in the transaction that admits its target back into the lane", async () => {
-    const context = await freshActive("arrival-source-");
-    await initializeStore(context).then((handle) => handle.close());
-    const moving = await captureIssue(context, baseInput({ title: "Moving target" }), mut("cap-arrival-t"));
-    const staying = await captureIssue(context, baseInput({ occurrenceKey: "arrival-b", rootCauseKey: "arrival-staying", title: "Staying" }), mut("cap-arrival-b"));
-    await linkIssue(context, staying.issueId, { relation: "blocks", issueId: moving.issueId }, mut("link-arrival", "pm", { expectedRevision: staying.revision }));
-
-    const bound = ctx("arrival-second-");
-    const boundLocation = resolveCollaborationLocation(bound);
-    await bareLane(boundLocation.repoKey);
-    await moveAcrossAuthorities(context, { operationId: "move-out", actor: "pm", sourceIssueId: moving.issueId, destinationAuthority: boundLocation.repoKey, reason: "to the other authority" });
-
-    const unresolved = await getIssue(context, staying.issueId);
-    expect(unresolved.relations).toHaveLength(1);
-    expect(unresolved.relations[0]).toMatchObject({ fromIssue: staying.issueId, relation: "blocks", toIssue: null, title: null });
-    const movingRef = unresolved.relations[0]!.toRef!;
-    expect(movingRef).toMatch(/^mstar:issue:/);
-
-    const admitted = new DatabaseSync(boundLocation.dbPath);
-    let admittedId: string;
-    try {
-      admittedId = (admitted.prepare("select destination_issue_id as id from issue_moves where operation_id = 'move-out'").get() as { id: string }).id;
-    } finally {
-      admitted.close();
-    }
-    await initializeStore(bound).then((handle) => handle.close());
-    activate(bound);
-    await moveAcrossAuthorities(bound, { operationId: "move-back", actor: "pm", sourceIssueId: admittedId, destinationAuthority: resolveCollaborationLocation(context).repoKey, reason: "back to the first authority" });
-
-    const [edge, ...rest] = (await getIssue(context, staying.issueId)).relations;
-    expect(rest).toHaveLength(0);
-    expect(edge).toMatchObject({ relation: "blocks", toRef: null, title: "Moving target" });
-    expect(edge?.toIssue).not.toBeNull();
-    expect(await readCollab(context, (db) => db.prepare("select count(*) as n from relations where to_ref = ?").get(movingRef))).toEqual({ n: 0 });
-  }, 120_000);
 });

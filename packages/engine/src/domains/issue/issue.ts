@@ -33,7 +33,6 @@ import {
   IssueErrorCode,
   IssueFilter,
   IssueLink,
-  IssueMove,
   IssueOccurrence,
   IssuePage,
   IssueProvenance,
@@ -54,7 +53,6 @@ import {
   assertPresented,
   collisionIdentityKey,
   computeIdentityKey,
-  frozenMoveRefusal,
   lengthDelimited,
   occurrenceColumns,
   parseIssuePayload,
@@ -72,7 +70,7 @@ import {
   type TerminalDisposition,
 } from "../../kernel/contracts.js";
 import type { Severity } from "../../kernel/core.js";
-import { MIGRATIONS, StoreError, nowRfc3339 } from "../../kernel/store-db.js";
+import { StoreError, nowRfc3339 } from "../../kernel/sqlite-runtime.js";
 
 export {
   COORDINATOR_SEAT,
@@ -102,7 +100,6 @@ export {
   type IssueFilter,
   type IssueKind,
   type IssueLink,
-  type IssueMove,
   type IssueOccurrence,
   type IssuePage,
   type IssuePayloadName,
@@ -334,12 +331,14 @@ function insertOccurrence(
   return row.id;
 }
 
+const ISSUE_PROVENANCE_MIN_SCHEMA_VERSION = 1;
+
 export function assertIssueProvenanceSchema(db: StoreDb): void {
   const schema = db.prepare("select max(version) as version from schema_version").get() as { version?: number } | undefined;
-  if ((schema?.version ?? 0) < MIGRATIONS.length) {
+  if ((schema?.version ?? 0) < ISSUE_PROVENANCE_MIN_SCHEMA_VERSION) {
     throw new IssueError(
       "issue.schema-outdated",
-      `Issue provenance requires schema ${MIGRATIONS.length}; execution schemas are never upgraded - use the release that wrote this store, or initialize a fresh execution store and recover work items from Git and collaboration.`,
+      `Issue provenance requires schema ${ISSUE_PROVENANCE_MIN_SCHEMA_VERSION}; upgrade the collaboration lane with \`mstar store upgrade --operator <name>\`, then retry.`,
     );
   }
 }
@@ -382,13 +381,7 @@ export async function withWrite<T>(
 ): Promise<T> {
   return withCollaborationWrite(context, (handle) => {
     assertIssueStoreActive(handle.db);
-    try {
-      return fn(handle);
-    } catch (error) {
-      const mapped = frozenMoveRefusal(handle.db, error, recordId);
-      if (mapped !== null) throw mapped;
-      throw error;
-    }
+    return fn(handle);
   });
 }
 

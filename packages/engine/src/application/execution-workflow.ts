@@ -118,7 +118,6 @@ import { canonicalizeNearestExisting } from "../kernel/path.js";
 import { DocumentFrontmatterError } from "../kernel/document-frontmatter.js";
 import { PlanPathError, resolveRegisteredPlanFile } from "../domains/workflow/plan-path.js";
 import { assertPlanAdmission } from "../domains/workflow/execution-registration-request.js";
-import { assertNoPendingCompositeForWorkflow } from "./collaboration-operations.js";
 import { readExecutionAuthority } from "../domains/workflow/execution-read.js";
 import {
   WORKFLOW_OPERATION_SEMANTICS,
@@ -2698,12 +2697,6 @@ function applyWorkflowOperation(input: {
         `it was recorded`,
       { workflow_id: workflowId, status: current.status },
     );
-  }
-  if (
-    operation.kind === "lifecycle" &&
-    (operation.status === "completed" || operation.status === "stopped" || operation.status === "failed")
-  ) {
-    assertNoPendingCompositeForWorkflow(tx, workflowId);
   }
   // see docs/specs/architecture/store-authority.md - a completed lifecycle is never amended, so an active record there is unreleasable.
   if (operation.kind === "lifecycle" && operation.status === "completed") {

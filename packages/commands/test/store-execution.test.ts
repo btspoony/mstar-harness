@@ -107,7 +107,6 @@ describe("store and execution command surface", () => {
   test("registers the store, collaboration and remote operator verbs", () => {
     expect(getStoreCommandDefinitions().map(({ id }) => id)).toEqual([
       "store.init", "store.upgrade", "store.backup",
-      "store.composite-abandon",
       "store.collaboration.restore",
       "store.collaboration.adopt",
       "store.collaboration.bind", "store.collaboration.show",

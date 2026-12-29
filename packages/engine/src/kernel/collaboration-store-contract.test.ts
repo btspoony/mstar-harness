@@ -51,18 +51,6 @@ import { openRemoteReadView, remoteMilestones } from "../domains/collaboration/c
 import { MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, storeDbPath, type StoreContext } from "./store-db.js";
 
 import {
-  abandonCompositeReservation,
-  remoteCompositeEntryOperationId,
-  remoteCompositeOperationId,
-  reserveCompositeIntent,
-  runCollaborationComposite,
-  setCompositeAbandonAfterSettlementForTest,
-  setCompositeAbandonBeforeSettlementForTest,
-  setCompositeDeclineGapForTest,
-  type CollaborationEffectReceipt,
-  type CompositeIntent,
-} from "../application/collaboration-operations.js";
-import {
   bindExecutionSession,
   createExecutionWorkflow,
   readExecutionPlan,
@@ -78,8 +66,7 @@ import { commitExecutionRegistration } from "../domains/workflow/execution-regis
 import type { WorkflowEntry } from "../domains/workflow/status.js";
 import type { WorkflowSnapshot } from "../domains/workflow/workflow.js";
 import type { CaptureInput } from "../domains/workflow/coordination.js";
-import { appendOccurrence, assignIssueMilestone, captureIssue, closeIssue, getIssue, moveIssue } from "../application/issue-use-cases.js";
-import { discardAcrossAuthorities, moveAcrossByDocument, recordIssueMove, remoteMoveOperationId, setMoveGapForTest } from "../application/cross-authority-move.js";
+import { appendOccurrence, assignIssueMilestone, captureIssue, closeIssue, getIssue } from "../application/issue-use-cases.js";
 import { addMilestone, removeMilestone, updateMilestone } from "../application/issue-use-cases.js";
 import { ensureCollaborationAuthority, restoreCollaborationBackup, type RepositoryBackupReceipt, type ActivationAttestation } from "../application/store-activation.js";
 import { planFrontMatter } from "../plan-frontmatter.test-support.js";

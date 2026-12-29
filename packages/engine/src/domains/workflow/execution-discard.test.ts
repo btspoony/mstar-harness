@@ -63,7 +63,6 @@ const rowWithCompletion = (status: string, id = "1a"): PlanRow => ({ ...doneRow(
 const facts = (overrides: Partial<ExecutionDiscardFacts> & Pick<ExecutionDiscardFacts, "header">): ExecutionDiscardFacts => ({
   rows: [],
   registryPresent: false,
-  preparedCompositeOperations: [],
   ...overrides,
 });
 
@@ -88,8 +87,6 @@ describe("discardRefusal: terminal status", () => {
   test.each([
     ["completed with registry residue", facts({ header: header({ status: "completed" }), registryPresent: true }), "completed", true,
       `mstar workflow close --workflow ${WORKFLOW}\``, ["--outcome", "--reason"]],
-    ["paused before composite intent", facts({ header: header({ status: "paused" }), preparedCompositeOperations: ["op-1"] }), "paused", false,
-      `mstar workflow close --workflow ${WORKFLOW} --reason <text>`, ["--outcome"]],
     ["failed with registry residue", facts({ header: header({ status: "failed" }), registryPresent: true }), "failed", true,
       `mstar workflow close --workflow ${WORKFLOW} --outcome failed --reason <text>`, []],
     ["stopped with registry residue", facts({ header: header({ status: "stopped" }), registryPresent: true }), "stopped", true,
@@ -146,15 +143,6 @@ describe("discardRefusal: per-kind promotion, delivery kind, and abandoned lifec
     if (expectedLen !== undefined) expect(missing).toHaveLength(expectedLen);
     for (const token of mustInclude) expect(missing.some((entry) => entry.includes(token))).toBe(true);
     for (const token of mustExclude) expect(missing.some((entry) => entry.includes(token))).toBe(false);
-  });
-});
-
-describe("discardRefusal: prepared composite intent", () => {
-  test.each([
-    ["stopped header with prepared intents", facts({ header: header({ status: "stopped" }), preparedCompositeOperations: ["op-1", "op-2"] }), ["op-1", "op-2"]],
-    ["development header without compound disposition", facts({ header: development({ delivery: {} }), rows: [doneRow()], preparedCompositeOperations: ["op-1"] }), ["op-1"]],
-  ] as const)("refuses %s", (_label, input, expected) => {
-    expect(expectRefusal(discardRefusal(input), "workflow.discard-composite-open").details.prepared_operations).toEqual([...expected]);
   });
 });
 

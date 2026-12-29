@@ -24,7 +24,6 @@ const REMOTE_ROOTS = [
   "packages/engine/src/domains/collaboration/collaboration-remote.ts",
   "packages/engine/src/domains/collaboration/collaboration-remote-read.ts",
   "packages/engine/src/kernel/collaboration-store.ts",
-  "packages/engine/src/application/collaboration-operations.ts",
   "packages/engine/src/kernel/collaboration-identity.ts",
   "packages/engine/src/application/store-activation.ts",
   "packages/commands/src/families/store.ts",

@@ -59,6 +59,8 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
   status: "Lifecycle status: validate the store's execution authority, or take a read-only control-plane snapshot of active workflows (degrading gracefully when store.db is unavailable) plus store-free review bundles and pending owner decisions.",
   persist: "Read and replace persisted review or JSON documents.",
   iteration: "Iteration lifecycle: one-shot run (registers or updates from compass), status, phase-gate query, push-cadence check and planboard drift.",
+  run: "File-native run ledger: init, track (ownership conflict refusal), cold-resume status, pure-Git land with merge.lock, and archive.",
+  planboard: "Single-entry planboard: show drift, add captured pointers or quick candidates, done by selector, and prune stale entries.",
   plan: "Plan execution: run (admit a linted plan), read status, prepare, record progress, capture or close plan issues, clean findings, and record done (advisory warnings when evidence is omitted; never merges or closes).",
   session: "Launch argv under a workflow's live coordinator session binding, or generate the origin of a NEW run for a standalone launcher.",
   workflow: "Workflow lifecycle: read status, resume (including recovery and adoption), close, clean up, evidence, config, delivery snapshot and note ledger.",

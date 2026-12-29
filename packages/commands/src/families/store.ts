@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { backupRepositoryStores, ensureCollaborationAuthority, restoreCollaborationBackup } from "@mstar-harness/engine/application";
 import type { RepositoryBackupReceipt } from "@mstar-harness/engine/application";
-import { abandonCompositeReservation } from "@mstar-harness/engine/application/issue";
 import { bindRemoteAuthority, ingestRemoteObservation, readRemoteStatus, bindRepositoryBinding, readRepositoryBinding } from "@mstar-harness/engine/collaboration";
 import { classifyUnexpectedCommandError, StoreError, assertCollaborationUpgradeReady, clearSelectorObservation, initializeStore, resolveProcessHarnessDir, adoptCollaborationBinding, upgradeExistingCollaborationStore, resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, StoreContext } from "@mstar-harness/engine/kernel";
@@ -40,7 +39,7 @@ const inputSchema = z.object({
   reason: z.string().optional(),
 });
 type StoreInput = z.infer<typeof inputSchema>;
-const verbs = ["init", "upgrade", "backup", "composite-abandon"] as const;
+const verbs = ["init", "upgrade", "backup"] as const;
 const collaborationVerbs = ["restore", "adopt", "bind", "show", "withdraw"] as const;
 const remoteVerbs = ["status", "bind", "observe"] as const;
 
@@ -130,7 +129,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
             : code === "collaboration.cutover-required" || code === "collaboration.cutover-conflict"
             ? "Complete the reviewed collaboration cutover on the 5.x release line described in docs/migration-6.0.md, then upgrade with mstar store upgrade --operator <name>. A source or target another activation owns is preserved, never overwritten."
             : code === "collaboration.cutover-not-quiescent"
-              ? "Settle the pending mirror batches or composite reservations the refusal names with their own verbs, stop the remaining writers, then retry the same reviewed manifest."
+              ? "This lane holds unsettled pre-5.0 cutover journal rows that this build has no command to settle. Complete the reviewed migration on the 5.x release line described in docs/migration-6.0.md, then upgrade with mstar store upgrade --operator <name>. Nothing was written."
               : code === "collaboration.cutover-unconfirmed"
                 ? "Do not retry blindly and do not treat the source as unchanged: inspect the persisted fence record, the retained pre-fence image and the source's schema and tables, then recover from that verified evidence."
                 : code === "collaboration.backup-incomplete"
@@ -347,17 +346,6 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
         const manifest = absoluteFile(out, "--out");
         const receipt: RepositoryBackupReceipt = await backupRepositoryStores(context, { out: manifest });
         return ok(id, receipt);
-      }
-      case "store.composite-abandon": {
-        requireInputs(input, ["operation", "operator", "reason"]);
-        return ok(
-          id,
-          await abandonCompositeReservation(context, {
-            operationId: required(input.operation, "--operation"),
-            operator: required(input.operator, "--operator"),
-            reason: required(input.reason, "--reason"),
-          }),
-        );
       }
       default: throw new Error(`unsupported store command ${id}`);
     }
@@ -644,16 +632,11 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
     init: ["harness"],
     upgrade: ["harness", "operator"],
     backup: ["harness", "out"],
-    "composite-abandon": ["harness", "operation", "operator", "reason"],
   };
   const optionKeys = optionsByVerb[verb]!;
   const optionHelp: Partial<Record<keyof StoreInput, string>> = {
     harness: "project harness directory, including the canonical control root; defaults to discovery from the working directory",
-    operator: verb === "composite-abandon"
-      ? "the operator recorded on the durable decline cause of this release"
-      : "the invoking operator recorded on the upgrade receipt",
-    reason: "why this composite reservation is released; the reason is recorded on the durable decline cause of the terminal row",
-    operation: "the prepared composite reservation's operation id",
+    operator: "the invoking operator recorded on the upgrade receipt",
   };
   const shape = Object.fromEntries(optionKeys.map((key) => [key, true])) as { [Key in keyof StoreInput]?: true };
   const options = optionKeys.map((key) => ({
@@ -671,14 +654,11 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
       init: ["read", "write"],
       upgrade: ["read", "write"],
       backup: ["read", "write"],
-      "composite-abandon": ["read", "write"],
     } satisfies Record<(typeof verbs)[number], readonly CommandEffect[]>)[verb],
     description: `${verb === "upgrade"
       ? "Advance this checkout's collaboration lane: refuse a lane that is not ACTIVE or is newer than this build, run the admitted collaboration schema ladder, then create the collaboration authority when this scope has none and report the receipt. Execution state is never imported or upgraded."
       : verb === "init"
         ? "Initialize this checkout's execution store create-only with fresh identifiers. A remote checkout initializes execution ONLY, after the reviewed remote bind created and verified its cache under the checked selector generation; it never restores, copies or republishes a prior execution lane. File-era inputs are not read or retired here: use the 5.x release line bridge described in docs/migration-6.0.md before upgrading."
-        : verb === "composite-abandon"
-          ? "Release ONE prepared composite reservation durably: the supported recovery for a live issue-writing reservation. An absent or confirmed reservation refuses; on a remote checkout a durable provider intent retains the reservation; a local/mirror row records any already-committed collaboration component and never re-applies it. The terminal row is retained as durable evidence."
           : `Store ${verb} operation.`} The canonical control root is a supported project harness.`,
     execute: (input, invocation) => execute(id, input, invocation),
   };

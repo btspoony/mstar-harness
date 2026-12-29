@@ -957,7 +957,7 @@ describe("execution-residual: §3/§4.1 DB residual-add and residual-close", () 
     expect(await linkedPlanIssues(fixture.context, OWN_PLAN)).toHaveLength(issuesBefore.length);
   });
 
-  test("a resumed reservation proves the pin before applying its uncommitted effect", async () => {
+  test("a blocked collaboration lane refuses before any effect and retry succeeds once the pin is valid", async () => {
     const fixture = await seededWorkflow("residual-pin-resume");
     commitSpec(fixture, "resume-spec.md", "# Resume spec\n");
     setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/resume-spec.md" });
@@ -971,7 +971,7 @@ describe("execution-residual: §3/§4.1 DB residual-add and residual-close", () 
       lane.exec("rollback");
       lane.close();
     }
-    expect(interrupted.code).toBe("collaboration.operation-partial");
+    expect(interrupted.code).toBe("store.busy");
     expect(await linkedPlanIssues(fixture.context, OWN_PLAN)).toHaveLength(0);
     setStoredPin(fixture.context, { commit: pin.commit, inputs: [{ path: pin.inputs[0]!.path, sha256: "0".repeat(64) }] });
     expect((await refusalOf(() => addResidual(fixture, "residual-pin-resume", [finding()]))).code).toBe("execution.input-pin-conflict");

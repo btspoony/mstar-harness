@@ -5,9 +5,9 @@ import { basename, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
-import { initializeCollaborationStore, openCollaborationStore, writeCollaborationBinding } from "../kernel/collaboration-store.js";
-import { bindRemoteAuthority, ingestRemoteObservation } from "../domains/collaboration/collaboration-remote.js";
+import { resolveCollaborationLocation } from "../src/kernel/collaboration-identity.js";
+import { initializeCollaborationStore, openCollaborationStore, writeCollaborationBinding } from "../src/kernel/collaboration-store.js";
+import { bindRemoteAuthority, ingestRemoteObservation } from "../src/domains/collaboration/collaboration-remote.js";
 import {
   completeSnapshot,
   createRemoteScope,
@@ -15,17 +15,15 @@ import {
   positiveCheck,
   REMOTE_IDS,
   submission,
-} from "../remote-scope.fixture.js";
-import { IssueError, captureIssue, closeIssue, type CaptureInput, type MutationContext } from "./issue-use-cases.js";
-import { remoteIssueRead } from "../domains/collaboration/collaboration-remote-read.js";
+} from "../src/remote-scope.fixture.js";
+import { IssueError, captureIssue, closeIssue, type CaptureInput, type MutationContext } from "../src/application/issue-use-cases.js";
 import {
   PLANBOARD_FILE,
   checkPlanboard,
   parsePlanboard,
-  setRemoteIssueReadForTest,
   type PlanboardFinding,
-} from "./planboard.js";
-import type { StoreContext } from "../kernel/store-db.js";
+} from "../src/domains/collaboration/planboard.js";
+import type { StoreContext } from "../src/kernel/store-db.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-planboard-test-"));
 const HOME = join(ROOT, "home");
@@ -80,10 +78,15 @@ describe("planboard grammar", () => {
     expect(parsed.candidates.map((entry) => entry.line)).toEqual([11, 12, 13]);
   });
 
+  test("accepts lightweight candidates without evidence", () => {
+    const parsed = parse(["review_after: 2026-12-10", "## Candidates", "- ? quick note"]);
+    expect(parsed.findings).toEqual([]);
+    expect(parsed.candidates).toEqual([{ line: 3, candidate: "quick note", evidence: null }]);
+  });
+
   test.each([
     ["checkbox line", ["review_after: 2026-12-10", "## Captured", "- [ ] I-000001 \u2014 todo"], [{ code: "malformed", line: 3 }], undefined],
     ["second issue id", ["review_after: 2026-12-10", "## Captured", "- I-000001 \u2014 unblocks I-000002"], [{ code: "malformed", line: 3 }], undefined],
-    ["candidate without evidence", ["review_after: 2026-12-10", "## Candidates", "- ? unnamed candidate"], [{ code: "malformed", line: 3 }], undefined],
     ["empty candidate evidence", ["review_after: 2026-12-10", "## Candidates", "- ? unnamed \u2014 "], [{ code: "malformed", line: 3 }], undefined],
     ["candidate prose evidence", ["review_after: 2026-12-10", "## Candidates", "- ? a candidate \u2014 not evidence"], [{ code: "malformed", line: 3 }], undefined],
     ["whitespace candidate text", ["review_after: 2026-12-10", "## Candidates", "- ?    \u2014 docs/specs/example.md"], [{ code: "malformed", line: 3 }], undefined],
@@ -296,29 +299,6 @@ describe("planboard findings against a store", () => {
       { code: "unverified", line: 3, issueId: REMOTE_IDS.issueRef, storeCode: "collaboration.observation-incomplete" },
       { code: "unverified", line: 4, issueId: "I-000001", storeCode: "issue.scope-refused" },
     ]);
-  }, { timeout: 30_000 });
-
-  test("a per-id refusal is followed by lines the admitted snapshot does resolve", async () => {
-    const context = await bindRemote("planboard-remote-after-refusal", "complete");
-    const refusal = new IssueError("issue.ambiguous-identity", "the observer's identity does not own this issue");
-    setRemoteIssueReadForTest((view, id) => {
-      if (id === "I-000001") throw refusal;
-      return remoteIssueRead(view, id);
-    });
-    try {
-      board(context.harnessDir, [
-        "review_after: 2099-01-01", "## Captured",
-        "- I-000001 \u2014 a per-id refusal no later line may inherit",
-        `- ${REMOTE_IDS.issueRef} \u2014 open in the admitted snapshot`,
-        "- mstar:issue:cccccccc-cccc-4ccc-8ccc-cccccccccccc \u2014 a reference the snapshot lacks",
-      ].join("\n"));
-      expect(triples((await checkPlanboard(context)).findings)).toEqual([
-        { code: "unverified", line: 3, issueId: "I-000001", storeCode: "issue.ambiguous-identity" },
-        { code: "missing", line: 5, issueId: "mstar:issue:cccccccc-cccc-4ccc-8ccc-cccccccccccc", storeCode: undefined },
-      ]);
-    } finally {
-      setRemoteIssueReadForTest(undefined);
-    }
   }, { timeout: 30_000 });
 
   test("a lane-level refusal raised inside the per-id loop answers the remaining lines", async () => {

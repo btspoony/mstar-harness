@@ -310,6 +310,47 @@ PROBES["iteration.planboard"] = {
   ok: (f) => ok(run(f, "iteration.planboard", { harness: f.harness })),
   refused: (f) => refused(run(f, "iteration.planboard", {}, { cwd: f.scratch, controlRoot: null })),
 };
+const initNavRun = (f: Fixture) => ok(run(f, "run.init", { id: "nav-run", target: "main", harness: f.harness }));
+PROBES["run.init"] = {
+  ok: initNavRun,
+  refused: async (f) => { await initNavRun(f); return refused(run(f, "run.init", { id: "nav-run", target: "main", harness: f.harness })); },
+};
+PROBES["run.track"] = {
+  ok: async (f) => { await initNavRun(f); return ok(run(f, "run.track", { run: "nav-run", track: "t1", worktree: f.root, branch: "main", paths: "src/nav", harness: f.harness })); },
+  refused: (f) => refused(run(f, "run.track", { run: "missing", track: "t1", worktree: f.root, branch: "main", harness: f.harness })),
+};
+PROBES["run.status"] = {
+  ok: async (f) => { await initNavRun(f); return ok(run(f, "run.status", { run: "nav-run", harness: f.harness })); },
+  refused: (f) => refused(run(f, "run.status", { run: "missing", harness: f.harness })),
+};
+PROBES["run.land"] = {
+  ok: async (f) => {
+    await initNavRun(f);
+    await ok(run(f, "run.track", { run: "nav-run", track: "t1", worktree: f.root, branch: "main", paths: "src/nav", harness: f.harness }));
+    return ok(run(f, "run.land", { run: "nav-run", track: "t1", harness: f.harness }));
+  },
+  refused: (f) => refused(run(f, "run.land", { run: "missing", track: "t1", harness: f.harness })),
+};
+PROBES["run.archive"] = {
+  ok: async (f) => { await initNavRun(f); return ok(run(f, "run.archive", { run: "nav-run", outcome: "stopped", reason: "fixture", harness: f.harness })); },
+  refused: (f) => refused(run(f, "run.archive", { run: "missing", outcome: "stopped", reason: "fixture", harness: f.harness })),
+};
+PROBES["planboard.show"] = {
+  ok: (f) => ok(run(f, "planboard.show", { harness: f.harness })),
+  refused: (f) => refused(run(f, "planboard.show", {}, { cwd: f.scratch, controlRoot: null })),
+};
+PROBES["planboard.add"] = {
+  ok: (f) => ok(run(f, "planboard.add", { text: "nav note", harness: f.harness })),
+  refused: (f) => refused(run(f, "planboard.add", { text: "nav note" }, { cwd: f.scratch, controlRoot: null })),
+};
+PROBES["planboard.done"] = {
+  ok: async (f) => { await ok(run(f, "planboard.add", { text: "nav note", harness: f.harness })); return ok(run(f, "planboard.done", { selector: "nav note", harness: f.harness })); },
+  refused: (f) => refused(run(f, "planboard.done", { selector: "missing" }, { cwd: f.scratch, controlRoot: null })),
+};
+PROBES["planboard.prune"] = {
+  ok: (f) => ok(run(f, "planboard.prune", { harness: f.harness })),
+  refused: (f) => refused(run(f, "planboard.prune", {}, { cwd: f.scratch, controlRoot: null })),
+};
 export async function reportOnlyWorld(f: Fixture, status: "Todo" | "Done") {
   f.sessionId = "coordinator-a";
   const planId = f.planId;
@@ -388,46 +429,6 @@ PROBES["issue.reopen"] = {
     return ok(run(f, "issue.reopen", { id: i.issueId, payload: { reason: "reopen" }, operationId: "op-reopen", actor: "pm", expect: rev }));
   },
   refused: async (f) => { const i = await addIssue(f); return refused(run(f, "issue.reopen", { id: i.issueId, payload: { reason: "still open" }, operationId: "op-reopen-r", actor: "pm", expect: i.revision })); },
-};
-async function newMoveDestination(f: Fixture): Promise<string> {
-  const dir = join(f.scratch, "move-destination");
-  mkdirSync(dir, { recursive: true });
-  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir });
-  execFileSync("git", ["config", "user.email", "fixture@example.test"], { cwd: dir });
-  execFileSync("git", ["config", "user.name", "Fixture"], { cwd: dir });
-  writeFixtureRepoId(dir);
-  const harnessDir = join(dir, ".mstar");
-  mkdirSync(harnessDir, { recursive: true });
-  (await initializeStore({ harnessDir })).close();
-  await ensureCollaborationAuthority({ harnessDir });
-  return resolveCollaborationLocation({ harnessDir, checkoutRoot: dir }).repoKey;
-}
-PROBES["issue.move"] = {
-  ok: async (f) => {
-    const destination = await newMoveDestination(f);
-    const i = await addIssue(f);
-    return ok(run(f, "issue.move", {
-      id: i.issueId,
-      toAuthority: destination,
-      expect: i.revision,
-      expectStore: i.storeRevision,
-      actor: "pm",
-      operationId: "op-move",
-      payload: { reason: "belongs elsewhere" },
-    }));
-  },
-  refused: async (f) => {
-    const i = await addIssue(f);
-    return refused(run(f, "issue.move", {
-      id: i.issueId,
-      toAuthority: "github.com/fixture/missing-authority",
-      expect: i.revision,
-      expectStore: i.storeRevision,
-      actor: "pm",
-      operationId: "op-move-r",
-      payload: { reason: "missing destination" },
-    }));
-  },
 };
 const closureWith = async (f: Fixture, disposition: string, payloadOf: (canonical?: string) => Record<string, unknown>, target = false) => {
   const i = await addIssue(f);

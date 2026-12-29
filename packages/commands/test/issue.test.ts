@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import path from "node:path";
-import { ensureCollaborationAuthority, moveAcrossAuthorities } from "@mstar-harness/engine/application";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import {
   collaborationLocationOfRepoKey,
   initializeCollaborationStore,
@@ -282,7 +282,7 @@ describe("issue command family", () => {
   });
 
   test("remote effect-pending recovery describes the legacy cache rebuild route without retired outbox verbs", () => {
-    const recovery = issueRecoveryFor("issue.move", "remote.effect-pending", "blocked", "issue-1");
+    const recovery = issueRecoveryFor("issue.add", "remote.effect-pending", "blocked", "issue-1");
     expect(recovery).toContain("mstar store collaboration remote bind --harness <abs> --input <file|->");
     expect(recovery).toContain("mstar store collaboration remote observe --input <file|->");
     expect(recovery).toContain("retained name");
@@ -369,7 +369,7 @@ describe("issue command family", () => {
   });
 
   test("--expect help documents revision CAS only for CAS-enforcing issue commands", () => {
-    for (const verb of ["triage", "close", "waive", "duplicate", "supersede", "reopen", "link", "move"]) {
+    for (const verb of ["triage", "close", "waive", "duplicate", "supersede", "reopen", "link"]) {
       expect(definition(`issue.${verb}`).cli.options.find((o) => o.key === "expect")?.help ?? "").toContain("revision CAS, not an execution token");
     }
     for (const verb of ["add", "list", "show", "export", "occurrence", "batch"]) {
@@ -436,48 +436,6 @@ describe("issue command family", () => {
     expect(await executeCommand("issue.add", { payload: capture({ title: "Different issue", occurrenceKey: "different-occurrence" }), operationId: "capture-replay", actor: "pm" }, context)).toMatchObject({ status: "refused", code: "store.operation-conflict" });
   });
 
-  test("published move action is cross-authority only and refuses unsupported combinations", async () => {
-    const context = await testContext();
-    const seed = await seedIssue(context, {}, { operationId: "move-seed" });
-    const command = definition("issue.move");
-    expect(command.cli.options.map((o) => o.key)).not.toContain("project");
-    expect(command.cli.options).toContainEqual(expect.objectContaining({ key: "toAuthority", flags: "--to-authority <repo-key>" }));
-    expect(command.cli.options).toContainEqual(expect.objectContaining({ key: "discard", flags: "--discard" }));
-    expect(admitCommandInput(command, { id: seed.issueId, actor: "pm", expect: seed.revision, expectStore: 0, payload: { reason: "belongs elsewhere" }, toAuthority: "github.com/acme/elsewhere" }, contractOf(command.id)).success).toBe(true);
-    expect(command.requirements).toContainEqual(expect.objectContaining({ name: "expect", route: "cli", required: true }));
-    expect(command.requirements).toContainEqual(expect.objectContaining({ name: "expectStore", route: "cli", required: true, condition: { field: "discard", present: false } }));
-
-    const base = { id: seed.issueId, expect: seed.revision, expectStore: seed.storeRevision, actor: "pm" };
-    expect(await command.execute({ ...base, operationId: "move-project-payload", payload: { projectId: "proj-b", reason: "belongs to b" } }, context)).toMatchObject({ status: "refused", code: "issue.invalid-payload" });
-    const noAuthority = await command.execute({ ...base, operationId: "move-no-authority", payload: { reason: "intra-repository move removed" } }, context);
-    expect(noAuthority).toMatchObject({ status: "refused", code: "issue.scope-refused", details: { paths: ["toAuthority"] } });
-    if (noAuthority.status === "refused") expect(noAuthority.details?.recovery).toEqual(expect.stringContaining("--to-authority"));
-
-    const discardedLocally = await command.execute({ ...base, operationId: "move-discard-local", discard: true, payload: { reason: "nothing to abandon" } }, context);
-    expect(discardedLocally).toMatchObject({ status: "refused", code: "issue.scope-refused", details: { paths: ["discard"] } });
-    if (discardedLocally.status === "refused") expect(discardedLocally.details?.recovery).toEqual(expect.stringContaining("--to-authority"));
-    expect(await command.execute({ ...base, operationId: "move-blank-authority", toAuthority: "  ", payload: { reason: "blank" } }, context)).toMatchObject({ status: "refused", code: "issue.scope-refused" });
-    const unknownAuth = await command.execute({ ...base, operationId: "move-unknown-authority", toAuthority: "github.com/acme/never-created-authority", payload: { reason: "typo" } }, context);
-    expect(unknownAuth).toMatchObject({ status: "refused", code: "collaboration.not-initialized" });
-    if (unknownAuth.status === "refused") expect(unknownAuth.details?.recovery).toEqual(expect.stringContaining("mstar store init"));
-    expect(await command.execute({ id: seed.issueId, expect: seed.revision, actor: "pm", operationId: "move-discard-authority", discard: true, toAuthority: "github.com/acme/never-created-authority", payload: { reason: "abandon" } }, context)).toMatchObject({ status: "refused", code: "collaboration.move-phase-invalid", details: { operation_id: "move-discard-authority" } });
-    expect(await command.execute({ ...base, operationId: "move-discard-store-base", discard: true, toAuthority: "github.com/acme/never-created-authority", payload: { reason: "abandon" } }, context)).toMatchObject({ status: "refused", code: "issue.invalid-payload", details: { paths: ["expectStore"] } });
-    for (const flag of ["input", "out"] as const) {
-      const handoffOnly = await command.execute({ ...base, operationId: `move-handoff-no-authority-${flag}`, ...(flag === "input" ? { input: "/nonexistent/handoff.json" } : { out: "/nonexistent/handoff.json" }), payload: { reason: "handoff" } }, context);
-      expect(handoffOnly).toMatchObject({ status: "refused", code: "issue.scope-refused", details: { paths: [flag] } });
-    }
-    const noExpect = await command.execute({ id: seed.issueId, expectStore: seed.storeRevision, actor: "pm", operationId: "move-expect-missing", payload: { reason: "no revision" } }, context);
-    expect(noExpect).toMatchObject({ status: "refused", code: "issue.invalid-payload", details: { paths: ["expect"] } });
-    expect(await command.execute({ id: seed.issueId, expectStore: seed.storeRevision, actor: "pm", operationId: "move-expect-staged", toAuthority: "github.com/acme/never-created-authority", payload: { reason: "no cas" } }, context)).toMatchObject({ status: "refused", code: "issue.invalid-payload", details: { paths: ["expect"] } });
-    expect(await command.execute({ id: seed.issueId, expectStore: seed.storeRevision, actor: "pm", operationId: "move-expect-handoff", toAuthority: "github.com/acme/never-created-authority", input: "/nonexistent/handoff.json", payload: { reason: "peer half" } }, context)).toMatchObject({ status: "refused", code: "issue.invalid-payload", details: { paths: ["input"] } });
-
-    const beforeSeat = await issueState(context);
-    const badSeat = await command.execute({ id: seed.issueId, expect: seed.revision, actor: "leaf-observer", operationId: "discard-without-seat", discard: true, toAuthority: "github.com/acme/discard-seat-destination", payload: { reason: "not my seat" } }, context);
-    expect(badSeat).toMatchObject({ status: "refused", code: "issue.scope-refused" });
-    if (badSeat.status === "refused") expect(badSeat.message).toEqual(expect.stringContaining("pm"));
-    expect(await issueState(context)).toEqual(beforeSeat);
-  }, 60_000);
-
   test("milestone failure fallback recovery carries no project selector", () => {
     const envelope = milestoneFailure("milestone.assign", Object.assign(new Error("Milestone missing"), { code: "milestone.not-found" }));
     expect(envelope).toMatchObject({ status: "refused", code: "milestone.not-found" });
@@ -486,7 +444,7 @@ describe("issue command family", () => {
   });
 
   test("addressed issue mutations publish issue id and revision CAS minima", () => {
-    for (const verb of ["occurrence", "triage", "close", "reopen", "move", "waive", "duplicate", "supersede", "link"]) {
+    for (const verb of ["occurrence", "triage", "close", "reopen", "waive", "duplicate", "supersede", "link"]) {
       const command = definition(`issue.${verb}`);
       for (const route of ["cli", "mcp"] as const) expect(command.requirements).toContainEqual(expect.objectContaining({ name: "id", route, required: true }));
       expect(command.cli.options).toContainEqual(expect.objectContaining({ key: "id", required: true }));
@@ -495,13 +453,11 @@ describe("issue command family", () => {
     expect(definition("issue.export").cli.options).toContainEqual(expect.objectContaining({ key: "id", required: false }));
     expect(definition("issue.add").cli.options.some((o) => o.key === "id")).toBe(false);
     expect(definition("issue.add").input.safeParse({ id: "I-000001", actor: "pm", payload: {} }).success).toBe(false);
-    for (const verb of ["triage", "close", "reopen", "move", "waive", "duplicate", "supersede", "link"]) {
+    for (const verb of ["triage", "close", "reopen", "waive", "duplicate", "supersede", "link"]) {
       const command = definition(`issue.${verb}`);
-      const conditional = verb === "move" ? { condition: { field: "input", present: false } } : {};
-      expect(command.requirements).toContainEqual(expect.objectContaining({ name: "expect", required: true, constraint: expect.stringContaining("mstar issue show"), ...conditional }));
-      if (verb !== "move") expect(command.input.safeParse({ id: "I-000001", actor: "pm", payload: {} }).success).toBe(false);
+      expect(command.requirements).toContainEqual(expect.objectContaining({ name: "expect", required: true, constraint: expect.stringContaining("mstar issue show") }));
+      expect(command.input.safeParse({ id: "I-000001", actor: "pm", payload: {} }).success).toBe(false);
     }
-    expect(definition("issue.move").input.safeParse({ id: "I-000001", actor: "pm", expectStore: 0, payload: {} }).success).toBe(true);
   });
 
   test("published issue commands are exactly the engine action vocabulary plus the batch verb, in order", () => {
@@ -589,12 +545,9 @@ describe("issue command family", () => {
     expect(leafRefused).toMatchObject({ status: "refused", code: "issue.scope-refused" });
     if (leafRefused.status === "refused") {
       for (const seat of ["pm", "mgr", "orche"]) expect(leafRefused.message).toContain(seat);
-      const rec = issueRecoveryFor("issue.move", "issue.scope-refused", leafRefused.message, "I-000001");
-      for (const seat of ["--actor pm", "--actor mgr", "--actor orche"]) expect(rec).toContain(seat);
     }
     const reopenRec = issueRecoveryFor("issue.reopen", "issue.scope-refused", "refused", "I-000001");
     for (const seat of ["--actor pm", "--actor mgr", "--actor orche"]) expect(reopenRec).toContain(seat);
-    for (const token of ["--to-authority", "mgr", "orche"]) expect(issueRecoveryFor("issue.move", "issue.scope-refused", "requires --to-authority", "I-000001")).toContain(token);
     for (const id of ["issue.add", "issue.occurrence", "issue.batch"]) {
       const cmd = definition(id);
       for (const seat of ["pm", "mgr", "orche"]) expect(cmd.description).toContain(seat);
@@ -616,34 +569,6 @@ describe("issue command family", () => {
       expect(refused.message).toContain("--actor pm");
     }
   });
-
-  test("unfinished moves recorded under project-manager resume and discard with --actor pm", async () => {
-    const context = await testContext();
-    const command = definition("issue.move");
-    const repoKey = `github.com/acme/retired-move-${roots.length}`;
-    const location = collaborationLocationOfRepoKey(repoKey, "local");
-    mkdirSync(path.join(location.dbPath, ".."), { recursive: true, mode: 0o700 });
-    await initializeCollaborationStore(location);
-    await writeCollaborationStage(location, ({ db: lane }) => lane.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run());
-    const stageRecorded = async (tag: string) => {
-      const seed = await seedIssue(context, keysFor(tag), { operationId: `seed-${tag}` });
-      const operationId = `move-retired-${tag}`;
-      const reason = `recorded before the clean cut ${tag}`;
-      await moveAcrossAuthorities({ harnessDir: context.controlRoot! }, { operationId, actor: "project-manager", sourceIssueId: seed.issueId, destinationAuthority: repoKey, reason }, "staged");
-      return { seed, operationId, reason };
-    };
-    const finished = await stageRecorded("finish");
-    expect(await command.execute({ id: finished.seed.issueId, expect: finished.seed.revision, expectStore: finished.seed.storeRevision, actor: "pm", operationId: finished.operationId, toAuthority: repoKey, payload: { reason: finished.reason } }, context)).toMatchObject({ status: "ok", data: { phase: "published", resumedFrom: "staged" } });
-    const discarded = await stageRecorded("discard");
-    expect(await command.execute({ id: discarded.seed.issueId, expect: discarded.seed.revision, actor: "pm", operationId: discarded.operationId, toAuthority: repoKey, discard: true, payload: { reason: discarded.reason } }, context)).toMatchObject({ status: "ok", data: { phase: "discarded", resumedFrom: "staged" } });
-    const fresh = await seedIssue(context, keysFor("fresh"), { operationId: "seed-fresh" });
-    const refused = await command.execute({ id: fresh.issueId, expect: fresh.revision, expectStore: fresh.storeRevision, actor: "project-manager", operationId: "move-retired-fresh", toAuthority: repoKey, payload: { reason: "fresh retired actor write" } }, context);
-    expect(refused).toMatchObject({ status: "refused", code: "issue.scope-refused" });
-    if (refused.status === "refused") {
-      expect(refused.message).toContain("--actor pm");
-      expect(refused.details?.recovery).toEqual(expect.stringContaining("recorded actor stays unchanged"));
-    }
-  }, 120_000);
 
   test("issue.list refusal on an uninitialized store carries navigation", async () => {
     const root = mkdtempSync(path.join(nodeOs.tmpdir(), "nav-issue-"));

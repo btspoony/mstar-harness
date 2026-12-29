@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { REPOSITORY_BINDING_ID } from "../../kernel/contracts.js";
 import { withCollaborationWrite, type CollaborationAuthority, type CollaborationStamp } from "../../kernel/collaboration-store.js";
-import type { StoreContext, StoreDb } from "../../kernel/store-db.js";
+import type { StoreContext, StoreDb } from "../../kernel/sqlite-runtime.js";
 
 export type SyncDirection = "import" | "push";
 export type SyncItemState = "unbound" | "pending" | "applied" | "failed" | "skipped";

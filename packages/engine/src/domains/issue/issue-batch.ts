@@ -9,7 +9,6 @@ import { resolveCollaborationLocation } from "../../kernel/collaboration-identit
 import { derivedOperationUuid } from "../../kernel/composite-identity.js";
 import {
   StoreError,
-  frozenMoveRefusal,
   parseIssueBatch,
   type IssueBatchManifest,
   type IssueBatchOperation,
@@ -171,11 +170,10 @@ function runBatchOperation(
         };
     }
   } catch (error) {
-    const refusal =
-      error instanceof IssueError || error instanceof StoreError ? error : frozenMoveRefusal(db, error, issueId ?? undefined);
-    if (refusal === null) throw error;
-    refusal.details = { ...refusal.details, index, op: operation.op, issueId };
-    throw refusal;
+    if (error instanceof IssueError || error instanceof StoreError) {
+      error.details = { ...error.details, index, op: operation.op, issueId };
+    }
+    throw error;
   }
 }
 

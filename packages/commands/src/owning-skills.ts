@@ -17,6 +17,8 @@ const FAMILY_OWNING_SKILL: Readonly<Record<string, string>> = {
   store: "mstar-conventions",
   "store.collaboration.remote": "mstar-collaboration",
   sdd: "mstar-sdd",
+  run: "mstar-iteration",
+  planboard: "mstar-collaboration",
   verify: "mstar-verification",
   audit: "mstar-audit",
   review: "mstar-audit",
@@ -59,7 +61,6 @@ const COMMAND_OWNING_SKILL: Readonly<Record<string, string>> = {
   "store.collaboration.show": "mstar-collaboration",
   // see skills/mstar-collaboration/SKILL.md — leaving remote collaboration is that skill's own documented exit procedure.
   "store.collaboration.withdraw": "mstar-collaboration",
-  "store.composite-abandon": "mstar-artifacts",
 };
 
 /** Exact id override, then the longest dotted family prefix, then nothing — no invented owner. */

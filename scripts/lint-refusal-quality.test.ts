@@ -118,7 +118,7 @@ describe("recovery executability at the repository gate", () => {
   });
 
   test("rejects a value supplied to a boolean flag in envelope recovery text", () => {
-    expectFailure(refuse('recovery: "Run mstar issue move --discard true --id <id> --file <capture.json> --actor pm"'), /boolean flag --discard/);
+    expectFailure(refuse('recovery: "Run mstar status snapshot --pending true"'), /boolean flag --pending/);
   });
 
   test("rejects every malformed arm of a helper-produced recovery command", () => {
@@ -126,10 +126,10 @@ describe("recovery executability at the repository gate", () => {
     expectFailure(`
       function repair(state: string): string {
         if (state === "read") return "Run mstar status validate.";
-        return "Run mstar issue move --discard true --id <id> --file <capture.json> --actor pm";
+        return "Run mstar status snapshot --pending true";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
-    `, /boolean flag --discard/);
+    `, /boolean flag --pending/);
     expectFailure(`
       function repair(state: string): string {
         if (state === "read") return "Run mstar status validate.";
@@ -157,7 +157,7 @@ describe("recovery executability at the repository gate", () => {
     expectClean(`
       function repair(state: string): string {
         if (state === "read") return "Run mstar status validate.";
-        return "Run mstar issue move --discard --id <id> --file <capture.json> --actor pm.";
+        return "Run mstar status snapshot --pending.";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
     `);
@@ -184,7 +184,7 @@ describe("recovery executability at the repository gate", () => {
   test("accepts a helper whose every recovery arm names an executable command", () => {
     expectClean(`
       function repair(state: string): string {
-        return state === "read" ? "Run mstar status validate." : "Run mstar issue move --discard --id <id> --file <capture.json> --actor pm.";
+        return state === "read" ? "Run mstar status validate." : "Run mstar status snapshot --pending.";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
     `);
@@ -267,7 +267,7 @@ describe("recovery executability at the repository gate", () => {
   });
 
   test("rejects an empty attached value on a boolean flag", () => {
-    expectFailure(refuse('recovery: "Run mstar issue move --discard= --id <id> --file <capture.json> --actor pm"'), /boolean flag --discard/);
+    expectFailure(refuse('recovery: "Run mstar status snapshot --pending="'), /boolean flag --pending/);
   });
 
   test("rejects an unknown flag after a dotted path value", () => {
