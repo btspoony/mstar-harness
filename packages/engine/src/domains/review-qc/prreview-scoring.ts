@@ -1,6 +1,6 @@
 /**
  * see skills/mstar-audit/references/pr-review.md
- * Scoring V2 (`scoring-v2.0-beta.3`): deterministic dual-axis PR-review scoring,
+ * Scoring V2 (`scoring-v2.0-beta.4`): deterministic dual-axis PR-review scoring,
  * finding vocabulary, gate primitives, and the collapsed Gate Card breakdown
  * renderer. Pure and synchronous — integer/permille arithmetic only, no clock,
  * randomness, network, store, or LLM access.
@@ -129,9 +129,12 @@ export const CALIBRATION_STATUSES = ["beta", "calibrated"] as const;
 export type CalibrationStatus = (typeof CALIBRATION_STATUSES)[number];
 
 export const SCORING_V2_CALIBRATION_STATUS: CalibrationStatus = "beta";
-export const SCORING_V2_SCORE_VERSION = "scoring-v2.0-beta.3";
+export const SCORING_V2_SCORE_VERSION = "scoring-v2.0-beta.4";
 // see skills/mstar-audit/references/pr-review.md - cumulative released delivery-capped score versions (append on future bumps).
-const DELIVERY_CAPPED_SCORE_VERSIONS: readonly string[] = ["scoring-v2.0-beta.3"];
+const DELIVERY_CAPPED_SCORE_VERSIONS: readonly string[] = [
+  "scoring-v2.0-beta.3",
+  "scoring-v2.0-beta.4",
+];
 export const SCORE_VERSION_MAX_LENGTH = 32;
 
 /** Integer permille multipliers for finding evidence tiers. */
@@ -204,6 +207,7 @@ export type ScoringV2Signals = {
   empirical?: ReviewEmpiricalSignal;
   hasSpec?: boolean;
   sensitiveSurface?: boolean;
+  changedPaths?: readonly string[];
   hasExecutableChanges?: boolean;
   securitySeatIncluded?: boolean;
   revalidationClosed?: boolean;
@@ -341,7 +345,24 @@ const SENSITIVE_SURFACE_TOKENS: Readonly<Record<string, true>> = Object.freeze({
   schema: true,
   hook: true,
   contract: true,
+  migration: true,
+  webhook: true,
+  crypto: true,
+  billing: true,
+  secret: true,
+  sql: true,
+  sqlite: true,
+  middleware: true,
 });
+
+const TRUNCATED_SCOPE_HEAD_RE =
+  /^(?:\(\s*none\s*\)|none|n\/?a|nil|null|not\s+truncated|nothing(?:\s+(?:was\s+)?(?:truncated|skipped|unread))?|no\s+(?:truncated\s+(?:scopes?|files?)(?:\s+reported)?|(?:scopes?|files?)\s+(?:were\s+)?(?:truncated|skipped|unread)|truncation(?:\s+(?:occurred|reported|detected|in\s+this\s+review))?|(?:omitted|unscanned)\s+(?:scopes?|files?)|broad\s+cross-file\b[^/*;]*)|all\s+(?:changed\s+)?(?:files?|scopes?)\s+(?:were\s+)?(?:read|reviewed)(?:\s+in\s+full)?|full\s+diff\s+(?:was\s+)?(?:read|reviewed)|diff\s+fully\s+(?:read|reviewed))/i;
+
+const TRUNCATED_SCOPE_BENIGN_TAIL_RE =
+  /^(?:\s*\(\s*full\s+diff\s+(?:read|reviewed)\s*\)|\s*[:;\u2014-]\s+(?:all\s+(?:changed\s+)?(?:files?|scopes?)\s+(?:were\s+)?(?:read|reviewed)(?:\s+in\s+full)?|full\s+diff\s+(?:was\s+)?(?:read|reviewed)|diff\s+fully\s+(?:read|reviewed)|no\s+(?:truncated\s+scopes?|truncation)))?[.!]*$/i;
+
+const TRUNCATED_SCOPE_PATH_OR_EXCEPT_RE =
+  /[/*]|\b(?:except|but|however)\b|\b[A-Za-z0-9_-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|rb|sql|json|yaml|yml|md)\b/i;
 const BAND_MERGEABLE_MIN = 90;
 const BAND_GOOD_MIN = 80;
 const BAND_PASS_MIN = 60;
@@ -418,6 +439,35 @@ function isSensitiveSurfaceText(text: string): boolean {
     if (parts.some((part) => isSensitiveSurfaceToken(part.toLowerCase()))) return true;
   }
   return false;
+}
+
+/** see skills/mstar-audit/references/pr-review.md - Drop explicit negative disclaimers so only genuinely unread scopes trigger truncated-scopes caps. */
+export function filterTruncatedScopes(scopes: readonly string[]): string[] {
+  return scopes
+    .map((entry) => entry.trim())
+    .filter((entry) => {
+      if (entry === "") return false;
+      if (/^n\/a[.!]*$/i.test(entry)) return false;
+      if (TRUNCATED_SCOPE_PATH_OR_EXCEPT_RE.test(entry)) return true;
+      const match = TRUNCATED_SCOPE_HEAD_RE.exec(entry);
+      if (match === null) return true;
+      return !TRUNCATED_SCOPE_BENIGN_TAIL_RE.test(entry.slice(match[0].length));
+    });
+}
+
+/** see skills/mstar-audit/references/pr-review.md - Check whether any changed path touches a sensitive surface token. */
+export function hasSensitiveChangedPath(changedPaths: readonly string[]): boolean {
+  return changedPaths.some((path) => isSensitiveSurfaceText(path));
+}
+
+/** see skills/mstar-audit/references/pr-review.md - Resolve sensitive-surface applicability: explicit boolean > changedPaths > findings fallback (only when both are omitted). */
+export function resolveSensitiveSurface(
+  signals: { sensitiveSurface?: boolean; changedPaths?: readonly string[] },
+  findings: readonly { category?: string; file_path?: string | null; title?: string }[] = [],
+): boolean {
+  if (signals.sensitiveSurface !== undefined) return signals.sensitiveSurface;
+  if (signals.changedPaths !== undefined) return hasSensitiveChangedPath(signals.changedPaths);
+  return findings.some(isSecurityContractFinding);
 }
 
 /** see skills/mstar-audit/references/pr-review.md - Sensitive-surface findings share one token-aware predicate across delivery scoring and envelope synthesis. */
@@ -553,6 +603,18 @@ function assertValidSignals(input: unknown, caller: string): Record<string, unkn
   }
   assertBoolean(input.hasSpec, "hasSpec", caller);
   assertBoolean(input.sensitiveSurface, "sensitiveSurface", caller);
+  if (input.changedPaths !== undefined) {
+    if (
+      !Array.isArray(input.changedPaths) ||
+      !input.changedPaths.every(
+        (entry) => typeof entry === "string" && entry.trim() !== "" && !/[\r\n]/.test(entry),
+      )
+    ) {
+      throw new TypeError(
+        `${caller}: changedPaths must be an array of single-line non-empty strings when present - got ${JSON.stringify(input.changedPaths)}`,
+      );
+    }
+  }
   assertBoolean(input.hasExecutableChanges, "hasExecutableChanges", caller);
   assertBoolean(input.securitySeatIncluded, "securitySeatIncluded", caller);
   assertBoolean(input.revalidationClosed, "revalidationClosed", caller);
@@ -739,16 +801,31 @@ function verifyScoreFromSignals(signals: Record<string, unknown>): number {
   return Math.min(100, verifyScore);
 }
 
-function resolveHighRiskUnverified(signals: Record<string, unknown>, sensitiveResolved: boolean): boolean {
-  const explicit = signals.highRiskUnverified as boolean | undefined;
-  if (explicit !== undefined) return explicit;
-  return sensitiveResolved && verifyScoreFromSignals(signals) < 70;
+/** see skills/mstar-audit/references/pr-review.md - Trigger high-risk-unverified on explicit flag, or sensitive surface with unverified state plus failing CI or security findings. */
+export function resolveHighRiskUnverified(
+  signals: {
+    highRiskUnverified?: boolean;
+    ciStatus?: "green" | "failing" | "pending" | "none";
+    empirical?: ReviewEmpiricalSignal;
+    revalidationClosed?: boolean;
+  },
+  sensitiveResolved: boolean,
+  findings: readonly { category?: string; file_path?: string | null; title?: string }[] = [],
+): boolean {
+  if (signals.highRiskUnverified !== undefined) return signals.highRiskUnverified;
+  const record = signals as Record<string, unknown>;
+  if (!sensitiveResolved || verifyScoreFromSignals(record) >= 70) return false;
+  return effectiveCi(record) === "failing" || findings.some(isSecurityContractFinding);
 }
 
-function activeSufficiencyCaps(signals: Record<string, unknown>, sensitiveResolved: boolean): ScoringV2CapCode[] {
+function activeSufficiencyCaps(
+  signals: Record<string, unknown>,
+  sensitiveResolved: boolean,
+  findings: readonly { category?: string; file_path?: string | null; title?: string }[] = [],
+): ScoringV2CapCode[] {
   const diffBasis = (signals.diffBasisReadable as boolean | undefined) ?? true;
   const coverage = (signals.coverage ?? null) as ReviewSeatCoverage | null;
-  const truncatedScopes = (signals.truncatedScopes ?? []) as readonly string[];
+  const truncatedScopes = filterTruncatedScopes((signals.truncatedScopes ?? []) as readonly string[]);
   const contextIncomplete = (signals.contextIncomplete as boolean | undefined) === true;
   const incomplete = signals.incomplete as PrIncomplete | undefined;
   const verdict = signals.verdict as PrVerdict | undefined;
@@ -766,7 +843,9 @@ function activeSufficiencyCaps(signals: Record<string, unknown>, sensitiveResolv
   if (truncatedScopes.length > 0) activeCaps.add("truncated-scopes");
   if (contextIncomplete) activeCaps.add("context-incomplete");
   if (depth === "quick") activeCaps.add("quick-depth");
-  if (resolveHighRiskUnverified(signals, sensitiveResolved)) activeCaps.add("high-risk-unverified");
+  if (resolveHighRiskUnverified(signals as ComputeReviewConfidenceInput, sensitiveResolved, findings)) {
+    activeCaps.add("high-risk-unverified");
+  }
   return SCORING_V2_CAP_CODES.filter((code) => activeCaps.has(code));
 }
 
@@ -827,16 +906,21 @@ function normalizeFindingInputs(rawFindings: unknown, caller: string): Normalize
 
 /**
  * see skills/mstar-audit/references/pr-review.md - computeDeliveryScore (Axis 1):
- * beta.2 weighted diminishing deductions, D1-D4 applicability, and the
- * anti-dilution `min(weightedMeanScore, minActiveDimScore)` guard.
+ * beta.4 weighted diminishing deductions, D1-D4 applicability (ci-failing only
+ * penalty, changedPaths sensitive surface), and anti-dilution guard.
  */
 export function computeDeliveryScore(input: ComputeDeliveryScoreInput): DeliveryScoreResult {
   const signals = assertValidSignals(input, "computeDeliveryScore");
   const findings = normalizeFindingInputs(signals.findings, "computeDeliveryScore");
   const leftovers = (signals.revalidationLeftovers as number | undefined) ?? 0;
 
-  const sensitiveResolved =
-    (signals.sensitiveSurface as boolean | undefined) ?? findings.some(isSecurityContractFinding);
+  const sensitiveResolved = resolveSensitiveSurface(
+    {
+      sensitiveSurface: signals.sensitiveSurface as boolean | undefined,
+      changedPaths: signals.changedPaths as readonly string[] | undefined,
+    },
+    findings,
+  );
 
   const unmetEntries = (signals.unmetAc ?? []) as readonly {
     unsafeToShip: boolean;
@@ -941,11 +1025,9 @@ export function computeDeliveryScore(input: ComputeDeliveryScoreInput): Delivery
       penalty += 15;
       factors.push({ dimension: "verification_hygiene", code: "ci-failing", points: 15, count: 1 });
     } else if (ci === "pending") {
-      penalty += 5;
-      factors.push({ dimension: "verification_hygiene", code: "ci-pending", points: 5, count: 1 });
+      factors.push({ dimension: "verification_hygiene", code: "ci-pending", points: 0, count: 1 });
     } else if (ci === "none") {
-      penalty += 5;
-      factors.push({ dimension: "verification_hygiene", code: "ci-missing", points: 5, count: 1 });
+      factors.push({ dimension: "verification_hygiene", code: "ci-missing", points: 0, count: 1 });
     }
     if (signals.changeSize !== undefined) {
       const changeSize = signals.changeSize;
@@ -1016,7 +1098,7 @@ export function computeDeliveryScore(input: ComputeDeliveryScoreInput): Delivery
   const minActiveDimScore = Math.min(...activeDims.map((key) => dimensions[key].score as number));
   const rawScorePct = Math.min(weightedMeanScore, minActiveDimScore);
   const dilutionGuardApplied = rawScorePct < weightedMeanScore;
-  const caps = activeSufficiencyCaps(signals, sensitiveResolved);
+  const caps = activeSufficiencyCaps(signals, sensitiveResolved, findings);
   const ceiling = caps.reduce((min, code) => Math.min(min, DELIVERY_SUFFICIENCY_CAP_CEILINGS[code]), 100);
   const scorePct = Math.min(rawScorePct, ceiling);
 
@@ -1051,7 +1133,7 @@ export function computeReviewConfidence(signals: ComputeReviewConfidenceInput): 
   const input = assertValidSignals(signals, "computeReviewConfidence");
   const diffBasis = (input.diffBasisReadable as boolean | undefined) ?? true;
   const coverage = (input.coverage ?? null) as ReviewSeatCoverage | null;
-  const truncatedScopes = (input.truncatedScopes ?? []) as readonly string[];
+  const truncatedScopes = filterTruncatedScopes((input.truncatedScopes ?? []) as readonly string[]);
   const contextIncomplete = (input.contextIncomplete as boolean | undefined) === true;
   const incomplete = input.incomplete as PrIncomplete | undefined;
   const verdict = input.verdict as PrVerdict | undefined;
@@ -1077,18 +1159,24 @@ export function computeReviewConfidence(signals: ComputeReviewConfidenceInput): 
   const verifyScore = verifyScoreFromSignals(input);
 
   const hasSpec = (input.hasSpec as boolean | undefined) === true || ((input.unmetAc as readonly unknown[] | undefined)?.length ?? 0) > 0;
-  const specScore = hasSpec ? 100 : 40;
+  const specScore = hasSpec ? 100 : 0;
+  const specWeight = hasSpec ? REVIEW_CONFIDENCE_WEIGHTS.spec : 0;
+  const activeWeight =
+    REVIEW_CONFIDENCE_WEIGHTS.coverage +
+    REVIEW_CONFIDENCE_WEIGHTS.depth +
+    REVIEW_CONFIDENCE_WEIGHTS.verification +
+    specWeight;
+  const weightedSum =
+    REVIEW_CONFIDENCE_WEIGHTS.coverage * coverageScore +
+    REVIEW_CONFIDENCE_WEIGHTS.depth * depthScore +
+    REVIEW_CONFIDENCE_WEIGHTS.verification * verifyScore +
+    specWeight * specScore;
+  const rawPct = Math.floor((2 * weightedSum + activeWeight) / (2 * activeWeight));
 
-  const rawPct = Math.floor(
-    (REVIEW_CONFIDENCE_WEIGHTS.coverage * coverageScore +
-      REVIEW_CONFIDENCE_WEIGHTS.depth * depthScore +
-      REVIEW_CONFIDENCE_WEIGHTS.verification * verifyScore +
-      REVIEW_CONFIDENCE_WEIGHTS.spec * specScore +
-      50) /
-      100,
-  );
-
-  const sensitiveResolved = (input.sensitiveSurface as boolean | undefined) ?? false;
+  const sensitiveResolved = resolveSensitiveSurface({
+    sensitiveSurface: input.sensitiveSurface as boolean | undefined,
+    changedPaths: input.changedPaths as readonly string[] | undefined,
+  });
   const caps = activeSufficiencyCaps(input, sensitiveResolved);
   const ceiling = caps.reduce((min, code) => Math.min(min, CAP_CEILINGS[code]), 100);
   const pct = Math.min(rawPct, ceiling);
@@ -1101,7 +1189,7 @@ export function computeReviewConfidence(signals: ComputeReviewConfidenceInput): 
       { factor: "coverage", weight: REVIEW_CONFIDENCE_WEIGHTS.coverage, score: coverageScore },
       { factor: "depth", weight: REVIEW_CONFIDENCE_WEIGHTS.depth, score: depthScore },
       { factor: "verification", weight: REVIEW_CONFIDENCE_WEIGHTS.verification, score: verifyScore },
-      { factor: "spec", weight: REVIEW_CONFIDENCE_WEIGHTS.spec, score: specScore },
+      { factor: "spec", weight: specWeight, score: specScore },
     ],
     caps,
     calibration_status: SCORING_V2_CALIBRATION_STATUS,
@@ -1259,9 +1347,12 @@ function readTallyDimensions(tally: unknown): DeliveryDimensionsBreakdown | null
   return dimensions;
 }
 
-function notesCell(detail: DeliveryDimensionDetail): string {
+function notesCell(detail: DeliveryDimensionDetail, key: DeliveryDimensionKey): string {
   const labels = detail.factors.slice(0, 2).map((code) => FACTOR_LABELS[code]);
-  if (labels.length === 0) return detail.applicable ? "clear" : "not applicable";
+  if (labels.length === 0) {
+    if (detail.applicable) return "clear";
+    return key === "spec_alignment" ? "no linked issue" : "not applicable";
+  }
   const extra = detail.factors.length - labels.length;
   return extra > 0 ? `${labels.join(", ")} (+${extra} more)` : labels.join(", ");
 }
@@ -1291,7 +1382,7 @@ export function renderScoreBreakdown(tally: MstarReviewTally | PrTallyResult | n
       const detail = dimensions[key];
       const scoreCell = detail.applicable && detail.score !== null ? String(detail.score) : "N/A";
       lines.push(
-        `| ${DIMENSION_LABELS[key]} | ${detail.weight}% | ${scoreCell} | ${notesCell(detail)} |`,
+        `| ${DIMENSION_LABELS[key]} | ${detail.weight}% | ${scoreCell} | ${notesCell(detail, key)} |`,
       );
     }
     lines.push("");

@@ -37,10 +37,13 @@ import {
   DELIVERY_FACTOR_CODES,
   DIMENSION_DETAIL_KEYS,
   ENVELOPE_CONFIDENCE_KEYS,
+  filterTruncatedScopes,
   FINDING_CONFIDENCES,
   FINDING_EVIDENCE_TIERS,
   isSecurityContractFinding,
   renderScoreBreakdown,
+  resolveHighRiskUnverified,
+  resolveSensitiveSurface,
   REVIEW_CONFIDENCE_TIERS,
   SCORING_V2_CAPS_MAX_ITEMS,
   SCORING_V2_CAP_CODES,
@@ -1464,18 +1467,21 @@ export function synthesizeReview(input: {
         `synthesizeReview: scoring.truncatedScopes must be an array of single-line non-empty strings - got ${JSON.stringify(scoring.truncatedScopes)}`,
       );
     }
-    // see skills/mstar-audit/references/pr-review.md - Union both truncated-scope sources so an empty scoring list never erases declared caps.
-    const resolvedTruncatedScopes = [...new Set([...(scoring.truncatedScopes ?? []), ...(input.truncated_scopes ?? [])])];
+    // see skills/mstar-audit/references/pr-review.md - Union both truncated-scope sources and strip negative disclaimers so prose never triggers truncated-scopes caps.
+    const resolvedTruncatedScopes = filterTruncatedScopes([
+      ...new Set([...(scoring.truncatedScopes ?? []), ...(input.truncated_scopes ?? [])]),
+    ]);
     const v1Tally = computePrTally({
       findings: input.findings,
       ...(resolvedUnmetAc === undefined ? {} : { unmetAc: resolvedUnmetAc }),
       ...(resolvedIncomplete === undefined ? {} : { incomplete: resolvedIncomplete }),
     });
-    const resolvedSensitive =
-      scoring.sensitiveSurface ?? normalizedFindings.some(isSecurityContractFinding);
+    const resolvedSensitive = resolveSensitiveSurface(scoring, normalizedFindings);
+    const resolvedHighRisk = resolveHighRiskUnverified(scoring, resolvedSensitive, normalizedFindings);
     const commonSignals: ScoringV2Signals = {
       ...scoring,
       sensitiveSurface: resolvedSensitive,
+      highRiskUnverified: resolvedHighRisk,
       verdict: v1Tally.verdict,
       truncatedScopes: resolvedTruncatedScopes,
       ...(resolvedUnmetAc === undefined ? {} : { unmetAc: resolvedUnmetAc }),
@@ -1511,6 +1517,8 @@ export function synthesizeReview(input: {
       ...(resolvedTruncatedScopes.length === 0 ? {} : { truncated_scopes: resolvedTruncatedScopes }),
     };
   }
+  const filteredTopTruncated =
+    input.truncated_scopes === undefined ? undefined : filterTruncatedScopes(input.truncated_scopes);
   return {
     schema: "mstar.review/v1",
     verdict: tally.verdict,
@@ -1520,7 +1528,9 @@ export function synthesizeReview(input: {
     ...(input.incomplete === undefined ? {} : { incomplete: input.incomplete }),
     ...(input.target !== undefined ? { target: input.target } : {}),
     ...(input.coverage_notes === undefined ? {} : { coverage_notes: [...input.coverage_notes] }),
-    ...(input.truncated_scopes === undefined ? {} : { truncated_scopes: [...input.truncated_scopes] }),
+    ...(filteredTopTruncated === undefined || filteredTopTruncated.length === 0
+      ? {}
+      : { truncated_scopes: filteredTopTruncated }),
   };
 }
 
@@ -1604,6 +1614,7 @@ function readTally(tally: unknown): RenderedTally | null {
 export type RenderReviewMarkdownOptions = {
   round?: number;
   headSha?: string;
+  sinceSha?: string;
   gateFloor?: number;
   emptyFindingsText?: string;
   /** see skills/mstar-audit/references/pr-review.md - default (undefined) auto-renders the collapsed Score breakdown when tally carries readable scoring V2 fields; false suppresses the section. */
@@ -1630,6 +1641,10 @@ export function renderVerdictHead(review: MstarReviewV1, options?: RenderReviewM
     if (typeof options.headSha === "string") {
       const sha = singleLine(options.headSha).slice(0, 7);
       if (sha !== "") segments.push(`\`${sha}\``);
+    }
+    if (typeof options.sinceSha === "string") {
+      const since = singleLine(options.sinceSha).trim().slice(0, 7);
+      if (since !== "") segments.push(`since \`${since}\``);
     }
     if (typeof options.gateFloor === "number") {
       const passed = tally !== null && tally.scorePct >= options.gateFloor;
@@ -2778,14 +2793,15 @@ export function prReviewSeatPrompt(opts: PrReviewSeatPromptOptions): string {
   } else {
     lines.push("- Return FINDINGS in your result payload following finding-format.md, each citing code you OPENED YOURSELF.");
     lines.push(`- Every accepted finding carries a repo-relative \`file_path\`, lowercase \`category\` from \`${PR_REVIEW_CATEGORIES.join(" | ")}\`, and \`- **Merge class**: ${MERGE_CLASSES.join(" | ")}\` immediately after \`- **Confidence**\`.`);
+    lines.push("- In `mstar.review/v1` JSON seat output, put ONLY compact `Why` (1-3 sentences: concrete evidence + impact) in `finding.body`; do NOT nest `**Fix sketch**`, `- **Confidence**`, or `- **Evidence tier**` inside `body` (use first-class `fix`, `confidence`, and `evidence_tier` fields instead).");
     lines.push("- In finding JSON payloads, optional lowercase `confidence` (`high | medium | low`) and `evidence_tier` (`executed | cross-file-trace | single-file-static`) may accompany each finding.");
-    lines.push("- Do NOT emit coverage declarations or truncated-scope notes inside `findings[]`; route them to `coverage_notes` / `truncated_scopes` (or the payload tail).");
+    lines.push("- Do NOT emit coverage declarations or truncated-scope notes inside `findings[]`; put ONLY truly unread changed file paths, globs, or scope ids in `truncated_scopes` (forbid prose disclaimers and `\"No truncated scopes\"`; route non-truncation context to `coverage_notes`).");
     lines.push("- Combined non-blocking cap: `may-fix + nit <= 5` per round, ranked by impact-if-shipped.");
     lines.push("- Skip lockfiles and generated bundles unless the diff is supply-chain or security-sensitive. Never report unverified counts or external API guesses. Verify POSIX/OS compatibility before proposing cross-platform changes.");
     lines.push("- Do NOT escalate staged or feature-flagged slices behind a default-off flag to `should-fix` or `must-fix` for incomplete wiring or disclosed follow-up scope alone (reachable correctness, security, or data-loss defects inside the flagged path still escalate).");
     lines.push("- In repositories that adopt `mstar-coding-behavior`, apply its \u00a7 Evidence keep/delete rule only to the diff and directly affected contracts.");
     lines.push("- Return findings. The ONLY fix artifact you may include is one optional GitHub ```suggestion block per finding, and only when the repair is local (one file, one hunk, one contiguous line range), mechanically safe, and you READ the surrounding code. The fence carries replacement text only \u2014 no explanations or other Markdown inside it.");
-    lines.push("- Never suggest a repair spanning hunks, files, or non-contiguous lines, never change behavior beyond the stated defect, and never suggest without reading the surrounding code. The finding stays anchored to ONE `RIGHT` diff line, or one contiguous `RIGHT` range declared as `start_line` + `start_side`; the suggestion replaces exactly the anchored line or range and is part of that finding's inline body (title + evidence + impact + fix sketch + suggestion), posted verbatim.");
+    lines.push("- Never suggest a repair spanning hunks, files, or non-contiguous lines, never change behavior beyond the stated defect, and never suggest without reading the surrounding code. The finding stays anchored to ONE `RIGHT` diff line, or one contiguous `RIGHT` range declared as `start_line` + `start_side`; the suggestion replaces exactly the anchored line or range and is part of that finding's inline body (Stage-2 Markdown draft) or `fix` field (`mstar.review/v1` JSON), posted verbatim.");
   }
   lines.push("- Your sandbox may be WRITE-BLOCKED (read-only / EPERM): NEVER depend on writing files. Writable seats may best-effort write their evidence file; the contract never requires it \u2014 the MAIN AGENT writes and consolidates all evidence files from seat payloads.");
   lines.push(`- Evidence-file slug mandate: \`${slug}\` (\`<domain>-<seat>\`, unique per seat) \u2014 use it in any file references you report.`);

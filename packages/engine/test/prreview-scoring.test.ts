@@ -261,7 +261,8 @@ describe("computeDeliveryScore — beta.2 anchors and dimensions", () => {
       ciStatus: "pending",
       changeSize: { changedLines: 1200 },
     });
-    expect(d4Penalties.dimensions.verification_hygiene.score).toBe(69);
+    expect(d4Penalties.dimensions.verification_hygiene.score).toBe(74);
+    expect(d4Penalties.factors.find((f) => f.code === "ci-pending")?.points).toBe(0);
     expect(d4Penalties.factors.find((f) => f.code === "test-defect")?.points).toBe(16);
 
     const mechanical = computeDeliveryScore({
@@ -504,20 +505,31 @@ describe("computeReviewConfidence — factors, caps, and 64-combination invarian
       hasSpec: false,
       sensitiveSurface: false,
     });
-    expect(noSpec.pct).toBe(81);
+    expect(noSpec.pct).toBe(85);
     expect(noSpec.tier).toBe("high");
+    expect(noSpec.factors.find((f) => f.factor === "spec")).toEqual({ factor: "spec", weight: 0, score: 0 });
 
-    const highRisk = computeReviewConfidence({
+    const cleanSensitiveAwaitingCi = computeReviewConfidence({
       coverage: FULL_COVERAGE,
       reviewLevel: "default",
       empirical: "static-only",
       hasSpec: false,
       sensitiveSurface: true,
     });
-    expect(highRisk.rawPct).toBe(75);
-    expect(highRisk.pct).toBe(75);
-    expect(highRisk.tier).toBe("medium");
-    expect(highRisk.caps).toEqual(["high-risk-unverified"]);
+    expect(cleanSensitiveAwaitingCi.rawPct).toBe(78);
+    expect(cleanSensitiveAwaitingCi.pct).toBe(78);
+    expect(cleanSensitiveAwaitingCi.tier).toBe("medium");
+    expect(cleanSensitiveAwaitingCi.caps).toEqual([]);
+
+    const highRiskFailingCi = computeReviewConfidence({
+      coverage: FULL_COVERAGE,
+      reviewLevel: "default",
+      ciStatus: "failing",
+      hasSpec: false,
+      sensitiveSurface: true,
+    });
+    expect(highRiskFailingCi.pct).toBe(78);
+    expect(highRiskFailingCi.caps).toEqual(["high-risk-unverified"]);
 
     const incomplete = computeReviewConfidence({
       verdict: "incomplete",
@@ -771,9 +783,21 @@ describe("synthesizeReview and validateMstarReviewV1 — Scoring V2 compatibilit
       "incomplete-verdict",
       "truncated-scopes",
       "quick-depth",
-      "high-risk-unverified",
     ]);
     expect(validateMstarReviewV1(incomplete)).toEqual({ ok: true, violations: [] });
+
+    const incompleteWithFailingCi = synthesizeReview({
+      findings: [{ mergeClass: "may-fix", category: "perf", file_path: "src/a.ts", title: "T", body: "B" }],
+      incomplete: { reason: "seat timed out", unscanned: ["src/auth"] },
+      truncated_scopes: ["src/auth/legacy.ts"],
+      scoring: { reviewLevel: "quick", ciStatus: "failing", hasSpec: true, sensitiveSurface: true },
+    });
+    expect(incompleteWithFailingCi.tally?.caps).toEqual([
+      "incomplete-verdict",
+      "truncated-scopes",
+      "quick-depth",
+      "high-risk-unverified",
+    ]);
 
     const mergedTruncated = synthesizeReview({
       findings: [],
