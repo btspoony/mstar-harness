@@ -6,6 +6,34 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.0.0-rc.3] - 2026-12-29
+
+### Breaking
+
+- **Pure method-core `core` skill tier (clean cut, no aliases):** `CORE_ENTRY_SKILLS` is now `mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, and `drt` while the nine `COMPANION_SKILLS` stay as-is; `orche`, `pm`, `pm-iteration`, `mgr`, and `mstar-harness-core` move to `--level full` (and remain package-readable by path). Default `core` exposes 13 skills; host bundles, adapters, tests and smoke updated to assert `core` vs `full` from the `exposedSkillNames` SSOT.
+- **CLI-First default: 0 MCP tools with explicit `--with-mcp` opt-in:** default `init`/`setup` and default host plugin packages ship no `mcp.json`/`mcpServers` wiring and expose 0 MCP tools; `mstar init --with-mcp` / `mstar setup --with-mcp` (optional `--mcp-profile runtime|full`, default `runtime`; refused without `--with-mcp`) write the host launch config. `mstar mcp` with its `runtime` / `full` tool profiles remains fully available, `packages/omp/src/extensions/mcp-identity.ts` stays for opted-in connections, and host `doctor` reports default 0-MCP installs with the `--with-mcp` recovery.
+- **Model inheritance and bounded review budget:** `packages/omp/src/extensions/goal-verification.ts` never switches a subagent model under default configuration (`prepareSlow` only on explicit `true`), and `mstar-verification` / `code-reviewer` state a single bounded round, stop rules, and default model inheritance without raising any skill-budget ceiling.
+- **Docs, ADRs and follow-ups:** refreshed `README.md` / `README_CN.md` / `INSTALL.md` / `docs/commands.md` / `docs/runtime-reference.md` for the pure method core, CLI-First opt-in MCP, Direct Contract + Review-Once, `mstar setup`, `mstar view`, and `mstar artifact`; fixed the root changelog package-history links to `packages/opencode-v2/CHANGELOG.md`; added `setup` to Guard 20's installer allowlist; recorded `docs/adr/implemented/architecture/2026-12-29-core-pure-method-and-cli-first.md`, superseding the 2026-12-27 MCP core-tool-profile default-on policy (archived).
+- **Retired the `qc-specialist` legacy stack (clean cut, no aliases):** removed `qcreview.ts` and its QC seat exports (`QC_SEAT_IDS`, `QC_REVIEWER_PARAMS`, `selectReview`, `assertDualIdentity`, `executionModeToN`, `assertQcAlignment`) while keeping `decideDelegation` and the explicit `MSTAR_REVIEW_V1_PAYLOAD_SCHEMA` re-export from `@mstar-harness/engine/review-qc`; `prreview.ts`, `prreview-scoring.ts`, `pr-checks.ts`, `audit.ts` and every `mstar review` command are unchanged for `mstar-inspector`.
+- **Removed retired commands and role shells:** dropped `mstar review seats`, `mstar review validate-qc-report`, and `mstar worktree qc-alignment`; deleted `agents/qc-specialist*.md`, `agy/agents/qc-specialist*.md`, `codex/agents/qc-specialist*.toml`, and `packages/dsh/workflows/mstar-qc-dual.js`; `retired-agents.ts` cleans old Codex/Agy `qc-specialist` shells during host checks, `cursor`/`zcode` smoke lists now use `code-reviewer`, and `FAMILY_PURPOSE.review` reflects the retained review family.
+- **Adopted Direct Contract, Coordination Ledger, and Strict Review-Once (2A) in the skill corpus:** single-track delivery defaults to Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` → `Review-Once` with zero mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md` ceremony; `N >= 2` writers, stacked iterations, or cross-session recovery activate the Coordination Ledger on demand; PR-bot repositories write with zero local static seats after writing and prohibit local static re-review of bot-fix deltas after PR open, while no-bot/offline repositories may optionally run one unified `code-reviewer` round.
+- **Retired the `mstar-review-qc` skill and `qc-specialist*` role references, moved the review lenses:** deleted `skills/mstar-review-qc/`, `skills/mstar-roles/references/qc-specialist-shared.md`, and `skills/mstar-roles/references/qc-specialist/`; relocated `deep-review-lenses.md`, `deep-module-vocabulary.md`, and `overdesign-judge.md` into `skills/mstar-audit/references/` and wired them into `code-reviewer.md` and `pr-review.md`; compressed `pr-review.md` to release character headroom without raising any existing skill-budget ceiling, removed `mstar-review-qc` from `TOPIC_SKILLS`, regenerated `capability-declarations.json`, and updated routing evals.
+- **Recorded the decision and synced docs:** added `docs/adr/implemented/process/2026-12-28-contract-verify-review-once.md` and synchronized `docs/runtime-reference.md`, `INSTALL.md`, and the dsh README pair.
+
+### Fixed
+
+- **Single-source Owner decisions:** added the authoritative decision-bundle contract for authored frontmatter questions, exact CLI-to-chat mirroring, per-item revisions, terminal statuses, tolerant options, and cross-round Clean Cut. `mstar view decisions --pending` now exposes supersession ids and prior revisions; `mstar view decide --supersedes <decisionId>` records cross-round supersession without rewriting receipt history.
+- **Decision extraction hardening:** preserve rationales, derive deterministic option ids from strings or labels, skip resolved/decided/closed/archived items, and honor per-item `target_revision` / `revision` precedence.
+- **Consistent Chinese review actions:** buttons, receipt history, and chrome now use `要求修改` for `request-changes`.
+- **Correct prototype comparison and refresh:** keep the highest-rank prototype in the latest slot, advance to new `pN` prototypes automatically, and reload a same-path prototype when its `mtimeMs` changes without reloading unchanged iframe slots.
+- **Round-isolated review state:** separate current and prior-round receipts, Quick Notes, drafts, and Review Pins; retired `request-changes` receipts no longer lock packet status when the current round has no authored decisions, and `Copy for orche` excludes prior-round pins.
+- **Fresh workbench reads:** `?refresh=1` invalidates packet caches, watcher-health reporting falls back to directory reads after `fs.watch` failures, comparison labels reflect actual prototype slots, and frontmatter decision arrays render as compact summaries.
+- **No existing skill-budget ceiling raised:** the new decision-bundle reference has its own manifest entry.
+
+- Version alignment with harness **7.0.0-rc.3**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.0.0-rc.3**.
+
 ## [7.0.0-rc.2] - 2026-12-28
 
 ### Breaking

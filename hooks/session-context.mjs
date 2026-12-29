@@ -261,7 +261,7 @@ var init_index_526tdpyn = __esm(() => {
   };
 });
 
-// packages/engine/dist/chunks/index-c3dwv8y9.js
+// packages/engine/dist/chunks/index-zf2efrr4.js
 import { existsSync, mkdirSync, readFileSync as readFileSync2, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve as resolve2 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -4317,11 +4317,11 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
       return this.issues.length === 0;
     }
   });
-}, ZodRealError, parse2, parseAsync, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, BLOCKING_MOVE_PHASES_SQL2 = "'staged','verified','switched'", ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL, REPOSITORY_BINDING_PROVIDER_COLUMNS_CHECK, COLLABORATION_BASELINE_SQL, StoreError2, ExecutionError2, WORKFLOW_LIFECYCLE_STATUSES2, WORKFLOW_TERMINAL_STATUSES2, WORKFLOW_LIFECYCLE_TYPES2, WORKFLOW_DELIVERY_KINDS2, WORKFLOW_COMPOUND_OUTCOMES2, WORKFLOW_OPERATION_CHECKOUT_PURPOSES2, WORKFLOW_OPERATION_CHECKOUT_STATES2, LEASE_DATE_PART, LEASE_RFC3339_Z_RE, LEASE_DATE_ONLY_RE, PLAN_STATUSES2, QC_SEAT_IDS2, REVIEW_SEAT_ROLES2, ROLE_MAPPING2, CANONICAL_ROLE_IDS2, DISPATCH_CALLER_IDENTITIES2, DISPATCH_CALLER_IDENTITY_SET, DISPATCH_MATRIX2, ROOT_CALLER_ALIASES2, ISSUE_KINDS2, ISSUE_SEVERITIES2, TERMINAL_DISPOSITIONS2, ISSUE_DISPOSITIONS2, ISSUE_RELATIONS2, ISSUE_PROVENANCE_KINDS2, ISSUE_PAYLOAD_SCHEMAS2, ISSUE_ACTIONS2, ISSUE_ACTION_NAMES2, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT2 = 100, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA2, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA2, MOVE_COLUMNS2, KIND_KEY_LENGTHS, TOKEN_PREFIX = "exec-v1", STORE_UUID_RE, TOKEN_KEY_DECODER, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
+}, ZodRealError, parse2, parseAsync, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, BLOCKING_MOVE_PHASES_SQL2 = "'staged','verified','switched'", ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL, REPOSITORY_BINDING_PROVIDER_COLUMNS_CHECK, COLLABORATION_BASELINE_SQL, StoreError2, ExecutionError2, WORKFLOW_LIFECYCLE_STATUSES2, WORKFLOW_TERMINAL_STATUSES2, WORKFLOW_LIFECYCLE_TYPES2, WORKFLOW_DELIVERY_KINDS2, WORKFLOW_COMPOUND_OUTCOMES2, WORKFLOW_OPERATION_CHECKOUT_PURPOSES2, WORKFLOW_OPERATION_CHECKOUT_STATES2, LEASE_DATE_PART, LEASE_RFC3339_Z_RE, LEASE_DATE_ONLY_RE, PLAN_STATUSES2, ROLE_MAPPING2, CANONICAL_ROLE_IDS2, DISPATCH_CALLER_IDENTITIES2, DISPATCH_CALLER_IDENTITY_SET, DISPATCH_MATRIX2, ROOT_CALLER_ALIASES2, ISSUE_KINDS2, ISSUE_SEVERITIES2, TERMINAL_DISPOSITIONS2, ISSUE_DISPOSITIONS2, ISSUE_RELATIONS2, ISSUE_PROVENANCE_KINDS2, ISSUE_PAYLOAD_SCHEMAS2, ISSUE_ACTIONS2, ISSUE_ACTION_NAMES2, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT2 = 100, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA2, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA2, MOVE_COLUMNS2, KIND_KEY_LENGTHS, TOKEN_PREFIX = "exec-v1", STORE_UUID_RE, TOKEN_KEY_DECODER, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_c3dwv8y9 = __esm(() => {
+var init_index_zf2efrr4 = __esm(() => {
   init_index_526tdpyn();
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
@@ -6951,8 +6951,6 @@ end;
   LEASE_RFC3339_Z_RE = new RegExp(String.raw`^${LEASE_DATE_PART}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$`);
   LEASE_DATE_ONLY_RE = new RegExp(String.raw`^${LEASE_DATE_PART}$`);
   PLAN_STATUSES2 = ["Todo", "InProgress", "InReview", "Blocked", "Done"];
-  QC_SEAT_IDS2 = ["qc-specialist", "qc-specialist-2"];
-  REVIEW_SEAT_ROLES2 = [...QC_SEAT_IDS2, "code-reviewer"];
   ROLE_MAPPING2 = [
     { agentId: "prototyper", reference: "references/prototyper.md" },
     { agentId: "verifier", reference: "references/verifier.md" },
@@ -6961,8 +6959,6 @@ end;
     { agentId: "fullstack-dev", reference: "references/fullstack-dev-shared.md" },
     { agentId: "fullstack-dev-2", reference: "references/fullstack-dev-shared.md" },
     { agentId: "frontend-dev", reference: "references/frontend-dev.md" },
-    { agentId: "qc-specialist", reference: "references/qc-specialist-shared.md" },
-    { agentId: "qc-specialist-2", reference: "references/qc-specialist-shared.md" },
     { agentId: "ops-engineer", reference: "references/ops-engineer.md" },
     { agentId: "writing-specialist", reference: "references/writing-specialist.md" },
     { agentId: "prompt-engineer", reference: "references/prompt-engineer.md" }
@@ -7214,7 +7210,7 @@ end;
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-rpgg61gj.js
+// packages/engine/dist/chunks/index-b6byv602.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -9845,8 +9841,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_GITHUB_PROVIDER_SCHEMA, COLLABORATION_LIGHTWEIGHT_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_RETIRED_TABLES, COLLABORATION_V13_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_V12_COLUMNS2, COLLABORATION_V13_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_V13, COLLABORATION_KEY_LAYOUT_V14, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, SELECTOR_COMMIT;
-var init_index_rpgg61gj = __esm(() => {
-  init_index_c3dwv8y9();
+var init_index_b6byv602 = __esm(() => {
+  init_index_zf2efrr4();
   init_index_526tdpyn();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
@@ -11374,7 +11370,7 @@ end;
   SELECTOR_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 });
 
-// packages/engine/dist/chunks/index-6gkxkt6y.js
+// packages/engine/dist/chunks/index-rmvym2r5.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -11475,9 +11471,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_6gkxkt6y = __esm(() => {
-  init_index_c3dwv8y9();
-  init_index_rpgg61gj();
+var init_index_rmvym2r5 = __esm(() => {
+  init_index_zf2efrr4();
+  init_index_b6byv602();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -11487,10 +11483,10 @@ var init_index_6gkxkt6y = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-k8r2j011.js
+// packages/engine/dist/chunks/index-3jjjprjj.js
 var GOAL_CONTRACT_PARTS, GOAL_CONTRACT_PART_LIST, TRACE_COLUMNS, TRACE_COLUMN_LIST, TRACE_SEPARATOR_ROW, TRACE_SEPARATOR_REFUSAL;
-var init_index_k8r2j011 = __esm(() => {
-  init_index_c3dwv8y9();
+var init_index_3jjjprjj = __esm(() => {
+  init_index_zf2efrr4();
   init_index_526tdpyn();
   GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
   GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
@@ -11513,16 +11509,16 @@ var init_index_k8r2j011 = __esm(() => {
   };
 });
 
-// packages/engine/dist/chunks/index-m3d8q340.js
-var init_index_m3d8q340 = __esm(() => {
+// packages/engine/dist/chunks/index-1945a9nz.js
+var init_index_1945a9nz = __esm(() => {
   init_index_526tdpyn();
-  init_index_c3dwv8y9();
+  init_index_zf2efrr4();
 });
 
 // packages/engine/dist/chunks/index-3pa101cq.js
 var init_index_3pa101cq = () => {};
 
-// packages/engine/dist/chunks/index-rxh0ggrd.js
+// packages/engine/dist/chunks/index-53t24jfk.js
 import { basename as basename6, isAbsolute as isAbsolute22, relative as relative3, resolve as resolve24, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -12187,13 +12183,13 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, MAX_STATUS_CONTENT_LENGTH2, STORE_AUTHORITY_FILES2, STORE_AUTHORITY_NAMES2, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2, RESERVED_PLAN_ID_SEGMENTS, LOCKED_PATHS_MANIFEST_REL2 = ".mstar/locked-paths.json", UNLOCK_USAGE_HINT = 'mstar verify unlock-tests --paths <path> --reason "<why>"', MANIFEST_REPAIR_HINT;
-var init_index_rxh0ggrd = __esm(() => {
-  init_index_c3dwv8y9();
+var init_index_53t24jfk = __esm(() => {
+  init_index_zf2efrr4();
   init_index_526tdpyn();
-  init_index_rpgg61gj();
-  init_index_6gkxkt6y();
-  init_index_k8r2j011();
-  init_index_m3d8q340();
+  init_index_b6byv602();
+  init_index_rmvym2r5();
+  init_index_3jjjprjj();
+  init_index_1945a9nz();
   init_index_3pa101cq();
   OPERATION_CHECKOUT_KEYS = [
     "path",
@@ -14810,14 +14806,14 @@ var init_index_t9n7g5z9 = __esm(() => {
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 var invocation, MAX_OUTPUT_BYTES, REFLOG_DISABLED, REFLOG_ENABLED, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
 var init_workflow = __esm(() => {
-  init_index_c3dwv8y9();
+  init_index_zf2efrr4();
   init_index_526tdpyn();
-  init_index_rpgg61gj();
-  init_index_rxh0ggrd();
-  init_index_6gkxkt6y();
-  init_index_k8r2j011();
+  init_index_b6byv602();
+  init_index_53t24jfk();
+  init_index_rmvym2r5();
+  init_index_3jjjprjj();
   init_index_t9n7g5z9();
-  init_index_m3d8q340();
+  init_index_1945a9nz();
   init_index_3pa101cq();
   invocation = new AsyncLocalStorage3;
   MAX_OUTPUT_BYTES = 1024 * 1024;
