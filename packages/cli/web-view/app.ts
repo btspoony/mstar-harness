@@ -2152,6 +2152,7 @@ function applyInitialTargetResolution(parsedLoc: ParsedDeeplinkLocation): void {
   const scopeFile = state.scope.mode === "target" ? state.scope.file : undefined;
   const explicitFile =
     matchPacketFile(targetPacket, routeFile ?? parsedLoc.file) ?? matchPacketFile(targetPacket, scopeFile);
+  bundleFileExplicitlySelected = explicitFile !== undefined;
   const chosen = explicitFile ?? pickArtifactFirstFile(targetPacket);
   if (chosen) {
     state.activeFileRel = chosen.relPath;
