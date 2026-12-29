@@ -43,7 +43,6 @@ task_budget: S - one round
 ## Assignment
 `;
 
-/** A SKILL.md that passes `lint` with no violations. */
 const SKILL_GOOD = "---\nname: sample-skill\ndescription: Validates relative target resolution in MCP session context tests.\n---\n\n# sample-skill\n";
 
 async function workspaceRoot(prefix: string): Promise<string> {
