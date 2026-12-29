@@ -736,7 +736,7 @@ function harnessStateSource(
     return selectionErrorState({
       kind: 'error',
       code: 'execution.state-unreadable',
-      message: 'the workspace state could not be read \u2014 re-read it with "mstar status validate" and retry the step; the catalog row degrades instead of failing the step',
+      message: 'the workspace state could not be read \u2014 re-read it with "mstar status snapshot" and retry the step; the catalog row degrades instead of failing the step',
     }, facts)
   }
 }

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import path from "node:path";
 import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir, resolvePlanDir } from "@mstar-harness/engine/kernel";
+import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, resolveRunsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir, resolvePlanDir } from "@mstar-harness/engine/kernel";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, LOCKED_PATHS_FILE, normalizeRepoPath, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
@@ -1315,6 +1315,22 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           const gate = l2PreDispatchCheck({ tracks: input.tracks });
           return gate.ok ? ok(id, gateData(gate)) : rejected(id, gate, "worktree.l2.invalid");
         }
+        const activeLifecycleBranches = (harnessDir: string): Array<{ branch: string; workflowId: string | null; planId: string }> => {
+          const runsDir = resolveRunsDir(harnessDir, { harnessDir });
+          if (!existsSync(runsDir)) return [];
+          const branches: Array<{ branch: string; workflowId: string | null; planId: string }> = [];
+          for (const entry of readdirSync(runsDir, { withFileTypes: true })) {
+            if (!entry.isDirectory()) continue;
+            try {
+              const active = readRunLedger(harnessDir, entry.name);
+              if (active.archived !== null || active.status !== "active") continue;
+              for (const candidate of active.tracks) {
+                if (typeof candidate.branch === "string" && candidate.branch.trim() !== "") branches.push({ branch: candidate.branch, workflowId: active.id, planId: candidate.id });
+              }
+            } catch {}
+          }
+          return branches;
+        };
         const plan = input.plan ?? input.planId;
         const runId = input.run;
         if (!input.entry && !plan) throw new SddScriptError(`usage: ${verbUsage} <plan-id> [--run <id>] [--harness <path>] [--main-branch <branch>]`, 2);
@@ -1326,11 +1342,17 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         if (input.entry) {
           const entryRunId = required(runId, `usage: ${verbUsage} --entry --run <id> [--harness <path>]`);
           const runLedger = ledger ?? readRunLedger(harness, entryRunId);
+          if (runLedger.tracks.length === 0) {
+            return refusal(id, "worktree.entry.track-missing", `run "" has no tracks to verify`, { runId: entryRunId }, "Record the track scope in the ledger, then rerun `mstar worktree verify --run=<run> --entry`.");
+          }
           const planId = runLedger.plan ?? runLedger.tracks[0]?.id ?? entryRunId;
           const planFile = planFileFor(planId);
+          if (!existsSync(planFile)) {
+            return refusal(id, "worktree.entry.plan-not-found", `plan "" not found at `, { runId: entryRunId, planId }, "Correct the plan id in the ledger, then rerun `mstar worktree verify --run=<run> --entry`.");
+          }
           let headers: Map<string, string> | undefined;
           try {
-            if (existsSync(planFile)) headers = planDeclaredHeaders(planFile);
+            headers = planDeclaredHeaders(planFile);
           } catch (error) {
             return refusal(id, "worktree.main.declaration-malformed", `plan "${planId}" header ${planFile} has a malformed main_worktree_branch declaration: ${error instanceof Error ? error.message : String(error)}`, { runId: entryRunId, planId }, RECORDED_MAIN_BRANCH_RECOVERY);
           }
@@ -1342,7 +1364,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             branch: { base: runLedger.base, target: runLedger.target, ...(trackBranch === null || trackBranch === undefined ? {} : { work: trackBranch }) },
             expectedMainBranch,
             mainWorktree: readMainWorktree(context.cwd),
-            lifecycleBranches: [],
+            lifecycleBranches: activeLifecycleBranches(harness),
           });
           return gate.ok ? ok(id, gate) : refusal(id, gate.violations[0]?.code ?? "worktree.entry.invalid", gate.violations[0]?.message ?? "run-entry checks failed", { ...gate, runId: entryRunId }, `Correct every engine-enforced run-entry violation listed in details, then rerun mstar worktree verify <plan-id> --run=<id>. This does not replace the full pre-dispatch checklist.`);
         }

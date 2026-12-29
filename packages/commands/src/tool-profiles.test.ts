@@ -109,7 +109,22 @@ describe("tool profile declaration", () => {
 describe("selectToolProfile", () => {
   test("runtime publishes exactly the non-maintenance catalogue and hides the maintenance set", () => {
     const { published, hidden } = selectToolProfile(CATALOGUE, "runtime");
-    expect(published.map(({ id }) => id).sort()).toEqual([...RUNTIME_TOOL_PROFILE, ...Object.keys(CLI_ONLY_COMMANDS)].sort());
+    const expected = CATALOGUE.filter(({ id }) => !MAINTENANCE_TOOL_PROFILE.includes(id)).map(({ id }) => id).sort();
+    expect(published.map(({ id }) => id).sort()).toEqual(expected);
     expect(hidden.map(({ id }) => id).sort()).toEqual([...MAINTENANCE_TOOL_PROFILE].sort());
+  });
+
+  test("full publishes the whole catalogue and hides nothing", () => {
+    const { published, hidden } = selectToolProfile(CATALOGUE, "full");
+    expect(hidden).toEqual([]);
+    expect(published.map(({ id }) => id).sort()).toEqual(CATALOGUE.map(({ id }) => id).sort());
+  });
+
+  test("CLI-only definitions stay published on both profiles", () => {
+    const cliOnly = Object.keys(CLI_ONLY_COMMANDS).sort();
+    for (const profile of TOOL_PROFILES) {
+      const { published } = selectToolProfile(CATALOGUE, profile);
+      expect(published.map(({ id }) => id).filter((id) => cliOnly.includes(id)).sort()).toEqual(cliOnly);
+    }
   });
 });

@@ -77,8 +77,32 @@ function resolveHarnessDir(root) {
     return null;
   }
 }
+function resolveRunsDirInline(harnessDir) {
+  for (const file of [path.join(path.dirname(harnessDir), ".mstarc"), path.join(harnessDir, ".mstarc")]) {
+    try {
+      const text = fs.readFileSync(file, "utf8");
+      let section = "";
+      for (const line of text.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (trimmed === "" || trimmed.startsWith("#") || trimmed.startsWith(";"))
+          continue;
+        const header = /^\[([^\]]+)\]$/.exec(trimmed);
+        if (header) {
+          section = header[1].trim().toLowerCase();
+          continue;
+        }
+        if (section !== "config")
+          continue;
+        const match = /^runs_dir\s*=\s*(.+)$/.exec(trimmed);
+        if (match)
+          return path.resolve(path.dirname(file), match[1].trim().replace(/^["']|["']$/g, ""));
+      }
+    } catch {}
+  }
+  return path.join(harnessDir, "runs");
+}
 function summarizeRuns(harnessDir) {
-  const runsDir = path.join(harnessDir, "runs");
+  const runsDir = resolveRunsDirInline(harnessDir);
   let names = [];
   try {
     names = fs.readdirSync(runsDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();

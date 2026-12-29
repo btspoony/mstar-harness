@@ -298,7 +298,7 @@ const RETIRED_RECOVERY_INTENTS: ReadonlySet<RecoveryIntent> = new Set<RecoveryIn
 
 function renderedRecovery(intent: RecoveryIntent, context: Context): RenderedRecovery {
   if (RETIRED_RECOVERY_INTENTS.has(intent)) {
-    return { argv: [["mstar", "status", "snapshot"]], prose: "The retired execution command is replaced by the file-native run ledger; inspect it with mstar status snapshot." };
+    return { action: { kind: "terminal", reason: "retired-execution-command" }, prose: "This retired execution command has no file-native replacement; inspect run state with mstar status snapshot." };
   }
   const arm = RECOVERY_ARGV[intent];
   return arm === undefined
