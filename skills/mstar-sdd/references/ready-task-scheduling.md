@@ -1,15 +1,15 @@
-# Pre-flight plan scan and ready-task scheduling
+# Ready-task scheduling
 
 ## Pre-flight plan scan
 
-Before Task 1, scan the plan once for tasks contradicting Global Constraints and plan-mandated items a review rubric would flag as defects. Batch all findings for the human in one message; if clean, proceed silently.
+Before Task 1, scan the plan once for tasks contradicting Global Constraints or plan-mandated items a review rubric would flag. Batch all findings for the human in one message; if clean, proceed silently.
 
-## Ready-task scheduling (PM only · Decision Rules)
+## L2 worktree isolation
 
-Dispatch independent ready tasks concurrently after L2 worktree isolation. Keep one canonical per-plan SDD root; the primary coordinator alone records row state through public plan verbs against the ACTIVE store.db-backed authority, never raw state edits. Each writable track has its own worktree/branch and immutable task-specific absolute brief/report/diff paths; subdirectories are namespaces, not another SDD root. Parallel leaves consume supplied paths directly, never shared-context helpers or mutable checkout selectors; do not share a writable session or `implementer-session.json`. Use fresh parallel implementers; serialize only actual dependencies, overlapping ownership, sticky sessions or delivery merges.
+Dispatch independent ready tasks concurrently only after each writable track has an isolated L2 worktree/branch and disjoint ownership. Keep one canonical per-plan `{SDD_DIR}`; task-specific subdirectories are namespaces, not another root. Pin immutable absolute brief/report/diff paths in each Assignment. Parallel leaves consume only dispatched paths, never shared-context helpers or mutable checkout selectors; never share a writable session or `implementer-session.json`.
 
-**Rescheduling trigger:** a running background task never stops scheduling. Re-run this check at the Phase-2 rescheduling triggers named in **`mstar-iteration/references/phase-2-worktree-lease.md` §2.4** — that file owns the five trigger names — and start every authorized independent ready task before waiting on an unrelated task. Waiting is valid only when nothing useful is ready: state the wait reason once.
+**Rescheduling trigger:** a running background task never stops scheduling. At the Phase-2 triggers in `mstar-iteration/references/phase-2-worktree-lease.md`, start every authorized independent ready task before waiting on unrelated work. Wait only when nothing useful is ready; state the reason once.
 
-**Scope and credential boundary:** each dispatch carries the inherited plan id and absolute SDD/report/diff paths. Leaves receive no coordinator session file, token/revision, operation id or lifecycle authority. The primary coordinator addresses rows for ordinary progress and direct complete; own current context may be derived while explicit constraints stay checked.
+**Scope and credential boundary:** each dispatch carries the inherited plan/run ids and absolute worktree/report/diff paths. Leaves receive no coordinator session file, token/revision, operation id or lifecycle authority.
 
-**Dependent-task readiness:** review approval alone does not make a prerequisite available. PM serially integrates reviewed prerequisite commits, then creates/updates the idle dependent worktree from that state before recording its `BASE_SHA` and dispatching. Record `git -C "$FEATURE_CWD" merge-base --is-ancestor <prerequisite-sha> <BASE_SHA>` exit 0 for each required commit; a missing commit blocks only that dependent task. Never move an active task's base; independent ready tasks continue concurrently.
+**Dependent-task readiness:** review approval alone does not make a prerequisite available. Serially integrate reviewed prerequisite commits, then update the idle dependent worktree before recording `BASE_SHA` and dispatching. Record `git -C "$FEATURE_CWD" merge-base --is-ancestor <prerequisite-sha> <BASE_SHA>` exit 0 for each required commit. A missing commit blocks only that dependent task; never move an active task's base. PM alone records progress via `mstar run track --run <id>` / `mstar planboard`; independent ready tasks continue concurrently.

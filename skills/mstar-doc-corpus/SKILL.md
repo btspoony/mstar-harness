@@ -14,7 +14,7 @@ Three layers, three jobs, one boundary: knowledge (`{KNOWLEDGE_DIR}`) carries wh
 ## Standalone use
 
 - **Required**: the three directories (defaults in「Layout defaults」) and these rules. Nothing else — no lifecycle state, no plan, no store.
-- **Not required**: `{HARNESS_DIR}/store.db`, iteration close, plan registration, any gate. None of them gates a corpus write.
+- **Not required**: a run ledger, collaboration database, iteration close, plan registration, or any gate. None of them gates a corpus write.
 - **Files are the registry**: the directory tree and each file's own header carry identity; no registration row is owed and nothing blocks for want of a store.
 - Harness obligations below are stated conditionally ("when the harness is active"); a project without the harness reads only the unconditional half of each rule.
 
@@ -66,4 +66,4 @@ Three checks exist; each is optional, works with no store, and skipping all thre
 
 ## Process artifacts are not corpus
 
-Plans, review bundles, QC reports, iteration compasses and drafts never belong in the three layers, and layer content never migrates into them. When the harness is running, their boundaries and storage paths are `mstar-artifacts/references/knowledge-and-designs.md`.
+Plans, review bundles, review reports, iteration compasses and drafts never belong in the three layers, and layer content never migrates into them. When the harness is running, their boundaries and storage paths are `mstar-artifacts/references/knowledge-and-designs.md`.

@@ -1,24 +1,18 @@
 # Plan 文件与 Review Bundle 留档（Morning Star）
 
-> **Load order（与其它 `mstar-*` skill 一致）**：依赖本 reference 排 review bundle / QC 波次前，须已 Read **`mstar-harness-core`** skill（SKILL.md；多 worktree 与 QC 单一 `HEAD` 见 **`mstar-branch-worktree`**）。冲突以 **`mstar-harness-core`** 为准。
+> **Load order**：使用前须已 Read **`mstar-harness-core`**（SKILL.md；worktree 与分支边界 → **`mstar-branch-worktree`**）。冲突以 **`mstar-harness-core`** 为准。
 
 ## Plan 文件（`{PLAN_DIR}/<name>.md`）
-
-每个 plan 的详细内容（任务清单、决策、Sign-off）。
-
-**命名（推荐）**：`<plan-id>-<plan-name>.md`（例：`01-data-infrastructure.md`）。执行 plan 行的 `file` 字段填相对仓库根或 `{PLAN_DIR}` 下的实际路径。
-
-**身份与路径权威**：plan 的 id / title / 文档路径来自 `{PLAN_DIR}` 内的 authored 文件本身，由 `listDocuments` / `getDocument` 按路径与 frontmatter 发现。ACTIVE 的 `execution_plans` 行承载 **prepare 时冻结的输入**：`id/title/file` 与 `metadata` 的 `primary_spec` / `spec_refs` / `iteration_compass` / `iteration_refs`，其 Git 事实（commit + repository-relative path + sha256）在 `execution_inputs.input_pin_json` 的 `GitInputPin` 中，**不是**可独立编辑的第二份登记。文档编辑不静默刷新在途输入，进度更新也不改写它。project 身份是 collaboration `projects` 行，不随 plan 登记。
+- **命名（推荐）**：`<plan-id>-<plan-name>.md`（例：`01-data-infrastructure.md`）。plan 的 `plan_id` / `title` / 内容权威是该 authored Markdown 文件本身（front matter + 正文）。
+- **可选 run 关联**：多轨道或跨会话交付用 `mstar run init --id <run-id> --plan <plan-id>` 关联 ledger；run 状态读 `{RUNS_DIR}/<run-id>/ledger.json`（经 `mstar run status --run <id>`），不把运行状态写进 plan 正文当状态库。
 
 ## Edit attribution (process-local SSOT)
-
-For each substantive edit, the local gitignored iteration/process record carries actual ISO-8601 edit time, editor seat, model **only if observable** (otherwise `unknown`), iteration/workflow identity, and edited scope. Record a correction at its actual correction time and disclose the prior unobserved edit; never backdate or infer another agent's model. Tracked plans and examples may contain synthetic attribution only, not real runtime paths, persons or model provenance. Bounded verification and iteration close review the local record against edits and report omissions for correction; this is review-side judgment, **not** a status field, signature, author database or machine gate.
+For each substantive edit, the local gitignored process record carries actual ISO-8601 edit time, editor seat, model **only if observable** (otherwise `unknown`), iteration/run identity, and edited scope. Record a correction at its actual correction time and disclose the prior unobserved edit; never backdate or infer another agent's model. Tracked plans and templates contain synthetic attribution only. Bounded verification checks the local record against edits; this is review-side judgment, **not** a status field, signature, or machine gate.
 
 ## Direct Contract and activated review bundles
+The Direct Contract is the default for one PR / one write track: Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` → `Review-Once`. It needs no run ledger or `pm-acceptance.md` ceremony. `N >= 2` concurrent writers, stacked iterations, or cross-session recovery activate run tracking (`mstar run init` / `track` / `land`) for path ownership, merge order, and landing proof.
 
-The Direct Contract is the default for one PR / one write track: Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`. It requires no `store.db`, `plan run`, `sdd workspace`, or `pm-acceptance.md` ceremony. `N >= 2` concurrent writers, stacked iterations, or cross-session recovery activate the Coordination Ledger for path ownership, interface splits, merge order, Steering Memos, and checkpoints only.
-
-Only an activated lifecycle uses `{SDD_DIR}/review/` as a gitignored, ephemeral process bundle. Do not repeat `<plan-id>` in report filenames; keep it in frontmatter.
+Only an activated review lifecycle uses `{SDD_DIR}/review/` as a gitignored, ephemeral process bundle. Do not repeat `<plan-id>` in report filenames; keep it in frontmatter.
 
 | Type | Path relative to `{SDD_DIR}/review/` |
 | --- | --- |
@@ -27,31 +21,23 @@ Only an activated lifecycle uses `{SDD_DIR}/review/` as a gitignored, ephemeral 
 | Selected task review | `../task-N-review.md` |
 | Implementer report | `../task-N-report.md` |
 
-The `../` prefix is required for the last two rows: they live at `{SDD_DIR}` root. Implementer and reviewer reports never overwrite each other. Strict Review-Once gives PR-bot repositories zero local static seats after writing and prohibits local static re-review of bot-fix deltas after PR open; `mstar-inspector` + CI own that review. There is no formal plan-level QC seat, wave, or consolidation artifact.
+The `../` prefix is required for the last two rows: they live at `{SDD_DIR}` root. Implementer and reviewer reports never overwrite each other. Strict Review-Once gives PR-bot repositories zero local static seats after writing and prohibits local static re-review of bot-fix deltas after PR open; `mstar-inspector` + CI own that review. There is no formal plan-level multi-wave review seat or consolidation artifact.
 
-When lifecycle authority is active, preserve a compact `## Review Gate Summary` and `## PM Acceptance Summary` in the main plan: scope, evidence pointers, result, applicability/gaps, blocking outcome, residual issue ids/severity/owner, and an ADR pointer when the rationale must outlive the bundle. Procedure → `skills/pm/references/acceptance.md`. A Direct Contract task records equivalent evidence in its task/PR completion without this ceremony.
+When acceptance is activated, preserve a compact `## Review Gate Summary` and `## PM Acceptance Summary` in the main plan: scope, evidence pointers, result, applicability/gaps, blocking outcome, residual issue ids/severity/owner, and an ADR pointer when rationale must outlive the bundle (`skills/pm/references/acceptance.md`). A Direct Contract task records equivalent evidence in its task/PR completion.
 
-## Residual findings（R#）：权威在哪、和主 plan 谁先谁后？
+## Residual findings（R#）索引与权威
+- **Open 条目 SSOT** 是 collaboration issue store（字段与捕获契约 → `references/severity-and-findings.md` 与 `mstar-collaboration`「Issue capture」）。会话 handoff 与关闭以 issue 状态为准；跨 clone 须持久的决策提升入 tracked `{KNOWLEDGE_DIR}/` / `{SPECS_DIR}/`。
+- **顺序**：1) PM 汇总去重；2) 立即 `mstar issue add` 捕获（复发用 `mstar issue occurrence`），保留 reviewer、report basename、finding id、review range 来源证据，可选 `mstar issue link` 关联 plan/iteration/pr/report 来源标签；3) **可选**在主 plan 写「Residual findings（索引）」，只复述 issue id + 短标题 + 决策摘要并注明权威查询用 `mstar issue list` / `mstar issue show`。只改散文而未捕获 issue 不算登记。
 
-- **Open 条目的单一事实来源（SSOT）**是 **repository collaboration issue store 的 plan-linked issues**（canonical → `mstar-artifacts` SKILL.md；字段 → `references/status-and-residuals.md`）。会话 handoff、关闭流程以 issue 状态为准；历史 project register 仅作迁移历史，任何 authority 状态下都不是写目标。**跨 clone** 须持久的 finding 须提升入 tracked `{KNOWLEDGE_DIR}/` / `{SPECS_DIR}/` 等。
-- **推荐操作顺序**（避免报告与 store 两套身份漂移）：
-  1. PM 读完所选审查证据并完成去重合并；已有 issue 复用身份，重复出现追加 occurrence。
-  2. **立即**经 `mstar plan issue-add`（计划内）或 `mstar issue add` 捕获，保留 reviewer、bundle basename、finding id 与 review range 等来源证据；以回执 issue id 追踪，不写 register。
-  3. **可选**：主 plan 增加「Residual findings（索引）」，仅复述 issue id + 短标题 + 决策摘要，注明「**权威列表见 store 的 plan-linked issues（`mstar issue list` / `mstar issue show`）**」。
-- **不要**把主 plan 当作唯一登记处：仅更新散文而未捕获 issue，下一任 agent 无法继承权威债务状态。
+## 主 plan 内任务清单与 Done 标记
+- **Checkbox 更新**：实施/文档/ops/architecture/prompt owners 只勾选有本人交付证据支撑的任务项；shared-control 角色把变更交回 PM。Read-only review 席位从不修改主 plan，由 `pm` 应用报告支持的更新；Completion Report 保留证据。Task checkbox ≠ plan completion：只有 primary PM 在门禁通过后签 `Done`。
+- **Done 标记方式**：只写 front matter `status`（`Todo` / `InProgress` / `InReview` / `Done` / `Blocked`；无 `done_at`），不重命名文件（`DONE__<name>.md` 无效）。`status` 是 authored 计划状态；交付收口用 `mstar run archive` 写终态 ledger，互不替代。
 
-## 主 plan 内任务清单（Markdown checkbox）
+## Run Close Out
+前置条件：development 路线已验证 delivery merge（PR 路线由调用方核实远端合并事实，`mergeable` ≠ merged；iteration 全部 layer PR 合并且内容在 target 分支）；report-only 路线满足验收策略下的 PM Acceptance。固定顺序（HARD）：**Terminal write → Projection reconciliation → Cleanup handoff**。可跨会话执行；对已终态 run 重复 archive 拒绝 `run.already-archived`（不改写）。
 
-- **Who updates:** implementation/ops/product/architecture/prompt owners update only their delivered task checkboxes when authorized; shared-control assignments return checkbox changes to PM instead of editing shared plans. Completion Reports retain the supporting evidence.
-- **范围**：**只勾选与当前任务直接对应、且已由本角色交付证据支撑的条目**；不得代为勾选他人负责或未完工项。若正文用分段、Owner 或角色标签区分任务，以 Assignment 与文内约定为准。
-- A task checkbox is not row closure. Only the primary PM signs off and writes plan `Done`; other status changes remain subject to Assignment and lifecycle authority.
-- **Read-only review seats** never modify the main plan or product checkout; `pm` applies report-backed plan updates.
-- **只读角色**：不直接改主 plan；将建议交给 `pm` 代为更新清单。
+1. **Terminal write**：`mstar run archive --run <id> --outcome <completed|failed|stopped> --reason <text>` 把 `{RUNS_DIR}/<id>/ledger.json` 标为终态并原子重写 `ledger.md`（记录 outcome/reason/archivedAt）。活跃 `merge.lock` 拒绝 `run.merge-lock-active`（先 `mstar run status --run <id>` 查持有者解决）；`--reason` 非空必填，`completed` 在 reason 写明已核实的合并证据。
+2. **Projection reconciliation**：只把该路线实际拥有的投影对齐到已归档 ledger：① `{PLAN_DIR}` 主 plan front matter `status`（PM 标记；纯 report-only 无 run 时只更新 plan 与 issue）；② 仅 iteration：compass `## Plans` / `delivered` 标记与 milestone rollup（经 `mstar-collaboration`；iteration README 纯散文无登记行）；③ issue 视图如实反映 open/closed。**禁止**伪造 `Done` 或为对齐擅自关闭 open issue，**禁止**夹带新产品 commit（新修复另开 run）。
+3. **Cleanup handoff**：物理清理（delivery worktree、本地/远端分支）是前两步之后**显式独立的一步**，从不自动执行；仅清理有 merge 证据支撑的资源（report-only 记 N/A）。守卫合同唯一权威 → **`mstar-branch-worktree`「Worktree / branch cleanup」**；清理前用 `mstar run status --run <id>` 与 `mstar worktree verify --run <id>` 检查，squash 分支只走精确证明路径，**绝不** `git branch -D`；缺证明 → STOP → 保留残留。close 只查本地 ledger 终态，不代查远端 merge 或物理删除。
 
-Plan front matter 与执行行必须保持一致；不一致时以 store plan 行状态为准，尽快纠正 front matter 或经公共动词追加 notes（`workflows/<id>/notes.jsonl`）。
-
-## Done 标记方式
-
-完成标记只写 plan front matter 的 `status`（`Todo` / `InProgress` / `InReview` / `Done` / `Blocked`；无 `done_at` 字段）；不重命名文件，`DONE__<name>.md` / `<name>.done.md` 不是标记方式。
-
-执行状态经 `mstar plan done` 写入 store；交付尾段完成后由 `mstar workflow close` 收口（不手写 `status.json`/snapshot；主 plan 标记不是执行状态权威）。
+> **Engine check:** `mstar run status --run <id>`（只读 run ledger 与 Git 探针）。On `fail`/`refused`, fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.

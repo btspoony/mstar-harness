@@ -16,7 +16,7 @@ PM 在 Assignment 写 **`Task category`**（主类 + 可选 `secondary`）：
 | `docs` | `@architect` / `@writing-specialist`（产品文档由 PM 直接撰写） |
 | `audit` | `@code-reviewer`（mstar-audit 承载；大型仓库由 `mgr` / `pm` 并列派发只读审计席位；read-only advisory；不进入状态机） |
 
-**硬规则**：`quick` **从不**跳过 `specify → clarify → plan`；禁止把新 CLI/API/多模块/新测例标为 `quick`。已启用 `{HARNESS_DIR}` 时，首次 implement 前须有主 plan 路径 + workflow/plan 行登记（ACTIVE 在 store.db，经 `mstar plan run` 等公共注册动词；缺 ACTIVE store 时 plan 行无法登记、执行被拒绝（`store.not-initialized`），先按 **`mstar-conventions`** 建立执行权威）。workflow 注册本身是 authorized domain operation（经授权 producer 的引擎原语，不自创第二注册机制），语义 → 冻结契约 `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`。
+**硬规则**：`quick` **从不**跳过 `specify → clarify → plan`；禁止把新 CLI/API/多模块/新测例标为 `quick`。首次 implement 前须有主 plan 路径；已启用生命周期时，用 `mstar run init --id <run-id> --plan <plan-id>` 建立 `{RUNS_DIR}/<run-id>/ledger.json`，再用 `mstar run track --run <id>` 记录进度。注册是经授权 domain operation，不自创第二注册机制；语义以存活 CLI 与 `mstar-artifacts` 为准。
 
 ## Explore boundary
 
@@ -26,6 +26,6 @@ PM 在 Assignment 写 **`Task category`**（主类 + 可选 `secondary`）：
 
 ## Long-task discipline
 
-可追踪清单（plan `tasks` 或 Todo）；偏离时 PM 拉回；完成前须可核对证据（实现方（`fullstack-dev*` / `frontend-dev` / `ops-engineer`）自检见 **`mstar-coding-behavior`**；门禁证据见 **`mstar-phase-gates`**；静态审查仅按 Strict Review-Once 选择）。
+可追踪清单（plan `tasks`、run ledger 或 Todo）；偏离时 PM 拉回；完成前须可核对证据（实现方自检见 **`mstar-coding-behavior`**；门禁证据见 **`mstar-phase-gates`**；静态审查仅按 Strict Review-Once 选择）。
 
-**Tracked Follow-up Gate**：凡声明“分批 / 后续 / next plan / later / temporary workaround”的非热修任务，必须在可追踪载体写清后续路线（批次、依赖、owner/触发条件、完成定义）。可接受载体：`{PLAN_DIR}` 主 plan、CreatePlan mirror、collaboration issue、PM Task Board，或 repository milestone —— milestone ID + 关联 issue 的 acceptance/owner/dependency/trigger 证据（`mstar milestone` 家族写入与只读 rollup；规则唯一权威 → **`mstar-collaboration`「Milestone」**，本 skill 不复述）。只在对话或 Completion Report 里说“以后做”不算可追踪，不能进入 implement GO 或 Done。
+**Tracked Follow-up Gate**：凡声明“分批 / 后续 / next plan / later / temporary workaround”的非热修任务，必须在可追踪载体写清后续路线（批次、依赖、owner/触发条件、完成定义）。可接受载体：`{PLAN_DIR}` 主 plan、collaboration issue、`{HARNESS_DIR}/planboard.md`、PM Task Board，或 repository milestone —— milestone ID + 关联 issue 的 acceptance/owner/dependency/trigger 证据（`mstar milestone` 家族写入与只读 rollup；规则唯一权威 → **`mstar-collaboration`「Milestone」**，本 skill 不复述）。只在对话或 Completion Report 里说“以后做”不算可追踪，不能进入 implement GO 或 Done。

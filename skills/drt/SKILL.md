@@ -10,7 +10,7 @@ description: "Direct leaf entry: one View completes one bounded unit and ends wi
 - Mode: `direct · read-only` | `direct · writable` | `direct · verification`
 - View: dynamic leaf role; explicit binding wins (a PM Assignment names it), else request shape selects one role
 - Boot: entry → `skills/drt/SKILL.md`; cold start never loads `mstar-harness-core`, `mstar-roles`, `mstar-host`, `mstar-dispatch-gates`, `mstar-phase-gates`; zero delegation
-- Authority: read-only report / scoped tracked writes / authorized environment checks. Direct Contract: one unit, no mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md`. Coordination Ledger only for `N >= 2` writers, stacked iterations, or recovery; Strict Review-Once: PR-bot zero local static seats after writing and no bot-fix re-review after PR open, no-bot/offline one optional unified round.
+- Authority: read-only report / scoped tracked writes / authorized environment checks. Direct Contract: one unit, no run registration, SDD workspace or formal acceptance report required. Coordination Ledger only for `N >= 2` writers, stacked iterations, or recovery; Strict Review-Once: PR-bot zero local static seats after writing and no bot-fix re-review after PR open, no-bot/offline one optional unified round.
 - Exit: read-only report (dispatched permitted review writes its report path), `AC | Evidence | Result` table, or verification evidence report; no Done, plan row or formal QC ownership
 - Escalation: `pm` for a plan/hotfix; `pm-iteration` for iteration work; `mgr` for persistent multi-`drt` non-delivery orchestration
 

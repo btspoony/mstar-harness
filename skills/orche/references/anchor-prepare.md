@@ -14,8 +14,8 @@ Owner may run/skip. Method: `mstar-prepare`; craft: `mstar-roles/references/prot
 
 ## Dual orchestration
 
-1. **Simple single prototype (`orche` -> bounded `drt`):** one bounded writable `drt` `prototyper` (`mstar roles direct --request-kind prototype --mode writable`) in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`; no product/branch/`store.db` writes or Done/merge.
-2. **Complex multi-screen prototype + blind `verifier` pre-check (`orche` -> `mgr`):** Delegate Anchor dir. `Mgr` drafts in `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`; blind `verifier` runs standalone `mstar verify` (`--goal-file`, `--prototype-file`, `--prototype-revision`, `## Prototype Baseline` pointer only, no raw source). Memos: bump/re-verify; digest, no code/`store.db` edits.
+1. **Simple single prototype (`orche` -> bounded `drt`):** one bounded writable `drt` `prototyper` (`mstar roles direct --request-kind prototype --mode writable`) in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`; no product/branch/run-ledger writes or Done/merge.
+2. **Complex multi-screen prototype + blind `verifier` pre-check (`orche` -> `mgr`):** Delegate Anchor dir. `Mgr` drafts in `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`; blind `verifier` runs standalone `mstar verify --run <id>` (`--goal-file`, `--prototype-file`, `--prototype-revision`, `## Prototype Baseline` pointer only, no raw source). Memos: bump/re-verify; digest, no code/run-ledger edits.
    - Pre-impl issues: `--verdict prototype-drift` (not `impl-drift`); canonical: `on-track`, `goal-or-assumption-break`, `evidence-missing`.
 
 ## Anchor Bundle contract
@@ -29,7 +29,7 @@ Owner may run/skip. Method: `mstar-prepare`; craft: `mstar-roles/references/prot
 - **Pre-handoff loop (`p1 -> p2 -> confirmed pN`, capped at `p1 -> optional p2`):** preview decisions to Owner; same-seat feedback; keep decisions, bump `pN`, re-confirm before `handoff`. One fix round max; then Owner preview/advisory residuals, no `p3`/`p4`. Blocking: broken JS/scripts, blank canvas, missing core journey, external URLs/CDN/fonts, security/`SecurityError`. Cosmetic: untranslated labels, overflow, missing non-core affordances are advisory only.
 - **Mid-flight (`r1->r2` / `p1->p2`):** post-`handoff`, update bundle, bump `rN`/`pN`, broadcast pointers/delta to `pm`/`mgr`.
 - **Owner preview (default).** In an Owner-facing session (never short-lived subagent) with CLI reachable, proactively start `mstar-harness view serve --target <selector>` in the background; reuse an active listener only if reachable this session and its target/config includes the requested bundle and needed settings (target, bind, lang, read-only, trust-proxy allowlist), else start one. Use `--bind tailscale` on Tailscale `100.64.0.0/10`/remote (else loopback `127.0.0.1`), `--lang <zh|en>` matching Owner language; lead with the tokenized workbench URL, raw path second.
-- Stop the listener after Owner confirmation or close. Fall back to raw path only when CLI or port binding is unavailable (state why). Receipts via `mstar-harness view decisions` (`owner-decisions.md` append-only, no `store.db`).
+- Stop the listener after Owner confirmation or close. Fall back to raw path only when CLI or port binding is unavailable (state why). Receipts via `mstar-harness view decisions` (`owner-decisions.md` append-only, no run-ledger writes).
 
 ## Handoff outputs
 

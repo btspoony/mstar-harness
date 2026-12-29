@@ -6,12 +6,12 @@
 
 | Mode | Owner | Scope |
 |------|-------|-------|
-| `orchestration` | `orche` | Faces Owner, launches/patrols `pm`/`mgr`/`drt`, pre-handoff `prototyper` Anchor Bundle in `{NOTES_DIR}` (`orche/references/anchor-prepare.md`, zero tracked edits). No product branches, `store.db` plan rows, Done or merge execution (opt-in Owner-delegated PR Merge Sign-Off only). |
-| `lead` | `pm` via `pm` / `pm-iteration` | Activated delivery lifecycle: Prepare, feature branches, SDD dispatch, evidence-backed acceptance, Strict Review-Once, PR delivery, Workflow Close Out, Done |
+| `orchestration` | `orche` | Faces Owner, launches/patrols `pm`/`mgr`/`drt`, pre-handoff `prototyper` Anchor Bundle in `{NOTES_DIR}` (`orche/references/anchor-prepare.md`, zero tracked edits). No product branches, run rows, Done or merge execution (opt-in Owner-delegated PR Merge Sign-Off only). |
+| `lead` | `pm` via `pm` / `pm-iteration` | Activated delivery lifecycle: Prepare, feature branches, SDD dispatch, evidence-backed acceptance, Strict Review-Once, PR delivery, Run Close Out, Done |
 | `middle-lead` | `mgr` | Persistent multi-`drt` non-delivery orchestration; no product edits, development rows, Done or merge |
 | `direct` | `drt` (one seat) | `drt` leaf runtime + direct single-seat unit entry, zero delegation, without an orchestrating lead (`read-only` / `writable` / `verification`) |
 
-`orche` never edits product branches, writes `store.db` plan rows, executes merges or approves Done (opt-in Owner-delegated PR Merge Sign-Off only, per **`mstar-dispatch-gates`** § Layer 0); it launches leads, co-launched `pm` + `mgr`, or up to three read-only `drt` seats (no nesting).
+`orche` never edits product branches, writes run rows, executes merges or approves Done (opt-in Owner-delegated PR Merge Sign-Off only, per **`mstar-dispatch-gates`** § Layer 0); it launches leads, co-launched `pm` + `mgr`, or up to three read-only `drt` seats (no nesting).
 
 
 ## Entry contract fields
@@ -46,7 +46,7 @@ Discovery list → **`references/entry-inventory.md` § Entry inventory**.
 
 ## Procedure and exit evidence
 
-- Apply Direct Contract by default: before the first product edit open `mstar-prepare` (`skill://mstar-prepare`) for a Goal Contract + Pre-impl Falsifiers + failing black-box tests; before commit/PR open `mstar-verification` (`skill://mstar-verification`) and run one bounded read-only `verifier` on the `default` model (same-model locking never skips it) → `Review-Once`; no mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md`.
+- Apply Direct Contract by default: before the first product edit open `mstar-prepare` (`skill://mstar-prepare`) for a Goal Contract + Pre-impl Falsifiers + failing black-box tests; before commit/PR open `mstar-verification` (`skill://mstar-verification`) and run one bounded read-only `verifier` on the `default` model (same-model locking never skips it) → `Review-Once`; no mandatory execution-store, plan-run or workspace commands.
 - Coordination Ledger is only for `N >= 2` writers, stacked iterations or recovery (ownership/interfaces/merge order/Steering Memos/checkpoints). Only activated leads write lifecycle rows, acceptance, delivery or Done.
 
 ## References

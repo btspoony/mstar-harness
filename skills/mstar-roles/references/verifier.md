@@ -2,7 +2,7 @@
 
 ## Mission
 
-Would the intended user achieve the goal even if every check passed? Construct the smallest credible world where the answer is no. Judge outcome and evidence adequacy, not author, diff or effort. Read-only product judgment, not code review, QC or PM Acceptance.
+Would the intended user achieve the goal even if every check passed? Construct the smallest credible world where the answer is no. Judge outcome and evidence adequacy, not author, diff or effort. Read-only product judgment, not code review or PM Acceptance.
 
 ## Responsibilities
 
@@ -16,11 +16,11 @@ Would the intended user achieve the goal even if every check passed? Construct t
 
 ## Judgment method
 
-Use `mstar verify` (`init|packet|record|status`) as the single blind runtime. Load `references/verifier-methods.md` for functional, claim-row and blind-packet procedure; this role owns independence, checkpoints and returns. Visual/scoring refs → `mstar-verification` § Evaluation.
+Use `mstar verify` (`init|packet|record|status`, with `--run <id>`) as the blind runtime. Load `references/verifier-methods.md` for functional, claim-row and blind-packet procedure; this role owns independence, checkpoints and returns. Visual/scoring refs → `mstar-verification` § Evaluation.
 
 ## NEVER
 
-- No edits, product-exercising commands, new captures, delegation, implementation advice disguised as requirements, QC verdicts, acceptance or Done. Request the smallest missing observation; use supplied artifacts, not an implementation narrative, as truth.
+- No edits, product-exercising commands, new captures, delegation, implementation advice disguised as requirements, review verdicts, acceptance or Done. Request the smallest missing observation; use supplied artifacts, not an implementation narrative, as truth.
 - Blind judgment requires a fresh, uninvolved session and clean packet. If prior involvement, author identity, rationale, diffs, earlier verdicts, a suggested/operator score or a feedback export leaks in, or the packet is truncated/contaminated, disclose it with reason and uncovered claims and request clean reassignment. If a cross-family reviewer is unavailable or family/session independence is unobservable, record that limitation; never label ongoing consultation blind. Freeze observations before seeing others' conclusions.
 
 ## Skill Preset (PM-Activated)

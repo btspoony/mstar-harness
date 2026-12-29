@@ -1,22 +1,30 @@
 # Phase transition gates
 
-## Phase transition gates（HARD — 防跳步）
+SKILL.md owns the responsibility rows; each phase reference owns its checklist. These are the file-native probes and state boundaries.
 
-| 边界 | 触发 | 必须 | 禁止 |
-|------|------|------|------|
-| **→ Phase 2**（entry / resume） | §2.0 五道闸全过（细则 → `references/phase-2-worktree-lease.md`） | 继续 Autonomous Execute per-plan loop（phase-2 reference §2.4）；主 worktree 驻留 = 记录的 **`Main worktree branch`**，交付 checkout 是记录的 detached `delivery_worktree_path`（HEAD = `delivery.head_ref`） | 五道闸任一 false 仍派发；branch metadata 缺失用 `main`/`master` 补位；把生命周期分支切到主 checkout |
-| **→ Phase 3** | `mstar status snapshot` / `mstar run status` 所读 ACTIVE `execution_plans` 中 compass 登记的全部 plan 均为 `Done`，且 pending publication 已对账（全部 row `Done` 时不得留下未发布的 reviewed range；先按 execute/resume detail §2.0「Resume with every row Done」做 delivery-only 恢复） | 打印 `## Phase 3: iteration-close`；执行 §3.0→§3.5（`references/phase-3-iteration-close.md`）；进度里程碑 `phase-3-iteration-close` 在自有任务板/store 中保持 open 直至 §3.5；close commit 在 **delivery worktree** 执行 | 以开 PR 替代 iteration-close；宣称迭代交付完成；仅依赖 final plan closure；在主 checkout 上 commit close 产物 |
-| **close → delivery chain** | 仅约束 **close-delta layer**：§3.5 exit checklist 全 `[x]` 且 frontmatter `status: completed` + `end_date`（执行期间开启的 layer PR 走 `references/pr-stack.md`，不受本行门控） | 每层 PR 依「Publish the PR」→「Merge-ready checklist」→「Merge authorization」逐层推进（→ `mstar-delivery/references/pr-delivery.md`）；层级顺序、tracker、landing/propagation 与整链证明 → `references/pr-stack.md`；final close-delta layer 仅在有非空 delta 时开 | 跳过 §3.1 entry checklist 或 specs/ADR tracked 落盘；以单层「Merge-ready checklist」exit 或单层 merge 宣称交付完成 |
-| **→ Workflow Close Out** | 整链证明已记录（compass `PR stack` 表：每项 merge 证据 + final accepted content 在 `branch.target`）；本地 squash 合并或其他 post-`Done` 落地使本地 layer ref 不能匹配 target 时，`workflow close` 软着陆并写入 `recovery.warnings[]`（`code: "delivery.merge-unverified-locally"`，记目标分支与观察到的 HEAD SHA），仅未处置 open Steering Memo 硬拒绝 | 按 `mstar-artifacts/references/workflow-close.md` 执行 Terminal write → Unregister → Projection reconciliation → Cleanup handoff；进度里程碑 `workflow-close` 在自有任务板/store 中保持 open 直至 Cleanup handoff | 整链未证明却无 warning 地声称本地证明；interrupted / partially merged 的迭代被当作已交付；为通过 close 释放 lease 或伪造 Done/关闭 residual |
-| **→ 迭代交付完成** | Workflow Close Out 完成（`mstar-artifacts/references/workflow-close.md`：Terminal write → Unregister → Projection reconciliation → Cleanup handoff） | store workflow `completed` + `ended_at`；DB 根 register（`execution_registry`）条目注销（`mstar run archive --workflow <id>` 的所属 authority 形态 exit 0）；投影一致 | 「Merge-ready checklist」exit 或单层 PR merge 即宣称交付完成；为 close 释放 lease 或伪造 Done/关闭 residual |
-| **start → delivery worktree** | §1.2.5 prototype checkpoint + §1.6 Review & Edit (`references/phase-1-prepare.md`) | Retained confirmed interactive HTML or reasoned autonomous prototype; formal documents aligned to that baseline; PM records architect and writing-specialist include/omit rationale after its own product edit; selected roles edit sequentially (`writing-specialist` last when selected); package specs/hygiene, marker closure, per-plan Prepare gates, `pr_merge_policy` recorded (interactive: user-confirmed; autonomous: evidence-based recommendation with recorded rationale), and compass `status: locked` | Formal authoring before prototype disposition; stale design approval; fake skip receipts; unresolved gaps hidden by omission; PM replacing selected specialist edits; parallel shared-document editing; new knowledge or prototype-as-spec/acceptance evidence |
+| 边界 | 触发与必须 | 禁止 |
+|------|------------|------|
+| **→ Phase 2** | §2.0 五道闸全过；`mstar worktree verify --run <id> --entry` 与 plan 门禁通过 | 缺 base/target 时猜 `main`；切主 checkout 的 lifecycle 分支 |
+| **→ Phase 3** | 所有 plan `Done`、每个 track landed、pending publication 对账；打印 §3.1 checklist | 以开 PR 或 final plan 结论替代 close |
+| **close → delivery chain** | §3.5 全 `[x]` + `completed`/`end_date`；非空 delta 才开 close PR | 空 close successor；单层 merge 后声称完成 |
+| **→ Run Close Out** | 整链证明已记录，所有 track 由 `mstar run land` 证明 | 证明未过仍 archive 为 completed |
+| **→ 迭代交付完成** | `mstar run archive` 成功，投影对齐与清理交接完成 | 把 merge-ready 或单层 merge 当完成 |
 
-> **Engine check:** `mstar run status` is the close-boundary probe (plans Done, compass completed, close running at the recorded delivery head ref); run `mstar run status --iteration <id> --delivery-head <delivery.head_ref> --target <target_branch>` (engine `workflowEntryPreDispatchCheck`) against the ACTIVE execution authority (DB). Command and the two transition names are unchanged — `phase-2-execute` while a registered plan is not Done, `phase-3-close` from the moment every plan is Done. `transition` names the window; `ok` is the gate's pass signal inside the `phase-3-close` window — it becomes `true` only after the close write (`status: completed` + `end_date`) already landed, and it is also `true` under `phase-2-execute`, when the gate has nothing to check — so `ok` is a close-complete signal to reach through the §3.0→§3.5 checklist, never a precondition waited on before starting the close work that produces it. Verify the delivery-head and PR-base probes **before** §3.5 commit; `EXIT_DELIVERY_HEAD_MISMATCH` / `EXIT_PR_BASE_MISMATCH` block it. During `transition: phase-3-close`, exit 1 pending §3.4 `completed` + `end_date` is expected close work pending, not permission to skip iteration-close; the exit checklist gates the delivery chain. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+## File-native probes
 
-**Yellow 警告 `completion.layer-advisory`**：更早注册且已 `Done` 的 plan 缺 `## PR stack` 行、缺失本地 layer ref、`Build` 未证明、或表头不匹配时，`plan done` 软着陆并写入 `recovery.warnings[]` 点名这些 plan（`## PR stack` 容忍 `Plan` 与 `Accountable plan` 表头；`## Plans` 表头缺列报告 advisory `lint.iteration.plans-header-missing`）。补齐行/发布后重试同一次 completion 即可；行内容可为真实 layer PR 或空 range 的 `—`。**更早窗口取自 execution store 的 plan 行（注册顺序 + 存储 status `Done`），compass 只提供行是否存在**：size stop 延迟发布时行仍会被点名，但只作警告。
+- `mstar run status --run <id>`：读 run/track/head/PR/landed；不推断 DB 执行状态。
+- `mstar worktree verify --run <id> --entry`：主 checkout 驻留、delivery checkout、branch metadata 与 merge-lock 边界。
+- `mstar verify --run <id>`：验证证据、checkpoint 与 Steering Memo；未处置 Steering Memo 硬停。
+- `mstar run land --run <id> --track <track-id>`：纯 Git `proveLandedDelivery`；ancestor 或等价树证明失败即拒绝，不写 landed。
+- `mstar pr checks --pr <n>` / `mstar pr merge-gate --pr <n>`：CI/review 与 unresolved-thread 证据，不代替 merge authorization。
 
-**误判信号**：对话里出现 specs/ADR 提升摘要、roadmap 投影候选记录、或「所有 plan 已完成」但 **未** 打印 §3.1 / §3.5 checklist → 视为 **Phase 3 未执行**，回到 `references/phase-3-iteration-close.md` §3.0。
+## State ownership
 
-**per-plan 状态 SSOT**：ACTIVE 为 `{HARNESS_DIR}/store.db` 的 `execution_plans` 行（Todo/InProgress/InReview/Done）；`execution_registry` 登记活跃 lifecycle。读取经 `mstar status snapshot` / `mstar run status`，写入只经公共 `mstar workflow …` / `mstar plan …` 动词。Workflow Close Out 保留 workflow 终态（`completed` + `ended_at`），注销 DB 根 register 条目；execution 只拥有活跃工作集——durable 结果 promotion 进 Git 或 collaboration 后，终态 lifecycle 的行由 promotion 前置校验的 `mstar run archive` 删除（`mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §4h）。`{WORKFLOW_DIR}/<id>/snapshot.json`、根 `status.json` 与 `sessions/*.json` 属退役的文件时代：无写入者、也不被导入，遗留文件阻塞 `store init`，本构建不读取也不退役它们（升级前用 `docs/migration-6.0.md` 的前代版本线 bridge）；runtime consumer 下对其读写分别被 `execution.consumer-not-ready` / `execution.direct-write-refused` 拒绝。
-**迭代状态**：执行状态权威在 store.db；`{ITERATION_DIR}/<id>/delivery-compass.md` frontmatter 是 authored 叙事镜像；文档 identity/kind 由路径与 frontmatter 决定（`listDocuments` / `getDocument`），不登记。`{ITERATION_DIR}/README.md` 仅作散文，不维护登记行。
-**迭代分支 SSOT**：ACTIVE workflow 执行行的 `branch.base`（= `iteration_base_branch`）、`branch.target`（= `target_branch`）、`delivery.head_ref`（最新 layer ref，序列集成点）与 `delivery_worktree_path`。compass frontmatter 只镜像 `iteration_base_branch` / `target_branch`。解析顺序见 phase-2 reference §2.3；默认分支门禁、例外写法与「禁止默认 `main`/`master`」→ **`mstar-branch-worktree/references/branch-authorization-and-policy.md`** § Git 功能分支门禁（业务仓库）。**`branch.base` 不是驻留事实**——主 worktree（control root）驻留分支由 PM 记录为主 plan 头的 **`Main worktree branch`**，全程不切换；交付 checkout 是 detached 的 `delivery_worktree_path`，HEAD 跟随 `delivery.head_ref`。
+- Run/track/landed/archive：`{RUNS_DIR}/<run-id>/ledger.json`；可读摘要 `ledger.md`；并发 landing/archive 由 `merge.lock` 协调。
+- Plan 状态：`{PLAN_DIR}/<plan-id>.md` frontmatter；compass `## Plans` 是迭代镜像。不一致时先核实交付证据再修正。
+- 分支/HEAD：Git 与 ledger 记录的实际 refs；compass 不替代 Git 证明。
+- 文档 identity/kind 由路径与 frontmatter 决定；README 仅散文，不维护登记表。
+
+## Misread signals
+
+有 close 产物或「所有 plan 完成」但未打印 §3.1/§3.5 checklist → Phase 3 未执行。有 landed 字样但无 `mstar run land` 结果 → 证明未完成。archive 非零退出 → 不得声称 Run Close Out 完成。

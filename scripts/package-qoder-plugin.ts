@@ -145,7 +145,7 @@ export function qoderHostSkill(source: string, nodeFloor: string = engineNodeFlo
     throw new Error("The shared mstar-host skill no longer matches the Qoder package projection; update scripts/package-qoder-plugin.ts.");
   }
   result = result.replaceAll("references/hosts/<host>.md", "references/hosts/qoder.md");
-  result = replaceRequired(result, /^\| Operating in any host Plan mode .*$/m, "| Operating in Qoder Plan mode (`EnterPlanMode` / `ExitPlanMode`), including `mstar-iteration` Phase 1 | `references/plan-mode-bridge.md` |");
+  result = replaceRequired(result, /^\| Host Plan mode .*$/m, "| Host Plan mode in Qoder (`EnterPlanMode` / `ExitPlanMode`), including `mstar-iteration` Phase 1 | `references/plan-mode-bridge.md` |");
   return result;
 }
 
@@ -165,14 +165,6 @@ export function qoderSkillDocument(file: string, source: string, nodeFloor?: str
     result = replaceRequired(result, /^\| `mstar-host` \| .*$/m, "| `mstar-host` | Qoder 宿主适配（`mstar-host/references/hosts/qoder.md` / `plan-mode-bridge.md`） |");
   } else if (file === "skills/pm/references/operating-contract.md") {
     result = result.replace(" (dsh Agent Teams board protocol → **`mstar-host`** → `mstar-host/references/hosts/dsh.md`)", "");
-  } else if (file === "skills/mstar-iteration/references/phase-1-prepare.md") {
-    result = replaceRequired(result, /托管宿主 omp 用[^\n]*?；席位取得后/, "Qoder 使用 `mstar run status --run <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后");
-  } else if (file === "skills/mstar-sdd/references/sticky-implementer-session.md") {
-    result = replaceRequired(result, /^SSOT for mode selection and host session resume.*$/m, "SSOT for mode selection and host session resume → this file; run-origin/elapsed/remaining capability, `mstar sdd resume` unsupported conditions and `capped`/`timed_out` recovery → **`mstar-harness-core/references/run-outcome.md`**. Per-task artifacts → **`file-handoffs.md`**.");
-    result = replaceRequired(result, /^`host` names the host.*$/m, "`host` names the host the ledger belongs to; `host_agent_id` identifies the session a supported resume would address.");
-    result = replaceRequired(result, /^- Host does not support resume.*$/m, "- Host does not support resume → use **micro-batch** or `fresh`");
-    result = replaceRequired(result, /## Host mapping\n[\s\S]*?(?=## PM NEVER)/, "## Host mapping\n\nFor Qoder, use `fresh` or micro-batch when the current session exposes no supported resume operation.\n\n");
-    result = result.replace('"host": "cursor"', '"host": "qoder"');
   } else if (file === "skills/mstar-host/references/plan-mode-bridge.md") {
     result = replaceRequired(
       result,
@@ -206,7 +198,7 @@ export function qoderSkillDocument(file: string, source: string, nodeFloor?: str
     result = result.replace("**不**用于约束 `~/.config/opencode/` 全局配置目录（该目录对 agent 只读；落盘仅由用户执行）。", "宿主全局配置不属于业务仓库写入范围。");
     result = result.replace("同一个控制域写入 validator 也在共享宿主 dispatch 门禁（`composeDispatchGate`，OpenCode v2 / dsh / omp 的 hard enforcement）内运行", "当前宿主若提供 dispatch 门禁，同一个控制域写入 validator 也可由该门禁执行");
     result = result.replace("across CLI/dsh/omp; engine vs host seam", "CLI; engine vs host seam");
-  } else if (file === "skills/mstar-dispatch-gates/SKILL.md" || file === "skills/mstar-dispatch-gates/references/parallel-and-qc-dispatch.md") {
+  } else if (file === "skills/mstar-dispatch-gates/SKILL.md" || file === "skills/mstar-dispatch-gates/references/parallel-and-dispatch.md") {
     result = result.replace("同一核验在共享宿主 dispatch 门禁（OpenCode v2 / dsh / omp 的 hard enforcement）内运行", "当前宿主若提供 dispatch 门禁，同一核验也可由该门禁执行");
   } else if (file === "skills/mstar-skill-authoring/SKILL.md") {
     result = result.replace("（omp / Cursor / Codex / Claude Code 等）", "（Qoder）").replace("（slot 5；omp `skill://`、各宿主插件挂载等）", "（slot 5；Qoder 插件挂载）");
@@ -214,15 +206,10 @@ export function qoderSkillDocument(file: string, source: string, nodeFloor?: str
     result = result.replace("（CLI=git top-level，非 git=start 自身；dsh=会话工作区）", "（CLI=git top-level，非 git=start 自身）");
   } else if (file === "skills/mstar-conventions/references/effort-estimation.md") {
     result = result.replace("OpenCode / Cursor 等", "Qoder");
-  } else if (file === "skills/mstar-artifacts/references/status-and-residuals.md") {
+  } else if (file === "skills/mstar-artifacts/references/severity-and-findings.md") {
     result = result.replace("dsh-derived findings map their keys per the engine-residual validation verification spec §5; dsh keys never enter the schema.", "Imported findings map their keys per the engine-residual validation verification spec §5; source-specific keys never enter the schema.");
   } else if (file === "skills/drt/SKILL.md") {
     result = replaceRequired(result, /^Default corpus: checkout .*`omp`\/`opencode`\/`dsh`\/`codex` prefer checkout.*$/m, "Default corpus: a packaged Qoder plugin root (`$QODER_PLUGIN_ROOT/skills`) is the installed corpus; `--host qoder` resolves it and labels the served tree `host:qoder:installed`. An explicitly selected corpus is never retried; explicit roots outrank `--host`; report effective roots and source.");
-  }
-  if (file.startsWith("skills/mstar-sdd/references/") && file.endsWith("-prompt.md")) {
-    result = result.replace(/^.*# omp: agent = .*\n/gm, "                                      # Qoder: use the plugin-qualified role or documented generic fallback\n");
-    result = result.replace(/# omp agent \/ Cursor subagent_type \/ OpenCode subagent → mstar-host C5/g, "# Qoder Agent subagent_type → mstar-host");
-    result = result.replace(/# omp\/Cursor name/g, "# task label");
   }
   const foreignReference = FOREIGN_HOST_REFERENCE_RE.exec(result);
   if (foreignReference) throw new Error(`Qoder package has an unavailable host reference in ${file}: ${foreignReference[0]}. Update its package projection and retry.`);

@@ -1,6 +1,6 @@
 # High-Risk Operations Checklist
 
-Role-owned checklist for `ops-engineer` § High-Risk Gate. It is a safety checklist, not a review seat or QC gate. Confirm each applicable item with concrete evidence before a high-risk operation; return `Blocked` on a missing control rather than treating informal chat as evidence.
+Role-owned checklist for `ops-engineer` § High-Risk Gate. It is a safety checklist, not a review seat or merge gate. Confirm each applicable item with concrete evidence before a high-risk operation; return `Blocked` on a missing control rather than treating informal chat as evidence.
 
 ## Authorization and blast radius
 

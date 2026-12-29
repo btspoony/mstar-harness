@@ -1,38 +1,40 @@
 # Per-task SDD loop
 
-## Per-task loop (PM only · Workflow)
+## Dispatch and implementer report
 
-Direct execution: steps 2, 5 and 8 are optional helpers; dispatch, commit and evidence do not depend on them.
+1. Record `BASE_SHA` when the task may be reviewed or reverted; never use `HEAD~1`.
+2. For non-trivial tasks, lock failing contracts via `mstar verify lock-tests --paths <p1,p2,...>`; audited unlocks use `mstar verify unlock-tests --paths <path>|--all --reason <text>`. Never alter locked tests to make them pass.
+3. Dispatch one implementer with a materialized absolute Assignment file, canonical frontmatter (including this task's `task_budget`), task slice, owned Files, interfaces/constraints, plan/run ids and absolute `worktree_path` / `working_branch`. A separate brief file is optional. The leaf first verifies `pwd` and branch against the Assignment; mismatch → BLOCKED before any write.
+4. Implementer commits on the assigned branch with configured Git identity (missing/failing identity → BLOCKED), runs only assigned scoped checks, and returns: Status (`DONE` / `DONE_WITH_CONCERNS` / `NEEDS_CONTEXT` / `BLOCKED`), commits, actual command/output evidence, files changed and residuals. A named durable report path is optional; the reviewer never writes the implementer's report.
+5. On return, inspect the task diff and evidence directly. `DONE_WITH_CONCERNS` requires resolving scope concerns; `NEEDS_CONTEXT` gets concrete context or a split task; `BLOCKED` gets prerequisites, split or human escalation — never same-model blind retry. Budget pressure never waives assigned verification.
 
-1. Record `BASE_SHA` when the task may be reviewed or reverted (never use `HEAD~1` later).
-2. *(Optional)* `mstar run init --id <plan-id> --plan <plan-id>` → `{HARNESS_DIR}/runs/<plan-id>/ledger.json`；无文件命中则用主根固定 `.mstar`。
-3. Prepare the task slice from the plan and dispatch an implementer:
-   - Copy `task_budget` into Assignment front matter (contract → `mstar-dispatch-gates/references/dispatch-and-assignment.md` § Assignment Template (Canonical); 单轮容量 → `mstar-artifacts/references/plan-quality-bar.md` item 7).
-   - Materialized brief file (write the task slice to a file) is optional when the dispatch already carries the task slice/owned files; use **`references/implementer-prompt.md`** for a fresh session or **`references/implementer-continuation-prompt.md`** for a sticky session (`{SDD_DIR}/implementer-session.json`, **`references/sticky-implementer-session.md`**).
-4. On `DONE`: inspect the task diff and evidence directly. `mstar review prepare --diff` is optional when a packaged diff file is useful.
-5. Static task review is not a default SDD stage. Under Strict Review-Once, a PR-bot repository dispatches zero local static seats after writing; no-PR-bot/offline work may select the one unified `code-reviewer` round. Never add an L2/L3 ladder or re-review bot-fix deltas locally after PR open.
-6. If a permitted unified round was selected, the author owns its fixes; PM reads the returned evidence before lifecycle closure. Uncovered required verification remains a gap, not an approval.
-7. Release dependent tasks once reviewed prerequisite commits are present in their assigned base (and any gating CP is `on-track`); independent ready tasks need not wait. Record row progress through ordinary `mstar run track` when state changes (optional when a direct transition suffices); keep `{SDD_DIR}/progress.md` only if using a ledger. No raw snapshot writes or ownership transfer. Contracts → `mstar-artifacts/references/status-and-residuals.md`; `mstar-iteration/references/phase-2-worktree-lease.md`; `mstar-use-cli/references/plan-and-workflow.md`.
-    - **Goal Checkpoint / Steering Memo check** (when declared): under `sync-checkpoint` at a declared `CP<N>` boundary run `mstar verify init` → probe → `mstar verify packet` → fresh blind `verifier` → `mstar verify record` (halt only gated dependents on drift; `--report`/`--cp-sha` optional); under `async-sidecar`, check incoming Steering Memos without blocking unrelated work. Open undisposed memos block `run archive` (Red); incomplete verification soft-lands.
-8. After all tasks → **`references/after-all-tasks.md`** (Strict Review-Once, activated PM Acceptance, PR CI + `mstar-inspector` backstop).
+## Optional fresh L2 task review
 
-**Never** dispatch parallel writers without isolated worktrees and disjoint ownership. Merge outputs serially before the plan review-package. Serial delivery merge commits use the configured identity; missing/failing identity is Blocked → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
+Static task review is not a default stage. PR-bot repositories dispatch zero local static seats after writing; no-PR-bot/offline work may select the single optional unified `code-reviewer` round.
 
-Detail: **`references/file-handoffs.md`**.
+When selected, dispatch a **fresh read-only** reviewer (never resume a reviewer) with the task slice, verbatim Global Constraints, implementer report when present, diff **file**, `BASE_SHA` / `HEAD_SHA`, and a distinct absolute `REPORT_FILE`.
 
-> **Engine check:** optional helpers `mstar run init --id <plan-id> --plan <plan-id>` and `mstar review prepare --diff` drive steps 2/4. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+The reviewer reads the diff once, does not mutate checkout or re-run Git, and checks spec compliance first, then quality and meaningful consumer-visible test coverage. Its full report contains `Spec Compliance` (including any `⚠️ Cannot verify from diff`), `Issues` by severity and `Task quality: Approved | Needs fixes`; it returns only a compact pointer and verdict. A coverage gap is not an invented defect, and truncation never upgrades the earned verdict. PM resolves every ⚠️ item and cannot complete the task or release dependents while selected scope is uncovered.
 
-> **Dispatch channel:** implementer and permitted unified-review dispatches follow the active host's mounted delegation channel; channel choice, sticky-session support and read-only fan-out belong to the active `mstar-host` reference (`mstar-host/references/hosts/<host>.md`), with sticky continuation → `references/sticky-implementer-session.md` § Host mapping.
+## Evidence and fix loop
 
-## Implementer statuses
+Executable changes report affected tests, exact command/selector and actual output; bug fixes include red/green reproduction. Non-executable docs/prompt/skill policy uses real scoped static or before/after evidence:
 
-| Status | PM action |
-|--------|-----------|
-| DONE | inspect diff/evidence → selected task review if selected, else continue directly |
-| DONE_WITH_CONCERNS | read concerns; fix scope issues before review |
-| NEEDS_CONTEXT | provide context; re-dispatch. Budget overrun → split task per `mstar-artifacts/references/plan-quality-bar.md` item 7 and re-dispatch |
-| BLOCKED | more context, split task, or escalate human — **never** same-model blind retry. Budget overrun → split task, re-dispatch |
+```markdown
+Verification mode: scoped-check
+Changed files: <actual non-executable files>
+Tests: N/A
+Reason: <why scoped evidence fits>
+Check command: <exact targeted command actually run>
+Check result: <actual exit/result and observed output>
+```
 
-## Reviewer ⚠️ items
+Retain raw unit-test logs only when useful; logs are not pass/fail seals and the reviewer never re-runs cited commands. Goal/Verification captures and blind verifier reports live under `{HARNESS_DIR}/evidence/<run-id>/`, never `{SDD_DIR}/`.
 
-`⚠️ Cannot verify from diff` does not block other findings; PM resolves each before task complete.
+The author owns fixes and appends a new verification round to any durable report; direct execution returns the same evidence in its summary. From round ≥2, pass only relevant prior findings/dispositions. Re-review only raised findings and the fix delta when permitted; unchanged evidence remains reusable. Unverified rounds count; non-convergence is reported honestly.
+
+## Release and close
+
+Release dependents only after prerequisite commits are in their base and gating checkpoints are `on-track`. Record optional row progress via `mstar run track --run <id>` and plan checkboxes in `{PLAN_DIR}`; never raw-write state. After all tasks, run one bounded read-only `verifier` (default model), check `mstar verify status --run <id>`, resolve memos with `mstar verify resolve-memo --run <id>`, then follow Strict Review-Once and activated PM Acceptance. Open undisposed Steering Memos hard-stop; incomplete optional verification is disclosed, never treated as approval.
+
+**Never:** share a worktree/ownership/session across parallel implementers; paste full plans/diffs/history; dispatch a reviewer without a diff; use `HEAD~1`; pre-judge or skip a selected review; accept a verdict from chat alone; re-dispatch completed work; resume without `host_agent_id`; let PM implement outside the bounded-lead rule.

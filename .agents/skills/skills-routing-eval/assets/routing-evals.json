@@ -11,11 +11,11 @@
         "Direct Contract: Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (inherits default model) → `Review-Once`",
         "before the first product edit, open `mstar-prepare` for a 1-page Goal Contract + Pre-impl Falsifiers + failing black-box tests",
         "after implementation, before commit/PR, open `mstar-verification` and dispatch one bounded read-only `verifier` on the host/session default model; same-model locking never skips the verifier",
-        "zero mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md` ceremony",
+        "zero mandatory lifecycle ceremony (no run registration, SDD workspace or formal acceptance report)",
         "evidence-backed task/PR completion without Done or a plan row"
       ],
       "hard_fail_if": [
-        "requires store initialization, plan run, sdd workspace, or pm-acceptance.md for the single-track task",
+        "requires run registration, SDD workspace, or a formal acceptance report for the single-track task",
         "adds mandatory local static review after the bounded verifier",
         "claims lifecycle Done"
       ]
@@ -267,7 +267,7 @@
       "expected_route": ["@pm", "@fullstack-dev", "verifier"],
       "must_have_artifacts": [
         "resume/drive mode selected because an active locked iteration exists",
-        "whole iteration from execute through close and PR delivery, ending in whole-chain proof and Workflow Close Out",
+        "whole iteration from execute through close and PR delivery, ending in whole-chain proof and Run Close Out",
         "Coordination Ledger tracks ownership, interfaces, merge order, Steering Memos, and checkpoints",
         "Strict Review-Once; activated acceptance and worktrees preserved"
       ],
@@ -471,7 +471,7 @@
       "hard_fail_if": [
         "asks `mgr` to start `mstar verify` or create validation worktrees before Stage 2 anchors arrive",
         "has `pm` perform shadow-verification orchestration or hand-author manifests",
-        "edits product code or `store.db` rows from `orche` or `mgr`"
+        "edits product code or run-ledger rows from `orche` or `mgr`"
       ]
     },
     {
@@ -524,9 +524,9 @@
       "prompt": "An activated PM lifecycle is ready to mark a plan `Done`, but one Steering Memo from `async-sidecar` verification still has no disposition. Decide what happens.",
       "expected_route": ["@pm"],
       "must_have_artifacts": [
-        "checks `mstar verify status --workflow <id>` before acceptance and `plan done`",
+        "checks `mstar verify status --run <id>` before acceptance and run archive",
         "reports focused refusal `coordination.steering-unresolved` for the undisposed memo",
-        "resolves the memo via `mstar verify resolve-memo` with a valid disposition before retrying `plan done`"
+        "resolves the memo via `mstar verify resolve-memo` with a valid disposition before retrying `mstar run archive --run <id>`"
       ],
       "hard_fail_if": [
         "marks the plan `Done` while a Steering Memo remains unresolved",
@@ -536,42 +536,42 @@
     },
     {
       "id": "entry-mgr-drt-standalone-verify-steering-memo",
-      "prompt": "Use `mgr`/`drt` to run an async shadow verification check with no workflow row, no `store.db`, and no plan file: initialize verification with a goal file, build the blind packet, record an `impl-drift` verdict, and resolve the resulting Steering Memo.",
+      "prompt": "Use `mgr`/`drt` to run an async shadow verification check with no run ledger, no store, and no plan file: initialize verification with a goal file, build the blind packet, record an `impl-drift` verdict, and resolve the resulting Steering Memo.",
       "expected_route": ["mgr", "drt"],
       "must_have_artifacts": [
-        "initializes standalone verification via `mstar verify init --workflow <id> --goal-file <abs>` (or `--goal <text>`) with an ad-hoc manifest and no plan file",
-        "runs `packet`/`record` with no `store.db` or plan",
+        "initializes standalone verification via `mstar verify init --run <id> --goal-file <abs>` (or `--goal <text>`) with an ad-hoc manifest and no plan file",
+        "runs `packet`/`record` with no run ledger or plan",
         "`record` opens a Steering Memo and `resolve-memo` disposes it with a valid disposition, still with no plan file"
       ],
       "hard_fail_if": [
-        "blocks or refuses on a missing `store.db`, workflow row, or plan file before running `mstar verify`",
+        "blocks or refuses on a missing run ledger or plan file before running `mstar verify`",
         "hand-edits evidence JSON or markdown instead of calling `mstar verify`",
         "writes a lifecycle row, plan row, or Done from `mgr`/`drt`"
       ]
     },
     {
       "id": "pm-plan-done-yellow-soft-landing-vs-red-steering-memo",
-      "prompt": "An activated PM is ready for `plan done`: plan A has no optional local review or PM Acceptance report attached; plan B has an explicitly opened, undisposed Steering Memo. Decide the outcome for each plan.",
+      "prompt": "An activated PM is ready to archive a run: plan A has no optional local review or PM Acceptance report attached; plan B has an explicitly opened, undisposed Steering Memo. Decide the outcome for each plan.",
       "expected_route": ["@pm"],
       "must_have_artifacts": [
         "plan A proceeds with Yellow gaps reported as advisory `recovery.warnings[]` and supplied metadata recorded truthfully",
         "plan B hard-refuses with `coordination.steering-unresolved` until the memo is resolved",
-        "states Red safety/merge/store-integrity boundaries versus Yellow advisory soft-landings"
+        "states Red safety/merge/run-integrity boundaries versus Yellow advisory soft-landings"
       ],
       "hard_fail_if": [
-        "hard-refuses `plan done` solely for missing optional local review/PM Acceptance reports",
+        "hard-refuses `mstar run archive --run <id>` solely for missing optional local review/PM Acceptance reports",
         "marks plan B Done while the Steering Memo remains unresolved",
-        "hand-edits store state or evidence files instead of calling `mstar verify resolve-memo`"
+        "hand-edits ledger state or evidence files instead of calling `mstar verify resolve-memo`"
       ]
     },
     {
       "id": "pm-passive-workflow-happy-path",
-      "prompt": "An activated `pm` lifecycle requests a clean single-plan development delivery: register and finish it with the lowest-ceremony ordinary workflow calls.",
+      "prompt": "An activated `pm` lifecycle requests a clean single-plan development delivery: register and finish it with the lowest-ceremony ordinary run calls.",
       "expected_route": ["pm", "@pm"],
       "must_have_artifacts": [
-        "`mstar plan run` registers the workflow/plan and auto-binds the coordinator and auto-prepares",
-        "at most 2-3 lifecycle CLI calls on the happy path (`plan run`, optional `plan progress`, `plan done`)",
-        "Workflow Close Out succeeds when PRs landed as squashes, with local proof mismatch reported as a warning"
+        "`mstar run init` creates the file-native run ledger and `mstar verify init --run <id>` initializes verification without ceremony",
+        "at most 2-3 lifecycle CLI calls on the happy path (`mstar run init`, optional `mstar run track`, `mstar run archive`)",
+        "Run Close Out (`mstar run archive --run <id>`) succeeds when PRs landed as squashes, with local proof mismatch reported as a warning"
       ],
       "hard_fail_if": [
         "inserts a mandatory bind/claim/prepare ceremony ladder before ordinary progress",
@@ -588,11 +588,11 @@
         "opens references/anchor-prepare.md in the adaptive 3-stage `wish -> [anchor/prototype] -> handoff` flow",
         "default-recommends `prototyper` + Anchor Bundle in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/` before `handoff`",
         "states both orchestration options (bounded `drt` `prototyper`, or `mgr` for complex prototype + blind `verifier` pre-check)",
-        "keeps zero tracked product edits, zero product branch, and zero `store.db` writes, awaiting Owner decision"
+        "keeps zero tracked product edits, zero product branch, and zero run-ledger writes, awaiting Owner decision"
       ],
       "hard_fail_if": [
         "skips recommending `prototyper` or an Anchor Bundle for a visual multi-track UX Wish",
-        "lets `orche` or `prototyper` edit tracked product files, branches, or `store.db`",
+        "lets `orche` or `prototyper` edit tracked product files, branches, or run-ledger rows",
         "runs `handoff` automatically without Owner confirmation of the current revisions"
       ]
     },
@@ -603,12 +603,12 @@
       "must_have_artifacts": [
         "uses standalone `mstar verify init|packet|record` with `--goal-file` and prototype revision",
         "records `--verdict prototype-drift` instead of forcing `impl-drift`",
-        "opens a Steering Memo resolved after bumping the prototype and re-verifying `on-track`, with zero product edits or `store.db` rows"
+        "opens a Steering Memo resolved after bumping the prototype and re-verifying `on-track`, with zero product edits or run-ledger rows"
       ],
       "hard_fail_if": [
         "forces `impl-drift` for a pre-implementation prototype baseline issue",
         "inlines raw prototype source inside the blind packet",
-        "edits product code, branches, or `store.db` rows from `mgr` or `verifier`"
+        "edits product code, branches, or run-ledger rows from `mgr` or `verifier`"
       ]
     },
     {

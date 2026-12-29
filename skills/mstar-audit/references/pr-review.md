@@ -109,7 +109,7 @@ Classify each accepted finding as exactly one class (never derived from `Confide
 | Tests — four wrong-artifact classes only | `may-fix` | `may-fix` | `may-fix` | `may-fix` |
 | Documentation — wrong executable instructions / broken contracts | `may-fix` | `may-fix` | `may-fix` | `may-fix` |
 
-- **Class ↔ issue severity:** mapping lives in `mstar-artifacts/references/status-and-residuals.md` §5. Surface caps the class, never captured severity (a `critical` doc finding stays `critical`). Translate by band; never re-grade.
+- **Class ↔ issue severity:** mapping lives in `mstar-artifacts/references/severity-and-findings.md` §5. Surface caps the class, never captured severity (a `critical` doc finding stays `critical`). Translate by band; never re-grade.
 - **Class floors:**
   - Only wrong executable instructions or broken contracts changing reader action are doc findings (capped at `may-fix`; no prose polish, changelog phrasing, or cross-doc enumeration nits).
   - Only the four wrong-artifact test classes are test findings (capped at `may-fix`).

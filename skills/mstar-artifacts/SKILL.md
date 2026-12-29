@@ -1,67 +1,44 @@
 ---
 name: mstar-artifacts
-description: "Plan artifacts: main plans, durable review summaries, QC/PM Acceptance bundles, workflow state/config/progress/evidence, issue capture, residual severity. Read when authoring or mapping them."
+description: "Plan artifacts: main plans, durable review summaries, portable artifact bundles, file-native run ledgers, issue capture links, residual severity and findings cleanup. Read when authoring or mapping them."
 ---
 
 ## Load order
-
-Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. Paths → `mstar-conventions`; Git/worktree/QC checkout → `mstar-branch-worktree`.
+Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. Paths → `mstar-conventions`; Git/worktree/checkout → `mstar-branch-worktree`.
 
 ## Scope (plan directory artifacts)
 
 | Topic | See |
 |-------|-----|
-| Main plan, review bundle naming, durable summaries, QC waves, residual and plan index order | `references/plan-files-and-reports.md` |
-| Plan management: init, Git tracking, PM operations, delivery tails, stage transitions | `references/plan-management.md` |
-| Workflow Close Out: terminal write, unregister, projections, cleanup handoff | `references/workflow-close.md` |
-| Plan Quality Bar: self-contained context, AC trace, verification gates, task shape | `references/plan-quality-bar.md` |
-| Plan template (Global Constraints, Interfaces; `templates/README.md`; bootstrap `mstar harness init` then `mstar store upgrade`, no empty status template) | `templates/plan.main.md` |
-| document layers (knowledge / specs / adr): boundary, skeletons, naming, lifecycle → **`mstar-doc-corpus`**; process artifacts and their boundary | `references/knowledge-and-designs.md` |
-| ACTIVE execution rows, coordinator configuration/progress/completion and CAS, issue capture, residual severity/lifecycle | `references/status-and-residuals.md` |
-| Plan-level workflow lifecycle: delivery-kind declaration, stages, evidence contracts, engine seams, migration sources | `references/plan-workflow-lifecycle-contract.md` |
-| Open-issue rollup (read-only) | `mstar issue tech-debt` (issue-store rollup; see `references/status-and-residuals.md`) |
+| Main plan 命名、review bundle、edit attribution、durable summary、residual 索引、任务勾选、Done 标记与 `Run Close Out` | `references/plan-files-and-reports.md`（模板说明：`templates/README.md`） |
+| Plan Quality Bar：自包含上下文、AC trace、验证门禁、STOP 条件、任务切分与 run 生命周期归属 | `references/plan-quality-bar.md` |
+| Plan template（Goal Contract、Global Constraints、AC 表、Verification cadence、任务 Steps） | `templates/plan.main.md` |
+| 过程产物边界（`{ITERATION_DIR}`、`{NOTES_DIR}`、review bundle 与 gate summary） | `references/knowledge-and-designs.md`；三层语料契约 → **`mstar-doc-corpus`** |
+| severity 5 级枚举与映射、跨链词汇表、`allow-residual`/`zero-residual`、issue 捕获/关闭映射、`mstar issue tech-debt` | `references/severity-and-findings.md`（捕获权威 → **`mstar-collaboration`「Issue capture」**） |
 
-**Out of scope:** branch and activated acceptance checkout alignment → **`mstar-branch-worktree`**; unified static review → **`mstar-audit`** and **`mstar-roles/references/code-reviewer.md`**; `{HARNESS_DIR}` discovery and init → **`mstar-conventions`**.
+**Out of scope:** branch/worktree alignment 与物理清理 → **`mstar-branch-worktree`**；unified static review → **`mstar-audit`**；`{HARNESS_DIR}` 发现与初始化 → **`mstar-conventions`**（bootstrap 用 `mstar harness init`）。
 
-## Execution authority, migration sources, and open residual (summary)
-
- - **File-native run state**: `{HARNESS_DIR}/runs/<id>/ledger.json` is the run ledger, read through `mstar status snapshot` (read-only; no path option) or `mstar run status --run <id>`. The PM-facing close caller is post-merge `mstar run archive --run <id> --outcome <completed|failed|stopped> --reason <text>` (procedure → `references/workflow-close.md`「Terminal write」). Track scope is recorded with `mstar run track --run <id> --track <track-id> --worktree <abs> --branch <branch>`.
- - **Active run state**: `mstar run status --run <id>` aggregates `ledger.json`, live Git state, open Steering Memos and pending view decisions; `mstar status snapshot` lists active runs. Main/control is Git-derived.
-- **Migration sources / Persist surface**: read-only root/snapshot/session inputs have no execution route or live writer and are never imported. User-facing persist and engine `ArtifactKind` accept `review` and `json` only (no file-state writer or fallback).
-- **Retired project registers**: legacy file-era residual registers are history only; the build reads none, and a repository still holding them follows the prior-release bridge in `docs/migration-6.0.md` before upgrading. **Open items are repository issues in the collaboration lane** (`collaboration.db`, or the bound provider under `remote`) → **`mstar-collaboration`「Issue capture」**.
-- **Canonical issue capture**: confirmed findings go to repository issues (plan-linked `mstar issue add`, unscoped `mstar issue add`; recurrence appends an occurrence via `mstar issue occurrence`). Legacy execution input is discarded, never imported; never dual-write. **`run archive` Red/Yellow**: local QC / PM Acceptance reports are advisory/soft-landing — supplied reports record truthful metadata, absent or lint-imperfect reports warn via `recovery.warnings[]` (PR CI + `mstar-inspector` + Steering Memo backstop quality); an explicitly opened, undisposed Steering Memo (`coordination.steering-unresolved`) remains a hard stop.
-
-> **Engine check:** run `mstar status snapshot` (ACTIVE authority and summaries, never CAS tokens; no path argument). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
-
-- **Fail-loud handoff & Lifecycle**: capture validates input at the domain boundary and refuses malformed submissions (nothing written; “Fail-loud handoff contract”). An issue is **open** until a §4 closure authority retires it (`resolved` / `waived` / `duplicate` / `superseded`); machine severity and disposition semantics → `references/status-and-residuals.md`.
-- **Findings cleanup:** coordinator prepare records `zero-residual | allow-residual`, default **allow-residual**. Leaf Assignments mirror the effective mode for evidence duties, not admission sealing → `references/status-and-residuals.md`.
-
-> **Engine check:** run `mstar issue tech-debt` (read-only open-issue rollup) to inspect findings linked to the plan in the collaboration lane. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
-
-- **`{WORKFLOW_DIR}/<id>/notes.jsonl`**: plain append-only runtime notes, not accepted-operation authority; duplicate IDs/submissions append again. Historical plan-row arrays stay read-only. Append/read semantics → **`references/status-and-residuals.md`**; `mstar issue tech-debt` reads open issues in the collaboration lane.
-- **Iteration safety:** source metadata supplies checkout scope; atomic coordinator transactions/CAS protect state, while workflow-wide delivery merge exclusion protects real serial merges (`execution_integration_leases`). Fields → `references/status-and-residuals.md`; procedure → `mstar-iteration/references/phase-2-worktree-lease.md`.
-
-> **Engine check:** `mstar worktree verify` is the one engine-enforced checkout command (per-plan L1 with `--run <id>`, run `--entry`, and L2). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+## File-native run ledger 与便携包
+- **Run ledger**：`mstar run init --id <id> [--plan <plan-id>]` 创建 `{RUNS_DIR}/<run-id>/`（`{RUNS_DIR}` 默认 `{HARNESS_DIR}/runs/`，`.mstarc` `runs_dir` 可覆盖）；权威文件 `ledger.json`，`ledger.md` 为同步渲染视图，`merge.lock` 为排他合并锁，禁止手改 ledger 或抢占活跃锁。
+- **Run 动词**：`mstar run track`（登记 worktree/branch/owned paths，重叠拒绝 `run.ownership-conflict`）→ `mstar run land`（证明合并落地并记录 SHA）→ `mstar run archive`（终态收口）；读取用 `mstar run status --run <id>`（聚合 ledger、Git、open Steering Memo 与待决决策）或 `mstar status snapshot`（只读摘要，无 CAS token）。单轨道 Direct Contract 任务无需 run ledger。
+- **便携包**：`mstar artifact pack --out <dir|file.tar.gz> --role <owner-full|blind-verifier> [--anchor <dir>] [--evidence <dir>]... [--decisions <file>]... [--tamper-lock <file>]...` 打包 `anchor`/`evidence`/`decisions`/`tamperLock` 四 section，生成带 SHA-256 与大小清单的 `bundle-manifest.json`（`mstar-artifact/1`），文本自动脱敏（`redacted: true`）；`blind-verifier` 机械剔除 diff、源码与审查报告并记入 `strippedEntries`。输出已有非空内容时拒绝（`out-exists`）。
+- **校验与解包**：`mstar artifact verify <bundle>` fail-closed 校验清单 schema、哈希/大小、未列出文件、符号链接、路径逃逸与 blind 污染；`mstar artifact unpack <bundle> --out <dir>` 先 verify 再解包到全新目录（拒 tar-slip/逃逸写入，不覆盖已有文件）。纯本地操作，不触碰协作库或网络。
 
 ## Workflow
-
-Write the main plan under `{PLAN_DIR}` — resolve every path symbol before writing (`.mstarc`, then `mstar harness paths`); never compose the default path — → primary coordinator advances selected rows through ordinary domain operations → raw review bundle and durable summaries → capture findings as linked issues → direct complete with QC/PM Acceptance and declared-route proof → outer delivery/close obligations. ACTIVE identity/session/token defaults may be derived when unambiguous; explicit constraints still validate. Registration/unregistration stays workflow-owned on the ACTIVE store route (lifecycle contract §4a).
+用 `mstar harness paths` 解析符号后在 `{PLAN_DIR}` 写主 plan → 多轨道/跨会话工作按需 `mstar run init` / `track` 建 run → 实施与定向验证留下 bundle / task 报告 → 主 plan 写 durable summary 与 front matter `status` → 确认 findings 经 `mstar issue add` 捕获（复发 `mstar issue occurrence`）→ 合并后按 `references/plan-files-and-reports.md` § Run Close Out 执行 `mstar run archive` 收口。
 
 ## Decision Rules
+- `severity` 只用 `critical | high | medium | low | nit`；未解决 `critical` 阻止 `Approve`；cleanup 默认 `allow-residual`，`zero-residual` 需显式 opt-in → **`references/severity-and-findings.md`**。
+- **文件与公共动词是权威**：plan `status` 只写 front matter，run 状态只经 `mstar run` 写入 `ledger.json`；issue 捕获/关闭只走 `mstar issue` 动词，叶席位与 `drt` 只回证据不写 issue。
 
-- Residual severity enum, fail-loud capture validation (`validateResidual`), and `Findings cleanup` modes (`allow-residual` default; `zero-residual` opt-in; unresolved `critical` blocks `Approve`) → **`references/status-and-residuals.md`**; capture duty → **`mstar-collaboration`**.
-- **Only domain writers mutate rows/issues:** validators never substitute for a write. Never hand-write root `status.json` or workflow snapshots (migration history only); `persist` accepts `review` / `json` only. Session references are lookups and tokens are CAS constraints, not bearer credentials; neither goes into a leaf Assignment.
+> **Engine check:** `mstar status snapshot`（只读 run 摘要）；`mstar issue tech-debt`（只读 open-issue rollup）；`mstar worktree verify --run <id> --entry`（或 `--plan <id>` / `--l2`）；`mstar run status --run <id>`。任一 `fail`/`refused` 不得继续，先修复再重跑。Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## Evidence
-
-正确结果 = 可复核产物链：`{SDD_DIR}/review/` 审查 bundle 落盘 + 主 plan 的 durable gate summary + store 执行行（`mstar run status`）+ issue 生命周期（捕获 → §4 关闭权威关闭，`mstar issue list` 可复核）。拒绝「仅对话声称」。
+正确结果 = 可复核产物链：`{PLAN_DIR}` 主 plan（front matter `status` + durable gate summary）+ 审查 bundle 落盘（`{SDD_DIR}/review/`，临时证据）+ 可选 `{RUNS_DIR}/<id>/ledger.{json,md}`（`mstar run status` 可读）+ issue 生命周期（`mstar issue list` / `mstar issue tech-debt` 可复核）。拒绝「仅对话声称」。
 
 ## References
-
-- `references/plan-files-and-reports.md` — 命名 plan / review bundle、排 QC 波次或写 durable summary 时打开
-- `references/status-and-residuals.md` — 读写 ACTIVE 执行字段、登记 progress/completion、捕获 issue 或判 severity/lifecycle 时打开
-- `references/knowledge-and-designs.md` — 落盘/定位过程产物、判断其边界或执行 plan 输入链接（`GitInputPin`）时打开；三层语料契约 → **`mstar-doc-corpus`**
-- `references/plan-management.md` — 初始化目录、操作 plan 生命周期、跑 delivery tail 或判 stage transition 时打开
-- `references/workflow-close.md` — merge 验证后收口 workflow、执行 Terminal write / Unregister / 投影对齐 / 清理交接时打开
-- `references/plan-quality-bar.md` — 锁计划前核查自包含上下文、AC trace、验证门禁、STOP 条件与任务切分时打开
-- `references/plan-workflow-lifecycle-contract.md` — 注册 workflow、声明 delivery kind、判断阶段证据或 skill 与 lifecycle 语义冲突时打开
+- `references/plan-files-and-reports.md` — 命名 plan / review bundle、写 durable summary、勾选任务、标 Done 或执行 `Run Close Out`（`mstar run archive` → 投影对齐 → 清理交接）时打开
+- `references/severity-and-findings.md` — 判 severity、映射报告段落/跨链标签、选 findings cleanup 模式、捕获/关联/关闭 issue 或读 tech-debt rollup 时打开
+- `references/knowledge-and-designs.md` — 落盘/定位过程产物、判断过程产物与三层语料边界时打开
+- `references/plan-quality-bar.md` — 锁 plan 前核查自包含上下文、AC trace、验证门禁、STOP 条件、任务切分与 run 生命周期归属时打开
+- `templates/plan.main.md` — 起草主 plan 时复制（索引见 `templates/README.md`）

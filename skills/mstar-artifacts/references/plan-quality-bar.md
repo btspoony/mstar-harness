@@ -1,133 +1,85 @@
 # Plan Quality Bar
 
-The standard every implementation plan must meet before it is locked and dispatched. Applies to `{PLAN_DIR}` main plans and the SDD task-briefs derived from them. Extends the Plan 质量门 in **`mstar-phase-gates`** and the `plan.main.md` template.
+The standard every implementation plan must meet before lock and dispatch. Applies to `{PLAN_DIR}` main plans and SDD task-briefs derived from them. Extends the Plan 质量门 in **`mstar-phase-gates`** and `plan.main.md`.
 
 ## Core principle: write for a zero-context executor
-
-SDD implementers start with a fresh session — they have not seen the Prepare conversation, the spec, or other tasks. A plan may be executed sessions or days later by a different model. If a plan references "the pattern discussed above" or "as agreed in clarify", it is broken.
-
-The plan is the spec. Everything the executor needs must be in the file or reachable from a file path it names.
+SDD implementers start in a fresh session without Prepare conversation or spec context, possibly days later under another model. "The pattern discussed above" is a broken plan. **The plan is the spec**: everything the executor needs is in the file or reachable from a path it names.
 
 ## Prepare-writing bar (Phase 1 editing roles)
-
-The Phase 1 editing roles (`architect` → `writing-specialist`, plus PM's own product drafts) carry the mirror-image obligation of the principle above: **they are the ones who write the context carrier.** The PM draft and the compass are the artifact a fresh session reads, and a dispatched Phase 1 role works from disk — never from the PM's conversation. A decision that lives only in that conversation is invisible to the role, which will re-derive it wrong.
-
-So the draft is held to the same self-containment standard as a plan:
-
-- **Context first, depth second.** Locked direction, settled decisions, open questions with owners, non-goal rationale, constraint sources, acceptance seed, branch policy. Coarse detail is legitimate; an *unmarked* hole is not — it has no owner and no place to be discharged.
-- **Every unfinished part carries its owner.** The marker grammar is defined once, in `mstar-iteration/references/phase-1-prepare.md` §1.3 (`TODO(owner: …)`); this file cites it and does not restate it.
-- **An editing role discharges the markers naming it** in its own edit pass, re-owning to `PM` whatever it cannot close, and reports the count.
-- **No role-owned marker survives the compass lock.** Cleared (or explicitly re-owned to `PM` and raised to the user) before compass `status: locked` — never silently dropped.
-
-The unowned-`TBD` ban is unchanged at every stage.
+Phase 1 editing roles (`architect` → `writing-specialist`, plus PM's product drafts) write the context carrier that dispatched roles read from disk — never from PM's chat. Hold drafts to the plan's self-containment bar:
+- **Context first, depth second:** locked direction, settled decisions, open questions with owners, non-goal rationale, constraint sources, acceptance seed, branch policy. Coarse detail is fine; an *unmarked* hole is not.
+- **Owned markers:** every unfinished part uses `TODO(owner: …)` (`mstar-iteration/references/phase-1-prepare.md` §1.3). Each editing role discharges markers naming it, re-owns the rest to `PM`, and reports counts. Unowned `TBD` is banned at all stages.
+- **No role-owned marker survives compass lock** — cleared (or re-owned to `PM` and raised to user) before compass `status: locked`.
 
 ## Quality checklist
-
-Before a plan is locked, verify every item:
-
+Before lock, verify all eight items:
 ### 1. Self-contained context
-
-- Every task names **exact file paths** (create / modify / test), not "the relevant module".
-- **Current-state excerpts** — when a task modifies existing code, include the code as it exists today (short, with `file:line` markers), enough that the executor can confirm it is looking at the right thing.
-- **Conventions to follow** — name the repo pattern (error handling, naming, layering) and point to one exemplar file: "Error handling follows the Result pattern — see `src/lib/result.ts` and its use in `src/users/api.ts:40-60`. Match it."
-- **Interfaces** — consumed and produced signatures are listed verbatim, not paraphrased. When a task changes externally observable behaviour, its Interfaces also list the direct consumers found at prepare time, or state that none exist, so the executor inherits the blast radius; the implementer-side (`fullstack-dev*`, `frontend-dev`, `ops-engineer`) caller and consumer mapping stays with `mstar-coding-behavior` § Workflow, step 2 — Read the affected flow.
-- **Goal Contract** — one `## Goal Contract` section with six parts (Goal, Target users, Expected behavior change, Non-goals, Success signals, Assumptions), plus front matter `goal_contract_revision`, `goal_contract_confirmed_revision`, `goal_contract_confirmation: owner-confirmed`, and `goal_contract_confirmed_at`. Changing the first five advances the revision; Assumptions do not. Under `assertPlanAdmission`, only absent/unparseable frontmatter or missing/invalid `plan_id` hard-refuses; contract gaps emit Yellow `recovery.warnings[]` (`mstar-phase-gates` § Prepare, `docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md`).
-- **Criterion and task trace** — one `## Acceptance Criteria` table (`ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition`): rows repeat the plan revision, name `- G<N>: …` item(s), and pick one evidence type (`hermetic-e2e`, `contract-integration`, `invariant-unit`, `trace`, `screenshot/video`, `manual checklist`). Optional `rollout_safety` (`feature-flagged` | `reversible-migration` | `irreversible-contract`) sets the risk-tier bar (`mstar-prepare` / ADR). Tasks carry `Satisfies: <criterion ids>` after Files. Trace gaps emit Yellow warnings at admission (`mstar-phase-gates` § Prepare).
-- **Orthogonal verification declaration** — front matter declares `verification_surface` (`visual` | `behavioral` | `none`), `verification_cadence` (`final` | `sync-checkpoint` | `async-sidecar` | `external-e2e`; `external-e2e` only in `mstar-e2e`), and `verification_confirmation: owner-confirmed` for `visual`/`behavioral`. `visual` declares confirmed `prototype_revision`; `none` uses `final`. Prototype/cadence lints emit Yellow `recovery.warnings[]` at admission; hard refusal stays structural (`mstar-phase-gates/references/verification.md`).
-- **Cadence sections** — `sync-checkpoint` includes `## Verification Checkpoints` only at high-risk pivots (first exercise of a load-bearing Assumption, cross-plan contract handoff, or irreversible/expensive-to-unwind integration point); each Verification Checkpoint names its slice boundary (`delivery.head_ref` for inter-plan), first-tested `G<N>` items and Assumptions, one discriminating dev-layer probe with expected/disproving observation (no mock-only rerun, live provider, deployed environment, device or authenticated account), gated dependents, In-slice claims and Deferred-to-later-CP exclusions. `async-sidecar` includes `## Async Verification` with immutable `base_sha` (`branch.base` / `delivery.base_sha`), deterministic local `bootstrap` and `probe`, paired `scenarios` and `redaction`; `visual` needs an ephemeral port, temp state dir and real local visuals; `behavioral` a deterministic command/state probe. `final` and `none` omit both sections; `external-e2e` exists only in a separately authorized `mstar-e2e` workflow. Contracts → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints and `mstar-verification/references/shared/async-sidecar.md` § Async Verification.
-
+- **Exact file paths** for create/modify/test (never "the relevant module"), plus short **current-state excerpts** (`file:line`) for modified code.
+- **Conventions:** name the repo pattern (errors, naming, layering) and one exemplar file.
+- **Interfaces:** consumed/produced signatures verbatim; for observable behaviour changes list direct consumers found at prepare time (or state none). Caller mapping → `mstar-coding-behavior` § Workflow step 2.
+- **Goal Contract:** one `## Goal Contract` with six parts (Goal, Target users, Expected behavior change, Non-goals, Success signals, Assumptions) plus `goal_contract_revision`, `goal_contract_confirmed_revision`, `goal_contract_confirmation: owner-confirmed`, `goal_contract_confirmed_at`. Changing the first five bumps revision; Assumptions do not. Under `assertPlanAdmission` only absent/unparseable frontmatter or missing/invalid `plan_id` hard-refuses; gaps emit Yellow `recovery.warnings[]` (`mstar-phase-gates` § Prepare).
+- **Criterion and task trace:** one `## Acceptance Criteria` table (`ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition`): repeat revision, name `- G<N>: …`, pick one evidence type (`hermetic-e2e`, `contract-integration`, `invariant-unit`, `trace`, `screenshot/video`, `manual checklist`); optional `rollout_safety` (`feature-flagged` | `reversible-migration` | `irreversible-contract`). Tasks put `Satisfies: <ids>` after Files. Trace gaps emit Yellow warnings.
+- **Orthogonal verification:** front matter `verification_surface` (`visual` | `behavioral` | `none`), `verification_cadence` (`final` | `sync-checkpoint` | `async-sidecar`), `verification_confirmation: owner-confirmed` for `visual`/`behavioral`; `visual` needs confirmed `prototype_revision`; `none` uses `final` (`mstar-phase-gates/references/verification.md`).
+- **Cadence sections:** `sync-checkpoint` adds `## Verification Checkpoints` only at high-risk pivots (load-bearing Assumption first exercise, cross-plan handoff, irreversible integration): slice boundary, first-tested `G<N>` and Assumptions, discriminating dev-layer probe with expected/disproving observation (no mock-only rerun, live provider, deployed env, device or account), gated dependents, In-slice claims and Deferred exclusions. `async-sidecar` adds `## Async Verification` with immutable `base_sha`, local `bootstrap`/`probe`, paired `scenarios` and `redaction` (`visual`: ephemeral port, temp state dir, real local visuals). `final`/`none` omit both. Contracts → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints and `mstar-verification/references/shared/async-sidecar.md` § Async Verification.
 ### 2. Verification gates
+Name changed behavior, exact scoped command and expected result (or reusable evidence with applicability). Use only checks this change needs. Package-code plans run affected packages' `typecheck`/`typecheck:src` on the integrated branch before bounded verification; else generated prereqs + `bunx tsc --noEmit` per package; build only if it runs tsc; record exact command/result; no full-repo suite (`mstar-harness-core` § 定向执行与验证边界).
 
-Each verification step names the changed behavior, exact scoped command and expected result, or reusable evidence with its applicability. Use only checks needed for this change; discovering a repository command does not make it a gate. Package-code plans run affected packages' `typecheck`/`typecheck:src` on the integrated branch before bounded verification; else generated prereqs + `bunx tsc --noEmit` in each package; build only if it runs tsc after them; record exact command/result; no full-repo suite. Scope authority → `mstar-harness-core` § 定向执行与验证边界. Verification gates stay inside the change's own layer: a development task never gates on a device, deployed environment, live provider, authenticated account, or installed artifact — that verification lives only in a separately requested `mstar-e2e` workflow (`external-e2e`), whose scenario rows are its tasks. A frontend plan's owner-confirmed `verification_surface: visual` with `verification_cadence: final` adds one final local capture task before the PR; declaration, evidence shape and boundary → **`mstar-phase-gates/references/verification.md`**.
-
-Development ACs must not require a live API, provider receipt, named/authenticated host or account, installed plugin/artifact, a device, or deployed-environment proof. In Prepare, reject and rewrite such ACs in the same review using isolated fixtures, `contract-integration`, local `hermetic-e2e`, zero-mock `invariant-unit` exceptions, a locally built CLI/MCP, or declared local capture. This is a review judgment, not a keyword lint: separately authorized operational/E2E scenarios belong to their independent workflow.
+Development ACs and gates stay in the change's layer: never require live API/provider receipts, named/authenticated hosts/accounts, installed plugins/artifacts, devices, or deployed environments — those belong only to separately authorized operational/E2E scope. Rewrite in Prepare with isolated fixtures, `contract-integration`, local `hermetic-e2e` (ephemeral port, temp dir, seed fixtures), zero-mock `invariant-unit`, local CLI/MCP, or declared local capture (`visual` + `final` frontend adds one final local capture task before PR; `mstar-phase-gates/references/verification.md`). Review judgment, not a keyword lint.
 
 | Pattern | Weak (do not use) | Strong (scope first) |
 |---------|-------------------|----------------------|
-| Executable bug | "run the tests" | `pytest tests/test_orders.py -k rejects_empty_order -v` → the relevant regression fails before the fix and passes after |
-| Documentation | "run all docs checks" | `rg -n 'new-target' docs/setup.md` → the changed reference matches the verified target; record actual output |
-| Removal | "scan the source tree" | `rg -n 'oldPattern' src/orders.ts tests/test_orders.py` → no matches in the affected files |
+| Executable bug | "run the tests" | `pytest tests/test_orders.py -k rejects_empty_order -v` → relevant regression fails before and passes after fix |
+| Documentation | "run all docs checks" | `rg -n 'new-target' docs/setup.md` → changed reference matches verified target; record actual output |
+| Removal | "scan the source tree" | `rg -n 'oldPattern' src/orders.ts tests/test_orders.py` → no matches in affected files |
 
-These are examples, not commands to copy into every plan. Resolve actual paths/selectors before locking. No available scoped entry → report the exact gap; do not substitute a package/workspace suite. Non-executable docs/policy use `Verification mode: scoped-check` evidence per `mstar-sdd/references/file-handoffs.md`, with before/after criteria for policy changes. Non-trivial executable changes lock pre-written black-box contract tests via `.mstar/locked-paths.json` or `MSTAR_LOCKED_PATHS` (`hooks/mstar-write-gate.mjs`; unlock outside the turn; automated `mstar verify lock-tests` / `unlock-tests --reason` is planned follow-up work).
+Resolve real selectors before locking; no scoped entry → report the gap (never substitute a suite). Docs/policy use `Verification mode: scoped-check` evidence per `mstar-sdd/SKILL.md` with before/after criteria for policy. Lock pre-written black-box tests via `.mstar/locked-paths.json` / `MSTAR_LOCKED_PATHS` (`hooks/mstar-write-gate.mjs`) or `mstar verify lock-tests --paths <p1,p2>`; unlock outside the turn via `mstar verify unlock-tests --paths <path> --reason "<why>"`.
 
-The surface map — a Files entry on a code surface must name the check that surface maps to, or `lint.plan-quality.verification-set` fires. A Files entry surfaces only the paths it lists right after the label (`- Modify: \`a.ts\`, \`b.ts\``); prose before them or a quoted command line names no surface:
+Surface map — every code-surface Files entry names its check or `lint.plan-quality.verification-set` fires. Only paths right after the Files label count:
 
 | Files surface | Mapped check |
 |---------------|--------------|
 | `packages/engine/src`, `packages/cli/src`, `hooks/src` code literals | `bun run lint:ascii-literals` |
 | `skills/**` | `bun run validation:drift` |
-| repo-root `scripts/*.ts` | that script's own test or run (`bun test scripts/<name>.test.ts`, `bun run <script>`), not `lint:ascii-literals`; a package-local `packages/*/scripts/*.ts` maps to nothing, its tests live beside it |
+| repo-root `scripts/*.ts` | that script's own test/run (`bun test scripts/<name>.test.ts`, `bun run <script>`); `packages/*/scripts/*.ts` maps to nothing (tests beside it) |
 | prose | scoped-check |
 
 ### 3. Hard boundaries
-
-Each task lists:
-
-- **In scope** — the only files the executor should modify.
-- **Out of scope** — files that look related but must not be touched, with a one-line reason ("deprecated path, scheduled for deletion").
-
+Each task lists **In scope** (only files it may modify) and **Out of scope** (related-looking files not to touch, with one-line reason).
 ### 4. STOP conditions
-
-Plan-specific escape hatches — not boilerplate. Name the risks particular to this work:
-
-- "If `config.ts` no longer exports `getDb`, STOP — the migration in plan 003 may have landed first."
-- "If the test in step 2 fails for a reason other than the missing import, STOP — the assumption that `User.email` is non-nullable may be false."
-
-The executor stops and reports instead of improvising. This is what lets a weaker model execute safely.
-
+Plan-specific escape hatches, not boilerplate ("If `config.ts` no longer exports `getDb`, STOP — plan 003's migration may have landed first"; "If step 2 fails for a reason other than the missing import, STOP — `User.email` non-null assumption may be false"). Executor stops and reports instead of improvising.
 ### 5. Drift check
-
-Stamp the commit the plan was written against. Before execution, the executor (or PM) runs `git diff --stat <planned-at-sha>..HEAD -- <in-scope-paths>`. If any in-scope file changed, the executor compares the plan's "current state" excerpts against live code before proceeding. On mismatch → STOP condition.
-
-In SDD, this maps to the `BASE_SHA` recorded before Task 1.
-
+Stamp `planned-at-sha`; before execution run `git diff --stat <planned-at-sha>..HEAD -- <in-scope-paths>`. Changed in-scope files → compare current-state excerpts against live code; mismatch → STOP. In SDD this is `BASE_SHA` before Task 1.
 ### 6. Done criteria (machine-checkable)
-
-All **selected, change-relevant** criteria must hold. Remove inapplicable example rows rather than creating unnecessary work:
-
-- Executable bug: `pytest tests/test_orders.py -k rejects_empty_order -v` passes; record the relevant red/green evidence
-- Docs-only alternative: `rg -n 'new-target' docs/setup.md` matches the changed reference and its target resolves; record scoped-check evidence, no test file needed
-- `git diff --check -- <in-scope-files>` exits 0
-- No files outside the in-scope list are modified (`git status --short`)
-
-Do not add repository-wide build/test/lint/typecheck gates for insurance. Full suites remain CI-owned unless the user explicitly authorizes a bounded local exception; this template never implies one.
-
-"Works correctly" is not a done criterion.
-
+Keep only selected, change-relevant criteria (drop inapplicable examples): scoped regression passes with red/green evidence; or docs scoped check resolves target (`scoped-check`, no test file); `git diff --check -- <in-scope-files>` exits 0; `git status --short` shows no out-of-scope edits. No repo-wide build/test/lint/typecheck for insurance (full suites are CI-owned absent explicit user exception). "Works correctly" is not a done criterion.
 ### 7. Task shape / session fit
-
-Each task fits **one focused implementer round** — the round closes the task's declared Files list and verification gates, not a slice of them:
-
-- **Effort (agent-oriented)** — every task cites its band from the existing XS–XL scale (`mstar-conventions/references/effort-estimation.md`). A size estimate and a one-round closure assertion are distinct: a multi-session band never authorizes a multi-round task — split until each task can close its own Files and gates.
-- **Named split point** — every task states where it breaks if one-round closure fails, so PM can split without re-deriving the boundary.
-- **Split strategies** — apply the review split shapes (`mstar-audit/references/pr-review-operations.md` § Sizing & change shape) to task boundaries, each slice with explicit interfaces and independent proof: stack · by file group · horizontal (shared code first) · vertical (full-stack slices). They shape task boundaries; PR line-count thresholds stay review-owned.
-- **Verification is not the shock absorber** — **Budget pressure MUST NOT shorten or waive any assigned scoped verification.** If the round cannot close, stop and report for split/re-dispatch instead of cutting checks.
-
-### 8. Engine lifecycle ownership
-
-Name the primary coordinator's ordinary `prepare`/`progress`/`complete` actions and declared route (`iteration` / `standalone development` / `standalone report-only`) plus post-`Done` delivery tail. Missing facts use supported ordinary operations, never hand-edited state. Route proofs, evidence contracts and operational sequence → `references/plan-workflow-lifecycle-contract.md` §3–§4 and `references/plan-management.md`.
+Each task closes its declared Files and gates in **one focused implementer round**:
+- **Effort (agent-oriented):** XS–XL band (`mstar-conventions/references/effort-estimation.md`); multi-session band never authorizes multi-round closure — split until each task closes alone.
+- **Named split point:** where it breaks if one round fails, so PM splits without re-deriving.
+- **Split strategies:** stack · by file group · horizontal (shared code first) · vertical (full-stack slices) (`mstar-audit/references/pr-review-operations.md` § Sizing & change shape); PR size thresholds stay review-owned.
+- **Verification is not the shock absorber:** budget pressure never shortens/waives verification — stop and report for split/re-dispatch.
+### 8. Run lifecycle ownership (file-native `mstar run`)
+Declare how delivery progress and merge landing are tracked and by whom. Single-track Direct Contract needs no run ledger. Multi-track, stacked, or cross-session work uses `mstar run` on `{RUNS_DIR}/<id>/ledger.{json,md}`: primary coordinator / PM runs `mstar run init --id <id> --plan <plan-id>` → `mstar run track` → `mstar run status` → `mstar run land` (merge proof on target), then post-merge `mstar run archive` per Run Close Out (`mstar-artifacts/references/plan-files-and-reports.md` § Run Close Out). PM owns front matter `status`; never hand-edit `ledger.json`.
 
 ## Relationship to existing plan elements
 
 | This quality bar | Existing mstar element |
 |------------------|----------------------|
-| Self-contained context | `plan.main.md` front matter — the declarations `plan_id`, `title`, `execution`, `working_branch`, `main_worktree_branch`, `delivery_kind`, `verification_surface`, `verification_cadence`, `verification_confirmation`, `rollout_safety`, `goal_contract_revision`, `goal_contract_confirmed_revision`, `goal_contract_confirmation`, `goal_contract_confirmed_at`, `prototype_revision`, `prototype_confirmation`, `status` live there and nowhere else in the plan; body labels are never declarations — plus the `## Goal Contract` section, Global Constraints and per-task Files/Interfaces |
+| Self-contained context | `plan.main.md` front matter declarations (`plan_id`, `title`, `execution`, `working_branch`, `main_worktree_branch`, `delivery_kind`, `verification_*`, `rollout_safety`, `goal_contract_*`, `prototype_*`, `status`) + `## Goal Contract`, Global Constraints, Files/Interfaces |
 | Verification gates | `plan.main.md` per-step "Run: `cmd`" lines |
-| Hard boundaries | `plan.main.md` per-task Files (Create/Modify) — extended with explicit Out-of-scope |
-| STOP conditions | New — not previously formalized |
-| Drift check | SDD `BASE_SHA` — generalized to all plans |
-| Done criteria | `plan.main.md` per-step checkboxes — elevated to machine-checkable |
-| Task shape / session fit | `plan.main.md` per-task **Effort (agent-oriented)** / **Split point** slots + `mstar-phase-gates` capacity quick-check — one-round Files-plus-gates closure per task |
-| Engine lifecycle ownership | `plan.main.md` **Engine lifecycle** block — scoped verb sequence, declared completion routes (iteration / standalone development / standalone report-only), delivery-tail evidence order |
+| Hard boundaries | per-task Files (Create/Modify) + Out of scope |
+| STOP conditions | per-task STOP conditions |
+| Drift check | `planned-at-sha` / SDD `BASE_SHA` |
+| Done criteria | per-step checkboxes with machine-checkable commands |
+| Task shape / session fit | per-task **Effort** / **Split point** + `mstar-phase-gates` capacity check |
+| Run lifecycle ownership | `plan.main.md` **Run tracking** note (`mstar run init|track|status|land|archive`) + PM front matter `status` |
 
 ## When to apply
 
 | Plan source | Applies |
 |-------------|---------|
 | PM/architect Prepare | Full bar before `plan(locked)` |
-| SDD task-brief (extracted from plan) | Inherits from plan; `mstar sdd task-brief` carries excerpts forward |
+| SDD task-brief (`mstar-sdd` brief under `{SDD_DIR}`) | Inherits from plan; brief carries excerpts forward |
 | Hotfix (`inline`) | Relaxed — see `mstar-phase-gates` hotfix exception |
 
 ## Attribution
-
-The self-containment, verification-gate, STOP-condition, and drift-check concepts are adapted from the [improve](https://github.com/shadcn/improve) skill (MIT, © shadcn), integrated into Morning Star's plan-artifact conventions.
+Self-containment, verification-gate, STOP-condition, and drift-check concepts adapted from [improve](https://github.com/shadcn/improve) (MIT, © shadcn).

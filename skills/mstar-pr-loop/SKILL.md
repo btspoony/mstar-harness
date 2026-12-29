@@ -9,11 +9,11 @@ description: "Use only when the user explicitly starts a review→fix loop on an
 
 Lifecycle-independent (Layer 3 pure domain method). Load on demand from the calling identity; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. Review method: `mstar-audit` (`pr` variant → `mstar-audit/references/pr-review.md`). Load on demand when dispatching fixes, enforcing push cadence, or consuming `reviewed-auto` merge auth: `mstar-delivery/references/pr-delivery.md`, `mstar-branch-worktree`, `mstar-dispatch-gates`.
 
-The external review-seat channel is optional. PM orchestrates, implementers fix, review seats stay read-only.
+PM orchestrates, implementers fix, review seats stay read-only.
 
 ## Scope
 
-The review→fix loop is lifecycle-independent (no `store.db`, plan, or `Done` required on an explicit user/`orche`/`mgr` run); seat, fix, and push permissions obey Layer 0 (`mstar-dispatch-gates`). Enter only on explicit request to loop review→fix on an existing ready PR, or when an active iteration recorded `pr_merge_policy: reviewed-auto` at Phase 1. Never under `reviewed-bot`: an attached review bot owns review production there, so findings are triaged under `mstar-delivery/references/pr-delivery.md`「Review paths and surfaces」. This is not routine review and never self-starts.
+The review→fix loop is lifecycle-independent (no run ledger, plan, or `Done` required on an explicit user/`orche`/`mgr` run); seat, fix, and push permissions obey Layer 0 (`mstar-dispatch-gates`). Enter only on explicit request to loop review→fix on an existing ready PR, or when an active iteration recorded `pr_merge_policy: reviewed-auto` at Phase 1. Never under `reviewed-bot`: an attached review bot owns review production there, so findings are triaged against the locked Goal Contract and Clean Cut strategy under `mstar-delivery/references/pr-delivery.md`「Goal-Contract-first review triage」. This is not routine review and never self-starts.
 
 Strict Review-Once gates this loop: PR-bot fix deltas return to the author and bot, never local re-review. No-bot/offline, the requested loop is one continuous round; later heads follow `mstar-audit/references/pr-review-operations.md` § Re-review. Stop after `ship it` on the final head; a fresh loop needs a new Owner request.
 

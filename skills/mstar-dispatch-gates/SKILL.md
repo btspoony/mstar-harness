@@ -5,15 +5,15 @@ description: "Dispatch gates: four-identity permission matrix (`orche` / `mgr` /
 
 ## Load order（必读顺序）
 
-Read `mstar-harness-core` first on `lead`/`standard` loads; `orche`/`mgr` thin entries load this skill without core. Same-repo worktree and QC/PM Acceptance checkout → `mstar-branch-worktree`; cross-session launch/send/read → `orche/references/channel.md`.
+Read `mstar-harness-core` first on `lead`/`standard` loads; `orche`/`mgr` thin entries load this skill without core. Same-repo worktree and review/PM Acceptance checkout → `mstar-branch-worktree`; cross-session launch/send/read → `orche/references/channel.md`.
 
 ## Layer 0 identity × permission matrix（唯一权限裁决）
 
-| Identity | May launch / dispatch | Product feature branch | Store plan / execution row | Issue capture | PR COMMENT review | Done / merge |
+| Identity | May launch / dispatch | Product feature branch | Run ledger track | Issue capture | PR COMMENT review | Done / merge |
 |---|---|---|---|---|---|---|
 | `orche` | `10 canonical leaf roles` + `mgr` (bounded `drt` `prototyper` in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`; details: `orche/references/dispatch.md`) | no | no | yes (repo-scoped only: owner instruction/confirmed steering/portfolio triage) | no | Done no; merge execution no; Sign-Off denied by default (opt-in Owner delegation, exact PR + head SHA, all merge gates passing; `orche/references/wish-handoff.md`) |
-| `pm+orche` (dispatch caller only) | `10 canonical leaf roles` + `mgr` (when no separate `orche` session exists) | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | Done yes; merge per recorded policy |
-| `pm` / `pm-iteration` | `10 canonical leaf roles` (NOT `mgr` unless declared `pm+orche`) | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | Done yes; merge per recorded policy |
+| `pm+orche` (dispatch caller only) | `10 canonical leaf roles` + `mgr` (when no separate `orche` session exists) | yes (delivery lifecycle) | yes (writes run ledger tracks and plan Done) | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | Done yes; merge per recorded policy |
+| `pm` / `pm-iteration` | `10 canonical leaf roles` (NOT `mgr` unless declared `pm+orche`) | yes (delivery lifecycle) | yes (writes run ledger tracks and plan Done) | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | Done yes; merge per recorded policy |
 | `mgr` | `10 canonical leaf roles` (NOT `mgr`; multi-screen prototype + blind `verifier` pre-check) | no | no | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | no |
 | `drt` | none (zero delegation) | scoped unit only | no | no | no | no |
 
@@ -26,9 +26,9 @@ Read `mstar-harness-core` first on `lead`/`standard` loads; `orche`/`mgr` thin e
 
 ## Decision Rules（派发硬门禁）
 
-- **Leaf identity lock / terminal anti-recursion（承接方）**：`delegation` 缺省即 leaf（`forbidden`）；`execute_as` 锁身份、零二次派发。Leaf caller（`drt` 与 12 个 leaf 角色）与 empty-binding child caller 在**所有** enforcement 模式（含 `soft`）下均为**终局拒绝**，且先于 Assignment shape 校验；unknown caller 按 enforcement 分级（`hard` 阻断，`soft` 告警附恢复）。需第二席位写 `## Blocked` 回报 dispatcher → **`references/leaf-executor-contract.md`**、`mstar-roles/references/_shared/leaf-executor-core.md`。
+- **Leaf identity lock / terminal anti-recursion（承接方）**：`delegation` 缺省即 leaf（`forbidden`）；`execute_as` 锁身份、零二次派发。Leaf caller（`drt` + `10 canonical leaf roles`）与 empty-binding child caller 在**所有** enforcement 模式（含 `soft`）下均为**终局拒绝**，且先于 Assignment shape 校验；unknown caller 按 enforcement 分级（`hard` 阻断，`soft` 告警附恢复）。需第二席位写 `## Blocked` 回报 dispatcher → **`references/leaf-executor-contract.md`**、`mstar-roles/references/_shared/leaf-executor-core.md`。
 - **Plan 作用域与 credential 不下发（preflight 强制）**：
-  - **Inherited leaf scope:** pass frontmatter `plan_id` and absolute `plan_path` / `sdd_dir` unchanged (control root comes from Git `readMainWorktree`). Children never choose a plan, write workflow/root projections or release integration exclusion. Missing/relative/self-selected scope is dispatch-incomplete.
+  - **Inherited leaf scope:** pass frontmatter `plan_id` and absolute `plan_path` / `sdd_dir` unchanged (control root comes from Git `readMainWorktree`). Children never choose a plan, write run ledger projections or release integration exclusion. Missing/relative/self-selected scope is dispatch-incomplete.
   - **Coordinator context never goes to a leaf:** session JSON paths/refs, row revisions, full tokens and operation IDs stay with the coordinator. Leaves receive only task scope and paths.
   - **`pm` is never a dispatch target:** PM is the primary-session coordinator, never a subagent. Any invoke targeting `pm` is a dispatch defect (`skills/pm/SKILL.md` § Primary coordinator authority).
 - **调度防串扰**：仅矩阵授权身份可派发 subagent；承接方不得二次分派，`drt` 零二次派发。`execute_as: <role-id>` 意为亲自完成本单。Role 引用默认 plain id；mention hygiene 见 **`mstar-host`**。Static review is selected only under Strict Review-Once; dispatch is not itself review authority.
@@ -36,15 +36,15 @@ Read `mstar-harness-core` first on `lead`/`standard` loads; `orche`/`mgr` thin e
 
 ## 并发分派完整性门禁（PM 强制 · Evidence）
 
-席位选择、同消息规则、SDD 波次与并行写隔离 → **`references/parallel-and-qc-dispatch.md`**。
+席位选择、同消息规则、SDD 波次与并行写隔离 → **`references/parallel-and-dispatch.md`**。
 
 ## SDD implement 波次（PM only）
 
-详细流程 → **`references/parallel-and-qc-dispatch.md`**。
+详细流程 → **`references/parallel-and-dispatch.md`**。
 
 ## 并行规则（摘要）
 
-完整规则 → **`references/parallel-and-qc-dispatch.md`**。
+完整规则 → **`references/parallel-and-dispatch.md`**。
 
 ## Specialist review-and-edit dispatch
 
@@ -63,13 +63,13 @@ Read `mstar-harness-core` first on `lead`/`standard` loads; `orche`/`mgr` thin e
 - 派发以**真实 invoke** 计数：Assignment 已写、invoke 为零（paste-only）或漏写角色绑定字段导致静默回退 generic worker，均判 **dispatch-incomplete**，不得进入下一 gate。
 
 > **Engine check:** run `mstar roles dispatch <assignment-file> [--branch <branch>]` to validate the Assignment front matter (field contract → `mstar-dispatch-gates/references/dispatch-and-assignment.md` § Assignment Template (Canonical); default-branch gate → `mstar-branch-worktree/references/branch-authorization-and-policy.md` § "Git 功能分支门禁（业务仓库）"). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
-- 同仓写隔离在 invoke 前由 `mstar worktree verify`（L1/L2/delivery-check）验证；红最终树阻断派发或发布（完整说明 → **`references/parallel-and-qc-dispatch.md`**）。
-- Leaf 命令可达性与 CLI/MCP 分歧由 `packages/commands/src/coordinator-seat.test.ts` 的现算 corpus 断言钉住（→ **`references/leaf-executor-contract.md`**）。
+- 同仓写隔离在 invoke 前由 `mstar worktree verify`（L1/L2/delivery-check）验证；红最终树阻断派发或发布（完整说明 → **`references/parallel-and-dispatch.md`**）。
+- Leaf 命令可达性与 CLI/MCP 派生由 `packages/commands/src/coordinator-seat.test.ts` 的现算 corpus 断言钉住（→ **`references/leaf-executor-contract.md`**）。
 
 ## References
 
 - **`references/leaf-executor-contract.md`** — when checking leaf identity lock, command reachability, direct boundary, or caller-scoped scope.
-- **`references/parallel-and-qc-dispatch.md`** — when dispatching in parallel, applying Strict Review-Once, running SDD waves, or L1/L2/delivery-check.
+- **`references/parallel-and-dispatch.md`** — when dispatching in parallel, applying Strict Review-Once, running SDD waves, or L1/L2/delivery-check.
 - **`references/pr-feedback-ownership.md`** — when tracking PR owners, routing CI/review findings, or replacing an owner.
 - **`references/specialist-review-and-edit.md`** — when dispatching doc-editing specialists, Phase 1 Review & Edit, or anti-patterns.
 - **`mstar-roles/references/_shared/leaf-executor-core.md`** — when self-checking anti-recursion red lines or direct invocation.

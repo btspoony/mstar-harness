@@ -4,7 +4,7 @@
 
 **Capture — use**: 每个 development plan `Done` 后（迭代行与独立 plan 相同，见「Integration with mstar lifecycle」）；任何非平凡问题解决后（独立触发，紧急情况同样适用）；重大 bug 修复后。
 
-**Capture — skip**: 自检 ≤2 Yes；Q5 高重叠（更新已有而非新建）；纯机械工作（格式化、依赖升级、typo）；问题未经验证。每个 development plan 的 disposition 义务不因跳过结晶而消失——结晶跳过时以 reasoned `skipped` 记录在该 plan 的 `## Review Gate Summary`（独立 plan 另记 `delivery.compound`，见「Integration with mstar lifecycle」）。
+**Capture — skip**: 自检 ≤2 Yes；Q5 高重叠（更新已有而非新建）；纯机械工作（格式化、依赖升级、typo）；问题未经验证。每个 development plan 的 disposition 义务不因跳过结晶而消失——结晶跳过时以 reasoned `skipped` 记录在该 plan 的 `## Review Gate Summary`（独立 plan 另记入任务/PR completion 或 plan `## Review Gate Summary`，不要手写生成的 `ledger.md`，见「Integration with mstar lifecycle」）。
 
 ### Owner feedback
 
@@ -12,9 +12,9 @@ When the human owner (operator/user, not the coordinator seat or a review bot) m
 
 Use the Capture steps below in **Lightweight** mode; report `created` / `updated` with the knowledge path, or `skipped` with a reason in the coordination response. Prefer updating the document that already covers the point (Q5 overlap); deduplicate, and rewrite a contradicted rule instead of adding a competing one. Apply the standing-owner-rule exception in `references/compound-workflow.md` § 决策矩阵; feedback that only fixes that PR is `skipped`.
 
-Write to the delivery branch while the PR is open. After merge/close, the PM creates or links a durable tracking item in the same round and returns its link, recording the owner rule and intended knowledge path for the next tracked change through ordinary delivery even when no follow-up work exists yet. With an active store, use `mstar-collaboration` § Issue capture; without one (including a staged store), use a host tracking item only if the selected `mstar-host` adapter documents an authorized tracking verb. Otherwise report **not tracked** with cause and recovery below; do not invent a host write or attempt a store write.
+Write to the delivery branch while the PR is open. After merge/close, the PM creates or links a durable tracking item in the same round and returns its link, recording the owner rule and intended knowledge path for the next tracked change through ordinary delivery even when no follow-up work exists yet. Use `mstar-collaboration` § Issue capture; if the collaboration database is unavailable, use a host tracking item only when the selected `mstar-host` adapter documents an authorized tracking verb. Otherwise report **not tracked** with cause and recovery below; do not invent a host write.
 
-If no authorized tracker is available or the write fails, report **not tracked** with the actual cause and recovery: restore access to a documented host tracking verb and retry; for a fresh workspace, bootstrap via `mstar harness init` + `mstar store init` (`mstar-artifacts/templates/README.md`); for a workspace holding execution-era files (`status.json`, workflow snapshots) or file-era registers, use the published prior release line bridge in `docs/migration-6.0.md` before upgrading (`mstar-artifacts/references/plan-workflow-lifecycle-contract.md` § Migration and history). Retry store capture only after an ACTIVE store exists. Never report an unwritten item as successfully tracked. This event-driven entry reopens no Done row or closed workflow, amends no Review Gate Summary, and does not change per-plan Capture timing.
+If no authorized tracker is available or the write fails, report **not tracked** with the actual cause and recovery: restore access to `mstar issue add` or a documented host tracking verb and retry; for a fresh workspace, bootstrap via `mstar harness init` + `mstar store upgrade --operator <name>`. The execution-era `store.db` is retired; `{RUNS_DIR}/<run-id>/ledger.{json,md}` is the run authority and `collaboration.db` owns issues. Never report an unwritten item as successfully tracked. This event-driven entry reopens no Done row or archived run, amends no Review Gate Summary, and does not change per-plan Capture timing.
 
 **Maintain — use**:
 

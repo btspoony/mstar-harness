@@ -1,98 +1,41 @@
 # Autonomous direction lock
 
-Capability detail for Phase 1 when direction lock mode is **`autonomous`**.
+仅适用于 Phase 1 显式书面声明 `Direction lock mode: autonomous`（或等价 opt-in）。默认 interactive；读本文件不构成 opt-in，也不产生人类批准。
 
-**Opt-in only.** Default Phase 1 mode remains **`interactive`** (user-converged). Do **not** apply this reference unless the caller / Assignment explicitly declares `Direction lock mode: autonomous` (or equivalent written opt-in). Reading this file alone is not opt-in.
+## Preconditions and ranking
 
-## Preconditions
+先读 roadmap/milestones、`mstar issue list --disposition open`、`{ADR_DIR}/proposed/` 与 `STRATEGY.md`。每个候选引用路径或 issue id；无证据不创造 roadmap 工作。Shortlist 2–4 个，逐项记录 trade-off，再锁一个：
 
-- Research (§1.1) and candidate exploration already done — **read repo artifacts before ranking**: roadmap/milestone records, open issues (`mstar issue list --disposition open`), `{ADR_DIR}/proposed/` records, and `STRATEGY.md`.
-- Do not invent roadmap items that have no file or status evidence; every shortlisted candidate cites a path or an issue id.
-- Scale budget (`S`/`M`/`L`/`XL`) applies in this mode (or when the caller supplies one); do not retrofit a scale cap onto an interactive start that never asked for one.
+1. 上一迭代 `## Roadmap Position` 的 deferred / next。
+2. Open issues：critical/high 优先，milestone-linked 是交付证据。
+3. Proposed ADR：有论证与验收标准、尚未实现。
+4. STRATEGY 对齐。
+5. 产品完整性：用户可见缺口。
+6. 风险/blast radius：同分时选更小可交付切片。
 
-## Ranking heuristics（highest first）
+## Lock outputs
 
-1. **Deferred / roadmap next** — prior compass `## Roadmap Position` next iteration, deferred-features, and issues explicitly deferred to a later iteration that remain open in the issue store
-2. **Open issues** — repository collaboration issue store SSOT; `critical` / `high` first, and a milestone-linked issue is delivery evidence
-3. **Proposed ADRs** — an argued decision with acceptance criteria, not yet implemented (`{ADR_DIR}/proposed/`)
-4. **STRATEGY alignment** — `STRATEGY.md` vision / decision principles when present
-5. **Product completeness** — closes a user-visible gap or unfinished capability
-6. **Risk / blast radius** — prefer smaller, shippable slices when candidates are otherwise equal
-
-Document trade-offs for **each** shortlisted candidate (2–4), then lock **one**.
-
-## Lock outputs（must land on disk）
-
-Persistence has three ordered steps; none invents human approval:
-
-1. **Lock rationale**: create the iteration package and retain the five fields below in its root **`direction-lock.md`**. This is the on-disk direction record; the host action itself cannot run yet because it requires a registered running workflow and this session's coordinator seat.
-2. **Prototype**: follow `phase-1-prepare.md` §1.2.5. Retain an appropriate **HTML, Markdown or JSON** design prototype under `prototypes/`, with format rationale, choices, assumptions and a truthful autonomous disposition. Do not require HTML or routine human confirmation. Revise this disposition when the design materially changes; if the direction changes, reopen ranking/decisions and semantically re-lock. Reuse the same iteration's eventual hook/current binding; §1.2.5 distinguishes this from a new host start and owns the supported lifecycle/recovery boundary.
-3. **Compass/plans and registration**: incorporate the five direction-lock fields into `## Scope`, `## Decisions`, `## Acceptance Criteria`, `## Non-Goals`, and scale cap without re-deriving the lock. Link the retained prototype path/revision and autonomous rationale. Translate into formal criteria/constraints/interfaces, register the ready iteration, acquire the coordinator seat, and run `direction-lock` before Review & Edit. Role selection applies (§1.6; `writing-specialist` optional, last when selected).
-
-| Field | Content |
-|-------|---------|
-| Locked direction | Single sentence |
-| Rationale | Why this candidate won（cite paths / roadmap lines） |
-| Acceptance criteria | Iteration-level Done |
-| Non-goals | Explicit exclusions |
-| Scale budget | `S` \| `M` \| `L` \| `XL` and resulting plan-count cap |
+1. 在 package 根 `direction-lock.md` 记录：locked direction（一句）、rationale（引用证据）、acceptance criteria、non-goals、scale budget。
+2. 按 Phase 1 §1.2.5 在 `prototypes/` 保留 HTML/Markdown/JSON 原型、格式理由、选择/假设与 autonomous disposition；不要求例行人类确认。实质设计变更更新 disposition，方向变更重开 ranking。
+3. 将五字段纳入 compass 的 Scope/Decisions/Acceptance/Non-Goals，链接 prototype revision；注册 run 后再进入 §1.6 Review & Edit。Role selection 与 marker clearance 照常。
 
 ## Scale budget
 
-| Budget | **Business** plan count |
-|--------|-------------------------|
-| `S` | 1 |
-| `M` | 2–3 |
-| `L` | 3–4（cap 4） |
-| `XL` | **>4**（5+） |
+| Budget | Business plans |
+|--------|----------------|
+| S | 1 |
+| M | 2–3 |
+| L | 3–4（cap 4） |
+| XL | >4 |
 
-### What counts toward the budget（HARD）
+只计产品、功能、bugfix、用户文档、API/contract、架构等业务交付 plan。Research、prototype、Review & Edit、SDD、验证、PM Acceptance、compound、close、PR 过程都不计，也不得造过程 plan 凑数。超额内容放 `## Roadmap Position` 的 next iteration。
 
-Count only **business delivery plans** registered in compass / the workflow registration (ACTIVE: store execution authority) whose primary outcome is product, feature, bugfix, user-facing docs, API/contract, or architecture work for the locked direction.
+## Policy resolve
 
-**Do not count** harness / process work as plans (and do not invent plans whose sole job is process):
+base/target 依次取：run ledger → 已有 compass frontmatter → 已文档化的 delivery/project-policy branch（不是任意 HEAD）→ 仍缺即 STOP；不得因名称存在就默认 `main`/`master`。
 
-| Exclude from scale count | Examples |
-|--------------------------|----------|
-| Phase 1 process | Research, direction lock, retained prototype, Review & Edit, compass and execution registration |
-| Phase 2 process | Per-task SDD briefs/reviews, per-plan compound disposition, bounded verification / unified review, PM Acceptance gate, branch merge-back |
-| Delivery process | specs/ADR promotion, iteration-close, layer PR publication, merge-ready / CI babysit |
-| Meta “plans” | “run QC”, “do compound”, “open PR”, “setup harness”, “write compass only” |
+`pr_merge_policy` 先继承已有值；无值时，有外部 review bot 证据则 `reviewed-bot`，否则 `reviewed-auto`。仅调用方书面 opt-in 才推荐 `owner-gated`。值与证据写入 `## Decisions`（`source: autonomous ranking`），不询问例行确认。
 
-Harness steps remain **mandatory gates** outside the budget — they do not consume S/M/L/XL slots and must not be padded into the plan list to “fill” the budget.
+## Direction constraint and anti-patterns
 
-If evidence suggests more **business** work than the budget allows, keep overflow in compass `## Roadmap Position` → next iteration — do not silently expand past the budget, and do not replace business plans with process plans to stay under the cap.
-
-## Direction constraint（optional input）
-
-When a free-text direction / feedback constraint is supplied by the caller:
-
-- Filter or re-rank candidates to fit that intent
-- Still require code/roadmap evidence; do not lock a direction that contradicts the repo without documenting the conflict
-- If constraint and evidence conflict irreconcilably → **Blocked**（escalate）
-
-## Autonomous policy resolve
-
-**Only in `autonomous` mode.** Do not use this order to skip user confirmation under `interactive`.
-
-Resolve `iteration_base_branch` and `target_branch` in order（first hit wins per field）:
-
-1. Workflow `branch.base` / `branch.target` from the ACTIVE execution authority (`mstar status validate`); absent registration goes through `mstar iteration run` against that authority, never handwritten root / snapshot writes
-2. Existing / prior iteration compass frontmatter
-3. Current git branch **only if** it is already a documented delivery or project-policy branch（not merely “whatever HEAD is”）
-4. Still missing → **STOP** — escalate; **never** substitute `main` / `master` because those names exist
-
-
-`pr_merge_policy` resolves the same evidence-first way: carry an existing value; otherwise `reviewed-bot` when an external review bot is attached to the PR flow, else `reviewed-auto`. Never recommend `owner-gated` — it waits for the human — unless the caller's written opt-in names it. No STOP: without bot evidence, fall through to `reviewed-auto`. Record value and evidence in `## Decisions` (`source: autonomous ranking`) and do not ask the user.
-
-## Anti-patterns
-
-- Applying this reference without explicit autonomous opt-in
-- Asking the user “do you agree with this direction?” as a routine gate in autonomous mode
-- Locking without reading roadmap / status / STRATEGY when those files exist
-- Silent default to `main` / `master` for base or PR target
-- Skipping written rationale because “it was obvious”
-- Skipping the retained prototype, calling its autonomous disposition user approval, or using it as a Prepare-gate substitute
-- Forcing S/M/L plan caps on interactive starts that did not request a scale budget
-- Counting harness process (Review chain / QC / PM Acceptance / compound / close / PR) toward the scale budget
-- Creating process-only plans to fill or absorb S/M/L slots
+有自由文本 direction 时先过滤/重排，但仍须 repo 证据；不可调和冲突记 Blocked。禁止无 opt-in 运行、跳过 rationale、静默默认分支、把 disposition 当用户批准、强制 interactive scale cap、把过程工作计入 budget。

@@ -1,6 +1,6 @@
 ---
 name: pm-iteration
-description: "Iteration entry: start, resume or drive a multi-plan iteration lifecycle through layer PRs, iteration-close and Workflow Close Out. Not for single-plan or hotfix work (`pm`)."
+description: "Iteration entry: start, resume or drive a multi-plan iteration lifecycle through layer PRs, iteration-close and run archive. Not for single-plan or hotfix work (`pm`)."
 ---
 
 # PM Iteration (entry)
@@ -10,13 +10,13 @@ description: "Iteration entry: start, resume or drive a multi-plan iteration lif
 - Mode: `lead`
 - View: `none`
 - Boot: `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `skills/pm-iteration/SKILL.md` + `skills/pm-iteration/references/*` on demand (`mstar-iteration` and active host refs on demand)
-- Authority: full iteration lifecycle — direction lock, plan rows, Strict Review-Once, activated PM Acceptance, delivery chain, Done, Workflow Close Out
-- Exit: iteration closed and Workflow Close Out complete, or resumable Phase 1 stop after lock
+- Authority: full iteration lifecycle — direction lock, plan rows, Strict Review-Once, activated PM Acceptance, delivery chain, Done, run archive
+- Exit: iteration closed and `mstar run archive --run <id>` recorded, or resumable Phase 1 stop after lock
 - Escalation: single plan/hotfix → `pm`; bounded direct work → `drt`
 
 ## Workflow
 
-Read ACTIVE workflow state first, then resolve in order (details → `references/entry-modes.md`):
+Read run state first, then resolve in order (details → `references/entry-modes.md`):
 
 1. **Resume/drive** — active locked iteration exists and user did not request a new one: drive it to completion.
 2. **Autonomous Phase 1** — explicit autonomous opt-in or scale `S`/`M`/`L`/`XL` (default `M`): follow `mstar-iteration/references/autonomous-direction-lock.md`.
@@ -37,14 +37,14 @@ Follow `## Entry` Boot; contract semantics → `mstar-harness-core/references/en
 5. **Conflicts** — `mstar-harness-core` § 信息源优先级.
 
 ## Report
-Iteration id, mode, direction, branch policy, `pr_merge_policy`, plan list, role selection, Phase 1 lock/resume/delivery evidence, layer PRs, whole-chain proof, and Workflow Close Out evidence.
+Iteration id, mode, direction, branch policy, `pr_merge_policy`, plan list, role selection, Phase 1 lock/resume/delivery evidence, layer PRs, whole-chain proof, and the run ledger terminal outcome.
 
 ## Evidence
-Entry selects `pm`; loading is not completion. Result = Phase 1 lock, Coordination Ledger, verifier evidence, Strict Review-Once, activated acceptance, whole-chain proof and Workflow Close Out. On conflict, `mstar-harness-core` wins.
+Entry selects `pm`; loading is not completion. Result = Phase 1 lock, Coordination Ledger, verifier evidence, Strict Review-Once, activated acceptance, whole-chain proof and archived run ledger terminal outcome. On conflict, `mstar-harness-core` wins.
 
 ## References
 
 - Open `references/entry-modes.md` when resolving resume, autonomous or interactive Phase 1 modes
 - Open `mstar-iteration` when running lifecycle routes
 - Open the active `mstar-host/references/hosts/<host>.md` when checking host entry, or `mstar-host/references/plan-mode-bridge.md` in Plan mode
-- When shared PM authority, plan lifecycle or PR delivery is needed: `skills/pm/SKILL.md`, `skills/pm/references/*`, `mstar-artifacts/references/plan-management.md`, `mstar-delivery`
+- When shared PM authority, plan lifecycle or PR delivery is needed: `skills/pm/SKILL.md`, `skills/pm/references/*`, `mstar-artifacts/references/plan-files-and-reports.md`, `mstar-delivery`

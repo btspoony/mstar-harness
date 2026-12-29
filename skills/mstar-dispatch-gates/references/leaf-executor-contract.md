@@ -11,9 +11,9 @@
 ## Leaf 可执行命令契约（leaf 无 coordinator 席位）
 
 leaf 命令集 = `getCommandDefinitions()` 减去 `packages/commands/src/coordinator-seat.ts` 的 `isSeatDefinition(def)`。席位集单点定义，CLI `--seat leaf` 与宿主 `tools/pre-execute` 均从它派生，勿另抄拒绝名单。
-席位集覆盖：`workflow` 全族（除 `workflow.status`）、`workflow.note`、`plan.run`/`plan.done`、`session.run`、`iteration.run`、`worktree.register`。leaf 余下：`workflow.status`；`plan.prepare`/`progress`/`issue-add`/`issue-close`/`status`；`iteration.status`/`next`/`push-check`/`planboard`；`worktree.verify`/`cleanup`；非席位族（`issue`、`milestone`、`store`、`sdd`、`audit`、`review`、`status`、`persist`、`issue-sync`、`roles`、`host`、`schema`、`lint`、`doctor` 等）全程可达。
-**CLI/MCP 分歧（刻意）：** `workflow.note` 在 CLI 上放行（`identity-supplies.ts` `withLeafSeat` 不盖章），在 MCP `--seat leaf` 与宿主 `tools/pre-execute` 上拒绝。改动前先读 `coordinator-seat.ts` 与 `withLeafSeat`。
-契约由 `packages/commands/src/coordinator-seat.test.ts` 现算断言钉住（`LEAF_ACTIONS_BY_FAMILY` 与可声明 `--session-id` 的 leaf 命令集）。
+当前 `coordinator-seat.ts` 的 `SEAT_FAMILIES` 与 `SEAT_ACTIONS` 为空集（无额外命令族被 `isSeatDefinition` 扣除）；leaf 可达的存活公开族包括 `issue`、`milestone`、`planboard`、`worktree`（仅 verify）、`verify`、`review`、`roles`、`host`、`schema`、`lint`、`status` 等，仍受各命令自身 actor/参数校验与 Assignment 边界约束。
+**CLI/MCP 一致性：** CLI `--seat leaf`、MCP `--seat leaf` 与宿主 `tools/pre-execute` 共用 `isSeatDefinition(def)` 单点推导，不维护手写第二份名单，也不引用已退役命令族。
+契约由 `packages/commands/src/coordinator-seat.test.ts` 现算断言钉住（席位集与命令目录同步派生）。
 
 ## Direct owner boundary
 
@@ -21,7 +21,7 @@ A `direct` leaf entry (`read-only`/`writable`/`verification`) runs its unit unde
 
 ## Refusal codes & identity declaration
 
-- `dispatch.anti-recursion.zero-delegation` / `empty-binding`: terminal in all modes (before shape check) — `zero-delegation` for `drt` + 12 leaf roles; `empty-binding` for empty/child/unresolvable caller.
+- `dispatch.anti-recursion.zero-delegation` / `empty-binding`: terminal in all modes (before shape check) — `zero-delegation` for `drt` + 10 canonical leaf roles; `empty-binding` for empty/child/unresolvable caller.
 - `dispatch.anti-recursion.self-type`: terminal when caller == `execute_as`.
 - `dispatch.caller.unknown`: non-terminal (`hard` blocks, `soft` warns with recovery).
 - `dispatch.target.mgr-unauthorized`: terminal; exit: declare `pm+orche` (no separate `orche`) or launch `mgr` from `orche`.
