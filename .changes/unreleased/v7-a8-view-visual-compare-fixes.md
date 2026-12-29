@@ -1,6 +1,6 @@
 ---
 category: Fixed
-packages: commands
+packages: commands, cli, engine
 ---
 
 - **`mstar view` visual-compare fixes**: evidence comparisons no longer blow out horizontally (contained `.ev-stage` with `overflow-x: hidden`, `min-width: 0` containers, wrapping `plan_path` chip, and a compact searchable/grouped scenario selector replacing the flat button strip); initial evidence selection prefers **Prototype vs CP** pairs with the latest captured CP and dynamic `Prototype vs CP` / `Base vs CP` titles; `visual-compare/index.html` files (root and `cp-N/<attempt>/`) are indexed as non-prototype `report` files, served through a packet-scoped sandbox capability in a contained iframe, and never enter prototype slots; sidebar and right-dock content is fully contained without edge clipping at 1440x900 and 1280x800.

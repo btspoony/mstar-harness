@@ -32,6 +32,7 @@ import {
   evidenceCompareTitle,
   renderEvidenceBarHtml,
   renderEvidenceCompareHtml,
+  renderReportPane,
   toEvidenceCapture,
 } from "./stage-evidence";
 import { buildDecisionsMarkdown } from "./stage-history";
@@ -80,6 +81,7 @@ type StubEl = {
   };
   setAttribute: (name: string, value: string) => void;
   getAttribute: (name: string) => string | null;
+  removeAttribute: (name: string) => void;
   appendChild: (child: StubEl) => StubEl;
   querySelectorAll: () => StubEl[];
 };
@@ -119,6 +121,9 @@ function createDomStub() {
           attrs[name] = value;
         },
         getAttribute: (name) => attrs[name] ?? null,
+        removeAttribute: (name) => {
+          delete attrs[name];
+        },
         appendChild: (child) => {
           child.parentElement = el!;
           children.push(child);
@@ -709,6 +714,14 @@ describe("stage-evidence.ts Prototype baseline comparison", () => {
     expect(searched).toContain("1 / 1");
     expect(searched).not.toContain("Base vs CP Capture Comparison</strong>");
 
+    const noMatch = renderEvidenceCompareHtml(
+      packet,
+      makeAppState({ locale: "en", evidScenarioQuery: "no-such-scenario" }),
+    );
+    expect(noMatch).toContain("No matching scenarios");
+    expect(noMatch).not.toContain('class="evid-shot');
+    expect(noMatch).not.toContain("<img");
+
     const baseOnly: PacketItem = {
       root: "evidence",
       bundleId: "evidence:base-only",
@@ -731,6 +744,27 @@ describe("stage-evidence.ts Prototype baseline comparison", () => {
     expect(evidenceCompareTitle(baseOnly, makeAppState({ locale: "en", evidLeftSlot: "Prototype" }))).toBe(
       "Base vs CP Capture Comparison",
     );
+  });
+
+  test("clears a stale report iframe when the selected report disappears", () => {
+    withDocumentStub((get) => {
+      const iframe = get("report-frame");
+      const missing = get("report-missing");
+      iframe.setAttribute("src", "/sandbox/cap/old/visual-compare/index.html");
+      const packet: PacketItem = {
+        root: "evidence",
+        bundleId: "evidence:ev",
+        title: "EV",
+        relPath: "ev",
+        pendingCount: 0,
+        files: [],
+      };
+      renderReportPane(packet, undefined, makeAppState({ locale: "en" }));
+      expect(iframe.getAttribute("src")).toBeNull();
+      expect(iframe.hidden).toBe(true);
+      expect(missing.hidden).toBe(false);
+      expect(missing.textContent).toBe("No capture for this checkpoint");
+    });
   });
 
   test("keeps visual-compare report files out of prototype slots and in the evidence group", () => {

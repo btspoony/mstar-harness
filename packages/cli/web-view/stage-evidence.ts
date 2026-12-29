@@ -247,11 +247,15 @@ export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): 
   }
 
   const filteredPairs = filterEvidencePairs(pairs, state);
+  const hasPrototypePairs = pairs.some((p) => p.prototype !== null);
+  if (filteredPairs.length === 0) {
+    const emptyTitle = hasPrototypePairs ? dict.compareTitlePrototype : dict.compareTitle;
+    return `${metaBar}<section class="evid-panel" aria-label="${esc(emptyTitle)}">
+      <div class="evid-panel-head"><strong>${esc(emptyTitle)}</strong>${renderScenarioSelectorHtml(pairs, filteredPairs, "", state)}</div>
+      <div class="empty-state">${esc(dict.evidScenarioNone)}</div></section>`;
+  }
   const selectedScenario =
-    filteredPairs.find((p) => p.scenario === state.evidScenario)?.scenario ??
-    (filteredPairs.length > 0
-      ? filteredPairs[0]!.scenario
-      : (pairs.find((p) => p.scenario === state.evidScenario)?.scenario ?? pairs[0]!.scenario));
+    filteredPairs.find((p) => p.scenario === state.evidScenario)?.scenario ?? filteredPairs[0]!.scenario;
   const pair = pairs.find((p) => p.scenario === selectedScenario) ?? pairs[0]!;
   const isGreenfieldNoBase = isFeatureAbsent && pair.base === null;
   const hasCp = pair.checkpoints.length > 0;
@@ -299,7 +303,7 @@ export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): 
   const rightCapture = cpEntry?.capture ?? null;
   const rightAttempts = cpEntry?.attempts ?? [];
   const mode = hasCp ? state.evidMode : "sbs";
-  const usePrototypeTitle = pairs.some((p) => p.prototype !== null) || leftSlot === "Prototype";
+  const usePrototypeTitle = hasPrototypePairs || leftSlot === "Prototype";
   const compareTitle = usePrototypeTitle ? dict.compareTitlePrototype : dict.compareTitle;
   const curtainDrag = compareTitle;
 
@@ -397,13 +401,24 @@ export function renderSingleImageHtml(packet: PacketItem, file: ClientViewFile):
 }
 
 /** Render a non-prototype report (visual-compare/index.html) inside a contained sandboxed iframe. */
-export function renderReportPane(packet: PacketItem, file: ClientViewFile): void {
+export function renderReportPane(packet: PacketItem, file: ClientViewFile | undefined, state: AppState): void {
   const iframe = document.getElementById("report-frame") as HTMLIFrameElement | null;
+  const missing = document.getElementById("report-missing");
   if (!iframe) return;
-  const baseSrc = buildSandboxUrl(file.sandboxCapability, bundleRelative(packet, file.relPath));
-  const src = baseSrc && file.mtimeMs !== undefined ? `${baseSrc}?mtime=${file.mtimeMs}` : baseSrc;
-  if (src && iframe.getAttribute("src") !== src) iframe.setAttribute("src", src);
-  else if (!src) iframe.removeAttribute("src");
+  const baseSrc = file ? buildSandboxUrl(file.sandboxCapability, bundleRelative(packet, file.relPath)) : null;
+  if (!file || !baseSrc) {
+    iframe.removeAttribute("src");
+    iframe.hidden = true;
+    if (missing) {
+      missing.hidden = false;
+      missing.textContent = dictionaries[state.locale].missingObservation;
+    }
+    return;
+  }
+  iframe.hidden = false;
+  if (missing) missing.hidden = true;
+  const src = file.mtimeMs !== undefined ? `${baseSrc}?mtime=${file.mtimeMs}` : baseSrc;
+  if (iframe.getAttribute("src") !== src) iframe.setAttribute("src", src);
   iframe.title = file.relPath;
 }
 

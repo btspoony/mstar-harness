@@ -909,7 +909,7 @@ function renderStage(): void {
 
   if (state.stageView === "report" && pkt) {
     const reportFile = pkt.files.find((f) => f.kind === "report" && f.relPath === state.activeFileRel);
-    if (reportFile) renderReportPane(pkt, reportFile);
+    renderReportPane(pkt, reportFile, state);
     renderProtoStage(state, pkt);
     return;
   }
@@ -1891,6 +1891,7 @@ function bindEvents(): void {
     } else if (el.dataset.evidScenarioSearch !== undefined) {
       const caret = el.selectionStart;
       state.evidScenarioQuery = el.value;
+      if ((event as InputEvent).isComposing === true) return;
       renderStage();
       const next = document.querySelector<HTMLInputElement>("[data-evid-scenario-search]");
       if (next) {
@@ -1907,6 +1908,18 @@ function bindEvents(): void {
       shell?.style.setProperty("--curtain", `${pct}%`);
       const readout = document.querySelector<HTMLElement>("[data-curtain-readout]");
       if (readout) readout.textContent = `${Math.round(pct)}%`;
+    }
+  });
+
+  document.addEventListener("compositionend", (event) => {
+    const el = event.target as HTMLElement | null;
+    if (el?.dataset?.evidScenarioSearch === undefined) return;
+    state.evidScenarioQuery = (el as HTMLInputElement).value;
+    renderStage();
+    const next = document.querySelector<HTMLInputElement>("[data-evid-scenario-search]");
+    if (next) {
+      next.focus();
+      next.setSelectionRange(next.value.length, next.value.length);
     }
   });
 

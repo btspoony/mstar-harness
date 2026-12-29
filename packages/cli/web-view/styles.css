@@ -622,8 +622,8 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
 .evid-category-bar { flex: none; max-width: 100%; flex-wrap: wrap; }
 .evid-cp-row { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
 .evid-slot-group { min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.evid-attempt-control { display: inline-flex; align-items: center; gap: 6px; }
-.evid-attempt-select { height: var(--ms-row-h-sm); padding: 0 8px; border: 1px solid var(--ms-border-strong); border-radius: var(--ms-radius-sm); background: var(--ms-bg-surface); color: var(--ms-text-primary); font-size: var(--ms-fs-11); }
+.evid-attempt-control { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; flex: 0 1 auto; }
+.evid-attempt-select { min-width: 0; max-width: 100%; height: var(--ms-row-h-sm); padding: 0 8px; border: 1px solid var(--ms-border-strong); border-radius: var(--ms-radius-sm); background: var(--ms-bg-surface); color: var(--ms-text-primary); font-size: var(--ms-fs-11); text-overflow: ellipsis; }
 .evid-base-reason { color: var(--ms-text-secondary); flex: 1 1 100%; font-size: var(--ms-fs-12); }
 .evid-toolbar-label { font-size: var(--ms-fs-11); color: var(--ms-text-muted); }
 .evid-greenfield-card {
