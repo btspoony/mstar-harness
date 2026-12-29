@@ -1,6 +1,6 @@
 ---
 name: mstar-coding-behavior
-description: "Use for non-trivial implementation, debugging or refactoring, and for judging review or audit seats applying the requirement-first, diagnosis, evidence keep/delete, comment and test-selection rules. Not workflow or role selection."
+description: "Use for implementing features, fixing bugs, debugging, refactoring or reviewing code changes: requirement-first Occam/YAGNI minimalism without scope bloat, root-cause diagnosis, black-box contract tests and evidence keep/delete rules. Not workflow or role selection."
 ---
 
 # Coding Behavior
@@ -83,4 +83,4 @@ Completion means the requested behavior meets its acceptance criteria, supported
 - When running `codebase-comment-cleanup`, `codebase-arch-governance`, or `codebase-test-rebalance`, open `references/command-entries/codebase-comment-cleanup.md`, `references/command-entries/codebase-arch-governance.md`, or `references/command-entries/codebase-test-rebalance.md` for arguments, AC and close-out.
 - Only when working under Morning Star lifecycle or assignments, follow the existing authorities: `mstar-harness-core` (lifecycle, safeguards, gates, and Done ownership), `mstar-roles` (identity and Assignment skill-preset selection), and `mstar-branch-worktree` / `mstar-dispatch-gates` (assigned checkout and delegation authority when applicable).
 
-Standalone use needs no other Morning Star skill: implementers (fullstack-dev, frontend-dev, ops-engineer) load it for implementation, debugging and refactoring; judging seats (`code-reviewer` and permitted unified PR review seats) load the decision rules, § Evidence keep/delete rule, and the evidence, comment, test, and security references for the triggers above. Stage 1 collect seats return leads without findings. No dispatch or Done authority.
+Standalone use needs no other skill: implementers (fullstack-dev, frontend-dev, ops-engineer) load it for implementation, debugging and refactoring; judging seats (`code-reviewer` and permitted unified PR review seats) load the decision rules, § Evidence keep/delete rule, and the evidence, comment, test, and security references for the triggers above. Stage 1 collect seats return leads without findings. No dispatch or Done authority.
