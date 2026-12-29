@@ -1137,6 +1137,7 @@ describe("renderScoreBreakdown and Gate Card V1.1 rendering", () => {
     };
     const maxTally: MstarReviewTally = {
       ...v2Tally,
+      scorePct: 80,
       confidence: { pct: 100, tier: "high" },
       dimensions,
       calibration_status: "calibrated",

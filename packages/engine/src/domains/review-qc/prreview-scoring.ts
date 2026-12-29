@@ -130,8 +130,8 @@ export type CalibrationStatus = (typeof CALIBRATION_STATUSES)[number];
 
 export const SCORING_V2_CALIBRATION_STATUS: CalibrationStatus = "beta";
 export const SCORING_V2_SCORE_VERSION = "scoring-v2.0-beta.3";
-// see skills/mstar-audit/references/pr-review.md - only delivery-capped score versions print the breakdown cap line.
-const DELIVERY_CAPPED_SCORE_VERSIONS: readonly string[] = [SCORING_V2_SCORE_VERSION];
+// see skills/mstar-audit/references/pr-review.md - cumulative released delivery-capped score versions (append on future bumps).
+const DELIVERY_CAPPED_SCORE_VERSIONS: readonly string[] = ["scoring-v2.0-beta.3"];
 export const SCORE_VERSION_MAX_LENGTH = 32;
 
 /** Integer permille multipliers for finding evidence tiers. */
@@ -1313,9 +1313,12 @@ export function renderScoreBreakdown(tally: MstarReviewTally | PrTallyResult | n
       : `- Confidence limits: ${capLabels.join(", ")}.`,
   );
   const scoreVersion = typeof record.score_version === "string" ? record.score_version : "";
+  const scorePct = record.scorePct;
   if (activeCaps.length > 0 && DELIVERY_CAPPED_SCORE_VERSIONS.includes(scoreVersion)) {
     const ceiling = activeCaps.reduce((min, code) => Math.min(min, DELIVERY_SUFFICIENCY_CAP_CEILINGS[code]), 100);
-    lines.push(`- Delivery score cap: ${ceiling} (see confidence limits).`);
+    if (typeof scorePct === "number" && scorePct <= ceiling) {
+      lines.push(`- Delivery score cap: ${ceiling} (see confidence limits).`);
+    }
   }
   lines.push("</details>");
   return lines.join("\n");

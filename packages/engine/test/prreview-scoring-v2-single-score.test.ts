@@ -270,6 +270,7 @@ describe("Gate Card single delivery score (Plan A)", () => {
     };
     const maxBreakdown = renderScoreBreakdown({
       ...quickEnvelope.tally!,
+      scorePct: 80,
       dimensions,
       confidence: { pct: 100, tier: "high" },
       caps: [...SCORING_V2_CAP_CODES],
@@ -286,6 +287,7 @@ describe("Gate Card single delivery score (Plan A)", () => {
     };
     const longestTally = {
       ...quickEnvelope.tally!,
+      scorePct: 80,
       dimensions: longDimensions,
       confidence: { pct: 100, tier: "high" as const },
       calibration_status: "calibrated" as const,
@@ -303,5 +305,18 @@ describe("Gate Card single delivery score (Plan A)", () => {
     });
     expect(legacyBreakdown).toContain("- Confidence limits: quick depth.");
     expect(legacyBreakdown).not.toContain("Delivery score cap");
+
+    const historicalBeta3 = renderScoreBreakdown({
+      ...quickEnvelope.tally!,
+      score_version: "scoring-v2.0-beta.3",
+    });
+    expect(historicalBeta3).toContain("- Delivery score cap: 85 (see confidence limits).");
+
+    const uncappedScore = renderScoreBreakdown({
+      ...quickEnvelope.tally!,
+      scorePct: 94,
+    });
+    expect(uncappedScore).toContain("- Confidence limits: quick depth.");
+    expect(uncappedScore).not.toContain("Delivery score cap");
   });
 });
