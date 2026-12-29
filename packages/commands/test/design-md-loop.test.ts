@@ -249,6 +249,8 @@ describe("V7-C1a conditional design-system skill seed & init-skill", () => {
     const head = commitAll(repo, "init repo");
 
     const ctx = makeContext(repo);
+    const invalidInput = await executeCommand("design-md.init-skill", { projectDir: "" }, ctx);
+    expect(invalidInput.code).toBe("command.invalid-input");
     const first = await executeCommand("design-md.init-skill", { projectDir: repo }, ctx);
     expect(first.status).toBe("ok");
     if (first.status !== "ok") return;
