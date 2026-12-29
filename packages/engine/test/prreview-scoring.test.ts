@@ -969,9 +969,9 @@ describe("synthesizeReview and validateMstarReviewV1 — Scoring V2 compatibilit
       },
     };
     const body = renderReviewMarkdown(zero);
-    expect(body).toContain("0 / 100");
-    expect(body).toContain("Low confidence (0%)");
-    expect(renderScoreBreakdown(zero.tally)).toContain("- Review confidence: 0% (Low)");
+    expect(body.split("\n")[0]).toBe("## \u23F8\uFE0F Verdict: `incomplete` \u00b7 0 / 100 (partial)");
+    expect(body).toContain("- Review confidence: 0% (Low)");
+    expect(body).toContain("- Delivery score cap: 80 (see confidence limits).");
   });
 });
 
@@ -1137,6 +1137,7 @@ describe("renderScoreBreakdown and Gate Card V1.1 rendering", () => {
     };
     const maxTally: MstarReviewTally = {
       ...v2Tally,
+      scorePct: 80,
       confidence: { pct: 100, tier: "high" },
       dimensions,
       calibration_status: "calibrated",
@@ -1162,6 +1163,7 @@ describe("renderScoreBreakdown and Gate Card V1.1 rendering", () => {
     expect(/\bRP\b/.test(block)).toBe(false);
     expect(block).toContain("(+12 more)");
     expect(block).toContain("- Confidence limits: stopped early, some seats unfinished, diff partly read, context incomplete, quick depth, high-risk areas unverified.");
+    expect(block).toContain("- Delivery score cap: 80 (see confidence limits).");
   });
 
   test("untrusted summary/finding text never enters the breakdown section", () => {
@@ -1212,15 +1214,15 @@ describe("renderScoreBreakdown and Gate Card V1.1 rendering", () => {
       ],
     };
     const body = renderReviewMarkdown(sample, { round: 2, headSha: "e7c109b123456789", gateFloor: 80 });
-    expect(body.split("\n")[0]).toBe("## \u2705 Verdict: `ship it` \u00b7 94 / 100 \u00b7 High confidence (87%)");
-    expect(body).toContain("Round 2 \u00b7 `e7c109b` \u00b7 Gate 80 \u00b7 Confidence 87% (High)");
+    expect(body.split("\n")[0]).toBe("## \u2705 Verdict: `ship it` \u00b7 94 / 100");
+    expect(body).toContain("Round 2 \u00b7 `e7c109b` \u00b7 Gate 80 passed");
     expect(body).toContain("<details><summary>Score breakdown</summary>");
     expect(body.indexOf("| \u{1F534} Must-fix")).toBeLessThan(body.indexOf("<details><summary>Score breakdown</summary>"));
     expect(body.indexOf("</details>")).toBeLessThan(body.indexOf("### Findings"));
 
     const suppressed = renderReviewMarkdown(sample, { scoreBreakdown: false });
     expect(suppressed).not.toContain("<details>");
-    expect(suppressed).toContain("## \u2705 Verdict: `ship it` \u00b7 94 / 100 \u00b7 High confidence (87%)");
+    expect(suppressed).toContain("## \u2705 Verdict: `ship it` \u00b7 94 / 100");
 
     const incomplete: MstarReviewV1 = {
       schema: "mstar.review/v1",
@@ -1261,9 +1263,9 @@ describe("renderScoreBreakdown and Gate Card V1.1 rendering", () => {
       gateFloor: 80,
     });
     expect(incompleteBody.split("\n")[0]).toBe(
-      "## \u23F8\uFE0F Verdict: `incomplete` \u00b7 91 / 100 (partial) \u00b7 Low confidence (34%)",
+      "## \u23F8\uFE0F Verdict: `incomplete` \u00b7 91 / 100 (partial)",
     );
-    expect(incompleteBody).toContain("Round 1 \u00b7 `a4f9c2e` \u00b7 Gate 80 \u00b7 Confidence 34% (Low)");
+    expect(incompleteBody).toContain("Round 1 \u00b7 `a4f9c2e` \u00b7 Gate 80 passed");
     expect(incompleteBody).toContain("| Verification & hygiene | 15% | 95 | checks not reported |");
     expect(incompleteBody).toContain(
       "- Confidence limits: stopped early, some seats unfinished, diff partly read, quick depth, high-risk areas unverified.",

@@ -155,9 +155,9 @@ Gate Card V1: `renderReviewMarkdown(review, options?)` emits the body; consumers
 **Emoji map:** `ship it` ✅ · `needs fixes` ⚠️ · `blocked` ⛔ · `incomplete` ⏸️ | 🔴 must-fix · 🟠 should-fix · 🟡 may-fix · ⚪ nit.
 
 ````markdown
-## <verdict-emoji> Verdict: `<verdict>` · <score_pct> / 100[ (partial)][ · <High|Medium|Low> confidence (<pct>%)]
+## <verdict-emoji> Verdict: `<verdict>` · <score_pct> / 100[ (partial)]
 
-Round <n> · `<head-sha7>` · Gate <floor>[ passed (V1)][ · Confidence <pct>% (<High|Medium|Low>) (V1.1)]
+Round <n> · `<head-sha7>` · Gate <floor>[ passed]
 
 cause: <reason>
 unscanned: <csv | none>
@@ -167,7 +167,7 @@ unscanned: <csv | none>
 | **<n>** | <n> | <n> | <n> |
 
 <details><summary>Score breakdown</summary>
-… 4-dimension table · Review confidence · Confidence limits …
+… 4-dimension table · Review confidence · Confidence limits · Delivery score cap (when capped) …
 </details>
 
 <summary_md — seat narrative, inline, no heading>
@@ -180,8 +180,8 @@ unscanned: <csv | none>
 - **Fix**: <concrete fix, when carried>
 ````
 
-- **Slot rules:** V1 meta needs `round`/`headSha`/`gateFloor` (` passed` on Gate V1: `score_pct >= gateFloor`); V1.1 head/meta key on readable `tally.confidence`; `(partial)`/`cause:`/`unscanned:` only for `incomplete`; score `<score_pct> / 100` only with tally.
-- **V1.1 (readable `tally.confidence`):** confidence on head/meta (meta omits ` passed`); collapsed `<details><summary>Score breakdown</summary>` (no `open`; `scoreBreakdown: false` suppresses) before `summary_md` when readable `tally.confidence` or `tally.dimensions` exists (legacy V1 byte-identical when neither); `### Findings` last; no `## 📋 Review`.
+- **Slot rules:** V1 meta needs `round`/`headSha`/`gateFloor` (` passed` on Gate when `score_pct >= gateFloor`); head/meta show only the single `0–100` delivery score (never confidence); `(partial)`/`cause:`/`unscanned:` only for `incomplete`; score `<score_pct> / 100` only with tally.
+- **V1.1 (readable `tally.confidence` or `tally.dimensions`):** collapsed `<details><summary>Score breakdown</summary>` (no `open`; `scoreBreakdown: false` suppresses) before `summary_md` when readable `tally.confidence` or `tally.dimensions` exists (legacy V1 byte-identical when neither); when `tally.caps` is non-empty on a delivery-capped `score_version` the breakdown adds `- Delivery score cap: <ceiling> (see confidence limits).`; `### Findings` last; no `## 📋 Review`.
 - Tally cells bold when non-zero; `### Findings` always present (`No open findings — all prior items are resolved.` or `emptyFindingsText`); `- **Fix**:` only for non-empty `fix`; `- **Why**:` appends `` (`<category>`) `` when carried and keeps multi-line continuation.
 - Agent-owned sections (`**What this PR does**`, revalidated findings, AC summary, verified checks, considered & rejected) and frontmatter / `- notes:` stay outside it.
 

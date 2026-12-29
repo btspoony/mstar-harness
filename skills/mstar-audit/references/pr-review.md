@@ -163,7 +163,8 @@ score_pct = max(0, 100 - Σ class deductions)
 
 **Score bands** (display annotation only; never stored in frontmatter): `mergeable` ≥ 90 · `good` 80–89 · `pass` 60–79 · `fail` < 60.
 
-- **Scoring V2 (envelope only):** `synthesizeReview({ ..., scoring })` adds `tally` fields: Delivery Score in `scorePct` (4 dims, `min(weightedMean, minActiveDimScore)`), `confidence: { pct, tier }` (`high|medium|low` + caps), `dimensions`, `calibration_status`, `score_version`, optional `caps` (present only when caps are active). `computePrTally` and frontmatter `score_pct` keep V1; absent V2 fields stay byte-identical.
+- **Scoring V2 (envelope only):** `synthesizeReview({ ..., scoring })` adds `tally` fields: Delivery Score in `scorePct` (4 dims, `min(weightedMean, minActiveDimScore)`, then soft sufficiency caps `85`/`80` from `DELIVERY_SUFFICIENCY_CAP_CEILINGS`; `caps` lists active codes in canonical order and `band` recomputes), `confidence: { pct, tier }` (`high|medium|low` + caps; envelope-only, not printed on the Gate Card head/meta), `dimensions`, `calibration_status`, `score_version`, optional `caps` (present only when caps are active; delivery + confidence union).
+- **Gate Card head/meta:** show only the single `0–100` delivery score; `computePrTally` and frontmatter `score_pct` keep V1; absent V2 fields stay byte-identical.
 - **Exported review gates:** `evaluateReviewGate` (Override Invariant; `minConfidence` 0..100 int, absent/null off, missing confidence fails closed), `isCheckMinConfidenceValue`, `normalizeReviewDepth`, `isReviewSeatCoverage`, `confidenceTierForPct`.
 
 ### Override invariant

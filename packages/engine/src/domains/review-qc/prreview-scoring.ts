@@ -1,6 +1,6 @@
 /**
  * see skills/mstar-audit/references/pr-review.md
- * Scoring V2 (`scoring-v2.0-beta.2`): deterministic dual-axis PR-review scoring,
+ * Scoring V2 (`scoring-v2.0-beta.3`): deterministic dual-axis PR-review scoring,
  * finding vocabulary, gate primitives, and the collapsed Gate Card breakdown
  * renderer. Pure and synchronous — integer/permille arithmetic only, no clock,
  * randomness, network, store, or LLM access.
@@ -129,7 +129,9 @@ export const CALIBRATION_STATUSES = ["beta", "calibrated"] as const;
 export type CalibrationStatus = (typeof CALIBRATION_STATUSES)[number];
 
 export const SCORING_V2_CALIBRATION_STATUS: CalibrationStatus = "beta";
-export const SCORING_V2_SCORE_VERSION = "scoring-v2.0-beta.2";
+export const SCORING_V2_SCORE_VERSION = "scoring-v2.0-beta.3";
+// see skills/mstar-audit/references/pr-review.md - cumulative released delivery-capped score versions (append on future bumps).
+const DELIVERY_CAPPED_SCORE_VERSIONS: readonly string[] = ["scoring-v2.0-beta.3"];
 export const SCORE_VERSION_MAX_LENGTH = 32;
 
 /** Integer permille multipliers for finding evidence tiers. */
@@ -386,6 +388,16 @@ const CAP_CEILINGS: Readonly<Record<ScoringV2CapCode, number>> = Object.freeze({
   "context-incomplete": 65,
   "quick-depth": 65,
   "high-risk-unverified": 79,
+});
+
+/** see skills/mstar-audit/references/pr-review.md - Soft delivery-score ceilings by review-sufficiency cap. */
+export const DELIVERY_SUFFICIENCY_CAP_CEILINGS: Readonly<Record<ScoringV2CapCode, number>> = Object.freeze({
+  "incomplete-verdict": 80,
+  "partial-seat-coverage": 85,
+  "truncated-scopes": 85,
+  "context-incomplete": 85,
+  "quick-depth": 85,
+  "high-risk-unverified": 80,
 });
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -719,6 +731,45 @@ function effectiveCi(signals: Record<string, unknown>): "green" | "failing" | "p
   return "none";
 }
 
+function verifyScoreFromSignals(signals: Record<string, unknown>): number {
+  const ci = effectiveCi(signals);
+  let verifyScore = 40;
+  if (ci === "green") verifyScore += 30;
+  if ((signals.revalidationClosed as boolean | undefined) === true) verifyScore += 30;
+  return Math.min(100, verifyScore);
+}
+
+function resolveHighRiskUnverified(signals: Record<string, unknown>, sensitiveResolved: boolean): boolean {
+  const explicit = signals.highRiskUnverified as boolean | undefined;
+  if (explicit !== undefined) return explicit;
+  return sensitiveResolved && verifyScoreFromSignals(signals) < 70;
+}
+
+function activeSufficiencyCaps(signals: Record<string, unknown>, sensitiveResolved: boolean): ScoringV2CapCode[] {
+  const diffBasis = (signals.diffBasisReadable as boolean | undefined) ?? true;
+  const coverage = (signals.coverage ?? null) as ReviewSeatCoverage | null;
+  const truncatedScopes = (signals.truncatedScopes ?? []) as readonly string[];
+  const contextIncomplete = (signals.contextIncomplete as boolean | undefined) === true;
+  const incomplete = signals.incomplete as PrIncomplete | undefined;
+  const verdict = signals.verdict as PrVerdict | undefined;
+  const depth = assertValidDepth(signals.reviewLevel, "activeSufficiencyCaps");
+  const activeCaps = new Set<ScoringV2CapCode>();
+  if (verdict === "incomplete" || incomplete !== undefined || !diffBasis) activeCaps.add("incomplete-verdict");
+  if (
+    coverage !== null &&
+    (coverage.seatsCompleted < coverage.seatsTotal ||
+      coverage.stoppedReason !== null ||
+      coverage.unreviewed.length > 0)
+  ) {
+    activeCaps.add("partial-seat-coverage");
+  }
+  if (truncatedScopes.length > 0) activeCaps.add("truncated-scopes");
+  if (contextIncomplete) activeCaps.add("context-incomplete");
+  if (depth === "quick") activeCaps.add("quick-depth");
+  if (resolveHighRiskUnverified(signals, sensitiveResolved)) activeCaps.add("high-risk-unverified");
+  return SCORING_V2_CAP_CODES.filter((code) => activeCaps.has(code));
+}
+
 function normalizeFindingInputs(rawFindings: unknown, caller: string): NormalizedFinding[] {
   if (!Array.isArray(rawFindings)) {
     throw new TypeError(`${caller}: findings must be an array - got ${JSON.stringify(rawFindings)}`);
@@ -963,8 +1014,11 @@ export function computeDeliveryScore(input: ComputeDeliveryScoreInput): Delivery
   );
   const weightedMeanScore = Math.floor((2 * weightedSum + activeWeight) / (2 * activeWeight));
   const minActiveDimScore = Math.min(...activeDims.map((key) => dimensions[key].score as number));
-  const scorePct = Math.min(weightedMeanScore, minActiveDimScore);
-  const dilutionGuardApplied = scorePct < weightedMeanScore;
+  const rawScorePct = Math.min(weightedMeanScore, minActiveDimScore);
+  const dilutionGuardApplied = rawScorePct < weightedMeanScore;
+  const caps = activeSufficiencyCaps(signals, sensitiveResolved);
+  const ceiling = caps.reduce((min, code) => Math.min(min, DELIVERY_SUFFICIENCY_CAP_CEILINGS[code]), 100);
+  const scorePct = Math.min(rawScorePct, ceiling);
 
   const orderedFactors = factors
     .slice()
@@ -982,7 +1036,7 @@ export function computeDeliveryScore(input: ComputeDeliveryScoreInput): Delivery
     band: scoreBandLocal(scorePct),
     dimensions,
     factors: orderedFactors,
-    caps: [],
+    caps,
     calibration_status: SCORING_V2_CALIBRATION_STATUS,
     scoreVersion: SCORING_V2_SCORE_VERSION,
   };
@@ -1020,11 +1074,7 @@ export function computeReviewConfidence(signals: ComputeReviewConfidenceInput): 
     depthScore = secSeat ? 100 : 90;
   }
 
-  const ci = effectiveCi(input);
-  let verifyScore = 40;
-  if (ci === "green") verifyScore += 30;
-  if ((input.revalidationClosed as boolean | undefined) === true) verifyScore += 30;
-  verifyScore = Math.min(100, verifyScore);
+  const verifyScore = verifyScoreFromSignals(input);
 
   const hasSpec = (input.hasSpec as boolean | undefined) === true || ((input.unmetAc as readonly unknown[] | undefined)?.length ?? 0) > 0;
   const specScore = hasSpec ? 100 : 40;
@@ -1039,25 +1089,7 @@ export function computeReviewConfidence(signals: ComputeReviewConfidenceInput): 
   );
 
   const sensitiveResolved = (input.sensitiveSurface as boolean | undefined) ?? false;
-  const highRiskUnverified =
-    (input.highRiskUnverified as boolean | undefined) ?? (sensitiveResolved && verifyScore < 70);
-
-  const activeCaps = new Set<ScoringV2CapCode>();
-  if (verdict === "incomplete" || incomplete !== undefined || !diffBasis) activeCaps.add("incomplete-verdict");
-  if (
-    coverage !== null &&
-    (coverage.seatsCompleted < coverage.seatsTotal ||
-      coverage.stoppedReason !== null ||
-      coverage.unreviewed.length > 0)
-  ) {
-    activeCaps.add("partial-seat-coverage");
-  }
-  if (truncatedScopes.length > 0) activeCaps.add("truncated-scopes");
-  if (contextIncomplete) activeCaps.add("context-incomplete");
-  if (depth === "quick") activeCaps.add("quick-depth");
-  if (highRiskUnverified) activeCaps.add("high-risk-unverified");
-
-  const caps = SCORING_V2_CAP_CODES.filter((code) => activeCaps.has(code));
+  const caps = activeSufficiencyCaps(input, sensitiveResolved);
   const ceiling = caps.reduce((min, code) => Math.min(min, CAP_CEILINGS[code]), 100);
   const pct = Math.min(rawPct, ceiling);
 
@@ -1273,15 +1305,21 @@ export function renderScoreBreakdown(tally: MstarReviewTally | PrTallyResult | n
     lines.push("- Review confidence: not recorded.");
   }
   const rawCaps = Array.isArray(record.caps) ? record.caps : [];
-  const capLabels: string[] = [];
-  for (const code of SCORING_V2_CAP_CODES) {
-    if (rawCaps.includes(code)) capLabels.push(CAP_LABELS[code]);
-  }
+  const activeCaps = SCORING_V2_CAP_CODES.filter((code) => rawCaps.includes(code));
+  const capLabels = activeCaps.map((code) => CAP_LABELS[code]);
   lines.push(
     capLabels.length === 0
       ? "- Confidence limits: none."
       : `- Confidence limits: ${capLabels.join(", ")}.`,
   );
+  const scoreVersion = typeof record.score_version === "string" ? record.score_version : "";
+  const scorePct = record.scorePct;
+  if (activeCaps.length > 0 && DELIVERY_CAPPED_SCORE_VERSIONS.includes(scoreVersion)) {
+    const ceiling = activeCaps.reduce((min, code) => Math.min(min, DELIVERY_SUFFICIENCY_CAP_CEILINGS[code]), 100);
+    if (typeof scorePct === "number" && scorePct <= ceiling) {
+      lines.push(`- Delivery score cap: ${ceiling} (see confidence limits).`);
+    }
+  }
   lines.push("</details>");
   return lines.join("\n");
 }

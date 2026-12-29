@@ -457,9 +457,12 @@ describe("evaluatePrChecks — Gate Card V1.1 contract", () => {
       gateFloor: 80,
     });
 
-    expect(shipBody).toMatch(/^## \u2705 Verdict: `ship it` \u00b7 \d+ \/ 100 \u00b7 High confidence \(87%\)/);
-    expect(needsBody).toMatch(/^## \u26A0\uFE0F Verdict: `needs fixes` \u00b7 \d+ \/ 100 \u00b7 Low confidence \(34%\)/);
-    expect(shipBody).toContain("Round 2 \u00b7 `" + HEAD.slice(0, 7) + "` \u00b7 Gate 80 \u00b7 Confidence 87% (High)");
+    expect(shipBody.split("\n")[0]).toBe("## \u2705 Verdict: `ship it` \u00b7 94 / 100");
+    expect(needsBody.split("\n")[0]).toBe("## \u26A0\uFE0F Verdict: `needs fixes` \u00b7 43 / 100");
+    expect(shipBody).toContain("Round 2 \u00b7 `" + HEAD.slice(0, 7) + "` \u00b7 Gate 80 passed");
+    expect(needsBody).toContain("Round 1 \u00b7 `" + HEAD.slice(0, 7) + "` \u00b7 Gate 80\n");
+    expect(shipBody).not.toContain("High confidence (87%)");
+    expect(needsBody).not.toContain("Low confidence (34%)");
     expect(shipBody).toContain("<details><summary>Score breakdown</summary>");
     expect(shipBody).toContain("### Findings");
 
