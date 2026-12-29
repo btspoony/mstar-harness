@@ -547,7 +547,6 @@ describe("bundle locale keys and CSS token contrast", () => {
   });
 
   test("bundle-mode boot shows #pane-markdown for /?file= and preserves #pane-bundle without a file query", async () => {
-    const webViewDir = import.meta.dir;
     const built = await Bun.build({
       entrypoints: [path.join(webViewDir, "app.ts")],
       target: "browser",
@@ -706,8 +705,15 @@ describe("bundle locale keys and CSS token contrast", () => {
       };
       win.window = win;
       vm.runInNewContext(appScript, win);
-      for (let i = 0; i < 20; i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
+      const deadline = Date.now() + 2000;
+      const settled = () =>
+        search
+          ? elements.get("pane-markdown")!.hidden === false &&
+            String(elements.get("doc-main")!.innerHTML).includes("Goal Contract Body")
+          : elements.get("pane-bundle")!.hidden === false &&
+            String(elements.get("pane-bundle")!.innerHTML).includes("bundle-inspector");
+      while (!settled() && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
       }
       return {
         paneBundleHidden: elements.get("pane-bundle")!.hidden,
